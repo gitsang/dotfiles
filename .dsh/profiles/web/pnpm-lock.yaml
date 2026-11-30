@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@gitsang/dsh-bridge':
-        specifier: ^0.4.1
-        version: 0.4.1
+        specifier: link:/home/sang/src/github.com/gitsang/dsh-bridge
+        version: link:../../../src/github.com/gitsang/dsh-bridge
       '@gitsang/dsh-daemon':
         specifier: ^0.2.1
         version: 0.2.1
@@ -23,9 +23,9 @@ importers:
       '@gitsang/dsh-qol':
         specifier: ^0.1.0
         version: 0.1.0
-      dsh-gta6:
-        specifier: ^0.1.2
-        version: 0.1.2
+      '@gitsang/dsh-statusline':
+        specifier: ^0.3.0
+        version: 0.3.0
       dsh-video-preview:
         specifier: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz
         version: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz
@@ -41,13 +41,6 @@ packages:
       '@deepseek-ai/cordis': ^4.0.1
       '@deepseek-ai/cordis-plugin-loader': ^1.0.2
       '@deepseek-ai/dsh-invariants': ^0.1.0-rc.8
-
-  '@gitsang/dsh-bridge@0.4.1':
-    resolution: {integrity: sha512-LSEsYKzEDZnMWOk/Y33htD2gi1KzuEf5PQJECqJqJ+b6JYdG7hoHC1fX9nYyplxcCGOdaEI1yn7MVU55s2Y/CQ==}
-    peerDependencies:
-      '@deepseek-ai/cordis': ^4.0.4
-      '@deepseek-ai/dsh-client-ui-primitives': '>=0.2.0-rc.2 <0.3.0-0'
-      react: ^18.2.0
 
   '@gitsang/dsh-daemon@0.2.1':
     resolution: {integrity: sha512-Fk5CUvr3T3OYEs4+T/gOdZcLXTVNOGU3F2U0pHcFhCR9fUuNV2bpba74goZ8an33HkUZlrHtLTEiykL3wq62Qw==}
@@ -116,13 +109,16 @@ packages:
       react: ^18.2.0
       react-dom: ^18.2.0
 
+  '@gitsang/dsh-statusline@0.3.0':
+    resolution: {integrity: sha512-03tj3yS50qz27F9BDrv3zNsg4kA/knqTR7r4RsxPacOANXGfji1c6dgU74SQanw0QxV9HjOHwBY05juWZ9PL/g==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.0.4
+      react: ^18.2.0
+      react-dom: ^18.2.0
+
   commander@15.1.0:
     resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
     engines: {node: '>=22.12.0'}
-
-  dsh-gta6@0.1.2:
-    resolution: {integrity: sha512-nBcGC6twDeyF4A8dvV7o97KXkEV6zuebiP+7+1C3EXwmFIE3s4F/ZfJ4DzoH9DRmH6LXNlYgUQ4L+n5KgPO0aA==}
-    engines: {dsh: '>=0.2.0 <0.3.0', node: '>=24.9.0'}
 
   dsh-video-preview@https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz:
     resolution: {integrity: sha512-Oxi094bePbh0Yj/wHo4Hi1qNuEETawE6wtnStfko4MX1MSNkorFtqBTXyCqb/C2w7MAC99sCBZvpgjQVUyL8zQ==, tarball: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz}
@@ -156,8 +152,6 @@ packages:
 snapshots:
 
   '@deepseek-ai/dsh-cmdline@0.1.0-rc.8': {}
-
-  '@gitsang/dsh-bridge@0.4.1': {}
 
   '@gitsang/dsh-daemon@0.2.1':
     dependencies:
@@ -198,9 +192,9 @@ snapshots:
 
   '@gitsang/dsh-statusline@0.2.0': {}
 
-  commander@15.1.0: {}
+  '@gitsang/dsh-statusline@0.3.0': {}
 
-  dsh-gta6@0.1.2: {}
+  commander@15.1.0: {}
 
   dsh-video-preview@https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz: {}
 

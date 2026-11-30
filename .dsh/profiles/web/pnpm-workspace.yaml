@@ -14,5 +14,5 @@ minimumReleaseAgeExclude:
   - '@gitsang/dsh-reset-terminals@0.1.0'
   - '@gitsang/dsh-session-tree@0.1.0'
   - '@gitsang/dsh-sidebar-terminal-enhance@0.1.0'
-  - '@gitsang/dsh-statusline@0.2.0'
+  - '@gitsang/dsh-statusline@0.2.0 || 0.3.0'
   - dsh-gta6@0.1.2

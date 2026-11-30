@@ -2,12 +2,12 @@
   "name": "dsh-profile-web",
   "private": true,
   "dependencies": {
-    "@gitsang/dsh-bridge": "^0.4.1",
+    "@gitsang/dsh-bridge": "link:/home/sang/src/github.com/gitsang/dsh-bridge",
     "@gitsang/dsh-daemon": "^0.2.1",
     "@gitsang/dsh-experimental-auto-review-enhance": "^0.1.2",
     "@gitsang/dsh-gateway": "^0.5.0",
     "@gitsang/dsh-qol": "^0.1.0",
-    "dsh-gta6": "^0.1.2",
+    "@gitsang/dsh-statusline": "^0.3.0",
     "dsh-video-preview": "https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz",
     "dsh-web-mobile": "^3.2.0"
   },
@@ -25,8 +25,7 @@
         "@gitsang/dsh-daemon",
         "@gitsang/dsh-gateway",
         "@gitsang/dsh-qol",
-        "@gitsang/dsh-bridge",
-        "dsh-gta6"
+        "@gitsang/dsh-bridge"
       ]
     }
   }
