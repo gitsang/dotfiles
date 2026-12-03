@@ -22,12 +22,17 @@ Ctrl+Enter / Ctrl+S = submit.
 
 ## 2. Shortcut to open the native command completion (default Ctrl+P)
 
-- empty editor → inserts `/` and opens the native command list
-- typing a command name (`/mo`) → force-refreshes the command list
-- `/cmd args` or other text → triggers native argument/path completion
+Works at **any cursor position**:
+
+- empty editor or mid-text → opens the full command list; selecting inserts
+  `/name ` **at the cursor**, surrounding text untouched
+- typing a command name at line start (`/mo`) → native fuzzy-filtered list
 
 The menu is pi's own autocomplete: ↑/↓ select, Tab/Enter complete, Esc cancel —
 all following your keybindings.
+
+Known limitation: typing after the mid-text menu opens falls back to native
+filtering (the insert-at-cursor mode does not keep filtering).
 
 ### Configure via keybindings.json
 
