@@ -1,6 +1,7 @@
 # pi-command-enhance
 
-Slash-command enhancements for pi's interactive editor, merged into one custom editor:
+Slash-command enhancements for pi's interactive editor (no custom panel —
+everything uses pi's native autocomplete menu).
 
 ## 1. Enter runs `/` commands even when Enter is bound to newline
 
@@ -19,38 +20,25 @@ This extension intercepts Enter **only** while you are typing a command name
 Everything else passes through untouched: normal text Enter = newline,
 Ctrl+Enter / Ctrl+S = submit.
 
-## 2. Command panel with a configurable shortcut
+## 2. Shortcut to open the native command completion (default Ctrl+P)
 
-A fuzzy-searchable panel listing built-in, extension, prompt-template and skill
-commands.
+- empty editor → inserts `/` and opens the native command list
+- typing a command name (`/mo`) → force-refreshes the command list
+- `/cmd args` or other text → triggers native argument/path completion
 
-Open it with:
+The menu is pi's own autocomplete: ↑/↓ select, Tab/Enter complete, Esc cancel —
+all following your keybindings.
 
-- the panel shortcut (default **Ctrl+P**)
-- typing `/` into an empty editor
-- the `/panel` command
-
-Inside the panel: type to fuzzy-filter, ↑/↓ (or Ctrl+P/Ctrl+N) to navigate,
-Enter runs the selected command immediately, Tab completes `/<cmd> ` into the
-editor, Esc cancels. Your in-progress editor draft is preserved and restored
-for non-navigating commands.
-
-### Configure the shortcut via keybindings.json
+### Configure via keybindings.json
 
 ```json
 {
-  "app.commandPanel.open": "ctrl+shift+p"
+  "app.commandComplete.open": "ctrl+shift+p"
 }
 ```
 
 - unset → default `ctrl+p`
 - string or array of keys → your binding
-- `[]` → disable the shortcut (panel still available via `/` and `/panel`)
+- `[]` → disable the shortcut
 
-Run `/reload` after editing. The custom editor reads the injected keybindings
-manager, so it also survives shortcut-conflict resolution.
-
-## Files
-
-- `index.ts` — merged editor: slash-enter interception + panel wiring
-- `panel.ts` — command panel UI and dispatch (from the former pi-command-panel)
+Run `/reload` after editing.
