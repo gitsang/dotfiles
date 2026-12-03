@@ -1,10 +1,9 @@
 /**
- * Command Panel Extension
+ * Command Enhance Extension
  *
- * Opens a fuzzy-searchable command panel via Ctrl+P or when `/` is the first
- * editor input.
- *
- * - Ctrl+P (main editor) ........... open panel
+ * Opens a fuzzy-searchable command panel via a configurable shortcut
+ * (keybindings.json: "app.commandPanel.open", default Ctrl+P) or when `/` is
+ * the first editor input.
  * - / (start of main editor) ....... open panel
  * - type in the editor ............. fuzzy-filter across name + description
  * - ↑↓ ............................. navigate (also Ctrl+P / Ctrl+N)
@@ -29,6 +28,7 @@ import {
   type Component,
   fuzzyFilter,
   getKeybindings,
+  type KeyId,
   matchesKey,
   truncateToWidth,
   visibleWidth,
@@ -142,7 +142,7 @@ function padToWidth(str: string, width: number): string {
   return str;
 }
 
-interface TuiLike {
+export interface TuiLike {
   requestRender: () => void;
   setFocus: (component: Component | null) => void;
   addInputListener: (
@@ -157,26 +157,39 @@ interface EditorLike extends Component {
   onSubmit?: (text: string) => void | Promise<void>;
 }
 
-class CommandPanelEditor extends CustomEditor {
-  onPanelTrigger?: () => void;
+export class CommandPanelEditor extends CustomEditor {
+  onPanelTrigger?: (slash: boolean) => void;
+  /** Extra key ids (from keybindings.json) that open the panel. */
+  panelKeys: KeyId[] = [];
+  /** True while the panel widget is open (input belongs to the panel). */
+  panelOpen = false;
 
   override handleInput(data: string): void {
+    if (!this.panelOpen && !this.isShowingAutocomplete()) {
+      for (const key of this.panelKeys) {
+        if (matchesKey(data, key)) {
+          this.onPanelTrigger?.(false);
+          return;
+        }
+      }
+    }
     const cursor = this.getCursor();
     if (
+      !this.panelOpen &&
       this.onPanelTrigger &&
       matchesKey(data, "/") &&
       this.getText().length === 0 &&
       cursor.line === 0 &&
       cursor.col === 0
     ) {
-      this.onPanelTrigger();
+      this.onPanelTrigger?.(true);
       return;
     }
     super.handleInput(data);
   }
 }
 
-interface PanelCtx {
+export interface PanelCtx {
   ui: {
     setEditorText: (s: string) => void;
     getEditorText: () => string;
@@ -187,6 +200,8 @@ interface PanelCtx {
       options?: { placement?: "aboveEditor" | "belowEditor" },
     ) => void;
   };
+  /** Injected keybindings manager (from the editor factory); falls back to the global one. */
+  kb?: { matches: (data: string, id: any) => boolean; getKeys: (id: any) => string[] };
 }
 
 /**
@@ -198,6 +213,7 @@ class CommandPanel implements Component {
   private items: PanelItem[];
   private theme: Theme;
   private tui: TuiLike;
+  private kb: { matches: (data: string, id: any) => boolean };
   private done: (item: PanelItem | null) => void;
   private complete: (item: PanelItem) => void;
 
@@ -211,12 +227,14 @@ class CommandPanel implements Component {
     items: PanelItem[],
     theme: Theme,
     tui: TuiLike,
+    kb: { matches: (data: string, id: any) => boolean },
     done: (item: PanelItem | null) => void,
     complete: (item: PanelItem) => void,
   ) {
     this.items = items;
     this.theme = theme;
     this.tui = tui;
+    this.kb = kb;
     this.done = done;
     this.complete = complete;
     this.filtered = [...items].reverse();
@@ -245,7 +263,7 @@ class CommandPanel implements Component {
   }
 
   handlePanelInput(data: string): boolean {
-    const kb = getKeybindings();
+    const kb = this.kb;
 
     // Follow pi's selection bindings, with Ctrl+P/Ctrl+N as panel extras.
     if (kb.matches(data, "tui.select.up") || matchesKey(data, "ctrl+p")) {
@@ -397,15 +415,39 @@ async function runCommand(
   }
 }
 
-export default function commandPanelExtension(pi: ExtensionAPI): void {
+/** Keybinding id users can set in ~/.pi/agent/keybindings.json. */
+const PANEL_KEYBINDING_ID = "app.commandPanel.open";
+const PANEL_DEFAULT_KEY = "ctrl+p";
+
+/** Resolve the panel-open keys from the injected keybindings manager. */
+function panelKeysFrom(kb: { getUserBindings: () => Record<string, unknown> }): KeyId[] {
+  try {
+    const raw = kb.getUserBindings()[PANEL_KEYBINDING_ID];
+    const list = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+    const keys = list.filter((k): k is KeyId => typeof k === "string" && k.length > 0);
+    // Unconfigured → default; explicitly set to [] → disabled.
+    return raw === undefined ? [PANEL_DEFAULT_KEY] : keys;
+  } catch {
+    return [PANEL_DEFAULT_KEY];
+  }
+}
+
+export function registerPanel(
+  pi: ExtensionAPI,
+  EditorClass: new (tui: any, theme: any, keybindings: any) => CommandPanelEditor = CommandPanelEditor,
+): void {
   let isOpen = false;
+  let activeKb: PanelCtx["kb"];
+  let activeEditor: CommandPanelEditor | undefined;
   const showPanel = async (ctx: PanelCtx, initialText = ""): Promise<void> => {
     if (isOpen) return;
     isOpen = true;
+    activeEditor && (activeEditor.panelOpen = true);
     try {
-      await openPanel(pi, ctx, initialText);
+      await openPanel(pi, { ...ctx, kb: ctx.kb ?? activeKb }, initialText);
     } finally {
       isOpen = false;
+      activeEditor && (activeEditor.panelOpen = false);
     }
   };
 
@@ -417,7 +459,11 @@ export default function commandPanelExtension(pi: ExtensionAPI): void {
     },
   });
 
-  pi.registerShortcut("ctrl+p", {
+  // Default shortcut registration. The custom editor below reads
+  // keybindings.json ("app.commandPanel.open") and takes precedence, so users
+  // can rebind or disable ([]) the panel key there; this registration keeps
+  // Ctrl+P working in contexts without the custom editor (e.g. RPC mode).
+  pi.registerShortcut(PANEL_DEFAULT_KEY, {
     description: "Open command panel",
     handler: async (ctx) => {
       await showPanel(ctx);
@@ -425,17 +471,26 @@ export default function commandPanelExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("session_start", (_event, ctx) => {
+    const previous = ctx.ui.getEditorComponent();
     ctx.ui.setEditorComponent((tui, theme, keybindings) => {
-      const editor = new CommandPanelEditor(tui, theme, keybindings);
-      editor.onPanelTrigger = () => {
-        void showPanel(ctx, "/");
+      activeKb = keybindings;
+      const base = previous?.(tui, theme, keybindings);
+      const editor = new EditorClass(tui, theme, keybindings);
+      // Compose with another extension's custom editor if present.
+      if (base && base.constructor !== CustomEditor) {
+        Object.setPrototypeOf(editor, Object.getPrototypeOf(base));
+      }
+      activeEditor = editor;
+      editor.panelKeys = panelKeysFrom(keybindings as unknown as { getUserBindings: () => Record<string, unknown> });
+      editor.onPanelTrigger = (slash) => {
+        void showPanel(ctx, slash ? "/" : "");
       };
       return editor;
     });
   });
 }
 
-async function openPanel(
+export async function openPanel(
   pi: ExtensionAPI,
   ctx: PanelCtx,
   initialText = "",
@@ -503,10 +558,12 @@ async function openPanel(
           tui.requestRender();
         };
 
+        const kb = ctx.kb ?? getKeybindings();
         panel = new CommandPanel(
           items,
           theme,
           tui,
+          kb,
           close,
           (item) => {
             ctx.ui.setEditorText(`/${item.name} `);
@@ -519,7 +576,6 @@ async function openPanel(
           // batch, before their queued post-editor sync had a chance to run.
           panel.setQuery(queryFromEditor());
 
-          const kb = getKeybindings();
           const argumentAutocompleteOwnsKey =
             editor.isShowingAutocomplete() &&
             /^\/\S+\s/.test(editor.getText()) &&
