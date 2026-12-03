@@ -21,17 +21,14 @@ importers:
         specifier: ^0.5.0
         version: 0.5.0
       '@gitsang/dsh-qol':
-        specifier: ^0.1.0
-        version: 0.1.0
+        specifier: ^0.2.1
+        version: 0.2.1
       '@gitsang/dsh-statusline':
         specifier: ^0.3.0
         version: 0.3.0
       dsh-video-preview:
         specifier: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz
         version: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz
-      dsh-web-mobile:
-        specifier: ^3.2.0
-        version: 3.2.0
 
 packages:
 
@@ -61,12 +58,6 @@ packages:
       '@deepseek-ai/cordis': ~4.0.4
       react: ^18.2.0
 
-  '@gitsang/dsh-experimental-auto-review-enhance@0.1.1':
-    resolution: {integrity: sha512-+3+Myn9hZT30G60t3Pbt/6IaEvamlOzhpAAtBNxz1ALT8SJ+0gzYLAyEqsYQyc3AwM8sAiIh+2FMBPgyyD2qNA==}
-    peerDependencies:
-      '@deepseek-ai/cordis': ^4.0.4
-      react: ^18.2.0
-
   '@gitsang/dsh-experimental-auto-review-enhance@0.1.2':
     resolution: {integrity: sha512-U/mHz72BY6HkEvjW7uN7crj54/Pkf4iF7n7Ptx0prab+GLOcEVFSKXUkp+zpZfcnXyGIDpZBIvnNcjztVC62Dg==}
     peerDependencies:
@@ -80,14 +71,19 @@ packages:
       '@deepseek-ai/schemastery': ^3.18.1
       react: ^18.2.0
 
+  '@gitsang/dsh-mobile@0.1.0':
+    resolution: {integrity: sha512-n5MdnICadYcRYhoEkGrtRxax36+kn+uC8pms2cGuecvXJwbvlBNCBkgbe+rSKDEsjVGrz5R0GfUtZAIqNr9ffw==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.0.4
+
   '@gitsang/dsh-no-preview-notice@0.1.0':
     resolution: {integrity: sha512-GenMy/ZZfu0ohgtdu6shSw76ooTlCWp1/RZQsDzHbcUv2+wLv9Lx+Ic9Gs4hCqJw4ruGw9xzPv9aecg+Disx7A==}
     peerDependencies:
       '@deepseek-ai/cordis': ~4.0.4
       react: ^18.2.0
 
-  '@gitsang/dsh-qol@0.1.0':
-    resolution: {integrity: sha512-RVQ76A2EGSOJXA6bTkxwVngmiZV4bGMhxzZsCO3rh+Lr2F2CDMNu/bNG/S+JuU6SJHgQA+61JcqFtYbljAAoNQ==}
+  '@gitsang/dsh-qol@0.2.1':
+    resolution: {integrity: sha512-9VbURVWf/+/ggU+f6CsGOrPaEl6YdTas/9BvG4amBvH2Uef5NN8ijm0UogWYlXdE0VFL2q6TYwApJg9GDYzZFw==}
     peerDependencies:
       '@deepseek-ai/cordis': ^4.0.4
 
@@ -109,13 +105,6 @@ packages:
       '@deepseek-ai/cordis': ~4.0.4
       react: ^18.2.0
 
-  '@gitsang/dsh-statusline@0.2.0':
-    resolution: {integrity: sha512-I5/FY2OfSnW/ADMR5GMtQ84vhwzzqvO8igLt66zzXMjkPQ0iv6ORsBglk7widGz9f1htixIZ2qLaOJ9N0avYew==}
-    peerDependencies:
-      '@deepseek-ai/cordis': ~4.0.4
-      react: ^18.2.0
-      react-dom: ^18.2.0
-
   '@gitsang/dsh-statusline@0.3.0':
     resolution: {integrity: sha512-03tj3yS50qz27F9BDrv3zNsg4kA/knqTR7r4RsxPacOANXGfji1c6dgU74SQanw0QxV9HjOHwBY05juWZ9PL/g==}
     peerDependencies:
@@ -136,26 +125,6 @@ packages:
       '@deepseek-ai/dsh-tools':
         optional: true
 
-  dsh-web-mobile@3.2.0:
-    resolution: {integrity: sha512-MIapO96jg0oQfpjJsNlVan1/m1DA75s+8zLXW7z2F9lRbTus32HePOi0vckWxmy8F5VAMVffkNNYpEIvINaESw==}
-    engines: {node: '>=24.0.0'}
-    peerDependencies:
-      '@deepseek-ai/cordis': ^4.0.1
-      '@deepseek-ai/dsh-client-locale': ^0.1.0-rc.6 || >=0.1.1-rc.0 <0.2.0 || >=0.1.2-a <0.2.0 || >=0.2.0-rc.1 <0.3.0-0
-      '@deepseek-ai/dsh-client-ui-conversation': ^0.1.0-rc.6 || >=0.1.1-rc.0 <0.2.0 || >=0.1.2-a <0.2.0 || >=0.2.0-rc.1 <0.3.0-0
-      '@deepseek-ai/dsh-client-ui-layout': ^0.1.0-rc.6 || >=0.1.1-rc.0 <0.2.0 || >=0.1.2-a <0.2.0 || >=0.2.0-rc.1 <0.3.0-0
-      '@deepseek-ai/dsh-client-ui-primitives': ^0.1.0-rc.6 || >=0.1.1-rc.0 <0.2.0 || >=0.1.2-a <0.2.0 || >=0.2.0-rc.1 <0.3.0-0
-      '@deepseek-ai/dsh-client-ui-settings': ^0.1.0-rc.6 || >=0.1.1-rc.0 <0.2.0 || >=0.1.2-a <0.2.0 || >=0.2.0-rc.1 <0.3.0-0
-      '@deepseek-ai/dsh-client-ui-sidebar': ^0.1.0-rc.6 || >=0.1.1-rc.0 <0.2.0 || >=0.1.2-a <0.2.0 || >=0.2.0-rc.1 <0.3.0-0
-      '@deepseek-ai/dsh-client-ui-slots': ^0.1.0-rc.6 || >=0.1.1-rc.0 <0.2.0 || >=0.1.2-a <0.2.0 || >=0.2.0-rc.1 <0.3.0-0
-      '@deepseek-ai/dsh-session-log-export': ^0.1.0-rc.6 || >=0.1.1-rc.0 <0.2.0 || >=0.2.0-rc.1 <0.3.0-0
-      react: ^18.2.0
-    peerDependenciesMeta:
-      '@deepseek-ai/dsh-client-ui-primitives':
-        optional: true
-      '@deepseek-ai/dsh-client-ui-slots':
-        optional: true
-
 snapshots:
 
   '@deepseek-ai/dsh-cmdline@0.1.0-rc.8': {}
@@ -172,23 +141,24 @@ snapshots:
 
   '@gitsang/dsh-enter-swap@0.1.0': {}
 
-  '@gitsang/dsh-experimental-auto-review-enhance@0.1.1': {}
-
   '@gitsang/dsh-experimental-auto-review-enhance@0.1.2': {}
 
   '@gitsang/dsh-gateway@0.5.0': {}
 
+  '@gitsang/dsh-mobile@0.1.0': {}
+
   '@gitsang/dsh-no-preview-notice@0.1.0': {}
 
-  '@gitsang/dsh-qol@0.1.0':
+  '@gitsang/dsh-qol@0.2.1':
     dependencies:
       '@gitsang/dsh-enter-swap': 0.1.0
-      '@gitsang/dsh-experimental-auto-review-enhance': 0.1.1
+      '@gitsang/dsh-experimental-auto-review-enhance': 0.1.2
+      '@gitsang/dsh-mobile': 0.1.0
       '@gitsang/dsh-no-preview-notice': 0.1.0
       '@gitsang/dsh-reset-terminals': 0.1.0
       '@gitsang/dsh-session-tree': 0.1.0
       '@gitsang/dsh-sidebar-terminal-enhance': 0.1.0
-      '@gitsang/dsh-statusline': 0.2.0
+      '@gitsang/dsh-statusline': 0.3.0
     transitivePeerDependencies:
       - react
       - react-dom
@@ -199,12 +169,8 @@ snapshots:
 
   '@gitsang/dsh-sidebar-terminal-enhance@0.1.0': {}
 
-  '@gitsang/dsh-statusline@0.2.0': {}
-
   '@gitsang/dsh-statusline@0.3.0': {}
 
   commander@15.1.0: {}
 
   dsh-video-preview@https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz: {}
-
-  dsh-web-mobile@3.2.0: {}
