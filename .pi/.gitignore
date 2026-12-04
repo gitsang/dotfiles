@@ -21,6 +21,7 @@ node_modules/
 # ===== Runtime history =====
 scheduler/
 trigger/
+tasks/
 agent/checkpoints/
 agent/sessions/
 agent/install/
