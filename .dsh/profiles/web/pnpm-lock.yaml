@@ -20,6 +20,9 @@ importers:
       '@gitsang/dsh-gateway':
         specifier: ^0.5.0
         version: 0.5.0
+      '@gitsang/dsh-mobile':
+        specifier: 0.1.1
+        version: 0.1.1
       '@gitsang/dsh-qol':
         specifier: ^0.2.1
         version: 0.2.1
@@ -73,6 +76,11 @@ packages:
 
   '@gitsang/dsh-mobile@0.1.0':
     resolution: {integrity: sha512-n5MdnICadYcRYhoEkGrtRxax36+kn+uC8pms2cGuecvXJwbvlBNCBkgbe+rSKDEsjVGrz5R0GfUtZAIqNr9ffw==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.0.4
+
+  '@gitsang/dsh-mobile@0.1.1':
+    resolution: {integrity: sha512-QmDqNeWNQQT8TXLY4bLQsRtkHkhiI68Pc/YwWV0IqbC7LhV0MIP8szsw5P0Y+gSrJQkEt+2xrrD8vRTQvK/vhQ==}
     peerDependencies:
       '@deepseek-ai/cordis': ~4.0.4
 
@@ -146,6 +154,8 @@ snapshots:
   '@gitsang/dsh-gateway@0.5.0': {}
 
   '@gitsang/dsh-mobile@0.1.0': {}
+
+  '@gitsang/dsh-mobile@0.1.1': {}
 
   '@gitsang/dsh-no-preview-notice@0.1.0': {}
 

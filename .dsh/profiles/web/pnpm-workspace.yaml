@@ -16,4 +16,4 @@ minimumReleaseAgeExclude:
   - '@gitsang/dsh-sidebar-terminal-enhance@0.1.0'
   - '@gitsang/dsh-statusline@0.2.0 || 0.3.0'
   - dsh-gta6@0.1.2
-  - '@gitsang/dsh-mobile@0.1.0'
+  - '@gitsang/dsh-mobile@0.1.0 || 0.1.1'
