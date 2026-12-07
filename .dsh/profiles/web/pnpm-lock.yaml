@@ -20,6 +20,9 @@ importers:
       '@gitsang/dsh-gateway':
         specifier: ^0.5.0
         version: 0.5.0
+      '@gitsang/dsh-interactive-run':
+        specifier: link:/home/sang/src/github.com/gitsang/dsh-qol/packages/dsh-interactive-run
+        version: link:../../../src/github.com/gitsang/dsh-qol/packages/dsh-interactive-run
       '@gitsang/dsh-mobile':
         specifier: 0.1.2
         version: 0.1.2

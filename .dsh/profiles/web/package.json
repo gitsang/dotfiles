@@ -6,6 +6,7 @@
     "@gitsang/dsh-daemon": "^0.2.1",
     "@gitsang/dsh-experimental-auto-review-enhance": "^0.1.2",
     "@gitsang/dsh-gateway": "^0.5.0",
+    "@gitsang/dsh-interactive-run": "link:/home/sang/src/github.com/gitsang/dsh-qol/packages/dsh-interactive-run",
     "@gitsang/dsh-mobile": "0.1.2",
     "@gitsang/dsh-qol": "^0.2.1",
     "@gitsang/dsh-statusline": "^0.3.0",
@@ -24,7 +25,8 @@
         "@gitsang/dsh-daemon",
         "@gitsang/dsh-gateway",
         "@gitsang/dsh-qol",
-        "@gitsang/dsh-bridge"
+        "@gitsang/dsh-bridge",
+        "@gitsang/dsh-interactive-run"
       ]
     }
   }
