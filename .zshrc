@@ -92,12 +92,12 @@ netgeo_init() {
     fi
   fi
 
-  # Download geo database if missing or outdated (every 7 days)
+  # Download geo database if missing or outdated (every 31 days)
   local db_modtime need_refresh
   db_modtime=$(stat -c %Y "${geo_db}" 2> /dev/null)
   if [[ -z "${db_modtime}" ]]; then
     need_refresh=1
-  elif [[ $(( $(date +%s) - ${db_modtime} )) -gt 604800 ]]; then
+  elif [[ $(( $(date +%s) - ${db_modtime} )) -gt 2678400 ]]; then
     need_refresh=1
   fi
   if [[ ${need_refresh} -eq 1 ]]; then
