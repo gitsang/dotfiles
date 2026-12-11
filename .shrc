@@ -14,6 +14,29 @@ time_it() {
 
 # =============== source =============== #
 
+load_pi_telecom() {
+  # 同一仓库的多个 pi session 自动组队（callsign: alpha/bravo/…），共享团队简报、
+  # 文件 claim 与 @lock 资源锁。配置只有环境变量，没有配置文件。
+  #
+  # guard 档位：standard = 拦截「未重读就整文件 write」，stale edit 只警告，
+  # 撞到别人 claim 拦一次（重试放行）。这是推荐值，不会把自己卡死。
+  export PI_TELECOM_GUARD="standard"
+  # 每个 peer 每分钟最多能唤醒我几次（超出仍会送达，只是不自动起 turn）。
+  # 6 是默认值；改成 0 就是「只被动收信，永不自动唤醒」，防止 agent 互相叫醒刷 token。
+  # export PI_TELECOM_MAX_WAKES="6"
+  # claim 无编辑活动多久后过期（分钟）。编译/GPU 这类长任务建议调大。
+  # export PI_TELECOM_CLAIM_TTL_MIN="120"
+  # ask 等待答复的超时（毫秒，上限 1 小时）。
+  # export PI_TELECOM_ASK_TIMEOUT_MS="1800000"
+  #
+  # session 命名：telecom 会把 session 改名成 "📡 alpha · <任务>"（方便 /resume 区分）。
+  # 关掉：export PI_TELECOM_SESSION_NAME="off"
+  # 固定 callsign：export PI_TELECOM_CALLSIGN="alpha"
+  # 临时不参与协调：export PI_TELECOM_DISABLE="1"
+  # 换共享目录：export PI_TELECOM_DIR="$HOME/.pi/telecom"
+}
+time_it "pi-telecom" load_pi_telecom
+
 load_secret() {
   [ -f "${HOME}/.secret" ] && . "${HOME}/.secret"
 }

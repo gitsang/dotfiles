@@ -293,4 +293,3 @@ add-zsh-hook precmd set-window-title
 # =============== end =============== #
 
 fortune -s | cowsay | lolcat
-
