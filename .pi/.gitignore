@@ -2,7 +2,7 @@
 trust.json
 auth.json
 .env
-agent/settings.json
+# agent/settings.json
 
 # ===== OS / editor noise =====
 .DS_Store
