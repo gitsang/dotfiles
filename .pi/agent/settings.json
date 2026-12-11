@@ -28,7 +28,8 @@
   },
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@tintinweb/pi-tasks\",\"scope\":\"user\"}": "0.9.1",
-    "{\"source\":\"npm:@tintinweb/pi-subagents\",\"scope\":\"user\"}": "0.26.3"
+    "{\"source\":\"npm:@tintinweb/pi-subagents\",\"scope\":\"user\"}": "0.26.3",
+    "{\"source\":\"npm:@justar_96/pi-telecom\",\"scope\":\"user\"}": "0.10.0"
   },
   "radiusIntroShown": true
 }
