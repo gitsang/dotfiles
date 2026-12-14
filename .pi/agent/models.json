@@ -160,8 +160,8 @@
         {
           "id": "qwen4-35b-a3b",
           "name": "Qwen4-35B-A3B (S80)",
-          "contextWindow": 16384,
-          "maxTokens": 1024,
+          "contextWindow": 262144,
+          "maxTokens": 32768,
           "input": ["text"],
           "reasoning": false,
           "cost": {
