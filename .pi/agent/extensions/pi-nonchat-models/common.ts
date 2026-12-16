@@ -17,8 +17,22 @@
  *           "id": "…", "name": "…", "input": ["text"], "output": ["image"], "cost": { … } }
  *       ]
  *     }
+ *   },
+ *   "extendProviders": {
+ *     "<provider id>": {
+ *       "name": "…",                          // optional display name
+ *       "baseUrl": "http://host:8002",        // required; scheme, host and port (no /v1 — implementation appends the path)
+ *       "auth": { … },                         // optional; when unset, no Authorization header is sent
+ *       "models": [
+ *         { "type": "audio", "capability": "asr", "implementation": "openai-transcriptions",
+ *           "id": "SenseVoiceSmall", "name": "…" }   // optional "baseUrl" overrides the provider's
+ *       ]
+ *     }
  *   }
  * }
+ *
+ * `providers` models are exposed as pi models (classifier / image);
+ * `extendProviders` models are exposed as pi tools (see extend-models.ts).
  */
 
 import { readFileSync } from "node:fs";
@@ -72,6 +86,30 @@ export interface ProviderEntry {
 	models: ModelEntry[];
 }
 
+export interface ExtendModelEntry {
+	/** Free-form kind (e.g. "audio"); not restricted here, the implementation registry interprets it. */
+	type: string;
+	/** Optional capability tag (e.g. "asr" | "tts"); checked against the implementation when present. */
+	capability?: string;
+	/** Key into the extend-models implementation registry. */
+	implementation: string;
+	id: string;
+	name?: string;
+	/** Full base URL override for this model; when unset the provider's baseUrl is used. */
+	baseUrl?: string;
+	[key: string]: unknown;
+}
+
+/** A provider entry from the `extendProviders` section (tools instead of pi models). */
+export interface ExtendProviderEntry {
+	id: string;
+	name?: string;
+	baseUrl: string;
+	/** Optional; when unset the implementation sends no Authorization header. */
+	auth?: ProviderAuthConfig;
+	models: ExtendModelEntry[];
+}
+
 // -----------------------------------------------------------------------------
 // Credentials
 // -----------------------------------------------------------------------------
@@ -90,15 +128,21 @@ function storedKey(providerId: string): string | undefined {
 	return undefined;
 }
 
-/** Resolve an API key: env var first, then the twin provider's stored credential. */
-export function authKey(auth: ProviderAuthConfig | undefined, providerId: string): string {
+/** Resolve an API key if one is configured (env var first, then the twin provider's stored credential). Never throws. */
+export function optionalAuthKey(auth: ProviderAuthConfig | undefined, providerId: string): string | undefined {
 	const envVar = auth?.env;
 	const fromEnv = envVar ? process.env[envVar] : undefined;
 	if (fromEnv) return fromEnv;
-	const twin = auth?.storedProvider ?? providerId;
-	const fromStore = storedKey(twin);
-	if (fromStore) return fromStore;
+	return storedKey(auth?.storedProvider ?? providerId);
+}
+
+/** Resolve an API key: env var first, then the twin provider's stored credential. */
+export function authKey(auth: ProviderAuthConfig | undefined, providerId: string): string {
+	const key = optionalAuthKey(auth, providerId);
+	if (key) return key;
+	const envVar = auth?.env;
 	if (envVar) return `$${envVar}`;
+	const twin = auth?.storedProvider ?? providerId;
 	throw new Error(
 		`No API key for provider "${providerId}": set ${envVar ?? "<auth.env>"} or store a credential for "${twin}" via /login`,
 	);
@@ -112,19 +156,22 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
 }
 
-export function readProviders(configPath: string = CONFIG_PATH): ProviderEntry[] {
+function readConfigJson(configPath: string): unknown {
 	let raw: string;
 	try {
 		raw = readFileSync(configPath, "utf8");
 	} catch {
 		throw new Error(`Missing config file: ${configPath}`);
 	}
-	let parsed: unknown;
 	try {
-		parsed = JSON.parse(raw);
+		return JSON.parse(raw) as unknown;
 	} catch (error) {
 		throw new Error(`Invalid JSON in ${configPath}: ${error instanceof Error ? error.message : String(error)}`);
 	}
+}
+
+export function readProviders(configPath: string = CONFIG_PATH): ProviderEntry[] {
+	const parsed = readConfigJson(configPath);
 	const providers = isRecord(parsed) ? parsed.providers : undefined;
 	if (!isRecord(providers)) throw new Error(`${configPath} must contain a "providers" object`);
 	const entries: ProviderEntry[] = [];
@@ -144,6 +191,51 @@ export function readProviders(configPath: string = CONFIG_PATH): ProviderEntry[]
 				throw new Error(`${configPath}: provider "${id}" model "${rawModel.id}" needs an "implementation"`);
 			}
 			models.push(rawModel as unknown as ModelEntry);
+		}
+		entries.push({
+			id,
+			name: typeof rawEntry.name === "string" ? rawEntry.name : undefined,
+			baseUrl: rawEntry.baseUrl,
+			auth: isRecord(rawEntry.auth) ? (rawEntry.auth as unknown as ProviderAuthConfig) : undefined,
+			models,
+		});
+	}
+	return entries;
+}
+
+/**
+ * Read the `extendProviders` section. Unlike `providers`, model `type` is not
+ * restricted here: each model only has to name an `implementation` from the
+ * extend-models registry. A config without the section returns an empty list.
+ */
+export function readExtendProviders(configPath: string = CONFIG_PATH): ExtendProviderEntry[] {
+	const parsed = readConfigJson(configPath);
+	const providers = isRecord(parsed) ? parsed.extendProviders : undefined;
+	if (providers === undefined) return [];
+	if (!isRecord(providers)) throw new Error(`${configPath}: "extendProviders" must be an object`);
+	const entries: ExtendProviderEntry[] = [];
+	for (const [id, rawEntry] of Object.entries(providers)) {
+		if (!isRecord(rawEntry) || typeof rawEntry.baseUrl !== "string" || !Array.isArray(rawEntry.models)) {
+			throw new Error(`${configPath}: extendProviders "${id}" needs baseUrl and a models array`);
+		}
+		const models: ExtendModelEntry[] = [];
+		for (const rawModel of rawEntry.models) {
+			if (!isRecord(rawModel) || typeof rawModel.id !== "string" || !rawModel.id) {
+				throw new Error(`${configPath}: extendProviders "${id}" has a model without an "id"`);
+			}
+			if (typeof rawModel.type !== "string" || !rawModel.type) {
+				throw new Error(`${configPath}: extendProviders "${id}" model "${rawModel.id}" needs a "type"`);
+			}
+			if (typeof rawModel.implementation !== "string" || !rawModel.implementation) {
+				throw new Error(`${configPath}: extendProviders "${id}" model "${rawModel.id}" needs an "implementation"`);
+			}
+			if (rawModel.capability !== undefined && typeof rawModel.capability !== "string") {
+				throw new Error(`${configPath}: extendProviders "${id}" model "${rawModel.id}" has a non-string "capability"`);
+			}
+			if (rawModel.baseUrl !== undefined && typeof rawModel.baseUrl !== "string") {
+				throw new Error(`${configPath}: extendProviders "${id}" model "${rawModel.id}" has a non-string "baseUrl"`);
+			}
+			models.push(rawModel as unknown as ExtendModelEntry);
 		}
 		entries.push({
 			id,
@@ -200,6 +292,65 @@ export async function postJson(
 	} catch {
 		throw new Error(`Unexpected non-JSON response: ${text.slice(0, 500)}`);
 	}
+}
+
+export interface RawRequestOptions {
+	method?: string;
+	/** Do not pass Content-Type for FormData bodies (fetch sets the boundary). */
+	headers?: Record<string, string>;
+	body?: RequestInit["body"];
+	/** Abort the request after this many milliseconds (combined with `signal`). */
+	timeoutMs?: number;
+	signal?: AbortSignal;
+	fetch?: typeof fetch;
+}
+
+export interface RawResponse {
+	/** The URL actually requested, kept for error messages and tool details. */
+	url: string;
+	status: number;
+	statusText: string;
+	ok: boolean;
+	headers: Record<string, string>;
+	bytes: Buffer;
+}
+
+/**
+ * Send one request and read the whole body as bytes. Used by the extend tools,
+ * whose requests are not always JSON (multipart uploads, binary audio
+ * responses). JSON `postJson` above stays as-is for the model APIs.
+ */
+export async function requestRaw(url: string, options?: RawRequestOptions): Promise<RawResponse> {
+	const signals: AbortSignal[] = [];
+	if (options?.signal) signals.push(options.signal);
+	if (options?.timeoutMs !== undefined && options.timeoutMs > 0) signals.push(AbortSignal.timeout(options.timeoutMs));
+	const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+	const fetchImpl = options?.fetch ?? fetch;
+	let response: Response;
+	try {
+		response = await fetchImpl(url, {
+			method: options?.method ?? "GET",
+			headers: options?.headers,
+			body: options?.body,
+			signal,
+		});
+	} catch (error) {
+		const name = error instanceof Error ? error.name : "";
+		const message = error instanceof Error ? error.message : String(error);
+		if (name === "TimeoutError") {
+			throw new Error(`Request to ${url} timed out after ${options?.timeoutMs}ms`);
+		}
+		throw new Error(`Request to ${url} failed: ${message}`);
+	}
+	const bytes = Buffer.from(await response.arrayBuffer());
+	return {
+		url,
+		status: response.status,
+		statusText: response.statusText,
+		ok: response.ok,
+		headers: headersToRecord(response.headers),
+		bytes,
+	};
 }
 
 // -----------------------------------------------------------------------------
