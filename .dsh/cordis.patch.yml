@@ -20,7 +20,7 @@
         displayName: SaiGW
         apiKeyEnv: SAIGW_API_KEY
         api: openai-completions
-        baseURL: https://aigw.cn.c8g.top/v1
+        baseURL: https://aigw.cloud.c8g.top/v1
         models:
           - id: auto
             name: Auto
@@ -63,12 +63,6 @@
               high: high
               xhigh: xhigh
               max: max
-      saigw-openai:
-        displayName: SaiGW (Responses)
-        apiKeyEnv: SAIGW_API_KEY
-        api: openai-responses
-        baseURL: https://aigw.cn.c8g.top/v1
-        models:
           - id: gpt
             name: GPT
             contextWindow: 400000
@@ -82,12 +76,6 @@
               high: high
               xhigh: xhigh
               max: max
-      saigw-anthropic:
-        displayName: SaiGW (Messages)
-        apiKeyEnv: SAIGW_API_KEY
-        api: anthropic-messages
-        baseURL: https://aigw.cn.c8g.top/anthropic
-        models:
           - id: claude
             name: Claude
             contextWindow: 1000000
