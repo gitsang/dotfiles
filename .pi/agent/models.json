@@ -13,6 +13,14 @@
           "reasoning": true
         },
         {
+          "id": "fast",
+          "name": "Fast",
+          "contextWindow": 1000000,
+          "maxTokens": 128000,
+          "input": ["text", "image"],
+          "reasoning": true
+        },
+        {
           "id": "claude",
           "name": "Claude",
           "contextWindow": 1048576,
