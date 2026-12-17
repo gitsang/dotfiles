@@ -76,6 +76,7 @@ const SIDEBAR_DEFAULTS = {
 	enabled: true,
 	width: 34,
 	allSessions: true,
+	allWindows: true,
 	exitWhenEmptySeconds: 600,
 };
 
@@ -219,6 +220,7 @@ interface FakeCtxOptions {
 	sessionName?: string;
 	branch?: unknown[];
 	contextUsage?: ContextUsageImpl;
+	projectTrusted?: boolean;
 }
 
 function createFakeCtx(options: FakeCtxOptions = {}): {
@@ -250,7 +252,7 @@ function createFakeCtx(options: FakeCtxOptions = {}): {
 				statusCalls.push([key, value]);
 			},
 		},
-		isProjectTrusted: () => false,
+		isProjectTrusted: () => options.projectTrusted ?? false,
 	};
 	// getContextUsage stays absent unless a test installs one, so unrelated tests
 	// keep their historical record shape.
@@ -292,6 +294,12 @@ function writeEnvConfig(agentDir: string, config: unknown): void {
 	writeFileSync(join(agentDir, "pi-status.json"), `${JSON.stringify(config)}\n`, "utf8");
 }
 
+// Highest-precedence config layer: only read when the project is trusted.
+function writeProjectConfig(cwd: string, config: unknown): void {
+	mkdirSync(join(cwd, ".pi"), { recursive: true });
+	writeFileSync(join(cwd, ".pi", "pi-status.json"), `${JSON.stringify(config)}\n`, "utf8");
+}
+
 function recordPath(storeDir: string): string {
 	return join(storeDir, `${process.pid}.json`);
 }
@@ -311,6 +319,8 @@ interface SavedEnv {
 	TMUX: string | undefined;
 	TMUX_PANE: string | undefined;
 	PI_STATUS_TEST_AGENT_DIR: string | undefined;
+	PATH: string | undefined;
+	FAKE_TMUX_LOG: string | undefined;
 }
 
 function saveEnv(): SavedEnv {
@@ -318,12 +328,22 @@ function saveEnv(): SavedEnv {
 		TMUX: process.env.TMUX,
 		TMUX_PANE: process.env.TMUX_PANE,
 		PI_STATUS_TEST_AGENT_DIR: process.env.PI_STATUS_TEST_AGENT_DIR,
+		PATH: process.env.PATH,
+		FAKE_TMUX_LOG: process.env.FAKE_TMUX_LOG,
 	};
 }
 
 function restoreEnv(saved: SavedEnv): void {
 	const values: Record<keyof SavedEnv, string | undefined> = saved;
-	for (const key of ["TMUX", "TMUX_PANE", "PI_STATUS_TEST_AGENT_DIR"] as const) {
+	for (
+		const key of [
+			"TMUX",
+			"TMUX_PANE",
+			"PI_STATUS_TEST_AGENT_DIR",
+			"PATH",
+			"FAKE_TMUX_LOG",
+		] as const
+	) {
 		const value = values[key];
 		if (value === undefined) delete process.env[key];
 		else process.env[key] = value;
@@ -376,6 +396,59 @@ function gitInit(dir: string): boolean {
 	mkdirSync(dir, { recursive: true });
 	const result = spawnSync("git", ["init", "-q", dir], { encoding: "utf8" });
 	return result.status === 0;
+}
+
+interface FakeTmux {
+	logPath: string;
+	calls(): string[][];
+	commands(name: string): string[][];
+	clear(): void;
+}
+
+// Shadow `tmux` on PATH with a recording shim so wiring tests can assert the
+// exact argv the extension hands tmux without a real tmux server. The shim never
+// executes run-shell commands, so no daemon is actually spawned. Call it after
+// createHarness: its teardown restores PATH, FAKE_TMUX_LOG, TMUX and TMUX_PANE.
+function installFakeTmux(root: string): FakeTmux {
+	const binDir = join(root, "bin");
+	mkdirSync(binDir, { recursive: true });
+	const logPath = join(root, "tmux.log");
+	writeFileSync(logPath, "", "utf8");
+	const scriptPath = join(binDir, "tmux");
+	const script = [
+		"#!/bin/sh",
+		"if [ -n \"$FAKE_TMUX_LOG\" ]; then",
+		"\t{ printf 'CALL'; for arg in \"$@\"; do printf '\\t%s' \"$arg\"; done; printf '\\n'; } >> \"$FAKE_TMUX_LOG\"",
+		"fi",
+		"case \"$1\" in",
+		"\tdisplay-message) printf '%s\\n' '@3' ;;",
+		"\tsplit-window) printf '%s\\n' '%9' ;;",
+		"esac",
+		"exit 0",
+		"",
+	].join("\n");
+	writeFileSync(scriptPath, script, { mode: 0o755 });
+	process.env.PATH = `${binDir}:${process.env.PATH ?? ""}`;
+	process.env.FAKE_TMUX_LOG = logPath;
+	process.env.TMUX = "/tmp/tmux-1000/default,42,0";
+	process.env.TMUX_PANE = "%1";
+	const read = (): string[][] => {
+		const raw = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+		return raw
+			.split("\n")
+			.filter((line) => line.length > 0)
+			.map((line) => line.split("\t").slice(1));
+	};
+	return {
+		logPath,
+		calls: read,
+		commands(name: string): string[][] {
+			return read().filter((args) => args[0] === name);
+		},
+		clear(): void {
+			writeFileSync(logPath, "", "utf8");
+		},
+	};
 }
 
 function subagentsOf(record: Record<string, unknown>): Array<Record<string, unknown>> {
@@ -459,10 +532,21 @@ test("resolveConfig clamps sidebar width and exitWhenEmptySeconds and falls back
 			sidebar: {
 				enabled: "yes" as unknown as boolean,
 				allSessions: 1 as unknown as boolean,
+				allWindows: 0 as unknown as boolean,
 			},
 		},
 	});
 	assert.deepEqual(resolved.tmux.sidebar, SIDEBAR_DEFAULTS);
+
+	const allWindows = (value: unknown): boolean =>
+		resolveConfig({ tmux: { sidebar: { allWindows: value as boolean } } }).tmux.sidebar
+			.allWindows;
+	assert.equal(allWindows(false), false);
+	assert.equal(allWindows(true), true);
+	assert.equal(allWindows("yes"), true);
+	assert.equal(allWindows(0), true);
+	assert.equal(allWindows(null), true);
+	assert.equal(allWindows(undefined), true);
 });
 
 test("mergeConfig deep-merges tmux.sidebar across layers", { skip: noHooks }, () => {
@@ -477,6 +561,22 @@ test("mergeConfig deep-merges tmux.sidebar across layers", { skip: noHooks }, ()
 		enabled: false,
 		width: 40,
 		allSessions: true,
+		allWindows: true,
+		exitWhenEmptySeconds: 600,
+	});
+
+	const allWindowsOff = mergeConfig(
+		{ tmux: { sidebar: { width: 40 } } },
+		{ tmux: { sidebar: { allWindows: false } } },
+	);
+	const resolvedOff = resolveConfig(allWindowsOff).tmux.sidebar;
+	assert.equal(resolvedOff.allWindows, false);
+	assert.equal(resolvedOff.width, 40);
+	assert.deepEqual(resolvedOff, {
+		enabled: true,
+		width: 40,
+		allSessions: true,
+		allWindows: false,
 		exitWhenEmptySeconds: 600,
 	});
 });
@@ -815,6 +915,11 @@ test("/pi-status sidebar subcommands without tmux", { skip: noHooks }, async (t)
 		message: "pi-status: sidebar unavailable (not in tmux or disabled)",
 		level: "warning",
 	});
+	await pi.runCommand("sidebar all", ctx);
+	assert.deepEqual(last(), {
+		message: "pi-status: sidebar unavailable (not in tmux or disabled)",
+		level: "warning",
+	});
 	await pi.runCommand("sidebar off", ctx);
 	assert.deepEqual(last(), {
 		message: "pi-status: sidebar disabled (pane left running)",
@@ -827,9 +932,209 @@ test("/pi-status sidebar subcommands without tmux", { skip: noHooks }, async (t)
 	});
 	await pi.runCommand("sidebar bogus", ctx);
 	assert.deepEqual(last(), {
-		message: "usage: /pi-status sidebar [on|off|ensure|toggle]",
+		message: "usage: /pi-status sidebar [on|off|ensure|all|toggle]",
 		level: "warning",
 	});
+});
+
+test("session_start with allWindows default spawns the ensure-all daemon via run-shell -b", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-allwin" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	const shell = shells[0] ?? [];
+	assert.equal(shell.length, 3);
+	assert.equal(shell[1], "-b");
+	assert.equal(shell.includes("-t"), false);
+	const command = shell[2] ?? "";
+	assert.equal(command.startsWith(process.execPath), true, command);
+	assert.equal(command.startsWith("node "), false, command);
+	assert.equal(command.includes("TMUX_PANE="), false, command);
+	assert.equal(command.includes(join(EXT_DIR, "sidebar-cli.ts")), true, command);
+	assert.equal(command.includes(" ensure-all "), true, command);
+	assert.equal(command.includes(`--store ${harness.storeDir}`), true, command);
+	assert.equal(command.includes("--width 34"), true, command);
+	assert.equal(command.includes("--all-windows"), true, command);
+	assert.equal(command.includes("--session"), false, command);
+	assert.equal(command.includes("--exit-when-empty 600"), true, command);
+	// ensureAll never touches panes directly; the daemon does.
+	assert.equal(tmux.commands("list-panes").length, 0);
+	assert.equal(tmux.commands("split-window").length, 0);
+	assert.equal(tmux.commands("set-option").length, 0);
+});
+
+test("session_start keeps ensure() when allWindows is false", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	writeProjectConfig(harness.root, { tmux: { sidebar: { allWindows: false } } });
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-allwin-off",
+		projectTrusted: true,
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const lists = tmux.commands("list-panes");
+	assert.equal(lists.length, 1);
+	assert.equal(lists[0]?.[0], "list-panes");
+	const splits = tmux.commands("split-window");
+	assert.equal(splits.length, 1);
+	const split = splits[0] ?? [];
+	const watchCommand = split[split.length - 1] ?? "";
+	assert.equal(watchCommand.includes(join(EXT_DIR, "sidebar-cli.ts")), true, watchCommand);
+	assert.equal(watchCommand.includes(" watch "), true, watchCommand);
+	assert.equal(watchCommand.includes(`--store ${harness.storeDir}`), true, watchCommand);
+	assert.equal(watchCommand.includes("--all-sessions"), true, watchCommand);
+	assert.equal(tmux.commands("run-shell").length, 0);
+});
+
+test("session_start passes --session to ensure-all when allSessions is false", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	writeProjectConfig(harness.root, { tmux: { sidebar: { allSessions: false } } });
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-allwin-session",
+		projectTrusted: true,
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	const shell = shells[0] ?? [];
+	assert.equal(shell.length, 3);
+	assert.equal(shell[1], "-b");
+	assert.equal(shell.includes("-t"), false);
+	const command = shell[2] ?? "";
+	// run-shell does not export TMUX_PANE, so session mode prefixes it for the child.
+	assert.equal(command.startsWith("TMUX_PANE=%1 "), true, command);
+	assert.equal(command.includes(" ensure-all "), true, command);
+	assert.equal(command.includes("--session"), true, command);
+	assert.equal(command.includes("--all-windows"), false, command);
+	assert.equal(command.includes("--all-sessions"), false, command);
+	assert.equal(command.includes("--exit-when-empty 600"), true, command);
+	assert.equal(tmux.commands("split-window").length, 0);
+});
+
+test("/pi-status sidebar all spawns ensure-all and is safe to repeat", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd: harness.root, sessionId: "sess-all-cmd" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	const started = tmux.commands("run-shell");
+	assert.equal(started.length, 1);
+	tmux.clear();
+
+	await pi.runCommand("sidebar all", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-status: sidebar ensure-all started",
+		level: "info",
+	});
+	const first = tmux.commands("run-shell");
+	assert.equal(first.length, 1);
+	assert.deepEqual(first[0], started[0]);
+	assert.equal(first[0]?.length, 3);
+	assert.equal(first[0]?.[1], "-b");
+	assert.equal(first[0]?.includes("-t"), false);
+	assert.equal((first[0]?.[2] ?? "").includes("TMUX_PANE="), false);
+	assert.equal(tmux.commands("split-window").length, 0);
+
+	await pi.runCommand("sidebar all", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-status: sidebar ensure-all started",
+		level: "info",
+	});
+	const both = tmux.commands("run-shell");
+	assert.equal(both.length, 2);
+	assert.deepEqual(both[0], both[1]);
+	assert.equal(both[0]?.length, 3);
+	const command = both[0]?.[2] ?? "";
+	assert.equal(command.includes("TMUX_PANE="), false, command);
+	assert.equal(command.includes(" ensure-all "), true, command);
+	assert.equal(command.includes(`--store ${harness.storeDir}`), true, command);
+	assert.equal(tmux.commands("list-panes").length, 0);
+});
+
+test("/pi-status sidebar all works when allWindows is false", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	writeProjectConfig(harness.root, { tmux: { sidebar: { allWindows: false } } });
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-all-cmd-off",
+		projectTrusted: true,
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.equal(tmux.commands("run-shell").length, 0);
+	tmux.clear();
+
+	await pi.runCommand("sidebar all", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-status: sidebar ensure-all started",
+		level: "info",
+	});
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	assert.equal(shells[0]?.length, 3);
+	assert.equal(shells[0]?.[1], "-b");
+	assert.equal(shells[0]?.includes("-t"), false);
+	const command = shells[0]?.[2] ?? "";
+	assert.equal(command.includes("TMUX_PANE="), false, command);
+	assert.equal(command.includes(" ensure-all "), true, command);
+	assert.equal(command.includes("--exit-when-empty 600"), true, command);
+});
+
+test("/pi-status sidebar all exports TMUX_PANE when allSessions is false", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	writeProjectConfig(harness.root, { tmux: { sidebar: { allSessions: false } } });
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-all-cmd-session",
+		projectTrusted: true,
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	tmux.clear();
+
+	await pi.runCommand("sidebar all", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-status: sidebar ensure-all started",
+		level: "info",
+	});
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	const shell = shells[0] ?? [];
+	assert.equal(shell.length, 3);
+	assert.equal(shell[1], "-b");
+	assert.equal(shell.includes("-t"), false);
+	const command = shell[2] ?? "";
+	assert.equal(command.startsWith("TMUX_PANE=%1 "), true, command);
+	assert.equal(command.includes(" ensure-all "), true, command);
+	assert.equal(command.includes("--session"), true, command);
+	assert.equal(command.includes("--all-windows"), false, command);
+	assert.equal(command.includes("--exit-when-empty 600"), true, command);
+	assert.equal(tmux.commands("split-window").length, 0);
 });
 
 test("non-TUI /pi-status commands refuse to mutate state", { skip: noHooks }, async (t) => {

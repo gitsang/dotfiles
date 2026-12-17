@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildWatchCommand, main, parseArgs, shellQuote } from "./sidebar-cli.ts";
+import {
+	acquireEnsureAllLock,
+	buildWatchCommand,
+	ensureAllLockPath,
+	ensureAllServerId,
+	ensureAllTick,
+	main,
+	parseArgs,
+	shellQuote,
+} from "./sidebar-cli.ts";
 import type { CliIO, CliStdin } from "./sidebar-cli.ts";
 
 const cliPath = join(dirname(fileURLToPath(import.meta.url)), "sidebar-cli.ts");
@@ -213,6 +222,80 @@ function paneWidthResponder(widthOutput: string): (args: string[]) => string {
 		if (args[0] === "display-message" && args[4] === "#{pane_width}") return widthOutput;
 		return "";
 	};
+}
+
+function ensureAllResponder(
+	windows: { all?: string; current?: string } = {},
+	panes: Record<string, string> = {},
+	splits: Record<string, string> = {},
+): (args: string[]) => string {
+	return (args) => {
+		const command = args[0] ?? "";
+		switch (command) {
+			case "list-windows":
+				if (args[1] === "-a") return windows.all ?? "";
+				return windows.current ?? "";
+			case "list-panes":
+				return panes[args[2] ?? ""] ?? "";
+			case "split-window":
+				return splits[args[2] ?? ""] ?? "";
+			default:
+				return "";
+		}
+	};
+}
+
+interface EnsureAllHarness {
+	fake: FakeRunner;
+	out: ReturnType<typeof capture>;
+	err: ReturnType<typeof capture>;
+	promise: Promise<number>;
+	settled: () => boolean;
+	finish: () => Promise<number>;
+}
+
+interface EnsureAllLoopOptions {
+	env?: NodeJS.ProcessEnv;
+	run?: (args: string[]) => string;
+	cwd?: string;
+}
+
+async function withEnsureAllLoop(
+	argv: string[],
+	options: EnsureAllLoopOptions,
+	body: (harness: EnsureAllHarness) => Promise<void> | void,
+): Promise<void> {
+	const out = capture();
+	const err = capture();
+	const fake = scriptedRun(options.run ?? (() => ""));
+	let settled = false;
+	const promise = main(argv, {
+		env: options.env ?? {},
+		run: fake.run,
+		stdout: out.stream,
+		stderr: err.stream,
+		...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+	}).then((code) => {
+		settled = true;
+		return code;
+	});
+	const harness: EnsureAllHarness = {
+		fake,
+		out,
+		err,
+		promise,
+		settled: () => settled,
+		finish: async () => {
+			process.emit("SIGINT");
+			return await promise;
+		},
+	};
+	try {
+		await body(harness);
+	} finally {
+		process.emit("SIGINT");
+		await promise.catch(() => 0);
+	}
 }
 
 async function runMain(
@@ -1708,5 +1791,749 @@ test("direct invocation runs the CLI and exits 0 for watch --once", async () => 
 		);
 		assert.equal(result.status, 0);
 		assert.match(result.stdout, /Pi agents · 1/);
+	});
+});
+
+test("parseArgs handles ensure-all window scope flags", () => {
+	const optionsOf = (argv: string[]) => {
+		const parsed = parseArgs(argv);
+		if (!("options" in parsed)) throw new Error(`expected options for ${argv.join(" ")}`);
+		return parsed.options;
+	};
+
+	const defaults = optionsOf(["ensure-all"]);
+	assert.equal(defaults.command, "ensure-all");
+	assert.equal(defaults.windowScope, "all");
+	assert.equal(defaults.allSessions, true);
+	assert.equal(defaults.intervalMs, 1000);
+	assert.equal(defaults.width, 34);
+
+	const currentSession = optionsOf(["ensure-all", "--current-session"]);
+	assert.equal(currentSession.windowScope, "current");
+	assert.equal(currentSession.allSessions, true);
+
+	const session = optionsOf(["ensure-all", "--session"]);
+	assert.equal(session.windowScope, "current");
+	assert.equal(session.allSessions, false);
+
+	const allSessions = optionsOf(["ensure-all", "--all-sessions"]);
+	assert.equal(allSessions.windowScope, "all");
+	assert.equal(allSessions.allSessions, true);
+
+	const lastWins: Array<[string[], string, boolean]> = [
+		[["ensure-all", "--current-session", "--all-windows"], "all", true],
+		[["ensure-all", "--all-windows", "--current-session"], "current", true],
+		[["ensure-all", "--session", "--all-sessions"], "all", true],
+		[["ensure-all", "--all-sessions", "--session"], "current", false],
+	];
+	for (const [argv, windowScope, allSessionsFlag] of lastWins) {
+		const parsed = optionsOf(argv);
+		assert.equal(parsed.windowScope, windowScope, argv.join(" "));
+		assert.equal(parsed.allSessions, allSessionsFlag, argv.join(" "));
+	}
+
+	for (const argv of [["ensure-all", "--all-windows=1"], ["ensure-all", "--current-session=x"]]) {
+		const parsed = parseArgs(argv);
+		assert.ok("error" in parsed, argv.join(" "));
+		if ("error" in parsed) assert.match(parsed.error, /does not take a value/);
+	}
+});
+
+test("ensure-all is listed in the usage/help text", async () => {
+	const result = await runMain(["--help"], { env: {} });
+	assert.equal(result.code, 0);
+	assert.match(result.stderr, /ensure-all/);
+	assert.match(result.stderr, /--current-session/);
+	assert.equal(result.stdout, "");
+});
+
+test("ensureAllTick creates a pane in each window without one and skips windows that already have @pi_sidebar=1", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n@2\n@3\n" },
+		{ "@1": "%1\t\n", "@2": "%2\t\n%3\t1\n", "@3": "%4\t\n" },
+		{ "@1": "%10\n", "@3": "%11\n" },
+	));
+	const result = ensureAllTick({
+		env: { TMUX: TMUX_ENV },
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.created, ["%10", "%11"]);
+	assert.deepEqual(result.targets, ["@1", "@2", "@3"]);
+	assert.deepEqual(fake.calls[0], ["list-windows", "-a", "-F", "#{window_id}"]);
+	const splits = fake.calls.filter((call) => call[0] === "split-window");
+	assert.equal(splits.length, 2);
+	const split1 = splits[0] ?? [];
+	assert.equal(split1.length, 13);
+	assert.deepEqual(split1.slice(0, 12), [
+		"split-window",
+		"-t",
+		"@1",
+		"-hbf",
+		"-l",
+		"34",
+		"-d",
+		"-P",
+		"-F",
+		"#{pane_id}",
+		"-c",
+		"/work",
+	]);
+	assert.equal(
+		split1[12],
+		buildWatchCommand({
+			entryScript: cliPath,
+			store: "/tmp/store",
+			allSessions: true,
+			exitWhenEmptySeconds: 0,
+			color: true,
+		}),
+	);
+	assert.equal(splits[1]?.[2], "@3");
+	assert.deepEqual(fake.calls.filter((call) => call[0] === "set-option"), [
+		["set-option", "-p", "-t", "%10", "@pi_sidebar", "1"],
+		["set-option", "-p", "-t", "%11", "@pi_sidebar", "1"],
+	]);
+	assert.equal(
+		fake.calls.some(
+			(call) =>
+				(call[0] === "split-window" || call[0] === "set-option") && call[2] === "@2",
+		),
+		false,
+	);
+	assert.equal(fake.calls.filter((call) => call[0] === "list-panes" && call[2] === "@2").length, 1);
+});
+
+test("ensureAllTick dedupes duplicate window ids and ignores blank lines", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n\n@2\n@1\n  @2  \n" },
+		{ "@1": "%1\t\n", "@2": "%2\t1\n" },
+		{ "@1": "%10\n" },
+	));
+	const result = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.targets, ["@1", "@2"]);
+	assert.deepEqual(result.created, ["%10"]);
+	assert.equal(fake.calls.filter((call) => call[0] === "split-window").length, 1);
+});
+
+test("ensureAllTick forwards store/width/allSessions/exit-when-empty/color into the created pane's watch command", () => {
+	const store = "/tmp/store dir/it's";
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n" },
+		{ "@1": "%1\t\n" },
+		{ "@1": "%10\n" },
+	));
+	const result = ensureAllTick({
+		store,
+		width: 40,
+		allSessions: false,
+		exitWhenEmptySeconds: 600,
+	}, fake.run, "/work/project");
+	assert.deepEqual(result.created, ["%10"]);
+	const split = fake.calls.find((call) => call[0] === "split-window") ?? [];
+	assert.equal(split.length, 13);
+	assert.equal(split[5], "40");
+	assert.equal(split[11], "/work/project");
+	const command = split[12] ?? "";
+	assert.equal(
+		command,
+		buildWatchCommand({
+			entryScript: cliPath,
+			store,
+			allSessions: false,
+			exitWhenEmptySeconds: 600,
+			color: true,
+		}),
+	);
+	assert.ok(command.endsWith(" --color"));
+	assert.ok(command.includes(shellQuote(store)));
+});
+
+test("ensureAllTick never calls split-window when list-panes fails or returns empty output", () => {
+	const empty = scriptedRun(ensureAllResponder(
+		{ all: "@1\n@2\n" },
+		{ "@1": "", "@2": "\t\n" },
+		{ "@1": "%10\n", "@2": "%11\n" },
+	));
+	const emptyResult = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, empty.run, "/work");
+	assert.deepEqual(emptyResult.created, []);
+	assert.deepEqual(emptyResult.targets, ["@1", "@2"]);
+	assert.equal(empty.calls.filter((call) => call[0] === "split-window").length, 0);
+	assert.equal(empty.calls.filter((call) => call[0] === "set-option").length, 0);
+
+	const throwing = scriptedRun((args) => {
+		if (args[0] === "list-windows") return "@1\n";
+		if (args[0] === "list-panes") throw new Error("tmux failed");
+		return "%10\n";
+	});
+	const throwingResult = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, throwing.run, "/work");
+	assert.deepEqual(throwingResult.created, []);
+	assert.equal(throwing.calls.some((call) => call[0] === "split-window"), false);
+});
+
+test("ensureAllTick skips a failed split without blocking other windows", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n@2\n" },
+		{ "@1": "%1\t\n", "@2": "%2\t\n" },
+		{ "@1": "", "@2": "%11\n" },
+	));
+	const result = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.created, ["%11"]);
+	assert.deepEqual(fake.calls.filter((call) => call[0] === "set-option"), [
+		["set-option", "-p", "-t", "%11", "@pi_sidebar", "1"],
+	]);
+});
+
+test("ensureAllTick returns targets null when list-windows fails", () => {
+	const empty = scriptedRun(ensureAllResponder(
+		{ all: "" },
+		{ "@1": "%1\t\n" },
+		{ "@1": "%10\n" },
+	));
+	const emptyResult = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, empty.run, "/work");
+	assert.deepEqual(emptyResult, { created: [], targets: null });
+	assert.deepEqual(empty.calls, [["list-windows", "-a", "-F", "#{window_id}"]]);
+
+	const throwing = scriptedRun((args) => {
+		if (args[0] === "list-windows") throw new Error("no server");
+		return "%1\t\n";
+	});
+	const throwingResult = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, throwing.run, "/work");
+	assert.deepEqual(throwingResult, { created: [], targets: null });
+	assert.equal(throwing.calls.length, 1);
+});
+
+test("ensureAllTick targets the current session via list-windows -t <TMUX_PANE>", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n", current: "@7\n" },
+		{ "@1": "%1\t\n", "@7": "%7\t\n" },
+		{ "@1": "%10\n", "@7": "%17\n" },
+	));
+	const current = ensureAllTick({
+		env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+		windowScope: "current",
+	}, fake.run, "/work");
+	assert.deepEqual(current.targets, ["@7"]);
+	assert.deepEqual(current.created, ["%17"]);
+	assert.deepEqual(fake.calls[0], ["list-windows", "-t", "%2", "-F", "#{window_id}"]);
+
+	const allFake = scriptedRun(ensureAllResponder({ all: "@1\n" }, { "@1": "%1\t1\n" }));
+	const all = ensureAllTick({
+		env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, allFake.run, "/work");
+	assert.deepEqual(all.targets, ["@1"]);
+	assert.deepEqual(allFake.calls[0], ["list-windows", "-a", "-F", "#{window_id}"]);
+
+	const noPane = scriptedRun(ensureAllResponder({ all: "@1\n" }));
+	const noPaneResult = ensureAllTick({
+		env: {},
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+		windowScope: "current",
+	}, noPane.run, "/work");
+	assert.deepEqual(noPaneResult, { created: [], targets: null });
+	assert.equal(noPane.calls.length, 0);
+});
+
+test("ensureAllServerId hashes the tmux server id and falls back to default", () => {
+	assert.equal(ensureAllServerId({}), "default");
+	assert.equal(ensureAllServerId({ TMUX: "" }), "default");
+	assert.equal(ensureAllServerId({ TMUX: TMUX_ENV }), TMUX_SERVER);
+	assert.match(ensureAllLockPath("/tmp/store", "default"), /sidebar-ensure-all-[0-9a-f]{12}\.lock$/);
+	assert.match(ensureAllLockPath("/tmp/store", TMUX_SERVER), /sidebar-ensure-all-[0-9a-f]{12}\.lock$/);
+	assert.notEqual(
+		ensureAllLockPath("/tmp/store", "default"),
+		ensureAllLockPath("/tmp/store", TMUX_SERVER),
+	);
+});
+
+test("acquireEnsureAllLock creates an exclusive lock, refuses a live holder, replaces stale locks and releases safely", async () => {
+	await withTempStore(async (root) => {
+		const dir = join(root, "store");
+		const path = ensureAllLockPath(dir, TMUX_SERVER);
+		const lock = acquireEnsureAllLock(dir, TMUX_SERVER, { pid: 4242, alive: () => true });
+		assert.ok(lock);
+		if (!lock) return;
+		assert.equal(lock.path, path);
+		assert.equal(readFileSync(path, "utf8"), "4242\n");
+		assert.equal(statSync(path).mode & 0o077, 0);
+
+		assert.equal(acquireEnsureAllLock(dir, TMUX_SERVER, { pid: 4242, alive: () => true }), null);
+		assert.equal(acquireEnsureAllLock(dir, TMUX_SERVER, { pid: 5555, alive: () => true }), null);
+		assert.equal(readFileSync(path, "utf8"), "4242\n");
+
+		const stale = acquireEnsureAllLock(dir, TMUX_SERVER, { pid: 5555, alive: () => false });
+		assert.ok(stale);
+		assert.equal(readFileSync(path, "utf8"), "5555\n");
+		assert.equal(statSync(path).mode & 0o077, 0);
+
+		// The old holder's release must not delete the successor's lock.
+		lock.release();
+		assert.equal(readFileSync(path, "utf8"), "5555\n");
+		stale?.release();
+		assert.equal(existsSync(path), false);
+
+		const again = acquireEnsureAllLock(dir, TMUX_SERVER, { pid: 7777, alive: () => false });
+		assert.ok(again);
+		assert.equal(readFileSync(path, "utf8"), "7777\n");
+		again?.release();
+		assert.equal(existsSync(path), false);
+	});
+});
+
+test("acquireEnsureAllLock replaces malformed and dead-pid lock files", async () => {
+	await withTempStore(async (root) => {
+		const dir = join(root, "store");
+		const path = ensureAllLockPath(dir, "default");
+		mkdirSync(dir, { recursive: true });
+		for (const content of ["", "\n", "garbage\n", "not-a-pid\n", "0\n", "-5\n", "12.5\n", `${DEAD_PID}\n`]) {
+			writeFileSync(path, content, "utf8");
+			const lock = acquireEnsureAllLock(dir, "default", {
+				pid: 4321,
+				alive: (pid) => pid !== DEAD_PID,
+			});
+			assert.ok(lock, JSON.stringify(content));
+			assert.equal(readFileSync(path, "utf8"), "4321\n", JSON.stringify(content));
+			assert.equal(statSync(path).mode & 0o077, 0);
+			lock?.release();
+			assert.equal(existsSync(path), false, JSON.stringify(content));
+		}
+	});
+});
+
+test("ensure-all loop creates one pane per window, stays idempotent, and removes the lock on SIGINT", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
+		let splitCount = 0;
+		const run = (args: string[]): string => {
+			const command = args[0] ?? "";
+			if (command === "list-windows") return "@1\n@2\n";
+			if (command === "list-panes") {
+				const windowId = args[2] ?? "";
+				if (windowId === "@1") return splitCount === 0 ? "%1\t\n" : "%1\t\n%10\t1\n";
+				if (windowId === "@2") return "%2\t1\n";
+				return "";
+			}
+			if (command === "split-window") {
+				splitCount += 1;
+				return "%10\n";
+			}
+			return "";
+		};
+		const sigintBaseline = process.listenerCount("SIGINT");
+		const sigtermBaseline = process.listenerCount("SIGTERM");
+		await withEnsureAllLoop(
+			["ensure-all", "--store", store, "--interval-ms", "50"],
+			{ env: { TMUX: TMUX_ENV }, run },
+			async (harness) => {
+				await waitFor(() => harness.fake.calls.some((call) => call[0] === "split-window"));
+				assert.equal(harness.fake.calls.filter((call) => call[0] === "split-window").length, 1);
+				assert.equal(process.listenerCount("SIGINT"), sigintBaseline + 1);
+				assert.equal(process.listenerCount("SIGTERM"), sigtermBaseline + 1);
+				assert.equal(existsSync(lockPath), true);
+				assert.equal(readFileSync(lockPath, "utf8"), `${process.pid}\n`);
+				await new Promise((resolveWait) => setTimeout(resolveWait, 150));
+				assert.equal(harness.fake.calls.filter((call) => call[0] === "split-window").length, 1);
+				assert.equal(harness.fake.calls.filter((call) => call[0] === "list-windows").length >= 2, true);
+				const code = await harness.finish();
+				assert.equal(code, 0);
+				assert.equal(harness.out.text(), "");
+				assert.equal(harness.err.text(), "");
+				assert.equal(existsSync(lockPath), false);
+				assert.equal(process.listenerCount("SIGINT"), sigintBaseline);
+				assert.equal(process.listenerCount("SIGTERM"), sigtermBaseline);
+			},
+		);
+	});
+});
+
+test("ensure-all exits 0 on SIGTERM and removes the lock", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
+		const run = (args: string[]): string => {
+			if (args[0] === "list-windows") return "@1\n";
+			if (args[0] === "list-panes") return "%1\t1\n";
+			return "";
+		};
+		const fake = scriptedRun(run);
+		const out = capture();
+		const err = capture();
+		const promise = main(["ensure-all", "--store", store, "--interval-ms", "50"], {
+			env: { TMUX: TMUX_ENV },
+			run: fake.run,
+			stdout: out.stream,
+			stderr: err.stream,
+		});
+		try {
+			await waitFor(() => existsSync(lockPath) && fake.calls.some((call) => call[0] === "list-windows"));
+			process.emit("SIGTERM");
+			assert.equal(await promise, 0);
+			assert.equal(existsSync(lockPath), false);
+			assert.equal(out.text(), "");
+			assert.equal(err.text(), "");
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("ensure-all is a singleton: a live lock pid makes the second daemon exit 0 with no tmux calls", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		mkdirSync(store, { recursive: true });
+		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
+		for (const pid of [process.pid, process.ppid]) {
+			writeFileSync(lockPath, `${pid}\n`, "utf8");
+			const fake = scriptedRun(() => "@1\n");
+			const result = await runMain(["ensure-all", "--store", store], {
+				env: { TMUX: TMUX_ENV },
+				run: fake.run,
+			});
+			assert.equal(result.code, 0);
+			assert.equal(result.stdout, "");
+			assert.equal(result.stderr, "");
+			assert.equal(fake.calls.length, 0);
+			assert.equal(readFileSync(lockPath, "utf8"), `${pid}\n`);
+		}
+	});
+});
+
+test("ensure-all refuses a second daemon in the same process while the first is running", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
+		const run = (args: string[]): string => {
+			if (args[0] === "list-windows") return "@1\n";
+			if (args[0] === "list-panes") return "%1\t1\n";
+			return "";
+		};
+		await withEnsureAllLoop(
+			["ensure-all", "--store", store, "--interval-ms", "50"],
+			{ env: { TMUX: TMUX_ENV }, run },
+			async (harness) => {
+				await waitFor(() => harness.fake.calls.some((call) => call[0] === "list-windows"));
+				const secondFake = scriptedRun(() => "@1\n");
+				const second = await runMain(["ensure-all", "--store", store], {
+					env: { TMUX: TMUX_ENV },
+					run: secondFake.run,
+				});
+				assert.equal(second.code, 0);
+				assert.equal(second.stdout, "");
+				assert.equal(second.stderr, "");
+				assert.equal(secondFake.calls.length, 0);
+				assert.equal(readFileSync(lockPath, "utf8"), `${process.pid}\n`);
+				const code = await harness.finish();
+				assert.equal(code, 0);
+				assert.equal(existsSync(lockPath), false);
+			},
+		);
+	});
+});
+
+test("ensure-all replaces a stale or malformed lock and removes it on exit", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		mkdirSync(store, { recursive: true });
+		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
+		for (const content of [`${DEAD_PID}\n`, "not-a-pid\n", ""]) {
+			writeFileSync(lockPath, content, "utf8");
+			const observed: string[] = [];
+			const run = (args: string[]): string => {
+				if (args[0] === "list-windows") {
+					observed.push(existsSync(lockPath) ? readFileSync(lockPath, "utf8") : "");
+					return "@1\n";
+				}
+				if (args[0] === "list-panes") return "%1\t1\n";
+				return "";
+			};
+			const result = await runMain([
+				"ensure-all",
+				"--store",
+				store,
+				"--interval-ms",
+				"50",
+				"--exit-when-empty",
+				"0.05",
+			], {
+				env: { TMUX: TMUX_ENV },
+				run,
+			});
+			assert.equal(result.code, 0, JSON.stringify(content));
+			assert.equal(result.stdout, "");
+			assert.equal(result.stderr, "");
+			assert.equal(observed.length >= 1, true, JSON.stringify(content));
+			assert.equal(observed[0], `${process.pid}\n`, JSON.stringify(content));
+			assert.equal(existsSync(lockPath), false, JSON.stringify(content));
+		}
+	});
+});
+
+test("ensure-all --exit-when-empty exits 0 when the store stays empty and removes the lock", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
+		const run = (args: string[]): string => {
+			if (args[0] === "list-windows") return "@1\n";
+			if (args[0] === "list-panes") return "%1\t1\n";
+			return "";
+		};
+		const fake = scriptedRun(run);
+		const result = await runMain([
+			"ensure-all",
+			"--store",
+			store,
+			"--interval-ms",
+			"50",
+			"--exit-when-empty",
+			"0.05",
+		], {
+			env: { TMUX: TMUX_ENV },
+			run: fake.run,
+		});
+		assert.equal(result.code, 0);
+		assert.equal(result.stdout, "");
+		assert.equal(result.stderr, "");
+		assert.equal(fake.calls.filter((call) => call[0] === "list-windows").length >= 1, true);
+		assert.equal(existsSync(lockPath), false);
+	});
+});
+
+test("ensure-all --exit-when-empty keeps running while a live record exists", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord());
+		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
+		const run = (args: string[]): string => {
+			if (args[0] === "list-windows") return "@1\n";
+			if (args[0] === "list-panes") return "%1\t1\n";
+			return "";
+		};
+		await withEnsureAllLoop(
+			["ensure-all", "--store", store, "--interval-ms", "50", "--exit-when-empty", "0.05"],
+			{ env: { TMUX: TMUX_ENV }, run },
+			async (harness) => {
+				await waitFor(() => harness.fake.calls.filter((call) => call[0] === "list-windows").length >= 2);
+				await new Promise((resolveWait) => setTimeout(resolveWait, 250));
+				assert.equal(harness.settled(), false);
+				assert.equal(harness.fake.calls.filter((call) => call[0] === "list-windows").length >= 2, true);
+				const code = await harness.finish();
+				assert.equal(code, 0);
+				assert.equal(existsSync(lockPath), false);
+			},
+		);
+	});
+});
+
+test("ensure-all exits 0 when tmux cannot list windows", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
+		const fake = scriptedRun(() => "");
+		const result = await runMain(["ensure-all", "--store", store, "--interval-ms", "50"], {
+			env: { TMUX: TMUX_ENV },
+			run: fake.run,
+		});
+		assert.equal(result.code, 0);
+		assert.equal(result.stdout, "");
+		assert.equal(result.stderr, "");
+		assert.equal(fake.calls.some((call) => call[0] === "split-window"), false);
+		assert.deepEqual(fake.calls, [["list-windows", "-a", "-F", "#{window_id}"]]);
+		assert.equal(existsSync(lockPath), false);
+	});
+});
+
+test("ensure-all --current-session without TMUX_PANE exits 0 with a stderr message and takes no lock", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const fake = scriptedRun(() => "@1\n");
+		const result = await runMain(["ensure-all", "--store", store, "--current-session"], {
+			env: { TMUX: TMUX_ENV },
+			run: fake.run,
+		});
+		assert.equal(result.code, 0);
+		assert.ok(result.stderr.length > 0);
+		assert.equal(result.stdout, "");
+		assert.equal(fake.calls.length, 0);
+		assert.equal(existsSync(store), false);
+		assert.equal(existsSync(ensureAllLockPath(store, TMUX_SERVER)), false);
+
+		// --all-windows with no TMUX at all uses the "default" lock hash.
+		const defaultStore = join(dir, "default-store");
+		const defaultLockPath = ensureAllLockPath(defaultStore, "default");
+		let observedLock = "";
+		const run = (args: string[]): string => {
+			if (args[0] === "list-windows") {
+				observedLock = existsSync(defaultLockPath) ? readFileSync(defaultLockPath, "utf8") : "";
+				return "";
+			}
+			return "";
+		};
+		const allFake = scriptedRun(run);
+		const allResult = await runMain(["ensure-all", "--store", defaultStore, "--all-windows"], {
+			env: {},
+			run: allFake.run,
+		});
+		assert.equal(allResult.code, 0);
+		assert.equal(allResult.stdout, "");
+		assert.equal(allResult.stderr, "");
+		assert.deepEqual(allFake.calls, [["list-windows", "-a", "-F", "#{window_id}"]]);
+		assert.equal(observedLock, `${process.pid}\n`);
+		assert.equal(existsSync(defaultLockPath), false);
+	});
+});
+
+test("ensure-all forwards --width/--session/--exit-when-empty into created panes and targets list-windows -t TMUX_PANE", { timeout: 5000 }, async () => {
+	await withTempStore(async (root) => {
+		const store = resolve(join(root, "store dir", "it's"));
+		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
+		let created = false;
+		const run = (args: string[]): string => {
+			const command = args[0] ?? "";
+			if (command === "list-windows") return "@7\n";
+			if (command === "list-panes") return created ? "%7\t\n%17\t1\n" : "%7\t\n";
+			if (command === "split-window") {
+				created = true;
+				return "%17\n";
+			}
+			return "";
+		};
+		await withEnsureAllLoop(
+			[
+				"ensure-all",
+				"--store",
+				store,
+				"--width",
+				"40",
+				"--session",
+				"--exit-when-empty",
+				"600",
+				"--interval-ms",
+				"50",
+			],
+			{ env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, run, cwd: "/work/project" },
+			async (harness) => {
+				await waitFor(() => harness.fake.calls.some((call) => call[0] === "split-window"));
+				assert.deepEqual(harness.fake.calls[0], [
+					"list-windows",
+					"-t",
+					"%2",
+					"-F",
+					"#{window_id}",
+				]);
+				const splits = harness.fake.calls.filter((call) => call[0] === "split-window");
+				assert.equal(splits.length, 1);
+				const split = splits[0] ?? [];
+				assert.equal(split[1], "-t");
+				assert.equal(split[2], "@7");
+				assert.equal(split[5], "40");
+				assert.equal(split[11], "/work/project");
+				assert.equal(
+					split[12],
+					buildWatchCommand({
+						entryScript: cliPath,
+						store,
+						allSessions: false,
+						exitWhenEmptySeconds: 600,
+						color: true,
+					}),
+				);
+				assert.deepEqual(harness.fake.calls.filter((call) => call[0] === "set-option"), [
+					["set-option", "-p", "-t", "%17", "@pi_sidebar", "1"],
+				]);
+				const code = await harness.finish();
+				assert.equal(code, 0);
+				assert.equal(harness.out.text(), "");
+				assert.equal(harness.err.text(), "");
+				assert.equal(existsSync(lockPath), false);
+			},
+		);
+	});
+});
+
+test("a lock file in the store does not disturb watch rendering", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord());
+		const result = await runMain([
+			"ensure-all",
+			"--store",
+			store,
+			"--interval-ms",
+			"50",
+			"--exit-when-empty",
+			"0.05",
+		], {
+			env: { TMUX: TMUX_ENV },
+			run: () => "",
+		});
+		assert.equal(result.code, 0);
+		writeFileSync(ensureAllLockPath(store, TMUX_SERVER), `${process.pid}\n`, "utf8");
+		const watch = await runMain(["watch", "--once", "--store", store], { env: {} });
+		assert.equal(watch.code, 0);
+		assert.match(watch.stdout, /Pi agents · 1/);
+	});
+});
+
+test("direct invocation runs ensure-all --current-session and exits 0 without a lock file", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const result = spawnSync(
+			process.execPath,
+			[cliPath, "ensure-all", "--current-session", "--store", store],
+			{
+				encoding: "utf8",
+				timeout: 15000,
+				env: { ...process.env, TMUX: "", TMUX_PANE: "" },
+			},
+		);
+		assert.equal(result.status, 0);
+		assert.match(result.stderr, /sidebar:/);
+		assert.equal(result.stdout, "");
+		assert.equal(existsSync(store), false);
 	});
 });

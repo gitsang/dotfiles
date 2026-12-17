@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { renderSidebarLines } from "./sidebar.ts";
 import type { SidebarHit } from "./sidebar.ts";
-import { StatusStore, defaultStatusStoreDirectory } from "./store.ts";
+import { StatusStore, defaultStatusStoreDirectory, isProcessAlive } from "./store.ts";
 import type { ProcessStatusRecord } from "./store.ts";
 import { tmuxServerId } from "./tmux.ts";
 
@@ -29,12 +31,15 @@ export interface CliIO {
 	cwd?: string;
 }
 
+export type EnsureAllWindowScope = "all" | "current";
+
 export interface CliOptions {
-	command: "watch" | "ensure" | "toggle";
+	command: "watch" | "ensure" | "toggle" | "ensure-all";
 	store: string;
 	intervalMs: number;
 	exitWhenEmptySeconds: number;
 	allSessions: boolean;
+	windowScope: EnsureAllWindowScope;
 	color: boolean | undefined;
 	once: boolean;
 	width: number;
@@ -44,7 +49,7 @@ export interface CliOptions {
 
 type TmuxRunner = (args: string[]) => string;
 
-const COMMANDS = new Set(["watch", "ensure", "toggle"]);
+const COMMANDS = new Set(["watch", "ensure", "toggle", "ensure-all"]);
 const DEFAULT_INTERVAL_MS = 1000;
 const DEFAULT_WIDTH = 34;
 const DEFAULT_RENDER_WIDTH = 80;
@@ -68,7 +73,10 @@ const USAGE = `Usage:
   sidebar-cli.ts ensure [--store DIR] [--width N] [--all-sessions|--session]
                         [--exit-when-empty SECONDS]
   sidebar-cli.ts toggle [--store DIR] [--width N] [--all-sessions|--session]
-                        [--exit-when-empty SECONDS]`;
+                        [--exit-when-empty SECONDS]
+  sidebar-cli.ts ensure-all [--store DIR] [--width N] [--all-sessions|--session]
+                            [--interval-ms MS] [--exit-when-empty SECONDS]
+                            [--all-windows|--current-session]`;
 
 export function shellQuote(value: string): string {
 	if (value.length === 0) return "''";
@@ -105,6 +113,7 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 	let intervalMs = DEFAULT_INTERVAL_MS;
 	let exitWhenEmptySeconds = 0;
 	let allSessions = true;
+	let windowScope: EnsureAllWindowScope = "all";
 	let color: boolean | undefined;
 	let once = false;
 	let width = DEFAULT_WIDTH;
@@ -199,11 +208,24 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 			case "--session": {
 				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
 				allSessions = false;
+				windowScope = "current";
 				break;
 			}
 			case "--all-sessions": {
 				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
 				allSessions = true;
+				windowScope = "all";
+				break;
+			}
+			case "--all-windows": {
+				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
+				allSessions = true;
+				windowScope = "all";
+				break;
+			}
+			case "--current-session": {
+				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
+				windowScope = "current";
 				break;
 			}
 			case "--no-mouse": {
@@ -241,6 +263,7 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 		intervalMs,
 		exitWhenEmptySeconds,
 		allSessions,
+		windowScope,
 		color,
 		once,
 		width,
@@ -269,6 +292,92 @@ function invokeTmux(run: TmuxRunner, args: string[]): string {
 	} catch {
 		return "";
 	}
+}
+
+const LOCK_HASH_LENGTH = 12;
+const LOCK_PID_RE = /^[1-9]\d*$/;
+
+export function ensureAllServerId(env: NodeJS.ProcessEnv = process.env): string {
+	return env.TMUX ? tmuxServerId(env.TMUX) : "default";
+}
+
+export function ensureAllLockPath(storeDir: string, serverId: string): string {
+	const hash = createHash("sha256").update(serverId).digest("hex").slice(0, LOCK_HASH_LENGTH);
+	return join(storeDir, `sidebar-ensure-all-${hash}.lock`);
+}
+
+export interface EnsureAllLock {
+	path: string;
+	release(): void;
+}
+
+function readEnsureAllLockPid(path: string): number | null {
+	let raw: string;
+	try {
+		raw = readFileSync(path, "utf8");
+	} catch {
+		return null;
+	}
+	const trimmed = raw.trim();
+	if (!LOCK_PID_RE.test(trimmed)) return null;
+	const pid = Number(trimmed);
+	if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+	return pid;
+}
+
+export function acquireEnsureAllLock(
+	storeDir: string,
+	serverId: string,
+	options: { pid?: number; alive?: (pid: number) => boolean } = {},
+): EnsureAllLock | null {
+	const pid = options.pid ?? process.pid;
+	const alive = options.alive ?? isProcessAlive;
+	const path = ensureAllLockPath(storeDir, serverId);
+	try {
+		mkdirSync(storeDir, { recursive: true, mode: 0o700 });
+	} catch {
+		return null;
+	}
+	const makeLock = (): EnsureAllLock => ({
+		path,
+		release(): void {
+			try {
+				if (readEnsureAllLockPid(path) !== pid) return;
+				rmSync(path, { force: true });
+			} catch {
+				// Ignore cleanup errors.
+			}
+		},
+	});
+	try {
+		writeFileSync(path, `${pid}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+		return makeLock();
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+	}
+	const holder = readEnsureAllLockPid(path);
+	if (holder !== null && alive(holder)) return null;
+	const temporary = join(
+		storeDir,
+		`.sidebar-ensure-all-${pid}.${process.hrtime.bigint()}.tmp`,
+	);
+	try {
+		writeFileSync(temporary, `${pid}\n`, {
+			encoding: "utf8",
+			flag: "wx",
+			mode: 0o600,
+		});
+		renameSync(temporary, path);
+	} catch {
+		try {
+			rmSync(temporary, { force: true });
+		} catch {
+			// Ignore temporary cleanup errors.
+		}
+		return null;
+	}
+	if (readEnsureAllLockPid(path) !== pid) return null;
+	return makeLock();
 }
 
 function writeStream(stream: CliStream, text: string): void {
@@ -354,6 +463,48 @@ function resolveWindowContext(
 	return { windowId, panes: listPaneMarkers(run, windowId) };
 }
 
+type SplitSidebarOptions = Pick<
+	CliOptions,
+	"store" | "width" | "allSessions" | "exitWhenEmptySeconds"
+>;
+
+function splitSidebarPane(
+	options: SplitSidebarOptions,
+	windowId: string,
+	run: TmuxRunner,
+	cwd: string,
+	command?: string,
+): string | null {
+	const watchCommand = command ?? buildWatchCommand({
+		entryScript: fileURLToPath(import.meta.url),
+		store: options.store,
+		allSessions: options.allSessions,
+		exitWhenEmptySeconds: options.exitWhenEmptySeconds,
+		color: true,
+	});
+	const created = invokeTmux(run, [
+		"split-window",
+		"-t",
+		windowId,
+		"-hbf",
+		"-l",
+		String(options.width),
+		"-d",
+		"-P",
+		"-F",
+		"#{pane_id}",
+		"-c",
+		cwd,
+		watchCommand,
+	]);
+	if (!created) return null;
+	// The runner returns only stdout, so a failing set-option (non-zero exit, empty
+	// stdout) is indistinguishable from its empty success output; the pane id is
+	// still reported and the pane keeps working, it is only not deduplicated later.
+	invokeTmux(run, ["set-option", "-p", "-t", created, "@pi_sidebar", "1"]);
+	return created;
+}
+
 function ensurePane(
 	options: CliOptions,
 	context: WindowContext,
@@ -364,35 +515,10 @@ function ensurePane(
 	if (existing) {
 		return { exitCode: 0, stdout: `${existing.id}\n`, stderr: "" };
 	}
-	const command = buildWatchCommand({
-		entryScript: fileURLToPath(import.meta.url),
-		store: options.store,
-		allSessions: options.allSessions,
-		exitWhenEmptySeconds: options.exitWhenEmptySeconds,
-		color: true,
-	});
-	const created = invokeTmux(run, [
-		"split-window",
-		"-t",
-		context.windowId,
-		"-hbf",
-		"-l",
-		String(options.width),
-		"-d",
-		"-P",
-		"-F",
-		"#{pane_id}",
-		"-c",
-		cwd,
-		command,
-	]);
-	if (!created) {
+	const created = splitSidebarPane(options, context.windowId, run, cwd);
+	if (created === null) {
 		return { exitCode: 1, stdout: "", stderr: SPLIT_FAILED_MESSAGE };
 	}
-	// The runner returns only stdout, so a failing set-option (non-zero exit, empty
-	// stdout) is indistinguishable from its empty success output; the pane id is
-	// still reported and the pane keeps working, it is only not deduplicated later.
-	invokeTmux(run, ["set-option", "-p", "-t", created, "@pi_sidebar", "1"]);
 	return { exitCode: 0, stdout: `${created}\n`, stderr: "" };
 }
 
@@ -431,6 +557,74 @@ function runToggle(
 		return 0;
 	}
 	return writeOutcome(ensurePane(options, context, run, cwd), stdout, stderr);
+}
+
+export interface EnsureAllTickOptions {
+	env?: NodeJS.ProcessEnv;
+	store: string;
+	width: number;
+	allSessions: boolean;
+	exitWhenEmptySeconds: number;
+	windowScope?: EnsureAllWindowScope;
+}
+
+export interface EnsureAllTickResult {
+	created: string[];
+	// null = tmux could not list target windows (server gone or no TMUX_PANE).
+	targets: string[] | null;
+}
+
+function listTargetWindows(
+	scope: EnsureAllWindowScope,
+	env: NodeJS.ProcessEnv,
+	run: TmuxRunner,
+): string[] | null {
+	let output: string;
+	if (scope === "current") {
+		const paneId = env.TMUX_PANE;
+		if (!paneId) return null;
+		output = invokeTmux(run, ["list-windows", "-t", paneId, "-F", "#{window_id}"]);
+	} else {
+		output = invokeTmux(run, ["list-windows", "-a", "-F", "#{window_id}"]);
+	}
+	const windows: string[] = [];
+	const seen = new Set<string>();
+	for (const rawLine of output.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line || seen.has(line)) continue;
+		seen.add(line);
+		windows.push(line);
+	}
+	return windows.length > 0 ? windows : null;
+}
+
+export function ensureAllTick(
+	options: EnsureAllTickOptions,
+	run: (args: string[]) => string,
+	cwd: string,
+): EnsureAllTickResult {
+	const env = options.env ?? {};
+	const scope = options.windowScope ?? "all";
+	const targets = listTargetWindows(scope, env, run);
+	if (targets === null) return { created: [], targets: null };
+	const command = buildWatchCommand({
+		entryScript: fileURLToPath(import.meta.url),
+		store: options.store,
+		allSessions: options.allSessions,
+		exitWhenEmptySeconds: options.exitWhenEmptySeconds,
+		color: true,
+	});
+	const created: string[] = [];
+	for (const windowId of targets) {
+		const panes = listPaneMarkers(run, windowId);
+		// Unlike ensure/toggle, an empty pane list is never treated as an empty window:
+		// a failed read must not cause a duplicate split.
+		if (panes.length === 0) continue;
+		if (panes.some((pane) => pane.marker === "1")) continue;
+		const paneId = splitSidebarPane(options, windowId, run, cwd, command);
+		if (paneId !== null) created.push(paneId);
+	}
+	return { created, targets };
 }
 
 interface RecordReader {
@@ -790,6 +984,90 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 	}
 }
 
+function runEnsureAll(
+	options: CliOptions,
+	env: NodeJS.ProcessEnv,
+	run: TmuxRunner,
+	cwd: string,
+	stderr: CliStream,
+	now: () => number,
+): Promise<number> {
+	if (options.windowScope === "current" && !env.TMUX_PANE) {
+		writeStream(stderr, NOT_IN_TMUX_MESSAGE);
+		return Promise.resolve(0);
+	}
+	const lock = acquireEnsureAllLock(options.store, ensureAllServerId(env));
+	if (lock === null) return Promise.resolve(0);
+	const exitWhenEmptyMs = options.exitWhenEmptySeconds * 1000;
+	const reader = exitWhenEmptyMs > 0 ? createRecordReader(options.store) : null;
+	let stop = false;
+	let emptySince: number | null = null;
+	let wake: (() => void) | null = null;
+
+	const sleep = (ms: number): Promise<void> =>
+		new Promise((resolveSleep) => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const done = () => {
+				if (timer !== undefined) clearTimeout(timer);
+				if (wake === done) wake = null;
+				resolveSleep();
+			};
+			timer = setTimeout(done, Math.max(0, ms));
+			wake = done;
+		});
+
+	const wakeUp = () => {
+		const pending = wake;
+		wake = null;
+		pending?.();
+	};
+
+	const onStop = () => {
+		stop = true;
+		wakeUp();
+	};
+
+	process.on("SIGINT", onStop);
+	process.on("SIGTERM", onStop);
+	return (async () => {
+		try {
+			while (!stop) {
+				const started = now();
+				const result = ensureAllTick({
+					env,
+					store: options.store,
+					width: options.width,
+					allSessions: options.allSessions,
+					exitWhenEmptySeconds: options.exitWhenEmptySeconds,
+					windowScope: options.windowScope,
+				}, run, cwd);
+				if (result.targets === null) break;
+				if (reader !== null) {
+					const records = reader.read();
+					const t = now();
+					if (records.length === 0) {
+						if (emptySince === null) {
+							emptySince = t;
+						} else if (t - emptySince >= exitWhenEmptyMs) {
+							break;
+						}
+					} else {
+						emptySince = null;
+					}
+				}
+				if (stop) break;
+				await sleep(Math.max(0, options.intervalMs - (now() - started)));
+			}
+			return 0;
+		} finally {
+			process.off("SIGINT", onStop);
+			process.off("SIGTERM", onStop);
+			reader?.close();
+			lock.release();
+		}
+	})();
+}
+
 export async function main(argv: string[], io: CliIO = {}): Promise<number> {
 	const env = io.env ?? process.env;
 	const stdout = io.stdout ?? process.stdout;
@@ -814,6 +1092,8 @@ export async function main(argv: string[], io: CliIO = {}): Promise<number> {
 			return runEnsure(options, env, run, cwd, stdout, stderr);
 		case "toggle":
 			return runToggle(options, env, run, cwd, stdout, stderr);
+		case "ensure-all":
+			return await runEnsureAll(options, env, run, cwd, stderr, now);
 		default:
 			return await runWatch(options, env, run, stdout, stdin, now);
 	}

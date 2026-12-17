@@ -22,7 +22,7 @@
  *   <cwd>/.pi/pi-tmux-status.json (legacy, trusted projects only)
  *   <cwd>/.pi/pi-status.json (trusted projects only)
  *
- * Command: /pi-status [reload|on|off|state idle|gen|done|status|sidebar [on|off|ensure|toggle]]
+ * Command: /pi-status [reload|on|off|state idle|gen|done|status|sidebar [on|off|ensure|all|toggle]]
  */
 
 import {
@@ -72,6 +72,7 @@ export interface RawSidebarConfig {
 	enabled?: boolean;
 	width?: number;
 	allSessions?: boolean;
+	allWindows?: boolean;
 	exitWhenEmptySeconds?: number;
 }
 
@@ -133,6 +134,7 @@ export const DEFAULTS: ResolvedConfig = {
 			enabled: true,
 			width: 34,
 			allSessions: true,
+			allWindows: true,
 			exitWhenEmptySeconds: 600,
 		},
 	},
@@ -332,6 +334,7 @@ export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
 					SIDEBAR_WIDTH_MAX,
 				),
 				allSessions: toBoolean(sidebar?.allSessions, DEFAULTS.tmux.sidebar.allSessions),
+				allWindows: toBoolean(sidebar?.allWindows, DEFAULTS.tmux.sidebar.allWindows),
 				exitWhenEmptySeconds: toClampedNumber(
 					sidebar?.exitWhenEmptySeconds,
 					DEFAULTS.tmux.sidebar.exitWhenEmptySeconds,
@@ -458,6 +461,19 @@ export default function (pi: ExtensionAPI): void {
 		}
 	}
 
+	function ensureSidebarAll(): boolean {
+		if (!sidebar) {
+			sidebar = TmuxSidebar.create(cfg.tmux.sidebar, { storeDir: cfg.store.directory });
+		}
+		if (!sidebar) return false;
+		try {
+			sidebar.ensureAll();
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	function runSidebarCli(): { status: number | null; stdout: string; stderr: string } {
 		const args = [
 			join(EXT_DIR, "sidebar-cli.ts"),
@@ -515,7 +531,10 @@ export default function (pi: ExtensionAPI): void {
 		usage = undefined;
 		context = undefined;
 		publishState();
-		if (cfg.tmux.sidebar.enabled) ensureSidebar();
+		if (cfg.tmux.sidebar.enabled) {
+			if (cfg.tmux.sidebar.allWindows) ensureSidebarAll();
+			else ensureSidebar();
+		}
 	}
 
 	function deactivate(): void {
@@ -616,7 +635,7 @@ export default function (pi: ExtensionAPI): void {
 
 	pi.registerCommand("pi-status", {
 		description:
-			"Pi process status: [reload|on|off|state <s>|status|sidebar [on|off|ensure|toggle]]",
+			"Pi process status: [reload|on|off|state <s>|status|sidebar [on|off|ensure|all|toggle]]",
 		handler: async (args, ctx) => {
 			const notify = (message: string, level: "info" | "warning" = "info"): void => {
 				if (ctx.hasUI) ctx.ui.notify(message, level);
@@ -647,6 +666,11 @@ export default function (pi: ExtensionAPI): void {
 					else notify("pi-status: sidebar enabled, pane unavailable (not in tmux)", "warning");
 					return;
 				}
+				if (action === "all") {
+					if (ensureSidebarAll()) notify("pi-status: sidebar ensure-all started");
+					else notify("pi-status: sidebar unavailable (not in tmux or disabled)", "warning");
+					return;
+				}
 				if (action === "off") {
 					sidebar?.stop();
 					sidebar = null;
@@ -673,7 +697,7 @@ export default function (pi: ExtensionAPI): void {
 					}
 					return;
 				}
-				notify("usage: /pi-status sidebar [on|off|ensure|toggle]", "warning");
+				notify("usage: /pi-status sidebar [on|off|ensure|all|toggle]", "warning");
 				return;
 			}
 

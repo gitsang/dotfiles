@@ -12,6 +12,7 @@
       "enabled": true,
       "width": 34,
       "allSessions": true,
+      "allWindows": true,
       "exitWhenEmptySeconds": 600
     }
   },
