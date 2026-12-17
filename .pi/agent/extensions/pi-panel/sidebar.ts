@@ -1,6 +1,6 @@
-import type { State } from "./aggregate.ts";
-import type { ProcessStatusRecord, SubagentSnapshot } from "./store.ts";
-import { parseProjectName } from "./worktree.ts";
+import type { State } from "../pi-status/aggregate.ts";
+import type { ProcessStatusRecord, SubagentSnapshot } from "../pi-status/store.ts";
+import { parseProjectName } from "../pi-status/worktree.ts";
 
 export interface SidebarHit {
 	/** 0-based row index into the returned `lines` (post-clipping; clipping never changes row count) */
@@ -397,7 +397,7 @@ function cardContentLine(content: string, width: number): string {
  * absent/empty. The renderer never synthesizes v2-style content.
  */
 function cardContentLines(record: ProcessStatusRecord, color: boolean): string[] {
-	const lines = record.statusline?.lines;
+	const lines = record.card?.lines;
 	if (!Array.isArray(lines) || lines.length === 0) {
 		return [colorize(color, COLOR_COMMENT, PLACEHOLDER_LINE)];
 	}

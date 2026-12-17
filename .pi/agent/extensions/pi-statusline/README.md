@@ -1,59 +1,71 @@
 # pi-statusline
 
-Config-driven status line / footer for pi.
+Thin footer shell over the `pi-status` render library. This extension owns only the footer surface: it installs `ctx.ui.setFooter`, forwards the pi lifecycle and `pi-focus` events to the render kernel, and accepts an optional lines-only shell config. All rendering — modules, palette, formatters, timing state, focus dimming — lives in `../pi-status/render.ts`; there is no render event-bus service and no sidebar code here.
 
-Renders dense session info (title, cwd, git branch, model, thinking, service tier, token/cost usage, context bar, task elapsed time, TTFT, TPS, focus, and other extensions' `ext-status` values) into a multi-line footer.
+## Architecture
 
-## Usage
+```
+              ~/.pi/agent/pi-status.json   render.{lines,modules,focus}
+                             │
+                ┌───────────────────────────────────────┐
+                │ pi-status    library + data           │
+                │ render.ts    renderLines() + timing   │
+                │ config-render.ts · store.ts · tmux.ts │
+                └────────────┬───────────┬──────────────┘
+                             │           │
+                     ┌───────┘           └───────────────────────┐
+                     ▼ import only                               ▼ import only
+   ┌──────────────────────────────────┐                 ┌─────────────────┐
+   │ pi-statusline  thin footer shell │                 │ pi-panel        │
+   │ ctx.ui.setFooter()               │                 │ sidebar + cards │
+   │ /statusline                      │                 │ /pi-panel       │
+   └──────────────────────────────────┘                 └─────────────────┘
+pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
+```
 
-- `/statusline` — toggle footer on/off.
-- `/statusline reload` — reload config after edits.
-- `/statusline focus` — show focus state and pi-focus event status.
-- `/statusline-reset` — clear TTFT/TPS/prefill/decode/task-elapsed history.
+Imports are strictly one-way: `pi-statusline` imports from `../pi-status/render.ts`; `pi-status` never imports `pi-statusline`.
 
-## Configuration
+## What it does
 
-Precedence (later overrides earlier):
+- `session_start` → `resetTiming()`, load the shell `lines` (`resolveShellLines` over the three layers), and install the footer with `ctx.ui.setFooter(...)` only when the shell is enabled and `ctx.mode === "tui"` (never in print/headless sessions).
+- The installed footer object is `{ dispose(), invalidate(), render(width) }`:
+  - `render(width)` returns `renderLines(ctx, footerData, width, shellLines ? { lines: shellLines } : undefined)` — the shell config's `lines` is a per-call override, everything else comes from pi-status's `render` config (line styling, `modules`, `focus`).
+  - `dispose()` unsubscribes both the footer-data branch hook and the render-invalidation listener; a stale footer's `dispose()` never clears a newer footer's re-render callback.
+- Lifecycle events are forwarded 1:1 into the render kernel: `agent_start` → `beginTurn()`, `agent_settled` → `finishTurn()`, `before_provider_request` → `noteRequestStart()`, `message_start` → `noteMessageStart()`, `message_update` → `noteMessageUpdate(event)`, `message_end` → `noteMessageEnd(event)`, `thinking_level_select` → `noteThinkingLevel()`; `model_select` simply requests a re-render.
+- `pi-focus:change` (`{ focused: boolean }`) is consumed and forwarded to `setRenderFocus(focused)`; a change also requests a re-render. pi-statusline never owns DEC 1004 itself — the standalone `pi-focus` extension is the sole focus source.
+- Re-rendering: the footer subscribes `subscribeRenderInvalidation(...)` and `footerData.onBranchChange(...)`, and both call `tui.requestRender()`. Lifecycle handlers and `pi-focus:change` request a render as well.
+- `session_shutdown` → `resetTiming()` and drops the cached re-render callback.
+
+Timing/tps/task-elapsed state and focus state are module state inside pi-status's `render.ts` (see its README); `resetTiming()` clears timing history but leaves render state and focus alone.
+
+## Commands
+
+- `/statusline` (no argument) — toggle the footer. Turning it on (TUI only) reloads the shell lines and re-installs the footer, notifying `statusline enabled`; turning it off calls `ctx.ui.setFooter(undefined)` to restore the default footer and notifies `statusline disabled (default footer restored)`. Outside the TUI (`ctx.mode !== "tui"`) the toggle always lands in that disable branch — no footer is ever installed there.
+- `/statusline reload` — `resetRenderConfigCache()`, re-read the shell lines, re-install the footer when enabled in the TUI, notify `pi-statusline config reloaded`, and request a re-render. This also picks up edits to pi-status's own `render` section.
+- `/statusline focus` — print the focus state: `statusline focus: <focused|unfocused> | via pi-focus (<event seen|waiting for event|disabled>)`, plus ` | tmux: needs 'set -g focus-events on'` when `$TMUX` is set. `<state>` is `focused` when focus tracking is disabled or the state is focused; the parenthesised tracking text is `disabled` when `focus.enabled` is false, else `event seen` or `waiting for event`.
+- `/statusline-reset` — `resetTiming()` and notify `statusline timing history reset`; clears TTFT/TPS/prefill/decode/task-elapsed history.
+
+## Config
+
+The shell config is lines-only:
+
+```json
+{
+  "lines": [
+    { "left": ["cwd"], "right": ["branch"], "sepLeft": " ", "sepRight": " " },
+    { "full": ["elapsed", "ttft", "tps"], "sep": "  " }
+  ]
+}
+```
+
+Layers (later wins):
+
 1. `~/.pi/agent/pi-statusline.json`
-2. `config.json` next to this extension
+2. `pi-statusline/config.json` next to this extension (ships `{}`)
 3. `<cwd>/.pi/pi-statusline.json` (trusted projects only)
-4. `~/.pi/agent/pi-statusline-sidebar.json` (sidebar cards only)
-5. `<cwd>/.pi/pi-statusline-sidebar.json` (trusted projects only, sidebar cards only)
 
-Configs deep-merge over built-in defaults. Define `lines` and `modules`; modules use sources such as `session.cwd`, `model`, `thinking`, `usage.*`, `ctx.*`, `task.elapsed`, `task.elapsedTotal`, `ttft`, `tps`, `prefill`, `decode`, `focus`, `ext-status`, and `literal`. See `config.example.json` for the full template.
+Only `lines` is read. A later layer with an array `lines` replaces the earlier one wholesale; non-object layers and non-array `lines` are ignored. When no layer supplies `lines`, pi-status's `render.lines` (or its built-in defaults) apply, so the footer stays identical to a plain `renderLines()` call for the same session.
 
-Adding `"breakdown": true` to an elapsed module appends session totals as `100s(25s/33s)` — prefill (request start → first token) / decode (first token → message end). Both windows exclude tool execution, so the pair adds up to response time, not `task.elapsedTotal`. `breakdownColor` (default `comment`) colors the parentheses.
+`modules` and `focus` are **not** read here — a shell config that carries them is ignored for those keys; they live under `render` in `~/.pi/agent/pi-status.json` (pi-status's config). Line shape: `{ left?, right?, full?, sep?, sepLeft?, sepRight?, groupSep? }` — module names come from pi-status's `render.modules` (`cwd`, `title`, `branch`, `model`, `thinking`, `stier`, `tokIn`, `tokOut`, `cacheR`, `cacheW`, `cacheHit`, `cost`, `elapsed`, `ctxLabel`, `ctxBar`, `ctxPct`, `ctxNums`, `ttft`, `ttftAvg`, `tps`, `tpsAvg`, plus any module you define there).
 
-All spacing and grouping lives in `lines` — there is no global separator config. Each line accepts `sep` (spacer between same-group items), `sepLeft` / `sepRight` (per-side overrides), and `groupSep` (spacer between module groups, default `" │ "`).
-
-Each module optionally carries a `priority` number (default 50): when a line overflows, modules with priority < 90 are dropped lowest-first. Modules with `truncate: "end"` are ellipsized instead of dropped.
-
-tmux users: add `set -g focus-events on` for focus module updates.
-
-Layers 4 and 5 are sidebar-only overrides: they only affect renders with `variant: "sidebar"` (the pi-status sidebar cards), are deep-merged on top of the statusline config, and are read fresh on every sidebar render. With neither sidebar file present the cards match this extension's footer exactly. An edit to a sidebar override file therefore shows up on the next sidebar refresh with no `/statusline reload`; the terminal footer still needs `/statusline reload`. Both files are optional user files and are not listed in `config.example.json`.
-
-## Sidebar cards (pi-status)
-
-Each card in the pi-status sidebar shows the same footer this extension renders in that agent's session (same config layers, module and style system, line count), clipped or padded by the card renderer to the card content width.
-
-- Sidebar renders run with focus forced to `"focused"`, so `focus.enabled` / `focus.dimUnfocused` never dim a card: the sidebar marks the focused card with its own gray background.
-- The cards request the sidebar's `tmux.sidebar.width` minus 4 columns (minimum 8). The render service floors every request to 20 columns, so with very narrow sidebars the extra columns are clipped at the card edge with `…`.
-- pi-status requests a render on activation, after every state publish, and once every 1000 ms; it waits 500 ms for the reply and does not republish unchanged lines.
-- `lines` is exactly what the footer renderer returns — same line count, truecolor ANSI included; the sidebar strips ANSI when its own color mode is off.
-- When this extension is not loaded, no footer context has been captured (headless/print session or before the footer was installed), the render fails, or the reply has no lines, the sidebar shows its fallback two-line card layout instead.
-
-## Cross-extension render protocol
-
-Sibling extensions in the same pi process can ask this extension to render a footer over the `pi.events` bus.
-
-- Request channel: `pi-statusline:render` with `{ requestId: string, width: number, variant?: "statusline" | "sidebar" }`.
-- Reply channel: `pi-statusline:render:reply:<requestId>` with `{ lines: string[] }` or `{ error: string }`. The reply is emitted synchronously inside the request handler, once per accepted request.
-- Requests are ignored entirely (no reply) when the payload is not a plain object (null, array, primitive), `requestId` is missing or not a non-empty string, or `variant` is present and is neither `"statusline"` nor `"sidebar"`.
-- A missing, non-numeric or non-finite `width` replies `{ error: "invalid width" }`. A valid width is clamped with `Math.max(20, Math.floor(width))` (`20.9` → 20, `5` → 20).
-- Before any footer context has been captured (headless or print session, or before the footer was installed) the reply is `{ lines: [] }`.
-- `variant: "sidebar"` renders the sidebar config (layers 1–5 above) in `"focused"` mode; an omitted `variant` or `"statusline"` renders the active statusline config in `"auto"` mode (`!focus.enabled || focused ? "focused" : "unfocused"`).
-- `lines` is exactly what the footer renderer returns: same line count, truecolor ANSI included. If rendering throws, the reply is `{ error: <message> }`.
-- The listener is registered when the extension loads, removed on `session_shutdown`, and re-registered on `session_start` (idempotent — a new registration replaces the old one, so no listener leaks).
-
-Exported helpers for other extensions: `RENDER_REQUEST_CHANNEL`, `renderReplyChannel(requestId)`, `SIDEBAR_CONFIG_NAME`, `resolveConfigFromLayers(base, layers)`, `resolveSidebarConfig(base, layers)`, and `renderFooter(ctx, footerData, width, cfg?, focus?)` with `focus` defaulting to `"auto"`.
-
+Run `/statusline reload` after edits. See `config.example.json` for the annotated template.

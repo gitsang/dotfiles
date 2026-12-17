@@ -1,0 +1,1188 @@
+import assert from "node:assert/strict";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { StatusStore, defaultStatusStoreDirectory } from "../pi-status/store.ts";
+import type { CardSnapshot } from "../pi-status/store.ts";
+
+const EXT_DIR = dirname(fileURLToPath(import.meta.url));
+
+// index.ts (and ../pi-status/render.ts) value-import the pi host packages.
+// Map both to data-URL stubs so the module imports under plain `node --test`.
+const CODING_STUB_SOURCE = [
+	"export const CONFIG_DIR_NAME = \".pi\";",
+	"export function getAgentDir() {",
+	"\treturn process.env.PI_PANEL_TEST_AGENT_DIR ?? \"/nonexistent-pi-agent-dir\";",
+	"}",
+	"export function buildSessionContext(branch) {",
+	"\treturn { messages: [] };",
+	"}",
+	"export function estimateTokens(message) {",
+	"\treturn 0;",
+	"}",
+	"",
+].join("\n");
+const TUI_STUB_SOURCE = [
+	"const ANSI_RE = /\\x1b\\[[0-9;]*m/g;",
+	"export function visibleWidth(text) {",
+	"\treturn [...String(text).replace(ANSI_RE, \"\")].length;",
+	"}",
+	"export function truncateToWidth(text, width, ellipsis = \"…\") {",
+	"\tconst value = String(text);",
+	"\tif (visibleWidth(value) <= width) return value;",
+	"\tconst ell = visibleWidth(ellipsis) <= width ? ellipsis : \"\";",
+	"\tconst chars = [...value.replace(ANSI_RE, \"\")];",
+	"\tconst keep = Math.max(0, width - visibleWidth(ell));",
+	"\treturn chars.slice(0, keep).join(\"\") + ell;",
+	"}",
+	"",
+].join("\n");
+const CODING_STUB_URL = "data:text/javascript," + encodeURIComponent(CODING_STUB_SOURCE);
+const TUI_STUB_URL = "data:text/javascript," + encodeURIComponent(TUI_STUB_SOURCE);
+const hooksAvailable = typeof registerHooks === "function";
+
+type ExtensionFactory = (pi: unknown) => void;
+type IndexModule = typeof import("./index.ts");
+
+let extension: ExtensionFactory | undefined;
+let indexModule: IndexModule | undefined;
+
+if (hooksAvailable) {
+	registerHooks({
+		resolve(specifier, context, nextResolve) {
+			if (specifier === "@earendil-works/pi-coding-agent") {
+				return { url: CODING_STUB_URL, shortCircuit: true };
+			}
+			if (specifier === "@earendil-works/pi-tui") {
+				return { url: TUI_STUB_URL, shortCircuit: true };
+			}
+			return nextResolve(specifier, context);
+		},
+	});
+	// Dynamic import: static imports hoist above registerHooks().
+	indexModule = (await import("./index.ts")) as IndexModule;
+	extension = indexModule.default;
+}
+
+const noHooks = hooksAvailable ? false : "node:module registerHooks unavailable";
+
+function getModule(): IndexModule {
+	if (!indexModule) throw new Error("index.ts was not loaded");
+	return indexModule;
+}
+
+function getExtension(): ExtensionFactory {
+	if (!extension) throw new Error("index.ts was not loaded");
+	return extension;
+}
+
+function readJson(name: string): Record<string, unknown> {
+	const raw = readFileSync(join(EXT_DIR, name), "utf8");
+	const parsed = JSON.parse(raw);
+	assert.ok(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+	return parsed as Record<string, unknown>;
+}
+
+const SIDEBAR_DEFAULTS = {
+	enabled: true,
+	width: 34,
+	allSessions: true,
+	exitWhenEmptySeconds: 600,
+};
+
+for (const name of ["config.json", "config.example.json"]) {
+	test(`${name} ships the sidebar defaults`, () => {
+		const config = readJson(name);
+		const sidebar = config.sidebar as Record<string, unknown> | undefined;
+		assert.ok(sidebar && typeof sidebar === "object", "sidebar block present");
+		assert.deepEqual(sidebar, SIDEBAR_DEFAULTS);
+		assert.equal(Object.hasOwn(sidebar, "allWindows"), false);
+	});
+}
+
+test("config.example.json documents the panel blocks, precedence and command", () => {
+	const example = readJson("config.example.json");
+	for (const key of ["enabled", "store", "sidebar"]) {
+		assert.ok(key in example, `missing top-level key: ${key}`);
+	}
+	assert.equal(typeof example._comment, "string");
+	const comment = example._comment as string;
+	assert.match(comment, /pi-panel\.json/);
+	assert.match(comment, /pi-panel \[enable\|disable\|reload\|toggle\]/);
+	assert.match(comment, /pi-status/);
+});
+
+test("config.json ships the documented top-level keys", () => {
+	const config = readJson("config.json");
+	assert.equal(config.enabled, true);
+	assert.deepEqual(config.store, {});
+	assert.deepEqual(config.sidebar, SIDEBAR_DEFAULTS);
+});
+
+interface FakeEvents {
+	on(event: string, handler: (data: unknown) => void): () => void;
+	emit(event: string, data: unknown): void;
+	listenerCount(event: string): number;
+	keys(): string[];
+}
+
+interface LifecycleHandler {
+	(event: unknown, ctx: unknown): unknown;
+}
+
+interface CommandDef {
+	description: string;
+	getArgumentCompletions?: (prefix: string) => Array<{ value: string; label: string }> | null;
+	handler: (args: string, ctx: unknown) => Promise<void> | void;
+}
+
+interface FakePi {
+	events: FakeEvents;
+	on(name: string, handler: LifecycleHandler): () => void;
+	registerCommand(name: string, def: CommandDef): void;
+	emitLifecycle(name: string, event: unknown, ctx: unknown): void;
+	commandNames(): string[];
+	getCommand(name: string): CommandDef | undefined;
+	runCommand(args: string, ctx: unknown): Promise<void>;
+}
+
+interface FakeCtx {
+	hasUI: boolean;
+	mode: string;
+	cwd: string;
+	model: { id: string; contextWindow: number };
+	sessionManager: {
+		getSessionId(): string;
+		getSessionName(): string;
+		getBranch(): unknown[];
+		getCwd(): string;
+	};
+	ui: {
+		notify(message: string, level?: string): void;
+	};
+	isProjectTrusted(): boolean;
+	getContextUsage(): unknown;
+}
+
+function createFakeEvents(): FakeEvents {
+	const listeners = new Map<string, Set<(data: unknown) => void>>();
+	return {
+		on(event, handler) {
+			let set = listeners.get(event);
+			if (!set) {
+				set = new Set();
+				listeners.set(event, set);
+			}
+			set.add(handler);
+			return () => {
+				set.delete(handler);
+				if (set.size === 0) listeners.delete(event);
+			};
+		},
+		emit(event, data) {
+			const set = listeners.get(event);
+			if (!set) return;
+			for (const handler of [...set]) handler(data);
+		},
+		listenerCount(event) {
+			return listeners.get(event)?.size ?? 0;
+		},
+		keys() {
+			return [...listeners.keys()];
+		},
+	};
+}
+
+function createFakePi(): FakePi {
+	const events = createFakeEvents();
+	const lifecycle = new Map<string, LifecycleHandler[]>();
+	const commands = new Map<string, CommandDef>();
+	return {
+		events,
+		on(name, handler) {
+			const list = lifecycle.get(name) ?? [];
+			list.push(handler);
+			lifecycle.set(name, list);
+			return () => {
+				const current = lifecycle.get(name);
+				if (!current) return;
+				const index = current.indexOf(handler);
+				if (index >= 0) current.splice(index, 1);
+			};
+		},
+		registerCommand(name, def) {
+			commands.set(name, def);
+		},
+		emitLifecycle(name, event, ctx) {
+			for (const handler of [...(lifecycle.get(name) ?? [])]) handler(event, ctx);
+		},
+		async runCommand(args, ctx) {
+			const def = commands.get("pi-panel");
+			if (!def) throw new Error("pi-panel command not registered");
+			await def.handler(args, ctx);
+		},
+		commandNames() {
+			return [...commands.keys()];
+		},
+		getCommand(name) {
+			return commands.get(name);
+		},
+	};
+}
+
+interface FakeCtxOptions {
+	mode?: string;
+	hasUI?: boolean;
+	cwd?: string;
+	sessionId?: string;
+	sessionName?: string;
+	contextUsage?: unknown;
+	projectTrusted?: boolean;
+}
+
+function createFakeCtx(options: FakeCtxOptions = {}): {
+	ctx: FakeCtx;
+	notifications: Array<{ message: string; level: string }>;
+} {
+	const notifications: Array<{ message: string; level: string }> = [];
+	const sessionId = options.sessionId ?? "session-1";
+	const sessionName = options.sessionName ?? "";
+	const branch: unknown[] = [];
+	const cwd = options.cwd ?? process.cwd();
+	const ctx: FakeCtx = {
+		hasUI: options.hasUI ?? true,
+		mode: options.mode ?? "tui",
+		cwd,
+		model: { id: "test-model", contextWindow: 200000 },
+		sessionManager: {
+			getSessionId: () => sessionId,
+			getSessionName: () => sessionName,
+			getBranch: () => branch,
+			getCwd: () => cwd,
+		},
+		ui: {
+			notify(message, level) {
+				notifications.push({ message, level: level ?? "info" });
+			},
+		},
+		isProjectTrusted: () => options.projectTrusted ?? true,
+		getContextUsage: () => options.contextUsage ?? { tokens: 4000, contextWindow: 200000, percent: 2 },
+	};
+	return { ctx, notifications };
+}
+
+function writeGlobalConfig(agentDir: string, config: unknown): void {
+	mkdirSync(agentDir, { recursive: true });
+	writeFileSync(join(agentDir, "pi-panel.json"), `${JSON.stringify(config)}\n`, "utf8");
+}
+
+function writeProjectConfig(cwd: string, config: unknown): void {
+	mkdirSync(join(cwd, ".pi"), { recursive: true });
+	writeFileSync(join(cwd, ".pi", "pi-panel.json"), `${JSON.stringify(config)}\n`, "utf8");
+}
+
+function writeRenderConfig(agentDir: string, marker: string): void {
+	mkdirSync(agentDir, { recursive: true });
+	writeFileSync(
+		join(agentDir, "pi-status.json"),
+		`${JSON.stringify({
+			render: {
+				modules: { mark: { source: "literal", text: marker } },
+				lines: [{ full: ["mark"] }],
+			},
+		})}\n`,
+		"utf8",
+	);
+}
+
+function recordPath(storeDir: string): string {
+	return join(storeDir, `${process.pid}.json`);
+}
+
+function readRecord(storeDir: string): Record<string, unknown> | null {
+	const path = recordPath(storeDir);
+	if (!existsSync(path)) return null;
+	return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+}
+
+function publishRecord(storeDir: string, sessionId: string, state: "idle" | "gen" | "done" = "idle"): void {
+	const store = new StatusStore(storeDir);
+	try {
+		store.publish({ sessionId, state });
+	} finally {
+		store.close();
+	}
+}
+
+function startSession(pi: FakePi, ctx: FakeCtx, agentDir: string): void {
+	process.env.PI_PANEL_TEST_AGENT_DIR = agentDir;
+	pi.emitLifecycle("session_start", {}, ctx);
+}
+
+interface SavedEnv {
+	TMUX: string | undefined;
+	TMUX_PANE: string | undefined;
+	PI_PANEL_TEST_AGENT_DIR: string | undefined;
+	PATH: string | undefined;
+	FAKE_TMUX_LOG: string | undefined;
+	FAKE_TMUX_PANES: string | undefined;
+}
+
+function saveEnv(): SavedEnv {
+	return {
+		TMUX: process.env.TMUX,
+		TMUX_PANE: process.env.TMUX_PANE,
+		PI_PANEL_TEST_AGENT_DIR: process.env.PI_PANEL_TEST_AGENT_DIR,
+		PATH: process.env.PATH,
+		FAKE_TMUX_LOG: process.env.FAKE_TMUX_LOG,
+		FAKE_TMUX_PANES: process.env.FAKE_TMUX_PANES,
+	};
+}
+
+function restoreEnv(saved: SavedEnv): void {
+	const values: Record<keyof SavedEnv, string | undefined> = saved;
+	for (
+		const key of [
+			"TMUX",
+			"TMUX_PANE",
+			"PI_PANEL_TEST_AGENT_DIR",
+			"PATH",
+			"FAKE_TMUX_LOG",
+			"FAKE_TMUX_PANES",
+		] as const
+	) {
+		const value = values[key];
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+}
+
+interface Harness {
+	root: string;
+	agentDir: string;
+	storeDir: string;
+	shutdown(pi: FakePi, ctx: FakeCtx): void;
+}
+
+// Each test gets its own temp agent dir (with a per-test store directory so
+// same-process pid records never collide across tests) and tmux-free env.
+function createHarness(t: { after(fn: () => void): void }): Harness {
+	const saved = saveEnv();
+	delete process.env.TMUX;
+	delete process.env.TMUX_PANE;
+	delete process.env.PI_PANEL_TEST_AGENT_DIR;
+	delete process.env.FAKE_TMUX_PANES;
+	const root = mkdtempSync(join(tmpdir(), "pi-panel-"));
+	const agentDir = join(root, "agent");
+	const storeDir = join(root, "store");
+	writeGlobalConfig(agentDir, { store: { directory: storeDir } });
+	const shutdowns: Array<() => void> = [];
+	t.after(() => {
+		for (const fn of shutdowns.reverse()) {
+			try {
+				fn();
+			} catch {
+				// Best-effort teardown.
+			}
+		}
+		rmSync(root, { recursive: true, force: true });
+		restoreEnv(saved);
+	});
+	return {
+		root,
+		agentDir,
+		storeDir,
+		shutdown(pi, ctx) {
+			shutdowns.push(() => {
+				pi.emitLifecycle("session_shutdown", {}, ctx);
+			});
+		},
+	};
+}
+
+interface FakeTmux {
+	logPath: string;
+	calls(): string[][];
+	commands(name: string): string[][];
+	clear(): void;
+	setPanes(lines: string[]): void;
+}
+
+// Shadow `tmux` on PATH with a recording shim so wiring tests can assert the
+// exact argv the extension hands tmux without a real tmux server. The shim never
+// executes run-shell commands, so no daemon is actually spawned. Call it after
+// createHarness: its teardown restores PATH, FAKE_TMUX_LOG, TMUX and TMUX_PANE.
+function installFakeTmux(root: string): FakeTmux {
+	const binDir = join(root, "bin");
+	mkdirSync(binDir, { recursive: true });
+	const logPath = join(root, "tmux.log");
+	writeFileSync(logPath, "", "utf8");
+	const scriptPath = join(binDir, "tmux");
+	const script = [
+		"#!/bin/sh",
+		"if [ -n \"$FAKE_TMUX_LOG\" ]; then",
+		"\t{ printf 'CALL'; for arg in \"$@\"; do printf '\\t%s' \"$arg\"; done; printf '\\n'; } >> \"$FAKE_TMUX_LOG\"",
+		"fi",
+		"case \"$1\" in",
+		"\tdisplay-message) printf '%s\\n' '@3' ;;",
+		"\tsplit-window) printf '%s\\n' '%9' ;;",
+		"\tlist-panes)",
+		"\t\tif [ -n \"$FAKE_TMUX_PANES\" ]; then printf '%s\\n' \"$FAKE_TMUX_PANES\"; fi ;;",
+		"esac",
+		"exit 0",
+		"",
+	].join("\n");
+	writeFileSync(scriptPath, script, { mode: 0o755 });
+	process.env.PATH = `${binDir}:${process.env.PATH ?? ""}`;
+	process.env.FAKE_TMUX_LOG = logPath;
+	delete process.env.FAKE_TMUX_PANES;
+	process.env.TMUX = "/tmp/tmux-1000/default,42,0";
+	process.env.TMUX_PANE = "%1";
+	const read = (): string[][] => {
+		const raw = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+		return raw
+			.split("\n")
+			.filter((line) => line.length > 0)
+			.map((line) => line.split("\t").slice(1));
+	};
+	return {
+		logPath,
+		calls: read,
+		commands(name: string): string[][] {
+			return read().filter((args) => args[0] === name);
+		},
+		clear(): void {
+			writeFileSync(logPath, "", "utf8");
+		},
+		setPanes(lines: string[]): void {
+			process.env.FAKE_TMUX_PANES = lines.join("\n");
+		},
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Pure exports
+// ---------------------------------------------------------------------------
+
+test("PANEL_SUBCOMMANDS, panelCompletions and constants", { skip: noHooks }, () => {
+	const mod = getModule();
+	assert.deepEqual([...mod.PANEL_SUBCOMMANDS], ["enable", "disable", "reload", "toggle"]);
+	assert.equal(mod.CARD_RENDER_INTERVAL_MS, 1000);
+	assert.equal(mod.PANEL_SIDEBAR_WIDTH_MIN, 4);
+	assert.equal(mod.PANEL_SIDEBAR_WIDTH_MAX, 500);
+	assert.deepEqual(mod.panelCompletions(""), [
+		{ value: "enable", label: "enable" },
+		{ value: "disable", label: "disable" },
+		{ value: "reload", label: "reload" },
+		{ value: "toggle", label: "toggle" },
+	]);
+	assert.deepEqual(mod.panelCompletions("re"), [{ value: "reload", label: "reload" }]);
+	assert.deepEqual(mod.panelCompletions("en"), [{ value: "enable", label: "enable" }]);
+	assert.deepEqual(mod.panelCompletions("TOGGLE"), [{ value: "toggle", label: "toggle" }]);
+	assert.equal(mod.panelCompletions("zz"), null);
+});
+
+test("computeCardWidth clamps and falls back on non-finite input", { skip: noHooks }, () => {
+	const { computeCardWidth } = getModule();
+	assert.equal(computeCardWidth(4), 8);
+	assert.equal(computeCardWidth(10), 8);
+	assert.equal(computeCardWidth(12), 8);
+	assert.equal(computeCardWidth(13), 9);
+	assert.equal(computeCardWidth(30), 26);
+	assert.equal(computeCardWidth(34), 30);
+	assert.equal(computeCardWidth(34.9), 30);
+	assert.equal(computeCardWidth(500), 496);
+	assert.equal(computeCardWidth(Number.NaN), 30);
+	assert.equal(computeCardWidth(Number.POSITIVE_INFINITY), 30);
+	assert.equal(computeCardWidth(-1), 8);
+});
+
+test("isTuiContext accepts only interactive TUI contexts", { skip: noHooks }, () => {
+	const { isTuiContext } = getModule();
+	const check = (hasUI: boolean, mode: string): boolean =>
+		isTuiContext({ hasUI, mode } as Parameters<typeof isTuiContext>[0]);
+	assert.equal(check(true, "tui"), true);
+	assert.equal(check(true, "print"), false);
+	assert.equal(check(false, "tui"), false);
+	assert.equal(check(false, "print"), false);
+});
+
+test("DEFAULTS and resolveConfig fill documented defaults", { skip: noHooks }, () => {
+	const mod = getModule();
+	assert.equal(mod.DEFAULTS.enabled, true);
+	assert.equal(typeof mod.DEFAULTS.store.directory, "string");
+	assert.ok(mod.DEFAULTS.store.directory.length > 0);
+	assert.deepEqual(mod.DEFAULTS.sidebar, SIDEBAR_DEFAULTS);
+	const resolved = mod.resolveConfig({});
+	assert.equal(resolved.enabled, true);
+	assert.deepEqual(resolved.sidebar, SIDEBAR_DEFAULTS);
+	assert.ok(resolved.store.directory.length > 0);
+});
+
+test("resolveConfig clamps sidebar width and exitWhenEmptySeconds and falls back on garbage", { skip: noHooks }, () => {
+	const { resolveConfig } = getModule();
+	const width = (value: unknown): number =>
+		resolveConfig({ sidebar: { width: value as number } }).sidebar.width;
+	assert.equal(width(1), 4);
+	assert.equal(width(3), 4);
+	assert.equal(width(4), 4);
+	assert.equal(width(34.9), 34);
+	assert.equal(width(500), 500);
+	assert.equal(width(501), 500);
+	assert.equal(width(999), 500);
+	assert.equal(width(-1), 4);
+	assert.equal(width("40"), 34);
+	assert.equal(width(Number.NaN), 34);
+	assert.equal(width(Number.POSITIVE_INFINITY), 34);
+
+	const exitAfter = (value: unknown): number =>
+		resolveConfig({ sidebar: { exitWhenEmptySeconds: value as number } }).sidebar
+			.exitWhenEmptySeconds;
+	assert.equal(exitAfter(-5), 0);
+	assert.equal(exitAfter(0), 0);
+	assert.equal(exitAfter(1e20), Number.MAX_SAFE_INTEGER);
+	assert.equal(exitAfter("x"), 600);
+
+	const resolved = resolveConfig({
+		enabled: "yes" as unknown as boolean,
+		sidebar: {
+			enabled: "yes" as unknown as boolean,
+			allSessions: 1 as unknown as boolean,
+		},
+	});
+	assert.equal(resolved.enabled, true);
+	assert.deepEqual(resolved.sidebar, SIDEBAR_DEFAULTS);
+
+	assert.equal(resolveConfig({ store: { directory: "" } }).store.directory, defaultStatusStoreDirectory());
+
+	// Legacy allWindows keys and unknown garbage are ignored without error.
+	for (const value of [false, true, "yes", 0, null, undefined]) {
+		const legacy = resolveConfig({ sidebar: { allWindows: value as boolean } });
+		assert.deepEqual(legacy.sidebar, SIDEBAR_DEFAULTS);
+		assert.equal("allWindows" in legacy.sidebar, false);
+	}
+	for (const bad of [null, "x", 42, []]) {
+		const merged = { enabled: undefined, sidebar: bad as never, store: bad as never };
+		const resolved = resolveConfig(merged as never);
+		assert.equal(resolved.enabled, true);
+		assert.deepEqual(resolved.sidebar, SIDEBAR_DEFAULTS);
+	}
+});
+
+test("mergeConfig deep-merges store and sidebar across layers", { skip: noHooks }, () => {
+	const { mergeConfig, resolveConfig } = getModule();
+	const merged = mergeConfig(
+		{ store: { directory: "/a" }, sidebar: { width: 40 } },
+		{ store: { directory: "/b" }, sidebar: { enabled: false } },
+	);
+	assert.equal(merged.store?.directory, "/b");
+	assert.equal(merged.sidebar?.width, 40);
+	assert.equal(merged.sidebar?.enabled, false);
+	assert.deepEqual(resolveConfig(merged).sidebar, {
+		enabled: false,
+		width: 40,
+		allSessions: true,
+		exitWhenEmptySeconds: 600,
+	});
+	assert.equal(mergeConfig({ enabled: false }, null).enabled, false);
+
+	// A malformed override layer is ignored without throwing.
+	const malformed = mergeConfig(
+		{ sidebar: { width: 40 } },
+		{ sidebar: "x" as never, store: 42 as never },
+	);
+	const resolved = resolveConfig(malformed);
+	assert.equal(resolved.sidebar.width, 40);
+});
+
+test("sameCard compares width and lines safely", { skip: noHooks }, () => {
+	const { sameCard } = getModule();
+	const a: CardSnapshot = { width: 30, lines: ["a", "b"] };
+	assert.equal(sameCard(undefined, undefined), true);
+	assert.equal(sameCard(a, { width: 30, lines: ["a", "b"] }), true);
+	assert.equal(sameCard(a, undefined), false);
+	assert.equal(sameCard(undefined, a), false);
+	assert.equal(sameCard(a, { width: 31, lines: ["a", "b"] }), false);
+	assert.equal(sameCard(a, { width: 30, lines: ["a"] }), false);
+	assert.equal(sameCard(a, { width: 30, lines: ["a", "c"] }), false);
+});
+
+test("loadConfig layers defaults, global, extension config and trusted project", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	process.env.PI_PANEL_TEST_AGENT_DIR = harness.agentDir;
+	const { loadConfig } = getModule();
+	const { ctx } = createFakeCtx({ cwd: harness.root });
+
+	// Harness global pi-panel.json sets store.directory; PP/config.json supplies
+	// sidebar defaults.
+	let resolved = loadConfig(ctx);
+	assert.equal(resolved.store.directory, harness.storeDir);
+	assert.deepEqual(resolved.sidebar, SIDEBAR_DEFAULTS);
+
+	// Extension config.json wins over the global layer for keys it ships...
+	writeGlobalConfig(harness.agentDir, {
+		store: { directory: harness.storeDir },
+		sidebar: { width: 40 },
+	});
+	assert.equal(loadConfig(ctx).sidebar.width, 34);
+
+	// ...but a trusted project layer overrides config.json.
+	writeProjectConfig(harness.root, { sidebar: { width: 44, allSessions: false } });
+	resolved = loadConfig(ctx);
+	assert.equal(resolved.sidebar.width, 44);
+	assert.equal(resolved.sidebar.allSessions, false);
+
+	// Untrusted projects are ignored.
+	const untrusted = createFakeCtx({ cwd: harness.root, projectTrusted: false }).ctx;
+	assert.equal(loadConfig(untrusted).sidebar.width, 34);
+
+	// Malformed layers are ignored.
+	writeFileSync(join(harness.root, ".pi", "pi-panel.json"), "{not json", "utf8");
+	writeFileSync(join(harness.agentDir, "pi-panel.json"), "[]", "utf8");
+	resolved = loadConfig(ctx);
+	assert.deepEqual(resolved.sidebar, SIDEBAR_DEFAULTS);
+	assert.equal(resolved.store.directory, defaultStatusStoreDirectory());
+});
+
+// ---------------------------------------------------------------------------
+// Session lifecycle: ensure-all + card publisher
+// ---------------------------------------------------------------------------
+
+test("non-TUI sessions publish nothing and never touch tmux", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		hasUI: false,
+		mode: "print",
+		cwd: harness.root,
+		sessionId: "child",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.equal(existsSync(recordPath(harness.storeDir)), false);
+	assert.deepEqual(tmux.calls(), []);
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+});
+
+test("session_start with sidebar enabled spawns the ensure-all daemon via run-shell -b", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-ensure" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	const shell = shells[0] ?? [];
+	assert.equal(shell.length, 3);
+	assert.equal(shell[1], "-b");
+	assert.equal(shell.includes("-t"), false);
+	const command = shell[2] ?? "";
+	assert.equal(command.startsWith(process.execPath), true, command);
+	assert.equal(command.includes("TMUX_PANE="), false, command);
+	assert.equal(command.includes(join(EXT_DIR, "sidebar-cli.ts")), true, command);
+	assert.equal(command.includes("ensure-all"), true, command);
+	assert.equal(command.includes(`--store ${harness.storeDir}`), true, command);
+	assert.equal(command.includes("--width 34"), true, command);
+	assert.equal(command.includes("--all-windows"), true, command);
+	assert.equal(command.includes("--all-sessions"), true, command);
+	assert.equal(command.includes("--exit-when-empty 600"), true, command);
+});
+
+test("session_start passes --session to ensure-all when allSessions is false", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	writeProjectConfig(harness.root, { sidebar: { allSessions: false } });
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-session-scope" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	const command = shells[0]?.[2] ?? "";
+	assert.equal(command.includes("--session"), true, command);
+	assert.equal(command.includes("--all-sessions"), false, command);
+});
+
+test("session_start skips ensure-all when sidebar.enabled is false but still publishes card", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	writeProjectConfig(harness.root, { sidebar: { enabled: false, width: 44, allSessions: false } });
+	publishRecord(harness.storeDir, "sess-sidebar-off");
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-sidebar-off" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	assert.deepEqual(tmux.commands("run-shell"), []);
+	const record = readRecord(harness.storeDir);
+	const card = record?.card as CardSnapshot;
+	assert.ok(card, "card published");
+	assert.equal(card.width, 40);
+	assert.ok(card.lines.length > 0);
+});
+
+test("session_start skips activation entirely when top-level enabled is false", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	writeProjectConfig(harness.root, { enabled: false });
+	publishRecord(harness.storeDir, "sess-disabled");
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-disabled" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	assert.deepEqual(tmux.commands("run-shell"), []);
+	const record = readRecord(harness.storeDir);
+	assert.equal(Object.hasOwn(record as object, "card"), false);
+});
+
+test("card publisher writes renderLines output into the store card", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const pi = createFakePi();
+	getExtension()(pi);
+	publishRecord(harness.storeDir, "sess-card");
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-card" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const card = readRecord(harness.storeDir)?.card as CardSnapshot;
+	assert.ok(card, "card written");
+	assert.equal(card.width, 30);
+	assert.equal(card.lines.length, 4);
+	for (const line of card.lines) {
+		assert.equal(typeof line, "string");
+	}
+	assert.equal(card.lines.every((line) => line.length > 0), true);
+});
+
+test("card publisher uses the configured sidebar width", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	writeProjectConfig(harness.root, { sidebar: { width: 64 } });
+	const pi = createFakePi();
+	getExtension()(pi);
+	publishRecord(harness.storeDir, "sess-width");
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-width" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const card = readRecord(harness.storeDir)?.card as CardSnapshot;
+	assert.equal(card.width, 60);
+});
+
+test("card publisher waits for pi-status record and retries on pi-status:update", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-retry" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.equal(existsSync(recordPath(harness.storeDir)), false);
+
+	publishRecord(harness.storeDir, "sess-retry");
+	assert.equal(Object.hasOwn(readRecord(harness.storeDir) as object, "card"), false);
+
+	pi.events.emit("pi-status:update", { directory: resolve(harness.storeDir), pid: process.pid });
+	const card = readRecord(harness.storeDir)?.card as CardSnapshot;
+	assert.ok(card, "card published after update event");
+	assert.equal(card.width, 30);
+});
+
+test("pi-status:update only triggers for the same store directory and own pid", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const pi = createFakePi();
+	getExtension()(pi);
+	publishRecord(harness.storeDir, "sess-filter");
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-filter" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.ok(readRecord(harness.storeDir)?.card);
+
+	const stale = { width: 30, lines: ["stale"] };
+	const store = new StatusStore(harness.storeDir);
+	try {
+		store.publishCard(stale);
+	} finally {
+		store.close();
+	}
+	assert.deepEqual(readRecord(harness.storeDir)?.card, stale);
+
+	// Wrong directory and other pid are ignored.
+	pi.events.emit("pi-status:update", { directory: join(harness.root, "other"), pid: process.pid });
+	assert.deepEqual(readRecord(harness.storeDir)?.card, stale);
+	pi.events.emit("pi-status:update", { directory: resolve(harness.storeDir), pid: process.pid + 1 });
+	assert.deepEqual(readRecord(harness.storeDir)?.card, stale);
+
+	// Same directory with pid undefined or own pid refreshes the card.
+	pi.events.emit("pi-status:update", { directory: resolve(harness.storeDir) });
+	const refreshed = readRecord(harness.storeDir)?.card as CardSnapshot;
+	assert.notDeepEqual(refreshed, stale);
+	assert.equal(refreshed.width, 30);
+});
+
+test("card timer dedupes identical snapshots and republishes changed renders", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	writeRenderConfig(harness.agentDir, "MARKER-A");
+	const pi = createFakePi();
+	getExtension()(pi);
+	publishRecord(harness.storeDir, "sess-timer");
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-timer" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const path = recordPath(harness.storeDir);
+	const cardA = readRecord(harness.storeDir)?.card as CardSnapshot;
+	assert.ok(cardA.lines.join("").includes("MARKER-A"), cardA.lines.join(""));
+	const before = statSync(path, { bigint: true });
+
+	await delay(1200);
+	const deduped = statSync(path, { bigint: true });
+	assert.equal(deduped.mtimeNs, before.mtimeNs, "identical timer render must not rewrite");
+	assert.equal(deduped.ino, before.ino);
+
+	// Change the render config (size change invalidates the cache); the timer
+	// picks up the new lines on its next tick.
+	writeRenderConfig(harness.agentDir, "MARKER-BB");
+	await delay(1200);
+	const cardB = readRecord(harness.storeDir)?.card as CardSnapshot;
+	assert.ok(cardB.lines.join("").includes("MARKER-BB"), cardB.lines.join(""));
+});
+
+test("session_shutdown clears the timer and leaves record, card and panes intact", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	publishRecord(harness.storeDir, "sess-shutdown");
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-shutdown" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	const before = readRecord(harness.storeDir);
+	assert.ok(before?.card, "card published");
+	const statBefore = statSync(recordPath(harness.storeDir), { bigint: true });
+	const callsBefore = tmux.calls().length;
+
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+	await delay(1150);
+	const after = readRecord(harness.storeDir);
+	assert.ok(after, "record kept");
+	assert.deepEqual(after.card, before.card);
+	assert.equal(statSync(recordPath(harness.storeDir), { bigint: true }).mtimeNs, statBefore.mtimeNs);
+	assert.equal(tmux.calls().length, callsBefore, "shutdown must not touch tmux");
+	assert.deepEqual(tmux.commands("kill-pane"), []);
+});
+
+// ---------------------------------------------------------------------------
+// /pi-panel command
+// ---------------------------------------------------------------------------
+
+test("pi-panel command is registered with completions", { skip: noHooks }, () => {
+	const pi = createFakePi();
+	getExtension()(pi);
+	assert.deepEqual(pi.commandNames(), ["pi-panel"]);
+	const command = pi.getCommand("pi-panel");
+	assert.ok(command, "pi-panel registered");
+	const completions = command.getArgumentCompletions;
+	assert.ok(completions, "pi-panel declares completions");
+	assert.deepEqual(completions("en"), [{ value: "enable", label: "enable" }]);
+	assert.equal(completions("zz"), null);
+});
+
+test("pi-panel refuses to run outside the TUI", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	// hasUI=true (print mode) can notify; headless contexts have no UI to notify.
+	for (const options of [
+		{ hasUI: true, mode: "print" },
+		{ hasUI: false, mode: "tui" },
+		{ hasUI: false, mode: "print" },
+	]) {
+		const { ctx, notifications } = createFakeCtx({
+			...options,
+			cwd: harness.root,
+			sessionId: "sess-non-tui",
+		});
+		for (const args of ["enable", "disable", "reload", "toggle", ""]) {
+			await pi.runCommand(args, ctx);
+			if (options.hasUI) {
+				assert.deepEqual(notifications[notifications.length - 1], {
+					message: "pi-panel: unavailable outside the TUI",
+					level: "warning",
+				});
+			}
+		}
+		if (!options.hasUI) assert.equal(notifications.length, 0);
+	}
+	assert.deepEqual(tmux.calls(), []);
+});
+
+test("pi-panel enable spawns ensure-all and is repeat-safe, case-insensitive and ignores extra words", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-enable",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	tmux.clear();
+	notifications.length = 0;
+
+	await pi.runCommand("enable", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar enabled",
+		level: "info",
+	});
+	await pi.runCommand("enable", ctx);
+	await pi.runCommand("  ENABLE  now please ", ctx);
+	assert.equal(notifications.length, 3);
+	assert.equal(notifications[2].message, "pi-panel: sidebar enabled");
+	assert.equal(notifications[2].level, "info");
+
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 3);
+	for (const shell of shells) {
+		assert.equal(shell[1], "-b");
+		const command = shell[2] ?? "";
+		assert.equal(command.includes(join(EXT_DIR, "sidebar-cli.ts")), true, command);
+		assert.equal(command.includes("ensure-all"), true, command);
+		assert.equal(command.includes(`--store ${harness.storeDir}`), true, command);
+		assert.equal(command.includes("--width 34"), true, command);
+		assert.equal(command.includes("--all-windows"), true, command);
+		assert.equal(command.includes("--all-sessions"), true, command);
+		assert.equal(command.includes("--exit-when-empty 600"), true, command);
+		assert.equal(command.includes("TMUX_PANE="), false, command);
+	}
+
+	await pi.runCommand("", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar enabled=true panes=no width=34\nusage: /pi-panel [enable|disable|reload|toggle]",
+		level: "info",
+	});
+});
+
+test("pi-panel disable closes all panes and flips enabled false without removing the record", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	publishRecord(harness.storeDir, "sess-disable");
+	const { ctx, notifications } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-disable",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	const card = readRecord(harness.storeDir)?.card;
+	assert.ok(card, "card published before disable");
+	tmux.clear();
+
+	await pi.runCommand("disable", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar disabled",
+		level: "info",
+	});
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	assert.equal(shells[0][1], "-b");
+	assert.equal((shells[0][2] ?? "").includes("close-all"), true, shells[0][2]);
+
+	await pi.runCommand("", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar enabled=false panes=no width=34\nusage: /pi-panel [enable|disable|reload|toggle]",
+		level: "info",
+	});
+	const record = readRecord(harness.storeDir);
+	assert.ok(record, "record not removed by disable");
+	assert.deepEqual(record.card, card);
+});
+
+test("pi-panel reload restarts the daemon and resets the render config cache without changing enabled", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	writeRenderConfig(harness.agentDir, "MARKER-A");
+	const pi = createFakePi();
+	getExtension()(pi);
+	publishRecord(harness.storeDir, "sess-reload");
+	const { ctx, notifications } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-reload",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	const first = readRecord(harness.storeDir)?.card as CardSnapshot;
+	assert.ok(first.lines.join("").includes("MARKER-A"), first.lines.join(""));
+	tmux.clear();
+
+	await pi.runCommand("disable", ctx);
+	tmux.clear();
+	await pi.runCommand("reload", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar reloaded",
+		level: "info",
+	});
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	const command = shells[0][2] ?? "";
+	assert.equal(command.includes("reload-all"), true, command);
+	assert.equal(command.includes("--all-windows"), true, command);
+	assert.equal(command.includes("--width 34"), true, command);
+	assert.equal(command.includes("--all-sessions"), true, command);
+
+	// enabled is unchanged by reload.
+	await pi.runCommand("", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar enabled=false panes=no width=34\nusage: /pi-panel [enable|disable|reload|toggle]",
+		level: "info",
+	});
+
+	// reload clears the cached render config even when mtime and size are
+	// restored after the edit.
+	const renderPath = join(harness.agentDir, "pi-status.json");
+	const st = statSync(renderPath);
+	const second = readRecord(harness.storeDir);
+	assert.ok(second);
+	writeRenderConfig(harness.agentDir, "MARKER-B");
+	const replaced = statSync(renderPath);
+	if (replaced.size === st.size) {
+		utimesSync(renderPath, st.atime, st.mtime);
+	}
+	await pi.runCommand("reload", ctx);
+	pi.events.emit("pi-status:update", { directory: resolve(harness.storeDir), pid: process.pid });
+	const updated = readRecord(harness.storeDir)?.card as CardSnapshot;
+	assert.ok(updated.lines.join("").includes("MARKER-B"), updated.lines.join(""));
+});
+
+test("pi-panel toggle opens when no sidebar pane exists and closes when one does", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-toggle",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	tmux.clear();
+	notifications.length = 0;
+
+	// No sidebar pane -> toggle opens.
+	await pi.runCommand("toggle", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar on",
+		level: "info",
+	});
+	let shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	assert.equal((shells[0][2] ?? "").includes("ensure-all"), true);
+	assert.equal(shells[0][2].includes("close-all"), false);
+
+	// list-panes reports one sidebar pane -> toggle closes.
+	tmux.clear();
+	tmux.setPanes(["%5\t1"]);
+	await pi.runCommand("toggle", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar off",
+		level: "info",
+	});
+	shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	assert.equal((shells[0][2] ?? "").includes("close-all"), true);
+	const listCalls = tmux.commands("list-panes");
+	assert.equal(listCalls.length, 1);
+	const listArgs = listCalls[0] ?? [];
+	// The recorder splits argv on tabs, so join the format string back.
+	assert.deepEqual(
+		[...listArgs.slice(0, 3), listArgs.slice(3).join("\t")],
+		["list-panes", "-a", "-F", "#{pane_id}\t#{@pi_sidebar}"],
+	);
+
+	await pi.runCommand("", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar enabled=false panes=yes width=34\nusage: /pi-panel [enable|disable|reload|toggle]",
+		level: "info",
+	});
+});
+
+test("pi-panel warns when tmux is unavailable but still flips enabled", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-no-tmux",
+	});
+	const usage = "usage: /pi-panel [enable|disable|reload|toggle]";
+
+	await pi.runCommand("enable", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar enabled (tmux unavailable)",
+		level: "warning",
+	});
+	await pi.runCommand("", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: `pi-panel: sidebar enabled=true panes=no width=34\n${usage}`,
+		level: "info",
+	});
+	await pi.runCommand("disable", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar disabled (tmux unavailable)",
+		level: "warning",
+	});
+	await pi.runCommand("", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: `pi-panel: sidebar enabled=false panes=no width=34\n${usage}`,
+		level: "info",
+	});
+	await pi.runCommand("reload", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar reloaded (tmux unavailable)",
+		level: "warning",
+	});
+	await pi.runCommand("toggle", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar on (tmux unavailable)",
+		level: "warning",
+	});
+});
+
+test("pi-panel unknown subcommand prints state with a warning level", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-unknown",
+	});
+	await pi.runCommand("frobnicate", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel: sidebar enabled=true panes=no width=34\nusage: /pi-panel [enable|disable|reload|toggle]",
+		level: "warning",
+	});
+});

@@ -15,7 +15,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { parseStatusRecord } from "./store.ts";
+import { StatusStore, parseStatusRecord } from "./store.ts";
 
 const EXT_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -73,40 +73,33 @@ function readJson(name: string): Record<string, unknown> {
 	return parsed as Record<string, unknown>;
 }
 
-const SIDEBAR_DEFAULTS = {
-	enabled: true,
-	width: 34,
-	allSessions: true,
-	exitWhenEmptySeconds: 600,
-};
-
 for (const name of ["config.json", "config.example.json"]) {
-	test(`${name} ships the tmux.sidebar defaults`, () => {
+	test(`${name} omits the removed sidebar and statusline blocks`, () => {
 		const config = readJson(name);
 		const tmux = config.tmux as Record<string, unknown> | undefined;
 		assert.ok(tmux && typeof tmux === "object", "tmux block present");
-		assert.deepEqual(tmux.sidebar, SIDEBAR_DEFAULTS);
+		assert.equal(Object.hasOwn(tmux, "sidebar"), false);
+		assert.equal(Object.hasOwn(config, "statusline"), false);
 	});
 }
 
-test("config.example.json documents the top-level blocks", () => {
+test("config.example.json documents the top-level blocks and points at pi-panel", () => {
 	const example = readJson("config.example.json");
-	for (const key of ["enabled", "store", "tmux", "statusline"]) {
+	for (const key of ["enabled", "store", "tmux"]) {
 		assert.ok(key in example, `missing top-level key: ${key}`);
 	}
 	assert.equal(typeof example._comment, "string");
-	assert.match(example._comment as string, /tmux\.sidebar/);
+	assert.match(example._comment as string, /pi-panel/);
+	assert.doesNotMatch(example._comment as string, /pi-status:sidebar/);
+	assert.doesNotMatch(example._comment as string, /tmux\.sidebar/);
 });
 
-test("config.json keeps the existing tmux and statusline blocks", () => {
+test("config.json keeps the tmux block", () => {
 	const config = readJson("config.json");
 	const tmux = config.tmux as Record<string, unknown>;
 	for (const key of ["enabled", "idle", "busy", "done", "activeGlyph", "inactiveGlyph"]) {
 		assert.ok(key in tmux, `missing tmux key: ${key}`);
 	}
-	const statusline = config.statusline as Record<string, unknown>;
-	assert.equal(statusline.enabled, true);
-	assert.equal(statusline.key, "pi-status");
 });
 
 interface FakeEvents {
@@ -516,134 +509,87 @@ test("isTuiContext accepts only interactive TUI contexts", { skip: noHooks }, ()
 	assert.equal(check(false, "print"), false);
 });
 
-test("DEFAULTS and sidebar constants expose the documented values", { skip: noHooks }, () => {
+test("DEFAULTS and resolveConfig expose only the data/tmux-sink config", { skip: noHooks }, () => {
 	const mod = getModule();
-	assert.deepEqual(mod.DEFAULTS.tmux.sidebar, SIDEBAR_DEFAULTS);
-	assert.equal(Object.hasOwn(mod.DEFAULTS.tmux.sidebar, "allWindows"), false);
-	assert.equal(mod.SIDEBAR_WIDTH_MIN, 4);
-	assert.equal(mod.SIDEBAR_WIDTH_MAX, 500);
 	assert.equal(mod.SB_PUBLISH_DEBOUNCE_MS, 200);
-});
+	assert.deepEqual(mod.DEFAULTS.tmux, {
+		enabled: true,
+		idle: "\ue22c",
+		busy: "\uf110",
+		done: "\uf00c",
+		activeGlyph: "\ue795",
+		inactiveGlyph: "\uf489",
+	});
+	assert.equal(Object.hasOwn(mod.DEFAULTS.tmux, "sidebar"), false);
+	assert.equal(Object.hasOwn(mod.DEFAULTS, "statusline"), false);
+	for (const removed of [
+		"SIDEBAR_WIDTH_MIN",
+		"SIDEBAR_WIDTH_MAX",
+		"SIDEBAR_SUBCOMMANDS",
+		"sidebarCompletions",
+		"computeStatuslineWidth",
+		"STATUSLINE_RENDER_CHANNEL",
+		"STATUSLINE_REPLY_CHANNEL_PREFIX",
+		"STATUSLINE_RENDER_TIMEOUT_MS",
+		"STATUSLINE_RENDER_INTERVAL_MS",
+	]) {
+		assert.equal(removed in mod, false, `removed export still present: ${removed}`);
+	}
 
-test("resolveConfig fills defaults", { skip: noHooks }, () => {
-	const { resolveConfig } = getModule();
-	const resolved = resolveConfig({});
-	assert.deepEqual(resolved.tmux.sidebar, SIDEBAR_DEFAULTS);
-	assert.equal(Object.hasOwn(resolved.tmux.sidebar, "allWindows"), false);
+	const resolved = mod.resolveConfig({});
+	assert.deepEqual(resolved.tmux, mod.DEFAULTS.tmux);
+	assert.equal(Object.hasOwn(resolved, "statusline"), false);
 	assert.equal(typeof resolved.store.directory, "string");
 	assert.ok(resolved.store.directory.length > 0);
 	assert.equal(resolved.enabled, true);
-	assert.equal(resolved.statusline.enabled, true);
-	assert.equal(resolved.statusline.key, "pi-status");
 });
 
-test("resolveConfig clamps sidebar width and exitWhenEmptySeconds and falls back on garbage", { skip: noHooks }, () => {
+test("resolveConfig ignores removed sidebar/statusline config keys", { skip: noHooks }, () => {
 	const { resolveConfig } = getModule();
-	const width = (value: unknown): number =>
-		resolveConfig({ tmux: { sidebar: { width: value as number } } }).tmux.sidebar.width;
-	assert.equal(width(1), 4);
-	assert.equal(width(3), 4);
-	assert.equal(width(4), 4);
-	assert.equal(width(34.9), 34);
-	assert.equal(width(500), 500);
-	assert.equal(width(501), 500);
-	assert.equal(width(999), 500);
-	assert.equal(width(-1), 4);
-	assert.equal(width("40"), 34);
-	assert.equal(width(Number.NaN), 34);
-	assert.equal(width(Number.POSITIVE_INFINITY), 34);
-
-	const exitAfter = (value: unknown): number =>
-		resolveConfig({ tmux: { sidebar: { exitWhenEmptySeconds: value as number } } }).tmux
-			.sidebar.exitWhenEmptySeconds;
-	assert.equal(exitAfter(-5), 0);
-	assert.equal(exitAfter(0), 0);
-	assert.equal(exitAfter(1e20), Number.MAX_SAFE_INTEGER);
-	assert.equal(exitAfter("x"), 600);
-
 	const resolved = resolveConfig({
-		tmux: {
-			sidebar: {
-				enabled: "yes" as unknown as boolean,
-				allSessions: 1 as unknown as boolean,
-			},
-		},
-	});
-	assert.deepEqual(resolved.tmux.sidebar, SIDEBAR_DEFAULTS);
-
-	// Legacy allWindows keys in raw config are ignored without error.
-	for (const value of [false, true, "yes", 0, null, undefined]) {
-		const legacy = resolveConfig({ tmux: { sidebar: { allWindows: value as boolean } } });
-		assert.deepEqual(legacy.tmux.sidebar, SIDEBAR_DEFAULTS);
-		assert.equal("allWindows" in legacy.tmux.sidebar, false);
-	}
+		tmux: { sidebar: { width: 40 } },
+		statusline: { enabled: false, key: "x" },
+	} as never);
+	assert.equal("sidebar" in resolved.tmux, false);
+	assert.equal(Object.hasOwn(resolved, "statusline"), false);
 });
 
-test("mergeConfig deep-merges tmux.sidebar across layers", { skip: noHooks }, () => {
+test("mergeConfig deep-merges store and tmux across layers", { skip: noHooks }, () => {
 	const { mergeConfig, resolveConfig } = getModule();
 	const merged = mergeConfig(
-		{ tmux: { sidebar: { width: 40 } } },
-		{ tmux: { sidebar: { enabled: false } } },
+		{ store: { directory: "/a" }, tmux: { idle: "i", activeGlyph: "p" } },
+		{ store: { directory: "/b" }, tmux: { busy: "b" } },
 	);
-	assert.equal(merged.tmux?.sidebar?.width, 40);
-	assert.equal(merged.tmux?.sidebar?.enabled, false);
-	assert.deepEqual(resolveConfig(merged).tmux.sidebar, {
-		enabled: false,
-		width: 40,
-		allSessions: true,
-		exitWhenEmptySeconds: 600,
-	});
-
-	// A legacy allWindows layer flows through the raw merge but is ignored.
-	const legacyMerged = mergeConfig(
-		{ tmux: { sidebar: { width: 40 } } },
-		{ tmux: { sidebar: { allWindows: false } } },
-	);
-	const resolvedLegacy = resolveConfig(legacyMerged).tmux.sidebar;
-	assert.equal("allWindows" in resolvedLegacy, false);
-	assert.deepEqual(resolvedLegacy, {
-		enabled: true,
-		width: 40,
-		allSessions: true,
-		exitWhenEmptySeconds: 600,
-	});
+	assert.equal(merged.store?.directory, "/b");
+	assert.equal(merged.tmux?.idle, "i");
+	assert.equal(merged.tmux?.busy, "b");
+	assert.equal(merged.tmux?.activeGlyph, "p");
+	const resolved = resolveConfig(merged);
+	assert.equal(resolved.store.directory, "/b");
+	assert.equal(resolved.tmux.busy, "b");
 });
 
-test("normalizeConfigLayer maps legacy flat fields without dropping tmux.sidebar", { skip: noHooks }, () => {
-	const { normalizeConfigLayer, mergeConfig, resolveConfig } = getModule();
+test("normalizeConfigLayer maps legacy flat fields to the tmux block", { skip: noHooks }, () => {
+	const { normalizeConfigLayer, resolveConfig } = getModule();
 	const legacy = {
-		statusKey: "x",
 		idle: "a",
 		busy: "b",
 		done: "c",
 		tmuxGlyph: { activeGlyph: "p", inactiveGlyph: "q" },
 	};
 	const normalized = normalizeConfigLayer(legacy);
-	assert.equal(normalized.statusline?.key, "x");
 	assert.equal(normalized.tmux?.idle, "a");
 	assert.equal(normalized.tmux?.busy, "b");
 	assert.equal(normalized.tmux?.done, "c");
 	assert.equal(normalized.tmux?.activeGlyph, "p");
 	assert.equal(normalized.tmux?.inactiveGlyph, "q");
 
-	const merged = mergeConfig({ tmux: { sidebar: { width: 40 } } }, legacy);
-	assert.equal(merged.tmux?.sidebar?.width, 40);
-	const resolved = resolveConfig(merged);
-	assert.equal(resolved.statusline.key, "x");
+	const resolved = resolveConfig(normalized);
 	assert.equal(resolved.tmux.idle, "a");
 	assert.equal(resolved.tmux.busy, "b");
 	assert.equal(resolved.tmux.done, "c");
 	assert.equal(resolved.tmux.activeGlyph, "p");
 	assert.equal(resolved.tmux.inactiveGlyph, "q");
-	assert.equal(resolved.tmux.sidebar.width, 40);
-});
-
-test("malformed tmux.sidebar layers do not throw and resolve to sidebar defaults", { skip: noHooks }, () => {
-	const { mergeConfig, resolveConfig } = getModule();
-	for (const bad of [null, "x", 42]) {
-		const merged = mergeConfig({}, { tmux: { sidebar: bad as never } });
-		assert.deepEqual(resolveConfig(merged).tmux.sidebar, SIDEBAR_DEFAULTS);
-	}
 });
 
 test("non-TUI sessions publish nothing and never create a record", { skip: noHooks }, (t) => {
@@ -919,40 +865,6 @@ test("session_shutdown disposes the subagent tracker listeners", { skip: noHooks
 	assert.equal(readRecord(harness.storeDir), null);
 });
 
-test("pi-status and pi-status:sidebar are registered with documented descriptions", { skip: noHooks }, () => {
-	const pi = createFakePi();
-	getExtension()(pi);
-	const names = pi.commandNames();
-	assert.equal(names.includes("pi-status"), true, names.join(","));
-	assert.equal(names.includes("pi-status:sidebar"), true, names.join(","));
-	assert.equal(pi.getCommand("pi-status")?.description.includes("sidebar"), false);
-	const sidebar = pi.getCommand("pi-status:sidebar");
-	assert.ok(sidebar, "pi-status:sidebar registered");
-	assert.equal(sidebar.description, "pi-status sidebar: [enable|disable|reload|toggle]");
-});
-
-test("sidebarCompletions offers the four subcommands and null on no match", { skip: noHooks }, () => {
-	const { sidebarCompletions, SIDEBAR_SUBCOMMANDS } = getModule();
-	assert.deepEqual([...SIDEBAR_SUBCOMMANDS], ["enable", "disable", "reload", "toggle"]);
-	assert.deepEqual(sidebarCompletions(""), [
-		{ value: "enable", label: "enable" },
-		{ value: "disable", label: "disable" },
-		{ value: "reload", label: "reload" },
-		{ value: "toggle", label: "toggle" },
-	]);
-	assert.deepEqual(sidebarCompletions("re"), [{ value: "reload", label: "reload" }]);
-	assert.deepEqual(sidebarCompletions("en"), [{ value: "enable", label: "enable" }]);
-	assert.deepEqual(sidebarCompletions("TOGGLE"), [{ value: "toggle", label: "toggle" }]);
-	assert.equal(sidebarCompletions("zz"), null);
-
-	const pi = createFakePi();
-	getExtension()(pi);
-	const completions = pi.getCommand("pi-status:sidebar")?.getArgumentCompletions;
-	assert.ok(completions, "pi-status:sidebar declares completions");
-	assert.deepEqual(completions("en"), [{ value: "enable", label: "enable" }]);
-	assert.equal(completions("zz"), null);
-});
-
 test("/pi-status no longer accepts the sidebar subcommand", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const tmux = installFakeTmux(harness.root);
@@ -979,472 +891,14 @@ test("/pi-status no longer accepts the sidebar subcommand", { skip: noHooks }, a
 	assert.ok(readRecord(harness.storeDir), "record intact");
 });
 
-test("session_start with sidebar enabled spawns the ensure-all daemon via run-shell -b", { skip: noHooks }, (t) => {
-	const harness = createHarness(t);
-	const tmux = installFakeTmux(harness.root);
+test("pi-status registers only the pi-status command", { skip: noHooks }, () => {
 	const pi = createFakePi();
 	getExtension()(pi);
-	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-allwin" });
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-
-	const shells = tmux.commands("run-shell");
-	assert.equal(shells.length, 1);
-	const shell = shells[0] ?? [];
-	assert.equal(shell.length, 3);
-	assert.equal(shell[1], "-b");
-	assert.equal(shell.includes("-t"), false);
-	const command = shell[2] ?? "";
-	assert.equal(command.startsWith(process.execPath), true, command);
-	assert.equal(command.startsWith("node "), false, command);
-	assert.equal(command.includes("TMUX_PANE="), false, command);
-	assert.equal(command.includes(join(EXT_DIR, "sidebar-cli.ts")), true, command);
-	assert.equal(command.includes(" ensure-all "), true, command);
-	assert.equal(command.includes(`--store ${harness.storeDir}`), true, command);
-	assert.equal(command.includes("--width 34"), true, command);
-	assert.equal(command.includes("--all-windows"), true, command);
-	assert.equal(command.includes("--all-sessions"), true, command);
-	assert.equal(command.includes("--session "), false, command);
-	assert.equal(command.includes("--exit-when-empty 600"), true, command);
-	// ensureAll never touches panes directly; the daemon does.
-	assert.equal(tmux.commands("list-panes").length, 0);
-	assert.equal(tmux.commands("split-window").length, 0);
-	assert.equal(tmux.commands("set-option").length, 0);
-});
-
-test("session_start passes --session to ensure-all when allSessions is false", { skip: noHooks }, (t) => {
-	const harness = createHarness(t);
-	writeProjectConfig(harness.root, { tmux: { sidebar: { allSessions: false } } });
-	const tmux = installFakeTmux(harness.root);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-allwin-session",
-		projectTrusted: true,
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-
-	const shells = tmux.commands("run-shell");
-	assert.equal(shells.length, 1);
-	const shell = shells[0] ?? [];
-	assert.equal(shell.length, 3);
-	assert.equal(shell[1], "-b");
-	assert.equal(shell.includes("-t"), false);
-	const command = shell[2] ?? "";
-	assert.equal(command.startsWith("TMUX_PANE="), false, command);
-	assert.equal(command.includes(" ensure-all "), true, command);
-	assert.equal(command.includes(" --session "), true, command);
-	assert.equal(command.includes("--all-sessions"), false, command);
-	assert.equal(command.includes("--all-windows"), true, command);
-	assert.equal(command.includes("--exit-when-empty 600"), true, command);
-	assert.equal(tmux.commands("split-window").length, 0);
-});
-
-test("session_start skips the sidebar when enabled is false", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	writeProjectConfig(harness.root, {
-		tmux: { sidebar: { enabled: false, width: 44, allSessions: false } },
-	});
-	const tmux = installFakeTmux(harness.root);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx, notifications } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-sidebar-off",
-		projectTrusted: true,
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-
-	assert.equal(tmux.commands("run-shell").length, 0);
-	assert.equal(tmux.commands("list-panes").length, 0);
-	assert.equal(tmux.commands("split-window").length, 0);
-
-	await pi.runCommandNamed("pi-status:sidebar", "enable", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar enabled",
-		level: "info",
-	});
-	const shells = tmux.commands("run-shell");
-	assert.equal(shells.length, 1);
-	const command = shells[0]?.[2] ?? "";
-	assert.equal(command.includes(" ensure-all "), true, command);
-	assert.equal(command.includes(`--store ${harness.storeDir}`), true, command);
-	assert.equal(command.includes("--width 44"), true, command);
-	assert.equal(command.includes("--all-windows"), true, command);
-	assert.equal(command.includes(" --session "), true, command);
-	assert.equal(command.includes("--all-sessions"), false, command);
-	assert.equal(command.includes("--exit-when-empty 600"), true, command);
-	assert.equal(tmux.commands("split-window").length, 0);
-});
-
-test("legacy allWindows config keys are ignored without error", { skip: noHooks }, (t) => {
-	const harness = createHarness(t);
-	writeProjectConfig(harness.root, { tmux: { sidebar: { allWindows: false } } });
-	const tmux = installFakeTmux(harness.root);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-legacy-allwindows",
-		projectTrusted: true,
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-
-	const shells = tmux.commands("run-shell");
-	assert.equal(shells.length, 1);
-	const shell = shells[0] ?? [];
-	assert.equal(shell.length, 3);
-	assert.equal(shell[1], "-b");
-	assert.equal(shell.includes("-t"), false);
-	const command = shell[2] ?? "";
-	assert.equal(command.includes(" ensure-all "), true, command);
-	assert.equal(command.includes("--all-windows"), true, command);
-	assert.equal(command.includes("TMUX_PANE="), false, command);
-	assert.equal(tmux.commands("split-window").length, 0);
-	assert.equal(tmux.commands("list-panes").length, 0);
-
-	const { resolveConfig } = getModule();
-	const resolved = resolveConfig({ tmux: { sidebar: { allWindows: false } } });
-	assert.deepEqual(resolved.tmux.sidebar, SIDEBAR_DEFAULTS);
-	assert.equal("allWindows" in resolved.tmux.sidebar, false);
-});
-
-test("pi-status:sidebar enable spawns the ensure-all daemon", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const tmux = installFakeTmux(harness.root);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx, notifications } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-sidebar-enable",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-	tmux.clear();
-
-	await pi.runCommandNamed("pi-status:sidebar", "enable", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar enabled",
-		level: "info",
-	});
-	const shells = tmux.commands("run-shell");
-	assert.equal(shells.length, 1);
-	const shell = shells[0] ?? [];
-	assert.equal(shell.length, 3);
-	assert.equal(shell[1], "-b");
-	assert.equal(shell.includes("-t"), false);
-	const command = shell[2] ?? "";
-	assert.equal(command.startsWith(process.execPath), true, command);
-	assert.equal(command.includes(join(EXT_DIR, "sidebar-cli.ts")), true, command);
-	assert.equal(command.includes(" ensure-all "), true, command);
-	assert.equal(command.includes(`--store ${harness.storeDir}`), true, command);
-	assert.equal(command.includes("--width 34"), true, command);
-	assert.equal(command.includes("--all-windows"), true, command);
-	assert.equal(command.includes("--all-sessions"), true, command);
-	assert.equal(command.includes("--session "), false, command);
-	assert.equal(command.includes("--exit-when-empty 600"), true, command);
-	assert.equal(command.includes("TMUX_PANE="), false, command);
-	assert.equal(tmux.commands("split-window").length, 0);
-	assert.equal(tmux.commands("list-panes").length, 0);
-	assert.equal(tmux.commands("set-option").length, 0);
-});
-
-test("pi-status:sidebar enable is safe to repeat and is case-insensitive with extra words", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const tmux = installFakeTmux(harness.root);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx, notifications } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-sidebar-repeat",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-	const started = tmux.commands("run-shell");
-	assert.equal(started.length, 1);
-	tmux.clear();
-
-	await pi.runCommandNamed("pi-status:sidebar", "enable", ctx);
-	await pi.runCommandNamed("pi-status:sidebar", "enable", ctx);
-	await pi.runCommandNamed("pi-status:sidebar", "  ENABLE  now please ", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar enabled",
-		level: "info",
-	});
-	const shells = tmux.commands("run-shell");
-	assert.equal(shells.length, 3);
-	assert.deepEqual(shells[0], started[0]);
-	assert.deepEqual(shells[1], started[0]);
-	assert.deepEqual(shells[2], started[0]);
-	for (const shell of shells) {
-		assert.equal(shell.length, 3);
-		assert.equal(shell[1], "-b");
-		assert.equal(shell.includes("-t"), false);
-		assert.equal((shell[2] ?? "").includes("TMUX_PANE="), false);
-	}
-	assert.equal(tmux.commands("split-window").length, 0);
-});
-
-test("pi-status:sidebar disable closes all sidebar panes and persists enabled=false", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const tmux = installFakeTmux(harness.root);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx, notifications } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-sidebar-disable",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-	tmux.clear();
-
-	await pi.runCommandNamed("pi-status:sidebar", "disable", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar disabled",
-		level: "info",
-	});
-	const shells = tmux.commands("run-shell");
-	assert.equal(shells.length, 1);
-	const shell = shells[0] ?? [];
-	assert.equal(shell.length, 3);
-	assert.equal(shell[1], "-b");
-	assert.equal(shell.includes("-t"), false);
-	const command = shell[2] ?? "";
-	assert.equal(command.includes(" close-all "), true, command);
-	assert.equal(command.includes(`--store ${harness.storeDir}`), true, command);
-	assert.equal(command.includes("--width"), false, command);
-	assert.equal(tmux.commands("split-window").length, 0);
-
-	await pi.runCommandNamed("pi-status:sidebar", "", ctx);
-	const state = notifications[notifications.length - 1];
-	assert.ok(state, "state notified");
-	assert.equal(state.level, "info");
-	assert.equal(state.message.includes("enabled=false"), true, state.message);
-});
-
-test("pi-status:sidebar reload restarts the daemon without changing enabled", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const tmux = installFakeTmux(harness.root);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx, notifications } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-sidebar-reload",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-	tmux.clear();
-
-	await pi.runCommandNamed("pi-status:sidebar", "disable", ctx);
-	assert.equal(tmux.commands("run-shell").length, 1);
-	tmux.clear();
-
-	await pi.runCommandNamed("pi-status:sidebar", "reload", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar reloaded",
-		level: "info",
-	});
-	const shells = tmux.commands("run-shell");
-	assert.equal(shells.length, 1);
-	const shell = shells[0] ?? [];
-	assert.equal(shell.length, 3);
-	assert.equal(shell[1], "-b");
-	assert.equal(shell.includes("-t"), false);
-	const command = shell[2] ?? "";
-	assert.equal(command.includes(" reload-all "), true, command);
-	assert.equal(command.includes(`--store ${harness.storeDir}`), true, command);
-	assert.equal(command.includes("--width 34"), true, command);
-	assert.equal(command.includes("--all-windows"), true, command);
-	assert.equal(command.includes("--all-sessions"), true, command);
-	assert.equal(command.includes("--exit-when-empty 600"), true, command);
-	assert.equal(command.includes("TMUX_PANE="), false, command);
-
-	await pi.runCommandNamed("pi-status:sidebar", "", ctx);
-	const state = notifications[notifications.length - 1];
-	assert.ok(state, "state notified");
-	assert.equal(state.message.includes("enabled=false"), true, state.message);
-});
-
-test("pi-status:sidebar toggle opens when no sidebar pane exists", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const tmux = installFakeTmux(harness.root);
-	tmux.setPanes([]);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx, notifications } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-sidebar-toggle-on",
-	});
-
-	await pi.runCommandNamed("pi-status:sidebar", "toggle", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar on",
-		level: "info",
-	});
-	const lists = tmux.commands("list-panes");
-	assert.equal(lists.length, 1);
-	// The recorder splits argv on tabs, so the `#{pane_id}\t#{@pi_sidebar}` format
-	// arrives as two recorded args.
-	assert.deepEqual(panesQuery(lists[0] ?? []), ["list-panes", "-a", "-F", "#{pane_id}\t#{@pi_sidebar}"]);
-	const shells = tmux.commands("run-shell");
-	assert.equal(shells.length, 1);
-	assert.equal(shells[0]?.length, 3);
-	assert.equal(shells[0]?.[1], "-b");
-	assert.equal((shells[0]?.[2] ?? "").includes(" ensure-all "), true);
-	assert.equal(tmux.commands("split-window").length, 0);
-});
-
-test("pi-status:sidebar toggle closes when a sidebar pane exists anywhere on the server", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const tmux = installFakeTmux(harness.root);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx, notifications } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-sidebar-toggle-off",
-	});
-
-	tmux.setPanes(["%7\t1"]);
-	await pi.runCommandNamed("pi-status:sidebar", "toggle", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar off",
-		level: "info",
-	});
-	const markedLists = tmux.commands("list-panes");
-	assert.equal(markedLists.length, 1);
-	assert.deepEqual(panesQuery(markedLists[0] ?? []), ["list-panes", "-a", "-F", "#{pane_id}\t#{@pi_sidebar}"]);
-	const offShells = tmux.commands("run-shell");
-	assert.equal(offShells.length, 1);
-	assert.equal((offShells[0]?.[2] ?? "").includes(" close-all "), true);
-	assert.equal(tmux.commands("split-window").length, 0);
-
-	// Only unmarked panes on the server -> treated as "no sidebar pane" -> opens.
-	tmux.clear();
-	tmux.setPanes(["%7\t0"]);
-	await pi.runCommandNamed("pi-status:sidebar", "toggle", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar on",
-		level: "info",
-	});
-	const onShells = tmux.commands("run-shell");
-	assert.equal(onShells.length, 1);
-	assert.equal((onShells[0]?.[2] ?? "").includes(" ensure-all "), true);
-	assert.equal((onShells[0]?.[2] ?? "").includes(" close-all "), false);
-
-	// One marked pane among unmarked ones anywhere on the server -> closes.
-	tmux.clear();
-	tmux.setPanes(["%7\t0", "%8\t1"]);
-	await pi.runCommandNamed("pi-status:sidebar", "toggle", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar off",
-		level: "info",
-	});
-	const mixedShells = tmux.commands("run-shell");
-	assert.equal(mixedShells.length, 1);
-	assert.equal((mixedShells[0]?.[2] ?? "").includes(" close-all "), true);
-});
-
-test("pi-status:sidebar without arguments prints state and usage", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const tmux = installFakeTmux(harness.root);
-	tmux.setPanes(["%7\t1"]);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx, notifications } = createFakeCtx({
-		cwd: harness.root,
-		sessionId: "sess-sidebar-state",
-	});
-	const expected = [
-		"pi-status: sidebar enabled=true panes=yes width=34",
-		"usage: /pi-status:sidebar [enable|disable|reload|toggle]",
-	].join("\n");
-
-	await pi.runCommandNamed("pi-status:sidebar", "", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: expected,
-		level: "info",
-	});
-	await pi.runCommandNamed("pi-status:sidebar", "frobnicate", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: expected,
-		level: "warning",
-	});
-});
-
-test("pi-status:sidebar outside tmux warns and still flips enabled", { skip: noHooks }, async (t) => {
-	createHarness(t);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const { ctx, notifications } = createFakeCtx({ sessionId: "sess-sidebar-no-tmux" });
-	const usage = "usage: /pi-status:sidebar [enable|disable|reload|toggle]";
-
-	await pi.runCommandNamed("pi-status:sidebar", "enable", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar enabled (tmux unavailable)",
-		level: "warning",
-	});
-	await pi.runCommandNamed("pi-status:sidebar", "", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: `pi-status: sidebar enabled=true panes=no width=34\n${usage}`,
-		level: "info",
-	});
-	await pi.runCommandNamed("pi-status:sidebar", "disable", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar disabled (tmux unavailable)",
-		level: "warning",
-	});
-	await pi.runCommandNamed("pi-status:sidebar", "", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: `pi-status: sidebar enabled=false panes=no width=34\n${usage}`,
-		level: "info",
-	});
-	await pi.runCommandNamed("pi-status:sidebar", "reload", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar reloaded (tmux unavailable)",
-		level: "warning",
-	});
-	await pi.runCommandNamed("pi-status:sidebar", "toggle", ctx);
-	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status: sidebar on (tmux unavailable)",
-		level: "warning",
-	});
-});
-
-test("pi-status:sidebar refuses to run outside the TUI", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const tmux = installFakeTmux(harness.root);
-	const pi = createFakePi();
-	getExtension()(pi);
-	const printed = createFakeCtx({
-		hasUI: true,
-		mode: "print",
-		cwd: harness.root,
-		sessionId: "sess-sidebar-print",
-	});
-	await pi.runCommandNamed("pi-status:sidebar", "enable", printed.ctx);
-	assert.deepEqual(printed.notifications[printed.notifications.length - 1], {
-		message: "pi-status: sidebar unavailable outside the TUI",
-		level: "warning",
-	});
-	assert.deepEqual(tmux.calls(), []);
-
-	for (const options of [
-		{ hasUI: false, mode: "print" },
-		{ hasUI: false, mode: "tui" },
-	]) {
-		const headless = createFakeCtx({
-			...options,
-			cwd: harness.root,
-			sessionId: `sess-sidebar-headless-${options.mode}`,
-		});
-		await pi.runCommandNamed("pi-status:sidebar", "toggle", headless.ctx);
-		assert.equal(headless.notifications.length, 0);
-		assert.deepEqual(tmux.calls(), []);
-	}
+	assert.deepEqual(pi.commandNames(), ["pi-status"]);
+	const status = pi.getCommand("pi-status");
+	assert.ok(status, "pi-status registered");
+	assert.equal(status.description.includes("sidebar"), false);
+	assert.equal(status.getArgumentCompletions, undefined);
 });
 
 test("non-TUI /pi-status commands refuse to mutate state", { skip: noHooks }, async (t) => {
@@ -1485,7 +939,7 @@ test("non-TUI /pi-status commands refuse to mutate state", { skip: noHooks }, as
 	assert.equal(statusCalls.length, 0);
 });
 
-test("/pi-status status reports session, worktree, subagents and sidebar", { skip: noHooks }, async (t) => {
+test("/pi-status status reports session, worktree and subagents", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const repoDir = join(harness.root, "repo");
 	if (!gitInit(repoDir)) {
@@ -1532,9 +986,12 @@ test("/pi-status status reports session, worktree, subagents and sidebar", { ski
 		`worktree: ${worktreeLabel}`,
 		"subagents: 1 active / 1 shown",
 		`store: ${resolve(harness.storeDir)}`,
-		`sidebar: enabled, pane=-, window=-`,
 	]) {
 		assert.ok(lines.includes(expected), `status output missing line: ${expected}`);
+	}
+	for (const line of lines) {
+		assert.equal(line.startsWith("sidebar:"), false, `unexpected sidebar line: ${line}`);
+		assert.equal(line.startsWith("statusline key:"), false, `unexpected statusline line: ${line}`);
 	}
 });
 
@@ -2289,426 +1746,62 @@ test("session_shutdown before the debounce fires does not resurrect the record",
 	assert.equal(existsSync(recordPath(harness.storeDir)), false);
 });
 
-interface FakeStatusline {
-	requests: Array<Record<string, unknown>>;
-	setResponder(fn: (request: Record<string, unknown>) => unknown): void;
-}
-
-// Stands in for pi-statusline's render service over the documented protocol:
-// requests arrive on `pi-statusline:render`, replies are emitted synchronously
-// on `pi-statusline:render:reply:<id>` (which is what the extension's
-// register-listener-before-emit order expects). Install before startSession.
-function installFakeStatusline(pi: FakePi): FakeStatusline {
-	const requests: Array<Record<string, unknown>> = [];
-	let responder: (request: Record<string, unknown>) => unknown = () => undefined;
-	pi.events.on("pi-statusline:render", (data) => {
-		const request = data as Record<string, unknown>;
-		requests.push(request);
-		const reply = responder(request);
-		if (reply === undefined) return;
-		pi.events.emit(`pi-statusline:render:reply:${String(request.requestId)}`, reply);
-	});
-	return {
-		requests,
-		setResponder(fn) {
-			responder = fn;
-		},
-	};
-}
-
-function renderReplyListeners(pi: FakePi): string[] {
-	return pi.events.keys().filter((key) => key.startsWith("pi-statusline:render:reply:"));
-}
-
-function statuslineOf(record: Record<string, unknown> | null): unknown {
-	return record?.statusline;
-}
-
-test("computeStatuslineWidth and the statusline protocol constants", { skip: noHooks }, () => {
-	const mod = getModule();
-	assert.equal(mod.STATUSLINE_RENDER_CHANNEL, "pi-statusline:render");
-	assert.equal(mod.STATUSLINE_REPLY_CHANNEL_PREFIX, "pi-statusline:render:reply:");
-	assert.equal(mod.STATUSLINE_RENDER_TIMEOUT_MS, 500);
-	assert.equal(mod.STATUSLINE_RENDER_INTERVAL_MS, 1000);
-	const cases: Array<[number, number]> = [
-		[4, 8],
-		[12, 8],
-		[13, 9],
-		[30, 26],
-		[34, 30],
-		[34.9, 30],
-		[500, 496],
-	];
-	for (const [input, expected] of cases) {
-		assert.equal(mod.computeStatuslineWidth(input), expected, `width(${input})`);
-	}
-});
-
-test("TUI session_start requests a sidebar statusline render", { skip: noHooks }, (t) => {
+test("pi-status never publishes card or registers statusline/sidebar surfaces", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const workDir = join(harness.root, "work");
 	mkdirSync(workDir, { recursive: true });
 	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
 	getExtension()(pi);
 	const { ctx } = createFakeCtx({
 		cwd: workDir,
-		sessionId: "sess-sl-request",
-		sessionName: "statusline",
+		sessionId: "sess-no-card",
+		sessionName: "no-card",
 	});
 	harness.shutdown(pi, ctx);
 	startSession(pi, ctx, harness.agentDir);
 
-	// session_start publishes several times (activate + captureSessionContext),
-	// so only assert that at least one request happened and every one is valid.
-	assert.ok(fake.requests.length >= 1, "render requested");
-	const { computeStatuslineWidth } = getModule();
-	for (const request of fake.requests) {
-		assert.equal(request.variant, "sidebar");
-		assert.equal(request.width, computeStatuslineWidth(34));
-		assert.equal(typeof request.requestId, "string");
-		assert.ok((request.requestId as string).length > 0);
-	}
-	const record = readRecord(harness.storeDir);
-	assert.ok(record, "record published");
-	assert.equal(Object.hasOwn(record, "statusline"), false, "no reply yet -> no statusline");
-});
-
-test("a statusline reply writes the snapshot and survives a state change", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const workDir = join(harness.root, "work");
-	mkdirSync(workDir, { recursive: true });
-	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
-	const lines = ["\x1b[38;2;122;162;247m~/repo\x1b[0m main", "42M 135k $0.000"];
-	fake.setResponder(() => ({ lines }));
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		cwd: workDir,
-		sessionId: "sess-sl-reply",
-		sessionName: "statusline",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
+	pi.emitLifecycle("message_end", { message: { role: "assistant" } }, ctx);
+	pi.emitLifecycle("before_provider_request", {}, ctx);
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	await delay(300);
 
 	const record = readRecord(harness.storeDir);
 	assert.ok(record, "record published");
-	assert.equal(record.state, "idle");
-	assert.equal(record.sessionId, "sess-sl-reply");
-	assert.equal(record.cwd, workDir);
-	assert.deepEqual(statuslineOf(record), { width: 30, lines });
-	const updatedAt = record.updatedAt;
-
-	// A state change publishes while no statusline reply arrives at all: publish()
-	// itself must carry the last rendered snapshot, so the record keeps `statusline`.
-	fake.setResponder(() => undefined);
-	const requestsBefore = fake.requests.length;
-	pi.emitLifecycle("before_provider_request", {}, ctx);
-	assert.ok(fake.requests.length > requestsBefore, "state publish requested a render");
-	const afterGen = readRecord(harness.storeDir);
-	assert.ok(afterGen, "record republished");
-	assert.equal(afterGen.state, "gen");
-	assert.equal(afterGen.sessionId, "sess-sl-reply");
-	assert.equal(afterGen.cwd, workDir);
-	assert.deepEqual(statuslineOf(afterGen), { width: 30, lines });
-	assert.ok((afterGen.updatedAt as number) >= (updatedAt as number));
-
-	// The periodic pump still refreshes, but an unchanged reply is a no-op because
-	// `lastStatusline` survives publishes (same inode/mtime, statusline unchanged).
-	const path = recordPath(harness.storeDir);
-	const before = statSync(path, { bigint: true });
-	fake.setResponder(() => ({ lines }));
-	const pumpRequestsBefore = fake.requests.length;
-	await delay(1300);
-	assert.ok(
-		fake.requests.length > pumpRequestsBefore,
-		"the 1 Hz pump rendered again during the wait",
-	);
-	const unchanged = statSync(path, { bigint: true });
-	assert.equal(unchanged.ino, before.ino, "unchanged reply must not rewrite the record");
-	assert.equal(unchanged.mtimeNs, before.mtimeNs, "unchanged reply must not touch the record");
-	const after = readRecord(harness.storeDir);
-	assert.equal(after?.state, "gen");
-	assert.deepEqual(statuslineOf(after), { width: 30, lines });
+	assert.equal(Object.hasOwn(record, "card"), false);
+	const keys = pi.events.keys();
+	assert.deepEqual(keys.filter((key) => key.startsWith("pi-statusline:")), []);
+	assert.deepEqual(pi.commandNames(), ["pi-status"]);
 });
 
-test("a second state publish without any statusline reply leaves no statusline", { skip: noHooks }, (t) => {
+test("an externally published card survives a later pi-status state publish", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const workDir = join(harness.root, "work");
 	mkdirSync(workDir, { recursive: true });
 	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
-	fake.setResponder(() => undefined);
 	getExtension()(pi);
 	const { ctx } = createFakeCtx({
 		cwd: workDir,
-		sessionId: "sess-sl-noreply",
-		sessionName: "noreply",
+		sessionId: "sess-keep-card",
+		sessionName: "keep-card",
 	});
 	harness.shutdown(pi, ctx);
 	startSession(pi, ctx, harness.agentDir);
 
-	const record = readRecord(harness.storeDir);
-	assert.ok(record, "record published");
-	assert.equal(Object.hasOwn(record, "statusline"), false, "no reply -> no statusline");
-
-	pi.emitLifecycle("before_provider_request", {}, ctx);
-	const afterGen = readRecord(harness.storeDir);
-	assert.ok(afterGen, "record republished");
-	assert.equal(afterGen.state, "gen");
-	assert.equal(
-		Object.hasOwn(afterGen, "statusline"),
-		false,
-		"publish without a snapshot ever received keeps the key absent",
-	);
-});
-
-test("publishState carries `lastStatusline` even when the on-disk record is gone", { skip: noHooks }, (t) => {
-	const harness = createHarness(t);
-	const workDir = join(harness.root, "work");
-	mkdirSync(workDir, { recursive: true });
-	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
-	const lines = ["~/repo main", "42M 135k"];
-	fake.setResponder(() => ({ lines }));
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		cwd: workDir,
-		sessionId: "sess-sl-detached",
-		sessionName: "detached",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-
-	const record = readRecord(harness.storeDir);
-	assert.ok(record, "record published");
-	assert.deepEqual(statuslineOf(record), { width: 30, lines });
-
-	// Discriminate the publishState() spread from store.publish()'s on-disk
-	// fallback: with the record file gone there is no on-disk statusline to
-	// preserve, so the snapshot can only survive via publishState() itself.
-	rmSync(recordPath(harness.storeDir));
-	assert.equal(existsSync(recordPath(harness.storeDir)), false, "record removed");
-	fake.setResponder(() => undefined);
-	pi.emitLifecycle("before_provider_request", {}, ctx);
-
-	const republished = readRecord(harness.storeDir);
-	assert.ok(republished, "record republished after deletion");
-	assert.equal(republished.state, "gen");
-	assert.equal(republished.sessionId, "sess-sl-detached");
-	assert.equal(republished.cwd, workDir);
-	assert.deepEqual(statuslineOf(republished), { width: 30, lines });
-});
-
-test("the 1000 ms pump dedupes identical replies and republishes changed ones", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const workDir = join(harness.root, "work");
-	mkdirSync(workDir, { recursive: true });
-	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
-	let lines = ["L1"];
-	fake.setResponder(() => ({ lines }));
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		cwd: workDir,
-		sessionId: "sess-sl-pump",
-		sessionName: "statusline",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-
-	const initial = readRecord(harness.storeDir);
-	assert.ok(initial, "record published");
-	assert.deepEqual(statuslineOf(initial), { width: 30, lines: ["L1"] });
-	const updatedAt = initial.updatedAt;
-	const path = recordPath(harness.storeDir);
-	const before = statSync(path, { bigint: true });
-	const requestsBefore = fake.requests.length;
-
-	// One tick at 1000 ms with identical lines: the record must not be rewritten
-	// (same inode because the atomic tmp+rename write is what would replace it).
-	await delay(1300);
-	assert.ok(fake.requests.length > requestsBefore, "the 1 Hz pump requested a render");
-	const unchanged = statSync(path, { bigint: true });
-	assert.equal(unchanged.ino, before.ino, "identical lines must not rewrite the record");
-	assert.equal(unchanged.mtimeNs, before.mtimeNs, "identical lines must not touch the record");
-	const same = readRecord(harness.storeDir);
-	assert.deepEqual(statuslineOf(same), { width: 30, lines: ["L1"] });
-	assert.equal(same?.updatedAt, updatedAt);
-
-	// Changed lines are published on the next tick; updatedAt stays untouched so
-	// sidebar sort order and staleness semantics keep following `publish`.
-	lines = ["L2"];
-	await delay(1300);
-	const changed = readRecord(harness.storeDir);
-	assert.deepEqual(statuslineOf(changed), { width: 30, lines: ["L2"] });
-	assert.equal(changed?.updatedAt, updatedAt, "a statusline patch must not refresh updatedAt");
-	assert.equal(changed?.state, "idle");
-	assert.equal(changed?.sessionId, "sess-sl-pump");
-	const after = statSync(path, { bigint: true });
-	assert.notEqual(after.ino, before.ino, "changed lines rewritten atomically");
-});
-
-test("statusline width follows the configured sidebar width", { skip: noHooks }, (t) => {
-	const harness = createHarness(t);
-	const workDir = join(harness.root, "work");
-	mkdirSync(workDir, { recursive: true });
-	writeProjectConfig(workDir, { tmux: { sidebar: { width: 50 } } });
-	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
-	fake.setResponder(() => ({ lines: ["wide"] }));
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		cwd: workDir,
-		sessionId: "sess-sl-width",
-		sessionName: "width",
-		projectTrusted: true,
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-
-	assert.ok(fake.requests.length >= 1);
-	for (const request of fake.requests) {
-		assert.equal(request.width, 46, "50 - 4");
-		assert.equal(request.variant, "sidebar");
+	const card = { width: 30, lines: ["external card"] };
+	const store = new StatusStore(harness.storeDir);
+	try {
+		store.publishCard(card);
+	} finally {
+		store.close();
 	}
-	assert.deepEqual(statuslineOf(readRecord(harness.storeDir)), { width: 46, lines: ["wide"] });
-});
+	assert.deepEqual(readRecord(harness.storeDir)?.card, card);
 
-test("statusline error replies and timeouts leave the record without statusline", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const workDir = join(harness.root, "work");
-	mkdirSync(workDir, { recursive: true });
-	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
-	fake.setResponder(() => ({ error: "bad width" }));
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		cwd: workDir,
-		sessionId: "sess-sl-error",
-		sessionName: "error",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-
-	const record = readRecord(harness.storeDir);
-	assert.ok(record, "record published despite the error reply");
-	assert.equal(Object.hasOwn(record, "statusline"), false, "{ error } leaves no statusline");
-	assert.equal(renderReplyListeners(pi).length, 0, "error reply drops its listener");
-
-	// No reply at all: the request is pending until the 500 ms timeout expires.
-	fake.setResponder(() => undefined);
-	const before = fake.requests.length;
 	pi.emitLifecycle("before_provider_request", {}, ctx);
-	assert.ok(fake.requests.length > before, "new render request emitted");
-	assert.ok(renderReplyListeners(pi).length >= 1, "pending reply listener registered");
-	await delay(560);
-	assert.equal(renderReplyListeners(pi).length, 0, "timeout removes the reply listener");
-	assert.equal(
-		Object.hasOwn(readRecord(harness.storeDir) as Record<string, unknown>, "statusline"),
-		false,
-		"timeout leaves no statusline",
-	);
-});
+	assert.equal(readRecord(harness.storeDir)?.state, "gen");
+	assert.deepEqual(readRecord(harness.storeDir)?.card, card);
 
-test("statusline replies with empty or malformed lines are ignored", { skip: noHooks }, (t) => {
-	const harness = createHarness(t);
-	const workDir = join(harness.root, "work");
-	mkdirSync(workDir, { recursive: true });
-	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
-	// Answer the session_start requests so only loop-driven requests are pending.
-	fake.setResponder(() => ({ error: "no footer" }));
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		cwd: workDir,
-		sessionId: "sess-sl-malformed",
-		sessionName: "malformed",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-	assert.equal(renderReplyListeners(pi).length, 0);
-
-	const replies: unknown[] = [
-		{ lines: [] },
-		{ lines: ["a", 3] },
-		{ lines: ["a", null] },
-		{ lines: "nope" },
-		{ lines: ["multi\nline"] },
-		{ lines: ["cr\rline"] },
-		{},
-		null,
-		"x",
-		5,
-		[],
-	];
-	for (const reply of replies) {
-		fake.setResponder(() => reply);
-		pi.emitLifecycle("before_provider_request", {}, ctx);
-		const record = readRecord(harness.storeDir);
-		assert.ok(record, "record still present");
-		assert.equal(
-			Object.hasOwn(record, "statusline"),
-			false,
-			`ignored reply: ${JSON.stringify(reply)}`,
-		);
-		assert.equal(renderReplyListeners(pi).length, 0, "reply listener always cleaned up");
-	}
-
-	// A valid reply after the garbage still lands.
-	fake.setResponder(() => ({ lines: ["ok"] }));
-	pi.emitLifecycle("before_provider_request", {}, ctx);
-	assert.deepEqual(statuslineOf(readRecord(harness.storeDir)), { width: 30, lines: ["ok"] });
-});
-
-test("non-TUI sessions emit no statusline render request", { skip: noHooks }, (t) => {
-	const harness = createHarness(t);
-	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		hasUI: false,
-		mode: "print",
-		sessionId: "sess-sl-print",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-
-	assert.equal(fake.requests.length, 0);
-	assert.equal(existsSync(recordPath(harness.storeDir)), false);
-});
-
-test("session_shutdown stops the statusline pump and drops pending replies", { skip: noHooks }, async (t) => {
-	const harness = createHarness(t);
-	const workDir = join(harness.root, "work");
-	mkdirSync(workDir, { recursive: true });
-	const pi = createFakePi();
-	const fake = installFakeStatusline(pi);
-	fake.setResponder(() => ({ lines: ["L1"] }));
-	getExtension()(pi);
-	const { ctx } = createFakeCtx({
-		cwd: workDir,
-		sessionId: "sess-sl-shutdown",
-		sessionName: "shutdown",
-	});
-	harness.shutdown(pi, ctx);
-	startSession(pi, ctx, harness.agentDir);
-	assert.deepEqual(statuslineOf(readRecord(harness.storeDir)), { width: 30, lines: ["L1"] });
-
-	// Leave a request unanswered so a pending reply listener exists at shutdown.
-	fake.setResponder(() => undefined);
-	pi.emitLifecycle("before_provider_request", {}, ctx);
-	assert.ok(renderReplyListeners(pi).length >= 1, "pending reply listener present");
-
-	pi.emitLifecycle("session_shutdown", {}, ctx);
-	assert.equal(renderReplyListeners(pi).length, 0, "pending reply listeners dropped");
-	assert.equal(existsSync(recordPath(harness.storeDir)), false, "record removed");
-	const requestsAtShutdown = fake.requests.length;
-	await delay(1200);
-	assert.equal(fake.requests.length, requestsAtShutdown, "no render request after shutdown");
-
-	// A fresh activation publishes the same lines again (dedupe cache cleared).
-	fake.setResponder(() => ({ lines: ["L1"] }));
-	startSession(pi, ctx, harness.agentDir);
-	assert.deepEqual(statuslineOf(readRecord(harness.storeDir)), { width: 30, lines: ["L1"] });
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	const settled = readRecord(harness.storeDir);
+	assert.equal(settled?.state, "idle");
+	assert.deepEqual(settled?.card, card);
 });

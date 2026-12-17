@@ -1,58 +1,71 @@
 # pi-statusline
 
-pi 的配置驱动状态栏 / footer。
+`pi-status` 渲染库之上的薄 footer 壳。本扩展只负责 footer 这一界面：安装 `ctx.ui.setFooter`、把 pi 生命周期与 `pi-focus` 事件转发给渲染内核，并接受一个可选的、只含 `lines` 的壳配置。所有渲染逻辑 —— 模块、调色板、格式化、计时状态、焦点变暗 —— 都在 `../pi-status/render.ts` 中；这里既没有渲染事件总线服务，也没有侧边栏代码。
 
-将会话信息（标题、cwd、git 分支、模型、思考等级、service tier、token/费用、上下文条、任务总耗时、TTFT、TPS、焦点，以及其他扩展的 `ext-status` 值）渲染为多行 footer。
+## 架构
 
-## 使用
+```
+              ~/.pi/agent/pi-status.json   render.{lines,modules,focus}
+                             │
+                ┌───────────────────────────────────────┐
+                │ pi-status    library + data           │
+                │ render.ts    renderLines() + timing   │
+                │ config-render.ts · store.ts · tmux.ts │
+                └────────────┬───────────┬──────────────┘
+                             │           │
+                     ┌───────┘           └───────────────────────┐
+                     ▼ import only                               ▼ import only
+   ┌──────────────────────────────────┐                 ┌─────────────────┐
+   │ pi-statusline  thin footer shell │                 │ pi-panel        │
+   │ ctx.ui.setFooter()               │                 │ sidebar + cards │
+   │ /statusline                      │                 │ /pi-panel       │
+   └──────────────────────────────────┘                 └─────────────────┘
+pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
+```
 
-- `/statusline` — 开关 footer。
-- `/statusline reload` — 修改配置后重载。
-- `/statusline focus` — 查看焦点状态与 pi-focus 事件状态。
-- `/statusline-reset` — 清空 TTFT/TPS/prefill/decode/任务总耗时历史。
+导入严格单向：`pi-statusline` 从 `../pi-status/render.ts` 导入；`pi-status` 从不导入 `pi-statusline`。
+
+## 行为
+
+- `session_start` → `resetTiming()`，加载壳的 `lines`（`resolveShellLines` 汇总三层），并且只有在本壳启用且 `ctx.mode === "tui"` 时才调用 `ctx.ui.setFooter(...)` 安装 footer（print/headless 会话从不安装）。
+- 安装的 footer 对象是 `{ dispose(), invalidate(), render(width) }`：
+  - `render(width)` 返回 `renderLines(ctx, footerData, width, shellLines ? { lines: shellLines } : undefined)` —— 壳配置的 `lines` 只是一次性覆盖，其余（行样式、`modules`、`focus`）都来自 pi-status 的 `render` 配置。
+  - `dispose()` 同时取消 footer data 的分支钩子与渲染失效监听；旧 footer 的 `dispose()` 不会清除新 footer 的重渲染回调。
+- 生命周期事件 1:1 转发进渲染内核：`agent_start` → `beginTurn()`、`agent_settled` → `finishTurn()`、`before_provider_request` → `noteRequestStart()`、`message_start` → `noteMessageStart()`、`message_update` → `noteMessageUpdate(event)`、`message_end` → `noteMessageEnd(event)`、`thinking_level_select` → `noteThinkingLevel()`；`model_select` 只是请求一次重渲染。
+- 消费 `pi-focus:change`（`{ focused: boolean }`）并转发给 `setRenderFocus(focused)`；状态变化时同时请求重渲染。pi-statusline 自己从不申请 DEC 1004 —— 独立的 `pi-focus` 扩展是唯一焦点来源。
+- 重渲染：footer 订阅 `subscribeRenderInvalidation(...)` 与 `footerData.onBranchChange(...)`，两者都调用 `tui.requestRender()`；生命周期处理器与 `pi-focus:change` 同样请求重渲染。
+- `session_shutdown` → `resetTiming()`，并丢弃缓存的重渲染回调。
+
+计时/tps/任务耗时状态与焦点状态都是 pi-status 的 `render.ts` 中的模块级状态（见其 README）；`resetTiming()` 只清空计时历史，不动渲染状态与焦点。
+
+## 命令
+
+- `/statusline`（不带参数）—— 开关 footer。打开时（仅 TUI）重新加载壳的 `lines` 并重新安装 footer，提示 `statusline enabled`；关闭时调用 `ctx.ui.setFooter(undefined)` 恢复默认 footer，提示 `statusline disabled (default footer restored)`。非 TUI（`ctx.mode !== "tui"`）时这个开关总走关闭分支 —— 那边永远不会安装 footer。
+- `/statusline reload` —— `resetRenderConfigCache()`、重读壳的 `lines`、在已启用且处于 TUI 时重新安装 footer、提示 `pi-statusline config reloaded`，并请求重渲染。这也会吃到 pi-status 自己 `render` 段的改动。
+- `/statusline focus` —— 打印焦点状态：`statusline focus: <focused|unfocused> | via pi-focus (<event seen|waiting for event|disabled>)`，当设置了 `$TMUX` 时再追加 ` | tmux: needs 'set -g focus-events on'`。焦点跟踪关闭或当前为聚焦时 `<state>` 为 `focused`；括号内文本在 `focus.enabled` 为 false 时是 `disabled`，否则是 `event seen` 或 `waiting for event`。
+- `/statusline-reset` —— `resetTiming()` 并提示 `statusline timing history reset`；清空 TTFT/TPS/prefill/decode/任务耗时历史。
 
 ## 配置
 
-优先级（后者覆盖前者）：
+壳配置只认 `lines`：
+
+```json
+{
+  "lines": [
+    { "left": ["cwd"], "right": ["branch"], "sepLeft": " ", "sepRight": " " },
+    { "full": ["elapsed", "ttft", "tps"], "sep": "  " }
+  ]
+}
+```
+
+分层（后者生效）：
+
 1. `~/.pi/agent/pi-statusline.json`
-2. 本扩展目录下的 `config.json`
+2. 本扩展旁边的 `pi-statusline/config.json`（随扩展发布为 `{}`）
 3. `<cwd>/.pi/pi-statusline.json`（仅受信任项目）
-4. `~/.pi/agent/pi-statusline-sidebar.json`（仅侧边栏卡片）
-5. `<cwd>/.pi/pi-statusline-sidebar.json`（仅受信任项目、仅侧边栏卡片）
 
-配置会与内置默认值深度合并。通过 `lines` 和 `modules` 定义布局；模块数据源包括 `session.cwd`、`model`、`thinking`、`usage.*`、`ctx.*`、`task.elapsed`、`task.elapsedTotal`、`ttft`、`tps`、`prefill`、`decode`、`focus`、`ext-status`、`literal` 等。完整模板见 `config.example.json`。
+只读取 `lines`。后一层的 `lines` 为数组时整体替换前一层；非对象层与非数组的 `lines` 被忽略。所有层都没有提供 `lines` 时，使用 pi-status 的 `render.lines`（或其内置默认值），因此 footer 与对同一会话直接调用 `renderLines()` 的结果完全一致。
 
-在耗时模块上加 `"breakdown": true` 会追加会话累计的 prefill/decode，形如 `100s(25s/33s)`：prefill 为“请求开始 → 首个 token”（prompt 处理），decode 为“首个 token → 消息结束”（生成）。两者都不包含工具执行时间，因此相加等于响应耗时，而不是 `task.elapsedTotal`。`breakdownColor`（默认 `comment`）控制括号颜色。
+`modules` 与 `focus` 在这里**不**会被读取 —— 壳配置里即使写了这两个键也会被忽略；它们位于 `~/.pi/agent/pi-status.json`（pi-status 的配置）的 `render` 下。行的形状：`{ left?, right?, full?, sep?, sepLeft?, sepRight?, groupSep? }` —— 模块名来自 pi-status 的 `render.modules`（`cwd`、`title`、`branch`、`model`、`thinking`、`stier`、`tokIn`、`tokOut`、`cacheR`、`cacheW`、`cacheHit`、`cost`、`elapsed`、`ctxLabel`、`ctxBar`、`ctxPct`、`ctxNums`、`ttft`、`ttftAvg`、`tps`、`tpsAvg`，以及你在那里自定义的模块）。
 
-所有间距与分组都在 `lines` 中配置，没有全局 separator 配置。每行支持 `sep`（同组模块间的分隔符）、`sepLeft` / `sepRight`（左右侧单独覆盖）以及 `groupSep`（组间分隔符，默认 `" │ "`）。
-
-每个模块可携带 `priority` 数字（默认 50）：当行溢出时，priority < 90 的模块按优先级从低到高依次丢弃；`truncate: "end"` 的模块会被省略号截断而不是丢弃。
-
-tmux 用户：如需焦点模块更新，请设置 `set -g focus-events on`。
-
-第 4、5 层是仅侧边栏覆盖文件：只对 `variant: "sidebar"` 的渲染（pi-status 侧边栏卡片）生效，深度合并到 statusline 配置之上，并在每次侧边栏渲染时重新读取。两个侧边栏文件都不存在时，卡片与本扩展的终端 footer 完全一致。因此修改侧边栏覆盖文件会在下一次侧边栏刷新时生效，无需 `/statusline reload`；终端 footer 仍需 `/statusline reload`。这两个文件都是可选的用户文件，不在 `config.example.json` 中列出。
-
-## 侧边栏卡片（pi-status）
-
-pi-status 侧边栏中的每张卡片显示的就是本扩展在该 agent 会话里渲染的同一个 footer（相同的配置层、模块与样式系统、行数），由卡片渲染器裁剪或补齐到卡片内容宽度。
-
-- 侧边栏渲染的焦点被强制为 `"focused"`，所以 `focus.enabled` / `focus.dimUnfocused` 绝不会把卡片变暗：侧边栏用自己的灰色背景标记聚焦卡片。
-- 卡片请求的宽度是侧边栏 `tmux.sidebar.width` 减 4 列（最小 8）。渲染服务会把每次请求钳制到至少 20 列，所以侧边栏很窄时多出的列会在卡片边缘以 `…` 裁剪。
-- pi-status 在激活时、每次状态发布后，以及每 1000 ms 请求一次渲染；它等待回复 500 ms，并且不重复发布没有变化的行。
-- `lines` 就是 footer 渲染器的返回值——相同的行数，包含 truecolor ANSI；侧边栏关闭颜色模式时会把 ANSI 去掉。
-- 本扩展未加载、尚未采集到 footer 上下文（headless/print 会话或 footer 尚未安装）、渲染抛错，或回复中没有行时，侧边栏改用自身的两行回退卡片布局。
-
-## 跨扩展渲染协议
-
-同一 pi 进程内的其它扩展可以通过 `pi.events` 总线请求本扩展渲染 footer。
-
-- 请求频道：`pi-statusline:render`，负载为 `{ requestId: string, width: number, variant?: "statusline" | "sidebar" }`。
-- 回复频道：`pi-statusline:render:reply:<requestId>`，负载为 `{ lines: string[] }` 或 `{ error: string }`。回复在请求处理函数内同步发出，每个被接受的请求只回复一次。
-- 以下情况完全忽略（不回复）：负载不是普通对象（null、数组、原始值）、`requestId` 缺失或不是非空字符串、或 `variant` 存在且既不是 `"statusline"` 也不是 `"sidebar"`。
-- `width` 缺失、非数值或非有限时回复 `{ error: "invalid width" }`；合法宽度按 `Math.max(20, Math.floor(width))` 钳制（`20.9` → 20，`5` → 20）。
-- 尚未采集到 footer 上下文（headless 或 print 会话，或 footer 尚未安装）时回复 `{ lines: [] }`。
-- `variant: "sidebar"` 以 `"focused"` 模式渲染侧边栏配置（上面的第 1–5 层）；`variant` 省略或为 `"statusline"` 时以 `"auto"` 模式渲染当前 statusline 配置（`!focus.enabled || focused ? "focused" : "unfocused"`）。
-- `lines` 就是 footer 渲染器的返回值：相同的行数，包含 truecolor ANSI。渲染抛错时回复 `{ error: <message> }`。
-- 监听器在扩展加载时注册，在 `session_shutdown` 时移除，并在 `session_start` 时重新注册（幂等——新注册会替换旧监听，因此不会泄露）。
-
-供其它扩展使用的导出：`RENDER_REQUEST_CHANNEL`、`renderReplyChannel(requestId)`、`SIDEBAR_CONFIG_NAME`、`resolveConfigFromLayers(base, layers)`、`resolveSidebarConfig(base, layers)` 与 `renderFooter(ctx, footerData, width, cfg?, focus?)`（`focus` 默认为 `"auto"`）。
+改完配置后执行 `/statusline reload`。带注释的模板见 `config.example.json`。

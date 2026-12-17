@@ -50,7 +50,7 @@ export interface SubagentSnapshot {
 	error?: string;
 }
 
-export interface StatuslineSnapshot {
+export interface CardSnapshot {
 	width: number;
 	lines: string[];
 }
@@ -85,7 +85,7 @@ export interface ProcessStatusRecord {
 	subagents?: SubagentSnapshot[];
 	usage?: AgentUsage;
 	context?: ContextUsage;
-	statusline?: StatuslineSnapshot;
+	card?: CardSnapshot;
 }
 
 export interface PublishedStatus {
@@ -98,8 +98,8 @@ export interface PublishedStatus {
 	subagents?: SubagentSnapshot[];
 	usage?: AgentUsage;
 	context?: ContextUsage;
-	/** initial/updated statusline snapshot; undefined in `publish()` preserves the on-disk one */
-	statusline?: StatuslineSnapshot;
+	/** initial/updated card snapshot; undefined in `publish()` preserves the on-disk one */
+	card?: CardSnapshot;
 }
 
 export interface StatusUpdateEvent {
@@ -200,15 +200,15 @@ function isContextUsage(value: unknown): value is ContextUsage {
 		&& isNonNegativeFiniteNumber(context.percent);
 }
 
-function isStatuslineSnapshot(value: unknown): value is StatuslineSnapshot {
+function isCardSnapshot(value: unknown): value is CardSnapshot {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const snapshot = value as Partial<StatuslineSnapshot>;
+	const snapshot = value as Partial<CardSnapshot>;
 	return isFiniteNumber(snapshot.width) && snapshot.width > 0
 		&& Array.isArray(snapshot.lines)
 		&& snapshot.lines.every((line) => typeof line === "string");
 }
 
-function cloneStatuslineSnapshot(snapshot: StatuslineSnapshot): StatuslineSnapshot {
+function cloneCardSnapshot(snapshot: CardSnapshot): CardSnapshot {
 	return { width: snapshot.width, lines: [...snapshot.lines] };
 }
 
@@ -232,7 +232,7 @@ export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 		(record.subagents !== undefined && !isSubagentSnapshotList(record.subagents)) ||
 		(record.usage !== undefined && !isAgentUsage(record.usage)) ||
 		(record.context !== undefined && !isContextUsage(record.context)) ||
-		(record.statusline !== undefined && !isStatuslineSnapshot(record.statusline))
+		(record.card !== undefined && !isCardSnapshot(record.card))
 	) {
 		return null;
 	}
@@ -258,9 +258,9 @@ export class StatusStore {
 	}
 
 	publish(status: PublishedStatus): ProcessStatusRecord {
-		// An explicit statusline wins; otherwise preserve the valid one already on
-		// disk for this pid (nullish `statusline` falls back the same way as undefined).
-		const statusline = status.statusline ?? this.readOwnRecord(this.recordPath(this.pid))?.statusline;
+		// An explicit card wins; otherwise preserve the valid one already on disk
+		// for this pid (nullish `card` falls back the same way as undefined).
+		const card = status.card ?? this.readOwnRecord(this.recordPath(this.pid))?.card;
 		const record: ProcessStatusRecord = {
 			version: RECORD_VERSION,
 			pid: this.pid,
@@ -274,7 +274,7 @@ export class StatusStore {
 			...(status.subagents !== undefined ? { subagents: status.subagents } : {}),
 			...(status.usage !== undefined ? { usage: status.usage } : {}),
 			...(status.context !== undefined ? { context: status.context } : {}),
-			...(statusline !== undefined ? { statusline: cloneStatuslineSnapshot(statusline) } : {}),
+			...(card !== undefined ? { card: cloneCardSnapshot(card) } : {}),
 		};
 		this.writeRecord(record);
 		this.emit({ directory: this.directory, pid: this.pid });
@@ -282,17 +282,17 @@ export class StatusStore {
 	}
 
 	/**
-	 * Patch only the `statusline` key of this process's record, preserving
+	 * Patch only the `card` key of this process's record, preserving
 	 * state/updatedAt/sessionId and every other field. `undefined` removes the key.
 	 * Strict no-op (no write, no event, no pruning) when the record is missing,
 	 * unreadable, invalid, or belongs to another pid.
 	 */
-	publishStatusline(statusline: StatuslineSnapshot | undefined): void {
+	publishCard(card: CardSnapshot | undefined): void {
 		const record = this.readOwnRecord(this.recordPath(this.pid));
 		if (!record) return;
 		const next: ProcessStatusRecord = { ...record };
-		if (statusline === undefined) delete next.statusline;
-		else next.statusline = cloneStatuslineSnapshot(statusline);
+		if (card === undefined) delete next.card;
+		else next.card = cloneCardSnapshot(card);
 		this.writeRecord(next);
 		this.emit({ directory: this.directory, pid: this.pid });
 	}
@@ -364,7 +364,7 @@ export class StatusStore {
 		}
 	}
 
-	// Non-pruning reader for this process's own record: a statusline patch must
+	// Non-pruning reader for this process's own record: a card patch must
 	// never delete a record, unlike readRecord() which prunes invalid/dead files.
 	private readOwnRecord(path: string): ProcessStatusRecord | null {
 		let parsed: unknown;

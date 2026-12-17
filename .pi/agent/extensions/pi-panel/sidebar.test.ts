@@ -6,11 +6,11 @@ import type {
 	AgentUsage,
 	ContextUsage,
 	ProcessStatusRecord,
-	StatuslineSnapshot,
+	CardSnapshot,
 	SubagentSnapshot,
 	TmuxLocation,
 	WorktreeInfo,
-} from "./store.ts";
+} from "../pi-status/store.ts";
 
 const NOW = 1_700_000_000_000;
 
@@ -121,7 +121,7 @@ function makeContext(overrides: Partial<ContextUsage> = {}): ContextUsage {
 	return { tokens: 0, window: 200_000, percent: 0, ...overrides };
 }
 
-function makeStatusline(lines: string[], width = 56): StatuslineSnapshot {
+function makeCard(lines: string[], width = 56): CardSnapshot {
 	return { width, lines };
 }
 
@@ -217,7 +217,7 @@ function fullRecord(overrides: Partial<ProcessStatusRecord> = {}): ProcessStatus
 		worktree: makeWorktree(),
 		usage: makeUsage({ total: 12_300 }),
 		context: makeContext({ percent: 42 }),
-		statusline: makeStatusline([`${GEN}  o11y work${RESET}`, `${LABEL}~/container/aigw${RESET} plain`]),
+		card: makeCard([`${GEN}  o11y work${RESET}`, `${LABEL}~/container/aigw${RESET} plain`]),
 		subagents: [
 			makeSubagent({
 				id: "s2",
@@ -254,14 +254,14 @@ function statuslineRecord(overrides: Partial<ProcessStatusRecord> = {}): Process
 		title: "ignored title",
 		tmux: TMUX,
 		cwd: "/home/sang/moore",
-		statusline: makeStatusline(STATUS_LINES),
+		card: makeCard(STATUS_LINES),
 		...overrides,
 	});
 }
 
 /** Give a record a single-line statusline so card content identifies it. */
 function tagged(record: ProcessStatusRecord, tag: string): ProcessStatusRecord {
-	return { ...record, statusline: makeStatusline([tag]) };
+	return { ...record, card: makeCard([tag]) };
 }
 
 // ---------------------------------------------------------------------------
@@ -337,15 +337,15 @@ test("empty layout answers the same for every empty filter combination", () => {
 
 test("serverId filter keeps matching records and drops tmux-less ones", () => {
 	const records = [
-		makeRecord({ pid: 1, sessionId: "keep-1", tmux: TMUX, statusline: makeStatusline(["one"]) }),
+		makeRecord({ pid: 1, sessionId: "keep-1", tmux: TMUX, card: makeCard(["one"]) }),
 		makeRecord({
 			pid: 2,
 			sessionId: "drop-2",
 			tmux: TMUX_OTHER_SERVER,
-			statusline: makeStatusline(["two"]),
+			card: makeCard(["two"]),
 		}),
-		makeRecord({ pid: 3, sessionId: "keep-3", tmux: TMUX, statusline: makeStatusline(["three"]) }),
-		makeRecord({ pid: 4, sessionId: "drop-4", statusline: makeStatusline(["four"]) }),
+		makeRecord({ pid: 3, sessionId: "keep-3", tmux: TMUX, card: makeCard(["three"]) }),
+		makeRecord({ pid: 4, sessionId: "drop-4", card: makeCard(["four"]) }),
 	];
 	const result = renderSidebarLines(records, { now: NOW, serverId: TMUX.serverId });
 	assert.equal(result.lines[0], "Pi agents · 2");
@@ -359,9 +359,9 @@ test("serverId filter keeps matching records and drops tmux-less ones", () => {
 
 test("allSessions: false keeps only records whose tmux.windowId is currentWindowId", () => {
 	const records = [
-		makeRecord({ pid: 1, sessionId: "here", tmux: TMUX, statusline: makeStatusline(["here"]) }),
-		makeRecord({ pid: 2, sessionId: "other", tmux: TMUX_9, statusline: makeStatusline(["other"]) }),
-		makeRecord({ pid: 3, sessionId: "notmux", statusline: makeStatusline(["notmux"]) }),
+		makeRecord({ pid: 1, sessionId: "here", tmux: TMUX, card: makeCard(["here"]) }),
+		makeRecord({ pid: 2, sessionId: "other", tmux: TMUX_9, card: makeCard(["other"]) }),
+		makeRecord({ pid: 3, sessionId: "notmux", card: makeCard(["notmux"]) }),
 	];
 	const filtered = renderSidebar(records, {
 		now: NOW,
@@ -445,15 +445,15 @@ test("golden plain hits cover project header and every card row", () => {
 });
 
 test("statusline.width is ignored and every recorded line is fitted to C", () => {
-	const narrow = statuslineRecord({ statusline: makeStatusline(STATUS_LINES, 10) });
-	const wide = statuslineRecord({ statusline: makeStatusline(STATUS_LINES, 999) });
+	const narrow = statuslineRecord({ card: makeCard(STATUS_LINES, 10) });
+	const wide = statuslineRecord({ card: makeCard(STATUS_LINES, 999) });
 	assert.deepEqual(single(narrow, { width: 44 }), single(wide, { width: 44 }));
 	assert.deepEqual(single(narrow, { width: 44 }), single(statuslineRecord(), { width: 44 }));
 });
 
 test("an empty statusline.lines array renders the placeholder line", () => {
 	const record = statuslineRecord({
-		statusline: makeStatusline([]),
+		card: makeCard([]),
 		title: "Ignored",
 		usage: makeUsage({ total: 0 }),
 		updatedAt: NOW,
@@ -570,7 +570,7 @@ test("placeholder row carries a jump hit and the focus background", () => {
 
 test("non-empty statusline.lines of blank lines render those lines, not the placeholder", () => {
 	for (const lines of [[""], ["  "]]) {
-		const record = makeRecord({ pid: 1, sessionId: "blank-lines", statusline: makeStatusline(lines) });
+		const record = makeRecord({ pid: 1, sessionId: "blank-lines", card: makeCard(lines) });
 		const rendered = single(record, { width: 44 });
 		assert.deepEqual(cardContents(rendered), [["<border>", "", "<border>"]], JSON.stringify(lines));
 		assert.ok(!rendered.join("\n").includes("statusline pending"));
@@ -597,7 +597,7 @@ test("no v2-style content is ever emitted for any record shape", () => {
 			usage: makeUsage({ total: 0 }),
 			context: makeContext({ percent: 99 }),
 			updatedAt: NOW - 5000,
-			statusline: makeStatusline([]),
+			card: makeCard([]),
 		}),
 		makeRecord({
 			pid: 3,
@@ -607,7 +607,7 @@ test("no v2-style content is ever emitted for any record shape", () => {
 			usage: makeUsage({ total: 500 }),
 			context: makeContext({ percent: 10 }),
 			updatedAt: NOW - 9000,
-			statusline: makeStatusline(["ok"]),
+			card: makeCard(["ok"]),
 		}),
 	];
 	for (const record of shapes) {
@@ -633,7 +633,7 @@ test("golden colored statusline card preserves statusline ANSI and colors chrome
 	const record = statuslineRecord({
 		sessionId: "sess-a",
 		state: "idle",
-		statusline: makeStatusline([`${GEN}  o11y${RESET}`, `${LABEL}~/container/aigw${RESET} plain`]),
+		card: makeCard([`${GEN}  o11y${RESET}`, `${LABEL}~/container/aigw${RESET} plain`]),
 	});
 	const result = renderSidebarLines([record], { now: NOW, width: 44, color: true });
 	assert.deepEqual(result.lines, [
@@ -656,7 +656,7 @@ test("golden colored statusline card preserves statusline ANSI and colors chrome
 test("color:false strips statusline ANSI and matches the colored visible text", () => {
 	const record = statuslineRecord({
 		sessionId: "sess-a",
-		statusline: makeStatusline([
+		card: makeCard([
 			`${GEN}  o11y${RESET}`,
 			`${LABEL}~/container/aigw${RESET} plain`,
 			`${PCT}42M${RESET} ${DONE}135k${RESET}`,
@@ -679,7 +679,7 @@ test("color:false strips statusline ANSI and matches the colored visible text", 
 // ---------------------------------------------------------------------------
 
 test("golden plain placeholder card renders exactly one content line", () => {
-	const result = renderSidebarLines([fullRecord({ subagents: undefined, statusline: undefined })], { now: NOW });
+	const result = renderSidebarLines([fullRecord({ subagents: undefined, card: undefined })], { now: NOW });
 	assert.deepEqual(result.lines, [
 		"Pi agents · 1 · 1 running",
 		"",
@@ -691,7 +691,7 @@ test("golden plain placeholder card renders exactly one content line", () => {
 });
 
 test("golden colored placeholder card uses comment gray for the placeholder", () => {
-	const result = renderSidebarLines([fullRecord({ subagents: undefined, statusline: undefined })], { now: NOW, color: true });
+	const result = renderSidebarLines([fullRecord({ subagents: undefined, card: undefined })], { now: NOW, color: true });
 	assert.deepEqual(result.lines, [
 		"Pi agents · 1 · 1 running",
 		"",
@@ -767,8 +767,8 @@ test("golden colored expanded subagent section", () => {
 test("records without subagents emit no divider, toggle header, or subagent rows", () => {
 	const result = renderSidebarLines(
 		[
-			makeRecord({ pid: 1, sessionId: "nosubs", tmux: TMUX, statusline: makeStatusline(["only"]) }),
-			makeRecord({ pid: 2, sessionId: "emptysubs", tmux: TMUX, statusline: makeStatusline(["two"]), subagents: [] }),
+			makeRecord({ pid: 1, sessionId: "nosubs", tmux: TMUX, card: makeCard(["only"]) }),
+			makeRecord({ pid: 2, sessionId: "emptysubs", tmux: TMUX, card: makeCard(["two"]), subagents: [] }),
 		],
 		{ now: NOW },
 	);
@@ -1129,7 +1129,7 @@ test("tmux-less records still yield hits with agentId and no location fields", (
 		pid: 7,
 		sessionId: "no-tmux",
 		title: "agent",
-		statusline: makeStatusline(["line"]),
+		card: makeCard(["line"]),
 		subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 1000 })],
 	});
 	const result = renderSidebarLines([record], { now: NOW });
@@ -1157,7 +1157,7 @@ test("project header hit is omitted when the first sorted agent has no tmux", ()
 			state: "idle",
 			updatedAt: NOW - 1000,
 			worktree: makeWorktree({ root: "/srv/app", name: "app", branch: "a-first" }),
-			statusline: makeStatusline(["one"]),
+			card: makeCard(["one"]),
 		}),
 		makeRecord({
 			pid: 2,
@@ -1166,7 +1166,7 @@ test("project header hit is omitted when the first sorted agent has no tmux", ()
 			updatedAt: NOW - 1000,
 			tmux: TMUX,
 			worktree: makeWorktree({ root: "/srv/app", name: "app", branch: "b-second" }),
-			statusline: makeStatusline(["two"]),
+			card: makeCard(["two"]),
 		}),
 	];
 	const result = renderSidebarLines(records, { now: NOW });
@@ -1192,7 +1192,7 @@ test("project header hit points at the first agent in sorted order", () => {
 			updatedAt: NOW - 1000,
 			tmux: { ...TMUX, paneId: "%1" },
 			worktree: makeWorktree({ root: "/w/repo__worktrees/a", name: "a", branch: "feat/x" }),
-			statusline: makeStatusline(["idle"]),
+			card: makeCard(["idle"]),
 		}),
 		makeRecord({
 			pid: 2,
@@ -1201,7 +1201,7 @@ test("project header hit points at the first agent in sorted order", () => {
 			updatedAt: NOW - 9000,
 			tmux: { ...TMUX, paneId: "%2" },
 			worktree: makeWorktree({ root: "/w/repo__worktrees/b", name: "b", branch: "feat/x" }),
-			statusline: makeStatusline(["gen"]),
+			card: makeCard(["gen"]),
 		}),
 	];
 	const result = renderSidebarLines(records, { now: NOW });
@@ -1215,7 +1215,7 @@ test("agentId falls back to String(pid) and collapsed uses the same key", () => 
 		pid: 77,
 		sessionId: "",
 		tmux: TMUX,
-		statusline: makeStatusline(["x"]),
+		card: makeCard(["x"]),
 		subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 1000 })],
 	});
 	const expanded = renderSidebarLines([record], { now: NOW });
@@ -1247,7 +1247,7 @@ test("hits are sorted ascending and row indices stay within clipped lines", () =
 test("windowId and serverId are copied verbatim from tmux", () => {
 	const tmux: TmuxLocation = { serverId: "/tmp/tmux-0/sock,42", windowId: "@17", paneId: "%99" };
 	const result = renderSidebarLines(
-		[makeRecord({ pid: 1, sessionId: "s", tmux, statusline: makeStatusline(["x"]) })],
+		[makeRecord({ pid: 1, sessionId: "s", tmux, card: makeCard(["x"]) })],
 		{ now: NOW },
 	);
 	assert.equal(result.hits[0].serverId, tmux.serverId);
@@ -1292,7 +1292,7 @@ function focusFixture(): ProcessStatusRecord {
 		updatedAt: NOW - 1000,
 		tmux: TMUX,
 		cwd: "/home/sang/moore",
-		statusline: makeStatusline([`${GEN}  o11y${RESET}`, `${LABEL}~/container/aigw${RESET} plain`]),
+		card: makeCard([`${GEN}  o11y${RESET}`, `${LABEL}~/container/aigw${RESET} plain`]),
 		subagents: [makeSubagent({ id: "s1", type: "explore", description: "task", status: "running", startedAt: NOW - 5000, durationMs: 0 })],
 	});
 }
@@ -1333,7 +1333,7 @@ test("focused plain border and content lines match the exact wrap golden", () =>
 		sessionId: "focus-plain",
 		tmux: TMUX,
 		cwd: "/home/sang/moore",
-		statusline: makeStatusline(["short"]),
+		card: makeCard(["short"]),
 	});
 	const lines = single(record, { width: 44, color: true, hostWindowId: "@3" });
 	assert.equal(
@@ -1353,7 +1353,7 @@ test("focused card with statusline ANSI applies bg around every reset", () => {
 		pid: 1,
 		sessionId: "focus-ansi",
 		tmux: TMUX,
-		statusline: makeStatusline([`${GEN}red${RESET} plain`]),
+		card: makeCard([`${GEN}red${RESET} plain`]),
 	});
 	const lines = single(record, { width: 44, color: true, hostWindowId: "@3" });
 	const content = lines.find((line) => stripAnsi(line).includes("red"));
@@ -1363,8 +1363,8 @@ test("focused card with statusline ANSI applies bg around every reset", () => {
 });
 
 test("only the card whose tmux window equals hostWindowId is focused", () => {
-	const a = fullRecord({ pid: 1, sessionId: "agent-a", tmux: TMUX, statusline: makeStatusline(["a-line"]), subagents: undefined });
-	const b = fullRecord({ pid: 2, sessionId: "agent-b", tmux: TMUX_9, statusline: makeStatusline(["b-line"]), subagents: undefined });
+	const a = fullRecord({ pid: 1, sessionId: "agent-a", tmux: TMUX, card: makeCard(["a-line"]), subagents: undefined });
+	const b = fullRecord({ pid: 2, sessionId: "agent-b", tmux: TMUX_9, card: makeCard(["b-line"]), subagents: undefined });
 	const result = renderSidebarLines([a, b], { now: NOW, color: true, hostWindowId: "@3" });
 	const cards = cardContents(result.lines);
 	for (const card of cards) {
@@ -1400,7 +1400,7 @@ test("omitted hostWindowId, non-matching window, and tmux-less records are never
 	const tmuxLess = makeRecord({
 		pid: 2,
 		sessionId: "no-tmux",
-		statusline: makeStatusline(["x"]),
+		card: makeCard(["x"]),
 	});
 	const tmuxLessResult = renderSidebarLines([tmuxLess], { now: NOW, color: true, hostWindowId: "@3" });
 	assert.ok(!tmuxLessResult.lines.join("\n").includes(BG));
@@ -1461,7 +1461,7 @@ function clippingCards(): ProcessStatusRecord[] {
 			}),
 			usage: makeUsage({ total: 123_456 }),
 			context: makeContext({ percent: 88.2 }),
-			statusline: makeStatusline([`${GEN}status line one${RESET}`, "line two"]),
+			card: makeCard([`${GEN}status line one${RESET}`, "line two"]),
 			subagents: [
 				makeSubagent({
 					id: "s1",
@@ -1490,16 +1490,16 @@ function clippingCards(): ProcessStatusRecord[] {
 			updatedAt: NOW - 7000,
 			cwd: "/home/sang/another-project",
 			title: "Second agent title",
-			statusline: makeStatusline([`${GEN}status line with color${RESET}`]),
+			card: makeCard([`${GEN}status line with color${RESET}`]),
 		}),
 	];
 }
 
 test("two projects sort asc, group under one blank separator, and end without a trailing blank", () => {
 	const records = [
-		makeRecord({ pid: 3, sessionId: "zed", updatedAt: NOW - 1000, worktree: makeWorktree({ root: "/srv/zed", name: "zed", branch: undefined }), statusline: makeStatusline(["zed"]) }),
-		makeRecord({ pid: 1, sessionId: "alpha", updatedAt: NOW - 1000, cwd: "/srv/alpha", statusline: makeStatusline(["alpha"]) }),
-		makeRecord({ pid: 2, sessionId: "none", updatedAt: NOW - 1000, statusline: makeStatusline(["none"]) }),
+		makeRecord({ pid: 3, sessionId: "zed", updatedAt: NOW - 1000, worktree: makeWorktree({ root: "/srv/zed", name: "zed", branch: undefined }), card: makeCard(["zed"]) }),
+		makeRecord({ pid: 1, sessionId: "alpha", updatedAt: NOW - 1000, cwd: "/srv/alpha", card: makeCard(["alpha"]) }),
+		makeRecord({ pid: 2, sessionId: "none", updatedAt: NOW - 1000, card: makeCard(["none"]) }),
 	];
 	const lines = renderSidebarLines(records, { now: NOW }).lines;
 	assert.deepEqual(cardContents(lines), [
@@ -1731,7 +1731,7 @@ test("project header is clipped to W", () => {
 	const record = makeRecord({
 		worktree: makeWorktree({ root: "/work/aaaaaaaaaaaaaaaaaaaaaaaaa", name: "a".repeat(25), branch: "b" }),
 		title: "t",
-		statusline: makeStatusline(["x"]),
+		card: makeCard(["x"]),
 	});
 	const lines = single(record, { width: 12 });
 	assert.equal(lines[2], "▌ aaaaaaaaa…");
@@ -1745,7 +1745,7 @@ test("ANSI-aware clipping of a statusline line at width 12 (color and plain)", (
 	const record = makeRecord({
 		pid: 1,
 		sessionId: "clip-ansi",
-		statusline: makeStatusline([`${GEN}abcdefghijkl${RESET}`]),
+		card: makeCard([`${GEN}abcdefghijkl${RESET}`]),
 	});
 	const colored = single(record, { width: 12, color: true });
 	assert.equal(colored[4], `│ ${GEN}abcdefg…${RESET} │`);
@@ -1759,7 +1759,7 @@ test("padding is added after the color reset and after a clipped ellipsis", () =
 	const coloredRecord = makeRecord({
 		pid: 1,
 		sessionId: "pad-color",
-		statusline: makeStatusline([`${GEN}ab${RESET}`]),
+		card: makeCard([`${GEN}ab${RESET}`]),
 	});
 	const colored = single(coloredRecord, { width: 12, color: true });
 	assert.equal(colored[4], `│ ${GEN}ab${RESET}       │`);
@@ -1768,7 +1768,7 @@ test("padding is added after the color reset and after a clipped ellipsis", () =
 	const trailingSpaces = makeRecord({
 		pid: 2,
 		sessionId: "pad-clip",
-		statusline: makeStatusline(["abc    defg"]),
+		card: makeCard(["abc    defg"]),
 	});
 	const clipped = single(trailingSpaces, { width: 12 });
 	assert.equal(clipped[4], "│ abc…     │");
@@ -1821,8 +1821,8 @@ test("empty store at narrow width still clips every line to W", () => {
 
 test("currentWindowId is accepted but never draws a * suffix", () => {
 	const records = [
-		makeRecord({ pid: 1, sessionId: "here", tmux: TMUX, statusline: makeStatusline(["here"]) }),
-		makeRecord({ pid: 2, sessionId: "other", tmux: TMUX_9, statusline: makeStatusline(["other"]) }),
+		makeRecord({ pid: 1, sessionId: "here", tmux: TMUX, card: makeCard(["here"]) }),
+		makeRecord({ pid: 2, sessionId: "other", tmux: TMUX_9, card: makeCard(["other"]) }),
 	];
 	const withOption = renderSidebarLines(records, { now: NOW, currentWindowId: "@3" });
 	const without = renderSidebarLines(records, { now: NOW });
@@ -1866,7 +1866,7 @@ test("options omitted entirely equals explicit defaults", () => {
 });
 
 test("options.now defaults to Date.now() without throwing", () => {
-	const result = renderSidebarLines([makeRecord({ pid: 1, updatedAt: Date.now(), statusline: makeStatusline(["x"]) })]);
+	const result = renderSidebarLines([makeRecord({ pid: 1, updatedAt: Date.now(), card: makeCard(["x"]) })]);
 	assert.equal(result.lines[0], "Pi agents · 1");
 	assert.equal(result.lines[2], "▌ ?");
 	assert.equal(stripAnsi(result.lines[4]).slice(2, -2).trimEnd(), "x");
@@ -1879,8 +1879,8 @@ test("renderer is deterministic and never mutates records, statusline lines, sub
 	];
 	const statuslineLines = ["line one", "line two"];
 	const records = [
-		makeRecord({ pid: 9, sessionId: "b", state: "idle", updatedAt: NOW - 1000, statusline: makeStatusline(statuslineLines) }),
-		makeRecord({ pid: 4, sessionId: "a", state: "gen", updatedAt: NOW - 2000, subagents, statusline: makeStatusline(["agent card"]) }),
+		makeRecord({ pid: 9, sessionId: "b", state: "idle", updatedAt: NOW - 1000, card: makeCard(statuslineLines) }),
+		makeRecord({ pid: 4, sessionId: "a", state: "gen", updatedAt: NOW - 2000, subagents, card: makeCard(["agent card"]) }),
 	];
 	const snapshot = JSON.stringify(records);
 	const collapsed = new Set(["a"]);
@@ -1889,7 +1889,7 @@ test("renderer is deterministic and never mutates records, statusline lines, sub
 	const second = renderSidebarLines(records, { now: NOW, collapsed });
 	assert.deepEqual(first, second);
 	assert.equal(JSON.stringify(records), snapshot);
-	assert.equal(records[0].statusline?.lines, statuslineLines);
+	assert.equal(records[0].card?.lines, statuslineLines);
 	assert.deepEqual(statuslineLines, ["line one", "line two"]);
 	assert.deepEqual(records[1].subagents?.map((subagent) => subagent.id), ["s2", "s1"]);
 	assert.deepEqual([...collapsed], collapsedSnapshot);
@@ -2007,7 +2007,7 @@ const CJK_LINES = [
 function cjkStatusRecord(overrides: Partial<ProcessStatusRecord> = {}): ProcessStatusRecord {
 	return statuslineRecord({
 		title: CJK_TITLE,
-		statusline: makeStatusline(CJK_LINES),
+		card: makeCard(CJK_LINES),
 		state: "gen",
 		...overrides,
 	});
@@ -2087,7 +2087,7 @@ function statuslineCardContent(text: string, width: number, color = false): stri
 	const record = makeRecord({
 		pid: 1,
 		sessionId: "clip-cells",
-		statusline: makeStatusline([text]),
+		card: makeCard([text]),
 	});
 	return single(record, { width, color })[4];
 }
@@ -2127,7 +2127,7 @@ test("CJK project header clips within W cells", () => {
 			name: "项目名称很长很长",
 			branch: "b",
 		}),
-		statusline: makeStatusline(["x"]),
+		card: makeCard(["x"]),
 	});
 	const lines = single(record, { width: 12 });
 	assert.equal(lines[2], "▌ 项目名称…");
@@ -2195,7 +2195,7 @@ test("focused CJK card keeps the gray background and exactly W cells (color: tru
 test("color:false strips ANSI from CJK statusline lines and matches colored cell widths", () => {
 	const record = cjkStatusRecord({
 		sessionId: "cjk-color",
-		statusline: makeStatusline([
+		card: makeCard([
 			`${GEN}  o11y ${CJK_TITLE}${RESET}`,
 			`${LABEL}~/container/aigw${RESET} plain`,
 			`${PCT}42M${RESET} ${DONE}135k${RESET} ${CJK_TITLE}`,
@@ -2227,7 +2227,7 @@ test("NFD CJK combining marks in wide ranges pad and fit cards to exactly W cell
 	const expectedRow = `│ ${NFD_LINE}${" ".repeat(23)} │`;
 
 	for (const color of [false, true]) {
-		const result = renderSidebarLines([cjkStatusRecord({ statusline: makeStatusline([NFD_LINE]) })], {
+		const result = renderSidebarLines([cjkStatusRecord({ card: makeCard([NFD_LINE]) })], {
 			now: NOW,
 			width: 40,
 			color,
@@ -2252,7 +2252,7 @@ test("NFD CJK combining marks in wide ranges pad and fit cards to exactly W cell
 
 	// pre-padded to the content budget (C = 36): the visible <= width path must not clip
 	const prePadded = renderSidebarLines(
-		[cjkStatusRecord({ statusline: makeStatusline([`${NFD_LINE}${" ".repeat(23)}`]) })],
+		[cjkStatusRecord({ card: makeCard([`${NFD_LINE}${" ".repeat(23)}`]) })],
 		{ now: NOW, width: 40 },
 	);
 	assert.equal(stripAnsi(prePadded.lines[4]), expectedRow);
@@ -2262,7 +2262,7 @@ test("NFD CJK combining marks in wide ranges pad and fit cards to exactly W cell
 });
 
 test("NFD CJK clipping keeps wide-range marks zero-width and clips to W", () => {
-	const result = renderSidebarLines([cjkStatusRecord({ statusline: makeStatusline([NFD_LINE]) })], {
+	const result = renderSidebarLines([cjkStatusRecord({ card: makeCard([NFD_LINE]) })], {
 		now: NOW,
 		width: 16,
 	});
@@ -2294,7 +2294,7 @@ test("a card content line starting with U+FE0F stays exactly W cells (no re-clip
 				updatedAt: 0,
 				title: "t",
 				cwd: "/w/x",
-				statusline: { width: 40, lines: ["\uFE0F"] },
+				card: { width: 40, lines: ["\uFE0F"] },
 			},
 		],
 		{ now: 0, width: 40 },
@@ -2306,7 +2306,7 @@ test("a card content line starting with U+FE0F stays exactly W cells (no re-clip
 	assert.ok(!bare.join("\n").includes("…"), `leading VS16 must not clip: ${JSON.stringify(bare)}`);
 
 	const withWide = renderSidebarLines(
-		[cjkStatusRecord({ statusline: makeStatusline(["\uFE0F한"]) })],
+		[cjkStatusRecord({ card: makeCard(["\uFE0F한"]) })],
 		{ now: NOW, width: 40 },
 	).lines;
 	assert.equal(withWide[4], `│ \uFE0F한${" ".repeat(34)} │`);

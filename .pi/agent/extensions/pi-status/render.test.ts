@@ -1,0 +1,1616 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, sep } from "node:path";
+import test from "node:test";
+import type { ModuleConfig } from "./config-render.ts";
+import type { FooterDataLike, RenderOptions, RenderState } from "./render.ts";
+
+// render.ts value-imports the pi host packages; map them to data-URL stubs so
+// it imports under plain `node --test`. Type-only imports are erased before
+// resolution. The coding-agent stub exposes `fake` so tests can drive the
+// post-compaction estimate path (buildSessionContext / estimateTokens).
+const CODING_AGENT_STUB = [
+	"export const CONFIG_DIR_NAME = \".pi\";",
+	"export function getAgentDir() {",
+	"\treturn process.env.PI_STATUS_TEST_AGENT_DIR ?? \"/nonexistent-pi-agent-dir\";",
+	"}",
+	"export const fake = { messages: [], estimate: 0, throwEstimate: false };",
+	"export function buildSessionContext() {",
+	"\treturn { messages: fake.messages };",
+	"}",
+	"export function estimateTokens() {",
+	"\tif (fake.throwEstimate) throw new Error(\"estimate boom\");",
+	"\treturn fake.estimate;",
+	"}",
+	"",
+].join("\n");
+
+// Only accurate for single-width codepoints (good enough for the fixtures).
+const TUI_STUB = [
+	"const ANSI_RE = /\\x1b\\[[0-9;]*m/g;",
+	"export function visibleWidth(s) {",
+	"\treturn [...String(s).replace(ANSI_RE, \"\")].length;",
+	"}",
+	"export function truncateToWidth(s, max, ellipsis) {",
+	"\tconst str = String(s);",
+	"\tif (visibleWidth(str) <= max) return str;",
+	"\tif (max <= 0) return \"\";",
+	"\tconst el = ellipsis === undefined ? \"…\" : String(ellipsis);",
+	"\tconst elWidth = visibleWidth(el);",
+	"\tconst plain = [...str.replace(ANSI_RE, \"\")];",
+	"\tif (elWidth >= max) return [...el].slice(0, max).join(\"\");",
+	"\treturn plain.slice(0, max - elWidth).join(\"\") + el;",
+	"}",
+	"",
+].join("\n");
+
+const CODING_AGENT_URL = "data:text/javascript," + encodeURIComponent(CODING_AGENT_STUB);
+const TUI_URL = "data:text/javascript," + encodeURIComponent(TUI_STUB);
+const hooksAvailable = typeof registerHooks === "function";
+
+type RenderModule = typeof import("./render.ts");
+type ConfigRenderModule = typeof import("./config-render.ts");
+interface FakeKnobs {
+	messages: unknown[];
+	estimate: number;
+	throwEstimate: boolean;
+}
+
+let renderModule: RenderModule | undefined;
+let configModule: ConfigRenderModule | undefined;
+let fake: FakeKnobs | undefined;
+
+if (hooksAvailable) {
+	registerHooks({
+		resolve(specifier, context, nextResolve) {
+			if (specifier === "@earendil-works/pi-coding-agent") {
+				return { url: CODING_AGENT_URL, shortCircuit: true };
+			}
+			if (specifier === "@earendil-works/pi-tui") {
+				return { url: TUI_URL, shortCircuit: true };
+			}
+			return nextResolve(specifier, context);
+		},
+	});
+	// Dynamic import: static imports hoist above registerHooks().
+	fake = ((await import(CODING_AGENT_URL)) as { fake: FakeKnobs }).fake;
+	renderModule = (await import("./render.ts")) as RenderModule;
+	configModule = (await import("./config-render.ts")) as ConfigRenderModule;
+}
+
+const noHooks = hooksAvailable ? false : "node:module registerHooks unavailable";
+
+function getRenderModule(): RenderModule {
+	if (!renderModule) throw new Error("render.ts was not loaded");
+	return renderModule;
+}
+
+function getConfigModule(): ConfigRenderModule {
+	if (!configModule) throw new Error("config-render.ts was not loaded");
+	return configModule;
+}
+
+function getFake(): FakeKnobs {
+	if (!fake) throw new Error("coding-agent stub was not loaded");
+	return fake;
+}
+
+// ─── helpers ─────────────────────────────────────────────────────────────────
+const RGB = {
+	fg: "194;202;245",
+	fgDark: "169;177;214",
+	comment: "86;95;137",
+	blue: "122;162;247",
+	cyan: "125;207;255",
+	magenta: "187;154;247",
+	orange: "255;158;100",
+	yellow: "224;175;104",
+	green: "158;206;106",
+	green1: "115;218;202",
+	red: "247;118;142",
+} as const;
+
+function stripAnsi(s: string): string {
+	return s.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+function visibleWidth(s: string): number {
+	return [...stripAnsi(s)].length;
+}
+
+function fg(rgb: string, s: string): string {
+	return `\x1b[38;2;${rgb}m${s}\x1b[0m`;
+}
+
+function lit(text: string, extra: Partial<ModuleConfig> = {}): ModuleConfig {
+	return { source: "literal", text, ...extra };
+}
+
+function writeJson(path: string, value: unknown): void {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, `${JSON.stringify(value)}\n`, "utf8");
+}
+
+interface FakeCtx {
+	cwd: string;
+	sessionManager: {
+		getCwd(): string;
+		getSessionName(): string | null;
+		getBranch(): unknown[];
+	};
+	getContextUsage(): unknown;
+	model: { id: string; contextWindow: number } | null;
+	isProjectTrusted(): boolean;
+}
+
+interface CtxOptions {
+	cwd?: string;
+	sessionCwd?: string;
+	sessionName?: string | null;
+	branch?: unknown[];
+	contextUsage?: unknown;
+	model?: { id: string; contextWindow: number } | null;
+	trusted?: boolean;
+}
+
+function makeCtx(h: Harness, options: CtxOptions = {}): FakeCtx {
+	return {
+		cwd: options.cwd ?? h.cwd,
+		sessionManager: {
+			getCwd: () => options.sessionCwd ?? h.cwd,
+			getSessionName: () => (options.sessionName === undefined ? "sess" : options.sessionName),
+			getBranch: () => options.branch ?? [],
+		},
+		getContextUsage: () => (options.contextUsage === undefined ? null : options.contextUsage),
+		model: options.model === undefined ? { id: "test-model", contextWindow: 1000 } : options.model,
+		isProjectTrusted: () => options.trusted ?? false,
+	};
+}
+
+function makeFooter(
+	options: { branch?: string | null; statuses?: Record<string, string> } = {},
+): FooterDataLike {
+	const branch = options.branch === undefined ? "main" : options.branch;
+	const statuses = options.statuses ?? {};
+	return {
+		getGitBranch: () => branch,
+		getExtensionStatuses: () => new Map(Object.entries(statuses)),
+	};
+}
+
+function render(
+	ctx: FakeCtx | Record<string, unknown>,
+	footerData: FooterDataLike | undefined,
+	width: number,
+	opts?: RenderOptions,
+): string[] {
+	return getRenderModule().renderLines(ctx as never, footerData, width, opts);
+}
+
+// Write a `render` section into the global (agent) or project pi-status.json
+// plus drop the config cache so the next render sees it immediately.
+interface Harness {
+	root: string;
+	agentDir: string;
+	cwd: string;
+	home: string;
+	globalPath: string;
+	projectPath: string;
+	writeRender(kind: "agent" | "project", render: unknown): void;
+}
+
+function createHarness(t: { after(fn: () => void): void }): Harness {
+	const mod = getRenderModule();
+	const knobs = getFake();
+	const savedAgentDir = process.env.PI_STATUS_TEST_AGENT_DIR;
+	const savedHome = process.env.HOME;
+	const root = mkdtempSync(join(tmpdir(), "pi-status-render-"));
+	const agentDir = join(root, "agent");
+	const cwd = join(root, "work");
+	const home = join(root, "home");
+	mkdirSync(agentDir, { recursive: true });
+	mkdirSync(cwd, { recursive: true });
+	mkdirSync(home, { recursive: true });
+	process.env.PI_STATUS_TEST_AGENT_DIR = agentDir;
+	const globalPath = join(agentDir, "pi-status.json");
+	const projectPath = join(cwd, ".pi", "pi-status.json");
+	knobs.messages = [];
+	knobs.estimate = 0;
+	knobs.throwEstimate = false;
+	mod.setRenderClock(undefined);
+	mod.resetTiming();
+	mod.setRenderState("idle");
+	mod.setRenderFocus(true);
+	mod.resetRenderConfigCache();
+	t.after(() => {
+		mod.setRenderFocus(true);
+		mod.setRenderState("idle");
+		mod.resetTiming();
+		mod.setRenderClock(undefined);
+		mod.resetRenderConfigCache();
+		knobs.messages = [];
+		knobs.estimate = 0;
+		knobs.throwEstimate = false;
+		rmSync(root, { recursive: true, force: true });
+		if (savedAgentDir === undefined) delete process.env.PI_STATUS_TEST_AGENT_DIR;
+		else process.env.PI_STATUS_TEST_AGENT_DIR = savedAgentDir;
+		if (savedHome === undefined) delete process.env.HOME;
+		else process.env.HOME = savedHome;
+	});
+	return {
+		root,
+		agentDir,
+		cwd,
+		home,
+		globalPath,
+		projectPath,
+		writeRender(kind, section) {
+			writeJson(kind === "agent" ? globalPath : projectPath, { render: section });
+			mod.resetRenderConfigCache();
+		},
+	};
+}
+
+// Write one module per full line and render; returns the raw lines in module
+// key order.
+function renderSources(
+	h: Harness,
+	ctx: FakeCtx | Record<string, unknown>,
+	modules: Record<string, ModuleConfig>,
+	footerData: FooterDataLike | undefined,
+	width = 80,
+): string[] {
+	const names = Object.keys(modules);
+	h.writeRender("agent", {
+		lines: names.map((name) => ({ full: [name] })),
+		modules,
+	});
+	return render(ctx, footerData, width);
+}
+
+// ─── A. default config ───────────────────────────────────────────────────────
+test("default config renders the 4-line footer", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = makeCtx(h);
+	const lines = render(ctx, makeFooter(), 80);
+	assert.equal(lines.length, 4);
+	for (const line of lines) {
+		assert.ok(stripAnsi(line).trim().length > 0, `empty line: ${JSON.stringify(line)}`);
+	}
+	// line 0: cwd on the left, branch on the right, padded to exactly width
+	assert.equal(visibleWidth(lines[0]!), 80);
+	const first = stripAnsi(lines[0]!);
+	assert.ok(first.startsWith(h.cwd), first);
+	assert.ok(first.endsWith("main"), first);
+	// line 1: session name left, model + thinking right (stier dropped: no ext-status)
+	const second = stripAnsi(lines[1]!);
+	assert.ok(second.startsWith("sess"), second);
+	assert.ok(second.includes("test-model"), second);
+	assert.ok(second.trimEnd().endsWith("med"), second);
+	assert.equal(visibleWidth(lines[1]!), 80);
+	// line 3: elapsed / ttft / tps (avg modules dropped while nothing is measured)
+	const fourth = stripAnsi(lines[3]!);
+	assert.ok(fourth.includes("0s"), fourth);
+	assert.ok(fourth.includes("0.0s"), fourth);
+	assert.ok(fourth.includes("0.0tok/s"), fourth);
+	// output is identical across repeated calls
+	assert.deepEqual(render(ctx, makeFooter(), 80), lines);
+});
+
+test("render.ts re-exports the config loader and cache reset by identity", { skip: noHooks }, () => {
+	const mod = getRenderModule();
+	const cfg = getConfigModule();
+	assert.equal(mod.loadRenderConfig, cfg.loadRenderConfig);
+	assert.equal(mod.resetRenderConfigCache, cfg.resetRenderConfigCache);
+});
+
+// ─── B. opts.lines ───────────────────────────────────────────────────────────
+test("opts.lines overrides the configured lines without mutating config or opts", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	h.writeRender("agent", { modules: { only: lit("ONLY", { color: "blue" }) } });
+	const ctx = makeCtx(h);
+	const footer = makeFooter();
+	const opts: RenderOptions = { lines: [{ full: ["only"] }] };
+	const optsSnap = structuredClone(opts);
+	const cfgSnap = structuredClone(getConfigModule().loadRenderConfig(ctx as never));
+
+	const lines = render(ctx, footer, 40, opts);
+	assert.deepEqual(lines, [fg(RGB.blue, "ONLY")]);
+	assert.deepEqual(opts, optsSnap, "opts were mutated");
+	assert.deepEqual(getConfigModule().loadRenderConfig(ctx as never), cfgSnap, "config was mutated");
+
+	// empty override renders nothing
+	assert.deepEqual(render(ctx, footer, 40, { lines: [] }), []);
+	// an empty lines array in the config layer renders nothing as well
+	h.writeRender("agent", { lines: [], modules: { only: lit("ONLY", { color: "blue" }) } });
+	assert.deepEqual(render(ctx, footer, 40), []);
+	// the configured default lines are still what an opts-less render uses
+	h.writeRender("agent", { modules: { only: lit("ONLY", { color: "blue" }) } });
+	assert.equal(render(ctx, footer, 40).length, 4);
+});
+
+// ─── C. focus ────────────────────────────────────────────────────────────────
+function focusConfig(focus: Partial<{ enabled: boolean; dimUnfocused: boolean; unfocusedColor: string; }>): unknown {
+	return {
+		lines: [{ full: ["probe"] }, { full: ["probe", "dot"] }],
+		modules: {
+			probe: lit("PROBE", { color: "blue" }),
+			dot: {
+				source: "focus",
+				glyph: "*",
+				color: { map: { focused: "green", unfocused: "magenta" }, default: "fg" },
+			},
+		},
+		focus,
+	};
+}
+
+test("opts.focus unfocused dims the whole line; focused never dims", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "red" }));
+	const ctx = makeCtx(h);
+	const footer = makeFooter();
+
+	const unfocused = render(ctx, footer, 30, { focus: "unfocused" });
+	assert.equal(unfocused.length, 2);
+	assert.equal(unfocused[0], fg(RGB.red, "PROBE"));
+	assert.ok(!unfocused[0]!.includes(RGB.blue), "module color leaked through the dim");
+	assert.ok(!unfocused[1]!.includes(RGB.magenta), "focus map color leaked through the dim");
+	assert.ok(unfocused[1]!.includes(`\x1b[38;2;${RGB.red}m*\x1b[0m`), unfocused[1]);
+
+	const focused = render(ctx, footer, 30, { focus: "focused" });
+	assert.equal(focused[0], fg(RGB.blue, "PROBE"));
+	assert.ok(focused[1]!.includes(`\x1b[38;2;${RGB.green}m*\x1b[0m`), focused[1]);
+	assert.ok(!focused[0]!.includes(RGB.red));
+
+	// no forceColor leak between consecutive calls
+	const again = render(ctx, footer, 30, { focus: "focused" });
+	assert.deepEqual(again, focused);
+	const back = render(ctx, footer, 30, { focus: "unfocused" });
+	assert.deepEqual(back, unfocused);
+});
+
+test("setRenderFocus drives the default focus; explicit opts.focus wins over it and focus.enabled", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "red" }));
+	const ctx = makeCtx(h);
+	const footer = makeFooter();
+
+	assert.equal(mod.isRenderFocused(), true);
+	mod.setRenderFocus(false);
+	assert.equal(mod.isRenderFocused(), false);
+	const auto = render(ctx, footer, 30);
+	assert.deepEqual(auto, [fg(RGB.red, "PROBE"), `${fg(RGB.red, "PROBE")} ${fg(RGB.red, "*")}`]);
+
+	// explicit "focused" overrides the unfocused state
+	const explicitFocused = render(ctx, footer, 30, { focus: "focused" });
+	assert.equal(explicitFocused[0], fg(RGB.blue, "PROBE"));
+
+	mod.setRenderFocus(true);
+	const refocused = render(ctx, footer, 30);
+	assert.equal(refocused[0], fg(RGB.blue, "PROBE"));
+	assert.ok(refocused[1]!.includes(`\x1b[38;2;${RGB.green}m*\x1b[0m`));
+	// explicit "unfocused" overrides the focused state and does not leak
+	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg(RGB.red, "PROBE"));
+	assert.equal(render(ctx, footer, 30)[0], fg(RGB.blue, "PROBE"));
+
+	// explicit opts.focus ignores focus.enabled
+	h.writeRender("agent", focusConfig({ enabled: false, dimUnfocused: true, unfocusedColor: "red" }));
+	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg(RGB.red, "PROBE"));
+	// ... while the default is always focused when focus.enabled is false
+	mod.setRenderFocus(false);
+	assert.equal(render(ctx, footer, 30)[0], fg(RGB.blue, "PROBE"));
+});
+
+test("focus.dimUnfocused false keeps module colors but the focus source reads unfocused", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	h.writeRender("agent", {
+		lines: [{ full: ["probe"] }, { full: ["dot", "focusText"] }],
+		modules: {
+			probe: lit("PROBE", { color: "blue" }),
+			dot: {
+				source: "focus",
+				glyph: "*",
+				color: { map: { focused: "green", unfocused: "magenta" }, default: "fg" },
+			},
+			focusText: {
+				source: "focus",
+				color: { map: { focused: "green", unfocused: "magenta" }, default: "fg" },
+			},
+		},
+		focus: { enabled: true, dimUnfocused: false, unfocusedColor: "red" },
+	});
+	const ctx = makeCtx(h);
+	const footer = makeFooter();
+	mod.setRenderFocus(false);
+	const lines = render(ctx, footer, 40);
+	assert.equal(lines[0], fg(RGB.blue, "PROBE"));
+	assert.ok(!lines[0]!.includes(RGB.red), "dim color applied despite dimUnfocused:false");
+	assert.equal(lines[1], `${fg(RGB.magenta, "*")} ${fg(RGB.magenta, "unfocused")}`);
+
+	mod.setRenderFocus(true);
+	const focusedLines = render(ctx, footer, 40);
+	assert.equal(focusedLines[1], `${fg(RGB.green, "*")} ${fg(RGB.green, "focused")}`);
+});
+
+test("focus.unfocusedColor accepts palette names and raw R;G;B", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	const ctx = makeCtx(h);
+	const footer = makeFooter();
+
+	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "comment" }));
+	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg(RGB.comment, "PROBE"));
+
+	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "1;2;3" }));
+	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg("1;2;3", "PROBE"));
+
+	// unknown palette name falls back to the default fg
+	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "nosuch" }));
+	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg(RGB.fg, "PROBE"));
+
+	// focus.enabled without dim keeps the focus source readable
+	mod.setRenderFocus(false);
+	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: false, unfocusedColor: "comment" }));
+	assert.equal(render(ctx, footer, 30)[0], fg(RGB.blue, "PROBE"));
+});
+
+// ─── D. built-in state source ────────────────────────────────────────────────
+const STATE_CONFIG = {
+	lines: [{ full: ["st"] }, { full: ["stMap"] }, { full: ["extPi", "st"] }],
+	modules: {
+		st: { source: "state", color: "yellow" },
+		stMap: {
+			source: "state",
+			valueMap: { idle: "I", gen: "BUSY", done: "D" },
+			color: { map: { gen: "cyan", BUSY: "red" }, default: "comment" },
+		},
+		extPi: { source: "ext-status", key: "pi-status", color: "blue" },
+	},
+};
+
+test("state source reads the built-in render state, not ext-status pi-status", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	h.writeRender("agent", STATE_CONFIG);
+	const ctx = makeCtx(h);
+	const footer = makeFooter();
+
+	assert.equal(mod.getRenderState(), "idle");
+	let lines = render(ctx, footer, 60);
+	assert.deepEqual(lines, [
+		fg(RGB.yellow, "idle"),
+		fg(RGB.comment, "I"),
+		fg(RGB.yellow, "idle"), // ext-status "pi-status" missing -> dropped
+	]);
+
+	// setRenderState is reflected verbatim (valueMap + color.map keyed on the raw state)
+	mod.setRenderState("gen");
+	lines = render(ctx, footer, 60);
+	assert.deepEqual(lines, [
+		fg(RGB.yellow, "gen"),
+		fg(RGB.cyan, "BUSY"), // color.map["gen"] wins over color.map["BUSY"]
+		fg(RGB.yellow, "gen"),
+	]);
+
+	mod.setRenderState("done");
+	lines = render(ctx, footer, 60);
+	assert.deepEqual(lines, [
+		fg(RGB.yellow, "done"),
+		fg(RGB.comment, "D"),
+		fg(RGB.yellow, "done"),
+	]);
+
+	// an ext-status entry named "pi-status" is read verbatim from the map and
+	// has no effect on the built-in state source
+	lines = render(ctx, makeFooter({ statuses: { "pi-status": "done" } }), 60);
+	assert.deepEqual(lines, [
+		fg(RGB.yellow, "done"),
+		fg(RGB.comment, "D"),
+		`${fg(RGB.blue, "done")} ${fg(RGB.yellow, "done")}`,
+	]);
+	mod.setRenderState("idle");
+	lines = render(ctx, makeFooter({ statuses: { "pi-status": "gen" } }), 60);
+	assert.deepEqual(lines, [
+		fg(RGB.yellow, "idle"),
+		fg(RGB.comment, "I"),
+		`${fg(RGB.blue, "gen")} ${fg(RGB.yellow, "idle")}`,
+	]);
+});
+
+test("setRenderState ignores invalid values and resetTiming leaves state/focus alone", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	mod.setRenderState("gen");
+	mod.setRenderState("bogus" as unknown as RenderState);
+	mod.setRenderState(undefined as unknown as RenderState);
+	mod.setRenderState(42 as unknown as RenderState);
+	assert.equal(mod.getRenderState(), "gen");
+	mod.resetTiming();
+	assert.equal(mod.getRenderState(), "gen");
+	mod.setRenderFocus(false);
+	mod.resetTiming();
+	assert.equal(mod.isRenderFocused(), false);
+});
+
+// ─── E. source registry ──────────────────────────────────────────────────────
+test("session.cwd folds HOME and truncate:'start' keeps the tail", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	process.env.HOME = h.home;
+	const mods = { cwdMod: { source: "session.cwd", color: "fg" } };
+	assert.equal(stripAnsi(renderSources(h, makeCtx(h, { sessionCwd: h.home }), mods, makeFooter())[0]!), "~");
+	assert.equal(
+		stripAnsi(renderSources(h, makeCtx(h, { sessionCwd: join(h.home, "work") }), mods, makeFooter())[0]!),
+		`~${sep}work`,
+	);
+	assert.equal(
+		stripAnsi(renderSources(h, makeCtx(h, { sessionCwd: "/srv/apps/demo" }), mods, makeFooter())[0]!),
+		"/srv/apps/demo",
+	);
+
+	const startMods = { cwdMod: { source: "session.cwd", color: "blue", truncate: "start", priority: 100 } };
+	const lines = renderSources(h, makeCtx(h, { sessionCwd: "/srv/apps/pi-status/demo" }), startMods, makeFooter(), 10);
+	assert.equal(stripAnsi(lines[0]!), "… tus/demo");
+	assert.equal(visibleWidth(lines[0]!), 10);
+	assert.ok(lines[0]!.includes(`\x1b[38;2;${RGB.blue}m`), "start truncation lost the module color");
+});
+
+test("session.name, footer.branch and model.id sources", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const mods = {
+		name: { source: "session.name", color: "comment" },
+		br: { source: "footer.branch", color: "green" },
+		mid: { source: "model.id", color: "blue" },
+	};
+	const ctx = makeCtx(h, { sessionName: "my-session", model: { id: "claude-x", contextWindow: 1000 } });
+	const lines = renderSources(h, ctx, mods, makeFooter({ branch: "feature/x" }));
+	assert.equal(stripAnsi(lines[0]!), "my-session");
+	assert.equal(stripAnsi(lines[1]!), "feature/x");
+	assert.equal(stripAnsi(lines[2]!), "claude-x");
+	assert.equal(lines[0], fg(RGB.comment, "my-session"));
+
+	// footerData undefined / minimal drops branch + ext-status without throwing
+	h.writeRender("agent", { lines: [{ full: ["br"] }], modules: mods });
+	assert.deepEqual(render(ctx, undefined, 40), [""]);
+	assert.deepEqual(render(ctx, {}, 40), [""]);
+
+	// null session name and null model id drop
+	const empty = makeCtx(h, { sessionName: null, model: null });
+	const emptyLines = renderSources(h, empty, mods, makeFooter());
+	assert.equal(emptyLines[0], "");
+	assert.equal(stripAnsi(emptyLines[2]!), "");
+});
+
+test("thinking source uses the last thinking_level_change level", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const mods = { think: { source: "thinking", color: "magenta" } };
+	const levels = (values: string[], extra: unknown[] = []) =>
+		makeCtx(h, {
+			branch: [...extra, ...values.map((thinkingLevel) => ({ type: "thinking_level_change", thinkingLevel }))],
+		});
+	const at = (ctx: FakeCtx) => stripAnsi(renderSources(h, ctx, mods, makeFooter())[0]!);
+
+	assert.equal(at(levels(["high", "low"])), "low");
+	assert.equal(at(levels(["off"])), "off");
+	assert.equal(at(levels(["minimal"])), "min");
+	assert.equal(at(levels(["medium"])), "med");
+	assert.equal(at(levels(["xhigh"])), "xh");
+	assert.equal(at(levels(["max"])), "max");
+	assert.equal(at(levels(["turbo"])), "turbo");
+	assert.equal(at(levels(["high"], [{ type: "message" }])), "high");
+	assert.equal(at(makeCtx(h, { branch: [] })), "med");
+	assert.equal(
+		at(makeCtx(h, { branch: [{ type: "message", message: { role: "assistant" } }] })),
+		"med",
+	);
+
+	const throwing = makeCtx(h);
+	throwing.sessionManager.getBranch = () => {
+		throw new Error("branch boom");
+	};
+	assert.equal(at(throwing), "med");
+	assert.equal(renderSources(h, throwing, mods, makeFooter())[0], fg(RGB.magenta, "med"));
+});
+
+test("usage sources sum assistant messages and compute the cache hit rate", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const mods = {
+		in: { source: "usage.input", format: "tok", color: "cyan" },
+		out: { source: "usage.output", format: "tok", color: "green1" },
+		cr: { source: "usage.cacheRead", format: "tok", color: "blue5" },
+		cw: { source: "usage.cacheWrite", format: "tok", color: "purple" },
+		ch: { source: "usage.ch", format: "pct", color: "yellow" },
+		cost: { source: "usage.cost", format: "dollars3", color: "orange" },
+	};
+	const branch = [
+		{ type: "message", message: { role: "user", usage: { input: 9999, output: 9999 } } },
+		{
+			type: "message",
+			message: {
+				role: "assistant",
+				usage: { input: 100, output: 50, cacheRead: 200, cacheWrite: 10, cost: { total: 0.5 } },
+			},
+		},
+		{
+			type: "message",
+			message: {
+				role: "assistant",
+				usage: { input: 50, output: 25, cacheRead: 0, cacheWrite: 0, cost: { total: 0.25 } },
+				cost: { total: 0.1 },
+			},
+		},
+		{ type: "session_info", message: { role: "assistant", usage: { input: 777 } } },
+	];
+	const lines = renderSources(h, makeCtx(h, { branch }), mods, makeFooter());
+	assert.equal(stripAnsi(lines[0]!), "150");
+	assert.equal(stripAnsi(lines[1]!), "75");
+	assert.equal(stripAnsi(lines[2]!), "200");
+	assert.equal(stripAnsi(lines[3]!), "10");
+	// 200 / (150 + 200 + 10) * 100 = 55.6 -> 56%
+	assert.equal(stripAnsi(lines[4]!), "56%");
+	// message.cost.total wins over usage.cost.total: 0.5 + 0.1
+	assert.equal(stripAnsi(lines[5]!), "$0.600");
+
+	// no assistant usage -> null cache hit (nullText vs dropped) and zero totals
+	const empty = renderSources(
+		h,
+		makeCtx(h, { branch: [] }),
+		{
+			ch: { source: "usage.ch", format: "pct", nullText: "0%" },
+			chDropped: { source: "usage.ch", format: "pct" },
+			in: { source: "usage.input", format: "tok" },
+		},
+		makeFooter(),
+	);
+	assert.equal(stripAnsi(empty[0]!), "0%");
+	assert.equal(empty[1], "");
+	assert.equal(stripAnsi(empty[2]!), "0");
+
+	// getBranch throwing -> zeros
+	const throwing = makeCtx(h, { branch: [] });
+	throwing.sessionManager.getBranch = () => {
+		throw new Error("branch boom");
+	};
+	const thrown = renderSources(
+		h,
+		throwing,
+		{
+			in: { source: "usage.input", format: "tok" },
+			ch: { source: "usage.ch", format: "pct", nullText: "n/a" },
+		},
+		makeFooter(),
+	);
+	assert.equal(stripAnsi(thrown[0]!), "0");
+	assert.equal(stripAnsi(thrown[1]!), "n/a");
+});
+
+test("ctx sources render percent, tokens, window, nums and the bar", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const thresholds = {
+		thresholds: [
+			{ op: "gte" as const, n: 80, color: "red" },
+			{ op: "gte" as const, n: 50, color: "yellow" },
+		],
+		default: "green",
+	};
+	const mods = {
+		pct: { source: "ctx.percent", format: "pct", color: thresholds },
+		tokens: { source: "ctx.tokens", format: "tok", color: "cyan" },
+		window: { source: "ctx.window", format: "tok", color: "blue" },
+		nums: { source: "ctx.nums", color: "fgDark" },
+		bar: { source: "ctx.bar", cells: 8, color: thresholds },
+	};
+	const ctxAt = (percent: number) =>
+		makeCtx(h, { contextUsage: { tokens: Math.round(percent * 10), contextWindow: 1000, percent } });
+
+	assert.equal(renderSources(h, ctxAt(49), mods, makeFooter())[0], fg(RGB.green, "49%"));
+	assert.equal(renderSources(h, ctxAt(50), mods, makeFooter())[0], fg(RGB.yellow, "50%"));
+	assert.equal(renderSources(h, ctxAt(79), mods, makeFooter())[0], fg(RGB.yellow, "79%"));
+	assert.equal(renderSources(h, ctxAt(80), mods, makeFooter())[0], fg(RGB.red, "80%"));
+
+	const half = renderSources(h, ctxAt(50), mods, makeFooter());
+	assert.equal(stripAnsi(half[1]!), "500");
+	assert.equal(stripAnsi(half[2]!), "1.0k");
+	assert.equal(stripAnsi(half[3]!), "500/1.0k");
+	assert.equal(stripAnsi(half[4]!), "[████░░░░]");
+	assert.equal(half[4], `[${fg(RGB.yellow, "████")}${fg(RGB.comment, "░░░░")}]`);
+
+	// null usage -> "?" / "?/window" and an all-empty bar
+	const nullLines = renderSources(
+		h,
+		makeCtx(h, { contextUsage: null }),
+		{
+			pct: { source: "ctx.percent", format: "pct", nullText: "?" },
+			pctDropped: { source: "ctx.percent", format: "pct" },
+			tokens: { source: "ctx.tokens", format: "tok" },
+			window: { source: "ctx.window", format: "tok", color: "blue" },
+			nums: { source: "ctx.nums", color: "fgDark" },
+			bar: { source: "ctx.bar", cells: 8, color: thresholds },
+		},
+		makeFooter(),
+	);
+	assert.equal(stripAnsi(nullLines[0]!), "?");
+	assert.equal(nullLines[1], "");
+	assert.equal(nullLines[2], "");
+	assert.equal(stripAnsi(nullLines[3]!), "1.0k");
+	assert.equal(stripAnsi(nullLines[4]!), "?/1.0k");
+	assert.equal(nullLines[5], `[${fg(RGB.comment, "░░░░░░░░")}]`);
+});
+
+test("estimated context falls back to buildSessionContext/estimateTokens after compaction", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const knobs = getFake();
+	const ctx = makeCtx(h, { contextUsage: { tokens: null, contextWindow: 1000, percent: null } });
+	knobs.messages = [{}, {}];
+	knobs.estimate = 100;
+
+	const mods = {
+		pct: {
+			source: "ctx.percent",
+			format: "pct",
+			color: "green",
+			estimateColor: "yellow",
+		},
+		tokens: { source: "ctx.tokens", format: "tok", color: "cyan" },
+		nums: { source: "ctx.nums", color: "fgDark" },
+		bar: { source: "ctx.bar", cells: 8, color: "green" },
+	};
+	const est = renderSources(h, ctx, mods, makeFooter());
+	assert.equal(stripAnsi(est[0]!), "≈20%");
+	assert.equal(est[0], fg(RGB.yellow, "≈20%"), "estimateColor replaces color");
+	assert.equal(stripAnsi(est[1]!), "≈200");
+	assert.equal(stripAnsi(est[2]!), "≈200/1.0k");
+	// ctx.bar prefixes the estimate marker and uses the module color (no estimateColor here)
+	assert.equal(stripAnsi(est[3]!), "≈[██░░░░░░]");
+	assert.equal(est[3], `${fg(RGB.green, "≈")}[${fg(RGB.green, "██")}${fg(RGB.comment, "░░░░░░")}]`);
+
+	// estimateMarker "" disables the marker
+	const unmarked = renderSources(
+		h,
+		ctx,
+		{ pct: { source: "ctx.percent", format: "pct", color: "green", estimateMarker: "" } },
+		makeFooter(),
+	);
+	assert.equal(stripAnsi(unmarked[0]!), "20%");
+	assert.equal(unmarked[0], fg(RGB.green, "20%"));
+
+	// estimate unavailable (zero estimated tokens) -> the value stays unknown
+	knobs.messages = [];
+	knobs.estimate = 0;
+	const unknown = renderSources(
+		h,
+		ctx,
+		{
+			pct: { source: "ctx.percent", format: "pct", nullText: "?" },
+			tokens: { source: "ctx.tokens", format: "tok", nullText: "-" },
+		},
+		makeFooter(),
+	);
+	assert.equal(stripAnsi(unknown[0]!), "?");
+	assert.equal(stripAnsi(unknown[1]!), "-");
+
+	// estimateTokens throwing is ignored -> still unknown
+	knobs.messages = [{}];
+	knobs.estimate = 100;
+	knobs.throwEstimate = true;
+	const thrown = renderSources(
+		h,
+		ctx,
+		{
+			pct: { source: "ctx.percent", format: "pct", nullText: "?" },
+			tokens: { source: "ctx.tokens", format: "tok", nullText: "-" },
+		},
+		makeFooter(),
+	);
+	assert.equal(stripAnsi(thrown[0]!), "?");
+	assert.equal(stripAnsi(thrown[1]!), "-");
+
+	// real usage (tokens present) never uses the estimate path
+	knobs.throwEstimate = false;
+	const real = renderSources(
+		h,
+		makeCtx(h, { contextUsage: { tokens: 400, contextWindow: 1000, percent: 40 } }),
+		{ pct: { source: "ctx.percent", format: "pct", color: "green", estimateColor: "yellow" } },
+		makeFooter(),
+	);
+	assert.equal(real[0], fg(RGB.green, "40%"));
+});
+
+test("ttft/tps/prefill/decode sources reflect the timing state", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	const mods = {
+		ttft: { source: "ttft", format: "sec1", color: "green" },
+		ttftAvg: { source: "ttft.avg", format: "sec1", color: "comment" },
+		tps: { source: "tps", format: "tps1", color: "cyan" },
+		tpsAvg: { source: "tps.avg", format: "tps1", color: "comment" },
+		prefill: { source: "prefill", format: "hms", color: "fgDark" },
+		decode: { source: "decode", format: "hms", color: "fgDark" },
+	};
+	let now = 0;
+	mod.setRenderClock(() => now);
+	const ctx = makeCtx(h);
+
+	// nothing measured yet -> every timing source drops
+	const before = renderSources(h, ctx, mods, makeFooter());
+	assert.deepEqual(before, ["", "", "", "", "", ""]);
+
+	now = 1000;
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 3000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 6000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 300 } } });
+
+	const after = renderSources(h, ctx, mods, makeFooter());
+	assert.equal(stripAnsi(after[0]!), "2.0s");
+	assert.equal(after[0], fg(RGB.green, "2.0s"));
+	assert.equal(stripAnsi(after[1]!), "2.0s");
+	assert.equal(stripAnsi(after[2]!), "100.0tok/s");
+	assert.equal(stripAnsi(after[3]!), "100.0tok/s");
+	assert.equal(stripAnsi(after[4]!), "2s");
+	assert.equal(stripAnsi(after[5]!), "3s");
+});
+
+test("literal, ext-status, unknown sources, undefined modules and nullText", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const mods = {
+		litText: { source: "literal", text: "L", color: "green" },
+		litEmpty: { source: "literal", text: "" },
+		litNoText: { source: "literal" },
+		extOther: { source: "ext-status", key: "service-tier", color: "orange" },
+		extMissing: { source: "ext-status", key: "nope", nullText: "-" },
+		unknown: { source: "bogus", color: "red" },
+		nullDropped: { source: "ext-status", key: "nope" },
+	};
+	const ctx = makeCtx(h);
+	const lines = renderSources(h, ctx, mods, makeFooter({ statuses: { "service-tier": "priority" } }));
+	assert.equal(lines[0], fg(RGB.green, "L"));
+	assert.equal(lines[1], "");
+	assert.equal(lines[2], "");
+	assert.equal(lines[3], fg(RGB.orange, "priority"));
+	assert.equal(lines[4], fg(RGB.fg, "-"));
+	assert.equal(lines[5], "");
+	assert.equal(lines[6], "");
+
+	// a module name not defined in the config is dropped safely
+	h.writeRender("agent", {
+		lines: [{ full: ["ghost"] }, { full: ["litText", "ghost"] }],
+		modules: { litText: { source: "literal", text: "L" } },
+	});
+	const ghostLines = render(ctx, makeFooter(), 40);
+	assert.equal(ghostLines[0], "");
+	assert.equal(stripAnsi(ghostLines[1]!), "L");
+
+	// duplicate names on one line render twice without throwing
+	h.writeRender("agent", {
+		lines: [{ full: ["litText", "litText"] }],
+		modules: { litText: { source: "literal", text: "L" } },
+	});
+	assert.equal(stripAnsi(render(ctx, makeFooter(), 40)[0]!), "L L");
+});
+
+// ─── F. formatting ───────────────────────────────────────────────────────────
+test("formatValue covers tok, pct, sec0, sec1, hms, tps1, dollars3, int, raw and unknown", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const cases: Array<[string, Partial<ModuleConfig>, string]> = [
+		["999", { format: "tok" }, "999"],
+		["1000", { format: "tok" }, "1.0k"],
+		["9999", { format: "tok" }, "10.0k"],
+		["10000", { format: "tok" }, "10k"],
+		["999999", { format: "tok" }, "1000k"],
+		["1000000", { format: "tok" }, "1.0M"],
+		["9999999", { format: "tok" }, "10.0M"],
+		["10000000", { format: "tok" }, "10M"],
+		["50", { format: "pct" }, "50%"],
+		["49.6", { format: "pct" }, "50%"],
+		["1500", { format: "sec0" }, "2s"],
+		["1500", { format: "sec1" }, "1.5s"],
+		["3661000", { format: "hms" }, "1h1m1s"],
+		["65000", { format: "hms" }, "1m5s"],
+		["5000", { format: "hms" }, "5s"],
+		["42.5", { format: "tps1" }, "42.5tok/s"],
+		["3.5", { format: "dollars3" }, "$3.500"],
+		["3.7", { format: "int" }, "4"],
+		["abc", { format: "raw" }, "abc"],
+		["abc", {}, "abc"],
+		["1.5", { format: "bogus" }, "1.5"],
+		["abc", { format: "tok" }, "0"],
+	];
+	const mods: Record<string, ModuleConfig> = {};
+	for (const [index, [text, extra]] of cases.entries()) {
+		mods[`f${index}`] = { source: "literal", text, ...extra };
+	}
+	const lines = renderSources(h, makeCtx(h), mods, makeFooter());
+	for (const [index, [text, extra, expected]] of cases.entries()) {
+		assert.equal(
+			stripAnsi(lines[index]!),
+			expected,
+			`format ${String(extra.format)} of ${JSON.stringify(text)}`,
+		);
+	}
+});
+
+test("glyph/prefix/suffix order, valueMap display and color.map keyed on the raw value", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = makeCtx(h, { sessionName: null });
+	const lines = renderSources(
+		h,
+		ctx,
+		{
+			dec: { source: "literal", text: "X", glyph: "G", prefix: "[", suffix: "]", color: "green" },
+			vm: {
+				source: "literal",
+				text: "1",
+				valueMap: { "1": "one" },
+				color: { map: { "1": "red", one: "blue" }, default: "fg" },
+			},
+			nullDropped: { source: "session.name", nullText: "" },
+			nullShown: { source: "session.name", nullText: "-" },
+		},
+		makeFooter(),
+	);
+	assert.equal(stripAnsi(lines[0]!), "G [X]");
+	assert.equal(lines[0], `${fg(RGB.green, "G")} ${fg(RGB.green, "[X]")}`);
+	assert.equal(stripAnsi(lines[1]!), "one");
+	assert.equal(lines[1], fg(RGB.red, "one"), "color.map must be keyed on the raw value, not the display text");
+	assert.equal(lines[2], "");
+	assert.equal(stripAnsi(lines[3]!), "-");
+});
+
+test("palette names, raw RGB, unknown palette names and the ANSI escape form", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const lines = renderSources(
+		h,
+		makeCtx(h),
+		{
+			cy: { source: "literal", text: "C", color: "cyan" },
+			rawRgb: { source: "literal", text: "R", color: "200;100;50" },
+			unknownColor: { source: "literal", text: "U", color: "nosuchcolor" },
+			noColor: { source: "literal", text: "N" },
+		},
+		makeFooter(),
+	);
+	assert.equal(lines[0], "\x1b[38;2;125;207;255mC\x1b[0m");
+	assert.equal(lines[1], "\x1b[38;2;200;100;50mR\x1b[0m");
+	assert.equal(lines[2], fg(RGB.fg, "U"));
+	assert.equal(lines[3], fg(RGB.fg, "N"));
+});
+
+test("threshold colors support gte/gt/lte/lt and default, only for numeric raw values", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctxAt = (percent: number) =>
+		makeCtx(h, { contextUsage: { tokens: 1, contextWindow: 1000, percent } });
+	const mods = {
+		a: {
+			source: "ctx.percent",
+			color: {
+				thresholds: [
+					{ op: "gt" as const, n: 50, color: "red" },
+					{ op: "lte" as const, n: 50, color: "green" },
+				],
+				default: "comment",
+			},
+		},
+		b: {
+			source: "ctx.percent",
+			color: {
+				thresholds: [
+					{ op: "lt" as const, n: 50, color: "red" },
+					{ op: "gte" as const, n: 50, color: "green" },
+				],
+				default: "comment",
+			},
+		},
+		c: {
+			source: "ctx.percent",
+			color: { thresholds: [{ op: "gte" as const, n: 100, color: "red" }], default: "comment" },
+		},
+	};
+	const at50 = renderSources(h, ctxAt(50), mods, makeFooter());
+	assert.equal(at50[0], fg(RGB.green, "50"));
+	assert.equal(at50[1], fg(RGB.green, "50"));
+	assert.equal(at50[2], fg(RGB.comment, "50"));
+	const at49 = renderSources(h, ctxAt(49), mods, makeFooter());
+	assert.equal(at49[0], fg(RGB.green, "49"));
+	assert.equal(at49[1], fg(RGB.red, "49"));
+	const at51 = renderSources(h, ctxAt(51), mods, makeFooter());
+	assert.equal(at51[0], fg(RGB.red, "51"));
+	assert.equal(at51[1], fg(RGB.green, "51"));
+
+	// string raw values never match thresholds -> default
+	const strMods = {
+		s: {
+			source: "literal",
+			text: "50",
+			color: { thresholds: [{ op: "gte" as const, n: 0, color: "red" }], default: "comment" },
+		},
+	};
+	assert.equal(renderSources(h, makeCtx(h), strMods, makeFooter())[0], fg(RGB.comment, "50"));
+});
+
+// ─── G. layout ───────────────────────────────────────────────────────────────
+test("priority dropping drops low priorities first and clips pri >= 90 items", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = makeCtx(h);
+
+	h.writeRender("agent", {
+		lines: [{ full: ["a", "b", "c"] }],
+		modules: {
+			a: lit("AAAA", { priority: 100 }),
+			b: lit("BBBB", { priority: 50 }),
+			c: lit("CCCC", { priority: 40 }),
+		},
+	});
+	assert.equal(stripAnsi(render(ctx, makeFooter(), 10)[0]!), "AAAA BBBB");
+
+	h.writeRender("agent", {
+		lines: [{ full: ["a", "b"] }],
+		modules: {
+			a: lit("AAAAAA", { priority: 95 }),
+			b: lit("BBBBBB", { priority: 90 }),
+		},
+	});
+	const clipped = render(ctx, makeFooter(), 10)[0]!;
+	assert.equal(stripAnsi(clipped), "AAAAAA BB…");
+	assert.equal(visibleWidth(clipped), 10);
+});
+
+test("truncate:'end' keeps the module and ellipsizes it instead of dropping", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = makeCtx(h);
+	h.writeRender("agent", {
+		lines: [{ full: ["long", "other"] }],
+		modules: {
+			long: lit("ABCDEFGH", { priority: 10, truncate: "end" }),
+			other: lit("ZZZ", { priority: 20 }),
+		},
+	});
+	const line = render(ctx, makeFooter(), 6)[0]!;
+	assert.equal(stripAnsi(line), "ABCDE…");
+	assert.equal(visibleWidth(line), 6);
+
+	// single from-start item keeps its tail with a spaced ellipsis
+	h.writeRender("agent", {
+		lines: [{ full: ["p"] }],
+		modules: { p: lit("/very/long/path/project", { priority: 100, truncate: "start", color: "blue" }) },
+	});
+	const startLine = render(ctx, makeFooter(), 12)[0]!;
+	assert.equal(stripAnsi(startLine), "… th/project");
+	assert.equal(visibleWidth(startLine), 12);
+});
+
+test("groups, groupSep and per-line sep/sepLeft/sepRight", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = makeCtx(h);
+
+	h.writeRender("agent", {
+		lines: [
+			{ full: ["a", "b", "c"] },
+			{ full: ["a", "b", "c"], sep: "  ", sepLeft: "|", sepRight: "|" },
+		],
+		modules: {
+			a: lit("A", { group: 0 }),
+			b: lit("B", { group: 1 }),
+			c: lit("C", { group: 1 }),
+		},
+	});
+	const grouped = render(ctx, makeFooter(), 60);
+	assert.equal(stripAnsi(grouped[0]!), "A │ B C");
+	assert.equal(stripAnsi(grouped[1]!), "A │ B  C", "full lines use line.sep only");
+
+	h.writeRender("agent", {
+		lines: [
+			{ full: ["a", "b"], groupSep: " | " },
+			{ left: ["a", "c"], right: ["b"], sepLeft: "_", sepRight: "" },
+			{ left: ["a"], right: ["b"] },
+		],
+		modules: { a: lit("A"), b: lit("B", { group: 1 }), c: lit("C") },
+	});
+	const sepLines = render(ctx, makeFooter(), 20);
+	assert.equal(stripAnsi(sepLines[0]!), "A | B");
+	assert.equal(stripAnsi(sepLines[1]!), `A_C${" ".repeat(16)}B`);
+	assert.equal(stripAnsi(sepLines[2]!), `A${" ".repeat(18)}B`);
+});
+
+test("split lines pad to exactly width; tiny widths never throw and never exceed width", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = makeCtx(h);
+	const footer = makeFooter();
+
+	// default 4-line config: split lines pad to the full width
+	const wide = render(ctx, footer, 60);
+	assert.equal(wide.length, 4);
+	assert.equal(visibleWidth(wide[0]!), 60);
+	assert.equal(visibleWidth(wide[1]!), 60);
+	assert.equal(visibleWidth(wide[2]!), 60);
+
+	// width 0 -> nothing over-wide
+	const zero = render(ctx, footer, 0);
+	assert.equal(zero.length, 4);
+	for (const line of zero) assert.equal(line, "", JSON.stringify(line));
+
+	// tiny widths never throw and never exceed the width
+	for (const width of [1, 2, 3, 5, 8, 12, 19]) {
+		const lines = render(ctx, footer, width);
+		assert.equal(lines.length, 4);
+		for (const line of lines) {
+			assert.ok(
+				visibleWidth(line) <= width,
+				`width ${width}: got ${visibleWidth(line)} from ${JSON.stringify(stripAnsi(line))}`,
+			);
+		}
+	}
+
+	// extreme overflow: an over-wide right block is clipped, never over-wide
+	h.writeRender("agent", {
+		lines: [{ left: ["l"], right: ["r"] }],
+		modules: { l: lit("AAAAAAAAAA", { priority: 100 }), r: lit("BBBBBBBBBB", { priority: 100 }) },
+	});
+	for (const width of [0, 1, 5, 9, 10, 21]) {
+		const line = render(ctx, footer, width)[0]!;
+		assert.ok(
+			visibleWidth(line) <= width,
+			`width ${width}: got ${visibleWidth(line)} from ${JSON.stringify(stripAnsi(line))}`,
+		);
+	}
+});
+
+test("error path returns one blank padded line and the next render recovers", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	h.writeRender("agent", {
+		lines: [{ full: ["a"] }],
+		modules: { a: lit("A", { color: "blue" }) },
+		focus: { enabled: true, dimUnfocused: true, unfocusedColor: "red" },
+	});
+	const ctx = makeCtx(h, { trusted: true });
+	const footer = makeFooter();
+	assert.equal(render(ctx, footer, 30)[0], fg(RGB.blue, "A"));
+
+	// getContextUsage throwing
+	const badUsage = { ...ctx, getContextUsage: () => { throw new Error("usage boom"); } };
+	assert.deepEqual(render(badUsage, footer, 30), [" ".repeat(30)]);
+	assert.deepEqual(render(badUsage, footer, 30, { focus: "unfocused" }), [" ".repeat(30)]);
+
+	// ctx.cwd getter throwing (config load failure on a trusted project)
+	const badCwd = { ...ctx } as FakeCtx;
+	Object.defineProperty(badCwd, "cwd", {
+		configurable: true,
+		get() {
+			throw new Error("cwd boom");
+		},
+	});
+	assert.deepEqual(render(badCwd, footer, 30), [" ".repeat(30)]);
+
+	// non-array lines and null line entries
+	assert.deepEqual(render(ctx, footer, 30, { lines: "x" as unknown as [] }), [" ".repeat(30)]);
+	h.writeRender("agent", { lines: [null as unknown as { full: string[] }] });
+	assert.deepEqual(render(ctx, footer, 30), [" ".repeat(30)]);
+
+	// recovery: no stale forceColor from the failed unfocused renders
+	h.writeRender("agent", {
+		lines: [{ full: ["a"] }],
+		modules: { a: lit("A", { color: "blue" }) },
+		focus: { enabled: true, dimUnfocused: true, unfocusedColor: "red" },
+	});
+	mod.setRenderFocus(true);
+	const recovered = render(ctx, footer, 30);
+	assert.equal(recovered[0], fg(RGB.blue, "A"));
+
+	// session source failures are swallowed per module, never fatal
+	h.writeRender("agent", {
+		lines: [{ full: ["cwdMod"] }, { full: ["a"] }],
+		modules: { cwdMod: { source: "session.cwd", color: "fg" }, a: lit("A", { color: "blue" }) },
+	});
+	const badSession = {
+		...ctx,
+		sessionManager: {
+			getCwd: () => { throw new Error("getCwd boom"); },
+			getSessionName: () => "s",
+			getBranch: () => [],
+		},
+	};
+	const badSessionLines = render(badSession, footer, 30);
+	assert.equal(badSessionLines[0], "");
+	assert.equal(badSessionLines[1], fg(RGB.blue, "A"));
+	const noManager = { ...ctx, sessionManager: undefined };
+	const noManagerLines = render(noManager, footer, 30);
+	assert.equal(noManagerLines[0], "");
+	assert.equal(noManagerLines[1], fg(RGB.blue, "A"));
+});
+
+// ─── H. timing lifecycle ─────────────────────────────────────────────────────
+test("currentTaskTiming defaults and per-message ttft/tps/prefill/decode/averages", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	let now = 0;
+	mod.setRenderClock(() => now);
+
+	assert.deepEqual(mod.currentTaskTiming(), {
+		elapsed: null,
+		elapsedTotal: 0,
+		ttft: null,
+		tps: null,
+		ttftAvg: null,
+		tpsAvg: null,
+		prefill: null,
+		decode: null,
+		measured: false,
+	});
+
+	// message 1: request at 1000, first delta at 3000 (ttft 2000), end at 6000, 300 tokens
+	now = 1000;
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 3000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 6000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 300 } } });
+	assert.deepEqual(mod.currentTaskTiming(), {
+		elapsed: null,
+		elapsedTotal: 0,
+		ttft: 2000,
+		tps: 100,
+		ttftAvg: 2000,
+		tpsAvg: 100,
+		prefill: 2000,
+		decode: 3000,
+		measured: true,
+	});
+
+	// message 2: request at 10000, delta at 13000 (ttft 3000), end at 15000, 100 tokens -> 50 tok/s
+	now = 10000;
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 13000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "reasoning_delta" } });
+	now = 15000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 100 } } });
+	const tt = mod.currentTaskTiming();
+	assert.equal(tt.ttft, 3000);
+	assert.equal(tt.tps, 50);
+	assert.equal(tt.ttftAvg, 2500, "ttft avg is the mean of measured ttfts");
+	assert.equal(tt.tpsAvg, 80, "tps avg is weighted Σtokens/Σms: 400 / 5s");
+	assert.equal(tt.prefill, 5000);
+	assert.equal(tt.decode, 5000);
+	assert.equal(tt.measured, true);
+});
+
+test("only the first delta fixes the first-token time", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	let now = 20000;
+	mod.setRenderClock(() => now);
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 21000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 25000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 26000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 100 } } });
+	const tt = mod.currentTaskTiming();
+	assert.equal(tt.ttft, 1000);
+	assert.equal(tt.tps, 20);
+	assert.equal(tt.decode, 5000);
+});
+
+test("buffering fallback: implausible tps switches to end-to-end request throughput", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	assert.equal(mod.MAX_PLAUSIBLE_TPS, 1000);
+	let now = 0;
+	mod.setRenderClock(() => now);
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 999;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 1000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 50 } } });
+	const tt = mod.currentTaskTiming();
+	assert.equal(tt.ttft, 999);
+	assert.equal(tt.tps, 50, "50 tok over the 1 s end-to-end request window");
+	assert.equal(tt.prefill, 999);
+	assert.equal(tt.decode, 1, "decode falls back to requestMs - ttft");
+	assert.equal(tt.measured, true);
+});
+
+test("assistant message_end without a delta leaves timing unmeasured", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	let now = 1000;
+	mod.setRenderClock(() => now);
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 3000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 100 } } });
+	const tt = mod.currentTaskTiming();
+	assert.equal(tt.measured, false);
+	assert.equal(tt.ttft, null);
+	assert.equal(tt.tps, null);
+	assert.equal(tt.prefill, null);
+	assert.equal(tt.decode, null);
+	assert.equal(tt.ttftAvg, null);
+	assert.equal(tt.tpsAvg, null);
+});
+
+test("non-assistant message_end clears requestStart without updating timing; garbage events are safe", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	let now = 1000;
+	mod.setRenderClock(() => now);
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 2000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 3000;
+	mod.noteMessageEnd({ message: { role: "user" } });
+	let tt = mod.currentTaskTiming();
+	assert.equal(tt.measured, false);
+	assert.equal(tt.ttft, null);
+	assert.equal(tt.tps, null);
+
+	// requestStart was cleared, so a later message_start has no start anchor
+	now = 4000;
+	mod.noteMessageStart();
+	now = 5000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 6000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 10 } } });
+	tt = mod.currentTaskTiming();
+	assert.equal(tt.measured, false);
+	assert.equal(tt.ttft, null);
+
+	// malformed / null events must not throw
+	const garbage: unknown[] = [
+		null,
+		undefined,
+		{},
+		"garbage",
+		42,
+		{ message: null },
+		{ message: {} },
+		{ message: { role: "assistant" } },
+		{ message: { role: "assistant", usage: null } },
+	];
+	for (const event of garbage) {
+		assert.doesNotThrow(() => mod.noteMessageEnd(event));
+		assert.doesNotThrow(() => mod.noteMessageUpdate(event));
+	}
+	assert.equal(mod.currentTaskTiming().measured, false);
+});
+
+test("task elapsed/elapsedTotal accumulate across turns; breakdown only shows when measured", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	let now = 0;
+	mod.setRenderClock(() => now);
+	const ctx = makeCtx(h);
+	const mods = {
+		elapsed: { source: "task.elapsed", format: "hms", color: "yellow" },
+		total: {
+			source: "task.elapsedTotal",
+			format: "hms",
+			color: "yellow",
+			breakdown: true,
+			breakdownColor: "comment",
+		},
+	};
+
+	// nothing yet: elapsed is unknown (dropped), elapsedTotal is 0s without a breakdown
+	let lines = renderSources(h, ctx, mods, makeFooter());
+	assert.equal(lines[0], "");
+	assert.equal(lines[1], fg(RGB.yellow, "0s"));
+
+	now = 0;
+	mod.beginTurn();
+	now = 5000;
+	lines = renderSources(h, ctx, mods, makeFooter());
+	assert.equal(lines[0], fg(RGB.yellow, "5s"));
+	assert.equal(lines[1], fg(RGB.yellow, "5s"));
+
+	// a measured message adds the prefill/decode breakdown (2s / 3s)
+	now = 5000;
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 7000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 10000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 300 } } });
+	lines = renderSources(h, ctx, mods, makeFooter());
+	assert.equal(stripAnsi(lines[0]!), "10s");
+	assert.equal(stripAnsi(lines[1]!), "10s(2s/3s)");
+	assert.ok(
+		lines[1]!.includes(`\x1b[38;2;${RGB.comment}m(2s/3s)\x1b[0m`),
+		"breakdown color default (comment) not applied",
+	);
+
+	// finishTurn freezes elapsed and folds it into the session total
+	mod.finishTurn();
+	now = 25000;
+	lines = renderSources(h, ctx, mods, makeFooter());
+	assert.equal(stripAnsi(lines[0]!), "10s");
+	assert.equal(stripAnsi(lines[1]!), "10s(2s/3s)");
+
+	// second turn accumulates
+	mod.beginTurn();
+	now = 27000;
+	lines = renderSources(h, ctx, mods, makeFooter());
+	assert.equal(stripAnsi(lines[0]!), "2s");
+	assert.equal(stripAnsi(lines[1]!), "12s(2s/3s)");
+	mod.finishTurn();
+	assert.equal(mod.currentTaskTiming().elapsed, 2000);
+	assert.equal(mod.currentTaskTiming().elapsedTotal, 12000);
+});
+
+test("resetTiming clears history, totals and task state but keeps render state/focus", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	let now = 0;
+	mod.setRenderClock(() => now);
+	mod.setRenderState("gen");
+	mod.setRenderFocus(false);
+	mod.beginTurn();
+	now = 2000;
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 3000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 6000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 300 } } });
+	mod.finishTurn();
+	assert.equal(mod.currentTaskTiming().measured, true);
+
+	mod.resetTiming();
+	assert.deepEqual(mod.currentTaskTiming(), {
+		elapsed: null,
+		elapsedTotal: 0,
+		ttft: null,
+		tps: null,
+		ttftAvg: null,
+		tpsAvg: null,
+		prefill: null,
+		decode: null,
+		measured: false,
+	});
+	assert.equal(mod.getRenderState(), "gen");
+	assert.equal(mod.isRenderFocused(), false);
+	// requestStart / msgStart / firstToken cleared: a stale requestStart can't leak in
+	now = 10000;
+	mod.noteMessageStart();
+	now = 11000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 12000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 10 } } });
+	assert.equal(mod.currentTaskTiming().measured, false);
+});
+
+// ─── H. invalidation ─────────────────────────────────────────────────────────
+test("invalidation fires on state changes and lifecycle events, not per-token hooks", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	let count = 0;
+	const unsub = mod.subscribeRenderInvalidation(() => {
+		count += 1;
+	});
+	t.after(unsub);
+
+	// setRenderState / setRenderFocus notify only on change
+	mod.setRenderState("gen");
+	assert.equal(count, 1);
+	mod.setRenderState("gen");
+	assert.equal(count, 1);
+	mod.setRenderState("done");
+	assert.equal(count, 2);
+	mod.setRenderFocus(false);
+	assert.equal(count, 3);
+	mod.setRenderFocus(false);
+	assert.equal(count, 3);
+	mod.setRenderFocus(true);
+	assert.equal(count, 4);
+
+	// requestStart / messageStart / messageUpdate are silent
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	assert.equal(count, 4);
+
+	// noteMessageEnd always notifies (any message)
+	mod.noteMessageEnd({ message: { role: "user" } });
+	assert.equal(count, 5);
+	mod.noteThinkingLevel();
+	assert.equal(count, 6);
+	mod.beginTurn();
+	assert.equal(count, 7);
+	mod.finishTurn();
+	assert.equal(count, 8);
+	mod.resetTiming();
+	assert.equal(count, 9);
+
+	// unsubscribe stops notifications
+	unsub();
+	mod.setRenderState("idle");
+	mod.noteThinkingLevel();
+	mod.resetTiming();
+	assert.equal(count, 9);
+});
+
+test("a throwing listener does not break other listeners or the lifecycle", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	const calls: string[] = [];
+	const unsubBad = mod.subscribeRenderInvalidation(() => {
+		calls.push("bad");
+		throw new Error("listener boom");
+	});
+	const unsubGood = mod.subscribeRenderInvalidation(() => {
+		calls.push("good");
+	});
+	t.after(() => {
+		unsubBad();
+		unsubGood();
+	});
+
+	assert.doesNotThrow(() => mod.noteThinkingLevel());
+	assert.deepEqual(calls, ["bad", "good"]);
+	mod.setRenderState("gen");
+	assert.deepEqual(calls, ["bad", "good", "bad", "good"]);
+	assert.equal(mod.getRenderState(), "gen");
+	assert.equal(mod.currentTaskTiming().measured, false);
+});
+
+test("elapsed ticker notifies every second during a turn and stops when the turn finishes", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	let ticks = 0;
+	const unsub = mod.subscribeRenderInvalidation(() => {
+		ticks += 1;
+	});
+	t.after(() => {
+		unsub();
+		mod.resetTiming();
+	});
+
+	mod.beginTurn();
+	assert.equal(ticks, 1);
+	t.mock.timers.tick(999);
+	assert.equal(ticks, 1);
+	t.mock.timers.tick(1);
+	assert.equal(ticks, 2);
+	t.mock.timers.tick(1000);
+	assert.equal(ticks, 3);
+	mod.finishTurn();
+	assert.equal(ticks, 4);
+	t.mock.timers.tick(5000);
+	assert.equal(ticks, 4, "ticker still running after finishTurn");
+});
+
+test("the elapsed ticker interval is unref'd so it cannot hold the process open", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	createHarness(t);
+	const original = globalThis.setInterval;
+	const handles: unknown[] = [];
+	globalThis.setInterval = ((fn: () => void, ms?: number, ...args: unknown[]) => {
+		const handle = original(fn, ms, ...args);
+		handles.push(handle);
+		return handle;
+	}) as typeof setInterval;
+	t.after(() => {
+		globalThis.setInterval = original;
+		mod.resetTiming();
+	});
+
+	mod.beginTurn();
+	assert.equal(handles.length, 1);
+	const handle = handles[0] as { hasRef?: () => boolean };
+	assert.equal(typeof handle.hasRef, "function");
+	assert.equal(handle.hasRef?.(), false);
+	mod.finishTurn();
+});

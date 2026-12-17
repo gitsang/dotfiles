@@ -1,0 +1,752 @@
+/**
+ * pi-status render kernel — the pi-statusline footer renderer as an importable
+ * library (used by pi-statusline's footer shell, pi-panel's card publisher and
+ * pi-status itself).
+ *
+ * `renderLines(ctx, footerData, width, opts?)` renders the resolved render
+ * config (see config-render.ts: defaults → ~/.pi/agent/pi-status.json `.render`
+ * → pi-status/config.json `.render` → trusted <cwd>/.pi/pi-status.json
+ * `.render`). `opts.lines` overrides the line list for one call (component
+ * override, e.g. the footer shell's `lines`), `opts.focus` overrides the
+ * pi-focus state ("focused" | "unfocused"; default = focus event state, gated
+ * by cfg.focus.enabled). Output is identical to the old pi-statusline footer.
+ *
+ * Data sources are a fixed registry (cwd, model, usage, ctx.*, ttft, ttft.avg,
+ * prefill, decode, tps, tps.avg, task.elapsed, task.elapsedTotal, thinking,
+ * branch, title, ext-status, state, focus, literal). `state` is the built-in
+ * pi-status per-process state (setRenderState); `ext-status` still reads other
+ * extensions' ctx.ui.setStatus keys via footerData.getExtensionStatuses().
+ *
+ * Timing/task state lives here as module state. Lifecycle hooks (mirroring the
+ * old pi-statusline pi.on handlers 1:1):
+ *   beginTurn() finishTurn() noteRequestStart() noteMessageStart()
+ *   noteMessageUpdate(event) noteMessageEnd(event) noteThinkingLevel()
+ *   resetTiming() currentTaskTiming()
+ * State/focus/timing changes notify `subscribeRenderInvalidation` listeners
+ * (the shell / panel use them to schedule a re-render).
+ */
+
+import { buildSessionContext, estimateTokens, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import {
+	loadRenderConfig,
+	type ColorSpec,
+	type LineConfig,
+	type ModuleConfig,
+	type RenderConfig,
+} from "./config-render.ts";
+
+export type {
+	ColorSpec,
+	FocusConfig,
+	LineConfig,
+	ModuleConfig,
+	RawRenderConfig,
+	RenderConfig,
+} from "./config-render.ts";
+export { loadRenderConfig, resetRenderConfigCache } from "./config-render.ts";
+
+// ─── Tokyo Night palette (truecolor R;G;B) ───────────────────────────────────
+const P = {
+	fg: "194;202;245",
+	fgDark: "169;177;214",
+	comment: "86;95;137",
+	dark5: "115;122;162",
+	blue: "122;162;247",
+	cyan: "125;207;255",
+	blue5: "137;221;255",
+	magenta: "187;154;247",
+	purple: "157;124;216",
+	orange: "255;158;100",
+	yellow: "224;175;104",
+	green: "158;206;106",
+	green1: "115;218;202",
+	red: "247;118;142",
+} as const;
+
+const RGB_RE = /^\d{1,3};\d{1,3};\d{1,3}$/;
+function palette(name: string): string {
+	if ((P as Record<string, string>)[name] !== undefined) return (P as Record<string, string>)[name];
+	if (RGB_RE.test(name)) return name;
+	return P.fg;
+}
+let forceColor: string | null = null;
+const c = (rgb: string, s: string): string => (s === "" ? "" : `\x1b[38;2;${forceColor ?? rgb}m${s}\x1b[0m`);
+
+// ─── formatters ──────────────────────────────────────────────────────────────
+function fmtTok(n: number): string {
+	if (n < 1000) return String(n);
+	if (n < 10000) return `${(n / 1000).toFixed(1)}k`;
+	if (n < 1000000) return `${Math.round(n / 1000)}k`;
+	if (n < 10000000) return `${(n / 1000000).toFixed(1)}M`;
+	return `${Math.round(n / 1000000)}M`;
+}
+function fmtHms(ms: number): string {
+	const totalSec = Math.max(0, Math.round(ms / 1000));
+	const h = Math.floor(totalSec / 3600);
+	const m = Math.floor((totalSec % 3600) / 60);
+	const s = totalSec % 60;
+	if (h > 0) return `${h}h${m}m${s}s`;
+	if (m > 0) return `${m}m${s}s`;
+	return `${s}s`;
+}
+function fmtCwd(cwd: string, home: string | undefined): string {
+	if (!home) return cwd;
+	const resolvedCwd = resolve(cwd);
+	const resolvedHome = resolve(home);
+	const rel = relative(resolvedHome, resolvedCwd);
+	const inside = rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+	if (!inside) return cwd;
+	return rel === "" ? "~" : `~${sep}${rel}`;
+}
+const THINK_SHORT: Record<string, string> = {
+	off: "off", minimal: "min", low: "low", medium: "med", high: "high", xhigh: "xh", max: "max",
+};
+
+function currentThinking(ctx: any): string {
+	try {
+		const branch: any[] = ctx.sessionManager.getBranch();
+		for (let i = branch.length - 1; i >= 0; i--) {
+			if (branch[i]!.type === "thinking_level_change") {
+				return THINK_SHORT[branch[i]!.thinkingLevel] ?? branch[i]!.thinkingLevel;
+			}
+		}
+	} catch { /* ignore */ }
+	return "med";
+}
+
+function progressBar(pct: number | null, cells: number, color: string): string {
+	const filled = pct == null ? 0 : Math.round((pct / 100) * cells);
+	return `[${c(color, "█".repeat(filled))}${c(P.comment, "░".repeat(cells - filled))}]`;
+}
+
+// Shared grapheme segmenter for from-start truncation (paths are short; few calls).
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// ─── public render surface ───────────────────────────────────────────────────
+export type RenderState = "idle" | "gen" | "done";
+export type RenderFocus = "focused" | "unfocused";
+export interface RenderOptions { lines?: LineConfig[]; focus?: RenderFocus; }
+
+export interface FooterDataLike {
+	getGitBranch?(): string | null;
+	getExtensionStatuses?(): Map<string, string> | undefined;
+}
+
+export interface TaskTiming {
+	elapsed: number | null;
+	elapsedTotal: number;
+	ttft: number | null;
+	tps: number | null;
+	ttftAvg: number | null;
+	tpsAvg: number | null;
+	prefill: number | null;
+	decode: number | null;
+	measured: boolean;
+}
+
+// ─── source registry ────────────────────────────────────────────────────────
+interface SourceContext {
+	ctx: any;
+	footerData: any;
+	model: any;
+	focus: RenderFocus;
+	usage: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; ch: number | null };
+	ctxUsage: any;
+	ctxEstimated: boolean;  // true when ctxUsage was estimated (post-compaction), not from a real response
+	timing: {
+		ttft: number | null;
+		tps: number | null;
+		prefill: number | null;  // session total prefill (TTFT) ms, null until first measurement
+		decode: number | null;   // session total decode ms, null until first measurement
+		measured: boolean;
+	};
+	timingAvg: { ttft: number | null; tps: number | null };
+	task: { elapsed: number | null; elapsedTotal: number };
+}
+
+function fetchSource(source: string, sc: SourceContext, mc: ModuleConfig): any {
+	switch (source) {
+		case "session.cwd": return fmtCwd(sc.ctx.sessionManager.getCwd(), process.env.HOME || process.env.USERPROFILE);
+		case "session.name": return sc.ctx.sessionManager.getSessionName();
+		case "footer.branch": return sc.footerData?.getGitBranch?.() ?? null;
+		case "model.id": return sc.model?.id ?? null;
+		case "thinking": return currentThinking(sc.ctx);
+		case "usage.input": return sc.usage.input;
+		case "usage.output": return sc.usage.output;
+		case "usage.cacheRead": return sc.usage.cacheRead;
+		case "usage.cacheWrite": return sc.usage.cacheWrite;
+		case "usage.ch": return sc.usage.ch;
+		case "usage.cost": return sc.usage.cost;
+		case "ctx.percent": return sc.ctxUsage?.percent ?? null;
+		case "ctx.tokens": return sc.ctxUsage?.tokens ?? null;
+		case "ctx.window": return sc.ctxUsage?.contextWindow ?? sc.model?.contextWindow ?? 0;
+		case "ctx.nums": {
+			const t = sc.ctxUsage?.tokens ?? null;
+			const w = sc.ctxUsage?.contextWindow ?? sc.model?.contextWindow ?? 0;
+			return `${t == null ? "?" : fmtTok(t)}/${fmtTok(w)}`;
+		}
+		case "ttft": return sc.timing.ttft;
+		case "ttft.avg": return sc.timingAvg.ttft;
+		case "prefill": return sc.timing.prefill;
+		case "decode": return sc.timing.decode;
+		case "tps": return sc.timing.tps;
+		case "tps.avg": return sc.timingAvg.tps;
+		case "task.elapsed": return sc.task.elapsed;
+		case "task.elapsedTotal": return sc.task.elapsedTotal;
+		case "ext-status": return sc.footerData?.getExtensionStatuses?.()?.get(mc.key ?? "") ?? null;
+		case "state": return renderState;
+		case "literal": return mc.text ?? "";
+		case "focus": return sc.focus;
+		default: return null;
+	}
+}
+
+function resolveColor(spec: ColorSpec | undefined, value: any): string {
+	if (spec == null) return P.fg;
+	if (typeof spec === "string") return palette(spec);
+	if ("map" in spec) {
+		const v = spec.map[value == null ? "" : String(value)];
+		return palette(v ?? spec.default);
+	}
+	if ("thresholds" in spec) {
+		const n = typeof value === "number" ? value : null;
+		for (const t of spec.thresholds) {
+			if (n == null) continue;
+			if (t.op === "gte" && n >= t.n) return palette(t.color);
+			if (t.op === "gt" && n > t.n) return palette(t.color);
+			if (t.op === "lte" && n <= t.n) return palette(t.color);
+			if (t.op === "lt" && n < t.n) return palette(t.color);
+		}
+		return palette(spec.default);
+	}
+	return P.fg;
+}
+
+function formatValue(format: string | undefined, raw: any, nullText: string | undefined): string {
+	if (raw === null || raw === undefined || raw === "") return nullText ?? "";
+	if (!format || format === "raw") return String(raw);
+	const n = typeof raw === "number" ? raw : Number(raw);
+	const num = Number.isFinite(n) ? n : 0;
+	switch (format) {
+		case "tok": return fmtTok(num);
+		case "pct": return `${Math.round(num)}%`;
+		case "sec0": return `${Math.round(num / 1000)}s`;
+		case "sec1": return `${(num / 1000).toFixed(1)}s`;
+		case "hms": return fmtHms(num);
+		case "tps1": return `${num.toFixed(1)}tok/s`;
+		case "dollars3": return `$${num.toFixed(3)}`;
+		case "int": return `${Math.round(num)}`;
+		default: return String(raw);
+	}
+}
+
+// Sources whose value can be an estimate (vs. exact window / real usage).
+const ESTIMATED_CTX_SOURCES = new Set(["ctx.percent", "ctx.tokens", "ctx.nums", "ctx.bar"]);
+function estimatePrefix(mc: ModuleConfig, sc: SourceContext): string {
+	if (!sc.ctxEstimated || !ESTIMATED_CTX_SOURCES.has(mc.source)) return "";
+	return mc.estimateMarker ?? "≈";
+}
+// When a value is estimated, swap in estimateColor so estimates read differently
+// from real usage even without a text marker.
+function moduleColor(mc: ModuleConfig, sc: SourceContext, raw: any): string {
+	return resolveColor(sc.ctxEstimated && mc.estimateColor ? mc.estimateColor : mc.color, raw);
+}
+
+function renderModule(mc: ModuleConfig, sc: SourceContext): { text: string; parts?: { glyphPart: string; plainBody: string; color: string } } {
+	try {
+		if (mc.source === "ctx.bar") {
+			const pct = sc.ctxUsage?.percent ?? null;
+			const color = moduleColor(mc, sc, pct);
+			return { text: `${c(color, estimatePrefix(mc, sc))}${progressBar(pct, mc.cells ?? 8, color)}` };
+		}
+		if (mc.source === "focus" && mc.glyph) {
+			return { text: c(resolveColor(mc.color, sc.focus), mc.glyph) };
+		}
+		const raw = fetchSource(mc.source, sc, mc);
+		const displayValue = raw === null || raw === undefined
+			? raw
+			: (mc.valueMap?.[String(raw)] ?? raw);
+		const formatted = formatValue(mc.format, displayValue, mc.nullText);
+		if (formatted === "") return { text: "" };
+		let body = `${estimatePrefix(mc, sc)}${mc.prefix ?? ""}${formatted}${mc.suffix ?? ""}`;
+		// Elapsed total can carry a "(prefill/decode)" breakdown: the two windows
+		// run from request start → first token and first token → message end, so
+		// tool execution time is excluded. Colored separately (default: dim) by
+		// emitting an inner color that resets at the end of the body.
+		if (mc.breakdown && mc.source === "task.elapsedTotal" && sc.timing.measured) {
+			const pre = fmtHms(Math.max(0, sc.timing.prefill ?? 0));
+			const dec = fmtHms(Math.max(0, sc.timing.decode ?? 0));
+			body += c(resolveColor(mc.breakdownColor ?? "comment", raw), `(${pre}/${dec})`);
+		}
+		const color = moduleColor(mc, sc, raw);
+		const glyphPart = mc.glyph ? `${c(color, mc.glyph)} ` : "";
+		const text = glyphPart + (body ? c(color, body) : "");
+		// Expose plain parts so the layout can ellipsis the *front* (keep the tail)
+		// when truncate === "start" — e.g. a long cwd shows "…/pi-statusline".
+		const parts = mc.truncate === "start" ? { glyphPart, plainBody: body, color } : undefined;
+		return { text, parts };
+	} catch {
+		return { text: "" };
+	}
+}
+
+// ─── layout items ───────────────────────────────────────────────────────────
+interface Item {
+	key: string;
+	pri: number;
+	group: number;
+	text: string;
+	// present when the module opts into truncate: "start"
+	truncateFromStart?: boolean;
+	// present when the module explicitly opts into truncate: "end"
+	truncateFromEnd?: boolean;
+	plainBody?: string;
+	color?: string;
+	glyphPart?: string;
+}
+
+function buildItems(names: string[] | undefined, sc: SourceContext, cfg: RenderConfig): Item[] {
+	return (names ?? []).map((name) => {
+		const mc = cfg.modules[name];
+		const r = mc ? renderModule(mc, sc) : { text: "" };
+		const item: Item = {
+			key: name,
+			pri: mc?.priority ?? 50,
+			group: mc?.group ?? 0,
+			text: r.text,
+		};
+		if (r.parts) {
+			item.truncateFromStart = true;
+			item.plainBody = r.parts.plainBody;
+			item.color = r.parts.color;
+			item.glyphPart = r.parts.glyphPart;
+		}
+		if (mc?.truncate === "end") item.truncateFromEnd = true;
+		return item;
+	});
+}
+
+function renderItems(items: Item[], kept: Set<string>, itemSp: string, groupSp: string): string {
+	let out = "";
+	let prev: Item | undefined;
+	for (const it of items) {
+		if (!kept.has(it.key)) continue;
+		if (prev) out += prev.group !== it.group ? groupSp : itemSp;
+		out += it.text;
+		prev = it;
+	}
+	return out;
+}
+function itemsWidth(items: Item[], kept: Set<string>, itemSp: string, groupSp: string): number {
+	return visibleWidth(renderItems(items, kept, itemSp, groupSp));
+}
+// Keep the visible tail of `plain` (≤ keepWidth columns), dropping leading graphemes.
+function takeTrailingByWidth(plain: string, keepWidth: number): string {
+	if (keepWidth <= 0 || !plain) return "";
+	let w = 0;
+	let out = "";
+	const graphs = [...graphemeSegmenter.segment(plain)].map((s) => s.segment);
+	for (let i = graphs.length - 1; i >= 0; i--) {
+		const g = graphs[i]!;
+		const gw = visibleWidth(g);
+		if (w + gw > keepWidth) break;
+		out = g + out;
+		w += gw;
+	}
+	return out;
+}
+
+// Truncate a single rendered item from the front: keep the glyph (if any) and a
+// tail of the body, prefixed by an ellipsis. A space follows the ellipsis so
+// the wide "…" glyph doesn't crowd the kept tail ("… /pi-statusline").
+// Preserves the module color (incl. focus-dim forceColor).
+function renderTruncatedFromStart(it: Item, maxWidth: number, ellipsis: string): string {
+	if (maxWidth <= 0) return "";
+	const glyphPart = it.glyphPart ?? "";
+	const glyphW = visibleWidth(glyphPart);
+	const avail = maxWidth - glyphW;
+	if (avail <= 0) return truncateToWidth(glyphPart, maxWidth, ellipsis);
+	const body = it.plainBody ?? "";
+	const color = it.color ?? P.fg;
+	if (visibleWidth(body) <= avail) return glyphPart + (body ? c(color, body) : "");
+	const prefix = `${ellipsis} `;
+	const pW = visibleWidth(prefix);
+	// Not enough room for the spaced ellipsis plus at least one tail char:
+	// fall back to a bare (clipped) ellipsis, matching the end-truncation path.
+	if (avail < pW + 1) return truncateToWidth(c(color, ellipsis), maxWidth, "");
+	return glyphPart + c(color, prefix + takeTrailingByWidth(body, avail - pW));
+}
+
+// Truncate a single item's text, honoring per-module truncate direction.
+function truncItemText(it: Item, maxWidth: number, ellipsis: string): string {
+	if (it.truncateFromStart && maxWidth > 0) return renderTruncatedFromStart(it, maxWidth, ellipsis);
+	return truncateToWidth(it.text, maxWidth, ellipsis);
+}
+
+function fitLine(items: Item[], width: number, itemSp: string, groupSp: string): string {
+	const live = items.filter((it) => visibleWidth(it.text) > 0);
+	const liveSet = new Set(live.map((it) => it.key));
+	if (itemsWidth(live, liveSet, itemSp, groupSp) <= width) return renderItems(live, liveSet, itemSp, groupSp);
+	// Items that opt into end-truncation are kept and ellipsized instead of
+	// being dropped when the line overflows.
+	const droppable = live.filter((it) => it.pri < 90 && !it.truncateFromEnd).sort((a, b) => a.pri - b.pri);
+	const kept = new Set(liveSet);
+	for (const it of droppable) {
+		kept.delete(it.key);
+		if (itemsWidth(live, kept, itemSp, groupSp) <= width) return renderItems(live, kept, itemSp, groupSp);
+	}
+	if (live.length === 1 && kept.has(live[0]!.key) && live[0]!.truncateFromStart) {
+		return renderTruncatedFromStart(live[0]!, width, "…");
+	}
+	return truncateToWidth(renderItems(live, kept, itemSp, groupSp), width);
+}
+function splitLine(
+	leftItems: Item[], rightItems: Item[], width: number,
+	leftSp: string, rightSp: string, groupSp: string,
+): string {
+	const lLive = leftItems.filter((it) => visibleWidth(it.text) > 0);
+	const rLive = rightItems.filter((it) => visibleWidth(it.text) > 0);
+	const lAll = new Set(lLive.map((it) => it.key));
+	const rAll = new Set(rLive.map((it) => it.key));
+	const build = (lKept: Set<string>, rKept: Set<string>): { ok: boolean; line: string } => {
+		const left = renderItems(lLive, lKept, leftSp, groupSp);
+		const right = renderItems(rLive, rKept, rightSp, groupSp);
+		const lw = visibleWidth(left);
+		const rw = visibleWidth(right);
+		const gap = lw > 0 && rw > 0 ? 1 : 0;
+		if (lw + gap + rw <= width) return { ok: true, line: left + " ".repeat(width - lw - rw) + right };
+		return { ok: false, line: "" };
+	};
+	const full = build(lAll, rAll);
+	if (full.ok) return full.line;
+	if (lLive.length === 1 && rLive.length > 0) {
+		const right = renderItems(rLive, rAll, rightSp, groupSp);
+		const rw = visibleWidth(right);
+		const maxLeft = width - rw - 1;
+		if (maxLeft >= 4) {
+			const leftTrunc = truncItemText(lLive[0]!, maxLeft, "…");
+			if (visibleWidth(leftTrunc) + 1 + rw <= width) {
+				return leftTrunc + " ".repeat(width - visibleWidth(leftTrunc) - rw) + right;
+			}
+		}
+	}
+	// Items that opt into end-truncation are kept and ellipsized instead of
+	// being dropped when the line overflows.
+	const droppable = [
+		...lLive.filter((it) => it.pri < 90 && !it.truncateFromEnd),
+		...rLive.filter((it) => it.pri < 90 && !it.truncateFromEnd),
+	].sort((a, b) => a.pri - b.pri);
+	const lKept = new Set(lAll);
+	const rKept = new Set(rAll);
+	for (const it of droppable) {
+		if (lKept.has(it.key)) lKept.delete(it.key);
+		else rKept.delete(it.key);
+		const res = build(lKept, rKept);
+		if (res.ok) return res.line;
+	}
+	const right = renderItems(rLive, rKept, rightSp, groupSp);
+	const rw = visibleWidth(right);
+	const gap = rw > 0 ? 1 : 0;
+	const maxLeft = Math.max(0, width - rw - gap);
+	const leftSingle = lLive.length === 1 && lKept.has(lLive[0]!.key) ? lLive[0]! : null;
+	const leftTrunc = leftSingle
+		? truncItemText(leftSingle, maxLeft, "…")
+		: truncateToWidth(renderItems(lLive, lKept, leftSp, groupSp), maxLeft, "…");
+	const line = leftTrunc + " ".repeat(Math.max(0, width - visibleWidth(leftTrunc) - rw)) + right;
+	// Final clip: when the right block alone is wider than `width` (tiny
+	// widths), never return an over-wide line. No-op whenever the line fits.
+	return visibleWidth(line) <= width ? line : truncateToWidth(line, width);
+}
+
+// ─── per-message timing state ────────────────────────────────────────────────
+let requestStart: number | null = null;
+let msgStart: number | null = null;
+let firstToken: number | null = null;
+let lastTiming: { ttft: number | null; tps: number | null } = { ttft: null, tps: null };
+
+// Session totals for the elapsed breakdown. Prefill = request start → first
+// token (prompt processing + queueing); decode = first token → message end
+// (generation). Tool execution happens between messages, so neither window
+// covers it. Only real measurements are accumulated (see noteMessageEnd); when a
+// buffering gateway flushes the response in one burst, the first-token → end
+// window is unusable, so decode falls back to (request time - ttft) and the pair
+// still adds up to the measured response time.
+let prefillTotalMs = 0;
+let decodeTotalMs = 0;
+let timingMeasured = false;
+// Aggregate (weighted) TPS: Σ output tokens / Σ generation ms — robust against
+// burst-delivered responses, unlike a mean of per-message rates.
+let tpsOutSum = 0;
+let tpsMsSum = 0;
+const ttftHistory: number[] = [];
+// No real model sustains this; above it the "first token → end" window must be
+// an artifact of a buffering gateway that flushes the whole response at once.
+export const MAX_PLAUSIBLE_TPS = 1000;
+
+// ─── task elapsed timing state ───────────────────────────────────────────────
+let taskStartedAt: number | null = null;
+let lastTaskElapsedMs: number | null = null;
+let sessionTaskTotalMs = 0;
+let elapsedTicker: ReturnType<typeof setInterval> | null = null;
+
+// ─── render state / focus / clock / invalidation ─────────────────────────────
+const RENDER_STATES: readonly RenderState[] = ["idle", "gen", "done"];
+let renderState: RenderState = "idle";
+let renderFocused = true;
+let renderClock: () => number = () => Date.now();
+const renderListeners = new Set<() => void>();
+
+export function setRenderState(state: RenderState): void {
+	if (!RENDER_STATES.includes(state)) return;
+	if (state === renderState) return;
+	renderState = state;
+	notifyRenderInvalidation();
+}
+
+export function getRenderState(): RenderState {
+	return renderState;
+}
+
+export function setRenderFocus(focused: boolean): void {
+	if (typeof focused !== "boolean") return;
+	if (focused === renderFocused) return;
+	renderFocused = focused;
+	notifyRenderInvalidation();
+}
+
+export function isRenderFocused(): boolean {
+	return renderFocused;
+}
+
+export function subscribeRenderInvalidation(listener: () => void): () => void {
+	renderListeners.add(listener);
+	return () => {
+		renderListeners.delete(listener);
+	};
+}
+
+function notifyRenderInvalidation(): void {
+	for (const listener of [...renderListeners]) {
+		try {
+			listener();
+		} catch { /* ignore */ }
+	}
+}
+
+// Test hook: injected clock (Date.now by default).
+export function setRenderClock(now: (() => number) | undefined): void {
+	renderClock = now ?? (() => Date.now());
+}
+
+// ─── task/turn lifecycle ─────────────────────────────────────────────────────
+function startElapsedTicker(): void {
+	if (elapsedTicker) return;
+	elapsedTicker = setInterval(() => notifyRenderInvalidation(), 1000);
+	if (typeof elapsedTicker.unref === "function") elapsedTicker.unref();
+}
+
+function stopElapsedTicker(): void {
+	if (!elapsedTicker) return;
+	clearInterval(elapsedTicker);
+	elapsedTicker = null;
+}
+
+export function beginTurn(): void {
+	if (taskStartedAt === null) taskStartedAt = renderClock();
+	startElapsedTicker();
+	notifyRenderInvalidation();
+}
+
+export function finishTurn(): void {
+	if (taskStartedAt !== null) {
+		lastTaskElapsedMs = renderClock() - taskStartedAt;
+		sessionTaskTotalMs += lastTaskElapsedMs;
+	}
+	taskStartedAt = null;
+	stopElapsedTicker();
+	notifyRenderInvalidation();
+}
+
+export function noteRequestStart(): void {
+	requestStart = renderClock();
+}
+
+export function noteMessageStart(): void {
+	msgStart = requestStart;
+	firstToken = null;
+}
+
+export function noteMessageUpdate(event: unknown): void {
+	const type = (event as any)?.assistantMessageEvent?.type;
+	if (typeof type === "string" && type && /_delta$/.test(type) && firstToken === null) firstToken = renderClock();
+}
+
+export function noteMessageEnd(event: unknown): void {
+	const msg = (event as any)?.message;
+	if (msg?.role === "assistant") {
+		const output: number = msg?.usage?.output ?? 0;
+		if (firstToken !== null && msgStart !== null) {
+			const now = renderClock();
+			const ttft = firstToken - msgStart;
+			const genMs = Math.max(0, now - firstToken);
+			let tps = genMs > 0 ? output / (genMs / 1000) : null;
+			let msCounted = genMs;
+			// Buffering gateway: the entire response arrived in one burst, so
+			// "first token → end" is ~0. Fall back to end-to-end request
+			// throughput (output / time since request start) instead.
+			if (tps !== null && tps > MAX_PLAUSIBLE_TPS && now > msgStart) {
+				msCounted = now - msgStart;
+				tps = msCounted > 0 ? output / (msCounted / 1000) : null;
+			}
+			lastTiming = { ttft: ttft >= 0 ? ttft : null, tps };
+			if (ttft >= 0) ttftHistory.push(ttft);
+			if (tps !== null && output > 0 && msCounted > 0) {
+				tpsOutSum += output;
+				tpsMsSum += msCounted;
+			}
+			// Session totals for the elapsed breakdown. When the buffering
+			// fallback kicked in, genMs is not a usable decode window; split the
+			// measured request time into ttft + remainder so the pair still adds up.
+			const requestMs = now - msgStart;
+			const buffered = msCounted !== genMs;
+			const ttftMs = ttft >= 0 ? ttft : 0;
+			const decodeMs = buffered ? Math.max(0, requestMs - ttftMs) : genMs;
+			prefillTotalMs += ttftMs;
+			decodeTotalMs += decodeMs;
+			timingMeasured = true;
+			firstToken = null;
+		}
+	}
+	requestStart = null;
+	notifyRenderInvalidation();
+}
+
+export function noteThinkingLevel(): void {
+	notifyRenderInvalidation();
+}
+
+export function resetTiming(): void {
+	lastTiming = { ttft: null, tps: null };
+	tpsOutSum = 0;
+	tpsMsSum = 0;
+	ttftHistory.length = 0;
+	prefillTotalMs = 0;
+	decodeTotalMs = 0;
+	timingMeasured = false;
+	lastTaskElapsedMs = null;
+	sessionTaskTotalMs = 0;
+	taskStartedAt = null;
+	requestStart = null;
+	msgStart = null;
+	firstToken = null;
+	stopElapsedTicker();
+	notifyRenderInvalidation();
+}
+
+export function currentTaskTiming(): TaskTiming {
+	const now = renderClock();
+	const ttftAvg = ttftHistory.length ? ttftHistory.reduce((a, b) => a + b, 0) / ttftHistory.length : null;
+	const tpsAvg = tpsMsSum > 0 ? tpsOutSum / (tpsMsSum / 1000) : null;
+	return {
+		elapsed: taskStartedAt !== null ? now - taskStartedAt : lastTaskElapsedMs,
+		elapsedTotal: sessionTaskTotalMs + (taskStartedAt !== null ? now - taskStartedAt : 0),
+		ttft: lastTiming.ttft,
+		tps: lastTiming.tps,
+		ttftAvg,
+		tpsAvg,
+		prefill: timingMeasured ? prefillTotalMs : null,
+		decode: timingMeasured ? decodeTotalMs : null,
+		measured: timingMeasured,
+	};
+}
+
+function computeUsage(ctx: any) {
+	let input = 0, output = 0, cacheRead = 0, cacheWrite = 0, cost = 0;
+	try {
+		const branch: any[] = ctx.sessionManager.getBranch();
+		for (const e of branch) {
+			if (e.type === "message" && e.message?.role === "assistant") {
+				const u = e.message.usage ?? {};
+				input += u.input ?? 0; output += u.output ?? 0;
+				cacheRead += u.cacheRead ?? 0; cacheWrite += u.cacheWrite ?? 0;
+				cost += e.message.cost?.total ?? u.cost?.total ?? 0;
+			}
+		}
+	} catch { /* ignore */ }
+	const denom = input + cacheRead + cacheWrite;
+	const ch = denom > 0 ? (cacheRead / denom) * 100 : null;
+	return { input, output, cacheRead, cacheWrite, cost, ch };
+}
+
+function buildSourceContext(ctx: any, footerData: any, focus: RenderFocus): SourceContext {
+	const usage = computeUsage(ctx);
+	const coreUsage = ctx.getContextUsage();
+	// After compaction, the core deliberately reports tokens: null ("unknown")
+	// until the next real LLM response, because the last assistant usage is
+	// pre-compaction and can't anchor an estimate. Fall back to a per-message
+	// char/4 estimate (compaction summary + kept tail) so the renderer can
+	// still show a number, flagged as an estimate.
+	let ctxUsage = coreUsage;
+	let ctxEstimated = false;
+	if (coreUsage && coreUsage.tokens == null) {
+		try {
+			const messages = buildSessionContext(ctx.sessionManager.getBranch()).messages;
+			let tokens = 0;
+			for (const m of messages) tokens += estimateTokens(m);
+			const window = coreUsage.contextWindow ?? ctx.model?.contextWindow ?? 0;
+			if (tokens > 0 && window > 0) {
+				ctxUsage = { tokens, contextWindow: window, percent: (tokens / window) * 100 };
+				ctxEstimated = true;
+			}
+		} catch { /* ignore */ }
+	}
+	const tt = currentTaskTiming();
+	return {
+		ctx,
+		footerData,
+		model: ctx.model,
+		focus,
+		usage,
+		ctxUsage,
+		ctxEstimated,
+		timing: { ttft: tt.ttft, tps: tt.tps, prefill: tt.prefill, decode: tt.decode, measured: tt.measured },
+		timingAvg: { ttft: tt.ttftAvg, tps: tt.tpsAvg },
+		task: { elapsed: tt.elapsed, elapsedTotal: tt.elapsedTotal },
+	};
+}
+
+// ─── render ──────────────────────────────────────────────────────────────────
+export function renderLines(
+	ctx: ExtensionContext,
+	footerData: FooterDataLike | undefined,
+	width: number,
+	opts?: RenderOptions,
+): string[] {
+	const prevForceColor = forceColor;
+	try {
+		const cfg = loadRenderConfig(ctx);
+		const lines = opts?.lines ?? cfg.lines;
+		const resolved: RenderFocus = opts?.focus
+			?? (!cfg.focus.enabled || renderFocused ? "focused" : "unfocused");
+		const sc = buildSourceContext(ctx, footerData, resolved);
+		forceColor = resolved === "unfocused" && cfg.focus.dimUnfocused
+			? palette(cfg.focus.unfocusedColor)
+			: null;
+		return lines.map((line) => {
+			const groupSp = line.groupSep ?? " │ ";
+			const itemSp = line.sep ?? " ";
+			const leftSp = line.sepLeft ?? itemSp;
+			const rightSp = line.sepRight ?? itemSp;
+			if (line.full) {
+				return fitLine(buildItems(line.full, sc, cfg), width, itemSp, groupSp);
+			}
+			return splitLine(buildItems(line.left, sc, cfg), buildItems(line.right, sc, cfg), width, leftSp, rightSp, groupSp);
+		});
+	} catch {
+		return ["".padEnd(width)];
+	} finally {
+		forceColor = prevForceColor;
+	}
+}

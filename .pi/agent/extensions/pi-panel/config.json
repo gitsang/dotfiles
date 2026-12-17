@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "store": {},
+  "sidebar": {
+    "enabled": true,
+    "width": 34,
+    "allSessions": true,
+    "exitWhenEmptySeconds": 600
+  }
+}

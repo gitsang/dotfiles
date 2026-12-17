@@ -1,180 +1,209 @@
 # pi-status
 
-Publishes each pi process's `idle` / `gen` / `done` state to a shared runtime store, then projects it to tmux, pi-statusline, and a tmux sidebar pane.
+Library + data layer for Pi status surfaces. Each interactive Pi process publishes its `idle` / `gen` / `done` state and session metadata to a shared runtime store, the tmux sink aggregates the live records of a tmux window onto the `@pi_t` window option, and the render kernel (`render.ts` + `config-render.ts`) is exported for the surface extensions to import. pi-status does **not** install a footer, does **not** call `ctx.ui.setStatus`, and does **not** own any tmux pane — those belong to `pi-statusline` (footer), `pi-panel` (sidebar + card publisher) and the tmux sink itself.
 
-- tmux sink aggregates all live records for the same tmux server + window and writes `@pi_t`.
-- statusline sink publishes this process's state via `ctx.ui.setStatus("pi-status", state)`.
-- sidebar: a left tmux pane running `sidebar-cli.ts watch` draws one card per agent showing that agent's own pi-statusline footer, with a collapsible subagent section. Left-clicking a card jumps to that agent's tmux window and pane, left-clicking the `Subagents` header toggles the subagent section, and the card of the agent in the sidebar pane's own tmux window gets a gray background. A per-server `ensure-all` daemon keeps a sidebar pane in every tmux window on the server (not just the window where pi runs); `allSessions` only scopes which agents a pane lists.
-
-## Usage
-
-- `/pi-status` or `/pi-status reload` — reload config.
-- `/pi-status status` — show store, tmux, state, focus, cwd/title/worktree, subagents, and sidebar info.
-- `/pi-status on` / `off` — enable/disable.
-- `/pi-status state idle|gen|done` — force this process's state.
-- `/pi-status:sidebar [enable|disable|reload|toggle]` — control the tmux sidebar (see "Control: /pi-status:sidebar" below); with no argument it prints the current state plus usage.
-- `/pi-status` takes only `reload|on|off|state <s>|status`; the old `/pi-status sidebar ...` subcommand was removed in v5 (it now just prints the usage notice, with no sidebar side effects).
-
-Inside tmux, use `set -g focus-events on` if you rely on pi-focus state.
-
-Only interactive TUI sessions activate: in-process subagent sessions (`hasUI=false`, `mode="print"`) never publish, never remove the parent's store record, and never touch shared state.
-
-`/pi-status reload`, `/pi-status on`, and `/pi-status state <s>` re-capture the session context (`cwd`, `title`, `worktree`) and recompute `usage`/`context` after reactivating, so the published record keeps those fields until the next `session_start`.
-
-## Sidebar
-
-When `tmux.sidebar.enabled` is true (default), `session_start` inside tmux spawns the per-server `ensure-all` daemon (`TmuxSidebar.ensureAll()`), which creates a sidebar pane in every tmux window of the server. The pane runs `node sidebar-cli.ts watch ...`.
-
-- The pane is marked `@pi_sidebar=1` so every pi process in the window reuses one pane.
-- Session shutdown, `/pi-status off`, and deactivation never kill the pane. Only `/pi-status:sidebar disable` (or `toggle` when a sidebar pane exists, or `node sidebar-cli.ts close-all`) stops the `ensure-all` daemon and kills the panes.
-- The pane exits by itself after `exitWhenEmptySeconds` (default 600 s) with no live records; `0` means never exit. Closing the pane is always safe.
-
-### Control: /pi-status:sidebar [enable|disable|reload|toggle]
-
-`/pi-status:sidebar [enable|disable|reload|toggle]` controls the tmux sidebar from any pi session. Only the first word is read, it is case-insensitive, extra words are ignored, and `enable`, `disable`, `reload`, `toggle` are offered as argument completions. With no argument (or an unknown one) it prints one state line plus usage, e.g. `pi-status: sidebar enabled=true panes=no width=34` followed by `usage: /pi-status:sidebar [enable|disable|reload|toggle]`. `panes=yes|no` reports whether any pane marked `@pi_sidebar=1` exists anywhere on the tmux server (`tmux list-panes -a -F '#{pane_id}\t#{@pi_sidebar}'`), and `width=<w>` is the configured `tmux.sidebar.width`. The no-argument notice is `info`; an unrecognized argument prints the same two lines as a `warning`.
-
-- `enable` — sets `tmux.sidebar.enabled = true` at runtime and calls `TmuxSidebar.ensureAll()`, which fires the detached command `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'`: the per-server `ensure-all` daemon starts so every tmux window on the server gets a sidebar pane. Notifies `pi-status: sidebar enabled`; when tmux is unavailable it warns `pi-status: sidebar enabled (tmux unavailable)` and the runtime flag is still set to true.
-- `disable` — sets `tmux.sidebar.enabled = false` at runtime and calls `TmuxSidebar.closeAll()`, which fires the detached command `tmux run-shell -b '<node> <abs sidebar-cli.ts> close-all --store <dir>'`: stops the `ensure-all` daemon (SIGTERM the pid from the lock file, wait up to ~500 ms polling every 20 ms, then remove the lock file) and kills every tmux pane marked `@pi_sidebar=1` on the server. Notifies `pi-status: sidebar disabled`; when tmux is unavailable it warns `pi-status: sidebar disabled (tmux unavailable)` and the runtime flag is still set to false. Repeating it is safe: a missing or dead lock and an empty pane list are not errors.
-- `reload` — calls `TmuxSidebar.reloadAll()`, which fires the detached command `tmux run-shell -b '<node> <abs sidebar-cli.ts> reload-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'`: closes every sidebar pane and the daemon, then restarts the daemon so every window gets a fresh pane built from the current config. It never changes `tmux.sidebar.enabled` and restarts the daemon even when `enabled` is false, always with `--all-windows`. Notifies `pi-status: sidebar reloaded`; when tmux is unavailable it warns `pi-status: sidebar reloaded (tmux unavailable)`.
-- `toggle` — uses `TmuxSidebar.hasAnyPane()`: if any pane on the tmux server is marked `@pi_sidebar=1` (`tmux list-panes -a -F '#{pane_id}\t#{@pi_sidebar}'`), behaves like `disable` and notifies `pi-status: sidebar off` (warning `pi-status: sidebar off (tmux unavailable)`); otherwise it behaves like `enable` and notifies `pi-status: sidebar on` (warning `pi-status: sidebar on (tmux unavailable)`). When tmux is unavailable `hasAnyPane()` is false, so it takes the enable path.
-- `enable`, `disable` and `reload` shell out through `tmux run-shell -b`, so `close-all`/`reload-all` run detached: panes disappear and the daemon restarts a moment later (next tick, default ~1 s), not synchronously inside the command handler. Re-running the command while one is in flight is safe (lock file + marker check).
-- `enable`/`disable` change the runtime setting only; they are never written back to a config file, so a later `/pi-status reload` or a new pi process re-reads `tmux.sidebar.enabled` from config.
-- Outside the TUI the command warns `pi-status: sidebar unavailable outside the TUI` and does nothing. When not inside tmux (`TmuxSidebar.create` returns null) it warns; `enable`/`disable` still flip the runtime `tmux.sidebar.enabled`.
-- `close-all` kills only panes whose `@pi_sidebar` marker is `1` and is server-wide: sidebar panes in other tmux sessions go away too, and unmarked panes are never touched.
-
-### Card layout
+## Architecture
 
 ```
-Pi agents · 2 · 1 running
-
-▌ pi-status
-|------------------------------------------------------|
-|  title  auto high                                    |
-|  ~/container/aigw  main                              |
-|  42M 135k 0 0 0% $0.000 25% 254k/1.0M                |
-|  0s(2m11s/2s) 5.7s 178.7tok/s                        |
-|------------------------------------------------------|
-| Subagents · 2 · 1 running                          ▾ |
-|   - ✓ explore scan tests · 3.1k tok · 45s            |
-| - ● worker login endpoint · 12.4k tok · 50s          |
-|------------------------------------------------------|
-
-|------------------------------------------------------|
-| - ○ main sess-222                                    |
-|   8s                                                 |
-|------------------------------------------------------|
+              ~/.pi/agent/pi-status.json   render.{lines,modules,focus}
+                             │
+                ┌───────────────────────────────────────┐
+                │ pi-status    library + data           │
+                │ render.ts    renderLines() + timing   │
+                │ config-render.ts · store.ts · tmux.ts │
+                └────────────┬───────────┬──────────────┘
+                             │           │
+                     ┌───────┘           └───────────────────────┐
+                     ▼ import only                               ▼ import only
+   ┌──────────────────────────────────┐                 ┌─────────────────┐
+   │ pi-statusline  thin footer shell │                 │ pi-panel        │
+   │ ctx.ui.setFooter()               │                 │ sidebar + cards │
+   │ /statusline                      │                 │ /pi-panel       │
+   └──────────────────────────────────┘                 └─────────────────┘
+pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
 ```
 
-- Header: `Pi agents · <N>`, plus ` · <G> running` when any visible record is in state `gen`, followed by one blank line. With no records the whole render is `Pi agents · 0`, a blank line, `no active agents`.
-- Project blocks: records are grouped by project name `parseProjectName(worktree.root ?? cwd ?? "")` (`?` when empty); blocks are sorted by project name ascending and headed by `▌ <project>`. Inside a block agents are sorted by label ascending, then state priority `gen` < `done` < `idle`, then `updatedAt` descending, then `pid` ascending.
-- Card: each agent is a card of the render width `W` (`--cols N`, else the tmux `#{pane_width}`, else 80 columns; minimum 12) — a border line `|` + `W-2` dashes + `|`, one content line per card content line as `| ` + content fitted to `W-4` visible columns + ` |`, and the bottom border. Card content is `record.statusline.lines`; each line is clipped ANSI-aware to `W-4` with a trailing `…` and padded with spaces so the borders align (see "Cards: pi-statusline reuse"; the fallback in "Fallback card content" applies when there is no statusline data).
-- Cards and blocks are separated by one blank line, with no blank line after the last card.
-- Subagent section, rendered only when `record.subagents` is non-empty: a divider border, a toggle header content line `Subagents · <N>` (plus ` · <R> running` when `R` subagents are `queued`/`running`) with a right-aligned `▾` (expanded) or `▸` (collapsed), then the rows, then the card's bottom border. Rows are sorted by `startedAt` ascending then `id` ascending and rendered as `"  ".repeat(min(depth, 3) - 1) + "- <glyph> <type> <description>[ · <tokens> tok] · <duration>"`; glyphs are running `●`, queued `○`, completed `✓`, steered `»`, aborted/stopped `■`, error/failed `✗`, other `·`; the description is whitespace-collapsed (falls back to `type`); `running`/`queued` rows show `now - startedAt` and finished rows show `durationMs`. At most 8 rows (`maxSubagents`), followed by one `  … +<k> more` line when more were hidden.
-- The `*` marker for the current window is gone: `currentWindowId` is no longer drawn (`renderSidebarLines` still accepts it and still uses it to filter `allSessions: false` records).
-- Every returned line is at most `W` visible columns; clipping is ANSI-aware, keeps SGR sequences intact and terminates a clipped colored line with `\x1b[0m`. Lines never wrap.
-- Color is on when stdout is a TTY in `watch` (or with `--color`), off for `--once` unless `--color`; `--no-color` forces it off. With color off the output contains no escape bytes at all; with color on, the chrome uses the palette (bold blue project header, gray-blue borders, yellow toggle marker) and fallback lines are colored by state (gen cyan, done green, idle dim, tokens green, percent yellow/red at 80+).
+Imports are strictly one-way: `pi-statusline` and `pi-panel` import from `pi-status` (`render.ts`, `config-render.ts`, `store.ts`, `aggregate.ts`, `worktree.ts`); `pi-status` never imports either of them and knows nothing about footers, sidebar panes or cards.
 
-### Fallback card content
+## Render library
 
-When a record has no `statusline` (or `statusline.lines` is empty) the card shows two content lines instead:
+`render.ts` is the render kernel; `config-render.ts` is its config loader. Both are ordinary modules any extension can import (no extension initialisation needed, no event-bus protocol).
 
-- `- <glyph> <label> <title>` — glyph `●` gen, `○` idle, `✓` done; `<label>` is `worktree.branch`, else `worktree.name`, else the project name of `cwd`, else `-`; `<title>` is the session name, else the first 8 chars of `sessionId`, else `-`.
-- `  <tokens> token (<pct>%) · <duration>` — tokens from `usage.total`, percent from `context.percent` (rounded), duration `now - updatedAt` clamped to `0s`. A missing `usage` (or non-finite total) drops the tokens part, a missing `context` drops `(<pct>%)`, and with neither only the duration remains. Durations read `45s` / `2m` / `1h30m`, tokens `950` / `12.3k` / `1.2M` (a trailing `.0` is dropped, so `1000000` reads `1M`); the percent is yellow below 80 and red at 80+ in color mode.
+```ts
+import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
+```
 
-The fallback also applies when pi-statusline is not installed, has no live footer context (headless/print session), replies `{ error }`, times out, or returns no lines. Subagents still come from `pi-subagents` events on the `pi.events` bus, independent of the card content.
+`renderLines(ctx, footerData, width, opts?) -> string[]`
 
-### Focused card
+- Resolves the render config for `ctx` through the layered loader (`loadRenderConfig(ctx)`), so it honours `~/.pi/agent/pi-status.json` `.render`, this extension's `config.json` `.render`, and a trusted project's `<cwd>/.pi/pi-status.json` `.render` (see "Render configuration").
+- `opts.lines` overrides the configured line list for this one call (the footer shell passes its `lines` here); without it the resolved `cfg.lines` is used.
+- `opts.focus` (`"focused"` | `"unfocused"`) overrides the focus state for this one call. When omitted the default is `renderFocused` (set by `setRenderFocus`), gated by `focus.enabled`: with `focus.enabled: false` the result is always `"focused"`. Dimming (`focus.dimUnfocused` → every color forced to `focus.unfocusedColor`) only happens when the resolved focus is `"unfocused"` **and** `focus.dimUnfocused` is set.
+- Each configured line is rendered: `full` lines are a single block, `left`/`right` lines are padded so the right block is flush with `width`. Every returned line is at most `width` visible columns; overflowing items are dropped lowest-`priority`-first (only items with `priority < 90` and without `truncate: "end"`), then the left block is ellipsized (`…`), then the line is clipped.
+- On any error the function returns a single blank line padded to `width`: `["".padEnd(width)]`.
 
-The card of the agent whose `tmux.windowId` equals the sidebar pane's own tmux window is drawn with a gray background `\x1b[48;2;54;58;79m` across every line of that card (borders, content lines, divider, subagent rows). `watch` resolves its own window once at start with `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'` and passes it as `hostWindowId`.
+`FooterDataLike` is `{ getGitBranch?(): string | null; getExtensionStatuses?(): Map<string, string> | undefined }` — the footer data object the surface receives; `undefined` is fine and simply leaves `footer.branch` / `ext-status` empty.
 
-- The background is only emitted in color mode (`--color`, or TTY stdout in `watch`); with color off the renderer emits no escape bytes at all — statusline ANSI is stripped too.
-- The background is re-applied right after every inner `\x1b[0m` and reset at the end of the line; every card line is exactly `W` visible columns so the highlight spans the card and its borders.
-- Records without `tmux` and records in other windows are never focused; several agents in the same tmux window are all focused.
-- The sidebar does not use pi-focus dimming: cards always render in `focused` mode (pi-statusline renders `variant: "sidebar"` with focus forced to `focused`) and the gray background is the focus indicator.
+Exported types: `ColorSpec`, `FocusConfig`, `LineConfig`, `ModuleConfig`, `RawRenderConfig`, `RenderConfig` (re-exported from `config-render.ts`), `RenderOptions`, `RenderState`, `RenderFocus`, `FooterDataLike`, `TaskTiming`; plus the loader re-exports `loadRenderConfig`, `resetRenderConfigCache` and the constant `MAX_PLAUSIBLE_TPS`.
 
-### Clicks: jump and collapse toggle
+### Lifecycle hooks (timing state)
 
-- Mouse reporting in `watch` with a TTY stdout is unchanged: `\x1b[?1000h\x1b[?1006h` on start, cursor hidden while running, restored plus `\x1b[?1000l\x1b[?1006l` on exit. tmux needs `set -g mouse on` so clicks reach the pane; `--no-mouse` disables mouse handling; `--once` prints a single plain frame and never handles clicks.
-- Left-clicking any card line — border, content line, divider, subagent row — or the project header (which jumps to the first agent of that block) runs `tmux select-window -t <window>` (when the agent has a window) then `tmux select-pane -t <pane>`.
-- Left-clicking the `Subagents … ▾/▸` toggle header row flips that agent's subagent section between collapsed and expanded and redraws immediately; it never runs `select-window` or `select-pane`.
-- The `  … +<k> more` overflow row is not clickable.
-- Clicks are ignored when the hit belongs to another tmux server, the record has no tmux location, or the hit has no `paneId`.
-- Collapsed state lives in the `watch` process's memory only, keyed by agent id (`sessionId`, else `String(pid)`): restarting the pane or `--once` resets every section to expanded.
+Timing/task/tps state lives in `render.ts` as module state and is driven by the surface extension forwarding Pi lifecycle events:
 
-### Cards: pi-statusline reuse
+- `beginTurn()` / `finishTurn()` — task elapsed window (`task.elapsed`, accumulated into `task.elapsedTotal`); `beginTurn()` starts a 1 s invalidation ticker.
+- `noteRequestStart()` — marks request start (prefill window start).
+- `noteMessageStart()` — anchors the message window at the request start.
+- `noteMessageUpdate(event)` — the first `*_delta` assistant message event records the first token (TTFT anchor).
+- `noteMessageEnd(event)` — for an assistant message, computes TTFT and TPS and accumulates the session totals; always clears the request anchor.
+- `noteThinkingLevel()` — re-notifies invalidation (the `thinking` source reads the session branch lazily).
+- `resetTiming()` — clears TTFT/TPS history, prefill/decode totals, task elapsed and anchors; keeps render state and focus untouched.
+- `currentTaskTiming() -> TaskTiming` — `{ elapsed, elapsedTotal, ttft, tps, ttftAvg, tpsAvg, prefill, decode, measured }`.
 
-A card shows the agent's own pi-statusline footer: `pi-status` asks the pi-statusline extension in that agent's process how it would render its footer for the sidebar, and boxes those lines.
+Timing notes:
 
-- Config resolution for the sidebar variant: 1. `~/.pi/agent/pi-statusline.json`, 2. `pi-statusline/config.json`, 3. `<cwd>/.pi/pi-statusline.json` (trusted projects only), 4. `~/.pi/agent/pi-statusline-sidebar.json` (sidebar cards only), 5. `<cwd>/.pi/pi-statusline-sidebar.json` (trusted projects only, sidebar cards only). The layers deep-merge over pi-statusline's built-in defaults, so with neither `-sidebar.json` file present a card shows exactly what that agent's footer shows.
-- `pi-statusline-sidebar.json` files are optional user files (nothing is added to pi-statusline's `config.example.json`). They are re-read on every sidebar render, so an edit shows up on the next refresh (within about a second) with no `/statusline reload` — the agent's own terminal footer still needs `/statusline reload`.
-- Refresh flow: on activation, after every state publish, and once every 1000 ms while active, `pi-status` emits `pi-statusline:render` with `{ requestId, width: Math.max(8, trunc(tmux.sidebar.width) - 4), variant: "sidebar" }` and listens once on `pi-statusline:render:reply:<requestId>` with a 500 ms timeout. A `{ lines }` reply (non-empty array of single-line strings) is written with `store.publishStatusline` only when the width or lines differ from the last published snapshot; identical lines cause no rewrite.
-- `{ error }`, a timeout, or a reply without usable lines is dropped silently. A state publish clears `statusline` first, so a failure right after one leaves the record without `statusline` (fallback layout); a failed periodic refresh keeps the last good snapshot until the next publish. Deactivation stops the timer, finishes pending reply listeners, and clears the dedupe cache.
-- Lines are stored verbatim, including truecolor ANSI, and the card strips ANSI when its color mode is off. `publish()` overwrites the record without `statusline`, so each state publish immediately requests a fresh render.
-- Only interactive TUI sessions (`hasUI && mode === "tui"`) request renders; non-TUI sessions never write `statusline`.
+- `ttft` = request start → first delta; `tps` = output tokens / (first token → message end).
+- Buffering-gateway fallback: when the first-token → end window implies more than `MAX_PLAUSIBLE_TPS = 1000` tok/s, the whole response arrived in one burst, so that window is discarded and TPS is computed end-to-end from the request start instead.
+- `tps.avg` is the aggregate Σ output tokens / Σ generation ms (not a mean of per-message rates); `ttft.avg` is the mean of measured TTFTs.
+- `prefill` / `decode` are session totals for the `breakdown` parens: prefill = Σ (request start → first token), decode = Σ (first token → message end), with the buffering fallback splitting the request time into TTFT + remainder. Both only accumulate from real measurements (`measured: true`).
 
-### Manual control: sidebar-cli.ts
+### State / focus / clock accessors
 
-`node sidebar-cli.ts <command>` (`--help` prints the full usage).
+- `setRenderState(state)` / `getRenderState()` — the render kernel's module-level state (`"idle"` | `"gen"` | `"done"`, default `"idle"`), read by the built-in `state` source. Invalid values are ignored; a real change notifies invalidation. Nothing in pi-status or pi-statusline calls it today: `/pi-status state <s>` only changes the **published store record** state, so the `state` source stays `"idle"` unless a caller sets it.
+- `setRenderFocus(focused)` / `isRenderFocused()` — focus state consumed by default focus resolution (default `true`; non-boolean values ignored; a change notifies invalidation).
+- `subscribeRenderInvalidation(listener)` — called when state, focus, timing or task elapsed actually changes; returns an unsubscribe function.
+- `setRenderClock(now | undefined)` — test hook to inject the clock (`Date.now` by default).
 
-- `watch|ensure|toggle` (pane creation/rendering): `[--store DIR] [--interval-ms MS] [--all-sessions|--session] [--cols N] [--no-mouse] [--color|--no-color] [--exit-when-empty SECONDS] [--once]` (`--width N` sets the pane width for `ensure`/`toggle`; `--cols N` sets the render width for `watch`). `--all-sessions|--session` only selects the display scope; the window-scope flags below belong to a separate group, so in each group the last flag on the command line wins.
-- `ensure-all` (the per-server daemon, run in the foreground until interrupted): `node sidebar-cli.ts ensure-all [--store DIR] [--width N] [--all-windows|--current-session] [--all-sessions|--session] [--interval-ms MS] [--exit-when-empty SECONDS]`. `--all-windows` (default) targets every window on the tmux server (`tmux list-windows -a`); `--current-session` targets only the session containing `$TMUX_PANE` (`tmux list-windows -t "$TMUX_PANE"`) and, when `TMUX_PANE` is unset, prints `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` and exits 0 without taking the lock. `--all-windows|--current-session` and `--all-sessions|--session` are two independent groups: the display group is only forwarded to the `watch` panes it creates and no longer influences the window scope, and in each group the last flag wins. Defaults: `--interval-ms 1000` (min 50), `--width 34` (clamped 4–500), `--exit-when-empty 0` (never exit).
-- `close-all`: `node sidebar-cli.ts close-all [--store DIR]` — stops the `ensure-all` daemon for this tmux server (lock file `<store>/sidebar-ensure-all-<hash>.lock`, same path formula as `ensure-all`; if it holds a live pid, SIGTERM it and poll up to ~500 ms at 20 ms intervals, then remove the lock file if it still exists), then runs `tmux list-panes -a -F '#{pane_id}\t#{@pi_sidebar}'` and `tmux kill-pane -t <pane_id>` for every line marked `@pi_sidebar=1`. Unmarked panes are never touched, but it is server-wide: sidebar panes in other tmux sessions are killed too. A failing `list-panes` or `kill-pane` is skipped, not fatal; exit 0.
-- `reload-all`: `node sidebar-cli.ts reload-all [--store DIR] [--width N] [--all-windows|--current-session] [--all-sessions|--session] [--exit-when-empty SECONDS]` — runs the same close-all steps synchronously, then starts a fresh `ensure-all` daemon in the background with `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'`. The daemon recreates the sidebar panes in every window on its first tick. Exit 0.
+## Render configuration
 
-### Session scope: allSessions
-
-- `tmux.sidebar.allSessions: true` (default) forwards `--all-sessions`: the pane lists every live pi agent recorded for the same tmux server.
-- `tmux.sidebar.allSessions: false` forwards `--session`: the pane lists only records whose `tmux.paneId` belongs to the tmux session that contains the sidebar pane (`tmux list-panes -s -t "$TMUX_PANE" -F '#{pane_id}'`). Records without a `tmux` location are dropped.
-- If tmux cannot answer the pane query, `--session` falls back to no filtering and the pane keeps running.
-- `--all-sessions` and `--session` are mutually exclusive; the last one on the command line wins.
-- `allSessions` only selects which records a pane lists (`--all-sessions` / `--session`, forwarded by the daemon to the panes it creates). It no longer restricts which windows the `ensure-all` daemon targets — those are always every window on the tmux server (see below).
-
-### All windows (always on)
-
-The sidebar is kept in **every** tmux window on the tmux server — including windows with no pi session (nvim, shells, ssh), both windows that already exist and ones created later. There is no option to restrict it to the current window any more (removed in v5): the `ensure-all` daemon is always started with `--all-windows`.
-
-- On `session_start`, and again whenever the extension activates (reactivation via `/pi-status reload`, `/pi-status on`, or `/pi-status state <s>` when inactive), `tmux.sidebar.enabled` makes `activate()` call `TmuxSidebar.ensureAll()`, which runs `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows --all-sessions|--session --exit-when-empty <n>'`. The window scope is always `--all-windows`, and `--all-sessions`/`--session` only carry the display scope the daemon forwards to the panes it creates. The daemon is started detached by the tmux server, so it keeps running after the pi process exits and is unaffected by `/pi-status off`, deactivation or pane kills. `<node>` is the absolute `process.execPath` (the tmux server's `PATH` is not guaranteed). `--exit-when-empty` is `tmux.sidebar.exitWhenEmptySeconds` (truncated to an integer; `0` = never exit).
-- Singleton per tmux server: the daemon holds a lock file `<storeDir>/sidebar-ensure-all-<hash>.lock` (12 hex chars of the sha256 of the tmux server id from `$TMUX`; `default` when `TMUX` is unset) containing its pid, mode 0600. A second daemon that finds a live pid there exits 0 silently; a malformed or dead-pid lock is replaced atomically (temp file + rename); the lock is removed on normal exit, SIGINT and SIGTERM. Repeated `ensureAll()` calls (many pi sessions, `/pi-status:sidebar enable`/`reload`, reactivations) therefore never stack daemons.
-- Each tick (every `--interval-ms`, default 1000 ms) the daemon lists every window on the server (`tmux list-windows -a -F '#{window_id}'`), reads each window's panes (`tmux list-panes -t <window> -F '#{pane_id}\t#{@pi_sidebar}'`), skips windows that already have a `@pi_sidebar=1` pane, and otherwise splits a left pane (`-hbf -l <width> -d -t <window>`) running the same `watch` command with `--color`, using the daemon's own working directory, then marks it `@pi_sidebar=1`. A window whose pane list cannot be read is skipped — a failed read never causes a duplicate split.
-- The daemon exits 0 when tmux can no longer list windows (the server is gone) or, with `--exit-when-empty N` (`N > 0`), after `N` seconds with no live records in the store. As in `watch`, the timer starts at the first scan that sees zero records and resets whenever any record is seen.
-- Nothing kills the daemon on pi shutdown, `/pi-status off` or deactivation; it ends with the tmux server or through `--exit-when-empty`. Closing one of its panes is still safe: while the daemon is alive, the next tick recreates it. To stop it use `/pi-status:sidebar disable` (or `toggle` when a sidebar pane exists), `node sidebar-cli.ts close-all`, or kill the pid recorded in the lock file (`pkill -f 'sidebar-cli.ts ensure-all'`).
-- Panes are created by the daemon, not by the pi process, so `/pi-status status` shows `pane=-` (and `window=<window>` of the pi's own window).
-
-## Store record
-
-Each process publishes `<pid>.json` with the required fields `version` (1), `pid`, `sessionId`, `state`, `updatedAt`, and the optional `tmux` location. Optional additions are omitted when unknown so older readers and older records stay valid:
-
-- `cwd` — session working directory (`ctx.cwd`).
-- `title` — session name (`ctx.sessionManager.getSessionName()`); omitted when empty.
-- `worktree` — `{ root, name, branch?, linked }` from `detectWorktree(cwd)`; omitted outside a git repository.
-- `subagents` — array of `{ id, type, description, status, depth, parentAgentId?, workflowId?, startedAt, completedAt?, durationMs, tokens?, error? }` from `SubagentTracker.snapshot()`.
-- `usage` — `{ input, output, cacheRead, cacheWrite, cost, total }` token usage accumulated from the session branch's assistant messages (`total = input + output + cacheRead + cacheWrite`); omitted when `total === 0` and `cost === 0`.
-- `context` — `{ tokens, window, percent }` from `ctx.getContextUsage()`; `percent` is context used (yellow below 80, red at 80+ in fallback cards); omitted when the host does not report it.
-- `statusline` — `{ width, lines }` snapshot of this agent's own `variant: "sidebar"` pi-statusline render, which the sidebar card draws (added in v4); omitted until a reply arrives. `width` is the card content width the lines were rendered for and `lines` are stored verbatim (truecolor ANSI kept). It is written by `StatusStore.publishStatusline(snapshot | undefined)`, which patches only the `statusline` key of `<pid>.json` (leaving `state`, `updatedAt`, `sessionId` and the other fields untouched; `undefined` removes the key; a strict no-op when the record is missing, unreadable or invalid; atomic temp+rename write). `publish()` does not take `statusline` and overwrites the record without it — a fresh render is requested right after.
-
-Optional fields added in v2 are validated on read: `usage` fields and `context.tokens`/`percent` must be finite and ≥ 0 and `context.window` finite > 0; a record with malformed values is skipped, exactly as for other optional fields. The v4 `statusline` field is validated the same way: it must be an object with a finite `width > 0` and `lines` an array of strings, otherwise the record is skipped. The record is still `version: 1`, and older readers ignore fields they do not know.
-
-## Configuration
-
-Precedence (later overrides earlier):
-1. `~/.pi/agent/pi-status.json` (legacy `~/.pi/agent/pi-tmux-status.json` is also readable)
-2. `config.json` next to this extension
-3. `<cwd>/.pi/pi-status.json` (trusted projects only; legacy `pi-tmux-status.json` is also readable)
+The render config lives under the `render` key of `pi-status.json`:
 
 ```json
 {
-  "tmux": {
-    "enabled": true,
-    "sidebar": {
-      "enabled": true,
-      "width": 34,
-      "allSessions": true,
-      "exitWhenEmptySeconds": 600
-    }
+  "render": {
+    "lines": [{ "left": ["cwd"], "right": ["branch"] }],
+    "modules": { "branch": { "source": "footer.branch", "color": "green" } },
+    "focus": { "enabled": true, "dimUnfocused": true, "unfocusedColor": "comment" }
   }
 }
 ```
 
-`width` is clamped to 4–500; non-numeric values fall back to the defaults. Booleans (`enabled`, `allSessions`) accept only `true`/`false`; any other value falls back to the default. Unknown keys in an existing config file — including keys removed in v5 — are ignored without error, and a config layer that only sets `tmux.sidebar.width` keeps the other sidebar defaults above. The sidebar is always maintained in every tmux window, so there is no window-scope option.
+Layers, later overrides earlier:
 
-See `config.example.json`.
+1. built-in defaults (`DEFAULT_RENDER_RAW`)
+2. `~/.pi/agent/pi-status.json` → `.render`
+3. `pi-status/config.json` → `.render` (optional; the shipped file has no `render` key)
+4. trusted `<cwd>/.pi/pi-status.json` → `.render` (skipped for untrusted projects)
+
+A missing/unreadable file, malformed JSON, a non-object file or a non-object `render` section skips that layer. Merge semantics: `lines` is replaced wholesale by a later layer, `modules` merges shallowly per key (a later module definition replaces the earlier one for that name, earlier-only names are kept), `focus` merges per field. pi-status's own keys (`enabled`, `store`, `tmux`) live in the same file and are ignored by the render loader.
+
+Line fields (all optional): `left`, `right`, `full` (module-name arrays), `sep` (item spacer, default `" "`), `sepLeft` / `sepRight` (per-side overrides), `groupSep` (spacer between different `group` values, default `" │ "`).
+
+Module fields: `source`, `key` (`ext-status` key), `text` (`literal` text), `glyph`, `format`, `valueMap`, `color`, `estimateColor`, `prefix`, `suffix`, `breakdown`, `breakdownColor`, `cells` (`ctx.bar` width), `nullText`, `estimateMarker`, `group`, `priority`, `truncate` (`"start"` | `"end"`).
+
+Sources: `session.cwd`, `session.name`, `footer.branch`, `model.id`, `thinking`, `usage.input`, `usage.output`, `usage.cacheRead`, `usage.cacheWrite`, `usage.ch`, `usage.cost`, `ctx.percent`, `ctx.tokens`, `ctx.window`, `ctx.nums`, `ctx.bar`, `ttft`, `ttft.avg`, `prefill`, `decode`, `tps`, `tps.avg`, `task.elapsed`, `task.elapsedTotal`, `ext-status` (matched with `key`), `state`, `literal` (uses `text`), `focus`. An unknown source, a missing module name or a null value without `nullText` drops that item from the line.
+
+Formats: `tok`, `pct`, `sec0`, `sec1`, `hms`, `tps1`, `dollars3`, `int`, `raw` (default).
+
+Color specs: a Tokyo Night palette name (`fg`, `fgDark`, `comment`, `dark5`, `blue`, `cyan`, `blue5`, `magenta`, `purple`, `orange`, `yellow`, `green`, `green1`, `red`), an `"R;G;B"` truecolor triple, `{ "map": { value: color }, "default": color }`, or `{ "thresholds": [{ "op": "gte" | "gt" | "lte" | "lt", "n": number, "color": color }], "default": color }` (first match wins, `default` otherwise). `color` defaults to the palette's `fg`.
+
+Focus config: `{ enabled, dimUnfocused, unfocusedColor }` with defaults `false`, `false`, `"comment"`. `enabled` is true only when the config says literally `true`; `dimUnfocused` is coerced to boolean. Nothing is dimmed unless `enabled && dimUnfocused` and the resolved focus is `"unfocused"`.
+
+Default lines (4):
+
+```json
+[
+  { "left": ["cwd"], "right": ["branch"], "sepLeft": " ", "sepRight": " " },
+  { "left": ["title"], "right": ["model", "thinking", "stier"], "sepLeft": " ", "sepRight": "  " },
+  {
+    "left": ["tokIn", "tokOut", "cacheR", "cacheW", "cacheHit", "cost"],
+    "right": ["ctxLabel", "ctxBar", "ctxPct", "ctxNums"],
+    "sepLeft": "  ",
+    "sepRight": " ",
+    "groupSep": " │ "
+  },
+  { "full": ["elapsed", "ttft", "ttftAvg", "tps", "tpsAvg"], "sep": "  " }
+]
+```
+
+Default module names: `cwd`, `title`, `branch`, `model`, `thinking`, `stier` (service tier from `ext-status`), `tokIn`, `tokOut`, `cacheR`, `cacheW`, `cacheHit`, `cost`, `elapsed`, `ctxLabel`, `ctxBar`, `ctxPct`, `ctxNums`, `ttft`, `ttftAvg`, `tps`, `tpsAvg`. There is no built-in `state` or `focus` module — add one in `render.modules` if you want it on a line.
+
+Caching: `loadRenderConfig(ctx)` caches the resolved config keyed by the layer paths plus each file's `mtimeMs:size` signature, so untouched files return the same `RenderConfig` reference. Call `resetRenderConfigCache()` (the shells do this on their reload commands) after edits that keep a file's byte size within one mtime tick.
+
+## Store record
+
+Every interactive Pi process (TUI only: `hasUI && mode === "tui"`) atomically publishes `<pid>.json` (temp file + rename, mode 0600) into `store.directory`, default `$XDG_RUNTIME_DIR/pi-status`, else `/tmp/pi-status-<uid>`. A `fs.watch` on the directory turns record changes into the process-local `pi-status:update` event (`{ directory, pid? }`), which surfaces subscribe to.
+
+Required fields: `version: 1`, `pid`, `sessionId`, `state` (`idle` | `gen` | `done`), `updatedAt`. Optional fields are omitted when unknown:
+
+- `tmux` — `{ serverId, windowId, paneId }` of this process's tmux pane.
+- `cwd` — session working directory.
+- `title` — session name (omitted when empty).
+- `worktree` — `{ root, name, branch?, linked }` from `detectWorktree(cwd)`.
+- `subagents` — array of `{ id, type, description, status, depth, parentAgentId?, workflowId?, startedAt, completedAt?, durationMs, tokens?, error? }`.
+- `usage` — `{ input, output, cacheRead, cacheWrite, cost, total }`; omitted when nothing was used.
+- `context` — `{ tokens, window, percent }`; omitted when the host does not report it.
+- `card` — `{ width, lines }`, the rendered footer lines for a panel card. **This key is published by `pi-panel`**, not by pi-status.
+
+`publish()` writes the full record and preserves an existing on-disk `card` (`status.card ?? existing.card`), so a pi-status state update never drops the panel's snapshot. `publishCard(snapshot | undefined)` patches only the `card` key of this process's own record (`undefined` removes the key) and is a strict no-op — no write, no event — when the record is missing, unreadable, invalid or belongs to another pid.
+
+Records are validated on read: malformed optional fields (`worktree`, `subagents`, `usage`, `context`, `card` — e.g. `card.width <= 0` or `card.lines` holding non-strings) reject the whole record, which is then skipped (and pruned on `list()`). `publish()` and `publishCard()` are the only writers in this extension; pi-status never writes `card`.
+
+## tmux sink
+
+When tmux is available (`$TMUX` and `$TMUX_PANE` are set) and `tmux.enabled` is true, `TmuxStatusSink` aggregates every live record whose `tmux` location has the same tmux server and window:
+
+- The marker is written to the window option `@pi_t` (`set-window-option @pi_t "<marker> "`), built from the window's record states: all idle → `tmux.idle`; otherwise the busy glyph with a superscript count of `gen` records and/or the done glyph with a superscript count of `done` records (idle is implicit). No records → the option is unset.
+- On start the sink patches `window-status-format` / `window-status-current-format` in this window, replacing `tmux.activeGlyph` / `tmux.inactiveGlyph` with `#{@pi_t}`, and turns off `monitor-activity` / `monitor-bell`; both are restored when the sink stops with no records left.
+- The sink re-syncs on every `pi-status:update` for its own store directory and skips writes when the record fingerprint and marker are unchanged.
+
+Config keys: `tmux.{enabled, idle, busy, done, activeGlyph, inactiveGlyph}`. The legacy flat `idle` / `busy` / `done` fields and the legacy `tmuxGlyph.{activeGlyph, inactiveGlyph}` block are still normalised and readable, as are the legacy files `~/.pi/agent/pi-tmux-status.json` and `<cwd>/.pi/pi-tmux-status.json`.
+
+## Commands
+
+`/pi-status [reload|on|off|state idle|gen|done|status]`
+
+- No argument or `reload` — re-read config, re-activate and re-capture the session context; notifies `pi-status: config reloaded`. Outside the TUI it warns `pi-status: reload requires the TUI`.
+- `on` / `off` — activate / deactivate the extension at runtime and flip the runtime `enabled` flag; notifies `pi-status: enabled` / `pi-status: disabled`. Outside the TUI it warns `pi-status: command requires the TUI`.
+- `state idle|gen|done` — force this process's published record state (`pi-status: state -> <s>`); activates first when currently inactive. A bad value warns `usage: /pi-status state idle|gen|done`. Outside the TUI it warns `pi-status: command requires the TUI`.
+- `status` — prints one info notification with `active`, `mode`, `process`, `session`, `state`, `cwd`, `title`, `worktree`, `subagents`, `store`, `store records`, `tmux`, `window states` (`idle=…, gen=…, done=…`), `focused (via pi-focus)` and `focus event seen`.
+- Any other argument warns `usage: /pi-status [reload|on|off|state <s>|status]`.
+
+`on`, `state` (when reactivating) and `reload` all re-capture `cwd`, `title`, `worktree`, `usage` and `context` after activation, so those record fields stay populated without a new `session_start`. There is no sidebar subcommand here; the sidebar is controlled by `/pi-panel` in the `pi-panel` extension.
+
+## Config (`pi-status.json`)
+
+Precedence (later overrides earlier):
+
+1. `~/.pi/agent/pi-tmux-status.json` (legacy)
+2. `~/.pi/agent/pi-status.json`
+3. `pi-status/config.json` next to this extension
+4. `<cwd>/.pi/pi-tmux-status.json` (legacy, trusted projects only)
+5. `<cwd>/.pi/pi-status.json` (trusted projects only)
+
+```json
+{
+  "enabled": true,
+  "store": { "directory": "" },
+  "tmux": { "enabled": true },
+  "render": {
+    "modules": { "branch": { "source": "footer.branch", "color": "green" } }
+  }
+}
+```
+
+The shipped `config.json` spells out the full `tmux` block with a Nerd-Font glyph set (`idle` U+E22C, `busy` U+F110, `done` U+F05D, `activeGlyph` U+E795, `inactiveGlyph` U+F489). When a key is absent the built-in defaults in `index.ts` apply: `idle` U+E22C, `busy` U+F110, `done` U+F00C, `activeGlyph` U+E795, `inactiveGlyph` U+F489 — note the shipped file's `done` (U+F05D) differs from the code default (U+F00C), which is also the value in `config.example.json`.
+
+- `enabled` — master switch for this extension's activation in a TUI session.
+- `store.directory` — shared runtime directory; empty uses the default (`$XDG_RUNTIME_DIR/pi-status`, else `/tmp/pi-status-<uid>`).
+- `tmux.*` — the tmux sink keys above.
+- `render.{lines,modules,focus}` — the render config read by the render library (see "Render configuration"); the shipped `config.json` has no `render` key.
+
+Footer line overrides (`lines` only) live in `~/.pi/agent/pi-statusline.json`; the sidebar lives in `~/.pi/agent/pi-panel.json`. See `config.example.json` for the annotated template.
+
+## Notes
+
+- Only interactive TUI sessions activate (`hasUI && mode === "tui"`). In-process subagent child sessions (`hasUI=false`, `mode="print"`) never publish, never remove the parent's record and never touch shared state.
+- Publication flow: `session_start` activates, opens the store and publishes; `before_provider_request` sets the record state to `gen`; `agent_settled` sets it to `idle` while focused and `done` while unfocused; a focus-in event returns `done` to `idle`. `message_end` recomputes `usage`/`context` and schedules a publish debounced by 200 ms, as do subagent tracker changes. `session_shutdown` removes the record and stops the tmux sink.
+- The tmux sink returns to its unpatched state when the last record of the window disappears; `@pi_t` is unset at that point.
+- Focus comes only from the standalone `pi-focus` extension over the `pi-focus:change` event (`{ focused }`).
+- Inside tmux, add `set -g focus-events on` if you rely on focus state.
+- Run `/pi-status reload` after config edits, or `/reload` after code edits.

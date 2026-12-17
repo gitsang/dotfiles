@@ -263,9 +263,9 @@ function writeRecord(storeDir: string, record: Record<string, unknown>): void {
 // v4.3 cards render the record's own statusline snapshot (never the legacy title line), so
 // fixtures carry a two-line snapshot that keeps the card geometry every assertion expects.
 function withStatusline(record: Record<string, unknown>): Record<string, unknown> {
-	if (record.statusline !== undefined) return record;
+	if (record.card !== undefined) return record;
 	const title = typeof record.title === "string" ? record.title : "session";
-	return { ...record, statusline: { width: 120, lines: [title, "ctx 0%"] } };
+	return { ...record, card: { width: 120, lines: [title, "ctx 0%"] } };
 }
 
 function liveRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {

@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import type { RawConfig, StatuslineConfig } from "./index.ts";
+import { fileURLToPath } from "node:url";
+import type { LineConfig } from "../pi-status/render.ts";
 
-// index.ts value-imports the pi host packages; map them to data-URL stubs so
-// it imports under plain `node --test`. Type-only imports
+// index.ts value-imports the pi host packages (and so do ../pi-status/render.ts
+// and ../pi-status/config-render.ts transitively); map them to data-URL stubs
+// so everything imports under plain `node --test`. Type-only imports
 // (ExtensionAPI/ExtensionContext) are erased before resolution.
 const CODING_AGENT_STUB = [
 	"export const CONFIG_DIR_NAME = \".pi\";",
@@ -45,11 +47,14 @@ const TUI_STUB = [
 const CODING_AGENT_URL = "data:text/javascript," + encodeURIComponent(CODING_AGENT_STUB);
 const TUI_URL = "data:text/javascript," + encodeURIComponent(TUI_STUB);
 const hooksAvailable = typeof registerHooks === "function";
+const SELF_DIR = dirname(fileURLToPath(import.meta.url));
 
 type IndexModule = typeof import("./index.ts");
+type RenderModule = typeof import("../pi-status/render.ts");
 type ExtensionFactory = (pi: unknown) => void;
 
 let indexModule: IndexModule | undefined;
+let renderModule: RenderModule | undefined;
 let extension: ExtensionFactory | undefined;
 
 if (hooksAvailable) {
@@ -64,8 +69,9 @@ if (hooksAvailable) {
 			return nextResolve(specifier, context);
 		},
 	});
-	// Dynamic import: static imports hoist above registerHooks().
+	// Dynamic imports: static imports hoist above registerHooks().
 	indexModule = (await import("./index.ts")) as IndexModule;
+	renderModule = (await import("../pi-status/render.ts")) as RenderModule;
 	extension = indexModule.default;
 }
 
@@ -74,6 +80,11 @@ const noHooks = hooksAvailable ? false : "node:module registerHooks unavailable"
 function getModule(): IndexModule {
 	if (!indexModule) throw new Error("index.ts was not loaded");
 	return indexModule;
+}
+
+function getRender(): RenderModule {
+	if (!renderModule) throw new Error("../pi-status/render.ts was not loaded");
+	return renderModule;
 }
 
 function getExtension(): ExtensionFactory {
@@ -116,6 +127,8 @@ interface FakeFooterData {
 	getGitBranch(): string | null;
 	getExtensionStatuses(): Map<string, string>;
 	onBranchChange(cb: () => void): () => void;
+	branchListenerCount(): number;
+	emitBranchChange(): void;
 }
 
 interface FooterComponent {
@@ -148,6 +161,7 @@ interface FakeCtxOptions {
 	cwd?: string;
 	sessionName?: string;
 	projectTrusted?: boolean;
+	getContextUsage?: () => unknown;
 }
 
 interface FakeCtxHandle {
@@ -157,6 +171,14 @@ interface FakeCtxHandle {
 	setTrusted(value: boolean): void;
 	footerFactory(): FooterFactory | null;
 	installFooter(footerData?: FakeFooterData): FooterComponent | null;
+	disposeFooter(): void;
+	installedComponent(): FooterComponent | null;
+	renderRequests(): number;
+	resetRenderRequests(): void;
+	setFooterCalls(): unknown[];
+	emitBranchChange(): void;
+	branchListenerCount(): number;
+	lastNotification(): string;
 }
 
 function createFakeEvents(): FakeEvents {
@@ -228,13 +250,37 @@ function createFakeCtx(options: FakeCtxOptions = {}): FakeCtxHandle {
 	const cwd = options.cwd ?? process.cwd();
 	const sessionName = options.sessionName ?? "test-session";
 	let trusted = options.projectTrusted ?? false;
+	let renderRequests = 0;
+	const tui = {
+		requestRender() {
+			renderRequests += 1;
+		},
+	};
+	const branchListeners = new Set<() => void>();
 	const footerData: FakeFooterData = {
 		getGitBranch: () => "main",
 		getExtensionStatuses: () => new Map(),
-		onBranchChange: () => () => {},
+		onBranchChange(cb) {
+			branchListeners.add(cb);
+			return () => {
+				branchListeners.delete(cb);
+			};
+		},
+		branchListenerCount: () => branchListeners.size,
+		emitBranchChange() {
+			for (const cb of [...branchListeners]) cb();
+		},
 	};
 	let storedFactory: FooterFactory | null = null;
 	let component: FooterComponent | null = null;
+	const setFooterCalls: unknown[] = [];
+	const disposeComponent = (): void => {
+		if (!component) return;
+		try {
+			component.dispose();
+		} catch { /* ignore */ }
+		component = null;
+	};
 	const ctx: FakeCtx = {
 		mode: options.mode ?? "tui",
 		cwd,
@@ -243,7 +289,7 @@ function createFakeCtx(options: FakeCtxOptions = {}): FakeCtxHandle {
 			getCwd: () => cwd,
 			getSessionName: () => sessionName,
 		},
-		getContextUsage: () => null,
+		getContextUsage: options.getContextUsage ?? (() => null),
 		model: { id: "m", contextWindow: 1000 },
 		isProjectTrusted: () => trusted,
 		ui: {
@@ -251,8 +297,9 @@ function createFakeCtx(options: FakeCtxOptions = {}): FakeCtxHandle {
 				notifications.push({ message, level });
 			},
 			setFooter(factory: unknown) {
+				setFooterCalls.push(factory);
 				storedFactory = typeof factory === "function" ? (factory as FooterFactory) : null;
-				if (!storedFactory) component = null;
+				if (!storedFactory) disposeComponent();
 			},
 		},
 	};
@@ -266,8 +313,26 @@ function createFakeCtx(options: FakeCtxOptions = {}): FakeCtxHandle {
 		footerFactory: () => storedFactory,
 		installFooter(data = footerData) {
 			if (!storedFactory) return null;
-			component = storedFactory({ requestRender() {} }, {}, data);
+			disposeComponent();
+			component = storedFactory(tui, {}, data);
 			return component;
+		},
+		disposeFooter() {
+			disposeComponent();
+		},
+		installedComponent: () => component,
+		renderRequests: () => renderRequests,
+		resetRenderRequests() {
+			renderRequests = 0;
+		},
+		setFooterCalls: () => setFooterCalls,
+		emitBranchChange() {
+			footerData.emitBranchChange();
+		},
+		branchListenerCount: () => branchListeners.size,
+		lastNotification() {
+			const last = notifications[notifications.length - 1];
+			return last ? last.message : "";
 		},
 	};
 }
@@ -282,114 +347,9 @@ function writeJsonFile(path: string, value: unknown): void {
 	writeFileSync(path, `${JSON.stringify(value)}\n`, "utf8");
 }
 
-interface Harness {
-	root: string;
-	agentDir: string;
-	cwd: string;
-	agentSidebarPath: string;
-	projectSidebarPath: string;
-	pi: FakePi;
-	makeCtx(options?: FakeCtxOptions): FakeCtxHandle;
-	start(handle: FakeCtxHandle): void;
-	shutdown(handle: FakeCtxHandle): void;
-	writeAgentConfig(config: unknown): void;
-	writeProjectConfig(config: unknown): void;
-	writeSidebarConfig(kind: "agent" | "project", content: unknown): void;
-	replyEvents(payload: unknown): Emitted[];
-}
-
-// Every test gets its own temp agent dir / project cwd. SL/config.json (the
-// real extension layer) is always in the stack for both variants, so it
-// cancels out in equality assertions; deterministic tests use trusted project
-// layers (which win over the extension layer).
-function createHarness(t: { after(fn: () => void): void }): Harness {
-	const saved: SavedEnv = {
-		PI_STATUSLINE_TEST_AGENT_DIR: process.env.PI_STATUSLINE_TEST_AGENT_DIR,
-	};
-	const root = mkdtempSync(join(tmpdir(), "pi-statusline-service-"));
-	const agentDir = join(root, "agent");
-	const cwd = join(root, "work");
-	mkdirSync(agentDir, { recursive: true });
-	mkdirSync(cwd, { recursive: true });
-	process.env.PI_STATUSLINE_TEST_AGENT_DIR = agentDir;
-	const pi = createFakePi();
-	getExtension()(pi);
-	const agentSidebarPath = join(agentDir, "pi-statusline-sidebar.json");
-	const projectPiDir = join(cwd, ".pi");
-	const projectSidebarPath = join(projectPiDir, "pi-statusline-sidebar.json");
-	t.after(() => {
-		try {
-			pi.events.emit("pi-focus:change", { focused: true });
-		} catch { /* ignore */ }
-		try {
-			pi.emitLifecycle("session_shutdown", {}, null);
-		} catch { /* ignore */ }
-		rmSync(root, { recursive: true, force: true });
-		if (saved.PI_STATUSLINE_TEST_AGENT_DIR === undefined) {
-			delete process.env.PI_STATUSLINE_TEST_AGENT_DIR;
-		} else {
-			process.env.PI_STATUSLINE_TEST_AGENT_DIR = saved.PI_STATUSLINE_TEST_AGENT_DIR;
-		}
-	});
-	const replyEvents = (payload: unknown): Emitted[] => {
-		const start = pi.events.emits.length;
-		pi.events.emit(getModule().RENDER_REQUEST_CHANNEL, payload);
-		return pi.events.emits
-			.slice(start)
-			.filter((e) => e.event.startsWith("pi-statusline:render:reply:"));
-	};
-	return {
-		root,
-		agentDir,
-		cwd,
-		agentSidebarPath,
-		projectSidebarPath,
-		pi,
-		makeCtx(options = {}) {
-			return createFakeCtx({ cwd, ...options });
-		},
-		start(handle) {
-			pi.emitLifecycle("session_start", {}, handle.ctx);
-		},
-		shutdown(handle) {
-			pi.emitLifecycle("session_shutdown", {}, handle.ctx);
-		},
-		writeAgentConfig(config) {
-			writeJsonFile(join(agentDir, "pi-statusline.json"), config);
-		},
-		writeProjectConfig(config) {
-			writeJsonFile(join(projectPiDir, "pi-statusline.json"), config);
-		},
-		writeSidebarConfig(kind, content) {
-			const path = kind === "agent" ? agentSidebarPath : projectSidebarPath;
-			if (typeof content === "string") {
-				mkdirSync(dirname(path), { recursive: true });
-				writeFileSync(path, content, "utf8");
-			} else {
-				writeJsonFile(path, content);
-			}
-		},
-		replyEvents,
-	};
-}
-
-interface LinesReply {
-	lines?: string[];
-	error?: string;
-}
-
-function replyOf(value: unknown): LinesReply {
-	assert.ok(value && typeof value === "object" && !Array.isArray(value), "reply is an object");
-	return value as LinesReply;
-}
-
-function requestRender(h: Harness, requestId: string, width: unknown, variant?: unknown): LinesReply {
-	const payload: Record<string, unknown> = { requestId, width };
-	if (variant !== undefined) payload.variant = variant;
-	const replies = h.replyEvents(payload);
-	assert.equal(replies.length, 1, `expected exactly one reply for ${requestId}`);
-	assert.equal(replies[0]!.event, `pi-statusline:render:reply:${requestId}`);
-	return replyOf(replies[0]!.data);
+function writeRawFile(path: string, text: string): void {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, text, "utf8");
 }
 
 function stripAnsi(s: string): string {
@@ -400,411 +360,675 @@ function visibleWidth(s: string): number {
 	return [...stripAnsi(s)].length;
 }
 
-function baseConfig(): StatuslineConfig {
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+interface Harness {
+	root: string;
+	agentDir: string;
+	cwd: string;
+	pi: FakePi;
+	agentShellPath: string;
+	projectShellPath: string;
+	agentRenderPath: string;
+	projectRenderPath: string;
+	makeCtx(options?: FakeCtxOptions): FakeCtxHandle;
+	start(handle: FakeCtxHandle): void;
+	shutdown(handle: FakeCtxHandle): void;
+	writeAgentConfig(config: unknown): void;
+	writeAgentConfigRaw(text: string): void;
+	writeProjectConfig(config: unknown): void;
+	writeAgentRender(config: unknown): void;
+	writeProjectRender(config: unknown): void;
+}
+
+// Every test gets a temp agent dir + temp project cwd, so the real user's
+// ~/.pi/agent/pi-status.json / pi-statusline.json is never read and pi-status
+// render-config cache keys are unique per test.
+function createHarness(t: { after(fn: () => void): void }): Harness {
+	const saved: SavedEnv = {
+		PI_STATUSLINE_TEST_AGENT_DIR: process.env.PI_STATUSLINE_TEST_AGENT_DIR,
+	};
+	const root = mkdtempSync(join(tmpdir(), "pi-statusline-shell-"));
+	const agentDir = join(root, "agent");
+	const cwd = join(root, "work");
+	mkdirSync(agentDir, { recursive: true });
+	mkdirSync(cwd, { recursive: true });
+	process.env.PI_STATUSLINE_TEST_AGENT_DIR = agentDir;
+	const pi = createFakePi();
+	getExtension()(pi);
+	const handles: FakeCtxHandle[] = [];
+	const projectPiDir = join(cwd, ".pi");
+	const agentShellPath = join(agentDir, "pi-statusline.json");
+	const projectShellPath = join(projectPiDir, "pi-statusline.json");
+	const agentRenderPath = join(agentDir, "pi-status.json");
+	const projectRenderPath = join(projectPiDir, "pi-status.json");
+	t.after(() => {
+		for (const handle of handles) {
+			try {
+				handle.disposeFooter();
+			} catch { /* ignore */ }
+			try {
+				handle.ctx.ui.setFooter(undefined);
+			} catch { /* ignore */ }
+		}
+		try {
+			pi.events.emit("pi-focus:change", { focused: true });
+		} catch { /* ignore */ }
+		try {
+			getRender().setRenderFocus(true);
+		} catch { /* ignore */ }
+		try {
+			getRender().setRenderState("idle");
+		} catch { /* ignore */ }
+		try {
+			pi.emitLifecycle("session_shutdown", {}, handles[0]?.ctx ?? null);
+		} catch { /* ignore */ }
+		try {
+			getRender().resetTiming();
+		} catch { /* ignore */ }
+		rmSync(root, { recursive: true, force: true });
+		if (saved.PI_STATUSLINE_TEST_AGENT_DIR === undefined) {
+			delete process.env.PI_STATUSLINE_TEST_AGENT_DIR;
+		} else {
+			process.env.PI_STATUSLINE_TEST_AGENT_DIR = saved.PI_STATUSLINE_TEST_AGENT_DIR;
+		}
+	});
 	return {
-		lines: [{ full: ["a"], sep: "  " }, { left: ["b"], right: ["c"] }],
-		modules: {
-			a: { source: "literal", text: "A", color: "green" },
-			b: { source: "literal", text: "B", color: "blue" },
-			c: { source: "literal", text: "C", color: "red" },
+		root,
+		agentDir,
+		cwd,
+		pi,
+		agentShellPath,
+		projectShellPath,
+		agentRenderPath,
+		projectRenderPath,
+		makeCtx(options = {}) {
+			const handle = createFakeCtx({ cwd, ...options });
+			handles.push(handle);
+			return handle;
 		},
-		focus: { enabled: true, dimUnfocused: true, unfocusedColor: "red" },
+		start(handle) {
+			pi.emitLifecycle("session_start", {}, handle.ctx);
+		},
+		shutdown(handle) {
+			pi.emitLifecycle("session_shutdown", {}, handle.ctx);
+		},
+		writeAgentConfig(config) {
+			writeJsonFile(agentShellPath, config);
+		},
+		writeAgentConfigRaw(text) {
+			writeRawFile(agentShellPath, text);
+		},
+		writeProjectConfig(config) {
+			writeJsonFile(projectShellPath, config);
+		},
+		writeAgentRender(config) {
+			writeJsonFile(agentRenderPath, config);
+		},
+		writeProjectRender(config) {
+			writeJsonFile(projectRenderPath, config);
+		},
 	};
 }
 
-// Trusted-project base config for deterministic end-to-end assertions.
-function deterministicBase(): RawConfig {
-	return {
-		lines: [{ full: ["a", "b"] }],
-		modules: {
-			a: { source: "literal", text: "ALPHA", color: "blue" },
-			b: { source: "literal", text: "BETA", color: "green" },
-		},
-		focus: { enabled: true, dimUnfocused: true, unfocusedColor: "red" },
-	};
+// Render the default pi-status footer directly for the same fake ctx/footerData
+// (the oracle for "no shell config → pi-status defaults").
+function defaultLines(handle: FakeCtxHandle, width: number): string[] {
+	return getRender().renderLines(handle.ctx as any, handle.footerData as any, width);
 }
 
-// ─── pure config layering ────────────────────────────────────────────────────
-test("resolveSidebarConfig with no layers returns a config deep-equal to base", { skip: noHooks }, (t) => {
-	const mod = getModule();
-	const base = baseConfig();
-	const out = mod.resolveSidebarConfig(base, []);
-	assert.deepEqual(out, base);
-	assert.notEqual(out, base);
-});
+// Forward one measured assistant message through the lifecycle hooks.
+async function measureTurn(h: Harness, handle: FakeCtxHandle): Promise<void> {
+	h.pi.emitLifecycle("before_provider_request", {}, handle.ctx);
+	h.pi.emitLifecycle("message_start", {}, handle.ctx);
+	h.pi.emitLifecycle("message_update", { assistantMessageEvent: { type: "text_delta" } }, handle.ctx);
+	await sleep(25);
+	h.pi.emitLifecycle("message_end", { message: { role: "assistant", usage: { output: 10 } } }, handle.ctx);
+}
 
-test("resolveSidebarConfig overrides one module/lines and merges partial focus", { skip: noHooks }, (t) => {
+// ─── pure shell config resolver ──────────────────────────────────────────────
+test("resolveShellLines: no layers / empty / non-lines layers → undefined", { skip: noHooks }, () => {
 	const mod = getModule();
-	const base = baseConfig();
-	const out = mod.resolveSidebarConfig(base, [
-		{ modules: { b: { source: "literal", text: "B2" } }, focus: { dimUnfocused: false } },
-		{ lines: [{ full: ["b"] }] },
-	]);
-	assert.deepEqual(out.lines, [{ full: ["b"] }]);
-	assert.deepEqual(out.modules.b, { source: "literal", text: "B2" });
-	assert.deepEqual(out.modules.a, base.modules.a);
-	assert.deepEqual(out.modules.c, base.modules.c);
-	assert.deepEqual(out.focus, { enabled: true, dimUnfocused: false, unfocusedColor: "red" });
-});
-
-test("resolveSidebarConfig merges modules across layers and later layers win", { skip: noHooks }, (t) => {
-	const mod = getModule();
-	const base = baseConfig();
-	const out = mod.resolveSidebarConfig(base, [
-		{ lines: [{ full: ["a"] }], modules: { d: { source: "literal", text: "D" } } },
-		{
-			lines: [{ full: ["b"] }],
-			modules: { d: { source: "literal", text: "D2" }, e: { source: "literal", text: "E" } },
-		},
-	]);
-	assert.deepEqual(out.lines, [{ full: ["b"] }]);
-	assert.equal(out.modules.d?.text, "D2");
-	assert.equal(out.modules.e?.text, "E");
-	assert.deepEqual(out.modules.a, base.modules.a);
-});
-
-test("resolveSidebarConfig skips null/undefined layers and normalizes focus", { skip: noHooks }, (t) => {
-	const mod = getModule();
-	const base = baseConfig();
-	const same = mod.resolveSidebarConfig(base, [null, undefined]);
-	assert.deepEqual(same, base);
-	const normalized = mod.resolveSidebarConfig(base, [
-		null,
-		{ focus: { enabled: "yes" as unknown as boolean, unfocusedColor: 42 as unknown as string } },
-	]);
-	assert.deepEqual(normalized.focus, { enabled: false, dimUnfocused: true, unfocusedColor: "comment" });
-});
-
-test("resolveConfigFromLayers skips empty layers and applies normalization defaults", { skip: noHooks }, (t) => {
-	const mod = getModule();
-	const out = mod.resolveConfigFromLayers(
-		{ lines: [{ full: ["x"] }], modules: { x: { source: "literal", text: "X" } } },
-		[null, undefined, {}, { focus: { enabled: true } }],
+	assert.equal(mod.resolveShellLines([]), undefined);
+	assert.equal(mod.resolveShellLines([null, undefined, {}]), undefined);
+	assert.equal(
+		mod.resolveShellLines([
+			{ modules: { a: { source: "literal", text: "A" } }, focus: { enabled: true }, _comment: "hi" },
+		]),
+		undefined,
 	);
-	assert.deepEqual(out.lines, [{ full: ["x"] }]);
-	assert.deepEqual(out.modules, { x: { source: "literal", text: "X" } });
-	assert.deepEqual(out.focus, { enabled: true, dimUnfocused: false, unfocusedColor: "comment" });
-
-	const empty = mod.resolveConfigFromLayers({}, [null]);
-	assert.ok(Array.isArray(empty.lines) && empty.lines.length > 0);
-	assert.deepEqual(empty.modules, {});
-	assert.deepEqual(empty.focus, { enabled: false, dimUnfocused: false, unfocusedColor: "comment" });
 });
 
-// ─── event protocol ──────────────────────────────────────────────────────────
-test("render requests before any footer context reply with empty lines", { skip: noHooks }, (t) => {
+test("resolveShellLines: takes the last array `lines` wholesale, ignores non-array lines and non-object layers", { skip: noHooks }, () => {
+	const mod = getModule();
+	const a: LineConfig[] = [{ full: ["a"] }];
+	const b: LineConfig[] = [{ full: ["b"] }, { left: ["b"], right: ["c"] }];
+	assert.deepEqual(mod.resolveShellLines([{ lines: a }]), a);
+	// later layer replaces earlier wholesale (no merge / append)
+	assert.deepEqual(mod.resolveShellLines([{ lines: a }, { lines: b }]), b);
+	// non-array `lines` never clears an earlier layer
+	assert.deepEqual(
+		mod.resolveShellLines([
+			{ lines: a },
+			{ lines: "nope" },
+			{ lines: 42 },
+			{ lines: null },
+			{ lines: { full: ["x"] } },
+		]),
+		a,
+	);
+	// non-object layers are skipped
+	assert.deepEqual(mod.resolveShellLines([null, "str", 42, [1, 2], { lines: b }]), b);
+});
+
+// ─── shipped config files ────────────────────────────────────────────────────
+test("shipped shell config files are lines-only", { skip: noHooks }, () => {
+	const cfg = JSON.parse(readFileSync(join(SELF_DIR, "config.json"), "utf8"));
+	assert.deepEqual(cfg, {});
+	assert.equal("lines" in cfg, false);
+	assert.equal("modules" in cfg, false);
+	assert.equal("focus" in cfg, false);
+	const example = JSON.parse(readFileSync(join(SELF_DIR, "config.example.json"), "utf8"));
+	assert.ok(Array.isArray(example.lines) && example.lines.length > 0);
+	assert.equal("modules" in example, false);
+	assert.equal("focus" in example, false);
+	assert.equal(typeof example._comment, "string");
+});
+
+// ─── footer install / render ─────────────────────────────────────────────────
+test("footer is installed only in tui mode", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
-	const sidebar = requestRender(h, "n1", 80, "sidebar");
-	assert.deepEqual(sidebar, { lines: [] });
-	assert.equal("error" in sidebar, false);
-	const statusline = requestRender(h, "n2", 80);
-	assert.deepEqual(statusline, { lines: [] });
+	const printCtx = h.makeCtx({ mode: "print" });
+	h.start(printCtx);
+	assert.equal(printCtx.setFooterCalls().length, 0);
+	assert.equal(printCtx.footerFactory(), null);
+	const tuiCtx = h.makeCtx({ mode: "tui" });
+	h.start(tuiCtx);
+	assert.equal(tuiCtx.setFooterCalls().length, 1);
+	assert.ok(tuiCtx.footerFactory());
+	assert.equal(printCtx.setFooterCalls().length, 0);
 });
 
-test("non-TUI session_start leaves no captured footer context", { skip: noHooks }, (t) => {
-	const h = createHarness(t);
-	const ctx = h.makeCtx({ mode: "print" });
-	h.start(ctx);
-	assert.equal(ctx.footerFactory(), null);
-	assert.deepEqual(requestRender(h, "n3", 80, "sidebar"), { lines: [] });
-});
-
-test("default sidebar config renders identically to the statusline config", { skip: noHooks }, (t) => {
+test("footer component renders one bounded string per configured line and supports invalidate/dispose", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx();
-	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	const statusline = requestRender(h, "d1", 80, "statusline");
-	const sidebar = requestRender(h, "d2", 80, "sidebar");
-	assert.ok(Array.isArray(statusline.lines));
-	assert.ok(statusline.lines!.length > 0);
-	assert.deepEqual(sidebar.lines, statusline.lines);
-	const omitted = requestRender(h, "d3", 80);
-	assert.deepEqual(omitted.lines, statusline.lines);
-});
-
-test("sidebar override file replaces lines/modules without changing the statusline variant", { skip: noHooks }, (t) => {
-	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig(deterministicBase());
-	h.writeSidebarConfig("agent", {
-		lines: [{ full: ["sideText"] }],
-		modules: { sideText: { source: "literal", text: "SIDEBAR-OVERRIDE" } },
-	});
-	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	const statusline = requestRender(h, "o1", 80, "statusline");
-	assert.equal(statusline.lines!.length, 1);
-	assert.equal(stripAnsi(statusline.lines![0]!), "ALPHA BETA");
-	assert.ok(!statusline.lines!.join("\n").includes("SIDEBAR-OVERRIDE"));
-	const sidebar = requestRender(h, "o2", 80, "sidebar");
-	assert.equal(sidebar.lines!.length, 1);
-	assert.equal(stripAnsi(sidebar.lines![0]!), "SIDEBAR-OVERRIDE");
-});
-
-test("project sidebar override wins over global only when the project is trusted", { skip: noHooks }, (t) => {
-	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: false });
-	h.writeProjectConfig(deterministicBase());
-	h.writeSidebarConfig("agent", {
-		lines: [{ full: ["g"] }],
-		modules: { g: { source: "literal", text: "GLOBAL" } },
-	});
-	h.writeSidebarConfig("project", {
-		lines: [{ full: ["p"] }],
-		modules: { p: { source: "literal", text: "PROJECT" } },
-	});
-	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	const untrusted = requestRender(h, "t1", 80, "sidebar");
-	assert.equal(stripAnsi(untrusted.lines![0]!), "GLOBAL");
-	ctx.setTrusted(true);
-	const trusted = requestRender(h, "t2", 80, "sidebar");
-	assert.equal(stripAnsi(trusted.lines![0]!), "PROJECT");
-});
-
-test("malformed sidebar files are ignored", { skip: noHooks }, (t) => {
-	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig(deterministicBase());
-	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	const baseReply = requestRender(h, "m0", 80, "sidebar");
-	assert.equal(stripAnsi(baseReply.lines![0]!), "ALPHA BETA");
-	h.writeSidebarConfig("agent", "{ not json");
-	assert.deepEqual(requestRender(h, "m1", 80, "sidebar").lines, baseReply.lines);
-	h.writeSidebarConfig("agent", "[1, 2, 3]");
-	assert.deepEqual(requestRender(h, "m2", 80, "sidebar").lines, baseReply.lines);
-	h.writeSidebarConfig("agent", "\"just a string\"");
-	assert.deepEqual(requestRender(h, "m3", 80, "sidebar").lines, baseReply.lines);
-});
-
-test("render width is validated and clamped to at least 20 columns", { skip: noHooks }, (t) => {
-	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig({
-		lines: [{ full: ["long"] }],
-		modules: {
-			long: {
-				source: "literal",
-				text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-				color: "blue",
-				priority: 100,
+	h.writeAgentRender({
+		render: {
+			modules: {
+				a: { source: "literal", text: "ALPHA", color: "blue" },
+				b: { source: "literal", text: "BETA", color: "green" },
 			},
 		},
 	});
+	h.writeAgentConfig({ lines: [{ full: ["a", "b"] }, { left: ["a"], right: ["b"] }] });
 	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	const w20 = requestRender(h, "w1", 20, "sidebar");
-	assert.equal(w20.lines!.length, 1);
-	assert.equal(visibleWidth(w20.lines![0]!), 20);
-	const w4 = requestRender(h, "w2", 4, "sidebar");
-	assert.deepEqual(w4.lines, w20.lines);
-	const w0 = requestRender(h, "w3", 0, "sidebar");
-	assert.deepEqual(w0.lines, w20.lines);
-	const wNeg = requestRender(h, "w4", -3, "sidebar");
-	assert.deepEqual(wNeg.lines, w20.lines);
-	const w50 = requestRender(h, "w5", 50, "sidebar");
-	assert.equal(visibleWidth(w50.lines![0]!), 36);
-	const w509 = requestRender(h, "w6", 50.9, "sidebar");
-	assert.deepEqual(w509.lines, w50.lines);
-	const w30 = requestRender(h, "w7", 30, "sidebar");
-	assert.equal(visibleWidth(w30.lines![0]!), 30);
-	assert.ok(w30.lines![0]!.endsWith("…"));
-	for (const width of [NaN, Infinity, -Infinity, "80", undefined, null]) {
-		const bad = requestRender(h, `bad-${String(width)}`, width, "sidebar");
-		assert.equal(typeof bad.error, "string");
-		assert.ok((bad.error as string).length > 0);
-		assert.equal("lines" in bad, false);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	assert.equal(typeof comp!.render, "function");
+	assert.equal(typeof comp!.dispose, "function");
+	assert.equal(typeof comp!.invalidate, "function");
+	assert.doesNotThrow(() => comp!.invalidate());
+	for (const width of [30, 12, 4]) {
+		const lines = comp!.render(width);
+		assert.equal(lines.length, 2, "one string per configured line");
+		for (const line of lines) {
+			assert.ok(visibleWidth(line) <= width, `line width ${visibleWidth(line)} <= ${width}`);
+		}
 	}
 });
 
-test("invalid render payloads are silently ignored", { skip: noHooks }, (t) => {
+test("shell config lines reach renderLines (literal marker)", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig(deterministicBase());
+	const ctx = h.makeCtx();
+	h.writeAgentRender({ render: { modules: { marker: { source: "literal", text: "SHELL-OK" } } } });
+	h.writeAgentConfig({ lines: [{ full: ["marker"] }] });
 	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	const channel = getModule().RENDER_REQUEST_CHANNEL;
-	const before = h.pi.events.listenerCount(channel);
-	const invalidPayloads: unknown[] = [
-		null,
-		undefined,
-		"x",
-		42,
-		[],
-		{},
-		{ requestId: "" },
-		{ requestId: 5, width: 80 },
-		{ requestId: null, width: 80 },
-		{ requestId: "ok", width: 80, variant: "bogus" },
-		{ requestId: "ok", width: 80, variant: 3 },
-	];
-	for (const payload of invalidPayloads) {
-		assert.equal(h.replyEvents(payload).length, 0, `payload ${JSON.stringify(payload)} emitted nothing`);
-	}
-	assert.equal(h.pi.events.listenerCount(channel), before);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	const lines = comp!.render(40);
+	assert.equal(lines.length, 1);
+	assert.equal(stripAnsi(lines[0]!), "SHELL-OK");
 });
 
-test("sidebar variant is focused and does not leak dim state into statusline renders", { skip: noHooks }, (t) => {
-	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig(deterministicBase());
-	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	h.pi.events.emit("pi-focus:change", { focused: false });
-	const statusline = requestRender(h, "f1", 80, "statusline");
-	assert.ok(statusline.lines!.join("\n").includes("\x1b[38;2;247;118;142m"));
-	const sidebar = requestRender(h, "f2", 80, "sidebar");
-	const sidebarText = sidebar.lines!.join("\n");
-	assert.ok(!sidebarText.includes("247;118;142"));
-	assert.ok(sidebarText.includes("\x1b[38;2;122;162;247m"));
-	assert.ok(sidebarText.includes("\x1b[38;2;158;206;106m"));
-	const statuslineAgain = requestRender(h, "f3", 80, "statusline");
-	assert.ok(statuslineAgain.lines!.join("\n").includes("\x1b[38;2;247;118;142m"));
-});
-
-test("renderFooter honors explicit cfg and focus without reading or leaking module state", { skip: noHooks }, (t) => {
-	const mod = getModule();
-	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig(deterministicBase());
-	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	h.pi.events.emit("pi-focus:change", { focused: false });
-	const cfg: StatuslineConfig = {
-		lines: [{ full: ["only"] }],
-		modules: { only: { source: "literal", text: "ONLY", color: "blue" } },
-		focus: { enabled: true, dimUnfocused: true, unfocusedColor: "red" },
-	};
-	const focused = mod.renderFooter(ctx.ctx, ctx.footerData, 60, cfg, "focused");
-	assert.equal(focused.length, 1);
-	assert.ok(!focused[0]!.includes("247;118;142"));
-	assert.ok(focused[0]!.includes("\x1b[38;2;122;162;247mONLY\x1b[0m"));
-	assert.ok(!focused[0]!.includes("ALPHA"));
-	const autoUnfocused = mod.renderFooter(ctx.ctx, ctx.footerData, 60, cfg, "auto");
-	assert.ok(autoUnfocused[0]!.includes("247;118;142"));
-	// A preceding explicit-focus call must not leak into the next auto call.
-	const focusedAgain = mod.renderFooter(ctx.ctx, ctx.footerData, 60, cfg, "focused");
-	assert.ok(!focusedAgain[0]!.includes("247;118;142"));
-	const autoAgain = mod.renderFooter(ctx.ctx, ctx.footerData, 60, cfg, "auto");
-	assert.ok(autoAgain[0]!.includes("247;118;142"));
-	// Explicit "unfocused" forces the dim color even while the module is focused.
-	h.pi.events.emit("pi-focus:change", { focused: true });
-	const forcedUnfocused = mod.renderFooter(ctx.ctx, ctx.footerData, 60, cfg, "unfocused");
-	assert.ok(forcedUnfocused[0]!.includes("247;118;142"));
-	const focusedAfter = mod.renderFooter(ctx.ctx, ctx.footerData, 60, cfg, "auto");
-	assert.ok(!focusedAfter[0]!.includes("247;118;142"));
-	// The default render path still uses the active config.
-	const defaultRender = mod.renderFooter(ctx.ctx, ctx.footerData, 60);
-	assert.equal(defaultRender.length, 1);
-	assert.equal(stripAnsi(defaultRender[0]!), "ALPHA BETA");
-});
-
-test("config resolution errors reply with { error }", { skip: noHooks }, (t) => {
-	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig(deterministicBase());
-	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	Object.defineProperty(ctx.ctx, "cwd", {
-		configurable: true,
-		get() {
-			throw new Error("cwd boom");
-		},
-	});
-	const reply = requestRender(h, "e1", 80, "sidebar");
-	assert.equal(reply.error, "cwd boom");
-	assert.equal("lines" in reply, false);
-});
-
-test("sidebar override leaves the default 4-line statusline untouched", { skip: noHooks }, (t) => {
+test("no shell lines → footer matches pi-status default render", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx();
 	h.start(ctx);
-	assert.ok(ctx.installFooter());
-	const before = requestRender(h, "r1", 80, "statusline");
-	assert.equal(before.lines!.length, 4);
-	h.writeSidebarConfig("agent", {
-		lines: [{ full: ["sideText"] }],
-		modules: { sideText: { source: "literal", text: "SIDEBAR-OVERRIDE" } },
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	const width = 80;
+	const lines = comp!.render(width);
+	const expected = defaultLines(ctx, width);
+	assert.deepEqual(lines, expected);
+	assert.ok(lines.length > 0, "default footer renders at least one line");
+	assert.ok(lines.some((line) => stripAnsi(line).trim().length > 0));
+});
+
+test("malformed / non-object / non-array-lines shell config layers fall back to pi-status defaults", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	const width = 60;
+	const expected = defaultLines(ctx, width);
+	for (const raw of ["{not json", "\"str\"\n", "[1,2]\n", "{\"lines\":\"nope\"}\n", "null\n"]) {
+		h.writeAgentConfigRaw(raw);
+		h.start(ctx);
+		ctx.ctx.ui.setFooter(undefined);
+		h.start(ctx);
+		const comp = ctx.installFooter();
+		assert.ok(comp, `footer installed for ${JSON.stringify(raw)}`);
+		assert.deepEqual(comp!.render(width), expected, `defaults for ${JSON.stringify(raw)}`);
+	}
+});
+
+test("trusted project shell config overrides global; untrusted project config is ignored", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	h.writeAgentRender({
+		render: {
+			modules: {
+				a: { source: "literal", text: "GLOBAL-LINE" },
+				b: { source: "literal", text: "PROJECT-LINE" },
+			},
+		},
 	});
-	const sidebar = requestRender(h, "r2", 80, "sidebar");
-	assert.equal(sidebar.lines!.length, 1);
-	assert.equal(stripAnsi(sidebar.lines![0]!), "SIDEBAR-OVERRIDE");
-	const after = requestRender(h, "r3", 80, "statusline");
-	assert.equal(after.lines!.length, 4);
-	assert.ok(!after.lines!.join("\n").includes("SIDEBAR-OVERRIDE"));
+	h.writeAgentConfig({ lines: [{ full: ["a"] }] });
+	h.writeProjectConfig({ lines: [{ full: ["b"] }] });
+
+	const untrusted = h.makeCtx({ projectTrusted: false });
+	h.start(untrusted);
+	const comp1 = untrusted.installFooter();
+	assert.ok(comp1);
+	assert.equal(stripAnsi(comp1!.render(40)[0]!), "GLOBAL-LINE");
+	untrusted.ctx.ui.setFooter(undefined);
+
+	const trusted = h.makeCtx({ projectTrusted: true });
+	h.start(trusted);
+	const comp2 = trusted.installFooter();
+	assert.ok(comp2);
+	assert.equal(stripAnsi(comp2!.render(40)[0]!), "PROJECT-LINE");
 });
 
-test("renderFooter error path returns one padded blank line", { skip: noHooks }, (t) => {
-	const mod = getModule();
+test("shell config `modules` and `focus` are ignored (only `lines` is read)", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig(deterministicBase());
+	const ctx = h.makeCtx();
+	h.writeAgentConfig({
+		lines: [{ full: ["probe"] }, { full: ["foc"] }],
+		modules: { probe: { source: "literal", text: "HACK" } },
+		focus: { enabled: true, dimUnfocused: true, unfocusedColor: "red" },
+	});
 	h.start(ctx);
-	const cfg = baseConfig();
-	const brokenCtx = { ...ctx.ctx, getContextUsage() { throw new Error("boom"); } };
-	assert.deepEqual(mod.renderFooter(brokenCtx, ctx.footerData, 30, cfg, "unfocused"), [" ".repeat(30)]);
-	const badLines = { ...cfg, lines: null as unknown as StatuslineConfig["lines"] };
-	assert.deepEqual(mod.renderFooter(ctx.ctx, ctx.footerData, 25, badLines, "unfocused"), [" ".repeat(25)]);
-	const next = mod.renderFooter(ctx.ctx, ctx.footerData, 60, cfg, "focused");
-	assert.equal(stripAnsi(next[0]!), "A");
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	const lines = comp!.render(40);
+	assert.equal(lines.length, 2);
+	assert.equal(lines.join("\n").includes("HACK"), false, "shell config module is never rendered");
+	// `probe` is not a module in pi-status → unresolved item is dropped → empty line
+	assert.equal(stripAnsi(lines[0]!), "");
+	// `foc` is also unknown in pi-status → empty as well
+	assert.equal(stripAnsi(lines[1]!), "");
 });
 
-// ─── lifecycle ───────────────────────────────────────────────────────────────
-test("render listener is idempotent across session_start, dropped on shutdown, restored on next start", { skip: noHooks }, (t) => {
+test("extension layer config.json is inert", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
-	const channel = getModule().RENDER_REQUEST_CHANNEL;
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig(deterministicBase());
-	assert.equal(h.pi.events.listenerCount(channel), 1);
+	const ctx = h.makeCtx();
+	h.writeAgentRender({ render: { modules: { a: { source: "literal", text: "AGENT-OK" } } } });
+	h.writeAgentConfig({ lines: [{ full: ["a"] }] });
 	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	// SL/config.json ships {} → it does not replace the global layer's lines
+	assert.equal(stripAnsi(comp!.render(40)[0]!), "AGENT-OK");
+});
+
+test("renderLines error path falls back to a blank line of the requested width through the footer", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx({
+		getContextUsage: () => {
+			throw new Error("boom");
+		},
+	});
+	h.writeAgentConfig({ lines: [{ full: ["a"] }] });
+	h.writeAgentRender({ render: { modules: { a: { source: "literal", text: "A" } } } });
 	h.start(ctx);
-	assert.equal(h.pi.events.listenerCount(channel), 1);
-	assert.ok(ctx.installFooter());
-	const first = h.replyEvents({ requestId: "l1", width: 80, variant: "sidebar" });
-	assert.equal(first.length, 1);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	assert.deepEqual(comp!.render(33), [" ".repeat(33)]);
+});
+
+test("footerData.onBranchChange requests a render; dispose unsubscribes branch + invalidation", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	assert.equal(ctx.branchListenerCount(), 1);
+	ctx.resetRenderRequests();
+	ctx.emitBranchChange();
+	assert.equal(ctx.renderRequests(), 1);
+	comp!.dispose();
+	assert.equal(ctx.branchListenerCount(), 0);
+	ctx.resetRenderRequests();
+	ctx.emitBranchChange();
+	assert.equal(ctx.renderRequests(), 0);
+	getRender().setRenderState("gen");
+	assert.equal(ctx.renderRequests(), 0, "disposed footer no longer listens to invalidation");
+	getRender().setRenderState("idle");
+});
+
+// ─── commands ────────────────────────────────────────────────────────────────
+test("/statusline reload re-reads shell config and re-installs the footer", { skip: noHooks }, async (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.writeAgentRender({
+		render: {
+			modules: {
+				one: { source: "literal", text: "SHELL-1" },
+				two: { source: "literal", text: "SHELL-2" },
+			},
+		},
+	});
+	h.writeAgentConfig({ lines: [{ full: ["one"] }] });
+	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	assert.equal(stripAnsi(comp!.render(30)[0]!), "SHELL-1");
+	h.writeAgentConfig({ lines: [{ full: ["two"] }] });
+	// installed footer keeps the lines captured at install time until reload
+	assert.equal(stripAnsi(comp!.render(30)[0]!), "SHELL-1");
+	ctx.resetRenderRequests();
+	await h.pi.runCommand("reload", ctx.ctx);
+	assert.match(ctx.lastNotification(), /config reloaded/);
+	assert.ok(ctx.renderRequests() >= 1, "reload requests a render");
+	const comp2 = ctx.installFooter();
+	assert.ok(comp2);
+	assert.equal(stripAnsi(comp2!.render(30)[0]!), "SHELL-2");
+});
+
+test("/statusline reload clears the pi-status render config cache", { skip: noHooks }, async (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	const fixed = new Date(1700000000000);
+	const oldCfg = { render: { modules: { marker: { source: "literal", text: "AAA" } } } };
+	const newCfg = { render: { modules: { marker: { source: "literal", text: "BBB" } } } };
+	h.writeAgentRender(oldCfg);
+	utimesSync(h.agentRenderPath, fixed, fixed);
+	h.writeAgentConfig({ lines: [{ full: ["marker"] }] });
+	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	assert.equal(stripAnsi(comp!.render(30)[0]!), "AAA");
+	writeJsonFile(h.agentRenderPath, newCfg);
+	utimesSync(h.agentRenderPath, fixed, fixed);
+	assert.equal(
+		statSync(h.agentRenderPath).size,
+		JSON.stringify(newCfg).length + 1,
+		"same byte size so the mtimeMs:size cache key is unchanged",
+	);
+	// cache key unchanged → the cached render config still wins before reload
+	assert.equal(stripAnsi(comp!.render(30)[0]!), "AAA");
+	await h.pi.runCommand("reload", ctx.ctx);
+	assert.equal(stripAnsi(comp!.render(30)[0]!), "BBB");
+});
+
+test("/statusline (no arg) toggles the footer off and back on (re-reading shell config)", { skip: noHooks }, async (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.writeAgentRender({
+		render: {
+			modules: {
+				a: { source: "literal", text: "TOGGLE-OK" },
+				b: { source: "literal", text: "RE-ENABLED" },
+			},
+		},
+	});
+	h.writeAgentConfig({ lines: [{ full: ["a"] }] });
+	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	assert.equal(stripAnsi(comp!.render(30)[0]!), "TOGGLE-OK");
+
+	await h.pi.runCommand("", ctx.ctx);
+	assert.equal(ctx.footerFactory(), null);
+	assert.ok(ctx.lastNotification().includes("statusline disabled (default footer restored)"));
+	ctx.resetRenderRequests();
+	h.pi.emitLifecycle("model_select", {}, ctx.ctx);
+	assert.equal(ctx.renderRequests(), 0, "requestRender cleared while disabled");
+
+	// rewrite shell config; toggling back on must re-read it
+	h.writeAgentConfig({ lines: [{ full: ["b"] }] });
+	await h.pi.runCommand("", ctx.ctx);
+	assert.ok(ctx.lastNotification().includes("statusline enabled"));
+	assert.ok(ctx.footerFactory());
+	const comp2 = ctx.installFooter();
+	assert.ok(comp2);
+	assert.equal(stripAnsi(comp2!.render(30)[0]!), "RE-ENABLED");
+});
+
+test("/statusline (no arg) in non-tui mode goes to the disabled branch and never installs a footer", { skip: noHooks }, async (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx({ mode: "print" });
+	h.start(ctx);
+	assert.equal(ctx.setFooterCalls().length, 0);
+	await h.pi.runCommand("", ctx.ctx);
+	assert.ok(ctx.lastNotification().includes("statusline disabled (default footer restored)"));
+	assert.equal(ctx.footerFactory(), null);
+	await h.pi.runCommand("", ctx.ctx);
+	assert.ok(ctx.lastNotification().includes("statusline disabled (default footer restored)"));
+	assert.equal(ctx.footerFactory(), null);
+	assert.ok(ctx.setFooterCalls().every((arg) => arg === undefined));
+});
+
+test("focus events dim the footer via the pi-status focus state", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.writeAgentRender({
+		render: {
+			modules: { foc: { source: "literal", text: "FOC", color: "blue" } },
+			focus: { enabled: true, dimUnfocused: true, unfocusedColor: "red" },
+		},
+	});
+	h.writeAgentConfig({ lines: [{ full: ["foc"] }] });
+	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	const focusedLine = comp!.render(20)[0]!;
+	assert.ok(focusedLine.includes("\x1b[38;2;122;162;247m"), "blue module color when focused");
+	assert.equal(focusedLine.includes("\x1b[38;2;247;118;142m"), false);
+
+	ctx.resetRenderRequests();
+	h.pi.events.emit("pi-focus:change", { focused: false });
+	assert.ok(ctx.renderRequests() >= 1, "focus change requests a render");
+	const unfocusedLine = comp!.render(20)[0]!;
+	assert.ok(unfocusedLine.includes("\x1b[38;2;247;118;142m"), "dimmed to unfocusedColor when unfocused");
+	assert.equal(unfocusedLine.includes("\x1b[38;2;122;162;247m"), false);
+
+	h.pi.events.emit("pi-focus:change", { focused: true });
+	const backLine = comp!.render(20)[0]!;
+	assert.ok(backLine.includes("\x1b[38;2;122;162;247m"), "blue again after refocus");
+	assert.equal(backLine.includes("\x1b[38;2;247;118;142m"), false);
+});
+
+test("/statusline focus reports focus config + event state", { skip: noHooks }, async (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.writeAgentRender({ render: { focus: { enabled: true } } });
+	h.start(ctx);
+	await h.pi.runCommand("focus", ctx.ctx);
+	assert.match(ctx.lastNotification(), /^statusline focus: focused \| via pi-focus \(waiting for event\)/);
+	h.pi.events.emit("pi-focus:change", { focused: false });
+	await h.pi.runCommand("focus", ctx.ctx);
+	assert.match(ctx.lastNotification(), /^statusline focus: unfocused \| via pi-focus \(event seen\)/);
+	h.pi.events.emit("pi-focus:change", { focused: true });
+	await h.pi.runCommand("focus", ctx.ctx);
+	assert.match(ctx.lastNotification(), /^statusline focus: focused \| via pi-focus \(event seen\)/);
+
+	// focus tracking disabled in the pi-status render config
+	h.writeAgentRender({ render: { focus: { enabled: false } } });
+	await h.pi.runCommand("focus", ctx.ctx);
+	assert.match(ctx.lastNotification(), /^statusline focus: focused \| via pi-focus \(disabled\)/);
+});
+
+test("/statusline-reset clears timing history and requests a render", { skip: noHooks }, async (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.writeAgentRender({
+		render: { modules: { mytps: { source: "tps", format: "tps1", nullText: "0.0tok/s" } } },
+	});
+	h.writeAgentConfig({ lines: [{ full: ["mytps"] }] });
+	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	await measureTurn(h, ctx);
+	const measured = stripAnsi(comp!.render(40)[0]!);
+	assert.match(measured, /\d+\.\dtok\/s/);
+	assert.notEqual(measured, "0.0tok/s");
+	ctx.resetRenderRequests();
+	await h.pi.runCommand("", ctx.ctx, "statusline-reset");
+	assert.ok(ctx.lastNotification().includes("timing history reset"));
+	assert.equal(stripAnsi(comp!.render(40)[0]!), "0.0tok/s");
+	assert.ok(ctx.renderRequests() >= 1, "reset requests a render");
+});
+
+// ─── lifecycle forwarding ────────────────────────────────────────────────────
+test("timing lifecycle chain (before_provider_request → message_start/update/end) yields a measured tps", { skip: noHooks }, async (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.writeAgentRender({
+		render: { modules: { mytps: { source: "tps", format: "tps1", nullText: "0.0tok/s" } } },
+	});
+	h.writeAgentConfig({ lines: [{ full: ["mytps"] }] });
+	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	assert.equal(stripAnsi(comp!.render(40)[0]!), "0.0tok/s");
+	await measureTurn(h, ctx);
+	const measured = stripAnsi(comp!.render(40)[0]!);
+	assert.match(measured, /\d+\.\dtok\/s/);
+	assert.notEqual(measured, "0.0tok/s");
+});
+
+test("agent_start/agent_settled/model_select/thinking_level_select request renders; session_start resets timing; session_shutdown clears requestRender", { skip: noHooks }, async (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.writeAgentRender({
+		render: { modules: { mytps: { source: "tps", format: "tps1", nullText: "0.0tok/s" } } },
+	});
+	h.writeAgentConfig({ lines: [{ full: ["mytps"] }] });
+	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	await measureTurn(h, ctx);
+	assert.notEqual(stripAnsi(comp!.render(40)[0]!), "0.0tok/s");
+
+	for (const event of ["agent_start", "agent_settled", "model_select", "thinking_level_select"]) {
+		ctx.resetRenderRequests();
+		h.pi.emitLifecycle(event, {}, ctx.ctx);
+		assert.ok(ctx.renderRequests() >= 1, `${event} requests a render`);
+	}
+
+	// a fresh session_start resets timing state
+	h.start(ctx);
+	const comp2 = ctx.installFooter();
+	assert.ok(comp2);
+	assert.equal(stripAnsi(comp2!.render(40)[0]!), "0.0tok/s");
+
+	// shutdown clears requestRender; the render-less handlers become harmless no-ops
 	h.shutdown(ctx);
-	assert.equal(h.pi.events.listenerCount(channel), 0);
-	const afterShutdown = h.replyEvents({ requestId: "l2", width: 80, variant: "sidebar" });
-	assert.equal(afterShutdown.length, 0);
-	h.start(ctx);
-	assert.equal(h.pi.events.listenerCount(channel), 1);
-	assert.ok(ctx.installFooter());
-	const restored = h.replyEvents({ requestId: "l3", width: 80, variant: "sidebar" });
-	assert.equal(restored.length, 1);
-	assert.equal(stripAnsi(replyOf(restored[0]!.data).lines![0]!), "ALPHA BETA");
+	ctx.resetRenderRequests();
+	assert.doesNotThrow(() => h.pi.emitLifecycle("model_select", {}, ctx.ctx));
+	assert.equal(ctx.renderRequests(), 0, "requestRender cleared after session_shutdown");
+	assert.doesNotThrow(() => h.pi.emitLifecycle("message_end", { message: {} }, ctx.ctx));
+	assert.doesNotThrow(() => h.pi.emitLifecycle("agent_start", {}, ctx.ctx));
+	assert.doesNotThrow(() => h.pi.emitLifecycle("agent_settled", {}, ctx.ctx));
 });
 
-test("footer dispose and /statusline toggle-off clear the captured footer context", { skip: noHooks }, async (t) => {
+test("pi-status render invalidation (state/focus) triggers the shell's tui.requestRender", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
-	const ctx = h.makeCtx({ projectTrusted: true });
-	h.writeProjectConfig(deterministicBase());
+	const ctx = h.makeCtx();
 	h.start(ctx);
-	const component = ctx.installFooter();
-	assert.ok(component);
-	const before = requestRender(h, "c1", 80, "sidebar");
-	assert.equal(stripAnsi(before.lines![0]!), "ALPHA BETA");
-	// A stale footer's dispose must not clear a newer footer's capture.
-	const newer = ctx.installFooter();
-	assert.ok(newer);
-	component.dispose();
-	const afterStale = requestRender(h, "c2", 80, "sidebar");
-	assert.deepEqual(afterStale.lines, before.lines);
-	newer.dispose();
-	assert.deepEqual(requestRender(h, "c3", 80, "sidebar"), { lines: [] });
-	// Re-install, then toggle off via /statusline (no arg): capture cleared.
-	assert.ok(ctx.installFooter());
-	const active = requestRender(h, "c4", 80, "sidebar");
-	assert.equal(stripAnsi(active.lines![0]!), "ALPHA BETA");
-	await h.pi.runCommand("", ctx.ctx);
-	assert.deepEqual(requestRender(h, "c5", 80, "sidebar"), { lines: [] });
-	assert.ok(ctx.notifications.some((n) => n.message.includes("statusline disabled")));
-	// Toggle back on and re-install the footer; renders resume.
-	await h.pi.runCommand("", ctx.ctx);
-	assert.ok(ctx.installFooter());
-	const resumed = requestRender(h, "c6", 80, "sidebar");
-	assert.equal(stripAnsi(resumed.lines![0]!), "ALPHA BETA");
-	assert.ok(ctx.notifications.some((n) => n.message.includes("statusline enabled")));
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	const rm = getRender();
+	ctx.resetRenderRequests();
+	rm.setRenderState("gen");
+	assert.ok(ctx.renderRequests() >= 1, "setRenderState notifies the shell");
+	rm.setRenderState("idle");
+	ctx.resetRenderRequests();
+	rm.setRenderFocus(false);
+	assert.ok(ctx.renderRequests() >= 1, "setRenderFocus notifies the shell");
+	rm.setRenderFocus(true);
+	comp!.dispose();
+	ctx.resetRenderRequests();
+	rm.setRenderState("gen");
+	assert.equal(ctx.renderRequests(), 0, "unsubscribed after dispose");
+	rm.setRenderState("idle");
+});
+
+test("stale footer dispose does not clear the newer footer's requestRender", { skip: noHooks }, async (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.start(ctx);
+	const first = ctx.installFooter();
+	assert.ok(first);
+	await h.pi.runCommand("reload", ctx.ctx);
+	const second = ctx.installFooter();
+	assert.ok(second);
+	assert.notEqual(first, second);
+	first!.dispose();
+	ctx.resetRenderRequests();
+	h.pi.emitLifecycle("model_select", {}, ctx.ctx);
+	assert.equal(ctx.renderRequests(), 1, "newer footer still receives render requests");
+	h.pi.emitLifecycle("model_select", {}, ctx.ctx);
+	assert.equal(ctx.renderRequests(), 2);
+});
+
+// ─── no render service / no sidebar config ───────────────────────────────────
+test("no pi-statusline:render event service is registered", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	assert.equal(h.pi.events.listenerCount("pi-statusline:render"), 0);
+	assert.deepEqual(h.pi.events.keys().filter((k) => k.startsWith("pi-statusline:render")), []);
+	const ctx = h.makeCtx();
+	h.start(ctx);
+	assert.equal(h.pi.events.listenerCount("pi-statusline:render"), 0);
+	assert.deepEqual(h.pi.events.keys().filter((k) => k.startsWith("pi-statusline:render")), []);
+	const before = h.pi.events.emits.length;
+	assert.doesNotThrow(() => h.pi.events.emit("pi-statusline:render", { requestId: "r1", width: 80, variant: "sidebar" }));
+	const replies = h.pi.events.emits
+		.slice(before)
+		.filter((e) => e.event.startsWith("pi-statusline:render:reply:"));
+	assert.equal(replies.length, 0);
+});
+
+test("deleted render-service / sidebar exports are gone; shell exports remain", { skip: noHooks }, () => {
+	const mod = getModule() as unknown as Record<string, unknown>;
+	for (const removed of [
+		"RENDER_REQUEST_CHANNEL",
+		"renderReplyChannel",
+		"renderFooter",
+		"resolveSidebarConfig",
+		"resolveConfigFromLayers",
+		"SIDEBAR_CONFIG_NAME",
+	]) {
+		assert.equal(removed in mod, false, `${removed} should be gone`);
+	}
+	assert.equal(mod.SHELL_CONFIG_NAME, "pi-statusline.json");
+	assert.equal(typeof mod.resolveShellLines, "function");
+	assert.equal(typeof mod.default, "function");
+});
+
+test("pi-statusline-sidebar.json is never read", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const ctx = h.makeCtx();
+	h.writeAgentRender({ render: { modules: { a: { source: "literal", text: "A-OK" } } } });
+	writeJsonFile(join(h.agentDir, "pi-statusline-sidebar.json"), {
+		lines: [{ full: ["evil"] }],
+		modules: { evil: { source: "literal", text: "EVIL" } },
+	});
+	h.start(ctx);
+	const comp = ctx.installFooter();
+	assert.ok(comp);
+	const lines = comp!.render(60);
+	assert.deepEqual(lines, defaultLines(ctx, 60), "sidebar override file has no effect");
+	assert.equal(lines.join("\n").includes("EVIL"), false);
 });

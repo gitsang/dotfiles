@@ -5,9 +5,15 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { renderSidebarLines } from "./sidebar.ts";
 import type { SidebarHit } from "./sidebar.ts";
-import { StatusStore, defaultStatusStoreDirectory, isProcessAlive } from "./store.ts";
-import type { ProcessStatusRecord } from "./store.ts";
-import { tmuxServerId } from "./tmux.ts";
+import { StatusStore, defaultStatusStoreDirectory, isProcessAlive } from "../pi-status/store.ts";
+import type { ProcessStatusRecord } from "../pi-status/store.ts";
+
+// Module-local copy of pi-status/tmux.ts's tmuxServerId so sidebar-cli stays
+// self-contained (its only pi-status dependency is store.ts).
+function tmuxServerId(tmuxEnvironment: string): string {
+	const match = /^(.*,[1-9]\d*),\d+$/.exec(tmuxEnvironment);
+	return match?.[1] ?? tmuxEnvironment;
+}
 
 export interface CliStream {
 	write(chunk: string): unknown;
