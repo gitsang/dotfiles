@@ -1018,6 +1018,7 @@ function runWatch(
 		stdin,
 		run,
 		serverId,
+		selfPaneId: env.TMUX_PANE,
 		now,
 		reader,
 		renderFrame,
@@ -1032,6 +1033,8 @@ interface WatchLoopContext {
 	stdin: CliStdin;
 	run: TmuxRunner;
 	serverId: string | undefined;
+	/** tmux pane the sidebar itself runs in (for resolving its own session) */
+	selfPaneId: string | undefined;
 	now: () => number;
 	reader: RecordReader;
 	renderFrame: (records: ProcessStatusRecord[]) => RenderedFrame;
@@ -1039,8 +1042,25 @@ interface WatchLoopContext {
 	mouse: boolean;
 }
 
+/** Client names (ttys) attached to `sessionId`, empty when the session is detached. */
+function listSessionClients(run: TmuxRunner, sessionId: string): string[] {
+	const output = invokeTmux(run, [
+		"list-clients",
+		"-t",
+		sessionId,
+		"-F",
+		"#{client_name}",
+	]);
+	const clients: string[] = [];
+	for (const rawLine of output.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (line.length > 0) clients.push(line);
+	}
+	return clients;
+}
+
 async function watchLoop(ctx: WatchLoopContext): Promise<number> {
-	const { options, stdout, stdin, run, serverId, now, reader, renderFrame, collapsed, mouse } = ctx;
+	const { options, stdout, stdin, run, serverId, selfPaneId, now, reader, renderFrame, collapsed, mouse } = ctx;
 	const intervalMs = options.intervalMs;
 	const exitWhenEmptyMs = options.exitWhenEmptySeconds * 1000;
 	let stop = false;
@@ -1105,6 +1125,36 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		}
 		if (hit.serverId !== undefined && hit.serverId !== serverId) return;
 		if (hit.paneId === undefined || hit.paneId.length === 0) return;
+		// With --all-sessions the card may belong to an agent in another tmux
+		// session. select-window/select-pane only act inside the target window's
+		// own session, so they never move the client attached to this sidebar;
+		// a cross-session click must switch the attached client(s) instead.
+		if (selfPaneId !== undefined && selfPaneId.length > 0) {
+			const selfSessionId = invokeTmux(run, [
+				"display-message",
+				"-p",
+				"-t",
+				selfPaneId,
+				"#{session_id}",
+			]);
+			const targetSessionId = invokeTmux(run, [
+				"display-message",
+				"-p",
+				"-t",
+				hit.paneId,
+				"#{session_id}",
+			]);
+			if (selfSessionId.length > 0 && targetSessionId.length > 0 && targetSessionId !== selfSessionId) {
+				const clients = listSessionClients(run, selfSessionId);
+				if (clients.length > 0) {
+					for (const client of clients) {
+						// `-t <pane>` switches session, current window, and active pane.
+						invokeTmux(run, ["switch-client", "-c", client, "-t", hit.paneId]);
+					}
+					return;
+				}
+			}
+		}
 		if (hit.windowId !== undefined && hit.windowId.length > 0) {
 			invokeTmux(run, ["select-window", "-t", hit.windowId]);
 		}

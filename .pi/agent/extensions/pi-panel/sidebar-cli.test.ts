@@ -1724,6 +1724,72 @@ test("watch loop click jumps to the hit window then pane in order", { timeout: 5
 	);
 });
 
+test("watch loop cross-session click switches attached clients to the target pane", { timeout: 5000 }, async () => {
+	const responder = (args: string[]): string => {
+		const command = args[0] ?? "";
+		if (command === "display-message") {
+			if (args[4] === "#{pane_width}") return "80";
+			if (args[4] === "#{window_id}") return "@3";
+			if (args[4] === "#{session_id}") {
+				if (args[3] === "%5") return "$2\n";
+				if (args[3] === "%2") return "$1\n";
+			}
+			return "";
+		}
+		if (command === "list-clients") return "/dev/pts/1\n/dev/pts/2\n";
+		return "";
+	};
+	await withClickLoop(
+		CLICK_RECORD,
+		{ env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, responder },
+		async (harness) => {
+			harness.stdin.emit("\x1b[<0;5;3M"); // y=3 → row 2: project header hit (pane %5, session $2)
+			assert.deepEqual(harness.selectCalls(), []);
+			assert.deepEqual(
+				harness.fake.calls.filter((call) => call[0] === "switch-client"),
+				[
+					["switch-client", "-c", "/dev/pts/1", "-t", "%5"],
+					["switch-client", "-c", "/dev/pts/2", "-t", "%5"],
+				],
+			);
+			assert.deepEqual(
+				harness.fake.calls.find((call) => call[0] === "list-clients"),
+				["list-clients", "-t", "$1", "-F", "#{client_name}"],
+			);
+			assert.equal(await harness.finish(), 0);
+		},
+	);
+});
+
+test("watch loop same-session and detached-session clicks fall back to select-window/select-pane", { timeout: 5000 }, async () => {
+	for (const [targetSession, clients] of [["$1", ""], ["$2", ""]] as const) {
+		const responder = (args: string[]): string => {
+			const command = args[0] ?? "";
+			if (command === "display-message") {
+				if (args[4] === "#{pane_width}") return "80";
+				if (args[4] === "#{window_id}") return "@3";
+				if (args[4] === "#{session_id}") return args[3] === "%2" ? "$1\n" : `${targetSession}\n`;
+				return "";
+			}
+			if (command === "list-clients") return clients;
+			return "";
+		};
+		await withClickLoop(
+			CLICK_RECORD,
+			{ env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, responder },
+			async (harness) => {
+				harness.stdin.emit("\x1b[<0;5;3M");
+				assert.deepEqual(harness.selectCalls(), [
+					["select-window", "-t", "@7"],
+					["select-pane", "-t", "%5"],
+				]);
+				assert.equal(harness.fake.calls.some((call) => call[0] === "switch-client"), false);
+				assert.equal(await harness.finish(), 0);
+			},
+		);
+	}
+});
+
 test("watch loop click on subagent rows jumps to the parent agent pane", { timeout: 5000 }, async () => {
 	const record = liveRecord({
 		title: "with subagent",
