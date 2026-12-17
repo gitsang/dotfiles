@@ -7,10 +7,11 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import test from "node:test";
+import test, { after, afterEach, before } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { TmuxSidebar } from "./pane.ts";
@@ -25,9 +26,106 @@ const baseConfig: TmuxSidebarConfig = {
 	enabled: true,
 	width: 34,
 	allSessions: true,
-	allWindows: true,
 	exitWhenEmptySeconds: 600,
 };
+
+// Test isolation: no test in this file outside the opt-in e2e block may reach the real tmux
+// binary or the live tmux server. (1) process.env loses TMUX/TMUX_PANE and gets a private
+// TMUX_TMPDIR for the whole file, (2) in-process callers must inject a runner — `refuseTmux`
+// records the argv and throws so a missing injection fails the test, (3) child CLI processes
+// get a PATH holding only a recording `tmux` shim that exits 127.
+const tmuxAttempts: string[][] = [];
+
+const refuseTmux = (args: string[]): string => {
+	tmuxAttempts.push(args.slice());
+	throw new Error(`refusing to run tmux: ${args.join(" ")}`);
+};
+
+let guardRoot = "";
+
+const savedTmuxEnv: {
+	TMUX: string | undefined;
+	TMUX_PANE: string | undefined;
+	TMUX_TMPDIR: string | undefined;
+} = {
+	TMUX: process.env.TMUX,
+	TMUX_PANE: process.env.TMUX_PANE,
+	TMUX_TMPDIR: process.env.TMUX_TMPDIR,
+};
+
+function restoreEnvVar(
+	name: "TMUX" | "TMUX_PANE" | "TMUX_TMPDIR",
+	value: string | undefined,
+): void {
+	if (value === undefined) delete process.env[name];
+	else process.env[name] = value;
+}
+
+before(() => {
+	guardRoot = mkdtempSync(join(tmpdir(), "pi-status-guard-"));
+	mkdirSync(join(guardRoot, "tmux-tmp"), { recursive: true });
+	delete process.env.TMUX;
+	delete process.env.TMUX_PANE;
+	process.env.TMUX_TMPDIR = join(guardRoot, "tmux-tmp");
+});
+
+after(() => {
+	restoreEnvVar("TMUX", savedTmuxEnv.TMUX);
+	restoreEnvVar("TMUX_PANE", savedTmuxEnv.TMUX_PANE);
+	restoreEnvVar("TMUX_TMPDIR", savedTmuxEnv.TMUX_TMPDIR);
+	rmSync(guardRoot, { recursive: true, force: true });
+});
+
+afterEach(() => {
+	assert.deepEqual(tmuxAttempts.splice(0), [], "a test reached the default tmux runner");
+});
+
+interface TmuxGuard {
+	socketDir: string;
+	env: (extra?: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
+	attempts: () => string[];
+	logPath: string;
+}
+
+// Child-process guard: a private bin dir holding the only `tmux` a guarded child can
+// resolve (a shim logging its argv and exiting 127) plus a private empty TMUX_TMPDIR.
+// PATH is the shim dir alone, so a child cannot resolve the real tmux even if it shells
+// out to it; anything else it tries to exec fails loudly with ENOENT instead.
+function tmuxGuard(t: TestContext, base: NodeJS.ProcessEnv = process.env): TmuxGuard {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-childguard-"));
+	const binDir = join(root, "bin");
+	const socketDir = join(root, "tmux-tmp");
+	const logPath = join(root, "tmux-attempts.log");
+	mkdirSync(binDir, { recursive: true });
+	mkdirSync(socketDir, { recursive: true });
+	writeFileSync(logPath, "", "utf8");
+	const script = [
+		"#!/bin/sh",
+		"if [ -n \"$PI_STATUS_TMUX_LOG\" ]; then printf '%s\\n' \"$*\" >> \"$PI_STATUS_TMUX_LOG\"; fi",
+		"exit 127",
+		"",
+	].join("\n");
+	writeFileSync(join(binDir, "tmux"), script, { mode: 0o755 });
+	t.after(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+	const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
+		const result: NodeJS.ProcessEnv = {
+			...base,
+			PATH: binDir,
+			TMUX_TMPDIR: socketDir,
+			PI_STATUS_TMUX_LOG: logPath,
+		};
+		delete result.TMUX;
+		delete result.TMUX_PANE;
+		return { ...result, ...extra };
+	};
+	const attempts = (): string[] => {
+		const raw = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+		return raw.split("\n").filter((line) => line.length > 0);
+	};
+	return { socketDir, env, attempts, logPath };
+}
 
 const listFormat = "#{pane_id}\t#{@pi_sidebar}";
 
@@ -68,15 +166,16 @@ function makeSidebar(
 	runner: FakeRunner,
 	options: TmuxSidebarOptions & { config?: Partial<TmuxSidebarConfig>; env?: NodeJS.ProcessEnv } = {},
 ): TmuxSidebar | null {
-	const { config, env, ...rest } = options;
+	const { config, env, run: callerRun, ...rest } = options;
+	assert.equal(callerRun, undefined, "pass the runner as the FakeRunner argument, never in options");
 	return TmuxSidebar.create(
 		{ ...baseConfig, ...config },
 		{
-			environment: env ?? environment,
 			storeDir: "/tmp/store",
 			entryScript: "/tmp/sidebar-cli.ts",
-			run: runner.run,
 			...rest,
+			environment: env ?? environment,
+			run: runner.run,
 		},
 	);
 }
@@ -640,6 +739,23 @@ test("ensure reuses an existing sidebar pane in the TMUX_PANE window without spl
 	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 0);
 });
 
+function flagCount(tokens: string[], flag: string): number {
+	return tokens.filter((token) => token === flag).length;
+}
+
+const exec = process.execPath;
+
+function ensureAllPayload(
+	config: Partial<TmuxSidebarConfig> = {},
+	options: { storeDir?: string } = {},
+): string {
+	const storeDir = "storeDir" in options ? options.storeDir : "/tmp/store";
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner, { config, storeDir });
+	sidebar.ensureAll();
+	return runShellCommand(runner.calls);
+}
+
 test("ensureAll spawns the daemon with run-shell -b and the exact ensured command", () => {
 	const runner = fakeRun(defaultResponder());
 	const sidebar = ensureSidebar(runner);
@@ -649,99 +765,97 @@ test("ensureAll spawns the daemon with run-shell -b and the exact ensured comman
 		[
 			"run-shell",
 			"-b",
-			`${process.execPath} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --exit-when-empty 600`,
+			`${exec} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --all-sessions --exit-when-empty 600`,
 		],
 	]);
 });
 
-test("ensureAll passes --session instead of --all-windows when allSessions is false", () => {
+test("ensureAll always passes --all-windows and forwards --session for display scope when allSessions is false", () => {
 	const runner = fakeRun(defaultResponder());
 	const sidebar = ensureSidebar(runner, { config: { allSessions: false } });
 	sidebar.ensureAll();
 	const expected =
-		`${process.execPath} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --session --exit-when-empty 600`;
-	const payload = `TMUX_PANE=%1 ${expected}`;
+		`${exec} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --session --exit-when-empty 600`;
 	assert.deepEqual(runner.calls, [
 		["display-message", "-p", "-t", "%1", "#{window_id}"],
-		["run-shell", "-b", payload],
+		["run-shell", "-b", expected],
 	]);
 	const command = runShellCommand(runner.calls);
-	assert.equal(command, payload);
+	assert.equal(command, expected);
+	assert.equal(command.includes("TMUX_PANE"), false, command);
 	const tokens = command.split(" ");
-	assert.equal(tokens[0], "TMUX_PANE=%1");
-	const flagTokens = tokens.slice(1);
-	assert.equal(flagTokens.includes("--all-windows"), false);
-	assert.equal(flagTokens.includes("--all-sessions"), false);
-	assert.equal(flagTokens.includes("--session"), true);
+	// Window scope is always --all-windows; --session only carries display scope.
+	assert.equal(flagCount(tokens, "--all-windows"), 1, command);
+	assert.equal(flagCount(tokens, "--session"), 1, command);
+	assert.equal(tokens.includes("--all-sessions"), false, command);
+	assert.deepEqual(
+		{ allSessions: flagCount(tokens, "--all-sessions"), session: flagCount(tokens, "--session") },
+		{ allSessions: 0, session: 1 },
+	);
 	// Bare flags are SAFE_TOKENs and must never be shell-quoted.
-	assert.equal(flagTokens.filter((token) => token.includes("session") || token.includes("windows")).length, 1);
+	assert.equal(
+		tokens.filter((token) => token.includes("session") || token.includes("windows")).length,
+		2,
+		command,
+	);
 	// --session is a bare flag: the next token is another flag, never its value.
-	assert.equal(flagTokens[flagTokens.indexOf("--session") + 1], "--exit-when-empty");
+	assert.equal(tokens[tokens.indexOf("--session") + 1], "--exit-when-empty");
 });
 
-test("ensureAll exports TMUX_PANE for the spawned shell in session mode only", () => {
-	const runner = fakeRun(
-		defaultResponder({ "display-message": "@0\n", "list-panes": "" }),
-	);
+test("ensureAll never exports TMUX_PANE, even when allSessions is false", () => {
+	const runner = fakeRun(defaultResponder({ "display-message": "@0\n", "list-panes": "" }));
 	const sidebar = ensureSidebar(runner, {
 		env: { ...environment, TMUX_PANE: "%2" },
 		config: { allSessions: false },
 	});
 	sidebar.ensureAll();
-	const shells = runShellCalls(runner.calls);
-	assert.equal(shells.length, 1);
-	const shell = shells[0] ?? [];
-	assert.equal(shell.length, 3);
-	assert.equal(shell[1], "-b");
-	assert.equal(shell.includes("-t"), false);
-	const payload = shell[2] ?? "";
-	// The exported pane target is TMUX_PANE, never the resolved window id.
+	const payload = runShellCommand(runner.calls);
 	assert.equal(
 		payload,
-		`TMUX_PANE=%2 ${process.execPath} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --session --exit-when-empty 600`,
+		`${exec} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --session --exit-when-empty 600`,
 	);
+	// Neither the resolved window id nor a pane target reaches the daemon command.
 	assert.equal(payload.includes("@0"), false, payload);
+	assert.equal(payload.includes("%2"), false, payload);
+	assert.equal(payload.includes("TMUX_PANE="), false, payload);
 
-	const defaultRunner = fakeRun(defaultResponder());
-	const defaultSidebar = ensureSidebar(defaultRunner);
-	defaultSidebar.ensureAll();
-	const defaultShell = runShellCalls(defaultRunner.calls)[0] ?? [];
-	assert.equal(defaultShell.length, 3);
-	assert.equal(
-		defaultShell[2],
-		`${process.execPath} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --exit-when-empty 600`,
-	);
-	assert.equal((defaultShell[2] ?? "").includes("TMUX_PANE="), false);
+	const defaultPayload = ensureAllPayload();
+	assert.equal(defaultPayload.includes("TMUX_PANE="), false, defaultPayload);
+
+	// A hostile or odd TMUX_PANE never leaks into the payload either.
+	const weirdRunner = fakeRun(defaultResponder());
+	const weird = ensureSidebar(weirdRunner, {
+		env: { ...environment, TMUX_PANE: "%1 x" },
+		config: { allSessions: false },
+	});
+	weird.ensureAll();
+	const weirdPayload = runShellCommand(weirdRunner.calls);
+	assert.equal(weirdPayload.includes("TMUX_PANE"), false, weirdPayload);
+	assert.equal(weirdPayload.includes("%1 x"), false, weirdPayload);
+	assert.equal(weirdPayload, payload);
 });
 
-test("ensureAll passes --all-windows and never --session when allSessions is true", () => {
-	const runner = fakeRun(defaultResponder());
-	const sidebar = ensureSidebar(runner);
-	sidebar.ensureAll();
-	const tokens = runShellCommand(runner.calls).split(" ");
-	assert.equal(tokens.includes("--all-windows"), true);
-	assert.equal(tokens.includes("--session"), false);
-	assert.equal(tokens.includes("--all-sessions"), false);
+test("ensureAll passes --all-windows and --all-sessions when allSessions is true", () => {
+	const command = ensureAllPayload();
+	const tokens = command.split(" ");
+	assert.equal(flagCount(tokens, "--all-windows"), 1, command);
+	assert.equal(flagCount(tokens, "--all-sessions"), 1, command);
+	assert.equal(tokens.includes("--session"), false, command);
+	assert.equal(command.includes("TMUX_PANE"), false, command);
 });
 
 test("ensureAll passes width verbatim", () => {
-	const runner = fakeRun(defaultResponder());
-	const sidebar = ensureSidebar(runner, { config: { width: 42 } });
-	sidebar.ensureAll();
-	const command = runShellCommand(runner.calls);
+	const command = ensureAllPayload({ width: 42 });
 	assert.equal(command.includes("--width 42"), true);
 	assert.equal(
 		command,
-		`${process.execPath} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 42 --all-windows --exit-when-empty 600`,
+		`${exec} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 42 --all-windows --all-sessions --exit-when-empty 600`,
 	);
 });
 
 test("ensureAll clamps a non-positive exitWhenEmptySeconds to 0 and never omits the flag", () => {
 	for (const exitWhenEmptySeconds of [0, -5]) {
-		const runner = fakeRun(defaultResponder());
-		const sidebar = ensureSidebar(runner, { config: { exitWhenEmptySeconds } });
-		sidebar.ensureAll();
-		const command = runShellCommand(runner.calls);
+		const command = ensureAllPayload({ exitWhenEmptySeconds });
 		assert.equal(
 			command.endsWith(" --exit-when-empty 0"),
 			true,
@@ -758,13 +872,10 @@ test("ensureAll clamps a non-positive exitWhenEmptySeconds to 0 and never omits 
 });
 
 test("ensureAll omits --store when storeDir is undefined", () => {
-	const runner = fakeRun(defaultResponder());
-	const sidebar = ensureSidebar(runner, { storeDir: undefined });
-	sidebar.ensureAll();
-	const command = runShellCommand(runner.calls);
+	const command = ensureAllPayload({}, { storeDir: undefined });
 	assert.equal(
 		command,
-		`${process.execPath} /tmp/sidebar-cli.ts ensure-all --width 34 --all-windows --exit-when-empty 600`,
+		`${exec} /tmp/sidebar-cli.ts ensure-all --width 34 --all-windows --all-sessions --exit-when-empty 600`,
 	);
 	assert.equal(command.includes("--store"), false);
 });
@@ -779,7 +890,7 @@ test("ensureAll shell-quotes node, script and store paths", () => {
 	sidebar.ensureAll();
 	assert.equal(
 		runShellCommand(runner.calls),
-		"'/opt/my node/bin/node' '/tmp/my dir/sidebar-cli.ts' ensure-all --store '/tmp/store dir' --width 34 --all-windows --exit-when-empty 600",
+		"'/opt/my node/bin/node' '/tmp/my dir/sidebar-cli.ts' ensure-all --store '/tmp/store dir' --width 34 --all-windows --all-sessions --exit-when-empty 600",
 	);
 
 	const apostropheRunner = fakeRun(defaultResponder());
@@ -790,7 +901,7 @@ test("ensureAll shell-quotes node, script and store paths", () => {
 	apostrophe.ensureAll();
 	assert.equal(
 		runShellCommand(apostropheRunner.calls),
-		`${process.execPath} '/tmp/it'\\''s dir/sidebar-cli.ts' ensure-all --store '/tmp/it'\\''s dir' --width 34 --all-windows --exit-when-empty 600`,
+		`${exec} '/tmp/it'\\''s dir/sidebar-cli.ts' ensure-all --store '/tmp/it'\\''s dir' --width 34 --all-windows --all-sessions --exit-when-empty 600`,
 	);
 
 	const sessionRunner = fakeRun(defaultResponder());
@@ -800,23 +911,23 @@ test("ensureAll shell-quotes node, script and store paths", () => {
 		config: { allSessions: false },
 	});
 	session.ensureAll();
+	const sessionPayload = runShellCommand(sessionRunner.calls);
+	// --all-windows and --session are bare flags and must never be shell-quoted.
 	assert.equal(
-		runShellCommand(sessionRunner.calls),
-		`TMUX_PANE=%1 ${process.execPath} '/tmp/my dir/sidebar-cli.ts' ensure-all --store '/tmp/store dir' --width 34 --session --exit-when-empty 600`,
+		sessionPayload,
+		`${exec} '/tmp/my dir/sidebar-cli.ts' ensure-all --store '/tmp/store dir' --width 34 --all-windows --session --exit-when-empty 600`,
 	);
 
-	// A hostile or odd TMUX_PANE is shell-quoted too.
+	// A hostile or odd TMUX_PANE never reaches the payload, so the command is identical.
 	const weirdPaneRunner = fakeRun(defaultResponder());
 	const weirdPane = ensureSidebar(weirdPaneRunner, {
 		env: { ...environment, TMUX_PANE: "%1 x" },
 		config: { allSessions: false },
 	});
 	weirdPane.ensureAll();
-	const weirdPayload = runShellCommand(weirdPaneRunner.calls);
-	assert.equal(weirdPayload.startsWith("TMUX_PANE='%1 x' "), true, weirdPayload);
 	assert.equal(
-		weirdPayload.slice("TMUX_PANE='%1 x' ".length),
-		`${process.execPath} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --session --exit-when-empty 600`,
+		runShellCommand(weirdPaneRunner.calls),
+		`${exec} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --session --exit-when-empty 600`,
 	);
 });
 
@@ -831,11 +942,11 @@ test("ensureAll defaults to the absolute process.execPath and the sidebar-cli.ts
 	sidebar.ensureAll();
 	const command = runShellCommand(runner.calls);
 	const expectedScript = join(dirname(fileURLToPath(import.meta.url)), "sidebar-cli.ts");
-	assert.equal(isAbsolute(process.execPath), true);
-	assert.equal(command.startsWith(`${process.execPath} `), true);
+	assert.equal(isAbsolute(exec), true);
+	assert.equal(command.startsWith(`${exec} `), true);
 	assert.equal(
 		command,
-		`${process.execPath} ${expectedScript} ensure-all --store /tmp/store --width 34 --all-windows --exit-when-empty 600`,
+		`${exec} ${expectedScript} ensure-all --store /tmp/store --width 34 --all-windows --all-sessions --exit-when-empty 600`,
 	);
 	// Never falls back to the bare `node` name that tmux's PATH may not resolve.
 	assert.equal(command.startsWith("node "), false);
@@ -867,7 +978,7 @@ test("ensureAll is safe to call twice and re-spawns identically", () => {
 	assert.deepEqual(shells[0], [
 		"run-shell",
 		"-b",
-		`${process.execPath} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --exit-when-empty 600`,
+		`${exec} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --all-sessions --exit-when-empty 600`,
 	]);
 	// The daemon singleton lock lives in the CLI, not in this instance.
 	assert.equal(runner.calls.filter((args) => args[0] === "display-message").length, 1);
@@ -910,6 +1021,296 @@ test("ensureAll cannot run when create returns null (disabled or outside tmux)",
 	assert.equal(runShellCalls(noTmuxRunner.calls).length, 0);
 });
 
+function assertNoPaneMutation(calls: string[][]): void {
+	for (const args of calls) {
+		assert.equal(args[0] === "split-window", false, `unexpected split-window: ${args.join(" ")}`);
+		assert.equal(args[0] === "set-option", false, `unexpected set-option: ${args.join(" ")}`);
+		assert.equal(args[0] === "kill-pane", false, `unexpected kill-pane: ${args.join(" ")}`);
+	}
+}
+
+test("closeAll runs close-all through run-shell -b with the exact argv", () => {
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner);
+	sidebar.closeAll();
+	assert.deepEqual(runner.calls, [
+		["display-message", "-p", "-t", "%1", "#{window_id}"],
+		["run-shell", "-b", `${exec} /tmp/sidebar-cli.ts close-all --store /tmp/store`],
+	]);
+	assert.equal(runner.calls.length, 2);
+	assert.equal(
+		runner.calls.filter((args) => args[0] === "list-panes" || args[0] === "kill-pane").length,
+		0,
+	);
+	assertNoPaneMutation(runner.calls);
+	assert.equal(sidebar.paneId, undefined);
+});
+
+test("closeAll omits --store when storeDir is undefined", () => {
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner, { storeDir: undefined });
+	sidebar.closeAll();
+	assert.equal(
+		runShellCommand(runner.calls),
+		`${exec} /tmp/sidebar-cli.ts close-all`,
+	);
+	assert.equal(runShellCommand(runner.calls).includes("--store"), false);
+});
+
+test("closeAll shell-quotes node, script and store paths", () => {
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner, {
+		entryScript: "/tmp/my dir/sidebar-cli.ts",
+		storeDir: "/tmp/store dir",
+		nodePath: "/opt/my node/bin/node",
+	});
+	sidebar.closeAll();
+	assert.equal(
+		runShellCommand(runner.calls),
+		"'/opt/my node/bin/node' '/tmp/my dir/sidebar-cli.ts' close-all --store '/tmp/store dir'",
+	);
+
+	const apostropheRunner = fakeRun(defaultResponder());
+	const apostrophe = ensureSidebar(apostropheRunner, {
+		entryScript: "/tmp/it's dir/sidebar-cli.ts",
+		storeDir: "/tmp/it's dir",
+	});
+	apostrophe.closeAll();
+	assert.equal(
+		runShellCommand(apostropheRunner.calls),
+		`${exec} '/tmp/it'\\''s dir/sidebar-cli.ts' close-all --store '/tmp/it'\\''s dir'`,
+	);
+});
+
+test("closeAll leaves paneId untouched", () => {
+	const liveRunner = fakeRun(defaultResponder({ "list-panes": "%9\t1\n" }));
+	const live = ensureSidebar(liveRunner);
+	assert.equal(live.ensure(), "%9");
+	live.closeAll();
+	assert.equal(live.paneId, "%9");
+
+	const freshRunner = fakeRun(defaultResponder());
+	const fresh = ensureSidebar(freshRunner);
+	assert.equal(fresh.paneId, undefined);
+	fresh.closeAll();
+	assert.equal(fresh.paneId, undefined);
+});
+
+test("closeAll swallows a throwing runner without throwing", () => {
+	const runner = fakeRun((args) => {
+		if (args[0] === "display-message") return "@3\n";
+		if (args[0] === "run-shell") throw new Error("tmux exploded");
+		return "";
+	});
+	const sidebar = ensureSidebar(runner);
+	assert.doesNotThrow(() => sidebar.closeAll());
+	assert.equal(runShellCalls(runner.calls).length, 1);
+});
+
+test("closeAll is safe to call twice and re-sends the identical payload", () => {
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner);
+	sidebar.closeAll();
+	sidebar.closeAll();
+	const shells = runShellCalls(runner.calls);
+	assert.equal(shells.length, 2);
+	assert.deepEqual(shells[0], shells[1]);
+	assert.deepEqual(shells[0], [
+		"run-shell",
+		"-b",
+		`${exec} /tmp/sidebar-cli.ts close-all --store /tmp/store`,
+	]);
+	assert.equal(runner.calls.filter((args) => args[0] === "display-message").length, 1);
+	assert.equal(runner.calls.length, 3);
+});
+
+function reloadAllPayload(
+	config: Partial<TmuxSidebarConfig> = {},
+	options: { storeDir?: string; nodePath?: string; entryScript?: string } = {},
+): string {
+	const storeDir = "storeDir" in options ? options.storeDir : "/tmp/store";
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner, { storeDir, config, ...options });
+	sidebar.reloadAll();
+	return runShellCommand(runner.calls);
+}
+
+test("reloadAll runs reload-all through run-shell -b with the exact argv", () => {
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner);
+	sidebar.reloadAll();
+	assert.deepEqual(runner.calls, [
+		["display-message", "-p", "-t", "%1", "#{window_id}"],
+		[
+			"run-shell",
+			"-b",
+			`${exec} /tmp/sidebar-cli.ts reload-all --store /tmp/store --width 34 --all-windows --all-sessions --exit-when-empty 600`,
+		],
+	]);
+	assert.equal(runner.calls.length, 2);
+	// No list-panes/kill-pane here: the CLI performs the close step itself.
+	assert.equal(
+		runner.calls.filter((args) => args[0] === "list-panes" || args[0] === "kill-pane").length,
+		0,
+	);
+	assertNoPaneMutation(runner.calls);
+	assert.equal(sidebar.paneId, undefined);
+});
+
+test("reloadAll forwards --session for display scope while keeping --all-windows", () => {
+	const command = reloadAllPayload({ allSessions: false });
+	assert.equal(
+		command,
+		`${exec} /tmp/sidebar-cli.ts reload-all --store /tmp/store --width 34 --all-windows --session --exit-when-empty 600`,
+	);
+	const tokens = command.split(" ");
+	assert.equal(flagCount(tokens, "--all-windows"), 1, command);
+	assert.equal(flagCount(tokens, "--session"), 1, command);
+	assert.equal(tokens.includes("--all-sessions"), false, command);
+	assert.equal(command.includes("TMUX_PANE"), false, command);
+	assert.equal(tokens[tokens.indexOf("--session") + 1], "--exit-when-empty");
+});
+
+test("reloadAll passes width verbatim", () => {
+	const command = reloadAllPayload({ width: 42 });
+	assert.equal(command.includes("--width 42"), true);
+	assert.equal(
+		command,
+		`${exec} /tmp/sidebar-cli.ts reload-all --store /tmp/store --width 42 --all-windows --all-sessions --exit-when-empty 600`,
+	);
+});
+
+test("reloadAll clamps a non-positive exitWhenEmptySeconds to 0 and never omits the flag", () => {
+	for (const exitWhenEmptySeconds of [0, -5]) {
+		const command = reloadAllPayload({ exitWhenEmptySeconds });
+		assert.equal(
+			command.endsWith(" --exit-when-empty 0"),
+			true,
+			`exitWhenEmptySeconds=${exitWhenEmptySeconds}: ${command}`,
+		);
+		const tokens = command.split(" ");
+		assert.equal(tokens.includes("-5"), false);
+		assert.equal(
+			tokens[tokens.indexOf("--exit-when-empty") + 1],
+			"0",
+			`exitWhenEmptySeconds=${exitWhenEmptySeconds}`,
+		);
+	}
+});
+
+test("reloadAll omits --store when storeDir is undefined", () => {
+	const command = reloadAllPayload({}, { storeDir: undefined });
+	assert.equal(
+		command,
+		`${exec} /tmp/sidebar-cli.ts reload-all --width 34 --all-windows --all-sessions --exit-when-empty 600`,
+	);
+	assert.equal(command.includes("--store"), false);
+});
+
+test("reloadAll shell-quotes node, script and store paths", () => {
+	assert.equal(
+		reloadAllPayload({}, {
+			entryScript: "/tmp/my dir/sidebar-cli.ts",
+			storeDir: "/tmp/store dir",
+			nodePath: "/opt/my node/bin/node",
+		}),
+		"'/opt/my node/bin/node' '/tmp/my dir/sidebar-cli.ts' reload-all --store '/tmp/store dir' --width 34 --all-windows --all-sessions --exit-when-empty 600",
+	);
+	assert.equal(
+		reloadAllPayload({ allSessions: false }, {
+			entryScript: "/tmp/it's dir/sidebar-cli.ts",
+			storeDir: "/tmp/it's dir",
+		}),
+		`${exec} '/tmp/it'\\''s dir/sidebar-cli.ts' reload-all --store '/tmp/it'\\''s dir' --width 34 --all-windows --session --exit-when-empty 600`,
+	);
+});
+
+test("reloadAll leaves paneId untouched and swallows a throwing runner", () => {
+	const liveRunner = fakeRun(defaultResponder({ "list-panes": "%9\t1\n" }));
+	const live = ensureSidebar(liveRunner);
+	assert.equal(live.ensure(), "%9");
+	live.reloadAll();
+	assert.equal(live.paneId, "%9");
+
+	const throwingRunner = fakeRun((args) => {
+		if (args[0] === "display-message") return "@3\n";
+		if (args[0] === "run-shell") throw new Error("tmux exploded");
+		return "";
+	});
+	const throwing = ensureSidebar(throwingRunner);
+	assert.doesNotThrow(() => throwing.reloadAll());
+	assert.equal(runShellCalls(throwingRunner.calls).length, 1);
+});
+
+const anyPaneFormat = "#{pane_id}\t#{@pi_sidebar}";
+
+function hasAnyPaneWith(listing: string): boolean {
+	const runner = fakeRun(defaultResponder({ "list-panes": listing }));
+	const sidebar = ensureSidebar(runner);
+	const result = sidebar.hasAnyPane();
+	assertNoPaneMutation(runner.calls);
+	return result;
+}
+
+test("hasAnyPane lists every pane on the server with the exact argv", () => {
+	const runner = fakeRun(defaultResponder({ "list-panes": "%2\t0\n%7\t1\n" }));
+	const sidebar = ensureSidebar(runner);
+	assert.equal(sidebar.hasAnyPane(), true);
+	assert.deepEqual(runner.calls, [
+		["display-message", "-p", "-t", "%1", "#{window_id}"],
+		["list-panes", "-a", "-F", anyPaneFormat],
+	]);
+	assert.equal(runner.calls.length, 2);
+	// Server-wide query: never targeted at the current window.
+	assert.equal(runner.calls[1]?.includes("-t"), false);
+});
+
+test("hasAnyPane is true only when some pane carries @pi_sidebar=1", () => {
+	assert.equal(hasAnyPaneWith("%2\t0\n%7\t1\n"), true);
+	assert.equal(hasAnyPaneWith("%2\t0\n%3\t0\n"), false);
+	assert.equal(hasAnyPaneWith("%7\t1\n"), true);
+	assert.equal(hasAnyPaneWith(""), false);
+});
+
+test("hasAnyPane parses list-panes variants (literal backslash-t, spaces, CRLF, junk lines)", () => {
+	for (const listing of ["%7\\t1\n", "%7 1\r\n", "\n%7\t1\n\n", "garbage\n%7\t1\textra\n"]) {
+		assert.equal(hasAnyPaneWith(listing), true, `listing: ${JSON.stringify(listing)}`);
+	}
+	for (const listing of ["garbage\n%7\n%8\t0\n", "garbage only\n", "   \n\t\n"]) {
+		assert.equal(hasAnyPaneWith(listing), false, `listing: ${JSON.stringify(listing)}`);
+	}
+});
+
+test("hasAnyPane returns false and never throws when list-panes fails or the runner throws", () => {
+	const failingRunner = fakeRun(defaultResponder({ "list-panes": "" }));
+	const failing = ensureSidebar(failingRunner);
+	assert.equal(failing.hasAnyPane(), false);
+
+	const throwingRunner = fakeRun((args) => {
+		if (args[0] === "display-message") return "@3\n";
+		if (args[0] === "list-panes") throw new Error("tmux exploded");
+		return "";
+	});
+	const throwing = ensureSidebar(throwingRunner);
+	assert.equal(throwing.hasAnyPane(), false);
+	assert.equal(throwingRunner.calls.filter((args) => args[0] === "list-panes").length, 1);
+});
+
+test("hasAnyPane never splits a window and never mutates paneId", () => {
+	const runner = fakeRun((args) => {
+		if (args[0] === "display-message") return "@3\n";
+		if (args[0] === "list-panes") return args[1] === "-a" ? "" : "%9\t1\n";
+		return "";
+	});
+	const sidebar = ensureSidebar(runner);
+	assert.equal(sidebar.ensure(), "%9");
+	assert.equal(sidebar.paneId, "%9");
+	assert.equal(sidebar.hasAnyPane(), false);
+	assert.equal(sidebar.paneId, "%9");
+	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 0);
+	assertNoPaneMutation(runner.calls);
+});
+
 function shellWords(command: string): string[] {
 	const words: string[] = [];
 	let current = "";
@@ -948,29 +1349,33 @@ function shellWords(command: string): string[] {
 	return words;
 }
 
-test("ensureAll emits argv that sidebar-cli.ts ensure-all accepts", (t) => {
+interface CliWorkspace {
+	scriptPath: string;
+	storeDir: string;
+	guard: TmuxGuard;
+	runCli: (words: string[]) => { status: number | null; stdout: string; stderr: string };
+}
+
+function cliWorkspace(t: TestContext): CliWorkspace | null {
 	const scriptPath = join(dirname(fileURLToPath(import.meta.url)), "sidebar-cli.ts");
 	if (!existsSync(scriptPath)) {
 		t.skip("sidebar-cli.ts is not present next to pane.ts");
-		return;
+		return null;
 	}
 	const workDir = mkdtempSync(join(tmpdir(), "pi-status-argv-"));
 	const storeDir = join(workDir, "store");
-	const emptyTmuxTmp = join(workDir, "tmux-tmp");
 	mkdirSync(storeDir, { recursive: true });
-	mkdirSync(emptyTmuxTmp, { recursive: true });
 	t.after(() => {
 		rmSync(workDir, { recursive: true, force: true });
 	});
-	// An empty TMUX_TMPDIR with no TMUX guarantees the CLI can never reach a real server.
-	const cliEnv: NodeJS.ProcessEnv = { ...process.env, TMUX_TMPDIR: emptyTmuxTmp };
-	delete cliEnv.TMUX;
-	delete cliEnv.TMUX_PANE;
+	// PATH holds only the 127-exit tmux shim and TMUX_TMPDIR is a private empty dir, so the
+	// child CLI can probe tmux without ever reaching the real binary or a tmux server.
+	const guard = tmuxGuard(t);
 	const runCli = (words: string[]) => {
 		const result = spawnSync(process.execPath, words, {
 			encoding: "utf8",
 			timeout: 10000,
-			env: cliEnv,
+			env: guard.env(),
 		});
 		return {
 			status: result.status,
@@ -978,6 +1383,13 @@ test("ensureAll emits argv that sidebar-cli.ts ensure-all accepts", (t) => {
 			stderr: result.stderr ?? "",
 		};
 	};
+	return { scriptPath, storeDir, guard, runCli };
+}
+
+test("ensureAll emits argv that sidebar-cli.ts ensure-all accepts", (t) => {
+	const workspace = cliWorkspace(t);
+	if (!workspace) return;
+	const { scriptPath, storeDir, runCli, guard } = workspace;
 
 	const sessionRunner = fakeRun(defaultResponder());
 	const session = ensureSidebar(sessionRunner, {
@@ -987,22 +1399,31 @@ test("ensureAll emits argv that sidebar-cli.ts ensure-all accepts", (t) => {
 	});
 	session.ensureAll();
 	const sessionPayload = runShellCommand(sessionRunner.calls);
-	assert.equal(sessionPayload.startsWith("TMUX_PANE=%1 "), true, sessionPayload);
-	const sessionWords = shellWords(sessionPayload.slice("TMUX_PANE=%1 ".length));
+	assert.equal(sessionPayload.includes("TMUX_PANE="), false, sessionPayload);
+	const sessionWords = shellWords(sessionPayload);
 	assert.equal(sessionWords[0], process.execPath);
 	assert.equal(sessionWords[1], scriptPath);
 	assert.equal(sessionWords[2], "ensure-all");
+	// Window scope and display scope are independent flags and must be accepted together.
+	assert.equal(sessionWords.includes("--all-windows"), true);
 	assert.equal(sessionWords.includes("--session"), true);
-	// Without TMUX_PANE the --session daemon exits 0 at the documented guard.
+	// No tmux server is reachable, so the daemon exits 0 silently after the first scan.
+	const sessionBefore = guard.attempts().length;
 	const sessionResult = runCli(sessionWords.slice(1));
 	assert.equal(sessionResult.status, 0, sessionResult.stderr);
-	assert.match(sessionResult.stderr, /tmux/i);
+	assert.equal(sessionResult.stderr, "");
 	assert.equal(/usage:/i.test(sessionResult.stderr), false, sessionResult.stderr);
 	assert.equal(
 		sessionResult.stderr.includes("does not take a value"),
 		false,
 		sessionResult.stderr,
 	);
+	assert.deepEqual(listLockFiles(storeDir), []);
+	// The child may only probe tmux; every attempt died on the 127-exit shim.
+	assert.deepEqual(guard.attempts().slice(sessionBefore), [
+		"list-windows -a -F #{window_id}",
+	]);
+	assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
 
 	const allRunner = fakeRun(defaultResponder());
 	const all = ensureSidebar(allRunner, {
@@ -1018,14 +1439,94 @@ test("ensureAll emits argv that sidebar-cli.ts ensure-all accepts", (t) => {
 	assert.equal(allWords[1], scriptPath);
 	assert.equal(allWords[2], "ensure-all");
 	assert.equal(allWords.includes("--all-windows"), true);
+	assert.equal(allWords.includes("--all-sessions"), true);
 	// No tmux server is reachable, so the daemon exits 0 silently after the first scan.
+	const allBefore = guard.attempts().length;
 	const allResult = runCli(allWords.slice(1));
 	assert.equal(allResult.status, 0, allResult.stderr);
 	assert.equal(allResult.stderr, "");
 	assert.deepEqual(listLockFiles(storeDir), []);
+	assert.deepEqual(guard.attempts().slice(allBefore), [
+		"list-windows -a -F #{window_id}",
+	]);
+	assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
 });
 
-const hasTmux = spawnSync("tmux", ["-V"], { encoding: "utf8" }).status === 0;
+test("closeAll emits argv that sidebar-cli.ts close-all accepts", (t) => {
+	const workspace = cliWorkspace(t);
+	if (!workspace) return;
+	const { scriptPath, storeDir, runCli, guard } = workspace;
+
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner, { entryScript: scriptPath, storeDir });
+	sidebar.closeAll();
+	const payload = runShellCommand(runner.calls);
+	assert.equal(payload.includes("TMUX_PANE="), false, payload);
+	const words = shellWords(payload);
+	assert.equal(words[0], process.execPath);
+	assert.equal(words[1], scriptPath);
+	assert.equal(words[2], "close-all");
+	assert.equal(words.includes("--store"), true);
+
+	const result = runCli(words.slice(1));
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(/usage:/i.test(result.stderr), false, result.stderr);
+	assert.equal(result.stderr.includes("unknown command"), false, result.stderr);
+	assert.deepEqual(listLockFiles(storeDir), []);
+	// The child's single tmux probe died on the 127-exit shim; nothing was killed.
+	assert.deepEqual(guard.attempts(), ["list-panes -a -F #{pane_id}\t#{@pi_sidebar}"]);
+	assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
+});
+
+test("reloadAll emits argv that sidebar-cli.ts reload-all accepts", (t) => {
+	const workspace = cliWorkspace(t);
+	if (!workspace) return;
+	const { scriptPath, storeDir, runCli, guard } = workspace;
+
+	for (const allSessions of [true, false]) {
+		const runner = fakeRun(defaultResponder());
+		const sidebar = ensureSidebar(runner, {
+			config: { allSessions },
+			entryScript: scriptPath,
+			storeDir,
+		});
+		sidebar.reloadAll();
+		const payload = runShellCommand(runner.calls);
+		assert.equal(payload.includes("TMUX_PANE="), false, payload);
+		const words = shellWords(payload);
+		assert.equal(words[0], process.execPath);
+		assert.equal(words[1], scriptPath);
+		assert.equal(words[2], "reload-all");
+		assert.equal(words.includes("--all-windows"), true);
+		assert.equal(words.includes(allSessions ? "--all-sessions" : "--session"), true);
+
+		const startedAt = Date.now();
+		const beforeAttempts = guard.attempts().length;
+		const result = runCli(words.slice(1));
+		const elapsed = Date.now() - startedAt;
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(/usage:/i.test(result.stderr), false, result.stderr);
+		assert.equal(result.stderr.includes("unknown command"), false, result.stderr);
+		assert.equal(result.stderr.includes("unknown option"), false, result.stderr);
+		// No daemon loop: reload-all returns promptly even with no tmux server.
+		assert.equal(elapsed < 5000, true, `reload-all took ${elapsed}ms`);
+		assert.deepEqual(listLockFiles(storeDir), []);
+		// The child probed panes and tried to spawn a daemon; both died on the 127-exit shim.
+		const attempts = guard.attempts().slice(beforeAttempts);
+		assert.equal(attempts.length, 2, attempts.join(" | "));
+		assert.equal(attempts[0], "list-panes -a -F #{pane_id}\t#{@pi_sidebar}");
+		assert.equal(attempts[1]?.startsWith("run-shell -b "), true, attempts[1]);
+	}
+	assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
+});
+
+// The two e2e tests below spawn a private tmux server with the real tmux binary, so they are
+// opt-in: a plain `node --test` run never executes tmux at all (not even `tmux -V`).
+const e2eEnabled = process.env.PI_STATUS_E2E_TMUX === "1";
+
+function tmuxBinaryAvailable(): boolean {
+	return spawnSync("tmux", ["-V"], { encoding: "utf8" }).status === 0;
+}
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => {
@@ -1077,12 +1578,11 @@ interface TempTmux {
 	dir: string;
 	storeDir: string;
 	tmux: (args: string[]) => TmuxResult;
+	run: (args: string[]) => string;
 	tmuxEnv: string;
 	s1Pane: string;
 	windows: { s1: string[]; s2: string[] };
 }
-
-let tempServerCounter = 0;
 
 function sidebarPaneCounts(tmux: (args: string[]) => TmuxResult): Map<string, number> {
 	const output = tmux(["list-panes", "-a", "-F", "#{window_id}\t#{@pi_sidebar}"]).stdout;
@@ -1100,20 +1600,17 @@ function startTempTmux(t: TestContext): TempTmux {
 	const dir = mkdtempSync(join(tmpdir(), "pi-status-e2e-"));
 	const storeDir = join(dir, "store");
 	mkdirSync(storeDir, { recursive: true });
-	tempServerCounter += 1;
-	const sock = `pi-status-e2e-${process.pid}-${tempServerCounter}`;
-	const saved = {
-		TMUX: process.env.TMUX,
-		TMUX_PANE: process.env.TMUX_PANE,
-		TMUX_TMPDIR: process.env.TMUX_TMPDIR,
-	};
+	// The whole server lives inside `dir`: the default socket name under a private
+	// TMUX_TMPDIR. process.env is never touched, and the plain `tmux` that the ensure-all
+	// daemon spawns inherits TMUX_TMPDIR from the tmux server environment, so it can only
+	// ever reach this temp server — never the developer's live one.
 	// The server must start without TMUX/TMUX_PANE: tmux run-shell children inherit
 	// the server environment and would otherwise mask a missing TMUX_PANE export.
 	const serverEnv: NodeJS.ProcessEnv = { ...process.env, TMUX_TMPDIR: dir };
 	delete serverEnv.TMUX;
 	delete serverEnv.TMUX_PANE;
 	const tmux = (args: string[]): TmuxResult => {
-		const result = spawnSync("tmux", ["-L", sock, ...args], {
+		const result = spawnSync("tmux", args, {
 			encoding: "utf8",
 			env: serverEnv,
 			timeout: 5000,
@@ -1124,13 +1621,14 @@ function startTempTmux(t: TestContext): TempTmux {
 			stderr: result.stderr ?? "",
 		};
 	};
-	const restoreEnv = (): void => {
-		if (saved.TMUX === undefined) delete process.env.TMUX;
-		else process.env.TMUX = saved.TMUX;
-		if (saved.TMUX_PANE === undefined) delete process.env.TMUX_PANE;
-		else process.env.TMUX_PANE = saved.TMUX_PANE;
-		if (saved.TMUX_TMPDIR === undefined) delete process.env.TMUX_TMPDIR;
-		else process.env.TMUX_TMPDIR = saved.TMUX_TMPDIR;
+	// Same contract as pane.ts defaultRun: throw on failure, return trimmed stdout. Injected
+	// into TmuxSidebar.create so no code path falls back to defaultRun/process.env.
+	const run = (args: string[]): string => {
+		const result = tmux(args);
+		if (result.status !== 0) {
+			throw new Error(`tmux ${args[0] ?? ""} exited with ${String(result.status)}`);
+		}
+		return result.stdout.trim();
 	};
 	const stopDaemons = async (): Promise<void> => {
 		for (let attempt = 0; attempt < 50; attempt += 1) {
@@ -1151,7 +1649,6 @@ function startTempTmux(t: TestContext): TempTmux {
 	t.after(async () => {
 		await stopDaemons();
 		tmux(["kill-server"]);
-		restoreEnv();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -1181,6 +1678,12 @@ function startTempTmux(t: TestContext): TempTmux {
 	assert.equal(info.status, 0, info.stderr);
 	const tmuxEnv = `${info.stdout.trim()},0`;
 	assert.equal(tmuxEnv.startsWith("/"), true, tmuxEnv);
+	const [socketPath] = tmuxEnv.split(",");
+	assert.equal(
+		(socketPath ?? "").startsWith(dir),
+		true,
+		`temp server socket must live inside ${dir}: ${tmuxEnv}`,
+	);
 
 	const windowsOutput = tmux(["list-windows", "-a", "-F", "#{session_name}\t#{window_id}"])
 		.stdout;
@@ -1194,44 +1697,52 @@ function startTempTmux(t: TestContext): TempTmux {
 	assert.equal(windows.s1.length, 2);
 	assert.equal(windows.s2.length, 1);
 
-	// defaultRun spawns a plain tmux client reading TMUX from process.env.
-	process.env.TMUX = tmuxEnv;
-	delete process.env.TMUX_PANE;
-	return { dir, storeDir, tmux, tmuxEnv, s1Pane, windows };
+	return { dir, storeDir, tmux, run, tmuxEnv, s1Pane, windows };
 }
 
 test(
-	"ensureAll + real tmux: session mode daemon stays alive and covers only the current session",
-	{ skip: !hasTmux, timeout: 30000 },
+	"ensureAll + real tmux: session display scope still covers every window",
+	{
+		skip: e2eEnabled
+			? false
+			: "set PI_STATUS_E2E_TMUX=1 to run the private tmux server e2e (spawns the real tmux binary)",
+		timeout: 30000,
+	},
 	async (t) => {
+		if (!tmuxBinaryAvailable()) {
+			t.skip("tmux binary not available");
+			return;
+		}
 		const server = startTempTmux(t);
+		assert.equal(process.env.TMUX, undefined, "the e2e must never touch process.env.TMUX");
 		const scriptPath = join(dirname(fileURLToPath(import.meta.url)), "sidebar-cli.ts");
 		const sidebar = TmuxSidebar.create(
 			{
 				enabled: true,
 				width: 34,
 				allSessions: false,
-				allWindows: true,
 				exitWhenEmptySeconds: 600,
 			},
 			{
 				environment: { TMUX: server.tmuxEnv, TMUX_PANE: server.s1Pane },
 				storeDir: server.storeDir,
 				entryScript: scriptPath,
+				run: server.run,
 			},
 		);
 		assert.ok(sidebar, "expected create() to resolve the window");
 		sidebar.ensureAll();
 
+		const allWindowIds = [...server.windows.s1, ...server.windows.s2];
 		const covered = (): boolean => {
 			const counts = sidebarPaneCounts(server.tmux);
-			return server.windows.s1.every((windowId) => (counts.get(windowId) ?? 0) === 1);
+			return allWindowIds.every((windowId) => (counts.get(windowId) ?? 0) === 1);
 		};
 		const ok = await waitFor(covered);
 		assert.equal(
 			ok,
 			true,
-			`session windows were not covered; panes:\n${
+			`windows were not covered; panes:\n${
 				server.tmux([
 					"list-panes",
 					"-a",
@@ -1241,10 +1752,28 @@ test(
 			}`,
 		);
 
-		const counts = sidebarPaneCounts(server.tmux);
-		for (const windowId of server.windows.s2) {
-			assert.equal(counts.get(windowId) ?? 0, 0, "session mode must not touch other sessions");
-		}
+		// Display scope is forwarded to the watch command of every spawned sidebar pane.
+		const listing = server.tmux([
+			"list-panes",
+			"-a",
+			"-F",
+			"#{pane_id}\t#{pane_start_command}",
+		]).stdout;
+		const watchCommands = listing
+			.split(/\r?\n/)
+			.map((line) => line.slice(line.indexOf("\t") + 1))
+			.filter((command) => command.includes("sidebar-cli.ts"));
+		assert.equal(watchCommands.length, allWindowIds.length, listing);
+		assert.equal(
+			watchCommands.some((command) => command.includes("--session")),
+			true,
+			listing,
+		);
+		assert.equal(
+			watchCommands.some((command) => command.includes("--all-sessions")),
+			false,
+			listing,
+		);
 
 		const locks = listLockFiles(server.storeDir);
 		assert.equal(locks.length, 1, `locks: ${locks.join(", ")}`);
@@ -1258,11 +1787,8 @@ test(
 		// Wait past one daemon tick: the daemon stays alive and never duplicates panes.
 		await sleep(1500);
 		const after = sidebarPaneCounts(server.tmux);
-		for (const windowId of server.windows.s1) {
-			assert.equal(after.get(windowId) ?? 0, 1, "exactly one sidebar pane per session window");
-		}
-		for (const windowId of server.windows.s2) {
-			assert.equal(after.get(windowId) ?? 0, 0, "other sessions stay untouched");
+		for (const windowId of allWindowIds) {
+			assert.equal(after.get(windowId) ?? 0, 1, "exactly one sidebar pane per window");
 		}
 		assert.doesNotThrow(
 			() => process.kill(pid as number, 0),
@@ -1273,31 +1799,41 @@ test(
 
 test(
 	"ensureAll + real tmux: default all-windows daemon covers every window and never duplicates a pane",
-	{ skip: !hasTmux, timeout: 30000 },
+	{
+		skip: e2eEnabled
+			? false
+			: "set PI_STATUS_E2E_TMUX=1 to run the private tmux server e2e (spawns the real tmux binary)",
+		timeout: 30000,
+	},
 	async (t) => {
+		if (!tmuxBinaryAvailable()) {
+			t.skip("tmux binary not available");
+			return;
+		}
 		const server = startTempTmux(t);
+		assert.equal(process.env.TMUX, undefined, "the e2e must never touch process.env.TMUX");
 		const scriptPath = join(dirname(fileURLToPath(import.meta.url)), "sidebar-cli.ts");
 		const sidebar = TmuxSidebar.create(
 			{
 				enabled: true,
 				width: 34,
 				allSessions: true,
-				allWindows: true,
 				exitWhenEmptySeconds: 600,
 			},
 			{
 				environment: { TMUX: server.tmuxEnv, TMUX_PANE: server.s1Pane },
 				storeDir: server.storeDir,
 				entryScript: scriptPath,
+				run: server.run,
 			},
 		);
 		assert.ok(sidebar, "expected create() to resolve the window");
 		sidebar.ensureAll();
 
-		const allWindows = [...server.windows.s1, ...server.windows.s2];
+		const allWindowIds = [...server.windows.s1, ...server.windows.s2];
 		const covered = (): boolean => {
 			const counts = sidebarPaneCounts(server.tmux);
-			return allWindows.every((windowId) => (counts.get(windowId) ?? 0) === 1);
+			return allWindowIds.every((windowId) => (counts.get(windowId) ?? 0) === 1);
 		};
 		const ok = await waitFor(covered);
 		assert.equal(
@@ -1321,7 +1857,7 @@ test(
 		// Give the daemon more than one tick: it must not create duplicate panes.
 		await sleep(2500);
 		const after = sidebarPaneCounts(server.tmux);
-		for (const windowId of allWindows) {
+		for (const windowId of allWindowIds) {
 			assert.equal(after.get(windowId) ?? 0, 1, `window ${windowId} must keep exactly one sidebar`);
 		}
 		assert.doesNotThrow(
@@ -1330,3 +1866,29 @@ test(
 		);
 	},
 );
+
+test("tmux guard: refuseTmux records and throws, and a guarded child can never run real tmux", (t) => {
+	// Tripwire runner: records the argv then refuses. Splice so afterEach stays green.
+	assert.throws(() => refuseTmux(["list-panes", "-a"]), /refusing to run tmux/);
+	assert.deepEqual(tmuxAttempts.splice(0), [["list-panes", "-a"]]);
+
+	const guard = tmuxGuard(t);
+	const probe = spawnSync("tmux", ["list-panes", "-a"], { encoding: "utf8", env: guard.env() });
+	assert.equal(probe.status, 127, "the only tmux on PATH must be the 127-exit shim");
+	assert.deepEqual(guard.attempts(), ["list-panes -a"]);
+
+	// Even an environment that looks like a developer shell inside tmux still hits the shim.
+	const hostile = spawnSync("tmux", ["list-panes", "-a"], {
+		encoding: "utf8",
+		env: { ...guard.env(), TMUX: environment.TMUX, TMUX_PANE: environment.TMUX_PANE },
+	});
+	assert.equal(hostile.status, 127, "TMUX in the env must not bypass the shim");
+	assert.deepEqual(guard.attempts(), ["list-panes -a", "list-panes -a"]);
+
+	// The shim never starts a server: the private socket dir stays empty.
+	assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
+
+	// The file-level guard removed the developer's live-server variables.
+	assert.equal(process.env.TMUX, undefined);
+	assert.equal(process.env.TMUX_PANE, undefined);
+});

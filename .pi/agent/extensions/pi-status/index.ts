@@ -22,7 +22,9 @@
  *   <cwd>/.pi/pi-tmux-status.json (legacy, trusted projects only)
  *   <cwd>/.pi/pi-status.json (trusted projects only)
  *
- * Command: /pi-status [reload|on|off|state idle|gen|done|status|sidebar [on|off|ensure|all|toggle]]
+ * Commands:
+ *   /pi-status [reload|on|off|state idle|gen|done|status]
+ *   /pi-status:sidebar [enable|disable|reload|toggle]
  */
 
 import {
@@ -31,7 +33,6 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -59,7 +60,19 @@ const FOCUS_CHANNEL = "pi-focus:change";
 export const SB_PUBLISH_DEBOUNCE_MS = 200;
 export const SIDEBAR_WIDTH_MIN = 4;
 export const SIDEBAR_WIDTH_MAX = 500;
-const SIDEBAR_CLI_TIMEOUT_MS = 5000;
+
+export const SIDEBAR_SUBCOMMANDS = ["enable", "disable", "reload", "toggle"] as const;
+export type SidebarSubcommand = (typeof SIDEBAR_SUBCOMMANDS)[number];
+
+export function sidebarCompletions(
+	prefix: string,
+): Array<{ value: string; label: string }> | null {
+	const needle = prefix.trim().toLowerCase();
+	const matches = SIDEBAR_SUBCOMMANDS
+		.filter((word) => word.startsWith(needle))
+		.map((word) => ({ value: word, label: word }));
+	return matches.length > 0 ? matches : null;
+}
 
 export const STATUSLINE_RENDER_CHANNEL = "pi-statusline:render";
 export const STATUSLINE_REPLY_CHANNEL_PREFIX = "pi-statusline:render:reply:";
@@ -84,7 +97,6 @@ export interface RawSidebarConfig {
 	enabled?: boolean;
 	width?: number;
 	allSessions?: boolean;
-	allWindows?: boolean;
 	exitWhenEmptySeconds?: number;
 }
 
@@ -146,7 +158,6 @@ export const DEFAULTS: ResolvedConfig = {
 			enabled: true,
 			width: 34,
 			allSessions: true,
-			allWindows: true,
 			exitWhenEmptySeconds: 600,
 		},
 	},
@@ -154,6 +165,14 @@ export const DEFAULTS: ResolvedConfig = {
 
 export function isTuiContext(ctx: ExtensionContext): boolean {
 	return ctx.hasUI && ctx.mode === "tui";
+}
+
+function notifyTui(
+	ctx: ExtensionContext,
+	message: string,
+	level: "info" | "warning" = "info",
+): void {
+	if (ctx.hasUI) ctx.ui.notify(message, level);
 }
 
 // The host package is stubbed at runtime and its ExtensionContext type does not
@@ -346,7 +365,6 @@ export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
 					SIDEBAR_WIDTH_MAX,
 				),
 				allSessions: toBoolean(sidebar?.allSessions, DEFAULTS.tmux.sidebar.allSessions),
-				allWindows: toBoolean(sidebar?.allWindows, DEFAULTS.tmux.sidebar.allWindows),
 				exitWhenEmptySeconds: toClampedNumber(
 					sidebar?.exitWhenEmptySeconds,
 					DEFAULTS.tmux.sidebar.exitWhenEmptySeconds,
@@ -430,10 +448,11 @@ export default function (pi: ExtensionAPI): void {
 			...(tracker ? { subagents: tracker.snapshot() } : {}),
 			...(usage !== undefined ? { usage } : {}),
 			...(context !== undefined ? { context } : {}),
+			// Carry the last rendered snapshot so a state change never drops `statusline`
+			// from the record (store.publish preserves the on-disk one when omitted) and
+			// keeps the dedupe in publishStatuslineSnapshot working across publishes.
+			...(lastStatusline !== undefined ? { statusline: lastStatusline } : {}),
 		});
-		// publish() overwrites the record without `statusline`, so the next reply must
-		// be able to republish even when the lines did not change.
-		lastStatusline = undefined;
 		requestStatuslineRender();
 	}
 
@@ -541,16 +560,19 @@ export default function (pi: ExtensionAPI): void {
 		if (focused && state === "done") setState("idle");
 	}
 
-	function ensureSidebar(): string | null {
-		if (!sidebar) {
-			sidebar = TmuxSidebar.create(cfg.tmux.sidebar, { storeDir: cfg.store.directory });
-		}
-		if (!sidebar) return null;
-		try {
-			return sidebar.ensure();
-		} catch {
-			return null;
-		}
+	function setSidebarEnabled(enabled: boolean): void {
+		cfg = { ...cfg, tmux: { ...cfg.tmux, sidebar: { ...cfg.tmux.sidebar, enabled } } };
+		sidebar?.stop();
+		sidebar = null;
+	}
+
+	// close-all / reload-all / list-panes must work even while auto-open is off,
+	// but TmuxSidebar.create() refuses a config with enabled=false.
+	function sidebarCommandHandle(): TmuxSidebar | null {
+		return TmuxSidebar.create(
+			{ ...cfg.tmux.sidebar, enabled: true },
+			{ storeDir: cfg.store.directory },
+		);
 	}
 
 	function ensureSidebarAll(): boolean {
@@ -566,36 +588,37 @@ export default function (pi: ExtensionAPI): void {
 		}
 	}
 
-	function runSidebarCli(): { status: number | null; stdout: string; stderr: string } {
-		const args = [
-			join(EXT_DIR, "sidebar-cli.ts"),
-			"toggle",
-			"--store",
-			cfg.store.directory,
-			"--width",
-			String(cfg.tmux.sidebar.width),
-		];
-		if (cfg.tmux.sidebar.allSessions) args.push("--all-sessions");
-		if (cfg.tmux.sidebar.exitWhenEmptySeconds > 0) {
-			args.push("--exit-when-empty", String(cfg.tmux.sidebar.exitWhenEmptySeconds));
-		}
+	function closeAllSidebar(): boolean {
+		const handle = sidebarCommandHandle();
+		if (!handle) return false;
 		try {
-			const result = spawnSync(process.execPath, args, {
-				encoding: "utf8",
-				timeout: SIDEBAR_CLI_TIMEOUT_MS,
-				stdio: ["ignore", "pipe", "pipe"],
-			});
-			return {
-				status: result.status,
-				stdout: (result.stdout ?? "").trim(),
-				stderr: (result.stderr ?? "").trim(),
-			};
-		} catch (error) {
-			return {
-				status: 1,
-				stdout: "",
-				stderr: error instanceof Error ? error.message : String(error),
-			};
+			handle.closeAll();
+			sidebar?.stop();
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	function reloadAllSidebar(): boolean {
+		const handle = sidebarCommandHandle();
+		if (!handle) return false;
+		try {
+			handle.reloadAll();
+			sidebar?.stop();
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	function hasAnySidebarPane(): boolean {
+		const handle = sidebarCommandHandle();
+		if (!handle) return false;
+		try {
+			return handle.hasAnyPane();
+		} catch {
+			return false;
 		}
 	}
 
@@ -629,10 +652,7 @@ export default function (pi: ExtensionAPI): void {
 			STATUSLINE_RENDER_INTERVAL_MS,
 		);
 		statuslineTimer.unref?.();
-		if (cfg.tmux.sidebar.enabled) {
-			if (cfg.tmux.sidebar.allWindows) ensureSidebarAll();
-			else ensureSidebar();
-		}
+		if (cfg.tmux.sidebar.enabled) ensureSidebarAll();
 	}
 
 	function deactivate(): void {
@@ -741,104 +761,43 @@ export default function (pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("pi-status", {
-		description:
-			"Pi process status: [reload|on|off|state <s>|status|sidebar [on|off|ensure|all|toggle]]",
+		description: "Pi process status: [reload|on|off|state <s>|status]",
 		handler: async (args, ctx) => {
-			const notify = (message: string, level: "info" | "warning" = "info"): void => {
-				if (ctx.hasUI) ctx.ui.notify(message, level);
-			};
 			const parts = args.trim().split(/\s+/);
 			const sub = (parts[0] ?? "").toLowerCase();
 			const tui = isTuiContext(ctx);
 
-			if (sub === "sidebar") {
-				if (!tui) {
-					notify("pi-status: sidebar unavailable outside the TUI", "warning");
-					return;
-				}
-				const action = (parts[1] ?? "").toLowerCase();
-				if (action === "" || action === "ensure") {
-					const paneId = ensureSidebar();
-					if (paneId) notify(`pi-status: sidebar pane ${paneId}`);
-					else notify("pi-status: sidebar unavailable (not in tmux or disabled)", "warning");
-					return;
-				}
-				if (action === "on") {
-					cfg = {
-						...cfg,
-						tmux: { ...cfg.tmux, sidebar: { ...cfg.tmux.sidebar, enabled: true } },
-					};
-					const paneId = ensureSidebar();
-					if (paneId) notify(`pi-status: sidebar enabled (pane ${paneId})`);
-					else notify("pi-status: sidebar enabled, pane unavailable (not in tmux)", "warning");
-					return;
-				}
-				if (action === "all") {
-					if (ensureSidebarAll()) notify("pi-status: sidebar ensure-all started");
-					else notify("pi-status: sidebar unavailable (not in tmux or disabled)", "warning");
-					return;
-				}
-				if (action === "off") {
-					sidebar?.stop();
-					sidebar = null;
-					cfg = {
-						...cfg,
-						tmux: { ...cfg.tmux, sidebar: { ...cfg.tmux.sidebar, enabled: false } },
-					};
-					notify("pi-status: sidebar disabled (pane left running)");
-					return;
-				}
-				if (action === "toggle") {
-					const result = runSidebarCli();
-					if (result.status === 0) {
-						if (result.stdout) notify(`pi-status: sidebar pane ${result.stdout}`);
-						else if (result.stderr) notify(`pi-status: ${result.stderr}`, "warning");
-						else notify("pi-status: sidebar hidden");
-					} else {
-						notify(
-							`pi-status: sidebar toggle failed: ${
-								result.stderr || `exit ${result.status}`
-							}`,
-							"warning",
-						);
-					}
-					return;
-				}
-				notify("usage: /pi-status sidebar [on|off|ensure|all|toggle]", "warning");
-				return;
-			}
-
 			if (sub === "off") {
 				if (!tui) {
-					notify("pi-status: command requires the TUI", "warning");
+					notifyTui(ctx, "pi-status: command requires the TUI", "warning");
 					return;
 				}
 				deactivate();
 				unregisterExitCleanup();
 				cfg = { ...cfg, enabled: false };
-				notify("pi-status: disabled");
+				notifyTui(ctx, "pi-status: disabled");
 				return;
 			}
 			if (sub === "on") {
 				if (!tui) {
-					notify("pi-status: command requires the TUI", "warning");
+					notifyTui(ctx, "pi-status: command requires the TUI", "warning");
 					return;
 				}
 				deactivate();
 				cfg = { ...cfg, enabled: true };
 				activate(pi, ctx);
 				captureSessionContext(ctx);
-				notify("pi-status: enabled");
+				notifyTui(ctx, "pi-status: enabled");
 				return;
 			}
 			if (sub === "state") {
 				if (!tui) {
-					notify("pi-status: command requires the TUI", "warning");
+					notifyTui(ctx, "pi-status: command requires the TUI", "warning");
 					return;
 				}
 				const next = (parts[1] ?? "").toLowerCase();
 				if (next !== "idle" && next !== "gen" && next !== "done") {
-					notify("usage: /pi-status state idle|gen|done", "warning");
+					notifyTui(ctx, "usage: /pi-status state idle|gen|done", "warning");
 					return;
 				}
 				if (!active) {
@@ -847,7 +806,7 @@ export default function (pi: ExtensionAPI): void {
 					captureSessionContext(ctx);
 				}
 				setState(next);
-				notify(`pi-status: state -> ${next}`);
+				notifyTui(ctx, `pi-status: state -> ${next}`);
 				return;
 			}
 			if (sub === "status") {
@@ -863,7 +822,8 @@ export default function (pi: ExtensionAPI): void {
 				const sidebarLabel = `${cfg.tmux.sidebar.enabled ? "enabled" : "disabled"}, pane=${
 					sidebar?.paneId ?? "-"
 				}, window=${sidebar?.windowId ?? "-"}`;
-				notify(
+				notifyTui(
+					ctx,
 					[
 						`active: ${active}`,
 						`mode: ${ctx.mode}`,
@@ -888,16 +848,71 @@ export default function (pi: ExtensionAPI): void {
 				return;
 			}
 
-			if (!tui) {
-				notify("pi-status: reload requires the TUI", "warning");
+			if (sub === "" || sub === "reload") {
+				if (!tui) {
+					notifyTui(ctx, "pi-status: reload requires the TUI", "warning");
+					return;
+				}
+				deactivate();
+				unregisterExitCleanup();
+				cfg = loadConfig(ctx);
+				activate(pi, ctx);
+				captureSessionContext(ctx);
+				notifyTui(ctx, "pi-status: config reloaded");
 				return;
 			}
-			deactivate();
-			unregisterExitCleanup();
-			cfg = loadConfig(ctx);
-			activate(pi, ctx);
-			captureSessionContext(ctx);
-			notify("pi-status: config reloaded");
+
+			notifyTui(ctx, "usage: /pi-status [reload|on|off|state <s>|status]", "warning");
+		},
+	});
+
+	pi.registerCommand("pi-status:sidebar", {
+		description: "pi-status sidebar: [enable|disable|reload|toggle]",
+		getArgumentCompletions: (prefix: string) => sidebarCompletions(prefix),
+		handler: async (args, ctx) => {
+			if (!isTuiContext(ctx)) {
+				notifyTui(ctx, "pi-status: sidebar unavailable outside the TUI", "warning");
+				return;
+			}
+			const parts = args.trim().split(/\s+/);
+			const sub = (parts[0] ?? "").toLowerCase();
+
+			const enable = (label: string): void => {
+				setSidebarEnabled(true);
+				if (ensureSidebarAll()) notifyTui(ctx, label);
+				else notifyTui(ctx, `${label} (tmux unavailable)`, "warning");
+			};
+			const disable = (label: string): void => {
+				setSidebarEnabled(false);
+				if (closeAllSidebar()) notifyTui(ctx, label);
+				else notifyTui(ctx, `${label} (tmux unavailable)`, "warning");
+			};
+
+			if (sub === "enable") {
+				enable("pi-status: sidebar enabled");
+				return;
+			}
+			if (sub === "disable") {
+				disable("pi-status: sidebar disabled");
+				return;
+			}
+			if (sub === "toggle") {
+				if (hasAnySidebarPane()) disable("pi-status: sidebar off");
+				else enable("pi-status: sidebar on");
+				return;
+			}
+			if (sub === "reload") {
+				if (reloadAllSidebar()) notifyTui(ctx, "pi-status: sidebar reloaded");
+				else notifyTui(ctx, "pi-status: sidebar reloaded (tmux unavailable)", "warning");
+				return;
+			}
+			const state = [
+				`pi-status: sidebar enabled=${cfg.tmux.sidebar.enabled} panes=${
+					hasAnySidebarPane() ? "yes" : "no"
+				} width=${cfg.tmux.sidebar.width}`,
+				"usage: /pi-status:sidebar [enable|disable|reload|toggle]",
+			].join("\n");
+			notifyTui(ctx, state, sub === "" ? "info" : "warning");
 		},
 	});
 }

@@ -1,19 +1,34 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import test from "node:test";
+import test, { after, afterEach, before } from "node:test";
+import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	acquireEnsureAllLock,
+	buildEnsureAllCommand,
 	buildWatchCommand,
+	CLOSE_ALL_POLL_MS,
+	CLOSE_ALL_WAIT_MS,
+	closeAll,
 	ensureAllLockPath,
 	ensureAllServerId,
 	ensureAllTick,
 	main,
 	parseArgs,
+	reloadAll,
 	resolveHostWindowId,
 	shellQuote,
 } from "./sidebar-cli.ts";
@@ -26,6 +41,104 @@ const TMUX_SERVER = "/tmp/tmux-1000/default,42";
 const LONG_TITLE = "abcdefghij".repeat(6);
 const FRAME_MARKER = "\x1b[H\x1b[2J";
 const hooksAvailable = typeof registerHooks === "function";
+
+// Test isolation: no test in this file may ever reach the real tmux binary or the live
+// tmux server. Three layers: (1) process.env loses TMUX/TMUX_PANE and gets a private
+// TMUX_TMPDIR for the whole file, (2) in-process callers inject `refuseTmux`, which
+// records the argv and throws, (3) child CLI processes get a PATH holding only a
+// recording `tmux` shim that exits 127, plus the same private TMUX_TMPDIR.
+const tmuxAttempts: string[][] = [];
+
+const refuseTmux = (args: string[]): string => {
+	tmuxAttempts.push(args.slice());
+	throw new Error(`refusing to run tmux: ${args.join(" ")}`);
+};
+
+let guardRoot = "";
+
+const savedTmuxEnv: {
+	TMUX: string | undefined;
+	TMUX_PANE: string | undefined;
+	TMUX_TMPDIR: string | undefined;
+} = {
+	TMUX: process.env.TMUX,
+	TMUX_PANE: process.env.TMUX_PANE,
+	TMUX_TMPDIR: process.env.TMUX_TMPDIR,
+};
+
+function restoreEnvVar(
+	name: "TMUX" | "TMUX_PANE" | "TMUX_TMPDIR",
+	value: string | undefined,
+): void {
+	if (value === undefined) delete process.env[name];
+	else process.env[name] = value;
+}
+
+before(() => {
+	guardRoot = mkdtempSync(join(tmpdir(), "pi-status-guard-"));
+	mkdirSync(join(guardRoot, "tmux-tmp"), { recursive: true });
+	delete process.env.TMUX;
+	delete process.env.TMUX_PANE;
+	process.env.TMUX_TMPDIR = join(guardRoot, "tmux-tmp");
+});
+
+after(() => {
+	restoreEnvVar("TMUX", savedTmuxEnv.TMUX);
+	restoreEnvVar("TMUX_PANE", savedTmuxEnv.TMUX_PANE);
+	restoreEnvVar("TMUX_TMPDIR", savedTmuxEnv.TMUX_TMPDIR);
+	rmSync(guardRoot, { recursive: true, force: true });
+});
+
+afterEach(() => {
+	assert.deepEqual(tmuxAttempts.splice(0), [], "a test reached the default tmux runner");
+});
+
+interface TmuxGuard {
+	socketDir: string;
+	env: (extra?: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
+	attempts: () => string[];
+	logPath: string;
+}
+
+// Child-process guard: a private bin dir holding the only `tmux` a guarded child can
+// resolve (a shim logging its argv and exiting 127) plus a private empty TMUX_TMPDIR.
+// PATH is the shim dir alone, so a child cannot resolve the real tmux even if it shells
+// out to it; anything else it tries to exec fails loudly with ENOENT instead.
+function tmuxGuard(t: TestContext, base: NodeJS.ProcessEnv = process.env): TmuxGuard {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-childguard-"));
+	const binDir = join(root, "bin");
+	const socketDir = join(root, "tmux-tmp");
+	const logPath = join(root, "tmux-attempts.log");
+	mkdirSync(binDir, { recursive: true });
+	mkdirSync(socketDir, { recursive: true });
+	writeFileSync(logPath, "", "utf8");
+	const script = [
+		"#!/bin/sh",
+		"if [ -n \"$PI_STATUS_TMUX_LOG\" ]; then printf '%s\\n' \"$*\" >> \"$PI_STATUS_TMUX_LOG\"; fi",
+		"exit 127",
+		"",
+	].join("\n");
+	writeFileSync(join(binDir, "tmux"), script, { mode: 0o755 });
+	t.after(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+	const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
+		const result: NodeJS.ProcessEnv = {
+			...base,
+			PATH: binDir,
+			TMUX_TMPDIR: socketDir,
+			PI_STATUS_TMUX_LOG: logPath,
+		};
+		delete result.TMUX;
+		delete result.TMUX_PANE;
+		return { ...result, ...extra };
+	};
+	const attempts = (): string[] => {
+		const raw = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+		return raw.split("\n").filter((line) => line.length > 0);
+	};
+	return { socketDir, env, attempts, logPath };
+}
 
 interface CaptureStream {
 	write(chunk: string): boolean;
@@ -147,8 +260,16 @@ function writeRecord(storeDir: string, record: Record<string, unknown>): void {
 	writeFileSync(join(storeDir, `${String(record.pid)}.json`), `${JSON.stringify(record)}\n`, "utf8");
 }
 
+// v4.3 cards render the record's own statusline snapshot (never the legacy title line), so
+// fixtures carry a two-line snapshot that keeps the card geometry every assertion expects.
+function withStatusline(record: Record<string, unknown>): Record<string, unknown> {
+	if (record.statusline !== undefined) return record;
+	const title = typeof record.title === "string" ? record.title : "session";
+	return { ...record, statusline: { width: 120, lines: [title, "ctx 0%"] } };
+}
+
 function liveRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-	return {
+	return withStatusline({
 		version: 1,
 		pid: process.pid,
 		sessionId: "s-live",
@@ -156,12 +277,12 @@ function liveRecord(overrides: Record<string, unknown> = {}): Record<string, unk
 		updatedAt: Date.now(),
 		title: "live session",
 		...overrides,
-	};
+	});
 }
 
 // A valid record whose pid is process.ppid (a second live pid).
 function parentRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-	return {
+	return withStatusline({
 		version: 1,
 		pid: process.ppid,
 		sessionId: "s-parent",
@@ -169,7 +290,7 @@ function parentRecord(overrides: Record<string, unknown> = {}): Record<string, u
 		updatedAt: Date.now(),
 		title: "parent session",
 		...overrides,
-	};
+	});
 }
 
 interface FakeRunner {
@@ -267,7 +388,7 @@ async function withEnsureAllLoop(
 ): Promise<void> {
 	const out = capture();
 	const err = capture();
-	const fake = scriptedRun(options.run ?? (() => ""));
+	const fake = scriptedRun(options.run ?? refuseTmux);
 	let settled = false;
 	const promise = main(argv, {
 		env: options.env ?? {},
@@ -305,7 +426,13 @@ async function runMain(
 ): Promise<{ code: number; stdout: string; stderr: string }> {
 	const out = capture(options.stdoutIsTTY !== undefined ? { isTTY: options.stdoutIsTTY } : {});
 	const err = capture();
-	const code = await main(argv, { ...io, stdout: out.stream, stderr: err.stream });
+	const code = await main(argv, {
+		...io,
+		// Never let a caller fall back to the default tmux runner, even via `run: undefined`.
+		run: io.run ?? refuseTmux,
+		stdout: out.stream,
+		stderr: err.stream,
+	});
 	return { code, stdout: out.text(), stderr: err.text() };
 }
 
@@ -325,7 +452,7 @@ function scopeRecords(): Record<string, unknown>[] {
 			cwd: "/work/other",
 			tmux: { serverId: TMUX_SERVER, windowId: "@2", paneId: "%9" },
 		}),
-		{
+		withStatusline({
 			version: 1,
 			pid: 1,
 			sessionId: "s-no-tmux",
@@ -333,7 +460,7 @@ function scopeRecords(): Record<string, unknown>[] {
 			updatedAt: Date.now(),
 			title: "no tmux record",
 			cwd: "/work/plain",
-		},
+		}),
 	];
 }
 
@@ -369,6 +496,7 @@ async function withClickLoop(
 		const stdin = fakeStdin();
 		const fake = scriptedRun(options.responder ?? watchResponder());
 		const out = capture();
+		// `run` is mandatory here: the fake runner is always injected.
 		const promise = main(["watch", "--store", store, ...(options.argv ?? ["--no-color"])], {
 			env: options.env ?? {},
 			run: fake.run,
@@ -459,7 +587,7 @@ test("watch --once filters records to the current tmux server without touching t
 			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%1" },
 			title: "matching server",
 		}));
-		writeRecord(store, {
+		writeRecord(store, withStatusline({
 			version: 1,
 			pid: otherPid,
 			sessionId: "s-other",
@@ -467,7 +595,7 @@ test("watch --once filters records to the current tmux server without touching t
 			updatedAt: Date.now(),
 			title: "other server",
 			tmux: { serverId: "other,9", windowId: "@1", paneId: "%4" },
-		});
+		}));
 		const fake = scriptedRun(defaultResponder());
 		const result = await runMain(["watch", "--once", "--store", store], {
 			env: { TMUX: TMUX_ENV },
@@ -696,7 +824,7 @@ test("watch --once --session keeps the tmux server filter on top of the pane set
 			cwd: "/work/b",
 			tmux: { serverId: TMUX_SERVER, windowId: "@2", paneId: "%9" },
 		}));
-		writeRecord(store, {
+		writeRecord(store, withStatusline({
 			version: 1,
 			pid: 1,
 			sessionId: "s-visible",
@@ -705,7 +833,7 @@ test("watch --once --session keeps the tmux server filter on top of the pane set
 			title: "visible one",
 			cwd: "/work/c",
 			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
-		});
+		}));
 		const fake = scriptedRun(watchResponder({ width: "80", sessionPanes: "%5\n" }));
 		const result = await runMain(["watch", "--once", "--session", "--store", store], {
 			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
@@ -766,6 +894,7 @@ test("watch --once never emits cursor/mouse escapes and never touches stdin", as
 		const err = capture();
 		const code = await main(["watch", "--once", "--store", store], {
 			env: {},
+			run: refuseTmux,
 			stdout: out.stream,
 			stderr: err.stream,
 			stdin: stdin.stdin,
@@ -1350,6 +1479,7 @@ test("watch loop --no-mouse disables mouse reporting without touching stdin", { 
 		const out = capture();
 		const promise = main(["watch", "--store", store, "--no-color", "--no-mouse"], {
 			env: {},
+			run: refuseTmux,
 			stdin: stdin.stdin,
 			stdout: out.stream,
 			stderr: capture().stream,
@@ -1382,6 +1512,7 @@ test("watch loop disables mouse reporting when stdout is not a TTY", { timeout: 
 		const out = capture({ isTTY: false });
 		const promise = main(["watch", "--store", store], {
 			env: {},
+			run: refuseTmux,
 			stdin: stdin.stdin,
 			stdout: out.stream,
 			stderr: capture().stream,
@@ -1422,6 +1553,7 @@ test("watch loop color defaults on for TTY-like stdout and --no-color wins", { t
 			const out = capture(scenario.isTTY !== undefined ? { isTTY: scenario.isTTY } : {});
 			const promise = main(["watch", "--store", store, ...scenario.argv], {
 				env: {},
+				run: refuseTmux,
 				stdin: stdin.stdin,
 				stdout: out.stream,
 				stderr: capture().stream,
@@ -1490,6 +1622,7 @@ test("watch loop exits 0 when the store stays empty past --exit-when-empty", { t
 			"--no-mouse",
 		], {
 			env: {},
+			run: refuseTmux,
 			stdin: stdin.stdin,
 			stdout: out.stream,
 			stderr: capture().stream,
@@ -1508,6 +1641,7 @@ test("watch loop stops on a raw Ctrl-C byte and restores the terminal", { timeou
 		const out = capture();
 		const promise = main(["watch", "--store", store, "--no-color"], {
 			env: {},
+			run: refuseTmux,
 			stdin: stdin.stdin,
 			stdout: out.stream,
 			stderr: capture().stream,
@@ -1993,21 +2127,24 @@ test(
 	},
 );
 
-test("direct invocation runs the CLI and exits 0 for watch --once", async () => {
+test("direct invocation runs the CLI and exits 0 for watch --once", async (t) => {
 	await withTempStore(async (dir) => {
 		const store = join(dir, "store");
 		writeRecord(store, liveRecord());
+		const guard = tmuxGuard(t);
 		const result = spawnSync(
 			process.execPath,
 			[cliPath, "watch", "--once", "--store", store],
 			{
 				encoding: "utf8",
 				timeout: 15000,
-				env: { ...process.env, TMUX: "", TMUX_PANE: "" },
+				env: guard.env(),
 			},
 		);
 		assert.equal(result.status, 0);
 		assert.match(result.stdout, /Pi agents · 1/);
+		assert.deepEqual(guard.attempts(), [], "watch --once must never invoke tmux");
+		assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
 	});
 });
 
@@ -2030,20 +2167,41 @@ test("parseArgs handles ensure-all window scope flags", () => {
 	assert.equal(currentSession.allSessions, true);
 
 	const session = optionsOf(["ensure-all", "--session"]);
-	assert.equal(session.windowScope, "current");
+	// --session only sets the display scope; the window scope stays at its "all" default.
+	assert.equal(session.windowScope, "all");
 	assert.equal(session.allSessions, false);
 
 	const allSessions = optionsOf(["ensure-all", "--all-sessions"]);
 	assert.equal(allSessions.windowScope, "all");
 	assert.equal(allSessions.allSessions, true);
 
+	const allWindows = optionsOf(["ensure-all", "--all-windows"]);
+	assert.equal(allWindows.windowScope, "all");
+	assert.equal(allWindows.allSessions, true);
+
+	// Last flag wins inside each group only.
 	const lastWins: Array<[string[], string, boolean]> = [
 		[["ensure-all", "--current-session", "--all-windows"], "all", true],
 		[["ensure-all", "--all-windows", "--current-session"], "current", true],
 		[["ensure-all", "--session", "--all-sessions"], "all", true],
-		[["ensure-all", "--all-sessions", "--session"], "current", false],
+		[["ensure-all", "--all-sessions", "--session"], "all", false],
 	];
 	for (const [argv, windowScope, allSessionsFlag] of lastWins) {
+		const parsed = optionsOf(argv);
+		assert.equal(parsed.windowScope, windowScope, argv.join(" "));
+		assert.equal(parsed.allSessions, allSessionsFlag, argv.join(" "));
+	}
+
+	// Cross-group independence: the two groups never influence each other.
+	const independent: Array<[string[], string, boolean]> = [
+		[["ensure-all", "--session", "--current-session"], "current", false],
+		[["ensure-all", "--current-session", "--session"], "current", false],
+		// The argv pane.ts emits for `--all-windows --session`.
+		[["ensure-all", "--all-windows", "--session"], "all", false],
+		[["ensure-all", "--current-session", "--all-sessions"], "current", true],
+		[["ensure-all", "--all-sessions", "--current-session"], "current", true],
+	];
+	for (const [argv, windowScope, allSessionsFlag] of independent) {
 		const parsed = optionsOf(argv);
 		assert.equal(parsed.windowScope, windowScope, argv.join(" "));
 		assert.equal(parsed.allSessions, allSessionsFlag, argv.join(" "));
@@ -2060,7 +2218,10 @@ test("ensure-all is listed in the usage/help text", async () => {
 	const result = await runMain(["--help"], { env: {} });
 	assert.equal(result.code, 0);
 	assert.match(result.stderr, /ensure-all/);
+	assert.match(result.stderr, /close-all/);
+	assert.match(result.stderr, /reload-all/);
 	assert.match(result.stderr, /--current-session/);
+	assert.match(result.stderr, /--all-windows/);
 	assert.equal(result.stdout, "");
 });
 
@@ -2644,7 +2805,7 @@ test("ensure-all --current-session without TMUX_PANE exits 0 with a stderr messa
 	});
 });
 
-test("ensure-all forwards --width/--session/--exit-when-empty into created panes and targets list-windows -t TMUX_PANE", { timeout: 5000 }, async () => {
+test("ensure-all forwards --width/--session/--exit-when-empty into created panes and targets list-windows -t TMUX_PANE for --current-session", { timeout: 5000 }, async () => {
 	await withTempStore(async (root) => {
 		const store = resolve(join(root, "store dir", "it's"));
 		const lockPath = ensureAllLockPath(store, TMUX_SERVER);
@@ -2666,6 +2827,7 @@ test("ensure-all forwards --width/--session/--exit-when-empty into created panes
 				store,
 				"--width",
 				"40",
+				"--current-session",
 				"--session",
 				"--exit-when-empty",
 				"600",
@@ -2736,21 +2898,529 @@ test("a lock file in the store does not disturb watch rendering", async () => {
 	});
 });
 
-test("direct invocation runs ensure-all --current-session and exits 0 without a lock file", async () => {
+test("direct invocation runs ensure-all --current-session and exits 0 without a lock file", async (t) => {
 	await withTempStore(async (dir) => {
 		const store = join(dir, "store");
+		const guard = tmuxGuard(t);
 		const result = spawnSync(
 			process.execPath,
 			[cliPath, "ensure-all", "--current-session", "--store", store],
 			{
 				encoding: "utf8",
 				timeout: 15000,
-				env: { ...process.env, TMUX: "", TMUX_PANE: "" },
+				env: guard.env(),
 			},
 		);
 		assert.equal(result.status, 0);
 		assert.match(result.stderr, /sidebar:/);
 		assert.equal(result.stdout, "");
 		assert.equal(existsSync(store), false);
+		assert.deepEqual(guard.attempts(), [], "ensure-all outside tmux must never invoke tmux");
+		assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
 	});
+});
+
+test("ensure-all --session alone still targets list-windows -a and forwards --session to the pane watch command", { timeout: 5000 }, async () => {
+	await withTempStore(async (root) => {
+		const store = resolve(join(root, "store"));
+		let created = false;
+		const run = (args: string[]): string => {
+			const command = args[0] ?? "";
+			if (command === "list-windows") return "@3\n";
+			if (command === "list-panes") return created ? "%1\t\n%2\t1\n" : "%1\t\n";
+			if (command === "split-window") {
+				created = true;
+				return "%2\n";
+			}
+			return "";
+		};
+		await withEnsureAllLoop(
+			["ensure-all", "--store", store, "--session", "--interval-ms", "50"],
+			{ env: { TMUX: TMUX_ENV, TMUX_PANE: "%9" }, run, cwd: "/work" },
+			async (harness) => {
+				await waitFor(() => harness.fake.calls.some((call) => call[0] === "split-window"));
+				assert.deepEqual(harness.fake.calls[0], ["list-windows", "-a", "-F", "#{window_id}"]);
+				const split = harness.fake.calls.find((call) => call[0] === "split-window") ?? [];
+				const watchCommand = split[12] ?? "";
+				assert.equal(
+					watchCommand,
+					buildWatchCommand({
+						entryScript: cliPath,
+						store,
+						allSessions: false,
+						exitWhenEmptySeconds: 0,
+						color: true,
+					}),
+				);
+				assert.match(watchCommand, / --session /);
+				assert.equal(watchCommand.includes("--all-sessions"), false);
+				const code = await harness.finish();
+				assert.equal(code, 0);
+				assert.equal(harness.out.text(), "");
+				assert.equal(harness.err.text(), "");
+			},
+		);
+	});
+});
+
+test("buildEnsureAllCommand emits store/width/window-scope/display-scope/exit flags in order", () => {
+	const store = "/tmp/store dir/it's";
+	const command = buildEnsureAllCommand({
+		node: "/usr/bin/node",
+		entryScript: "/ext/x y/sidebar-cli.ts",
+		store,
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	});
+	const rawTokens = [
+		"/usr/bin/node",
+		"/ext/x y/sidebar-cli.ts",
+		"ensure-all",
+		"--store",
+		store,
+		"--width",
+		"34",
+		"--all-windows",
+		"--all-sessions",
+		"--exit-when-empty",
+		"0",
+	];
+	assert.equal(command, rawTokens.map(shellQuote).join(" "));
+	assert.ok(command.includes("--all-windows --all-sessions --exit-when-empty 0"));
+	assert.equal(shellQuote(store), "'/tmp/store dir/it'\\''s'");
+	assert.ok(command.includes(shellQuote(store)));
+
+	const parsed = parseArgs(rawTokens.slice(2));
+	assert.ok("options" in parsed);
+	if ("options" in parsed) {
+		assert.equal(parsed.options.width, 34);
+		assert.equal(parsed.options.allSessions, true);
+		assert.equal(parsed.options.windowScope, "all");
+		assert.equal(parsed.options.exitWhenEmptySeconds, 0);
+		assert.equal(parsed.options.store, resolve(store));
+	}
+
+	assert.equal(
+		buildEnsureAllCommand({
+			entryScript: "/e.ts",
+			store: "/s",
+			width: 20,
+			allSessions: false,
+			windowScope: "current",
+			exitWhenEmptySeconds: 1.9,
+		}),
+		[
+			process.execPath,
+			"/e.ts",
+			"ensure-all",
+			"--store",
+			"/s",
+			"--width",
+			"20",
+			"--current-session",
+			"--session",
+			"--exit-when-empty",
+			"1",
+		].map(shellQuote).join(" "),
+	);
+	assert.match(
+		buildEnsureAllCommand({
+			entryScript: "/e.ts",
+			store: "/s",
+			width: 20,
+			allSessions: true,
+			exitWhenEmptySeconds: -3,
+		}),
+		/--exit-when-empty 0$/,
+	);
+});
+
+test("close-all kills only @pi_sidebar=1 panes listed with list-panes -a", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const fake = scriptedRun((args) => {
+			if (args[0] === "list-panes") return "%1\t\n%2\t1\n%3\t\n%4\t1\n";
+			return "";
+		});
+		const result = await closeAll(fake.run, store, { TMUX: TMUX_ENV });
+		assert.deepEqual(result.killed, ["%2", "%4"]);
+		assert.equal(result.daemonStopped, false);
+		assert.deepEqual(fake.calls, [
+			["list-panes", "-a", "-F", "#{pane_id}\t#{@pi_sidebar}"],
+			["kill-pane", "-t", "%2"],
+			["kill-pane", "-t", "%4"],
+		]);
+	});
+});
+
+test("close-all tolerates empty or failing list-panes and a failing kill-pane", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+
+		const empty = scriptedRun(() => "");
+		const emptyResult = await closeAll(empty.run, store, {});
+		assert.deepEqual(emptyResult, { killed: [], daemonStopped: false });
+		assert.deepEqual(empty.calls, [["list-panes", "-a", "-F", "#{pane_id}\t#{@pi_sidebar}"]]);
+
+		const failingCalls: string[][] = [];
+		const failingResult = await closeAll((args) => {
+			failingCalls.push(args.slice());
+			if (args[0] === "list-panes") throw new Error("no server");
+			return "";
+		}, store, {});
+		assert.deepEqual(failingResult.killed, []);
+		assert.equal(failingCalls.filter((call) => call[0] === "kill-pane").length, 0);
+
+		// Blank lines, tab-less lines and a whitespace marker are all ignored.
+		const noisy = scriptedRun((args) => {
+			if (args[0] === "list-panes") return "\n%0\n%1\t\n%2\t \n\n%3\t1\n";
+			return "";
+		});
+		const noisyResult = await closeAll(noisy.run, store, {});
+		assert.deepEqual(noisyResult.killed, ["%3"]);
+		assert.deepEqual(noisy.calls.filter((call) => call[0] === "kill-pane"), [
+			["kill-pane", "-t", "%3"],
+		]);
+
+		// A throwing kill-pane for one pane drops it from killed but kills the rest.
+		const partialCalls: string[][] = [];
+		const partial = await closeAll((args) => {
+			partialCalls.push(args.slice());
+			if (args[0] === "list-panes") return "%2\t1\n%4\t1\n";
+			if (args[0] === "kill-pane" && args[2] === "%2") throw new Error("pane gone");
+			return "";
+		}, store, {});
+		assert.deepEqual(partial.killed, ["%4"]);
+		assert.equal(partialCalls.filter((call) => call[0] === "kill-pane").length, 2);
+	});
+});
+
+test("close-all stops a live daemon pid from the lock file before killing panes and removes the lock", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		mkdirSync(store, { recursive: true });
+		const lockPath = ensureAllLockPath(store, ensureAllServerId({ TMUX: TMUX_ENV }));
+		writeFileSync(lockPath, "4242\n", "utf8");
+		const events: string[] = [];
+		const killedPids: number[] = [];
+		let daemonAlive = true;
+		const result = await closeAll((args) => {
+			events.push(args[0] ?? "");
+			if (args[0] === "list-panes") return "%2\t1\n";
+			return "";
+		}, store, { TMUX: TMUX_ENV }, {
+			alive: () => daemonAlive,
+			kill: (pid) => {
+				killedPids.push(pid);
+				daemonAlive = false;
+				events.push("sigterm");
+			},
+			sleep: async () => {
+				events.push("sleep");
+			},
+		});
+		assert.deepEqual(killedPids, [4242]);
+		assert.equal(result.daemonStopped, true);
+		assert.deepEqual(result.killed, ["%2"]);
+		assert.equal(existsSync(lockPath), false);
+		const signalIndex = events.indexOf("sigterm");
+		const listIndex = events.indexOf("list-panes");
+		assert.ok(signalIndex >= 0 && listIndex > signalIndex, events.join(","));
+	});
+});
+
+test("close-all waits out an unresponsive daemon and still removes the lock", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		mkdirSync(store, { recursive: true });
+		const lockPath = ensureAllLockPath(store, "default");
+		writeFileSync(lockPath, "4343\n", "utf8");
+		const waits: number[] = [];
+		let kills = 0;
+		const result = await closeAll(() => "", store, {}, {
+			alive: () => true,
+			kill: () => {
+				kills += 1;
+			},
+			sleep: async (ms) => {
+				waits.push(ms);
+			},
+		});
+		assert.equal(kills, 1);
+		assert.equal(waits.length, CLOSE_ALL_WAIT_MS / CLOSE_ALL_POLL_MS);
+		assert.equal(waits.every((ms) => ms === CLOSE_ALL_POLL_MS), true);
+		assert.equal(result.daemonStopped, false);
+		assert.equal(existsSync(lockPath), false);
+	});
+});
+
+test("close-all removes a stale or malformed lock and never signals a dead pid", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		mkdirSync(store, { recursive: true });
+		const lockPath = ensureAllLockPath(store, "default");
+
+		writeFileSync(lockPath, `${DEAD_PID}\n`, "utf8");
+		const killedPids: number[] = [];
+		const stale = await closeAll(() => "", store, {}, {
+			kill: (pid) => {
+				killedPids.push(pid);
+			},
+		});
+		assert.deepEqual(killedPids, []);
+		assert.equal(stale.daemonStopped, false);
+		assert.equal(existsSync(lockPath), false);
+
+		for (const raw of ["", "0", "-5", "12.5", "abc"]) {
+			writeFileSync(lockPath, raw, "utf8");
+			const result = await closeAll(() => "", store, {}, {
+				kill: (pid) => {
+					killedPids.push(pid);
+				},
+			});
+			assert.deepEqual(killedPids, [], JSON.stringify(raw));
+			assert.equal(result.daemonStopped, false, JSON.stringify(raw));
+			assert.equal(existsSync(lockPath), false, JSON.stringify(raw));
+		}
+	});
+});
+
+test("close-all signals a real short-lived child process", { timeout: 10000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		mkdirSync(store, { recursive: true });
+		const lockPath = ensureAllLockPath(store, "default");
+		const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+			stdio: "ignore",
+		});
+		try {
+			await new Promise<void>((resolveReady) => {
+				child.once("spawn", () => resolveReady());
+			});
+			assert.ok(typeof child.pid === "number");
+			writeFileSync(lockPath, `${String(child.pid)}\n`, "utf8");
+			const exited = new Promise<string | null>((resolveExit) => {
+				child.once("exit", (_code, signal) => resolveExit(signal));
+			});
+			const result = await closeAll(() => "", store, {});
+			assert.equal(result.daemonStopped, true);
+			assert.equal(existsSync(lockPath), false);
+			assert.equal(await exited, "SIGTERM");
+		} finally {
+			try {
+				child.kill("SIGKILL");
+			} catch {
+				// Already exited.
+			}
+		}
+	});
+});
+
+test("reload-all kills panes before spawning the daemon with a quoted ensure-all command", async () => {
+	await withTempStore(async (dir) => {
+		const store = resolve(join(dir, "store dir", "it's"));
+		const fake = scriptedRun((args) => {
+			if (args[0] === "list-panes") return "%2\t1\n%3\t\n";
+			return "";
+		});
+		const result = await reloadAll({
+			store,
+			width: 34,
+			allSessions: true,
+			exitWhenEmptySeconds: 0,
+		}, fake.run, "/work", { TMUX: TMUX_ENV });
+		const expectedCommand = [
+			process.execPath,
+			cliPath,
+			"ensure-all",
+			"--store",
+			store,
+			"--width",
+			"34",
+			"--all-windows",
+			"--all-sessions",
+			"--exit-when-empty",
+			"0",
+		].map(shellQuote).join(" ");
+		assert.equal(result.command, expectedCommand);
+		assert.deepEqual(fake.calls.at(-1), ["run-shell", "-b", expectedCommand]);
+		const killIndex = fake.calls.findIndex((call) => call[0] === "kill-pane");
+		const runShellIndex = fake.calls.findIndex((call) => call[0] === "run-shell");
+		assert.ok(killIndex >= 0 && runShellIndex > killIndex, fake.calls.map((call) => call[0]).join(","));
+		assert.equal(result.started, true);
+		assert.deepEqual(result.killed, ["%2"]);
+		assert.equal(result.daemonStopped, false);
+	});
+});
+
+test("reload-all forwards --session when allSessions is false and --current-session when window scope is current", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store dir");
+		const fake = scriptedRun(() => "");
+		const sessionReload = await reloadAll({
+			store,
+			width: 30,
+			allSessions: false,
+			exitWhenEmptySeconds: 60,
+		}, fake.run, "/work", {});
+		assert.ok(sessionReload.command.includes("--all-windows --session "));
+		assert.equal(sessionReload.command.includes("--all-sessions"), false);
+		assert.ok(sessionReload.command.includes(shellQuote(store)));
+		assert.ok(sessionReload.command.includes("--exit-when-empty 60"));
+
+		const currentReload = await reloadAll({
+			store,
+			width: 30,
+			allSessions: true,
+			windowScope: "current",
+			exitWhenEmptySeconds: 0,
+		}, fake.run, "/work", {});
+		assert.ok(currentReload.command.includes("--current-session --all-sessions"));
+
+		const parsed = parseArgs([
+			"ensure-all",
+			"--store",
+			store,
+			"--width",
+			"30",
+			"--all-windows",
+			"--session",
+			"--exit-when-empty",
+			"60",
+		]);
+		assert.ok("options" in parsed);
+		if ("options" in parsed) {
+			assert.equal(parsed.options.allSessions, false);
+			assert.equal(parsed.options.windowScope, "all");
+			assert.equal(parsed.options.exitWhenEmptySeconds, 60);
+		}
+	});
+});
+
+test("reload-all reports started false when run-shell fails but still closes panes", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const calls: string[][] = [];
+		const result = await reloadAll({
+			store,
+			width: 34,
+			allSessions: true,
+			exitWhenEmptySeconds: 0,
+		}, (args) => {
+			calls.push(args.slice());
+			if (args[0] === "list-panes") return "%2\t1\n";
+			if (args[0] === "run-shell") throw new Error("tmux run-shell failed");
+			return "";
+		}, "/work", {});
+		assert.equal(result.started, false);
+		assert.deepEqual(result.killed, ["%2"]);
+		assert.ok(calls.some((call) => call[0] === "kill-pane"));
+		assert.ok(calls.some((call) => call[0] === "run-shell"));
+	});
+});
+
+test("close-all and reload-all exit 0 with empty output and no tmux server", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const failingRun = (): string => {
+			throw new Error("no tmux");
+		};
+
+		const closeResult = await runMain(["close-all", "--store", store], {
+			env: {},
+			run: failingRun,
+		});
+		assert.deepEqual(closeResult, { code: 0, stdout: "", stderr: "" });
+
+		const reloadResult = await runMain([
+			"reload-all",
+			"--store",
+			store,
+			"--width",
+			"34",
+			"--all-windows",
+			"--all-sessions",
+			"--exit-when-empty",
+			"0",
+		], { env: {}, run: failingRun });
+		assert.deepEqual(reloadResult, { code: 0, stdout: "", stderr: "" });
+		assert.equal(existsSync(store), false);
+
+		const unknownOption = await runMain(["close-all", "--nope"], { env: {} });
+		assert.equal(unknownOption.code, 2);
+		assert.match(unknownOption.stderr, /unknown option: --nope/);
+		assert.match(unknownOption.stderr, /Usage:/);
+
+		const unknownCommand = await runMain(["kill-all"], { env: {} });
+		assert.equal(unknownCommand.code, 2);
+		assert.match(unknownCommand.stderr, /unknown command: kill-all/);
+	});
+});
+
+test("direct invocation runs close-all and reload-all and exits 0 without tmux", { timeout: 20000 }, async (t) => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const guard = tmuxGuard(t);
+		const invocations = [
+			["close-all", "--store", store],
+			[
+				"reload-all",
+				"--store",
+				store,
+				"--width",
+				"34",
+				"--all-windows",
+				"--all-sessions",
+				"--exit-when-empty",
+				"0",
+			],
+		];
+		for (const argv of invocations) {
+			const before = guard.attempts().length;
+			const result = spawnSync(process.execPath, [cliPath, ...argv], {
+				encoding: "utf8",
+				timeout: 10000,
+				env: guard.env(),
+			});
+			assert.equal(result.status, 0, argv.join(" "));
+			assert.equal(result.stdout, "", argv.join(" "));
+			assert.equal(result.stderr, "", argv.join(" "));
+			// The child may only probe tmux; every attempt dies on the 127-exit shim.
+			const attempts = guard.attempts().slice(before);
+			assert.equal(attempts.length, argv[0] === "close-all" ? 1 : 2, attempts.join(" | "));
+			assert.equal(attempts[0]?.startsWith("list-panes -a "), true, attempts[0]);
+			if (argv[0] === "reload-all") {
+				assert.equal(attempts[1]?.startsWith("run-shell -b "), true, attempts[1]);
+			}
+		}
+		assert.equal(existsSync(store), false);
+		assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
+	});
+});
+
+test("tmux guard: refuseTmux records and throws, and a guarded child can never run real tmux", (t) => {
+	// Tripwire runner: records the argv then refuses. Splice so afterEach stays green.
+	assert.throws(() => refuseTmux(["list-panes", "-a"]), /refusing to run tmux/);
+	assert.deepEqual(tmuxAttempts.splice(0), [["list-panes", "-a"]]);
+
+	const guard = tmuxGuard(t);
+	const probe = spawnSync("tmux", ["list-panes", "-a"], { encoding: "utf8", env: guard.env() });
+	assert.equal(probe.status, 127, "the only tmux on PATH must be the 127-exit shim");
+	assert.deepEqual(guard.attempts(), ["list-panes -a"]);
+
+	// Even an environment that looks like a developer shell inside tmux still hits the shim.
+	const hostile = spawnSync("tmux", ["list-panes", "-a"], {
+		encoding: "utf8",
+		env: { ...guard.env(), TMUX: TMUX_ENV, TMUX_PANE: "%1" },
+	});
+	assert.equal(hostile.status, 127, "TMUX in the env must not bypass the shim");
+	assert.deepEqual(guard.attempts(), ["list-panes -a", "list-panes -a"]);
+
+	// The shim never starts a server: the private socket dir stays empty.
+	assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
+
+	// The file-level guard removed the developer's live-server variables.
+	assert.equal(process.env.TMUX, undefined);
+	assert.equal(process.env.TMUX_PANE, undefined);
 });

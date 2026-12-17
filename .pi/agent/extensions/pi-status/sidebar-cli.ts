@@ -34,7 +34,7 @@ export interface CliIO {
 export type EnsureAllWindowScope = "all" | "current";
 
 export interface CliOptions {
-	command: "watch" | "ensure" | "toggle" | "ensure-all";
+	command: "watch" | "ensure" | "toggle" | "ensure-all" | "close-all" | "reload-all";
 	store: string;
 	intervalMs: number;
 	exitWhenEmptySeconds: number;
@@ -47,9 +47,16 @@ export interface CliOptions {
 	mouse: boolean;
 }
 
-type TmuxRunner = (args: string[]) => string;
+export type TmuxRunner = (args: string[]) => string;
 
-const COMMANDS = new Set(["watch", "ensure", "toggle", "ensure-all"]);
+const COMMANDS = new Set([
+	"watch",
+	"ensure",
+	"toggle",
+	"ensure-all",
+	"close-all",
+	"reload-all",
+]);
 const DEFAULT_INTERVAL_MS = 1000;
 const DEFAULT_WIDTH = 34;
 const DEFAULT_RENDER_WIDTH = 80;
@@ -57,6 +64,9 @@ const MIN_INTERVAL_MS = 50;
 const MIN_WIDTH = 4;
 const MAX_WIDTH = 500;
 const MIN_DRAW_GAP_MS = 200;
+// close-all stops the ensure-all daemon by sending SIGTERM and polling for its exit.
+export const CLOSE_ALL_WAIT_MS = 500;
+export const CLOSE_ALL_POLL_MS = 20;
 const MAX_MOUSE_BUFFER = 4096;
 const MAX_PARTIAL_MOUSE_LENGTH = 32;
 const SAFE_TOKEN = /^[A-Za-z0-9_@%+=:,./-]+$/;
@@ -74,9 +84,14 @@ const USAGE = `Usage:
                         [--exit-when-empty SECONDS]
   sidebar-cli.ts toggle [--store DIR] [--width N] [--all-sessions|--session]
                         [--exit-when-empty SECONDS]
-  sidebar-cli.ts ensure-all [--store DIR] [--width N] [--all-sessions|--session]
+  sidebar-cli.ts ensure-all [--store DIR] [--width N]
+                            [--all-windows|--current-session]
+                            [--all-sessions|--session]
                             [--interval-ms MS] [--exit-when-empty SECONDS]
-                            [--all-windows|--current-session]`;
+  sidebar-cli.ts close-all [--store DIR]
+  sidebar-cli.ts reload-all [--store DIR] [--width N]
+                            [--all-windows|--current-session]
+                            [--all-sessions|--session] [--exit-when-empty SECONDS]`;
 
 export function shellQuote(value: string): string {
 	if (value.length === 0) return "''";
@@ -103,6 +118,42 @@ export function buildWatchCommand(input: {
 		"--exit-when-empty",
 		String(input.exitWhenEmptySeconds),
 		input.color ? "--color" : "--no-color",
+	];
+	return tokens.map(shellQuote).join(" ");
+}
+
+export interface BuildEnsureAllCommandInput {
+	node?: string;
+	entryScript: string;
+	store: string;
+	width: number;
+	allSessions: boolean;
+	windowScope?: EnsureAllWindowScope;
+	exitWhenEmptySeconds: number;
+}
+
+// Builds the argv a fresh ensure-all daemon accepts (used by reload-all via tmux
+// run-shell -b). `--store` is always emitted here, unlike the daemon-entry argv where it
+// may be omitted; the window-scope flag is passed literally as given so a requested
+// `--current-session` survives the round trip through parseArgs. `--interval-ms` is
+// deliberately not forwarded: the daemon runs at its default tick interval.
+export function buildEnsureAllCommand(input: BuildEnsureAllCommandInput): string {
+	const node = input.node ?? process.execPath;
+	const windowScope = input.windowScope ?? "all";
+	const exitAfter =
+		input.exitWhenEmptySeconds > 0 ? Math.trunc(input.exitWhenEmptySeconds) : 0;
+	const tokens = [
+		node,
+		input.entryScript,
+		"ensure-all",
+		"--store",
+		input.store,
+		"--width",
+		String(input.width),
+		windowScope === "current" ? "--current-session" : "--all-windows",
+		input.allSessions ? "--all-sessions" : "--session",
+		"--exit-when-empty",
+		String(exitAfter),
 	];
 	return tokens.map(shellQuote).join(" ");
 }
@@ -208,18 +259,15 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 			case "--session": {
 				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
 				allSessions = false;
-				windowScope = "current";
 				break;
 			}
 			case "--all-sessions": {
 				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
 				allSessions = true;
-				windowScope = "all";
 				break;
 			}
 			case "--all-windows": {
 				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
-				allSessions = true;
 				windowScope = "all";
 				break;
 			}
@@ -274,16 +322,19 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 }
 
 function defaultTmuxRun(args: string[]): string {
-	try {
-		const result = spawnSync("tmux", args, {
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-			timeout: 1500,
-		});
-		return result.status === 0 ? (result.stdout ?? "").trim() : "";
-	} catch {
-		return "";
+	// Throws on tmux failure so callers that need to know whether the command succeeded
+	// (reload-all's `started`) can tell. Stdout readers go through invokeTmux, which
+	// swallows the throw and returns "".
+	const result = spawnSync("tmux", args, {
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "ignore"],
+		timeout: 1500,
+	});
+	if (result.error) throw result.error;
+	if (result.status !== 0) {
+		throw new Error(`tmux ${args[0] ?? ""} exited with ${String(result.status)}`);
 	}
+	return (result.stdout ?? "").trim();
 }
 
 function invokeTmux(run: TmuxRunner, args: string[]): string {
@@ -291,6 +342,16 @@ function invokeTmux(run: TmuxRunner, args: string[]): string {
 		return run(args).trim();
 	} catch {
 		return "";
+	}
+}
+
+// Runs a fire-and-forget tmux command; returns whether the runner did not throw.
+function tryTmux(run: TmuxRunner, args: string[]): boolean {
+	try {
+		run(args);
+		return true;
+	} catch {
+		return false;
 	}
 }
 
@@ -557,6 +618,132 @@ function runToggle(
 		return 0;
 	}
 	return writeOutcome(ensurePane(options, context, run, cwd), stdout, stderr);
+}
+
+export interface CloseAllOptions {
+	alive?: (pid: number) => boolean;
+	kill?: (pid: number) => void;
+	pollMs?: number;
+	waitMs?: number;
+	sleep?: (ms: number) => Promise<void>;
+}
+
+export interface CloseAllResult {
+	killed: string[];
+	daemonStopped: boolean;
+}
+
+export interface ReloadAllOptions {
+	store: string;
+	width: number;
+	allSessions: boolean;
+	exitWhenEmptySeconds: number;
+	windowScope?: EnsureAllWindowScope;
+	entryScript?: string;
+	node?: string;
+	alive?: (pid: number) => boolean;
+	kill?: (pid: number) => void;
+	pollMs?: number;
+	waitMs?: number;
+	sleep?: (ms: number) => Promise<void>;
+}
+
+export interface ReloadAllResult extends CloseAllResult {
+	started: boolean;
+	command: string;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+	return new Promise((resolveSleep) => {
+		setTimeout(resolveSleep, Math.max(0, ms));
+	});
+}
+
+// Stops the ensure-all daemon for this tmux server (SIGTERM + bounded wait + lock removal),
+// then kills every pane marked @pi_sidebar=1 on the server. Never throws and never writes
+// to stdout/stderr; a failing tmux call is simply skipped.
+export async function closeAll(
+	run: TmuxRunner,
+	storeDir: string,
+	env: NodeJS.ProcessEnv = process.env,
+	options: CloseAllOptions = {},
+): Promise<CloseAllResult> {
+	const alive = options.alive ?? isProcessAlive;
+	const killProcess =
+		options.kill ??
+		((pid: number): void => {
+			process.kill(pid, "SIGTERM");
+		});
+	const pollMs = Math.max(1, Math.trunc(options.pollMs ?? CLOSE_ALL_POLL_MS));
+	const waitMs = Math.max(0, Math.trunc(options.waitMs ?? CLOSE_ALL_WAIT_MS));
+	const sleep = options.sleep ?? defaultSleep;
+
+	const lockPath = ensureAllLockPath(storeDir, ensureAllServerId(env));
+	const pid = readEnsureAllLockPid(lockPath);
+	let daemonStopped = false;
+	if (pid !== null && alive(pid)) {
+		try {
+			killProcess(pid);
+		} catch {
+			// The daemon may already be gone; the poll below decides the outcome.
+		}
+		// Bounded wait for the daemon to exit (iteration based, so an injected sleep keeps
+		// this deterministic in tests).
+		for (let waited = 0; waited < waitMs && alive(pid); waited += pollMs) {
+			await sleep(pollMs);
+		}
+		daemonStopped = !alive(pid);
+	}
+	try {
+		rmSync(lockPath, { force: true });
+	} catch {
+		// Ignore lock cleanup errors.
+	}
+
+	const killed: string[] = [];
+	const listing = invokeTmux(run, [
+		"list-panes",
+		"-a",
+		"-F",
+		"#{pane_id}\t#{@pi_sidebar}",
+	]);
+	for (const pane of parseTsv(listing)) {
+		if (pane.marker !== "1") continue;
+		// killed records a kill attempt that did not throw; the runner returns stdout only,
+		// so a non-zero kill-pane exit is indistinguishable from its empty success output.
+		if (tryTmux(run, ["kill-pane", "-t", pane.id])) killed.push(pane.id);
+	}
+	return { killed, daemonStopped };
+}
+
+// close-all followed by spawning a fresh ensure-all daemon in the background. `cwd` is kept
+// for symmetry with ensureAllTick: `run-shell -b` runs with the tmux server's working
+// directory, so the pane splits it creates already carry their own -c.
+export async function reloadAll(
+	options: ReloadAllOptions,
+	run: TmuxRunner,
+	cwd: string,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<ReloadAllResult> {
+	void cwd;
+	const closed = await closeAll(run, options.store, env, {
+		...(options.alive !== undefined ? { alive: options.alive } : {}),
+		...(options.kill !== undefined ? { kill: options.kill } : {}),
+		...(options.pollMs !== undefined ? { pollMs: options.pollMs } : {}),
+		...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}),
+		...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
+	});
+	const command = buildEnsureAllCommand({
+		...(options.node !== undefined ? { node: options.node } : {}),
+		entryScript: options.entryScript ?? fileURLToPath(import.meta.url),
+		store: options.store,
+		width: options.width,
+		allSessions: options.allSessions,
+		...(options.windowScope !== undefined ? { windowScope: options.windowScope } : {}),
+		exitWhenEmptySeconds: options.exitWhenEmptySeconds,
+	});
+	const started = tryTmux(run, ["run-shell", "-b", command]);
+	return { ...closed, started, command };
 }
 
 export interface EnsureAllTickOptions {
@@ -1133,6 +1320,23 @@ export async function main(argv: string[], io: CliIO = {}): Promise<number> {
 			return runToggle(options, env, run, cwd, stdout, stderr);
 		case "ensure-all":
 			return await runEnsureAll(options, env, run, cwd, stderr, now);
+		case "close-all":
+			await closeAll(run, options.store, env);
+			return 0;
+		case "reload-all":
+			await reloadAll(
+				{
+					store: options.store,
+					width: options.width,
+					allSessions: options.allSessions,
+					exitWhenEmptySeconds: options.exitWhenEmptySeconds,
+					windowScope: options.windowScope,
+				},
+				run,
+				cwd,
+				env,
+			);
+			return 0;
 		default:
 			return await runWatch(options, env, run, stdout, stdin, now);
 	}

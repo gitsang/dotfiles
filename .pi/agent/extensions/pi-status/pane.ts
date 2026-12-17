@@ -6,7 +6,6 @@ export interface TmuxSidebarConfig {
 	enabled: boolean;
 	width: number;
 	allSessions: boolean;
-	allWindows: boolean;
 	exitWhenEmptySeconds: number;
 }
 
@@ -59,7 +58,6 @@ export class TmuxSidebar {
 	private readonly entryScript: string;
 	private readonly storeDir: string | undefined;
 	private readonly nodePath: string;
-	private readonly paneTarget: string;
 	private readonly run: TmuxRunner;
 	// Last pane id confirmed or created by ensure(). Reporting only: never used
 	// as a cache, because the pane may disappear between calls.
@@ -71,7 +69,6 @@ export class TmuxSidebar {
 		entryScript: string,
 		storeDir: string | undefined,
 		nodePath: string,
-		paneTarget: string,
 		run: TmuxRunner,
 	) {
 		this.config = config;
@@ -79,7 +76,6 @@ export class TmuxSidebar {
 		this.entryScript = entryScript;
 		this.storeDir = storeDir;
 		this.nodePath = nodePath;
-		this.paneTarget = paneTarget;
 		this.run = run;
 		this.currentPaneId = undefined;
 	}
@@ -109,7 +105,6 @@ export class TmuxSidebar {
 			entryScript,
 			options.storeDir,
 			options.nodePath ?? process.execPath,
-			paneId,
 			run,
 		);
 	}
@@ -155,32 +150,84 @@ export class TmuxSidebar {
 
 	// Spawn the per-server ensure-all daemon detached in the tmux server. The CLI's
 	// own lock file provides idempotency, so repeated calls are safe.
-	// `run-shell -b` runs the command through `/bin/sh -c` without exporting
-	// TMUX_PANE (`-t` only selects the view-mode output pane; verified on tmux
-	// 3.5a), so session mode prefixes TMUX_PANE=<pane> for `ensure-all --session`.
-	// `--all-windows` does not need a pane target.
+	// Window scope is always `--all-windows`: every window on the tmux server gets
+	// a sidebar, so no pane target (and no `TMUX_PANE=` prefix) is needed.
+	// `--all-sessions` / `--session` only carry the display scope that the daemon
+	// forwards to each watch pane it spawns.
 	ensureAll(): void {
-		const command = this.ensureAllCommand();
-		const payload = this.config.allSessions
-			? command
-			: `TMUX_PANE=${shellQuote(this.paneTarget)} ${command}`;
-		invoke(this.run, ["run-shell", "-b", payload]);
+		invoke(this.run, ["run-shell", "-b", this.ensureAllCommand()]);
+	}
+
+	// Close every sidebar pane on the tmux server and stop the ensure-all daemon.
+	closeAll(): void {
+		invoke(this.run, ["run-shell", "-b", this.closeAllCommand()]);
+	}
+
+	// Like ensureAll(), after closing every existing sidebar pane and the daemon.
+	reloadAll(): void {
+		invoke(this.run, ["run-shell", "-b", this.reloadAllCommand()]);
+	}
+
+	// Server-wide check: is any pane on this tmux server marked as a sidebar?
+	hasAnyPane(): boolean {
+		return findSidebarPane(
+			invoke(this.run, ["list-panes", "-a", "-F", "#{pane_id}\t#{@pi_sidebar}"]),
+		) !== null;
 	}
 
 	stop(): void {
 		this.currentPaneId = undefined;
 	}
 
-	private ensureAllCommand(): string {
-		const tokens = [this.nodePath, this.entryScript, "ensure-all"];
-		if (this.storeDir !== undefined) tokens.push("--store", this.storeDir);
-		tokens.push("--width", String(this.config.width));
-		tokens.push(this.config.allSessions ? "--all-windows" : "--session");
+	private storeTokens(): string[] {
+		return this.storeDir === undefined ? [] : ["--store", this.storeDir];
+	}
+
+	private displayScopeTokens(): string[] {
+		return [this.config.allSessions ? "--all-sessions" : "--session"];
+	}
+
+	private exitAfterTokens(): string[] {
 		const exitAfter = this.config.exitWhenEmptySeconds > 0
 			? Math.trunc(this.config.exitWhenEmptySeconds)
 			: 0;
-		tokens.push("--exit-when-empty", String(exitAfter));
-		return tokens.map(shellQuote).join(" ");
+		return ["--exit-when-empty", String(exitAfter)];
+	}
+
+	private widthTokens(): string[] {
+		return ["--width", String(this.config.width)];
+	}
+
+	private cliCommand(subcommand: string, extra: string[]): string {
+		return [
+			this.nodePath,
+			this.entryScript,
+			subcommand,
+			...this.storeTokens(),
+			...extra,
+		].map(shellQuote).join(" ");
+	}
+
+	private ensureAllCommand(): string {
+		return this.cliCommand("ensure-all", [
+			...this.widthTokens(),
+			"--all-windows",
+			...this.displayScopeTokens(),
+			...this.exitAfterTokens(),
+		]);
+	}
+
+	private closeAllCommand(): string {
+		return this.cliCommand("close-all", []);
+	}
+
+	private reloadAllCommand(): string {
+		return this.cliCommand("reload-all", [
+			...this.widthTokens(),
+			"--all-windows",
+			...this.displayScopeTokens(),
+			...this.exitAfterTokens(),
+		]);
 	}
 
 	private watchCommand(): string {

@@ -40,6 +40,8 @@ const MIN_WIDTH = 12;
 const CARD_CHROME = 4;
 const DEFAULT_MAX_SUBAGENTS = 8;
 const MAX_SUBAGENT_DEPTH = 3;
+/** card content shown when a record carries no usable statusline lines */
+const PLACEHOLDER_LINE = "statusline pending…";
 
 const RESET = "\x1b[0m";
 const DIM = "\x1b[2m";
@@ -55,17 +57,12 @@ const COLOR_DONE = fg(158, 206, 106);
 const COLOR_COMMENT = fg(86, 95, 137);
 /** Tokyo Night blue (non-bold): frame lines of the focused card */
 const COLOR_FRAME_FOCUS = fg(122, 162, 247);
-const COLOR_LABEL = fg(187, 154, 247);
 const COLOR_TITLE = fg(194, 202, 245);
 const COLOR_TOKENS = fg(158, 206, 106);
-const COLOR_PCT = fg(224, 175, 104);
-const COLOR_PCT_HIGH = fg(247, 118, 142);
 const COLOR_MARKER = fg(224, 175, 104);
 const COLOR_SUBAGENT_TYPE = fg(224, 175, 104);
 
-const STATE_GLYPH: Record<State, string> = { gen: "●", idle: "○", done: "✓" };
 const STATE_PRIORITY: Record<State, number> = { gen: 0, done: 1, idle: 2 };
-const STATE_COLOR: Record<State, string> = { gen: COLOR_GEN, done: COLOR_DONE, idle: DIM };
 
 const UNKNOWN_SUBAGENT_GLYPH = "·";
 const SUBAGENT_GLYPH = new Map<string, string>([
@@ -160,13 +157,6 @@ function agentLabel(record: ProcessStatusRecord): string {
 	const project = parseProjectName(record.cwd ?? "");
 	if (project.length > 0) return project;
 	return "-";
-}
-
-function agentTitle(record: ProcessStatusRecord): string {
-	const title = record.title;
-	if (title !== undefined && title.length > 0) return title;
-	const short = record.sessionId.slice(0, 8);
-	return short.length > 0 ? short : "-";
 }
 
 function compareProjectAgents(a: ProcessStatusRecord, b: ProcessStatusRecord): number {
@@ -401,41 +391,17 @@ function cardContentLine(content: string, width: number): string {
 	return `│ ${fitToWidth(content, contentWidth, true)} │`;
 }
 
-function statuslineContentLines(record: ProcessStatusRecord, color: boolean): string[] | undefined {
+/**
+ * Card content lines: the record's own statusline lines (ANSI preserved when
+ * `color` is true), or the single placeholder line when `statusline.lines` is
+ * absent/empty. The renderer never synthesizes v2-style content.
+ */
+function cardContentLines(record: ProcessStatusRecord, color: boolean): string[] {
 	const lines = record.statusline?.lines;
-	if (!Array.isArray(lines) || lines.length === 0) return undefined;
-	return lines.map((line) => (color ? line : stripSgr(line)));
-}
-
-function agentDetailContent(record: ProcessStatusRecord, now: number, color: boolean): string {
-	const duration = formatDuration(Math.max(0, now - record.updatedAt));
-	const usage = record.usage;
-	const tokensPart =
-		usage !== undefined && Number.isFinite(usage.total) ? `${formatTokens(usage.total)} token` : "";
-	if (tokensPart.length === 0) return colorize(color, COLOR_COMMENT, duration);
-	let out = colorize(color, COLOR_TOKENS, tokensPart);
-	const context = record.context;
-	if (context !== undefined && Number.isFinite(context.percent)) {
-		const rounded = Math.round(context.percent);
-		const pctColor = rounded >= 80 ? COLOR_PCT_HIGH : COLOR_PCT;
-		out += ` ${colorize(color, pctColor, `(${rounded}%)`)}`;
+	if (!Array.isArray(lines) || lines.length === 0) {
+		return [colorize(color, COLOR_COMMENT, PLACEHOLDER_LINE)];
 	}
-	out += colorize(color, COLOR_COMMENT, ` · ${duration}`);
-	return out;
-}
-
-function fallbackContentLines(record: ProcessStatusRecord, now: number, color: boolean): string[] {
-	const glyph = STATE_GLYPH[record.state];
-	const label = agentLabel(record);
-	const title = agentTitle(record);
-	const header =
-		colorize(color, COLOR_COMMENT, "- ") +
-		colorize(color, STATE_COLOR[record.state], glyph) +
-		" " +
-		colorize(color, COLOR_LABEL, label) +
-		" " +
-		colorize(color, COLOR_TITLE, title);
-	return [header, `  ${agentDetailContent(record, now, color)}`];
+	return lines.map((line) => (color ? line : stripSgr(line)));
 }
 
 function toggleHeaderContent(
@@ -509,8 +475,7 @@ function cardRows(
 	};
 	const jumpHit: EmittedRow["hit"] = { kind: "jump", record };
 	pushRow(frameLine(width, "top", color, focused), jumpHit);
-	const content =
-		statuslineContentLines(record, color) ?? fallbackContentLines(record, now, color);
+	const content = cardContentLines(record, color);
 	for (const line of content) pushRow(cardContentLine(line, width), jumpHit);
 
 	const subagents = Array.isArray(record.subagents)

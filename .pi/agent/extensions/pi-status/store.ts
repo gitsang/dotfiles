@@ -98,6 +98,8 @@ export interface PublishedStatus {
 	subagents?: SubagentSnapshot[];
 	usage?: AgentUsage;
 	context?: ContextUsage;
+	/** initial/updated statusline snapshot; undefined in `publish()` preserves the on-disk one */
+	statusline?: StatuslineSnapshot;
 }
 
 export interface StatusUpdateEvent {
@@ -206,6 +208,10 @@ function isStatuslineSnapshot(value: unknown): value is StatuslineSnapshot {
 		&& snapshot.lines.every((line) => typeof line === "string");
 }
 
+function cloneStatuslineSnapshot(snapshot: StatuslineSnapshot): StatuslineSnapshot {
+	return { width: snapshot.width, lines: [...snapshot.lines] };
+}
+
 export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const record = value as Partial<ProcessStatusRecord>;
@@ -252,6 +258,9 @@ export class StatusStore {
 	}
 
 	publish(status: PublishedStatus): ProcessStatusRecord {
+		// An explicit statusline wins; otherwise preserve the valid one already on
+		// disk for this pid (nullish `statusline` falls back the same way as undefined).
+		const statusline = status.statusline ?? this.readOwnRecord(this.recordPath(this.pid))?.statusline;
 		const record: ProcessStatusRecord = {
 			version: RECORD_VERSION,
 			pid: this.pid,
@@ -265,6 +274,7 @@ export class StatusStore {
 			...(status.subagents !== undefined ? { subagents: status.subagents } : {}),
 			...(status.usage !== undefined ? { usage: status.usage } : {}),
 			...(status.context !== undefined ? { context: status.context } : {}),
+			...(statusline !== undefined ? { statusline: cloneStatuslineSnapshot(statusline) } : {}),
 		};
 		this.writeRecord(record);
 		this.emit({ directory: this.directory, pid: this.pid });
@@ -282,7 +292,7 @@ export class StatusStore {
 		if (!record) return;
 		const next: ProcessStatusRecord = { ...record };
 		if (statusline === undefined) delete next.statusline;
-		else next.statusline = { width: statusline.width, lines: [...statusline.lines] };
+		else next.statusline = cloneStatuslineSnapshot(statusline);
 		this.writeRecord(next);
 		this.emit({ directory: this.directory, pid: this.pid });
 	}

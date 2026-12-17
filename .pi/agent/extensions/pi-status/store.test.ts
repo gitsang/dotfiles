@@ -194,7 +194,7 @@ test("omits optional fields that are undefined", () => {
 			Object.keys(raw).sort(),
 			["pid", "sessionId", "state", "updatedAt", "version"],
 		);
-		for (const key of ["cwd", "title", "worktree", "subagents", "tmux"]) {
+		for (const key of ["cwd", "title", "worktree", "subagents", "tmux", "statusline"]) {
 			assert.equal(Object.hasOwn(raw, key), false, `unexpected key ${key}`);
 		}
 	} finally {
@@ -627,19 +627,241 @@ test("publishStatusline(undefined) removes the key and leaves the rest intact", 
 	}
 });
 
-test("publish never writes statusline, so a publish drops a previous patch", () => {
+test("publish preserves a statusline patched by publishStatusline", () => {
 	const directory = temporaryStore();
 	const store = new StatusStore(directory, 832, (pid) => pid === 832);
 	try {
-		store.publish({ sessionId: "s-832", state: "gen" });
+		store.publish({ sessionId: "s-832", state: "gen", tmux, cwd: "/work/repo" });
 		store.publishStatusline(statusline);
 		assert.deepEqual(store.get(832)?.statusline, statusline);
 
-		store.publish({ sessionId: "s-832", state: "idle" });
+		const published = store.publish({ sessionId: "s-832", state: "idle" });
+
+		assert.equal(published.state, "idle");
+		assert.deepEqual(published.statusline, statusline);
+		// Only statusline is carried over; other omitted keys are dropped as before.
+		assert.equal(Object.hasOwn(published, "cwd"), false);
+		assert.equal(Object.hasOwn(published, "tmux"), false);
+
+		const record = store.get(832);
+		assert.ok(record);
+		assert.equal(record.state, "idle");
+		assert.deepEqual(record.statusline, statusline);
 
 		const raw = JSON.parse(readFileSync(join(directory, "832.json"), "utf8")) as Record<string, unknown>;
+		assert.equal(raw.state, "idle");
+		assert.deepEqual(raw.statusline, statusline);
+		assert.equal(Object.hasOwn(raw, "cwd"), false);
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("publish accepts statusline inline and writes it in one go", () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 833, (pid) => pid === 833);
+	try {
+		const path = join(directory, "833.json");
+		assert.equal(existsSync(path), false);
+
+		const published = store.publish({ sessionId: "s-833", state: "gen", statusline });
+		assert.deepEqual(published.statusline, statusline);
+
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		assert.deepEqual(raw.statusline, statusline);
+		assert.equal(raw.state, "gen");
+		assert.deepEqual(store.get(833)?.statusline, statusline);
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("explicit statusline in publish replaces the previous on-disk statusline", () => {
+	const replacement = { width: 40, lines: ["new"] };
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 834, (pid) => pid === 834);
+	try {
+		const path = join(directory, "834.json");
+		// (i) explicit after explicit
+		store.publish({ sessionId: "s-834", state: "gen", statusline });
+		store.publish({ sessionId: "s-834", state: "gen", statusline: replacement });
+		assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).statusline, replacement);
+
+		// (ii) explicit after a publishStatusline patch
+		store.publish({ sessionId: "s-834", state: "gen" });
+		store.publishStatusline(statusline);
+		assert.deepEqual(store.get(834)?.statusline, statusline);
+		store.publish({ sessionId: "s-834", state: "idle", statusline: replacement });
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		assert.deepEqual(raw.statusline, replacement);
+		assert.equal(raw.state, "idle");
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("publish works without an on-disk record and omits statusline", () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 835, (pid) => pid === 835);
+	try {
+		const path = join(directory, "835.json");
+		assert.equal(existsSync(path), false);
+
+		const published = store.publish({ sessionId: "s-835", state: "idle" });
+
+		assert.equal(Object.hasOwn(published, "statusline"), false);
+		assert.equal(store.get(835)?.statusline, undefined);
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 		assert.equal(Object.hasOwn(raw, "statusline"), false);
-		assert.equal(store.get(832)?.state, "idle");
+		assert.equal(raw.state, "idle");
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("publish drops statusline when the on-disk record is malformed", () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 836, (pid) => pid === 836);
+	try {
+		const path = join(directory, "836.json");
+		const malformed: Array<{ label: string; text: string }> = [
+			{ label: "corrupt-json", text: "{not json" },
+			{
+				label: "invalid-record",
+				text: JSON.stringify({ version: 1, pid: 836, sessionId: "", state: "idle", updatedAt: 1000 }),
+			},
+			{
+				label: "malformed-statusline",
+				text: JSON.stringify({
+					version: 1,
+					pid: 836,
+					sessionId: "s-836",
+					state: "idle",
+					updatedAt: 1000,
+					statusline: { width: 30, lines: [1] },
+				}),
+			},
+			{
+				label: "foreign-pid",
+				text: JSON.stringify({
+					version: 1,
+					pid: 999,
+					sessionId: "other",
+					state: "idle",
+					updatedAt: 1000,
+					statusline,
+				}),
+			},
+		];
+		for (const { label, text } of malformed) {
+			writeFileSync(path, text);
+
+			const published = store.publish({ sessionId: "s-836", state: "idle" });
+			assert.equal(Object.hasOwn(published, "statusline"), false, label);
+
+			const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+			assert.equal(raw.pid, 836, label);
+			assert.equal(raw.sessionId, "s-836", label);
+			assert.equal(Object.hasOwn(raw, "statusline"), false, label);
+			assert.ok(parseStatusRecord(raw), label);
+		}
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("publish preserves statusline when updatedAt advances", async () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 837, (pid) => pid === 837);
+	try {
+		store.publish({ sessionId: "s-837", state: "gen" });
+		store.publishStatusline(statusline);
+		const first = store.get(837);
+		assert.ok(first);
+
+		await new Promise((resolve) => setTimeout(resolve, 5));
+
+		const second = store.publish({ sessionId: "s-837", state: "done" });
+		assert.ok(second.updatedAt > first.updatedAt);
+		assert.equal(second.state, "done");
+		assert.deepEqual(second.statusline, statusline);
+
+		const record = store.get(837);
+		assert.ok(record);
+		assert.equal(record.updatedAt, second.updatedAt);
+		assert.deepEqual(record.statusline, statusline);
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("publish emits exactly one update event when preserving statusline", () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 838, (pid) => pid === 838);
+	try {
+		store.publish({ sessionId: "s-838", state: "gen" });
+		store.publishStatusline(statusline);
+		const events: Array<{ directory: string; pid?: number }> = [];
+		const unsubscribe = store.subscribe((event) => events.push(event));
+		try {
+			store.publish({ sessionId: "s-838", state: "idle" });
+			assert.deepEqual(events, [{ directory: store.directory, pid: 838 }]);
+			assert.deepEqual(store.get(838)?.statusline, statusline);
+		} finally {
+			unsubscribe();
+		}
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("publish preserves statusline across a sessionId change on the same pid", () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 839, (pid) => pid === 839);
+	try {
+		store.publish({ sessionId: "s-1", state: "idle" });
+		store.publishStatusline(statusline);
+
+		const published = store.publish({ sessionId: "s-2", state: "gen" });
+
+		assert.equal(published.sessionId, "s-2");
+		assert.deepEqual(published.statusline, statusline);
+		const record = store.get(839);
+		assert.ok(record);
+		assert.equal(record.sessionId, "s-2");
+		assert.deepEqual(record.statusline, statusline);
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("publish normalizes an inherited statusline to width and lines", () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 841, (pid) => pid === 841);
+	try {
+		const path = join(directory, "841.json");
+		writeFileSync(path, JSON.stringify({
+			version: 1,
+			pid: 841,
+			sessionId: "s-841",
+			state: "idle",
+			updatedAt: 1000,
+			statusline: { ...statusline, extra: "dropped" },
+		}));
+
+		const published = store.publish({ sessionId: "s-841", state: "gen" });
+
+		assert.deepEqual(published.statusline, statusline);
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		assert.deepEqual(raw.statusline, statusline);
 	} finally {
 		store.close();
 		rmSync(directory, { recursive: true, force: true });

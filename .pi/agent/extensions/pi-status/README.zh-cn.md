@@ -4,7 +4,7 @@
 
 - tmux 汇聚同一 tmux server + window 的所有活跃记录，写入 `@pi_t`。
 - statusline 通过 `ctx.ui.setStatus("pi-status", state)` 发布当前进程状态。
-- 侧边栏：一个运行 `sidebar-cli.ts watch` 的 tmux 左侧面板为每个 agent 画一张卡片，卡片内容就是该 agent 自己的 pi-statusline footer，并带一个可折叠的子代理区。左键点击卡片即跳转到该 agent 的 tmux 窗口与面板，左键点击 `Subagents` 标题行折叠/展开子代理区，而处在侧边栏面板自身 tmux 窗口中的那个 agent 的卡片会带灰色背景。开启 `tmux.sidebar.allWindows`（默认）时，由按 tmux server 唯一的 `ensure-all` 守护进程保证该 tmux server 上每个 tmux 窗口都有侧边栏面板（受 `allSessions` 范围约束），而不仅是 pi 所在窗口。
+- 侧边栏：一个运行 `sidebar-cli.ts watch` 的 tmux 左侧面板为每个 agent 画一张卡片，卡片内容就是该 agent 自己的 pi-statusline footer，并带一个可折叠的子代理区。左键点击卡片即跳转到该 agent 的 tmux 窗口与面板，左键点击 `Subagents` 标题行折叠/展开子代理区，而处在侧边栏面板自身 tmux 窗口中的那个 agent 的卡片会带灰色背景。按 tmux server 唯一的 `ensure-all` 守护进程保证该 tmux server 上每个 tmux 窗口都有侧边栏面板（不仅是 pi 所在窗口）；`allSessions` 只限定面板列出哪些 agent。
 
 ## 使用
 
@@ -12,7 +12,8 @@
 - `/pi-status status` — 查看 store、tmux、状态、焦点、cwd/title/worktree、子代理与侧边栏信息。
 - `/pi-status on` / `off` — 启用/禁用。
 - `/pi-status state idle|gen|done` — 强制设置当前进程状态。
-- `/pi-status sidebar [on|off|ensure|all|toggle]` — 控制 tmux 侧边栏面板。`ensure`（默认）复用或创建面板，`on`/`off` 在运行时切换 `tmux.sidebar.enabled`（`off` 只在本进程忘记面板，绝不 kill 面板），`all` 启动按 tmux server 唯一的 `ensure-all` 守护进程（提示 `pi-status: sidebar ensure-all started`），`toggle` 委托给 `sidebar-cli.ts toggle`。
+- `/pi-status:sidebar [enable|disable|reload|toggle]` — 控制 tmux 侧边栏（见下文「控制：/pi-status:sidebar」）；不带参数时打印当前状态与用法。
+- `/pi-status` 只接受 `reload|on|off|state <s>|status`；旧的 `/pi-status sidebar ...` 子命令在 v5 中已移除（现在只会打印用法提示，没有任何侧边栏副作用）。
 
 在 tmux 中如依赖 pi-focus 状态，请设置 `set -g focus-events on`。
 
@@ -22,11 +23,24 @@
 
 ## 侧边栏
 
-`tmux.sidebar.enabled` 为 true（默认）时，`session_start` 在 tmux 内会在 `tmux.sidebar.allWindows` 为 true（默认——见下文「所有窗口：allWindows」）时启动按 tmux server 唯一的 `ensure-all` 守护进程（`TmuxSidebar.ensureAll()`），在 `allWindows` 为 false 时调用 `TmuxSidebar.ensure()`：复用本窗口内带 `@pi_sidebar=1` 标记的面板，否则在不抢焦点的前提下切出一个 `tmux.sidebar.width` 列的左侧整高面板。面板运行 `node sidebar-cli.ts watch ...`。
+`tmux.sidebar.enabled` 为 true（默认）时，`session_start` 在 tmux 内会启动按 tmux server 唯一的 `ensure-all` 守护进程（`TmuxSidebar.ensureAll()`），在 tmux server 的每个窗口建立侧边栏面板。面板运行 `node sidebar-cli.ts watch ...`。
 
 - 面板带 `@pi_sidebar=1` 标记，窗口内所有 pi 进程共用一个面板。
-- 会话关闭、`/pi-status off` 与反激活都不会 kill 该面板。
+- 会话关闭、`/pi-status off` 与反激活都不会 kill 该面板。只有 `/pi-status:sidebar disable`（或存在侧边栏面板时的 `toggle`，或 `node sidebar-cli.ts close-all`）会停止 `ensure-all` 守护进程并 kill 这些面板。
 - 面板在 `exitWhenEmptySeconds`（默认 600 秒）内没有任何活跃记录时自行退出；`0` 表示永不退出。随时关闭面板都是安全的。
+
+### 控制：/pi-status:sidebar [enable|disable|reload|toggle]
+
+`/pi-status:sidebar [enable|disable|reload|toggle]` 可在任意 pi 会话中控制 tmux 侧边栏。只读取第一个词，大小写不敏感，多余词忽略，`enable`、`disable`、`reload`、`toggle` 会作为参数补全候选给出。不带参数（或参数未知）时打印一行状态加一行用法，例如 `pi-status: sidebar enabled=true panes=no width=34` 后跟 `usage: /pi-status:sidebar [enable|disable|reload|toggle]`。`panes=yes|no` 表示整个 tmux server 上是否存在带 `@pi_sidebar=1` 标记的面板（`tmux list-panes -a -F '#{pane_id}\t#{@pi_sidebar}'`），`width=<w>` 取配置中的 `tmux.sidebar.width`。不带参数时提示级别为 `info`；参数无法识别时以 `warning` 级别打印同样两行。
+
+- `enable` — 把运行时 `tmux.sidebar.enabled` 设为 true 并调用 `TmuxSidebar.ensureAll()`，后者以分离方式执行 `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'`：启动按 tmux server 唯一的 `ensure-all` 守护进程，为该 tmux server 上每个窗口建立侧边栏面板；提示 `pi-status: sidebar enabled`；tmux 不可用时警告 `pi-status: sidebar enabled (tmux unavailable)`，运行时开关仍设为 true。
+- `disable` — 把运行时 `tmux.sidebar.enabled` 设为 false 并调用 `TmuxSidebar.closeAll()`，后者以分离方式执行 `tmux run-shell -b '<node> <abs sidebar-cli.ts> close-all --store <dir>'`：停止 `ensure-all` 守护进程（向锁文件中的 pid 发送 SIGTERM，每 20 ms 轮询最多约 500 ms，然后删除锁文件），并 kill 该 tmux server 上所有带 `@pi_sidebar=1` 标记的面板；提示 `pi-status: sidebar disabled`；tmux 不可用时警告 `pi-status: sidebar disabled (tmux unavailable)`，运行时开关仍设为 false。重复执行是安全的：锁缺失或 pid 已死、面板列表为空都不算错误。
+- `reload` — 调用 `TmuxSidebar.reloadAll()`，后者以分离方式执行 `tmux run-shell -b '<node> <abs sidebar-cli.ts> reload-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'`：先关闭所有侧边栏面板与守护进程，再重启守护进程，让每个窗口拿到用当前配置新建的面板；它从不改变 `tmux.sidebar.enabled`，即使 `enabled` 为 false 也照样重启守护进程，且始终带 `--all-windows`；提示 `pi-status: sidebar reloaded`；tmux 不可用时警告 `pi-status: sidebar reloaded (tmux unavailable)`。
+- `toggle` — 使用 `TmuxSidebar.hasAnyPane()`：该 tmux server 上存在带 `@pi_sidebar=1` 标记的面板时（`tmux list-panes -a -F '#{pane_id}\t#{@pi_sidebar}'`）等同 `disable` 并提示 `pi-status: sidebar off`（警告 `pi-status: sidebar off (tmux unavailable)`）；否则等同 `enable` 并提示 `pi-status: sidebar on`（警告 `pi-status: sidebar on (tmux unavailable)`）。tmux 不可用时 `hasAnyPane()` 为 false，因此走 enable 分支。
+- `enable`、`disable`、`reload` 都通过 `tmux run-shell -b` 调用外部命令，因此 `close-all`/`reload-all` 是分离执行的：面板会消失，守护进程稍后（下一个 tick，默认约 1 秒）才重启，而不是在命令处理器内同步完成。进行中时重复执行命令是安全的（锁文件 + 标记检查）。
+- `enable`/`disable` 只作用于运行时，不会写回配置文件，因此之后的 `/pi-status reload` 或新的 pi 进程会重新从配置读取 `tmux.sidebar.enabled`。
+- 不在 TUI 中时，命令警告 `pi-status: sidebar unavailable outside the TUI` 且什么也不做。不在 tmux 内（`TmuxSidebar.create` 返回 null）时给出警告，但 `enable`/`disable` 仍会切换运行时的 `tmux.sidebar.enabled`。
+- `close-all` 只 kill `@pi_sidebar` 标记为 `1` 的面板，且是全 server 范围的：其它 tmux 会话中的侧边栏面板也会被关掉，未标记的面板绝不受影响。
 
 ### 卡片布局
 
@@ -102,8 +116,10 @@ Pi agents · 2 · 1 running
 
 `node sidebar-cli.ts <command>`（`--help` 打印完整用法）。
 
-- `watch|ensure|toggle`（面板创建/渲染）：`[--store DIR] [--interval-ms MS] [--all-sessions|--session] [--cols N] [--no-mouse] [--color|--no-color] [--exit-when-empty SECONDS] [--once]`（`--width N` 为 `ensure`/`toggle` 设置面板宽度；`--cols N` 为 `watch` 设置渲染宽度）。
-- `ensure-all`（按 tmux server 唯一的守护进程，前台运行直到被中断）：`node sidebar-cli.ts ensure-all [--store DIR] [--width N] [--all-sessions|--session] [--interval-ms MS] [--exit-when-empty SECONDS] [--all-windows|--current-session]`。`--all-windows`（默认）覆盖该 tmux server 上所有窗口（`tmux list-windows -a`）；`--current-session` 只覆盖 `$TMUX_PANE` 所在会话（`tmux list-windows -t "$TMUX_PANE"`），未设置 `TMUX_PANE` 时打印 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 并以 0 退出且不获取锁。`--all-sessions`/`--session` 会传给其创建的面板；在 `ensure-all` 中，`--all-sessions`/`--all-windows` 同时选择所有窗口，`--session` 同时选择当前会话，后出现者生效。默认值：`--interval-ms 1000`（最小 50）、`--width 34`（钳制到 4–500）、`--exit-when-empty 0`（永不退出）。
+- `watch|ensure|toggle`（面板创建/渲染）：`[--store DIR] [--interval-ms MS] [--all-sessions|--session] [--cols N] [--no-mouse] [--color|--no-color] [--exit-when-empty SECONDS] [--once]`（`--width N` 为 `ensure`/`toggle` 设置面板宽度；`--cols N` 为 `watch` 设置渲染宽度）。`--all-sessions|--session` 只选择展示范围；下文的窗口范围标志属于另一组，每组内后出现者生效。
+- `ensure-all`（按 tmux server 唯一的守护进程，前台运行直到被中断）：`node sidebar-cli.ts ensure-all [--store DIR] [--width N] [--all-windows|--current-session] [--all-sessions|--session] [--interval-ms MS] [--exit-when-empty SECONDS]`。`--all-windows`（默认）覆盖该 tmux server 上所有窗口（`tmux list-windows -a`）；`--current-session` 只覆盖 `$TMUX_PANE` 所在会话（`tmux list-windows -t "$TMUX_PANE"`），未设置 `TMUX_PANE` 时打印 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 并以 0 退出且不获取锁。`--all-windows|--current-session` 与 `--all-sessions|--session` 是两组互相独立的标志：展示范围只传给其创建的面板，不再影响窗口范围；每组内后出现者生效。默认值：`--interval-ms 1000`（最小 50）、`--width 34`（钳制到 4–500）、`--exit-when-empty 0`（永不退出）。
+- `close-all`：`node sidebar-cli.ts close-all [--store DIR]` — 停止该 tmux server 的 `ensure-all` 守护进程（锁文件 `<store>/sidebar-ensure-all-<hash>.lock`，路径公式与 `ensure-all` 相同；若锁中的 pid 仍存活，则发送 SIGTERM 并以 20 ms 间隔轮询最多约 500 ms，然后删除仍存在的锁文件），接着执行 `tmux list-panes -a -F '#{pane_id}\t#{@pi_sidebar}'`，对每一行标记为 `@pi_sidebar=1` 的面板执行 `tmux kill-pane -t <pane_id>`。未标记的面板绝不受影响，但它作用于整个 tmux server：其它 tmux 会话中的侧边栏面板也会被 kill。`list-panes` 或 `kill-pane` 失败会被跳过，不是致命错误；退出码 0。
+- `reload-all`：`node sidebar-cli.ts reload-all [--store DIR] [--width N] [--all-windows|--current-session] [--all-sessions|--session] [--exit-when-empty SECONDS]` — 先同步执行与 close-all 相同的步骤，然后在后台用 `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'` 启动一个新的 `ensure-all` 守护进程。守护进程在第一个 tick 就会在每个窗口重建侧边栏面板。退出码 0。
 
 ### 会话范围：allSessions
 
@@ -111,19 +127,18 @@ Pi agents · 2 · 1 running
 - `tmux.sidebar.allSessions: false` 传入 `--session`：只列出 `tmux.paneId` 属于侧边栏面板所在 tmux 会话（`tmux list-panes -s -t "$TMUX_PANE" -F '#{pane_id}'`）的记录；没有 tmux 位置的记录会被丢弃。
 - tmux 无法回答面板查询时，`--session` 退回不过滤并继续运行。
 - `--all-sessions` 与 `--session` 互斥，后出现者生效。
-- `allSessions` 也会限定 `ensure-all` 守护进程的目标窗口（见下文）。
+- `allSessions` 只选择面板列出哪些记录（`--all-sessions` / `--session`，由守护进程传给其创建的面板），不再限定 `ensure-all` 守护进程的目标窗口 —— 目标始终是该 tmux server 上的每个窗口（见下文）。
 
-### 所有窗口：allWindows
+### 所有窗口（始终开启）
 
-`tmux.sidebar.allWindows: true`（默认）保证 tmux server 上 **每个** tmux 窗口都有一个侧边栏面板——包括没有 pi 会话的窗口（nvim、shell、ssh），既覆盖已有窗口，也覆盖之后新建的窗口——前提是 `allSessions` 为 true（默认；`allSessions: false` 时守护进程只覆盖 pi 所在的 tmux 会话，见下文）。
+侧边栏始终覆盖该 tmux server 上的 **每个** tmux 窗口——包括没有 pi 会话的窗口（nvim、shell、ssh），既覆盖已有窗口，也覆盖之后新建的窗口。v5 起已不再有只覆盖当前窗口的选项：`ensure-all` 守护进程始终以 `--all-windows` 启动。
 
-- 在 `session_start` 时，以及在扩展每次激活时（通过 `/pi-status reload`、`/pi-status on` 重新激活，或在未激活时通过 `/pi-status state <s>` 激活），只要 `tmux.sidebar.enabled` 与 `allWindows` 均为 true，`activate()` 就会调用 `TmuxSidebar.ensureAll()`，执行 `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows|--session --exit-when-empty <n>'`。该守护进程由 tmux server 以分离方式启动，因此 pi 进程退出后仍继续运行，不受 `/pi-status off`、反激活或 kill 面板影响。`<node>` 是绝对的 `process.execPath`（不保证 tmux server 的 `PATH` 可用）。范围标志与 `allSessions` 对应：为 true 时传 `--all-windows`，否则传 `--session` 并在命令前加 `TMUX_PANE=<pi pane>` 前缀，使守护进程覆盖 pi 自己所在的会话。`--exit-when-empty` 取 `tmux.sidebar.exitWhenEmptySeconds`（截断为整数；`0` 表示永不退出）。
-- 按 tmux server 单例：守护进程持有锁文件 `<storeDir>/sidebar-ensure-all-<hash>.lock`（`$TMUX` 中 tmux server id 的 sha256 的前 12 位十六进制；`TMUX` 未设置时为 `default`），内容为其 pid，权限 0600。第二个守护进程若发现锁中的 pid 仍存活，会静默以 0 退出；损坏或 pid 已死的锁通过临时文件 + rename 原子替换；正常退出、SIGINT 与 SIGTERM 时删除锁。因此重复的 `ensureAll()` 调用（多个 pi 会话、`/pi-status sidebar all`、重新激活）绝不会叠加守护进程。
-- 每个 tick（间隔 `--interval-ms`，默认 1000 ms）守护进程列出目标窗口（`tmux list-windows -a -F '#{window_id}'`，`--current-session` 时用 `tmux list-windows -t "$TMUX_PANE" -F '#{window_id}'`），读取每个窗口的面板（`tmux list-panes -t <window> -F '#{pane_id}\t#{@pi_sidebar}'`），跳过已有 `@pi_sidebar=1` 面板的窗口，否则切出一个左侧面板（`-hbf -l <width> -d -t <window>`）运行同样的 `watch` 命令（带 `--color`），工作目录为守护进程自身的 cwd，然后将其标记为 `@pi_sidebar=1`。无法读取面板列表的窗口会被跳过——读取失败绝不会造成重复切分。
+- 在 `session_start` 时，以及在扩展每次激活时（通过 `/pi-status reload`、`/pi-status on` 重新激活，或在未激活时通过 `/pi-status state <s>` 激活），只要 `tmux.sidebar.enabled` 为 true，`activate()` 就会调用 `TmuxSidebar.ensureAll()`，执行 `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows --all-sessions|--session --exit-when-empty <n>'`。窗口范围始终是 `--all-windows`，`--all-sessions`/`--session` 只传递守护进程转发给它创建的面板的展示范围。该守护进程由 tmux server 以分离方式启动，因此 pi 进程退出后仍继续运行，不受 `/pi-status off`、反激活或 kill 面板影响。`<node>` 是绝对的 `process.execPath`（不保证 tmux server 的 `PATH` 可用）。`--exit-when-empty` 取 `tmux.sidebar.exitWhenEmptySeconds`（截断为整数；`0` 表示永不退出）。
+- 按 tmux server 单例：守护进程持有锁文件 `<storeDir>/sidebar-ensure-all-<hash>.lock`（`$TMUX` 中 tmux server id 的 sha256 的前 12 位十六进制；`TMUX` 未设置时为 `default`），内容为其 pid，权限 0600。第二个守护进程若发现锁中的 pid 仍存活，会静默以 0 退出；损坏或 pid 已死的锁通过临时文件 + rename 原子替换；正常退出、SIGINT 与 SIGTERM 时删除锁。因此重复的 `ensureAll()` 调用（多个 pi 会话、`/pi-status:sidebar enable`/`reload`、重新激活）绝不会叠加守护进程。
+- 每个 tick（间隔 `--interval-ms`，默认 1000 ms）守护进程列出该 server 上的每个窗口（`tmux list-windows -a -F '#{window_id}'`），读取每个窗口的面板（`tmux list-panes -t <window> -F '#{pane_id}\t#{@pi_sidebar}'`），跳过已有 `@pi_sidebar=1` 面板的窗口，否则切出一个左侧面板（`-hbf -l <width> -d -t <window>`）运行同样的 `watch` 命令（带 `--color`），工作目录为守护进程自身的 cwd，然后将其标记为 `@pi_sidebar=1`。无法读取面板列表的窗口会被跳过——读取失败绝不会造成重复切分。
 - 当 tmux 无法再列出窗口（server 已不存在），或在 `--exit-when-empty N`（`N > 0`）下 store 中连续 `N` 秒没有任何活跃记录时，守护进程以 0 退出。与 `watch` 一样，计时从第一次扫描到零记录时开始，一旦看到任何记录就重置。
-- pi 关闭、`/pi-status off` 或反激活都不会杀掉该守护进程；它随 tmux server 结束或通过 `--exit-when-empty` 退出。关闭它的某个面板仍是安全的：只要守护进程还活着，下一个 tick 就会重建它。要手动停止，杀掉锁文件中记录的 pid 即可（或 `pkill -f 'sidebar-cli.ts ensure-all'`）。
-- `tmux.sidebar.allWindows: false` 恢复原有行为：只有 pi 所在的窗口会得到侧边栏面板（`session_start` 时调用 `TmuxSidebar.ensure()`）。`/pi-status sidebar all` 在两种模式下都可用，可按需启动守护进程；即使已有守护进程在运行，它也会提示 `pi-status: sidebar ensure-all started`（重复的守护进程会在锁处退出）。
-- 在 `allWindows` 模式下，面板由守护进程创建而非 pi 进程创建，因此 `/pi-status status` 显示 `pane=-`（以及 pi 自己窗口的 `window=<window>`）。
+- pi 关闭、`/pi-status off` 或反激活都不会杀掉该守护进程；它随 tmux server 结束或通过 `--exit-when-empty` 退出。关闭它的某个面板仍是安全的：只要守护进程还活着，下一个 tick 就会重建它。要停止它，请使用 `/pi-status:sidebar disable`（或存在侧边栏面板时的 `toggle`）、`node sidebar-cli.ts close-all`，或者杀掉锁文件中记录的 pid（`pkill -f 'sidebar-cli.ts ensure-all'`）。
+- 面板由守护进程创建而非 pi 进程创建，因此 `/pi-status status` 显示 `pane=-`（以及 pi 自己窗口的 `window=<window>`）。
 
 ## Store 记录
 
@@ -154,13 +169,12 @@ v2 新增的可选字段在读取时校验：`usage` 各字段与 `context.token
       "enabled": true,
       "width": 34,
       "allSessions": true,
-      "allWindows": true,
       "exitWhenEmptySeconds": 600
     }
   }
 }
 ```
 
-`width` 会被钳制到 4–500 之间；非数值回退到默认值。布尔值（`enabled`、`allSessions`、`allWindows`）只接受 `true`/`false`，其它值回退到默认值（`allWindows` 默认 `true`）。只设置 `tmux.sidebar.width` 的配置层会保留上面其它侧边栏默认值。
+`width` 会被钳制到 4–500 之间；非数值回退到默认值。布尔值（`enabled`、`allSessions`）只接受 `true`/`false`，其它值回退到默认值。现有配置里的未知键（包括 v5 移除的键）会被忽略且不报错；只设置 `tmux.sidebar.width` 的配置层会保留上面其它侧边栏默认值。侧边栏始终覆盖每个 tmux 窗口，因此没有窗口范围选项。
 
 示例见 `config.example.json`。
