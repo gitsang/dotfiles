@@ -6,9 +6,14 @@
  *   Pi lifecycle -> shared per-process status store -> pi-status:update
  *     -> tmux sink: aggregate records for this tmux window and update @pi_t
  *     -> statusline sink: read this process record and update ext-status
+ *     -> sidebar: tmux pane running sidebar-cli.ts watch (all sessions on the server)
  *
  * Focus is supplied by the standalone pi-focus extension. When a turn settles
  * while unfocused it enters done; the next focus-in event returns it to idle.
+ *
+ * Only interactive TUI sessions activate. In-process subagent child sessions
+ * (hasUI=false, mode="print") are ignored so they cannot clobber the parent's
+ * published record.
  *
  * Config precedence (later layers override earlier ones):
  *   ~/.pi/agent/pi-tmux-status.json (legacy)
@@ -17,7 +22,7 @@
  *   <cwd>/.pi/pi-tmux-status.json (legacy, trusted projects only)
  *   <cwd>/.pi/pi-status.json (trusted projects only)
  *
- * Command: /pi-status [reload|on|off|state idle|gen|done|status]
+ * Command: /pi-status [reload|on|off|state idle|gen|done|status|sidebar [on|off|ensure|toggle]]
  */
 
 import {
@@ -26,46 +31,64 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { countStates, type State } from "./aggregate.ts";
+import { TmuxSidebar, type TmuxSidebarConfig } from "./pane.ts";
 import {
 	STATUS_UPDATE_CHANNEL,
 	StatusStore,
 	defaultStatusStoreDirectory,
 	type StatusUpdateEvent,
+	type WorktreeInfo,
 } from "./store.ts";
 import { StatuslineStatusSink } from "./statusline.ts";
+import { SubagentTracker } from "./subagents.ts";
 import { TmuxStatusSink, type TmuxSinkConfig } from "./tmux.ts";
+import { detectWorktree } from "./worktree.ts";
 
 const EXT_DIR = dirname(fileURLToPath(import.meta.url));
 const FOCUS_CHANNEL = "pi-focus:change";
 
-interface RawStoreConfig {
+export const SB_PUBLISH_DEBOUNCE_MS = 200;
+export const SIDEBAR_WIDTH_MIN = 4;
+export const SIDEBAR_WIDTH_MAX = 500;
+const SIDEBAR_CLI_TIMEOUT_MS = 5000;
+
+export interface RawStoreConfig {
 	directory?: string;
 }
 
-interface RawStatuslineConfig {
+export interface RawStatuslineConfig {
 	enabled?: boolean;
 	key?: string;
 }
 
-interface RawTmuxConfig {
+export interface RawSidebarConfig {
+	enabled?: boolean;
+	width?: number;
+	allSessions?: boolean;
+	exitWhenEmptySeconds?: number;
+}
+
+export interface RawTmuxConfig {
 	enabled?: boolean;
 	idle?: string;
 	busy?: string;
 	done?: string;
 	activeGlyph?: string;
 	inactiveGlyph?: string;
+	sidebar?: RawSidebarConfig;
 }
 
-interface LegacyTmuxGlyphConfig {
+export interface LegacyTmuxGlyphConfig {
 	activeGlyph?: string;
 	inactiveGlyph?: string;
 }
 
-interface PiStatusConfig {
+export interface PiStatusConfig {
 	enabled?: boolean;
 	store?: RawStoreConfig;
 	statusline?: RawStatuslineConfig;
@@ -79,14 +102,18 @@ interface PiStatusConfig {
 	tmuxGlyph?: LegacyTmuxGlyphConfig;
 }
 
-interface ResolvedConfig {
+export interface ResolvedTmuxConfig extends TmuxSinkConfig {
+	sidebar: TmuxSidebarConfig;
+}
+
+export interface ResolvedConfig {
 	enabled: boolean;
 	store: { directory: string };
 	statusline: Required<RawStatuslineConfig>;
-	tmux: TmuxSinkConfig;
+	tmux: ResolvedTmuxConfig;
 }
 
-const DEFAULTS: ResolvedConfig = {
+export const DEFAULTS: ResolvedConfig = {
 	enabled: true,
 	store: { directory: defaultStatusStoreDirectory() },
 	statusline: {
@@ -100,8 +127,32 @@ const DEFAULTS: ResolvedConfig = {
 		done: "\uf00c",
 		activeGlyph: "\ue795",
 		inactiveGlyph: "\uf489",
+		sidebar: {
+			enabled: true,
+			width: 34,
+			allSessions: true,
+			exitWhenEmptySeconds: 600,
+		},
 	},
 };
+
+export function isTuiContext(ctx: ExtensionContext): boolean {
+	return ctx.hasUI && ctx.mode === "tui";
+}
+
+function toBoolean(value: unknown, fallback: boolean): boolean {
+	return typeof value === "boolean" ? value : fallback;
+}
+
+function toClampedNumber(
+	value: unknown,
+	fallback: number,
+	min: number,
+	max: number,
+): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+	return Math.min(max, Math.max(min, Math.trunc(value)));
+}
 
 function tryRead(path: string): PiStatusConfig | null {
 	try {
@@ -114,7 +165,7 @@ function tryRead(path: string): PiStatusConfig | null {
 	}
 }
 
-function normalizeConfigLayer(raw: PiStatusConfig): PiStatusConfig {
+export function normalizeConfigLayer(raw: PiStatusConfig): PiStatusConfig {
 	return {
 		...raw,
 		statusline: {
@@ -131,15 +182,60 @@ function normalizeConfigLayer(raw: PiStatusConfig): PiStatusConfig {
 	};
 }
 
-function mergeConfig(base: PiStatusConfig, override: PiStatusConfig | null): PiStatusConfig {
+export function mergeConfig(base: PiStatusConfig, override: PiStatusConfig | null): PiStatusConfig {
 	if (!override) return base;
 	const normalized = normalizeConfigLayer(override);
+	const baseSidebar = base.tmux?.sidebar;
+	const overrideSidebar = normalized.tmux?.sidebar;
+	const sidebar = baseSidebar || overrideSidebar
+		? { ...(baseSidebar ?? {}), ...(overrideSidebar ?? {}) }
+		: undefined;
 	return {
 		...base,
 		...normalized,
 		store: { ...base.store, ...normalized.store },
 		statusline: { ...base.statusline, ...normalized.statusline },
-		tmux: { ...base.tmux, ...normalized.tmux },
+		tmux: { ...base.tmux, ...normalized.tmux, ...(sidebar ? { sidebar } : {}) },
+	};
+}
+
+export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
+	const sidebar = raw.tmux?.sidebar;
+	return {
+		enabled: raw.enabled ?? DEFAULTS.enabled,
+		store: {
+			directory: raw.store?.directory || DEFAULTS.store.directory,
+		},
+		statusline: {
+			enabled: raw.statusline?.enabled ?? DEFAULTS.statusline.enabled,
+			key: raw.statusline?.key ?? raw.statusKey ?? DEFAULTS.statusline.key,
+		},
+		tmux: {
+			enabled: raw.tmux?.enabled ?? DEFAULTS.tmux.enabled,
+			idle: raw.tmux?.idle ?? raw.idle ?? DEFAULTS.tmux.idle,
+			busy: raw.tmux?.busy ?? raw.busy ?? DEFAULTS.tmux.busy,
+			done: raw.tmux?.done ?? raw.done ?? DEFAULTS.tmux.done,
+			activeGlyph:
+				raw.tmux?.activeGlyph ?? raw.tmuxGlyph?.activeGlyph ?? DEFAULTS.tmux.activeGlyph,
+			inactiveGlyph:
+				raw.tmux?.inactiveGlyph ?? raw.tmuxGlyph?.inactiveGlyph ?? DEFAULTS.tmux.inactiveGlyph,
+			sidebar: {
+				enabled: toBoolean(sidebar?.enabled, DEFAULTS.tmux.sidebar.enabled),
+				width: toClampedNumber(
+					sidebar?.width,
+					DEFAULTS.tmux.sidebar.width,
+					SIDEBAR_WIDTH_MIN,
+					SIDEBAR_WIDTH_MAX,
+				),
+				allSessions: toBoolean(sidebar?.allSessions, DEFAULTS.tmux.sidebar.allSessions),
+				exitWhenEmptySeconds: toClampedNumber(
+					sidebar?.exitWhenEmptySeconds,
+					DEFAULTS.tmux.sidebar.exitWhenEmptySeconds,
+					0,
+					Number.MAX_SAFE_INTEGER,
+				),
+			},
+		},
 	};
 }
 
@@ -160,140 +256,224 @@ function loadConfig(ctx: ExtensionContext): ResolvedConfig {
 			raw = mergeConfig(raw, tryRead(path));
 		}
 	}
-
-	return {
-		enabled: raw.enabled ?? DEFAULTS.enabled,
-		store: {
-			directory: raw.store?.directory || DEFAULTS.store.directory,
-		},
-		statusline: {
-			enabled: raw.statusline?.enabled ?? DEFAULTS.statusline.enabled,
-			key: raw.statusline?.key ?? raw.statusKey ?? DEFAULTS.statusline.key,
-		},
-		tmux: {
-			enabled: raw.tmux?.enabled ?? DEFAULTS.tmux.enabled,
-			idle: raw.tmux?.idle ?? raw.idle ?? DEFAULTS.tmux.idle,
-			busy: raw.tmux?.busy ?? raw.busy ?? DEFAULTS.tmux.busy,
-			done: raw.tmux?.done ?? raw.done ?? DEFAULTS.tmux.done,
-			activeGlyph:
-				raw.tmux?.activeGlyph ?? raw.tmuxGlyph?.activeGlyph ?? DEFAULTS.tmux.activeGlyph,
-			inactiveGlyph:
-				raw.tmux?.inactiveGlyph ?? raw.tmuxGlyph?.inactiveGlyph ?? DEFAULTS.tmux.inactiveGlyph,
-		},
-	};
-}
-
-let cfg: ResolvedConfig = DEFAULTS;
-let state: State = "idle";
-let sessionId = "";
-let focused = true;
-let focusSeen = false;
-let active = false;
-let store: StatusStore | null = null;
-let tmuxSink: TmuxStatusSink | null = null;
-let statuslineSink: StatuslineStatusSink | null = null;
-let unsubscribeStore: (() => void) | null = null;
-let exitCleanupRegistered = false;
-
-function publishState(): void {
-	if (!active || !store || !sessionId) return;
-	store.publish({
-		sessionId,
-		state,
-		tmux: tmuxSink?.location,
-	});
-}
-
-function setState(next: State): void {
-	state = next;
-	publishState();
-}
-
-function handleStatusUpdate(event: unknown): void {
-	if (!active || !store) return;
-	if (
-		event &&
-		typeof event === "object" &&
-		"directory" in event &&
-		(event as StatusUpdateEvent).directory !== store.directory
-	) {
-		return;
-	}
-	tmuxSink?.sync();
-	statuslineSink?.sync();
-}
-
-function handleFocusEvent(data: unknown): void {
-	if (!data || typeof data !== "object") return;
-	const next = (data as { focused?: unknown }).focused;
-	if (typeof next !== "boolean") return;
-	focusSeen = true;
-	focused = next;
-	if (focused && state === "done") setState("idle");
-}
-
-function activate(pi: ExtensionAPI, ctx: ExtensionContext): void {
-	if (!cfg.enabled) return;
-	state = "idle";
-	sessionId = ctx.sessionManager.getSessionId();
-	store = new StatusStore(cfg.store.directory);
-	tmuxSink = cfg.tmux.enabled ? TmuxStatusSink.create(store, cfg.tmux) : null;
-	statuslineSink = ctx.mode === "tui" && cfg.statusline.enabled
-		? new StatuslineStatusSink(store, ctx.ui, cfg.statusline.key, sessionId)
-		: null;
-
-	tmuxSink?.start();
-	unsubscribeStore = store.subscribe((event) => {
-		pi.events.emit(STATUS_UPDATE_CHANNEL, event);
-	});
-	active = true;
-	registerExitCleanup();
-	publishState();
-}
-
-function deactivate(): void {
-	if (!active && !store) return;
-	active = false;
-	store?.remove();
-	// remove() emits synchronously, but active is already false. Pull once more so
-	// the surfaces observe the deletion before their resources are torn down.
-	tmuxSink?.sync();
-	statuslineSink?.sync();
-	statuslineSink?.stop();
-	tmuxSink?.stop();
-	unsubscribeStore?.();
-	store?.close();
-	unsubscribeStore = null;
-	statuslineSink = null;
-	tmuxSink = null;
-	store = null;
-	sessionId = "";
-}
-
-function handleProcessExit(): void {
-	exitCleanupRegistered = false;
-	deactivate();
-}
-
-function registerExitCleanup(): void {
-	if (exitCleanupRegistered) return;
-	process.once("exit", handleProcessExit);
-	exitCleanupRegistered = true;
-}
-
-function unregisterExitCleanup(): void {
-	if (!exitCleanupRegistered) return;
-	process.off("exit", handleProcessExit);
-	exitCleanupRegistered = false;
+	return resolveConfig(raw);
 }
 
 export default function (pi: ExtensionAPI): void {
+	// Every mutable field is per-instance: a second in-process session (e.g. a
+	// pi-subagents child) gets its own closure and can never clobber this one.
+	let cfg: ResolvedConfig = DEFAULTS;
+	let state: State = "idle";
+	let sessionId = "";
+	let focused = true;
+	let focusSeen = false;
+	let active = false;
+	let store: StatusStore | null = null;
+	let tmuxSink: TmuxStatusSink | null = null;
+	let statuslineSink: StatuslineStatusSink | null = null;
+	let unsubscribeStore: (() => void) | null = null;
+	let exitCleanupRegistered = false;
+	let sidebar: TmuxSidebar | null = null;
+	let tracker: SubagentTracker | null = null;
+	let unsubscribeTracker: (() => void) | null = null;
+	let publishTimer: ReturnType<typeof setTimeout> | undefined;
+	let cwd: string | undefined;
+	let title: string | undefined;
+	let worktree: WorktreeInfo | undefined;
+
+	function publishState(): void {
+		if (!active || !store || !sessionId) return;
+		store.publish({
+			sessionId,
+			state,
+			tmux: tmuxSink?.location,
+			...(cwd !== undefined ? { cwd } : {}),
+			...(title !== undefined ? { title } : {}),
+			...(worktree !== undefined ? { worktree } : {}),
+			...(tracker ? { subagents: tracker.snapshot() } : {}),
+		});
+	}
+
+	function schedulePublish(): void {
+		if (!active || publishTimer !== undefined) return;
+		publishTimer = setTimeout(() => {
+			publishTimer = undefined;
+			publishState();
+		}, SB_PUBLISH_DEBOUNCE_MS);
+		publishTimer.unref?.();
+	}
+
+	function clearPublishTimer(): void {
+		if (publishTimer !== undefined) {
+			clearTimeout(publishTimer);
+			publishTimer = undefined;
+		}
+	}
+
+	function setState(next: State): void {
+		state = next;
+		publishState();
+	}
+
+	function handleStatusUpdate(event: unknown): void {
+		if (!active || !store) return;
+		if (
+			event &&
+			typeof event === "object" &&
+			"directory" in event &&
+			(event as StatusUpdateEvent).directory !== store.directory
+		) {
+			return;
+		}
+		tmuxSink?.sync();
+		statuslineSink?.sync();
+	}
+
+	function handleFocusEvent(data: unknown): void {
+		if (!data || typeof data !== "object") return;
+		const next = (data as { focused?: unknown }).focused;
+		if (typeof next !== "boolean") return;
+		focusSeen = true;
+		focused = next;
+		if (focused && state === "done") setState("idle");
+	}
+
+	function ensureSidebar(): string | null {
+		if (!sidebar) {
+			sidebar = TmuxSidebar.create(cfg.tmux.sidebar, { storeDir: cfg.store.directory });
+		}
+		if (!sidebar) return null;
+		try {
+			return sidebar.ensure();
+		} catch {
+			return null;
+		}
+	}
+
+	function runSidebarCli(): { status: number | null; stdout: string; stderr: string } {
+		const args = [
+			join(EXT_DIR, "sidebar-cli.ts"),
+			"toggle",
+			"--store",
+			cfg.store.directory,
+			"--width",
+			String(cfg.tmux.sidebar.width),
+		];
+		if (cfg.tmux.sidebar.allSessions) args.push("--all-sessions");
+		if (cfg.tmux.sidebar.exitWhenEmptySeconds > 0) {
+			args.push("--exit-when-empty", String(cfg.tmux.sidebar.exitWhenEmptySeconds));
+		}
+		try {
+			const result = spawnSync(process.execPath, args, {
+				encoding: "utf8",
+				timeout: SIDEBAR_CLI_TIMEOUT_MS,
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+			return {
+				status: result.status,
+				stdout: (result.stdout ?? "").trim(),
+				stderr: (result.stderr ?? "").trim(),
+			};
+		} catch (error) {
+			return {
+				status: 1,
+				stdout: "",
+				stderr: error instanceof Error ? error.message : String(error),
+			};
+		}
+	}
+
+	function activate(api: ExtensionAPI, ctx: ExtensionContext): void {
+		if (!isTuiContext(ctx)) return;
+		if (!cfg.enabled) return;
+		state = "idle";
+		sessionId = ctx.sessionManager.getSessionId();
+		store = new StatusStore(cfg.store.directory);
+		tmuxSink = cfg.tmux.enabled ? TmuxStatusSink.create(store, cfg.tmux) : null;
+		statuslineSink = cfg.statusline.enabled
+			? new StatuslineStatusSink(store, ctx.ui, cfg.statusline.key, sessionId)
+			: null;
+		tracker = new SubagentTracker(api.events);
+		unsubscribeTracker = tracker.onChange(() => schedulePublish());
+		tracker.subscribe();
+
+		tmuxSink?.start();
+		unsubscribeStore = store.subscribe((event) => {
+			api.events.emit(STATUS_UPDATE_CHANNEL, event);
+		});
+		active = true;
+		registerExitCleanup();
+		publishState();
+		if (cfg.tmux.sidebar.enabled) ensureSidebar();
+	}
+
+	function deactivate(): void {
+		if (!active && !store) return;
+		active = false;
+		clearPublishTimer();
+		unsubscribeTracker?.();
+		unsubscribeTracker = null;
+		tracker?.dispose();
+		tracker = null;
+		store?.remove();
+		// remove() emits synchronously, but active is already false. Pull once more so
+		// the surfaces observe the deletion before their resources are torn down.
+		tmuxSink?.sync();
+		statuslineSink?.sync();
+		statuslineSink?.stop();
+		tmuxSink?.stop();
+		unsubscribeStore?.();
+		store?.close();
+		unsubscribeStore = null;
+		statuslineSink = null;
+		tmuxSink = null;
+		store = null;
+		// Stop() only forgets the local handle; the pane itself is left running.
+		sidebar?.stop();
+		sidebar = null;
+		sessionId = "";
+		cwd = undefined;
+		title = undefined;
+		worktree = undefined;
+	}
+
+	function captureSessionContext(ctx: ExtensionContext): void {
+		if (!active) return;
+		cwd = ctx.cwd;
+		const name = ctx.sessionManager.getSessionName();
+		title = name && name.length > 0 ? name : undefined;
+		publishState();
+		// git probe can block up to 1.5 s; publish cwd/title first.
+		worktree = detectWorktree(ctx.cwd);
+		publishState();
+	}
+
+	function handleProcessExit(): void {
+		exitCleanupRegistered = false;
+		deactivate();
+	}
+
+	function registerExitCleanup(): void {
+		if (exitCleanupRegistered) return;
+		process.once("exit", handleProcessExit);
+		exitCleanupRegistered = true;
+	}
+
+	function unregisterExitCleanup(): void {
+		if (!exitCleanupRegistered) return;
+		process.off("exit", handleProcessExit);
+		exitCleanupRegistered = false;
+	}
+
 	pi.events.on(FOCUS_CHANNEL, handleFocusEvent);
 	pi.events.on(STATUS_UPDATE_CHANNEL, handleStatusUpdate);
 
 	pi.on("session_start", (_event, ctx) => {
+		if (!isTuiContext(ctx)) return;
+		if (active) deactivate();
 		cfg = loadConfig(ctx);
 		activate(pi, ctx);
+		captureSessionContext(ctx);
 	});
 
 	pi.on("before_provider_request", () => {
@@ -310,70 +490,158 @@ export default function (pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("pi-status", {
-		description: "Pi process status: [reload|on|off|state <s>|status]",
+		description:
+			"Pi process status: [reload|on|off|state <s>|status|sidebar [on|off|ensure|toggle]]",
 		handler: async (args, ctx) => {
+			const notify = (message: string, level: "info" | "warning" = "info"): void => {
+				if (ctx.hasUI) ctx.ui.notify(message, level);
+			};
 			const parts = args.trim().split(/\s+/);
 			const sub = (parts[0] ?? "").toLowerCase();
+			const tui = isTuiContext(ctx);
+
+			if (sub === "sidebar") {
+				if (!tui) {
+					notify("pi-status: sidebar unavailable outside the TUI", "warning");
+					return;
+				}
+				const action = (parts[1] ?? "").toLowerCase();
+				if (action === "" || action === "ensure") {
+					const paneId = ensureSidebar();
+					if (paneId) notify(`pi-status: sidebar pane ${paneId}`);
+					else notify("pi-status: sidebar unavailable (not in tmux or disabled)", "warning");
+					return;
+				}
+				if (action === "on") {
+					cfg = {
+						...cfg,
+						tmux: { ...cfg.tmux, sidebar: { ...cfg.tmux.sidebar, enabled: true } },
+					};
+					const paneId = ensureSidebar();
+					if (paneId) notify(`pi-status: sidebar enabled (pane ${paneId})`);
+					else notify("pi-status: sidebar enabled, pane unavailable (not in tmux)", "warning");
+					return;
+				}
+				if (action === "off") {
+					sidebar?.stop();
+					sidebar = null;
+					cfg = {
+						...cfg,
+						tmux: { ...cfg.tmux, sidebar: { ...cfg.tmux.sidebar, enabled: false } },
+					};
+					notify("pi-status: sidebar disabled (pane left running)");
+					return;
+				}
+				if (action === "toggle") {
+					const result = runSidebarCli();
+					if (result.status === 0) {
+						if (result.stdout) notify(`pi-status: sidebar pane ${result.stdout}`);
+						else if (result.stderr) notify(`pi-status: ${result.stderr}`, "warning");
+						else notify("pi-status: sidebar hidden");
+					} else {
+						notify(
+							`pi-status: sidebar toggle failed: ${
+								result.stderr || `exit ${result.status}`
+							}`,
+							"warning",
+						);
+					}
+					return;
+				}
+				notify("usage: /pi-status sidebar [on|off|ensure|toggle]", "warning");
+				return;
+			}
 
 			if (sub === "off") {
+				if (!tui) {
+					notify("pi-status: command requires the TUI", "warning");
+					return;
+				}
 				deactivate();
 				unregisterExitCleanup();
 				cfg = { ...cfg, enabled: false };
-				if (ctx.hasUI) ctx.ui.notify("pi-status: disabled", "info");
+				notify("pi-status: disabled");
 				return;
 			}
 			if (sub === "on") {
+				if (!tui) {
+					notify("pi-status: command requires the TUI", "warning");
+					return;
+				}
 				deactivate();
 				cfg = { ...cfg, enabled: true };
 				activate(pi, ctx);
-				if (ctx.hasUI) ctx.ui.notify("pi-status: enabled", "info");
+				captureSessionContext(ctx);
+				notify("pi-status: enabled");
 				return;
 			}
 			if (sub === "state") {
+				if (!tui) {
+					notify("pi-status: command requires the TUI", "warning");
+					return;
+				}
 				const next = (parts[1] ?? "").toLowerCase();
 				if (next !== "idle" && next !== "gen" && next !== "done") {
-					if (ctx.hasUI) ctx.ui.notify("usage: /pi-status state idle|gen|done", "warning");
+					notify("usage: /pi-status state idle|gen|done", "warning");
 					return;
 				}
 				if (!active) {
 					cfg = { ...cfg, enabled: true };
 					activate(pi, ctx);
+					captureSessionContext(ctx);
 				}
 				setState(next);
-				if (ctx.hasUI) ctx.ui.notify(`pi-status: state -> ${next}`, "info");
+				notify(`pi-status: state -> ${next}`);
 				return;
 			}
 			if (sub === "status") {
 				const records = store?.list() ?? [];
 				const windowRecords = tmuxSink?.windowRecords() ?? [];
 				const counts = countStates(windowRecords.map((record) => record.state));
-				if (ctx.hasUI) {
-					ctx.ui.notify(
-						[
-							`active: ${active}`,
-							`mode: ${ctx.mode}`,
-							`process: ${process.pid}`,
-							`session: ${sessionId || "(none)"}`,
-							`state: ${state}`,
-							`store: ${store?.directory ?? cfg.store.directory}`,
-							`store records: ${records.length}`,
-							`tmux: ${tmuxSink?.description() ?? "inactive"}`,
-							`window states: idle=${counts.idle}, gen=${counts.gen}, done=${counts.done}`,
-							`statusline key: ${cfg.statusline.enabled ? cfg.statusline.key : "disabled"}`,
-							`focused (via pi-focus): ${focused}`,
-							`focus event seen: ${focusSeen}`,
-						].join("\n"),
-						"info",
-					);
-				}
+				const worktreeLabel = worktree
+					? `${worktree.name}${worktree.branch ? ` (${worktree.branch})` : ""}`
+					: "none";
+				const subagentLabel = tracker
+					? `${tracker.activeCount()} active / ${tracker.snapshot().length} shown`
+					: "inactive";
+				const sidebarLabel = `${cfg.tmux.sidebar.enabled ? "enabled" : "disabled"}, pane=${
+					sidebar?.paneId ?? "-"
+				}, window=${sidebar?.windowId ?? "-"}`;
+				notify(
+					[
+						`active: ${active}`,
+						`mode: ${ctx.mode}`,
+						`process: ${process.pid}`,
+						`session: ${sessionId || "(none)"}`,
+						`state: ${state}`,
+						`cwd: ${cwd ?? "(none)"}`,
+						`title: ${title ?? "(none)"}`,
+						`worktree: ${worktreeLabel}`,
+						`subagents: ${subagentLabel}`,
+						`store: ${store?.directory ?? cfg.store.directory}`,
+						`store records: ${records.length}`,
+						`tmux: ${tmuxSink?.description() ?? "inactive"}`,
+						`window states: idle=${counts.idle}, gen=${counts.gen}, done=${counts.done}`,
+						`statusline key: ${cfg.statusline.enabled ? cfg.statusline.key : "disabled"}`,
+						`sidebar: ${sidebarLabel}`,
+						`focused (via pi-focus): ${focused}`,
+						`focus event seen: ${focusSeen}`,
+					].join("\n"),
+					"info",
+				);
 				return;
 			}
 
+			if (!tui) {
+				notify("pi-status: reload requires the TUI", "warning");
+				return;
+			}
 			deactivate();
 			unregisterExitCleanup();
 			cfg = loadConfig(ctx);
 			activate(pi, ctx);
-			if (ctx.hasUI) ctx.ui.notify("pi-status: config reloaded", "info");
+			captureSessionContext(ctx);
+			notify("pi-status: config reloaded");
 		},
 	});
 }

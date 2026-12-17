@@ -7,7 +7,13 @@
     "busy": "",
     "done": "",
     "activeGlyph": "",
-    "inactiveGlyph": ""
+    "inactiveGlyph": "",
+    "sidebar": {
+      "enabled": true,
+      "width": 34,
+      "allSessions": true,
+      "exitWhenEmptySeconds": 600
+    }
   },
   "statusline": {
     "enabled": true,

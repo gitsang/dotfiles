@@ -22,6 +22,34 @@ export interface TmuxLocation {
 	paneId: string;
 }
 
+export interface WorktreeInfo {
+	/** absolute git worktree root (`git rev-parse --show-toplevel`) */
+	root: string;
+	/** display name: workmux handle (`<repo>__worktrees/<handle>` → `<handle>`) or basename(root) */
+	name: string;
+	/** current branch, or short commit sha when detached; absent when unknown */
+	branch?: string;
+	/** true when this is a linked worktree (not the repo's main worktree) */
+	linked: boolean;
+}
+
+export interface SubagentSnapshot {
+	id: string;
+	type: string;
+	description: string;
+	/** pi-subagents AgentRecord status: queued|running|completed|steered|aborted|stopped|error */
+	status: string;
+	depth: number;
+	parentAgentId?: string;
+	workflowId?: string;
+	startedAt: number;
+	completedAt?: number;
+	durationMs: number;
+	/** total tokens (info.tokens.total), when reported */
+	tokens?: number;
+	error?: string;
+}
+
 export interface ProcessStatusRecord {
 	version: typeof RECORD_VERSION;
 	pid: number;
@@ -29,12 +57,20 @@ export interface ProcessStatusRecord {
 	state: State;
 	updatedAt: number;
 	tmux?: TmuxLocation;
+	cwd?: string;
+	title?: string;
+	worktree?: WorktreeInfo;
+	subagents?: SubagentSnapshot[];
 }
 
 export interface PublishedStatus {
 	sessionId: string;
 	state: State;
 	tmux?: TmuxLocation;
+	cwd?: string;
+	title?: string;
+	worktree?: WorktreeInfo;
+	subagents?: SubagentSnapshot[];
 }
 
 export interface StatusUpdateEvent {
@@ -73,6 +109,45 @@ function isTmuxLocation(value: unknown): value is TmuxLocation {
 		&& typeof tmux.paneId === "string";
 }
 
+function isNonEmptyString(value: unknown): value is string {
+	return typeof value === "string" && value.length > 0;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+	return typeof value === "number" && Number.isFinite(value);
+}
+
+function isWorktreeInfo(value: unknown): value is WorktreeInfo {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const worktree = value as Partial<WorktreeInfo>;
+	return isNonEmptyString(worktree.root)
+		&& isNonEmptyString(worktree.name)
+		&& typeof worktree.linked === "boolean"
+		&& (worktree.branch === undefined || isNonEmptyString(worktree.branch));
+}
+
+function isSubagentSnapshot(value: unknown): value is SubagentSnapshot {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const subagent = value as Partial<SubagentSnapshot>;
+	if (!isNonEmptyString(subagent.id)) return false;
+	if (!isNonEmptyString(subagent.status)) return false;
+	if (!isFiniteNumber(subagent.startedAt)) return false;
+	if (subagent.type !== undefined && typeof subagent.type !== "string") return false;
+	if (subagent.description !== undefined && typeof subagent.description !== "string") return false;
+	if (subagent.parentAgentId !== undefined && typeof subagent.parentAgentId !== "string") return false;
+	if (subagent.workflowId !== undefined && typeof subagent.workflowId !== "string") return false;
+	if (subagent.error !== undefined && typeof subagent.error !== "string") return false;
+	if (subagent.depth !== undefined && (!isFiniteNumber(subagent.depth) || subagent.depth < 0)) return false;
+	if (subagent.durationMs !== undefined && (!isFiniteNumber(subagent.durationMs) || subagent.durationMs < 0)) return false;
+	if (subagent.completedAt !== undefined && !isFiniteNumber(subagent.completedAt)) return false;
+	if (subagent.tokens !== undefined && !isFiniteNumber(subagent.tokens)) return false;
+	return true;
+}
+
+function isSubagentSnapshotList(value: unknown): value is SubagentSnapshot[] {
+	return Array.isArray(value) && value.every(isSubagentSnapshot);
+}
+
 export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const record = value as Partial<ProcessStatusRecord>;
@@ -86,7 +161,11 @@ export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 		!isState(record.state) ||
 		typeof record.updatedAt !== "number" ||
 		!Number.isFinite(record.updatedAt) ||
-		(record.tmux !== undefined && !isTmuxLocation(record.tmux))
+		(record.tmux !== undefined && !isTmuxLocation(record.tmux)) ||
+		(record.cwd !== undefined && typeof record.cwd !== "string") ||
+		(record.title !== undefined && typeof record.title !== "string") ||
+		(record.worktree !== undefined && !isWorktreeInfo(record.worktree)) ||
+		(record.subagents !== undefined && !isSubagentSnapshotList(record.subagents))
 	) {
 		return null;
 	}
@@ -120,6 +199,10 @@ export class StatusStore {
 			state: status.state,
 			updatedAt: Date.now(),
 			...(status.tmux ? { tmux: status.tmux } : {}),
+			...(status.cwd !== undefined ? { cwd: status.cwd } : {}),
+			...(status.title !== undefined ? { title: status.title } : {}),
+			...(status.worktree !== undefined ? { worktree: status.worktree } : {}),
+			...(status.subagents !== undefined ? { subagents: status.subagents } : {}),
 		};
 		const destination = this.recordPath(this.pid);
 		const temporary = join(
