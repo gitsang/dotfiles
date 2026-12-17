@@ -50,6 +50,23 @@ export interface SubagentSnapshot {
 	error?: string;
 }
 
+export interface AgentUsage {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	cost: number;
+	/** input + output + cacheRead + cacheWrite */
+	total: number;
+}
+
+export interface ContextUsage {
+	tokens: number;
+	window: number;
+	/** 0..100 (may exceed 100 only if upstream reports it; do not clamp here) */
+	percent: number;
+}
+
 export interface ProcessStatusRecord {
 	version: typeof RECORD_VERSION;
 	pid: number;
@@ -61,6 +78,8 @@ export interface ProcessStatusRecord {
 	title?: string;
 	worktree?: WorktreeInfo;
 	subagents?: SubagentSnapshot[];
+	usage?: AgentUsage;
+	context?: ContextUsage;
 }
 
 export interface PublishedStatus {
@@ -71,6 +90,8 @@ export interface PublishedStatus {
 	title?: string;
 	worktree?: WorktreeInfo;
 	subagents?: SubagentSnapshot[];
+	usage?: AgentUsage;
+	context?: ContextUsage;
 }
 
 export interface StatusUpdateEvent {
@@ -148,6 +169,29 @@ function isSubagentSnapshotList(value: unknown): value is SubagentSnapshot[] {
 	return Array.isArray(value) && value.every(isSubagentSnapshot);
 }
 
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+	return isFiniteNumber(value) && value >= 0;
+}
+
+function isAgentUsage(value: unknown): value is AgentUsage {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const usage = value as Partial<AgentUsage>;
+	return isNonNegativeFiniteNumber(usage.input)
+		&& isNonNegativeFiniteNumber(usage.output)
+		&& isNonNegativeFiniteNumber(usage.cacheRead)
+		&& isNonNegativeFiniteNumber(usage.cacheWrite)
+		&& isNonNegativeFiniteNumber(usage.cost)
+		&& isNonNegativeFiniteNumber(usage.total);
+}
+
+function isContextUsage(value: unknown): value is ContextUsage {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const context = value as Partial<ContextUsage>;
+	return isNonNegativeFiniteNumber(context.tokens)
+		&& isFiniteNumber(context.window) && context.window > 0
+		&& isNonNegativeFiniteNumber(context.percent);
+}
+
 export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const record = value as Partial<ProcessStatusRecord>;
@@ -165,7 +209,9 @@ export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 		(record.cwd !== undefined && typeof record.cwd !== "string") ||
 		(record.title !== undefined && typeof record.title !== "string") ||
 		(record.worktree !== undefined && !isWorktreeInfo(record.worktree)) ||
-		(record.subagents !== undefined && !isSubagentSnapshotList(record.subagents))
+		(record.subagents !== undefined && !isSubagentSnapshotList(record.subagents)) ||
+		(record.usage !== undefined && !isAgentUsage(record.usage)) ||
+		(record.context !== undefined && !isContextUsage(record.context))
 	) {
 		return null;
 	}
@@ -203,6 +249,8 @@ export class StatusStore {
 			...(status.title !== undefined ? { title: status.title } : {}),
 			...(status.worktree !== undefined ? { worktree: status.worktree } : {}),
 			...(status.subagents !== undefined ? { subagents: status.subagents } : {}),
+			...(status.usage !== undefined ? { usage: status.usage } : {}),
+			...(status.context !== undefined ? { context: status.context } : {}),
 		};
 		const destination = this.recordPath(this.pid);
 		const temporary = join(

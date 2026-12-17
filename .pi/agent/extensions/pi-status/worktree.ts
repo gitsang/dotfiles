@@ -28,6 +28,22 @@ export function parseWorktreeName(root: string): string {
 	return basename(root);
 }
 
+/**
+ * Derive a project name from a worktree root or working directory.
+ * `<name>__worktrees` segment → `<name>`; `/` → `/`; otherwise `basename(root)`.
+ */
+export function parseProjectName(root: string): string {
+	if (!root) return "";
+	const segments = root.split("/").filter((segment) => segment.length > 0);
+	for (const segment of segments) {
+		if (segment.endsWith(WORKTREES_SEGMENT) && segment.length > WORKTREES_SEGMENT.length) {
+			return segment.slice(0, -WORKTREES_SEGMENT.length);
+		}
+	}
+	const name = basename(root);
+	return name.length > 0 ? name : "/";
+}
+
 function trimOrUndefined(value: string | undefined): string | undefined {
 	if (value === undefined) return undefined;
 	const trimmed = value.trim();

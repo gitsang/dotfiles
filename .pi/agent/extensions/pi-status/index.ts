@@ -41,6 +41,8 @@ import {
 	STATUS_UPDATE_CHANNEL,
 	StatusStore,
 	defaultStatusStoreDirectory,
+	type AgentUsage,
+	type ContextUsage,
 	type StatusUpdateEvent,
 	type WorktreeInfo,
 } from "./store.ts";
@@ -138,6 +140,108 @@ export const DEFAULTS: ResolvedConfig = {
 
 export function isTuiContext(ctx: ExtensionContext): boolean {
 	return ctx.hasUI && ctx.mode === "tui";
+}
+
+// The host package is stubbed at runtime and its ExtensionContext type does not
+// declare every runtime probe we read; access them structurally.
+interface UsageSource {
+	sessionManager?: { getBranch?: () => unknown };
+	getContextUsage?: unknown;
+}
+
+interface UsageSample {
+	input?: unknown;
+	output?: unknown;
+	cacheRead?: unknown;
+	cacheWrite?: unknown;
+	cost?: { total?: unknown } | null;
+}
+
+interface UsageMessage {
+	role?: unknown;
+	usage?: UsageSample | null;
+	cost?: { total?: unknown } | null;
+}
+
+interface UsageEntry {
+	type?: unknown;
+	message?: UsageMessage | null;
+}
+
+interface ContextSample {
+	tokens?: unknown;
+	contextWindow?: unknown;
+	percent?: unknown;
+}
+
+// store.parseStatusRecord rejects non-finite/negative numbers and prunes the whole
+// record, so upstream garbage is coerced to 0 instead of being forwarded.
+function toNonNegative(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+export function computeUsage(ctx: ExtensionContext): AgentUsage | undefined {
+	const source = ctx as unknown as UsageSource;
+	let input = 0;
+	let output = 0;
+	let cacheRead = 0;
+	let cacheWrite = 0;
+	let cost = 0;
+	try {
+		const branch = source.sessionManager?.getBranch?.();
+		if (Array.isArray(branch)) {
+			for (const raw of branch) {
+				if (!raw || typeof raw !== "object") continue;
+				const entry = raw as UsageEntry;
+				if (entry.type !== "message") continue;
+				const message = entry.message;
+				if (!message || typeof message !== "object") continue;
+				if (message.role !== "assistant") continue;
+				const usage = message.usage && typeof message.usage === "object"
+					? message.usage
+					: {};
+				input += toNonNegative(usage.input);
+				output += toNonNegative(usage.output);
+				cacheRead += toNonNegative(usage.cacheRead);
+				cacheWrite += toNonNegative(usage.cacheWrite);
+				const messageCost = message.cost && typeof message.cost === "object"
+					? message.cost.total
+					: undefined;
+				const usageCost = usage.cost && typeof usage.cost === "object"
+					? usage.cost.total
+					: undefined;
+				cost += toNonNegative(messageCost ?? usageCost ?? 0);
+			}
+		}
+	} catch {
+		// A broken session manager must never break publishing.
+	}
+	const total = input + output + cacheRead + cacheWrite;
+	if (!Number.isFinite(total) || !Number.isFinite(cost)) return undefined;
+	if (total === 0 && cost === 0) return undefined;
+	return { input, output, cacheRead, cacheWrite, cost, total };
+}
+
+export function computeContext(ctx: ExtensionContext): ContextUsage | undefined {
+	const source = ctx as unknown as UsageSource;
+	let raw: unknown;
+	try {
+		// Read inside the try so a throwing getter is swallowed too.
+		const probe = source.getContextUsage;
+		if (typeof probe !== "function") return undefined;
+		raw = (probe as () => unknown).call(source);
+	} catch {
+		return undefined;
+	}
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const sample = raw as ContextSample;
+	const { tokens, contextWindow, percent } = sample;
+	if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens < 0) return undefined;
+	if (typeof contextWindow !== "number" || !Number.isFinite(contextWindow) || contextWindow <= 0) {
+		return undefined;
+	}
+	if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0) return undefined;
+	return { tokens, window: contextWindow, percent };
 }
 
 function toBoolean(value: unknown, fallback: boolean): boolean {
@@ -280,6 +384,8 @@ export default function (pi: ExtensionAPI): void {
 	let cwd: string | undefined;
 	let title: string | undefined;
 	let worktree: WorktreeInfo | undefined;
+	let usage: AgentUsage | undefined;
+	let context: ContextUsage | undefined;
 
 	function publishState(): void {
 		if (!active || !store || !sessionId) return;
@@ -291,6 +397,8 @@ export default function (pi: ExtensionAPI): void {
 			...(title !== undefined ? { title } : {}),
 			...(worktree !== undefined ? { worktree } : {}),
 			...(tracker ? { subagents: tracker.snapshot() } : {}),
+			...(usage !== undefined ? { usage } : {}),
+			...(context !== undefined ? { context } : {}),
 		});
 	}
 
@@ -403,6 +511,9 @@ export default function (pi: ExtensionAPI): void {
 		});
 		active = true;
 		registerExitCleanup();
+		// Never leak usage/context captured by a previous activation.
+		usage = undefined;
+		context = undefined;
 		publishState();
 		if (cfg.tmux.sidebar.enabled) ensureSidebar();
 	}
@@ -435,6 +546,13 @@ export default function (pi: ExtensionAPI): void {
 		cwd = undefined;
 		title = undefined;
 		worktree = undefined;
+		usage = undefined;
+		context = undefined;
+	}
+
+	function captureUsage(ctx: ExtensionContext): void {
+		usage = computeUsage(ctx);
+		context = computeContext(ctx);
 	}
 
 	function captureSessionContext(ctx: ExtensionContext): void {
@@ -442,6 +560,7 @@ export default function (pi: ExtensionAPI): void {
 		cwd = ctx.cwd;
 		const name = ctx.sessionManager.getSessionName();
 		title = name && name.length > 0 ? name : undefined;
+		captureUsage(ctx);
 		publishState();
 		// git probe can block up to 1.5 s; publish cwd/title first.
 		worktree = detectWorktree(ctx.cwd);
@@ -474,6 +593,12 @@ export default function (pi: ExtensionAPI): void {
 		cfg = loadConfig(ctx);
 		activate(pi, ctx);
 		captureSessionContext(ctx);
+	});
+
+	pi.on("message_end", (_event, ctx) => {
+		if (!active) return;
+		captureUsage(ctx);
+		schedulePublish();
 	});
 
 	pi.on("before_provider_request", () => {

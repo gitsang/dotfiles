@@ -1,18 +1,28 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { renderSidebar } from "./sidebar.ts";
+import { renderSidebarLines } from "./sidebar.ts";
+import type { SidebarHit } from "./sidebar.ts";
 import { StatusStore, defaultStatusStoreDirectory } from "./store.ts";
 import type { ProcessStatusRecord } from "./store.ts";
 import { tmuxServerId } from "./tmux.ts";
 
 export interface CliStream {
 	write(chunk: string): unknown;
+	isTTY?: boolean;
+}
+
+export interface CliStdin {
+	on(event: string, listener: (chunk: Buffer | string) => void): unknown;
+	off?(event: string, listener: (chunk: Buffer | string) => void): unknown;
+	setRawMode?(mode: boolean): unknown;
+	isTTY?: boolean;
 }
 
 export interface CliIO {
 	stdout?: CliStream;
 	stderr?: CliStream;
+	stdin?: CliStdin;
 	env?: NodeJS.ProcessEnv;
 	run?: (args: string[]) => string;
 	now?: () => number;
@@ -28,6 +38,8 @@ export interface CliOptions {
 	color: boolean | undefined;
 	once: boolean;
 	width: number;
+	cols: number;
+	mouse: boolean;
 }
 
 type TmuxRunner = (args: string[]) => string;
@@ -35,10 +47,13 @@ type TmuxRunner = (args: string[]) => string;
 const COMMANDS = new Set(["watch", "ensure", "toggle"]);
 const DEFAULT_INTERVAL_MS = 1000;
 const DEFAULT_WIDTH = 34;
+const DEFAULT_RENDER_WIDTH = 80;
 const MIN_INTERVAL_MS = 50;
 const MIN_WIDTH = 4;
 const MAX_WIDTH = 500;
 const MIN_DRAW_GAP_MS = 200;
+const MAX_MOUSE_BUFFER = 4096;
+const MAX_PARTIAL_MOUSE_LENGTH = 32;
 const SAFE_TOKEN = /^[A-Za-z0-9_@%+=:,./-]+$/;
 const NUMBER_RE = /^-?\d+(\.\d+)?$/;
 
@@ -48,10 +63,11 @@ const SPLIT_FAILED_MESSAGE = "sidebar: failed to create sidebar pane\n";
 
 const USAGE = `Usage:
   sidebar-cli.ts watch [--store DIR] [--interval-ms MS] [--exit-when-empty SECONDS]
-                       [--all-sessions] [--color|--no-color] [--once]
-  sidebar-cli.ts ensure [--store DIR] [--width N] [--all-sessions]
+                       [--all-sessions|--session] [--cols N] [--no-mouse]
+                       [--color|--no-color] [--once]
+  sidebar-cli.ts ensure [--store DIR] [--width N] [--all-sessions|--session]
                         [--exit-when-empty SECONDS]
-  sidebar-cli.ts toggle [--store DIR] [--width N] [--all-sessions]
+  sidebar-cli.ts toggle [--store DIR] [--width N] [--all-sessions|--session]
                         [--exit-when-empty SECONDS]`;
 
 export function shellQuote(value: string): string {
@@ -75,7 +91,7 @@ export function buildWatchCommand(input: {
 		"watch",
 		"--store",
 		input.store,
-		...(input.allSessions ? ["--all-sessions"] : []),
+		input.allSessions ? "--all-sessions" : "--session",
 		"--exit-when-empty",
 		String(input.exitWhenEmptySeconds),
 		input.color ? "--color" : "--no-color",
@@ -92,6 +108,8 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 	let color: boolean | undefined;
 	let once = false;
 	let width = DEFAULT_WIDTH;
+	let cols = 0;
+	let mouse = true;
 
 	const numberFlag = (
 		name: string,
@@ -169,9 +187,28 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 				width = parsed.value;
 				break;
 			}
+			case "--cols": {
+				const taken = takeValue(i, inlineValue, flag);
+				if ("error" in taken) return taken;
+				i = taken.index;
+				const parsed = numberFlag(flag, taken.value, 0, MAX_WIDTH, true);
+				if ("error" in parsed) return parsed;
+				cols = parsed.value;
+				break;
+			}
+			case "--session": {
+				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
+				allSessions = false;
+				break;
+			}
 			case "--all-sessions": {
 				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
 				allSessions = true;
+				break;
+			}
+			case "--no-mouse": {
+				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
+				mouse = false;
 				break;
 			}
 			case "--color": {
@@ -207,6 +244,8 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 		color,
 		once,
 		width,
+		cols,
+		mouse,
 	};
 	return { options };
 }
@@ -240,8 +279,14 @@ function writeStream(stream: CliStream, text: string): void {
 	}
 }
 
-function streamIsTTY(stream: CliStream): boolean {
-	return Boolean((stream as CliStream & { isTTY?: boolean }).isTTY);
+function stdoutIsTTY(stream: CliStream): boolean {
+	return stream.isTTY !== false;
+}
+
+function decodeChunk(chunk: Buffer | string): string {
+	if (typeof chunk === "string") return chunk;
+	if (Buffer.isBuffer(chunk)) return chunk.toString("utf8");
+	return String(chunk);
 }
 
 interface PaneEntry {
@@ -328,6 +373,8 @@ function ensurePane(
 	});
 	const created = invokeTmux(run, [
 		"split-window",
+		"-t",
+		context.windowId,
 		"-hbf",
 		"-l",
 		String(options.width),
@@ -419,46 +466,172 @@ function createRecordReader(storeDir: string): RecordReader {
 	};
 }
 
+interface RenderedFrame {
+	text: string;
+	hits: SidebarHit[];
+}
+
+interface MouseInputState {
+	buffer: string;
+}
+
+const MOUSE_PREFIX = "\x1b[<";
+const MOUSE_SEQUENCE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
+const MOUSE_PARTIAL_RE = /^\x1b\[<\d{0,4}(;\d{0,4}){0,2}$/;
+
+function resolveRenderWidth(
+	options: CliOptions,
+	env: NodeJS.ProcessEnv,
+	run: TmuxRunner,
+): number {
+	if (options.cols > 0) return options.cols;
+	const paneId = env.TMUX_PANE;
+	if (!env.TMUX || !paneId) return DEFAULT_RENDER_WIDTH;
+	const output = invokeTmux(run, [
+		"display-message",
+		"-p",
+		"-t",
+		paneId,
+		"#{pane_width}",
+	]);
+	const parsed = Number.parseInt(output, 10);
+	if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_RENDER_WIDTH;
+	return Math.min(MAX_WIDTH, parsed);
+}
+
+function resolveSessionPanes(
+	run: TmuxRunner,
+	env: NodeJS.ProcessEnv,
+): Set<string> | undefined {
+	const paneId = env.TMUX_PANE;
+	if (!env.TMUX || !paneId) return undefined;
+	const output = invokeTmux(run, ["list-panes", "-s", "-t", paneId, "-F", "#{pane_id}"]);
+	const panes = new Set<string>();
+	for (const rawLine of output.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (line.length > 0) panes.add(line);
+	}
+	return panes.size > 0 ? panes : undefined;
+}
+
+function filterRecordsByScope(
+	records: ProcessStatusRecord[],
+	sessionPanes: Set<string> | undefined,
+): ProcessStatusRecord[] {
+	if (sessionPanes === undefined) return records;
+	return records.filter(
+		(record) => record.tmux !== undefined && sessionPanes.has(record.tmux.paneId),
+	);
+}
+
+function findHit(hits: SidebarHit[], row: number): SidebarHit | undefined {
+	for (let i = hits.length - 1; i >= 0; i -= 1) {
+		const hit = hits[i];
+		if (hit !== undefined && hit.row === row) return hit;
+	}
+	return undefined;
+}
+
+function feedMouseInput(
+	state: MouseInputState,
+	chunk: string,
+	onClick: (row: number) => void,
+): void {
+	let buffer = state.buffer + chunk;
+	if (buffer.length > MAX_MOUSE_BUFFER) {
+		buffer = buffer.slice(buffer.length - MAX_MOUSE_BUFFER);
+	}
+	let index = 0;
+	for (;;) {
+		const start = buffer.indexOf(MOUSE_PREFIX, index);
+		if (start < 0) {
+			const tail = buffer.slice(index);
+			if (tail.endsWith(MOUSE_PREFIX)) {
+				state.buffer = MOUSE_PREFIX;
+			} else if (tail.endsWith("\x1b[")) {
+				state.buffer = "\x1b[";
+			} else if (tail.endsWith("\x1b")) {
+				state.buffer = "\x1b";
+			} else {
+				state.buffer = "";
+			}
+			return;
+		}
+		const rest = buffer.slice(start);
+		const match = MOUSE_SEQUENCE_RE.exec(rest);
+		if (match !== null) {
+			const button = Number.parseInt(match[1] ?? "", 10);
+			const row = Number.parseInt(match[3] ?? "", 10);
+			const final = match[4] ?? "";
+			if (final === "M" && button === 0 && row >= 1) onClick(row - 1);
+			index = start + match[0].length;
+			continue;
+		}
+		if (rest.length < MAX_PARTIAL_MOUSE_LENGTH && MOUSE_PARTIAL_RE.test(rest)) {
+			state.buffer = rest;
+			return;
+		}
+		index = start + MOUSE_PREFIX.length;
+	}
+}
+
 function runWatch(
 	options: CliOptions,
 	env: NodeJS.ProcessEnv,
 	run: TmuxRunner,
 	stdout: CliStream,
+	stdin: CliStdin,
 	now: () => number,
 ): Promise<number> | number {
-	const color = options.color ?? streamIsTTY(stdout);
+	const color = options.color ?? (options.once ? false : stdoutIsTTY(stdout));
 	const serverId = env.TMUX ? tmuxServerId(env.TMUX) : undefined;
-	// Resolve the current window once at watch start; no tmux call when TMUX_PANE is unset.
-	const paneId = env.TMUX_PANE;
-	const currentWindowId = paneId
-		? invokeTmux(run, ["display-message", "-p", "-t", paneId, "#{window_id}"]) || undefined
-		: undefined;
+	// Width and session scope are resolved once at watch start; no tmux call unless needed.
+	const width = resolveRenderWidth(options, env, run);
+	const sessionPanes = options.allSessions ? undefined : resolveSessionPanes(run, env);
 	const reader = createRecordReader(options.store);
-	const render = (records: ProcessStatusRecord[]): string => {
-		const lines = renderSidebar(records, {
+	const renderFrame = (records: ProcessStatusRecord[]): RenderedFrame => {
+		const scoped = filterRecordsByScope(records, sessionPanes);
+		const { lines, hits } = renderSidebarLines(scoped, {
 			now: now(),
-			allSessions: options.allSessions,
 			color,
+			width,
 			...(serverId !== undefined ? { serverId } : {}),
-			...(currentWindowId !== undefined ? { currentWindowId } : {}),
 		});
-		return `${lines.join("\n")}\n`;
+		return { text: `${lines.join("\n")}\n`, hits };
 	};
 	if (options.once) {
-		writeStream(stdout, render(reader.read()));
+		const frame = renderFrame(reader.read());
+		writeStream(stdout, frame.text);
 		reader.close();
 		return 0;
 	}
-	return watchLoop(options, stdout, now, reader, render);
+	return watchLoop({
+		options,
+		stdout,
+		stdin,
+		run,
+		serverId,
+		now,
+		reader,
+		renderFrame,
+		mouse: options.mouse && stdoutIsTTY(stdout),
+	});
 }
 
-async function watchLoop(
-	options: CliOptions,
-	stdout: CliStream,
-	now: () => number,
-	reader: RecordReader,
-	render: (records: ProcessStatusRecord[]) => string,
-): Promise<number> {
+interface WatchLoopContext {
+	options: CliOptions;
+	stdout: CliStream;
+	stdin: CliStdin;
+	run: TmuxRunner;
+	serverId: string | undefined;
+	now: () => number;
+	reader: RecordReader;
+	renderFrame: (records: ProcessStatusRecord[]) => RenderedFrame;
+	mouse: boolean;
+}
+
+async function watchLoop(ctx: WatchLoopContext): Promise<number> {
+	const { options, stdout, stdin, run, serverId, now, reader, renderFrame, mouse } = ctx;
 	const intervalMs = options.intervalMs;
 	const exitWhenEmptyMs = options.exitWhenEmptySeconds * 1000;
 	let stop = false;
@@ -467,6 +640,8 @@ async function watchLoop(
 	let emptySince: number | null = null;
 	let unsubscribe: (() => void) | null = null;
 	let wake: (() => void) | null = null;
+	let lastHits: SidebarHit[] = [];
+	const mouseState: MouseInputState = { buffer: "" };
 
 	const sleep = (ms: number): Promise<void> =>
 		new Promise((resolveSleep) => {
@@ -495,10 +670,45 @@ async function watchLoop(
 		wakeUp();
 	};
 
+	const onClick = (row: number): void => {
+		const hit = findHit(lastHits, row);
+		if (hit === undefined) return;
+		if (hit.serverId !== undefined && hit.serverId !== serverId) return;
+		if (hit.windowId !== undefined && hit.windowId.length > 0) {
+			invokeTmux(run, ["select-window", "-t", hit.windowId]);
+		}
+		invokeTmux(run, ["select-pane", "-t", hit.paneId]);
+	};
+	const onData = (chunk: Buffer | string): void => {
+		const text = decodeChunk(chunk);
+		feedMouseInput(mouseState, text, onClick);
+		// Raw mode disables ISIG, so Ctrl-C arrives as a byte instead of SIGINT.
+		if (text.includes("\x03")) onStop();
+	};
+
 	process.on("SIGINT", onStop);
 	process.on("SIGTERM", onStop);
 	process.on("SIGWINCH", onResize);
 	writeStream(stdout, "\x1b[?25l");
+	let rawEnabled = false;
+	let listenerAttached = false;
+	if (mouse) {
+		writeStream(stdout, "\x1b[?1000h\x1b[?1006h");
+		try {
+			if (stdin.setRawMode !== undefined) {
+				stdin.setRawMode(true);
+				rawEnabled = true;
+			}
+		} catch {
+			rawEnabled = false;
+		}
+		try {
+			stdin.on("data", onData);
+			listenerAttached = true;
+		} catch {
+			listenerAttached = false;
+		}
+	}
 
 	let nextTick = now() + intervalMs;
 	try {
@@ -521,11 +731,13 @@ async function watchLoop(
 			}
 			if (needsDraw && (lastDrawAt === null || t - lastDrawAt >= MIN_DRAW_GAP_MS)) {
 				const records = reader.read();
-				writeStream(stdout, `\x1b[H\x1b[2J${render(records)}`);
+				const frame = renderFrame(records);
+				writeStream(stdout, `\x1b[H\x1b[2J${frame.text}`);
+				lastHits = frame.hits;
 				lastDrawAt = t;
 				needsDraw = false;
 				// Emptiness is based on the post-list() record count passed to the renderer
-				// (the renderer itself may filter further by server/window).
+				// (the renderer itself may filter further by server/window/session scope).
 				if (records.length === 0) {
 					if (emptySince === null) {
 						emptySince = t;
@@ -553,6 +765,21 @@ async function watchLoop(
 		process.off("SIGINT", onStop);
 		process.off("SIGTERM", onStop);
 		process.off("SIGWINCH", onResize);
+		if (listenerAttached) {
+			try {
+				stdin.off?.("data", onData);
+			} catch {
+				// Ignore stdin detach failures during shutdown.
+			}
+		}
+		if (rawEnabled) {
+			try {
+				stdin.setRawMode?.(false);
+			} catch {
+				// Ignore raw mode restore failures during shutdown.
+			}
+		}
+		if (mouse) writeStream(stdout, "\x1b[?1000l\x1b[?1006l");
 		try {
 			unsubscribe?.();
 		} catch {
@@ -567,6 +794,7 @@ export async function main(argv: string[], io: CliIO = {}): Promise<number> {
 	const env = io.env ?? process.env;
 	const stdout = io.stdout ?? process.stdout;
 	const stderr = io.stderr ?? process.stderr;
+	const stdin = io.stdin ?? (process.stdin as unknown as CliStdin);
 	const now = io.now ?? Date.now;
 	const cwd = io.cwd ?? process.cwd();
 	const run = io.run ?? defaultTmuxRun;
@@ -587,7 +815,7 @@ export async function main(argv: string[], io: CliIO = {}): Promise<number> {
 		case "toggle":
 			return runToggle(options, env, run, cwd, stdout, stderr);
 		default:
-			return await runWatch(options, env, run, stdout, now);
+			return await runWatch(options, env, run, stdout, stdin, now);
 	}
 }
 

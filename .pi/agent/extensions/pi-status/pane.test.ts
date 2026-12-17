@@ -84,6 +84,18 @@ function splitCommand(calls: string[][]): string {
 	return split[split.length - 1];
 }
 
+function splitCalls(calls: string[][]): string[][] {
+	return calls.filter((args) => args[0] === "split-window");
+}
+
+function assertSplitTargets(calls: string[][], windowId: string): void {
+	const splits = splitCalls(calls);
+	for (const split of splits) {
+		assert.equal(split[1], "-t");
+		assert.equal(split[2], windowId);
+	}
+}
+
 test("create returns null when disabled without touching tmux", () => {
 	const runner = fakeRun(defaultResponder());
 	const sidebar = TmuxSidebar.create(
@@ -158,6 +170,8 @@ test("ensure runs list-panes, split-window, and set-option with the exact argv",
 		["list-panes", "-t", "@3", "-F", listFormat],
 		[
 			"split-window",
+			"-t",
+			"@3",
 			"-hbf",
 			"-l",
 			"34",
@@ -173,7 +187,14 @@ test("ensure runs list-panes, split-window, and set-option with the exact argv",
 	]);
 });
 
-test("watch command omits flags when disabled in config", () => {
+function scopeFlags(command: string): { allSessions: number; session: number; total: number } {
+	const tokens = command.split(" ");
+	const allSessions = tokens.filter((token) => token === "--all-sessions").length;
+	const session = tokens.filter((token) => token === "--session").length;
+	return { allSessions, session, total: allSessions + session };
+}
+
+test("watch command passes --session when allSessions is false and omits --exit-when-empty at 0", () => {
 	const runner = fakeRun(defaultResponder());
 	const sidebar = ensureSidebar(runner, {
 		config: { allSessions: false, exitWhenEmptySeconds: 0 },
@@ -181,7 +202,61 @@ test("watch command omits flags when disabled in config", () => {
 	sidebar.ensure();
 	assert.equal(
 		splitCommand(runner.calls),
-		"node /tmp/sidebar-cli.ts watch --store /tmp/store --color",
+		"node /tmp/sidebar-cli.ts watch --store /tmp/store --session --color",
+	);
+});
+
+test("watch command passes --session in place of --all-sessions when allSessions is false", () => {
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner, { config: { allSessions: false } });
+	sidebar.ensure();
+	const command = splitCommand(runner.calls);
+	assert.equal(
+		command,
+		"node /tmp/sidebar-cli.ts watch --store /tmp/store --session --exit-when-empty 600 --color",
+	);
+	assert.equal(command.includes("--all-sessions"), false);
+	assert.deepEqual(scopeFlags(command), { allSessions: 0, session: 1, total: 1 });
+	// --session is a bare flag: the next token is another flag, never its value.
+	const tokens = command.split(" ");
+	const nextToken = tokens[tokens.indexOf("--session") + 1];
+	assert.equal(nextToken, "--exit-when-empty");
+});
+
+test("watch command passes --all-sessions and never --session when allSessions is true", () => {
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner);
+	sidebar.ensure();
+	const command = splitCommand(runner.calls);
+	assert.equal(
+		command,
+		"node /tmp/sidebar-cli.ts watch --store /tmp/store --all-sessions --exit-when-empty 600 --color",
+	);
+	assert.equal(command.split(" ").includes("--session"), false);
+	assert.deepEqual(scopeFlags(command), { allSessions: 1, session: 0, total: 1 });
+});
+
+test("watch command passes --session when storeDir is undefined", () => {
+	const noExitRunner = fakeRun(defaultResponder());
+	const noExit = ensureSidebar(noExitRunner, {
+		storeDir: undefined,
+		config: { allSessions: false, exitWhenEmptySeconds: 0 },
+	});
+	noExit.ensure();
+	assert.equal(
+		splitCommand(noExitRunner.calls),
+		"node /tmp/sidebar-cli.ts watch --session --color",
+	);
+
+	const defaultExitRunner = fakeRun(defaultResponder());
+	const defaultExit = ensureSidebar(defaultExitRunner, {
+		storeDir: undefined,
+		config: { allSessions: false },
+	});
+	defaultExit.ensure();
+	assert.equal(
+		splitCommand(defaultExitRunner.calls),
+		"node /tmp/sidebar-cli.ts watch --session --exit-when-empty 600 --color",
 	);
 });
 
@@ -204,8 +279,10 @@ test("watch command passes width verbatim to split-window", () => {
 	sidebar.ensure();
 	const split = runner.calls.find((args) => args[0] === "split-window");
 	assert.ok(split);
-	assert.equal(split[2], "-l");
-	assert.equal(split[3], "42");
+	assert.equal(split[1], "-t");
+	assert.equal(split[2], "@3");
+	assert.equal(split[4], "-l");
+	assert.equal(split[5], "42");
 });
 
 test("watch command quotes paths with spaces and apostrophes", () => {
@@ -229,6 +306,19 @@ test("watch command quotes paths with spaces and apostrophes", () => {
 	assert.equal(
 		splitCommand(apostropheRunner.calls),
 		"node '/tmp/it'\\''s/sidebar-cli.ts' watch --store '/tmp/it'\\''s dir' --all-sessions --exit-when-empty 600 --color",
+	);
+
+	const sessionRunner = fakeRun(defaultResponder());
+	const session = ensureSidebar(sessionRunner, {
+		entryScript: "/tmp/my dir/sidebar-cli.ts",
+		storeDir: "/tmp/store dir",
+		config: { allSessions: false },
+	});
+	session.ensure();
+	// --session matches SAFE_TOKEN and must never be quoted.
+	assert.equal(
+		splitCommand(sessionRunner.calls),
+		"node '/tmp/my dir/sidebar-cli.ts' watch --store '/tmp/store dir' --session --exit-when-empty 600 --color",
 	);
 });
 
@@ -290,6 +380,7 @@ test("ensure splits when only unflagged panes exist", () => {
 	const sidebar = ensureSidebar(runner);
 	assert.equal(sidebar.ensure(), "%9");
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 1);
+	assertSplitTargets(runner.calls, "@3");
 });
 
 test("ensure parses list-panes variants (literal backslash-t, spaces, CRLF, junk lines)", () => {
@@ -321,6 +412,28 @@ test("ensure dedupes a second call after splitting", () => {
 	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 1);
 	assert.equal(runner.calls.filter((args) => args[0] === "list-panes").length, 2);
 	assert.equal(runner.calls.length, 5);
+	assertSplitTargets(runner.calls, "@3");
+});
+
+test("ensure dedupes a second call after splitting with allSessions false", () => {
+	let panePresent = false;
+	const runner = fakeRun((args) => {
+		if (args[0] === "display-message") return "@3\n";
+		if (args[0] === "list-panes") return panePresent ? "%9\t1\n" : "";
+		if (args[0] === "split-window") {
+			panePresent = true;
+			return "%9\n";
+		}
+		return "";
+	});
+	const sidebar = ensureSidebar(runner, { config: { allSessions: false } });
+	assert.equal(sidebar.ensure(), "%9");
+	assert.equal(sidebar.ensure(), "%9");
+	assert.equal(sidebar.paneId, "%9");
+	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 1);
+	const command = splitCommand(runner.calls);
+	assert.equal(command.includes("--all-sessions"), false);
+	assert.deepEqual(scopeFlags(command), { allSessions: 0, session: 1, total: 1 });
 });
 
 test("ensure splits again when a previously created pane disappeared", () => {
@@ -349,6 +462,7 @@ test("ensure splits again when a previously created pane disappeared", () => {
 	assert.equal(sidebar.paneId, "%10");
 	assert.equal(runner.calls.filter((args) => args[0] === "list-panes").length, 2);
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 2);
+	assertSplitTargets(runner.calls, "@3");
 	const setOptions = runner.calls.filter((args) => args[0] === "set-option");
 	assert.equal(setOptions.length, 2);
 	assert.deepEqual(setOptions[setOptions.length - 1], [
@@ -381,6 +495,7 @@ test("ensure clears a stale pane id when the pane vanished and splitting fails",
 	assert.equal(sidebar.paneId, undefined);
 	assert.equal(runner.calls.filter((args) => args[0] === "list-panes").length, 2);
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 2);
+	assertSplitTargets(runner.calls, "@3");
 });
 
 test("ensure returns null and does not set-option when split-window fails", () => {
@@ -394,6 +509,7 @@ test("ensure returns null and does not set-option when split-window fails", () =
 	assert.equal(sidebar.ensure(), null);
 	assert.equal(runner.calls.filter((args) => args[0] === "list-panes").length, 2);
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 2);
+	assertSplitTargets(runner.calls, "@3");
 });
 
 test("stop forgets state, never calls tmux, and ensure re-queries afterwards", () => {
@@ -418,6 +534,33 @@ test("stop forgets state, never calls tmux, and ensure re-queries afterwards", (
 	assert.equal(reuseRunner.calls.filter((args) => args[0] === "split-window").length, 0);
 });
 
+test("ensure splitting again after a vanished pane keeps exactly one scope flag", () => {
+	let panePresent = false;
+	let nextPane = 9;
+	const runner = fakeRun((args) => {
+		if (args[0] === "display-message") return "@3\n";
+		if (args[0] === "list-panes") return panePresent ? `%${nextPane - 1}\t1\n` : "";
+		if (args[0] === "split-window") {
+			panePresent = true;
+			const created = `%${nextPane}\n`;
+			nextPane += 1;
+			return created;
+		}
+		return "";
+	});
+	const sidebar = ensureSidebar(runner, { config: { allSessions: false } });
+	assert.equal(sidebar.ensure(), "%9");
+	panePresent = false;
+	assert.equal(sidebar.ensure(), "%10");
+	const splits = runner.calls.filter((args) => args[0] === "split-window");
+	assert.equal(splits.length, 2);
+	for (const split of splits) {
+		const command = split[split.length - 1];
+		assert.equal(command.includes("--all-sessions"), false);
+		assert.deepEqual(scopeFlags(command), { allSessions: 0, session: 1, total: 1 });
+	}
+});
+
 test("stop after split lets ensure split again when no pane exists", () => {
 	const runner = fakeRun((args) => {
 		if (args[0] === "display-message") return "@3\n";
@@ -430,4 +573,42 @@ test("stop after split lets ensure split again when no pane exists", () => {
 	sidebar.stop();
 	assert.equal(sidebar.ensure(), "%9");
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 2);
+	assertSplitTargets(runner.calls, "@3");
+});
+
+test("ensure splits into the window resolved from TMUX_PANE when no client is attached", () => {
+	const runner = fakeRun(
+		defaultResponder({ "display-message": "@0\n", "list-panes": "", "split-window": "%9\n" }),
+	);
+	const sidebar = ensureSidebar(runner, { env: { ...environment, TMUX_PANE: "%2" } });
+	assert.equal(sidebar.windowId, "@0");
+	assert.equal(sidebar.ensure(), "%9");
+	const splits = splitCalls(runner.calls);
+	assert.equal(splits.length, 1);
+	const split = splits[0] ?? [];
+	assert.equal(split[0], "split-window");
+	assert.equal(split[1], "-t");
+	assert.equal(split[2], "@0");
+	assert.deepEqual(
+		split.slice(3, split.length - 1),
+		["-hbf", "-l", "34", "-d", "-P", "-F", "#{pane_id}", "-c", process.cwd()],
+	);
+	assert.deepEqual(runner.calls[0], ["display-message", "-p", "-t", "%2", "#{window_id}"]);
+	assert.deepEqual(runner.calls[1], ["list-panes", "-t", "@0", "-F", listFormat]);
+	assert.deepEqual(runner.calls[3], ["set-option", "-p", "-t", "%9", "@pi_sidebar", "1"]);
+	assert.equal(runner.calls.filter((args) => args[0] === "display-message").length, 1);
+});
+
+test("ensure reuses an existing sidebar pane in the TMUX_PANE window without splitting", () => {
+	const runner = fakeRun(
+		defaultResponder({ "display-message": "@0\n", "list-panes": "%7\t1\n" }),
+	);
+	const sidebar = ensureSidebar(runner, { env: { ...environment, TMUX_PANE: "%2" } });
+	assert.equal(sidebar.ensure(), "%7");
+	assert.deepEqual(runner.calls, [
+		["display-message", "-p", "-t", "%2", "#{window_id}"],
+		["list-panes", "-t", "@0", "-F", listFormat],
+	]);
+	assert.equal(splitCalls(runner.calls).length, 0);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 0);
 });

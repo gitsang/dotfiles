@@ -124,6 +124,8 @@ export class TmuxSidebar {
 		this.currentPaneId = undefined;
 		const created = invoke(this.run, [
 			"split-window",
+			"-t",
+			this.windowId,
 			"-hbf",
 			"-l",
 			String(this.config.width),
@@ -148,7 +150,7 @@ export class TmuxSidebar {
 	private watchCommand(): string {
 		const tokens = ["node", this.entryScript, "watch"];
 		if (this.storeDir !== undefined) tokens.push("--store", this.storeDir);
-		if (this.config.allSessions) tokens.push("--all-sessions");
+		tokens.push(this.config.allSessions ? "--all-sessions" : "--session");
 		if (this.config.exitWhenEmptySeconds > 0) {
 			tokens.push("--exit-when-empty", String(this.config.exitWhenEmptySeconds));
 		}

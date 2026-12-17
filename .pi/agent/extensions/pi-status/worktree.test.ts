@@ -8,6 +8,7 @@ import {
 	buildWorktreeInfo,
 	clearWorktreeCache,
 	detectWorktree,
+	parseProjectName,
 	parseWorktreeName,
 } from "./worktree.ts";
 
@@ -88,6 +89,54 @@ test("parseWorktreeName derives the workmux handle or basename", () => {
 	for (const [input, expected] of cases) {
 		assert.equal(parseWorktreeName(input), expected, `parseWorktreeName(${JSON.stringify(input)})`);
 	}
+});
+
+test("parseProjectName derives workmux project or basename", () => {
+	const cases: Array<[string, string]> = [
+		// Empty / separator-only
+		["", ""],
+		["/", "/"],
+		["///", "/"],
+		["//repo//", "repo"],
+		// Workmux layout
+		["/repo/foo__worktrees/feature-auth", "foo"],
+		["/repo/foo__worktrees/feature-auth/", "foo"],
+		["/repo/foo__worktrees", "foo"],
+		["/repo/foo__worktrees/", "foo"],
+		["/Users/dev/pi__worktrees/fix-bug-123", "pi"],
+		["/repo/foo__worktrees/my feature", "foo"],
+		["/repo/foo__worktrees/feature-auth/src/main", "foo"],
+		["/a/foo__worktrees/h1/foo__worktrees/h2", "foo"],
+		["repo/foo__worktrees/h", "foo"],
+		["/repo/foo__worktrees-x/h", "h"],
+		["/repo/__worktrees/handle", "handle"],
+		["/repo/__worktrees", "__worktrees"],
+		["/repo/foo__worktrees__worktrees/h", "foo__worktrees"],
+		// Plain roots
+		["/repo", "repo"],
+		["/repo/", "repo"],
+		["repo", "repo"],
+		["/repo/my project", "my project"],
+		["/home/sang/.pi/agent/extensions/pi-status", "pi-status"],
+		["/repo/src/main", "main"],
+		["/repo/src/main/", "main"],
+		["/does/not/exist", "exist"],
+	];
+	for (const [input, expected] of cases) {
+		assert.equal(parseProjectName(input), expected, `parseProjectName(${JSON.stringify(input)})`);
+	}
+});
+
+test("parseProjectName is pure and deterministic for nonexistent paths", () => {
+	const input = "/does/not/exist/foo__worktrees/h";
+	const first = parseProjectName(input);
+	assert.equal(first, "foo");
+	assert.equal(parseProjectName(input), first);
+	// does not depend on or populate the worktree cache
+	clearWorktreeCache();
+	assert.equal(parseProjectName(input), first);
+	assert.equal(detectWorktree("/does/not/exist"), undefined);
+	clearWorktreeCache();
 });
 
 test("buildWorktreeInfo is pure and normalizes dirs and branch", () => {

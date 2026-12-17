@@ -1,33 +1,121 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildWatchCommand, main, parseArgs, shellQuote } from "./sidebar-cli.ts";
-import type { CliIO } from "./sidebar-cli.ts";
+import type { CliIO, CliStdin } from "./sidebar-cli.ts";
 
 const cliPath = join(dirname(fileURLToPath(import.meta.url)), "sidebar-cli.ts");
 const DEAD_PID = 2147483647;
 const TMUX_ENV = "/tmp/tmux-1000/default,42,0";
 const TMUX_SERVER = "/tmp/tmux-1000/default,42";
+const LONG_TITLE = "abcdefghij".repeat(6);
+const FRAME_MARKER = "\x1b[H\x1b[2J";
+const hooksAvailable = typeof registerHooks === "function";
 
 interface CaptureStream {
 	write(chunk: string): boolean;
+	isTTY?: boolean;
 }
 
-function capture(): { stream: CaptureStream; text: () => string } {
+function capture(options: { isTTY?: boolean } = {}): { stream: CaptureStream; text: () => string } {
 	let buffer = "";
-	return {
-		stream: {
-			write(chunk: string): boolean {
-				buffer += chunk;
-				return true;
-			},
+	const stream: CaptureStream = {
+		write(chunk: string): boolean {
+			buffer += chunk;
+			return true;
 		},
+	};
+	if (options.isTTY !== undefined) stream.isTTY = options.isTTY;
+	return {
+		stream,
 		text: () => buffer,
 	};
+}
+
+interface FakeStdin {
+	stdin: CliStdin;
+	rawModes: boolean[];
+	onCalls: () => number;
+	listenerCount: () => number;
+	emit: (chunk: Buffer | string) => void;
+}
+
+function fakeStdin(options: { raw?: boolean; off?: boolean } = {}): FakeStdin {
+	const listeners: Array<(chunk: Buffer | string) => void> = [];
+	const rawModes: boolean[] = [];
+	let onCalls = 0;
+	const stdin: CliStdin = {
+		on(event: string, listener: (chunk: Buffer | string) => void): void {
+			if (event !== "data") return;
+			onCalls += 1;
+			listeners.push(listener);
+		},
+	};
+	if (options.off !== false) {
+		stdin.off = (event: string, listener: (chunk: Buffer | string) => void): void => {
+			if (event !== "data") return;
+			const index = listeners.indexOf(listener);
+			if (index >= 0) listeners.splice(index, 1);
+		};
+	}
+	if (options.raw !== false) {
+		stdin.setRawMode = (mode: boolean): void => {
+			rawModes.push(mode);
+		};
+	}
+	return {
+		stdin,
+		rawModes,
+		onCalls: () => onCalls,
+		listenerCount: () => listeners.length,
+		emit: (chunk: Buffer | string) => {
+			for (const listener of listeners.slice()) listener(chunk);
+		},
+	};
+}
+
+function waitFor(predicate: () => boolean, timeoutMs = 1500): Promise<void> {
+	return new Promise((resolveWait, rejectWait) => {
+		const started = Date.now();
+		const check = () => {
+			if (predicate()) {
+				resolveWait();
+				return;
+			}
+			if (Date.now() - started >= timeoutMs) {
+				rejectWait(new Error("timed out waiting for condition"));
+				return;
+			}
+			setTimeout(check, 5);
+		};
+		check();
+	});
+}
+
+function stripSgr(text: string): string {
+	return text.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+function visibleWidth(line: string): number {
+	return [...stripSgr(line)].length;
+}
+
+function outputLines(text: string): string[] {
+	const lines = text.split("\n");
+	if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+	return lines;
+}
+
+function frameBodies(output: string): string[] {
+	return output.split(FRAME_MARKER).slice(1).map((part) => {
+		const end = part.indexOf("\x1b[?");
+		return end >= 0 ? part.slice(0, end) : part;
+	});
 }
 
 async function withTempStore(run: (dir: string) => Promise<void> | void): Promise<void> {
@@ -52,6 +140,19 @@ function liveRecord(overrides: Record<string, unknown> = {}): Record<string, unk
 		state: "gen",
 		updatedAt: Date.now(),
 		title: "live session",
+		...overrides,
+	};
+}
+
+// A valid record whose pid is process.ppid (a second live pid).
+function parentRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+	return {
+		version: 1,
+		pid: process.ppid,
+		sessionId: "s-parent",
+		state: "idle",
+		updatedAt: Date.now(),
+		title: "parent session",
 		...overrides,
 	};
 }
@@ -89,14 +190,130 @@ function defaultResponder(overrides: Record<string, string> = {}): (args: string
 	};
 }
 
+function watchResponder(
+	options: { width?: string; sessionPanes?: string } = {},
+): (args: string[]) => string {
+	return (args) => {
+		const command = args[0] ?? "";
+		if (command === "display-message") {
+			if (args[4] === "#{pane_width}") return options.width ?? "80";
+			return "@3\n";
+		}
+		if (command === "list-panes") {
+			if (args.includes("-s")) return options.sessionPanes ?? "";
+			return "";
+		}
+		if (command === "split-window") return "%9\n";
+		return "";
+	};
+}
+
+function paneWidthResponder(widthOutput: string): (args: string[]) => string {
+	return (args) => {
+		if (args[0] === "display-message" && args[4] === "#{pane_width}") return widthOutput;
+		return "";
+	};
+}
+
 async function runMain(
 	argv: string[],
 	io: CliIO = {},
+	options: { stdoutIsTTY?: boolean } = {},
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-	const out = capture();
+	const out = capture(options.stdoutIsTTY !== undefined ? { isTTY: options.stdoutIsTTY } : {});
 	const err = capture();
 	const code = await main(argv, { ...io, stdout: out.stream, stderr: err.stream });
 	return { code, stdout: out.text(), stderr: err.text() };
+}
+
+// Three live records covering every scope filter branch: in-scope pane, out-of-scope pane,
+// and a record without a tmux location.
+function scopeRecords(): Record<string, unknown>[] {
+	return [
+		liveRecord({
+			title: "in session",
+			state: "idle",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@1", paneId: "%5" },
+		}),
+		parentRecord({
+			sessionId: "s-other-session",
+			title: "other session",
+			cwd: "/work/other",
+			tmux: { serverId: TMUX_SERVER, windowId: "@2", paneId: "%9" },
+		}),
+		{
+			version: 1,
+			pid: 1,
+			sessionId: "s-no-tmux",
+			state: "idle",
+			updatedAt: Date.now(),
+			title: "no tmux record",
+			cwd: "/work/plain",
+		},
+	];
+}
+
+const CLICK_RECORD = liveRecord({
+	title: "click target",
+	cwd: "/work/proj",
+	tmux: { serverId: TMUX_SERVER, windowId: "@7", paneId: "%5" },
+});
+
+interface ClickHarness {
+	store: string;
+	stdin: FakeStdin;
+	fake: FakeRunner;
+	out: ReturnType<typeof capture>;
+	selectCalls: () => string[][];
+	finish: () => Promise<number>;
+}
+
+interface ClickLoopOptions {
+	argv?: string[];
+	env?: NodeJS.ProcessEnv;
+	responder?: (args: string[]) => string;
+}
+
+async function withClickLoop(
+	record: Record<string, unknown>,
+	options: ClickLoopOptions,
+	run: (harness: ClickHarness) => void | Promise<void>,
+): Promise<void> {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, record);
+		const stdin = fakeStdin();
+		const fake = scriptedRun(options.responder ?? watchResponder());
+		const out = capture();
+		const promise = main(["watch", "--store", store, ...(options.argv ?? ["--no-color"])], {
+			env: options.env ?? {},
+			run: fake.run,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			await run({
+				store,
+				stdin,
+				fake,
+				out,
+				selectCalls: () =>
+					fake.calls.filter(
+						(call) => call[0] === "select-window" || call[0] === "select-pane",
+					),
+				finish: async () => {
+					process.emit("SIGINT");
+					return await promise;
+				},
+			});
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
 }
 
 test("watch --once renders an empty store, creating a missing store dir", async () => {
@@ -131,13 +348,20 @@ test("watch --once renders live records and prunes dead pids", async () => {
 	});
 });
 
-test("watch --once toggles ANSI color only with --color on a non-TTY stream", async () => {
+test("watch --once toggles ANSI color only with --color, even on a TTY stream", async () => {
 	await withTempStore(async (dir) => {
 		const store = join(dir, "store");
 		writeRecord(store, liveRecord());
 		const plain = await runMain(["watch", "--once", "--store", store], { env: {} });
 		assert.equal(plain.code, 0);
 		assert.equal(plain.stdout.includes("\x1b["), false);
+		const ttyPlain = await runMain(
+			["watch", "--once", "--store", store],
+			{ env: {} },
+			{ stdoutIsTTY: true },
+		);
+		assert.equal(ttyPlain.code, 0);
+		assert.equal(ttyPlain.stdout.includes("\x1b["), false);
 		const colored = await runMain(["watch", "--once", "--store", store, "--color"], { env: {} });
 		assert.equal(colored.code, 0);
 		assert.equal(colored.stdout.includes("\x1b["), true);
@@ -174,21 +398,291 @@ test("watch --once filters records to the current tmux server without touching t
 	});
 });
 
-test("watch --once resolves the current window when TMUX_PANE is set", async () => {
+test("watch --once --all-sessions never resolves the current window", async () => {
 	await withTempStore(async (dir) => {
 		const store = join(dir, "store");
 		writeRecord(store, liveRecord({
+			title: "all sessions",
+			cwd: "/work/proj",
 			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%1" },
-			title: "window session",
 		}));
-		const fake = scriptedRun(defaultResponder());
+		const fake = scriptedRun(watchResponder({ width: "80" }));
+		const result = await runMain(["watch", "--once", "--all-sessions", "--store", store], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+		});
+		assert.equal(result.code, 0);
+		assert.match(result.stdout, /all sessions/);
+		assert.equal(fake.calls.some((call) => call.includes("#{window_id}")), false);
+		assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{pane_width}"]]);
+	});
+});
+
+test("watch --once resolves width from the tmux pane_width when TMUX_PANE is set", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			title: LONG_TITLE,
+			cwd: "/work/project",
+			tmux: { serverId: TMUX_SERVER, windowId: "@1", paneId: "%5" },
+		}));
+		const fake = scriptedRun(paneWidthResponder("18"));
 		const result = await runMain(["watch", "--once", "--store", store], {
 			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
 			run: fake.run,
 		});
 		assert.equal(result.code, 0);
-		assert.match(result.stdout, /@3\/%1\*/);
-		assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{window_id}"]]);
+		assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{pane_width}"]]);
+		const lines = outputLines(result.stdout);
+		for (const line of lines) assert.ok(visibleWidth(line) <= 18, line);
+		assert.ok(lines.some((line) => line.endsWith("…")));
+	});
+});
+
+test("watch --once falls back to width 80 when pane_width is empty or garbage", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			title: LONG_TITLE,
+			cwd: "/work/project",
+			tmux: { serverId: TMUX_SERVER, windowId: "@1", paneId: "%5" },
+		}));
+		for (const output of ["", "abc", "0"]) {
+			const fake = scriptedRun(paneWidthResponder(output));
+			const result = await runMain(["watch", "--once", "--store", store], {
+				env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+				run: fake.run,
+			});
+			assert.equal(result.code, 0, `output ${JSON.stringify(output)}`);
+			assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{pane_width}"]]);
+			const lines = outputLines(result.stdout);
+			assert.ok(lines.some((line) => line.includes(LONG_TITLE)), output);
+			for (const line of lines) assert.ok(visibleWidth(line) <= 80, line);
+		}
+	});
+});
+
+test("watch --once --cols clips every line and suppresses the tmux pane_width query", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			title: LONG_TITLE,
+			cwd: "/work/project",
+			tmux: { serverId: TMUX_SERVER, windowId: "@1", paneId: "%5" },
+		}));
+		const fake = scriptedRun(paneWidthResponder("120"));
+		const result = await runMain(["watch", "--once", "--store", store, "--cols", "20"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+		});
+		assert.equal(result.code, 0);
+		assert.equal(fake.calls.length, 0);
+		const lines = outputLines(result.stdout);
+		for (const line of lines) assert.ok(visibleWidth(line) <= 20, line);
+		assert.ok(lines.some((line) => line.endsWith("…")));
+	});
+});
+
+test("watch --once --cols clips without wrapping and keeps the same row count as width 80", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({ title: LONG_TITLE, cwd: "/work/project" }));
+		const fake = scriptedRun(watchResponder());
+		const wide = await runMain(["watch", "--once", "--store", store], { env: {}, run: fake.run });
+		const narrow = await runMain(["watch", "--once", "--store", store, "--cols", "24"], {
+			env: {},
+			run: fake.run,
+		});
+		assert.equal(wide.code, 0);
+		assert.equal(narrow.code, 0);
+		assert.equal(fake.calls.length, 0);
+		const wideLines = outputLines(wide.stdout);
+		const narrowLines = outputLines(narrow.stdout);
+		assert.equal(narrowLines.length, wideLines.length);
+		for (const line of narrowLines) assert.ok(visibleWidth(line) <= 24, line);
+		assert.ok(narrowLines.some((line) => line.endsWith("…")));
+		assert.ok(wideLines.some((line) => line.includes(LONG_TITLE)));
+		assert.equal(wideLines.some((line) => line.endsWith("…")), false);
+	});
+});
+
+test("watch --once --session keeps only records whose pane is in the current tmux session", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		for (const record of scopeRecords()) writeRecord(store, record);
+		const fake = scriptedRun(watchResponder({ width: "80", sessionPanes: "%1\n%5\n" }));
+		const result = await runMain(["watch", "--once", "--session", "--store", store], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+		});
+		assert.equal(result.code, 0);
+		assert.match(result.stdout, /Pi agents · 1/);
+		assert.match(result.stdout, /in session/);
+		assert.doesNotMatch(result.stdout, /other session/);
+		assert.doesNotMatch(result.stdout, /no tmux record/);
+		assert.deepEqual(fake.calls, [
+			["display-message", "-p", "-t", "%2", "#{pane_width}"],
+			["list-panes", "-s", "-t", "%2", "-F", "#{pane_id}"],
+		]);
+	});
+});
+
+test("watch --once --session falls back to no filtering when tmux cannot answer", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		for (const record of scopeRecords()) writeRecord(store, record);
+
+		const empty = scriptedRun(watchResponder({ width: "80", sessionPanes: "" }));
+		const first = await runMain(["watch", "--once", "--session", "--store", store], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: empty.run,
+		});
+		assert.equal(first.code, 0);
+		// No session filtering happened (both panes shown), but the server filter still
+		// drops the tmux-less record.
+		assert.match(first.stdout, /Pi agents · 2/);
+		assert.match(first.stdout, /in session/);
+		assert.match(first.stdout, /other session/);
+		assert.doesNotMatch(first.stdout, /no tmux record/);
+		assert.deepEqual(empty.calls[1], ["list-panes", "-s", "-t", "%2", "-F", "#{pane_id}"]);
+
+		const noTmux = scriptedRun(watchResponder());
+		const second = await runMain(["watch", "--once", "--session", "--store", store], {
+			env: {},
+			run: noTmux.run,
+		});
+		assert.equal(second.code, 0);
+		assert.match(second.stdout, /Pi agents · 3/);
+		assert.match(second.stdout, /no tmux record/);
+		assert.equal(noTmux.calls.length, 0);
+
+		// Without TMUX_PANE there is no session lookup, but the server filter still applies.
+		const tmuxOnly = scriptedRun(watchResponder());
+		const third = await runMain(["watch", "--once", "--session", "--store", store], {
+			env: { TMUX: TMUX_ENV },
+			run: tmuxOnly.run,
+		});
+		assert.equal(third.code, 0);
+		assert.match(third.stdout, /Pi agents · 2/);
+		assert.match(third.stdout, /in session/);
+		assert.match(third.stdout, /other session/);
+		assert.doesNotMatch(third.stdout, /no tmux record/);
+		assert.equal(tmuxOnly.calls.some((call) => call[0] === "list-panes"), false);
+	});
+});
+
+test("watch --once --session renders the empty layout when nothing matches", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		for (const record of scopeRecords()) writeRecord(store, record);
+		const fake = scriptedRun(watchResponder({ width: "80", sessionPanes: "%7\n" }));
+		const result = await runMain(["watch", "--once", "--session", "--store", store], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+		});
+		assert.equal(result.code, 0);
+		assert.match(result.stdout, /Pi agents · 0/);
+		assert.match(result.stdout, /no active agents/);
+		assert.deepEqual(fake.calls[1], ["list-panes", "-s", "-t", "%2", "-F", "#{pane_id}"]);
+	});
+});
+
+test("watch --once --session keeps the tmux server filter on top of the pane set", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			title: "in set other server",
+			state: "idle",
+			cwd: "/work/a",
+			tmux: { serverId: "other,9", windowId: "@1", paneId: "%5" },
+		}));
+		writeRecord(store, parentRecord({
+			sessionId: "s-outside-set",
+			title: "same server outside set",
+			cwd: "/work/b",
+			tmux: { serverId: TMUX_SERVER, windowId: "@2", paneId: "%9" },
+		}));
+		writeRecord(store, {
+			version: 1,
+			pid: 1,
+			sessionId: "s-visible",
+			state: "idle",
+			updatedAt: Date.now(),
+			title: "visible one",
+			cwd: "/work/c",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
+		});
+		const fake = scriptedRun(watchResponder({ width: "80", sessionPanes: "%5\n" }));
+		const result = await runMain(["watch", "--once", "--session", "--store", store], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+		});
+		assert.equal(result.code, 0);
+		assert.match(result.stdout, /Pi agents · 1/);
+		assert.match(result.stdout, /visible one/);
+		assert.doesNotMatch(result.stdout, /in set other server/);
+		assert.doesNotMatch(result.stdout, /same server outside set/);
+	});
+});
+
+test("watch --once applies the last of --all-sessions/--session", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			title: "in scope",
+			state: "idle",
+			cwd: "/work/a",
+			tmux: { serverId: TMUX_SERVER, windowId: "@1", paneId: "%5" },
+		}));
+		writeRecord(store, parentRecord({
+			sessionId: "s-out",
+			title: "out of scope",
+			cwd: "/work/b",
+			tmux: { serverId: TMUX_SERVER, windowId: "@2", paneId: "%9" },
+		}));
+
+		const allFake = scriptedRun(watchResponder({ width: "80", sessionPanes: "%5\n" }));
+		const all = await runMain(
+			["watch", "--once", "--session", "--all-sessions", "--store", store],
+			{ env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, run: allFake.run },
+		);
+		assert.equal(all.code, 0);
+		assert.match(all.stdout, /Pi agents · 2/);
+		assert.match(all.stdout, /out of scope/);
+		assert.equal(allFake.calls.some((call) => call[0] === "list-panes"), false);
+
+		const singleFake = scriptedRun(watchResponder({ width: "80", sessionPanes: "%5\n" }));
+		const single = await runMain(
+			["watch", "--once", "--all-sessions", "--session", "--store", store],
+			{ env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, run: singleFake.run },
+		);
+		assert.equal(single.code, 0);
+		assert.match(single.stdout, /Pi agents · 1/);
+		assert.doesNotMatch(single.stdout, /out of scope/);
+		assert.ok(singleFake.calls.some((call) => call[0] === "list-panes"));
+	});
+});
+
+test("watch --once never emits cursor/mouse escapes and never touches stdin", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({ title: "plain once", cwd: "/work/proj" }));
+		const stdin = fakeStdin();
+		const out = capture({ isTTY: true });
+		const err = capture();
+		const code = await main(["watch", "--once", "--store", store], {
+			env: {},
+			stdout: out.stream,
+			stderr: err.stream,
+			stdin: stdin.stdin,
+		});
+		assert.equal(code, 0);
+		assert.equal(out.text().includes("\x1b"), false);
+		assert.match(out.text(), /plain once/);
+		assert.equal(stdin.onCalls(), 0);
+		assert.deepEqual(stdin.rawModes, []);
+		assert.equal(stdin.listenerCount(), 0);
+		assert.equal(err.text(), "");
 	});
 });
 
@@ -214,8 +708,13 @@ test("ensure splits a sidebar pane and marks it", async () => {
 			"#{pane_id}\t#{@pi_sidebar}",
 		]);
 		const split = fake.calls[2] ?? [];
-		assert.deepEqual(split.slice(0, 10), [
+		assert.equal(split.length, 13);
+		assert.equal(split[1], "-t");
+		assert.equal(split[2], "@3");
+		assert.deepEqual(split.slice(0, 12), [
 			"split-window",
+			"-t",
+			"@3",
 			"-hbf",
 			"-l",
 			"34",
@@ -226,7 +725,7 @@ test("ensure splits a sidebar pane and marks it", async () => {
 			"-c",
 			"/work/project",
 		]);
-		assert.equal(split.length, 11);
+		assert.equal(typeof split[12], "string");
 		assert.deepEqual(fake.calls[3], ["set-option", "-p", "-t", "%9", "@pi_sidebar", "1"]);
 	});
 });
@@ -252,8 +751,10 @@ test("ensure quotes the watch command and forwards width/exit-when-empty/all-ses
 		assert.equal(result.code, 0);
 		assert.equal(result.stdout, "%9\n");
 		const split = fake.calls.find((call) => call[0] === "split-window") ?? [];
-		assert.equal(split[3], "40");
-		const command = split[10] ?? "";
+		assert.equal(split[1], "-t");
+		assert.equal(split[2], "@3");
+		assert.equal(split[5], "40");
+		const command = split[12] ?? "";
 		const expected = buildWatchCommand({
 			entryScript: cliPath,
 			store,
@@ -281,6 +782,90 @@ test("ensure quotes the watch command and forwards width/exit-when-empty/all-ses
 	});
 });
 
+test("ensure and toggle forward --session to the watch command", async () => {
+	await withTempStore(async (root) => {
+		const store = resolve(join(root, "store dir", "it's"));
+		const fake = scriptedRun(defaultResponder({ "list-panes": "" }));
+		const result = await runMain(["ensure", "--store", store, "--session"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+			cwd: "/work",
+		});
+		assert.equal(result.code, 0);
+		const split = fake.calls.find((call) => call[0] === "split-window") ?? [];
+		assert.equal(split[1], "-t");
+		assert.equal(split[2], "@3");
+		const command = split[12] ?? "";
+		assert.equal(
+			command,
+			buildWatchCommand({
+				entryScript: cliPath,
+				store,
+				allSessions: false,
+				exitWhenEmptySeconds: 0,
+				color: true,
+			}),
+		);
+		assert.ok(command.includes(" --session "));
+		assert.equal(command.includes("--all-sessions"), false);
+		assert.ok(command.includes(shellQuote(store)));
+
+		const toggleFake = scriptedRun(defaultResponder({ "list-panes": "" }));
+		const toggled = await runMain(["toggle", "--store", store, "--session"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: toggleFake.run,
+			cwd: "/work",
+		});
+		assert.equal(toggled.code, 0);
+		const toggleSplit = toggleFake.calls.find((call) => call[0] === "split-window") ?? [];
+		assert.equal(toggleSplit[1], "-t");
+		assert.equal(toggleSplit[2], "@3");
+		assert.ok((toggleSplit[12] ?? "").includes(" --session "));
+		assert.equal((toggleSplit[12] ?? "").includes("--all-sessions"), false);
+	});
+});
+
+test("buildWatchCommand always emits a scope flag", () => {
+	const base = {
+		node: "node",
+		entryScript: "/ext/sidebar-cli.ts",
+		store: "/tmp/store dir",
+		exitWhenEmptySeconds: 600,
+		color: true,
+	};
+	const allTokens = [
+		"node",
+		"/ext/sidebar-cli.ts",
+		"watch",
+		"--store",
+		"/tmp/store dir",
+		"--all-sessions",
+		"--exit-when-empty",
+		"600",
+		"--color",
+	];
+	assert.equal(
+		buildWatchCommand({ ...base, allSessions: true }),
+		allTokens.map(shellQuote).join(" "),
+	);
+	const single = buildWatchCommand({ ...base, allSessions: false });
+	assert.equal(
+		single,
+		[
+			"node",
+			"/ext/sidebar-cli.ts",
+			"watch",
+			"--store",
+			"/tmp/store dir",
+			"--session",
+			"--exit-when-empty",
+			"600",
+			"--color",
+		].map(shellQuote).join(" "),
+	);
+	assert.equal(single.includes("--all-sessions"), false);
+});
+
 test("shellQuote leaves safe tokens alone and single-quotes the rest", () => {
 	assert.equal(shellQuote(""), "''");
 	assert.equal(shellQuote("safe/path-1.ts"), "safe/path-1.ts");
@@ -302,6 +887,11 @@ test("ensure reuses an existing @pi_sidebar pane without splitting", async () =>
 		assert.equal(result.code, 0);
 		assert.equal(result.stdout, "%4\n");
 		assert.equal(fake.calls.some((call) => call[0] === "split-window"), false);
+		assert.equal(fake.calls.some((call) => call[0] === "set-option"), false);
+		assert.deepEqual(fake.calls, [
+			["display-message", "-p", "-t", "%2", "#{window_id}"],
+			["list-panes", "-t", "@3", "-F", "#{pane_id}\t#{@pi_sidebar}"],
+		]);
 	});
 });
 
@@ -316,6 +906,92 @@ test("ensure never splits when the current pane itself is the sidebar", async ()
 		assert.equal(result.code, 0);
 		assert.equal(result.stdout, "%2\n");
 		assert.equal(fake.calls.some((call) => call[0] === "split-window"), false);
+		assert.equal(fake.calls.some((call) => call[0] === "set-option"), false);
+		assert.deepEqual(fake.calls, [
+			["display-message", "-p", "-t", "%2", "#{window_id}"],
+			["list-panes", "-t", "@3", "-F", "#{pane_id}\t#{@pi_sidebar}"],
+		]);
+	});
+});
+
+test("ensure and toggle split into the TMUX_PANE window when no client is attached", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const responder = defaultResponder({
+			"display-message": "@0\n",
+			"list-panes": "",
+			"split-window": "%9\n",
+		});
+
+		const ensureFake = scriptedRun(responder);
+		const ensured = await runMain(["ensure", "--store", store], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: ensureFake.run,
+			cwd: "/work/project",
+		});
+		assert.equal(ensured.code, 0);
+		assert.equal(ensured.stdout, "%9\n");
+		assert.equal(ensured.stderr, "");
+		assert.equal(ensureFake.calls.length, 4);
+		assert.deepEqual(ensureFake.calls[0], [
+			"display-message",
+			"-p",
+			"-t",
+			"%2",
+			"#{window_id}",
+		]);
+		assert.deepEqual(ensureFake.calls[1], [
+			"list-panes",
+			"-t",
+			"@0",
+			"-F",
+			"#{pane_id}\t#{@pi_sidebar}",
+		]);
+		const ensureSplit = ensureFake.calls[2] ?? [];
+		assert.equal(ensureSplit.length, 13);
+		assert.deepEqual(ensureSplit.slice(0, 12), [
+			"split-window",
+			"-t",
+			"@0",
+			"-hbf",
+			"-l",
+			"34",
+			"-d",
+			"-P",
+			"-F",
+			"#{pane_id}",
+			"-c",
+			"/work/project",
+		]);
+		assert.deepEqual(ensureFake.calls[3], [
+			"set-option",
+			"-p",
+			"-t",
+			"%9",
+			"@pi_sidebar",
+			"1",
+		]);
+
+		const toggleFake = scriptedRun(responder);
+		const toggled = await runMain(["toggle", "--store", store], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: toggleFake.run,
+			cwd: "/work/project",
+		});
+		assert.equal(toggled.code, 0);
+		assert.equal(toggled.stdout, "%9\n");
+		const toggleSplit = toggleFake.calls.find((call) => call[0] === "split-window") ?? [];
+		assert.equal(toggleSplit[1], "-t");
+		assert.equal(toggleSplit[2], "@0");
+		assert.equal(toggleFake.calls.filter((call) => call[0] === "split-window").length, 1);
+		assert.deepEqual(toggleFake.calls[toggleFake.calls.length - 1], [
+			"set-option",
+			"-p",
+			"-t",
+			"%9",
+			"@pi_sidebar",
+			"1",
+		]);
 	});
 });
 
@@ -350,6 +1026,9 @@ test("ensure fails with exit 1 when split-window fails", async () => {
 		assert.ok(result.stderr.length > 0);
 		assert.equal(result.stdout, "");
 		assert.equal(fake.calls.some((call) => call[0] === "set-option"), false);
+		const split = fake.calls.find((call) => call[0] === "split-window") ?? [];
+		assert.equal(split[1], "-t");
+		assert.equal(split[2], "@3");
 	});
 });
 
@@ -384,6 +1063,9 @@ test("toggle ensures a pane when none exists", async () => {
 		assert.equal(result.code, 0);
 		assert.equal(result.stdout, "%9\n");
 		assert.equal(fake.calls.filter((call) => call[0] === "split-window").length, 1);
+		const split = fake.calls.find((call) => call[0] === "split-window") ?? [];
+		assert.equal(split[1], "-t");
+		assert.equal(split[2], "@3");
 		assert.deepEqual(fake.calls[fake.calls.length - 1], [
 			"set-option",
 			"-p",
@@ -405,6 +1087,28 @@ test("bad usage exits 2 and prints usage", async () => {
 	assert.equal(badWidth.code, 2);
 	assert.match(badWidth.stderr, /invalid value/);
 	assert.match(badWidth.stderr, /Usage:/);
+
+	const badCols = await runMain(["watch", "--cols", "abc"], { env: {} });
+	assert.equal(badCols.code, 2);
+	assert.match(badCols.stderr, /invalid value for --cols/);
+	assert.match(badCols.stderr, /Usage:/);
+
+	const missingCols = await runMain(["watch", "--cols"], { env: {} });
+	assert.equal(missingCols.code, 2);
+	assert.match(missingCols.stderr, /missing value for --cols/);
+
+	const sessionValue = await runMain(["watch", "--session=1"], { env: {} });
+	assert.equal(sessionValue.code, 2);
+	assert.match(sessionValue.stderr, /does not take a value/);
+	assert.match(sessionValue.stderr, /Usage:/);
+
+	const allSessionsValue = await runMain(["watch", "--all-sessions=x"], { env: {} });
+	assert.equal(allSessionsValue.code, 2);
+	assert.match(allSessionsValue.stderr, /does not take a value/);
+
+	const noMouseValue = await runMain(["watch", "--no-mouse=1"], { env: {} });
+	assert.equal(noMouseValue.code, 2);
+	assert.match(noMouseValue.stderr, /does not take a value/);
 
 	const missingStore = await runMain(["watch", "--store"], { env: {} });
 	assert.equal(missingStore.code, 2);
@@ -433,6 +1137,8 @@ test("parseArgs parses flags, defaults and clamps", () => {
 	assert.equal(defaults.options.color, undefined);
 	assert.equal(defaults.options.once, false);
 	assert.equal(defaults.options.width, 34);
+	assert.equal(defaults.options.cols, 0);
+	assert.equal(defaults.options.mouse, true);
 	assert.equal(isAbsolute(defaults.options.store), true);
 
 	const parsed = parseArgs([
@@ -452,6 +1158,7 @@ test("parseArgs parses flags, defaults and clamps", () => {
 	assert.equal(parsed.options.store, "/tmp/x");
 	assert.equal(parsed.options.intervalMs, 50);
 	assert.equal(parsed.options.width, 500);
+	assert.equal(parsed.options.cols, 0);
 	assert.equal(parsed.options.color, false);
 	assert.equal(parsed.options.once, true);
 	assert.equal(parsed.options.exitWhenEmptySeconds, 0);
@@ -459,6 +1166,532 @@ test("parseArgs parses flags, defaults and clamps", () => {
 	const bad = parseArgs(["watch", "--exit-when-empty", "soon"]);
 	assert.ok("error" in bad);
 });
+
+test("parseArgs handles --session, --cols, and --no-mouse", () => {
+	const optionsOf = (argv: string[]) => {
+		const parsed = parseArgs(argv);
+		if (!("options" in parsed)) throw new Error(`expected options for ${argv.join(" ")}`);
+		return parsed.options;
+	};
+
+	assert.equal(optionsOf([]).allSessions, true);
+	assert.equal(optionsOf(["--session"]).allSessions, false);
+	assert.equal(optionsOf(["--session", "--all-sessions"]).allSessions, true);
+	assert.equal(optionsOf(["--all-sessions", "--session"]).allSessions, false);
+
+	assert.equal(optionsOf(["--cols", "40"]).cols, 40);
+	assert.equal(optionsOf(["--cols=0"]).cols, 0);
+	assert.equal(optionsOf(["--cols", "-5"]).cols, 0);
+	assert.equal(optionsOf(["--cols", "9999"]).cols, 500);
+	assert.equal(optionsOf(["--cols", "12.9"]).cols, 12);
+
+	const widthOnly = optionsOf(["--width", "40"]);
+	assert.equal(widthOnly.width, 40);
+	assert.equal(widthOnly.cols, 0);
+	const colsOnly = optionsOf(["--cols", "40"]);
+	assert.equal(colsOnly.width, 34);
+	assert.equal(colsOnly.cols, 40);
+
+	assert.equal(optionsOf(["--no-mouse"]).mouse, false);
+	assert.equal(optionsOf(["--no-color", "--no-mouse"]).color, false);
+
+	for (const argv of [["--session=1"], ["--all-sessions=x"], ["--no-mouse=1"]]) {
+		const parsed = parseArgs(argv);
+		assert.ok("error" in parsed, argv.join(" "));
+		if ("error" in parsed) assert.match(parsed.error, /does not take a value/);
+	}
+	for (const argv of [["--cols", "abc"], ["--cols"], ["--cols="]]) {
+		const parsed = parseArgs(argv);
+		assert.ok("error" in parsed, argv.join(" "));
+	}
+});
+
+test("watch loop enables mouse reporting on start and restores it on exit", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({ title: "loop record", cwd: "/work/proj" }));
+		const stdin = fakeStdin();
+		const fake = scriptedRun(watchResponder());
+		const out = capture();
+		const promise = main(["watch", "--store", store, "--no-color"], {
+			env: {},
+			run: fake.run,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			assert.deepEqual(stdin.rawModes, [true]);
+			assert.equal(stdin.listenerCount(), 1);
+			const started = out.text();
+			const hideCursor = started.indexOf("\x1b[?25l");
+			const mouseOn = started.indexOf("\x1b[?1000h\x1b[?1006h");
+			const firstFrame = started.indexOf(FRAME_MARKER);
+			assert.ok(hideCursor >= 0);
+			assert.ok(mouseOn > hideCursor);
+			assert.ok(firstFrame > mouseOn);
+
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+			const finished = out.text();
+			assert.deepEqual(stdin.rawModes, [true, false]);
+			assert.equal(stdin.listenerCount(), 0);
+			const mouseOff = finished.indexOf("\x1b[?1000l\x1b[?1006l");
+			const showCursor = finished.indexOf("\x1b[?25h");
+			assert.ok(mouseOff > firstFrame);
+			assert.ok(showCursor > mouseOff);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("watch loop --no-mouse disables mouse reporting without touching stdin", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({ title: "no mouse", cwd: "/work/proj" }));
+		const stdin = fakeStdin();
+		const out = capture();
+		const promise = main(["watch", "--store", store, "--no-color", "--no-mouse"], {
+			env: {},
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+			const finished = out.text();
+			assert.equal(finished.includes("\x1b[?1000h"), false);
+			assert.equal(finished.includes("\x1b[?1006h"), false);
+			assert.equal(finished.includes("\x1b[?1000l"), false);
+			assert.equal(finished.includes("\x1b[?1006l"), false);
+			assert.equal(stdin.onCalls(), 0);
+			assert.deepEqual(stdin.rawModes, []);
+			assert.ok(finished.includes("\x1b[?25l"));
+			assert.ok(finished.includes("\x1b[?25h"));
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("watch loop disables mouse reporting when stdout is not a TTY", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({ title: "not a tty", cwd: "/work/proj" }));
+		const stdin = fakeStdin();
+		const out = capture({ isTTY: false });
+		const promise = main(["watch", "--store", store], {
+			env: {},
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+			const finished = out.text();
+			assert.equal(finished.includes("\x1b[?1000h"), false);
+			assert.equal(finished.includes("\x1b[?1006h"), false);
+			assert.equal(finished.includes("\x1b[?1000l"), false);
+			assert.equal(finished.includes("\x1b[?1006l"), false);
+			assert.equal(stdin.onCalls(), 0);
+			assert.deepEqual(stdin.rawModes, []);
+			assert.ok(finished.includes("\x1b[?25l"));
+			assert.ok(finished.includes("\x1b[?25h"));
+			const body = frameBodies(finished)[0] ?? "";
+			assert.equal(body.includes("\x1b["), false);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("watch loop color defaults on for TTY-like stdout and --no-color wins", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({ title: "loop color", cwd: "/work/proj" }));
+		const scenarios = [
+			{ argv: ["--no-mouse"], isTTY: undefined, colored: true },
+			{ argv: ["--no-mouse", "--no-color"], isTTY: undefined, colored: false },
+			{ argv: ["--no-mouse"], isTTY: false, colored: false },
+		];
+		for (const scenario of scenarios) {
+			const stdin = fakeStdin();
+			const out = capture(scenario.isTTY !== undefined ? { isTTY: scenario.isTTY } : {});
+			const promise = main(["watch", "--store", store, ...scenario.argv], {
+				env: {},
+				stdin: stdin.stdin,
+				stdout: out.stream,
+				stderr: capture().stream,
+			});
+			try {
+				await waitFor(() => out.text().includes(FRAME_MARKER));
+				process.emit("SIGINT");
+				assert.equal(await promise, 0);
+				const body = frameBodies(out.text())[0] ?? "";
+				if (scenario.colored) {
+					assert.match(body, /\x1b\[1;38;2;122;162;247m/);
+				} else {
+					assert.equal(body.includes("\x1b["), false);
+				}
+			} finally {
+				process.emit("SIGINT");
+				await promise.catch(() => 0);
+			}
+		}
+	});
+});
+
+test("watch loop --cols clips frame lines to the requested width", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({ title: LONG_TITLE, cwd: "/work/project" }));
+		const stdin = fakeStdin();
+		const out = capture();
+		const fake = scriptedRun(watchResponder());
+		const promise = main(["watch", "--store", store, "--cols", "20", "--no-color", "--no-mouse"], {
+			env: {},
+			run: fake.run,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+			assert.equal(fake.calls.length, 0);
+			const lines = outputLines(frameBodies(out.text())[0] ?? "");
+			assert.ok(lines.length >= 4);
+			for (const line of lines) assert.ok(visibleWidth(line) <= 20, line);
+			assert.ok(lines.some((line) => line.endsWith("…")));
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("watch loop exits 0 when the store stays empty past --exit-when-empty", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const stdin = fakeStdin();
+		const out = capture();
+		const code = await main([
+			"watch",
+			"--store",
+			store,
+			"--interval-ms",
+			"50",
+			"--exit-when-empty",
+			"0.05",
+			"--no-mouse",
+		], {
+			env: {},
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		assert.equal(code, 0);
+		assert.match(out.text(), /Pi agents · 0/);
+		assert.equal(stdin.onCalls(), 0);
+	});
+});
+
+test("watch loop stops on a raw Ctrl-C byte and restores the terminal", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({ title: "ctrl c", cwd: "/work/proj" }));
+		const stdin = fakeStdin();
+		const out = capture();
+		const promise = main(["watch", "--store", store, "--no-color"], {
+			env: {},
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			stdin.emit("\x03");
+			assert.equal(await promise, 0);
+			const finished = out.text();
+			const firstFrame = finished.indexOf(FRAME_MARKER);
+			const mouseOff = finished.indexOf("\x1b[?1000l\x1b[?1006l");
+			const showCursor = finished.indexOf("\x1b[?25h");
+			assert.ok(mouseOff > firstFrame);
+			assert.ok(showCursor > mouseOff);
+			assert.deepEqual(stdin.rawModes, [true, false]);
+			assert.equal(stdin.listenerCount(), 0);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("watch loop works with a stdin lacking setRawMode and off", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, CLICK_RECORD);
+		const stdin = fakeStdin({ raw: false, off: false });
+		const fake = scriptedRun(watchResponder());
+		const out = capture();
+		const promise = main(["watch", "--store", store, "--no-color"], {
+			env: { TMUX: TMUX_ENV },
+			run: fake.run,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			stdin.emit("\x1b[<0;5;3M");
+			assert.deepEqual(fake.calls, [
+				["select-window", "-t", "@7"],
+				["select-pane", "-t", "%5"],
+			]);
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+			assert.deepEqual(stdin.rawModes, []);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("watch loop click jumps to the hit window then pane in order", { timeout: 5000 }, async () => {
+	await withClickLoop(
+		CLICK_RECORD,
+		{ env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, responder: watchResponder({ width: "80" }) },
+		async (harness) => {
+			const body = frameBodies(harness.out.text())[0] ?? "";
+			assert.match(body, /▌ proj/);
+			assert.match(body, /click target/);
+			harness.stdin.emit("\x1b[<0;5;3M"); // y=3 → row 2: project header hit
+			assert.deepEqual(harness.selectCalls(), [
+				["select-window", "-t", "@7"],
+				["select-pane", "-t", "%5"],
+			]);
+			harness.stdin.emit("\x1b[<0;5;4M"); // y=4 → row 3: agent header hit
+			harness.stdin.emit("\x1b[<0;5;5M"); // y=5 → row 4: agent detail hit
+			assert.deepEqual(harness.selectCalls(), [
+				["select-window", "-t", "@7"],
+				["select-pane", "-t", "%5"],
+				["select-window", "-t", "@7"],
+				["select-pane", "-t", "%5"],
+				["select-window", "-t", "@7"],
+				["select-pane", "-t", "%5"],
+			]);
+			assert.equal(await harness.finish(), 0);
+		},
+	);
+});
+
+test("watch loop click on subagent rows jumps to the parent agent pane", { timeout: 5000 }, async () => {
+	const record = liveRecord({
+		title: "with subagent",
+		cwd: "/work/proj",
+		tmux: { serverId: TMUX_SERVER, windowId: "@7", paneId: "%5" },
+		subagents: [
+			{
+				id: "sub-1",
+				type: "explore",
+				description: "look around",
+				status: "running",
+				depth: 1,
+				startedAt: 1000,
+				durationMs: 0,
+			},
+		],
+	});
+	await withClickLoop(record, { env: { TMUX: TMUX_ENV } }, async (harness) => {
+		harness.stdin.emit("\x1b[<0;5;6M"); // y=6 → row 5: subagent header
+		harness.stdin.emit("\x1b[<0;5;7M"); // y=7 → row 6: subagent detail
+		assert.deepEqual(harness.selectCalls(), [
+			["select-window", "-t", "@7"],
+			["select-pane", "-t", "%5"],
+			["select-window", "-t", "@7"],
+			["select-pane", "-t", "%5"],
+		]);
+		assert.equal(await harness.finish(), 0);
+	});
+});
+
+test("watch loop click on a '… +k more' row does nothing", { timeout: 5000 }, async () => {
+	const subagents = Array.from({ length: 9 }, (_, index) => ({
+		id: `sub-${index + 1}`,
+		type: "task",
+		description: `job ${index + 1}`,
+		status: "completed",
+		depth: 1,
+		startedAt: 1000 + index,
+		durationMs: 1000,
+	}));
+	const record = liveRecord({
+		title: "many subagents",
+		cwd: "/work/proj",
+		tmux: { serverId: TMUX_SERVER, windowId: "@7", paneId: "%5" },
+		subagents,
+	});
+	await withClickLoop(record, { env: { TMUX: TMUX_ENV } }, async (harness) => {
+		const lines = outputLines(frameBodies(harness.out.text())[0] ?? "");
+		assert.equal(lines[21], "      … +1 more");
+		harness.stdin.emit("\x1b[<0;5;22M"); // y=22 → row 21: "… +1 more"
+		assert.deepEqual(harness.selectCalls(), []);
+		harness.stdin.emit("\x1b[<0;5;6M"); // y=6 → row 5: first subagent header
+		assert.deepEqual(harness.selectCalls(), [
+			["select-window", "-t", "@7"],
+			["select-pane", "-t", "%5"],
+		]);
+		assert.equal(await harness.finish(), 0);
+	});
+});
+
+test("watch loop click skips hits from another tmux server", { timeout: 5000 }, async () => {
+	const record = liveRecord({
+		title: "foreign server",
+		cwd: "/work/proj",
+		tmux: { serverId: "other,9", windowId: "@1", paneId: "%5" },
+	});
+	await withClickLoop(record, { env: {} }, async (harness) => {
+		const body = frameBodies(harness.out.text())[0] ?? "";
+		assert.match(body, /foreign server/);
+		harness.stdin.emit("\x1b[<0;5;3M");
+		harness.stdin.emit("\x1b[<0;5;4M");
+		assert.deepEqual(harness.fake.calls, []);
+		assert.equal(await harness.finish(), 0);
+	});
+});
+
+test("watch loop click on header or blank rows does nothing but keeps the listener live", { timeout: 5000 }, async () => {
+	await withClickLoop(CLICK_RECORD, { env: { TMUX: TMUX_ENV } }, async (harness) => {
+		harness.stdin.emit("\x1b[<0;5;1M"); // y=1 → row 0: header line
+		harness.stdin.emit("\x1b[<0;5;2M"); // y=2 → row 1: blank line
+		assert.deepEqual(harness.selectCalls(), []);
+		harness.stdin.emit("\x1b[<0;5;3M"); // y=3 → row 2: project header hit
+		assert.deepEqual(harness.selectCalls(), [
+			["select-window", "-t", "@7"],
+			["select-pane", "-t", "%5"],
+		]);
+		assert.equal(await harness.finish(), 0);
+	});
+});
+
+test("watch loop ignores wheel, right/middle, release, y=0, and non-mouse input", { timeout: 5000 }, async () => {
+	await withClickLoop(CLICK_RECORD, { env: { TMUX: TMUX_ENV } }, async (harness) => {
+		for (const sequence of [
+			"\x1b[<32;5;3M",
+			"\x1b[<64;5;3M",
+			"\x1b[<2;5;3M",
+			"\x1b[<1;5;3M",
+			"\x1b[<0;5;3m",
+			"\x1b[<0;5;0M",
+			"\x1b[A",
+			"plain text",
+		]) {
+			harness.stdin.emit(sequence);
+		}
+		assert.deepEqual(harness.selectCalls(), []);
+		harness.stdin.emit("\x1b[<0;5;3M");
+		assert.deepEqual(harness.selectCalls(), [
+			["select-window", "-t", "@7"],
+			["select-pane", "-t", "%5"],
+		]);
+		assert.equal(await harness.finish(), 0);
+	});
+});
+
+test("watch loop parses split mouse sequences and survives garbage", { timeout: 5000 }, async () => {
+	await withClickLoop(CLICK_RECORD, { env: { TMUX: TMUX_ENV } }, async (harness) => {
+		harness.stdin.emit("\x1b[<0;5");
+		harness.stdin.emit(";3M");
+		assert.equal(harness.selectCalls().length, 2);
+		harness.stdin.emit("\x1b[A\x1b[<0;5;3M");
+		assert.equal(harness.selectCalls().length, 4);
+		harness.stdin.emit("\x1b[<");
+		harness.stdin.emit("unrelated");
+		assert.equal(harness.selectCalls().length, 4);
+		harness.stdin.emit(Buffer.from("\x1b[<0;5;3M"));
+		assert.equal(harness.selectCalls().length, 6);
+		harness.stdin.emit("\x1b[<0;5;3M");
+		assert.deepEqual(harness.selectCalls().slice(4), [
+			["select-window", "-t", "@7"],
+			["select-pane", "-t", "%5"],
+			["select-window", "-t", "@7"],
+			["select-pane", "-t", "%5"],
+		]);
+		assert.equal(await harness.finish(), 0);
+	});
+});
+
+test(
+	"watch loop click: missing windowId selects the pane only and missing serverId skips the server check",
+	{ skip: !hooksAvailable, timeout: 5000 },
+	async () => {
+		const mockSource = [
+			"export function renderSidebarLines() {",
+			"\treturn {",
+			"\t\tlines: [\"row zero\", \"row one\", \"row two\"],",
+			"\t\thits: [",
+			`\t\t\t{ row: 0, paneId: "%5", serverId: ${JSON.stringify(TMUX_SERVER)}, agentId: "a" },`,
+			"\t\t\t{ row: 1, paneId: \"%6\", windowId: \"@8\", agentId: \"b\" },",
+			"\t\t],",
+			"\t};",
+			"}",
+			"",
+		].join("\n");
+		const mockUrl = "data:text/javascript," + encodeURIComponent(mockSource);
+		registerHooks({
+			resolve(specifier, context, nextResolve) {
+				if (specifier === "./sidebar.ts" && context.parentURL?.includes("mock-no-window-id")) {
+					return { url: mockUrl, shortCircuit: true };
+				}
+				return nextResolve(specifier, context);
+			},
+		});
+		const mocked = (await import("./sidebar-cli.ts?mock-no-window-id")) as typeof import("./sidebar-cli.ts");
+		await withTempStore(async (dir) => {
+			const store = join(dir, "store");
+			const stdin = fakeStdin();
+			const fake = scriptedRun(watchResponder({ width: "80" }));
+			const out = capture();
+			const promise = mocked.main(["watch", "--store", store, "--no-color"], {
+				env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+				run: fake.run,
+				stdin: stdin.stdin,
+				stdout: out.stream,
+				stderr: capture().stream,
+			});
+			try {
+				await waitFor(() => out.text().includes(FRAME_MARKER));
+				stdin.emit("\x1b[<0;5;1M"); // y=1 → row 0: hit without windowId
+				stdin.emit("\x1b[<0;5;2M"); // y=2 → row 1: hit without serverId
+				const selectCalls = fake.calls.filter(
+					(call) => call[0] === "select-window" || call[0] === "select-pane",
+				);
+				assert.deepEqual(selectCalls, [
+					["select-pane", "-t", "%5"],
+					["select-window", "-t", "@8"],
+					["select-pane", "-t", "%6"],
+				]);
+				process.emit("SIGINT");
+				assert.equal(await promise, 0);
+			} finally {
+				process.emit("SIGINT");
+				await promise.catch(() => 0);
+			}
+		});
+	},
+);
 
 test("direct invocation runs the CLI and exits 0 for watch --once", async () => {
 	await withTempStore(async (dir) => {

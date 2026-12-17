@@ -14,6 +14,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { parseStatusRecord } from "./store.ts";
 
 const EXT_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -138,12 +139,14 @@ interface FakeCtx {
 	sessionManager: {
 		getSessionId(): string;
 		getSessionName(): string;
+		getBranch(): unknown[];
 	};
 	ui: {
 		notify(message: string, level?: string): void;
 		setStatus(key: string, value: string | undefined): void;
 	};
 	isProjectTrusted(): boolean;
+	getContextUsage?: unknown;
 }
 
 function createFakeEvents(): FakeEvents {
@@ -206,23 +209,30 @@ function createFakePi(): FakePi {
 	};
 }
 
+type ContextUsageImpl = unknown | (() => unknown);
+
 interface FakeCtxOptions {
 	mode?: string;
 	hasUI?: boolean;
 	cwd?: string;
 	sessionId?: string;
 	sessionName?: string;
+	branch?: unknown[];
+	contextUsage?: ContextUsageImpl;
 }
 
 function createFakeCtx(options: FakeCtxOptions = {}): {
 	ctx: FakeCtx;
 	notifications: Array<{ message: string; level: string }>;
 	statusCalls: Array<[string, string | undefined]>;
+	branch: unknown[];
+	setContextUsage(impl: ContextUsageImpl): void;
 } {
 	const notifications: Array<{ message: string; level: string }> = [];
 	const statusCalls: Array<[string, string | undefined]> = [];
 	const sessionId = options.sessionId ?? "session-1";
 	const sessionName = options.sessionName ?? "";
+	const branch: unknown[] = options.branch ?? [];
 	const ctx: FakeCtx = {
 		hasUI: options.hasUI ?? true,
 		mode: options.mode ?? "tui",
@@ -230,6 +240,7 @@ function createFakeCtx(options: FakeCtxOptions = {}): {
 		sessionManager: {
 			getSessionId: () => sessionId,
 			getSessionName: () => sessionName,
+			getBranch: () => branch,
 		},
 		ui: {
 			notify(message: string, level = "info") {
@@ -241,7 +252,39 @@ function createFakeCtx(options: FakeCtxOptions = {}): {
 		},
 		isProjectTrusted: () => false,
 	};
-	return { ctx, notifications, statusCalls };
+	// getContextUsage stays absent unless a test installs one, so unrelated tests
+	// keep their historical record shape.
+	const setContextUsage = (impl: ContextUsageImpl): void => {
+		if (impl === undefined) {
+			delete ctx.getContextUsage;
+			return;
+		}
+		ctx.getContextUsage = typeof impl === "function" ? impl : () => impl;
+	};
+	setContextUsage(options.contextUsage);
+	return { ctx, notifications, statusCalls, branch, setContextUsage };
+}
+
+function assistantMessage(
+	usage: Record<string, unknown> | undefined,
+	costTotal?: unknown,
+): Record<string, unknown> {
+	return {
+		type: "message",
+		message: {
+			role: "assistant",
+			...(usage !== undefined ? { usage } : {}),
+			...(costTotal !== undefined ? { cost: { total: costTotal } } : {}),
+		},
+	};
+}
+
+function usageOf(record: Record<string, unknown> | null): unknown {
+	return record?.usage;
+}
+
+function contextOf(record: Record<string, unknown> | null): Record<string, unknown> {
+	return (record?.context as Record<string, unknown> | undefined) ?? {};
 }
 
 function writeEnvConfig(agentDir: string, config: unknown): void {
@@ -337,6 +380,15 @@ function gitInit(dir: string): boolean {
 
 function subagentsOf(record: Record<string, unknown>): Array<Record<string, unknown>> {
 	return (record.subagents as Array<Record<string, unknown>> | undefined) ?? [];
+}
+
+type FakeSession = ReturnType<typeof createFakeCtx>;
+
+function startOn(harness: Harness, pi: FakePi, options: FakeCtxOptions = {}): FakeSession {
+	const session = createFakeCtx(options);
+	harness.shutdown(pi, session.ctx);
+	startSession(pi, session.ctx, harness.agentDir);
+	return session;
 }
 
 const SUBAGENT_CHANNELS = [
@@ -475,11 +527,14 @@ test("non-TUI sessions publish nothing and never create a record", { skip: noHoo
 		mode: "print",
 		cwd: harness.root,
 		sessionId: "child",
+		branch: [assistantMessage({ input: 500, output: 250, cacheRead: 10, cacheWrite: 5 }, 0.9)],
+		contextUsage: { tokens: 4000, contextWindow: 200000, percent: 2 },
 	});
 	harness.shutdown(pi, ctx);
 	startSession(pi, ctx, harness.agentDir);
 	assert.equal(existsSync(recordPath(harness.storeDir)), false);
 	assert.equal(readRecord(harness.storeDir), null);
+	pi.emitLifecycle("message_end", { message: { role: "assistant" } }, ctx);
 	pi.emitLifecycle("before_provider_request", {}, ctx);
 	pi.emitLifecycle("agent_settled", {}, ctx);
 	assert.equal(readRecord(harness.storeDir), null);
@@ -913,8 +968,20 @@ test("extension instances keep independent closure state", { skip: noHooks }, as
 	const piB = createFakePi();
 	getExtension()(piA);
 	getExtension()(piB);
-	const a = createFakeCtx({ cwd: workA, sessionId: "a", sessionName: "Alpha" });
-	const b = createFakeCtx({ cwd: workB, sessionId: "b", sessionName: "Beta" });
+	const a = createFakeCtx({
+		cwd: workA,
+		sessionId: "a",
+		sessionName: "Alpha",
+		branch: [assistantMessage({ input: 100, output: 10, cacheRead: 0, cacheWrite: 0 }, 0.5)],
+		contextUsage: { tokens: 1000, contextWindow: 200000, percent: 0.5 },
+	});
+	const b = createFakeCtx({
+		cwd: workB,
+		sessionId: "b",
+		sessionName: "Beta",
+		branch: [assistantMessage({ input: 7, output: 3, cacheRead: 0, cacheWrite: 0 }, 0.25)],
+		contextUsage: { tokens: 2000, contextWindow: 100000, percent: 2 },
+	});
 	harness.shutdown(piB, b.ctx);
 	harness.shutdown(piA, a.ctx);
 
@@ -930,6 +997,24 @@ test("extension instances keep independent closure state", { skip: noHooks }, as
 	assert.equal(recordB.sessionId, "b");
 	assert.equal(recordB.cwd, workB);
 	assert.equal(recordB.state, "idle");
+	assert.deepEqual(usageOf(recordA), {
+		input: 100,
+		output: 10,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.5,
+		total: 110,
+	});
+	assert.deepEqual(contextOf(recordA), { tokens: 1000, window: 200000, percent: 0.5 });
+	assert.deepEqual(usageOf(recordB), {
+		input: 7,
+		output: 3,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.25,
+		total: 10,
+	});
+	assert.deepEqual(contextOf(recordB), { tokens: 2000, window: 100000, percent: 2 });
 
 	piA.events.emit("pi-focus:change", { focused: false });
 	piA.emitLifecycle("agent_settled", {}, a.ctx);
@@ -938,9 +1023,650 @@ test("extension instances keep independent closure state", { skip: noHooks }, as
 	assert.equal(afterSettleB?.state, "idle");
 	assert.equal(afterSettleB?.sessionId, "b");
 	assert.equal(afterSettleB?.cwd, workB);
+	assert.deepEqual(usageOf(afterSettleB), {
+		input: 7,
+		output: 3,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.25,
+		total: 10,
+	});
+
+	// Interleaved message_end on A only updates A's record.
+	a.branch.push(assistantMessage({ input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }));
+	a.setContextUsage({ tokens: 1500, contextWindow: 200000, percent: 0.75 });
+	piA.emitLifecycle("message_end", { message: { role: "assistant" } }, a.ctx);
+	await delay(350);
+	const updatedA = readRecord(harness.storeDir);
+	const untouchedB = readRecord(storeDirB);
+	assert.equal((usageOf(updatedA) as { total: number }).total, 120);
+	assert.equal(contextOf(updatedA).tokens, 1500);
+	assert.deepEqual(usageOf(untouchedB), {
+		input: 7,
+		output: 3,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.25,
+		total: 10,
+	});
+	assert.deepEqual(contextOf(untouchedB), { tokens: 2000, window: 100000, percent: 2 });
 
 	piA.emitLifecycle("session_shutdown", {}, a.ctx);
 	piB.emitLifecycle("session_shutdown", {}, b.ctx);
 	assert.equal(existsSync(recordPath(harness.storeDir)), false);
 	assert.equal(existsSync(recordPath(storeDirB)), false);
+});
+
+test("computeUsage tolerates a broken session manager and malformed entries", { skip: noHooks }, () => {
+	const { computeUsage } = getModule();
+	const call = (ctx: unknown): unknown =>
+		computeUsage(ctx as Parameters<typeof computeUsage>[0]);
+
+	assert.equal(call({}), undefined, "missing sessionManager");
+	assert.equal(call({ sessionManager: {} }), undefined, "missing getBranch");
+	assert.equal(
+		call({
+			sessionManager: {
+				getBranch: () => {
+					throw new Error("boom");
+				},
+			},
+		}),
+		undefined,
+		"getBranch throws",
+	);
+	assert.equal(call({ sessionManager: { getBranch: () => null } }), undefined);
+	assert.equal(call({ sessionManager: { getBranch: () => ({ length: 1 }) } }), undefined);
+	assert.equal(
+		call({
+			sessionManager: {
+				getBranch: () => [
+					null,
+					42,
+					{},
+					{ type: "message" },
+					{ type: "message", message: null },
+					{ type: "message", message: { role: "assistant", usage: null } },
+					{ type: "message", message: { role: "user", usage: { input: 500 } } },
+					{ type: "other", message: { role: "assistant", usage: { input: 500 } } },
+				],
+			},
+		}),
+		undefined,
+		"no assistant usage found",
+	);
+
+	// A throwing entry is swallowed; accumulation before it is kept.
+	const exploding = {
+		type: "message",
+		get message(): never {
+			throw new Error("boom");
+		},
+	};
+	assert.deepEqual(
+		call({
+			sessionManager: {
+				getBranch: () => [
+					assistantMessage({ input: 3, output: 2, cacheRead: 1, cacheWrite: 0 }),
+					exploding,
+				],
+			},
+		}),
+		{ input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: 0, total: 6 },
+	);
+});
+
+test("computeContext validates the host sample and omits invalid results", { skip: noHooks }, () => {
+	const { computeContext } = getModule();
+	const call = (ctx: unknown): unknown =>
+		computeContext(ctx as Parameters<typeof computeContext>[0]);
+	const base = { tokens: 10, contextWindow: 1000, percent: 1 };
+
+	assert.equal(call({}), undefined, "property absent");
+	assert.equal(call({ getContextUsage: undefined }), undefined, "undefined probe");
+	assert.equal(call({ getContextUsage: "nope" }), undefined, "not a function");
+	assert.equal(
+		call({
+			getContextUsage: () => {
+				throw new Error("boom");
+			},
+		}),
+		undefined,
+		"probe throws",
+	);
+	const throwingGetter: Record<string, unknown> = {};
+	Object.defineProperty(throwingGetter, "getContextUsage", {
+		get() {
+			throw new Error("boom");
+		},
+	});
+	assert.equal(call(throwingGetter), undefined, "throwing getter");
+	for (const raw of [undefined, null, [], [{ ...base }], "x", 7]) {
+		assert.equal(call({ getContextUsage: () => raw }), undefined, `raw=${JSON.stringify(raw)}`);
+	}
+	const invalid: Array<Record<string, unknown>> = [
+		{ ...base, tokens: null },
+		{ ...base, tokens: -1 },
+		{ ...base, tokens: Number.NaN },
+		{ ...base, tokens: "10" },
+		{ ...base, contextWindow: 0 },
+		{ ...base, contextWindow: -10 },
+		{ ...base, contextWindow: "1000" },
+		{ ...base, contextWindow: Number.POSITIVE_INFINITY },
+		{ ...base, percent: Number.NaN },
+		{ ...base, percent: Number.POSITIVE_INFINITY },
+		{ ...base, percent: "0.6" },
+		{ ...base, percent: -1 },
+	];
+	for (const raw of invalid) {
+		assert.equal(
+			call({ getContextUsage: () => raw }),
+			undefined,
+			`invalid sample accepted: ${JSON.stringify(raw)}`,
+		);
+	}
+
+	// Zeros are valid and percent is passed through unclamped.
+	assert.deepEqual(
+		call({ getContextUsage: () => ({ tokens: 0, contextWindow: 100000, percent: 0 }) }),
+		{ tokens: 0, window: 100000, percent: 0 },
+	);
+	assert.deepEqual(
+		call({ getContextUsage: () => ({ tokens: 100, contextWindow: 100, percent: 150 }) }),
+		{ tokens: 100, window: 100, percent: 150 },
+	);
+
+	// The probe is called with the context as receiver.
+	const bound = {
+		tokens: 5,
+		getContextUsage(): unknown {
+			return { tokens: this.tokens, contextWindow: 100, percent: 5 };
+		},
+	};
+	assert.deepEqual(call(bound), { tokens: 5, window: 100, percent: 5 });
+});
+
+test("session_start publishes usage and context from the assistant branch", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const repoDir = join(harness.root, "repo");
+	if (!gitInit(repoDir)) {
+		t.skip("git unavailable");
+		return;
+	}
+	const pi = createFakePi();
+	getExtension()(pi);
+	startOn(harness, pi, {
+		cwd: repoDir,
+		sessionId: "sess-usage",
+		sessionName: "usage-demo",
+		branch: [
+			{
+				type: "message",
+				message: {
+					role: "user",
+					usage: { input: 999, output: 999, cost: { total: 9 } },
+				},
+			},
+			assistantMessage({ input: 100, output: 50, cacheRead: 20, cacheWrite: 5 }, 0.0123),
+		],
+		contextUsage: { tokens: 1234, contextWindow: 200000, percent: 0.617 },
+	});
+
+	const record = readRecord(harness.storeDir);
+	assert.ok(record, "record published");
+	assert.deepEqual(record.usage, {
+		input: 100,
+		output: 50,
+		cacheRead: 20,
+		cacheWrite: 5,
+		cost: 0.0123,
+		total: 175,
+	});
+	assert.deepEqual(record.context, { tokens: 1234, window: 200000, percent: 0.617 });
+	assert.equal("contextWindow" in contextOf(record), false);
+	// Fields survive the second publish after the blocking git worktree probe.
+	const worktree = record.worktree as Record<string, unknown> | undefined;
+	assert.ok(worktree && typeof worktree === "object", "worktree present");
+	assert.equal(worktree.name, basename(repoDir));
+	assert.equal(record.cwd, repoDir);
+	assert.equal(record.title, "usage-demo");
+});
+
+test("usage sums assistant messages with message cost taking precedence", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	getExtension()(pi);
+	startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-sum",
+		branch: [
+			assistantMessage(
+				{ input: 10, output: 5, cacheRead: 1, cacheWrite: 2, cost: { total: 9 } },
+				0.5,
+			),
+			assistantMessage({ input: 20, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total: 0.25 } }),
+			assistantMessage({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }),
+			{ type: "message", message: { role: "tool", usage: { input: 1000 } } },
+		],
+	});
+	const record = readRecord(harness.storeDir);
+	assert.ok(record, "record published");
+	assert.deepEqual(record.usage, {
+		input: 31,
+		output: 16,
+		cacheRead: 1,
+		cacheWrite: 2,
+		cost: 0.75,
+		total: 50,
+	});
+	assert.equal("context" in record, false);
+});
+
+test("usage is omitted at zero and cost-only usage still publishes", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	getExtension()(pi);
+
+	const zero = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-zero",
+		branch: [
+			{ type: "message", message: { role: "user", usage: { input: 12 } } },
+			assistantMessage({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, 0),
+		],
+	});
+	const zeroRecord = readRecord(harness.storeDir);
+	assert.ok(zeroRecord, "record published");
+	assert.equal("usage" in zeroRecord, false);
+	assert.equal("context" in zeroRecord, false);
+	assert.equal(zeroRecord.cwd, workDir);
+	pi.emitLifecycle("session_shutdown", {}, zero.ctx);
+
+	startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-cost",
+		branch: [assistantMessage({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, 0.1)],
+	});
+	const costRecord = readRecord(harness.storeDir);
+	assert.ok(costRecord, "record published");
+	assert.deepEqual(costRecord.usage, {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.1,
+		total: 0,
+	});
+});
+
+test("malformed usage numbers are sanitized before publishing", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	getExtension()(pi);
+
+	const garbage = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-garbage",
+		branch: [
+			assistantMessage(
+				{
+					input: Number.NaN,
+					output: -5,
+					cacheRead: "abc",
+					cacheWrite: Number.POSITIVE_INFINITY,
+				},
+				Number.NaN,
+			),
+		],
+		contextUsage: { tokens: Number.NaN, contextWindow: 200000, percent: 1 },
+	});
+	const garbageRecord = readRecord(harness.storeDir);
+	assert.ok(garbageRecord, "record published");
+	assert.equal("usage" in garbageRecord, false);
+	assert.equal("context" in garbageRecord, false);
+	assert.ok(parseStatusRecord(garbageRecord), "sanitized record still parses");
+	assert.equal(garbageRecord.cwd, workDir);
+	pi.emitLifecycle("session_shutdown", {}, garbage.ctx);
+
+	startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-mixed",
+		branch: [
+			assistantMessage(
+				{ input: Number.NaN, output: 7, cacheRead: -1, cacheWrite: "5" },
+				Number.NaN,
+			),
+		],
+	});
+	const mixed = readRecord(harness.storeDir);
+	assert.ok(mixed, "record published");
+	assert.deepEqual(mixed.usage, {
+		input: 0,
+		output: 7,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0,
+		total: 7,
+	});
+	assert.ok(parseStatusRecord(mixed), "mixed record still parses");
+});
+
+test("broken getBranch and absent or garbage getContextUsage omit fields without breaking publishing", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	getExtension()(pi);
+
+	const first = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-broken",
+		sessionName: "broken",
+	});
+	first.ctx.sessionManager.getBranch = () => {
+		throw new Error("boom");
+	};
+	// Re-run session_start with the broken session manager in place.
+	startSession(pi, first.ctx, harness.agentDir);
+	const firstRecord = readRecord(harness.storeDir);
+	assert.ok(firstRecord, "record published despite throwing getBranch");
+	assert.equal(firstRecord.cwd, workDir);
+	assert.equal(firstRecord.title, "broken");
+	assert.equal("usage" in firstRecord, false);
+	assert.equal("context" in firstRecord, false);
+	pi.emitLifecycle("session_shutdown", {}, first.ctx);
+
+	const throwingContext = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-throwing-ctx",
+		contextUsage: () => {
+			throw new Error("boom");
+		},
+	});
+	const throwingRecord = readRecord(harness.storeDir);
+	assert.ok(throwingRecord, "record published despite throwing getContextUsage");
+	assert.equal("context" in throwingRecord, false);
+	assert.equal(throwingRecord.sessionId, "sess-throwing-ctx");
+	pi.emitLifecycle("session_shutdown", {}, throwingContext.ctx);
+
+	const compacted = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-compacted",
+		contextUsage: { tokens: null, contextWindow: 200000, percent: 0 },
+	});
+	const compactedRecord = readRecord(harness.storeDir);
+	assert.ok(compactedRecord, "record published");
+	assert.equal("context" in compactedRecord, false);
+	pi.emitLifecycle("session_shutdown", {}, compacted.ctx);
+
+	// Zero tokens/percent is a valid sample and must be published.
+	startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-zero-ctx",
+		contextUsage: { tokens: 0, contextWindow: 1000, percent: 0 },
+	});
+	const zeroRecord = readRecord(harness.storeDir);
+	assert.deepEqual(contextOf(zeroRecord), { tokens: 0, window: 1000, percent: 0 });
+});
+
+test("message_end updates usage and context after the 200 ms debounce and coalesces", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, branch, setContextUsage } = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-msg",
+		sessionName: "message-end",
+	});
+	const initial = readRecord(harness.storeDir);
+	assert.ok(initial, "record published");
+	assert.equal("usage" in initial, false);
+	assert.equal("context" in initial, false);
+
+	branch.push(assistantMessage({ input: 100, output: 25, cacheRead: 0, cacheWrite: 0 }, 0.0123));
+	setContextUsage({ tokens: 5000, contextWindow: 200000, percent: 2.5 });
+	pi.emitLifecycle("message_end", { message: { role: "assistant" } }, ctx);
+	const immediate = readRecord(harness.storeDir);
+	assert.equal("usage" in (immediate ?? {}), false);
+	await delay(80);
+	const beforeDebounce = readRecord(harness.storeDir);
+	assert.equal("usage" in (beforeDebounce ?? {}), false);
+	assert.equal("context" in (beforeDebounce ?? {}), false);
+
+	await delay(350);
+	const published = readRecord(harness.storeDir);
+	assert.deepEqual(usageOf(published), {
+		input: 100,
+		output: 25,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.0123,
+		total: 125,
+	});
+	assert.deepEqual(contextOf(published), { tokens: 5000, window: 200000, percent: 2.5 });
+
+	// Two message_end events in one window coalesce into a single publish.
+	branch.push(assistantMessage({ input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }));
+	branch.push(assistantMessage({ input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }));
+	setContextUsage({ tokens: 7000, contextWindow: 200000, percent: 3.5 });
+	pi.emitLifecycle("message_end", { message: { role: "assistant" } }, ctx);
+	pi.emitLifecycle("message_end", { message: { role: "assistant" } }, ctx);
+	assert.equal(contextOf(readRecord(harness.storeDir)).tokens, 5000, "debounced publish pending");
+	await delay(80);
+	assert.equal(contextOf(readRecord(harness.storeDir)).tokens, 5000, "still debouncing");
+	await delay(350);
+	const coalesced = readRecord(harness.storeDir);
+	assert.deepEqual(usageOf(coalesced), {
+		input: 120,
+		output: 35,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.0123,
+		total: 155,
+	});
+	assert.deepEqual(contextOf(coalesced), { tokens: 7000, window: 200000, percent: 3.5 });
+});
+
+test("message_end recomputes for any message and tolerates a missing event payload", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, branch, setContextUsage } = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-any-msg",
+	});
+
+	branch.push(assistantMessage({ input: 40, output: 2, cacheRead: 0, cacheWrite: 0 }));
+	setContextUsage({ tokens: 900, contextWindow: 1000, percent: 90 });
+	pi.emitLifecycle("message_end", { message: { role: "user" } }, ctx);
+	await delay(350);
+	const afterUser = readRecord(harness.storeDir);
+	assert.deepEqual(usageOf(afterUser), {
+		input: 40,
+		output: 2,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0,
+		total: 42,
+	});
+	assert.deepEqual(contextOf(afterUser), { tokens: 900, window: 1000, percent: 90 });
+
+	branch.push(assistantMessage({ input: 1, output: 0, cacheRead: 0, cacheWrite: 0 }));
+	setContextUsage({ tokens: 950, contextWindow: 1000, percent: 95 });
+	pi.emitLifecycle("message_end", undefined, ctx);
+	await delay(350);
+	const afterUndefined = readRecord(harness.storeDir);
+	assert.deepEqual(usageOf(afterUndefined), {
+		input: 41,
+		output: 2,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0,
+		total: 43,
+	});
+	assert.deepEqual(contextOf(afterUndefined), { tokens: 950, window: 1000, percent: 95 });
+});
+
+test("reactivation recomputes usage and context", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, branch, setContextUsage } = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-reactivate-usage",
+		sessionName: "react-usage",
+	});
+	const initial = readRecord(harness.storeDir);
+	assert.ok(initial, "record published");
+	assert.equal("usage" in initial, false);
+	assert.equal("context" in initial, false);
+
+	branch.push(assistantMessage({ input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }, 0.5));
+	setContextUsage({ tokens: 1000, contextWindow: 100000, percent: 1 });
+	await pi.runCommand("off", ctx);
+	assert.equal(readRecord(harness.storeDir), null);
+	await pi.runCommand("on", ctx);
+	const afterOn = readRecord(harness.storeDir);
+	assert.ok(afterOn, "record exists after on");
+	assert.deepEqual(usageOf(afterOn), {
+		input: 10,
+		output: 5,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.5,
+		total: 15,
+	});
+	assert.deepEqual(contextOf(afterOn), { tokens: 1000, window: 100000, percent: 1 });
+
+	branch.push(assistantMessage({ input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }));
+	setContextUsage({ tokens: 2000, contextWindow: 100000, percent: 2 });
+	await pi.runCommand("off", ctx);
+	assert.equal(readRecord(harness.storeDir), null);
+	await pi.runCommand("state gen", ctx);
+	const afterState = readRecord(harness.storeDir);
+	assert.ok(afterState, "record exists after state");
+	assert.equal(afterState.state, "gen");
+	assert.deepEqual(usageOf(afterState), {
+		input: 15,
+		output: 10,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.5,
+		total: 25,
+	});
+	assert.deepEqual(contextOf(afterState), { tokens: 2000, window: 100000, percent: 2 });
+
+	branch.push(assistantMessage({ input: 5, output: 0, cacheRead: 0, cacheWrite: 0 }));
+	setContextUsage({ tokens: 3000, contextWindow: 100000, percent: 3 });
+	await pi.runCommand("reload", ctx);
+	const afterReload = readRecord(harness.storeDir);
+	assert.ok(afterReload, "record exists after reload");
+	assert.deepEqual(usageOf(afterReload), {
+		input: 20,
+		output: 10,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.5,
+		total: 30,
+	});
+	assert.deepEqual(contextOf(afterReload), { tokens: 3000, window: 100000, percent: 3 });
+});
+
+test("deactivate clears usage and context so stale values never republish", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, branch, setContextUsage } = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-clear",
+		sessionName: "clear",
+		branch: [assistantMessage({ input: 20, output: 10, cacheRead: 0, cacheWrite: 0 }, 0.25)],
+		contextUsage: { tokens: 4000, contextWindow: 200000, percent: 2 },
+	});
+	const initial = readRecord(harness.storeDir);
+	assert.deepEqual(usageOf(initial), {
+		input: 20,
+		output: 10,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0.25,
+		total: 30,
+	});
+	assert.deepEqual(contextOf(initial), { tokens: 4000, window: 200000, percent: 2 });
+
+	await pi.runCommand("off", ctx);
+	assert.equal(readRecord(harness.storeDir), null);
+
+	// message_end while deactivated recomputes nothing and schedules no publish.
+	branch.length = 0;
+	setContextUsage(undefined);
+	pi.emitLifecycle("message_end", { message: { role: "assistant" } }, ctx);
+	await delay(350);
+	assert.equal(readRecord(harness.storeDir), null);
+
+	await pi.runCommand("state idle", ctx);
+	const reactivated = readRecord(harness.storeDir);
+	assert.ok(reactivated, "record exists after reactivation");
+	assert.equal("usage" in reactivated, false);
+	assert.equal("context" in reactivated, false);
+
+	// Values captured in this activation do publish, then session_start clears them.
+	branch.push(assistantMessage({ input: 8, output: 2, cacheRead: 0, cacheWrite: 0 }));
+	setContextUsage({ tokens: 100, contextWindow: 1000, percent: 10 });
+	await pi.runCommand("on", ctx);
+	const withUsage = readRecord(harness.storeDir);
+	assert.deepEqual(usageOf(withUsage), {
+		input: 8,
+		output: 2,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost: 0,
+		total: 10,
+	});
+	assert.deepEqual(contextOf(withUsage), { tokens: 100, window: 1000, percent: 10 });
+
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+	assert.equal(existsSync(recordPath(harness.storeDir)), false);
+	branch.length = 0;
+	setContextUsage(undefined);
+	startSession(pi, ctx, harness.agentDir);
+	const fresh = readRecord(harness.storeDir);
+	assert.ok(fresh, "record exists after fresh session_start");
+	assert.equal("usage" in fresh, false);
+	assert.equal("context" in fresh, false);
+});
+
+test("session_shutdown before the debounce fires does not resurrect the record", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, branch, setContextUsage } = startOn(harness, pi, {
+		cwd: workDir,
+		sessionId: "sess-no-resurrect",
+	});
+
+	branch.push(assistantMessage({ input: 3, output: 2, cacheRead: 0, cacheWrite: 0 }));
+	setContextUsage({ tokens: 50, contextWindow: 1000, percent: 5 });
+	pi.emitLifecycle("message_end", { message: { role: "assistant" } }, ctx);
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+	assert.equal(readRecord(harness.storeDir), null);
+	await delay(350);
+	assert.equal(readRecord(harness.storeDir), null);
+	assert.equal(existsSync(recordPath(harness.storeDir)), false);
 });
