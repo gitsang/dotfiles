@@ -94,7 +94,7 @@ Pi agents · 2 · 1 running
 ## 点击
 
 - stdout 为 TTY 且未给 `--no-mouse` 时，`watch` 用 `\x1b[?1000h\x1b[?1006h` 开启鼠标上报，并会无条件隐藏光标（`\x1b[?25l`）、退出时恢复（`\x1b[?25h`），鼠标开启时退出还会关闭上报（`\x1b[?1000l\x1b[?1006l`）。tmux 需要 `set -g mouse on` 才能把点击送进面板。`--no-mouse` 关闭鼠标处理；`--once` 只打印一帧，永不处理点击。
-- 左键（SGR 鼠标 button 0，结尾 `M`）点击任何卡片行 —— 边框、内容行、分隔线、子代理行 —— 或点击项目标题（跳转到该块第一个 agent）都会先执行 `tmux select-window -t <window>`（该 agent 有窗口时），再执行 `tmux select-pane -t <pane>`。
+- 左键（SGR 鼠标 button 0，结尾 `M`）点击任何卡片行 —— 边框、内容行、分隔线、子代理行 —— 或点击项目标题（跳转到该块第一个 agent）都会跳到该 agent 的面板：agent 在侧边栏自己的 tmux session 内时，先执行 `tmux select-window -t <window>`（该 agent 有窗口时），再执行 `tmux select-pane -t <pane>`；agent 在另一个 session 时（`--all-sessions` 下会出现），先用 `display-message` 解析侧边栏所在 session 与目标面板所在 session，再对侧边栏 session 的每个已连接 client 执行 `tmux switch-client -c <client> -t <pane>`（这一条命令同时切换 session、当前窗口和活动面板）。
 - 左键点击 `Subagents … ▾/▸` 标题行会在折叠/展开之间切换该 agent 的子代理区并立即重绘（绕过 200 毫秒的绘制节流）；绝不执行 `select-window` 或 `select-pane`。
 - `  … +<k> more` 溢出处理行没有命中区，不可点击。
 - 命中区属于另一个 tmux server、没有 `paneId`，或记录没有 tmux 位置时，点击被忽略（没有 `tmux` 的记录根本不会产生命中区）。
