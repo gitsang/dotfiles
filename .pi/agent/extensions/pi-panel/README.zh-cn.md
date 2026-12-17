@@ -62,18 +62,17 @@ agent 这一侧把自己的 footer 行渲染成 pi-status 记录里的 `card: { 
 ## 卡片布局
 
 ```
-Pi agents · 2 · 1 running
+Pi agents · 2 · ⠙ 1 running
 
 ▌ pi-status
 ╭──────────────────────────────────────╮
 │   ~/src/app   main                   │
 │   claude-opus  high  priority        │
 ├──────────────────────────────────────┤
-│ Subagents · 2 · 1 running          ▾ │
-│ - ● worker login · 12.4k tok · 50s   │
+│ Subagents · 2 · ⠙ 1 running        ▾ │
+│ - ⠙ worker login · 12.4k tok · 50s   │
 │   - ✓ explore scan · 3.1k tok · 45s  │
 ╰──────────────────────────────────────╯
-
 ▌ pi-panel
 ╭──────────────────────────────────────╮
 │ statusline pending…                  │
@@ -81,13 +80,14 @@ Pi agents · 2 · 1 running
 ```
 
 - 存储为空时整个渲染就是 `Pi agents · 0`、一个空行、`no active agents`。
-- 表头：`Pi agents · <N>`，只要有可见记录处于 `gen` 状态就加上 ` · <G> running`，随后一个空行。
+- 表头：`Pi agents · <N>`，只要有可见记录处于 `gen` 状态就加上 ` · <spinner> <G> running`，随后一个空行。`<spinner>` 是由 `now` 决定的盲文帧，取自 `⠦⠧⠇⠏⠋⠙⠹⠸⠼⠴⠤`（`Math.floor(now / 100) % 11`；`SPINNER_INTERVAL_MS = 100`），因此会随 `watch` 重绘而转动。这个 spinner 只出现在侧边栏自己的行里 —— 卡片内容（statusline 渲染结果）完全不受影响。
 - 项目块：记录按项目名 `parseProjectName(worktree.root ?? cwd ?? "")`（为空时是 `?`）分组，块按项目名升序排列，标题为 `▌ <project>`。块内的 agent 先按标签升序（worktree 分支，否则 worktree 名称，否则 `cwd` 的项目名，否则 `-`），再按状态优先级 `gen` < `done` < `idle`，再按 `updatedAt` 降序，最后按 `pid` 升序。
 - 卡片边框：每个 agent 是一张宽度为 `W` 的卡片 —— 渲染宽度取 `--cols N`，否则取 tmux `#{pane_width}`，否则 80，最小 12 列（`--cols` 最大 500）。边框行是宽度 `W` 的 `╭─╮`（顶）、`├─┤`（分隔）、`╰─╯`（底）；内容行是 `│ ` + 适配到 `W-4` 可见列的内容 + ` │`。适配是 ANSI 感知的，保留 SGR 序列，溢出时以 `…` 截断并用空格补齐，使边框对齐。
 - 卡片内容是 `record.card.lines`（由本扩展发布的卡片行）；颜色模式下保留 ANSI，关闭颜色时去掉。`card` 缺失或为空时卡片只显示一行暗淡的占位文本 `statusline pending…` —— 不会合成任何其他内容。
-- 子代理区（仅当 `record.subagents` 非空）：一行分隔边框、一行可折叠标题内容 `Subagents · <N>`（有 `R` 个子代理处于 `queued`/`running` 时加 ` · <R> running`）并在右侧对齐一个 `▾`（展开）或 `▸`（折叠）标记，然后是各行，最后是卡片底边框。各行先按 `startedAt` 升序再按 `id` 升序排序，渲染为 `"  ".repeat(min(depth, 3) - 1) + "- <glyph> <type> <description>[ · <tokens> tok] · <duration>"`；状态字符为 running `●`、queued `○`、completed `✓`、steered `»`、aborted/stopped `■`、error/failed `✗`，其他为 `·`；description 会压缩空白（为空时退回 `type`）；`running`/`queued` 行显示 `now - startedAt`，已结束行显示 `durationMs`（`45s` / `2m` / `1h30m`）；token 显示为 `950` / `12.3k` / `1.2M`。最多 8 行（`maxSubagents`），被隐藏时再追加一行 `  … +<k> more`。
-- 卡片之间以一个空行分隔；最后一张卡片之后没有空行。
-- 高亮卡片：只有 `tmux.paneId` 等于侧边栏面板自身所在 tmux 窗口的**活动面板**（`hostPaneId`，每帧用 `tmux display-message -p -t <window> '#{pane_id}'` 解析，window 来自 `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'`）的那个 agent 会高亮，其卡片每一行都带灰色背景 `\x1b[48;2;54;58;79m`，并在每个内层 `\x1b[0m` 之后重新施加、行尾复位；其边框行使用蓝色而非 comment 灰。这只在颜色模式下发生 —— `color: false` 时 `renderSidebarLines` 返回纯文本、不含任何 SGR 字节（卡片里的 ANSI 也一并去掉），且 `watch` 会跳过活动面板查询。没有 `tmux` 位置或位于其他面板的记录永远不会高亮 —— 包括同一窗口里的多个 agent；下一次重绘（默认每 `--interval-ms` 1 秒）时高亮会跟随面板焦点切换。
+- 子代理区（仅当 `record.subagents` 非空）：一行分隔边框、一行可折叠标题内容 `Subagents · <N>`（有 `R` 个子代理处于 `queued`/`running` 时加 ` · <spinner> <R> running`，同样使用旋转 spinner）并在右侧对齐一个 `▾`（展开）或 `▸`（折叠）标记，然后是各行，最后是卡片底边框。各行先按 `startedAt` 升序再按 `id` 升序排序，渲染为 `"  ".repeat(min(depth, 3) - 1) + "- <glyph> <type> <description>[ · <tokens> tok] · <duration>"`；状态字符为 running `<spinner>`（旋转的盲文帧）、queued `○`、completed `✓`、steered `»`、aborted/stopped `■`、error/failed `✗`，其他为 `·`；description 会压缩空白（为空时退回 `type`）；`running`/`queued` 行显示 `now - startedAt`，已结束行显示 `durationMs`（`45s` / `2m` / `1h30m`）；token 显示为 `950` / `12.3k` / `1.2M`。最多 8 行（`maxSubagents`），被隐藏时再追加一行 `  … +<k> more`。
+- 卡片之间直接紧贴排列，不加空行（项目块之间也不加）；最后一张卡片之后没有多余空行。
+- 视口（viewport）：给出 `rows` 时（`--rows N`，或 `watch` 循环里面板的 `#{pane_height}`；`0`/省略 = 不限），渲染被裁剪为 `scrollOffset .. scrollOffset + rows - 1` 这段行，命中区的行号也换算为视口内的行号；`scrollOffset` 被夹在 `0 .. max(0, totalRows - rows)` 内。`renderSidebarLines` 会返回 `totalRows`、`scrollOffset`、`maxScrollOffset` 和 `animating`（当前是否画了 spinner）。滚动偏移为 0 时列表顶部始终可见，内容溢出不再把上面的行挤出屏幕。当视口刚好占满时，`watch` 不写行尾换行符，避免重绘时把面板内容向上滚一行。
+- 高亮卡片：只有 `tmux.paneId` 等于侧边栏面板自身所在 tmux 窗口的**活动面板**（`hostPaneId`，在每次数据刷新 —— interval tick、存储变化、resize —— 时用 `tmux display-message -p -t <window> '#{pane_id}'` 重新解析，但 spinner 或滚动的重绘不会重新解析；其中 window 来自启动时解析一次的 `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'`）的那个 agent 会高亮，其卡片每一行都带灰色背景 `\x1b[48;2;54;58;79m`，并在每个内层 `\x1b[0m` 之后重新施加、行尾复位；其边框行使用蓝色而非 comment 灰。这只在颜色模式下发生 —— `color: false` 时 `renderSidebarLines` 返回纯文本、不含任何 SGR 字节（卡片里的 ANSI 也一并去掉），且 `watch` 会跳过活动面板查询。没有 `tmux` 位置或位于其他面板的记录永远不会高亮 —— 包括同一窗口里的多个 agent；下一次重绘（默认每 `--interval-ms` 1 秒）时高亮会跟随面板焦点切换。
 - 返回的每一行可见宽度都不超过 `W`，且永不换行。
 - 颜色：`watch` 中 stdout 为 TTY 或带 `--color` 时开启，`--once` 除非显式 `--color` 否则关闭；`--no-color` 强制关闭，此时 `renderSidebarLines` 不产生 SGR 字节，卡片里的 ANSI 也会被去掉。`--no-color`/`--color` 以命令行上最后一个为准。这个「无转义字节」的保证只覆盖卡片内容：`watch` 不论颜色如何都会写光标与清屏序列 —— 启动时 `\x1b[?25l`、每帧前 `\x1b[H\x1b[2J`、退出时 `\x1b[?25h`（鼠标开启时另有 `\x1b[?1000h\x1b[?1006h` / `\x1b[?1000l\x1b[?1006l`）。只有 `--once` 只写出帧文本，且没给 `--color` 时输出完全不含转义字节。
 
@@ -95,7 +95,8 @@ Pi agents · 2 · 1 running
 
 - stdout 为 TTY 且未给 `--no-mouse` 时，`watch` 用 `\x1b[?1000h\x1b[?1006h` 开启鼠标上报，并会无条件隐藏光标（`\x1b[?25l`）、退出时恢复（`\x1b[?25h`），鼠标开启时退出还会关闭上报（`\x1b[?1000l\x1b[?1006l`）。tmux 需要 `set -g mouse on` 才能把点击送进面板。`--no-mouse` 关闭鼠标处理；`--once` 只打印一帧，永不处理点击。
 - 左键（SGR 鼠标 button 0，结尾 `M`）点击任何卡片行 —— 边框、内容行、分隔线、子代理行 —— 或点击项目标题（跳转到该块第一个 agent）都会跳到该 agent 的面板：agent 在侧边栏自己的 tmux session 内时，先执行 `tmux select-window -t <window>`（该 agent 有窗口时），再执行 `tmux select-pane -t <pane>`；agent 在另一个 session 时（`--all-sessions` 下会出现），先用 `display-message` 解析侧边栏所在 session 与目标面板所在 session，再对侧边栏 session 的每个已连接 client 执行 `tmux switch-client -c <client> -t <pane>`（这一条命令同时切换 session、当前窗口和活动面板）。
-- 左键点击 `Subagents … ▾/▸` 标题行会在折叠/展开之间切换该 agent 的子代理区并立即重绘（绕过 200 毫秒的绘制节流）；绝不执行 `select-window` 或 `select-pane`。
+- 鼠标滚轮上/下（SGR 鼠标 button 64/65，结尾 `M`）每次滚 3 行（`SCROLL_STEP`），偏移夹在 `0 .. maxScrollOffset` 内，立即用缓存记录重绘，不读存储也不调用 tmux。点击命中按可见（视口相对）行号匹配。
+- 左键点击 `Subagents … ▾/▸` 标题行会在折叠/展开之间切换该 agent 的子代理区并立即从缓存记录重绘（绕过 100 毫秒的绘制节流）；绝不执行 `select-window` 或 `select-pane`。
 - `  … +<k> more` 溢出处理行没有命中区，不可点击。
 - 命中区属于另一个 tmux server、没有 `paneId`，或记录没有 tmux 位置时，点击被忽略（没有 `tmux` 的记录根本不会产生命中区）。
 - 折叠状态只存在于 `watch` 进程内存中，按 agent id（`sessionId`，否则 `String(pid)`）索引；重启面板或 `--once` 会把所有区块恢复为展开。
@@ -108,7 +109,7 @@ Pi agents · 2 · 1 running
 ```
 Usage:
   sidebar-cli.ts watch [--store DIR] [--interval-ms MS] [--exit-when-empty SECONDS]
-                       [--all-sessions|--session] [--cols N] [--no-mouse]
+                       [--all-sessions|--session] [--cols N] [--rows N] [--no-mouse]
                        [--color|--no-color] [--once]
   sidebar-cli.ts ensure [--store DIR] [--width N] [--all-sessions|--session]
                         [--exit-when-empty SECONDS]
@@ -124,9 +125,9 @@ Usage:
                             [--all-sessions|--session] [--exit-when-empty SECONDS]
 ```
 
-默认值：`--interval-ms 1000`（最小 50）、`--width 34`（限制在 4–500）、`--cols 0`（0 表示从面板解析）、`--exit-when-empty 0`（永不退出）、`--all-sessions`（否则 `--session`）、`--all-windows`（否则 `--current-session`）、鼠标开启。`--all-windows|--current-session` 与 `--all-sessions|--session` 是两个独立的组，每组中命令行上最后一个标志生效。`--interval-ms`、`--width`、`--cols` 会被截断为整数并夹到范围内（分别为 ≥ 50、4–500、0–500）。`--exit-when-empty` 只夹到 0 … `Number.MAX_SAFE_INTEGER`，**不**截断，因此 `parseArgs` 接受小数秒，`watch` 直接按 `秒 * 1000` 使用；而为 `ensure-all` / `reload-all` 构造的守护进程命令在转发前会用 `Math.trunc` 截断它。任何数值参数给了非数值都属于解析错误。
+默认值：`--interval-ms 1000`（最小 50）、`--width 34`（限制在 4–500）、`--cols 0`（0 表示从面板解析）、`--rows 0`（0 表示在 `watch` 循环里解析面板的 `#{pane_height}`；`--once` 只有显式给出 `--rows` 才裁剪，从不查询面板高度）、`--exit-when-empty 0`（永不退出）、`--all-sessions`（否则 `--session`）、`--all-windows`（否则 `--current-session`）、鼠标开启。`--all-windows|--current-session` 与 `--all-sessions|--session` 是两个独立的组，每组中命令行上最后一个标志生效。`--interval-ms`、`--width`、`--cols`、`--rows` 会被截断为整数并夹到范围内（分别为 ≥ 50、4–500、0–500、0–500）。`--exit-when-empty` 只夹到 0 … `Number.MAX_SAFE_INTEGER`，**不**截断，因此 `parseArgs` 接受小数秒，`watch` 直接按 `秒 * 1000` 使用；而为 `ensure-all` / `reload-all` 构造的守护进程命令在转发前会用 `Math.trunc` 截断它。任何数值参数给了非数值都属于解析错误。
 
-- `watch` —— 面板渲染器。开始时解析一次渲染宽度（`--cols` 大于 0 时用它，否则用 `$TMUX_PANE` 的 tmux `#{pane_width}`，否则 80，上限 500）、解析一次侧边栏所在 tmux 窗口，并在 `--session` 时解析所在 tmux session 的面板集合。颜色模式下每帧重新解析该窗口的活动面板，使高亮卡片跟随面板焦点。存储变化、每个 `--interval-ms` tick 以及 `SIGWINCH` 都会重绘，最快每 200 毫秒一次。`--once` 打印一帧后退出 0，不处理鼠标。带 `--exit-when-empty N`（`N > 0`）时，在存储列出零条记录持续 N 秒后退出 0。
+- `watch` —— 面板渲染器。开始时解析一次渲染宽度（`--cols` 大于 0 时用它，否则用 `$TMUX_PANE` 的 tmux `#{pane_width}`，否则 80，上限 500）、解析一次侧边栏所在 tmux 窗口、解析视口高度（`--rows` 大于 0 时用它，否则用 `$TMUX_PANE` 的 tmux `#{pane_height}`，否则不限）并会在 `SIGWINCH` 时重新解析，以及（带 `--session` 时）所在 tmux session 的面板集合。存储变化、每个 `--interval-ms` tick、`SIGWINCH` 都会重绘；当有 spinner 可见（`animating`：存在 `gen` agent 或 running/queued 子代理）时，还会每 `SPINNER_INTERVAL_MS`（100 毫秒）重绘一次以推进 spinner，最快每 100 毫秒一次（`MIN_DRAW_GAP_MS`）。数据刷新（tick、存储变化、resize）会重新读取存储，并在颜色模式下重新解析侧边栏所在窗口的活动面板，使高亮卡片跟随面板焦点；spinner、滚动与折叠重绘复用缓存记录与缓存的活动面板，不读存储也不调用 tmux。`--once` 打印一帧（只有显式给 `--rows` 才裁剪）后退出 0，不处理鼠标。带 `--exit-when-empty N`（`N > 0`）时，在存储列出零条记录持续 N 秒后退出 0。
 - `ensure` / `toggle` —— 需要 `$TMUX` 与 `$TMUX_PANE`；否则把 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 打印到 stderr 并退出 0。两者都用 `display-message #{window_id}` 解析当前窗口并读取其面板；`ensure` 复用已有的 `@pi_sidebar=1` 面板，否则切出一个左侧面板 `-hbf -l <width> -d -P -F '#{pane_id}' -c <cwd> <watch command>` 并标记为 `@pi_sidebar=1`；`toggle` 则杀掉已有的标记面板，没有时创建一个。
 - `ensure-all` —— 按 tmux server 唯一的守护进程（前台运行直到被中断）。带 `--current-session` 且没有 `$TMUX_PANE` 时打印 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 并退出 0，且不获取锁。否则取得锁后循环：列出目标窗口（`--all-windows` = `tmux list-windows -a`，`--current-session` = `tmux list-windows -t "$TMUX_PANE"`），跳过已有 `@pi_sidebar=1` 面板的窗口，对剩下的每个窗口用同一条 `watch` 命令切出一个左侧面板（守护进程创建的面板总是带 `--color`），然后睡完本 tick 剩余的时间。面板列表为空的窗口会被跳过 —— 读取失败绝不导致重复切分。当 tmux 无法再列出目标窗口时退出 0，或者带 `--exit-when-empty N`（N > 0）且在存储里连续 N 秒没有活跃记录后退出；计时从第一次看到零条记录开始，一旦看到任何记录就重置。正常退出、SIGINT 与 SIGTERM 都会释放锁。
 - `close-all --store DIR` —— 停止本 tmux server 的守护进程（向锁文件中的 pid 发 SIGTERM，每 20 毫秒轮询最多 500 毫秒，再删除锁文件），然后执行 `tmux list-panes -a -F '#{pane_id}\t#{@pi_sidebar}'`，对每一行标记为 `@pi_sidebar=1` 的执行 `tmux kill-pane -t <pane_id>`。未标记的面板永不被触碰，但该操作是全 server 范围的：其他 tmux session 中的侧边栏面板也会被杀。`list-panes` 或 `kill-pane` 失败会被跳过；不向 stdout/stderr 写任何内容，退出 0。
