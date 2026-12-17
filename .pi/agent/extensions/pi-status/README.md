@@ -4,7 +4,7 @@ Publishes each pi process's `idle` / `gen` / `done` state to a shared runtime st
 
 - tmux sink aggregates all live records for the same tmux server + window and writes `@pi_t`.
 - statusline sink publishes this process's state via `ctx.ui.setStatus("pi-status", state)`.
-- sidebar: a left tmux pane running `sidebar-cli.ts watch` renders a project → agent → subagent hierarchy with a token / context-percent / duration detail line per row, clipped to the pane width; clicking a row jumps to that agent's tmux window and pane. With `tmux.sidebar.allWindows` (default) a per-server `ensure-all` daemon keeps a sidebar pane in every tmux window on the server (subject to `allSessions` scope), not just the window where pi runs.
+- sidebar: a left tmux pane running `sidebar-cli.ts watch` draws one card per agent showing that agent's own pi-statusline footer, with a collapsible subagent section. Left-clicking a card jumps to that agent's tmux window and pane, left-clicking the `Subagents` header toggles the subagent section, and the card of the agent in the sidebar pane's own tmux window gets a gray background. With `tmux.sidebar.allWindows` (default) a per-server `ensure-all` daemon keeps a sidebar pane in every tmux window on the server (subject to `allSessions` scope), not just the window where pi runs.
 
 ## Usage
 
@@ -28,30 +28,82 @@ When `tmux.sidebar.enabled` is true (default), `session_start` inside tmux eithe
 - Session shutdown, `/pi-status off`, and deactivation never kill the pane.
 - The pane exits by itself after `exitWhenEmptySeconds` (default 600 s) with no live records; `0` means never exit. Closing the pane is always safe.
 
-Layout:
+### Card layout
 
 ```
 Pi agents · 2 · 1 running
 
 ▌ pi-status
-  - ● feature-auth Fix sidebar clipping
-    12.3k token (42%) · 2m
-    - ● explore scan store tests
-      3.1k token · 45s
-  - ○ main Idle session
-    8s
+|------------------------------------------------------|
+|  title  auto high                                    |
+|  ~/container/aigw  main                              |
+|  42M 135k 0 0 0% $0.000 25% 254k/1.0M                |
+|  0s(2m11s/2s) 5.7s 178.7tok/s                        |
+|------------------------------------------------------|
+| Subagents · 2 · 1 running                          ▾ |
+|   - ✓ explore scan tests · 3.1k tok · 45s            |
+| - ● worker login endpoint · 12.4k tok · 50s          |
+|------------------------------------------------------|
+
+|------------------------------------------------------|
+| - ○ main sess-222                                    |
+|   8s                                                 |
+|------------------------------------------------------|
 ```
 
-- Rows are grouped into one block per project name (`parseProjectName(worktree.root ?? cwd ?? "")`, `?` when empty): agents from the main repo and its linked worktrees share the block, each agent row labelled with its own branch/worktree; blocks are sorted by project name and nested as project → agent → subagent.
-- Agent row: `- <glyph> <branch-or-worktree> <title>` with `●` gen, `○` idle, `✓` done; `<label>` is `worktree.branch`, else `worktree.name`, else the project name of the cwd, else `-`; `<title>` is the session name, else the first 8 chars of `sessionId`.
-- Agent detail line: `<tokens> token (<pct>%) · <duration>`. The tokens segment comes from `usage.total`, the percent from `context.percent` (rounded); each piece is omitted together with its separator when the record has no `usage` / `context` — a record with neither shows only the duration.
-- Subagent rows are indented by depth (`- <glyph> <type> <description>`, glyphs running `●`, queued `○`, completed `✓`, steered `»`, aborted/stopped `■`, error/failed `✗`, other `·`) with a detail line `<tokens> token · <duration>` (no percent); at most 8 subagents per agent, followed by one `… +<k> more` line when more were dropped. Subagents come from `pi-subagents` events on the `pi.events` bus; without `pi-subagents` installed the agent rows still render.
-- Only lines wider than the render width are truncated to the width with a trailing `…` (render width: `--cols N`, else tmux `#{pane_width}`, else 80 columns); lines never wrap.
-- Color is on when stdout is a TTY in `watch` (or with `--color`), off for `--once` unless `--color`; `--no-color` forces it off. A record with neither `usage` nor `context` still renders — missing pieces are simply omitted. Context percent is yellow below 80 and red at 80+.
-- Click-to-jump: in `watch` with a TTY stdout, mouse reporting is enabled by default (`\x1b[?1000h\x1b[?1006h`; cursor hidden while running, restored plus `\x1b[?1000l\x1b[?1006l` on exit). Left-clicking an agent or subagent row (or its detail line, or its project header) runs `tmux select-window -t <window>` (when present) then `tmux select-pane -t <pane>` for that agent's tmux location; clicks on rows without a tmux location or from another tmux server are ignored. Requires `set -g mouse on` in tmux so clicks reach the pane; pass `--no-mouse` (or wire it into the pane command) to disable mouse handling.
-- Manual control: `node sidebar-cli.ts <command>` (`--help` prints the full usage).
-  - `watch|ensure|toggle` (pane creation/rendering): `[--store DIR] [--interval-ms MS] [--all-sessions|--session] [--cols N] [--no-mouse] [--color|--no-color] [--exit-when-empty SECONDS] [--once]` (`--width N` sets the pane width for `ensure`/`toggle`; `--cols N` sets the render width for `watch`).
-  - `ensure-all` (the per-server daemon, run in the foreground until interrupted): `node sidebar-cli.ts ensure-all [--store DIR] [--width N] [--all-sessions|--session] [--interval-ms MS] [--exit-when-empty SECONDS] [--all-windows|--current-session]`. `--all-windows` (default) targets every window on the tmux server (`tmux list-windows -a`); `--current-session` targets only the session containing `$TMUX_PANE` (`tmux list-windows -t "$TMUX_PANE"`) and, when `TMUX_PANE` is unset, prints `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` and exits 0 without taking the lock. `--all-sessions`/`--session` are forwarded to the `watch` panes it creates; in `ensure-all`, `--all-sessions`/`--all-windows` also select all windows and `--session` also selects the current session, and the last of these flags wins. Defaults: `--interval-ms 1000` (min 50), `--width 34` (clamped 4–500), `--exit-when-empty 0` (never exit).
+- Header: `Pi agents · <N>`, plus ` · <G> running` when any visible record is in state `gen`, followed by one blank line. With no records the whole render is `Pi agents · 0`, a blank line, `no active agents`.
+- Project blocks: records are grouped by project name `parseProjectName(worktree.root ?? cwd ?? "")` (`?` when empty); blocks are sorted by project name ascending and headed by `▌ <project>`. Inside a block agents are sorted by label ascending, then state priority `gen` < `done` < `idle`, then `updatedAt` descending, then `pid` ascending.
+- Card: each agent is a card of the render width `W` (`--cols N`, else the tmux `#{pane_width}`, else 80 columns; minimum 12) — a border line `|` + `W-2` dashes + `|`, one content line per card content line as `| ` + content fitted to `W-4` visible columns + ` |`, and the bottom border. Card content is `record.statusline.lines`; each line is clipped ANSI-aware to `W-4` with a trailing `…` and padded with spaces so the borders align (see "Cards: pi-statusline reuse"; the fallback in "Fallback card content" applies when there is no statusline data).
+- Cards and blocks are separated by one blank line, with no blank line after the last card.
+- Subagent section, rendered only when `record.subagents` is non-empty: a divider border, a toggle header content line `Subagents · <N>` (plus ` · <R> running` when `R` subagents are `queued`/`running`) with a right-aligned `▾` (expanded) or `▸` (collapsed), then the rows, then the card's bottom border. Rows are sorted by `startedAt` ascending then `id` ascending and rendered as `"  ".repeat(min(depth, 3) - 1) + "- <glyph> <type> <description>[ · <tokens> tok] · <duration>"`; glyphs are running `●`, queued `○`, completed `✓`, steered `»`, aborted/stopped `■`, error/failed `✗`, other `·`; the description is whitespace-collapsed (falls back to `type`); `running`/`queued` rows show `now - startedAt` and finished rows show `durationMs`. At most 8 rows (`maxSubagents`), followed by one `  … +<k> more` line when more were hidden.
+- The `*` marker for the current window is gone: `currentWindowId` is no longer drawn (`renderSidebarLines` still accepts it and still uses it to filter `allSessions: false` records).
+- Every returned line is at most `W` visible columns; clipping is ANSI-aware, keeps SGR sequences intact and terminates a clipped colored line with `\x1b[0m`. Lines never wrap.
+- Color is on when stdout is a TTY in `watch` (or with `--color`), off for `--once` unless `--color`; `--no-color` forces it off. With color off the output contains no escape bytes at all; with color on, the chrome uses the palette (bold blue project header, gray-blue borders, yellow toggle marker) and fallback lines are colored by state (gen cyan, done green, idle dim, tokens green, percent yellow/red at 80+).
+
+### Fallback card content
+
+When a record has no `statusline` (or `statusline.lines` is empty) the card shows two content lines instead:
+
+- `- <glyph> <label> <title>` — glyph `●` gen, `○` idle, `✓` done; `<label>` is `worktree.branch`, else `worktree.name`, else the project name of `cwd`, else `-`; `<title>` is the session name, else the first 8 chars of `sessionId`, else `-`.
+- `  <tokens> token (<pct>%) · <duration>` — tokens from `usage.total`, percent from `context.percent` (rounded), duration `now - updatedAt` clamped to `0s`. A missing `usage` (or non-finite total) drops the tokens part, a missing `context` drops `(<pct>%)`, and with neither only the duration remains. Durations read `45s` / `2m` / `1h30m`, tokens `950` / `12.3k` / `1.2M` (a trailing `.0` is dropped, so `1000000` reads `1M`); the percent is yellow below 80 and red at 80+ in color mode.
+
+The fallback also applies when pi-statusline is not installed, has no live footer context (headless/print session), replies `{ error }`, times out, or returns no lines. Subagents still come from `pi-subagents` events on the `pi.events` bus, independent of the card content.
+
+### Focused card
+
+The card of the agent whose `tmux.windowId` equals the sidebar pane's own tmux window is drawn with a gray background `\x1b[48;2;54;58;79m` across every line of that card (borders, content lines, divider, subagent rows). `watch` resolves its own window once at start with `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'` and passes it as `hostWindowId`.
+
+- The background is only emitted in color mode (`--color`, or TTY stdout in `watch`); with color off the renderer emits no escape bytes at all — statusline ANSI is stripped too.
+- The background is re-applied right after every inner `\x1b[0m` and reset at the end of the line; every card line is exactly `W` visible columns so the highlight spans the card and its borders.
+- Records without `tmux` and records in other windows are never focused; several agents in the same tmux window are all focused.
+- The sidebar does not use pi-focus dimming: cards always render in `focused` mode (pi-statusline renders `variant: "sidebar"` with focus forced to `focused`) and the gray background is the focus indicator.
+
+### Clicks: jump and collapse toggle
+
+- Mouse reporting in `watch` with a TTY stdout is unchanged: `\x1b[?1000h\x1b[?1006h` on start, cursor hidden while running, restored plus `\x1b[?1000l\x1b[?1006l` on exit. tmux needs `set -g mouse on` so clicks reach the pane; `--no-mouse` disables mouse handling; `--once` prints a single plain frame and never handles clicks.
+- Left-clicking any card line — border, content line, divider, subagent row — or the project header (which jumps to the first agent of that block) runs `tmux select-window -t <window>` (when the agent has a window) then `tmux select-pane -t <pane>`.
+- Left-clicking the `Subagents … ▾/▸` toggle header row flips that agent's subagent section between collapsed and expanded and redraws immediately; it never runs `select-window` or `select-pane`.
+- The `  … +<k> more` overflow row is not clickable.
+- Clicks are ignored when the hit belongs to another tmux server, the record has no tmux location, or the hit has no `paneId`.
+- Collapsed state lives in the `watch` process's memory only, keyed by agent id (`sessionId`, else `String(pid)`): restarting the pane or `--once` resets every section to expanded.
+
+### Cards: pi-statusline reuse
+
+A card shows the agent's own pi-statusline footer: `pi-status` asks the pi-statusline extension in that agent's process how it would render its footer for the sidebar, and boxes those lines.
+
+- Config resolution for the sidebar variant: 1. `~/.pi/agent/pi-statusline.json`, 2. `pi-statusline/config.json`, 3. `<cwd>/.pi/pi-statusline.json` (trusted projects only), 4. `~/.pi/agent/pi-statusline-sidebar.json` (sidebar cards only), 5. `<cwd>/.pi/pi-statusline-sidebar.json` (trusted projects only, sidebar cards only). The layers deep-merge over pi-statusline's built-in defaults, so with neither `-sidebar.json` file present a card shows exactly what that agent's footer shows.
+- `pi-statusline-sidebar.json` files are optional user files (nothing is added to pi-statusline's `config.example.json`). They are re-read on every sidebar render, so an edit shows up on the next refresh (within about a second) with no `/statusline reload` — the agent's own terminal footer still needs `/statusline reload`.
+- Refresh flow: on activation, after every state publish, and once every 1000 ms while active, `pi-status` emits `pi-statusline:render` with `{ requestId, width: Math.max(8, trunc(tmux.sidebar.width) - 4), variant: "sidebar" }` and listens once on `pi-statusline:render:reply:<requestId>` with a 500 ms timeout. A `{ lines }` reply (non-empty array of single-line strings) is written with `store.publishStatusline` only when the width or lines differ from the last published snapshot; identical lines cause no rewrite.
+- `{ error }`, a timeout, or a reply without usable lines is dropped silently. A state publish clears `statusline` first, so a failure right after one leaves the record without `statusline` (fallback layout); a failed periodic refresh keeps the last good snapshot until the next publish. Deactivation stops the timer, finishes pending reply listeners, and clears the dedupe cache.
+- Lines are stored verbatim, including truecolor ANSI, and the card strips ANSI when its color mode is off. `publish()` overwrites the record without `statusline`, so each state publish immediately requests a fresh render.
+- Only interactive TUI sessions (`hasUI && mode === "tui"`) request renders; non-TUI sessions never write `statusline`.
+
+### Manual control: sidebar-cli.ts
+
+`node sidebar-cli.ts <command>` (`--help` prints the full usage).
+
+- `watch|ensure|toggle` (pane creation/rendering): `[--store DIR] [--interval-ms MS] [--all-sessions|--session] [--cols N] [--no-mouse] [--color|--no-color] [--exit-when-empty SECONDS] [--once]` (`--width N` sets the pane width for `ensure`/`toggle`; `--cols N` sets the render width for `watch`).
+- `ensure-all` (the per-server daemon, run in the foreground until interrupted): `node sidebar-cli.ts ensure-all [--store DIR] [--width N] [--all-sessions|--session] [--interval-ms MS] [--exit-when-empty SECONDS] [--all-windows|--current-session]`. `--all-windows` (default) targets every window on the tmux server (`tmux list-windows -a`); `--current-session` targets only the session containing `$TMUX_PANE` (`tmux list-windows -t "$TMUX_PANE"`) and, when `TMUX_PANE` is unset, prints `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` and exits 0 without taking the lock. `--all-sessions`/`--session` are forwarded to the `watch` panes it creates; in `ensure-all`, `--all-sessions`/`--all-windows` also select all windows and `--session` also selects the current session, and the last of these flags wins. Defaults: `--interval-ms 1000` (min 50), `--width 34` (clamped 4–500), `--exit-when-empty 0` (never exit).
 
 ### Session scope: allSessions
 
@@ -82,9 +134,10 @@ Each process publishes `<pid>.json` with the required fields `version` (1), `pid
 - `worktree` — `{ root, name, branch?, linked }` from `detectWorktree(cwd)`; omitted outside a git repository.
 - `subagents` — array of `{ id, type, description, status, depth, parentAgentId?, workflowId?, startedAt, completedAt?, durationMs, tokens?, error? }` from `SubagentTracker.snapshot()`.
 - `usage` — `{ input, output, cacheRead, cacheWrite, cost, total }` token usage accumulated from the session branch's assistant messages (`total = input + output + cacheRead + cacheWrite`); omitted when `total === 0` and `cost === 0`.
-- `context` — `{ tokens, window, percent }` from `ctx.getContextUsage()`; `percent` is context used (yellow below 80, red at 80+ in the sidebar); omitted when the host does not report it.
+- `context` — `{ tokens, window, percent }` from `ctx.getContextUsage()`; `percent` is context used (yellow below 80, red at 80+ in fallback cards); omitted when the host does not report it.
+- `statusline` — `{ width, lines }` snapshot of this agent's own `variant: "sidebar"` pi-statusline render, which the sidebar card draws (added in v4); omitted until a reply arrives. `width` is the card content width the lines were rendered for and `lines` are stored verbatim (truecolor ANSI kept). It is written by `StatusStore.publishStatusline(snapshot | undefined)`, which patches only the `statusline` key of `<pid>.json` (leaving `state`, `updatedAt`, `sessionId` and the other fields untouched; `undefined` removes the key; a strict no-op when the record is missing, unreadable or invalid; atomic temp+rename write). `publish()` does not take `statusline` and overwrites the record without it — a fresh render is requested right after.
 
-Optional fields added in v2 are validated on read: `usage` fields and `context.tokens`/`percent` must be finite and ≥ 0 and `context.window` finite > 0; a record with malformed values is skipped, exactly as for other optional fields. The record is still `version: 1`, and older readers ignore fields they do not know.
+Optional fields added in v2 are validated on read: `usage` fields and `context.tokens`/`percent` must be finite and ≥ 0 and `context.window` finite > 0; a record with malformed values is skipped, exactly as for other optional fields. The v4 `statusline` field is validated the same way: it must be an object with a finite `width > 0` and `lines` an array of strings, otherwise the record is skipped. The record is still `version: 1`, and older readers ignore fields they do not know.
 
 ## Configuration
 

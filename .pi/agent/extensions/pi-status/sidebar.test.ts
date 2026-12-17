@@ -1,22 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatDuration, formatTokens, renderSidebar, renderSidebarLines } from "./sidebar.ts";
+import { formatDuration, formatTokens, renderSidebar, renderSidebarLines, charWidth, visibleWidth } from "./sidebar.ts";
 import type { SidebarHit, SidebarRenderOptions } from "./sidebar.ts";
 import type {
 	AgentUsage,
 	ContextUsage,
 	ProcessStatusRecord,
+	StatuslineSnapshot,
 	SubagentSnapshot,
 	TmuxLocation,
 	WorktreeInfo,
 } from "./store.ts";
 
 const NOW = 1_700_000_000_000;
+
 const TMUX: TmuxLocation = {
 	serverId: "/tmp/tmux-1000/default,1",
 	windowId: "@3",
 	paneId: "%5",
 };
+const TMUX_9: TmuxLocation = { ...TMUX, windowId: "@9", paneId: "%1" };
+const TMUX_P9: TmuxLocation = { ...TMUX, paneId: "%9" };
+const TMUX_OTHER_SERVER: TmuxLocation = {
+	serverId: "/tmp/tmux-1000/other,9",
+	windowId: "@1",
+	paneId: "%1",
+};
+const TMUX_102: TmuxLocation = { ...TMUX, windowId: "@9", paneId: "%1" };
 
 const RESET = "\x1b[0m";
 const DIM = "\x1b[2m";
@@ -29,7 +39,9 @@ const TITLE = "\x1b[38;2;194;202;245m";
 const TOKENS = "\x1b[38;2;158;206;106m";
 const PCT = "\x1b[38;2;224;175;104m";
 const PCT_HIGH = "\x1b[38;2;247;118;142m";
+const MARKER = "\x1b[38;2;224;175;104m";
 const SUB_TYPE = "\x1b[38;2;224;175;104m";
+const BG = "\x1b[48;2;54;58;79m";
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
@@ -37,8 +49,34 @@ function stripAnsi(line: string): string {
 	return line.replace(ANSI_RE, "");
 }
 
-function visibleWidth(line: string): number {
-	return Array.from(stripAnsi(line)).length;
+// Independent cell-width table for the characters used in this file. Deliberately
+// not derived from sidebar.ts.
+const CELL_WIDTHS = new Map<string, number>([
+	["…", 1], ["▌", 1], ["▾", 1], ["▸", 1], ["●", 1], ["○", 1], ["✓", 1], ["✗", 1],
+	["■", 1], ["»", 1], ["·", 1], ["█", 1], ["░", 1], ["─", 1], ["│", 1], ["┌", 1],
+	// wide (2 cells)
+	["时", 2], ["间", 2], ["选", 2], ["择", 2], ["器", 2], ["与", 2], ["日", 2],
+	["志", 2], ["表", 2], ["改", 2], ["造", 2], ["中", 2], ["文", 2], ["项", 2],
+	["目", 2], ["名", 2], ["称", 2], ["很", 2], ["长", 2], ["特", 2], ["性", 2],
+	["分", 2], ["支", 2], ["检", 2], ["查", 2], ["描", 2], ["述", 2],
+	["Ａ", 2], ["Ｂ", 2], ["￥", 2], ["한", 2], ["글", 2], ["😀", 2], ["🚀", 2],
+	["た", 2], ["く", 2], ["ん", 2], ["テ", 2], ["ス", 2], ["ト", 2],
+	// listed as 2 because they only appear followed by VS16 in this file
+	["❤", 2], ["☀", 2],
+	// zero width
+	["\uFE0F", 0], ["\uFE0E", 0], ["\u0301", 0], ["\u0308", 0], ["\u200B", 0],
+	["\u200D", 0], ["\u200F", 0], ["\uFEFF", 0], ["\u3099", 0], ["\u302A", 0],
+	// Nerd Font / BMP private use
+	["\uF410", 1], ["\uE0B0", 1], ["\uF015", 1],
+]);
+
+function cellWidth(line: string): number {
+	let total = 0;
+	for (const ch of stripAnsi(line)) {
+		const known = CELL_WIDTHS.get(ch);
+		total += known === undefined ? 1 : known;
+	}
+	return total;
 }
 
 function makeRecord(overrides: Partial<ProcessStatusRecord> = {}): ProcessStatusRecord {
@@ -67,153 +105,133 @@ function makeSubagent(overrides: Partial<SubagentSnapshot> = {}): SubagentSnapsh
 
 function makeWorktree(overrides: Partial<WorktreeInfo> = {}): WorktreeInfo {
 	return {
-		root: "/work/repo__worktrees/fix-sidebar",
-		name: "fix-sidebar",
-		branch: "feat/sidebar",
+		root: "/work/repo__worktrees/fix",
+		name: "fix",
+		branch: "feat/x",
 		linked: true,
 		...overrides,
 	};
 }
 
 function makeUsage(overrides: Partial<AgentUsage> = {}): AgentUsage {
-	return {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		cost: 0,
-		total: 0,
-		...overrides,
-	};
+	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, total: 0, ...overrides };
 }
 
 function makeContext(overrides: Partial<ContextUsage> = {}): ContextUsage {
-	return {
-		tokens: 0,
-		window: 200_000,
-		percent: 0,
-		...overrides,
-	};
+	return { tokens: 0, window: 200_000, percent: 0, ...overrides };
+}
+
+function makeStatusline(lines: string[], width = 56): StatuslineSnapshot {
+	return { width, lines };
 }
 
 function single(record: ProcessStatusRecord, options: SidebarRenderOptions = {}): string[] {
 	return renderSidebarLines([record], { now: NOW, ...options }).lines;
 }
 
-function expectSingle(
-	record: ProcessStatusRecord,
-	options: SidebarRenderOptions,
-	expected: string[],
-): void {
-	assert.deepEqual(single(record, options), expected);
+/** Expected card border line of total width `width` (default 80). */
+function border(width = 80): string {
+	return `|${"-".repeat(width - 2)}|`;
 }
 
-function hit(row: number, tmux: TmuxLocation, agentId: string): SidebarHit {
-	return {
-		row,
-		paneId: tmux.paneId,
-		windowId: tmux.windowId,
-		serverId: tmux.serverId,
-		agentId,
-	};
+/** Expected card content line: "| " + content padded with spaces to width - 4 + " |". */
+function cardContent(text: string, width = 80): string {
+	const inner = width - 4;
+	const pad = Math.max(0, inner - cellWidth(text));
+	return `| ${text}${" ".repeat(pad)} |`;
 }
 
-const TMUX_102: TmuxLocation = { ...TMUX, windowId: "@9", paneId: "%1" };
-const TMUX_104: TmuxLocation = { ...TMUX, paneId: "%9" };
-const TMUX_201: TmuxLocation = { ...TMUX, windowId: "@9", paneId: "%2" };
+/** Expected toggle header content: label, right-aligned marker, padded to content width. */
+function toggleContent(label: string, marker: string, width = 80): string {
+	const gap = Math.max(1, width - 4 - cellWidth(label) - 1);
+	return `${label}${" ".repeat(gap)}${marker}`;
+}
 
-function richFixture(): ProcessStatusRecord[] {
-	const worktree = makeWorktree();
-	return [
-		// Group ? (neither worktree nor cwd), tmux-less
-		makeRecord({
-			pid: 301,
-			sessionId: "cafebabe00001111",
-			state: "done",
-			updatedAt: NOW - 1000,
-		}),
-		// Group fix-sidebar (worktree), unsorted on purpose
-		makeRecord({
-			pid: 101,
-			sessionId: "sess-a-1234567",
-			state: "gen",
-			updatedAt: NOW - 12_000,
-			title: "Refactoring sidebar",
-			tmux: TMUX,
-			worktree,
-			usage: makeUsage({ total: 12_300 }),
-			context: makeContext({ percent: 41.6 }),
-			subagents: [
-				makeSubagent({
-					id: "s1",
-					type: "explore",
-					description: "scan sidebar.ts",
-					status: "running",
-					startedAt: NOW - 20_000,
-					tokens: 12_300,
-				}),
-				makeSubagent({
-					id: "s2",
-					type: "general",
-					description: "write tests\nwith\ttabs",
-					status: "completed",
-					durationMs: 3_720_000,
-					startedAt: NOW - 18_000,
-				}),
-				makeSubagent({
-					id: "s3",
-					type: "supercalifragilistic",
-					description: "a".repeat(50),
-					status: "weird",
-					durationMs: 60_000,
-					tokens: 812,
-					startedAt: NOW - 15_000,
-				}),
-				makeSubagent({
-					id: "s4",
-					type: "plan",
-					description: "queued task",
-					status: "queued",
-					startedAt: NOW - 3000,
-				}),
-			],
-		}),
-		makeRecord({
-			pid: 102,
-			sessionId: "sess-b-9999999",
-			state: "gen",
-			updatedAt: NOW - 5000,
-			tmux: TMUX_102,
-			worktree,
-		}),
-		makeRecord({
-			pid: 103,
-			sessionId: "sess-c-1234567",
-			state: "done",
-			updatedAt: NOW - 180_000,
-			title: "Done task",
-			worktree,
-		}),
-		makeRecord({
-			pid: 104,
-			sessionId: "sess-d-1234567",
-			state: "idle",
-			updatedAt: NOW - 3_720_000,
-			title: "Idle one",
-			tmux: TMUX_104,
-			worktree,
-		}),
-		// Group project-alpha (cwd only)
-		makeRecord({
-			pid: 201,
-			sessionId: "sess-e-1234567",
-			state: "idle",
-			updatedAt: NOW - 60_000,
-			title: "Alpha idle",
-			cwd: "/home/sang/project-alpha",
-			tmux: TMUX_201,
-		}),
-	];
+/**
+ * Extract the card content lines per card, with border lines replaced by
+ * "<border>" and trailing padding trimmed. Border lines stay in place so the
+ * subagent section shape is asserted too.
+ */
+function cardContents(lines: string[]): string[][] {
+	const cards: string[][] = [];
+	let current: string[] | null = null;
+	for (const line of lines) {
+		const plain = stripAnsi(line);
+		if (plain.startsWith("| ")) {
+			if (current === null) current = [];
+			current.push(plain.slice(2, -2).trimEnd());
+			continue;
+		}
+		if (plain.startsWith("|-")) {
+			if (current === null) current = [];
+			current.push("<border>");
+			continue;
+		}
+		if (current !== null) {
+			cards.push(current);
+			current = null;
+		}
+	}
+	if (current !== null) cards.push(current);
+	return cards;
+}
+
+function hit(row: number, kind: "jump" | "toggle", agentId: string, tmux?: TmuxLocation): SidebarHit {
+	if (tmux === undefined) return { row, kind, agentId };
+	return { row, kind, agentId, paneId: tmux.paneId, windowId: tmux.windowId, serverId: tmux.serverId };
+}
+
+/** Agent with usage + context and two subagents (input order deliberately unsorted). */
+function fullRecord(overrides: Partial<ProcessStatusRecord> = {}): ProcessStatusRecord {
+	return makeRecord({
+		pid: 1,
+		sessionId: "gen-1",
+		state: "gen",
+		updatedAt: NOW - 1000,
+		title: "Work",
+		tmux: TMUX,
+		worktree: makeWorktree(),
+		usage: makeUsage({ total: 12_300 }),
+		context: makeContext({ percent: 42 }),
+		subagents: [
+			makeSubagent({
+				id: "s2",
+				type: "general",
+				description: "done task",
+				status: "completed",
+				depth: 1,
+				startedAt: NOW - 18_000,
+				durationMs: 3_720_000,
+			}),
+			makeSubagent({
+				id: "s1",
+				type: "explore",
+				description: "scan sidebar.ts",
+				status: "running",
+				depth: 1,
+				startedAt: NOW - 20_000,
+				durationMs: 0,
+				tokens: 12_300,
+			}),
+		],
+		...overrides,
+	});
+}
+
+const STATUS_LINES = ["  o11y 时间选择器与日志表改造", "~/container/aigw", "42M 135k 0%  [██░░] 25%"];
+
+function statuslineRecord(overrides: Partial<ProcessStatusRecord> = {}): ProcessStatusRecord {
+	return makeRecord({
+		pid: 1,
+		sessionId: "sess-a-1234567",
+		state: "gen",
+		updatedAt: NOW - 1000,
+		title: "ignored title",
+		tmux: TMUX,
+		cwd: "/home/sang/moore",
+		statusline: makeStatusline(STATUS_LINES),
+		...overrides,
+	});
 }
 
 // ---------------------------------------------------------------------------
@@ -284,638 +302,251 @@ test("empty layout answers the same for every empty filter combination", () => {
 		currentWindowId: "@9",
 	});
 	assert.deepEqual(byWindow.lines, empty);
+	assert.deepEqual(byWindow.hits, []);
+});
+
+test("serverId filter keeps matching records and drops tmux-less ones", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "keep-1", tmux: TMUX, statusline: makeStatusline(["one"]) }),
+		makeRecord({
+			pid: 2,
+			sessionId: "drop-2",
+			tmux: TMUX_OTHER_SERVER,
+			statusline: makeStatusline(["two"]),
+		}),
+		makeRecord({ pid: 3, sessionId: "keep-3", tmux: TMUX, statusline: makeStatusline(["three"]) }),
+		makeRecord({ pid: 4, sessionId: "drop-4", statusline: makeStatusline(["four"]) }),
+	];
+	const result = renderSidebarLines(records, { now: NOW, serverId: TMUX.serverId });
+	assert.equal(result.lines[0], "Pi agents · 2");
+	const joined = result.lines.join("\n");
+	assert.ok(joined.includes("one"));
+	assert.ok(joined.includes("three"));
+	assert.ok(!joined.includes("two"));
+	assert.ok(!joined.includes("four"));
+	assert.equal(cardContents(result.lines).length, 2);
+});
+
+test("allSessions: false keeps only records whose tmux.windowId is currentWindowId", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "here", tmux: TMUX, statusline: makeStatusline(["here"]) }),
+		makeRecord({ pid: 2, sessionId: "other", tmux: TMUX_9, statusline: makeStatusline(["other"]) }),
+		makeRecord({ pid: 3, sessionId: "notmux", statusline: makeStatusline(["notmux"]) }),
+	];
+	const filtered = renderSidebar(records, {
+		now: NOW,
+		allSessions: false,
+		currentWindowId: "@3",
+	});
+	assert.equal(filtered[0], "Pi agents · 1");
+	assert.ok(filtered.join("\n").includes("here"));
+	assert.ok(!filtered.join("\n").includes("other"));
+	assert.ok(!filtered.join("\n").includes("notmux"));
+
+	const all = renderSidebar(records, { now: NOW });
+	assert.equal(all[0], "Pi agents · 3");
 });
 
 // ---------------------------------------------------------------------------
 // 3. header line
 // ---------------------------------------------------------------------------
 
-test("header counts records and running gen agents; line 1 is blank", () => {
+test("header counts records and gen agents; line 1 is blank; header stays uncolored", () => {
 	const idleOnly = [
-		makeRecord({ pid: 1, state: "idle", updatedAt: NOW - 1000 }),
-		makeRecord({ pid: 2, state: "done", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 1, sessionId: "a", state: "idle", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 2, sessionId: "b", state: "done", updatedAt: NOW - 1000 }),
 	];
 	const idleResult = renderSidebarLines(idleOnly, { now: NOW });
 	assert.equal(idleResult.lines[0], "Pi agents · 2");
 	assert.equal(idleResult.lines[1], "");
 
 	const mixed = [
-		makeRecord({ pid: 1, state: "gen", updatedAt: NOW - 1000 }),
-		makeRecord({ pid: 2, state: "idle", updatedAt: NOW - 1000 }),
-		makeRecord({ pid: 3, state: "done", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 1, sessionId: "a", state: "gen", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 2, sessionId: "b", state: "idle", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 3, sessionId: "c", state: "done", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 4, sessionId: "d", state: "gen", updatedAt: NOW - 1000 }),
 	];
-	const mixedResult = renderSidebarLines(mixed, { now: NOW });
-	assert.equal(mixedResult.lines[0], "Pi agents · 3 · 1 running");
-	assert.equal(mixedResult.lines[1], "");
+	const plain = renderSidebarLines(mixed, { now: NOW });
+	assert.equal(plain.lines[0], "Pi agents · 4 · 2 running");
+	assert.equal(plain.lines[1], "");
+
+	const colored = renderSidebarLines(mixed, { now: NOW, color: true });
+	assert.equal(colored.lines[0], "Pi agents · 4 · 2 running");
+	assert.equal(colored.lines[1], "");
 });
 
 // ---------------------------------------------------------------------------
-// 4. golden full render (plain)
+// 4. card from record.statusline.lines — plain golden
 // ---------------------------------------------------------------------------
 
-const RICH_GOLDEN: string[] = [
-	"Pi agents · 6 · 2 running",
-	"",
-	"▌ ?",
-	"  - ✓ - cafebabe",
-	"    1s",
-	"",
-	"▌ project-alpha",
-	"  - ○ project-alpha Alpha idle",
-	"    1m",
-	"",
-	"▌ repo",
-	"  - ● feat/sidebar sess-b-9",
-	"    5s",
-	"  - ● feat/sidebar Refactoring sidebar",
-	"    12.3k token (42%) · 12s",
-	"    - ● explore scan sidebar.ts",
-	"      12.3k token · 20s",
-	"    - ✓ general write tests with tabs",
-	"      1h2m",
-	`    - · supercalifragilistic ${"a".repeat(50)}`,
-	"      812 token · 1m",
-	"    - ○ plan queued task",
-	"      3s",
-	"  - ✓ feat/sidebar Done task",
-	"    3m",
-	"  - ○ feat/sidebar Idle one",
-	"    1h2m",
-];
-
-test("golden render matches the project → agent → subagent layout exactly", () => {
-	const result = renderSidebarLines(richFixture(), { now: NOW });
-	assert.deepEqual(result.lines, RICH_GOLDEN);
-	assert.equal(result.lines.length, 27);
-	assert.ok(!result.lines.some((line) => line.endsWith(" ")));
-	assert.ok(!result.lines.join("\n").includes("\x1b"));
-});
-
-test("golden hits map covers project, agent, and subagent rows exactly", () => {
-	const result = renderSidebarLines(richFixture(), { now: NOW });
-	assert.deepEqual(result.hits, [
-		hit(6, TMUX_201, "sess-e-1234567"),
-		hit(7, TMUX_201, "sess-e-1234567"),
-		hit(8, TMUX_201, "sess-e-1234567"),
-		hit(10, TMUX_102, "sess-b-9999999"),
-		hit(11, TMUX_102, "sess-b-9999999"),
-		hit(12, TMUX_102, "sess-b-9999999"),
-		hit(13, TMUX, "sess-a-1234567"),
-		hit(14, TMUX, "sess-a-1234567"),
-		hit(15, TMUX, "sess-a-1234567"),
-		hit(16, TMUX, "sess-a-1234567"),
-		hit(17, TMUX, "sess-a-1234567"),
-		hit(18, TMUX, "sess-a-1234567"),
-		hit(19, TMUX, "sess-a-1234567"),
-		hit(20, TMUX, "sess-a-1234567"),
-		hit(21, TMUX, "sess-a-1234567"),
-		hit(22, TMUX, "sess-a-1234567"),
-		hit(25, TMUX_104, "sess-d-1234567"),
-		hit(26, TMUX_104, "sess-d-1234567"),
-	]);
-});
-
-// ---------------------------------------------------------------------------
-// 5. golden colored render
-// ---------------------------------------------------------------------------
-
-test("golden color render uses the exact Tokyo Night 24-bit palette", () => {
-	const records = [
-		makeRecord({
-			pid: 1,
-			sessionId: "gen-1",
-			state: "gen",
-			updatedAt: NOW - 1000,
-			title: "Work",
-			tmux: TMUX,
-			worktree: makeWorktree({
-				root: "/work/repo__worktrees/fix",
-				name: "fix",
-				branch: "feat/x",
-			}),
-			usage: makeUsage({ total: 12_300 }),
-			context: makeContext({ percent: 42 }),
-			subagents: [
-				makeSubagent({
-					id: "s1",
-					type: "explore",
-					description: "scan",
-					status: "running",
-					depth: 1,
-					startedAt: NOW - 20_000,
-					tokens: 12_300,
-				}),
-				makeSubagent({
-					id: "s2",
-					type: "general",
-					description: "done task",
-					status: "completed",
-					depth: 1,
-					startedAt: NOW - 18_000,
-					durationMs: 3_720_000,
-				}),
-			],
-		}),
-	];
-	const result = renderSidebarLines(records, { now: NOW, color: true });
+test("golden plain card renders statusline lines inside a bordered card", () => {
+	const result = renderSidebarLines([statuslineRecord()], { now: NOW, width: 44 });
 	assert.deepEqual(result.lines, [
 		"Pi agents · 1 · 1 running",
 		"",
-		`${PROJECT}▌ repo${RESET}`,
-		`  ${COMMENT}- ${RESET}${GEN}●${RESET} ${LABEL}feat/x${RESET} ${TITLE}Work${RESET}`,
-		`    ${TOKENS}12.3k token${RESET} ${PCT}(42%)${RESET}${COMMENT} · 1s${RESET}`,
-		`    ${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${DIM}scan${RESET}`,
-		`      ${TOKENS}12.3k token${RESET}${COMMENT} · 20s${RESET}`,
-		`    ${COMMENT}- ${RESET}${DONE}✓${RESET} ${SUB_TYPE}general${RESET} ${DIM}done task${RESET}`,
-		`      ${COMMENT}1h2m${RESET}`,
+		"▌ moore",
+		border(44),
+		cardContent(STATUS_LINES[0], 44),
+		cardContent(STATUS_LINES[1], 44),
+		cardContent(STATUS_LINES[2], 44),
+		border(44),
+	]);
+	for (const line of result.lines) {
+		assert.ok(cellWidth(line) <= 44, `line too wide: ${JSON.stringify(line)}`);
+	}
+	for (let row = 3; row <= 7; row += 1) {
+		assert.equal(cellWidth(result.lines[row]), 44, `card row ${row} must be exactly W`);
+	}
+	assert.ok(result.lines[4].startsWith("| "));
+	assert.ok(result.lines[4].endsWith(" |"));
+	assert.ok(!result.lines.join("\n").includes("\x1b"));
+});
+
+test("golden plain hits cover project header and every card row", () => {
+	const result = renderSidebarLines([statuslineRecord()], { now: NOW, width: 44 });
+	assert.deepEqual(result.hits, [
+		hit(2, "jump", "sess-a-1234567", TMUX),
+		hit(3, "jump", "sess-a-1234567", TMUX),
+		hit(4, "jump", "sess-a-1234567", TMUX),
+		hit(5, "jump", "sess-a-1234567", TMUX),
+		hit(6, "jump", "sess-a-1234567", TMUX),
+		hit(7, "jump", "sess-a-1234567", TMUX),
 	]);
 });
 
-test("color render colors idle dim, comment duration, and pct yellow vs red", () => {
-	const idle = makeRecord({
-		pid: 2,
-		sessionId: "idle-2",
-		state: "idle",
+test("statusline.width is ignored and every recorded line is fitted to C", () => {
+	const narrow = statuslineRecord({ statusline: makeStatusline(STATUS_LINES, 10) });
+	const wide = statuslineRecord({ statusline: makeStatusline(STATUS_LINES, 999) });
+	assert.deepEqual(single(narrow, { width: 44 }), single(wide, { width: 44 }));
+	assert.deepEqual(single(narrow, { width: 44 }), single(statuslineRecord(), { width: 44 }));
+});
+
+test("an empty statusline.lines array falls back to the v2 content lines", () => {
+	const record = statuslineRecord({
+		statusline: makeStatusline([]),
+		title: "Fallback",
+		usage: makeUsage({ total: 0 }),
 		updatedAt: NOW,
-		title: "Idle",
-		cwd: "/home/sang/project-alpha",
 	});
-	assert.deepEqual(single(idle, { color: true }), [
+	assert.deepEqual(cardContents(single(record, { width: 44 })), [
+		["<border>", "- ● moore Fallback", "  0 token · 0s", "<border>"],
+	]);
+});
+
+// ---------------------------------------------------------------------------
+// 5. colored statusline card / color:false stripping
+// ---------------------------------------------------------------------------
+
+test("golden colored statusline card preserves statusline ANSI and colors chrome", () => {
+	const record = statuslineRecord({
+		sessionId: "sess-a",
+		state: "idle",
+		statusline: makeStatusline([`${GEN}  o11y${RESET}`, `${LABEL}~/container/aigw${RESET} plain`]),
+	});
+	const result = renderSidebarLines([record], { now: NOW, width: 44, color: true });
+	assert.deepEqual(result.lines, [
 		"Pi agents · 1",
 		"",
-		`${PROJECT}▌ project-alpha${RESET}`,
-		`  ${COMMENT}- ${RESET}${DIM}○${RESET} ${LABEL}project-alpha${RESET} ${TITLE}Idle${RESET}`,
-		`    ${COMMENT}0s${RESET}`,
+		`${PROJECT}▌ moore${RESET}`,
+		`${COMMENT}${border(44)}${RESET}`,
+		cardContent(`${GEN}  o11y${RESET}`, 44),
+		cardContent(`${LABEL}~/container/aigw${RESET} plain`, 44),
+		`${COMMENT}${border(44)}${RESET}`,
 	]);
-
-	const yellow = makeRecord({
-		pid: 3,
-		state: "gen",
-		updatedAt: NOW,
-		title: "Yellow",
-		usage: makeUsage({ total: 1000 }),
-		context: makeContext({ percent: 79.4 }),
-	});
-	assert.equal(
-		single(yellow, { color: true })[4],
-		`    ${TOKENS}1k token${RESET} ${PCT}(79%)${RESET}${COMMENT} · 0s${RESET}`,
-	);
-
-	const red = makeRecord({
-		pid: 4,
-		state: "gen",
-		updatedAt: NOW,
-		title: "Red",
-		usage: makeUsage({ total: 1000 }),
-		context: makeContext({ percent: 80 }),
-	});
-	assert.equal(
-		single(red, { color: true })[4],
-		`    ${TOKENS}1k token${RESET} ${PCT_HIGH}(80%)${RESET}${COMMENT} · 0s${RESET}`,
-	);
+	assert.ok(result.lines[4].includes(`${GEN}  o11y${RESET}`));
+	assert.ok(result.lines[5].includes(`${LABEL}~/container/aigw${RESET} plain`));
+	for (const line of result.lines) {
+		assert.ok(!stripAnsi(line).includes("\x1b"), `dangling escape in ${JSON.stringify(line)}`);
+		assert.ok(cellWidth(line) <= 44);
+	}
 });
 
-test("color render keeps header line 0 uncolored and every line balanced", () => {
-	const lines = renderSidebarLines(richFixture(), { now: NOW, color: true }).lines;
-	assert.equal(lines[0], "Pi agents · 6 · 2 running");
-	for (const line of lines) {
-		assert.ok(!stripAnsi(line).includes("\x1b"), `dangling escape in ${JSON.stringify(line)}`);
+test("color:false strips statusline ANSI and matches the colored visible text", () => {
+	const record = statuslineRecord({
+		sessionId: "sess-a",
+		statusline: makeStatusline([
+			`${GEN}  o11y${RESET}`,
+			`${LABEL}~/container/aigw${RESET} plain`,
+			`${PCT}42M${RESET} ${DONE}135k${RESET}`,
+		]),
+	});
+	for (const width of [12, 20, 44, 80]) {
+		const plain = renderSidebarLines([record], { now: NOW, width });
+		const colored = renderSidebarLines([record], { now: NOW, width, color: true });
+		assert.equal(plain.lines.length, colored.lines.length);
+		for (let row = 0; row < plain.lines.length; row += 1) {
+			assert.ok(!plain.lines[row].includes("\x1b"), `escape leaked: ${JSON.stringify(plain.lines[row])}`);
+			assert.equal(plain.lines[row], stripAnsi(colored.lines[row]), `row ${row} at width ${width}`);
+			assert.equal(cellWidth(plain.lines[row]), cellWidth(colored.lines[row]));
+		}
 	}
 });
 
 // ---------------------------------------------------------------------------
-// 6. project grouping / sorting
+// 6. fallback card golden + omission / rounding / colors
 // ---------------------------------------------------------------------------
 
-test("workmux roots share one project block", () => {
-	const records = [
-		makeRecord({ pid: 1, sessionId: "a", worktree: makeWorktree(), title: "one" }),
-		makeRecord({ pid: 2, sessionId: "b", worktree: makeWorktree(), title: "two" }),
-	];
-	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, [
-		"Pi agents · 2",
+test("golden plain fallback card renders header and detail content lines", () => {
+	const result = renderSidebarLines([fullRecord({ subagents: undefined })], { now: NOW });
+	assert.deepEqual(result.lines, [
+		"Pi agents · 1 · 1 running",
 		"",
 		"▌ repo",
-		"  - ○ feat/sidebar one",
-		"    0s",
-		"  - ○ feat/sidebar two",
-		"    0s",
+		border(),
+		cardContent("- ● feat/x Work"),
+		cardContent("  12.3k token (42%) · 1s"),
+		border(),
 	]);
 });
 
-test("same project name from two roots merges into one block", () => {
-	const records = [
-		makeRecord({
-			pid: 1,
-			sessionId: "a",
-			worktree: makeWorktree({ root: "/work/alpha", name: "alpha", branch: undefined }),
-			title: "work",
-		}),
-		makeRecord({
-			pid: 2,
-			sessionId: "b",
-			worktree: makeWorktree({ root: "/other/alpha", name: "alpha", branch: undefined }),
-			title: "other",
-		}),
-	];
-	// both roots resolve to project "alpha"; the full tie falls through to pid asc
-	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, [
-		"Pi agents · 2",
-		"",
-		"▌ alpha",
-		"  - ○ alpha work",
-		"    0s",
-		"  - ○ alpha other",
-		"    0s",
-	]);
-});
-
-test("missing root and cwd group under ? and cwd-only uses its basename", () => {
-	const records = [
-		makeRecord({ pid: 1, sessionId: "none", title: "none" }),
-		makeRecord({ pid: 2, sessionId: "empty", cwd: "", title: "empty" }),
-		makeRecord({ pid: 3, sessionId: "other", cwd: "/srv/other-app", title: "other" }),
-	];
-	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, [
-		"Pi agents · 3",
-		"",
-		"▌ ?",
-		"  - ○ - none",
-		"    0s",
-		"  - ○ - empty",
-		"    0s",
-		"",
-		"▌ other-app",
-		"  - ○ other-app other",
-		"    0s",
-	]);
-});
-
-test("root / keeps a non-empty project name", () => {
-	const lines = single(makeRecord({ worktree: makeWorktree({ root: "/", name: "", branch: undefined }), title: "t" }));
-	assert.equal(lines[2], "▌ /");
-});
-
-test("project name is clipped to the width limit", () => {
-	const record = makeRecord({
-		worktree: makeWorktree({ root: "/work/aaaaaaaaaaaaaaaaaaaaaaaaa", name: "aaaaaaaaaaaaaaaaaaaaaaaaa" }),
-		title: "t",
-	});
-	const lines = single(record, { width: 10 });
-	assert.equal(lines[2], "▌ aaaaaaa…");
-	assert.equal(visibleWidth(lines[2]), 10);
-});
-
-const MOORE_MAIN = makeWorktree({
-	root: "/home/sang/moore",
-	name: "moore",
-	branch: "main",
-	linked: false,
-});
-const MOORE_LINKED = makeWorktree({
-	root: "/home/sang/moore__worktrees/auth-flow",
-	name: "auth-flow",
-	branch: "feat/auth-flow",
-	linked: true,
-});
-const MOORE_DETACHED = makeWorktree({
-	root: "/home/sang/moore__worktrees/cleanup",
-	name: "cleanup",
-	branch: undefined,
-	linked: true,
-});
-
-test("main repo and linked worktrees of one project render under a single ▌ header", () => {
-	const records = [
-		makeRecord({
-			pid: 11,
-			sessionId: "main-1",
-			state: "gen",
-			updatedAt: NOW - 3000,
-			title: "Main work",
-			tmux: TMUX,
-			worktree: MOORE_MAIN,
-		}),
-		makeRecord({
-			pid: 12,
-			sessionId: "linked-1",
-			state: "gen",
-			updatedAt: NOW - 2000,
-			title: "Linked work",
-			tmux: TMUX_102,
-			worktree: MOORE_LINKED,
-		}),
-		makeRecord({
-			pid: 13,
-			sessionId: "no-branch",
-			state: "idle",
-			updatedAt: NOW - 1000,
-			title: "Detached",
-			tmux: TMUX_104,
-			worktree: MOORE_DETACHED,
-		}),
-	];
-	const result = renderSidebarLines(records, { now: NOW });
+test("golden colored fallback card uses the Tokyo Night palette", () => {
+	const result = renderSidebarLines([fullRecord({ subagents: undefined })], { now: NOW, color: true });
 	assert.deepEqual(result.lines, [
-		"Pi agents · 3 · 2 running",
+		"Pi agents · 1 · 1 running",
 		"",
-		"▌ moore",
-		"  - ○ cleanup Detached",
-		"    1s",
-		"  - ● feat/auth-flow Linked work",
-		"    2s",
-		"  - ● main Main work",
-		"    3s",
-	]);
-	assert.equal(result.lines.filter((line) => line.startsWith("▌")).length, 1);
-	assert.ok(!result.lines.slice(2).includes(""));
-	// the project header belongs to the first agent in the label-asc sorted order
-	assert.deepEqual(result.hits, [
-		hit(2, TMUX_104, "no-branch"),
-		hit(3, TMUX_104, "no-branch"),
-		hit(4, TMUX_104, "no-branch"),
-		hit(5, TMUX_102, "linked-1"),
-		hit(6, TMUX_102, "linked-1"),
-		hit(7, TMUX, "main-1"),
-		hit(8, TMUX, "main-1"),
+		`${PROJECT}▌ repo${RESET}`,
+		`${COMMENT}${border()}${RESET}`,
+		cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${LABEL}feat/x${RESET} ${TITLE}Work${RESET}`),
+		cardContent(`  ${TOKENS}12.3k token${RESET} ${PCT}(42%)${RESET}${COMMENT} · 1s${RESET}`),
+		`${COMMENT}${border()}${RESET}`,
 	]);
 });
 
-test("workmux siblings share one project block", () => {
-	const records = [
-		makeRecord({
-			pid: 2,
-			sessionId: "b",
-			title: "bee",
-			worktree: makeWorktree({ root: "/x/foo__worktrees/b", name: "b", branch: "b" }),
-		}),
-		makeRecord({
-			pid: 1,
-			sessionId: "a",
-			title: "ay",
-			worktree: makeWorktree({ root: "/x/foo__worktrees/a", name: "a", branch: "a" }),
-		}),
-	];
-	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, [
-		"Pi agents · 2",
-		"",
-		"▌ foo",
-		"  - ○ a ay",
-		"    0s",
-		"  - ○ b bee",
-		"    0s",
-	]);
+test("fallback glyph colors: gen cyan, done green, idle dim", () => {
+	const gen = single(makeRecord({ sessionId: "g", state: "gen", title: "T" }), { color: true });
+	const done = single(makeRecord({ sessionId: "d", state: "done", title: "T" }), { color: true });
+	const idle = single(makeRecord({ sessionId: "i", state: "idle", title: "T" }), { color: true });
+	for (const state of [gen, done, idle]) {
+		assert.ok(state[4].includes(`${COMMENT}- ${RESET}`), "marker must be comment colored");
+		assert.ok(state[4].includes(`${LABEL}-${RESET}`), "label must be magenta");
+		assert.ok(state[4].includes(`${TITLE}T${RESET}`), "title must use title color");
+	}
+	assert.ok(gen[4].includes(`${GEN}●${RESET}`));
+	assert.ok(done[4].includes(`${DONE}✓${RESET}`));
+	assert.ok(idle[4].includes(`${DIM}○${RESET}`));
 });
 
-test("worktree root and cwd-only record of the same project share a block", () => {
-	const records = [
-		makeRecord({
-			pid: 1,
-			sessionId: "wt",
-			title: "a",
-			worktree: makeWorktree({ root: "/home/sang/moore", name: "moore", branch: "main" }),
-		}),
-		makeRecord({ pid: 2, sessionId: "cwd", cwd: "/home/sang/moore", title: "b" }),
-		makeRecord({
-			pid: 3,
-			sessionId: "zed",
-			title: "c",
-			worktree: makeWorktree({ root: "/srv/zed", name: "zed", branch: undefined }),
-		}),
-	];
-	// blocks are still separated by exactly one blank line after merging
-	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, [
-		"Pi agents · 3",
-		"",
-		"▌ moore",
-		"  - ○ main a",
-		"    0s",
-		"  - ○ moore b",
-		"    0s",
-		"",
-		"▌ zed",
-		"  - ○ zed c",
-		"    0s",
-	]);
+test("fallback detail omission rules: usage, context, neither, zero total, non-finite percent", () => {
+	const detailOf = (record: ProcessStatusRecord): string => {
+		const lines = single(record);
+		return stripAnsi(lines[5]).slice(2, -2).trimEnd();
+	};
+	assert.equal(detailOf(makeRecord({ updatedAt: NOW - 12_000, usage: makeUsage({ total: 12_300 }), context: makeContext({ percent: 41.6 }) })), "  12.3k token (42%) · 12s");
+	assert.equal(detailOf(makeRecord({ updatedAt: NOW - 12_000, usage: makeUsage({ total: 12_300 }) })), "  12.3k token · 12s");
+	assert.equal(detailOf(makeRecord({ updatedAt: NOW - 12_000, context: makeContext({ percent: 42 }) })), "  12s");
+	assert.equal(detailOf(makeRecord({ updatedAt: NOW - 12_000 })), "  12s");
+	assert.equal(detailOf(makeRecord({ updatedAt: NOW - 12_000, usage: makeUsage({ total: 0 }) })), "  0 token · 12s");
+	assert.equal(
+		detailOf(makeRecord({ updatedAt: NOW - 12_000, usage: makeUsage({ total: 1000 }), context: makeContext({ percent: Number.NaN }) })),
+		"  1k token · 12s",
+	);
+	assert.equal(
+		detailOf(makeRecord({ updatedAt: NOW - 12_000, usage: makeUsage({ total: Number.NaN }) })),
+		"  12s",
+	);
 });
 
-// ---------------------------------------------------------------------------
-// 7. agent rows: label, title, sorting
-// ---------------------------------------------------------------------------
-
-test("agent label precedence is branch → worktree name → project name → -", () => {
-	const root = "/w/r";
-	const records = [
-		makeRecord({
-			pid: 1,
-			sessionId: "a",
-			title: "one",
-			updatedAt: NOW - 1000,
-			worktree: makeWorktree({ root, name: "wt-name", branch: "br" }),
-		}),
-		makeRecord({
-			pid: 2,
-			sessionId: "b",
-			title: "two",
-			updatedAt: NOW - 2000,
-			worktree: makeWorktree({ root, name: "wt-name", branch: "" }),
-		}),
-		makeRecord({
-			pid: 3,
-			sessionId: "c",
-			title: "three",
-			updatedAt: NOW - 3000,
-			cwd: "/home/x/cwd-proj",
-			worktree: makeWorktree({ root, name: "", branch: undefined }),
-		}),
-		makeRecord({
-			pid: 4,
-			sessionId: "d",
-			title: "four",
-			updatedAt: NOW - 4000,
-			worktree: makeWorktree({ root, name: "", branch: undefined }),
-		}),
-	];
-	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, [
-		"Pi agents · 4",
-		"",
-		"▌ r",
-		"  - ○ - four",
-		"    4s",
-		"  - ○ br one",
-		"    1s",
-		"  - ○ cwd-proj three",
-		"    3s",
-		"  - ○ wt-name two",
-		"    2s",
-	]);
-});
-
-test("agent title falls back to sessionId.slice(0, 8) and is not truncated", () => {
-	const fallback = single(makeRecord({ sessionId: "abcdefgh12345", title: undefined }));
-	assert.equal(fallback[3], "  - ○ - abcdefgh");
-
-	const emptyTitle = single(makeRecord({ sessionId: "abcdefgh12345", title: "" }));
-	assert.equal(emptyTitle[3], "  - ○ - abcdefgh");
-
-	const longTitle = "A title that is longer than twenty four characters total";
-	const lines = single(makeRecord({ sessionId: "s", title: longTitle }));
-	assert.equal(lines[3], `  - ○ - ${longTitle}`);
-	assert.ok(visibleWidth(lines[3]) > 24);
-});
-
-test("agents sort by state priority then updatedAt desc then pid asc", () => {
-	const records = [
-		makeRecord({ pid: 30, sessionId: "idle30", state: "idle", updatedAt: NOW - 1000 }),
-		makeRecord({ pid: 20, sessionId: "done20", state: "done", updatedAt: NOW - 1000 }),
-		makeRecord({ pid: 12, sessionId: "gen12", state: "gen", updatedAt: NOW - 5000 }),
-		makeRecord({ pid: 11, sessionId: "gen11", state: "gen", updatedAt: NOW - 5000 }),
-		makeRecord({ pid: 13, sessionId: "gen13", state: "gen", updatedAt: NOW - 5000 }),
-		makeRecord({ pid: 14, sessionId: "gen14", state: "gen", updatedAt: NOW - 1000 }),
-	];
-	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, [
-		"Pi agents · 6 · 4 running",
-		"",
-		"▌ ?",
-		"  - ● - gen14",
-		"    1s",
-		"  - ● - gen11",
-		"    5s",
-		"  - ● - gen12",
-		"    5s",
-		"  - ● - gen13",
-		"    5s",
-		"  - ✓ - done20",
-		"    1s",
-		"  - ○ - idle30",
-		"    1s",
-	]);
-});
-
-test("label asc outranks state priority inside a project", () => {
-	const records = [
-		makeRecord({
-			pid: 2,
-			sessionId: "beta",
-			state: "gen",
-			updatedAt: NOW - 9000,
-			title: "gen-beta",
-			worktree: makeWorktree({
-				root: "/home/sang/moore__worktrees/beta",
-				name: "beta",
-				branch: undefined,
-			}),
-		}),
-		makeRecord({
-			pid: 1,
-			sessionId: "alpha",
-			state: "idle",
-			updatedAt: NOW - 1000,
-			title: "idle-alpha",
-			worktree: makeWorktree({
-				root: "/home/sang/moore__worktrees/alpha",
-				name: "alpha",
-				branch: undefined,
-			}),
-		}),
-	];
-	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, [
-		"Pi agents · 2 · 1 running",
-		"",
-		"▌ moore",
-		"  - ○ alpha idle-alpha",
-		"    1s",
-		"  - ● beta gen-beta",
-		"    9s",
-	]);
-});
-
-test("equal labels fall through to state, updatedAt desc, then pid asc", () => {
-	const records = [
-		makeRecord({
-			pid: 21,
-			sessionId: "i21",
-			state: "idle",
-			updatedAt: NOW - 1000,
-			worktree: makeWorktree({ root: "/home/sang/moore__worktrees/c", name: "c", branch: "feat/x" }),
-		}),
-		makeRecord({
-			pid: 23,
-			sessionId: "g23",
-			state: "gen",
-			updatedAt: NOW - 5000,
-			worktree: makeWorktree({ root: "/home/sang/moore__worktrees/b", name: "b", branch: "feat/x" }),
-		}),
-		makeRecord({
-			pid: 24,
-			sessionId: "g24",
-			state: "gen",
-			updatedAt: NOW - 1000,
-			worktree: makeWorktree({ root: "/home/sang/moore", name: "moore", branch: "feat/x", linked: false }),
-		}),
-		makeRecord({
-			pid: 22,
-			sessionId: "g22",
-			state: "gen",
-			updatedAt: NOW - 5000,
-			worktree: makeWorktree({ root: "/home/sang/moore__worktrees/a", name: "a", branch: "feat/x" }),
-		}),
-	];
-	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, [
-		"Pi agents · 4 · 3 running",
-		"",
-		"▌ moore",
-		"  - ● feat/x g24",
-		"    1s",
-		"  - ● feat/x g22",
-		"    5s",
-		"  - ● feat/x g23",
-		"    5s",
-		"  - ○ feat/x i21",
-		"    1s",
-	]);
-});
-
-test("future updatedAt clamps the agent duration to 0s", () => {
-	const lines = single(makeRecord({ updatedAt: NOW + 5000 }));
-	assert.equal(lines[4], "    0s");
-});
-
-// ---------------------------------------------------------------------------
-// 8. agent detail formatting
-// ---------------------------------------------------------------------------
-
-test("agent detail renders tokens, percent, and duration with omission rules", () => {
-	const both = makeRecord({
-		updatedAt: NOW - 12_000,
-		usage: makeUsage({ total: 12_300 }),
-		context: makeContext({ percent: 41.6 }),
-	});
-	assert.equal(single(both)[4], "    12.3k token (42%) · 12s");
-
-	const usageOnly = makeRecord({
-		updatedAt: NOW - 12_000,
-		usage: makeUsage({ total: 12_300 }),
-	});
-	assert.equal(single(usageOnly)[4], "    12.3k token · 12s");
-
-	const contextOnly = makeRecord({
-		updatedAt: NOW - 12_000,
-		context: makeContext({ percent: 42 }),
-	});
-	assert.equal(single(contextOnly)[4], "    12s");
-
-	const neither = makeRecord({ updatedAt: NOW - 12_000 });
-	assert.equal(single(neither)[4], "    12s");
-
-	const zeroTotal = makeRecord({
-		updatedAt: NOW - 12_000,
-		usage: makeUsage({ total: 0 }),
-	});
-	assert.equal(single(zeroTotal)[4], "    0 token · 12s");
-});
-
-test("percent rounds half up and is never clamped", () => {
+test("percent rounds half up, is never clamped, and colors red at >= 80", () => {
 	const cases: Array<[number, string]> = [
 		[0, "0"],
 		[41.5, "42"],
@@ -927,20 +558,204 @@ test("percent rounds half up and is never clamped", () => {
 		[103.4, "103"],
 	];
 	for (const [percent, expected] of cases) {
-		const lines = single(
-			makeRecord({
-				updatedAt: NOW - 1000,
-				usage: makeUsage({ total: 1000 }),
-				context: makeContext({ percent }),
-			}),
-		);
-		assert.equal(lines[4], `    1k token (${expected}%) · 1s`, `percent ${percent}`);
+		const record = makeRecord({
+			updatedAt: NOW - 1000,
+			usage: makeUsage({ total: 1000 }),
+			context: makeContext({ percent }),
+		});
+		const plain = single(record);
+		assert.equal(stripAnsi(plain[5]).slice(2, -2).trimEnd(), `  1k token (${expected}%) · 1s`, `percent ${percent}`);
+		const colored = single(record, { color: true });
+		const code = Number(expected) >= 80 ? PCT_HIGH : PCT;
+		assert.ok(colored[5].includes(`${code}(${expected}%)${RESET}`), `percent ${percent} color`);
 	}
 });
 
+test("future updatedAt clamps the fallback duration to 0s", () => {
+	const lines = single(makeRecord({ updatedAt: NOW + 5000 }));
+	assert.equal(stripAnsi(lines[5]).slice(2, -2).trimEnd(), "  0s");
+});
+
+test("agent label precedence is branch -> worktree name -> project name -> -", () => {
+	const root = "/w/r";
+	const records = [
+		makeRecord({ pid: 1, sessionId: "a", title: "one", updatedAt: NOW - 1000, worktree: makeWorktree({ root, name: "wt-name", branch: "br" }) }),
+		makeRecord({ pid: 2, sessionId: "b", title: "two", updatedAt: NOW - 2000, worktree: makeWorktree({ root, name: "wt-name", branch: "" }) }),
+		makeRecord({ pid: 3, sessionId: "c", title: "three", updatedAt: NOW - 3000, cwd: "/home/x/cwd-proj", worktree: makeWorktree({ root, name: "", branch: undefined }) }),
+		makeRecord({ pid: 4, sessionId: "d", title: "four", updatedAt: NOW - 4000, worktree: makeWorktree({ root, name: "", branch: undefined }) }),
+	];
+	assert.deepEqual(
+		cardContents(renderSidebarLines(records, { now: NOW }).lines).map((card) => card[1]),
+		["- ○ - four", "- ○ br one", "- ○ cwd-proj three", "- ○ wt-name two"],
+	);
+});
+
+test("agent title falls back to sessionId.slice(0, 8)", () => {
+	const fallback = single(makeRecord({ sessionId: "abcdefgh12345", title: undefined }));
+	assert.equal(stripAnsi(fallback[4]).slice(2, -2).trimEnd(), "- ○ - abcdefgh");
+	const emptyTitle = single(makeRecord({ sessionId: "abcdefgh12345", title: "" }));
+	assert.equal(stripAnsi(emptyTitle[4]).slice(2, -2).trimEnd(), "- ○ - abcdefgh");
+});
+
 // ---------------------------------------------------------------------------
-// 9. subagent rows
+// 7. subagent section: divider, toggle header, rows
 // ---------------------------------------------------------------------------
+
+test("golden plain expanded subagent section", () => {
+	const result = renderSidebarLines([fullRecord()], { now: NOW });
+	assert.deepEqual(result.lines, [
+		"Pi agents · 1 · 1 running",
+		"",
+		"▌ repo",
+		border(),
+		cardContent("- ● feat/x Work"),
+		cardContent("  12.3k token (42%) · 1s"),
+		border(),
+		cardContent(toggleContent("Subagents · 2 · 1 running", "▾")),
+		cardContent("- ● explore scan sidebar.ts · 12.3k tok · 20s"),
+		cardContent("- ✓ general done task · 1h2m"),
+		border(),
+	]);
+});
+
+test("golden colored expanded subagent section", () => {
+	const result = renderSidebarLines([fullRecord()], { now: NOW, color: true });
+	const gap = " ".repeat(80 - 4 - "Subagents · 2 · 1 running".length - 1);
+	assert.deepEqual(result.lines, [
+		"Pi agents · 1 · 1 running",
+		"",
+		`${PROJECT}▌ repo${RESET}`,
+		`${COMMENT}${border()}${RESET}`,
+		cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${LABEL}feat/x${RESET} ${TITLE}Work${RESET}`),
+		cardContent(`  ${TOKENS}12.3k token${RESET} ${PCT}(42%)${RESET}${COMMENT} · 1s${RESET}`),
+		`${COMMENT}${border()}${RESET}`,
+		cardContent(`${COMMENT}Subagents · 2 · 1 running${RESET}${gap}${MARKER}▾${RESET}`),
+		cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}scan sidebar.ts${RESET}${TOKENS} · 12.3k tok${RESET}${COMMENT} · 20s${RESET}`),
+		cardContent(`${COMMENT}- ${RESET}${DONE}✓${RESET} ${SUB_TYPE}general${RESET} ${TITLE}done task${RESET}${COMMENT} · 1h2m${RESET}`),
+		`${COMMENT}${border()}${RESET}`,
+	]);
+	for (const line of result.lines) {
+		assert.ok(!stripAnsi(line).includes("\x1b"), `dangling escape: ${JSON.stringify(line)}`);
+		assert.ok(cellWidth(line) <= 80);
+	}
+});
+
+test("records without subagents emit no divider, toggle header, or subagent rows", () => {
+	const result = renderSidebarLines(
+		[
+			makeRecord({ pid: 1, sessionId: "nosubs", tmux: TMUX, statusline: makeStatusline(["only"]) }),
+			makeRecord({ pid: 2, sessionId: "emptysubs", tmux: TMUX, statusline: makeStatusline(["two"]), subagents: [] }),
+		],
+		{ now: NOW },
+	);
+	assert.ok(!result.lines.join("\n").includes("Subagents"));
+	assert.deepEqual(cardContents(result.lines), [
+		["<border>", "only", "<border>"],
+		["<border>", "two", "<border>"],
+	]);
+});
+
+test("toggle header counts all subagents and queued|running only", () => {
+	const make = (statuses: string[]): string => {
+		const lines = single(
+			makeRecord({
+				title: "agent",
+				subagents: statuses.map((status, index) =>
+					makeSubagent({
+						id: `s${index}`,
+						status,
+						startedAt: NOW - 10_000 + index,
+						durationMs: 1000,
+					}),
+				),
+			}),
+		);
+		const toggle = lines.find((line) => stripAnsi(line).includes("Subagents"));
+		assert.ok(toggle !== undefined);
+		return stripAnsi(toggle).slice(2, -2).trimEnd().replace(/\s+[▾▸]$/, "");
+	};
+	assert.equal(make(["completed", "steered", "error"]), "Subagents · 3");
+	assert.equal(make(["running", "queued", "completed", "steered"]), "Subagents · 4 · 2 running");
+	assert.equal(make(["running"]), "Subagents · 1 · 1 running");
+	assert.equal(make(["queued"]), "Subagents · 1 · 1 running");
+});
+
+test("toggle header right-aligns the marker at column W-3", () => {
+	for (const width of [40, 80]) {
+		for (const color of [false, true]) {
+			const lines = single(fullRecord(), { width, color });
+			const line = lines.find((candidate) => stripAnsi(candidate).includes("Subagents"));
+			assert.ok(line !== undefined);
+			assert.equal(cellWidth(line), width);
+			assert.equal(stripAnsi(line).indexOf("▾"), width - 3, `width ${width} color ${color}`);
+			if (color) {
+				assert.ok(line.includes(`${MARKER}▾${RESET}`));
+				assert.ok(line.includes(`${COMMENT}Subagents · 2 · 1 running${RESET}`));
+			}
+		}
+	}
+});
+
+test("collapsed hides subagent rows and overflow, shows ▸, and keeps the toggle hit (Set and array)", () => {
+	const record = fullRecord({
+		subagents: [
+			makeSubagent({ id: "s1", status: "completed", startedAt: NOW - 3000, durationMs: 1000, description: "one" }),
+			makeSubagent({ id: "s2", status: "completed", startedAt: NOW - 2000, durationMs: 1000, description: "two" }),
+			makeSubagent({ id: "s3", status: "completed", startedAt: NOW - 1000, durationMs: 1000, description: "three" }),
+		],
+	});
+	const bySet = renderSidebarLines([record], { now: NOW, collapsed: new Set(["gen-1"]), maxSubagents: 1 });
+	const byArray = renderSidebarLines([record], { now: NOW, collapsed: ["gen-1"], maxSubagents: 1 });
+	assert.deepEqual(bySet, byArray);
+	assert.ok(!bySet.lines.join("\n").includes("more"));
+	assert.ok(!bySet.lines.join("\n").includes("explore"));
+	assert.deepEqual(bySet.lines, [
+		"Pi agents · 1 · 1 running",
+		"",
+		"▌ repo",
+		border(),
+		cardContent("- ● feat/x Work"),
+		cardContent("  12.3k token (42%) · 1s"),
+		border(),
+		cardContent(toggleContent("Subagents · 3", "▸")),
+		border(),
+	]);
+	const rows = bySet.hits.map((entry) => [entry.row, entry.kind]);
+	assert.deepEqual(rows, [
+		[2, "jump"],
+		[3, "jump"],
+		[4, "jump"],
+		[5, "jump"],
+		[6, "jump"],
+		[7, "toggle"],
+		[8, "jump"],
+	]);
+});
+
+test("expanded is the default and collapsed keys other agents opt-in per agent", () => {
+	const a = fullRecord({ pid: 1, sessionId: "agent-a", worktree: makeWorktree({ branch: "a" }) });
+	const b = fullRecord({ pid: 2, sessionId: "agent-b", worktree: makeWorktree({ branch: "b" }) });
+	const result = renderSidebarLines([a, b], { now: NOW, collapsed: new Set(["agent-a"]) });
+	const cards = cardContents(result.lines);
+	assert.deepEqual(cards[0], [
+		"<border>",
+		"- ● a Work",
+		"  12.3k token (42%) · 1s",
+		"<border>",
+		toggleContent("Subagents · 2 · 1 running", "▸"),
+		"<border>",
+	]);
+	assert.deepEqual(cards[1], [
+		"<border>",
+		"- ● b Work",
+		"  12.3k token (42%) · 1s",
+		"<border>",
+		toggleContent("Subagents · 2 · 1 running", "▾"),
+		"- ● explore scan sidebar.ts · 12.3k tok · 20s",
+		"- ✓ general done task · 1h2m",
+		"<border>",
+	]);
+});
 
 test("subagent glyphs cover every known status and unknown falls back to ·", () => {
 	const cases: Array<[string, string]> = [
@@ -965,21 +780,15 @@ test("subagent glyphs cover every known status and unknown falls back to ·", ()
 			durationMs: 2000,
 		}),
 	);
-	const lines = single(
-		makeRecord({ title: "agent", subagents }),
-		{ maxSubagents: 20 },
-	);
-	assert.equal(lines[0], "Pi agents · 1");
-	assert.equal(lines[2], "▌ ?");
-	assert.equal(lines[3], "  - ○ - agent");
+	const lines = single(makeRecord({ title: "agent", subagents }), { maxSubagents: 20 });
+	const rows = cardContents(lines)[0];
 	for (let index = 0; index < cases.length; index += 1) {
 		const [status, glyph] = cases[index];
-		assert.equal(lines[5 + index * 2], `    - ${glyph} t d`, `status ${status}`);
-		assert.equal(lines[6 + index * 2], "      2s", `status ${status} detail`);
+		assert.equal(rows[5 + index], `- ${glyph} t d · 2s`, `status ${status}`);
 	}
 });
 
-test("subagent header indents by depth clamped to 1..3 and detail is indent + 2", () => {
+test("subagent rows indent by depth clamped to 1..3 (0 and NaN clamp to 1)", () => {
 	const depths: Array<number> = [1, 2, 3, 4, 0, Number.NaN];
 	const subagents = depths.map((depth, index) =>
 		makeSubagent({
@@ -988,30 +797,22 @@ test("subagent header indents by depth clamped to 1..3 and detail is indent + 2"
 			description: `d${index}`,
 			status: "completed",
 			depth,
-			startedAt: NOW - 1000,
+			startedAt: NOW - 10_000 + index,
 			durationMs: 1000,
 		}),
 	);
 	const lines = single(makeRecord({ title: "agent", subagents }), { maxSubagents: 20 });
-	const expectedHeaders = [
-		"    - ✓ explore d0",
-		"      - ✓ explore d1",
-		"        - ✓ explore d2",
-		"        - ✓ explore d3",
-		"    - ✓ explore d4",
-		"    - ✓ explore d5",
-	];
-	const expectedDetails = [
-		"      1s",
-		"        1s",
-		"          1s",
-		"          1s",
-		"      1s",
-		"      1s",
+	const rows = cardContents(lines)[0];
+	const expected = [
+		"- ✓ explore d0 · 1s",
+		"  - ✓ explore d1 · 1s",
+		"    - ✓ explore d2 · 1s",
+		"    - ✓ explore d3 · 1s",
+		"- ✓ explore d4 · 1s",
+		"- ✓ explore d5 · 1s",
 	];
 	for (let index = 0; index < depths.length; index += 1) {
-		assert.equal(lines[5 + index * 2], expectedHeaders[index], `header ${index}`);
-		assert.equal(lines[6 + index * 2], expectedDetails[index], `detail ${index}`);
+		assert.equal(rows[5 + index], expected[index], `depth ${depths[index]}`);
 	}
 });
 
@@ -1021,19 +822,10 @@ test("subagent description collapses whitespace and falls back to type", () => {
 		makeSubagent({ id: "b", type: "plan", description: "", status: "completed", durationMs: 1000, startedAt: NOW - 4000 }),
 		makeSubagent({ id: "c", type: "review", description: " \n\t ", status: "completed", durationMs: 1000, startedAt: NOW - 3000 }),
 	];
-	const lines = single(makeRecord({ title: "agent", subagents }), { maxSubagents: 20 });
-	assert.equal(lines[5], "    - ✓ explore scan sidebar now");
-	assert.equal(lines[7], "    - ✓ plan plan");
-	assert.equal(lines[9], "    - ✓ review review");
-});
-
-test("subagent type is used as-is without truncation", () => {
-	const longType = "supercalifragilistic";
-	const subagents = [
-		makeSubagent({ id: "a", type: longType, description: "d", status: "completed", durationMs: 1000 }),
-	];
-	const lines = single(makeRecord({ title: "agent", subagents }));
-	assert.equal(lines[5], `    - ✓ ${longType} d`);
+	const rows = cardContents(single(makeRecord({ title: "agent", subagents }), { maxSubagents: 20 }))[0];
+	assert.equal(rows[5], "- ✓ explore scan sidebar now · 1s");
+	assert.equal(rows[6], "- ✓ plan plan · 1s");
+	assert.equal(rows[7], "- ✓ review review · 1s");
 });
 
 test("subagent duration uses now-startedAt for running/queued and durationMs otherwise", () => {
@@ -1047,156 +839,462 @@ test("subagent duration uses now-startedAt for running/queued and durationMs oth
 		["error", NOW - 5000, 7000, "7s"],
 		["failed", NOW - 5000, 8000, "8s"],
 		["running", NOW + 5000, 0, "0s"],
+		["queued", NOW + 5000, 0, "0s"],
+		["completed", NOW - 5000, -4000, "0s"],
 	];
 	for (const [status, startedAt, durationMs, expected] of cases) {
 		const lines = single(
-			makeRecord({
-				title: "agent",
-				subagents: [makeSubagent({ id: "s", status, startedAt, durationMs })],
-			}),
+			makeRecord({ title: "agent", subagents: [makeSubagent({ id: "s", status, startedAt, durationMs, type: "t", description: "d" })] }),
 		);
-		assert.equal(lines[6], `      ${expected}`, `status ${status}`);
+		const row = cardContents(lines)[0][5];
+		assert.equal(row, `- ${subagentGlyphFor(status)} t d · ${expected}`, `status ${status}`);
 	}
 });
 
-test("subagent detail omits tokens when missing and renders zero tokens", () => {
-	const missing = single(
-		makeRecord({ title: "agent", subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 5000 })] }),
-	);
-	assert.equal(missing[6], "      5s");
+function subagentGlyphFor(status: string): string {
+	const glyphs: Record<string, string> = {
+		running: "●",
+		queued: "○",
+		completed: "✓",
+		steered: "»",
+		aborted: "■",
+		stopped: "■",
+		error: "✗",
+		failed: "✗",
+	};
+	return glyphs[status] ?? "·";
+}
 
-	const zero = single(
-		makeRecord({
-			title: "agent",
-			subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 5000, tokens: 0 })],
-		}),
-	);
-	assert.equal(zero[6], "      0 token · 5s");
-
-	const rich = single(
-		makeRecord({
-			title: "agent",
-			subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 5000, tokens: 12_300 })],
-		}),
-	);
-	assert.equal(rich[6], "      12.3k token · 5s");
-
-	const nan = single(
-		makeRecord({
-			title: "agent",
-			subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 5000, tokens: Number.NaN })],
-		}),
-	);
-	assert.equal(nan[6], "      5s");
+test("subagent tokens segment: missing, zero, k, NaN, Infinity", () => {
+	const rowFor = (tokens: number | undefined): string => {
+		const subagent = makeSubagent({ id: "s", type: "t", description: "d", status: "completed", durationMs: 5000, ...(tokens === undefined ? {} : { tokens }) });
+		return cardContents(single(makeRecord({ title: "agent", subagents: [subagent] })))[0][5];
+	};
+	assert.equal(rowFor(undefined), "- ✓ t d · 5s");
+	assert.equal(rowFor(0), "- ✓ t d · 0 tok · 5s");
+	assert.equal(rowFor(12_300), "- ✓ t d · 12.3k tok · 5s");
+	assert.equal(rowFor(Number.NaN), "- ✓ t d · 5s");
+	assert.equal(rowFor(Number.POSITIVE_INFINITY), "- ✓ t d · 5s");
 });
 
-test("subagents sort by startedAt asc then id asc regardless of input order", () => {
+test("subagents sort by startedAt asc then id asc; NaN startedAt sorts as 0", () => {
 	const subagents = [
 		makeSubagent({ id: "b", description: "second", status: "completed", durationMs: 1000, startedAt: NOW - 1000 }),
 		makeSubagent({ id: "c", description: "first-by-id", status: "completed", durationMs: 1000, startedAt: NOW - 5000 }),
 		makeSubagent({ id: "a", description: "earliest", status: "completed", durationMs: 1000, startedAt: NOW - 5000 }),
 	];
-	const lines = single(makeRecord({ title: "agent", subagents }));
-	assert.equal(lines[5], "    - ✓ explore earliest");
-	assert.equal(lines[7], "    - ✓ explore first-by-id");
-	assert.equal(lines[9], "    - ✓ explore second");
+	const rows = cardContents(single(makeRecord({ title: "agent", subagents })))[0];
+	assert.equal(rows[5], "- ✓ explore earliest · 1s");
+	assert.equal(rows[6], "- ✓ explore first-by-id · 1s");
+	assert.equal(rows[7], "- ✓ explore second · 1s");
+
+	const nanFirst = [
+		makeSubagent({ id: "z", description: "nan", status: "completed", durationMs: 1000, startedAt: Number.NaN }),
+		makeSubagent({ id: "y", description: "ancient", status: "completed", durationMs: 1000, startedAt: NOW - 900_000 }),
+	];
+	const nanRows = cardContents(single(makeRecord({ title: "agent", subagents: nanFirst })))[0];
+	assert.equal(nanRows[5], "- ✓ explore nan · 1s");
+	assert.equal(nanRows[6], "- ✓ explore ancient · 1s");
 });
 
-test("records without subagents emit no subagent or more rows", () => {
-	const result = renderSidebarLines(
+// ---------------------------------------------------------------------------
+// 8. overflow line
+// ---------------------------------------------------------------------------
+
+function manySubagents(count: number): SubagentSnapshot[] {
+	return Array.from({ length: count }, (_, index) =>
+		makeSubagent({
+			id: `s${index}`,
+			type: "explore",
+			description: `task ${index}`,
+			status: "completed",
+			durationMs: 1000,
+			startedAt: NOW - 100_000 + index,
+		}),
+	);
+}
+
+test("default maxSubagents is 8 rows with an overflow line at indent 2", () => {
+	const record = makeRecord({ title: "agent", tmux: TMUX, subagents: manySubagents(9) });
+	const lines = single(record);
+	const card = cardContents(lines)[0];
+	assert.equal(card[5], "- ✓ explore task 0 · 1s");
+	assert.equal(card[12], "- ✓ explore task 7 · 1s");
+	assert.equal(card[13], "  … +1 more");
+	assert.equal(card[14], "<border>");
+	assert.ok(lines.some((line) => stripAnsi(line).startsWith("|   … +1 more")));
+});
+
+test("maxSubagents caps shown rows and reports the hidden count", () => {
+	const record = makeRecord({ title: "agent", subagents: manySubagents(4) });
+	assert.deepEqual(cardContents(single(record, { maxSubagents: 2 }))[0], [
+		"<border>",
+		"- ○ - agent",
+		"  0s",
+		"<border>",
+		toggleContent("Subagents · 4", "▾"),
+		"- ✓ explore task 0 · 1s",
+		"- ✓ explore task 1 · 1s",
+		"  … +2 more",
+		"<border>",
+	]);
+	assert.deepEqual(cardContents(single(record, { maxSubagents: 0 }))[0], [
+		"<border>",
+		"- ○ - agent",
+		"  0s",
+		"<border>",
+		toggleContent("Subagents · 4", "▾"),
+		"  … +4 more",
+		"<border>",
+	]);
+});
+
+test("maxSubagents NaN and negative behave as 0; Infinity behaves as the default 8", () => {
+	const nine = makeRecord({ title: "agent", subagents: manySubagents(9) });
+	const nanRows = cardContents(single(nine, { maxSubagents: Number.NaN }))[0];
+	assert.ok(nanRows.includes("  … +9 more"));
+	assert.equal(nanRows.filter((row) => row.startsWith("- ")).length, 1, "only the agent header row");
+	const negativeRows = cardContents(single(nine, { maxSubagents: -3 }))[0];
+	assert.deepEqual(negativeRows, nanRows);
+	const infinityRows = cardContents(single(nine, { maxSubagents: Number.POSITIVE_INFINITY }))[0];
+	assert.equal(infinityRows.filter((row) => row.startsWith("- ")).length, 1 + 8);
+	assert.ok(infinityRows.includes("  … +1 more"));
+});
+
+test("overflow line carries no hit", () => {
+	const record = makeRecord({ title: "agent", sessionId: "agent-x", tmux: TMUX, subagents: manySubagents(3) });
+	const result = renderSidebarLines([record], { now: NOW, maxSubagents: 1 });
+	const overflowRow = result.lines.findIndex((line) => stripAnsi(line).includes("… +2 more"));
+	assert.ok(overflowRow > 0);
+	assert.ok(!result.hits.some((entry) => entry.row === overflowRow));
+	// rows: 0 header, 1 "", 2 project, 3 border, 4 content1, 5 content2, 6 border, 7 toggle, 8 sub, 9 overflow, 10 border
+	assert.deepEqual(
+		result.hits.map((entry) => [entry.row, entry.kind]),
 		[
-			makeRecord({ pid: 1, sessionId: "nosubs" }),
-			makeRecord({ pid: 2, sessionId: "emptysubs", subagents: [] }),
+			[2, "jump"],
+			[3, "jump"],
+			[4, "jump"],
+			[5, "jump"],
+			[6, "jump"],
+			[7, "toggle"],
+			[8, "jump"],
+			[10, "jump"],
 		],
+	);
+});
+
+// ---------------------------------------------------------------------------
+// 9. hits
+// ---------------------------------------------------------------------------
+
+test("golden hits for an expanded card: toggle header is the only toggle row", () => {
+	const result = renderSidebarLines([fullRecord()], { now: NOW });
+	assert.deepEqual(result.hits, [
+		hit(2, "jump", "gen-1", TMUX),
+		hit(3, "jump", "gen-1", TMUX),
+		hit(4, "jump", "gen-1", TMUX),
+		hit(5, "jump", "gen-1", TMUX),
+		hit(6, "jump", "gen-1", TMUX),
+		hit(7, "toggle", "gen-1", TMUX),
+		hit(8, "jump", "gen-1", TMUX),
+		hit(9, "jump", "gen-1", TMUX),
+		hit(10, "jump", "gen-1", TMUX),
+	]);
+});
+
+test("tmux-less records still yield hits with agentId and no location fields", () => {
+	const record = makeRecord({
+		pid: 7,
+		sessionId: "no-tmux",
+		title: "agent",
+		statusline: makeStatusline(["line"]),
+		subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 1000 })],
+	});
+	const result = renderSidebarLines([record], { now: NOW });
+	// rows: 0 header, 1 "", 2 project, 3 border, 4 content, 5 border, 6 toggle, 7 sub row, 8 border
+	assert.deepEqual(result.hits, [
+		{ row: 3, kind: "jump", agentId: "no-tmux" },
+		{ row: 4, kind: "jump", agentId: "no-tmux" },
+		{ row: 5, kind: "jump", agentId: "no-tmux" },
+		{ row: 6, kind: "toggle", agentId: "no-tmux" },
+		{ row: 7, kind: "jump", agentId: "no-tmux" },
+		{ row: 8, kind: "jump", agentId: "no-tmux" },
+	]);
+	for (const entry of result.hits) {
+		assert.equal("paneId" in entry, false);
+		assert.equal("windowId" in entry, false);
+		assert.equal("serverId" in entry, false);
+	}
+});
+
+test("project header hit is omitted when the first sorted agent has no tmux", () => {
+	const records = [
+		makeRecord({
+			pid: 1,
+			sessionId: "no-tmux-first",
+			state: "idle",
+			updatedAt: NOW - 1000,
+			worktree: makeWorktree({ root: "/srv/app", name: "app", branch: "a-first" }),
+			statusline: makeStatusline(["one"]),
+		}),
+		makeRecord({
+			pid: 2,
+			sessionId: "tmux-second",
+			state: "idle",
+			updatedAt: NOW - 1000,
+			tmux: TMUX,
+			worktree: makeWorktree({ root: "/srv/app", name: "app", branch: "b-second" }),
+			statusline: makeStatusline(["two"]),
+		}),
+	];
+	const result = renderSidebarLines(records, { now: NOW });
+	// rows: 0 header, 1 "", 2 project, 3-6 card A, 7 "", 8-11 card B
+	assert.equal(stripAnsi(result.lines[2]), "▌ app");
+	assert.ok(!result.hits.some((entry) => entry.row === 2), "project header must have no hit");
+	assert.deepEqual(result.hits, [
+		{ row: 3, kind: "jump", agentId: "no-tmux-first" },
+		{ row: 4, kind: "jump", agentId: "no-tmux-first" },
+		{ row: 5, kind: "jump", agentId: "no-tmux-first" },
+		hit(7, "jump", "tmux-second", TMUX),
+		hit(8, "jump", "tmux-second", TMUX),
+		hit(9, "jump", "tmux-second", TMUX),
+	]);
+});
+
+test("project header hit points at the first agent in sorted order", () => {
+	const records = [
+		makeRecord({
+			pid: 1,
+			sessionId: "sess-idle",
+			state: "idle",
+			updatedAt: NOW - 1000,
+			tmux: { ...TMUX, paneId: "%1" },
+			worktree: makeWorktree({ root: "/w/repo__worktrees/a", name: "a", branch: "feat/x" }),
+			statusline: makeStatusline(["idle"]),
+		}),
+		makeRecord({
+			pid: 2,
+			sessionId: "sess-gen",
+			state: "gen",
+			updatedAt: NOW - 9000,
+			tmux: { ...TMUX, paneId: "%2" },
+			worktree: makeWorktree({ root: "/w/repo__worktrees/b", name: "b", branch: "feat/x" }),
+			statusline: makeStatusline(["gen"]),
+		}),
+	];
+	const result = renderSidebarLines(records, { now: NOW });
+	// gen card first: rows 3-6, idle card rows 8-11
+	assert.deepEqual(result.hits[0], hit(2, "jump", "sess-gen", { ...TMUX, paneId: "%2" }));
+	assert.deepEqual(result.hits[1], hit(3, "jump", "sess-gen", { ...TMUX, paneId: "%2" }));
+});
+
+test("agentId falls back to String(pid) and collapsed uses the same key", () => {
+	const record = makeRecord({
+		pid: 77,
+		sessionId: "",
+		tmux: TMUX,
+		statusline: makeStatusline(["x"]),
+		subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 1000 })],
+	});
+	const expanded = renderSidebarLines([record], { now: NOW });
+	assert.ok(expanded.hits.every((entry) => entry.agentId === "77"));
+	const collapsed = renderSidebarLines([record], { now: NOW, collapsed: new Set(["77"]) });
+	assert.ok(!collapsed.lines.join("\n").includes("explore"));
+	assert.equal(collapsed.hits.find((entry) => entry.kind === "toggle")?.agentId, "77");
+	const byPidMiss = renderSidebarLines([record], { now: NOW, collapsed: new Set(["other"]) });
+	assert.ok(byPidMiss.lines.join("\n").includes("explore"));
+});
+
+test("hits are sorted ascending and row indices stay within clipped lines", () => {
+	const result = renderSidebarLines(clippingCards(), { now: NOW, width: 20, color: true });
+	assert.ok(result.hits.length > 0);
+	for (let index = 1; index < result.hits.length; index += 1) {
+		assert.ok(result.hits[index - 1].row < result.hits[index].row);
+	}
+	for (const entry of result.hits) {
+		assert.ok(entry.row >= 0 && entry.row < result.lines.length);
+		const raw = result.lines[entry.row];
+		const text = stripAnsi(raw).trimEnd();
+		assert.ok(cellWidth(raw) <= 20);
+		assert.notEqual(text, "");
+		assert.ok(!text.startsWith("Pi agents"), "header row must not be clickable");
+		assert.ok(!text.includes("… +"), "overflow row must not be clickable");
+	}
+});
+
+test("windowId and serverId are copied verbatim from tmux", () => {
+	const tmux: TmuxLocation = { serverId: "/tmp/tmux-0/sock,42", windowId: "@17", paneId: "%99" };
+	const result = renderSidebarLines(
+		[makeRecord({ pid: 1, sessionId: "s", tmux, statusline: makeStatusline(["x"]) })],
 		{ now: NOW },
 	);
-	assert.ok(!result.lines.join("\n").includes("more"));
-	assert.deepEqual(result.lines, [
-		"Pi agents · 2",
-		"",
-		"▌ ?",
-		"  - ○ - nosubs",
-		"    0s",
-		"  - ○ - emptysub",
-		"    0s",
-	]);
+	assert.equal(result.hits[0].serverId, tmux.serverId);
+	assert.equal(result.hits[0].windowId, tmux.windowId);
+	assert.equal(result.hits[0].paneId, tmux.paneId);
 });
 
 // ---------------------------------------------------------------------------
-// 10. maxSubagents
+// 10. focused gray background
 // ---------------------------------------------------------------------------
 
-test("maxSubagents defaults to 8 rows per agent with a more line", () => {
-	const subagents = Array.from({ length: 9 }, (_, index) =>
-		makeSubagent({
-			id: `s${index}`,
-			type: "explore",
-			description: `task ${index}`,
-			status: "completed",
-			durationMs: 1000,
-			startedAt: NOW - 1000 + index,
-		}),
+function focusWrap(text: string): string {
+	return `${BG}${text.replaceAll(RESET, `${RESET}${BG}`)}${RESET}`;
+}
+
+function assertFocusedLine(line: string): void {
+	assert.ok(line.startsWith(BG), `missing focus background: ${JSON.stringify(line)}`);
+	assert.ok(line.endsWith(RESET), `unterminated focus line: ${JSON.stringify(line)}`);
+	let index = 0;
+	while (true) {
+		const found = line.indexOf(RESET, index);
+		if (found === -1 || found === line.length - RESET.length) break;
+		assert.equal(
+			line.slice(found + RESET.length, found + RESET.length + BG.length),
+			BG,
+			`reset at ${found} not followed by background: ${JSON.stringify(line)}`,
+		);
+		index = found + RESET.length;
+	}
+}
+
+function focusFixture(): ProcessStatusRecord {
+	return makeRecord({
+		pid: 1,
+		sessionId: "focus-1",
+		state: "gen",
+		updatedAt: NOW - 1000,
+		tmux: TMUX,
+		cwd: "/home/sang/moore",
+		statusline: makeStatusline([`${GEN}  o11y${RESET}`, `${LABEL}~/container/aigw${RESET} plain`]),
+		subagents: [makeSubagent({ id: "s1", type: "explore", description: "task", status: "running", startedAt: NOW - 5000, durationMs: 0 })],
+	});
+}
+
+test("golden focused card wraps every card line and re-applies bg after inner resets", () => {
+	const record = focusFixture();
+	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true });
+	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, hostWindowId: "@3" });
+	assert.equal(focused.lines.length, unfocused.lines.length);
+	// header, blank, project header are never wrapped
+	for (const row of [0, 1, 2]) {
+		assert.equal(focused.lines[row], unfocused.lines[row]);
+		assert.ok(!focused.lines[row].startsWith(BG));
+	}
+	for (let row = 3; row < focused.lines.length; row += 1) {
+		assert.equal(focused.lines[row], focusWrap(unfocused.lines[row]), `row ${row}`);
+		assertFocusedLine(focused.lines[row]);
+		assert.equal(cellWidth(focused.lines[row]), 44);
+	}
+	// inner resets in statusline content are followed by bg
+	const contentRow = focused.lines.find((line) => stripAnsi(line).includes("o11y"));
+	assert.ok(contentRow !== undefined);
+	assert.ok(contentRow.includes(`${GEN}  o11y${RESET}${BG}`));
+	const plainRow = focused.lines.find((line) => stripAnsi(line).includes("plain"));
+	assert.ok(plainRow !== undefined);
+	assert.ok(plainRow.includes(`${LABEL}~/container/aigw${RESET}${BG} plain`));
+});
+
+test("focused plain border and content lines match the exact wrap golden", () => {
+	const record = makeRecord({
+		pid: 1,
+		sessionId: "focus-plain",
+		tmux: TMUX,
+		cwd: "/home/sang/moore",
+		statusline: makeStatusline(["short"]),
+	});
+	const lines = single(record, { width: 44, color: true, hostWindowId: "@3" });
+	assert.equal(
+		lines[3],
+		`${BG}${COMMENT}${border(44)}${RESET}${BG}${RESET}`,
 	);
-	const lines = single(makeRecord({ title: "agent", subagents }));
-	assert.equal(lines.length, 22);
-	assert.equal(lines[5], "    - ✓ explore task 0");
-	assert.equal(lines[19], "    - ✓ explore task 7");
-	assert.equal(lines[20], "      1s");
-	assert.equal(lines[21], "      … +1 more");
-});
-
-test("maxSubagents caps shown subagents and reports the hidden count", () => {
-	const subagents = Array.from({ length: 4 }, (_, index) =>
-		makeSubagent({
-			id: `s${index}`,
-			type: "explore",
-			description: `task ${index}`,
-			status: "completed",
-			durationMs: 1000,
-			startedAt: NOW - 1000 + index,
-		}),
+	assert.equal(lines[4], `${BG}${cardContent("short", 44)}${RESET}`);
+	assert.equal(
+		lines[5],
+		`${BG}${COMMENT}${border(44)}${RESET}${BG}${RESET}`,
 	);
-	const record = makeRecord({ title: "agent", subagents });
-
-	assert.deepEqual(single(record, { maxSubagents: 2 }), [
-		"Pi agents · 1",
-		"",
-		"▌ ?",
-		"  - ○ - agent",
-		"    0s",
-		"    - ✓ explore task 0",
-		"      1s",
-		"    - ✓ explore task 1",
-		"      1s",
-		"      … +2 more",
-	]);
-
-	assert.deepEqual(single(record, { maxSubagents: 0 }), [
-		"Pi agents · 1",
-		"",
-		"▌ ?",
-		"  - ○ - agent",
-		"    0s",
-		"      … +4 more",
-	]);
+	for (const line of lines.slice(3)) assertFocusedLine(line);
 });
 
-test("more line stays at indent 6 even for deep subagents", () => {
-	const subagents = [
-		makeSubagent({ id: "a", description: "one", status: "completed", depth: 2, durationMs: 1000, startedAt: NOW - 2000 }),
-		makeSubagent({ id: "b", description: "two", status: "completed", depth: 2, durationMs: 1000, startedAt: NOW - 1000 }),
-	];
-	const lines = single(makeRecord({ title: "agent", subagents }), { maxSubagents: 1 });
-	assert.equal(lines[5], "      - ✓ explore one");
-	assert.equal(lines[6], "        1s");
-	assert.equal(lines[7], "      … +1 more");
+test("focused card with statusline ANSI applies bg around every reset", () => {
+	const record = makeRecord({
+		pid: 1,
+		sessionId: "focus-ansi",
+		tmux: TMUX,
+		statusline: makeStatusline([`${GEN}red${RESET} plain`]),
+	});
+	const lines = single(record, { width: 44, color: true, hostWindowId: "@3" });
+	const content = lines.find((line) => stripAnsi(line).includes("red"));
+	assert.ok(content !== undefined);
+	assert.equal(content, `${BG}${cardContent(`${GEN}red${RESET}${BG} plain`, 44)}${RESET}`);
+	assertFocusedLine(content);
+});
+
+test("only the card whose tmux window equals hostWindowId is focused", () => {
+	const a = fullRecord({ pid: 1, sessionId: "agent-a", tmux: TMUX, statusline: makeStatusline(["a-line"]), subagents: undefined });
+	const b = fullRecord({ pid: 2, sessionId: "agent-b", tmux: TMUX_9, statusline: makeStatusline(["b-line"]), subagents: undefined });
+	const result = renderSidebarLines([a, b], { now: NOW, color: true, hostWindowId: "@3" });
+	const cards = cardContents(result.lines);
+	for (const card of cards) {
+		assert.ok(card.includes("a-line") || card.includes("b-line"));
+	}
+	const aRows = result.lines.filter((line) => stripAnsi(line).includes("a-line"));
+	const bRows = result.lines.filter((line) => stripAnsi(line).includes("b-line"));
+	assert.equal(aRows.length, 1);
+	assert.equal(bRows.length, 1);
+	assert.ok(aRows[0].startsWith(BG));
+	assert.ok(!bRows[0].startsWith(BG));
+	assert.ok(!bRows[0].includes(BG));
+	// blank separator and project header are not focused
+	assert.ok(!result.lines[1].includes(BG));
+	assert.ok(!result.lines[2].includes(BG));
+});
+
+test("omitted hostWindowId, non-matching window, and tmux-less records are never focused", () => {
+	const tmuxRecord = focusFixture();
+	const noHost = renderSidebarLines([tmuxRecord], { now: NOW, color: true });
+	assert.ok(!noHost.lines.join("\n").includes(BG));
+	const otherWindow = renderSidebarLines([tmuxRecord], { now: NOW, color: true, hostWindowId: "@9" });
+	assert.ok(!otherWindow.lines.join("\n").includes(BG));
+	const tmuxLess = makeRecord({
+		pid: 2,
+		sessionId: "no-tmux",
+		statusline: makeStatusline(["x"]),
+	});
+	const tmuxLessResult = renderSidebarLines([tmuxLess], { now: NOW, color: true, hostWindowId: "@3" });
+	assert.ok(!tmuxLessResult.lines.join("\n").includes(BG));
+});
+
+test("color:false with hostWindowId set emits zero escape bytes", () => {
+	const record = focusFixture();
+	for (const width of [20, 44, 80]) {
+		const result = renderSidebarLines([record], { now: NOW, width, hostWindowId: "@3" });
+		assert.ok(!result.lines.join("\n").includes("\x1b"));
+	}
+});
+
+test("focused card wraps divider, toggle header, subagent rows, and overflow lines", () => {
+	const record = focusFixture();
+	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true, maxSubagents: 1 });
+	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, maxSubagents: 1, hostWindowId: "@3" });
+	for (let row = 3; row < focused.lines.length; row += 1) {
+		assert.equal(focused.lines[row], focusWrap(unfocused.lines[row]), `row ${row}`);
+		assertFocusedLine(focused.lines[row]);
+	}
+	assert.ok(focused.lines.slice(3).every((line) => cellWidth(line) === 44));
+});
+
+test("focused rows still expose the same hits", () => {
+	const record = focusFixture();
+	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true });
+	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, hostWindowId: "@3" });
+	assert.deepEqual(focused.hits, unfocused.hits);
 });
 
 // ---------------------------------------------------------------------------
-// 11. width clipping
+// 11. grouping / sorting
 // ---------------------------------------------------------------------------
 
-function clippingFixture(): ProcessStatusRecord[] {
+function clippingCards(): ProcessStatusRecord[] {
 	return [
 		makeRecord({
 			pid: 1,
@@ -1240,305 +1338,833 @@ function clippingFixture(): ProcessStatusRecord[] {
 			updatedAt: NOW - 7000,
 			cwd: "/home/sang/another-project",
 			title: "Second agent title",
+			statusline: makeStatusline([`${GEN}status line with color${RESET}`]),
 		}),
 	];
 }
 
-test("every line fits the requested width for 20, 40, and 80 columns", () => {
-	const records = clippingFixture();
+test("two projects sort asc, group under one blank separator, and end without a trailing blank", () => {
+	const records = [
+		makeRecord({ pid: 3, sessionId: "zed", updatedAt: NOW - 1000, worktree: makeWorktree({ root: "/srv/zed", name: "zed", branch: undefined }), statusline: makeStatusline(["zed"]) }),
+		makeRecord({ pid: 1, sessionId: "alpha", updatedAt: NOW - 1000, cwd: "/srv/alpha", statusline: makeStatusline(["alpha"]) }),
+		makeRecord({ pid: 2, sessionId: "none", updatedAt: NOW - 1000, statusline: makeStatusline(["none"]) }),
+	];
+	const lines = renderSidebarLines(records, { now: NOW }).lines;
+	assert.deepEqual(cardContents(lines), [
+		["<border>", "none", "<border>"],
+		["<border>", "alpha", "<border>"],
+		["<border>", "zed", "<border>"],
+	]);
+	const projectHeaders = lines.filter((line) => line.startsWith("▌"));
+	assert.deepEqual(projectHeaders, ["▌ ?", "▌ alpha", "▌ zed"]);
+	assert.equal(lines[lines.length - 1], border());
+	assert.notEqual(lines[lines.length - 1], "");
+	// exactly one blank line between consecutive cards/projects
+	for (let index = 1; index < lines.length; index += 1) {
+		if (lines[index] === "" && lines[index - 1] === "") {
+			assert.fail(`double blank line at row ${index}`);
+		}
+	}
+	assert.deepEqual(
+		lines.map((line) => (line === "" ? "<blank>" : line.startsWith("▌") ? "<project>" : stripAnsi(line).startsWith("|-") ? "<border>" : "<content>")),
+		[
+			"<content>",
+			"<blank>",
+			"<project>",
+			"<border>",
+			"<content>",
+			"<border>",
+			"<blank>",
+			"<project>",
+			"<border>",
+			"<content>",
+			"<border>",
+			"<blank>",
+			"<project>",
+			"<border>",
+			"<content>",
+			"<border>",
+		],
+	);
+});
+
+test("workmux siblings and same-project roots share one project block", () => {
+	const records = [
+		makeRecord({ pid: 2, sessionId: "b", title: "bee", worktree: makeWorktree({ root: "/x/foo__worktrees/b", name: "b", branch: "b" }) }),
+		makeRecord({ pid: 1, sessionId: "a", title: "ay", worktree: makeWorktree({ root: "/x/foo__worktrees/a", name: "a", branch: "a" }) }),
+		makeRecord({ pid: 3, sessionId: "c", title: "see", cwd: "/other/foo", worktree: undefined }),
+	];
+	const result = renderSidebarLines(records, { now: NOW });
+	assert.equal(result.lines.filter((line) => line.startsWith("▌")).length, 1);
+	assert.deepEqual(
+		cardContents(result.lines).map((card) => card[1]),
+		["- ○ a ay", "- ○ b bee", "- ○ foo see"],
+	);
+});
+
+const MOORE_MAIN = makeWorktree({ root: "/home/sang/moore", name: "moore", branch: "main", linked: false });
+const MOORE_LINKED = makeWorktree({ root: "/home/sang/moore__worktrees/auth-flow", name: "auth-flow", branch: "feat/auth-flow", linked: true });
+const MOORE_DETACHED = makeWorktree({ root: "/home/sang/moore__worktrees/cleanup", name: "cleanup", branch: undefined, linked: true });
+
+test("main repo and linked worktrees of one project render under a single ▌ header", () => {
+	const records = [
+		makeRecord({ pid: 11, sessionId: "main-1", state: "gen", updatedAt: NOW - 3000, title: "Main work", tmux: TMUX, worktree: MOORE_MAIN }),
+		makeRecord({ pid: 12, sessionId: "linked-1", state: "gen", updatedAt: NOW - 2000, title: "Linked work", tmux: TMUX_102, worktree: MOORE_LINKED }),
+		makeRecord({ pid: 13, sessionId: "no-branch", state: "idle", updatedAt: NOW - 1000, title: "Detached", tmux: TMUX_P9, worktree: MOORE_DETACHED }),
+	];
+	const result = renderSidebarLines(records, { now: NOW });
+	assert.equal(result.lines.filter((line) => line.startsWith("▌")).length, 1);
+	assert.equal(result.lines[2], "▌ moore");
+	assert.deepEqual(
+		cardContents(result.lines).map((card) => card[1]),
+		["- ○ cleanup Detached", "- ● feat/auth-flow Linked work", "- ● main Main work"],
+	);
+	// project header belongs to the first agent in label-asc order
+	assert.deepEqual(result.hits[0], hit(2, "jump", "no-branch", TMUX_P9));
+});
+
+test("root / keeps a non-empty project name", () => {
+	const lines = single(makeRecord({ worktree: makeWorktree({ root: "/", name: "", branch: undefined }), title: "t" }));
+	assert.equal(lines[2], "▌ /");
+});
+
+test("label asc outranks state priority inside a project", () => {
+	const records = [
+		makeRecord({
+			pid: 2,
+			sessionId: "beta",
+			state: "gen",
+			updatedAt: NOW - 9000,
+			title: "gen-beta",
+			worktree: makeWorktree({ root: "/home/sang/moore__worktrees/beta", name: "beta", branch: undefined }),
+		}),
+		makeRecord({
+			pid: 1,
+			sessionId: "alpha",
+			state: "idle",
+			updatedAt: NOW - 1000,
+			title: "idle-alpha",
+			worktree: makeWorktree({ root: "/home/sang/moore__worktrees/alpha", name: "alpha", branch: undefined }),
+		}),
+	];
+	assert.deepEqual(
+		cardContents(renderSidebarLines(records, { now: NOW }).lines).map((card) => card[1]),
+		["- ○ alpha idle-alpha", "- ● beta gen-beta"],
+	);
+});
+
+test("equal labels fall through to state priority, updatedAt desc, then pid asc", () => {
+	const w = (dir: string): WorktreeInfo => makeWorktree({ root: `/home/sang/moore__worktrees/${dir}`, name: dir, branch: "feat/x" });
+	const records = [
+		makeRecord({ pid: 21, sessionId: "i21", state: "idle", updatedAt: NOW - 1000, worktree: w("c") }),
+		makeRecord({ pid: 23, sessionId: "g23", state: "gen", updatedAt: NOW - 5000, worktree: w("b") }),
+		makeRecord({ pid: 24, sessionId: "g24", state: "gen", updatedAt: NOW - 1000, worktree: w("d") }),
+		makeRecord({ pid: 22, sessionId: "g22", state: "gen", updatedAt: NOW - 5000, worktree: w("a") }),
+	];
+	assert.deepEqual(
+		cardContents(renderSidebarLines(records, { now: NOW }).lines).map((card) => card[1]),
+		["- ● feat/x g24", "- ● feat/x g22", "- ● feat/x g23", "- ○ feat/x i21"],
+	);
+});
+
+test("agents sort by state priority then updatedAt desc then pid asc", () => {
+	const records = [
+		makeRecord({ pid: 30, sessionId: "idle30", state: "idle", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 20, sessionId: "done20", state: "done", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 12, sessionId: "gen12", state: "gen", updatedAt: NOW - 5000 }),
+		makeRecord({ pid: 11, sessionId: "gen11", state: "gen", updatedAt: NOW - 5000 }),
+		makeRecord({ pid: 13, sessionId: "gen13", state: "gen", updatedAt: NOW - 5000 }),
+		makeRecord({ pid: 14, sessionId: "gen14", state: "gen", updatedAt: NOW - 1000 }),
+	];
+	assert.deepEqual(
+		cardContents(renderSidebarLines(records, { now: NOW }).lines).map((card) => card[1]),
+		["- ● - gen14", "- ● - gen11", "- ● - gen12", "- ● - gen13", "- ✓ - done20", "- ○ - idle30"],
+	);
+});
+
+test("missing root and cwd group under ? and cwd-only uses its basename", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "none", title: "none" }),
+		makeRecord({ pid: 2, sessionId: "empty", cwd: "", title: "empty" }),
+		makeRecord({ pid: 3, sessionId: "other", cwd: "/srv/other-app", title: "other" }),
+	];
+	const lines = renderSidebarLines(records, { now: NOW }).lines;
+	assert.deepEqual(
+		lines.filter((line) => line.startsWith("▌")),
+		["▌ ?", "▌ other-app"],
+	);
+	assert.deepEqual(
+		cardContents(lines).map((card) => card[1]),
+		["- ○ - none", "- ○ - empty", "- ○ other-app other"],
+	);
+});
+
+// ---------------------------------------------------------------------------
+// 12. width clipping and color safety
+// ---------------------------------------------------------------------------
+
+test("every line fits the requested width for 12, 20, 40, and 80 columns in both color modes", () => {
+	const records = clippingCards();
 	const baseCount = renderSidebarLines(records, { now: NOW }).lines.length;
-	for (const width of [20, 40, 80]) {
+	for (const width of [12, 20, 40, 80]) {
 		for (const color of [false, true]) {
 			const result = renderSidebarLines(records, { now: NOW, width, color });
 			assert.equal(result.lines.length, baseCount, `line count stable at width ${width}`);
 			for (const line of result.lines) {
-				assert.ok(
-					visibleWidth(line) <= width,
-					`width ${width} color ${color}: ${JSON.stringify(line)} is ${visibleWidth(line)} wide`,
-				);
-				assert.ok(!stripAnsi(line).includes("\x1b"), `no dangling escape: ${JSON.stringify(line)}`);
+				const plain = stripAnsi(line);
+				assert.ok(cellWidth(line) <= width, `width ${width} color ${color}: ${JSON.stringify(line)} is ${cellWidth(line)} wide`);
+				assert.ok(!plain.includes("\x1b"), `no dangling escape: ${JSON.stringify(line)}`);
 				if (!color) assert.ok(!line.includes("\x1b"), `no escapes when color false: ${JSON.stringify(line)}`);
+				if (plain.startsWith("|")) {
+					assert.equal(cellWidth(line), width, `card line must be exactly W: ${JSON.stringify(line)}`);
+					assert.ok(plain.endsWith("|"), `card line must end with the border: ${JSON.stringify(line)}`);
+					if (plain.startsWith("| ")) assert.ok(plain.endsWith(" |"));
+				} else if (plain.startsWith("▌")) {
+					assert.ok(cellWidth(line) <= width);
+				}
 			}
 		}
 	}
 });
 
-test("default width is 80 and clips long lines with a trailing ellipsis", () => {
-	const records = clippingFixture();
-	const implicit = renderSidebarLines(records, { now: NOW }).lines;
-	const explicit = renderSidebarLines(records, { now: NOW, width: 80 }).lines;
-	assert.deepEqual(implicit, explicit);
-	assert.ok(implicit.some((line) => line.endsWith("…")));
-	for (const line of implicit) assert.ok(visibleWidth(line) <= 80);
-});
-
-test("clipping a plain line truncates at width - 1 visible characters plus …", () => {
-	const record = makeRecord({
-		pid: 1,
-		sessionId: "abcdef0123456789",
-		state: "idle",
-		updatedAt: NOW,
-		title: "A very long title that clips",
-	});
-	assert.deepEqual(single(record, { width: 20 }), [
-		"Pi agents · 1",
+test("golden plain clipping at width 20 (header, project, card content, toggle, subagents)", () => {
+	const record = fullRecord();
+	assert.deepEqual(renderSidebarLines([record], { now: NOW, width: 20 }).lines, [
+		"Pi agents · 1 · 1 r…",
 		"",
-		"▌ ?",
-		"  - ○ - A very long…",
-		"    0s",
+		"▌ repo",
+		"|------------------|",
+		"| - ● feat/x Work  |",
+		"|   12.3k token (… |",
+		"|------------------|",
+		"| Subagents · 2 ·… |",
+		"| - ● explore sca… |",
+		"| - ✓ general don… |",
+		"|------------------|",
 	]);
 });
 
-test("clipping a colored line keeps valid SGR and ends with …\\x1b[0m", () => {
-	const record = makeRecord({
-		pid: 1,
-		sessionId: "abcdef0123456789",
-		state: "gen",
-		updatedAt: NOW,
-		title: "A very long title that clips",
-		worktree: makeWorktree({
-			root: "/work/repo__worktrees/fix",
-			name: "fix",
-			branch: "feat/sidebar",
-		}),
-	});
-	const lines = single(record, { width: 20, color: true });
+test("colored clipping keeps valid SGR and terminates clipped lines with …\\x1b[0m", () => {
+	const record = fullRecord();
+	const lines = renderSidebarLines([record], { now: NOW, width: 20, color: true }).lines;
 	for (const line of lines) {
-		assert.ok(visibleWidth(line) <= 20, `${JSON.stringify(line)} too wide`);
+		assert.ok(cellWidth(line) <= 20, `${JSON.stringify(line)} too wide`);
 		assert.ok(!stripAnsi(line).includes("\x1b"), `dangling escape: ${JSON.stringify(line)}`);
-		if (line.includes("\x1b")) assert.ok(line.endsWith(RESET), `unterminated color: ${JSON.stringify(line)}`);
-	}
-	const header = lines[3];
-	assert.equal(stripAnsi(header), "  - ● feat/sidebar…");
-	assert.ok(header.endsWith(`…${RESET}`));
-});
-
-test("width 1 yields ellipses and width 0 yields empty lines", () => {
-	const record = makeRecord({ pid: 1, sessionId: "abcdef0123456789", updatedAt: NOW });
-	assert.deepEqual(single(record, { width: 1 }), ["…", "", "…", "…", "…"]);
-	assert.deepEqual(single(record, { width: 0 }), ["", "", "", "", ""]);
-});
-
-test("non-finite width falls back to 80", () => {
-	const records = clippingFixture();
-	const fallback = renderSidebarLines(records, { now: NOW, width: 80 }).lines;
-	assert.deepEqual(renderSidebarLines(records, { now: NOW, width: Number.NaN }).lines, fallback);
-	assert.deepEqual(
-		renderSidebarLines(records, { now: NOW, width: Number.POSITIVE_INFINITY }).lines,
-		fallback,
-	);
-});
-
-// ---------------------------------------------------------------------------
-// 12. hits
-// ---------------------------------------------------------------------------
-
-test("tmux-less records produce no hits at all", () => {
-	const result = renderSidebarLines(
-		[makeRecord({ pid: 7, title: "agent", subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 1000 })] })],
-		{ now: NOW },
-	);
-	assert.deepEqual(result.hits, []);
-});
-
-test("hits point at the first sorted agent's tmux for the project header", () => {
-	const records = [
-		makeRecord({
-			pid: 1,
-			sessionId: "idle-first-pid",
-			state: "idle",
-			updatedAt: NOW - 1000,
-			tmux: { ...TMUX, paneId: "%1" },
-			worktree: makeWorktree(),
-		}),
-		makeRecord({
-			pid: 2,
-			sessionId: "gen-second-pid",
-			state: "gen",
-			updatedAt: NOW - 9000,
-			tmux: { ...TMUX, paneId: "%2" },
-			worktree: makeWorktree(),
-		}),
-	];
-	const result = renderSidebarLines(records, { now: NOW });
-	// rows: 0 header, 1 "", 2 project, 3-4 gen agent, 5-6 idle agent
-	assert.deepEqual(result.hits, [
-		hit(2, { ...TMUX, paneId: "%2" }, "gen-second-pid"),
-		hit(3, { ...TMUX, paneId: "%2" }, "gen-second-pid"),
-		hit(4, { ...TMUX, paneId: "%2" }, "gen-second-pid"),
-		hit(5, { ...TMUX, paneId: "%1" }, "idle-first-pid"),
-		hit(6, { ...TMUX, paneId: "%1" }, "idle-first-pid"),
-	]);
-});
-
-test("more lines and empty rows carry no hit and hits are sorted by row", () => {
-	const subagents = Array.from({ length: 3 }, (_, index) =>
-		makeSubagent({ id: `s${index}`, status: "completed", durationMs: 1000, startedAt: NOW - 1000 + index }),
-	);
-	const result = renderSidebarLines(
-		[makeRecord({ pid: 5, sessionId: "agent-5", title: "agent", tmux: TMUX, subagents })],
-		{ now: NOW, maxSubagents: 1 },
-	);
-	// rows: 0 header, 1 "", 2 project, 3 agent header, 4 agent detail, 5 sub header, 6 sub detail, 7 more
-	assert.deepEqual(result.hits, [
-		hit(2, TMUX, "agent-5"),
-		hit(3, TMUX, "agent-5"),
-		hit(4, TMUX, "agent-5"),
-		hit(5, TMUX, "agent-5"),
-		hit(6, TMUX, "agent-5"),
-	]);
-	for (let index = 1; index < result.hits.length; index += 1) {
-		assert.ok(result.hits[index - 1].row < result.hits[index].row);
-	}
-});
-
-test("agentId falls back to String(pid) when sessionId is empty", () => {
-	const result = renderSidebarLines(
-		[makeRecord({ pid: 77, sessionId: "", tmux: TMUX, title: "t" })],
-		{ now: NOW },
-	);
-	assert.deepEqual(result.hits, [
-		hit(2, TMUX, "77"),
-		hit(3, TMUX, "77"),
-		hit(4, TMUX, "77"),
-	]);
-});
-
-test("hit rows index the clipped lines", () => {
-	const result = renderSidebarLines(clippingFixture(), { now: NOW, width: 20, color: true });
-	assert.ok(result.hits.length > 0);
-	for (const entry of result.hits) {
-		assert.ok(entry.row >= 0 && entry.row < result.lines.length);
-		const raw = result.lines[entry.row];
-		const text = stripAnsi(raw);
-		assert.ok(visibleWidth(raw) <= 20, `hit row ${entry.row} exceeds width`);
-		assert.notEqual(text, "");
-		assert.ok(!text.startsWith("Pi agents"), "header row must not be clickable");
-		assert.ok(!text.includes("… +"), "more row must not be clickable");
-	}
-	assert.deepEqual(renderSidebarLines([], { now: NOW }).hits, []);
-});
-
-test("windowId and serverId are copied verbatim from tmux", () => {
-	const tmux: TmuxLocation = { serverId: "/tmp/tmux-0/sock,42", windowId: "@17", paneId: "%99" };
-	const result = renderSidebarLines([makeRecord({ pid: 1, sessionId: "s", tmux })], { now: NOW });
-	assert.equal(result.hits[0].serverId, tmux.serverId);
-	assert.equal(result.hits[0].windowId, tmux.windowId);
-	assert.equal(result.hits[0].paneId, tmux.paneId);
-});
-
-// ---------------------------------------------------------------------------
-// 13. color: false emits zero escapes
-// ---------------------------------------------------------------------------
-
-test("color: false (default and explicit) emits no escape bytes anywhere", () => {
-	const records = clippingFixture();
-	for (const width of [20, 80]) {
-		for (const options of [{ width }, { width, color: false }] as SidebarRenderOptions[]) {
-			const result = renderSidebarLines(records, { now: NOW, ...options });
-			assert.ok(!result.lines.join("\n").includes("\x1b"));
+		if (line.includes("\x1b")) {
+			// padding and the right border follow the final reset; no visible text may leak past it
+			const tail = line.slice(line.lastIndexOf(RESET) + RESET.length);
+			assert.match(tail, /^[ |]*$/, `unterminated color: ${JSON.stringify(line)}`);
+		}
+		if (line.includes("\x1b") && stripAnsi(line).includes("…")) {
+			assert.ok(line.includes(`…${RESET}`), `clipped color unterminated: ${JSON.stringify(line)}`);
 		}
 	}
+	assert.equal(lines[4], cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${LABEL}feat/x${RESET} ${TITLE}Work${RESET}`, 20));
+	assert.equal(lines[5], `|   ${TOKENS}12.3k token${RESET} ${PCT}(…${RESET} |`);
+	assert.equal(lines[7], `| ${COMMENT}Subagents · 2 ·…${RESET} |`);
+	assert.equal(
+		lines[8],
+		`| ${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}sca…${RESET} |`,
+	);
+	assert.equal(cellWidth(lines[8]), 20);
+});
+
+test("project header is clipped to W", () => {
+	const record = makeRecord({
+		worktree: makeWorktree({ root: "/work/aaaaaaaaaaaaaaaaaaaaaaaaa", name: "a".repeat(25), branch: "b" }),
+		title: "t",
+		statusline: makeStatusline(["x"]),
+	});
+	const lines = single(record, { width: 12 });
+	assert.equal(lines[2], "▌ aaaaaaaaa…");
+	assert.equal(cellWidth(lines[2]), 12);
+	const colored = single(record, { width: 12, color: true });
+	assert.equal(stripAnsi(colored[2]), "▌ aaaaaaaaa…");
+	assert.ok(colored[2].endsWith(`…${RESET}`));
+});
+
+test("ANSI-aware clipping of a statusline line at width 12 (color and plain)", () => {
+	const record = makeRecord({
+		pid: 1,
+		sessionId: "clip-ansi",
+		statusline: makeStatusline([`${GEN}abcdefghijkl${RESET}`]),
+	});
+	const colored = single(record, { width: 12, color: true });
+	assert.equal(colored[4], `| ${GEN}abcdefg…${RESET} |`);
+	assert.equal(cellWidth(colored[4]), 12);
+	const plain = single(record, { width: 12 });
+	assert.equal(plain[4], "| abcdefg… |");
+	assert.equal(cellWidth(plain[4]), 12);
+});
+
+test("padding is added after the color reset and after a clipped ellipsis", () => {
+	const coloredRecord = makeRecord({
+		pid: 1,
+		sessionId: "pad-color",
+		statusline: makeStatusline([`${GEN}ab${RESET}`]),
+	});
+	const colored = single(coloredRecord, { width: 12, color: true });
+	assert.equal(colored[4], `| ${GEN}ab${RESET}       |`);
+	assert.equal(cellWidth(colored[4]), 12);
+
+	const trailingSpaces = makeRecord({
+		pid: 2,
+		sessionId: "pad-clip",
+		statusline: makeStatusline(["abc    defg"]),
+	});
+	const clipped = single(trailingSpaces, { width: 12 });
+	assert.equal(clipped[4], "| abc…     |");
+	assert.equal(cellWidth(clipped[4]), 12);
+});
+
+test("toggle header at tiny content width clips the label and drops the marker", () => {
+	const record = makeRecord({
+		pid: 1,
+		sessionId: "tiny",
+		title: "T",
+		subagents: [makeSubagent({ id: "a" }), makeSubagent({ id: "b" })],
+	});
+	const plain = single(record, { width: 12 });
+	const toggle = plain.find((line) => stripAnsi(line).includes("Subagen"));
+	assert.equal(toggle, "| Subagen… |");
+	assert.equal(cellWidth(toggle ?? ""), 12);
+	const colored = single(record, { width: 12, color: true });
+	const coloredToggle = colored.find((line) => stripAnsi(line).includes("Subagen"));
+	assert.equal(coloredToggle, `| ${COMMENT}Subagen…${RESET} |`);
+	assert.ok(!(coloredToggle ?? "").includes("▾"));
+	assert.ok(!(coloredToggle ?? "").includes("▸"));
+});
+
+test("width below the floor clamps to 12; non-finite width falls back to 80", () => {
+	const records = clippingCards();
+	const at12 = renderSidebarLines(records, { now: NOW, width: 12 }).lines;
+	for (const width of [1, 0, -5, 11.9]) {
+		const lines = renderSidebarLines(records, { now: NOW, width }).lines;
+		assert.deepEqual(lines, at12, `width ${width} must clamp to 12`);
+		for (const line of lines) assert.ok(cellWidth(line) <= 12);
+	}
+	const at80 = renderSidebarLines(records, { now: NOW, width: 80 }).lines;
+	for (const width of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+		assert.deepEqual(renderSidebarLines(records, { now: NOW, width }).lines, at80, `width ${width} must fall back to 80`);
+	}
+	assert.deepEqual(renderSidebarLines(records, { now: NOW }).lines, at80);
+	assert.deepEqual(renderSidebarLines(records, { now: NOW, width: 20.9 }).lines, renderSidebarLines(records, { now: NOW, width: 20 }).lines);
+});
+
+test("empty store at narrow width still clips every line to W", () => {
+	const lines = renderSidebarLines([], { now: NOW, width: 12 }).lines;
+	assert.deepEqual(lines, ["Pi agents ·…", "", "no active a…"]);
+	for (const line of lines) assert.ok(cellWidth(line) <= 12);
 });
 
 // ---------------------------------------------------------------------------
-// 14. renderSidebar wrapper + v1 filters
+// 13. currentWindowId compatibility and no "*" marker
+// ---------------------------------------------------------------------------
+
+test("currentWindowId is accepted but never draws a * suffix", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "here", tmux: TMUX, statusline: makeStatusline(["here"]) }),
+		makeRecord({ pid: 2, sessionId: "other", tmux: TMUX_9, statusline: makeStatusline(["other"]) }),
+	];
+	const withOption = renderSidebarLines(records, { now: NOW, currentWindowId: "@3" });
+	const without = renderSidebarLines(records, { now: NOW });
+	assert.deepEqual(withOption.lines, without.lines);
+	assert.deepEqual(withOption.hits, without.hits);
+	assert.ok(!withOption.lines.join("\n").includes("*"));
+	assert.ok(!renderSidebarLines(records, { now: NOW, color: true, currentWindowId: "@3" }).lines.join("\n").includes("*"));
+});
+
+// ---------------------------------------------------------------------------
+// 14. wrapper, defaults, determinism, non-mutation
 // ---------------------------------------------------------------------------
 
 test("renderSidebar is a thin wrapper over renderSidebarLines(...).lines", () => {
-	const records = richFixture();
-	const options: SidebarRenderOptions = { now: NOW, currentWindowId: "@3" };
-	assert.deepEqual(renderSidebar(records, options), renderSidebarLines(records, options).lines);
-
-	const coloredOptions: SidebarRenderOptions = { now: NOW, color: true, width: 40 };
-	assert.deepEqual(renderSidebar(records, coloredOptions), renderSidebarLines(records, coloredOptions).lines);
+	const records = clippingCards();
+	const optionSets: SidebarRenderOptions[] = [
+		{ now: NOW, currentWindowId: "@3" },
+		{ now: NOW, color: true, width: 40 },
+		{ now: NOW, width: 20, color: true, hostWindowId: "@3", maxSubagents: 1 },
+		{ now: NOW, collapsed: new Set(["rich-session-0001"]) },
+	];
+	for (const options of optionSets) {
+		assert.deepEqual(renderSidebar(records, options), renderSidebarLines(records, options).lines);
+	}
 });
 
-test("serverId filter keeps matching records and drops tmux-less ones", () => {
-	const records = [
-		makeRecord({ pid: 1, sessionId: "keep-1", tmux: TMUX }),
-		makeRecord({
-			pid: 2,
-			sessionId: "drop-2",
-			tmux: { ...TMUX, serverId: "/tmp/tmux-1000/other,9" },
-		}),
-		makeRecord({ pid: 3, sessionId: "keep-3", tmux: TMUX }),
-		makeRecord({ pid: 4, sessionId: "drop-4" }),
-	];
-	const lines = renderSidebar(records, { now: NOW, serverId: TMUX.serverId });
-	assert.equal(lines[0], "Pi agents · 2");
-	const joined = lines.join("\n");
-	assert.ok(joined.includes("keep-1"));
-	assert.ok(joined.includes("keep-3"));
-	assert.ok(!joined.includes("drop-2"));
-	assert.ok(!joined.includes("drop-4"));
-});
-
-test("allSessions: false keeps only records in currentWindowId", () => {
-	const records = [
-		makeRecord({ pid: 1, sessionId: "here", tmux: TMUX }),
-		makeRecord({
-			pid: 2,
-			sessionId: "other",
-			tmux: { ...TMUX, windowId: "@9", paneId: "%1" },
-		}),
-		makeRecord({ pid: 3, sessionId: "notmux" }),
-	];
-
-	const filtered = renderSidebar(records, {
+test("options omitted entirely equals explicit defaults", () => {
+	const records = clippingCards();
+	const implicit = renderSidebarLines(records, { now: NOW });
+	const explicit = renderSidebarLines(records, {
 		now: NOW,
-		allSessions: false,
-		currentWindowId: "@3",
+		allSessions: true,
+		color: false,
+		maxSubagents: 8,
+		width: 80,
+		collapsed: new Set(),
+		hostWindowId: undefined,
 	});
-	assert.equal(filtered[0], "Pi agents · 1");
-	assert.ok(filtered.join("\n").includes("here"));
-	assert.ok(!filtered.join("\n").includes("other"));
-	assert.ok(!filtered.join("\n").includes("notmux"));
-
-	const all = renderSidebar(records, { now: NOW });
-	assert.equal(all[0], "Pi agents · 3");
-
-	const noWindow = renderSidebar(records, { now: NOW, allSessions: false });
-	assert.deepEqual(noWindow, ["Pi agents · 0", "", "no active agents"]);
+	assert.deepEqual(implicit.lines, explicit.lines);
+	assert.deepEqual(implicit.hits, explicit.hits);
 });
 
-// ---------------------------------------------------------------------------
-// 15. determinism, non-mutation, option defaults
-// ---------------------------------------------------------------------------
+test("options.now defaults to Date.now() without throwing", () => {
+	const result = renderSidebarLines([makeRecord({ pid: 1, updatedAt: Date.now(), statusline: makeStatusline(["x"]) })]);
+	assert.equal(result.lines[0], "Pi agents · 1");
+	assert.equal(result.lines[2], "▌ ?");
+	assert.equal(stripAnsi(result.lines[4]).slice(2, -2).trimEnd(), "x");
+});
 
-test("renderer is deterministic and never mutates its input", () => {
+test("renderer is deterministic and never mutates records, statusline lines, subagents, or collapsed", () => {
 	const subagents = [
 		makeSubagent({ id: "s2", description: "second", status: "completed", durationMs: 1000, startedAt: NOW - 1000 }),
 		makeSubagent({ id: "s1", description: "first", status: "completed", durationMs: 2000, startedAt: NOW - 2000 }),
 	];
+	const statuslineLines = ["line one", "line two"];
 	const records = [
-		makeRecord({ pid: 9, sessionId: "b", state: "idle", updatedAt: NOW - 1000 }),
-		makeRecord({ pid: 4, sessionId: "a", state: "gen", updatedAt: NOW - 2000, subagents }),
+		makeRecord({ pid: 9, sessionId: "b", state: "idle", updatedAt: NOW - 1000, statusline: makeStatusline(statuslineLines) }),
+		makeRecord({ pid: 4, sessionId: "a", state: "gen", updatedAt: NOW - 2000, subagents, statusline: makeStatusline(["agent card"]) }),
 	];
 	const snapshot = JSON.stringify(records);
-	const first = renderSidebarLines(records, { now: NOW });
-	const second = renderSidebarLines(records, { now: NOW });
+	const collapsed = new Set(["a"]);
+	const collapsedSnapshot = [...collapsed];
+	const first = renderSidebarLines(records, { now: NOW, collapsed });
+	const second = renderSidebarLines(records, { now: NOW, collapsed });
 	assert.deepEqual(first, second);
 	assert.equal(JSON.stringify(records), snapshot);
-	assert.equal(records[0].pid, 9);
-	assert.deepEqual(
-		records[1].subagents?.map((subagent) => subagent.id),
-		["s2", "s1"],
+	assert.equal(records[0].statusline?.lines, statuslineLines);
+	assert.deepEqual(statuslineLines, ["line one", "line two"]);
+	assert.deepEqual(records[1].subagents?.map((subagent) => subagent.id), ["s2", "s1"]);
+	assert.deepEqual([...collapsed], collapsedSnapshot);
+
+	const collapsedArray = ["a"];
+	renderSidebarLines(records, { now: NOW, collapsed: collapsedArray, maxSubagents: 1 });
+	assert.deepEqual(collapsedArray, ["a"]);
+});
+
+// ---------------------------------------------------------------------------
+// 15. terminal cell width (v4.1)
+// ---------------------------------------------------------------------------
+
+const WIDTH_SAMPLES: Array<[string, number]> = [
+	["", 0],
+	["hello", 5],
+	["abc def", 7],
+	["时间选择器", 10],
+	["o11y 时间选择器与日志表改造", 27],
+	["  o11y 时间选择器与日志表改造", 29],
+	["中文中文中文", 12],
+	["😀", 2],
+	["🚀", 2],
+	["❤\uFE0F", 2],
+	["☀\uFE0F", 2],
+	["😀\uFE0F", 2],
+	["☀\uFE0E", 1],
+	["e\u0301", 1],
+	["a\u0308b", 2],
+	["\uE0B0", 1],
+	["\uF015", 1],
+	["\uF410\uE0B0", 2],
+	["a\u200Bb", 2],
+	["a\u200Db", 2],
+	["a\u200Fb", 2],
+	["\uFEFF", 0],
+	["\uFEFFabc", 3],
+	["ＡＢ", 4],
+	["￥", 2],
+	["한글", 4],
+	["─│┌", 3],
+	["\x1b[38;2;125;207;255m中文\x1b[0m", 4],
+	["\x1b[1;38;2;122;162;247m▌ 项目\x1b[0m", 6],
+	["▌ 项目名称很长很长", 18],
+	["\u302A", 0],
+	["\u3099", 0],
+	["た\u3099", 2],
+	["た\u3099く\u3099ん テスト", 13],
+];
+
+test("visibleWidth counts terminal cells (ASCII, CJK, emoji, VS16, PUA, combining, zero-width)", () => {
+	for (const [sample, expected] of WIDTH_SAMPLES) {
+		assert.equal(visibleWidth(sample), expected, `visibleWidth(${JSON.stringify(sample)})`);
+	}
+});
+
+test("charWidth classifies combining, zero-width, VS16, wide and 1-cell code points", () => {
+	assert.equal(charWidth(0x41), 1);
+	assert.equal(charWidth(0x258c), 1);
+	assert.equal(charWidth(0x2500), 1);
+	assert.equal(charWidth(0xe0b0), 1);
+	assert.equal(charWidth(0xf410), 1);
+
+	assert.equal(charWidth(0x0301), 0);
+	assert.equal(charWidth(0x200b), 0);
+	assert.equal(charWidth(0x200d), 0);
+	assert.equal(charWidth(0x200f), 0);
+	assert.equal(charWidth(0xfeff), 0);
+	assert.equal(charWidth(0xfe0e), 0);
+	assert.equal(charWidth(0xfe0f), 0);
+
+	// combining marks that lie inside the 0x2E80-0xA4CF wide range must stay 0 cells
+	for (const cp of [0x302a, 0x302b, 0x302c, 0x302d, 0x302e, 0x302f, 0x3099, 0x309a]) {
+		assert.equal(charWidth(cp), 0, `charWidth(0x${cp.toString(16)})`);
+	}
+	assert.equal(charWidth(0x3099), 0);
+	assert.equal(charWidth(0x305f), 2);
+	assert.equal(charWidth(0xfe0f, 0x3099), 0);
+
+	assert.equal(charWidth(0x4e2d), 2);
+	assert.equal(charWidth(0xac00), 2);
+	assert.equal(charWidth(0xff21), 2);
+	assert.equal(charWidth(0x1f600), 2);
+	assert.equal(charWidth(0x20000), 2);
+
+	assert.equal(charWidth(0x2764), 1);
+	assert.equal(charWidth(0xfe0f, 0x2764), 1);
+	assert.equal(charWidth(0xfe0f, 0x1f600), 0);
+	assert.equal(charWidth(0xfe0f, 0x0301), 0);
+	assert.equal(charWidth(0xfe0f, 0xfe0f), 0);
+
+	// independent table vs implementation
+	for (const [sample, expected] of WIDTH_SAMPLES) {
+		// the table lists ☀ as 2 (VS16 pair); the VS15 sample is covered above
+		if (sample.includes("\uFE0E")) continue;
+		assert.equal(visibleWidth(sample), expected, `visibleWidth(${JSON.stringify(sample)})`);
+		assert.equal(cellWidth(sample), expected, `cellWidth(${JSON.stringify(sample)})`);
+	}
+});
+
+const CJK_TITLE = "时间选择器与日志表改造";
+const CJK_LINES = [
+	"\uF410  o11y 时间选择器与日志表改造",
+	"~/container/aigw",
+	"42M 135k 0%  [██░░░░░░] 25% 254k/1.0M",
+];
+
+function cjkStatusRecord(overrides: Partial<ProcessStatusRecord> = {}): ProcessStatusRecord {
+	return statuslineRecord({
+		title: CJK_TITLE,
+		statusline: makeStatusline(CJK_LINES),
+		state: "gen",
+		...overrides,
+	});
+}
+
+test("CJK statusline card keeps every card line at exactly W cells (66-column regression)", () => {
+	assert.equal(cellWidth(CJK_LINES[0]), 30);
+	assert.equal(cellWidth(CJK_LINES[1]), 16);
+	assert.equal(cellWidth(CJK_LINES[2]), 37);
+	for (const width of [12, 20, 44, 66]) {
+		for (const color of [false, true]) {
+			const result = renderSidebarLines([cjkStatusRecord()], { now: NOW, width, color });
+			for (const line of result.lines) {
+				const plain = stripAnsi(line);
+				assert.ok(!plain.includes("\x1b"), `dangling escape: ${JSON.stringify(line)}`);
+				if (!color) assert.ok(!line.includes("\x1b"), `escape leaked: ${JSON.stringify(line)}`);
+				if (plain.startsWith("|")) {
+					assert.equal(cellWidth(line), width, `width ${width} color ${color}: ${JSON.stringify(line)}`);
+					assert.ok(plain.endsWith("|"), `card line must end with border: ${JSON.stringify(line)}`);
+				} else {
+					assert.ok(cellWidth(line) <= width, `width ${width} color ${color}: ${JSON.stringify(line)}`);
+				}
+			}
+		}
+	}
+
+	const at44 = renderSidebarLines([cjkStatusRecord()], { now: NOW, width: 44 }).lines;
+	assert.equal(at44[4], `| ${CJK_LINES[0]}${" ".repeat(40 - 30)} |`);
+	assert.equal(cellWidth(at44[4]), 44);
+	assert.equal(at44[5], cardContent(CJK_LINES[1], 44));
+	assert.equal(at44[6], cardContent(CJK_LINES[2], 44));
+
+	const at66 = renderSidebarLines([cjkStatusRecord()], { now: NOW, width: 66 }).lines;
+	assert.equal(cellWidth(at66[4]), 66);
+	assert.equal(at66[4], `| ${CJK_LINES[0]}${" ".repeat(62 - 30)} |`);
+});
+
+test("CJK fallback title card fits exactly at C = W - 4 and clips beyond it", () => {
+	const cjkFallback = makeRecord({
+		pid: 2,
+		sessionId: "cjk-fallback",
+		state: "idle",
+		updatedAt: NOW - 1000,
+		title: CJK_TITLE,
+		worktree: makeWorktree({
+			root: "/home/sang/moore__worktrees/中文分支",
+			name: "中文分支",
+			branch: "特性/中文分支",
+		}),
+	});
+	const at44 = renderSidebarLines([cjkFallback], { now: NOW, width: 44 }).lines;
+	for (const line of at44) {
+		const plain = stripAnsi(line);
+		if (plain.startsWith("|")) assert.equal(cellWidth(line), 44, JSON.stringify(line));
+	}
+	assert.equal(stripAnsi(at44[2]), "▌ moore");
+	assert.equal(cellWidth(stripAnsi(at44[4]).slice(2, -2)), 40);
+	assert.ok(stripAnsi(at44[4]).startsWith("| - ○ 特性/中文分支 时间选择器与日志表改造"));
+	assert.ok(stripAnsi(at44[4]).endsWith(" |"));
+	assert.ok(!at44.join("\n").includes("…"), "exact fit must not clip");
+
+	const at40 = renderSidebarLines([cjkFallback], { now: NOW, width: 40 }).lines;
+	assert.ok(stripAnsi(at40[4]).startsWith("| - ○ 特性/中文分支 时间选择器与日志…"));
+	assert.equal(cellWidth(at40[4]), 40);
+	assert.ok(stripAnsi(at40[4]).endsWith("…  |"), `expected ellipsis + pad + separator: ${JSON.stringify(at40[4])}`);
+});
+
+function statuslineCardContent(text: string, width: number, color = false): string {
+	const record = makeRecord({
+		pid: 1,
+		sessionId: "clip-cells",
+		statusline: makeStatusline([text]),
+	});
+	return single(record, { width, color })[4];
+}
+
+test("clipping at odd widths never emits a wide glyph in a single remaining cell", () => {
+	const w15 = statuslineCardContent("中文中文中文", 15);
+	assert.equal(w15, "| 中文中文中… |");
+	assert.equal(cellWidth(w15), 15);
+
+	const w14 = statuslineCardContent("abcd中文中文", 14);
+	assert.equal(w14, "| abcd中文…  |");
+	assert.equal(cellWidth(w14), 14);
+
+	const w13 = statuslineCardContent("中文中文中文", 13);
+	assert.equal(w13, "| 中文中文… |");
+	assert.equal(cellWidth(w13), 13);
+
+	const w16 = statuslineCardContent("中文中文中文中文", 16);
+	assert.equal(w16, "| 中文中文中…  |");
+	assert.equal(cellWidth(w16), 16);
+
+	const colored = statuslineCardContent(`${GEN}中文中文中文${RESET}`, 15, true);
+	assert.equal(colored, `| ${GEN}中文中文中…${RESET} |`);
+	assert.equal(cellWidth(colored), 15);
+	assert.ok(colored.includes(`…${RESET}`));
+
+	for (const line of [w15, w14, w13, w16, colored]) {
+		assert.ok(stripAnsi(line).endsWith(" |"), JSON.stringify(line));
+		assert.ok(stripAnsi(line).includes("…"), JSON.stringify(line));
+	}
+});
+
+test("CJK project header clips within W cells", () => {
+	const record = makeRecord({
+		worktree: makeWorktree({
+			root: "/work/项目名称很长很长",
+			name: "项目名称很长很长",
+			branch: "b",
+		}),
+		statusline: makeStatusline(["x"]),
+	});
+	const lines = single(record, { width: 12 });
+	assert.equal(lines[2], "▌ 项目名称…");
+	assert.equal(cellWidth(lines[2]), 11);
+	assert.ok(cellWidth(lines[2]) <= 12);
+	const colored = single(record, { width: 12, color: true });
+	assert.equal(stripAnsi(colored[2]), "▌ 项目名称…");
+	assert.ok(colored[2].endsWith(`…${RESET}`));
+});
+
+test("focused CJK card keeps the gray background and exactly W cells (color: true)", () => {
+	const record = cjkStatusRecord({
+		tmux: TMUX,
+		subagents: [
+			makeSubagent({
+				id: "s1",
+				type: "explore",
+				description: "检查 中文 描述",
+				status: "running",
+				startedAt: NOW - 5000,
+				durationMs: 0,
+			}),
+		],
+	});
+	for (const width of [20, 46, 66]) {
+		const unfocused = renderSidebarLines([record], { now: NOW, width, color: true });
+		const focused = renderSidebarLines([record], { now: NOW, width, color: true, hostWindowId: "@3" });
+		assert.equal(focused.lines.length, unfocused.lines.length);
+		assert.deepEqual(focused.hits, unfocused.hits);
+		for (const row of [0, 1, 2]) {
+			assert.equal(focused.lines[row], unfocused.lines[row]);
+			assert.ok(!focused.lines[row].startsWith(BG));
+		}
+		for (let row = 3; row < focused.lines.length; row += 1) {
+			assert.equal(focused.lines[row], focusWrap(unfocused.lines[row]), `width ${width} row ${row}`);
+			assertFocusedLine(focused.lines[row]);
+			assert.equal(cellWidth(focused.lines[row]), width, `width ${width} row ${row}`);
+			assert.equal(cellWidth(unfocused.lines[row]), width, `width ${width} row ${row}`);
+		}
+	}
+
+	const narrow = renderSidebarLines([record], { now: NOW, width: 20, color: true, hostWindowId: "@3" });
+	const clipped = narrow.lines.find((line) => stripAnsi(line).includes("时间") && stripAnsi(line).includes("…"));
+	assert.ok(clipped !== undefined, "expected a clipped CJK content row at width 20");
+	assert.ok(clipped.startsWith(BG));
+	assert.ok(clipped.endsWith(RESET));
+	assert.ok(stripAnsi(clipped).endsWith("…  |"), JSON.stringify(stripAnsi(clipped)));
+	assert.equal(cellWidth(clipped), 20);
+
+	for (const width of [20, 46, 66]) {
+		const plain = renderSidebarLines([record], { now: NOW, width, hostWindowId: "@3" });
+		assert.ok(!plain.lines.join("\n").includes("\x1b"), `width ${width} leaked escape`);
+		for (const line of plain.lines) {
+			const stripped = stripAnsi(line);
+			if (stripped.startsWith("|")) assert.equal(cellWidth(line), width);
+		}
+	}
+});
+
+test("color:false strips ANSI from CJK statusline lines and matches colored cell widths", () => {
+	const record = cjkStatusRecord({
+		sessionId: "cjk-color",
+		statusline: makeStatusline([
+			`${GEN}  o11y ${CJK_TITLE}${RESET}`,
+			`${LABEL}~/container/aigw${RESET} plain`,
+			`${PCT}42M${RESET} ${DONE}135k${RESET} ${CJK_TITLE}`,
+		]),
+	});
+	for (const width of [12, 20, 44, 66]) {
+		const plain = renderSidebarLines([record], { now: NOW, width });
+		const colored = renderSidebarLines([record], { now: NOW, width, color: true });
+		assert.equal(plain.lines.length, colored.lines.length);
+		for (let row = 0; row < plain.lines.length; row += 1) {
+			assert.ok(!plain.lines[row].includes("\x1b"), `escape leaked: ${JSON.stringify(plain.lines[row])}`);
+			assert.ok(!stripAnsi(colored.lines[row]).includes("\x1b"), `dangling escape: ${JSON.stringify(colored.lines[row])}`);
+			assert.equal(plain.lines[row], stripAnsi(colored.lines[row]), `width ${width} row ${row}`);
+			assert.equal(cellWidth(plain.lines[row]), cellWidth(colored.lines[row]), `width ${width} row ${row}`);
+			assert.equal(visibleWidth(plain.lines[row]), cellWidth(plain.lines[row]));
+		}
+		for (const line of colored.lines) {
+			if (line.includes("\x1b") && stripAnsi(line).includes("…")) {
+				assert.ok(line.includes(`…${RESET}`), `clipped color unterminated: ${JSON.stringify(line)}`);
+			}
+		}
+	}
+});
+
+const NFD_LINE = "た\u3099く\u3099ん テスト";
+
+test("NFD CJK combining marks in wide ranges pad and fit cards to exactly W cells", () => {
+	assert.equal(cellWidth(NFD_LINE), 13);
+	const expectedRow = `| ${NFD_LINE}${" ".repeat(23)} |`;
+
+	for (const color of [false, true]) {
+		const result = renderSidebarLines([cjkStatusRecord({ statusline: makeStatusline([NFD_LINE]) })], {
+			now: NOW,
+			width: 40,
+			color,
+		});
+		assert.equal(stripAnsi(result.lines[3]), border(40));
+		assert.equal(stripAnsi(result.lines[5]), border(40));
+		assert.equal(stripAnsi(result.lines[4]), expectedRow, `color ${color}`);
+		assert.equal(cellWidth(result.lines[4]), 40);
+		assert.equal(visibleWidth(result.lines[4]), 40);
+		for (const line of result.lines) {
+			const plain = stripAnsi(line);
+			assert.ok(!plain.includes("\x1b"), `dangling escape: ${JSON.stringify(line)}`);
+			if (!color) assert.ok(!line.includes("\x1b"), `escape leaked: ${JSON.stringify(line)}`);
+			if (plain.startsWith("|")) {
+				assert.equal(cellWidth(line), 40, `color ${color}: ${JSON.stringify(line)}`);
+				assert.equal(visibleWidth(line), 40, `color ${color}: ${JSON.stringify(line)}`);
+				assert.ok(plain.endsWith("|"), `card line must end with border: ${JSON.stringify(line)}`);
+			}
+		}
+		assert.ok(!result.lines.join("\n").includes("…"), `width 40 card must not clip (color ${color})`);
+	}
+
+	// pre-padded to the content budget (C = 36): the visible <= width path must not clip
+	const prePadded = renderSidebarLines(
+		[cjkStatusRecord({ statusline: makeStatusline([`${NFD_LINE}${" ".repeat(23)}`]) })],
+		{ now: NOW, width: 40 },
 	);
+	assert.equal(stripAnsi(prePadded.lines[4]), expectedRow);
+	assert.equal(cellWidth(prePadded.lines[4]), 40);
+	assert.equal(visibleWidth(prePadded.lines[4]), 40);
+	assert.ok(!prePadded.lines.join("\n").includes("…"), "pre-padded exact fit must not clip");
 });
 
-test("options.now defaults to Date.now() without throwing", () => {
-	const result = renderSidebarLines([makeRecord({ pid: 1, updatedAt: Date.now() })]);
-	assert.equal(result.lines[0], "Pi agents · 1");
-	assert.equal(result.lines[2], "▌ ?");
-	assert.equal(result.lines[3], "  - ○ - abcdef01");
-	assert.equal(result.lines[4], "    0s");
+test("NFD CJK clipping keeps wide-range marks zero-width and clips to W", () => {
+	const result = renderSidebarLines([cjkStatusRecord({ statusline: makeStatusline([NFD_LINE]) })], {
+		now: NOW,
+		width: 16,
+	});
+	assert.equal(stripAnsi(result.lines[4]), "| た\u3099く\u3099ん テス… |");
+	assert.equal(cellWidth(result.lines[4]), 16);
+	assert.equal(visibleWidth(result.lines[4]), 16);
+	assert.ok(stripAnsi(result.lines[4]).endsWith("… |"), JSON.stringify(stripAnsi(result.lines[4])));
 });
 
-test("options omitted entirely is equivalent to passing an empty options object", () => {
-	const records = richFixture();
-	const a = renderSidebarLines(records, { now: NOW });
-	const b = renderSidebarLines(records, { now: NOW, allSessions: true, color: false, maxSubagents: 8, width: 80 });
-	assert.deepEqual(a.lines, b.lines);
-	assert.deepEqual(a.hits, b.hits);
+test("VS16 is never an emoji base after whitespace/control (charWidth/visibleWidth)", () => {
+	assert.equal(charWidth(0xfe0f, 0x20), 0);
+	assert.equal(charWidth(0xfe0f, 0x09), 0);
+	assert.equal(charWidth(0xfe0f, 0x0a), 0);
+	assert.equal(charWidth(0xfe0f, 0x7f), 0);
+	assert.equal(charWidth(0xfe0f, 0x2764), 1);
+	assert.equal(visibleWidth("\uFE0F"), 0);
+	assert.equal(visibleWidth("\uFE0F한"), 2);
+	assert.equal(visibleWidth("| \uFE0F |"), 4);
+});
+
+test("a card content line starting with U+FE0F stays exactly W cells (no re-clip by the final fit)", () => {
+	const bare = renderSidebarLines(
+		[
+			{
+				version: 1,
+				pid: 1,
+				sessionId: "abcdef0123456789",
+				state: "gen",
+				updatedAt: 0,
+				title: "t",
+				cwd: "/w/x",
+				statusline: { width: 40, lines: ["\uFE0F"] },
+			},
+		],
+		{ now: 0, width: 40 },
+	).lines;
+	assert.equal(bare[4], `| \uFE0F${" ".repeat(36)} |`);
+	assert.equal(cellWidth(bare[4]), 40);
+	assert.equal(visibleWidth(bare[4]), 40);
+	assert.ok(stripAnsi(bare[4]).endsWith(" |"), JSON.stringify(bare[4]));
+	assert.ok(!bare.join("\n").includes("…"), `leading VS16 must not clip: ${JSON.stringify(bare)}`);
+
+	const withWide = renderSidebarLines(
+		[cjkStatusRecord({ statusline: makeStatusline(["\uFE0F한"]) })],
+		{ now: NOW, width: 40 },
+	).lines;
+	assert.equal(withWide[4], `| \uFE0F한${" ".repeat(34)} |`);
+	for (const line of withWide) {
+		const plain = stripAnsi(line);
+		if (!plain.startsWith("|")) continue;
+		assert.equal(cellWidth(line), 40, JSON.stringify(line));
+		assert.equal(visibleWidth(line), 40, JSON.stringify(line));
+		assert.ok(plain.endsWith("|"), JSON.stringify(line));
+	}
+	assert.ok(!withWide.join("\n").includes("…"), "leading VS16 + wide char must not clip");
+});
+
+test("base + VS16 pairs clip at odd widths without splitting the pair or overflowing W", () => {
+	// C = 8, keep = 7: two pairs (4 cells) + 한 (2 cells) leaves 1 cell, so 중 is dropped
+	const oddClip = statuslineCardContent("❤\uFE0F❤\uFE0F한중글", 12);
+	assert.equal(oddClip, "| ❤\uFE0F❤\uFE0F한…  |");
+	assert.equal(cellWidth(oddClip), 12);
+	assert.equal(visibleWidth(oddClip), 12);
+	assert.ok(stripAnsi(oddClip).endsWith("…  |"), JSON.stringify(oddClip));
+
+	// C = 8, keep = 7: a fourth pair needs 2 cells in the last remaining cell → dropped whole
+	const pairClip = statuslineCardContent("❤\uFE0F❤\uFE0F❤\uFE0F❤\uFE0F❤\uFE0F", 12);
+	assert.equal(pairClip, "| ❤\uFE0F❤\uFE0F❤\uFE0F…  |");
+	assert.equal(cellWidth(pairClip), 12);
+	assert.equal(visibleWidth(pairClip), 12);
+	assert.ok(stripAnsi(pairClip).endsWith("…  |"), JSON.stringify(pairClip));
+
+	// W = 13, C = 9, keep = 8: two pairs + 한 + 글 fit, next 글 is dropped
+	const evenClip = statuslineCardContent("❤\uFE0F❤\uFE0F한글한", 13);
+	assert.equal(evenClip, "| ❤\uFE0F❤\uFE0F한글… |");
+	assert.equal(cellWidth(evenClip), 13);
+	assert.equal(visibleWidth(evenClip), 13);
+
+	for (const line of [oddClip, pairClip, evenClip]) {
+		assert.ok(stripAnsi(line).endsWith(" |"), JSON.stringify(line));
+		assert.ok(stripAnsi(line).includes("…"), JSON.stringify(line));
+	}
 });

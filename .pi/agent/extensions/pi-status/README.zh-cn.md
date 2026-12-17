@@ -4,7 +4,7 @@
 
 - tmux 汇聚同一 tmux server + window 的所有活跃记录，写入 `@pi_t`。
 - statusline 通过 `ctx.ui.setStatus("pi-status", state)` 发布当前进程状态。
-- 侧边栏：一个运行 `sidebar-cli.ts watch` 的 tmux 左侧面板，按 项目 → agent → 子代理 层级渲染，每行带 token / 上下文百分比 / 时长明细行，并按面板宽度裁剪；点击某一行即可跳转到该 agent 的 tmux 窗口与面板。开启 `tmux.sidebar.allWindows`（默认）时，由按 tmux server 唯一的 `ensure-all` 守护进程保证该 tmux server 上每个 tmux 窗口都有侧边栏面板（受 `allSessions` 范围约束），而不仅是 pi 所在窗口。
+- 侧边栏：一个运行 `sidebar-cli.ts watch` 的 tmux 左侧面板为每个 agent 画一张卡片，卡片内容就是该 agent 自己的 pi-statusline footer，并带一个可折叠的子代理区。左键点击卡片即跳转到该 agent 的 tmux 窗口与面板，左键点击 `Subagents` 标题行折叠/展开子代理区，而处在侧边栏面板自身 tmux 窗口中的那个 agent 的卡片会带灰色背景。开启 `tmux.sidebar.allWindows`（默认）时，由按 tmux server 唯一的 `ensure-all` 守护进程保证该 tmux server 上每个 tmux 窗口都有侧边栏面板（受 `allSessions` 范围约束），而不仅是 pi 所在窗口。
 
 ## 使用
 
@@ -28,30 +28,82 @@
 - 会话关闭、`/pi-status off` 与反激活都不会 kill 该面板。
 - 面板在 `exitWhenEmptySeconds`（默认 600 秒）内没有任何活跃记录时自行退出；`0` 表示永不退出。随时关闭面板都是安全的。
 
-布局：
+### 卡片布局
 
 ```
 Pi agents · 2 · 1 running
 
 ▌ pi-status
-  - ● feature-auth Fix sidebar clipping
-    12.3k token (42%) · 2m
-    - ● explore scan store tests
-      3.1k token · 45s
-  - ○ main Idle session
-    8s
+|------------------------------------------------------|
+|  title  auto high                                    |
+|  ~/container/aigw  main                              |
+|  42M 135k 0 0 0% $0.000 25% 254k/1.0M                |
+|  0s(2m11s/2s) 5.7s 178.7tok/s                        |
+|------------------------------------------------------|
+| Subagents · 2 · 1 running                          ▾ |
+|   - ✓ explore scan tests · 3.1k tok · 45s            |
+| - ● worker login endpoint · 12.4k tok · 50s          |
+|------------------------------------------------------|
+
+|------------------------------------------------------|
+| - ○ main sess-222                                    |
+|   8s                                                 |
+|------------------------------------------------------|
 ```
 
-- 行按项目名分组，每个项目名一个块（`parseProjectName(worktree.root ?? cwd ?? "")`，为空时显示 `?`）：主仓库与其 linked worktree 的 agent 共用同一个块，每个 agent 行以自身的 branch/worktree 作为标签；块按项目名排序，并按 项目 → agent → 子代理 层级嵌套。
-- Agent 行：`- <glyph> <branch-or-worktree> <title>`，gen 为 `●`、idle 为 `○`、done 为 `✓`；`<label>` 依次取 `worktree.branch`、`worktree.name`、cwd 的项目名，否则 `-`；`<title>` 为会话名，否则为 `sessionId` 前 8 位。
-- Agent 明细行：`<tokens> token (<pct>%) · <duration>`。token 段来自 `usage.total`，百分比来自 `context.percent`（四舍五入）；`usage` 缺失时省略 token 段，`context` 缺失时省略 `(<pct>%)`，两者都缺失时只显示时长。
-- 子代理行按深度缩进（`- <glyph> <type> <description>`，glyph 分别为 running `●`、queued `○`、completed `✓`、steered `»`、aborted/stopped `■`、error/failed `✗`，其它 `·`），明细行为 `<tokens> token · <duration>`（无百分比）；每个 agent 最多显示 8 个子代理，超出时追加一行 `… +<k> more`。子代理来自 `pi.events` 总线上的 `pi-subagents` 事件；未安装 `pi-subagents` 时 agent 行仍可正常显示。
-- 只有超出渲染宽度的行才会截断到渲染宽度并以 `…` 结尾（渲染宽度：`--cols N`，否则取 tmux `#{pane_width}`，否则 80 列）；不会换行。
-- `watch` 在 stdout 为 TTY 时开启颜色（或传入 `--color`），`--once` 除非传入 `--color` 否则关闭；`--no-color` 强制关闭。缺少 `usage` 或 `context` 的记录不会报错——缺失部分直接省略。上下文百分比低于 80 为黄色，80 及以上为红色。
-- 点击跳转：`watch` 在 stdout 为 TTY 时默认开启鼠标上报（启动时写入 `\x1b[?1000h\x1b[?1006h` 并隐藏光标，退出时写入 `\x1b[?1000l\x1b[?1006l` 并恢复光标）。左键点击 agent 或子代理行（含其明细行与项目标题行）会按该 agent 的 tmux 位置依次执行 `tmux select-window -t <window>`（如有）与 `tmux select-pane -t <pane>`；没有 tmux 位置或属于其它 tmux server 的行点击无效。需要在 tmux 中执行 `set -g mouse on` 才能把点击传给面板；`--no-mouse` 可关闭鼠标处理（也可直接写进面板命令）。
-- 手动控制：`node sidebar-cli.ts <command>`（`--help` 打印完整用法）。
-  - `watch|ensure|toggle`（面板创建/渲染）：`[--store DIR] [--interval-ms MS] [--all-sessions|--session] [--cols N] [--no-mouse] [--color|--no-color] [--exit-when-empty SECONDS] [--once]`（`--width N` 为 `ensure`/`toggle` 设置面板宽度；`--cols N` 为 `watch` 设置渲染宽度）。
-  - `ensure-all`（按 tmux server 唯一的守护进程，前台运行直到被中断）：`node sidebar-cli.ts ensure-all [--store DIR] [--width N] [--all-sessions|--session] [--interval-ms MS] [--exit-when-empty SECONDS] [--all-windows|--current-session]`。`--all-windows`（默认）覆盖该 tmux server 上所有窗口（`tmux list-windows -a`）；`--current-session` 只覆盖 `$TMUX_PANE` 所在会话（`tmux list-windows -t "$TMUX_PANE"`），未设置 `TMUX_PANE` 时打印 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 并以 0 退出且不获取锁。`--all-sessions`/`--session` 会传给其创建的面板；在 `ensure-all` 中，`--all-sessions`/`--all-windows` 同时选择所有窗口，`--session` 同时选择当前会话，后出现者生效。默认值：`--interval-ms 1000`（最小 50）、`--width 34`（钳制到 4–500）、`--exit-when-empty 0`（永不退出）。
+- 标题行：`Pi agents · <N>`，当任意可见记录处于 `gen` 状态时追加 ` · <G> running`，随后是一个空行。没有任何记录时整个渲染只有 `Pi agents · 0`、空行、`no active agents`。
+- 项目块：记录按项目名 `parseProjectName(worktree.root ?? cwd ?? "")` 分组（为空时显示 `?`）；块按项目名升序排列，标题为 `▌ <project>`。块内 agent 先按标签升序，再按状态优先级 `gen` < `done` < `idle`，再按 `updatedAt` 降序，最后按 `pid` 升序。
+- 卡片：每个 agent 是一张宽度为渲染宽度 `W` 的卡片（`--cols N`，否则取 tmux `#{pane_width}`，否则 80 列；最小 12）——一条边框行 `|` + `W-2` 个 `-` + `|`，每条卡片内容渲染为 `| ` + 适应到 `W-4` 可见列的内容 + ` |`，最后一条下边框。卡片内容取 `record.statusline.lines`；每行按 ANSI 感知方式裁剪到 `W-4` 列并以 `…` 结尾，不足部分用空格补齐，使边框对齐（来源见「卡片：复用 pi-statusline」；没有 statusline 数据时改用「回退卡片内容」）。
+- 卡片之间与项目块之间用一个空行分隔，最后一张卡片之后没有空行。
+- 子代理区只在 `record.subagents` 非空时渲染：一条分隔边框、一条开关标题行 `Subagents · <N>`（当有 `R` 个子代理处于 `queued`/`running` 时追加 ` · <R> running`）并右对齐一个 `▾`（展开）或 `▸`（折叠）标记、随后是子代理行，最后是卡片的下边框。子代理行按 `startedAt` 升序再按 `id` 升序排列，内容为 `"  ".repeat(min(depth, 3) - 1) + "- <glyph> <type> <description>[ · <tokens> tok] · <duration>"`；glyph 为 running `●`、queued `○`、completed `✓`、steered `»`、aborted/stopped `■`、error/failed `✗`、其它 `·`；描述会把空白折叠为单个空格（为空时退回 `type`）；`running`/`queued` 行显示 `now - startedAt`，已结束的行显示 `durationMs`。每个 agent 最多显示 8 行（`maxSubagents`），超出时追加一行 `  … +<k> more`。
+- 当前窗口的 `*` 标记已取消：`currentWindowId` 不再绘制（`renderSidebarLines` 仍接受它，并在 `allSessions: false` 时继续用它过滤记录）。
+- 每条返回行的可见宽度都不超过 `W`；裁剪是 ANSI 感知的，会保留 SGR 序列，并在含 SGR 的被裁行结尾补 `\x1b[0m`。行永不换行。
+- 颜色在 `watch` 且 stdout 为 TTY 时开启（或传入 `--color`），`--once` 除非传入 `--color` 否则关闭；`--no-color` 强制关闭。关闭颜色时输出中不包含任何转义字节；开启颜色时外框使用调色板（项目标题加粗蓝色、边框灰蓝色、开关标记黄色），回退卡片按状态着色（gen 青、done 绿、idle 暗、token 绿、百分比 80 及以上为红）。
+
+### 回退卡片内容
+
+记录没有 `statusline`（或 `statusline.lines` 为空）时，卡片改为显示两条内容行：
+
+- `- <glyph> <label> <title>`：glyph 为 `●` gen、`○` idle、`✓` done；`<label>` 依次取 `worktree.branch`、`worktree.name`、`cwd` 的项目名，否则 `-`；`<title>` 为会话名，否则 `sessionId` 前 8 位，否则 `-`。
+- `  <tokens> token (<pct>%) · <duration>`：token 来自 `usage.total`，百分比来自 `context.percent`（四舍五入），时长为 `now - updatedAt`（负数钳制为 `0s`）。缺少 `usage`（或 total 非有限）时省略 token 段，缺少 `context` 时省略 `(<pct>%)`，两者都缺失时只剩时长。时长形如 `45s` / `2m` / `1h30m`，token 形如 `950` / `12.3k` / `1.2M`（末尾的 `.0` 会被去掉，因此 `1000000` 显示为 `1M`）；百分比低于 80 为黄色、80 及以上为红色（彩色模式下）。
+
+回退在以下情况生效：未安装 pi-statusline、没有活跃的 footer 上下文（headless/print 会话）、回复 `{ error }`、超时，或回复中没有可用行。子代理仍来自 `pi.events` 总线上的 `pi-subagents` 事件，与卡片内容无关。
+
+### 聚焦卡片
+
+`tmux.windowId` 等于侧边栏面板自身 tmux 窗口的那个 agent，其卡片的所有行（边框、内容行、分隔边框、子代理行）都带灰色背景 `\x1b[48;2;54;58;79m`。`watch` 在启动时用 `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'` 解析一次自身窗口，并作为 `hostWindowId` 传给渲染器。
+
+- 背景只在彩色模式下输出（`--color`，或 `watch` 中 stdout 为 TTY）；关闭颜色时渲染器不输出任何转义字节，statusline 的 ANSI 也会被去掉。
+- 背景会紧跟每个内部 `\x1b[0m` 重新施加，并在行尾重置；每条卡片行恰好占 `W` 个可见列，因此高亮会覆盖整张卡片及其边框。
+- 没有 `tmux` 的记录和处于其它窗口的记录永远不会聚焦；同一 tmux 窗口内的多个 agent 会全部聚焦。
+- 侧边栏不使用 pi-focus 的变暗效果：卡片始终以 `focused` 模式渲染（pi-statusline 渲染 `variant: "sidebar"` 时焦点被强制为 `focused`），焦点指示由灰色背景承担。
+
+### 点击：跳转与折叠开关
+
+- `watch` 在 stdout 为 TTY 时的鼠标上报保持不变：启动时写入 `\x1b[?1000h\x1b[?1006h`，运行期间隐藏光标，退出时恢复光标并写入 `\x1b[?1000l\x1b[?1006l`。需要在 tmux 中执行 `set -g mouse on` 才能把点击传给面板；`--no-mouse` 关闭鼠标处理；`--once` 只打印一帧纯文本，从不处理点击。
+- 左键点击任意卡片行——边框、内容行、分隔边框、子代理行——或项目标题行（跳转到该块的第一个 agent）会依次执行 `tmux select-window -t <window>`（若该 agent 有窗口）与 `tmux select-pane -t <pane>`。
+- 左键点击 `Subagents … ▾/▸` 开关标题行会切换该 agent 子代理区的折叠/展开状态并立即重绘；绝不执行 `select-window` 或 `select-pane`。
+- `  … +<k> more` 溢出行为不可点击。
+- 命中属于其它 tmux server、记录没有 tmux 位置、或命中没有 `paneId` 时，点击无效。
+- 折叠状态只保存在 `watch` 进程内存中，以 agent id（`sessionId`，否则 `String(pid)`）为键：重启面板或 `--once` 会把所有子代理区重置为展开。
+
+### 卡片：复用 pi-statusline
+
+卡片显示的就是该 agent 自己的 pi-statusline footer：`pi-status` 询问该 agent 进程内的 pi-statusline 扩展在侧边栏场景下会如何渲染 footer，然后把这些行装进卡片。
+
+- 侧边栏变体的配置解析顺序：1. `~/.pi/agent/pi-statusline.json`，2. `pi-statusline/config.json`，3. `<cwd>/.pi/pi-statusline.json`（仅受信任项目），4. `~/.pi/agent/pi-statusline-sidebar.json`（仅侧边栏卡片），5. `<cwd>/.pi/pi-statusline-sidebar.json`（仅受信任项目、仅侧边栏卡片）。各配置层深度合并到 pi-statusline 的内置默认值之上，因此两个 `-sidebar.json` 文件都不存在时，卡片显示的与终端 footer 完全一致。
+- `pi-statusline-sidebar.json` 是可选用户文件（pi-statusline 的 `config.example.json` 中不会新增条目）。它们在每次侧边栏渲染时重新读取，所以修改会在下一次刷新（约 1 秒内）生效，无需 `/statusline reload`——但终端自身的 footer 仍需 `/statusline reload`。
+- 刷新流程：激活时、每次状态发布后，以及激活期间每 1000 ms，`pi-status` 发出 `pi-statusline:render`，负载为 `{ requestId, width: Math.max(8, trunc(tmux.sidebar.width) - 4), variant: "sidebar" }`，并在 `pi-statusline:render:reply:<requestId>` 上单次监听，超时 500 ms。收到 `{ lines }`（非空的单行字符串数组）时，只有当宽度或行与上次发布的快照不同才调用 `store.publishStatusline`；完全相同的行不会重写文件。
+- `{ error }`、超时、或回复中没有可用行时静默丢弃。每次状态发布都会先清除 `statusline`，所以紧接着的失败会让记录保持没有 `statusline`（走回退布局）；而周期刷新失败时会保留上一次成功的快照，直到下一次发布。反激活会停掉定时器、结束挂起的回复监听，并清空去重缓存。
+- 行按原样存储，包括 truecolor ANSI；卡片在关闭颜色模式时会去掉 ANSI。`publish()` 会在重写记录时丢弃 `statusline`，因此每次状态发布都会立即请求一次新的渲染。
+- 只有交互式 TUI 会话（`hasUI && mode === "tui"`）会请求渲染；非 TUI 会话永远不会写入 `statusline`。
+
+### 手动控制：sidebar-cli.ts
+
+`node sidebar-cli.ts <command>`（`--help` 打印完整用法）。
+
+- `watch|ensure|toggle`（面板创建/渲染）：`[--store DIR] [--interval-ms MS] [--all-sessions|--session] [--cols N] [--no-mouse] [--color|--no-color] [--exit-when-empty SECONDS] [--once]`（`--width N` 为 `ensure`/`toggle` 设置面板宽度；`--cols N` 为 `watch` 设置渲染宽度）。
+- `ensure-all`（按 tmux server 唯一的守护进程，前台运行直到被中断）：`node sidebar-cli.ts ensure-all [--store DIR] [--width N] [--all-sessions|--session] [--interval-ms MS] [--exit-when-empty SECONDS] [--all-windows|--current-session]`。`--all-windows`（默认）覆盖该 tmux server 上所有窗口（`tmux list-windows -a`）；`--current-session` 只覆盖 `$TMUX_PANE` 所在会话（`tmux list-windows -t "$TMUX_PANE"`），未设置 `TMUX_PANE` 时打印 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 并以 0 退出且不获取锁。`--all-sessions`/`--session` 会传给其创建的面板；在 `ensure-all` 中，`--all-sessions`/`--all-windows` 同时选择所有窗口，`--session` 同时选择当前会话，后出现者生效。默认值：`--interval-ms 1000`（最小 50）、`--width 34`（钳制到 4–500）、`--exit-when-empty 0`（永不退出）。
 
 ### 会话范围：allSessions
 
@@ -82,9 +134,10 @@ Pi agents · 2 · 1 running
 - `worktree` — `{ root, name, branch?, linked }`，来自 `detectWorktree(cwd)`；不在 git 仓库时省略。
 - `subagents` — `{ id, type, description, status, depth, parentAgentId?, workflowId?, startedAt, completedAt?, durationMs, tokens?, error? }` 数组，来自 `SubagentTracker.snapshot()`。
 - `usage` — 从会话分支中 assistant 消息累计的 token 用量 `{ input, output, cacheRead, cacheWrite, cost, total }`（`total = input + output + cacheRead + cacheWrite`）；`total === 0` 且 `cost === 0` 时省略。
-- `context` — 来自 `ctx.getContextUsage()` 的 `{ tokens, window, percent }`；`percent` 为已用上下文百分比（侧边栏中低于 80 为黄色，80 及以上为红色）；宿主不上报时省略。
+- `context` — 来自 `ctx.getContextUsage()` 的 `{ tokens, window, percent }`；`percent` 为已用上下文百分比（回退卡片中低于 80 为黄色，80 及以上为红色）；宿主不上报时省略。
+- `statusline` — 该 agent 自身 `variant: "sidebar"` pi-statusline 渲染结果的快照 `{ width, lines }`，侧边栏卡片就是绘制这些行（v4 新增）；在收到回复之前省略。`width` 是渲染这些行时使用的卡片内容宽度，`lines` 按原样存储（保留 truecolor ANSI）。该字段由 `StatusStore.publishStatusline(snapshot | undefined)` 写入，它只修补 `<pid>.json` 的 `statusline` 键（`state`、`updatedAt`、`sessionId` 等字段保持不变；传 `undefined` 删除该键；记录不存在、不可读或非法时严格 no-op；原子写入：临时文件 + rename）。`publish()` 不接受 `statusline`，重写记录时不会带它——紧接着会请求一次新的渲染。
 
-v2 新增的可选字段在读取时校验：`usage` 各字段与 `context.tokens`/`percent` 必须是有限且 ≥ 0 的数值，`context.window` 必须是有限且 > 0 的数值；包含非法值的记录会被跳过，与其他可选字段一致。记录版本仍为 `version: 1`，旧读取方会忽略不认识的字段。
+v2 新增的可选字段在读取时校验：`usage` 各字段与 `context.tokens`/`percent` 必须是有限且 ≥ 0 的数值，`context.window` 必须是有限且 > 0 的数值；包含非法值的记录会被跳过，与其他可选字段一致。v4 的 `statusline` 字段同样校验：必须是对象、`width` 为有限且 > 0 的数值、`lines` 为字符串数组，否则该记录被跳过。记录版本仍为 `version: 1`，旧读取方会忽略不认识的字段。
 
 ## 配置
 

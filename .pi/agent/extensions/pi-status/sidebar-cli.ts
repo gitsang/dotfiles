@@ -693,6 +693,22 @@ function resolveRenderWidth(
 	return Math.min(MAX_WIDTH, parsed);
 }
 
+export function resolveHostWindowId(
+	env: NodeJS.ProcessEnv,
+	run: (args: string[]) => string,
+): string | undefined {
+	const paneId = env.TMUX_PANE;
+	if (!env.TMUX || !paneId) return undefined;
+	const windowId = invokeTmux(run, [
+		"display-message",
+		"-p",
+		"-t",
+		paneId,
+		"#{window_id}",
+	]);
+	return windowId.length > 0 ? windowId : undefined;
+}
+
 function resolveSessionPanes(
 	run: TmuxRunner,
 	env: NodeJS.ProcessEnv,
@@ -781,8 +797,10 @@ function runWatch(
 	const serverId = env.TMUX ? tmuxServerId(env.TMUX) : undefined;
 	// Width and session scope are resolved once at watch start; no tmux call unless needed.
 	const width = resolveRenderWidth(options, env, run);
+	const hostWindowId = resolveHostWindowId(env, run);
 	const sessionPanes = options.allSessions ? undefined : resolveSessionPanes(run, env);
 	const reader = createRecordReader(options.store);
+	const collapsed = new Set<string>();
 	const renderFrame = (records: ProcessStatusRecord[]): RenderedFrame => {
 		const scoped = filterRecordsByScope(records, sessionPanes);
 		const { lines, hits } = renderSidebarLines(scoped, {
@@ -790,6 +808,8 @@ function runWatch(
 			color,
 			width,
 			...(serverId !== undefined ? { serverId } : {}),
+			...(hostWindowId !== undefined ? { hostWindowId } : {}),
+			collapsed,
 		});
 		return { text: `${lines.join("\n")}\n`, hits };
 	};
@@ -808,6 +828,7 @@ function runWatch(
 		now,
 		reader,
 		renderFrame,
+		collapsed,
 		mouse: options.mouse && stdoutIsTTY(stdout),
 	});
 }
@@ -821,11 +842,12 @@ interface WatchLoopContext {
 	now: () => number;
 	reader: RecordReader;
 	renderFrame: (records: ProcessStatusRecord[]) => RenderedFrame;
+	collapsed: Set<string>;
 	mouse: boolean;
 }
 
 async function watchLoop(ctx: WatchLoopContext): Promise<number> {
-	const { options, stdout, stdin, run, serverId, now, reader, renderFrame, mouse } = ctx;
+	const { options, stdout, stdin, run, serverId, now, reader, renderFrame, collapsed, mouse } = ctx;
 	const intervalMs = options.intervalMs;
 	const exitWhenEmptyMs = options.exitWhenEmptySeconds * 1000;
 	let stop = false;
@@ -864,10 +886,32 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		wakeUp();
 	};
 
+	const drawFrame = (t: number): ProcessStatusRecord[] => {
+		const records = reader.read();
+		const frame = renderFrame(records);
+		writeStream(stdout, `\x1b[H\x1b[2J${frame.text}`);
+		lastHits = frame.hits;
+		lastDrawAt = t;
+		needsDraw = false;
+		return records;
+	};
+
 	const onClick = (row: number): void => {
 		const hit = findHit(lastHits, row);
 		if (hit === undefined) return;
+		// Backward compat: hits without kind (older renderer / mocks) jump.
+		if (hit.kind === "toggle") {
+			if (collapsed.has(hit.agentId)) {
+				collapsed.delete(hit.agentId);
+			} else {
+				collapsed.add(hit.agentId);
+			}
+			// Immediate redraw, bypassing the MIN_DRAW_GAP_MS throttle; no tmux calls.
+			drawFrame(now());
+			return;
+		}
 		if (hit.serverId !== undefined && hit.serverId !== serverId) return;
+		if (hit.paneId === undefined || hit.paneId.length === 0) return;
 		if (hit.windowId !== undefined && hit.windowId.length > 0) {
 			invokeTmux(run, ["select-window", "-t", hit.windowId]);
 		}
@@ -924,12 +968,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 				nextTick = t + intervalMs;
 			}
 			if (needsDraw && (lastDrawAt === null || t - lastDrawAt >= MIN_DRAW_GAP_MS)) {
-				const records = reader.read();
-				const frame = renderFrame(records);
-				writeStream(stdout, `\x1b[H\x1b[2J${frame.text}`);
-				lastHits = frame.hits;
-				lastDrawAt = t;
-				needsDraw = false;
+				const records = drawFrame(t);
 				// Emptiness is based on the post-list() record count passed to the renderer
 				// (the renderer itself may filter further by server/window/session scope).
 				if (records.length === 0) {

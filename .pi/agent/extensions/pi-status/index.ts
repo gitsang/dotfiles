@@ -32,6 +32,7 @@ import {
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +45,7 @@ import {
 	type AgentUsage,
 	type ContextUsage,
 	type StatusUpdateEvent,
+	type StatuslineSnapshot,
 	type WorktreeInfo,
 } from "./store.ts";
 import { StatuslineStatusSink } from "./statusline.ts";
@@ -58,6 +60,16 @@ export const SB_PUBLISH_DEBOUNCE_MS = 200;
 export const SIDEBAR_WIDTH_MIN = 4;
 export const SIDEBAR_WIDTH_MAX = 500;
 const SIDEBAR_CLI_TIMEOUT_MS = 5000;
+
+export const STATUSLINE_RENDER_CHANNEL = "pi-statusline:render";
+export const STATUSLINE_REPLY_CHANNEL_PREFIX = "pi-statusline:render:reply:";
+export const STATUSLINE_RENDER_TIMEOUT_MS = 500;
+export const STATUSLINE_RENDER_INTERVAL_MS = 1000;
+
+/** Card inner width: `Math.max(8, trunc(sidebarWidth) - 4)` for `| ` and ` |`. */
+export function computeStatuslineWidth(sidebarWidth: number): number {
+	return Math.max(8, Math.trunc(sidebarWidth) - 4);
+}
 
 export interface RawStoreConfig {
 	directory?: string;
@@ -366,6 +378,19 @@ function loadConfig(ctx: ExtensionContext): ResolvedConfig {
 	return resolveConfig(raw);
 }
 
+// A reply line carrying a newline would corrupt the card rows, so it is rejected
+// along with non-string elements and empty line lists.
+function toStatuslineReply(data: unknown): string[] | null {
+	if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+	const lines = (data as { lines?: unknown }).lines;
+	if (!Array.isArray(lines) || lines.length === 0) return null;
+	for (const line of lines) {
+		if (typeof line !== "string") return null;
+		if (line.includes("\n") || line.includes("\r")) return null;
+	}
+	return lines as string[];
+}
+
 export default function (pi: ExtensionAPI): void {
 	// Every mutable field is per-instance: a second in-process session (e.g. a
 	// pi-subagents child) gets its own closure and can never clobber this one.
@@ -384,6 +409,9 @@ export default function (pi: ExtensionAPI): void {
 	let tracker: SubagentTracker | null = null;
 	let unsubscribeTracker: (() => void) | null = null;
 	let publishTimer: ReturnType<typeof setTimeout> | undefined;
+	let statuslineTimer: ReturnType<typeof setInterval> | undefined;
+	let lastStatusline: StatuslineSnapshot | undefined;
+	const pendingStatuslineReplies = new Set<{ finish: () => void }>();
 	let cwd: string | undefined;
 	let title: string | undefined;
 	let worktree: WorktreeInfo | undefined;
@@ -403,6 +431,70 @@ export default function (pi: ExtensionAPI): void {
 			...(usage !== undefined ? { usage } : {}),
 			...(context !== undefined ? { context } : {}),
 		});
+		// publish() overwrites the record without `statusline`, so the next reply must
+		// be able to republish even when the lines did not change.
+		lastStatusline = undefined;
+		requestStatuslineRender();
+	}
+
+	function publishStatuslineSnapshot(snapshot: StatuslineSnapshot): void {
+		if (!store || !active) return;
+		const previous = lastStatusline;
+		if (
+			previous
+			&& previous.width === snapshot.width
+			&& previous.lines.length === snapshot.lines.length
+			&& previous.lines.every((line, index) => line === snapshot.lines[index])
+		) {
+			return;
+		}
+		lastStatusline = snapshot;
+		try {
+			store.publishStatusline(snapshot);
+		} catch {
+			// A failed statusline patch must never break state publishing.
+		}
+	}
+
+	function requestStatuslineRender(): void {
+		if (!active || !store) return;
+		const width = computeStatuslineWidth(cfg.tmux.sidebar.width);
+		const requestId = randomUUID();
+		const channel = `${STATUSLINE_REPLY_CHANNEL_PREFIX}${requestId}`;
+		const entry = { finish: () => {} };
+		let done = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let off: () => void = () => {};
+		const finish = (): void => {
+			if (done) return;
+			done = true;
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+			pendingStatuslineReplies.delete(entry);
+			try {
+				off();
+			} catch {
+				// Unsubscribing must not break the reply path.
+			}
+		};
+		entry.finish = finish;
+		pendingStatuslineReplies.add(entry);
+		const unsubscribe = pi.events.on(channel, (data: unknown) => {
+			const lines = toStatuslineReply(data);
+			finish();
+			if (!lines) return;
+			publishStatuslineSnapshot({ width, lines });
+		});
+		off = typeof unsubscribe === "function" ? unsubscribe : () => {};
+		timer = setTimeout(finish, STATUSLINE_RENDER_TIMEOUT_MS);
+		timer.unref?.();
+		try {
+			pi.events.emit(STATUSLINE_RENDER_CHANNEL, { requestId, width, variant: "sidebar" });
+		} catch {
+			finish();
+		}
 	}
 
 	function schedulePublish(): void {
@@ -531,6 +623,12 @@ export default function (pi: ExtensionAPI): void {
 		usage = undefined;
 		context = undefined;
 		publishState();
+		if (statuslineTimer !== undefined) clearInterval(statuslineTimer);
+		statuslineTimer = setInterval(
+			() => requestStatuslineRender(),
+			STATUSLINE_RENDER_INTERVAL_MS,
+		);
+		statuslineTimer.unref?.();
 		if (cfg.tmux.sidebar.enabled) {
 			if (cfg.tmux.sidebar.allWindows) ensureSidebarAll();
 			else ensureSidebar();
@@ -541,6 +639,15 @@ export default function (pi: ExtensionAPI): void {
 		if (!active && !store) return;
 		active = false;
 		clearPublishTimer();
+		if (statuslineTimer !== undefined) {
+			clearInterval(statuslineTimer);
+			statuslineTimer = undefined;
+		}
+		// Finish pending statusline replies before the record is removed so no late
+		// reply can patch a record that is being deleted.
+		for (const entry of [...pendingStatuslineReplies]) entry.finish();
+		pendingStatuslineReplies.clear();
+		lastStatusline = undefined;
 		unsubscribeTracker?.();
 		unsubscribeTracker = null;
 		tracker?.dispose();

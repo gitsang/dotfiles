@@ -6,6 +6,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { registerHooks } from "node:module";
@@ -1974,4 +1975,343 @@ test("session_shutdown before the debounce fires does not resurrect the record",
 	await delay(350);
 	assert.equal(readRecord(harness.storeDir), null);
 	assert.equal(existsSync(recordPath(harness.storeDir)), false);
+});
+
+interface FakeStatusline {
+	requests: Array<Record<string, unknown>>;
+	setResponder(fn: (request: Record<string, unknown>) => unknown): void;
+}
+
+// Stands in for pi-statusline's render service over the documented protocol:
+// requests arrive on `pi-statusline:render`, replies are emitted synchronously
+// on `pi-statusline:render:reply:<id>` (which is what the extension's
+// register-listener-before-emit order expects). Install before startSession.
+function installFakeStatusline(pi: FakePi): FakeStatusline {
+	const requests: Array<Record<string, unknown>> = [];
+	let responder: (request: Record<string, unknown>) => unknown = () => undefined;
+	pi.events.on("pi-statusline:render", (data) => {
+		const request = data as Record<string, unknown>;
+		requests.push(request);
+		const reply = responder(request);
+		if (reply === undefined) return;
+		pi.events.emit(`pi-statusline:render:reply:${String(request.requestId)}`, reply);
+	});
+	return {
+		requests,
+		setResponder(fn) {
+			responder = fn;
+		},
+	};
+}
+
+function renderReplyListeners(pi: FakePi): string[] {
+	return pi.events.keys().filter((key) => key.startsWith("pi-statusline:render:reply:"));
+}
+
+function statuslineOf(record: Record<string, unknown> | null): unknown {
+	return record?.statusline;
+}
+
+test("computeStatuslineWidth and the statusline protocol constants", { skip: noHooks }, () => {
+	const mod = getModule();
+	assert.equal(mod.STATUSLINE_RENDER_CHANNEL, "pi-statusline:render");
+	assert.equal(mod.STATUSLINE_REPLY_CHANNEL_PREFIX, "pi-statusline:render:reply:");
+	assert.equal(mod.STATUSLINE_RENDER_TIMEOUT_MS, 500);
+	assert.equal(mod.STATUSLINE_RENDER_INTERVAL_MS, 1000);
+	const cases: Array<[number, number]> = [
+		[4, 8],
+		[12, 8],
+		[13, 9],
+		[30, 26],
+		[34, 30],
+		[34.9, 30],
+		[500, 496],
+	];
+	for (const [input, expected] of cases) {
+		assert.equal(mod.computeStatuslineWidth(input), expected, `width(${input})`);
+	}
+});
+
+test("TUI session_start requests a sidebar statusline render", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	const fake = installFakeStatusline(pi);
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: workDir,
+		sessionId: "sess-sl-request",
+		sessionName: "statusline",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	// session_start publishes several times (activate + captureSessionContext),
+	// so only assert that at least one request happened and every one is valid.
+	assert.ok(fake.requests.length >= 1, "render requested");
+	const { computeStatuslineWidth } = getModule();
+	for (const request of fake.requests) {
+		assert.equal(request.variant, "sidebar");
+		assert.equal(request.width, computeStatuslineWidth(34));
+		assert.equal(typeof request.requestId, "string");
+		assert.ok((request.requestId as string).length > 0);
+	}
+	const record = readRecord(harness.storeDir);
+	assert.ok(record, "record published");
+	assert.equal(Object.hasOwn(record, "statusline"), false, "no reply yet -> no statusline");
+});
+
+test("a statusline reply writes the snapshot and survives a state change", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	const fake = installFakeStatusline(pi);
+	const lines = ["\x1b[38;2;122;162;247m~/repo\x1b[0m main", "42M 135k $0.000"];
+	fake.setResponder(() => ({ lines }));
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: workDir,
+		sessionId: "sess-sl-reply",
+		sessionName: "statusline",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const record = readRecord(harness.storeDir);
+	assert.ok(record, "record published");
+	assert.equal(record.state, "idle");
+	assert.equal(record.sessionId, "sess-sl-reply");
+	assert.equal(record.cwd, workDir);
+	assert.deepEqual(statuslineOf(record), { width: 30, lines });
+	const updatedAt = record.updatedAt;
+	const inoBefore = statSync(recordPath(harness.storeDir)).ino;
+	const requestsBefore = fake.requests.length;
+
+	// publishState() republishes without `statusline`, so an unchanged reply must
+	// still write the key back (dedupe-reset regression).
+	pi.emitLifecycle("before_provider_request", {}, ctx);
+	assert.ok(fake.requests.length > requestsBefore, "state publish requested a render");
+	const afterGen = readRecord(harness.storeDir);
+	assert.ok(afterGen, "record republished");
+	assert.equal(afterGen.state, "gen");
+	assert.equal(afterGen.sessionId, "sess-sl-reply");
+	assert.equal(afterGen.cwd, workDir);
+	assert.deepEqual(statuslineOf(afterGen), { width: 30, lines });
+	assert.ok((afterGen.updatedAt as number) >= (updatedAt as number));
+	assert.notEqual(statSync(recordPath(harness.storeDir)).ino, inoBefore);
+});
+
+test("the 1000 ms pump dedupes identical replies and republishes changed ones", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	const fake = installFakeStatusline(pi);
+	let lines = ["L1"];
+	fake.setResponder(() => ({ lines }));
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: workDir,
+		sessionId: "sess-sl-pump",
+		sessionName: "statusline",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const initial = readRecord(harness.storeDir);
+	assert.ok(initial, "record published");
+	assert.deepEqual(statuslineOf(initial), { width: 30, lines: ["L1"] });
+	const updatedAt = initial.updatedAt;
+	const path = recordPath(harness.storeDir);
+	const before = statSync(path, { bigint: true });
+	const requestsBefore = fake.requests.length;
+
+	// One tick at 1000 ms with identical lines: the record must not be rewritten
+	// (same inode because the atomic tmp+rename write is what would replace it).
+	await delay(1300);
+	assert.ok(fake.requests.length > requestsBefore, "the 1 Hz pump requested a render");
+	const unchanged = statSync(path, { bigint: true });
+	assert.equal(unchanged.ino, before.ino, "identical lines must not rewrite the record");
+	assert.equal(unchanged.mtimeNs, before.mtimeNs, "identical lines must not touch the record");
+	const same = readRecord(harness.storeDir);
+	assert.deepEqual(statuslineOf(same), { width: 30, lines: ["L1"] });
+	assert.equal(same?.updatedAt, updatedAt);
+
+	// Changed lines are published on the next tick; updatedAt stays untouched so
+	// sidebar sort order and staleness semantics keep following `publish`.
+	lines = ["L2"];
+	await delay(1300);
+	const changed = readRecord(harness.storeDir);
+	assert.deepEqual(statuslineOf(changed), { width: 30, lines: ["L2"] });
+	assert.equal(changed?.updatedAt, updatedAt, "a statusline patch must not refresh updatedAt");
+	assert.equal(changed?.state, "idle");
+	assert.equal(changed?.sessionId, "sess-sl-pump");
+	const after = statSync(path, { bigint: true });
+	assert.notEqual(after.ino, before.ino, "changed lines rewritten atomically");
+});
+
+test("statusline width follows the configured sidebar width", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	writeProjectConfig(workDir, { tmux: { sidebar: { width: 50 } } });
+	const pi = createFakePi();
+	const fake = installFakeStatusline(pi);
+	fake.setResponder(() => ({ lines: ["wide"] }));
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: workDir,
+		sessionId: "sess-sl-width",
+		sessionName: "width",
+		projectTrusted: true,
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	assert.ok(fake.requests.length >= 1);
+	for (const request of fake.requests) {
+		assert.equal(request.width, 46, "50 - 4");
+		assert.equal(request.variant, "sidebar");
+	}
+	assert.deepEqual(statuslineOf(readRecord(harness.storeDir)), { width: 46, lines: ["wide"] });
+});
+
+test("statusline error replies and timeouts leave the record without statusline", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	const fake = installFakeStatusline(pi);
+	fake.setResponder(() => ({ error: "bad width" }));
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: workDir,
+		sessionId: "sess-sl-error",
+		sessionName: "error",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const record = readRecord(harness.storeDir);
+	assert.ok(record, "record published despite the error reply");
+	assert.equal(Object.hasOwn(record, "statusline"), false, "{ error } leaves no statusline");
+	assert.equal(renderReplyListeners(pi).length, 0, "error reply drops its listener");
+
+	// No reply at all: the request is pending until the 500 ms timeout expires.
+	fake.setResponder(() => undefined);
+	const before = fake.requests.length;
+	pi.emitLifecycle("before_provider_request", {}, ctx);
+	assert.ok(fake.requests.length > before, "new render request emitted");
+	assert.ok(renderReplyListeners(pi).length >= 1, "pending reply listener registered");
+	await delay(560);
+	assert.equal(renderReplyListeners(pi).length, 0, "timeout removes the reply listener");
+	assert.equal(
+		Object.hasOwn(readRecord(harness.storeDir) as Record<string, unknown>, "statusline"),
+		false,
+		"timeout leaves no statusline",
+	);
+});
+
+test("statusline replies with empty or malformed lines are ignored", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	const fake = installFakeStatusline(pi);
+	// Answer the session_start requests so only loop-driven requests are pending.
+	fake.setResponder(() => ({ error: "no footer" }));
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: workDir,
+		sessionId: "sess-sl-malformed",
+		sessionName: "malformed",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.equal(renderReplyListeners(pi).length, 0);
+
+	const replies: unknown[] = [
+		{ lines: [] },
+		{ lines: ["a", 3] },
+		{ lines: ["a", null] },
+		{ lines: "nope" },
+		{ lines: ["multi\nline"] },
+		{ lines: ["cr\rline"] },
+		{},
+		null,
+		"x",
+		5,
+		[],
+	];
+	for (const reply of replies) {
+		fake.setResponder(() => reply);
+		pi.emitLifecycle("before_provider_request", {}, ctx);
+		const record = readRecord(harness.storeDir);
+		assert.ok(record, "record still present");
+		assert.equal(
+			Object.hasOwn(record, "statusline"),
+			false,
+			`ignored reply: ${JSON.stringify(reply)}`,
+		);
+		assert.equal(renderReplyListeners(pi).length, 0, "reply listener always cleaned up");
+	}
+
+	// A valid reply after the garbage still lands.
+	fake.setResponder(() => ({ lines: ["ok"] }));
+	pi.emitLifecycle("before_provider_request", {}, ctx);
+	assert.deepEqual(statuslineOf(readRecord(harness.storeDir)), { width: 30, lines: ["ok"] });
+});
+
+test("non-TUI sessions emit no statusline render request", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const pi = createFakePi();
+	const fake = installFakeStatusline(pi);
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		hasUI: false,
+		mode: "print",
+		sessionId: "sess-sl-print",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	assert.equal(fake.requests.length, 0);
+	assert.equal(existsSync(recordPath(harness.storeDir)), false);
+});
+
+test("session_shutdown stops the statusline pump and drops pending replies", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	const pi = createFakePi();
+	const fake = installFakeStatusline(pi);
+	fake.setResponder(() => ({ lines: ["L1"] }));
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: workDir,
+		sessionId: "sess-sl-shutdown",
+		sessionName: "shutdown",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.deepEqual(statuslineOf(readRecord(harness.storeDir)), { width: 30, lines: ["L1"] });
+
+	// Leave a request unanswered so a pending reply listener exists at shutdown.
+	fake.setResponder(() => undefined);
+	pi.emitLifecycle("before_provider_request", {}, ctx);
+	assert.ok(renderReplyListeners(pi).length >= 1, "pending reply listener present");
+
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+	assert.equal(renderReplyListeners(pi).length, 0, "pending reply listeners dropped");
+	assert.equal(existsSync(recordPath(harness.storeDir)), false, "record removed");
+	const requestsAtShutdown = fake.requests.length;
+	await delay(1200);
+	assert.equal(fake.requests.length, requestsAtShutdown, "no render request after shutdown");
+
+	// A fresh activation publishes the same lines again (dedupe cache cleared).
+	fake.setResponder(() => ({ lines: ["L1"] }));
+	startSession(pi, ctx, harness.agentDir);
+	assert.deepEqual(statuslineOf(readRecord(harness.storeDir)), { width: 30, lines: ["L1"] });
 });

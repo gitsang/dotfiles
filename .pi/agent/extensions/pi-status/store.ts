@@ -50,6 +50,11 @@ export interface SubagentSnapshot {
 	error?: string;
 }
 
+export interface StatuslineSnapshot {
+	width: number;
+	lines: string[];
+}
+
 export interface AgentUsage {
 	input: number;
 	output: number;
@@ -80,6 +85,7 @@ export interface ProcessStatusRecord {
 	subagents?: SubagentSnapshot[];
 	usage?: AgentUsage;
 	context?: ContextUsage;
+	statusline?: StatuslineSnapshot;
 }
 
 export interface PublishedStatus {
@@ -192,6 +198,14 @@ function isContextUsage(value: unknown): value is ContextUsage {
 		&& isNonNegativeFiniteNumber(context.percent);
 }
 
+function isStatuslineSnapshot(value: unknown): value is StatuslineSnapshot {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const snapshot = value as Partial<StatuslineSnapshot>;
+	return isFiniteNumber(snapshot.width) && snapshot.width > 0
+		&& Array.isArray(snapshot.lines)
+		&& snapshot.lines.every((line) => typeof line === "string");
+}
+
 export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const record = value as Partial<ProcessStatusRecord>;
@@ -211,7 +225,8 @@ export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 		(record.worktree !== undefined && !isWorktreeInfo(record.worktree)) ||
 		(record.subagents !== undefined && !isSubagentSnapshotList(record.subagents)) ||
 		(record.usage !== undefined && !isAgentUsage(record.usage)) ||
-		(record.context !== undefined && !isContextUsage(record.context))
+		(record.context !== undefined && !isContextUsage(record.context)) ||
+		(record.statusline !== undefined && !isStatuslineSnapshot(record.statusline))
 	) {
 		return null;
 	}
@@ -237,7 +252,6 @@ export class StatusStore {
 	}
 
 	publish(status: PublishedStatus): ProcessStatusRecord {
-		this.ensureDirectory();
 		const record: ProcessStatusRecord = {
 			version: RECORD_VERSION,
 			pid: this.pid,
@@ -252,24 +266,25 @@ export class StatusStore {
 			...(status.usage !== undefined ? { usage: status.usage } : {}),
 			...(status.context !== undefined ? { context: status.context } : {}),
 		};
-		const destination = this.recordPath(this.pid);
-		const temporary = join(
-			this.directory,
-			`.${this.pid}.${process.hrtime.bigint()}.tmp`,
-		);
-		try {
-			writeFileSync(temporary, `${JSON.stringify(record)}\n`, {
-				encoding: "utf8",
-				flag: "wx",
-				mode: 0o600,
-			});
-			renameSync(temporary, destination);
-		} catch (error) {
-			rmSync(temporary, { force: true });
-			throw error;
-		}
+		this.writeRecord(record);
 		this.emit({ directory: this.directory, pid: this.pid });
 		return record;
+	}
+
+	/**
+	 * Patch only the `statusline` key of this process's record, preserving
+	 * state/updatedAt/sessionId and every other field. `undefined` removes the key.
+	 * Strict no-op (no write, no event, no pruning) when the record is missing,
+	 * unreadable, invalid, or belongs to another pid.
+	 */
+	publishStatusline(statusline: StatuslineSnapshot | undefined): void {
+		const record = this.readOwnRecord(this.recordPath(this.pid));
+		if (!record) return;
+		const next: ProcessStatusRecord = { ...record };
+		if (statusline === undefined) delete next.statusline;
+		else next.statusline = { width: statusline.width, lines: [...statusline.lines] };
+		this.writeRecord(next);
+		this.emit({ directory: this.directory, pid: this.pid });
 	}
 
 	remove(): void {
@@ -317,6 +332,40 @@ export class StatusStore {
 
 	private recordPath(pid: number): string {
 		return join(this.directory, `${pid}.json`);
+	}
+
+	private writeRecord(record: ProcessStatusRecord): void {
+		this.ensureDirectory();
+		const destination = this.recordPath(this.pid);
+		const temporary = join(
+			this.directory,
+			`.${this.pid}.${process.hrtime.bigint()}.tmp`,
+		);
+		try {
+			writeFileSync(temporary, `${JSON.stringify(record)}\n`, {
+				encoding: "utf8",
+				flag: "wx",
+				mode: 0o600,
+			});
+			renameSync(temporary, destination);
+		} catch (error) {
+			rmSync(temporary, { force: true });
+			throw error;
+		}
+	}
+
+	// Non-pruning reader for this process's own record: a statusline patch must
+	// never delete a record, unlike readRecord() which prunes invalid/dead files.
+	private readOwnRecord(path: string): ProcessStatusRecord | null {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(readFileSync(path, "utf8"));
+		} catch {
+			return null;
+		}
+		const record = parseStatusRecord(parsed);
+		if (!record || record.pid !== this.pid) return null;
+		return record;
 	}
 
 	private readRecord(path: string, expectedPid: number): ProcessStatusRecord | null {

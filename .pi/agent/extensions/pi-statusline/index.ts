@@ -120,12 +120,12 @@ function progressBar(pct: number | null, cells: number, color: string): string {
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // ─── config types ────────────────────────────────────────────────────────────
-type ColorSpec =
+export type ColorSpec =
 	| string
 	| { map: Record<string, string>; default: string }
 	| { thresholds: Array<{ op: "gte" | "gt" | "lte" | "lt"; n: number; color: string }>; default: string };
 
-interface ModuleConfig {
+export interface ModuleConfig {
 	source: string;
 	key?: string;        // ext-status key
 	text?: string;       // literal
@@ -146,7 +146,7 @@ interface ModuleConfig {
 	truncate?: "start" | "end";  // which side to ellipsis when truncated (default "end")
 }
 
-interface LineConfig {
+export interface LineConfig {
 	left?: string[];
 	right?: string[];
 	full?: string[];
@@ -156,19 +156,19 @@ interface LineConfig {
 	groupSep?: string;   // spacer between module groups on this line (default " │ ")
 }
 
-interface FocusConfig {
+export interface FocusConfig {
 	enabled: boolean;
 	dimUnfocused: boolean;
 	unfocusedColor: string;
 }
 
-interface RawConfig {
+export interface RawConfig {
 	lines?: LineConfig[];
 	modules?: Record<string, ModuleConfig>;
 	focus?: Partial<FocusConfig>;
 }
 
-interface StatuslineConfig {
+export interface StatuslineConfig {
 	lines: LineConfig[];
 	modules: Record<string, ModuleConfig>;
 	focus: FocusConfig;
@@ -256,16 +256,11 @@ function tryRead(path: string): RawConfig | null {
 	}
 }
 
-function loadConfig(ctx: ExtensionContext): StatuslineConfig {
-	let raw: RawConfig = DEFAULT_RAW;
-	const layers = [
-		tryRead(join(getAgentDir(), "pi-statusline.json")),
-		tryRead(join(EXT_DIR, "config.json")),
-		ctx.isProjectTrusted() ? tryRead(join(ctx.cwd, CONFIG_DIR_NAME, "pi-statusline.json")) : null,
-	];
-	for (const layer of layers) if (layer) raw = mergeRaw(raw, layer);
+// Sidebar-only override files (read in addition to the statusline layers).
+export const SIDEBAR_CONFIG_NAME = "pi-statusline-sidebar.json";
 
-	// resolve + light-validate
+// resolve + light-validate a merged raw config (unchanged normalization rules)
+function validateRaw(raw: RawConfig): StatuslineConfig {
 	const lines: LineConfig[] = Array.isArray(raw.lines) ? raw.lines : DEFAULT_RAW.lines!;
 	const modules: Record<string, ModuleConfig> = isObj(raw.modules) ? (raw.modules as any) : {};
 	const fr = isObj(raw.focus) ? (raw.focus as Partial<FocusConfig>) : {};
@@ -277,11 +272,60 @@ function loadConfig(ctx: ExtensionContext): StatuslineConfig {
 	return { lines, modules, focus };
 }
 
+export function resolveConfigFromLayers(
+	base: RawConfig,
+	layers: Array<RawConfig | null | undefined>,
+): StatuslineConfig {
+	let raw = base;
+	for (const layer of layers) if (layer) raw = mergeRaw(raw, layer);
+	return validateRaw(raw);
+}
+
+// Fold sidebar override layers over an already-resolved statusline config.
+// Empty layers => a config deep-equal to `base`.
+export function resolveSidebarConfig(
+	base: StatuslineConfig,
+	layers: Array<RawConfig | null | undefined>,
+): StatuslineConfig {
+	const seed: RawConfig = { lines: base.lines, modules: base.modules, focus: base.focus };
+	let raw = seed;
+	for (const layer of layers) if (layer) raw = mergeRaw(raw, layer);
+	return validateRaw(raw);
+}
+
+function isTrusted(ctx: ExtensionContext): boolean {
+	try {
+		return ctx.isProjectTrusted() === true;
+	} catch {
+		return false;
+	}
+}
+
+function loadConfig(ctx: ExtensionContext): StatuslineConfig {
+	return resolveConfigFromLayers(DEFAULT_RAW, [
+		tryRead(join(getAgentDir(), "pi-statusline.json")),
+		tryRead(join(EXT_DIR, "config.json")),
+		isTrusted(ctx) ? tryRead(join(ctx.cwd, CONFIG_DIR_NAME, "pi-statusline.json")) : null,
+	]);
+}
+
+// Resolved fresh per sidebar render request so sidebar overrides take effect
+// without a /statusline reload. The files are tiny.
+function loadSidebarConfig(ctx: ExtensionContext): StatuslineConfig {
+	const base = loadConfig(ctx);
+	const layers = [
+		tryRead(join(getAgentDir(), SIDEBAR_CONFIG_NAME)),
+		isTrusted(ctx) ? tryRead(join(ctx.cwd, CONFIG_DIR_NAME, SIDEBAR_CONFIG_NAME)) : null,
+	];
+	return resolveSidebarConfig(base, layers);
+}
+
 // ─── source registry ────────────────────────────────────────────────────────
 interface SourceContext {
 	ctx: any;
 	footerData: any;
 	model: any;
+	focus: "focused" | "unfocused";
 	usage: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; ch: number | null };
 	ctxUsage: any;
 	ctxEstimated: boolean;  // true when ctxUsage was estimated (post-compaction), not from a real response
@@ -327,7 +371,7 @@ function fetchSource(source: string, sc: SourceContext, mc: ModuleConfig): any {
 		case "task.elapsedTotal": return sc.task.elapsedTotal;
 		case "ext-status": return sc.footerData?.getExtensionStatuses?.()?.get(mc.key ?? "") ?? null;
 		case "literal": return mc.text ?? "";
-		case "focus": return focusState();
+		case "focus": return sc.focus;
 		default: return null;
 	}
 }
@@ -391,7 +435,7 @@ function renderModule(mc: ModuleConfig, sc: SourceContext): { text: string; part
 			return { text: `${c(color, estimatePrefix(mc, sc))}${progressBar(pct, mc.cells ?? 8, color)}` };
 		}
 		if (mc.source === "focus" && mc.glyph) {
-			return { text: c(resolveColor(mc.color, focusState()), mc.glyph) };
+			return { text: c(resolveColor(mc.color, sc.focus), mc.glyph) };
 		}
 		const raw = fetchSource(mc.source, sc, mc);
 		const displayValue = raw === null || raw === undefined
@@ -635,7 +679,7 @@ function computeUsage(ctx: any) {
 	return { input, output, cacheRead, cacheWrite, cost, ch };
 }
 
-function buildSourceContext(ctx: any, footerData: any): SourceContext {
+function buildSourceContext(ctx: any, footerData: any, focus: "focused" | "unfocused"): SourceContext {
 	const usage = computeUsage(ctx);
 	const coreUsage = ctx.getContextUsage();
 	// After compaction, the core deliberately reports tokens: null ("unknown")
@@ -663,7 +707,7 @@ function buildSourceContext(ctx: any, footerData: any): SourceContext {
 	const decodeTotal = timingMeasured ? decodeTotalMs : null;
 	const taskElapsed = taskStartedAt !== null ? Date.now() - taskStartedAt : lastTaskElapsedMs;
 	const taskElapsedTotal = sessionTaskTotalMs + (taskStartedAt !== null ? Date.now() - taskStartedAt : 0);
-	return { ctx, footerData, model: ctx.model, usage, ctxUsage, ctxEstimated, timing: { ...lastTiming, prefill: prefillTotal, decode: decodeTotal, measured: timingMeasured }, timingAvg: { ttft: ttftAvg, tps: tpsAvg }, task: { elapsed: taskElapsed, elapsedTotal: taskElapsedTotal } };
+	return { ctx, footerData, model: ctx.model, focus, usage, ctxUsage, ctxEstimated, timing: { ...lastTiming, prefill: prefillTotal, decode: decodeTotal, measured: timingMeasured }, timingAvg: { ttft: ttftAvg, tps: tpsAvg }, task: { elapsed: taskElapsed, elapsedTotal: taskElapsedTotal } };
 }
 
 // ─── render ──────────────────────────────────────────────────────────────────
@@ -672,35 +716,44 @@ let activeConfig: StatuslineConfig = {
 	focus: { enabled: false, dimUnfocused: false, unfocusedColor: "comment" },
 };
 
-function renderFooter(ctx: any, footerData: any, width: number): string[] {
+export type FocusMode = "focused" | "unfocused" | "auto";
+
+function resolveFocus(cfg: StatuslineConfig, mode: FocusMode): "focused" | "unfocused" {
+	if (mode === "focused" || mode === "unfocused") return mode;
+	return !cfg.focus.enabled || focused ? "focused" : "unfocused";
+}
+
+export function renderFooter(ctx: any, footerData: any, width: number, cfg: StatuslineConfig = activeConfig, focus: FocusMode = "auto"): string[] {
+	const prevForceColor = forceColor;
 	try {
-		const sc = buildSourceContext(ctx, footerData);
-		const cfg = activeConfig;
-		forceColor = focusState() === "unfocused" && cfg.focus.dimUnfocused
+		const resolved = resolveFocus(cfg, focus);
+		const sc = buildSourceContext(ctx, footerData, resolved);
+		forceColor = resolved === "unfocused" && cfg.focus.dimUnfocused
 			? palette(cfg.focus.unfocusedColor)
 			: null;
-		try {
-			return cfg.lines.map((line) => {
-				const groupSp = line.groupSep ?? " │ ";
-				const itemSp = line.sep ?? " ";
-				const leftSp = line.sepLeft ?? itemSp;
-				const rightSp = line.sepRight ?? itemSp;
-				if (line.full) {
-					return fitLine(buildItems(line.full, sc, cfg), width, itemSp, groupSp);
-				}
-				return splitLine(buildItems(line.left, sc, cfg), buildItems(line.right, sc, cfg), width, leftSp, rightSp, groupSp);
-			});
-		} finally {
-			forceColor = null;
-		}
+		return cfg.lines.map((line) => {
+			const groupSp = line.groupSep ?? " │ ";
+			const itemSp = line.sep ?? " ";
+			const leftSp = line.sepLeft ?? itemSp;
+			const rightSp = line.sepRight ?? itemSp;
+			if (line.full) {
+				return fitLine(buildItems(line.full, sc, cfg), width, itemSp, groupSp);
+			}
+			return splitLine(buildItems(line.left, sc, cfg), buildItems(line.right, sc, cfg), width, leftSp, rightSp, groupSp);
+		});
 	} catch {
 		return ["".padEnd(width)];
+	} finally {
+		forceColor = prevForceColor;
 	}
 }
 
 // ─── setup ───────────────────────────────────────────────────────────────────
 let enabled = false;
 let requestRender: (() => void) | undefined;
+// Live footer context captured from the setFooter factory so sibling extensions
+// can request a render over the pi.events bus. Cleared on dispose/shutdown/disable.
+let footerContext: { ctx: any; footerData: any } | null = null;
 
 function startElapsedTicker(): void {
 	if (elapsedTicker) return;
@@ -743,14 +796,74 @@ function focusState(): "focused" | "unfocused" {
 
 function setupFooter(ctx: ExtensionContext): void {
 	ctx.ui.setFooter((tui: any, _theme: any, footerData: any) => {
+		const captured = { ctx, footerData };
+		footerContext = captured;
 		requestRender = () => tui.requestRender();
 		const unsub = footerData.onBranchChange(() => tui.requestRender());
 		return {
-			dispose: () => { unsub(); requestRender = undefined; },
+			dispose: () => {
+				unsub();
+				requestRender = undefined;
+				if (footerContext === captured) footerContext = null;
+			},
 			invalidate() {},
 			render(width: number): string[] { return renderFooter(ctx, footerData, width); },
 		};
 	});
+}
+
+// ─── cross-extension render service ─────────────────────────────────────────
+// Sibling extensions (pi-status) request a statusline/sidebar render over the
+// pi.events bus. The reply is emitted synchronously inside the request handler.
+export const RENDER_REQUEST_CHANNEL = "pi-statusline:render";
+export function renderReplyChannel(requestId: string): string {
+	return `pi-statusline:render:reply:${requestId}`;
+}
+
+let renderUnsub: (() => void) | null = null;
+let extensionApi: ExtensionAPI | null = null;
+
+function handleRenderRequest(pi: ExtensionAPI, data: unknown): void {
+	if (!isObj(data)) return;
+	const requestId = data.requestId;
+	if (typeof requestId !== "string" || requestId.length === 0) return;
+	const variant = data.variant;
+	if (variant !== undefined && variant !== "statusline" && variant !== "sidebar") return;
+	const reply = (payload: { lines: string[] } | { error: string }): void => {
+		try {
+			pi.events.emit(renderReplyChannel(requestId), payload);
+		} catch { /* ignore */ }
+	};
+	const rawWidth = data.width;
+	if (typeof rawWidth !== "number" || !Number.isFinite(rawWidth)) {
+		reply({ error: "invalid width" });
+		return;
+	}
+	const width = Math.max(20, Math.floor(rawWidth));
+	if (!footerContext) {
+		reply({ lines: [] });
+		return;
+	}
+	const { ctx, footerData } = footerContext;
+	try {
+		const lines = variant === "sidebar"
+			? renderFooter(ctx, footerData, width, loadSidebarConfig(ctx), "focused")
+			: renderFooter(ctx, footerData, width, activeConfig, "auto");
+		reply({ lines });
+	} catch (err) {
+		reply({ error: (err instanceof Error ? err.message : String(err)) || "render failed" });
+	}
+}
+
+function registerRenderHandler(pi: ExtensionAPI): void {
+	if (renderUnsub) {
+		try {
+			renderUnsub();
+		} catch { /* ignore */ }
+		renderUnsub = null;
+	}
+	const off = pi.events.on(RENDER_REQUEST_CHANNEL, (data: unknown) => handleRenderRequest(pi, data));
+	renderUnsub = typeof off === "function" ? off : null;
 }
 
 export default function (pi: ExtensionAPI): void {
@@ -761,6 +874,8 @@ export default function (pi: ExtensionAPI): void {
 		focusSeen = true;
 		if (next !== focused) { focused = next; requestRender?.(); }
 	});
+	extensionApi = pi;
+	registerRenderHandler(pi);
 
 	pi.on("agent_start", beginTaskTiming);
 	pi.on("agent_settled", finishTaskTiming);
@@ -824,6 +939,7 @@ export default function (pi: ExtensionAPI): void {
 		lastTiming = { ttft: null, tps: null };
 		activeConfig = loadConfig(ctx);
 		if (enabled && ctx.mode === "tui") setupFooter(ctx);
+		if (extensionApi) registerRenderHandler(extensionApi);
 	});
 
 	pi.on("session_shutdown", () => {
@@ -834,6 +950,13 @@ export default function (pi: ExtensionAPI): void {
 		prefillTotalMs = 0;
 		decodeTotalMs = 0;
 		timingMeasured = false;
+		footerContext = null;
+		if (renderUnsub) {
+			try {
+				renderUnsub();
+			} catch { /* ignore */ }
+			renderUnsub = null;
+		}
 	});
 
 	pi.registerCommand("statusline", {
@@ -862,6 +985,7 @@ export default function (pi: ExtensionAPI): void {
 				ctx.ui.notify("statusline enabled", "info");
 			} else {
 				ctx.ui.setFooter(undefined);
+				footerContext = null;
 				ctx.ui.notify("statusline disabled (default footer restored)", "info");
 			}
 		},

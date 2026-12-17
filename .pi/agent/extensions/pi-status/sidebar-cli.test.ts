@@ -14,6 +14,7 @@ import {
 	ensureAllTick,
 	main,
 	parseArgs,
+	resolveHostWindowId,
 	shellQuote,
 } from "./sidebar-cli.ts";
 import type { CliIO, CliStdin } from "./sidebar-cli.ts";
@@ -127,6 +128,11 @@ function frameBodies(output: string): string[] {
 	});
 }
 
+function latestFrame(out: ReturnType<typeof capture>): string[] {
+	const bodies = frameBodies(out.text());
+	return outputLines(bodies[bodies.length - 1] ?? "");
+}
+
 async function withTempStore(run: (dir: string) => Promise<void> | void): Promise<void> {
 	const dir = mkdtempSync(join(tmpdir(), "pi-status-test-"));
 	try {
@@ -200,26 +206,20 @@ function defaultResponder(overrides: Record<string, string> = {}): (args: string
 }
 
 function watchResponder(
-	options: { width?: string; sessionPanes?: string } = {},
+	options: { width?: string; hostWindow?: string; sessionPanes?: string } = {},
 ): (args: string[]) => string {
 	return (args) => {
 		const command = args[0] ?? "";
 		if (command === "display-message") {
 			if (args[4] === "#{pane_width}") return options.width ?? "80";
-			return "@3\n";
+			if (args[4] === "#{window_id}") return `${options.hostWindow ?? "@3"}\n`;
+			return "";
 		}
 		if (command === "list-panes") {
 			if (args.includes("-s")) return options.sessionPanes ?? "";
 			return "";
 		}
 		if (command === "split-window") return "%9\n";
-		return "";
-	};
-}
-
-function paneWidthResponder(widthOutput: string): (args: string[]) => string {
-	return (args) => {
-		if (args[0] === "display-message" && args[4] === "#{pane_width}") return widthOutput;
 		return "";
 	};
 }
@@ -481,7 +481,7 @@ test("watch --once filters records to the current tmux server without touching t
 	});
 });
 
-test("watch --once --all-sessions never resolves the current window", async () => {
+test("watch --once --all-sessions never resolves the session pane set", async () => {
 	await withTempStore(async (dir) => {
 		const store = join(dir, "store");
 		writeRecord(store, liveRecord({
@@ -496,8 +496,11 @@ test("watch --once --all-sessions never resolves the current window", async () =
 		});
 		assert.equal(result.code, 0);
 		assert.match(result.stdout, /all sessions/);
-		assert.equal(fake.calls.some((call) => call.includes("#{window_id}")), false);
-		assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{pane_width}"]]);
+		assert.equal(fake.calls.some((call) => call[0] === "list-panes"), false);
+		assert.deepEqual(fake.calls, [
+			["display-message", "-p", "-t", "%2", "#{pane_width}"],
+			["display-message", "-p", "-t", "%2", "#{window_id}"],
+		]);
 	});
 });
 
@@ -509,13 +512,16 @@ test("watch --once resolves width from the tmux pane_width when TMUX_PANE is set
 			cwd: "/work/project",
 			tmux: { serverId: TMUX_SERVER, windowId: "@1", paneId: "%5" },
 		}));
-		const fake = scriptedRun(paneWidthResponder("18"));
+		const fake = scriptedRun(watchResponder({ width: "18" }));
 		const result = await runMain(["watch", "--once", "--store", store], {
 			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
 			run: fake.run,
 		});
 		assert.equal(result.code, 0);
-		assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{pane_width}"]]);
+		assert.deepEqual(fake.calls, [
+			["display-message", "-p", "-t", "%2", "#{pane_width}"],
+			["display-message", "-p", "-t", "%2", "#{window_id}"],
+		]);
 		const lines = outputLines(result.stdout);
 		for (const line of lines) assert.ok(visibleWidth(line) <= 18, line);
 		assert.ok(lines.some((line) => line.endsWith("…")));
@@ -531,13 +537,16 @@ test("watch --once falls back to width 80 when pane_width is empty or garbage", 
 			tmux: { serverId: TMUX_SERVER, windowId: "@1", paneId: "%5" },
 		}));
 		for (const output of ["", "abc", "0"]) {
-			const fake = scriptedRun(paneWidthResponder(output));
+			const fake = scriptedRun(watchResponder({ width: output }));
 			const result = await runMain(["watch", "--once", "--store", store], {
 				env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
 				run: fake.run,
 			});
 			assert.equal(result.code, 0, `output ${JSON.stringify(output)}`);
-			assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{pane_width}"]]);
+			assert.deepEqual(fake.calls, [
+				["display-message", "-p", "-t", "%2", "#{pane_width}"],
+				["display-message", "-p", "-t", "%2", "#{window_id}"],
+			]);
 			const lines = outputLines(result.stdout);
 			assert.ok(lines.some((line) => line.includes(LONG_TITLE)), output);
 			for (const line of lines) assert.ok(visibleWidth(line) <= 80, line);
@@ -553,13 +562,14 @@ test("watch --once --cols clips every line and suppresses the tmux pane_width qu
 			cwd: "/work/project",
 			tmux: { serverId: TMUX_SERVER, windowId: "@1", paneId: "%5" },
 		}));
-		const fake = scriptedRun(paneWidthResponder("120"));
+		const fake = scriptedRun(watchResponder({ width: "120" }));
 		const result = await runMain(["watch", "--once", "--store", store, "--cols", "20"], {
 			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
 			run: fake.run,
 		});
 		assert.equal(result.code, 0);
-		assert.equal(fake.calls.length, 0);
+		assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{window_id}"]]);
+		assert.equal(fake.calls.some((call) => call.includes("#{pane_width}")), false);
 		const lines = outputLines(result.stdout);
 		for (const line of lines) assert.ok(visibleWidth(line) <= 20, line);
 		assert.ok(lines.some((line) => line.endsWith("…")));
@@ -605,6 +615,7 @@ test("watch --once --session keeps only records whose pane is in the current tmu
 		assert.doesNotMatch(result.stdout, /no tmux record/);
 		assert.deepEqual(fake.calls, [
 			["display-message", "-p", "-t", "%2", "#{pane_width}"],
+			["display-message", "-p", "-t", "%2", "#{window_id}"],
 			["list-panes", "-s", "-t", "%2", "-F", "#{pane_id}"],
 		]);
 	});
@@ -627,7 +638,7 @@ test("watch --once --session falls back to no filtering when tmux cannot answer"
 		assert.match(first.stdout, /in session/);
 		assert.match(first.stdout, /other session/);
 		assert.doesNotMatch(first.stdout, /no tmux record/);
-		assert.deepEqual(empty.calls[1], ["list-panes", "-s", "-t", "%2", "-F", "#{pane_id}"]);
+		assert.deepEqual(empty.calls[2], ["list-panes", "-s", "-t", "%2", "-F", "#{pane_id}"]);
 
 		const noTmux = scriptedRun(watchResponder());
 		const second = await runMain(["watch", "--once", "--session", "--store", store], {
@@ -666,7 +677,7 @@ test("watch --once --session renders the empty layout when nothing matches", asy
 		assert.equal(result.code, 0);
 		assert.match(result.stdout, /Pi agents · 0/);
 		assert.match(result.stdout, /no active agents/);
-		assert.deepEqual(fake.calls[1], ["list-panes", "-s", "-t", "%2", "-F", "#{pane_id}"]);
+		assert.deepEqual(fake.calls[2], ["list-panes", "-s", "-t", "%2", "-F", "#{pane_id}"]);
 	});
 });
 
@@ -1597,8 +1608,8 @@ test("watch loop click on subagent rows jumps to the parent agent pane", { timeo
 		],
 	});
 	await withClickLoop(record, { env: { TMUX: TMUX_ENV } }, async (harness) => {
-		harness.stdin.emit("\x1b[<0;5;6M"); // y=6 → row 5: subagent header
-		harness.stdin.emit("\x1b[<0;5;7M"); // y=7 → row 6: subagent detail
+		harness.stdin.emit("\x1b[<0;5;6M"); // y=6 → row 5: card detail line
+		harness.stdin.emit("\x1b[<0;5;7M"); // y=7 → row 6: card border line
 		assert.deepEqual(harness.selectCalls(), [
 			["select-window", "-t", "@7"],
 			["select-pane", "-t", "%5"],
@@ -1627,10 +1638,13 @@ test("watch loop click on a '… +k more' row does nothing", { timeout: 5000 }, 
 	});
 	await withClickLoop(record, { env: { TMUX: TMUX_ENV } }, async (harness) => {
 		const lines = outputLines(frameBodies(harness.out.text())[0] ?? "");
-		assert.equal(lines[21], "      … +1 more");
-		harness.stdin.emit("\x1b[<0;5;22M"); // y=22 → row 21: "… +1 more"
+		const overflowRow = lines.findIndex((line) => line.includes("… +1 more"));
+		const toggleRow = lines.findIndex((line) => line.includes("Subagents · 9"));
+		assert.ok(overflowRow > 0 && toggleRow > 0);
+		assert.match(lines[overflowRow] ?? "", /^\| .*… \+1 more/);
+		harness.stdin.emit(`\x1b[<0;5;${overflowRow + 1}M`);
 		assert.deepEqual(harness.selectCalls(), []);
-		harness.stdin.emit("\x1b[<0;5;6M"); // y=6 → row 5: first subagent header
+		harness.stdin.emit(`\x1b[<0;5;${toggleRow + 2}M`); // first subagent row → jumps
 		assert.deepEqual(harness.selectCalls(), [
 			["select-window", "-t", "@7"],
 			["select-pane", "-t", "%5"],
@@ -1638,6 +1652,209 @@ test("watch loop click on a '… +k more' row does nothing", { timeout: 5000 }, 
 		assert.equal(await harness.finish(), 0);
 	});
 });
+
+test("resolveHostWindowId queries window_id only inside tmux with a pane id", () => {
+	for (const env of [{}, { TMUX: TMUX_ENV }, { TMUX_PANE: "%2" }]) {
+		const fake = scriptedRun(() => "@7\n");
+		assert.equal(resolveHostWindowId(env, fake.run), undefined);
+		assert.deepEqual(fake.calls, []);
+	}
+	const fake = scriptedRun(() => "@7\n");
+	assert.equal(resolveHostWindowId({ TMUX: TMUX_ENV, TMUX_PANE: "%2" }, fake.run), "@7");
+	assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{window_id}"]]);
+
+	const empty = scriptedRun(() => "");
+	assert.equal(resolveHostWindowId({ TMUX: TMUX_ENV, TMUX_PANE: "%2" }, empty.run), undefined);
+	assert.equal(empty.calls.length, 1);
+});
+
+test("watch --once resolves hostWindowId from tmux and focuses that window's card with --color", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			title: "focused card",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
+		}));
+		const focusBg = "\x1b[48;2;54;58;79m";
+
+		const matching = scriptedRun(watchResponder({ width: "80", hostWindow: "@3" }));
+		const focused = await runMain(["watch", "--once", "--store", store, "--color"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: matching.run,
+		});
+		assert.equal(focused.code, 0);
+		assert.ok(focused.stdout.includes(focusBg));
+		assert.deepEqual(matching.calls, [
+			["display-message", "-p", "-t", "%2", "#{pane_width}"],
+			["display-message", "-p", "-t", "%2", "#{window_id}"],
+		]);
+
+		const other = scriptedRun(watchResponder({ width: "80", hostWindow: "@9" }));
+		const unfocused = await runMain(["watch", "--once", "--store", store, "--color"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: other.run,
+		});
+		assert.equal(unfocused.code, 0);
+		assert.equal(unfocused.stdout.includes(focusBg), false);
+
+		const noColor = scriptedRun(watchResponder({ width: "80", hostWindow: "@3" }));
+		const plain = await runMain(["watch", "--once", "--store", store, "--no-color"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: noColor.run,
+		});
+		assert.equal(plain.code, 0);
+		assert.equal(plain.stdout.includes("\x1b"), false);
+
+		const noPane = scriptedRun(watchResponder({ width: "80", hostWindow: "@3" }));
+		const tmuxOnly = await runMain(["watch", "--once", "--store", store, "--color"], {
+			env: { TMUX: TMUX_ENV },
+			run: noPane.run,
+		});
+		assert.equal(tmuxOnly.code, 0);
+		assert.equal(tmuxOnly.stdout.includes(focusBg), false);
+		assert.deepEqual(noPane.calls, []);
+	});
+});
+
+test("watch loop toggle click collapses and expands subagents without jumping", { timeout: 5000 }, async () => {
+	const record = liveRecord({
+		title: "toggle target",
+		cwd: "/work/proj",
+		tmux: { serverId: TMUX_SERVER, windowId: "@7", paneId: "%5" },
+		subagents: [
+			{
+				id: "sub-1",
+				type: "explore",
+				description: "look around",
+				status: "running",
+				depth: 1,
+				startedAt: 1000,
+				durationMs: 0,
+			},
+		],
+	});
+	await withClickLoop(
+		record,
+		{ env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" } },
+		async (harness) => {
+			const first = latestFrame(harness.out);
+			const toggleRow = first.findIndex((line) => line.includes("Subagents · 1"));
+			assert.ok(toggleRow > 0);
+			assert.ok((first[toggleRow] ?? "").includes("▾"));
+			assert.ok((first[toggleRow + 1] ?? "").includes("look around"));
+			assert.equal(first.length, 10);
+
+			harness.stdin.emit(`\x1b[<0;5;${toggleRow + 1}M`);
+			await waitFor(() => (latestFrame(harness.out)[toggleRow] ?? "").includes("▸"));
+			const collapsed = latestFrame(harness.out);
+			assert.equal(collapsed.some((line) => line.includes("look around")), false);
+			assert.equal(collapsed.length, first.length - 1);
+			assert.ok((collapsed[toggleRow] ?? "").includes("Subagents · 1"));
+			assert.deepEqual(harness.selectCalls(), []);
+
+			harness.stdin.emit(`\x1b[<0;5;${toggleRow + 1}M`);
+			await waitFor(() => (latestFrame(harness.out)[toggleRow] ?? "").includes("▾"));
+			const expanded = latestFrame(harness.out);
+			assert.ok((expanded[toggleRow + 1] ?? "").includes("look around"));
+			assert.equal(expanded.length, first.length);
+			assert.deepEqual(harness.selectCalls(), []);
+			assert.equal(await harness.finish(), 0);
+		},
+	);
+});
+
+test("watch loop toggle click on a tmux-less card creates no tmux calls", { timeout: 5000 }, async () => {
+	const record = liveRecord({
+		title: "no tmux toggle",
+		cwd: "/work/proj",
+		subagents: [
+			{
+				id: "sub-1",
+				type: "explore",
+				description: "look around",
+				status: "running",
+				depth: 1,
+				startedAt: 1000,
+				durationMs: 0,
+			},
+		],
+	});
+	await withClickLoop(record, { env: {} }, async (harness) => {
+		const first = latestFrame(harness.out);
+		const toggleRow = first.findIndex((line) => line.includes("Subagents · 1"));
+		assert.ok(toggleRow > 0);
+		assert.ok((first[toggleRow] ?? "").includes("▾"));
+		harness.stdin.emit(`\x1b[<0;5;${toggleRow + 1}M`);
+		await waitFor(() => (latestFrame(harness.out)[toggleRow] ?? "").includes("▸"));
+		assert.equal(latestFrame(harness.out).some((line) => line.includes("look around")), false);
+		assert.deepEqual(harness.fake.calls, []);
+		assert.equal(await harness.finish(), 0);
+	});
+});
+
+test(
+	"watch loop click dispatches toggle and jump hits by kind",
+	{ skip: !hooksAvailable, timeout: 5000 },
+	async () => {
+		const mockSource = [
+			"export function renderSidebarLines() {",
+			"\treturn {",
+			"\t\tlines: [\"row zero\", \"row one\", \"row two\"],",
+			"\t\thits: [",
+			"\t\t\t{ row: 0, kind: \"toggle\", agentId: \"a\" },",
+			"\t\t\t{ row: 1, kind: \"jump\", agentId: \"b\", windowId: \"@8\" },",
+			"\t\t\t{ row: 2, kind: \"jump\", agentId: \"c\", paneId: \"%5\", windowId: \"@8\" },",
+			"\t\t],",
+			"\t};",
+			"}",
+			"",
+		].join("\n");
+		const mockUrl = "data:text/javascript," + encodeURIComponent(mockSource);
+		registerHooks({
+			resolve(specifier, context, nextResolve) {
+				if (specifier === "./sidebar.ts" && context.parentURL?.includes("mock-toggle-kinds")) {
+					return { url: mockUrl, shortCircuit: true };
+				}
+				return nextResolve(specifier, context);
+			},
+		});
+		const mocked = (await import("./sidebar-cli.ts?mock-toggle-kinds")) as typeof import("./sidebar-cli.ts");
+		await withTempStore(async (dir) => {
+			const store = join(dir, "store");
+			const stdin = fakeStdin();
+			const fake = scriptedRun(watchResponder());
+			const out = capture();
+			const promise = mocked.main(["watch", "--store", store, "--no-color"], {
+				env: {},
+				run: fake.run,
+				stdin: stdin.stdin,
+				stdout: out.stream,
+				stderr: capture().stream,
+			});
+			try {
+				await waitFor(() => out.text().includes(FRAME_MARKER));
+				assert.equal(frameBodies(out.text()).length, 1);
+				stdin.emit("\x1b[<0;5;1M"); // y=1 → row 0: toggle hit
+				assert.equal(frameBodies(out.text()).length, 2);
+				assert.deepEqual(fake.calls, []);
+				stdin.emit("\x1b[<0;5;2M"); // y=2 → row 1: jump hit without paneId
+				assert.equal(frameBodies(out.text()).length, 2);
+				assert.deepEqual(fake.calls, []);
+				stdin.emit("\x1b[<0;5;3M"); // y=3 → row 2: jump hit with windowId and paneId
+				assert.deepEqual(fake.calls, [
+					["select-window", "-t", "@8"],
+					["select-pane", "-t", "%5"],
+				]);
+				process.emit("SIGINT");
+				assert.equal(await promise, 0);
+			} finally {
+				process.emit("SIGINT");
+				await promise.catch(() => 0);
+			}
+		});
+	},
+);
 
 test("watch loop click skips hits from another tmux server", { timeout: 5000 }, async () => {
 	const record = liveRecord({
