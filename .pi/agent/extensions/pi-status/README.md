@@ -67,7 +67,7 @@ Timing notes:
 
 ### State / focus / clock accessors
 
-- `setRenderState(state)` / `getRenderState()` — the render kernel's module-level state (`"idle"` | `"gen"` | `"done"`, default `"idle"`), read by the built-in `state` source. Invalid values are ignored; a real change notifies invalidation. Nothing in pi-status or pi-statusline calls it today: `/pi-status state <s>` only changes the **published store record** state, so the `state` source stays `"idle"` unless a caller sets it.
+- `setRenderState(state)` / `getRenderState()` — the render kernel's module-level state (`"idle"` | `"gen"` | `"done"`, default `"idle"`), read by the built-in `state` source. Invalid values are ignored; a real change notifies invalidation. pi-status mirrors its per-process state into it on every `setState` (activation, `before_provider_request` → `gen`, `agent_settled` → `idle`/`done`, focus-in `done` → `idle`, `/pi-status state <s>`) and resets it to `idle` on deactivation, so the footer and the sidebar cards follow the same state the store record carries.
 - `setRenderFocus(focused)` / `isRenderFocused()` — focus state consumed by default focus resolution (default `true`; non-boolean values ignored; a change notifies invalidation).
 - `subscribeRenderInvalidation(listener)` — called when state, focus, timing or task elapsed actually changes; returns an unsubscribe function.
 - `setRenderClock(now | undefined)` — test hook to inject the clock (`Date.now` by default).
@@ -212,7 +212,7 @@ Footer line overrides (`lines` only) live in `~/.pi/agent/pi-statusline.json`; t
 ## Notes
 
 - Only interactive TUI sessions activate (`hasUI && mode === "tui"`). In-process subagent child sessions (`hasUI=false`, `mode="print"`) never publish, never remove the parent's record and never touch shared state.
-- Publication flow: `session_start` activates, opens the store and publishes; `before_provider_request` sets the record state to `gen`; `agent_settled` sets it to `idle` while focused and `done` while unfocused; a focus-in event returns `done` to `idle`. `message_end` recomputes `usage`/`context` and schedules a publish debounced by 200 ms, as do subagent tracker changes. `session_shutdown` removes the record and stops the tmux sink.
+- Publication flow: `session_start` activates, opens the store and publishes; `before_provider_request` sets the record state to `gen`; `agent_settled` sets it to `idle` while focused and `done` while unfocused; a focus-in event returns `done` to `idle`; every such change also mirrors into the render kernel via `setRenderState` (reset to `idle` on deactivation). `message_end` recomputes `usage`/`context` and schedules a publish debounced by 200 ms, as do subagent tracker changes. `session_shutdown` removes the record and stops the tmux sink.
 - The tmux sink returns to its unpatched state when the last record of the window disappears; `@pi_t` is unset at that point.
 - Focus comes only from the standalone `pi-focus` extension over the `pi-focus:change` event (`{ focused }`).
 - Inside tmux, add `set -g focus-events on` if you rely on focus state.

@@ -29,9 +29,32 @@ const STUB_SOURCE = [
 	"export function getAgentDir() {",
 	"\treturn process.env.PI_STATUS_TEST_AGENT_DIR ?? \"/nonexistent-pi-agent-dir\";",
 	"}",
+	"export function buildSessionContext() {",
+	"\treturn { messages: [] };",
+	"}",
+	"export function estimateTokens() {",
+	"\treturn 0;",
+	"}",
 	"",
 ].join("\n");
 const STUB_URL = "data:text/javascript," + encodeURIComponent(STUB_SOURCE);
+// index.ts imports ./render.ts, which value-imports pi-tui for width helpers.
+const TUI_STUB_SOURCE = [
+	"const ANSI_RE = /\\x1b\\[[0-9;]*m/g;",
+	"export function visibleWidth(s) {",
+	"\treturn [...String(s).replace(ANSI_RE, \"\")].length;",
+	"}",
+	"export function truncateToWidth(s, max, ellipsis = \"…\") {",
+	"\tconst str = String(s);",
+	"\tif (visibleWidth(str) <= max) return str;",
+	"\tif (max <= 0) return \"\";",
+	"\tconst el = visibleWidth(ellipsis) <= max ? ellipsis : \"\";",
+	"\tconst chars = [...str.replace(ANSI_RE, \"\")];",
+	"\treturn chars.slice(0, Math.max(0, max - visibleWidth(el))).join(\"\") + el;",
+	"}",
+	"",
+].join("\n");
+const TUI_STUB_URL = "data:text/javascript," + encodeURIComponent(TUI_STUB_SOURCE);
 const hooksAvailable = typeof registerHooks === "function";
 
 type ExtensionFactory = (pi: unknown) => void;
@@ -45,6 +68,9 @@ if (hooksAvailable) {
 		resolve(specifier, context, nextResolve) {
 			if (specifier === "@earendil-works/pi-coding-agent") {
 				return { url: STUB_URL, shortCircuit: true };
+			}
+			if (specifier === "@earendil-works/pi-tui") {
+				return { url: TUI_STUB_URL, shortCircuit: true };
 			}
 			return nextResolve(specifier, context);
 		},
@@ -1771,6 +1797,43 @@ test("pi-status never publishes card or registers statusline/sidebar surfaces", 
 	const keys = pi.events.keys();
 	assert.deepEqual(keys.filter((key) => key.startsWith("pi-statusline:")), []);
 	assert.deepEqual(pi.commandNames(), ["pi-status"]);
+});
+
+test("pi-status mirrors its process state into the render kernel's state source", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const render = await import("./render.ts");
+	render.setRenderState("idle");
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-render-state" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.equal(render.getRenderState(), "idle");
+
+	pi.emitLifecycle("before_provider_request", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.state, "gen");
+	assert.equal(render.getRenderState(), "gen");
+
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.state, "idle");
+	assert.equal(render.getRenderState(), "idle");
+
+	// unfocused settle marks the store record done and the render state follows
+	pi.events.emit("pi-focus:change", { focused: false });
+	pi.emitLifecycle("before_provider_request", {}, ctx);
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.state, "done");
+	assert.equal(render.getRenderState(), "done");
+	pi.events.emit("pi-focus:change", { focused: true });
+	assert.equal(render.getRenderState(), "idle");
+
+	// the /pi-status state command drives it too
+	await pi.runCommand("state gen", ctx);
+	assert.equal(render.getRenderState(), "gen");
+
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+	assert.equal(render.getRenderState(), "idle");
+	render.setRenderState("idle");
 });
 
 test("an externally published card survives a later pi-status state publish", { skip: noHooks }, async (t) => {

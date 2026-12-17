@@ -43,6 +43,7 @@ import {
 	type StatusUpdateEvent,
 	type WorktreeInfo,
 } from "./store.ts";
+import { setRenderState } from "./render.ts";
 import { SubagentTracker } from "./subagents.ts";
 import { TmuxStatusSink, type TmuxSinkConfig } from "./tmux.ts";
 import { detectWorktree } from "./worktree.ts";
@@ -353,6 +354,9 @@ export default function (pi: ExtensionAPI): void {
 
 	function setState(next: State): void {
 		state = next;
+		// Mirror into the render kernel's built-in `state` source so the footer
+		// and the sidebar card see idle/gen/done (and any valueMap animation).
+		setRenderState(next);
 		publishState();
 	}
 
@@ -381,7 +385,7 @@ export default function (pi: ExtensionAPI): void {
 	function activate(api: ExtensionAPI, ctx: ExtensionContext): void {
 		if (!isTuiContext(ctx)) return;
 		if (!cfg.enabled) return;
-		state = "idle";
+		setState("idle");
 		sessionId = ctx.sessionManager.getSessionId();
 		store = new StatusStore(cfg.store.directory);
 		tmuxSink = cfg.tmux.enabled ? TmuxStatusSink.create(store, cfg.tmux) : null;
@@ -420,6 +424,7 @@ export default function (pi: ExtensionAPI): void {
 		tmuxSink = null;
 		store = null;
 		sessionId = "";
+		setRenderState("idle");
 		cwd = undefined;
 		title = undefined;
 		worktree = undefined;
