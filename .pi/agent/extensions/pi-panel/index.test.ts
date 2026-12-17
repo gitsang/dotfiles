@@ -230,8 +230,8 @@ function createFakePi(): FakePi {
 			for (const handler of [...(lifecycle.get(name) ?? [])]) handler(event, ctx);
 		},
 		async runCommand(args, ctx) {
-			const def = commands.get("pi-status:sidebar");
-			if (!def) throw new Error("pi-status:sidebar command not registered");
+			const def = commands.get("pi-panel:sidebar");
+			if (!def) throw new Error("pi-panel:sidebar command not registered");
 			await def.handler(args, ctx);
 		},
 		commandNames() {
@@ -894,30 +894,30 @@ test("session_shutdown clears the timer and leaves record, card and panes intact
 });
 
 // ---------------------------------------------------------------------------
-// /pi-status:sidebar command
+// /pi-panel:sidebar command
 // ---------------------------------------------------------------------------
 
-test("pi-status:sidebar command is registered with completions and no pi-panel command exists", { skip: noHooks }, () => {
+test("pi-panel:sidebar command is registered with completions and no pi-panel command exists", { skip: noHooks }, () => {
 	const mod = getModule();
 	const pi = createFakePi();
 	getExtension()(pi);
-	assert.deepEqual(pi.commandNames(), ["pi-status:sidebar"]);
+	assert.deepEqual(pi.commandNames(), ["pi-panel:sidebar"]);
 	assert.equal(pi.commandNames().includes("pi-panel"), false);
 	assert.equal(pi.getCommand("pi-panel"), undefined);
-	assert.equal(mod.panelCommandName("sidebar"), "pi-status:sidebar");
+	assert.equal(mod.panelCommandName("sidebar"), "pi-panel:sidebar");
 	assert.equal(mod.SIDEBAR_PANEL_ID, "sidebar");
-	assert.equal(mod.PANEL_COMMAND_NAMESPACE, "pi-status");
-	assert.equal(mod.panelUsage("sidebar"), "usage: /pi-status:sidebar [enable|disable|reload|toggle]");
-	const command = pi.getCommand("pi-status:sidebar");
-	assert.ok(command, "pi-status:sidebar registered");
-	assert.equal(command.description, "pi-status:sidebar: [enable|disable|reload|toggle]");
+	assert.equal(mod.PANEL_COMMAND_NAMESPACE, "pi-panel");
+	assert.equal(mod.panelUsage("sidebar"), "usage: /pi-panel:sidebar [enable|disable|reload|toggle]");
+	const command = pi.getCommand("pi-panel:sidebar");
+	assert.ok(command, "pi-panel:sidebar registered");
+	assert.equal(command.description, "pi-panel:sidebar: [enable|disable|reload|toggle]");
 	const completions = command.getArgumentCompletions;
-	assert.ok(completions, "pi-status:sidebar declares completions");
+	assert.ok(completions, "pi-panel:sidebar declares completions");
 	assert.deepEqual(completions("en"), [{ value: "enable", label: "enable" }]);
 	assert.equal(completions("zz"), null);
 });
 
-test("pi-status:sidebar refuses to run outside the TUI", { skip: noHooks }, async (t) => {
+test("pi-panel:sidebar refuses to run outside the TUI", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const tmux = installFakeTmux(harness.root);
 	const pi = createFakePi();
@@ -937,7 +937,7 @@ test("pi-status:sidebar refuses to run outside the TUI", { skip: noHooks }, asyn
 			await pi.runCommand(args, ctx);
 			if (options.hasUI) {
 				assert.deepEqual(notifications[notifications.length - 1], {
-					message: "pi-status:sidebar: unavailable outside the TUI",
+					message: "pi-panel:sidebar: unavailable outside the TUI",
 					level: "warning",
 				});
 			}
@@ -947,7 +947,7 @@ test("pi-status:sidebar refuses to run outside the TUI", { skip: noHooks }, asyn
 	assert.deepEqual(tmux.calls(), []);
 });
 
-test("pi-status:sidebar enable spawns ensure-all and is repeat-safe, case-insensitive and ignores extra words", { skip: noHooks }, async (t) => {
+test("pi-panel:sidebar enable spawns ensure-all and is repeat-safe, case-insensitive and ignores extra words", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const tmux = installFakeTmux(harness.root);
 	const pi = createFakePi();
@@ -963,13 +963,13 @@ test("pi-status:sidebar enable spawns ensure-all and is repeat-safe, case-insens
 
 	await pi.runCommand("enable", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: enabled",
+		message: "pi-panel:sidebar: enabled",
 		level: "info",
 	});
 	await pi.runCommand("enable", ctx);
 	await pi.runCommand("  ENABLE  now please ", ctx);
 	assert.equal(notifications.length, 3);
-	assert.equal(notifications[2].message, "pi-status:sidebar: enabled");
+	assert.equal(notifications[2].message, "pi-panel:sidebar: enabled");
 	assert.equal(notifications[2].level, "info");
 
 	const shells = tmux.commands("run-shell");
@@ -989,12 +989,12 @@ test("pi-status:sidebar enable spawns ensure-all and is repeat-safe, case-insens
 
 	await pi.runCommand("", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: enabled=true panes=no width=34\nusage: /pi-status:sidebar [enable|disable|reload|toggle]",
+		message: "pi-panel:sidebar: enabled=true panes=no width=34\nusage: /pi-panel:sidebar [enable|disable|reload|toggle]",
 		level: "info",
 	});
 });
 
-test("pi-status:sidebar disable closes all panes and flips enabled false without removing the record", { skip: noHooks }, async (t) => {
+test("pi-panel:sidebar disable closes all panes and flips enabled false without removing the record", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const tmux = installFakeTmux(harness.root);
 	const pi = createFakePi();
@@ -1012,7 +1012,7 @@ test("pi-status:sidebar disable closes all panes and flips enabled false without
 
 	await pi.runCommand("disable", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: disabled",
+		message: "pi-panel:sidebar: disabled",
 		level: "info",
 	});
 	const shells = tmux.commands("run-shell");
@@ -1022,7 +1022,7 @@ test("pi-status:sidebar disable closes all panes and flips enabled false without
 
 	await pi.runCommand("", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: enabled=false panes=no width=34\nusage: /pi-status:sidebar [enable|disable|reload|toggle]",
+		message: "pi-panel:sidebar: enabled=false panes=no width=34\nusage: /pi-panel:sidebar [enable|disable|reload|toggle]",
 		level: "info",
 	});
 	const record = readRecord(harness.storeDir);
@@ -1030,7 +1030,7 @@ test("pi-status:sidebar disable closes all panes and flips enabled false without
 	assert.deepEqual(record.card, card);
 });
 
-test("pi-status:sidebar reload restarts the daemon and resets the render config cache without changing enabled", { skip: noHooks }, async (t) => {
+test("pi-panel:sidebar reload restarts the daemon and resets the render config cache without changing enabled", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const tmux = installFakeTmux(harness.root);
 	writeRenderConfig(harness.agentDir, "MARKER-A");
@@ -1051,7 +1051,7 @@ test("pi-status:sidebar reload restarts the daemon and resets the render config 
 	tmux.clear();
 	await pi.runCommand("reload", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: reloaded",
+		message: "pi-panel:sidebar: reloaded",
 		level: "info",
 	});
 	const shells = tmux.commands("run-shell");
@@ -1065,7 +1065,7 @@ test("pi-status:sidebar reload restarts the daemon and resets the render config 
 	// enabled is unchanged by reload.
 	await pi.runCommand("", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: enabled=false panes=no width=34\nusage: /pi-status:sidebar [enable|disable|reload|toggle]",
+		message: "pi-panel:sidebar: enabled=false panes=no width=34\nusage: /pi-panel:sidebar [enable|disable|reload|toggle]",
 		level: "info",
 	});
 
@@ -1086,7 +1086,7 @@ test("pi-status:sidebar reload restarts the daemon and resets the render config 
 	assert.ok(updated.lines.join("").includes("MARKER-B"), updated.lines.join(""));
 });
 
-test("pi-status:sidebar toggle opens when no sidebar pane exists and closes when one does", { skip: noHooks }, async (t) => {
+test("pi-panel:sidebar toggle opens when no sidebar pane exists and closes when one does", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const tmux = installFakeTmux(harness.root);
 	const pi = createFakePi();
@@ -1103,7 +1103,7 @@ test("pi-status:sidebar toggle opens when no sidebar pane exists and closes when
 	// No sidebar pane -> toggle opens.
 	await pi.runCommand("toggle", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: on",
+		message: "pi-panel:sidebar: on",
 		level: "info",
 	});
 	let shells = tmux.commands("run-shell");
@@ -1116,7 +1116,7 @@ test("pi-status:sidebar toggle opens when no sidebar pane exists and closes when
 	tmux.setPanes(["%5\t1"]);
 	await pi.runCommand("toggle", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: off",
+		message: "pi-panel:sidebar: off",
 		level: "info",
 	});
 	shells = tmux.commands("run-shell");
@@ -1133,12 +1133,12 @@ test("pi-status:sidebar toggle opens when no sidebar pane exists and closes when
 
 	await pi.runCommand("", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: enabled=false panes=yes width=34\nusage: /pi-status:sidebar [enable|disable|reload|toggle]",
+		message: "pi-panel:sidebar: enabled=false panes=yes width=34\nusage: /pi-panel:sidebar [enable|disable|reload|toggle]",
 		level: "info",
 	});
 });
 
-test("pi-status:sidebar warns when tmux is unavailable but still flips enabled", { skip: noHooks }, async (t) => {
+test("pi-panel:sidebar warns when tmux is unavailable but still flips enabled", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const pi = createFakePi();
 	getExtension()(pi);
@@ -1146,41 +1146,41 @@ test("pi-status:sidebar warns when tmux is unavailable but still flips enabled",
 		cwd: harness.root,
 		sessionId: "sess-no-tmux",
 	});
-	const usage = "usage: /pi-status:sidebar [enable|disable|reload|toggle]";
+	const usage = "usage: /pi-panel:sidebar [enable|disable|reload|toggle]";
 
 	await pi.runCommand("enable", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: enabled (tmux unavailable)",
+		message: "pi-panel:sidebar: enabled (tmux unavailable)",
 		level: "warning",
 	});
 	await pi.runCommand("", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: `pi-status:sidebar: enabled=true panes=no width=34\n${usage}`,
+		message: `pi-panel:sidebar: enabled=true panes=no width=34\n${usage}`,
 		level: "info",
 	});
 	await pi.runCommand("disable", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: disabled (tmux unavailable)",
+		message: "pi-panel:sidebar: disabled (tmux unavailable)",
 		level: "warning",
 	});
 	await pi.runCommand("", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: `pi-status:sidebar: enabled=false panes=no width=34\n${usage}`,
+		message: `pi-panel:sidebar: enabled=false panes=no width=34\n${usage}`,
 		level: "info",
 	});
 	await pi.runCommand("reload", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: reloaded (tmux unavailable)",
+		message: "pi-panel:sidebar: reloaded (tmux unavailable)",
 		level: "warning",
 	});
 	await pi.runCommand("toggle", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: on (tmux unavailable)",
+		message: "pi-panel:sidebar: on (tmux unavailable)",
 		level: "warning",
 	});
 });
 
-test("pi-status:sidebar unknown subcommand prints state with a warning level", { skip: noHooks }, async (t) => {
+test("pi-panel:sidebar unknown subcommand prints state with a warning level", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const pi = createFakePi();
 	getExtension()(pi);
@@ -1190,18 +1190,18 @@ test("pi-status:sidebar unknown subcommand prints state with a warning level", {
 	});
 	await pi.runCommand("frobnicate", ctx);
 	assert.deepEqual(notifications[notifications.length - 1], {
-		message: "pi-status:sidebar: enabled=true panes=no width=34\nusage: /pi-status:sidebar [enable|disable|reload|toggle]",
+		message: "pi-panel:sidebar: enabled=true panes=no width=34\nusage: /pi-panel:sidebar [enable|disable|reload|toggle]",
 		level: "warning",
 	});
 });
 
-test("panel table registers pi-status:<id> for each entry and dispatches generically", { skip: noHooks }, async () => {
+test("panel table registers pi-panel:<id> for each entry and dispatches generically", { skip: noHooks }, async () => {
 	const { registerPanels } = getModule();
 	const pi = createFakePi();
 	const calls: string[] = [];
 	const makePanel = (id: string, width: number) => ({
 		id,
-		description: `pi-status:${id}: [enable|disable|reload|toggle]`,
+		description: `pi-panel:${id}: [enable|disable|reload|toggle]`,
 		completions: (prefix: string) =>
 			prefix.trim() === "" ? [{ value: "enable", label: "enable" }] : null,
 		commands: {
@@ -1225,49 +1225,49 @@ test("panel table registers pi-status:<id> for each entry and dispatches generic
 		},
 	});
 	registerPanels(pi, [makePanel("kanban", 20), makePanel("notes", 12)]);
-	assert.deepEqual(pi.commandNames(), ["pi-status:kanban", "pi-status:notes"]);
+	assert.deepEqual(pi.commandNames(), ["pi-panel:kanban", "pi-panel:notes"]);
 
-	const kanban = pi.getCommand("pi-status:kanban");
-	assert.ok(kanban, "pi-status:kanban registered");
-	assert.equal(kanban.description, "pi-status:kanban: [enable|disable|reload|toggle]");
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban, "pi-panel:kanban registered");
+	assert.equal(kanban.description, "pi-panel:kanban: [enable|disable|reload|toggle]");
 	const completions = kanban.getArgumentCompletions;
-	assert.ok(completions, "pi-status:kanban declares completions");
+	assert.ok(completions, "pi-panel:kanban declares completions");
 	assert.deepEqual(completions(""), [{ value: "enable", label: "enable" }]);
 	assert.equal(completions("x"), null);
-	const notes = pi.getCommand("pi-status:notes");
-	assert.ok(notes, "pi-status:notes registered");
+	const notes = pi.getCommand("pi-panel:notes");
+	assert.ok(notes, "pi-panel:notes registered");
 
 	const { ctx, notifications } = createFakeCtx({ sessionId: "sess-panel-table" });
 	const last = (): { message: string; level: string } | undefined =>
 		notifications[notifications.length - 1];
 
 	await kanban.handler("enable", ctx);
-	assert.deepEqual(last(), { message: "pi-status:kanban: enabled", level: "info" });
+	assert.deepEqual(last(), { message: "pi-panel:kanban: enabled", level: "info" });
 	await kanban.handler("toggle", ctx);
-	assert.deepEqual(last(), { message: "pi-status:kanban: on", level: "info" });
+	assert.deepEqual(last(), { message: "pi-panel:kanban: on", level: "info" });
 	await kanban.handler("disable", ctx);
 	assert.deepEqual(last(), {
-		message: "pi-status:kanban: disabled (tmux unavailable)",
+		message: "pi-panel:kanban: disabled (tmux unavailable)",
 		level: "warning",
 	});
 	await kanban.handler("  RELOAD  extra words ", ctx);
 	assert.deepEqual(last(), {
-		message: "pi-status:kanban: reloaded (tmux unavailable)",
+		message: "pi-panel:kanban: reloaded (tmux unavailable)",
 		level: "warning",
 	});
 	await kanban.handler("", ctx);
 	assert.deepEqual(last(), {
-		message: "pi-status:kanban: enabled=true panes=no width=20\nusage: /pi-status:kanban [enable|disable|reload|toggle]",
+		message: "pi-panel:kanban: enabled=true panes=no width=20\nusage: /pi-panel:kanban [enable|disable|reload|toggle]",
 		level: "info",
 	});
 	await kanban.handler("bogus", ctx);
 	assert.deepEqual(last(), {
-		message: "pi-status:kanban: enabled=true panes=no width=20\nusage: /pi-status:kanban [enable|disable|reload|toggle]",
+		message: "pi-panel:kanban: enabled=true panes=no width=20\nusage: /pi-panel:kanban [enable|disable|reload|toggle]",
 		level: "warning",
 	});
 	await notes.handler("", ctx);
 	assert.deepEqual(last(), {
-		message: "pi-status:notes: enabled=true panes=no width=12\nusage: /pi-status:notes [enable|disable|reload|toggle]",
+		message: "pi-panel:notes: enabled=true panes=no width=12\nusage: /pi-panel:notes [enable|disable|reload|toggle]",
 		level: "info",
 	});
 	assert.deepEqual(calls, ["kanban:enable", "kanban:toggle", "kanban:disable", "kanban:reload"]);
@@ -1276,7 +1276,7 @@ test("panel table registers pi-status:<id> for each entry and dispatches generic
 	const print = createFakeCtx({ hasUI: true, mode: "print", sessionId: "sess-panel-print" });
 	await kanban.handler("enable", print.ctx);
 	assert.deepEqual(print.notifications[print.notifications.length - 1], {
-		message: "pi-status:kanban: unavailable outside the TUI",
+		message: "pi-panel:kanban: unavailable outside the TUI",
 		level: "warning",
 	});
 	const headless = createFakeCtx({ hasUI: false, mode: "print", sessionId: "sess-panel-headless" });

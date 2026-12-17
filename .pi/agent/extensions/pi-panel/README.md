@@ -18,12 +18,12 @@ Panel surfaces for Pi: the tmux sidebar (pane lifecycle, per-server `ensure-all`
    ┌──────────────────────────────────┐                 ┌────────────────────┐
    │ pi-statusline  thin footer shell │                 │ pi-panel           │
    │ ctx.ui.setFooter()               │                 │ sidebar + cards    │
-   │ /statusline                      │                 │ /pi-status:sidebar │
+   │ /statusline                      │                 │ /pi-panel:sidebar │
    └──────────────────────────────────┘                 └────────────────────┘
 pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
 ```
 
-Files: `index.ts` (extension: config, card publisher, panel table + `/pi-status:sidebar`), `pane.ts` (`TmuxSidebar`: detached tmux commands), `sidebar.ts` (`renderSidebarLines`: card layout + click hits), `sidebar-cli.ts` (the standalone CLI run inside the sidebar pane and as the `ensure-all` daemon).
+Files: `index.ts` (extension: config, card publisher, panel table + `/pi-panel:sidebar`), `pane.ts` (`TmuxSidebar`: detached tmux commands), `sidebar.ts` (`renderSidebarLines`: card layout + click hits), `sidebar-cli.ts` (the standalone CLI run inside the sidebar pane and as the `ensure-all` daemon).
 
 ## Card publisher
 
@@ -38,24 +38,24 @@ The agent side renders its own footer lines into `card: { width, lines }` in the
 ## Sidebar lifecycle
 
 - `session_start` (TUI, `cfg.enabled` and `cfg.sidebar.enabled` true) calls `TmuxSidebar.ensureAll()`, which fires the detached command `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'`. `<node>` is the absolute `process.execPath` (the tmux server's `PATH` is not guaranteed).
-- `TmuxSidebar.create()` returns `null` (and the sidebar stays off) when `config.enabled` is false, when `$TMUX` or `$TMUX_PANE` is missing, or when `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'` yields nothing. Because `sidebar.enabled: false` turns auto-open off through this same guard, the `/pi-status:sidebar` command calls `TmuxSidebar.create()` with `{ ...cfg.sidebar, enabled: true }`, so `enable`, `disable`, `reload` and `toggle` still work while auto-open is off.
+- `TmuxSidebar.create()` returns `null` (and the sidebar stays off) when `config.enabled` is false, when `$TMUX` or `$TMUX_PANE` is missing, or when `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'` yields nothing. Because `sidebar.enabled: false` turns auto-open off through this same guard, the `/pi-panel:sidebar` command calls `TmuxSidebar.create()` with `{ ...cfg.sidebar, enabled: true }`, so `enable`, `disable`, `reload` and `toggle` still work while auto-open is off.
 - The daemon is a per-tmux-server singleton: it holds `<store>/sidebar-ensure-all-<hash>.lock` (12 hex chars of the sha256 of the tmux server id from `$TMUX`, `default` when `TMUX` is unset; the pid inside, mode 0600). A second daemon that finds a live pid there exits 0 silently; a malformed or dead-pid lock is replaced atomically; the lock is removed on normal exit, SIGINT and SIGTERM.
 - Every window on the tmux server gets a sidebar pane: the daemon always runs with `--all-windows` and creates a left pane (`split-window -hbf -l <width> -d`) in each window that has no `@pi_sidebar=1` pane. The pane is marked `@pi_sidebar=1` and runs `node <abs sidebar-cli.ts> watch ...`.
 - `sidebar.allSessions` only selects the display scope forwarded to the panes (`--all-sessions` lists every agent on the tmux server, `--session` lists only agents in the tmux session containing the pane). It never changes which windows the daemon targets.
 - `sidebar.exitWhenEmptySeconds` (default 600, `0` = never) is forwarded as `--exit-when-empty`: the pane / daemon exits after that many seconds with no live records in the store.
-- Panes are never killed on `session_shutdown`, `enabled: false` or deactivation. Only `/pi-status:sidebar disable` (or `toggle` when a pane exists) or `sidebar-cli.ts close-all` stops the daemon and kills the `@pi_sidebar=1` panes. Closing one pane is safe: while the daemon is alive the next tick recreates it.
+- Panes are never killed on `session_shutdown`, `enabled: false` or deactivation. Only `/pi-panel:sidebar disable` (or `toggle` when a pane exists) or `sidebar-cli.ts close-all` stops the daemon and kills the `@pi_sidebar=1` panes. Closing one pane is safe: while the daemon is alive the next tick recreates it.
 
-## Command `/pi-status:sidebar`
+## Command `/pi-panel:sidebar`
 
-Panel commands live under the `pi-status:` namespace: every panel entry in the extension's panel table registers `/pi-status:<panel>`, so future panels are `/pi-status:<panel>` too (e.g. `/pi-status:kanban`). The extension directory and its config file keep the `pi-panel` / `pi-panel.json` names regardless of the command namespace.
+Panel commands live under the `pi-panel:` namespace: every panel entry in the extension's panel table registers `/pi-panel:<panel>`, so future panels are `/pi-panel:<panel>` too (e.g. `/pi-panel:kanban`). The extension directory and its config file keep the `pi-panel` / `pi-panel.json` names regardless of the command namespace.
 
-`/pi-status:sidebar [enable|disable|reload|toggle]` is registered with argument completions (`panelCompletions` offers `enable`, `disable`, `reload`, `toggle`). Only the first word is read, it is lower-cased (case-insensitive), extra words are ignored, and each action is repeat-safe. Outside the TUI it warns `pi-status:sidebar: unavailable outside the TUI` and does nothing (the notice is skipped when the host has no UI at all).
+`/pi-panel:sidebar [enable|disable|reload|toggle]` is registered with argument completions (`panelCompletions` offers `enable`, `disable`, `reload`, `toggle`). Only the first word is read, it is lower-cased (case-insensitive), extra words are ignored, and each action is repeat-safe. Outside the TUI it warns `pi-panel:sidebar: unavailable outside the TUI` and does nothing (the notice is skipped when the host has no UI at all).
 
-- `enable` — sets `sidebar.enabled = true` at runtime and ensures the sidebar (`pi-status:sidebar: enabled`; when tmux is unavailable it warns `pi-status:sidebar: enabled (tmux unavailable)` and the runtime flag is still set).
-- `disable` — sets `sidebar.enabled = false` at runtime and runs `close-all` (stops the daemon with SIGTERM, kills every `@pi_sidebar=1` pane server-wide); notifies `pi-status:sidebar: disabled` (warning suffix ` (tmux unavailable)`). The store record is not removed.
-- `reload` — calls `resetRenderConfigCache()` and fires `reload-all`, then notifies `pi-status:sidebar: reloaded` (warning suffix ` (tmux unavailable)`). It never changes `sidebar.enabled`.
-- `toggle` — if `hasAnyPane()` (any pane on the tmux server is marked `@pi_sidebar=1`) it behaves like `disable` and notifies `pi-status:sidebar: off`, otherwise like `enable` and notifies `pi-status:sidebar: on`; tmux being unavailable makes `hasAnyPane()` false, so the enable path is taken.
-- No argument — info notification with two lines: `pi-status:sidebar: enabled=<bool> panes=<yes|no> width=<w>` and `usage: /pi-status:sidebar [enable|disable|reload|toggle]`; an unrecognized argument prints the same two lines at warning level.
+- `enable` — sets `sidebar.enabled = true` at runtime and ensures the sidebar (`pi-panel:sidebar: enabled`; when tmux is unavailable it warns `pi-panel:sidebar: enabled (tmux unavailable)` and the runtime flag is still set).
+- `disable` — sets `sidebar.enabled = false` at runtime and runs `close-all` (stops the daemon with SIGTERM, kills every `@pi_sidebar=1` pane server-wide); notifies `pi-panel:sidebar: disabled` (warning suffix ` (tmux unavailable)`). The store record is not removed.
+- `reload` — calls `resetRenderConfigCache()` and fires `reload-all`, then notifies `pi-panel:sidebar: reloaded` (warning suffix ` (tmux unavailable)`). It never changes `sidebar.enabled`.
+- `toggle` — if `hasAnyPane()` (any pane on the tmux server is marked `@pi_sidebar=1`) it behaves like `disable` and notifies `pi-panel:sidebar: off`, otherwise like `enable` and notifies `pi-panel:sidebar: on`; tmux being unavailable makes `hasAnyPane()` false, so the enable path is taken.
+- No argument — info notification with two lines: `pi-panel:sidebar: enabled=<bool> panes=<yes|no> width=<w>` and `usage: /pi-panel:sidebar [enable|disable|reload|toggle]`; an unrecognized argument prints the same two lines at warning level.
 
 `enable`/`disable` flip the runtime flag only; it is never written back to a config file. The commands go through `tmux run-shell -b`, so panes and the daemon change on the next daemon tick (about a second), not synchronously inside the handler.
 
@@ -173,5 +173,5 @@ Booleans (`enabled`, `sidebar.enabled`, `sidebar.allSessions`) accept only real 
 
 - Everything here is TUI-driven: non-TUI sessions (`hasUI=false` or `mode !== "tui"`) publish nothing, touch no store and run no tmux command.
 - Card content follows pi-status's `render` config in `~/.pi/agent/pi-status.json`.
-- Run `/pi-status:sidebar reload` (resets the render config cache and restarts the panes) or `/reload` after config or code edits.
+- Run `/pi-panel:sidebar reload` (resets the render config cache and restarts the panes) or `/reload` after config or code edits.
 - tmux users: `set -g mouse on` for clicks, `set -g focus-events on` for focus state.

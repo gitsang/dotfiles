@@ -16,8 +16,8 @@
  *   ./config.json
  *   <cwd>/.pi/pi-panel.json (trusted projects only)
  *
- * Commands (one entry per panel, registered under the `pi-status:` namespace):
- *   /pi-status:sidebar [enable|disable|reload|toggle]
+ * Commands (one entry per panel, registered under the `pi-panel:` namespace):
+ *   /pi-panel:sidebar [enable|disable|reload|toggle]
  */
 
 import {
@@ -48,7 +48,7 @@ export const PANEL_SIDEBAR_WIDTH_MAX = 500;
 export const PANEL_SUBCOMMANDS = ["enable", "disable", "reload", "toggle"] as const;
 export type PanelSubcommand = (typeof PANEL_SUBCOMMANDS)[number];
 
-export const PANEL_COMMAND_NAMESPACE = "pi-status";
+export const PANEL_COMMAND_NAMESPACE = "pi-panel";
 export const SIDEBAR_PANEL_ID = "sidebar";
 
 export interface PanelCompletionItem {
@@ -64,7 +64,7 @@ export interface PanelState {
 
 /**
  * Result of enable/disable/toggle/reload: `word` is the notice body after
- * "pi-status:<id>: "; `ok === false` appends " (tmux unavailable)" and warns.
+ * "pi-panel:<id>: "; `ok === false` appends " (tmux unavailable)" and warns.
  */
 export interface PanelResult {
 	word: string;
@@ -132,7 +132,7 @@ function notifyTui(
 	if (ctx.hasUI) ctx.ui.notify(message, level);
 }
 
-/** Shared dispatcher for every `pi-status:<id>` panel command. */
+/** Shared dispatcher for every `pi-panel:<id>` panel command. */
 export function dispatchPanelCommand(
 	panel: PanelDefinition,
 	args: string,
@@ -164,7 +164,7 @@ export function dispatchPanelCommand(
 	notifyTui(ctx, notice, sub === "" ? "info" : "warning");
 }
 
-/** Registers one `pi-status:<id>` command per panel with the shared handler. */
+/** Registers one `pi-panel:<id>` command per panel with the shared handler. */
 export function registerPanels(
 	pi: PanelRegistrar,
 	panels: readonly PanelDefinition[],
