@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { renderSidebarLines } from "./sidebar.ts";
+import { renderSidebarLines, SPINNER_INTERVAL_MS } from "./sidebar.ts";
 import type { SidebarHit } from "./sidebar.ts";
 import { StatusStore, defaultStatusStoreDirectory, isProcessAlive } from "../pi-status/store.ts";
 import type { ProcessStatusRecord } from "../pi-status/store.ts";
@@ -50,6 +50,7 @@ export interface CliOptions {
 	once: boolean;
 	width: number;
 	cols: number;
+	rows: number;
 	mouse: boolean;
 }
 
@@ -69,7 +70,10 @@ const DEFAULT_RENDER_WIDTH = 80;
 const MIN_INTERVAL_MS = 50;
 const MIN_WIDTH = 4;
 const MAX_WIDTH = 500;
-const MIN_DRAW_GAP_MS = 200;
+const MAX_ROWS = 500;
+const MIN_DRAW_GAP_MS = 100;
+/** Lines moved per mouse-wheel notch. */
+const SCROLL_STEP = 3;
 // close-all stops the ensure-all daemon by sending SIGTERM and polling for its exit.
 export const CLOSE_ALL_WAIT_MS = 500;
 export const CLOSE_ALL_POLL_MS = 20;
@@ -84,7 +88,7 @@ const SPLIT_FAILED_MESSAGE = "sidebar: failed to create sidebar pane\n";
 
 const USAGE = `Usage:
   sidebar-cli.ts watch [--store DIR] [--interval-ms MS] [--exit-when-empty SECONDS]
-                       [--all-sessions|--session] [--cols N] [--no-mouse]
+                       [--all-sessions|--session] [--cols N] [--rows N] [--no-mouse]
                        [--color|--no-color] [--once]
   sidebar-cli.ts ensure [--store DIR] [--width N] [--all-sessions|--session]
                         [--exit-when-empty SECONDS]
@@ -175,6 +179,7 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 	let once = false;
 	let width = DEFAULT_WIDTH;
 	let cols = 0;
+	let rows = 0;
 	let mouse = true;
 
 	const numberFlag = (
@@ -262,6 +267,15 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 				cols = parsed.value;
 				break;
 			}
+			case "--rows": {
+				const taken = takeValue(i, inlineValue, flag);
+				if ("error" in taken) return taken;
+				i = taken.index;
+				const parsed = numberFlag(flag, taken.value, 0, MAX_ROWS, true);
+				if ("error" in parsed) return parsed;
+				rows = parsed.value;
+				break;
+			}
 			case "--session": {
 				if (inlineValue !== undefined) return { error: `${flag} does not take a value` };
 				allSessions = false;
@@ -322,6 +336,7 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 		once,
 		width,
 		cols,
+		rows,
 		mouse,
 	};
 	return { options };
@@ -856,6 +871,9 @@ function createRecordReader(storeDir: string): RecordReader {
 interface RenderedFrame {
 	text: string;
 	hits: SidebarHit[];
+	scrollOffset: number;
+	maxScrollOffset: number;
+	animating: boolean;
 }
 
 interface MouseInputState {
@@ -884,6 +902,27 @@ function resolveRenderWidth(
 	const parsed = Number.parseInt(output, 10);
 	if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_RENDER_WIDTH;
 	return Math.min(MAX_WIDTH, parsed);
+}
+
+/** Pane height in rows; 0 = unknown → no viewport clipping. */
+export function resolveRenderHeight(
+	options: Pick<CliOptions, "rows">,
+	env: NodeJS.ProcessEnv,
+	run: TmuxRunner,
+): number {
+	if (options.rows > 0) return options.rows;
+	const paneId = env.TMUX_PANE;
+	if (!env.TMUX || !paneId) return 0;
+	const output = invokeTmux(run, [
+		"display-message",
+		"-p",
+		"-t",
+		paneId,
+		"#{pane_height}",
+	]);
+	const parsed = Number.parseInt(output, 10);
+	if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+	return Math.min(MAX_ROWS, parsed);
 }
 
 export function resolveHostWindowId(
@@ -958,6 +997,7 @@ function feedMouseInput(
 	state: MouseInputState,
 	chunk: string,
 	onClick: (row: number) => void,
+	onScroll: (direction: number) => void,
 ): void {
 	let buffer = state.buffer + chunk;
 	if (buffer.length > MAX_MOUSE_BUFFER) {
@@ -985,7 +1025,11 @@ function feedMouseInput(
 			const button = Number.parseInt(match[1] ?? "", 10);
 			const row = Number.parseInt(match[3] ?? "", 10);
 			const final = match[4] ?? "";
-			if (final === "M" && button === 0 && row >= 1) onClick(row - 1);
+			if (final === "M") {
+				if (button === 0 && row >= 1) onClick(row - 1);
+				else if (button === 64) onScroll(-1);
+				else if (button === 65) onScroll(1);
+			}
 			index = start + match[0].length;
 			continue;
 		}
@@ -1013,26 +1057,41 @@ function runWatch(
 	const sessionPanes = options.allSessions ? undefined : resolveSessionPanes(run, env);
 	const reader = createRecordReader(options.store);
 	const collapsed = new Set<string>();
-	const renderFrame = (records: ProcessStatusRecord[]): RenderedFrame => {
+	const renderFrame = (
+		records: ProcessStatusRecord[],
+		hostPaneId: string | undefined,
+		viewportRows: number,
+		scrollOffset: number,
+		at: number,
+	): RenderedFrame => {
 		const scoped = filterRecordsByScope(records, sessionPanes);
-		// The focused card follows the active pane of the sidebar's window, so the
-		// active pane is re-resolved on every frame (pane focus changes without a
-		// store update). Focus is a color-mode feature only, so skip the tmux call
-		// when color is off.
-		const hostPaneId = color ? resolveHostPaneId(hostWindowId, run) : undefined;
-		const { lines, hits } = renderSidebarLines(scoped, {
-			now: now(),
+		const result = renderSidebarLines(scoped, {
+			now: at,
 			color,
 			width,
+			...(viewportRows > 0 ? { rows: viewportRows } : {}),
+			...(scrollOffset > 0 ? { scrollOffset } : {}),
 			...(serverId !== undefined ? { serverId } : {}),
 			...(hostPaneId !== undefined ? { hostPaneId } : {}),
 			collapsed,
 		});
-		return { text: `${lines.join("\n")}\n`, hits };
+		// A viewport that is exactly full must not be followed by a newline: the
+		// newline would move the cursor past the last pane row and scroll one line
+		// off the top on every repaint.
+		const fullViewport = viewportRows > 0 && result.lines.length >= viewportRows;
+		return {
+			text: `${result.lines.join("\n")}${fullViewport ? "" : "\n"}`,
+			hits: result.hits,
+			scrollOffset: result.scrollOffset ?? 0,
+			maxScrollOffset: result.maxScrollOffset ?? 0,
+			animating: result.animating ?? false,
+		};
 	};
 	if (options.once) {
-		const frame = renderFrame(reader.read());
-		writeStream(stdout, frame.text);
+		// --once never queries the pane height: only an explicit --rows clips it.
+		const hostPaneId = color ? resolveHostPaneId(hostWindowId, run) : undefined;
+		const frame = renderFrame(reader.read(), hostPaneId, options.rows, 0, now());
+		writeStream(stdout, frame.text.endsWith("\n") ? frame.text : `${frame.text}\n`);
 		reader.close();
 		return 0;
 	}
@@ -1043,6 +1102,9 @@ function runWatch(
 		run,
 		serverId,
 		selfPaneId: env.TMUX_PANE,
+		color,
+		hostWindowId,
+		resolveRows: () => resolveRenderHeight(options, env, run),
 		now,
 		reader,
 		renderFrame,
@@ -1059,9 +1121,19 @@ interface WatchLoopContext {
 	serverId: string | undefined;
 	/** tmux pane the sidebar itself runs in (for resolving its own session) */
 	selfPaneId: string | undefined;
+	color: boolean;
+	hostWindowId: string | undefined;
+	/** viewport height in rows (0 = unlimited), re-resolved on SIGWINCH */
+	resolveRows: () => number;
 	now: () => number;
 	reader: RecordReader;
-	renderFrame: (records: ProcessStatusRecord[]) => RenderedFrame;
+	renderFrame: (
+		records: ProcessStatusRecord[],
+		hostPaneId: string | undefined,
+		viewportRows: number,
+		scrollOffset: number,
+		at: number,
+	) => RenderedFrame;
 	collapsed: Set<string>;
 	mouse: boolean;
 }
@@ -1084,17 +1156,41 @@ function listSessionClients(run: TmuxRunner, sessionId: string): string[] {
 }
 
 async function watchLoop(ctx: WatchLoopContext): Promise<number> {
-	const { options, stdout, stdin, run, serverId, selfPaneId, now, reader, renderFrame, collapsed, mouse } = ctx;
+	const {
+		options,
+		stdout,
+		stdin,
+		run,
+		serverId,
+		selfPaneId,
+		color,
+		hostWindowId,
+		resolveRows,
+		now,
+		reader,
+		renderFrame,
+		collapsed,
+		mouse,
+	} = ctx;
 	const intervalMs = options.intervalMs;
 	const exitWhenEmptyMs = options.exitWhenEmptySeconds * 1000;
 	let stop = false;
 	let needsDraw = true;
+	let rowsStale = false;
+	let rows = resolveRows();
 	let lastDrawAt: number | null = null;
 	let emptySince: number | null = null;
 	let unsubscribe: (() => void) | null = null;
 	let wake: (() => void) | null = null;
 	let lastHits: SidebarHit[] = [];
+	let cachedRecords: ProcessStatusRecord[] = [];
+	let hostPaneId: string | undefined;
+	let scrollOffset = 0;
+	let maxScrollOffset = 0;
+	let animating = false;
+	let lastSpinnerFrame = -1;
 	const mouseState: MouseInputState = { buffer: "" };
+	const spinnerFrame = (t: number): number => Math.floor(t / SPINNER_INTERVAL_MS);
 
 	const sleep = (ms: number): Promise<void> =>
 		new Promise((resolveSleep) => {
@@ -1119,18 +1215,38 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		wakeUp();
 	};
 	const onResize = () => {
+		rowsStale = true;
 		needsDraw = true;
 		wakeUp();
 	};
 
-	const drawFrame = (t: number): ProcessStatusRecord[] => {
-		const records = reader.read();
-		const frame = renderFrame(records);
+	// `refresh` re-reads the store and re-resolves the focused pane (data tick,
+	// store change, resize); animation / scroll / toggle frames reuse the cached
+	// records so a 10 fps spinner never shells out to tmux.
+	const drawFrame = (t: number, refresh: boolean): ProcessStatusRecord[] => {
+		if (refresh) {
+			cachedRecords = reader.read();
+			hostPaneId = color ? resolveHostPaneId(hostWindowId, run) : undefined;
+		}
+		const frame = renderFrame(cachedRecords, hostPaneId, rows, scrollOffset, t);
+		scrollOffset = frame.scrollOffset;
+		maxScrollOffset = frame.maxScrollOffset;
 		writeStream(stdout, `\x1b[H\x1b[2J${frame.text}`);
 		lastHits = frame.hits;
 		lastDrawAt = t;
-		needsDraw = false;
-		return records;
+		lastSpinnerFrame = spinnerFrame(t);
+		animating = frame.animating;
+		if (refresh) needsDraw = false;
+		return cachedRecords;
+	};
+
+	const onScroll = (direction: number): void => {
+		if (maxScrollOffset <= 0) return;
+		const next = Math.min(maxScrollOffset, Math.max(0, scrollOffset + direction * SCROLL_STEP));
+		if (next === scrollOffset) return;
+		scrollOffset = next;
+		// Immediate repaint from cached records: no store read, no tmux call.
+		drawFrame(now(), false);
 	};
 
 	const onClick = (row: number): void => {
@@ -1144,7 +1260,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 				collapsed.add(hit.agentId);
 			}
 			// Immediate redraw, bypassing the MIN_DRAW_GAP_MS throttle; no tmux calls.
-			drawFrame(now());
+			drawFrame(now(), false);
 			return;
 		}
 		if (hit.serverId !== undefined && hit.serverId !== serverId) return;
@@ -1186,7 +1302,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 	};
 	const onData = (chunk: Buffer | string): void => {
 		const text = decodeChunk(chunk);
-		feedMouseInput(mouseState, text, onClick);
+		feedMouseInput(mouseState, text, onClick, onScroll);
 		// Raw mode disables ISIG, so Ctrl-C arrives as a byte instead of SIGINT.
 		if (text.includes("\x03")) onStop();
 	};
@@ -1229,29 +1345,45 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 					// the sidebar live, so just retry on the next iteration.
 				}
 			}
+			if (rowsStale) {
+				rows = resolveRows();
+				rowsStale = false;
+				needsDraw = true;
+			}
 			const t = now();
 			if (t >= nextTick) {
 				needsDraw = true;
 				nextTick = t + intervalMs;
 			}
-			if (needsDraw && (lastDrawAt === null || t - lastDrawAt >= MIN_DRAW_GAP_MS)) {
-				const records = drawFrame(t);
-				// Emptiness is based on the post-list() record count passed to the renderer
-				// (the renderer itself may filter further by server/window/session scope).
-				if (records.length === 0) {
-					if (emptySince === null) {
-						emptySince = t;
-					} else if (exitWhenEmptyMs > 0 && t - emptySince >= exitWhenEmptyMs) {
-						break;
+			const wantsAnimate = animating && spinnerFrame(t) !== lastSpinnerFrame;
+			if (
+				(needsDraw || wantsAnimate) &&
+				(lastDrawAt === null || t - lastDrawAt >= MIN_DRAW_GAP_MS)
+			) {
+				const refresh = needsDraw;
+				const records = drawFrame(t, refresh);
+				if (refresh) {
+					// Emptiness is based on the post-list() record count passed to the renderer
+					// (the renderer itself may filter further by server/window/session scope).
+					if (records.length === 0) {
+						if (emptySince === null) {
+							emptySince = t;
+						} else if (exitWhenEmptyMs > 0 && t - emptySince >= exitWhenEmptyMs) {
+							break;
+						}
+					} else {
+						emptySince = null;
 					}
-				} else {
-					emptySince = null;
 				}
 			}
 			if (stop) break;
 			const current = now();
 			let waitMs = Math.max(0, nextTick - current);
-			if (needsDraw) {
+			if (animating) {
+				const nextFrameAt = (spinnerFrame(current) + 1) * SPINNER_INTERVAL_MS;
+				waitMs = Math.min(waitMs, Math.max(0, nextFrameAt - current));
+			}
+			if (needsDraw || (animating && spinnerFrame(current) !== lastSpinnerFrame)) {
 				const throttleRemaining =
 					lastDrawAt === null
 						? 0

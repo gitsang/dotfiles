@@ -17,6 +17,14 @@ export interface SidebarHit {
 export interface SidebarRenderResult {
 	lines: string[];
 	hits: SidebarHit[];
+	/** total row count before viewport clipping */
+	totalRows: number;
+	/** first visible row (clamped into 0..maxScrollOffset) */
+	scrollOffset: number;
+	/** largest allowed scrollOffset; 0 when everything fits */
+	maxScrollOffset: number;
+	/** true when a spinner is drawn (a gen record or a running/queued subagent is visible) */
+	animating: boolean;
 }
 
 export interface SidebarRenderOptions {
@@ -32,6 +40,10 @@ export interface SidebarRenderOptions {
 	width?: number;
 	/** agent ids whose subagent section is collapsed */
 	collapsed?: ReadonlySet<string> | readonly string[];
+	/** viewport height in rows; 0 / undefined = no clipping (render every row) */
+	rows?: number;
+	/** first visible row of the full render, clamped to 0..maxScrollOffset */
+	scrollOffset?: number;
 }
 
 const DEFAULT_WIDTH = 80;
@@ -63,6 +75,18 @@ const COLOR_MARKER = fg(224, 175, 104);
 const COLOR_SUBAGENT_TYPE = fg(224, 175, 104);
 
 const STATE_PRIORITY: Record<State, number> = { gen: 0, done: 1, idle: 2 };
+
+/** Braille spinner shown for running status in the sidebar (never in the card/statusline). */
+export const SPINNER_FRAMES = ["⠦", "⠧", "⠇", "⠏", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠤"] as const;
+/** Milliseconds each spinner frame stays on screen. */
+export const SPINNER_INTERVAL_MS = 100;
+
+/** Spinner frame for `now`: deterministic, so a redraw at a new `now` advances it. */
+export function spinnerGlyph(now: number): string {
+	const ms = Number.isFinite(now) ? Math.floor(now / SPINNER_INTERVAL_MS) : 0;
+	const index = ((ms % SPINNER_FRAMES.length) + SPINNER_FRAMES.length) % SPINNER_FRAMES.length;
+	return SPINNER_FRAMES[index] ?? SPINNER_FRAMES[0];
+}
 
 const UNKNOWN_SUBAGENT_GLYPH = "·";
 const SUBAGENT_GLYPH = new Map<string, string>([
@@ -409,6 +433,7 @@ function toggleHeaderContent(
 	collapsed: boolean,
 	contentWidth: number,
 	color: boolean,
+	now: number,
 ): string {
 	const subagents = Array.isArray(record.subagents) ? record.subagents : [];
 	let running = 0;
@@ -417,7 +442,7 @@ function toggleHeaderContent(
 	}
 	const raw =
 		running > 0
-			? `Subagents · ${subagents.length} · ${running} running`
+			? `Subagents · ${subagents.length} · ${spinnerGlyph(now)} ${running} running`
 			: `Subagents · ${subagents.length}`;
 	const left = colorize(color, COLOR_COMMENT, raw);
 	const marker = colorize(color, COLOR_MARKER, collapsed ? "▸" : "▾");
@@ -431,7 +456,7 @@ function subagentRowContent(subagent: SubagentSnapshot, now: number, color: bool
 	const type = subagent.type ?? "";
 	const collapsedDescription = oneLine(subagent.description ?? "");
 	const description = collapsedDescription.length > 0 ? collapsedDescription : type;
-	const glyph = subagentGlyph(subagent.status);
+	const glyph = subagent.status === "running" ? spinnerGlyph(now) : subagentGlyph(subagent.status);
 	const duration = subagentDuration(subagent, now);
 	const tokens =
 		typeof subagent.tokens === "number" && Number.isFinite(subagent.tokens)
@@ -483,7 +508,7 @@ function cardRows(
 		: [];
 	if (subagents.length > 0) {
 		pushRow(frameLine(width, "separator", color, focused), jumpHit);
-		const toggle = toggleHeaderContent(record, collapsed, width - CARD_CHROME, color);
+		const toggle = toggleHeaderContent(record, collapsed, width - CARD_CHROME, color, now);
 		pushRow(cardContentLine(toggle, width), { kind: "toggle", record });
 		if (!collapsed) {
 			const shown = subagents.slice(0, maxSubagents);
@@ -548,6 +573,7 @@ export function renderSidebarLines(
 	}
 
 	const rows: EmittedRow[] = [];
+	let animating = false;
 	if (kept.length === 0) {
 		rows.push({ text: "Pi agents · 0" });
 		rows.push({ text: "" });
@@ -557,6 +583,14 @@ export function renderSidebarLines(
 		const groups = new Map<string, ProcessStatusRecord[]>();
 		for (const record of kept) {
 			if (record.state === "gen") genCount += 1;
+			if (
+				Array.isArray(record.subagents) &&
+				record.subagents.some(
+					(subagent) => subagent.status === "running" || subagent.status === "queued",
+				)
+			) {
+				animating = true;
+			}
 			const key = projectGroupName(record);
 			const existing = groups.get(key);
 			if (existing !== undefined) {
@@ -566,9 +600,10 @@ export function renderSidebarLines(
 			}
 		}
 
+		if (genCount > 0) animating = true;
 		const header =
 			genCount > 0
-				? `Pi agents · ${kept.length} · ${genCount} running`
+				? `Pi agents · ${kept.length} · ${spinnerGlyph(now)} ${genCount} running`
 				: `Pi agents · ${kept.length}`;
 		rows.push({ text: header });
 		rows.push({ text: "" });
@@ -596,24 +631,29 @@ export function renderSidebarLines(
 				const collapsed = collapsedSet.has(agentId(record));
 				const card = cardRows(record, now, color, width, maxSubagents, collapsed, focused);
 				for (const row of card) rows.push(row);
-				rows.push({ text: "" });
 			}
-		}
-		// A card is followed by one blank line except at the very end of the output.
-		if (rows.length > 0 && rows[rows.length - 1].text === "" && rows[rows.length - 1].hit === undefined) {
-			rows.pop();
 		}
 	}
 
+	const totalRows = rows.length;
+	const viewportHeight = normalizeCount(options?.rows, 0);
+	const visibleCount = viewportHeight > 0 ? Math.min(viewportHeight, totalRows) : totalRows;
+	const maxScrollOffset = Math.max(0, totalRows - visibleCount);
+	const requestedOffset = options?.scrollOffset;
+	const scrollOffset = requestedOffset !== undefined && Number.isFinite(requestedOffset)
+		? Math.min(maxScrollOffset, Math.max(0, Math.trunc(requestedOffset)))
+		: 0;
+
 	const lines: string[] = [];
 	const hits: SidebarHit[] = [];
-	for (let row = 0; row < rows.length; row += 1) {
-		const entry = rows[row];
+	for (let visibleRow = 0; visibleRow < visibleCount; visibleRow += 1) {
+		const entry = rows[scrollOffset + visibleRow];
+		if (entry === undefined) break;
 		lines.push(fitToWidth(entry.text, width, false));
 		const target = entry.hit;
 		if (target === undefined) continue;
 		const hit: SidebarHit = {
-			row,
+			row: visibleRow,
 			kind: target.kind,
 			agentId: agentId(target.record),
 		};
@@ -626,7 +666,7 @@ export function renderSidebarLines(
 		hits.push(hit);
 	}
 	hits.sort((a, b) => a.row - b.row);
-	return { lines, hits };
+	return { lines, hits, totalRows, scrollOffset, maxScrollOffset, animating };
 }
 
 export function renderSidebar(

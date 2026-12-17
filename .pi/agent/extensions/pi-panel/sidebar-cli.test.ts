@@ -30,6 +30,7 @@ import {
 	parseArgs,
 	reloadAll,
 	resolveHostPaneId,
+	resolveRenderHeight,
 	resolveHostWindowId,
 	shellQuote,
 } from "./sidebar-cli.ts";
@@ -229,6 +230,17 @@ function visibleWidth(line: string): number {
 	return [...stripSgr(line)].length;
 }
 
+function cardFrame(kind: "top" | "bottom", width = 80): string {
+	const [left, right] = kind === "top" ? ["╭", "╮"] : ["╰", "╯"];
+	return `${left}${"─".repeat(width - 2)}${right}`;
+}
+
+function cardRow(text: string, width = 80): string {
+	const inner = width - 4;
+	const pad = Math.max(0, inner - [...text].length);
+	return `│ ${text}${" ".repeat(pad)} │`;
+}
+
 function outputLines(text: string): string[] {
 	const lines = text.split("\n");
 	if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
@@ -328,13 +340,14 @@ function defaultResponder(overrides: Record<string, string> = {}): (args: string
 }
 
 function watchResponder(
-	options: { width?: string; hostWindow?: string; hostPane?: string; sessionPanes?: string } = {},
+	options: { width?: string; hostWindow?: string; hostPane?: string; height?: string; sessionPanes?: string } = {},
 ): (args: string[]) => string {
 	return (args) => {
 		const command = args[0] ?? "";
 		if (command === "display-message") {
 			if (args[4] === "#{pane_width}") return options.width ?? "80";
 			if (args[4] === "#{window_id}") return `${options.hostWindow ?? "@3"}\n`;
+			if (args[4] === "#{pane_height}") return `${options.height ?? ""}`;
 			if (args[4] === "#{pane_id}") return `${options.hostPane ?? ""}\n`;
 			return "";
 		}
@@ -1431,6 +1444,81 @@ test("parseArgs handles --session, --cols, and --no-mouse", () => {
 	}
 });
 
+test("parseArgs parses --rows and clamps it", () => {
+	const optionsOf = (argv: string[]) => {
+		const parsed = parseArgs(argv);
+		if (!("options" in parsed)) throw new Error(`expected options for ${argv.join(" ")}`);
+		return parsed.options;
+	};
+	assert.equal(optionsOf([]).rows, 0);
+	assert.equal(optionsOf(["--rows", "10"]).rows, 10);
+	assert.equal(optionsOf(["--rows=8"]).rows, 8);
+	assert.equal(optionsOf(["--rows", "-5"]).rows, 0);
+	assert.equal(optionsOf(["--rows", "9999"]).rows, 500);
+	assert.equal(optionsOf(["--rows", "12.9"]).rows, 12);
+	for (const argv of [["--rows", "abc"], ["--rows"], ["--rows="]]) {
+		const parsed = parseArgs(argv);
+		assert.ok("error" in parsed, argv.join(" "));
+	}
+});
+
+test("resolveRenderHeight reads pane_height only inside tmux and honors --rows first", () => {
+	const none = scriptedRun(() => "30\n");
+	assert.equal(resolveRenderHeight({ rows: 7 }, {}, none.run), 7);
+	assert.deepEqual(none.calls, []);
+	for (const env of [{}, { TMUX: TMUX_ENV }, { TMUX_PANE: "%2" }]) {
+		const fake = scriptedRun(() => "30\n");
+		assert.equal(resolveRenderHeight({ rows: 0 }, env, fake.run), 0);
+		assert.deepEqual(fake.calls, []);
+	}
+	const fake = scriptedRun(() => "30\n");
+	assert.equal(resolveRenderHeight({ rows: 0 }, { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, fake.run), 30);
+	assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "%2", "#{pane_height}"]]);
+	for (const output of ["", "abc", "0", "-4"]) {
+		const bad = scriptedRun(() => output);
+		assert.equal(resolveRenderHeight({ rows: 0 }, { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, bad.run), 0, output);
+	}
+	const huge = scriptedRun(() => "9999\n");
+	assert.equal(resolveRenderHeight({ rows: 0 }, { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, huge.run), 500);
+});
+
+test("watch --once --rows clips the frame to the viewport and never queries pane_height", async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			pid: process.pid,
+			sessionId: "vp-a",
+			state: "idle",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
+			card: { width: 30, lines: ["row-A0", "row-A1"] },
+		}));
+		writeRecord(store, parentRecord({
+			pid: process.ppid,
+			sessionId: "vp-b",
+			state: "idle",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%9" },
+			card: { width: 30, lines: ["row-B0", "row-B1"] },
+		}));
+		const fake = scriptedRun(watchResponder({ width: "80" }));
+		const result = await runMain(["watch", "--once", "--store", store, "--rows", "5", "--no-color"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+		});
+		assert.equal(result.code, 0);
+		const lines = outputLines(result.stdout);
+		assert.equal(lines.length, 5);
+		assert.equal(lines[0], "Pi agents · 2");
+		assert.ok(result.stdout.includes("row-A0") || result.stdout.includes("row-B0"));
+		assert.equal(result.stdout.includes("row-B1"), false);
+		assert.deepEqual(fake.calls, [
+			["display-message", "-p", "-t", "%2", "#{pane_width}"],
+			["display-message", "-p", "-t", "%2", "#{window_id}"],
+		]);
+	});
+});
+
 test("watch loop enables mouse reporting on start and restores it on exit", { timeout: 5000 }, async () => {
 	await withTempStore(async (dir) => {
 		const store = join(dir, "store");
@@ -2023,6 +2111,176 @@ test("watch loop follows active pane changes on redraw", { timeout: 5000 }, asyn
 	});
 });
 
+test("watch loop clips to the pane height, scrolls with the wheel, and keeps clicks hit-accurate", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			pid: process.pid,
+			sessionId: "scroll-a",
+			state: "idle",
+			cwd: "/work/proj",
+			worktree: { root: "/work/proj", name: "a", branch: "a", linked: false },
+			tmux: { serverId: TMUX_SERVER, windowId: "@7", paneId: "%5" },
+			card: { width: 30, lines: ["ROW-A0", "ROW-A1"] },
+		}));
+		writeRecord(store, parentRecord({
+			pid: process.ppid,
+			sessionId: "scroll-b",
+			state: "idle",
+			cwd: "/work/proj",
+			worktree: { root: "/work/proj", name: "b", branch: "b", linked: false },
+			tmux: { serverId: TMUX_SERVER, windowId: "@7", paneId: "%9" },
+			card: { width: 30, lines: ["ROW-B0", "ROW-B1"] },
+		}));
+		const stdin = fakeStdin();
+		const fake = scriptedRun(watchResponder({ width: "80", height: "5" }));
+		const out = capture();
+		const promise = main(["watch", "--store", store, "--no-color"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		const frameCount = (): number => frameBodies(out.text()).length;
+		const step = (sequence: string): void => {
+			const before = frameCount();
+			stdin.emit(sequence);
+			assert.equal(frameCount(), before + 1, `wheel must repaint immediately: ${sequence}`);
+		};
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			assert.deepEqual(latestFrame(out), [
+				"Pi agents · 2",
+				"",
+				"▌ proj",
+				cardFrame("top", 80),
+				cardRow("ROW-A0", 80),
+			]);
+			step("\x1b[<65;5;3M"); // wheel down: +3 rows
+			assert.deepEqual(latestFrame(out), [
+				cardFrame("top", 80),
+				cardRow("ROW-A0", 80),
+				cardRow("ROW-A1", 80),
+				cardFrame("bottom", 80),
+				cardFrame("top", 80),
+			]);
+			step("\x1b[<65;5;3M"); // wheel down again: clamps to maxScrollOffset 6 (11 rows - 5)
+			assert.deepEqual(latestFrame(out), [
+				cardFrame("bottom", 80),
+				cardFrame("top", 80),
+				cardRow("ROW-B0", 80),
+				cardRow("ROW-B1", 80),
+				cardFrame("bottom", 80),
+			]);
+			// clicking a scrolled row still hits that row's card (row 2 → card B, pane %9)
+			stdin.emit("\x1b[<0;5;3M");
+			assert.deepEqual(
+				fake.calls.filter((call) => call[0] === "select-window" || call[0] === "select-pane"),
+				[
+					["select-window", "-t", "@7"],
+					["select-pane", "-t", "%9"],
+				],
+			);
+			step("\x1b[<64;5;3M"); // wheel up: -3 rows
+			assert.equal(latestFrame(out)[0], cardFrame("top", 80));
+			assert.ok(latestFrame(out).some((line) => line.includes("ROW-A0")));
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("watch loop re-resolves the pane height on SIGWINCH", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			pid: process.pid,
+			sessionId: "resize-a",
+			state: "idle",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
+			card: { width: 30, lines: ["r0", "r1"] },
+		}));
+		let height = "3";
+		const responder = (args: string[]): string => {
+			const command = args[0] ?? "";
+			if (command === "display-message") {
+				if (args[4] === "#{window_id}") return "@3";
+				if (args[4] === "#{pane_height}") return height;
+			}
+			return "";
+		};
+		const stdin = fakeStdin();
+		const fake = scriptedRun(responder);
+		const out = capture();
+		const promise = main(["watch", "--store", store, "--no-color", "--no-mouse", "--cols", "40", "--interval-ms", "60000"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			assert.equal(latestFrame(out).length, 3);
+			height = "7";
+			process.emit("SIGWINCH");
+			await waitFor(() => latestFrame(out).length === 7);
+			assert.ok(fake.calls.some((call) => call[4] === "#{pane_height}"));
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("watch loop animates the running spinner without data ticks or tmux calls", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			pid: process.pid,
+			sessionId: "spin-a",
+			state: "gen",
+			cwd: "/work/proj",
+			card: { width: 30, lines: ["spinning"] },
+		}));
+		const stdin = fakeStdin();
+		const out = capture();
+		const promise = main(["watch", "--store", store, "--no-color", "--no-mouse", "--cols", "40", "--interval-ms", "60000"], {
+			env: {},
+			run: refuseTmux,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => frameBodies(out.text()).length >= 3, 3000);
+			const headers = frameBodies(out.text()).map((body) => outputLines(body)[0] ?? "");
+			for (const header of headers) {
+				assert.match(header, /^Pi agents · 1 · . 1 running$/);
+			}
+			const glyphs = new Set(headers.map((header) => header.split(" · ")[2]?.split(" ")[0] ?? ""));
+			assert.ok(glyphs.size >= 2, `spinner must advance across frames: ${JSON.stringify([...glyphs])}`);
+			for (const glyph of glyphs) assert.ok("⠦⠧⠇⠏⠋⠙⠹⠸⠼⠴⠤".includes(glyph), `unexpected spinner glyph ${glyph}`);
+			// the card content (statusline render) is not animated
+			const bodies = frameBodies(out.text());
+			const contentOf = (body: string): string | undefined => outputLines(body).find((line) => line.includes("spinning"));
+			assert.equal(contentOf(bodies[0] ?? ""), contentOf(bodies[bodies.length - 1] ?? ""));
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
 test("watch loop toggle click collapses and expands subagents without jumping", { timeout: 5000 }, async () => {
 	const record = liveRecord({
 		title: "toggle target",
@@ -2104,6 +2362,7 @@ test(
 	{ skip: !hooksAvailable, timeout: 5000 },
 	async () => {
 		const mockSource = [
+			"export const SPINNER_INTERVAL_MS = 100;",
 			"export function renderSidebarLines() {",
 			"\treturn {",
 			"\t\tlines: [\"row zero\", \"row one\", \"row two\"],",
@@ -2192,7 +2451,7 @@ test("watch loop click on header or blank rows does nothing but keeps the listen
 	});
 });
 
-test("watch loop ignores wheel, right/middle, release, y=0, and non-mouse input", { timeout: 5000 }, async () => {
+test("watch loop ignores non-left buttons, motion, release, y=0, and non-mouse input", { timeout: 5000 }, async () => {
 	await withClickLoop(CLICK_RECORD, { env: { TMUX: TMUX_ENV } }, async (harness) => {
 		for (const sequence of [
 			"\x1b[<32;5;3M",
@@ -2244,6 +2503,7 @@ test(
 	{ skip: !hooksAvailable, timeout: 5000 },
 	async () => {
 		const mockSource = [
+			"export const SPINNER_INTERVAL_MS = 100;",
 			"export function renderSidebarLines() {",
 			"\treturn {",
 			"\t\tlines: [\"row zero\", \"row one\", \"row two\"],",
