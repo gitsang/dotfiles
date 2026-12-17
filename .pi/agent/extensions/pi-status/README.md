@@ -99,6 +99,16 @@ Line fields (all optional): `left`, `right`, `full` (module-name arrays), `sep` 
 
 Module fields: `source`, `key` (`ext-status` key), `text` (`literal` text), `glyph`, `format`, `valueMap`, `color`, `estimateColor`, `prefix`, `suffix`, `breakdown`, `breakdownColor`, `cells` (`ctx.bar` width), `nullText`, `estimateMarker`, `group`, `priority`, `truncate` (`"start"` | `"end"`).
 
+`valueMap` maps a raw source value to its display text. A value may be a **string** (fixed) or an **array of strings** — an animation: the displayed frame is `entry[Math.floor(now / VALUE_MAP_FRAME_MS) % entry.length]` with `now = renderClock()` and `VALUE_MAP_FRAME_MS = 100`, so it is deterministic per render and advances whenever the caller re-renders at a later clock. An empty array renders empty (item dropped); a non-finite clock uses frame 0. `color.map` / thresholds still key on the raw value, not on the frame. While an array entry is actually selected by a rendered module, `renderLines` runs a 100 ms frame ticker that calls the `subscribeRenderInvalidation` listeners (so the footer shell and the card publisher repaint); the ticker stops on the first render that no longer uses one. Helper exports: `valueMapDisplay(entry, now)`, `isValueMapAnimationActive()`. Example — an animated `piState`:
+
+```json
+{ "source": "state",
+  "valueMap": {
+    "idle": " ",
+    "gen": ["⠦", "⠧", "⠇", "⠏", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠤"],
+    "done": " " } }
+```
+
 Sources: `session.cwd`, `session.name`, `footer.branch`, `model.id`, `thinking`, `usage.input`, `usage.output`, `usage.cacheRead`, `usage.cacheWrite`, `usage.ch`, `usage.cost`, `ctx.percent`, `ctx.tokens`, `ctx.window`, `ctx.nums`, `ctx.bar`, `ttft`, `ttft.avg`, `prefill`, `decode`, `tps`, `tps.avg`, `task.elapsed`, `task.elapsedTotal`, `ext-status` (matched with `key`), `state`, `literal` (uses `text`), `focus`. An unknown source, a missing module name or a null value without `nullText` drops that item from the line.
 
 Formats: `tok`, `pct`, `sec0`, `sec1`, `hms`, `tps1`, `dollars3`, `int`, `raw` (default).

@@ -30,13 +30,17 @@ export type ColorSpec =
 	| { map: Record<string, string>; default: string }
 	| { thresholds: Array<{ op: "gte" | "gt" | "lte" | "lt"; n: number; color: string }>; default: string };
 
+/** A valueMap value: a fixed display string, or an array of animation frames. */
+export type ValueMapEntry = string | string[];
+
 export interface ModuleConfig {
 	source: string;
 	key?: string;        // ext-status key
 	text?: string;       // literal
 	glyph?: string;
 	format?: string;     // tok|pct|sec0|sec1|hms|tps1|dollars3|int|raw
-	valueMap?: Record<string, string>;  // raw value -> display text/icon
+	/** raw value -> display text/icon, or an array of frames animated at VALUE_MAP_FRAME_MS */
+	valueMap?: Record<string, ValueMapEntry>;
 	color?: ColorSpec;
 	estimateColor?: ColorSpec;  // color used instead of color when the value is an estimate (post-compaction)
 	prefix?: string;

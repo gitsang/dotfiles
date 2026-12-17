@@ -35,6 +35,7 @@ import {
 	type LineConfig,
 	type ModuleConfig,
 	type RenderConfig,
+	type ValueMapEntry,
 } from "./config-render.ts";
 
 export type {
@@ -44,6 +45,7 @@ export type {
 	ModuleConfig,
 	RawRenderConfig,
 	RenderConfig,
+	ValueMapEntry,
 } from "./config-render.ts";
 export { loadRenderConfig, resetRenderConfigCache } from "./config-render.ts";
 
@@ -73,6 +75,46 @@ function palette(name: string): string {
 }
 let forceColor: string | null = null;
 const c = (rgb: string, s: string): string => (s === "" ? "" : `\x1b[38;2;${forceColor ?? rgb}m${s}\x1b[0m`);
+
+// ─── valueMap animation ──────────────────────────────────────────────────────
+/** Milliseconds each frame of an array `valueMap` entry stays on screen. */
+export const VALUE_MAP_FRAME_MS = 100;
+
+/**
+ * Resolve a `valueMap` entry at time `now`: a string is returned verbatim, an
+ * array picks one frame by `Math.floor(now / VALUE_MAP_FRAME_MS) % length`
+ * (deterministic, so a re-render at a later clock advances the animation).
+ */
+export function valueMapDisplay(entry: ValueMapEntry | undefined, now: number): string | undefined {
+	if (entry === undefined) return undefined;
+	if (!Array.isArray(entry)) return entry;
+	if (entry.length === 0) return "";
+	const step = Number.isFinite(now) ? Math.floor(now / VALUE_MAP_FRAME_MS) : 0;
+	const index = ((step % entry.length) + entry.length) % entry.length;
+	return entry[index] ?? "";
+}
+
+// Set while renderLines maps modules: true when any rendered module hit an
+// animated (array) valueMap entry, so the frame ticker can start/stop.
+let valueMapAnimationPending = false;
+let frameTicker: ReturnType<typeof setInterval> | null = null;
+
+function startFrameTicker(): void {
+	if (frameTicker) return;
+	frameTicker = setInterval(() => notifyRenderInvalidation(), VALUE_MAP_FRAME_MS);
+	if (typeof frameTicker.unref === "function") frameTicker.unref();
+}
+
+function stopFrameTicker(): void {
+	if (!frameTicker) return;
+	clearInterval(frameTicker);
+	frameTicker = null;
+}
+
+/** True while an animated valueMap entry is on screen and the frame ticker runs. */
+export function isValueMapAnimationActive(): boolean {
+	return frameTicker !== null;
+}
 
 // ─── formatters ──────────────────────────────────────────────────────────────
 function fmtTok(n: number): string {
@@ -265,9 +307,9 @@ function renderModule(mc: ModuleConfig, sc: SourceContext): { text: string; part
 			return { text: c(resolveColor(mc.color, sc.focus), mc.glyph) };
 		}
 		const raw = fetchSource(mc.source, sc, mc);
-		const displayValue = raw === null || raw === undefined
-			? raw
-			: (mc.valueMap?.[String(raw)] ?? raw);
+		const mapped = raw === null || raw === undefined ? undefined : mc.valueMap?.[String(raw)];
+		if (Array.isArray(mapped)) valueMapAnimationPending = true;
+		const displayValue = mapped === undefined ? raw : valueMapDisplay(mapped, renderClock());
 		const formatted = formatValue(mc.format, displayValue, mc.nullText);
 		if (formatted === "") return { text: "" };
 		let body = `${estimatePrefix(mc, sc)}${mc.prefix ?? ""}${formatted}${mc.suffix ?? ""}`;
@@ -566,6 +608,8 @@ export function finishTurn(): void {
 	}
 	taskStartedAt = null;
 	stopElapsedTicker();
+	stopFrameTicker();
+	valueMapAnimationPending = false;
 	notifyRenderInvalidation();
 }
 
@@ -642,6 +686,8 @@ export function resetTiming(): void {
 	msgStart = null;
 	firstToken = null;
 	stopElapsedTicker();
+	stopFrameTicker();
+	valueMapAnimationPending = false;
 	notifyRenderInvalidation();
 }
 
@@ -734,7 +780,8 @@ export function renderLines(
 		forceColor = resolved === "unfocused" && cfg.focus.dimUnfocused
 			? palette(cfg.focus.unfocusedColor)
 			: null;
-		return lines.map((line) => {
+		valueMapAnimationPending = false;
+		const out = lines.map((line) => {
 			const groupSp = line.groupSep ?? " │ ";
 			const itemSp = line.sep ?? " ";
 			const leftSp = line.sepLeft ?? itemSp;
@@ -744,6 +791,10 @@ export function renderLines(
 			}
 			return splitLine(buildItems(line.left, sc, cfg), buildItems(line.right, sc, cfg), width, leftSp, rightSp, groupSp);
 		});
+		// Animate only while an array valueMap entry is actually on screen.
+		if (valueMapAnimationPending) startFrameTicker();
+		else stopFrameTicker();
+		return out;
 	} catch {
 		return ["".padEnd(width)];
 	} finally {

@@ -968,6 +968,81 @@ test("glyph/prefix/suffix order, valueMap display and color.map keyed on the raw
 	assert.equal(stripAnsi(lines[3]!), "-");
 });
 
+test("valueMap entries may be arrays of frames animated from the render clock", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const mod = getRenderModule();
+	const ctx = makeCtx(h, { sessionName: null });
+	const modules: Record<string, ModuleConfig> = {
+		spinner: {
+			source: "literal",
+			text: "gen",
+			valueMap: { gen: ["A", "B", "C"] },
+			color: "cyan",
+		},
+		still: { source: "literal", text: "gen", valueMap: { gen: "S" } },
+	};
+	let now = 0;
+	mod.setRenderClock(() => now);
+	assert.equal(mod.VALUE_MAP_FRAME_MS, 100);
+	const frame = (at: number): string => {
+		now = at;
+		const lines = renderSources(h, ctx, modules, makeFooter());
+		return `${stripAnsi(lines[0]!).trimEnd()} ${stripAnsi(lines[1]!).trimEnd()}`;
+	};
+	assert.equal(frame(0), "A S");
+	assert.equal(frame(99), "A S");
+	assert.equal(frame(100), "B S");
+	assert.equal(frame(200), "C S");
+	assert.equal(frame(300), "A S", "wraps after the last frame");
+	assert.equal(frame(Number.NaN), "A S");
+	// color mapping still keys on the raw value, not the animated frame
+	now = 100;
+	const colored = renderSources(h, ctx, modules, makeFooter());
+	assert.ok(colored[0]!.startsWith(fg(RGB.cyan, "B")), colored[0]);
+	assert.ok(stripAnsi(colored[1]!).trimEnd() === "S");
+});
+
+test("valueMapDisplay resolves strings, frames and empty arrays deterministically", () => {
+	const mod = getRenderModule();
+	assert.equal(mod.valueMapDisplay(undefined, 0), undefined);
+	assert.equal(mod.valueMapDisplay("", 0), "");
+	assert.equal(mod.valueMapDisplay("X", 12345), "X");
+	assert.equal(mod.valueMapDisplay([], 0), "");
+	assert.equal(mod.valueMapDisplay(["a", "b"], 0), "a");
+	assert.equal(mod.valueMapDisplay(["a", "b"], 99), "a");
+	assert.equal(mod.valueMapDisplay(["a", "b"], 100), "b");
+	assert.equal(mod.valueMapDisplay(["a", "b"], 200), "a");
+	assert.equal(mod.valueMapDisplay(["a", "b"], -100), "b");
+	assert.equal(mod.valueMapDisplay(["a", "b"], Number.NaN), "a");
+	assert.equal(mod.valueMapDisplay(["a", "b"], Number.POSITIVE_INFINITY), "a");
+});
+
+test("the frame ticker runs only while an animated valueMap entry is on screen", { skip: noHooks }, (t) => {
+	const h = createHarness(t);
+	const mod = getRenderModule();
+	const ctx = makeCtx(h, { sessionName: null });
+	mod.resetTiming();
+	assert.equal(mod.isValueMapAnimationActive(), false);
+	renderSources(
+		h,
+		ctx,
+		{ spinner: { source: "literal", text: "gen", valueMap: { gen: ["A", "B"] } } },
+		makeFooter(),
+	);
+	assert.equal(mod.isValueMapAnimationActive(), true);
+	// a render that only maps to a plain string stops the ticker again
+	renderSources(h, ctx, { still: { source: "literal", text: "gen", valueMap: { gen: "S" } } }, makeFooter());
+	assert.equal(mod.isValueMapAnimationActive(), false);
+	// an array entry that is not selected by the raw value does not animate
+	renderSources(
+		h,
+		ctx,
+		{ spinner: { source: "literal", text: "idle", valueMap: { gen: ["A", "B"], idle: "I" } } },
+		makeFooter(),
+	);
+	assert.equal(mod.isValueMapAnimationActive(), false);
+});
+
 test("palette names, raw RGB, unknown palette names and the ANSI escape form", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
 	const lines = renderSources(
