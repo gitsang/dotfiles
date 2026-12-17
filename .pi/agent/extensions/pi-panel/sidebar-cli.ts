@@ -902,6 +902,25 @@ export function resolveHostWindowId(
 	return windowId.length > 0 ? windowId : undefined;
 }
 
+/**
+ * Active pane of `hostWindowId` (the sidebar's own tmux window). Resolved per frame
+ * so the highlighted card follows pane focus inside that window.
+ */
+export function resolveHostPaneId(
+	hostWindowId: string | undefined,
+	run: TmuxRunner,
+): string | undefined {
+	if (hostWindowId === undefined || hostWindowId.length === 0) return undefined;
+	const paneId = invokeTmux(run, [
+		"display-message",
+		"-p",
+		"-t",
+		hostWindowId,
+		"#{pane_id}",
+	]);
+	return paneId.length > 0 ? paneId : undefined;
+}
+
 function resolveSessionPanes(
 	run: TmuxRunner,
 	env: NodeJS.ProcessEnv,
@@ -996,12 +1015,17 @@ function runWatch(
 	const collapsed = new Set<string>();
 	const renderFrame = (records: ProcessStatusRecord[]): RenderedFrame => {
 		const scoped = filterRecordsByScope(records, sessionPanes);
+		// The focused card follows the active pane of the sidebar's window, so the
+		// active pane is re-resolved on every frame (pane focus changes without a
+		// store update). Focus is a color-mode feature only, so skip the tmux call
+		// when color is off.
+		const hostPaneId = color ? resolveHostPaneId(hostWindowId, run) : undefined;
 		const { lines, hits } = renderSidebarLines(scoped, {
 			now: now(),
 			color,
 			width,
 			...(serverId !== undefined ? { serverId } : {}),
-			...(hostWindowId !== undefined ? { hostWindowId } : {}),
+			...(hostPaneId !== undefined ? { hostPaneId } : {}),
 			collapsed,
 		});
 		return { text: `${lines.join("\n")}\n`, hits };

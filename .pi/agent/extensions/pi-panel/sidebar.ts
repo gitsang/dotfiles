@@ -25,8 +25,8 @@ export interface SidebarRenderOptions {
 	serverId?: string;
 	/** v2 session-scope filter target; the card layout draws no `*` marker */
 	currentWindowId?: string;
-	/** sidebar pane's own tmux window → gray background on that agent's card */
-	hostWindowId?: string;
+	/** active pane of the sidebar's own tmux window → gray background on that agent's card */
+	hostPaneId?: string;
 	color?: boolean;
 	maxSubagents?: number;
 	width?: number;
@@ -531,7 +531,7 @@ export function renderSidebarLines(
 	const width = normalizeWidth(options?.width);
 	const serverId = options?.serverId;
 	const currentWindowId = options?.currentWindowId;
-	const hostWindowId = options?.hostWindowId;
+	const hostPaneId = options?.hostPaneId;
 	const collapsedSet = toCollapsedSet(options?.collapsed);
 
 	let kept = records.slice();
@@ -590,9 +590,9 @@ export function renderSidebarLines(
 			for (const record of block.records) {
 				const focused =
 					color &&
-					hostWindowId !== undefined &&
+					hostPaneId !== undefined &&
 					record.tmux !== undefined &&
-					record.tmux.windowId === hostWindowId;
+					record.tmux.paneId === hostPaneId;
 				const collapsed = collapsedSet.has(agentId(record));
 				const card = cardRows(record, now, color, width, maxSubagents, collapsed, focused);
 				for (const row of card) rows.push(row);

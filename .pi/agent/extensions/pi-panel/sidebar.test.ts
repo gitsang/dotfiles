@@ -553,7 +553,7 @@ test("placeholder is padded/clipped like a statusline line", () => {
 test("placeholder row carries a jump hit and the focus background", () => {
 	const record = makeRecord({ pid: 1, sessionId: "placeholder-focus", cwd: "/home/sang/moore", tmux: TMUX });
 	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true });
-	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, hostWindowId: "@3" });
+	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, hostPaneId: "%5" });
 	assert.deepEqual(focused.hits, unfocused.hits);
 	assert.deepEqual(unfocused.hits, [
 		hit(2, "jump", "placeholder-focus", TMUX),
@@ -1300,7 +1300,7 @@ function focusFixture(): ProcessStatusRecord {
 test("golden focused card wraps every card line and re-applies bg after inner resets", () => {
 	const record = focusFixture();
 	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true });
-	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, hostWindowId: "@3" });
+	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, hostPaneId: "%5" });
 	assert.equal(focused.lines.length, unfocused.lines.length);
 	// header, blank, project header are never wrapped
 	for (const row of [0, 1, 2]) {
@@ -1335,7 +1335,7 @@ test("focused plain border and content lines match the exact wrap golden", () =>
 		cwd: "/home/sang/moore",
 		card: makeCard(["short"]),
 	});
-	const lines = single(record, { width: 44, color: true, hostWindowId: "@3" });
+	const lines = single(record, { width: 44, color: true, hostPaneId: "%5" });
 	assert.equal(
 		lines[3],
 		`${BG}${ACCENT}${frame("top", 44)}${RESET}${BG}${RESET}`,
@@ -1355,17 +1355,17 @@ test("focused card with statusline ANSI applies bg around every reset", () => {
 		tmux: TMUX,
 		card: makeCard([`${GEN}red${RESET} plain`]),
 	});
-	const lines = single(record, { width: 44, color: true, hostWindowId: "@3" });
+	const lines = single(record, { width: 44, color: true, hostPaneId: "%5" });
 	const content = lines.find((line) => stripAnsi(line).includes("red"));
 	assert.ok(content !== undefined);
 	assert.equal(content, `${BG}${cardContent(`${GEN}red${RESET}${BG} plain`, 44)}${RESET}`);
 	assertFocusedLine(content);
 });
 
-test("only the card whose tmux window equals hostWindowId is focused", () => {
+test("only the card whose tmux pane equals hostPaneId is focused", () => {
 	const a = fullRecord({ pid: 1, sessionId: "agent-a", tmux: TMUX, card: makeCard(["a-line"]), subagents: undefined });
 	const b = fullRecord({ pid: 2, sessionId: "agent-b", tmux: TMUX_9, card: makeCard(["b-line"]), subagents: undefined });
-	const result = renderSidebarLines([a, b], { now: NOW, color: true, hostWindowId: "@3" });
+	const result = renderSidebarLines([a, b], { now: NOW, color: true, hostPaneId: "%5" });
 	const cards = cardContents(result.lines);
 	for (const card of cards) {
 		assert.ok(card.includes("a-line") || card.includes("b-line"));
@@ -1391,25 +1391,43 @@ test("only the card whose tmux window equals hostWindowId is focused", () => {
 	assert.ok(!result.lines[2].includes(BG));
 });
 
-test("omitted hostWindowId, non-matching window, and tmux-less records are never focused", () => {
+test("several agents in the same window: only the hostPaneId one is focused", () => {
+	const left = makeRecord({ pid: 1, sessionId: "pane-left", tmux: TMUX, cwd: "/work/proj", card: makeCard(["left-line"]) });
+	const right = makeRecord({ pid: 2, sessionId: "pane-right", tmux: TMUX_P9, cwd: "/work/proj", card: makeCard(["right-line"]) });
+	const leftFocused = renderSidebarLines([left, right], { now: NOW, width: 44, color: true, hostPaneId: "%5" });
+	const rightFocused = renderSidebarLines([left, right], { now: NOW, width: 44, color: true, hostPaneId: "%9" });
+	const focusedRows = (result: ReturnType<typeof renderSidebarLines>, needle: string): string[] =>
+		result.lines.filter((line) => stripAnsi(line).includes(needle));
+	assert.ok(focusedRows(leftFocused, "left-line").every((line) => line.startsWith(BG)));
+	assert.ok(focusedRows(leftFocused, "right-line").every((line) => !line.includes(BG)));
+	assert.ok(focusedRows(rightFocused, "right-line").every((line) => line.startsWith(BG)));
+	assert.ok(focusedRows(rightFocused, "left-line").every((line) => !line.includes(BG)));
+	// exactly one card per frame carries the focus background
+	const focusedCards = (result: ReturnType<typeof renderSidebarLines>): number =>
+		result.lines.filter((line) => line.startsWith(BG) && stripAnsi(line).startsWith("╭")).length;
+	assert.equal(focusedCards(leftFocused), 1);
+	assert.equal(focusedCards(rightFocused), 1);
+});
+
+test("omitted hostPaneId, non-matching pane, and tmux-less records are never focused", () => {
 	const tmuxRecord = focusFixture();
 	const noHost = renderSidebarLines([tmuxRecord], { now: NOW, color: true });
 	assert.ok(!noHost.lines.join("\n").includes(BG));
-	const otherWindow = renderSidebarLines([tmuxRecord], { now: NOW, color: true, hostWindowId: "@9" });
-	assert.ok(!otherWindow.lines.join("\n").includes(BG));
+	const otherPane = renderSidebarLines([tmuxRecord], { now: NOW, color: true, hostPaneId: "%9" });
+	assert.ok(!otherPane.lines.join("\n").includes(BG));
 	const tmuxLess = makeRecord({
 		pid: 2,
 		sessionId: "no-tmux",
 		card: makeCard(["x"]),
 	});
-	const tmuxLessResult = renderSidebarLines([tmuxLess], { now: NOW, color: true, hostWindowId: "@3" });
+	const tmuxLessResult = renderSidebarLines([tmuxLess], { now: NOW, color: true, hostPaneId: "%5" });
 	assert.ok(!tmuxLessResult.lines.join("\n").includes(BG));
 });
 
-test("color:false with hostWindowId set emits zero escape bytes", () => {
+test("color:false with hostPaneId set emits zero escape bytes", () => {
 	const record = focusFixture();
 	for (const width of [20, 44, 80]) {
-		const result = renderSidebarLines([record], { now: NOW, width, hostWindowId: "@3" });
+		const result = renderSidebarLines([record], { now: NOW, width, hostPaneId: "%5" });
 		assert.ok(!result.lines.join("\n").includes("\x1b"));
 		assert.equal(result.lines[3], frame("top", width), `width ${width} top frame`);
 		assert.equal(result.lines[6], frame("sep", width), `width ${width} separator frame`);
@@ -1420,7 +1438,7 @@ test("color:false with hostWindowId set emits zero escape bytes", () => {
 test("focused card wraps divider, toggle header, subagent rows, and overflow lines", () => {
 	const record = focusFixture();
 	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true, maxSubagents: 1 });
-	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, maxSubagents: 1, hostWindowId: "@3" });
+	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, maxSubagents: 1, hostPaneId: "%5" });
 	for (let row = 3; row < focused.lines.length; row += 1) {
 		const unfocusedLine = unfocused.lines[row];
 		const kind = frameKindOf(stripAnsi(unfocusedLine));
@@ -1437,7 +1455,7 @@ test("focused card wraps divider, toggle header, subagent rows, and overflow lin
 test("focused rows still expose the same hits", () => {
 	const record = focusFixture();
 	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true });
-	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, hostWindowId: "@3" });
+	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, hostPaneId: "%5" });
 	assert.deepEqual(focused.hits, unfocused.hits);
 });
 
@@ -1841,7 +1859,7 @@ test("renderSidebar is a thin wrapper over renderSidebarLines(...).lines", () =>
 	const optionSets: SidebarRenderOptions[] = [
 		{ now: NOW, currentWindowId: "@3" },
 		{ now: NOW, color: true, width: 40 },
-		{ now: NOW, width: 20, color: true, hostWindowId: "@3", maxSubagents: 1 },
+		{ now: NOW, width: 20, color: true, hostPaneId: "%5", maxSubagents: 1 },
 		{ now: NOW, collapsed: new Set(["rich-session-0001"]) },
 	];
 	for (const options of optionSets) {
@@ -1859,7 +1877,7 @@ test("options omitted entirely equals explicit defaults", () => {
 		maxSubagents: 8,
 		width: 80,
 		collapsed: new Set(),
-		hostWindowId: undefined,
+		hostPaneId: undefined,
 	});
 	assert.deepEqual(implicit.lines, explicit.lines);
 	assert.deepEqual(implicit.hits, explicit.hits);
@@ -2154,7 +2172,7 @@ test("focused CJK card keeps the gray background and exactly W cells (color: tru
 	});
 	for (const width of [20, 46, 66]) {
 		const unfocused = renderSidebarLines([record], { now: NOW, width, color: true });
-		const focused = renderSidebarLines([record], { now: NOW, width, color: true, hostWindowId: "@3" });
+		const focused = renderSidebarLines([record], { now: NOW, width, color: true, hostPaneId: "%5" });
 		assert.equal(focused.lines.length, unfocused.lines.length);
 		assert.deepEqual(focused.hits, unfocused.hits);
 		for (const row of [0, 1, 2]) {
@@ -2174,7 +2192,7 @@ test("focused CJK card keeps the gray background and exactly W cells (color: tru
 		}
 	}
 
-	const narrow = renderSidebarLines([record], { now: NOW, width: 20, color: true, hostWindowId: "@3" });
+	const narrow = renderSidebarLines([record], { now: NOW, width: 20, color: true, hostPaneId: "%5" });
 	const clipped = narrow.lines.find((line) => stripAnsi(line).includes("时间") && stripAnsi(line).includes("…"));
 	assert.ok(clipped !== undefined, "expected a clipped CJK content row at width 20");
 	assert.ok(clipped.startsWith(BG));
@@ -2183,7 +2201,7 @@ test("focused CJK card keeps the gray background and exactly W cells (color: tru
 	assert.equal(cellWidth(clipped), 20);
 
 	for (const width of [20, 46, 66]) {
-		const plain = renderSidebarLines([record], { now: NOW, width, hostWindowId: "@3" });
+		const plain = renderSidebarLines([record], { now: NOW, width, hostPaneId: "%5" });
 		assert.ok(!plain.lines.join("\n").includes("\x1b"), `width ${width} leaked escape`);
 		for (const line of plain.lines) {
 			const stripped = stripAnsi(line);
@@ -2386,7 +2404,7 @@ test("unfocused card frame is comment gray; focused card frame uses the blue acc
 	assert.equal(unfocused.lines[10], `${COMMENT}${frame("bottom")}${RESET}`);
 	assert.ok(!unfocused.lines.join("\n").includes(ACCENT), "unfocused card must not use the accent");
 
-	const focused = renderSidebarLines([fullRecord()], { now: NOW, color: true, hostWindowId: "@3" });
+	const focused = renderSidebarLines([fullRecord()], { now: NOW, color: true, hostPaneId: "%5" });
 	assert.equal(focused.lines[3], focusedFrame("top"));
 	assert.equal(focused.lines[6], focusedFrame("sep"));
 	assert.equal(focused.lines[10], focusedFrame("bottom"));

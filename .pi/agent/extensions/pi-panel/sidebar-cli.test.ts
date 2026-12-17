@@ -29,6 +29,7 @@ import {
 	main,
 	parseArgs,
 	reloadAll,
+	resolveHostPaneId,
 	resolveHostWindowId,
 	shellQuote,
 } from "./sidebar-cli.ts";
@@ -327,13 +328,14 @@ function defaultResponder(overrides: Record<string, string> = {}): (args: string
 }
 
 function watchResponder(
-	options: { width?: string; hostWindow?: string; sessionPanes?: string } = {},
+	options: { width?: string; hostWindow?: string; hostPane?: string; sessionPanes?: string } = {},
 ): (args: string[]) => string {
 	return (args) => {
 		const command = args[0] ?? "";
 		if (command === "display-message") {
 			if (args[4] === "#{pane_width}") return options.width ?? "80";
 			if (args[4] === "#{window_id}") return `${options.hostWindow ?? "@3"}\n`;
+			if (args[4] === "#{pane_id}") return `${options.hostPane ?? ""}\n`;
 			return "";
 		}
 		if (command === "list-panes") {
@@ -1868,29 +1870,71 @@ test("resolveHostWindowId queries window_id only inside tmux with a pane id", ()
 	assert.equal(empty.calls.length, 1);
 });
 
-test("watch --once resolves hostWindowId from tmux and focuses that window's card with --color", async () => {
+test("resolveHostPaneId queries the active pane of the host window", () => {
+	const noWindow = scriptedRun(() => "%5\n");
+	assert.equal(resolveHostPaneId(undefined, noWindow.run), undefined);
+	assert.equal(resolveHostPaneId("", noWindow.run), undefined);
+	assert.deepEqual(noWindow.calls, []);
+
+	const fake = scriptedRun(() => "%7\n");
+	assert.equal(resolveHostPaneId("@3", fake.run), "%7");
+	assert.deepEqual(fake.calls, [["display-message", "-p", "-t", "@3", "#{pane_id}"]]);
+
+	const empty = scriptedRun(() => "");
+	assert.equal(resolveHostPaneId("@3", empty.run), undefined);
+	assert.equal(empty.calls.length, 1);
+});
+
+test("watch --once focuses only the active pane's card with --color (two agents in one window)", async () => {
 	await withTempStore(async (dir) => {
 		const store = join(dir, "store");
 		writeRecord(store, liveRecord({
-			title: "focused card",
+			pid: process.pid,
+			sessionId: "s-left",
+			title: "left pane card",
 			cwd: "/work/proj",
 			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
 		}));
+		writeRecord(store, parentRecord({
+			pid: process.ppid,
+			sessionId: "s-right",
+			title: "right pane card",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%9" },
+		}));
 		const focusBg = "\x1b[48;2;54;58;79m";
+		const focusedCardTitle = (stdout: string): string => {
+			const lines = outputLines(stdout);
+			const hit = lines.find((line) => line.includes(focusBg) && /left pane card|right pane card/.test(line));
+			return hit === undefined ? "" : hit.includes("left pane card") ? "left" : "right";
+		};
+		const focusedCount = (stdout: string): number =>
+			outputLines(stdout).filter((line) => line.startsWith(focusBg) && stripSgr(line).startsWith("╭")).length;
 
-		const matching = scriptedRun(watchResponder({ width: "80", hostWindow: "@3" }));
-		const focused = await runMain(["watch", "--once", "--store", store, "--color"], {
+		const leftFocus = scriptedRun(watchResponder({ width: "80", hostWindow: "@3", hostPane: "%5" }));
+		const left = await runMain(["watch", "--once", "--store", store, "--color"], {
 			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
-			run: matching.run,
+			run: leftFocus.run,
 		});
-		assert.equal(focused.code, 0);
-		assert.ok(focused.stdout.includes(focusBg));
-		assert.deepEqual(matching.calls, [
+		assert.equal(left.code, 0);
+		assert.equal(focusedCardTitle(left.stdout), "left");
+		assert.equal(focusedCount(left.stdout), 1);
+		assert.deepEqual(leftFocus.calls, [
 			["display-message", "-p", "-t", "%2", "#{pane_width}"],
 			["display-message", "-p", "-t", "%2", "#{window_id}"],
+			["display-message", "-p", "-t", "@3", "#{pane_id}"],
 		]);
 
-		const other = scriptedRun(watchResponder({ width: "80", hostWindow: "@9" }));
+		const rightFocus = scriptedRun(watchResponder({ width: "80", hostWindow: "@3", hostPane: "%9" }));
+		const right = await runMain(["watch", "--once", "--store", store, "--color"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: rightFocus.run,
+		});
+		assert.equal(right.code, 0);
+		assert.equal(focusedCardTitle(right.stdout), "right");
+		assert.equal(focusedCount(right.stdout), 1);
+
+		const other = scriptedRun(watchResponder({ width: "80", hostWindow: "@9", hostPane: "%99" }));
 		const unfocused = await runMain(["watch", "--once", "--store", store, "--color"], {
 			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
 			run: other.run,
@@ -1898,15 +1942,19 @@ test("watch --once resolves hostWindowId from tmux and focuses that window's car
 		assert.equal(unfocused.code, 0);
 		assert.equal(unfocused.stdout.includes(focusBg), false);
 
-		const noColor = scriptedRun(watchResponder({ width: "80", hostWindow: "@3" }));
+		const noColor = scriptedRun(watchResponder({ width: "80", hostWindow: "@3", hostPane: "%5" }));
 		const plain = await runMain(["watch", "--once", "--store", store, "--no-color"], {
 			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
 			run: noColor.run,
 		});
 		assert.equal(plain.code, 0);
 		assert.equal(plain.stdout.includes("\x1b"), false);
+		assert.deepEqual(noColor.calls, [
+			["display-message", "-p", "-t", "%2", "#{pane_width}"],
+			["display-message", "-p", "-t", "%2", "#{window_id}"],
+		]);
 
-		const noPane = scriptedRun(watchResponder({ width: "80", hostWindow: "@3" }));
+		const noPane = scriptedRun(watchResponder({ width: "80", hostWindow: "@3", hostPane: "%5" }));
 		const tmuxOnly = await runMain(["watch", "--once", "--store", store, "--color"], {
 			env: { TMUX: TMUX_ENV },
 			run: noPane.run,
@@ -1914,6 +1962,64 @@ test("watch --once resolves hostWindowId from tmux and focuses that window's car
 		assert.equal(tmuxOnly.code, 0);
 		assert.equal(tmuxOnly.stdout.includes(focusBg), false);
 		assert.deepEqual(noPane.calls, []);
+	});
+});
+
+test("watch loop follows active pane changes on redraw", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			pid: process.pid,
+			sessionId: "s-left",
+			title: "left pane card",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
+		}));
+		writeRecord(store, parentRecord({
+			pid: process.ppid,
+			sessionId: "s-right",
+			title: "right pane card",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%9" },
+		}));
+		let activePane = "%5";
+		const responder = (args: string[]): string => {
+			const command = args[0] ?? "";
+			if (command === "display-message") {
+				if (args[4] === "#{pane_width}") return "80";
+				if (args[4] === "#{window_id}") return "@3";
+				if (args[4] === "#{pane_id}") return activePane;
+			}
+			return "";
+		};
+		const fake = scriptedRun(responder);
+		const stdin = fakeStdin();
+		const out = capture();
+		const focusBg = "\x1b[48;2;54;58;79m";
+		const focusedTitle = (): string => {
+			const hit = latestFrame(out).find((line) => line.includes(focusBg) && /left pane card|right pane card/.test(line));
+			return hit === undefined ? "" : hit.includes("left pane card") ? "left" : "right";
+		};
+		const promise = main(["watch", "--store", store, "--color", "--interval-ms", "50"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			assert.equal(focusedTitle(), "left");
+			activePane = "%9";
+			await waitFor(() => focusedTitle() === "right");
+			activePane = "%5";
+			await waitFor(() => focusedTitle() === "left");
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
 	});
 });
 
