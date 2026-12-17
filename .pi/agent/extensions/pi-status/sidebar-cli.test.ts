@@ -1641,7 +1641,7 @@ test("watch loop click on a '… +k more' row does nothing", { timeout: 5000 }, 
 		const overflowRow = lines.findIndex((line) => line.includes("… +1 more"));
 		const toggleRow = lines.findIndex((line) => line.includes("Subagents · 9"));
 		assert.ok(overflowRow > 0 && toggleRow > 0);
-		assert.match(lines[overflowRow] ?? "", /^\| .*… \+1 more/);
+		assert.match(lines[overflowRow] ?? "", /^│ .*… \+1 more.* │$/);
 		harness.stdin.emit(`\x1b[<0;5;${overflowRow + 1}M`);
 		assert.deepEqual(harness.selectCalls(), []);
 		harness.stdin.emit(`\x1b[<0;5;${toggleRow + 2}M`); // first subagent row → jumps

@@ -36,7 +36,7 @@ export interface SidebarRenderOptions {
 
 const DEFAULT_WIDTH = 80;
 const MIN_WIDTH = 12;
-/** `| ` + ` |` around the card content */
+/** `│ ` + ` │` around the card content */
 const CARD_CHROME = 4;
 const DEFAULT_MAX_SUBAGENTS = 8;
 const MAX_SUBAGENT_DEPTH = 3;
@@ -53,6 +53,8 @@ function fg(red: number, green: number, blue: number): string {
 const COLOR_GEN = fg(125, 207, 255);
 const COLOR_DONE = fg(158, 206, 106);
 const COLOR_COMMENT = fg(86, 95, 137);
+/** Tokyo Night blue (non-bold): frame lines of the focused card */
+const COLOR_FRAME_FOCUS = fg(122, 162, 247);
 const COLOR_LABEL = fg(187, 154, 247);
 const COLOR_TITLE = fg(194, 202, 245);
 const COLOR_TOKENS = fg(158, 206, 106);
@@ -255,7 +257,7 @@ function baseCharWidth(cp: number): number {
  * U+FE0F (VS16) widens its base to a 2-cell emoji presentation: it contributes the
  * delta (1) when the base is 1 cell wide, 0 when the base is already 2 cells or
  * zero-width, so base + VS16 totals exactly 2 cells. A bare U+FE0F is 0, and so is
- * a VS16 that follows whitespace or a control character (e.g. the `| ` card chrome
+ * a VS16 that follows whitespace or a control character (e.g. the `│ ` card chrome
  * space or a padding space): such a predecessor is never an emoji base, which keeps
  * width computation independent of what precedes the line being measured.
  * U+FE0E/U+FE0F are Unicode category Mn, so the zero-width branch runs before the
@@ -381,13 +383,22 @@ function fitToWidth(line: string, width: number, pad: boolean): string {
 // Card line builders (return full-width card lines unless noted)
 // ---------------------------------------------------------------------------
 
-function borderLine(width: number, color: boolean): string {
-	return colorize(color, COLOR_COMMENT, `|${"-".repeat(width - 2)}|`);
+type FrameKind = "top" | "separator" | "bottom";
+
+const FRAME_GLYPHS: Record<FrameKind, readonly [string, string]> = {
+	top: ["╭", "╮"],
+	separator: ["├", "┤"],
+	bottom: ["╰", "╯"],
+};
+
+function frameLine(width: number, kind: FrameKind, color: boolean, focused: boolean): string {
+	const [left, right] = FRAME_GLYPHS[kind];
+	return colorize(color, focused ? COLOR_FRAME_FOCUS : COLOR_COMMENT, `${left}${"─".repeat(width - 2)}${right}`);
 }
 
 function cardContentLine(content: string, width: number): string {
 	const contentWidth = width - CARD_CHROME;
-	return `| ${fitToWidth(content, contentWidth, true)} |`;
+	return `│ ${fitToWidth(content, contentWidth, true)} │`;
 }
 
 function statuslineContentLines(record: ProcessStatusRecord, color: boolean): string[] | undefined {
@@ -497,8 +508,7 @@ function cardRows(
 		else rows.push({ text: wrapped, hit });
 	};
 	const jumpHit: EmittedRow["hit"] = { kind: "jump", record };
-	const border = borderLine(width, color);
-	pushRow(border, jumpHit);
+	pushRow(frameLine(width, "top", color, focused), jumpHit);
 	const content =
 		statuslineContentLines(record, color) ?? fallbackContentLines(record, now, color);
 	for (const line of content) pushRow(cardContentLine(line, width), jumpHit);
@@ -507,7 +517,7 @@ function cardRows(
 		? record.subagents.slice().sort(compareSubagents)
 		: [];
 	if (subagents.length > 0) {
-		pushRow(border, jumpHit);
+		pushRow(frameLine(width, "separator", color, focused), jumpHit);
 		const toggle = toggleHeaderContent(record, collapsed, width - CARD_CHROME, color);
 		pushRow(cardContentLine(toggle, width), { kind: "toggle", record });
 		if (!collapsed) {
@@ -519,7 +529,7 @@ function cardRows(
 			if (hidden > 0) pushRow(cardContentLine(overflowContent(hidden, color), width));
 		}
 	}
-	pushRow(border, jumpHit);
+	pushRow(frameLine(width, "bottom", color, focused), jumpHit);
 	return rows;
 }
 

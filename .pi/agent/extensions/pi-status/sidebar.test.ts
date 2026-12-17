@@ -34,6 +34,7 @@ const PROJECT = "\x1b[1;38;2;122;162;247m";
 const GEN = "\x1b[38;2;125;207;255m";
 const DONE = "\x1b[38;2;158;206;106m";
 const COMMENT = "\x1b[38;2;86;95;137m";
+const ACCENT = "\x1b[38;2;122;162;247m";
 const LABEL = "\x1b[38;2;187;154;247m";
 const TITLE = "\x1b[38;2;194;202;245m";
 const TOKENS = "\x1b[38;2;158;206;106m";
@@ -54,6 +55,7 @@ function stripAnsi(line: string): string {
 const CELL_WIDTHS = new Map<string, number>([
 	["…", 1], ["▌", 1], ["▾", 1], ["▸", 1], ["●", 1], ["○", 1], ["✓", 1], ["✗", 1],
 	["■", 1], ["»", 1], ["·", 1], ["█", 1], ["░", 1], ["─", 1], ["│", 1], ["┌", 1],
+	["╭", 1], ["╮", 1], ["╰", 1], ["╯", 1], ["├", 1], ["┤", 1],
 	// wide (2 cells)
 	["时", 2], ["间", 2], ["选", 2], ["择", 2], ["器", 2], ["与", 2], ["日", 2],
 	["志", 2], ["表", 2], ["改", 2], ["造", 2], ["中", 2], ["文", 2], ["项", 2],
@@ -129,16 +131,40 @@ function single(record: ProcessStatusRecord, options: SidebarRenderOptions = {})
 	return renderSidebarLines([record], { now: NOW, ...options }).lines;
 }
 
-/** Expected card border line of total width `width` (default 80). */
-function border(width = 80): string {
-	return `|${"-".repeat(width - 2)}|`;
+type FrameKind = "top" | "sep" | "bottom";
+
+const FRAME_GLYPHS: Record<FrameKind, readonly [string, string]> = {
+	top: ["╭", "╮"],
+	sep: ["├", "┤"],
+	bottom: ["╰", "╯"],
+};
+
+/** Expected card frame line of total width `width` (default 80). */
+function frame(kind: FrameKind, width = 80): string {
+	const [left, right] = FRAME_GLYPHS[kind];
+	return `${left}${"─".repeat(width - 2)}${right}`;
 }
 
-/** Expected card content line: "| " + content padded with spaces to width - 4 + " |". */
+function frameKindOf(plain: string): FrameKind | undefined {
+	if (plain.startsWith("╭")) return "top";
+	if (plain.startsWith("├")) return "sep";
+	if (plain.startsWith("╰")) return "bottom";
+	return undefined;
+}
+
+/** Closing glyph expected for a card line, or undefined when not a card line. */
+function cardLineEnd(plain: string): string | undefined {
+	const kind = frameKindOf(plain);
+	if (kind !== undefined) return FRAME_GLYPHS[kind][1];
+	if (plain.startsWith("│ ")) return " │";
+	return undefined;
+}
+
+/** Expected card content line: "│ " + content padded with spaces to width - 4 + " │". */
 function cardContent(text: string, width = 80): string {
 	const inner = width - 4;
 	const pad = Math.max(0, inner - cellWidth(text));
-	return `| ${text}${" ".repeat(pad)} |`;
+	return `│ ${text}${" ".repeat(pad)} │`;
 }
 
 /** Expected toggle header content: label, right-aligned marker, padded to content width. */
@@ -148,8 +174,8 @@ function toggleContent(label: string, marker: string, width = 80): string {
 }
 
 /**
- * Extract the card content lines per card, with border lines replaced by
- * "<border>" and trailing padding trimmed. Border lines stay in place so the
+ * Extract the card content lines per card, with frame lines replaced by
+ * "<border>" and trailing padding trimmed. Frame lines stay in place so the
  * subagent section shape is asserted too.
  */
 function cardContents(lines: string[]): string[][] {
@@ -157,12 +183,12 @@ function cardContents(lines: string[]): string[][] {
 	let current: string[] | null = null;
 	for (const line of lines) {
 		const plain = stripAnsi(line);
-		if (plain.startsWith("| ")) {
+		if (plain.startsWith("│ ")) {
 			if (current === null) current = [];
 			current.push(plain.slice(2, -2).trimEnd());
 			continue;
 		}
-		if (plain.startsWith("|-")) {
+		if (frameKindOf(plain) !== undefined) {
 			if (current === null) current = [];
 			current.push("<border>");
 			continue;
@@ -385,11 +411,11 @@ test("golden plain card renders statusline lines inside a bordered card", () => 
 		"Pi agents · 1 · 1 running",
 		"",
 		"▌ moore",
-		border(44),
+		frame("top", 44),
 		cardContent(STATUS_LINES[0], 44),
 		cardContent(STATUS_LINES[1], 44),
 		cardContent(STATUS_LINES[2], 44),
-		border(44),
+		frame("bottom", 44),
 	]);
 	for (const line of result.lines) {
 		assert.ok(cellWidth(line) <= 44, `line too wide: ${JSON.stringify(line)}`);
@@ -397,8 +423,8 @@ test("golden plain card renders statusline lines inside a bordered card", () => 
 	for (let row = 3; row <= 7; row += 1) {
 		assert.equal(cellWidth(result.lines[row]), 44, `card row ${row} must be exactly W`);
 	}
-	assert.ok(result.lines[4].startsWith("| "));
-	assert.ok(result.lines[4].endsWith(" |"));
+	assert.ok(result.lines[4].startsWith("│ "));
+	assert.ok(result.lines[4].endsWith(" │"));
 	assert.ok(!result.lines.join("\n").includes("\x1b"));
 });
 
@@ -448,10 +474,10 @@ test("golden colored statusline card preserves statusline ANSI and colors chrome
 		"Pi agents · 1",
 		"",
 		`${PROJECT}▌ moore${RESET}`,
-		`${COMMENT}${border(44)}${RESET}`,
+		`${COMMENT}${frame("top", 44)}${RESET}`,
 		cardContent(`${GEN}  o11y${RESET}`, 44),
 		cardContent(`${LABEL}~/container/aigw${RESET} plain`, 44),
-		`${COMMENT}${border(44)}${RESET}`,
+		`${COMMENT}${frame("bottom", 44)}${RESET}`,
 	]);
 	assert.ok(result.lines[4].includes(`${GEN}  o11y${RESET}`));
 	assert.ok(result.lines[5].includes(`${LABEL}~/container/aigw${RESET} plain`));
@@ -492,10 +518,10 @@ test("golden plain fallback card renders header and detail content lines", () =>
 		"Pi agents · 1 · 1 running",
 		"",
 		"▌ repo",
-		border(),
+		frame("top"),
 		cardContent("- ● feat/x Work"),
 		cardContent("  12.3k token (42%) · 1s"),
-		border(),
+		frame("bottom"),
 	]);
 });
 
@@ -505,10 +531,10 @@ test("golden colored fallback card uses the Tokyo Night palette", () => {
 		"Pi agents · 1 · 1 running",
 		"",
 		`${PROJECT}▌ repo${RESET}`,
-		`${COMMENT}${border()}${RESET}`,
+		`${COMMENT}${frame("top")}${RESET}`,
 		cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${LABEL}feat/x${RESET} ${TITLE}Work${RESET}`),
 		cardContent(`  ${TOKENS}12.3k token${RESET} ${PCT}(42%)${RESET}${COMMENT} · 1s${RESET}`),
-		`${COMMENT}${border()}${RESET}`,
+		`${COMMENT}${frame("bottom")}${RESET}`,
 	]);
 });
 
@@ -607,14 +633,14 @@ test("golden plain expanded subagent section", () => {
 		"Pi agents · 1 · 1 running",
 		"",
 		"▌ repo",
-		border(),
+		frame("top"),
 		cardContent("- ● feat/x Work"),
 		cardContent("  12.3k token (42%) · 1s"),
-		border(),
+		frame("sep"),
 		cardContent(toggleContent("Subagents · 2 · 1 running", "▾")),
 		cardContent("- ● explore scan sidebar.ts · 12.3k tok · 20s"),
 		cardContent("- ✓ general done task · 1h2m"),
-		border(),
+		frame("bottom"),
 	]);
 });
 
@@ -625,14 +651,14 @@ test("golden colored expanded subagent section", () => {
 		"Pi agents · 1 · 1 running",
 		"",
 		`${PROJECT}▌ repo${RESET}`,
-		`${COMMENT}${border()}${RESET}`,
+		`${COMMENT}${frame("top")}${RESET}`,
 		cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${LABEL}feat/x${RESET} ${TITLE}Work${RESET}`),
 		cardContent(`  ${TOKENS}12.3k token${RESET} ${PCT}(42%)${RESET}${COMMENT} · 1s${RESET}`),
-		`${COMMENT}${border()}${RESET}`,
+		`${COMMENT}${frame("sep")}${RESET}`,
 		cardContent(`${COMMENT}Subagents · 2 · 1 running${RESET}${gap}${MARKER}▾${RESET}`),
 		cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}scan sidebar.ts${RESET}${TOKENS} · 12.3k tok${RESET}${COMMENT} · 20s${RESET}`),
 		cardContent(`${COMMENT}- ${RESET}${DONE}✓${RESET} ${SUB_TYPE}general${RESET} ${TITLE}done task${RESET}${COMMENT} · 1h2m${RESET}`),
-		`${COMMENT}${border()}${RESET}`,
+		`${COMMENT}${frame("bottom")}${RESET}`,
 	]);
 	for (const line of result.lines) {
 		assert.ok(!stripAnsi(line).includes("\x1b"), `dangling escape: ${JSON.stringify(line)}`);
@@ -713,12 +739,12 @@ test("collapsed hides subagent rows and overflow, shows ▸, and keeps the toggl
 		"Pi agents · 1 · 1 running",
 		"",
 		"▌ repo",
-		border(),
+		frame("top"),
 		cardContent("- ● feat/x Work"),
 		cardContent("  12.3k token (42%) · 1s"),
-		border(),
+		frame("sep"),
 		cardContent(toggleContent("Subagents · 3", "▸")),
-		border(),
+		frame("bottom"),
 	]);
 	const rows = bySet.hits.map((entry) => [entry.row, entry.kind]);
 	assert.deepEqual(rows, [
@@ -922,7 +948,7 @@ test("default maxSubagents is 8 rows with an overflow line at indent 2", () => {
 	assert.equal(card[12], "- ✓ explore task 7 · 1s");
 	assert.equal(card[13], "  … +1 more");
 	assert.equal(card[14], "<border>");
-	assert.ok(lines.some((line) => stripAnsi(line).startsWith("|   … +1 more")));
+	assert.ok(lines.some((line) => stripAnsi(line).startsWith("│   … +1 more")));
 });
 
 test("maxSubagents caps shown rows and reports the hidden count", () => {
@@ -1141,6 +1167,11 @@ function focusWrap(text: string): string {
 	return `${BG}${text.replaceAll(RESET, `${RESET}${BG}`)}${RESET}`;
 }
 
+/** Expected focused frame line: blue accent frame glyphs inside the gray background. */
+function focusedFrame(kind: FrameKind, width = 80): string {
+	return focusWrap(`${ACCENT}${frame(kind, width)}${RESET}`);
+}
+
 function assertFocusedLine(line: string): void {
 	assert.ok(line.startsWith(BG), `missing focus background: ${JSON.stringify(line)}`);
 	assert.ok(line.endsWith(RESET), `unterminated focus line: ${JSON.stringify(line)}`);
@@ -1181,9 +1212,15 @@ test("golden focused card wraps every card line and re-applies bg after inner re
 		assert.ok(!focused.lines[row].startsWith(BG));
 	}
 	for (let row = 3; row < focused.lines.length; row += 1) {
-		assert.equal(focused.lines[row], focusWrap(unfocused.lines[row]), `row ${row}`);
+		const unfocusedLine = unfocused.lines[row];
+		const kind = frameKindOf(stripAnsi(unfocusedLine));
+		const expected = kind === undefined
+			? focusWrap(unfocusedLine)
+			: focusedFrame(kind, 44);
+		assert.equal(focused.lines[row], expected, `row ${row}`);
 		assertFocusedLine(focused.lines[row]);
 		assert.equal(cellWidth(focused.lines[row]), 44);
+		assert.equal(cellWidth(unfocusedLine), 44);
 	}
 	// inner resets in statusline content are followed by bg
 	const contentRow = focused.lines.find((line) => stripAnsi(line).includes("o11y"));
@@ -1205,12 +1242,12 @@ test("focused plain border and content lines match the exact wrap golden", () =>
 	const lines = single(record, { width: 44, color: true, hostWindowId: "@3" });
 	assert.equal(
 		lines[3],
-		`${BG}${COMMENT}${border(44)}${RESET}${BG}${RESET}`,
+		`${BG}${ACCENT}${frame("top", 44)}${RESET}${BG}${RESET}`,
 	);
 	assert.equal(lines[4], `${BG}${cardContent("short", 44)}${RESET}`);
 	assert.equal(
 		lines[5],
-		`${BG}${COMMENT}${border(44)}${RESET}${BG}${RESET}`,
+		`${BG}${ACCENT}${frame("bottom", 44)}${RESET}${BG}${RESET}`,
 	);
 	for (const line of lines.slice(3)) assertFocusedLine(line);
 });
@@ -1244,6 +1281,15 @@ test("only the card whose tmux window equals hostWindowId is focused", () => {
 	assert.ok(aRows[0].startsWith(BG));
 	assert.ok(!bRows[0].startsWith(BG));
 	assert.ok(!bRows[0].includes(BG));
+	// frame accent isolation: only the focused card's frame turns blue
+	const aIndex = result.lines.indexOf(aRows[0]);
+	const bIndex = result.lines.indexOf(bRows[0]);
+	assert.equal(result.lines[aIndex - 1], focusedFrame("top", 80));
+	assert.equal(result.lines[aIndex + 1], focusedFrame("bottom", 80));
+	assert.equal(result.lines[bIndex - 1], `${COMMENT}${frame("top", 80)}${RESET}`);
+	assert.equal(result.lines[bIndex + 1], `${COMMENT}${frame("bottom", 80)}${RESET}`);
+	assert.ok(!result.lines[bIndex - 1].includes(ACCENT));
+	assert.ok(!result.lines[bIndex + 1].includes(ACCENT));
 	// blank separator and project header are not focused
 	assert.ok(!result.lines[1].includes(BG));
 	assert.ok(!result.lines[2].includes(BG));
@@ -1269,6 +1315,9 @@ test("color:false with hostWindowId set emits zero escape bytes", () => {
 	for (const width of [20, 44, 80]) {
 		const result = renderSidebarLines([record], { now: NOW, width, hostWindowId: "@3" });
 		assert.ok(!result.lines.join("\n").includes("\x1b"));
+		assert.equal(result.lines[3], frame("top", width), `width ${width} top frame`);
+		assert.equal(result.lines[6], frame("sep", width), `width ${width} separator frame`);
+		assert.equal(result.lines[9], frame("bottom", width), `width ${width} bottom frame`);
 	}
 });
 
@@ -1277,8 +1326,14 @@ test("focused card wraps divider, toggle header, subagent rows, and overflow lin
 	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true, maxSubagents: 1 });
 	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, maxSubagents: 1, hostWindowId: "@3" });
 	for (let row = 3; row < focused.lines.length; row += 1) {
-		assert.equal(focused.lines[row], focusWrap(unfocused.lines[row]), `row ${row}`);
+		const unfocusedLine = unfocused.lines[row];
+		const kind = frameKindOf(stripAnsi(unfocusedLine));
+		const expected = kind === undefined
+			? focusWrap(unfocusedLine)
+			: focusedFrame(kind, 44);
+		assert.equal(focused.lines[row], expected, `row ${row}`);
 		assertFocusedLine(focused.lines[row]);
+		assert.equal(cellWidth(unfocusedLine), 44, `row ${row}`);
 	}
 	assert.ok(focused.lines.slice(3).every((line) => cellWidth(line) === 44));
 });
@@ -1357,7 +1412,7 @@ test("two projects sort asc, group under one blank separator, and end without a 
 	]);
 	const projectHeaders = lines.filter((line) => line.startsWith("▌"));
 	assert.deepEqual(projectHeaders, ["▌ ?", "▌ alpha", "▌ zed"]);
-	assert.equal(lines[lines.length - 1], border());
+	assert.equal(lines[lines.length - 1], frame("bottom"));
 	assert.notEqual(lines[lines.length - 1], "");
 	// exactly one blank line between consecutive cards/projects
 	for (let index = 1; index < lines.length; index += 1) {
@@ -1366,7 +1421,7 @@ test("two projects sort asc, group under one blank separator, and end without a 
 		}
 	}
 	assert.deepEqual(
-		lines.map((line) => (line === "" ? "<blank>" : line.startsWith("▌") ? "<project>" : stripAnsi(line).startsWith("|-") ? "<border>" : "<content>")),
+		lines.map((line) => (line === "" ? "<blank>" : line.startsWith("▌") ? "<project>" : frameKindOf(stripAnsi(line)) !== undefined ? "<border>" : "<content>")),
 		[
 			"<content>",
 			"<blank>",
@@ -1515,10 +1570,10 @@ test("every line fits the requested width for 12, 20, 40, and 80 columns in both
 				assert.ok(cellWidth(line) <= width, `width ${width} color ${color}: ${JSON.stringify(line)} is ${cellWidth(line)} wide`);
 				assert.ok(!plain.includes("\x1b"), `no dangling escape: ${JSON.stringify(line)}`);
 				if (!color) assert.ok(!line.includes("\x1b"), `no escapes when color false: ${JSON.stringify(line)}`);
-				if (plain.startsWith("|")) {
+				const end = cardLineEnd(plain);
+				if (end !== undefined) {
 					assert.equal(cellWidth(line), width, `card line must be exactly W: ${JSON.stringify(line)}`);
-					assert.ok(plain.endsWith("|"), `card line must end with the border: ${JSON.stringify(line)}`);
-					if (plain.startsWith("| ")) assert.ok(plain.endsWith(" |"));
+					assert.ok(plain.endsWith(end), `card line must end with its closing glyph: ${JSON.stringify(line)}`);
 				} else if (plain.startsWith("▌")) {
 					assert.ok(cellWidth(line) <= width);
 				}
@@ -1533,14 +1588,14 @@ test("golden plain clipping at width 20 (header, project, card content, toggle, 
 		"Pi agents · 1 · 1 r…",
 		"",
 		"▌ repo",
-		"|------------------|",
-		"| - ● feat/x Work  |",
-		"|   12.3k token (… |",
-		"|------------------|",
-		"| Subagents · 2 ·… |",
-		"| - ● explore sca… |",
-		"| - ✓ general don… |",
-		"|------------------|",
+		"╭──────────────────╮",
+		"│ - ● feat/x Work  │",
+		"│   12.3k token (… │",
+		"├──────────────────┤",
+		"│ Subagents · 2 ·… │",
+		"│ - ● explore sca… │",
+		"│ - ✓ general don… │",
+		"╰──────────────────╯",
 	]);
 });
 
@@ -1553,18 +1608,18 @@ test("colored clipping keeps valid SGR and terminates clipped lines with …\\x1
 		if (line.includes("\x1b")) {
 			// padding and the right border follow the final reset; no visible text may leak past it
 			const tail = line.slice(line.lastIndexOf(RESET) + RESET.length);
-			assert.match(tail, /^[ |]*$/, `unterminated color: ${JSON.stringify(line)}`);
+			assert.match(tail, /^[ \u2502]*$/, `unterminated color: ${JSON.stringify(line)}`);
 		}
 		if (line.includes("\x1b") && stripAnsi(line).includes("…")) {
 			assert.ok(line.includes(`…${RESET}`), `clipped color unterminated: ${JSON.stringify(line)}`);
 		}
 	}
 	assert.equal(lines[4], cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${LABEL}feat/x${RESET} ${TITLE}Work${RESET}`, 20));
-	assert.equal(lines[5], `|   ${TOKENS}12.3k token${RESET} ${PCT}(…${RESET} |`);
-	assert.equal(lines[7], `| ${COMMENT}Subagents · 2 ·…${RESET} |`);
+	assert.equal(lines[5], `│   ${TOKENS}12.3k token${RESET} ${PCT}(…${RESET} │`);
+	assert.equal(lines[7], `│ ${COMMENT}Subagents · 2 ·…${RESET} │`);
 	assert.equal(
 		lines[8],
-		`| ${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}sca…${RESET} |`,
+		`│ ${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}sca…${RESET} │`,
 	);
 	assert.equal(cellWidth(lines[8]), 20);
 });
@@ -1590,10 +1645,10 @@ test("ANSI-aware clipping of a statusline line at width 12 (color and plain)", (
 		statusline: makeStatusline([`${GEN}abcdefghijkl${RESET}`]),
 	});
 	const colored = single(record, { width: 12, color: true });
-	assert.equal(colored[4], `| ${GEN}abcdefg…${RESET} |`);
+	assert.equal(colored[4], `│ ${GEN}abcdefg…${RESET} │`);
 	assert.equal(cellWidth(colored[4]), 12);
 	const plain = single(record, { width: 12 });
-	assert.equal(plain[4], "| abcdefg… |");
+	assert.equal(plain[4], "│ abcdefg… │");
 	assert.equal(cellWidth(plain[4]), 12);
 });
 
@@ -1604,7 +1659,7 @@ test("padding is added after the color reset and after a clipped ellipsis", () =
 		statusline: makeStatusline([`${GEN}ab${RESET}`]),
 	});
 	const colored = single(coloredRecord, { width: 12, color: true });
-	assert.equal(colored[4], `| ${GEN}ab${RESET}       |`);
+	assert.equal(colored[4], `│ ${GEN}ab${RESET}       │`);
 	assert.equal(cellWidth(colored[4]), 12);
 
 	const trailingSpaces = makeRecord({
@@ -1613,7 +1668,7 @@ test("padding is added after the color reset and after a clipped ellipsis", () =
 		statusline: makeStatusline(["abc    defg"]),
 	});
 	const clipped = single(trailingSpaces, { width: 12 });
-	assert.equal(clipped[4], "| abc…     |");
+	assert.equal(clipped[4], "│ abc…     │");
 	assert.equal(cellWidth(clipped[4]), 12);
 });
 
@@ -1626,11 +1681,11 @@ test("toggle header at tiny content width clips the label and drops the marker",
 	});
 	const plain = single(record, { width: 12 });
 	const toggle = plain.find((line) => stripAnsi(line).includes("Subagen"));
-	assert.equal(toggle, "| Subagen… |");
+	assert.equal(toggle, "│ Subagen… │");
 	assert.equal(cellWidth(toggle ?? ""), 12);
 	const colored = single(record, { width: 12, color: true });
 	const coloredToggle = colored.find((line) => stripAnsi(line).includes("Subagen"));
-	assert.equal(coloredToggle, `| ${COMMENT}Subagen…${RESET} |`);
+	assert.equal(coloredToggle, `│ ${COMMENT}Subagen…${RESET} │`);
 	assert.ok(!(coloredToggle ?? "").includes("▾"));
 	assert.ok(!(coloredToggle ?? "").includes("▸"));
 });
@@ -1792,6 +1847,13 @@ test("charWidth classifies combining, zero-width, VS16, wide and 1-cell code poi
 	assert.equal(charWidth(0x41), 1);
 	assert.equal(charWidth(0x258c), 1);
 	assert.equal(charWidth(0x2500), 1);
+	assert.equal(charWidth(0x2502), 1);
+	assert.equal(charWidth(0x251c), 1);
+	assert.equal(charWidth(0x2524), 1);
+	assert.equal(charWidth(0x256d), 1);
+	assert.equal(charWidth(0x256e), 1);
+	assert.equal(charWidth(0x256f), 1);
+	assert.equal(charWidth(0x2570), 1);
 	assert.equal(charWidth(0xe0b0), 1);
 	assert.equal(charWidth(0xf410), 1);
 
@@ -1859,9 +1921,10 @@ test("CJK statusline card keeps every card line at exactly W cells (66-column re
 				const plain = stripAnsi(line);
 				assert.ok(!plain.includes("\x1b"), `dangling escape: ${JSON.stringify(line)}`);
 				if (!color) assert.ok(!line.includes("\x1b"), `escape leaked: ${JSON.stringify(line)}`);
-				if (plain.startsWith("|")) {
+				const end = cardLineEnd(plain);
+				if (end !== undefined) {
 					assert.equal(cellWidth(line), width, `width ${width} color ${color}: ${JSON.stringify(line)}`);
-					assert.ok(plain.endsWith("|"), `card line must end with border: ${JSON.stringify(line)}`);
+					assert.ok(plain.endsWith(end), `card line must end with its closing glyph: ${JSON.stringify(line)}`);
 				} else {
 					assert.ok(cellWidth(line) <= width, `width ${width} color ${color}: ${JSON.stringify(line)}`);
 				}
@@ -1870,14 +1933,14 @@ test("CJK statusline card keeps every card line at exactly W cells (66-column re
 	}
 
 	const at44 = renderSidebarLines([cjkStatusRecord()], { now: NOW, width: 44 }).lines;
-	assert.equal(at44[4], `| ${CJK_LINES[0]}${" ".repeat(40 - 30)} |`);
+	assert.equal(at44[4], `│ ${CJK_LINES[0]}${" ".repeat(40 - 30)} │`);
 	assert.equal(cellWidth(at44[4]), 44);
 	assert.equal(at44[5], cardContent(CJK_LINES[1], 44));
 	assert.equal(at44[6], cardContent(CJK_LINES[2], 44));
 
 	const at66 = renderSidebarLines([cjkStatusRecord()], { now: NOW, width: 66 }).lines;
 	assert.equal(cellWidth(at66[4]), 66);
-	assert.equal(at66[4], `| ${CJK_LINES[0]}${" ".repeat(62 - 30)} |`);
+	assert.equal(at66[4], `│ ${CJK_LINES[0]}${" ".repeat(62 - 30)} │`);
 });
 
 test("CJK fallback title card fits exactly at C = W - 4 and clips beyond it", () => {
@@ -1896,18 +1959,19 @@ test("CJK fallback title card fits exactly at C = W - 4 and clips beyond it", ()
 	const at44 = renderSidebarLines([cjkFallback], { now: NOW, width: 44 }).lines;
 	for (const line of at44) {
 		const plain = stripAnsi(line);
-		if (plain.startsWith("|")) assert.equal(cellWidth(line), 44, JSON.stringify(line));
+		const end = cardLineEnd(plain);
+		if (end !== undefined) assert.equal(cellWidth(line), 44, JSON.stringify(line));
 	}
 	assert.equal(stripAnsi(at44[2]), "▌ moore");
 	assert.equal(cellWidth(stripAnsi(at44[4]).slice(2, -2)), 40);
-	assert.ok(stripAnsi(at44[4]).startsWith("| - ○ 特性/中文分支 时间选择器与日志表改造"));
-	assert.ok(stripAnsi(at44[4]).endsWith(" |"));
+	assert.ok(stripAnsi(at44[4]).startsWith("│ - ○ 特性/中文分支 时间选择器与日志表改造"));
+	assert.ok(stripAnsi(at44[4]).endsWith(" │"));
 	assert.ok(!at44.join("\n").includes("…"), "exact fit must not clip");
 
 	const at40 = renderSidebarLines([cjkFallback], { now: NOW, width: 40 }).lines;
-	assert.ok(stripAnsi(at40[4]).startsWith("| - ○ 特性/中文分支 时间选择器与日志…"));
+	assert.ok(stripAnsi(at40[4]).startsWith("│ - ○ 特性/中文分支 时间选择器与日志…"));
 	assert.equal(cellWidth(at40[4]), 40);
-	assert.ok(stripAnsi(at40[4]).endsWith("…  |"), `expected ellipsis + pad + separator: ${JSON.stringify(at40[4])}`);
+	assert.ok(stripAnsi(at40[4]).endsWith("…  │"), `expected ellipsis + pad + separator: ${JSON.stringify(at40[4])}`);
 });
 
 function statuslineCardContent(text: string, width: number, color = false): string {
@@ -1921,28 +1985,28 @@ function statuslineCardContent(text: string, width: number, color = false): stri
 
 test("clipping at odd widths never emits a wide glyph in a single remaining cell", () => {
 	const w15 = statuslineCardContent("中文中文中文", 15);
-	assert.equal(w15, "| 中文中文中… |");
+	assert.equal(w15, "│ 中文中文中… │");
 	assert.equal(cellWidth(w15), 15);
 
 	const w14 = statuslineCardContent("abcd中文中文", 14);
-	assert.equal(w14, "| abcd中文…  |");
+	assert.equal(w14, "│ abcd中文…  │");
 	assert.equal(cellWidth(w14), 14);
 
 	const w13 = statuslineCardContent("中文中文中文", 13);
-	assert.equal(w13, "| 中文中文… |");
+	assert.equal(w13, "│ 中文中文… │");
 	assert.equal(cellWidth(w13), 13);
 
 	const w16 = statuslineCardContent("中文中文中文中文", 16);
-	assert.equal(w16, "| 中文中文中…  |");
+	assert.equal(w16, "│ 中文中文中…  │");
 	assert.equal(cellWidth(w16), 16);
 
 	const colored = statuslineCardContent(`${GEN}中文中文中文${RESET}`, 15, true);
-	assert.equal(colored, `| ${GEN}中文中文中…${RESET} |`);
+	assert.equal(colored, `│ ${GEN}中文中文中…${RESET} │`);
 	assert.equal(cellWidth(colored), 15);
 	assert.ok(colored.includes(`…${RESET}`));
 
 	for (const line of [w15, w14, w13, w16, colored]) {
-		assert.ok(stripAnsi(line).endsWith(" |"), JSON.stringify(line));
+		assert.ok(stripAnsi(line).endsWith(" │"), JSON.stringify(line));
 		assert.ok(stripAnsi(line).includes("…"), JSON.stringify(line));
 	}
 });
@@ -1989,10 +2053,15 @@ test("focused CJK card keeps the gray background and exactly W cells (color: tru
 			assert.ok(!focused.lines[row].startsWith(BG));
 		}
 		for (let row = 3; row < focused.lines.length; row += 1) {
-			assert.equal(focused.lines[row], focusWrap(unfocused.lines[row]), `width ${width} row ${row}`);
+			const unfocusedLine = unfocused.lines[row];
+			const kind = frameKindOf(stripAnsi(unfocusedLine));
+			const expected = kind === undefined
+				? focusWrap(unfocusedLine)
+				: focusedFrame(kind, width);
+			assert.equal(focused.lines[row], expected, `width ${width} row ${row}`);
 			assertFocusedLine(focused.lines[row]);
 			assert.equal(cellWidth(focused.lines[row]), width, `width ${width} row ${row}`);
-			assert.equal(cellWidth(unfocused.lines[row]), width, `width ${width} row ${row}`);
+			assert.equal(cellWidth(unfocusedLine), width, `width ${width} row ${row}`);
 		}
 	}
 
@@ -2001,7 +2070,7 @@ test("focused CJK card keeps the gray background and exactly W cells (color: tru
 	assert.ok(clipped !== undefined, "expected a clipped CJK content row at width 20");
 	assert.ok(clipped.startsWith(BG));
 	assert.ok(clipped.endsWith(RESET));
-	assert.ok(stripAnsi(clipped).endsWith("…  |"), JSON.stringify(stripAnsi(clipped)));
+	assert.ok(stripAnsi(clipped).endsWith("…  │"), JSON.stringify(stripAnsi(clipped)));
 	assert.equal(cellWidth(clipped), 20);
 
 	for (const width of [20, 46, 66]) {
@@ -2009,7 +2078,7 @@ test("focused CJK card keeps the gray background and exactly W cells (color: tru
 		assert.ok(!plain.lines.join("\n").includes("\x1b"), `width ${width} leaked escape`);
 		for (const line of plain.lines) {
 			const stripped = stripAnsi(line);
-			if (stripped.startsWith("|")) assert.equal(cellWidth(line), width);
+			if (cardLineEnd(stripped) !== undefined) assert.equal(cellWidth(line), width);
 		}
 	}
 });
@@ -2046,7 +2115,7 @@ const NFD_LINE = "た\u3099く\u3099ん テスト";
 
 test("NFD CJK combining marks in wide ranges pad and fit cards to exactly W cells", () => {
 	assert.equal(cellWidth(NFD_LINE), 13);
-	const expectedRow = `| ${NFD_LINE}${" ".repeat(23)} |`;
+	const expectedRow = `│ ${NFD_LINE}${" ".repeat(23)} │`;
 
 	for (const color of [false, true]) {
 		const result = renderSidebarLines([cjkStatusRecord({ statusline: makeStatusline([NFD_LINE]) })], {
@@ -2054,8 +2123,8 @@ test("NFD CJK combining marks in wide ranges pad and fit cards to exactly W cell
 			width: 40,
 			color,
 		});
-		assert.equal(stripAnsi(result.lines[3]), border(40));
-		assert.equal(stripAnsi(result.lines[5]), border(40));
+		assert.equal(stripAnsi(result.lines[3]), frame("top", 40));
+		assert.equal(stripAnsi(result.lines[5]), frame("bottom", 40));
 		assert.equal(stripAnsi(result.lines[4]), expectedRow, `color ${color}`);
 		assert.equal(cellWidth(result.lines[4]), 40);
 		assert.equal(visibleWidth(result.lines[4]), 40);
@@ -2063,10 +2132,10 @@ test("NFD CJK combining marks in wide ranges pad and fit cards to exactly W cell
 			const plain = stripAnsi(line);
 			assert.ok(!plain.includes("\x1b"), `dangling escape: ${JSON.stringify(line)}`);
 			if (!color) assert.ok(!line.includes("\x1b"), `escape leaked: ${JSON.stringify(line)}`);
-			if (plain.startsWith("|")) {
+			if (cardLineEnd(plain) !== undefined) {
 				assert.equal(cellWidth(line), 40, `color ${color}: ${JSON.stringify(line)}`);
 				assert.equal(visibleWidth(line), 40, `color ${color}: ${JSON.stringify(line)}`);
-				assert.ok(plain.endsWith("|"), `card line must end with border: ${JSON.stringify(line)}`);
+				assert.ok(plain.endsWith(cardLineEnd(plain) ?? ""), `card line must end with its closing glyph: ${JSON.stringify(line)}`);
 			}
 		}
 		assert.ok(!result.lines.join("\n").includes("…"), `width 40 card must not clip (color ${color})`);
@@ -2088,10 +2157,10 @@ test("NFD CJK clipping keeps wide-range marks zero-width and clips to W", () => 
 		now: NOW,
 		width: 16,
 	});
-	assert.equal(stripAnsi(result.lines[4]), "| た\u3099く\u3099ん テス… |");
+	assert.equal(stripAnsi(result.lines[4]), "│ た\u3099く\u3099ん テス… │");
 	assert.equal(cellWidth(result.lines[4]), 16);
 	assert.equal(visibleWidth(result.lines[4]), 16);
-	assert.ok(stripAnsi(result.lines[4]).endsWith("… |"), JSON.stringify(stripAnsi(result.lines[4])));
+	assert.ok(stripAnsi(result.lines[4]).endsWith("… │"), JSON.stringify(stripAnsi(result.lines[4])));
 });
 
 test("VS16 is never an emoji base after whitespace/control (charWidth/visibleWidth)", () => {
@@ -2121,23 +2190,23 @@ test("a card content line starting with U+FE0F stays exactly W cells (no re-clip
 		],
 		{ now: 0, width: 40 },
 	).lines;
-	assert.equal(bare[4], `| \uFE0F${" ".repeat(36)} |`);
+	assert.equal(bare[4], `│ \uFE0F${" ".repeat(36)} │`);
 	assert.equal(cellWidth(bare[4]), 40);
 	assert.equal(visibleWidth(bare[4]), 40);
-	assert.ok(stripAnsi(bare[4]).endsWith(" |"), JSON.stringify(bare[4]));
+	assert.ok(stripAnsi(bare[4]).endsWith(" │"), JSON.stringify(bare[4]));
 	assert.ok(!bare.join("\n").includes("…"), `leading VS16 must not clip: ${JSON.stringify(bare)}`);
 
 	const withWide = renderSidebarLines(
 		[cjkStatusRecord({ statusline: makeStatusline(["\uFE0F한"]) })],
 		{ now: NOW, width: 40 },
 	).lines;
-	assert.equal(withWide[4], `| \uFE0F한${" ".repeat(34)} |`);
+	assert.equal(withWide[4], `│ \uFE0F한${" ".repeat(34)} │`);
 	for (const line of withWide) {
 		const plain = stripAnsi(line);
-		if (!plain.startsWith("|")) continue;
+		if (!plain.startsWith("│ ")) continue;
 		assert.equal(cellWidth(line), 40, JSON.stringify(line));
 		assert.equal(visibleWidth(line), 40, JSON.stringify(line));
-		assert.ok(plain.endsWith("|"), JSON.stringify(line));
+		assert.ok(plain.endsWith(" │"), JSON.stringify(line));
 	}
 	assert.ok(!withWide.join("\n").includes("…"), "leading VS16 + wide char must not clip");
 });
@@ -2145,26 +2214,84 @@ test("a card content line starting with U+FE0F stays exactly W cells (no re-clip
 test("base + VS16 pairs clip at odd widths without splitting the pair or overflowing W", () => {
 	// C = 8, keep = 7: two pairs (4 cells) + 한 (2 cells) leaves 1 cell, so 중 is dropped
 	const oddClip = statuslineCardContent("❤\uFE0F❤\uFE0F한중글", 12);
-	assert.equal(oddClip, "| ❤\uFE0F❤\uFE0F한…  |");
+	assert.equal(oddClip, "│ ❤\uFE0F❤\uFE0F한…  │");
 	assert.equal(cellWidth(oddClip), 12);
 	assert.equal(visibleWidth(oddClip), 12);
-	assert.ok(stripAnsi(oddClip).endsWith("…  |"), JSON.stringify(oddClip));
+	assert.ok(stripAnsi(oddClip).endsWith("…  │"), JSON.stringify(oddClip));
 
 	// C = 8, keep = 7: a fourth pair needs 2 cells in the last remaining cell → dropped whole
 	const pairClip = statuslineCardContent("❤\uFE0F❤\uFE0F❤\uFE0F❤\uFE0F❤\uFE0F", 12);
-	assert.equal(pairClip, "| ❤\uFE0F❤\uFE0F❤\uFE0F…  |");
+	assert.equal(pairClip, "│ ❤\uFE0F❤\uFE0F❤\uFE0F…  │");
 	assert.equal(cellWidth(pairClip), 12);
 	assert.equal(visibleWidth(pairClip), 12);
-	assert.ok(stripAnsi(pairClip).endsWith("…  |"), JSON.stringify(pairClip));
+	assert.ok(stripAnsi(pairClip).endsWith("…  │"), JSON.stringify(pairClip));
 
 	// W = 13, C = 9, keep = 8: two pairs + 한 + 글 fit, next 글 is dropped
 	const evenClip = statuslineCardContent("❤\uFE0F❤\uFE0F한글한", 13);
-	assert.equal(evenClip, "| ❤\uFE0F❤\uFE0F한글… |");
+	assert.equal(evenClip, "│ ❤\uFE0F❤\uFE0F한글… │");
 	assert.equal(cellWidth(evenClip), 13);
 	assert.equal(visibleWidth(evenClip), 13);
 
 	for (const line of [oddClip, pairClip, evenClip]) {
-		assert.ok(stripAnsi(line).endsWith(" |"), JSON.stringify(line));
+		assert.ok(stripAnsi(line).endsWith(" │"), JSON.stringify(line));
 		assert.ok(stripAnsi(line).includes("…"), JSON.stringify(line));
+	}
+});
+
+// ---------------------------------------------------------------------------
+// 16. rounded box-drawing card frame (v4.2)
+// ---------------------------------------------------------------------------
+
+test("card frame uses rounded box-drawing glyphs for top, separator, and bottom", () => {
+	const result = renderSidebarLines([fullRecord()], { now: NOW });
+	assert.equal(result.lines[3], frame("top"));
+	assert.equal(result.lines[6], frame("sep"));
+	assert.equal(result.lines[10], frame("bottom"));
+	// content rows keep the vertical-bar chrome at exactly W cells
+	for (const row of [4, 5, 7, 8, 9]) {
+		const plain = stripAnsi(result.lines[row]);
+		assert.ok(plain.startsWith("│ "), `row ${row} content start: ${JSON.stringify(plain)}`);
+		assert.ok(plain.endsWith(" │"), `row ${row} content end: ${JSON.stringify(plain)}`);
+		assert.equal(cellWidth(result.lines[row]), 80, `row ${row} must be exactly W`);
+	}
+	assert.ok(!result.lines.join("\n").includes("|"), "no ASCII pipe left in the card frame");
+	assert.ok(!result.lines.join("\n").includes("\x1b"), "color:false must not emit escapes");
+
+	// a card without subagents has only a top and a bottom frame, no separator
+	const noSubs = renderSidebarLines([fullRecord({ subagents: undefined })], { now: NOW });
+	assert.equal(noSubs.lines.length, 7);
+	assert.equal(noSubs.lines[3], frame("top"));
+	assert.equal(noSubs.lines[4], cardContent("- ● feat/x Work"));
+	assert.equal(noSubs.lines[5], cardContent("  12.3k token (42%) · 1s"));
+	assert.equal(noSubs.lines[6], frame("bottom"));
+	assert.ok(!noSubs.lines.join("\n").includes("├"));
+});
+
+test("unfocused card frame is comment gray; focused card frame uses the blue accent", () => {
+	assert.equal(ACCENT, "\x1b[38;2;122;162;247m");
+	assert.notEqual(ACCENT, PROJECT);
+
+	const unfocused = renderSidebarLines([fullRecord()], { now: NOW, color: true });
+	assert.equal(unfocused.lines[3], `${COMMENT}${frame("top")}${RESET}`);
+	assert.equal(unfocused.lines[6], `${COMMENT}${frame("sep")}${RESET}`);
+	assert.equal(unfocused.lines[10], `${COMMENT}${frame("bottom")}${RESET}`);
+	assert.ok(!unfocused.lines.join("\n").includes(ACCENT), "unfocused card must not use the accent");
+
+	const focused = renderSidebarLines([fullRecord()], { now: NOW, color: true, hostWindowId: "@3" });
+	assert.equal(focused.lines[3], focusedFrame("top"));
+	assert.equal(focused.lines[6], focusedFrame("sep"));
+	assert.equal(focused.lines[10], focusedFrame("bottom"));
+	for (const row of [3, 6, 10]) {
+		const plain = stripAnsi(focused.lines[row]);
+		assert.equal(cellWidth(focused.lines[row]), 80, `focused frame row ${row} must be exactly W`);
+		assert.ok(focused.lines[row].includes(`${ACCENT}${plain}${RESET}`), `row ${row} must use the accent`);
+		assert.ok(!focused.lines[row].includes(COMMENT), `row ${row} must not use comment gray`);
+		assert.ok(!focused.lines[row].includes(PROJECT), `row ${row} must not use the bold project color`);
+		assertFocusedLine(focused.lines[row]);
+	}
+	// content rows keep the gray wrap without an accent
+	for (const row of [4, 5, 7, 8, 9]) {
+		assert.equal(focused.lines[row], focusWrap(unfocused.lines[row]), `row ${row}`);
+		assert.ok(!focused.lines[row].includes(ACCENT), `content row ${row} must not use the accent`);
 	}
 });
