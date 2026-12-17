@@ -223,10 +223,15 @@ function isTrusted(ctx: ExtensionContext): boolean {
 	}
 }
 
+export function extensionConfigPath(): string {
+	const override = process.env.PI_STATUS_TEST_EXT_CONFIG;
+	return override !== undefined && override.length > 0 ? override : join(EXT_DIR, "config.json");
+}
+
 export function renderConfigSources(ctx: ExtensionContext): RenderConfigSources {
 	return {
 		globalPath: join(getAgentDir(), "pi-status.json"),
-		extensionPath: join(EXT_DIR, "config.json"),
+		extensionPath: extensionConfigPath(),
 		projectPath: isTrusted(ctx) ? join(ctx.cwd, CONFIG_DIR_NAME, "pi-status.json") : null,
 	};
 }

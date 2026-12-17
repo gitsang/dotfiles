@@ -79,6 +79,7 @@ interface Harness {
 
 function createHarness(t: { after(fn: () => void): void }): Harness {
 	const savedAgentDir = process.env.PI_STATUS_TEST_AGENT_DIR;
+	const savedExtConfig = process.env.PI_STATUS_TEST_EXT_CONFIG;
 	const root = mkdtempSync(join(tmpdir(), "pi-status-config-render-"));
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "work");
@@ -87,8 +88,9 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	mkdirSync(cwd, { recursive: true });
 	mkdirSync(otherCwd, { recursive: true });
 	process.env.PI_STATUS_TEST_AGENT_DIR = agentDir;
-	const globalPath = join(agentDir, "pi-status.json");
 	const extConfigPath = join(root, "ext", "config.json");
+	process.env.PI_STATUS_TEST_EXT_CONFIG = extConfigPath;
+	const globalPath = join(agentDir, "pi-status.json");
 	const projectPath = join(cwd, ".pi", "pi-status.json");
 	t.after(() => {
 		try {
@@ -97,6 +99,8 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 		rmSync(root, { recursive: true, force: true });
 		if (savedAgentDir === undefined) delete process.env.PI_STATUS_TEST_AGENT_DIR;
 		else process.env.PI_STATUS_TEST_AGENT_DIR = savedAgentDir;
+		if (savedExtConfig === undefined) delete process.env.PI_STATUS_TEST_EXT_CONFIG;
+		else process.env.PI_STATUS_TEST_EXT_CONFIG = savedExtConfig;
 	});
 	return {
 		root,
@@ -363,8 +367,12 @@ test("renderConfigSources resolves global, extension and project paths", { skip:
 	const h = createHarness(t);
 	const trusted = mod.renderConfigSources(h.ctx({ trusted: true }) as never);
 	assert.equal(trusted.globalPath, join(h.agentDir, "pi-status.json"));
-	assert.equal(trusted.extensionPath, join(EXT_DIR, "config.json"));
-	assert.ok(trusted.extensionPath.endsWith(join("pi-status", "config.json")));
+	assert.equal(trusted.extensionPath, h.extConfigPath);
+	// Without the test override the shipped extension config is used.
+	delete process.env.PI_STATUS_TEST_EXT_CONFIG;
+	const shipped = mod.renderConfigSources(h.ctx({ trusted: true }) as never);
+	assert.equal(shipped.extensionPath, join(EXT_DIR, "config.json"));
+	assert.ok(shipped.extensionPath.endsWith(join("pi-status", "config.json")));
 	assert.equal(trusted.projectPath, join(h.cwd, ".pi", "pi-status.json"));
 
 	const untrusted = mod.renderConfigSources(h.ctx({ trusted: false }) as never);

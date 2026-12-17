@@ -205,6 +205,7 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	const mod = getRenderModule();
 	const knobs = getFake();
 	const savedAgentDir = process.env.PI_STATUS_TEST_AGENT_DIR;
+	const savedExtConfig = process.env.PI_STATUS_TEST_EXT_CONFIG;
 	const savedHome = process.env.HOME;
 	const root = mkdtempSync(join(tmpdir(), "pi-status-render-"));
 	const agentDir = join(root, "agent");
@@ -214,6 +215,8 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	mkdirSync(cwd, { recursive: true });
 	mkdirSync(home, { recursive: true });
 	process.env.PI_STATUS_TEST_AGENT_DIR = agentDir;
+	// Keep the shipped extension config out of the defaults these tests pin.
+	process.env.PI_STATUS_TEST_EXT_CONFIG = join(agentDir, "no-extension-config.json");
 	const globalPath = join(agentDir, "pi-status.json");
 	const projectPath = join(cwd, ".pi", "pi-status.json");
 	knobs.messages = [];
@@ -236,6 +239,8 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 		rmSync(root, { recursive: true, force: true });
 		if (savedAgentDir === undefined) delete process.env.PI_STATUS_TEST_AGENT_DIR;
 		else process.env.PI_STATUS_TEST_AGENT_DIR = savedAgentDir;
+		if (savedExtConfig === undefined) delete process.env.PI_STATUS_TEST_EXT_CONFIG;
+		else process.env.PI_STATUS_TEST_EXT_CONFIG = savedExtConfig;
 		if (savedHome === undefined) delete process.env.HOME;
 		else process.env.HOME = savedHome;
 	});
