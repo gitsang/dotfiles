@@ -16,8 +16,8 @@
  *   ./config.json
  *   <cwd>/.pi/pi-panel.json (trusted projects only)
  *
- * Commands:
- *   /pi-panel [enable|disable|reload|toggle]
+ * Commands (one entry per panel, registered under the `pi-status:` namespace):
+ *   /pi-status:sidebar [enable|disable|reload|toggle]
  */
 
 import {
@@ -48,6 +48,62 @@ export const PANEL_SIDEBAR_WIDTH_MAX = 500;
 export const PANEL_SUBCOMMANDS = ["enable", "disable", "reload", "toggle"] as const;
 export type PanelSubcommand = (typeof PANEL_SUBCOMMANDS)[number];
 
+export const PANEL_COMMAND_NAMESPACE = "pi-status";
+export const SIDEBAR_PANEL_ID = "sidebar";
+
+export interface PanelCompletionItem {
+	value: string;
+	label: string;
+}
+
+export interface PanelState {
+	enabled: boolean;
+	panes: boolean;
+	width: number;
+}
+
+/**
+ * Result of enable/disable/toggle/reload: `word` is the notice body after
+ * "pi-status:<id>: "; `ok === false` appends " (tmux unavailable)" and warns.
+ */
+export interface PanelResult {
+	word: string;
+	ok: boolean;
+}
+
+export interface PanelCommandHandlers {
+	enable(): PanelResult;
+	disable(): PanelResult;
+	toggle(): PanelResult;
+	reload(): PanelResult;
+	state(): PanelState;
+}
+
+export interface PanelDefinition {
+	id: string;
+	description: string;
+	completions(prefix: string): PanelCompletionItem[] | null;
+	commands: PanelCommandHandlers;
+}
+
+export interface PanelCommandDef {
+	description: string;
+	getArgumentCompletions: (prefix: string) => PanelCompletionItem[] | null;
+	handler: (args: string, ctx: ExtensionContext) => Promise<void>;
+}
+
+export interface PanelRegistrar {
+	registerCommand(name: string, def: PanelCommandDef): void;
+}
+
+export function panelCommandName(id: string): string {
+	return `${PANEL_COMMAND_NAMESPACE}:${id}`;
+}
+
+export function panelUsage(id: string): string {
+	return `usage: /${panelCommandName(id)} [${PANEL_SUBCOMMANDS.join("|")}]`;
+}
+
 export function panelCompletions(
 	prefix: string,
 ): Array<{ value: string; label: string }> | null {
@@ -74,6 +130,54 @@ function notifyTui(
 	level: "info" | "warning" = "info",
 ): void {
 	if (ctx.hasUI) ctx.ui.notify(message, level);
+}
+
+/** Shared dispatcher for every `pi-status:<id>` panel command. */
+export function dispatchPanelCommand(
+	panel: PanelDefinition,
+	args: string,
+	ctx: ExtensionContext,
+): void {
+	const prefix = panelCommandName(panel.id);
+	if (!isTuiContext(ctx)) {
+		notifyTui(ctx, `${prefix}: unavailable outside the TUI`, "warning");
+		return;
+	}
+	const parts = args.trim().split(/\s+/);
+	const sub = (parts[0] ?? "").toLowerCase();
+	if (
+		sub === "enable" || sub === "disable" || sub === "reload" || sub === "toggle"
+	) {
+		const result = panel.commands[sub]();
+		notifyTui(
+			ctx,
+			`${prefix}: ${result.word}${result.ok ? "" : " (tmux unavailable)"}`,
+			result.ok ? "info" : "warning",
+		);
+		return;
+	}
+	const state = panel.commands.state();
+	const notice = [
+		`${prefix}: enabled=${state.enabled} panes=${state.panes ? "yes" : "no"} width=${state.width}`,
+		panelUsage(panel.id),
+	].join("\n");
+	notifyTui(ctx, notice, sub === "" ? "info" : "warning");
+}
+
+/** Registers one `pi-status:<id>` command per panel with the shared handler. */
+export function registerPanels(
+	pi: PanelRegistrar,
+	panels: readonly PanelDefinition[],
+): void {
+	for (const panel of panels) {
+		pi.registerCommand(panelCommandName(panel.id), {
+			description: panel.description,
+			getArgumentCompletions: (prefix: string) => panel.completions(prefix),
+			handler: async (args: string, ctx: ExtensionContext) => {
+				dispatchPanelCommand(panel, args, ctx);
+			},
+		});
+	}
 }
 
 export interface RawStoreConfig {
@@ -355,57 +459,40 @@ export default function (pi: ExtensionAPI): void {
 		deactivate();
 	});
 
-	pi.registerCommand("pi-panel", {
-		description: "pi-panel: [enable|disable|reload|toggle]",
-		getArgumentCompletions: (prefix: string) => panelCompletions(prefix),
-		handler: async (args, ctx) => {
-			if (!isTuiContext(ctx)) {
-				notifyTui(ctx, "pi-panel: unavailable outside the TUI", "warning");
-				return;
-			}
-			const parts = args.trim().split(/\s+/);
-			const sub = (parts[0] ?? "").toLowerCase();
-
-			const enable = (label: string): void => {
+	const sidebarPanel: PanelDefinition = {
+		id: SIDEBAR_PANEL_ID,
+		description: `${panelCommandName(SIDEBAR_PANEL_ID)}: [${PANEL_SUBCOMMANDS.join("|")}]`,
+		completions: (prefix: string) => panelCompletions(prefix),
+		commands: {
+			enable: () => {
 				setSidebarEnabled(true);
-				if (ensureSidebarAll()) notifyTui(ctx, label);
-				else notifyTui(ctx, `${label} (tmux unavailable)`, "warning");
-			};
-			const disable = (label: string): void => {
+				return { word: "enabled", ok: ensureSidebarAll() };
+			},
+			disable: () => {
 				setSidebarEnabled(false);
-				if (closeAllSidebar()) notifyTui(ctx, label);
-				else notifyTui(ctx, `${label} (tmux unavailable)`, "warning");
-			};
-
-			if (sub === "enable") {
-				enable("pi-panel: sidebar enabled");
-				return;
-			}
-			if (sub === "disable") {
-				disable("pi-panel: sidebar disabled");
-				return;
-			}
-			if (sub === "toggle") {
-				if (hasAnySidebarPane()) disable("pi-panel: sidebar off");
-				else enable("pi-panel: sidebar on");
-				return;
-			}
-			if (sub === "reload") {
+				return { word: "disabled", ok: closeAllSidebar() };
+			},
+			toggle: () => {
+				if (hasAnySidebarPane()) {
+					setSidebarEnabled(false);
+					return { word: "off", ok: closeAllSidebar() };
+				}
+				setSidebarEnabled(true);
+				return { word: "on", ok: ensureSidebarAll() };
+			},
+			reload: () => {
 				resetRenderConfigCache();
-				const reloaded = reloadAllSidebar();
+				const ok = reloadAllSidebar();
 				sidebar?.stop();
 				sidebar = null;
-				if (reloaded) notifyTui(ctx, "pi-panel: sidebar reloaded");
-				else notifyTui(ctx, "pi-panel: sidebar reloaded (tmux unavailable)", "warning");
-				return;
-			}
-			const state = [
-				`pi-panel: sidebar enabled=${cfg.sidebar.enabled} panes=${
-					hasAnySidebarPane() ? "yes" : "no"
-				} width=${cfg.sidebar.width}`,
-				"usage: /pi-panel [enable|disable|reload|toggle]",
-			].join("\n");
-			notifyTui(ctx, state, sub === "" ? "info" : "warning");
+				return { word: "reloaded", ok };
+			},
+			state: () => ({
+				enabled: cfg.sidebar.enabled,
+				panes: hasAnySidebarPane(),
+				width: cfg.sidebar.width,
+			}),
 		},
-	});
+	};
+	registerPanels(pi, [sidebarPanel]);
 }

@@ -15,15 +15,15 @@ Pi 的面板界面：tmux 侧边栏（面板生命周期、按 tmux server 唯�
                              │           │
                      ┌───────┘           └───────────────────────┐
                      ▼ import only                               ▼ import only
-   ┌──────────────────────────────────┐                 ┌─────────────────┐
-   │ pi-statusline  thin footer shell │                 │ pi-panel        │
-   │ ctx.ui.setFooter()               │                 │ sidebar + cards │
-   │ /statusline                      │                 │ /pi-panel       │
-   └──────────────────────────────────┘                 └─────────────────┘
+   ┌──────────────────────────────────┐                 ┌────────────────────┐
+   │ pi-statusline  thin footer shell │                 │ pi-panel           │
+   │ ctx.ui.setFooter()               │                 │ sidebar + cards    │
+   │ /statusline                      │                 │ /pi-status:sidebar │
+   └──────────────────────────────────┘                 └────────────────────┘
 pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
 ```
 
-文件：`index.ts`（扩展本体：配置、卡片发布者、`/pi-panel`）、`pane.ts`（`TmuxSidebar`：分离执行的 tmux 命令）、`sidebar.ts`（`renderSidebarLines`：卡片布局 + 点击命中区）、`sidebar-cli.ts`（在侧边栏面板内运行、并作为 `ensure-all` 守护进程的独立 CLI）。
+文件：`index.ts`（扩展本体：配置、卡片发布者、面板表 + `/pi-status:sidebar`）、`pane.ts`（`TmuxSidebar`：分离执行的 tmux 命令）、`sidebar.ts`（`renderSidebarLines`：卡片布局 + 点击命中区）、`sidebar-cli.ts`（在侧边栏面板内运行、并作为 `ensure-all` 守护进程的独立 CLI）。
 
 ## 卡片发布者
 
@@ -38,22 +38,24 @@ agent 这一侧把自己的 footer 行渲染成 pi-status 记录里的 `card: { 
 ## 侧边栏生命周期
 
 - `session_start`（TUI，且 `cfg.enabled` 与 `cfg.sidebar.enabled` 都为真）调用 `TmuxSidebar.ensureAll()`，它发出分离命令 `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'`。`<node>` 是绝对路径 `process.execPath`（tmux server 的 `PATH` 没有保证）。
-- `TmuxSidebar.create()` 在 `config.enabled` 为 false、缺少 `$TMUX` 或 `$TMUX_PANE`、或 `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'` 返回空时返回 `null`（侧边栏保持关闭）。由于 `sidebar.enabled: false` 正是通过这个检查关闭自动打开的，`/pi-panel` 命令会以 `{ ...cfg.sidebar, enabled: true }` 调用 `TmuxSidebar.create()`，因此自动打开关闭时 `enable`、`disable`、`reload`、`toggle` 仍然可用。
+- `TmuxSidebar.create()` 在 `config.enabled` 为 false、缺少 `$TMUX` 或 `$TMUX_PANE`、或 `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'` 返回空时返回 `null`（侧边栏保持关闭）。由于 `sidebar.enabled: false` 正是通过这个检查关闭自动打开的，`/pi-status:sidebar` 命令会以 `{ ...cfg.sidebar, enabled: true }` 调用 `TmuxSidebar.create()`，因此自动打开关闭时 `enable`、`disable`、`reload`、`toggle` 仍然可用。
 - 守护进程按 tmux server 唯一：它持有 `<store>/sidebar-ensure-all-<hash>.lock`（`$TMUX` 中 tmux server id 的 sha256 前 12 个十六进制字符；`TMUX` 未设置时用 `default`，内容是 pid，权限 0600）。第二个守护进程发现锁里是存活 pid 就静默退出 0；锁内容格式错误或 pid 已死则用原子替换更新；正常退出、SIGINT 与 SIGTERM 时都会删除锁。
 - tmux server 上每个窗口都会有侧边栏面板：守护进程总是以 `--all-windows` 运行，并在每个还没有 `@pi_sidebar=1` 面板的窗口创建一个左侧面板（`split-window -hbf -l <width> -d`）。面板被标记为 `@pi_sidebar=1`，运行 `node <abs sidebar-cli.ts> watch ...`。
 - `sidebar.allSessions` 只决定转发给面板的显示范围（`--all-sessions` 列出该 tmux server 上的所有 agent，`--session` 只列出面板所在 tmux session 内的 agent），从不影响守护进程针对哪些窗口。
 - `sidebar.exitWhenEmptySeconds`（默认 600，`0` 表示永不）作为 `--exit-when-empty` 转发：面板/守护进程在存储里连续这么多秒没有活跃记录后退出。
-- `session_shutdown`、`enabled: false` 或反激活都不会杀面板。只有 `/pi-panel disable`（或存在面板时的 `toggle`）或 `sidebar-cli.ts close-all` 会停止守护进程并杀掉 `@pi_sidebar=1` 面板。关掉某个面板是安全的：只要守护进程还活着，下一个 tick 就会重建它。
+- `session_shutdown`、`enabled: false` 或反激活都不会杀面板。只有 `/pi-status:sidebar disable`（或存在面板时的 `toggle`）或 `sidebar-cli.ts close-all` 会停止守护进程并杀掉 `@pi_sidebar=1` 面板。关掉某个面板是安全的：只要守护进程还活着，下一个 tick 就会重建它。
 
-## 命令 `/pi-panel`
+## 命令 `/pi-status:sidebar`
 
-`/pi-panel [enable|disable|reload|toggle]` 注册时带参数补全（`panelCompletions` 提供 `enable`、`disable`、`reload`、`toggle`）。只读取第一个词，会转小写（大小写不敏感），多余词忽略，每个动作都可重复执行。非 TUI 下警告 `pi-panel: unavailable outside the TUI` 且什么都不做（宿主完全没有 UI 时这条提示也不会发出）。
+面板命令都位于 `pi-status:` 命名空间下：扩展的面板表里每个面板条目都会注册 `/pi-status:<panel>`，因此以后新增的面板也是 `/pi-status:<panel>`（例如 `/pi-status:kanban`）。无论命令命名空间如何，扩展目录与配置文件仍沿用 `pi-panel` / `pi-panel.json` 的名字。
 
-- `enable` —— 运行时把 `sidebar.enabled` 设为 true 并确保侧边栏启动（提示 `pi-panel: sidebar enabled`；tmux 不可用时警告 `pi-panel: sidebar enabled (tmux unavailable)`，运行时开关仍会设置）。
-- `disable` —— 运行时把 `sidebar.enabled` 设为 false 并执行 `close-all`（向守护进程发 SIGTERM，并杀掉该 tmux server 上所有 `@pi_sidebar=1` 面板）；提示 `pi-panel: sidebar disabled`（tmux 不可用时带后缀 ` (tmux unavailable)`）。不会删除 store 记录。
-- `reload` —— 调用 `resetRenderConfigCache()` 并触发 `reload-all`，然后提示 `pi-panel: sidebar reloaded`（tmux 不可用时带后缀 ` (tmux unavailable)`）。从不改变 `sidebar.enabled`。
-- `toggle` —— 若 `hasAnyPane()` 为真（该 tmux server 上存在带 `@pi_sidebar=1` 标记的面板）则等同 `disable` 并提示 `pi-panel: sidebar off`，否则等同 `enable` 并提示 `pi-panel: sidebar on`；tmux 不可用时 `hasAnyPane()` 为 false，因此会走 enable 分支。
-- 不带参数 —— 以 info 级别发两行：`pi-panel: sidebar enabled=<bool> panes=<yes|no> width=<w>` 与 `usage: /pi-panel [enable|disable|reload|toggle]`；参数无法识别时以 warning 级别发同样的两行。
+`/pi-status:sidebar [enable|disable|reload|toggle]` 注册时带参数补全（`panelCompletions` 提供 `enable`、`disable`、`reload`、`toggle`）。只读取第一个词，会转小写（大小写不敏感），多余词忽略，每个动作都可重复执行。非 TUI 下警告 `pi-status:sidebar: unavailable outside the TUI` 且什么都不做（宿主完全没有 UI 时这条提示也不会发出）。
+
+- `enable` —— 运行时把 `sidebar.enabled` 设为 true 并确保侧边栏启动（提示 `pi-status:sidebar: enabled`；tmux 不可用时警告 `pi-status:sidebar: enabled (tmux unavailable)`，运行时开关仍会设置）。
+- `disable` —— 运行时把 `sidebar.enabled` 设为 false 并执行 `close-all`（向守护进程发 SIGTERM，并杀掉该 tmux server 上所有 `@pi_sidebar=1` 面板）；提示 `pi-status:sidebar: disabled`（tmux 不可用时带后缀 ` (tmux unavailable)`）。不会删除 store 记录。
+- `reload` —— 调用 `resetRenderConfigCache()` 并触发 `reload-all`，然后提示 `pi-status:sidebar: reloaded`（tmux 不可用时带后缀 ` (tmux unavailable)`）。从不改变 `sidebar.enabled`。
+- `toggle` —— 若 `hasAnyPane()` 为真（该 tmux server 上存在带 `@pi_sidebar=1` 标记的面板）则等同 `disable` 并提示 `pi-status:sidebar: off`，否则等同 `enable` 并提示 `pi-status:sidebar: on`；tmux 不可用时 `hasAnyPane()` 为 false，因此会走 enable 分支。
+- 不带参数 —— 以 info 级别发两行：`pi-status:sidebar: enabled=<bool> panes=<yes|no> width=<w>` 与 `usage: /pi-status:sidebar [enable|disable|reload|toggle]`；参数无法识别时以 warning 级别发同样的两行。
 
 `enable`/`disable` 只改运行时开关，从不写回配置文件。这些命令都经过 `tmux run-shell -b`，所以面板与守护进程会在下一个守护进程 tick（约 1 秒）才变化，而不是在命令处理器内同步完成。
 
@@ -171,5 +173,5 @@ Usage:
 
 - 这里的一切都由 TUI 驱动：非 TUI 会话（`hasUI=false` 或 `mode !== "tui"`）不发布任何内容、不触碰存储，也不执行任何 tmux 命令。
 - 卡片内容跟随 `~/.pi/agent/pi-status.json` 里 pi-status 的 `render` 配置。
-- 改完配置或代码后执行 `/pi-panel reload`（重置渲染配置缓存并重启面板）或 `/reload`。
+- 改完配置或代码后执行 `/pi-status:sidebar reload`（重置渲染配置缓存并重启面板）或 `/reload`。
 - tmux 用户：点击需要 `set -g mouse on`，焦点状态需要 `set -g focus-events on`。
