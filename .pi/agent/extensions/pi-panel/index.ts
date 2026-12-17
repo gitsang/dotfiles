@@ -29,7 +29,7 @@ import {
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
+import { renderLines, resetRenderConfigCache, subscribeRenderInvalidation } from "../pi-status/render.ts";
 import {
 	STATUS_UPDATE_CHANNEL,
 	StatusStore,
@@ -321,6 +321,7 @@ export default function (pi: ExtensionAPI): void {
 	let store: StatusStore | null = null;
 	let sidebar: TmuxSidebar | null = null;
 	let cardTimer: ReturnType<typeof setInterval> | undefined;
+	let unsubRender: (() => void) | null = null;
 
 	function publishCardNow(): void {
 		if (!active || !store || !activeCtx) return;
@@ -428,6 +429,10 @@ export default function (pi: ExtensionAPI): void {
 		publishCardNow();
 		cardTimer = setInterval(() => publishCardNow(), CARD_RENDER_INTERVAL_MS);
 		cardTimer.unref?.();
+		// Animated valueMap frames (pi-status's frame ticker) and state/timing
+		// invalidations repaint the card immediately instead of waiting for the
+		// 1 s card timer; sameCard() keeps identical snapshots from being written.
+		unsubRender = subscribeRenderInvalidation(() => publishCardNow());
 		if (cfg.sidebar.enabled) ensureSidebarAll();
 	}
 
@@ -436,6 +441,12 @@ export default function (pi: ExtensionAPI): void {
 		if (cardTimer !== undefined) {
 			clearInterval(cardTimer);
 			cardTimer = undefined;
+		}
+		if (unsubRender !== null) {
+			try {
+				unsubRender();
+			} catch { /* ignore */ }
+			unsubRender = null;
 		}
 		store?.close();
 		store = null;

@@ -23,8 +23,6 @@ export interface SidebarRenderResult {
 	scrollOffset: number;
 	/** largest allowed scrollOffset; 0 when everything fits */
 	maxScrollOffset: number;
-	/** true when a spinner is drawn (a gen record or a running/queued subagent is visible) */
-	animating: boolean;
 }
 
 export interface SidebarRenderOptions {
@@ -76,17 +74,6 @@ const COLOR_SUBAGENT_TYPE = fg(224, 175, 104);
 
 const STATE_PRIORITY: Record<State, number> = { gen: 0, done: 1, idle: 2 };
 
-/** Braille spinner shown for running status in the sidebar (never in the card/statusline). */
-export const SPINNER_FRAMES = ["⠦", "⠧", "⠇", "⠏", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠤"] as const;
-/** Milliseconds each spinner frame stays on screen. */
-export const SPINNER_INTERVAL_MS = 100;
-
-/** Spinner frame for `now`: deterministic, so a redraw at a new `now` advances it. */
-export function spinnerGlyph(now: number): string {
-	const ms = Number.isFinite(now) ? Math.floor(now / SPINNER_INTERVAL_MS) : 0;
-	const index = ((ms % SPINNER_FRAMES.length) + SPINNER_FRAMES.length) % SPINNER_FRAMES.length;
-	return SPINNER_FRAMES[index] ?? SPINNER_FRAMES[0];
-}
 
 const UNKNOWN_SUBAGENT_GLYPH = "·";
 const SUBAGENT_GLYPH = new Map<string, string>([
@@ -433,7 +420,6 @@ function toggleHeaderContent(
 	collapsed: boolean,
 	contentWidth: number,
 	color: boolean,
-	now: number,
 ): string {
 	const subagents = Array.isArray(record.subagents) ? record.subagents : [];
 	let running = 0;
@@ -442,7 +428,7 @@ function toggleHeaderContent(
 	}
 	const raw =
 		running > 0
-			? `Subagents · ${subagents.length} · ${spinnerGlyph(now)} ${running} running`
+			? `Subagents · ${subagents.length} · ${running} running`
 			: `Subagents · ${subagents.length}`;
 	const left = colorize(color, COLOR_COMMENT, raw);
 	const marker = colorize(color, COLOR_MARKER, collapsed ? "▸" : "▾");
@@ -456,7 +442,7 @@ function subagentRowContent(subagent: SubagentSnapshot, now: number, color: bool
 	const type = subagent.type ?? "";
 	const collapsedDescription = oneLine(subagent.description ?? "");
 	const description = collapsedDescription.length > 0 ? collapsedDescription : type;
-	const glyph = subagent.status === "running" ? spinnerGlyph(now) : subagentGlyph(subagent.status);
+	const glyph = subagentGlyph(subagent.status);
 	const duration = subagentDuration(subagent, now);
 	const tokens =
 		typeof subagent.tokens === "number" && Number.isFinite(subagent.tokens)
@@ -508,7 +494,7 @@ function cardRows(
 		: [];
 	if (subagents.length > 0) {
 		pushRow(frameLine(width, "separator", color, focused), jumpHit);
-		const toggle = toggleHeaderContent(record, collapsed, width - CARD_CHROME, color, now);
+		const toggle = toggleHeaderContent(record, collapsed, width - CARD_CHROME, color);
 		pushRow(cardContentLine(toggle, width), { kind: "toggle", record });
 		if (!collapsed) {
 			const shown = subagents.slice(0, maxSubagents);
@@ -573,7 +559,6 @@ export function renderSidebarLines(
 	}
 
 	const rows: EmittedRow[] = [];
-	let animating = false;
 	if (kept.length === 0) {
 		rows.push({ text: "Pi agents · 0" });
 		rows.push({ text: "" });
@@ -583,14 +568,6 @@ export function renderSidebarLines(
 		const groups = new Map<string, ProcessStatusRecord[]>();
 		for (const record of kept) {
 			if (record.state === "gen") genCount += 1;
-			if (
-				Array.isArray(record.subagents) &&
-				record.subagents.some(
-					(subagent) => subagent.status === "running" || subagent.status === "queued",
-				)
-			) {
-				animating = true;
-			}
 			const key = projectGroupName(record);
 			const existing = groups.get(key);
 			if (existing !== undefined) {
@@ -600,10 +577,9 @@ export function renderSidebarLines(
 			}
 		}
 
-		if (genCount > 0) animating = true;
 		const header =
 			genCount > 0
-				? `Pi agents · ${kept.length} · ${spinnerGlyph(now)} ${genCount} running`
+				? `Pi agents · ${kept.length} · ${genCount} running`
 				: `Pi agents · ${kept.length}`;
 		rows.push({ text: header });
 		rows.push({ text: "" });
@@ -666,7 +642,7 @@ export function renderSidebarLines(
 		hits.push(hit);
 	}
 	hits.sort((a, b) => a.row - b.row);
-	return { lines, hits, totalRows, scrollOffset, maxScrollOffset, animating };
+	return { lines, hits, totalRows, scrollOffset, maxScrollOffset };
 }
 
 export function renderSidebar(

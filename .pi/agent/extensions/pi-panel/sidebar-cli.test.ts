@@ -2240,47 +2240,6 @@ test("watch loop re-resolves the pane height on SIGWINCH", { timeout: 5000 }, as
 	});
 });
 
-test("watch loop animates the running spinner without data ticks or tmux calls", { timeout: 5000 }, async () => {
-	await withTempStore(async (dir) => {
-		const store = join(dir, "store");
-		writeRecord(store, liveRecord({
-			pid: process.pid,
-			sessionId: "spin-a",
-			state: "gen",
-			cwd: "/work/proj",
-			card: { width: 30, lines: ["spinning"] },
-		}));
-		const stdin = fakeStdin();
-		const out = capture();
-		const promise = main(["watch", "--store", store, "--no-color", "--no-mouse", "--cols", "40", "--interval-ms", "60000"], {
-			env: {},
-			run: refuseTmux,
-			stdin: stdin.stdin,
-			stdout: out.stream,
-			stderr: capture().stream,
-		});
-		try {
-			await waitFor(() => frameBodies(out.text()).length >= 3, 3000);
-			const headers = frameBodies(out.text()).map((body) => outputLines(body)[0] ?? "");
-			for (const header of headers) {
-				assert.match(header, /^Pi agents · 1 · . 1 running$/);
-			}
-			const glyphs = new Set(headers.map((header) => header.split(" · ")[2]?.split(" ")[0] ?? ""));
-			assert.ok(glyphs.size >= 2, `spinner must advance across frames: ${JSON.stringify([...glyphs])}`);
-			for (const glyph of glyphs) assert.ok("⠦⠧⠇⠏⠋⠙⠹⠸⠼⠴⠤".includes(glyph), `unexpected spinner glyph ${glyph}`);
-			// the card content (statusline render) is not animated
-			const bodies = frameBodies(out.text());
-			const contentOf = (body: string): string | undefined => outputLines(body).find((line) => line.includes("spinning"));
-			assert.equal(contentOf(bodies[0] ?? ""), contentOf(bodies[bodies.length - 1] ?? ""));
-			process.emit("SIGINT");
-			assert.equal(await promise, 0);
-		} finally {
-			process.emit("SIGINT");
-			await promise.catch(() => 0);
-		}
-	});
-});
-
 test("watch loop toggle click collapses and expands subagents without jumping", { timeout: 5000 }, async () => {
 	const record = liveRecord({
 		title: "toggle target",
@@ -2362,7 +2321,6 @@ test(
 	{ skip: !hooksAvailable, timeout: 5000 },
 	async () => {
 		const mockSource = [
-			"export const SPINNER_INTERVAL_MS = 100;",
 			"export function renderSidebarLines() {",
 			"\treturn {",
 			"\t\tlines: [\"row zero\", \"row one\", \"row two\"],",
@@ -2503,7 +2461,6 @@ test(
 	{ skip: !hooksAvailable, timeout: 5000 },
 	async () => {
 		const mockSource = [
-			"export const SPINNER_INTERVAL_MS = 100;",
 			"export function renderSidebarLines() {",
 			"\treturn {",
 			"\t\tlines: [\"row zero\", \"row one\", \"row two\"],",

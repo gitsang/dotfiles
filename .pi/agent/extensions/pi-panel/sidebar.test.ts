@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatDuration, formatTokens, renderSidebar, renderSidebarLines, charWidth, visibleWidth, spinnerGlyph, SPINNER_FRAMES, SPINNER_INTERVAL_MS } from "./sidebar.ts";
+import { formatDuration, formatTokens, renderSidebar, renderSidebarLines, charWidth, visibleWidth } from "./sidebar.ts";
 import type { SidebarHit, SidebarRenderOptions } from "./sidebar.ts";
 import type {
 	AgentUsage,
@@ -13,7 +13,6 @@ import type {
 } from "../pi-status/store.ts";
 
 const NOW = 1_700_000_000_000;
-const SPIN = spinnerGlyph(NOW);
 
 const TMUX: TmuxLocation = {
 	serverId: "/tmp/tmux-1000/default,1",
@@ -404,11 +403,11 @@ test("header counts records and gen agents; line 1 is blank; header stays uncolo
 		makeRecord({ pid: 4, sessionId: "d", state: "gen", updatedAt: NOW - 1000 }),
 	];
 	const plain = renderSidebarLines(mixed, { now: NOW });
-	assert.equal(plain.lines[0], `Pi agents · 4 · ${SPIN} 2 running`);
+	assert.equal(plain.lines[0], "Pi agents · 4 · 2 running");
 	assert.equal(plain.lines[1], "");
 
 	const colored = renderSidebarLines(mixed, { now: NOW, color: true });
-	assert.equal(colored.lines[0], `Pi agents · 4 · ${SPIN} 2 running`);
+	assert.equal(colored.lines[0], "Pi agents · 4 · 2 running");
 	assert.equal(colored.lines[1], "");
 });
 
@@ -419,7 +418,7 @@ test("header counts records and gen agents; line 1 is blank; header stays uncolo
 test("golden plain card renders statusline lines inside a bordered card", () => {
 	const result = renderSidebarLines([statuslineRecord()], { now: NOW, width: 44 });
 	assert.deepEqual(result.lines, [
-		`Pi agents · 1 · ${SPIN} 1 running`,
+		"Pi agents · 1 · 1 running",
 		"",
 		"▌ moore",
 		frame("top", 44),
@@ -688,7 +687,7 @@ test("color:false strips statusline ANSI and matches the colored visible text", 
 test("golden plain placeholder card renders exactly one content line", () => {
 	const result = renderSidebarLines([fullRecord({ subagents: undefined, card: undefined })], { now: NOW });
 	assert.deepEqual(result.lines, [
-		`Pi agents · 1 · ${SPIN} 1 running`,
+		"Pi agents · 1 · 1 running",
 		"",
 		"▌ repo",
 		frame("top"),
@@ -700,7 +699,7 @@ test("golden plain placeholder card renders exactly one content line", () => {
 test("golden colored placeholder card uses comment gray for the placeholder", () => {
 	const result = renderSidebarLines([fullRecord({ subagents: undefined, card: undefined })], { now: NOW, color: true });
 	assert.deepEqual(result.lines, [
-		`Pi agents · 1 · ${SPIN} 1 running`,
+		"Pi agents · 1 · 1 running",
 		"",
 		`${PROJECT}▌ repo${RESET}`,
 		`${COMMENT}${frame("top")}${RESET}`,
@@ -735,15 +734,15 @@ test("agent label precedence is branch -> worktree name -> project name -> -", (
 test("golden plain expanded subagent section", () => {
 	const result = renderSidebarLines([fullRecord()], { now: NOW });
 	assert.deepEqual(result.lines, [
-		`Pi agents · 1 · ${SPIN} 1 running`,
+		"Pi agents · 1 · 1 running",
 		"",
 		"▌ repo",
 		frame("top"),
 		cardContent("  o11y work"),
 		cardContent("~/container/aigw plain"),
 		frame("sep"),
-		cardContent(toggleContent(`Subagents · 2 · ${SPIN} 1 running`, "▾")),
-		cardContent(`- ${SPIN} explore scan sidebar.ts · 12.3k tok · 20s`),
+		cardContent(toggleContent("Subagents · 2 · 1 running", "▾")),
+		cardContent("- ● explore scan sidebar.ts · 12.3k tok · 20s"),
 		cardContent("- ✓ general done task · 1h2m"),
 		frame("bottom"),
 	]);
@@ -751,17 +750,17 @@ test("golden plain expanded subagent section", () => {
 
 test("golden colored expanded subagent section", () => {
 	const result = renderSidebarLines([fullRecord()], { now: NOW, color: true });
-	const gap = " ".repeat(80 - 4 - `Subagents · 2 · ${SPIN} 1 running`.length - 1);
+	const gap = " ".repeat(80 - 4 - "Subagents · 2 · 1 running".length - 1);
 	assert.deepEqual(result.lines, [
-		`Pi agents · 1 · ${SPIN} 1 running`,
+		"Pi agents · 1 · 1 running",
 		"",
 		`${PROJECT}▌ repo${RESET}`,
 		`${COMMENT}${frame("top")}${RESET}`,
 		cardContent(`${GEN}  o11y work${RESET}`),
 		cardContent(`${LABEL}~/container/aigw${RESET} plain`),
 		`${COMMENT}${frame("sep")}${RESET}`,
-		cardContent(`${COMMENT}Subagents · 2 · ${SPIN} 1 running${RESET}${gap}${MARKER}▾${RESET}`),
-		cardContent(`${COMMENT}- ${RESET}${GEN}${SPIN}${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}scan sidebar.ts${RESET}${TOKENS} · 12.3k tok${RESET}${COMMENT} · 20s${RESET}`),
+		cardContent(`${COMMENT}Subagents · 2 · 1 running${RESET}${gap}${MARKER}▾${RESET}`),
+		cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}scan sidebar.ts${RESET}${TOKENS} · 12.3k tok${RESET}${COMMENT} · 20s${RESET}`),
 		cardContent(`${COMMENT}- ${RESET}${DONE}✓${RESET} ${SUB_TYPE}general${RESET} ${TITLE}done task${RESET}${COMMENT} · 1h2m${RESET}`),
 		`${COMMENT}${frame("bottom")}${RESET}`,
 	]);
@@ -806,9 +805,9 @@ test("toggle header counts all subagents and queued|running only", () => {
 		return stripAnsi(toggle).slice(2, -2).trimEnd().replace(/\s+[▾▸]$/, "");
 	};
 	assert.equal(make(["completed", "steered", "error"]), "Subagents · 3");
-	assert.equal(make(["running", "queued", "completed", "steered"]), `Subagents · 4 · ${SPIN} 2 running`);
-	assert.equal(make(["running"]), `Subagents · 1 · ${SPIN} 1 running`);
-	assert.equal(make(["queued"]), `Subagents · 1 · ${SPIN} 1 running`);
+	assert.equal(make(["running", "queued", "completed", "steered"]), "Subagents · 4 · 2 running");
+	assert.equal(make(["running"]), "Subagents · 1 · 1 running");
+	assert.equal(make(["queued"]), "Subagents · 1 · 1 running");
 });
 
 test("toggle header right-aligns the marker at column W-3", () => {
@@ -821,7 +820,7 @@ test("toggle header right-aligns the marker at column W-3", () => {
 			assert.equal(stripAnsi(line).indexOf("▾"), width - 3, `width ${width} color ${color}`);
 			if (color) {
 				assert.ok(line.includes(`${MARKER}▾${RESET}`));
-				assert.ok(line.includes(`${COMMENT}Subagents · 2 · ${SPIN} 1 running${RESET}`));
+				assert.ok(line.includes(`${COMMENT}Subagents · 2 · 1 running${RESET}`));
 			}
 		}
 	}
@@ -841,7 +840,7 @@ test("collapsed hides subagent rows and overflow, shows ▸, and keeps the toggl
 	assert.ok(!bySet.lines.join("\n").includes("more"));
 	assert.ok(!bySet.lines.join("\n").includes("explore"));
 	assert.deepEqual(bySet.lines, [
-		`Pi agents · 1 · ${SPIN} 1 running`,
+		"Pi agents · 1 · 1 running",
 		"",
 		"▌ repo",
 		frame("top"),
@@ -873,7 +872,7 @@ test("expanded is the default and collapsed keys other agents opt-in per agent",
 		"  o11y work",
 		"~/container/aigw plain",
 		"<border>",
-		toggleContent(`Subagents · 2 · ${SPIN} 1 running`, "▸"),
+		toggleContent("Subagents · 2 · 1 running", "▸"),
 		"<border>",
 	]);
 	assert.deepEqual(cards[1], [
@@ -881,8 +880,8 @@ test("expanded is the default and collapsed keys other agents opt-in per agent",
 		"  o11y work",
 		"~/container/aigw plain",
 		"<border>",
-		toggleContent(`Subagents · 2 · ${SPIN} 1 running`, "▾"),
-		`- ${SPIN} explore scan sidebar.ts · 12.3k tok · 20s`,
+		toggleContent("Subagents · 2 · 1 running", "▾"),
+		"- ● explore scan sidebar.ts · 12.3k tok · 20s",
 		"- ✓ general done task · 1h2m",
 		"<border>",
 	]);
@@ -890,7 +889,7 @@ test("expanded is the default and collapsed keys other agents opt-in per agent",
 
 test("subagent glyphs cover every known status and unknown falls back to ·", () => {
 	const cases: Array<[string, string]> = [
-		["running", SPIN],
+		["running", "●"],
 		["queued", "○"],
 		["completed", "✓"],
 		["steered", "»"],
@@ -984,7 +983,7 @@ test("subagent duration uses now-startedAt for running/queued and durationMs oth
 
 function subagentGlyphFor(status: string): string {
 	const glyphs: Record<string, string> = {
-		running: SPIN,
+		running: "●",
 		queued: "○",
 		completed: "✓",
 		steered: "»",
@@ -1711,7 +1710,7 @@ test("every line fits the requested width for 12, 20, 40, and 80 columns in both
 test("golden plain clipping at width 20 (header, project, card content, toggle, subagents)", () => {
 	const record = fullRecord();
 	assert.deepEqual(renderSidebarLines([record], { now: NOW, width: 20 }).lines, [
-		`Pi agents · 1 · ${SPIN} 1…`,
+		"Pi agents · 1 · 1 r…",
 		"",
 		"▌ repo",
 		"╭──────────────────╮",
@@ -1719,7 +1718,7 @@ test("golden plain clipping at width 20 (header, project, card content, toggle, 
 		"│ ~/container/aig… │",
 		"├──────────────────┤",
 		"│ Subagents · 2 ·… │",
-		`│ - ${SPIN} explore sca… │`,
+		"│ - ● explore sca… │",
 		"│ - ✓ general don… │",
 		"╰──────────────────╯",
 	]);
@@ -1745,7 +1744,7 @@ test("colored clipping keeps valid SGR and terminates clipped lines with …\\x1
 	assert.equal(lines[7], `│ ${COMMENT}Subagents · 2 ·…${RESET} │`);
 	assert.equal(
 		lines[8],
-		`│ ${COMMENT}- ${RESET}${GEN}${SPIN}${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}sca…${RESET} │`,
+		`│ ${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}sca…${RESET} │`,
 	);
 	assert.equal(cellWidth(lines[8]), 20);
 });
@@ -2429,55 +2428,8 @@ test("unfocused card frame is comment gray; focused card frame uses the blue acc
 });
 
 // ---------------------------------------------------------------------------
-// 17. animated running spinner, card spacing, viewport scrolling
+// 17. card spacing, viewport scrolling
 // ---------------------------------------------------------------------------
-
-test("sidebar running status uses a time-advancing braille spinner; card content is untouched", () => {
-	const record = fullRecord({ card: makeCard(["running statusline stays still"]) });
-	const early = renderSidebarLines([record], { now: NOW });
-	const late = renderSidebarLines([record], { now: NOW + SPINNER_INTERVAL_MS });
-	assert.notEqual(spinnerGlyph(NOW), spinnerGlyph(NOW + SPINNER_INTERVAL_MS));
-	assert.equal(early.lines[0], `Pi agents · 1 · ${spinnerGlyph(NOW)} 1 running`);
-	assert.equal(late.lines[0], `Pi agents · 1 · ${spinnerGlyph(NOW + SPINNER_INTERVAL_MS)} 1 running`);
-	assert.ok(
-		early.lines.some((line) => stripAnsi(line).includes(`Subagents · 2 · ${spinnerGlyph(NOW)} 1 running`)),
-	);
-	assert.ok(
-		late.lines.some((line) =>
-			stripAnsi(line).includes(`Subagents · 2 · ${spinnerGlyph(NOW + SPINNER_INTERVAL_MS)} 1 running`),
-		),
-	);
-	const runningEarly = early.lines.find((line) => stripAnsi(line).includes("explore scan"));
-	const runningLate = late.lines.find((line) => stripAnsi(line).includes("explore scan"));
-	assert.ok(runningEarly !== undefined && runningLate !== undefined);
-	assert.ok(stripAnsi(runningEarly).includes(`- ${spinnerGlyph(NOW)} explore`));
-	assert.ok(stripAnsi(runningLate).includes(`- ${spinnerGlyph(NOW + SPINNER_INTERVAL_MS)} explore`));
-	// completed rows do not animate
-	const doneEarly = early.lines.find((line) => stripAnsi(line).includes("done task"));
-	const doneLate = late.lines.find((line) => stripAnsi(line).includes("done task"));
-	assert.ok(doneEarly !== undefined && doneLate !== undefined);
-	assert.equal(doneEarly, doneLate);
-	// card content (statusline render) is byte-identical across spinner frames
-	const cardEarly = early.lines.find((line) => stripAnsi(line).includes("running statusline"));
-	assert.ok(cardEarly !== undefined);
-	assert.equal(cardEarly, late.lines.find((line) => stripAnsi(line).includes("running statusline")));
-});
-
-test("spinnerGlyph cycles SPINNER_FRAMES deterministically and handles odd now values", () => {
-	assert.equal(SPINNER_FRAMES.length, 11);
-	assert.equal(spinnerGlyph(0), SPINNER_FRAMES[0]);
-	assert.equal(spinnerGlyph(SPINNER_INTERVAL_MS * SPINNER_FRAMES.length), SPINNER_FRAMES[0]);
-	assert.equal(spinnerGlyph(Number.NaN), SPINNER_FRAMES[0]);
-	assert.equal(spinnerGlyph(Number.POSITIVE_INFINITY), SPINNER_FRAMES[0]);
-	assert.equal(spinnerGlyph(-SPINNER_INTERVAL_MS), SPINNER_FRAMES[SPINNER_FRAMES.length - 1]);
-	const idle = renderSidebarLines(
-		[makeRecord({ pid: 1, sessionId: "idle", state: "idle", card: makeCard(["x"]) })],
-		{ now: NOW },
-	);
-	assert.equal(idle.lines[0], "Pi agents · 1");
-	assert.equal(idle.animating, false);
-	assert.equal(renderSidebarLines([fullRecord()], { now: NOW }).animating, true);
-});
 
 test("consecutive cards in one project are stacked without blank lines", () => {
 	const a = makeRecord({
@@ -2560,7 +2512,6 @@ test("rows clips the render to a viewport and scrollOffset windows rows with rel
 test("empty store and tiny viewports clip the empty layout without errors", () => {
 	const full = renderSidebarLines([], { now: NOW });
 	assert.equal(full.totalRows, 3);
-	assert.equal(full.animating, false);
 	const one = renderSidebarLines([], { now: NOW, rows: 1 });
 	assert.deepEqual(one.lines, ["Pi agents · 0"]);
 	assert.equal(one.maxScrollOffset, 2);

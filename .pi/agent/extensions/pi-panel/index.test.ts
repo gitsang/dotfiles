@@ -336,6 +336,7 @@ interface SavedEnv {
 	TMUX: string | undefined;
 	TMUX_PANE: string | undefined;
 	PI_PANEL_TEST_AGENT_DIR: string | undefined;
+	PI_STATUS_TEST_EXT_CONFIG: string | undefined;
 	PATH: string | undefined;
 	FAKE_TMUX_LOG: string | undefined;
 	FAKE_TMUX_PANES: string | undefined;
@@ -346,6 +347,7 @@ function saveEnv(): SavedEnv {
 		TMUX: process.env.TMUX,
 		TMUX_PANE: process.env.TMUX_PANE,
 		PI_PANEL_TEST_AGENT_DIR: process.env.PI_PANEL_TEST_AGENT_DIR,
+		PI_STATUS_TEST_EXT_CONFIG: process.env.PI_STATUS_TEST_EXT_CONFIG,
 		PATH: process.env.PATH,
 		FAKE_TMUX_LOG: process.env.FAKE_TMUX_LOG,
 		FAKE_TMUX_PANES: process.env.FAKE_TMUX_PANES,
@@ -359,6 +361,7 @@ function restoreEnv(saved: SavedEnv): void {
 			"TMUX",
 			"TMUX_PANE",
 			"PI_PANEL_TEST_AGENT_DIR",
+			"PI_STATUS_TEST_EXT_CONFIG",
 			"PATH",
 			"FAKE_TMUX_LOG",
 			"FAKE_TMUX_PANES",
@@ -388,6 +391,9 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	const root = mkdtempSync(join(tmpdir(), "pi-panel-"));
 	const agentDir = join(root, "agent");
 	const storeDir = join(root, "store");
+	// Keep the shipped pi-status/config.json render section (the extension layer,
+	// which overrides the global layer's `lines` wholesale) out of these tests.
+	process.env.PI_STATUS_TEST_EXT_CONFIG = join(root, "no-extension-config.json");
 	writeGlobalConfig(agentDir, { store: { directory: storeDir } });
 	const shutdowns: Array<() => void> = [];
 	t.after(() => {
@@ -867,6 +873,46 @@ test("card timer dedupes identical snapshots and republishes changed renders", {
 	await delay(1200);
 	const cardB = readRecord(harness.storeDir)?.card as CardSnapshot;
 	assert.ok(cardB.lines.join("").includes("MARKER-BB"), cardB.lines.join(""));
+});
+
+test("card publisher republishes animated valueMap frames before the 1 s card timer", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	mkdirSync(harness.agentDir, { recursive: true });
+	writeFileSync(
+		join(harness.agentDir, "pi-status.json"),
+		`${JSON.stringify({
+			render: {
+				modules: { spin: { source: "state", valueMap: { gen: ["0", "1", "2", "3", "4", "5", "6", "7"] } } },
+				lines: [{ full: ["spin"] }],
+			},
+		})}\n`,
+		"utf8",
+	);
+	const render = await import("../pi-status/render.ts");
+	render.resetRenderConfigCache();
+	render.setRenderState("gen");
+	const pi = createFakePi();
+	getExtension()(pi);
+	publishRecord(harness.storeDir, "sess-animated");
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-animated" });
+	harness.shutdown(pi, ctx);
+	try {
+		startSession(pi, ctx, harness.agentDir);
+		const first = (readRecord(harness.storeDir)?.card as CardSnapshot).lines[0];
+		assert.ok(first !== undefined);
+		const deadline = Date.now() + 600;
+		let changed = false;
+		while (Date.now() < deadline && !changed) {
+			await delay(40);
+			const now = (readRecord(harness.storeDir)?.card as CardSnapshot).lines[0];
+			changed = now !== first;
+		}
+		assert.equal(changed, true, "card must repaint as the valueMap frame advances");
+	} finally {
+		pi.emitLifecycle("session_shutdown", {}, ctx);
+		render.setRenderState("idle");
+		render.resetRenderConfigCache();
+	}
 });
 
 test("session_shutdown clears the timer and leaves record, card and panes intact", { skip: noHooks }, async (t) => {

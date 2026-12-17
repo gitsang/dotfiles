@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { renderSidebarLines, SPINNER_INTERVAL_MS } from "./sidebar.ts";
+import { renderSidebarLines } from "./sidebar.ts";
 import type { SidebarHit } from "./sidebar.ts";
 import { StatusStore, defaultStatusStoreDirectory, isProcessAlive } from "../pi-status/store.ts";
 import type { ProcessStatusRecord } from "../pi-status/store.ts";
@@ -873,7 +873,6 @@ interface RenderedFrame {
 	hits: SidebarHit[];
 	scrollOffset: number;
 	maxScrollOffset: number;
-	animating: boolean;
 }
 
 interface MouseInputState {
@@ -1084,7 +1083,6 @@ function runWatch(
 			hits: result.hits,
 			scrollOffset: result.scrollOffset ?? 0,
 			maxScrollOffset: result.maxScrollOffset ?? 0,
-			animating: result.animating ?? false,
 		};
 	};
 	if (options.once) {
@@ -1187,10 +1185,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 	let hostPaneId: string | undefined;
 	let scrollOffset = 0;
 	let maxScrollOffset = 0;
-	let animating = false;
-	let lastSpinnerFrame = -1;
 	const mouseState: MouseInputState = { buffer: "" };
-	const spinnerFrame = (t: number): number => Math.floor(t / SPINNER_INTERVAL_MS);
 
 	const sleep = (ms: number): Promise<void> =>
 		new Promise((resolveSleep) => {
@@ -1221,8 +1216,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 	};
 
 	// `refresh` re-reads the store and re-resolves the focused pane (data tick,
-	// store change, resize); animation / scroll / toggle frames reuse the cached
-	// records so a 10 fps spinner never shells out to tmux.
+	// store change, resize); scroll / toggle frames reuse the cached records.
 	const drawFrame = (t: number, refresh: boolean): ProcessStatusRecord[] => {
 		if (refresh) {
 			cachedRecords = reader.read();
@@ -1234,8 +1228,6 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		writeStream(stdout, `\x1b[H\x1b[2J${frame.text}`);
 		lastHits = frame.hits;
 		lastDrawAt = t;
-		lastSpinnerFrame = spinnerFrame(t);
-		animating = frame.animating;
 		if (refresh) needsDraw = false;
 		return cachedRecords;
 	};
@@ -1355,11 +1347,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 				needsDraw = true;
 				nextTick = t + intervalMs;
 			}
-			const wantsAnimate = animating && spinnerFrame(t) !== lastSpinnerFrame;
-			if (
-				(needsDraw || wantsAnimate) &&
-				(lastDrawAt === null || t - lastDrawAt >= MIN_DRAW_GAP_MS)
-			) {
+			if (needsDraw && (lastDrawAt === null || t - lastDrawAt >= MIN_DRAW_GAP_MS)) {
 				const refresh = needsDraw;
 				const records = drawFrame(t, refresh);
 				if (refresh) {
@@ -1379,11 +1367,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 			if (stop) break;
 			const current = now();
 			let waitMs = Math.max(0, nextTick - current);
-			if (animating) {
-				const nextFrameAt = (spinnerFrame(current) + 1) * SPINNER_INTERVAL_MS;
-				waitMs = Math.min(waitMs, Math.max(0, nextFrameAt - current));
-			}
-			if (needsDraw || (animating && spinnerFrame(current) !== lastSpinnerFrame)) {
+			if (needsDraw) {
 				const throttleRemaining =
 					lastDrawAt === null
 						? 0
