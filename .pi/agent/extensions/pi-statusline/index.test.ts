@@ -340,6 +340,7 @@ function createFakeCtx(options: FakeCtxOptions = {}): FakeCtxHandle {
 // ─── per-test temp harness ───────────────────────────────────────────────────
 interface SavedEnv {
 	PI_STATUSLINE_TEST_AGENT_DIR: string | undefined;
+	PI_STATUS_TEST_EXT_CONFIG: string | undefined;
 }
 
 function writeJsonFile(path: string, value: unknown): void {
@@ -389,6 +390,7 @@ interface Harness {
 function createHarness(t: { after(fn: () => void): void }): Harness {
 	const saved: SavedEnv = {
 		PI_STATUSLINE_TEST_AGENT_DIR: process.env.PI_STATUSLINE_TEST_AGENT_DIR,
+		PI_STATUS_TEST_EXT_CONFIG: process.env.PI_STATUS_TEST_EXT_CONFIG,
 	};
 	const root = mkdtempSync(join(tmpdir(), "pi-statusline-shell-"));
 	const agentDir = join(root, "agent");
@@ -396,6 +398,9 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	mkdirSync(agentDir, { recursive: true });
 	mkdirSync(cwd, { recursive: true });
 	process.env.PI_STATUSLINE_TEST_AGENT_DIR = agentDir;
+	// Keep the shipped pi-status/config.json render section (the extension layer,
+	// which overrides the global layer's `lines` wholesale) out of these tests.
+	process.env.PI_STATUS_TEST_EXT_CONFIG = join(root, "no-extension-config.json");
 	const pi = createFakePi();
 	getExtension()(pi);
 	const handles: FakeCtxHandle[] = [];
@@ -433,6 +438,11 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 			delete process.env.PI_STATUSLINE_TEST_AGENT_DIR;
 		} else {
 			process.env.PI_STATUSLINE_TEST_AGENT_DIR = saved.PI_STATUSLINE_TEST_AGENT_DIR;
+		}
+		if (saved.PI_STATUS_TEST_EXT_CONFIG === undefined) {
+			delete process.env.PI_STATUS_TEST_EXT_CONFIG;
+		} else {
+			process.env.PI_STATUS_TEST_EXT_CONFIG = saved.PI_STATUS_TEST_EXT_CONFIG;
 		}
 	});
 	return {
