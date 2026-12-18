@@ -103,7 +103,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 模块字段：`source`、`key`（`ext-status` 的键）、`text`（`literal` 的文本）、`glyph`、`format`、`valueMap`、`color`、`estimateColor`、`prefix`、`suffix`、`breakdown`、`breakdownColor`、`cells`（`ctx.bar` 格数）、`nullText`、`estimateMarker`、`group`、`priority`、`truncate`（`"start"` | `"end"`）。
 
-`valueMap` 把数据源的原始值映射成显示文本。值可以是**字符串**（固定），也可以是**字符串数组**（动画）：显示帧为 `entry[Math.floor(now / VALUE_MAP_FRAME_MS) % entry.length]`，其中 `now = renderClock()`、`VALUE_MAP_FRAME_MS = 100`，因此每次渲染结果是确定的，只要调用方在更晚的时钟重绘就会推进一帧。空数组渲染为空（该项被丢弃）；时钟非有限值时取第 0 帧。`color.map` / thresholds 仍然按原始值匹配，而不是按动画帧。只要有渲染出来的模块确实选中了数组项，`renderLines` 就会启动 100 毫秒的帧计时器，通知 `subscribeRenderInvalidation` 的订阅者（footer shell 与卡片发布者据此重绘）；当某次渲染不再用到数组项时计时器停止。辅助导出：`valueMapDisplay(entry, now)`、`isValueMapAnimationActive()`。示例 —— 会动的 `piState`：
+`valueMap` 把数据源的原始值映射成显示文本。值可以是**字符串**（固定），也可以是**字符串数组**（动画）：显示帧为 `entry[Math.floor(now / VALUE_MAP_FRAME_MS) % entry.length]`，其中 `now = renderClock()`、`VALUE_MAP_FRAME_MS = 100`，因此每次渲染结果是确定的，只要调用方在更晚的时钟重绘就会推进一帧。空数组渲染为空（该项被丢弃）；时钟非有限值时取第 0 帧。`color.map` / thresholds 仍然按原始值匹配，而不是按动画帧。只要有渲染出来的模块确实选中了数组项，`renderLines` 就会启动 100 毫秒的帧计时器，通知 `subscribeRenderInvalidation` 的订阅者（footer shell 与卡片发布者据此重绘）；当某次渲染不再用到数组项时计时器停止。辅助导出：`valueMapDisplay(entry, now)`、`isValueMapAnimationActive()`，以及来自无宿主依赖的 `pi-state-frames.ts`（帧时钟放在这里，供没有 pi 宿主模块加载器的消费者使用）的 `piStateAnimationFrames()` —— 它从 global + extension 两层配置解析 `piState` 模块 `gen` 的 valueMap 帧。示例 —— 会动的 `piState`：
 
 ```json
 { "source": "state",

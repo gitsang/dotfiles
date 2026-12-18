@@ -35,8 +35,11 @@ import {
 	type LineConfig,
 	type ModuleConfig,
 	type RenderConfig,
-	type ValueMapEntry,
 } from "./config-render.ts";
+// The valueMap frame clock lives in the host-free pi-state-frames.ts so that
+// consumers without the pi host module loader (pi-panel's sidebar CLI) can use
+// the same cadence; render.ts re-exports it unchanged.
+import { VALUE_MAP_FRAME_MS, valueMapDisplay } from "./pi-state-frames.ts";
 
 export type {
 	ColorSpec,
@@ -48,6 +51,7 @@ export type {
 	ValueMapEntry,
 } from "./config-render.ts";
 export { loadRenderConfig, resetRenderConfigCache } from "./config-render.ts";
+export { VALUE_MAP_FRAME_MS, piStateAnimationFrames, valueMapDisplay } from "./pi-state-frames.ts";
 
 // ─── Tokyo Night palette (truecolor R;G;B) ───────────────────────────────────
 const P = {
@@ -75,24 +79,6 @@ function palette(name: string): string {
 }
 let forceColor: string | null = null;
 const c = (rgb: string, s: string): string => (s === "" ? "" : `\x1b[38;2;${forceColor ?? rgb}m${s}\x1b[0m`);
-
-// ─── valueMap animation ──────────────────────────────────────────────────────
-/** Milliseconds each frame of an array `valueMap` entry stays on screen. */
-export const VALUE_MAP_FRAME_MS = 100;
-
-/**
- * Resolve a `valueMap` entry at time `now`: a string is returned verbatim, an
- * array picks one frame by `Math.floor(now / VALUE_MAP_FRAME_MS) % length`
- * (deterministic, so a re-render at a later clock advances the animation).
- */
-export function valueMapDisplay(entry: ValueMapEntry | undefined, now: number): string | undefined {
-	if (entry === undefined) return undefined;
-	if (!Array.isArray(entry)) return entry;
-	if (entry.length === 0) return "";
-	const step = Number.isFinite(now) ? Math.floor(now / VALUE_MAP_FRAME_MS) : 0;
-	const index = ((step % entry.length) + entry.length) % entry.length;
-	return entry[index] ?? "";
-}
 
 // ─── shared kernel state ─────────────────────────────────────────────────────
 // Every extension importing this module must observe the same state, but Pi
