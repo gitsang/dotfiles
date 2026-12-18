@@ -1168,6 +1168,25 @@ test("buildWatchCommand always emits a scope flag", () => {
 	assert.equal(single.includes("--all-sessions"), false);
 });
 
+test("buildWatchCommand appends --renderer daemon only for the daemon renderer", () => {
+	const base = {
+		node: "node",
+		entryScript: "/ext/sidebar-cli.ts",
+		store: "/tmp/store",
+		allSessions: true,
+		exitWhenEmptySeconds: 600,
+		color: true,
+	};
+	const plain = buildWatchCommand(base);
+	assert.equal(buildWatchCommand({ ...base, renderer: "local" }), plain);
+	assert.equal(plain.includes("--renderer"), false);
+	const daemon = buildWatchCommand({ ...base, renderer: "daemon" });
+	assert.equal(daemon, `${plain} --renderer daemon`);
+	const parsed = parseArgs(daemon.split(" ").slice(2));
+	assert.ok("options" in parsed);
+	if ("options" in parsed) assert.equal(parsed.options.renderer, "daemon");
+});
+
 test("shellQuote leaves safe tokens alone and single-quotes the rest", () => {
 	assert.equal(shellQuote(""), "''");
 	assert.equal(shellQuote("safe/path-1.ts"), "safe/path-1.ts");
@@ -1521,6 +1540,40 @@ test("parseArgs parses --rows and clamps it", () => {
 	assert.equal(optionsOf(["--rows", "9999"]).rows, 500);
 	assert.equal(optionsOf(["--rows", "12.9"]).rows, 12);
 	for (const argv of [["--rows", "abc"], ["--rows"], ["--rows="]]) {
+		const parsed = parseArgs(argv);
+		assert.ok("error" in parsed, argv.join(" "));
+	}
+});
+
+test("parseArgs parses --renderer, daemon and status", () => {
+	const optionsOf = (argv: string[]) => {
+		const parsed = parseArgs(argv);
+		if (!("options" in parsed)) throw new Error(`expected options for ${argv.join(" ")}`);
+		return parsed.options;
+	};
+	assert.equal(optionsOf([]).renderer, "local");
+	assert.equal(optionsOf(["watch"]).renderer, "local");
+	assert.equal(optionsOf(["--renderer", "daemon"]).renderer, "daemon");
+	assert.equal(optionsOf(["--renderer=daemon"]).renderer, "daemon");
+	assert.equal(optionsOf(["--renderer", "local"]).renderer, "local");
+	assert.equal(optionsOf(["--renderer", "daemon", "--renderer", "local"]).renderer, "local");
+	assert.equal(optionsOf(["--renderer", "local", "--renderer", "daemon"]).renderer, "daemon");
+
+	const daemon = optionsOf(["daemon", "--renderer", "daemon", "--store", "/tmp/x"]);
+	assert.equal(daemon.command, "daemon");
+	assert.equal(daemon.renderer, "daemon");
+	assert.equal(daemon.store, "/tmp/x");
+	assert.equal(optionsOf(["daemon"]).command, "daemon");
+
+	const status = optionsOf(["status", "--store=/tmp/y"]);
+	assert.equal(status.command, "status");
+	assert.equal(status.store, "/tmp/y");
+	assert.equal(status.renderer, "local");
+
+	const invalid = parseArgs(["--renderer", "auto"]);
+	assert.ok("error" in invalid);
+	if ("error" in invalid) assert.equal(invalid.error, "invalid value for --renderer: auto");
+	for (const argv of [["--renderer"], ["--renderer="], ["--renderer=DAEMON"], ["--renderer", "x"]]) {
 		const parsed = parseArgs(argv);
 		assert.ok("error" in parsed, argv.join(" "));
 	}
@@ -3763,6 +3816,25 @@ test("buildEnsureAllCommand emits store/width/window-scope/display-scope/exit fl
 		}),
 		/--exit-when-empty 0$/,
 	);
+});
+
+test("buildEnsureAllCommand appends --renderer daemon only for the daemon renderer", () => {
+	const base = {
+		node: "/usr/bin/node",
+		entryScript: "/ext/sidebar-cli.ts",
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	};
+	const plain = buildEnsureAllCommand(base);
+	assert.equal(buildEnsureAllCommand({ ...base, renderer: "local" }), plain);
+	assert.equal(plain.includes("--renderer"), false);
+	const daemon = buildEnsureAllCommand({ ...base, renderer: "daemon" });
+	assert.equal(daemon, `${plain} --renderer daemon`);
+	const parsed = parseArgs(daemon.split(" ").slice(2));
+	assert.ok("options" in parsed);
+	if ("options" in parsed) assert.equal(parsed.options.renderer, "daemon");
 });
 
 test("close-all kills only @pi_sidebar=1 panes listed with list-panes -a", async () => {

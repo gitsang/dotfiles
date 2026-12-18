@@ -2,6 +2,9 @@ import type { State } from "../pi-status/aggregate.ts";
 import { piStateAnimationFrames, valueMapDisplay } from "../pi-status/pi-state-frames.ts";
 import type { ProcessStatusRecord, SubagentSnapshot } from "../pi-status/store.ts";
 import { parseProjectName } from "../pi-status/worktree.ts";
+// Type-only: sidebar-protocol imports SidebarLogicalRow/SidebarHit from here, so
+// this direction stays erasable at runtime (no import cycle).
+import type { SidebarAgentRef } from "./sidebar-protocol.ts";
 
 export interface SidebarHit {
 	/** 0-based row index into the returned `lines` (post-clipping; clipping never changes row count) */
@@ -30,6 +33,28 @@ export interface SidebarRenderResult {
 	 * repaint at a later `now` can change the frame without the records changing.
 	 */
 	animating: boolean;
+}
+
+/** One logical row of a viewport-independent frame (see renderSidebarLogicalFrame). */
+export interface SidebarLogicalRow {
+	text: string;
+	/** focus-styled variant of `text`; present only for agent card rows when color is true */
+	focused?: string;
+	/** owning card's agent id (sessionId, else String(pid)); absent on non-card rows */
+	agentId?: string;
+	/** redrawn every frame by the valueMap frame clock */
+	animating?: boolean;
+}
+
+export interface SidebarLogicalFrame {
+	rows: SidebarLogicalRow[];
+	/** hits carry logical row indices (index into `rows`) */
+	hits: SidebarHit[];
+	totalRows: number;
+	/** any logical row animates */
+	animating: boolean;
+	/** one ref per rendered agent card, in render order */
+	agents: SidebarAgentRef[];
 }
 
 export interface SidebarRenderOptions {
@@ -112,6 +137,24 @@ interface EmittedRow {
 	hit?: { kind: "jump" | "toggle"; record: ProcessStatusRecord };
 	/** row redrawn every frame by the valueMap frame clock */
 	animating?: boolean;
+}
+
+/** Full-list row before viewport clipping (shared by both renderers). */
+interface BuiltRow {
+	text: string;
+	/** focus-styled variant of `text`; set only on card rows when requested */
+	focusedText?: string;
+	/** record whose card emitted this row; absent on non-card rows */
+	owner?: ProcessStatusRecord;
+	hit?: EmittedRow["hit"];
+	animating?: boolean;
+}
+
+interface RowBuildRequest {
+	/** tmux pane whose card is drawn focused (renderSidebarLines only) */
+	hostPaneId?: string;
+	/** also compute the focus-styled text for every card row (logical frames) */
+	focusAlternates: boolean;
 }
 
 function colorize(enabled: boolean, code: string, text: string): string {
@@ -561,10 +604,39 @@ export function formatTokens(n: number): string {
 	return `${stripTrailingZero(millions)}M`;
 }
 
-export function renderSidebarLines(
+function agentRef(record: ProcessStatusRecord): SidebarAgentRef {
+	const ref: SidebarAgentRef = { agentId: agentId(record) };
+	const tmux = record.tmux;
+	if (tmux !== undefined) {
+		ref.paneId = tmux.paneId;
+		ref.windowId = tmux.windowId;
+		ref.serverId = tmux.serverId;
+	}
+	return ref;
+}
+
+function makeHit(row: number, target: NonNullable<EmittedRow["hit"]>): SidebarHit {
+	const hit: SidebarHit = { row, kind: target.kind, agentId: agentId(target.record) };
+	const tmux = target.record.tmux;
+	if (tmux !== undefined) {
+		hit.paneId = tmux.paneId;
+		hit.windowId = tmux.windowId;
+		hit.serverId = tmux.serverId;
+	}
+	return hit;
+}
+
+/**
+ * Build every row of the full list (no viewport clipping) in render order.
+ * `request.hostPaneId` selects the single card drawn focused (viewport render);
+ * `request.focusAlternates` attaches the focus-styled text of every card row
+ * (logical frames, where focus is resolved client-side).
+ */
+function buildRows(
 	records: ProcessStatusRecord[],
-	options?: SidebarRenderOptions,
-): SidebarRenderResult {
+	options: SidebarRenderOptions | undefined,
+	request: RowBuildRequest,
+): { rows: BuiltRow[]; agents: SidebarAgentRef[] } {
 	const now = options?.now ?? Date.now();
 	const allSessions = options?.allSessions ?? true;
 	const color = options?.color ?? false;
@@ -572,7 +644,7 @@ export function renderSidebarLines(
 	const width = normalizeWidth(options?.width);
 	const serverId = options?.serverId;
 	const currentWindowId = options?.currentWindowId;
-	const hostPaneId = options?.hostPaneId;
+	const hostPaneId = request.hostPaneId;
 	const collapsedSet = toCollapsedSet(options?.collapsed);
 
 	let kept = records.slice();
@@ -588,61 +660,88 @@ export function renderSidebarLines(
 		);
 	}
 
-	const rows: EmittedRow[] = [];
+	const rows: BuiltRow[] = [];
+	const agents: SidebarAgentRef[] = [];
 	if (kept.length === 0) {
 		rows.push({ text: "Pi agents · 0" });
 		rows.push({ text: "" });
 		rows.push({ text: "no active agents" });
-	} else {
-		// Resolved once per render: the piStatus valueMap frames that drive a
-		// running subagent's glyph (undefined = no array entry -> static `●`).
-		const frames = piStateAnimationFrames();
-		let genCount = 0;
-		const groups = new Map<string, ProcessStatusRecord[]>();
-		for (const record of kept) {
-			if (record.state === "gen") genCount += 1;
-			const key = projectGroupName(record);
-			const existing = groups.get(key);
-			if (existing !== undefined) {
-				existing.push(record);
-			} else {
-				groups.set(key, [record]);
-			}
+		return { rows, agents };
+	}
+
+	// Resolved once per render: the piStatus valueMap frames that drive a
+	// running subagent's glyph (undefined = no array entry -> static `●`).
+	const frames = piStateAnimationFrames();
+	let genCount = 0;
+	const groups = new Map<string, ProcessStatusRecord[]>();
+	for (const record of kept) {
+		if (record.state === "gen") genCount += 1;
+		const key = projectGroupName(record);
+		const existing = groups.get(key);
+		if (existing !== undefined) {
+			existing.push(record);
+		} else {
+			groups.set(key, [record]);
 		}
+	}
 
-		const header =
-			genCount > 0
-				? `Pi agents · ${kept.length} · ${genCount} running`
-				: `Pi agents · ${kept.length}`;
-		rows.push({ text: header });
-		rows.push({ text: "" });
+	const header =
+		genCount > 0
+			? `Pi agents · ${kept.length} · ${genCount} running`
+			: `Pi agents · ${kept.length}`;
+	rows.push({ text: header });
+	rows.push({ text: "" });
 
-		const blocks = [...groups.entries()]
-			.map(([project, blockRecords]) => ({
-				project,
-				records: blockRecords.slice().sort(compareProjectAgents),
-			}))
-			.sort((a, b) => compareStrings(a.project, b.project));
+	const blocks = [...groups.entries()]
+		.map(([project, blockRecords]) => ({
+			project,
+			records: blockRecords.slice().sort(compareProjectAgents),
+		}))
+		.sort((a, b) => compareStrings(a.project, b.project));
 
-		for (const block of blocks) {
-			const first = block.records[0];
-			const projectRow: EmittedRow = {
-				text: colorize(color, PROJECT_COLOR, `▌ ${block.project}`),
-			};
-			if (first.tmux !== undefined) projectRow.hit = { kind: "jump", record: first };
-			rows.push(projectRow);
-			for (const record of block.records) {
-				const focused =
-					color &&
-					hostPaneId !== undefined &&
-					record.tmux !== undefined &&
-					record.tmux.paneId === hostPaneId;
-				const collapsed = collapsedSet.has(agentId(record));
-				const card = cardRows(record, now, color, width, maxSubagents, collapsed, focused, frames);
-				for (const row of card) rows.push(row);
+	for (const block of blocks) {
+		const first = block.records[0];
+		const projectRow: BuiltRow = {
+			text: colorize(color, PROJECT_COLOR, `▌ ${block.project}`),
+		};
+		if (first.tmux !== undefined) projectRow.hit = { kind: "jump", record: first };
+		rows.push(projectRow);
+		for (const record of block.records) {
+			agents.push(agentRef(record));
+			const focused =
+				color &&
+				hostPaneId !== undefined &&
+				record.tmux !== undefined &&
+				record.tmux.paneId === hostPaneId;
+			const collapsed = collapsedSet.has(agentId(record));
+			const card = cardRows(record, now, color, width, maxSubagents, collapsed, focused, frames);
+			// Same row count as `card`: only the styling differs between variants.
+			const focusCard =
+				request.focusAlternates && color && !focused
+					? cardRows(record, now, color, width, maxSubagents, collapsed, true, frames)
+					: undefined;
+			for (let index = 0; index < card.length; index += 1) {
+				const cardRow = card[index];
+				const built: BuiltRow = { text: cardRow.text, owner: record };
+				if (cardRow.hit !== undefined) built.hit = cardRow.hit;
+				if (cardRow.animating === true) built.animating = true;
+				if (focusCard !== undefined) built.focusedText = focusCard[index].text;
+				rows.push(built);
 			}
 		}
 	}
+	return { rows, agents };
+}
+
+export function renderSidebarLines(
+	records: ProcessStatusRecord[],
+	options?: SidebarRenderOptions,
+): SidebarRenderResult {
+	const width = normalizeWidth(options?.width);
+	const { rows } = buildRows(records, options, {
+		hostPaneId: options?.hostPaneId,
+		focusAlternates: false,
+	});
 
 	const totalRows = rows.length;
 	const viewportHeight = normalizeCount(options?.rows, 0);
@@ -663,21 +762,48 @@ export function renderSidebarLines(
 		if (entry.animating === true) animating = true;
 		const target = entry.hit;
 		if (target === undefined) continue;
-		const hit: SidebarHit = {
-			row: visibleRow,
-			kind: target.kind,
-			agentId: agentId(target.record),
-		};
-		const tmux = target.record.tmux;
-		if (tmux !== undefined) {
-			hit.paneId = tmux.paneId;
-			hit.windowId = tmux.windowId;
-			hit.serverId = tmux.serverId;
-		}
-		hits.push(hit);
+		hits.push(makeHit(visibleRow, target));
 	}
 	hits.sort((a, b) => a.row - b.row);
 	return { lines, hits, totalRows, scrollOffset, maxScrollOffset, animating };
+}
+
+/**
+ * Render the full, viewport-independent logical frame used by the sidebar
+ * daemon: `rows`/`scrollOffset`/`hostPaneId` are ignored (scroll and focus are
+ * resolved client-side), and every hit row index is a logical index into `rows`.
+ * When `color` is true every card row also carries `focused`, the exact line the
+ * card renders with focus styling (`hostPaneId` matching that card).
+ */
+export function renderSidebarLogicalFrame(
+	records: ProcessStatusRecord[],
+	options?: SidebarRenderOptions,
+): SidebarLogicalFrame {
+	const width = normalizeWidth(options?.width);
+	const color = options?.color ?? false;
+	const { rows: built, agents } = buildRows(records, options, { focusAlternates: color });
+
+	const rows: SidebarLogicalRow[] = [];
+	const hits: SidebarHit[] = [];
+	let animating = false;
+	for (let index = 0; index < built.length; index += 1) {
+		const entry = built[index];
+		const row: SidebarLogicalRow = { text: fitToWidth(entry.text, width, false) };
+		if (entry.owner !== undefined) {
+			row.agentId = agentId(entry.owner);
+			if (entry.focusedText !== undefined) {
+				row.focused = fitToWidth(entry.focusedText, width, false);
+			}
+		}
+		if (entry.animating === true) {
+			row.animating = true;
+			animating = true;
+		}
+		rows.push(row);
+		const target = entry.hit;
+		if (target !== undefined) hits.push(makeHit(index, target));
+	}
+	return { rows, hits, totalRows: rows.length, animating, agents };
 }
 
 export function renderSidebar(

@@ -1,19 +1,39 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+	chmodSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { renderSidebarLines } from "./sidebar.ts";
 import type { SidebarHit } from "./sidebar.ts";
+import { paintDiff } from "./sidebar-paint.ts";
+import {
+	feedMouseInput,
+	findHit,
+	invokeTmux,
+	jumpToHit,
+} from "./sidebar-input.ts";
+import type { MouseInputState, TmuxRunner } from "./sidebar-input.ts";
+import { runDaemon } from "./sidebar-daemon.ts";
+import {
+	ensureSidebarRuntimeDir,
+	readLiveDaemonLockPid,
+	sidebarDaemonSocketPath,
+	tmuxServerIdFromEnv,
+} from "./sidebar-protocol.ts";
+import { collapsedSetFromState, createSidebarUiState } from "./sidebar-state.ts";
+import type { SidebarUiStateHandle } from "./sidebar-state.ts";
+import { VIEWER_FALLBACK_EXIT, runDaemonViewer } from "./sidebar-viewer.ts";
+import type { DaemonViewerContext } from "./sidebar-viewer.ts";
 import { StatusStore, defaultStatusStoreDirectory, isProcessAlive } from "../pi-status/store.ts";
 import type { ProcessStatusRecord } from "../pi-status/store.ts";
-
-// Module-local copy of pi-status/tmux.ts's tmuxServerId so sidebar-cli stays
-// self-contained (its only pi-status dependency is store.ts).
-function tmuxServerId(tmuxEnvironment: string): string {
-	const match = /^(.*,[1-9]\d*),\d+$/.exec(tmuxEnvironment);
-	return match?.[1] ?? tmuxEnvironment;
-}
 
 export interface CliStream {
 	write(chunk: string): unknown;
@@ -35,12 +55,24 @@ export interface CliIO {
 	run?: (args: string[]) => string;
 	now?: () => number;
 	cwd?: string;
+	/** test seam: launches the sidebar daemon for ensure-all supervision. */
+	spawnDaemon?: (argv: string[]) => void;
 }
 
 export type EnsureAllWindowScope = "all" | "current";
 
+export type SidebarRenderer = "daemon" | "local";
+
 export interface CliOptions {
-	command: "watch" | "ensure" | "toggle" | "ensure-all" | "close-all" | "reload-all";
+	command:
+		| "watch"
+		| "ensure"
+		| "toggle"
+		| "ensure-all"
+		| "close-all"
+		| "reload-all"
+		| "daemon"
+		| "status";
 	store: string;
 	intervalMs: number;
 	exitWhenEmptySeconds: number;
@@ -52,9 +84,11 @@ export interface CliOptions {
 	cols: number;
 	rows: number;
 	mouse: boolean;
+	renderer: SidebarRenderer;
 }
 
-export type TmuxRunner = (args: string[]) => string;
+export { paintDiff } from "./sidebar-paint.ts";
+export type { TmuxRunner } from "./sidebar-input.ts";
 
 const COMMANDS = new Set([
 	"watch",
@@ -63,6 +97,8 @@ const COMMANDS = new Set([
 	"ensure-all",
 	"close-all",
 	"reload-all",
+	"daemon",
+	"status",
 ]);
 const DEFAULT_INTERVAL_MS = 1000;
 const DEFAULT_WIDTH = 34;
@@ -79,8 +115,6 @@ const SCROLL_STEP = 3;
 // close-all stops the ensure-all daemon by sending SIGTERM and polling for its exit.
 export const CLOSE_ALL_WAIT_MS = 500;
 export const CLOSE_ALL_POLL_MS = 20;
-const MAX_MOUSE_BUFFER = 4096;
-const MAX_PARTIAL_MOUSE_LENGTH = 32;
 const SAFE_TOKEN = /^[A-Za-z0-9_@%+=:,./-]+$/;
 const NUMBER_RE = /^-?\d+(\.\d+)?$/;
 
@@ -91,19 +125,23 @@ const SPLIT_FAILED_MESSAGE = "sidebar: failed to create sidebar pane\n";
 const USAGE = `Usage:
   sidebar-cli.ts watch [--store DIR] [--interval-ms MS] [--exit-when-empty SECONDS]
                        [--all-sessions|--session] [--cols N] [--rows N] [--no-mouse]
-                       [--color|--no-color] [--once]
+                       [--color|--no-color] [--renderer daemon|local] [--once]
   sidebar-cli.ts ensure [--store DIR] [--width N] [--all-sessions|--session]
-                        [--exit-when-empty SECONDS]
+                        [--exit-when-empty SECONDS] [--renderer daemon|local]
   sidebar-cli.ts toggle [--store DIR] [--width N] [--all-sessions|--session]
-                        [--exit-when-empty SECONDS]
+                        [--exit-when-empty SECONDS] [--renderer daemon|local]
   sidebar-cli.ts ensure-all [--store DIR] [--width N]
                             [--all-windows|--current-session]
                             [--all-sessions|--session]
                             [--interval-ms MS] [--exit-when-empty SECONDS]
+                            [--renderer daemon|local]
   sidebar-cli.ts close-all [--store DIR]
   sidebar-cli.ts reload-all [--store DIR] [--width N]
                             [--all-windows|--current-session]
-                            [--all-sessions|--session] [--exit-when-empty SECONDS]`;
+                            [--all-sessions|--session] [--exit-when-empty SECONDS]
+                            [--renderer daemon|local]
+  sidebar-cli.ts daemon [--store DIR] [--renderer daemon|local]
+  sidebar-cli.ts status [--store DIR]`;
 
 export function shellQuote(value: string): string {
 	if (value.length === 0) return "''";
@@ -118,6 +156,7 @@ export function buildWatchCommand(input: {
 	allSessions: boolean;
 	exitWhenEmptySeconds: number;
 	color: boolean;
+	renderer?: SidebarRenderer;
 }): string {
 	const node = input.node ?? process.execPath;
 	const tokens = [
@@ -131,6 +170,7 @@ export function buildWatchCommand(input: {
 		String(input.exitWhenEmptySeconds),
 		input.color ? "--color" : "--no-color",
 	];
+	if (input.renderer === "daemon") tokens.push("--renderer", "daemon");
 	return tokens.map(shellQuote).join(" ");
 }
 
@@ -142,6 +182,7 @@ export interface BuildEnsureAllCommandInput {
 	allSessions: boolean;
 	windowScope?: EnsureAllWindowScope;
 	exitWhenEmptySeconds: number;
+	renderer?: SidebarRenderer;
 }
 
 // Builds the argv a fresh ensure-all daemon accepts (used by reload-all via tmux
@@ -167,6 +208,7 @@ export function buildEnsureAllCommand(input: BuildEnsureAllCommandInput): string
 		"--exit-when-empty",
 		String(exitAfter),
 	];
+	if (input.renderer === "daemon") tokens.push("--renderer", "daemon");
 	return tokens.map(shellQuote).join(" ");
 }
 
@@ -183,6 +225,7 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 	let cols = 0;
 	let rows = 0;
 	let mouse = true;
+	let renderer: SidebarRenderer = "local";
 
 	const numberFlag = (
 		name: string,
@@ -318,6 +361,16 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 				once = true;
 				break;
 			}
+			case "--renderer": {
+				const taken = takeValue(i, inlineValue, flag);
+				if ("error" in taken) return taken;
+				i = taken.index;
+				if (taken.value !== "daemon" && taken.value !== "local") {
+					return { error: `invalid value for --renderer: ${taken.value}` };
+				}
+				renderer = taken.value;
+				break;
+			}
 			case "-h":
 			case "--help": {
 				return { error: "help requested" };
@@ -340,6 +393,7 @@ export function parseArgs(argv: string[]): { options: CliOptions } | { error: st
 		cols,
 		rows,
 		mouse,
+		renderer,
 	};
 	return { options };
 }
@@ -360,14 +414,6 @@ function defaultTmuxRun(args: string[]): string {
 	return (result.stdout ?? "").trim();
 }
 
-function invokeTmux(run: TmuxRunner, args: string[]): string {
-	try {
-		return run(args).trim();
-	} catch {
-		return "";
-	}
-}
-
 // Runs a fire-and-forget tmux command; returns whether the runner did not throw.
 function tryTmux(run: TmuxRunner, args: string[]): boolean {
 	try {
@@ -382,7 +428,7 @@ const LOCK_HASH_LENGTH = 12;
 const LOCK_PID_RE = /^[1-9]\d*$/;
 
 export function ensureAllServerId(env: NodeJS.ProcessEnv = process.env): string {
-	return env.TMUX ? tmuxServerId(env.TMUX) : "default";
+	return tmuxServerIdFromEnv(env.TMUX) ?? "default";
 }
 
 export function ensureAllLockPath(storeDir: string, serverId: string): string {
@@ -549,7 +595,7 @@ function resolveWindowContext(
 
 type SplitSidebarOptions = Pick<
 	CliOptions,
-	"store" | "width" | "allSessions" | "exitWhenEmptySeconds"
+	"store" | "width" | "allSessions" | "exitWhenEmptySeconds" | "renderer"
 >;
 
 function splitSidebarPane(
@@ -565,6 +611,7 @@ function splitSidebarPane(
 		allSessions: options.allSessions,
 		exitWhenEmptySeconds: options.exitWhenEmptySeconds,
 		color: true,
+		renderer: options.renderer,
 	});
 	const created = invokeTmux(run, [
 		"split-window",
@@ -662,6 +709,7 @@ export interface ReloadAllOptions {
 	allSessions: boolean;
 	exitWhenEmptySeconds: number;
 	windowScope?: EnsureAllWindowScope;
+	renderer?: SidebarRenderer;
 	entryScript?: string;
 	node?: string;
 	alive?: (pid: number) => boolean;
@@ -683,6 +731,7 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 // Stops the ensure-all daemon for this tmux server (SIGTERM + bounded wait + lock removal),
+// stops the sidebar renderer daemon for this store (SIGTERM + bounded wait + socket removal),
 // then kills every pane marked @pi_sidebar=1 on the server. Never throws and never writes
 // to stdout/stderr; a failing tmux call is simply skipped.
 export async function closeAll(
@@ -701,7 +750,8 @@ export async function closeAll(
 	const waitMs = Math.max(0, Math.trunc(options.waitMs ?? CLOSE_ALL_WAIT_MS));
 	const sleep = options.sleep ?? defaultSleep;
 
-	const lockPath = ensureAllLockPath(storeDir, ensureAllServerId(env));
+	const serverId = ensureAllServerId(env);
+	const lockPath = ensureAllLockPath(storeDir, serverId);
 	const pid = readEnsureAllLockPid(lockPath);
 	let daemonStopped = false;
 	if (pid !== null && alive(pid)) {
@@ -723,6 +773,26 @@ export async function closeAll(
 		// Ignore lock cleanup errors.
 	}
 
+	// Stop the sidebar renderer daemon for this (store, tmux server), if one is live.
+	const sidebarDaemonPid = readLiveDaemonLockPid(storeDir, serverId);
+	let sidebarDaemonStopped = false;
+	if (sidebarDaemonPid !== null) {
+		try {
+			killProcess(sidebarDaemonPid);
+		} catch {
+			// The daemon may already be gone; the poll below decides the outcome.
+		}
+		for (let waited = 0; waited < waitMs && alive(sidebarDaemonPid); waited += pollMs) {
+			await sleep(pollMs);
+		}
+		sidebarDaemonStopped = !alive(sidebarDaemonPid);
+	}
+	try {
+		rmSync(sidebarDaemonSocketPath(storeDir, serverId, env), { force: true });
+	} catch {
+		// Ignore socket cleanup errors; the daemon unlinks it on shutdown too.
+	}
+
 	const killed: string[] = [];
 	const listing = invokeTmux(run, [
 		"list-panes",
@@ -736,7 +806,7 @@ export async function closeAll(
 		// so a non-zero kill-pane exit is indistinguishable from its empty success output.
 		if (tryTmux(run, ["kill-pane", "-t", pane.id])) killed.push(pane.id);
 	}
-	return { killed, daemonStopped };
+	return { killed, daemonStopped: daemonStopped || sidebarDaemonStopped };
 }
 
 // close-all followed by spawning a fresh ensure-all daemon in the background. `cwd` is kept
@@ -763,6 +833,7 @@ export async function reloadAll(
 		width: options.width,
 		allSessions: options.allSessions,
 		...(options.windowScope !== undefined ? { windowScope: options.windowScope } : {}),
+		...(options.renderer !== undefined ? { renderer: options.renderer } : {}),
 		exitWhenEmptySeconds: options.exitWhenEmptySeconds,
 	});
 	const started = tryTmux(run, ["run-shell", "-b", command]);
@@ -776,6 +847,96 @@ export interface EnsureAllTickOptions {
 	allSessions: boolean;
 	exitWhenEmptySeconds: number;
 	windowScope?: EnsureAllWindowScope;
+	renderer?: SidebarRenderer;
+	now?: () => number;
+	/** Test seam: resolves the painter binary instead of building it with `go build`. */
+	resolvePainter?: (env: NodeJS.ProcessEnv, now: () => number) => string | null;
+}
+
+/** Compile timeout for `go build` of sidebar-painter.go. */
+export const PAINTER_BUILD_TIMEOUT_MS = 30000;
+/** After a failed build, wait this long before trying again (per source/target pair). */
+export const PAINTER_RETRY_MS = 30000;
+
+// Failure cache: a repeated `go build` (up to 30 s each) every ensure-all tick would
+// stall the loop, so failures are remembered for PAINTER_RETRY_MS per source/target.
+let painterFailure: { key: string; at: number } | null = null;
+
+/**
+ * Path to the compiled Go painter, building `sidebar-painter.go` on demand into the
+ * sidebar runtime dir. Returns null when the source is missing or the build fails
+ * (callers fall back to the node watch command); failures are retried after
+ * PAINTER_RETRY_MS using `now`.
+ */
+export function ensurePainterBinary(
+	env: NodeJS.ProcessEnv,
+	now: () => number,
+	sourcePath?: string,
+	spawnImpl: typeof spawnSync = spawnSync,
+): string | null {
+	const source = sourcePath ?? join(dirname(fileURLToPath(import.meta.url)), "sidebar-painter.go");
+	let sourceMtime: number;
+	try {
+		sourceMtime = statSync(source).mtimeMs;
+	} catch {
+		return null;
+	}
+	const targetDir = ensureSidebarRuntimeDir(env);
+	const target = join(targetDir, "sidebar-painter");
+	try {
+		const targetStat = statSync(target, { throwIfNoEntry: false });
+		if (targetStat !== undefined && targetStat.mtimeMs >= sourceMtime) return target;
+	} catch {
+		// fall through to build
+	}
+	const key = `${source}\u0000${sourceMtime}\u0000${target}`;
+	const t = now();
+	if (
+		painterFailure !== null &&
+		painterFailure.key === key &&
+		t - painterFailure.at < PAINTER_RETRY_MS
+	) {
+		return null;
+	}
+	const tmp = `${target}.tmp.${process.pid}`;
+	try {
+		rmSync(tmp, { force: true });
+	} catch {
+		// best effort
+	}
+	let built = false;
+	try {
+		const result = spawnImpl("go", ["build", "-o", tmp, source], {
+			timeout: PAINTER_BUILD_TIMEOUT_MS,
+			stdio: "ignore",
+		});
+		built = result.error === undefined && result.status === 0;
+	} catch {
+		built = false;
+	}
+	if (!built) {
+		try {
+			rmSync(tmp, { force: true });
+		} catch {
+			// best effort
+		}
+		painterFailure = { key, at: t };
+		return null;
+	}
+	try {
+		renameSync(tmp, target);
+		chmodSync(target, 0o755);
+	} catch {
+		try {
+			rmSync(tmp, { force: true });
+		} catch {
+			// best effort
+		}
+		painterFailure = { key, at: t };
+		return null;
+	}
+	if (painterFailure !== null && painterFailure.key === key) painterFailure = null;
+	return target;
 }
 
 export interface EnsureAllTickResult {
@@ -817,13 +978,44 @@ export function ensureAllTick(
 	const scope = options.windowScope ?? "all";
 	const targets = listTargetWindows(scope, env, run);
 	if (targets === null) return { created: [], targets: null };
-	const command = buildWatchCommand({
-		entryScript: fileURLToPath(import.meta.url),
-		store: options.store,
-		allSessions: options.allSessions,
-		exitWhenEmptySeconds: options.exitWhenEmptySeconds,
-		color: true,
-	});
+	const renderer = options.renderer ?? "local";
+	const entryScript = fileURLToPath(import.meta.url);
+	const exitAfter =
+		options.exitWhenEmptySeconds > 0 ? Math.trunc(options.exitWhenEmptySeconds) : 0;
+	let painter: string | null = null;
+	let socketPath = "";
+	if (renderer === "daemon") {
+		const now = options.now ?? Date.now;
+		const resolvePainter = options.resolvePainter ?? ensurePainterBinary;
+		painter = resolvePainter(env, now);
+		// Same derivation as runDaemon: the daemon's serverId comes from TMUX.
+		const tmuxEnv = options.env?.TMUX ?? process.env.TMUX;
+		const serverId = tmuxServerIdFromEnv(tmuxEnv) ?? "default";
+		socketPath = sidebarDaemonSocketPath(options.store, serverId, env);
+	}
+	const paneCommand = (windowId: string): string => {
+		if (renderer === "daemon" && painter !== null) {
+			return [
+				painter,
+				"--socket",
+				socketPath,
+				"--window",
+				windowId,
+				options.allSessions ? "--all-sessions" : "--session",
+				"--color",
+				"--exit-when-empty",
+				String(exitAfter),
+			].map(shellQuote).join(" ");
+		}
+		return buildWatchCommand({
+			entryScript,
+			store: options.store,
+			allSessions: options.allSessions,
+			exitWhenEmptySeconds: options.exitWhenEmptySeconds,
+			color: true,
+			...(renderer === "daemon" ? { renderer } : {}),
+		});
+	};
 	const created: string[] = [];
 	for (const windowId of targets) {
 		const panes = listPaneMarkers(run, windowId);
@@ -831,7 +1023,7 @@ export function ensureAllTick(
 		// a failed read must not cause a duplicate split.
 		if (panes.length === 0) continue;
 		if (panes.some((pane) => pane.marker === "1")) continue;
-		const paneId = splitSidebarPane(options, windowId, run, cwd, command);
+		const paneId = splitSidebarPane(options, windowId, run, cwd, paneCommand(windowId));
 		if (paneId !== null) created.push(paneId);
 	}
 	return { created, targets };
@@ -878,53 +1070,6 @@ interface RenderedFrame {
 	/** a visible row is driven by the frame clock (see SidebarRenderResult.animating) */
 	animating: boolean;
 }
-
-/** Row-clearing tail for a painted row: reset attributes, erase to end of line. */
-const ROW_TAIL = "\x1b[0m\x1b[K";
-
-/**
- * Diff-paint `lines` over the previous frame `prev` (empty array = nothing
- * painted yet). Returns the bytes to write, or "" when nothing changed.
- *
- * Why not clear+redraw: tmux turns ED(2) (`\x1b[2J`) into a scroll-up of the
- * visible screen, so the old `\x1b[H\x1b[2J` + frame pushed one full frame per
- * repaint into the pane's scrollback (1M-line history limit × 17 sidebars =
- * tmux server memory/CPU blowup). And repainting every row on every frame (even
- * with absolute positioning) makes tmux re-send the whole pane to the client and
- * bounce the terminal cursor between panes, which reads as flicker — so only
- * the rows whose text actually changed are written. At 10 Hz a spinner therefore
- * rewrites exactly one row.
- */
-export function paintDiff(prev: readonly string[], lines: readonly string[]): string {
-	const first = prev.length === 0 && lines.length > 0;
-	let out = "";
-	for (let index = 0; index < lines.length; index += 1) {
-		const line = lines[index] ?? "";
-		if (!first && index < prev.length && prev[index] === line) continue;
-		out += `\x1b[${index + 1};1H${line}${ROW_TAIL}`;
-	}
-	// Rows that disappeared (frame shrank) are cleared; the very first paint also
-	// clears everything below the frame once.
-	if (first) {
-		if (lines.length > 0) out += `\x1b[${lines.length + 1};1H\x1b[J`;
-	} else if (lines.length < prev.length) {
-		for (let index = lines.length; index < prev.length; index += 1) {
-			out += `\x1b[${index + 1};1H${ROW_TAIL}`;
-		}
-	}
-	// `\x1b[H` (cursor home) only — never `\x1b[2J` (ED 2), which tmux turns into a
-	// screen scroll-up that fills the pane scrollback on every repaint. It also
-	// sits at the end of the chunk so a stream of frames can be split on it.
-	return out.length > 0 ? `\x1b[H${out}` : "";
-}
-
-interface MouseInputState {
-	buffer: string;
-}
-
-const MOUSE_PREFIX = "\x1b[<";
-const MOUSE_SEQUENCE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
-const MOUSE_PARTIAL_RE = /^\x1b\[<\d{0,4}(;\d{0,4}){0,2}$/;
 
 function resolveRenderWidth(
 	options: CliOptions,
@@ -1027,78 +1172,45 @@ function filterRecordsByScope(
 	);
 }
 
-function findHit(hits: SidebarHit[], row: number): SidebarHit | undefined {
-	for (let i = hits.length - 1; i >= 0; i -= 1) {
-		const hit = hits[i];
-		if (hit !== undefined && hit.row === row) return hit;
-	}
-	return undefined;
-}
-
-function feedMouseInput(
-	state: MouseInputState,
-	chunk: string,
-	onClick: (row: number) => void,
-	onScroll: (direction: number) => void,
-): void {
-	let buffer = state.buffer + chunk;
-	if (buffer.length > MAX_MOUSE_BUFFER) {
-		buffer = buffer.slice(buffer.length - MAX_MOUSE_BUFFER);
-	}
-	let index = 0;
-	for (;;) {
-		const start = buffer.indexOf(MOUSE_PREFIX, index);
-		if (start < 0) {
-			const tail = buffer.slice(index);
-			if (tail.endsWith(MOUSE_PREFIX)) {
-				state.buffer = MOUSE_PREFIX;
-			} else if (tail.endsWith("\x1b[")) {
-				state.buffer = "\x1b[";
-			} else if (tail.endsWith("\x1b")) {
-				state.buffer = "\x1b";
-			} else {
-				state.buffer = "";
-			}
-			return;
-		}
-		const rest = buffer.slice(start);
-		const match = MOUSE_SEQUENCE_RE.exec(rest);
-		if (match !== null) {
-			const button = Number.parseInt(match[1] ?? "", 10);
-			const row = Number.parseInt(match[3] ?? "", 10);
-			const final = match[4] ?? "";
-			if (final === "M") {
-				if (button === 0 && row >= 1) onClick(row - 1);
-				else if (button === 64) onScroll(-1);
-				else if (button === 65) onScroll(1);
-			}
-			index = start + match[0].length;
-			continue;
-		}
-		if (rest.length < MAX_PARTIAL_MOUSE_LENGTH && MOUSE_PARTIAL_RE.test(rest)) {
-			state.buffer = rest;
-			return;
-		}
-		index = start + MOUSE_PREFIX.length;
-	}
-}
-
-function runWatch(
+async function runWatch(
 	options: CliOptions,
 	env: NodeJS.ProcessEnv,
 	run: TmuxRunner,
 	stdout: CliStream,
 	stdin: CliStdin,
 	now: () => number,
-): Promise<number> | number {
+): Promise<number> {
 	const color = options.color ?? (options.once ? false : stdoutIsTTY(stdout));
-	const serverId = env.TMUX ? tmuxServerId(env.TMUX) : undefined;
+	const serverId = tmuxServerIdFromEnv(env.TMUX);
 	// Width and session scope are resolved once at watch start; no tmux call unless needed.
 	const width = resolveRenderWidth(options, env, run);
 	const hostWindowId = resolveHostWindowId(env, run);
+	if (!options.once && options.renderer === "daemon") {
+		const daemonCtx: DaemonViewerContext = {
+			options,
+			env,
+			run,
+			stdout,
+			stdin,
+			now,
+			serverId,
+			selfPaneId: env.TMUX_PANE,
+			hostWindowId,
+			color,
+			mouse: options.mouse && stdoutIsTTY(stdout),
+			resolveRows: () => resolveRenderHeight(options, env, run),
+			resolveWidth: () => resolveRenderWidth(options, env, run),
+			socketPath: sidebarDaemonSocketPath(options.store, serverId ?? "default", env),
+			fallbackOnTimeout: true,
+		};
+		const code = await runDaemonViewer(daemonCtx);
+		if (code !== VIEWER_FALLBACK_EXIT) return code;
+		// Daemon unreachable within the connect timeout: fall through to the legacy
+		// watch loop (which shares the collapsed set through sidebar-ui.json).
+	}
 	const sessionPanes = options.allSessions ? undefined : resolveSessionPanes(run, env);
 	const reader = createRecordReader(options.store);
-	const collapsed = new Set<string>();
+	let collapsed = new Set<string>();
 	const renderFrame = (
 		records: ProcessStatusRecord[],
 		hostPaneId: string | undefined,
@@ -1133,20 +1245,25 @@ function runWatch(
 		reader.close();
 		return 0;
 	}
+	const uiState = createSidebarUiState(options.store);
+	collapsed = collapsedSetFromState(uiState.read());
 	return watchLoop({
 		options,
 		stdout,
 		stdin,
 		run,
+		env,
 		serverId,
-		selfPaneId: env.TMUX_PANE,
 		color,
 		hostWindowId,
 		resolveRows: () => resolveRenderHeight(options, env, run),
 		now,
 		reader,
 		renderFrame,
-		collapsed,
+		uiState,
+		setCollapsed: (next: Set<string>): void => {
+			collapsed = next;
+		},
 		mouse: options.mouse && stdoutIsTTY(stdout),
 	});
 }
@@ -1156,9 +1273,8 @@ interface WatchLoopContext {
 	stdout: CliStream;
 	stdin: CliStdin;
 	run: TmuxRunner;
+	env: NodeJS.ProcessEnv;
 	serverId: string | undefined;
-	/** tmux pane the sidebar itself runs in (for resolving its own session) */
-	selfPaneId: string | undefined;
 	color: boolean;
 	hostWindowId: string | undefined;
 	/** viewport height in rows (0 = unlimited), re-resolved on SIGWINCH */
@@ -1172,25 +1288,11 @@ interface WatchLoopContext {
 		scrollOffset: number,
 		at: number,
 	) => RenderedFrame;
-	collapsed: Set<string>;
+	/** shared collapsed state file handle (legacy local mode writes it under the lock) */
+	uiState: SidebarUiStateHandle;
+	/** replaces the collapsed set read by renderFrame */
+	setCollapsed: (next: Set<string>) => void;
 	mouse: boolean;
-}
-
-/** Client names (ttys) attached to `sessionId`, empty when the session is detached. */
-function listSessionClients(run: TmuxRunner, sessionId: string): string[] {
-	const output = invokeTmux(run, [
-		"list-clients",
-		"-t",
-		sessionId,
-		"-F",
-		"#{client_name}",
-	]);
-	const clients: string[] = [];
-	for (const rawLine of output.split(/\r?\n/)) {
-		const line = rawLine.trim();
-		if (line.length > 0) clients.push(line);
-	}
-	return clients;
 }
 
 async function watchLoop(ctx: WatchLoopContext): Promise<number> {
@@ -1199,15 +1301,16 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		stdout,
 		stdin,
 		run,
+		env,
 		serverId,
-		selfPaneId,
 		color,
 		hostWindowId,
 		resolveRows,
 		now,
 		reader,
 		renderFrame,
-		collapsed,
+		uiState,
+		setCollapsed,
 		mouse,
 	} = ctx;
 	const intervalMs = options.intervalMs;
@@ -1219,6 +1322,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 	let lastDrawAt: number | null = null;
 	let emptySince: number | null = null;
 	let unsubscribe: (() => void) | null = null;
+	let unsubscribeState: (() => void) | null = null;
 	let wake: (() => void) | null = null;
 	let lastHits: SidebarHit[] = [];
 	let cachedRecords: ProcessStatusRecord[] = [];
@@ -1317,51 +1421,15 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		if (hit === undefined) return;
 		// Backward compat: hits without kind (older renderer / mocks) jump.
 		if (hit.kind === "toggle") {
-			if (collapsed.has(hit.agentId)) {
-				collapsed.delete(hit.agentId);
-			} else {
-				collapsed.add(hit.agentId);
-			}
+			// The shared sidebar-ui.json is the source of truth: toggle it under the
+			// file lock and apply the returned state immediately.
+			const state = uiState.toggle(hit.agentId);
+			setCollapsed(collapsedSetFromState(state));
 			// Immediate redraw, bypassing the MIN_DRAW_GAP_MS throttle; no tmux calls.
 			drawFrame(now(), false);
 			return;
 		}
-		if (hit.serverId !== undefined && hit.serverId !== serverId) return;
-		if (hit.paneId === undefined || hit.paneId.length === 0) return;
-		// With --all-sessions the card may belong to an agent in another tmux
-		// session. select-window/select-pane only act inside the target window's
-		// own session, so they never move the client attached to this sidebar;
-		// a cross-session click must switch the attached client(s) instead.
-		if (selfPaneId !== undefined && selfPaneId.length > 0) {
-			const selfSessionId = invokeTmux(run, [
-				"display-message",
-				"-p",
-				"-t",
-				selfPaneId,
-				"#{session_id}",
-			]);
-			const targetSessionId = invokeTmux(run, [
-				"display-message",
-				"-p",
-				"-t",
-				hit.paneId,
-				"#{session_id}",
-			]);
-			if (selfSessionId.length > 0 && targetSessionId.length > 0 && targetSessionId !== selfSessionId) {
-				const clients = listSessionClients(run, selfSessionId);
-				if (clients.length > 0) {
-					for (const client of clients) {
-						// `-t <pane>` switches session, current window, and active pane.
-						invokeTmux(run, ["switch-client", "-c", client, "-t", hit.paneId]);
-					}
-					return;
-				}
-			}
-		}
-		if (hit.windowId !== undefined && hit.windowId.length > 0) {
-			invokeTmux(run, ["select-window", "-t", hit.windowId]);
-		}
-		invokeTmux(run, ["select-pane", "-t", hit.paneId]);
+		jumpToHit(run, env, serverId, hit);
 	};
 	const onData = (chunk: Buffer | string): void => {
 		const text = decodeChunk(chunk);
@@ -1396,6 +1464,15 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 
 	let nextTick = now() + intervalMs;
 	try {
+		try {
+			unsubscribeState = uiState.subscribe((state) => {
+				setCollapsed(collapsedSetFromState(state));
+				needsDraw = true;
+				wakeUp();
+			});
+		} catch {
+			unsubscribeState = null;
+		}
 		while (!stop) {
 			if (unsubscribe === null) {
 				try {
@@ -1474,9 +1551,66 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		} catch {
 			// Ignore unsubscribe failures during shutdown.
 		}
+		try {
+			unsubscribeState?.();
+		} catch {
+			// Ignore unsubscribe failures during shutdown.
+		}
+		try {
+			uiState.close();
+		} catch {
+			// Ignore state handle cleanup failures.
+		}
 		reader.close();
 		writeStream(stdout, "\x1b[?25h");
 	}
+}
+
+/** At most one daemon supervision attempt per this interval (ensure-all tick). */
+const DAEMON_SUPERVISE_INTERVAL_MS = 2000;
+
+export function daemonSpawnArgv(
+	store: string,
+	entryScript: string = fileURLToPath(import.meta.url),
+): string[] {
+	return [entryScript, "daemon", "--store", store, "--renderer", "daemon"];
+}
+
+/** True when no live sidebar daemon owns the (store, tmux server) lock. */
+export function shouldSpawnDaemon(
+	storeDir: string,
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	return readLiveDaemonLockPid(storeDir, ensureAllServerId(env)) === null;
+}
+
+function spawnDaemonDetached(argv: string[], env: NodeJS.ProcessEnv): void {
+	try {
+		const child = spawn(process.execPath, argv, {
+			detached: true,
+			stdio: "ignore",
+			env: { ...process.env, ...env },
+		});
+		child.on("error", () => {});
+		child.unref();
+	} catch {
+		// A failed spawn just means the next throttled tick retries.
+	}
+}
+
+/** File-based daemon status line (reads the lock, socket path and shared UI state). */
+export function daemonStatusLine(store: string, env: NodeJS.ProcessEnv = process.env): string {
+	const serverId = ensureAllServerId(env);
+	const pid = readLiveDaemonLockPid(store, serverId);
+	const socketPath = sidebarDaemonSocketPath(store, serverId, env);
+	const handle = createSidebarUiState(store);
+	let state: { rev: number; collapsed: string[] };
+	try {
+		state = handle.read();
+	} finally {
+		handle.close();
+	}
+	return `daemon pid=${pid ?? "-"} alive=${pid === null ? "no" : "yes"} socket=${socketPath} state.rev=${state.rev} collapsed=${state.collapsed.length}`;
 }
 
 function runEnsureAll(
@@ -1486,6 +1620,7 @@ function runEnsureAll(
 	cwd: string,
 	stderr: CliStream,
 	now: () => number,
+	spawnDaemon?: (argv: string[]) => void,
 ): Promise<number> {
 	if (options.windowScope === "current" && !env.TMUX_PANE) {
 		writeStream(stderr, NOT_IN_TMUX_MESSAGE);
@@ -1497,6 +1632,7 @@ function runEnsureAll(
 	const reader = exitWhenEmptyMs > 0 ? createRecordReader(options.store) : null;
 	let stop = false;
 	let emptySince: number | null = null;
+	let lastSuperviseAt = Number.NEGATIVE_INFINITY;
 	let wake: (() => void) | null = null;
 
 	const sleep = (ms: number): Promise<void> =>
@@ -1522,12 +1658,26 @@ function runEnsureAll(
 		wakeUp();
 	};
 
+	// Daemon-mode supervision: keep exactly one sidebar renderer daemon alive for
+	// this (store, tmux server). Throttled so a restart storm cannot spawn per tick.
+	const superviseDaemon = (): void => {
+		if (options.renderer !== "daemon") return;
+		const t = now();
+		if (t - lastSuperviseAt < DAEMON_SUPERVISE_INTERVAL_MS) return;
+		lastSuperviseAt = t;
+		if (!shouldSpawnDaemon(options.store, env)) return;
+		const argv = daemonSpawnArgv(options.store);
+		if (spawnDaemon !== undefined) spawnDaemon(argv);
+		else spawnDaemonDetached(argv, env);
+	};
+
 	process.on("SIGINT", onStop);
 	process.on("SIGTERM", onStop);
 	return (async () => {
 		try {
 			while (!stop) {
 				const started = now();
+				superviseDaemon();
 				const result = ensureAllTick({
 					env,
 					store: options.store,
@@ -1535,6 +1685,8 @@ function runEnsureAll(
 					allSessions: options.allSessions,
 					exitWhenEmptySeconds: options.exitWhenEmptySeconds,
 					windowScope: options.windowScope,
+					renderer: options.renderer,
+					now,
 				}, run, cwd);
 				if (result.targets === null) break;
 				if (reader !== null) {
@@ -1588,7 +1740,7 @@ export async function main(argv: string[], io: CliIO = {}): Promise<number> {
 		case "toggle":
 			return runToggle(options, env, run, cwd, stdout, stderr);
 		case "ensure-all":
-			return await runEnsureAll(options, env, run, cwd, stderr, now);
+			return await runEnsureAll(options, env, run, cwd, stderr, now, io.spawnDaemon);
 		case "close-all":
 			await closeAll(run, options.store, env);
 			return 0;
@@ -1600,11 +1752,17 @@ export async function main(argv: string[], io: CliIO = {}): Promise<number> {
 					allSessions: options.allSessions,
 					exitWhenEmptySeconds: options.exitWhenEmptySeconds,
 					windowScope: options.windowScope,
+					renderer: options.renderer,
 				},
 				run,
 				cwd,
 				env,
 			);
+			return 0;
+		case "daemon":
+			return await runDaemon({ store: options.store, env });
+		case "status":
+			writeStream(stdout, `${daemonStatusLine(options.store, env)}\n`);
 			return 0;
 		default:
 			return await runWatch(options, env, run, stdout, stdin, now);

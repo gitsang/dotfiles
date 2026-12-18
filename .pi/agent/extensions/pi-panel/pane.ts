@@ -7,6 +7,7 @@ export interface TmuxSidebarConfig {
 	width: number;
 	allSessions: boolean;
 	exitWhenEmptySeconds: number;
+	renderer: "daemon" | "local";
 }
 
 type TmuxRunner = (args: string[]) => string;
@@ -198,6 +199,12 @@ export class TmuxSidebar {
 		return ["--width", String(this.config.width)];
 	}
 
+	// The CLI's --renderer defaults to local, so only the daemon mode is spelled
+	// out; `--renderer local` would be redundant (and breaks legacy argv).
+	private rendererTokens(): string[] {
+		return this.config.renderer === "daemon" ? ["--renderer", "daemon"] : [];
+	}
+
 	private cliCommand(subcommand: string, extra: string[]): string {
 		return [
 			this.nodePath,
@@ -214,6 +221,7 @@ export class TmuxSidebar {
 			"--all-windows",
 			...this.displayScopeTokens(),
 			...this.exitAfterTokens(),
+			...this.rendererTokens(),
 		]);
 	}
 
@@ -227,6 +235,7 @@ export class TmuxSidebar {
 			"--all-windows",
 			...this.displayScopeTokens(),
 			...this.exitAfterTokens(),
+			...this.rendererTokens(),
 		]);
 	}
 
@@ -238,6 +247,7 @@ export class TmuxSidebar {
 			tokens.push("--exit-when-empty", String(this.config.exitWhenEmptySeconds));
 		}
 		tokens.push("--color");
+		tokens.push(...this.rendererTokens());
 		return tokens.map(shellQuote).join(" ");
 	}
 }

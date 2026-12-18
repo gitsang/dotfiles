@@ -3,8 +3,16 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { formatDuration, formatTokens, renderSidebar, renderSidebarLines, charWidth, visibleWidth } from "./sidebar.ts";
-import type { SidebarHit, SidebarRenderOptions } from "./sidebar.ts";
+import {
+	formatDuration,
+	formatTokens,
+	renderSidebar,
+	renderSidebarLines,
+	renderSidebarLogicalFrame,
+	charWidth,
+	visibleWidth,
+} from "./sidebar.ts";
+import type { SidebarHit, SidebarLogicalFrame, SidebarLogicalRow, SidebarRenderOptions } from "./sidebar.ts";
 import type {
 	AgentUsage,
 	ContextUsage,
@@ -2675,4 +2683,282 @@ test("empty store and tiny viewports clip the empty layout without errors", () =
 	const bottom = renderSidebarLines([], { now: NOW, rows: 1, scrollOffset: 2 });
 	assert.deepEqual(bottom.lines, ["no active agents"]);
 	assert.equal(bottom.scrollOffset, 2);
+});
+
+// ---------------------------------------------------------------------------
+// 18. logical frames (daemon render API)
+// ---------------------------------------------------------------------------
+
+function logicalFixture(): ProcessStatusRecord[] {
+	const a = makeRecord({
+		pid: 1,
+		sessionId: "agent-a",
+		state: "gen",
+		updatedAt: NOW - 1000,
+		tmux: TMUX,
+		worktree: makeWorktree({ root: "/srv/app", name: "app", branch: "a" }),
+		card: makeCard([`${GEN}  alpha${RESET}`]),
+		subagents: [
+			makeSubagent({
+				id: "s1",
+				type: "explore",
+				description: "scan",
+				status: "running",
+				startedAt: NOW - 5000,
+				durationMs: 0,
+				tokens: 1200,
+			}),
+			makeSubagent({
+				id: "s2",
+				type: "general",
+				description: "done",
+				status: "completed",
+				startedAt: NOW - 9000,
+				durationMs: 4200,
+			}),
+		],
+	});
+	const b = makeRecord({
+		pid: 2,
+		sessionId: "agent-b",
+		state: "idle",
+		updatedAt: NOW - 2000,
+		tmux: TMUX_P9,
+		worktree: makeWorktree({ root: "/srv/app", name: "app", branch: "b" }),
+		card: makeCard(["beta"]),
+	});
+	const c = makeRecord({
+		pid: 3,
+		sessionId: "agent-c",
+		state: "done",
+		updatedAt: NOW - 3000,
+		tmux: TMUX_OTHER_SERVER,
+		worktree: makeWorktree({ root: "/srv/other", name: "other", branch: "c" }),
+		card: makeCard(["gamma"]),
+	});
+	// tmux-less record: renders as a card but contributes no location to hits/agents
+	const e = makeRecord({
+		pid: 4,
+		sessionId: "agent-e",
+		state: "idle",
+		updatedAt: NOW - 4000,
+		worktree: makeWorktree({ root: "/srv/app", name: "app", branch: "e" }),
+		card: makeCard(["epsilon"]),
+	});
+	return [b, a, e, c];
+}
+
+test("logical frame rows equal renderSidebarLines lines across option variants", () => {
+	const records = logicalFixture();
+	const variants: SidebarRenderOptions[] = [
+		{ now: NOW },
+		{ now: NOW, width: 44, color: true },
+		{ now: NOW, width: 44, collapsed: new Set(["agent-a"]) },
+		{ now: NOW, width: 60, color: true, collapsed: ["agent-a"] },
+		{ now: NOW, width: 44, serverId: TMUX.serverId },
+		{ now: NOW, width: 44, color: true, serverId: TMUX.serverId },
+		{ now: NOW, width: 44, allSessions: false, currentWindowId: "@3" },
+		{ now: NOW, width: 20, maxSubagents: 1 },
+	];
+	for (const options of variants) {
+		const logical = renderSidebarLogicalFrame(records, options);
+		const viewport = renderSidebarLines(records, options);
+		const label = JSON.stringify({ ...options, collapsed: options.collapsed && [...options.collapsed] });
+		assert.equal(logical.totalRows, viewport.totalRows, `totalRows ${label}`);
+		assert.equal(logical.rows.length, logical.totalRows, `rows.length ${label}`);
+		assert.deepEqual(logical.rows.map((row) => row.text), viewport.lines, `texts ${label}`);
+		assert.equal(logical.animating, viewport.animating, `animating ${label}`);
+		assert.deepEqual(logical.hits, viewport.hits, `hits ${label}`);
+	}
+
+	const empty = renderSidebarLogicalFrame([], { now: NOW, color: true });
+	assert.equal(empty.totalRows, 3);
+	assert.deepEqual(empty.rows, [{ text: "Pi agents · 0" }, { text: "" }, { text: "no active agents" }]);
+	assert.deepEqual(empty.hits, []);
+	assert.deepEqual(empty.agents, []);
+	assert.equal(empty.animating, false);
+});
+
+test("logical frames ignore rows, scrollOffset, and hostPaneId", () => {
+	const records = logicalFixture();
+	const base = renderSidebarLogicalFrame(records, { now: NOW, width: 44, color: true });
+	assert.ok(base.totalRows > 8, "fixture must be taller than the ignored viewport");
+	const ignored = renderSidebarLogicalFrame(records, {
+		now: NOW,
+		width: 44,
+		color: true,
+		rows: 4,
+		scrollOffset: 7,
+		hostPaneId: TMUX.paneId,
+	});
+	assert.deepEqual(ignored, base);
+	assert.deepEqual(renderSidebarLogicalFrame(records, { now: NOW, width: 44, color: true, rows: 0 }), base);
+});
+
+test("every card row carries the exact focus-styled line renderSidebarLines draws for that card", () => {
+	const records = logicalFixture();
+	const hosts: Array<[string, TmuxLocation]> = [
+		["agent-a", TMUX],
+		["agent-b", TMUX_P9],
+		["agent-c", TMUX_OTHER_SERVER],
+	];
+	for (const collapsed of [undefined, new Set(["agent-a"])] as const) {
+		const logical = renderSidebarLogicalFrame(records, { now: NOW, width: 44, color: true, collapsed });
+		for (const [agent, tmux] of hosts) {
+			const focusedRender = renderSidebarLines(records, {
+				now: NOW,
+				width: 44,
+				color: true,
+				collapsed,
+				hostPaneId: tmux.paneId,
+			});
+			assert.equal(focusedRender.lines.length, logical.rows.length);
+			let cardRows = 0;
+			for (let row = 0; row < logical.rows.length; row += 1) {
+				const entry = logical.rows[row];
+				if (entry.agentId === agent) {
+					cardRows += 1;
+					assert.equal(entry.focused, focusedRender.lines[row], `${agent} row ${row}`);
+					assert.ok(entry.focused!.startsWith(BG), `${agent} row ${row} must be focus-wrapped`);
+				} else if (entry.agentId !== undefined) {
+					// another card keeps its own focus variant, not the host's line
+					assert.notEqual(entry.focused, focusedRender.lines[row], `${agent} row ${row} leaked focus`);
+				}
+			}
+			assert.ok(cardRows > 0, `${agent} must render at least one card row`);
+		}
+	}
+});
+
+test("color:false logical rows carry no focused variant, no agentId on non-card rows, and no SGR", () => {
+	const records = logicalFixture();
+	const frame = renderSidebarLogicalFrame(records, { now: NOW, width: 44 });
+	for (const row of frame.rows) {
+		assert.equal(Object.prototype.hasOwnProperty.call(row, "focused"), false, JSON.stringify(row));
+		assert.ok(!row.text.includes("\x1b"), `unexpected SGR in ${JSON.stringify(row.text)}`);
+	}
+	// header, blank line, project headers and the empty-state rows stay untagged
+	assert.equal(frame.rows[0].agentId, undefined);
+	assert.equal(frame.rows[1].agentId, undefined);
+	const projectRows = frame.rows
+		.map((row, index) => ({ row, index }))
+		.filter(({ row }) => row.text.startsWith("▌"));
+	assert.ok(projectRows.length >= 2, "fixture spans two project headers");
+	for (const { row } of projectRows) assert.equal(row.agentId, undefined);
+
+	// every card row (frame glyphs and content) is tagged with its owner id
+	for (const [agent, count] of [
+		["agent-a", 7],
+		["agent-b", 3],
+		["agent-c", 3],
+		["agent-e", 3],
+	] as const) {
+		assert.equal(frame.rows.filter((row) => row.agentId === agent).length, count, agent);
+	}
+	// card rows form contiguous runs (a card is never interleaved with other rows)
+	const tagged = frame.rows.map((row) => row.agentId !== undefined);
+	// untagged leader rows -> app cards (a, b, e) -> other project header -> agent-c card
+	assert.equal(tagged.slice(0, 3).join(), "false,false,false");
+	assert.equal(tagged.slice(-4).join(), "false,true,true,true");
+	const transitions = tagged.filter((value, index) => index > 0 && value !== tagged[index - 1]).length;
+	assert.equal(transitions, 3, "two tagged card runs split by the second project header");
+});
+
+test("hits carry logical row indices into the full list", () => {
+	const records = logicalFixture();
+	const full = renderSidebarLogicalFrame(records, { now: NOW, width: 44, color: true });
+	const rows = full.hits.map((entry) => entry.row);
+	assert.deepEqual(rows, rows.slice().sort((a, b) => a - b), "hits sorted ascending");
+	assert.equal(new Set(rows).size, rows.length, "one hit per row");
+	for (const entry of full.hits) {
+		const row = full.rows[entry.row];
+		assert.ok(row !== undefined, `hit row ${entry.row} inside rows`);
+		if (row.agentId !== undefined) assert.equal(row.agentId, entry.agentId, `row ${entry.row}`);
+	}
+	// project header rows are jump hits for their first sorted agent
+	const projectIndices = full.rows
+		.map((row, index) => ({ row, index }))
+		.filter(({ row }) => stripAnsi(row.text).startsWith("▌"))
+		.map(({ index }) => index);
+	for (const index of projectIndices) {
+		const entry = full.hits.find((candidate) => candidate.row === index);
+		assert.ok(entry !== undefined && entry.kind === "jump", `project header hit at ${index}`);
+	}
+	// the toggle hit sits exactly on the toggle header row of agent-a
+	const toggle = full.hits.find((entry) => entry.kind === "toggle");
+	assert.ok(toggle !== undefined);
+	assert.equal(toggle.agentId, "agent-a");
+	assert.equal(full.rows[toggle.row].agentId, "agent-a");
+	assert.ok(stripAnsi(full.rows[toggle.row].text).includes("Subagents · 2"));
+
+	// viewport options never shift hit rows
+	const viewportIgnored = renderSidebarLogicalFrame(records, { now: NOW, width: 44, color: true, rows: 5, scrollOffset: 6 });
+	assert.deepEqual(viewportIgnored.hits, full.hits);
+	// without clipping, renderSidebarLines reports the same hits
+	assert.deepEqual(renderSidebarLines(records, { now: NOW, width: 44, color: true }).hits, full.hits);
+
+	// tmux-less records still produce hits, without location fields
+	const tmuxLess = full.hits.find((entry) => entry.agentId === "agent-e" && entry.kind === "jump");
+	assert.ok(tmuxLess !== undefined);
+	assert.deepEqual(tmuxLess, { row: tmuxLess.row, kind: "jump", agentId: "agent-e" });
+});
+
+test("agents lists one ref per rendered card in render order", () => {
+	const records = logicalFixture();
+	const full = renderSidebarLogicalFrame(records, { now: NOW, width: 44, color: true });
+	assert.deepEqual(full.agents, [
+		{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
+		{ agentId: "agent-b", paneId: TMUX_P9.paneId, windowId: TMUX_P9.windowId, serverId: TMUX_P9.serverId },
+		{ agentId: "agent-e" },
+		{ agentId: "agent-c", paneId: TMUX_OTHER_SERVER.paneId, windowId: TMUX_OTHER_SERVER.windowId, serverId: TMUX_OTHER_SERVER.serverId },
+	]);
+	// refs follow the same filters as the rows
+	assert.deepEqual(
+		renderSidebarLogicalFrame(records, { now: NOW, width: 44, serverId: TMUX.serverId }).agents,
+		[
+			{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
+			{ agentId: "agent-b", paneId: TMUX_P9.paneId, windowId: TMUX_P9.windowId, serverId: TMUX_P9.serverId },
+		],
+	);
+	// TMUX and TMUX_P9 share window @3: both cards render, the tmux-less record is dropped
+	assert.deepEqual(
+		renderSidebarLogicalFrame(records, { now: NOW, width: 44, allSessions: false, currentWindowId: "@3" }).agents,
+		[
+			{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
+			{ agentId: "agent-b", paneId: TMUX_P9.paneId, windowId: TMUX_P9.windowId, serverId: TMUX_P9.serverId },
+		],
+	);
+	assert.deepEqual(renderSidebarLogicalFrame([], { now: NOW }).agents, []);
+	// JSON round-trip over the daemon socket drops no defined ref field
+	const frame: SidebarLogicalFrame = renderSidebarLogicalFrame(records, { now: NOW, width: 44 });
+	assert.deepEqual(JSON.parse(JSON.stringify(frame.agents)), frame.agents);
+});
+
+test("logical frame animating follows frame-clock card rows regardless of viewport", () => {
+	withPiStateFrames(FRAMES, () => {
+		const record = runningSubagentRecord({ startedAt: NOW });
+		const frame = renderSidebarLogicalFrame([record], { now: NOW, width: 44 });
+		assert.equal(frame.animating, true);
+		const animated = frame.rows.filter((row) => row.animating === true);
+		assert.equal(animated.length, 1);
+		assert.ok(stripAnsi(animated[0].text).includes(`${FRAMES[0]} t d · 0s`), stripAnsi(animated[0].text));
+		assert.equal(animated[0].agentId, "abcdef0123456789");
+		// the animating row is reported even when it falls below a requested viewport
+		const clipped = renderSidebarLogicalFrame([record], { now: NOW, width: 44, rows: 3 });
+		assert.equal(clipped.animating, true);
+		assert.deepEqual(clipped.rows, frame.rows);
+		// collapsing the subagent section removes the animating row entirely
+		const collapsed = renderSidebarLogicalFrame([record], {
+			now: NOW,
+			width: 44,
+			collapsed: new Set(["abcdef0123456789"]),
+		});
+		assert.equal(collapsed.animating, false);
+		assert.ok(collapsed.rows.every((row) => row.animating === undefined));
+	});
+	withPiStateFrames(undefined, () => {
+		const frame = renderSidebarLogicalFrame([runningSubagentRecord()], { now: NOW, width: 44 });
+		assert.equal(frame.animating, false);
+		assert.ok((frame.rows as SidebarLogicalRow[]).every((row) => row.animating === undefined));
+	});
 });

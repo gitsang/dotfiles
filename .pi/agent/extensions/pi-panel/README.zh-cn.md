@@ -1,6 +1,6 @@
 # pi-panel
 
-Pi 的面板界面：tmux 侧边栏（面板生命周期、按 tmux server 唯一的 `ensure-all` 守护进程、卡片渲染、点击跳转/折叠）以及给侧边栏供料的卡片发布者。`pi-panel` 从 `../pi-status` 导入（`render.ts`、`store.ts`、`aggregate.ts`、`worktree.ts`）；`pi-status` 从不导入 `pi-panel`。
+Pi 的面板界面：tmux 侧边栏（面板生命周期、按 tmux server 唯一的 `ensure-all` 守护进程、按 store 唯一的渲染器守护进程 + 轻量画家面板、卡片渲染、点击跳转/折叠）以及给侧边栏供料的卡片发布者。`pi-panel` 从 `../pi-status` 导入（`render.ts`、`store.ts`、`aggregate.ts`、`worktree.ts`）；`pi-status` 从不导入 `pi-panel`。
 
 ## 架构
 
@@ -23,7 +23,23 @@ Pi 的面板界面：tmux 侧边栏（面板生命周期、按 tmux server 唯�
 pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
 ```
 
-文件：`index.ts`（扩展本体：配置、卡片发布者、面板表 + `/pi-panel:sidebar`）、`pane.ts`（`TmuxSidebar`：分离执行的 tmux 命令）、`sidebar.ts`（`renderSidebarLines`：卡片布局 + 点击命中区）、`sidebar-cli.ts`（在侧边栏面板内运行、并作为 `ensure-all` 守护进程的独立 CLI）。
+侧边栏渲染路径（默认 `sidebar.renderer: "daemon"`；`"local"` 保留旧的每面板 watch）：
+
+```
+tmux server
+  ensure-all (node, 每个 tmux server 一个) ── 约每 2s：锁里的 pid 已死 → 启动渲染器守护进程
+     ├─ 为每个窗口切出一个侧边栏面板（优先画家，否则 node watch）
+     ▼
+  renderer daemon (node, 每个 store + tmux server 一个)
+     ├─ 唯一的 store fs.watch + list() · 每个 (scope, width, color) 只调用一次 renderSidebarLogicalFrame
+     ├─ 唯一的 `list-panes -a` 活动面板查询 · <store>/sidebar-ui.json（共享折叠状态）
+     ▼  UDS $XDG_RUNTIME_DIR/pi-panel/d-<hash12>.sock  (NDJSON, proto 1)
+  sidebar 面板查看器（每窗口一个；滚动 + 焦点 + 视口裁剪都在本地）
+     ├─ sidebar-painter  (Go，由 sidebar-painter.go 按需编译)
+     └─ node watch --renderer daemon  (无法编译画家时使用)
+```
+
+文件：`index.ts`（扩展本体：配置、卡片发布者、面板表 + `/pi-panel:sidebar`）、`pane.ts`（`TmuxSidebar`：分离执行的 tmux 命令）、`sidebar.ts`（`renderSidebarLines` + `renderSidebarLogicalFrame`：卡片布局 + 点击命中区）、`sidebar-cli.ts`（独立 CLI：`watch` 查看器、`ensure`/`ensure-all`/`close-all`/`reload-all`、`daemon` 与 `status`）、`sidebar-daemon.ts`（渲染器守护进程）、`sidebar-viewer.ts`（node 守护进程客户端，即 `watch --renderer daemon`）、`sidebar-protocol.ts`（线协议、socket/锁路径、守护进程锁）、`sidebar-state.ts`（`sidebar-ui.json` 共享折叠状态）、`sidebar-paint.ts`（`paintDiff`）、`sidebar-input.ts`（鼠标解析 + 点击跳转）、`sidebar-painter.go`（Go 轻量查看器）。测试：`sidebar.test.ts`、`sidebar-cli.test.ts`、`sidebar-cli-daemon.test.ts`、`sidebar-daemon.test.ts`、`sidebar-viewer.test.ts`、`sidebar-state.test.ts`、`index.test.ts`、`pane.test.ts`。
 
 ## 卡片发布者
 
@@ -37,13 +53,29 @@ agent 这一侧把自己的 footer 行渲染成 pi-status 记录里的 `card: { 
 
 ## 侧边栏生命周期
 
-- `session_start`（TUI，且 `cfg.enabled` 与 `cfg.sidebar.enabled` 都为真）调用 `TmuxSidebar.ensureAll()`，它发出分离命令 `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'`。`<node>` 是绝对路径 `process.execPath`（tmux server 的 `PATH` 没有保证）。
+- `session_start`（TUI，且 `cfg.enabled` 与 `cfg.sidebar.enabled` 都为真）调用 `TmuxSidebar.ensureAll()`，它发出分离命令 `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n> [--renderer daemon]'`（`--renderer daemon` 只在守护进程模式下追加（默认即此模式）；CLI 自身的默认值是 `local`）。`<node>` 是绝对路径 `process.execPath`（tmux server 的 `PATH` 没有保证）。
 - `TmuxSidebar.create()` 在 `config.enabled` 为 false、缺少 `$TMUX` 或 `$TMUX_PANE`、或 `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'` 返回空时返回 `null`（侧边栏保持关闭）。由于 `sidebar.enabled: false` 正是通过这个检查关闭自动打开的，`/pi-panel:sidebar` 命令会以 `{ ...cfg.sidebar, enabled: true }` 调用 `TmuxSidebar.create()`，因此自动打开关闭时 `enable`、`disable`、`reload`、`toggle` 仍然可用。
-- 守护进程按 tmux server 唯一：它持有 `<store>/sidebar-ensure-all-<hash>.lock`（`$TMUX` 中 tmux server id 的 sha256 前 12 个十六进制字符；`TMUX` 未设置时用 `default`，内容是 pid，权限 0600）。第二个守护进程发现锁里是存活 pid 就静默退出 0；锁内容格式错误或 pid 已死则用原子替换更新；正常退出、SIGINT 与 SIGTERM 时都会删除锁。
-- tmux server 上每个窗口都会有侧边栏面板：守护进程总是以 `--all-windows` 运行，并在每个还没有 `@pi_sidebar=1` 面板的窗口创建一个左侧面板（`split-window -hbf -l <width> -d`）。面板被标记为 `@pi_sidebar=1`，运行 `node <abs sidebar-cli.ts> watch ...`。
+- `ensure-all` 守护进程按 tmux server 唯一：它持有 `<store>/sidebar-ensure-all-<hash>.lock`（`$TMUX` 中 tmux server id 的 sha256 前 12 个十六进制字符；`TMUX` 未设置时用 `default`，内容是 pid，权限 0600）。第二个守护进程发现锁里是存活 pid 就静默退出 0；锁内容格式错误或 pid 已死则用原子替换更新；正常退出、SIGINT 与 SIGTERM 时都会删除锁。
+- tmux server 上每个窗口都会有侧边栏面板：守护进程总是以 `--all-windows` 运行，并在每个还没有 `@pi_sidebar=1` 面板的窗口创建一个左侧面板（`split-window -hbf -l <width> -d`）。面板被标记为 `@pi_sidebar=1`，守护进程模式下运行编译好的 Go 画家（`sidebar-painter --socket <path> --window <window id> --all-sessions|--session --color --exit-when-empty <n>`），画家不可用时运行 `node <abs sidebar-cli.ts> watch ... --renderer daemon`；本地模式则运行 `node <abs sidebar-cli.ts> watch ...`（见渲染器守护进程）。
+- 守护进程模式下 `ensure-all` 还监管渲染器守护进程：最多每 2 秒检查一次守护进程锁里的 pid，没有存活的守护进程时分离启动 `node sidebar-cli.ts daemon --store <dir> --renderer daemon`。渲染器守护进程是独立进程，不是 `ensure-all` 的一部分。
 - `sidebar.allSessions` 只决定转发给面板的显示范围（`--all-sessions` 列出该 tmux server 上的所有 agent，`--session` 只列出面板所在 tmux session 内的 agent），从不影响守护进程针对哪些窗口。
-- `sidebar.exitWhenEmptySeconds`（默认 600，`0` 表示永不）作为 `--exit-when-empty` 转发：面板/守护进程在存储里连续这么多秒没有活跃记录后退出。
-- `session_shutdown`、`enabled: false` 或反激活都不会杀面板。只有 `/pi-panel:sidebar disable`（或存在面板时的 `toggle`）或 `sidebar-cli.ts close-all` 会停止守护进程并杀掉 `@pi_sidebar=1` 面板。关掉某个面板是安全的：只要守护进程还活着，下一个 tick 就会重建它。
+- `sidebar.exitWhenEmptySeconds`（默认 600，`0` 表示永不）作为 `--exit-when-empty` 转发：面板（本地模式下即 `watch` 循环）在存储里连续这么多秒没有活跃记录后退出，`ensure-all` 守护进程在存储为空这么多秒后也退出。守护进程模式下查看器的退出由每帧的 `storeRecordCount` 驱动。
+- `session_shutdown`、`enabled: false` 或反激活都不会杀面板。只有 `/pi-panel:sidebar disable`（或存在面板时的 `toggle`）或 `sidebar-cli.ts close-all` 会停止 `ensure-all` 守护进程与渲染器守护进程（两者均发 SIGTERM）并杀掉 `@pi_sidebar=1` 面板。关掉某个面板是安全的：只要 `ensure-all` 还活着，下一个 tick 就会重建它。
+
+## 渲染器守护进程（`sidebar.renderer: "daemon"`，默认）
+
+守护进程模式下，侧边栏由一个独立进程渲染：它独占 store 监听、渲染计算与活动面板的 tmux 查询；面板只是轻量查看器，只负责画帧与上报输入。
+
+- **进程与锁。** 每个 `(store, tmux server)` 一个守护进程，持有 `<store>/sidebar-daemon-<hash12>.lock`（tmux server id 的 sha256 前 12 个十六进制字符，内容是 pid，权限 0600；内容格式错误或 pid 已死的锁会被原子替换，锁里有存活 pid 时第二个守护进程立刻退出 0）。`ensure-all` 监管它：最多每 2 秒用 `readLiveDaemonLockPid` 检查锁里的 pid，缺失或已死时分离启动 `node sidebar-cli.ts daemon --store <dir> --renderer daemon`。守护进程在没有客户端连接达 60 秒后退出 0（空闲计时器在 listen 时与最后一个客户端断开后武装），也会在 SIGINT/SIGTERM 或 socket server 出错时退出；退出时删除 socket 并释放锁。
+- **每次刷新的工作。** 守护进程独占一个 `StatusStore.subscribe` 监听，并在每次刷新（1 秒 tick，以及 store 或共享状态变化的 10 毫秒防抖唤醒）时调用一次 `store.list()`；只保留 `record.tmux.serverId` 等于本 tmux server id（`TMUX` 未设置时为 `default`）的记录。按帧键 `(scopeKey, width, color)` —— `scopeKey` 在 `--all-sessions` 时是 `*`，否则是 `session:<sessionId>`（取 `hello.sessionId`，否则一次 `tmux display-message -p -t <paneId> '#{session_id}'`）—— 只调用一次 `renderSidebarLogicalFrame`。session 范围还会只保留 pane 位于 `tmux list-panes -s -t <sessionId> -F '#{pane_id}'` 结果中的记录（每次刷新都重新查询；查询失败或结果为空时得到空状态行，这一点与本地模式的不过滤回退不同）。单条 `tmux list-panes -a -F '#{window_id}\t#{pane_id}\t#{pane_active}'`（限制为每 500 毫秒一次）为所有客户端填充 `activePaneByWindow`。只要任一缓存帧 `animating`，守护进程就用缓存记录按 100 毫秒帧节重重绘（不读存储、不调 tmux）。内容（除 `seq` 外的所有字段）未变化的帧不会重发。每客户端背压最多保留一个待发帧；格式错误的行被跳过，socket 出错只断开该客户端。
+- **Socket 与协议。** `$XDG_RUNTIME_DIR/pi-panel/d-<hash12>.sock`（`<store>\0<serverId>` 的 sha256 前 12 个十六进制字符），权限 0600，所在目录 0700；`XDG_RUNTIME_DIR` 未设置时目录为 `$TMPDIR/pi-panel-<uid>`，socket 路径超过 100 字节时也回退到那里。NDJSON，`proto: 1`。客户端发 `hello {proto, client?, paneId?, windowId?, sessionId?, allSessions, width, color}`、`resize {width}`（夹在 4–500，重新渲染新键）、`toggle {agentId}` 与 `ping`；守护进程发 `hello_ok {proto, pid, seq}`、`frame`、`pong`、`error` 与 `bye`。访问控制只靠 0700 目录 / 0600 socket 权限 —— 没有 peer 凭证检查。
+- **帧。** 与视口无关：`seq`、`width`、`totalRows`、`animating`、`collapsed[]`、`rows[]`（`{text, focused?, agentId?, animating?}`；`focused` 即高亮变体，仅当客户端请求颜色时才出现）、`hits[]`（逻辑行号，索引 `rows`）、`agents[]`（`agentId` 及已知的 `paneId`/`windowId`/`serverId`）、`activePaneByWindow`、`storeRecordCount`。裁剪、滚动与焦点由各查看器自行解析。
+- **查看器。** `ensure-all` 优先使用编译好的 Go 画家 `$XDG_RUNTIME_DIR/pi-panel/sidebar-painter`：用 `go build` 从 `sidebar-painter.go` 按需编译（超时 30 秒，先写 tmp 再 rename，权限 0755；目标 mtime ≥ 源文件时直接复用；编译失败后 30 秒内不重试）。`go` 或源文件不可用时，面板改用 `node sidebar-cli.ts watch ... --renderer daemon`。画家连接 socket、发送 `hello`（宽度 = 终端列数），使用与 node 查看器完全相同的 `paintDiff` 输出（绝对行定位 + `\x1b[H`，绝不发 ED 2，无变化时块为空）；启动时隐藏光标、除非 `--no-mouse` 否则开启鼠标上报、将 stdin 设为原始模式，退出时全部恢复；首帧到来前显示暗色的 `… connecting` 占位（仅 stdout 为 TTY 时）。视口取自 `TIOCGWINSZ`（测试可用 `--rows`/`--cols` 覆盖），`SIGWINCH` 时本地重读行数、宽度变化时发 `resize`，滚轮本地滚动（±3，夹在 `0 .. max(0, totalRows - rows)`），点击折叠行时向守护进程发 `toggle`，点击跳转命中时自己执行 `select-window`/`select-pane`（险 session 时用 `switch-client`）。`\x03`、SIGINT 与 SIGTERM 退出。
+- **Node 查看器。** `sidebar-cli.ts watch --renderer daemon` 用 Node 运行同一查看器（`sidebar-viewer.ts`）。若启动后 2 秒内没有收到 `hello_ok`/帧，它恢复终端并回退到旧的本地 watch 循环（折叠状态仍通过 `sidebar-ui.json` 共享）。`--once` 忽略 `--renderer daemon` 与共享状态文件（总是按全部展开渲染）。
+- **共享与每窗口状态。** `collapsed`（哪些子代理区折叠）通过 `<store>/sidebar-ui.json` 在所有窗口间共享。滚动偏移、高亮焦点与视口是每窗口的：查看器用 `agents.find(a => a.paneId === activePaneByWindow[windowId])` 找出焦点 agent，在颜色模式下为其行改用 `row.focused`，自行夹紧滚动偏移，并上报自己的宽度（`resize`）。
+- **失败处理。** 当与守护进程的连接断开或关闭时，查看器保留最后一帧，并将其最后一个可见行替换为暗色 `… stale` 标记（没有可见行时只显示标记），然后以 500 毫秒翻倍至 5 秒的退避重连；收到 `hello_ok` 后清空已绘行缓存，使下一帧完整重绘。协议不匹配时守护进程回复 `{t:"error", message:"unsupported proto: expected 1"}` 并关闭；查看器把 `error`/`bye` 当作连接断开处理（卡住 + stale 标记 + 重连循环），不另外提示错误。守护进程死掉时 `ensure-all` 在下一个 ≤ 2 秒的监管 tick 重新启动它；`ensure-all` 死掉时，新启动的 `ensure-all` 会再启动它。
+- **空存储退出。** 带 `--exit-when-empty N` 时，守护进程模式的查看器在连续 N 秒收到 `storeRecordCount` 为 0 的帧后退出 0（node 查看器在每帧以及每 500 毫秒检查一次）；记录数恢复非零则重置计时。
+- **`"local"` 模式。** `sidebar.renderer: "local"` 保留旧的每面板 `watch` 循环：每个面板自己读存储并用 `renderSidebarLines` 渲染。折叠状态仍通过 `sidebar-ui.json` 共享（各面板在文件锁下写入并监听变化）；空存储退出基于面板自己 `list()` 的数量。
 
 ## 命令 `/pi-panel:sidebar`
 
@@ -52,7 +84,7 @@ agent 这一侧把自己的 footer 行渲染成 pi-status 记录里的 `card: { 
 `/pi-panel:sidebar [enable|disable|reload|toggle]` 注册时带参数补全（`panelCompletions` 提供 `enable`、`disable`、`reload`、`toggle`）。只读取第一个词，会转小写（大小写不敏感），多余词忽略，每个动作都可重复执行。非 TUI 下警告 `pi-panel:sidebar: unavailable outside the TUI` 且什么都不做（宿主完全没有 UI 时这条提示也不会发出）。
 
 - `enable` —— 运行时把 `sidebar.enabled` 设为 true 并确保侧边栏启动（提示 `pi-panel:sidebar: enabled`；tmux 不可用时警告 `pi-panel:sidebar: enabled (tmux unavailable)`，运行时开关仍会设置）。
-- `disable` —— 运行时把 `sidebar.enabled` 设为 false 并执行 `close-all`（向守护进程发 SIGTERM，并杀掉该 tmux server 上所有 `@pi_sidebar=1` 面板）；提示 `pi-panel:sidebar: disabled`（tmux 不可用时带后缀 ` (tmux unavailable)`）。不会删除 store 记录。
+- `disable` —— 运行时把 `sidebar.enabled` 设为 false 并执行 `close-all`（向 `ensure-all` 守护进程与渲染器守护进程发 SIGTERM，删除守护进程的锁与 socket，并杀掉该 tmux server 上所有 `@pi_sidebar=1` 面板）；提示 `pi-panel:sidebar: disabled`（tmux 不可用时带后缀 ` (tmux unavailable)`）。不会删除 store 记录。
 - `reload` —— 调用 `resetRenderConfigCache()` 并触发 `reload-all`，然后提示 `pi-panel:sidebar: reloaded`（tmux 不可用时带后缀 ` (tmux unavailable)`）。从不改变 `sidebar.enabled`。
 - `toggle` —— 若 `hasAnyPane()` 为真（该 tmux server 上存在带 `@pi_sidebar=1` 标记的面板）则等同 `disable` 并提示 `pi-panel:sidebar: off`，否则等同 `enable` 并提示 `pi-panel:sidebar: on`；tmux 不可用时 `hasAnyPane()` 为 false，因此会走 enable 分支。
 - 不带参数 —— 以 info 级别发两行：`pi-panel:sidebar: enabled=<bool> panes=<yes|no> width=<w>` 与 `usage: /pi-panel:sidebar [enable|disable|reload|toggle]`；参数无法识别时以 warning 级别发同样的两行。
@@ -87,20 +119,20 @@ Pi agents · 2 · 1 running
 - 子代理区（仅当 `record.subagents` 非空）：一行分隔边框、一行可折叠标题内容 `Subagents · <N>`（有 `R` 个子代理处于 `queued`/`running` 时加 ` · <R> running`）并在右侧对齐一个 `▾`（展开）或 `▸`（折叠）标记，然后是各行，最后是卡片底边框。各行先按 `startedAt` 升序再按 `id` 升序排序，行首直接是状态字符（不再有 `- ` 前缀），渲染为 `"  ".repeat(min(depth, 3) - 1) + "<glyph> <type> <description>[ · <tokens> tok] · <duration>"`，所以剩下的缩进只有嵌套缩进；状态字符为 running `●`（会动，见下）、queued `○`、completed `✓`、steered `»`、aborted/stopped `■`、error/failed `✗`，其他为 `·`；description 会压缩空白（为空时退回 `type`）；`running`/`queued` 行显示 `now - startedAt`，已结束行显示 `durationMs`（`45s` / `2m` / `1h30m`）；token 显示为 `950` / `12.3k` / `1.2M`。最多 8 行（`maxSubagents`），被隐藏时再追加一行 `  … +<k> more`。
 - `running` 子代理的状态字符是动画的：它取自 pi-status `piState` 模块的 `valueMap` 数组项（随扩展发布的 `piState.valueMap.gen` 即一组盲文字符帧，每帧 100 毫秒），按 `frames[Math.floor(now / 100) % frames.length]` 从渲染器自己的时钟 `now`（即 `options.now`）取帧，存储记录本身保持静止。帧由侧边栏直接读取 pi-status 的配置层（先 `~/.pi/agent/pi-status.json`，再 `pi-status/config.json`；侧边栏不知道 agent 的 cwd，所以不读项目层）；没有配置数组项（或只有一帧）时该行仍使用静态 `●`。只有 `running` 行会动 —— `queued`、`completed`、`steered`、`aborted`、`stopped`、`error`、`failed` 以及未知状态 `·` 都保持不变，颜色也不会变；`Subagents · N · R running` 与 `Pi agents · N · R running` 两个表头同样不做动画。
 - 卡片之间直接紧贴排列，不加空行（项目块之间也不加）；最后一张卡片之后没有多余空行。
-- 视口（viewport）：给出 `rows` 时（`--rows N`，或 `watch` 循环里面板的 `#{pane_height}`；`0`/省略 = 不限），渲染被裁剪为 `scrollOffset .. scrollOffset + rows - 1` 这段行，命中区的行号也换算为视口内的行号；`scrollOffset` 被夹在 `0 .. max(0, totalRows - rows)` 内。`renderSidebarLines` 会返回 `totalRows`、`scrollOffset`、`maxScrollOffset` 和 `animating`（当**可见**行里有由帧时钟驱动的行时为真，即已绘制的 `running` 子代理行且 `piState` 数组至少 2 帧 —— 被折叠的区域、被 `maxSubagents` 隐藏的行、被视口裁掉的行都不算）。滚动偏移为 0 时列表顶部始终可见，内容溢出不再把上面的行挤出屏幕。
-- 高亮卡片：只有 `tmux.paneId` 等于侧边栏面板自身所在 tmux 窗口的**活动面板**（`hostPaneId`，在数据刷新 —— interval tick、存储变化、resize —— 时用 `tmux display-message -p -t <window> '#{pane_id}'` 重新探测，最快每 `HOST_PANE_PROBE_MS`（500 毫秒）一次，且当侧边栏所在窗口没有任何 agent 记录或颜色关闭时完全跳过探测；滚动或折叠的重绘不会重新探测。其中 window 来自启动时解析一次的 `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'`）的那个 agent 会高亮，其卡片每一行都带灰色背景 `\x1b[48;2;54;58;79m`，并在每个内层 `\x1b[0m` 之后重新施加、行尾复位；其边框行使用蓝色而非 comment 灰。这只在颜色模式下发生 —— `color: false` 时 `renderSidebarLines` 返回纯文本、不含任何 SGR 字节（卡片里的 ANSI 也一并去掉），且 `watch` 会跳过活动面板查询。没有 `tmux` 位置或位于其他面板的记录永远不会高亮 —— 包括同一窗口里的多个 agent；下一次重绘（默认每 `--interval-ms` 1 秒）时高亮会跟随面板焦点切换。
+- 视口（viewport）：给出 `rows` 时（`--rows N`，或 `watch` 循环里面板的 `#{pane_height}`；`0`/省略 = 不限），渲染被裁剪为 `scrollOffset .. scrollOffset + rows - 1` 这段行，命中区的行号也换算为视口内的行号；`scrollOffset` 被夹在 `0 .. max(0, totalRows - rows)` 内。`renderSidebarLines` 会返回 `totalRows`、`scrollOffset`、`maxScrollOffset` 和 `animating`（当**可见**行里有由帧时钟驱动的行时为真，即已绘制的 `running` 子代理行且 `piState` 数组至少 2 帧 —— 被折叠的区域、被 `maxSubagents` 隐藏的行、被视口裁掉的行都不算）。滚动偏移为 0 时列表顶部始终可见，内容溢出不再把上面的行挤出屏幕。守护进程模式下，守护进程渲染完整逻辑帧（`renderSidebarLogicalFrame`，不传 `rows`/`scrollOffset`），每个查看器自己裁剪可见区域并维护自己的滚动偏移；`animating` 按全部逻辑行计算，所以只要任一查看器有动画行，守护进程就保持 100 毫秒帧节。
+- 高亮卡片：只有 `tmux.paneId` 等于侧边栏面板自身所在 tmux 窗口的**活动面板**的那个 agent 才会高亮：其卡片每一行都带灰色背景 `\x1b[48;2;54;58;79m`，并在每个内层 `\x1b[0m` 之后重新施加、行尾复位；其边框行使用蓝色而非 comment 灰。这只在颜色模式下发生 —— `color: false` 时渲染返回纯文本、不含任何 SGR 字节（卡片里的 ANSI 也一并去掉），也不会做活动面板查询。没有 `tmux` 位置或位于其他面板的记录永远不会高亮 —— 包括同一窗口里的多个 agent；下一次重绘时高亮会跟随面板焦点切换。本地模式下，高亮面板是 `hostPaneId`，在数据刷新（interval tick、存储变化、resize）时用 `tmux display-message -p -t <window> '#{pane_id}'` 重新探测，最快每 `HOST_PANE_PROBE_MS`（500 毫秒）一次，侧边栏所在窗口没有任何 agent 记录或颜色关闭时完全跳过，滚动或折叠的重绘不会重新探测；窗口来自启动时解析一次的 `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'`。守护进程模式下，守护进程渲染一份逻辑帧，每张卡片的行都带 `focused` 变体；每个查看器用 `agents` + `activePaneByWindow[window]`（来自守护进程唯一的 `list-panes -a` 查询）找出焦点 agent，并在本地将该 agent 的行替换为 `row.focused`。
 - 返回的每一行可见宽度都不超过 `W`，且永不换行。
-- 颜色：`watch` 中 stdout 为 TTY 或带 `--color` 时开启，`--once` 除非显式 `--color` 否则关闭；`--no-color` 强制关闭，此时 `renderSidebarLines` 不产生 SGR 字节，卡片里的 ANSI 也会被去掉。`--no-color`/`--color` 以命令行上最后一个为准。这个「无转义字节」的保证只覆盖卡片内容：`watch` 不论颜色如何都会写光标与重绘序列 —— 启动时 `\x1b[?25l`、每帧用 `paintFrame`、退出时 `\x1b[?25h`（鼠标开启时另有 `\x1b[?1000h\x1b[?1006h` / `\x1b[?1000l\x1b[?1006l`）。只有 `--once` 只写出帧文本，且没给 `--color` 时输出完全不含转义字节。
+- 颜色：`watch` 中 stdout 为 TTY 或带 `--color` 时开启，`--once` 除非显式 `--color` 否则关闭；`--no-color` 强制关闭，此时渲染不产生 SGR 字节，卡片里的 ANSI 也会被去掉。`--no-color`/`--color` 以命令行上最后一个为准。这个「无转义字节」的保证只覆盖卡片内容：`watch` 循环与两个守护进程查看器不论颜色如何都会写光标与重绘序列 —— 启动时 `\x1b[?25l`、每帧用 `paintDiff`、退出时 `\x1b[?25h`（鼠标开启时另有 `\x1b[?1000h\x1b[?1006h` / `\x1b[?1000l\x1b[?1006l`）。只有 `--once` 只写出帧文本，且没给 `--color` 时输出完全不含转义字节。
 
 ## 点击
 
-- stdout 为 TTY 且未给 `--no-mouse` 时，`watch` 用 `\x1b[?1000h\x1b[?1006h` 开启鼠标上报，并会无条件隐藏光标（`\x1b[?25l`）、退出时恢复（`\x1b[?25h`），鼠标开启时退出还会关闭上报（`\x1b[?1000l\x1b[?1006l`）。tmux 需要 `set -g mouse on` 才能把点击送进面板。`--no-mouse` 关闭鼠标处理；`--once` 只打印一帧，永不处理点击。
+- stdout 为 TTY 且未给 `--no-mouse` 时，`watch`（本地模式与 node 守护进程查看器）用 `\x1b[?1000h\x1b[?1006h` 开启鼠标上报，并会无条件隐藏光标（`\x1b[?25l`）、退出时恢复（`\x1b[?25h`），鼠标开启时退出还会关闭上报（`\x1b[?1000l\x1b[?1006l`）；Go 画家也是如此（除非 `--no-mouse` 否则开启鼠标上报）。tmux 需要 `set -g mouse on` 才能把点击送进面板。`--no-mouse` 关闭鼠标处理；`--once` 只打印一帧，永不处理点击。
 - 左键（SGR 鼠标 button 0，结尾 `M`）点击任何卡片行 —— 边框、内容行、分隔线、子代理行 —— 或点击项目标题（跳转到该块第一个 agent）都会跳到该 agent 的面板：agent 在侧边栏自己的 tmux session 内时，先执行 `tmux select-window -t <window>`（该 agent 有窗口时），再执行 `tmux select-pane -t <pane>`；agent 在另一个 session 时（`--all-sessions` 下会出现），先用 `display-message` 解析侧边栏所在 session 与目标面板所在 session，再对侧边栏 session 的每个已连接 client 执行 `tmux switch-client -c <client> -t <pane>`（这一条命令同时切换 session、当前窗口和活动面板）。
-- 鼠标滚轮上/下（SGR 鼠标 button 64/65，结尾 `M`）每次滚 3 行（`SCROLL_STEP`），偏移夹在 `0 .. maxScrollOffset` 内，立即用缓存记录重绘，不读存储也不调用 tmux。点击命中按可见（视口相对）行号匹配。
-- 左键点击 `Subagents … ▾/▸` 标题行会在折叠/展开之间切换该 agent 的子代理区并立即从缓存记录重绘（绕过 100 毫秒的绘制节流）；绝不执行 `select-window` 或 `select-pane`。
+- 鼠标滚轮上/下（SGR 鼠标 button 64/65，结尾 `M`）每次滚 3 行（`SCROLL_STEP`），偏移夹在 `0 .. maxScrollOffset` 内；守护进程模式下立即用缓存帧重绘、不往返守护进程，本地模式下也不读存储也不调用 tmux。两种模式下滚动偏移都是每窗口独立的。点击命中按可见行匹配（视口行加上查看器自己的滚动偏移，在守护进程模式下就是逻辑行号）。
+- 左键点击 `Subagents … ▾/▸` 标题行会在折叠/展开之间切换该 agent 的子代理区；绝不执行 `select-window` 或 `select-pane`。本地模式下 `watch` 循环在文件锁下切换 `sidebar-ui.json`、应用返回的集合并立即从缓存记录重绘（绕过 100 毫秒的绘制节流）；守护进程模式下查看器发 `{t:"toggle", agentId}`，由守护进程写入共享状态、重新渲染并向所有客户端推送新帧。
 - `  … +<k> more` 溢出处理行没有命中区，不可点击。
 - 命中区属于另一个 tmux server、没有 `paneId`，或记录没有 tmux 位置时，点击被忽略（没有 `tmux` 的记录根本不会产生命中区）。
-- 折叠状态只存在于 `watch` 进程内存中，按 agent id（`sessionId`，否则 `String(pid)`）索引；重启面板或 `--once` 会把所有区块恢复为展开。
+- 折叠状态在所有窗口间共享，存于 `<store>/sidebar-ui.json`：`{ rev, collapsed: string[] }`，按 agent id（`sessionId`，否则 `String(pid)`）索引。写入用锁文件 `<store>/sidebar-ui.lock` 串行化（`O_EXCL`，约 50 × 4 毫秒重试，超过 2000 毫秒的锁视为陈旧）：写者在锁内重新读取文件、应用切换、只在集合真正变化时递增 `rev`，并用 tmp 文件（权限 0600）+ rename 原子替换；读者通过监听 store 目录里的该文件名得到通知（20 毫秒防抖）。守护进程模式下守护进程是唯一写者；本地模式的 `watch` 进程也在同一把锁下写入，所以一个面板里的切换会被其他面板及下一帧守护进程帧看到。`--once` 从不读这个文件，总是把每个区块渲染为展开。
 - 原始模式下 Ctrl-C 会以字节 `\x03` 到达并停止面板。
 
 ## 手动 CLI（`sidebar-cli.ts`）
@@ -111,33 +143,39 @@ Pi agents · 2 · 1 running
 Usage:
   sidebar-cli.ts watch [--store DIR] [--interval-ms MS] [--exit-when-empty SECONDS]
                        [--all-sessions|--session] [--cols N] [--rows N] [--no-mouse]
-                       [--color|--no-color] [--once]
+                       [--color|--no-color] [--renderer daemon|local] [--once]
   sidebar-cli.ts ensure [--store DIR] [--width N] [--all-sessions|--session]
-                        [--exit-when-empty SECONDS]
+                        [--exit-when-empty SECONDS] [--renderer daemon|local]
   sidebar-cli.ts toggle [--store DIR] [--width N] [--all-sessions|--session]
-                        [--exit-when-empty SECONDS]
+                        [--exit-when-empty SECONDS] [--renderer daemon|local]
   sidebar-cli.ts ensure-all [--store DIR] [--width N]
                             [--all-windows|--current-session]
                             [--all-sessions|--session]
                             [--interval-ms MS] [--exit-when-empty SECONDS]
+                            [--renderer daemon|local]
   sidebar-cli.ts close-all [--store DIR]
   sidebar-cli.ts reload-all [--store DIR] [--width N]
                             [--all-windows|--current-session]
                             [--all-sessions|--session] [--exit-when-empty SECONDS]
+                            [--renderer daemon|local]
+  sidebar-cli.ts daemon [--store DIR] [--renderer daemon|local]
+  sidebar-cli.ts status [--store DIR]
 ```
 
-默认值：`--interval-ms 1000`（最小 50）、`--width 34`（限制在 4–500）、`--cols 0`（0 表示从面板解析）、`--rows 0`（0 表示在 `watch` 循环里解析面板的 `#{pane_height}`；`--once` 只有显式给出 `--rows` 才裁剪，从不查询面板高度）、`--exit-when-empty 0`（永不退出）、`--all-sessions`（否则 `--session`）、`--all-windows`（否则 `--current-session`）、鼠标开启。`--all-windows|--current-session` 与 `--all-sessions|--session` 是两个独立的组，每组中命令行上最后一个标志生效。`--interval-ms`、`--width`、`--cols`、`--rows` 会被截断为整数并夹到范围内（分别为 ≥ 50、4–500、0–500、0–500）。`--exit-when-empty` 只夹到 0 … `Number.MAX_SAFE_INTEGER`，**不**截断，因此 `parseArgs` 接受小数秒，`watch` 直接按 `秒 * 1000` 使用；而为 `ensure-all` / `reload-all` 构造的守护进程命令在转发前会用 `Math.trunc` 截断它。任何数值参数给了非数值都属于解析错误。
+默认值：`--interval-ms 1000`（最小 50）、`--width 34`（限制在 4–500）、`--cols 0`（0 表示从面板解析）、`--rows 0`（0 表示在 `watch` 循环里解析面板的 `#{pane_height}`；`--once` 只有显式给出 `--rows` 才裁剪，从不查询面板高度）、`--exit-when-empty 0`（永不退出）、`--all-sessions`（否则 `--session`）、`--all-windows`（否则 `--current-session`）、鼠标开启、`--renderer local`（CLI 自身的默认值；扩展配置的默认值是 `daemon`）。`--renderer` 只接受 `daemon` 或 `local` —— 其他值都是解析错误 —— 为面板 / `ensure-all` 生成的命令只在值为 `daemon` 时才写出它。`--all-windows|--current-session` 与 `--all-sessions|--session` 是两个独立的组，每组中命令行上最后一个标志生效。`--interval-ms`、`--width`、`--cols`、`--rows` 会被截断为整数并夹到范围内（分别为 ≥ 50、4–500、0–500、0–500）。`--exit-when-empty` 只夹到 0 … `Number.MAX_SAFE_INTEGER`，**不**截断，因此 `parseArgs` 接受小数秒，`watch` 直接按 `秒 * 1000` 使用；而为 `ensure-all` / `reload-all` 构造的守护进程命令在转发前会用 `Math.trunc` 截断它。任何数值参数给了非数值都属于解析错误。
 
-- `watch` 用 `paintDiff(prev, lines)` 原地**按行做差**重绘：只有文本变化的行才写出，每行是 `\x1b[<n>;1H` + 行内容 + `\x1b[0m\x1b[K`；每个绘制块以 `\x1b[H`（回到左上角，绝不发 `\x1b[2J`）开头。它绝不发送 ED 2（`\x1b[2J`）—— tmux 会把 ED 2 当作整屏上滚，于是每个 tick/帧的清屏重绘都会把一整帧推进该面板的回滚历史（17 个侧边栏 × 1M 行 history-limit 会让 tmux server 的内存与重绘开销在数小时内爆掉）—— 帧里也没有换行符，所以不会滚动面板。每帧重画所有行还会让 tmux 把整个面板重新发给客户端、让终端光标在面板间跳来跳去（看起来就是闪烁）；做差之后，10 Hz 的 spinner 只重写一行。没有任何变化的帧对应空块（空闲 tick 不写任何字节）；首次绘制时用一次 `\x1b[J` 清掉帧以下区域。
-- `watch` —— 面板渲染器。开始时解析一次渲染宽度（`--cols` 大于 0 时用它，否则用 `$TMUX_PANE` 的 tmux `#{pane_width}`，否则 80，上限 500）、解析一次侧边栏所在 tmux 窗口、解析视口高度（`--rows` 大于 0 时用它，否则用 `$TMUX_PANE` 的 tmux `#{pane_height}`，否则不限）并会在 `SIGWINCH` 时重新解析，以及（带 `--session` 时）所在 tmux session 的面板集合。存储变化、每个 `--interval-ms` tick、`SIGWINCH` 都会重绘，最快每 100 毫秒一次（`MIN_DRAW_GAP_MS`）—— 卡片内容里会动的东西（例如 pi-status 中数组形式的 `valueMap`）靠卡片发布者重写存储记录来驱动重绘。此外，只要上一帧返回了 `animating`，循环就会自己按 100 毫秒一帧的节奏（即 pi-status valueMap 的帧长，仍受 `MIN_DRAW_GAP_MS` 限制）请求重绘，用的是缓存记录：既不提高 1 秒的数据 tick 频率，也不重新读存储或探测 tmux，而 `paintDiff` 只写出状态字符变化的那一行，所以父 agent 空闲而子代理在跑时每帧只有一行输出。当可见行里不再有 running 子代理（例如记录报出子代理已完成、该区域被折叠、或该行滚出视口）时动画会自行停止。数据刷新（tick、存储变化、resize）会重新读取存储，并在颜色模式下重新解析侧边栏所在窗口的活动面板，使高亮卡片跟随面板焦点；滚动与折叠重绘复用缓存记录与缓存的活动面板，不读存储也不调用 tmux。`--once` 打印一帧（只有显式给 `--rows` 才裁剪）后退出 0，不处理鼠标。带 `--exit-when-empty N`（`N > 0`）时，在存储列出零条记录持续 N 秒后退出 0。
-- `ensure` / `toggle` —— 需要 `$TMUX` 与 `$TMUX_PANE`；否则把 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 打印到 stderr 并退出 0。两者都用 `display-message #{window_id}` 解析当前窗口并读取其面板；`ensure` 复用已有的 `@pi_sidebar=1` 面板，否则切出一个左侧面板 `-hbf -l <width> -d -P -F '#{pane_id}' -c <cwd> <watch command>` 并标记为 `@pi_sidebar=1`；`toggle` 则杀掉已有的标记面板，没有时创建一个。
-- `ensure-all` —— 按 tmux server 唯一的守护进程（前台运行直到被中断）。带 `--current-session` 且没有 `$TMUX_PANE` 时打印 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 并退出 0，且不获取锁。否则取得锁后循环：列出目标窗口（`--all-windows` = `tmux list-windows -a`，`--current-session` = `tmux list-windows -t "$TMUX_PANE"`），跳过已有 `@pi_sidebar=1` 面板的窗口，对剩下的每个窗口用同一条 `watch` 命令切出一个左侧面板（守护进程创建的面板总是带 `--color`），然后睡完本 tick 剩余的时间。面板列表为空的窗口会被跳过 —— 读取失败绝不导致重复切分。当 tmux 无法再列出目标窗口时退出 0，或者带 `--exit-when-empty N`（N > 0）且在存储里连续 N 秒没有活跃记录后退出；计时从第一次看到零条记录开始，一旦看到任何记录就重置。正常退出、SIGINT 与 SIGTERM 都会释放锁。
-- `close-all --store DIR` —— 停止本 tmux server 的守护进程（向锁文件中的 pid 发 SIGTERM，每 20 毫秒轮询最多 500 毫秒，再删除锁文件），然后执行 `tmux list-panes -a -F '#{pane_id}\t#{@pi_sidebar}'`，对每一行标记为 `@pi_sidebar=1` 的执行 `tmux kill-pane -t <pane_id>`。未标记的面板永不被触碰，但该操作是全 server 范围的：其他 tmux session 中的侧边栏面板也会被杀。`list-panes` 或 `kill-pane` 失败会被跳过；不向 stdout/stderr 写任何内容，退出 0。
-- `reload-all` —— 同步执行与 `close-all` 相同的步骤，然后通过 `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n>'` 分离启动一个新的 `ensure-all` 守护进程。守护进程在第一个 tick 重建侧边栏面板。退出 0。
+- `watch` 用 `paintDiff(prev, lines)` 原地**按行做差**重绘：只有文本变化的行才写出，每行是 `\x1b[<n>;1H` + 行内容 + `\x1b[0m\x1b[K`；每个绘制块以 `\x1b[H`（回到左上角，绝不发 `\x1b[2J`）开头。它绝不发送 ED 2（`\x1b[2J`）—— tmux 会把 ED 2 当作整屏上滚，于是每个 tick/帧的清屏重绘都会把一整帧推进该面板的回滚历史（17 个侧边栏 × 1M 行 history-limit 会让 tmux server 的内存与重绘开销在数小时内爆掉）—— 帧里也没有换行符，所以不会滚动面板。每帧重画所有行还会让 tmux 把整个面板重新发给客户端、让终端光标在面板间跳来跳去（看起来就是闪烁）；做差之后，10 Hz 的 spinner 只重写一行。没有任何变化的帧对应空块（空闲 tick 不写任何字节）；首次绘制时用一次 `\x1b[J` 清掉帧以下区域。守护进程查看器（node 与 Go）使用同样的绘制方式。
+- `watch` —— 面板查看器。带 `--renderer daemon`（且不是 `--once`）时运行 node 守护进程查看器：开始时解析一次渲染宽度和侧边栏所在 tmux 窗口，连接守护进程 socket 并绘制收到的帧（见渲染器守护进程）。`SIGWINCH` 时本地重新解析视口高度与宽度，宽度变化时发送 `resize {width}`。滚动、焦点与裁剪都在本地；不读存储、不渲染、不探测活动面板。若启动后 2 秒内没收到 `hello_ok`/帧，它恢复终端并回退到下面的本地 watch 循环（折叠状态通过 `sidebar-ui.json` 共享）。`--once` 忽略 `--renderer daemon` 与共享状态文件（总是按全部展开渲染）。带 `--renderer local`（直接运行 CLI 时的默认值）时，`watch` 是本地面板渲染器：开始时解析一次渲染宽度（`--cols` 大于 0 时用它，否则用 `$TMUX_PANE` 的 tmux `#{pane_width}`，否则 80，上限 500）、解析一次侧边栏所在 tmux 窗口、解析视口高度（`--rows` 大于 0 时用它，否则用 `$TMUX_PANE` 的 tmux `#{pane_height}`，否则不限）并会在 `SIGWINCH` 时重新解析，以及（带 `--session` 时）所在 tmux session 的面板集合。存储变化、每个 `--interval-ms` tick、`SIGWINCH` 都会重绘，最快每 100 毫秒一次（`MIN_DRAW_GAP_MS`）—— 卡片内容里会动的东西（例如 pi-status 中数组形式的 `valueMap`）靠卡片发布者重写存储记录来驱动重绘。此外，只要上一帧返回了 `animating`，循环就会自己按 100 毫秒一帧的节奏（即 pi-status valueMap 的帧长，仍受 `MIN_DRAW_GAP_MS` 限制）请求重绘，用的是缓存记录：既不提高 1 秒的数据 tick 频率，也不重新读存储或探测 tmux，而 `paintDiff` 只写出状态字符变化的那一行，所以父 agent 空闲而子代理在跑时每帧只有一行输出。当可见行里不再有 running 子代理（例如记录报出子代理已完成、该区域被折叠、或该行滚出视口）时动画会自行停止。数据刷新（tick、存储变化、resize）会重新读取存储，并在颜色模式下重新解析侧边栏所在窗口的活动面板，使高亮卡片跟随面板焦点；滚动与折叠重绘复用缓存记录与缓存的活动面板，不读存储也不调用 tmux。折叠集合在启动时从 `<store>/sidebar-ui.json` 读取，切换在文件锁下写入该文件，循环同时订阅该文件的变化（所以另一个面板里的切换会触发这里重绘）。`--once` 打印一帧（只有显式给 `--rows` 才裁剪）后退出 0，不处理鼠标也不使用共享折叠状态。带 `--exit-when-empty N`（`N > 0`）时，在存储列出零条记录持续 N 秒后退出 0。
+- `ensure` / `toggle` —— 需要 `$TMUX` 与 `$TMUX_PANE`；否则把 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 打印到 stderr 并退出 0。两者都用 `display-message #{window_id}` 解析当前窗口并读取其面板；`ensure` 复用已有的 `@pi_sidebar=1` 面板，否则切出一个左侧面板 `-hbf -l <width> -d -P -F '#{pane_id}' -c <cwd> <watch command>` 并标记为 `@pi_sidebar=1`；`toggle` 则杀掉已有的标记面板，没有时创建一个。守护进程模式下 watch 命令带 `--renderer daemon`（它们创建的面板是 node 查看器；只有 `ensure-all` 使用 Go 画家）。
+- `ensure-all` —— 按 tmux server 唯一的守护进程（前台运行直到被中断）。带 `--current-session` 且没有 `$TMUX_PANE` 时打印 `sidebar: not inside a tmux session (TMUX/TMUX_PANE unset)` 并退出 0，且不获取锁。否则取得锁后循环：列出目标窗口（`--all-windows` = `tmux list-windows -a`，`--current-session` = `tmux list-windows -t "$TMUX_PANE"`），跳过已有 `@pi_sidebar=1` 面板的窗口，对剩下的每个窗口用面板命令切出一个左侧面板（守护进程创建的面板总是带 `--color`），然后睡完本 tick 剩余的时间。面板列表为空的窗口会被跳过 —— 读取失败绝不导致重复切分。守护进程模式（`--renderer daemon`）下每个 tick 还监管渲染器守护进程 —— 最多每 2 秒一次，`<store>/sidebar-daemon-<hash>.lock` 里没有存活 pid 时分离启动 `node <abs sidebar-cli.ts> daemon --store <dir> --renderer daemon` —— 并且面板命令优先用编译好的 Go 画家（`sidebar-painter --socket <path> --window <window id> --all-sessions|--session --color --exit-when-empty <n>`）；画家无法编译或缺少 `go` 时回退到 `node <abs sidebar-cli.ts> watch ... --renderer daemon`。当 tmux 无法再列出目标窗口时退出 0，或者带 `--exit-when-empty N`（N > 0）且在存储里连续 N 秒没有活跃记录后退出；计时从第一次看到零条记录开始，一旦看到任何记录就重置。正常退出、SIGINT 与 SIGTERM 都会释放锁。
+- `close-all --store DIR` —— 停止本 tmux server 的 `ensure-all` 守护进程（向锁文件中的 pid 发 SIGTERM，每 20 毫秒轮询最多 500 毫秒，再删除锁文件），若本 store 的渲染器守护进程锁 pid 存活则也停止它（SIGTERM，同样有界等待），尽力删除守护进程 socket，然后执行 `tmux list-panes -a -F '#{pane_id}\t#{@pi_sidebar}'`，对每一行标记为 `@pi_sidebar=1` 的执行 `tmux kill-pane -t <pane_id>`。未标记的面板永不被触碰，但该操作是全 server 范围的：其他 tmux session 中的侧边栏面板也会被杀。`list-panes` 或 `kill-pane` 失败会被跳过；不向 stdout/stderr 写任何内容，退出 0。
+- `reload-all` —— 同步执行与 `close-all` 相同的步骤，然后通过 `tmux run-shell -b '<node> <abs sidebar-cli.ts> ensure-all --store <dir> --width <w> --all-windows (--all-sessions|--session) --exit-when-empty <n> [--renderer daemon]'` 分离启动一个新的 `ensure-all` 守护进程。守护进程在第一个 tick 重建侧边栏面板（并在第一次监管检查时重新启动渲染器守护进程）。退出 0。
+- `daemon --store DIR` —— 在前台运行渲染器守护进程（`ensure-all` 分离启动的就是这条命令）。它从 `$TMUX` 推导 tmux server id（未设置时为 `default`），取得 `<store>/sidebar-daemon-<hash>.lock`（已有存活守护进程时立刻退出 0），监听守护进程 socket，并在 SIGINT/SIGTERM、socket server 出错、或 60 秒没有客户端连接后退出 0。`--renderer` 被接受但忽略。
+- `status --store DIR` —— 向 stdout 打印一行后退出 0：`daemon pid=<pid|-> alive=<yes|no> socket=<path> state.rev=<n> collapsed=<count>`。它基于文件（锁 pid 是否存活、socket 路径、`sidebar-ui.json`），从不连接守护进程。
 
-锁路径：`<store>/sidebar-ensure-all-<hash>.lock`，其中 `<hash>` 是 tmux server id（取自 `$TMUX`，`TMUX` 未设置时用字面量 `default`）的 sha256 前 12 个十六进制字符。
+锁与运行时路径：`ensure-all` 锁是 `<store>/sidebar-ensure-all-<hash>.lock`，渲染器守护进程锁是 `<store>/sidebar-daemon-<hash>.lock`，其中 `<hash>` 是 tmux server id（取自 `$TMUX`，`TMUX` 未设置时用字面量 `default`）的 sha256 前 12 个十六进制字符。渲染器守护进程的 socket 是 `$XDG_RUNTIME_DIR/pi-panel/d-<hash>.sock`（`<store>\0<serverId>` 的哈希；`XDG_RUNTIME_DIR` 未设置或路径超过 100 字节时为 `$TMPDIR/pi-panel-<uid>/d-<hash>.sock`），共享折叠状态存于 `<store>/sidebar-ui.json`（锁 `<store>/sidebar-ui.lock`）。
 
-会话范围：`allSessions: true`（`--all-sessions`）列出该 tmux server 上所有活跃 pi agent；`allSessions: false`（`--session`）只列出 `tmux.paneId` 属于 `$TMUX_PANE` 所在 tmux session 面板集合的记录（`tmux list-panes -s -t "$TMUX_PANE" -F '#{pane_id}'`），没有 `tmux` 位置的记录会被丢弃。如果 tmux 无法回答面板查询，`--session` 退回为不过滤，面板继续运行。
+会话范围：`allSessions: true`（`--all-sessions`）列出该 tmux server 上所有活跃 pi agent；`allSessions: false`（`--session`）只列出 `tmux.paneId` 属于 `$TMUX_PANE` 所在 tmux session 面板集合的记录（`tmux list-panes -s -t "$TMUX_PANE" -F '#{pane_id}'`），没有 `tmux` 位置的记录会被丢弃。本地模式下，如果 tmux 无法回答面板查询，`--session` 退回为不过滤，面板继续运行；守护进程模式下守护进程则把该 session 的面板集合视为空，因此该客户端在 tmux 恢复应答前看到的是空状态行。
 
 ## 配置（`~/.pi/agent/pi-panel.json`）
 
@@ -158,7 +196,8 @@ Usage:
     "enabled": true,
     "width": 34,
     "allSessions": true,
-    "exitWhenEmptySeconds": 600
+    "exitWhenEmptySeconds": 600,
+    "renderer": "daemon"
   }
 }
 ```
@@ -169,12 +208,18 @@ Usage:
 - `sidebar.width` —— 侧边栏面板宽度（列），整数并夹在 4–500（发布的卡片按 `width - 4` 渲染，最小 8）。
 - `sidebar.allSessions` —— 布尔值，决定守护进程的显示范围是 `--all-sessions`（true）还是 `--session`（false）。
 - `sidebar.exitWhenEmptySeconds` —— 整数并夹到 ≥ 0；面板/守护进程在没有活跃记录这么多秒后退出，`0` 表示永不退出（默认 600）。
+- `sidebar.renderer` —— `"daemon"`（默认）通过按 store 唯一的渲染器守护进程 + 轻量画家面板渲染；`"local"` 保留旧的每面板 `watch` 渲染器。只有精确的字符串 `"local"` 才会退出守护进程模式；缺失或其他任何值都用 `"daemon"`。两种模式下折叠状态都通过 `<store>/sidebar-ui.json` 共享；滚动位置与高亮行仍是每窗口独立的。
 
-布尔字段（`enabled`、`sidebar.enabled`、`sidebar.allSessions`）只接受真正的 `true`/`false`，其他值退回默认值。非数值的 `width` / `exitWhenEmptySeconds` 也退回默认值。带注释的模板见 `config.example.json`。
+布尔字段（`enabled`、`sidebar.enabled`、`sidebar.allSessions`）只接受真正的 `true`/`false`，其他值退回默认值。非数值的 `width` / `exitWhenEmptySeconds` 也退回默认值。`sidebar.renderer` 除非恰好是 `"local"`，否则都退回 `"daemon"`。带注释的模板见 `config.example.json`。
+
+## 测试
+
+在本目录执行 `node --test *.test.ts` 即可跑完整测试套件（约 360 个测试，含 CLI、守护进程与 node 查看器的子进程集成测试）。`sidebar-state.test.ts` 覆盖共享状态文件，`sidebar-daemon.test.ts` 覆盖守护进程协议/帧/锁/空闲退出，`sidebar-viewer.test.ts` 覆盖 node 查看器（滚动、焦点、stale/重连、回退），`sidebar-cli-daemon.test.ts` 覆盖 CLI 集成（画家的 `go build`、守护进程监管、`status`、`close-all`、本地模式共享折叠状态、node 查看器回退）。
 
 ## 说明
 
 - 这里的一切都由 TUI 驱动：非 TUI 会话（`hasUI=false` 或 `mode !== "tui"`）不发布任何内容、不触碰存储，也不执行任何 tmux 命令。
 - 卡片内容跟随 `~/.pi/agent/pi-status.json` 里 pi-status 的 `render` 配置。
-- 改完配置或代码后执行 `/pi-panel:sidebar reload`（重置渲染配置缓存并重启面板）或 `/reload`。
+- 改完配置或代码后执行 `/pi-panel:sidebar reload`（重置渲染配置缓存并重启面板与渲染器守护进程）或 `/reload`。
+- `sidebar-cli.ts status --store <dir>` 用一行输出渲染器守护进程的锁 pid、存活状态、socket 路径与共享折叠状态的版本。
 - tmux 用户：点击需要 `set -g mouse on`，焦点状态需要 `set -g focus-events on`。

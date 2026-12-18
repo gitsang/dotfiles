@@ -5,6 +5,7 @@
     "enabled": true,
     "width": 34,
     "allSessions": true,
-    "exitWhenEmptySeconds": 600
+    "exitWhenEmptySeconds": 600,
+    "renderer": "daemon"
   }
 }

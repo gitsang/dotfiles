@@ -101,6 +101,7 @@ const SIDEBAR_DEFAULTS = {
 	width: 34,
 	allSessions: true,
 	exitWhenEmptySeconds: 600,
+	renderer: "daemon",
 };
 
 for (const name of ["config.json", "config.example.json"]) {
@@ -123,6 +124,8 @@ test("config.example.json documents the panel blocks, precedence and command", (
 	assert.match(comment, /pi-panel\.json/);
 	assert.match(comment, /pi-panel \[enable\|disable\|reload\|toggle\]/);
 	assert.match(comment, /pi-status/);
+	assert.match(comment, /renderer/);
+	assert.match(comment, /sidebar-ui\.json/);
 });
 
 test("config.json ships the documented top-level keys", () => {
@@ -594,6 +597,27 @@ test("resolveConfig clamps sidebar width and exitWhenEmptySeconds and falls back
 	}
 });
 
+test("resolveConfig resolves sidebar.renderer to daemon unless explicitly local", { skip: noHooks }, () => {
+	const { resolveConfig, toRenderer, mergeConfig } = getModule();
+	const renderer = (value: unknown): string =>
+		resolveConfig({ sidebar: { renderer: value as string } }).sidebar.renderer;
+	assert.equal(renderer("daemon"), "daemon");
+	assert.equal(renderer("local"), "local");
+	for (const invalid of [undefined, null, "", "LOCAL", "Local", "daemonish", "x", 1, true, {}, []]) {
+		assert.equal(renderer(invalid), "daemon", `renderer=${String(invalid)}`);
+	}
+	assert.equal(toRenderer("local"), "local");
+	assert.equal(toRenderer("daemon"), "daemon");
+	assert.equal(toRenderer(undefined), "daemon");
+	assert.equal(toRenderer({ renderer: "local" }), "daemon");
+	// A project layer can opt out of the extension default without touching the rest.
+	const merged = mergeConfig(
+		{ sidebar: { renderer: "daemon" } },
+		{ sidebar: { renderer: "local" } },
+	);
+	assert.equal(resolveConfig(merged).sidebar.renderer, "local");
+});
+
 test("mergeConfig deep-merges store and sidebar across layers", { skip: noHooks }, () => {
 	const { mergeConfig, resolveConfig } = getModule();
 	const merged = mergeConfig(
@@ -608,6 +632,7 @@ test("mergeConfig deep-merges store and sidebar across layers", { skip: noHooks 
 		width: 40,
 		allSessions: true,
 		exitWhenEmptySeconds: 600,
+		renderer: "daemon",
 	});
 	assert.equal(mergeConfig({ enabled: false }, null).enabled, false);
 
@@ -716,6 +741,25 @@ test("session_start with sidebar enabled spawns the ensure-all daemon via run-sh
 	assert.equal(command.includes("--all-windows"), true, command);
 	assert.equal(command.includes("--all-sessions"), true, command);
 	assert.equal(command.includes("--exit-when-empty 600"), true, command);
+	// The shipped default config renders through the daemon.
+	assert.equal(command.includes("--renderer daemon"), true, command);
+});
+
+test("session_start passes --renderer daemon unless sidebar.renderer is local", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	writeProjectConfig(harness.root, { sidebar: { renderer: "local" } });
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-renderer-local" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	const shells = tmux.commands("run-shell");
+	assert.equal(shells.length, 1);
+	const command = shells[0]?.[2] ?? "";
+	assert.equal(command.includes("ensure-all"), true, command);
+	assert.equal(command.includes("--renderer"), false, command);
 });
 
 test("session_start passes --session to ensure-all when allSessions is false", { skip: noHooks }, (t) => {

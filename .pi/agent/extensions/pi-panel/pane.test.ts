@@ -27,6 +27,9 @@ const baseConfig: TmuxSidebarConfig = {
 	width: 34,
 	allSessions: true,
 	exitWhenEmptySeconds: 600,
+	// Legacy per-pane watch: keeps every exact-argv expectation below byte-identical.
+	// Daemon forwarding is covered by the dedicated --renderer tests.
+	renderer: "local",
 };
 
 // Test isolation: no test in this file outside the opt-in e2e block may reach the real tmux
@@ -1520,6 +1523,89 @@ test("reloadAll emits argv that sidebar-cli.ts reload-all accepts", (t) => {
 	assert.deepEqual(readdirSync(guard.socketDir), [], "no tmux server may be created");
 });
 
+// --- renderer forwarding ---------------------------------------------------
+
+function watchCommandFor(config: Partial<TmuxSidebarConfig>): string {
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner, { config });
+	sidebar.ensure();
+	return splitCommand(runner.calls);
+}
+
+test("renderer defaults to legacy watch argv with no --renderer token", () => {
+	assert.equal(
+		watchCommandFor({}),
+		"node /tmp/sidebar-cli.ts watch --store /tmp/store --all-sessions --exit-when-empty 600 --color",
+	);
+	assert.equal(
+		watchCommandFor({ renderer: "local" }),
+		"node /tmp/sidebar-cli.ts watch --store /tmp/store --all-sessions --exit-when-empty 600 --color",
+	);
+	assert.equal(
+		ensureAllPayload({ renderer: "local" }),
+		`${exec} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --all-sessions --exit-when-empty 600`,
+	);
+	assert.equal(
+		reloadAllPayload({ renderer: "local" }),
+		`${exec} /tmp/sidebar-cli.ts reload-all --store /tmp/store --width 34 --all-windows --all-sessions --exit-when-empty 600`,
+	);
+});
+
+test("renderer daemon forwards --renderer daemon to the per-window watch pane", () => {
+	const command = watchCommandFor({ renderer: "daemon" });
+	assert.equal(
+		command,
+		"node /tmp/sidebar-cli.ts watch --store /tmp/store --all-sessions --exit-when-empty 600 --color --renderer daemon",
+	);
+	const tokens = command.split(" ");
+	assert.equal(flagCount(tokens, "--renderer"), 1, command);
+	assert.equal(tokens[tokens.indexOf("--renderer") + 1], "daemon");
+	assert.equal(flagCount(tokens, "--color"), 1, command);
+	// Bare flags stay unquoted.
+	assert.equal(command.includes("'--renderer'"), false, command);
+
+	// Session scope and a missing store keep their own forwarding intact.
+	assert.equal(
+		watchCommandFor({ renderer: "daemon", allSessions: false, exitWhenEmptySeconds: 0 }),
+		"node /tmp/sidebar-cli.ts watch --store /tmp/store --session --color --renderer daemon",
+	);
+});
+
+test("renderer daemon forwards --renderer daemon to ensure-all", () => {
+	assert.equal(
+		ensureAllPayload({ renderer: "daemon" }),
+		`${exec} /tmp/sidebar-cli.ts ensure-all --store /tmp/store --width 34 --all-windows --all-sessions --exit-when-empty 600 --renderer daemon`,
+	);
+	assert.equal(
+		ensureAllPayload({ renderer: "daemon", allSessions: false, width: 42 }, { storeDir: undefined }),
+		`${exec} /tmp/sidebar-cli.ts ensure-all --width 42 --all-windows --session --exit-when-empty 600 --renderer daemon`,
+	);
+	const tokens = ensureAllPayload({ renderer: "daemon" }).split(" ");
+	assert.equal(flagCount(tokens, "--renderer"), 1);
+	assert.equal(tokens[tokens.indexOf("--renderer") + 1], "daemon");
+});
+
+test("renderer daemon forwards --renderer daemon to reload-all", () => {
+	assert.equal(
+		reloadAllPayload({ renderer: "daemon" }),
+		`${exec} /tmp/sidebar-cli.ts reload-all --store /tmp/store --width 34 --all-windows --all-sessions --exit-when-empty 600 --renderer daemon`,
+	);
+	assert.equal(
+		reloadAllPayload({ renderer: "daemon", allSessions: false }),
+		`${exec} /tmp/sidebar-cli.ts reload-all --store /tmp/store --width 34 --all-windows --session --exit-when-empty 600 --renderer daemon`,
+	);
+});
+
+test("close-all never passes --renderer", () => {
+	const runner = fakeRun(defaultResponder());
+	const sidebar = ensureSidebar(runner, { config: { renderer: "daemon" } });
+	sidebar.closeAll();
+	assert.equal(
+		runShellCommand(runner.calls),
+		`${exec} /tmp/sidebar-cli.ts close-all --store /tmp/store`,
+	);
+});
+
 // The two e2e tests below spawn a private tmux server with the real tmux binary, so they are
 // opt-in: a plain `node --test` run never executes tmux at all (not even `tmux -V`).
 const e2eEnabled = process.env.PI_STATUS_E2E_TMUX === "1";
@@ -1722,6 +1808,7 @@ test(
 				width: 34,
 				allSessions: false,
 				exitWhenEmptySeconds: 600,
+				renderer: "local",
 			},
 			{
 				environment: { TMUX: server.tmuxEnv, TMUX_PANE: server.s1Pane },
@@ -1819,6 +1906,7 @@ test(
 				width: 34,
 				allSessions: true,
 				exitWhenEmptySeconds: 600,
+				renderer: "local",
 			},
 			{
 				environment: { TMUX: server.tmuxEnv, TMUX_PANE: server.s1Pane },

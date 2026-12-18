@@ -189,6 +189,7 @@ export interface RawSidebarConfig {
 	width?: number;
 	allSessions?: boolean;
 	exitWhenEmptySeconds?: number;
+	renderer?: string;
 }
 
 export interface PiPanelConfig {
@@ -211,6 +212,7 @@ export const DEFAULTS: ResolvedConfig = {
 		width: 34,
 		allSessions: true,
 		exitWhenEmptySeconds: 600,
+		renderer: "daemon",
 	},
 };
 
@@ -220,6 +222,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function toBoolean(value: unknown, fallback: boolean): boolean {
 	return typeof value === "boolean" ? value : fallback;
+}
+
+/** Sidebar rendering mode: only an explicit "local" opts out of the daemon. */
+export function toRenderer(value: unknown): "daemon" | "local" {
+	return value === "local" ? "local" : "daemon";
 }
 
 function toClampedNumber(
@@ -274,6 +281,7 @@ export function resolveConfig(raw: PiPanelConfig): ResolvedConfig {
 				0,
 				Number.MAX_SAFE_INTEGER,
 			),
+			renderer: toRenderer(sidebar?.renderer),
 		},
 	};
 }
