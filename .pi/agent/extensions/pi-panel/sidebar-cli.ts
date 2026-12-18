@@ -72,6 +72,8 @@ const MIN_WIDTH = 4;
 const MAX_WIDTH = 500;
 const MAX_ROWS = 500;
 const MIN_DRAW_GAP_MS = 100;
+/** Minimum interval between tmux active-pane probes per sidebar pane. */
+const HOST_PANE_PROBE_MS = 500;
 /** Lines moved per mouse-wheel notch. */
 const SCROLL_STEP = 3;
 // close-all stops the ensure-all daemon by sending SIGTERM and polling for its exit.
@@ -869,10 +871,28 @@ function createRecordReader(storeDir: string): RecordReader {
 }
 
 interface RenderedFrame {
-	text: string;
+	lines: string[];
 	hits: SidebarHit[];
 	scrollOffset: number;
 	maxScrollOffset: number;
+}
+
+/**
+ * Paint `lines` over the pane without a full-screen erase. tmux turns ED(2)
+ * (`\x1b[2J`) into a scroll-up of the visible screen, so the old clear+redraw
+ * pushed one frame per repaint into the pane's scrollback: with 17 sidebars at
+ * 1 Hz (10 Hz while a valueMap animates) and a 1M-line history limit the tmux
+ * server's memory and redraw cost ballooned over hours. Rows are positioned
+ * absolutely, cleared to end-of-line, and only the area below the frame is
+ * erased — no scrolling, no history growth.
+ */
+export function paintFrame(lines: string[]): string {
+	let out = "\x1b[H";
+	for (let index = 0; index < lines.length; index += 1) {
+		if (index > 0) out += `\x1b[${index + 1};1H`;
+		out += `${lines[index] ?? ""}\x1b[0m\x1b[K`;
+	}
+	return `${out}\x1b[J`;
 }
 
 interface MouseInputState {
@@ -1074,12 +1094,8 @@ function runWatch(
 			...(hostPaneId !== undefined ? { hostPaneId } : {}),
 			collapsed,
 		});
-		// A viewport that is exactly full must not be followed by a newline: the
-		// newline would move the cursor past the last pane row and scroll one line
-		// off the top on every repaint.
-		const fullViewport = viewportRows > 0 && result.lines.length >= viewportRows;
 		return {
-			text: `${result.lines.join("\n")}${fullViewport ? "" : "\n"}`,
+			lines: result.lines,
 			hits: result.hits,
 			scrollOffset: result.scrollOffset ?? 0,
 			maxScrollOffset: result.maxScrollOffset ?? 0,
@@ -1089,7 +1105,7 @@ function runWatch(
 		// --once never queries the pane height: only an explicit --rows clips it.
 		const hostPaneId = color ? resolveHostPaneId(hostWindowId, run) : undefined;
 		const frame = renderFrame(reader.read(), hostPaneId, options.rows, 0, now());
-		writeStream(stdout, frame.text.endsWith("\n") ? frame.text : `${frame.text}\n`);
+		writeStream(stdout, `${frame.lines.join("\n")}\n`);
 		reader.close();
 		return 0;
 	}
@@ -1183,8 +1199,10 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 	let lastHits: SidebarHit[] = [];
 	let cachedRecords: ProcessStatusRecord[] = [];
 	let hostPaneId: string | undefined;
+	let lastHostProbeAt = Number.NEGATIVE_INFINITY;
 	let scrollOffset = 0;
 	let maxScrollOffset = 0;
+	let lastPainted = "";
 	const mouseState: MouseInputState = { buffer: "" };
 
 	const sleep = (ms: number): Promise<void> =>
@@ -1217,18 +1235,42 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 
 	// `refresh` re-reads the store and re-resolves the focused pane (data tick,
 	// store change, resize); scroll / toggle frames reuse the cached records.
-	const drawFrame = (t: number, refresh: boolean): ProcessStatusRecord[] => {
+	// The active-pane probe spawns a tmux client, so it is throttled: with the
+	// animated card rewrites arriving at 10 Hz a per-refresh probe meant ten
+	// tmux spawns per second per sidebar pane.
+	const drawFrame = (t: number, refresh: boolean, force = false): ProcessStatusRecord[] => {
 		if (refresh) {
 			cachedRecords = reader.read();
-			hostPaneId = color ? resolveHostPaneId(hostWindowId, run) : undefined;
+			// Only a window that actually hosts an agent can show a focused card, and
+			// the probe costs a tmux client per call: skip it for sidebar-only windows.
+			const hasCandidate = hostWindowId !== undefined && cachedRecords.some(
+				(record) =>
+					record.tmux !== undefined &&
+					record.tmux.windowId === hostWindowId &&
+					(serverId === undefined || record.tmux.serverId === serverId),
+			);
+			if (color && hasCandidate) {
+				if (hostPaneId === undefined || t - lastHostProbeAt >= HOST_PANE_PROBE_MS) {
+					hostPaneId = resolveHostPaneId(hostWindowId, run);
+					lastHostProbeAt = t;
+				}
+			} else {
+				hostPaneId = undefined;
+			}
 		}
 		const frame = renderFrame(cachedRecords, hostPaneId, rows, scrollOffset, t);
 		scrollOffset = frame.scrollOffset;
 		maxScrollOffset = frame.maxScrollOffset;
-		writeStream(stdout, `\x1b[H\x1b[2J${frame.text}`);
 		lastHits = frame.hits;
 		lastDrawAt = t;
 		if (refresh) needsDraw = false;
+		// Identical tick refreshes are skipped so the pane is not rewritten for
+		// nothing; explicit user actions (toggle, scroll) always repaint.
+		const painted = `${frame.lines.join("\n")}\u0000${scrollOffset}`;
+		if (force || painted !== lastPainted) {
+			lastPainted = painted;
+			writeStream(stdout, paintFrame(frame.lines));
+		}
 		return cachedRecords;
 	};
 
@@ -1238,7 +1280,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		if (next === scrollOffset) return;
 		scrollOffset = next;
 		// Immediate repaint from cached records: no store read, no tmux call.
-		drawFrame(now(), false);
+		drawFrame(now(), false, true);
 	};
 
 	const onClick = (row: number): void => {
@@ -1252,7 +1294,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 				collapsed.add(hit.agentId);
 			}
 			// Immediate redraw, bypassing the MIN_DRAW_GAP_MS throttle; no tmux calls.
-			drawFrame(now(), false);
+			drawFrame(now(), false, true);
 			return;
 		}
 		if (hit.serverId !== undefined && hit.serverId !== serverId) return;

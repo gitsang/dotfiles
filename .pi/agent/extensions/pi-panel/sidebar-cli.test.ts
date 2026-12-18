@@ -14,6 +14,7 @@ import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import test, { after, afterEach, before } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -28,6 +29,7 @@ import {
 	ensureAllTick,
 	main,
 	parseArgs,
+	paintFrame,
 	reloadAll,
 	resolveHostPaneId,
 	resolveRenderHeight,
@@ -41,7 +43,7 @@ const DEAD_PID = 2147483647;
 const TMUX_ENV = "/tmp/tmux-1000/default,42,0";
 const TMUX_SERVER = "/tmp/tmux-1000/default,42";
 const LONG_TITLE = "abcdefghij".repeat(6);
-const FRAME_MARKER = "\x1b[H\x1b[2J";
+const FRAME_MARKER = "\x1b[H";
 const hooksAvailable = typeof registerHooks === "function";
 
 // Test isolation: no test in this file may ever reach the real tmux binary or the live
@@ -249,14 +251,20 @@ function outputLines(text: string): string[] {
 
 function frameBodies(output: string): string[] {
 	return output.split(FRAME_MARKER).slice(1).map((part) => {
-		const end = part.indexOf("\x1b[?");
+		const end = part.indexOf("\x1b[J");
 		return end >= 0 ? part.slice(0, end) : part;
 	});
 }
 
+/** Rows of one frame body (paintFrame positions rows with `\x1b[<n>;1H`). */
+function frameRows(body: string): string[] {
+	if (body.length === 0) return [];
+	return body.split(/\x1b\[\d+;1H/).map((row) => row.replace(/\x1b\[0m\x1b\[K$/, ""));
+}
+
 function latestFrame(out: ReturnType<typeof capture>): string[] {
 	const bodies = frameBodies(out.text());
-	return outputLines(bodies[bodies.length - 1] ?? "");
+	return frameRows(bodies[bodies.length - 1] ?? "");
 }
 
 async function withTempStore(run: (dir: string) => Promise<void> | void): Promise<void> {
@@ -1620,8 +1628,9 @@ test("watch loop disables mouse reporting when stdout is not a TTY", { timeout: 
 			assert.deepEqual(stdin.rawModes, []);
 			assert.ok(finished.includes("\x1b[?25l"));
 			assert.ok(finished.includes("\x1b[?25h"));
-			const body = frameBodies(finished)[0] ?? "";
-			assert.equal(body.includes("\x1b["), false);
+			const rows = frameRows(frameBodies(finished)[0] ?? "");
+			assert.ok(rows.length > 0);
+			for (const row of rows) assert.equal(row.includes("\x1b["), false, row);
 		} finally {
 			process.emit("SIGINT");
 			await promise.catch(() => 0);
@@ -1656,7 +1665,9 @@ test("watch loop color defaults on for TTY-like stdout and --no-color wins", { t
 				if (scenario.colored) {
 					assert.match(body, /\x1b\[1;38;2;122;162;247m/);
 				} else {
-					assert.equal(body.includes("\x1b["), false);
+					const rows = frameRows(body);
+					assert.ok(rows.length > 0);
+					for (const row of rows) assert.equal(row.includes("\x1b["), false, row);
 				}
 			} finally {
 				process.emit("SIGINT");
@@ -1685,7 +1696,7 @@ test("watch loop --cols clips frame lines to the requested width", { timeout: 50
 			process.emit("SIGINT");
 			assert.equal(await promise, 0);
 			assert.equal(fake.calls.length, 0);
-			const lines = outputLines(frameBodies(out.text())[0] ?? "");
+			const lines = frameRows(frameBodies(out.text())[0] ?? "");
 			assert.ok(lines.length >= 4);
 			for (const line of lines) assert.ok(visibleWidth(line) <= 20, line);
 			assert.ok(lines.some((line) => line.endsWith("…")));
@@ -1927,7 +1938,7 @@ test("watch loop click on a '… +k more' row does nothing", { timeout: 5000 }, 
 		subagents,
 	});
 	await withClickLoop(record, { env: { TMUX: TMUX_ENV } }, async (harness) => {
-		const lines = outputLines(frameBodies(harness.out.text())[0] ?? "");
+		const lines = frameRows(frameBodies(harness.out.text())[0] ?? "");
 		const overflowRow = lines.findIndex((line) => line.includes("… +1 more"));
 		const toggleRow = lines.findIndex((line) => line.includes("Subagents · 9"));
 		assert.ok(overflowRow > 0 && toggleRow > 0);
@@ -2185,6 +2196,100 @@ test("watch loop clips to the pane height, scrolls with the wheel, and keeps cli
 			step("\x1b[<64;5;3M"); // wheel up: -3 rows
 			assert.equal(latestFrame(out)[0], cardFrame("top", 80));
 			assert.ok(latestFrame(out).some((line) => line.includes("ROW-A0")));
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("paintFrame repaints in place without ED(2) or newlines (no tmux scrollback growth)", () => {
+	const lines = [cardFrame("top", 20), "line-two", ""];
+	const painted = paintFrame(lines);
+	// tmux turns ED(2) into a scroll-up of the screen, filling scrollback on every
+	// repaint; the painter must never emit it, nor bare newlines (which scroll at
+	// the bottom row in raw mode).
+	assert.equal(painted.includes("\x1b[2J"), false);
+	assert.equal(painted.includes("\n"), false);
+	assert.equal(painted.startsWith("\x1b[H"), true);
+	assert.equal(painted.endsWith("\x1b[J"), true);
+	// every row is positioned absolutely and cleared to end-of-line
+	assert.equal(
+		painted,
+		`\x1b[H${lines[0]}\x1b[0m\x1b[K` +
+			`\x1b[2;1H${lines[1]}\x1b[0m\x1b[K` +
+			"\x1b[3;1H\x1b[0m\x1b[K" +
+			"\x1b[J",
+	);
+	assert.equal(paintFrame([]), "\x1b[H\x1b[J");
+});
+
+test("watch loop paints without clear-screen and skips identical tick repaints", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			title: "steady",
+			state: "idle",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
+			card: { width: 30, lines: ["steady-row"] },
+		}));
+		const stdin = fakeStdin();
+		const out = capture();
+		const promise = main(["watch", "--store", store, "--no-color", "--no-mouse", "--cols", "40", "--interval-ms", "50"], {
+			env: {},
+			run: refuseTmux,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			const framesAfterFirst = frameBodies(out.text()).length;
+			await delay(300);
+			// unchanged ticks must not rewrite the pane (and must not push scrollback)
+			assert.equal(frameBodies(out.text()).length, framesAfterFirst);
+			assert.equal(out.text().includes("\x1b[2J"), false);
+			const lines = latestFrame(out);
+			assert.ok(lines.some((line) => line.includes("steady-row")));
+			process.emit("SIGINT");
+			assert.equal(await promise, 0);
+		} finally {
+			process.emit("SIGINT");
+			await promise.catch(() => 0);
+		}
+	});
+});
+
+test("watch loop throttles the tmux active-pane probe across rapid refreshes", { timeout: 5000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		writeRecord(store, liveRecord({
+			title: "probe count",
+			state: "gen",
+			cwd: "/work/proj",
+			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
+			card: { width: 30, lines: ["spinning"] },
+		}));
+		const stdin = fakeStdin();
+		const fake = scriptedRun(watchResponder({ width: "40", hostPane: "%5" }));
+		const out = capture();
+		const promise = main(["watch", "--store", store, "--no-mouse", "--interval-ms", "50"], {
+			env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" },
+			run: fake.run,
+			stdin: stdin.stdin,
+			stdout: out.stream,
+			stderr: capture().stream,
+		});
+		const probeCount = (): number => fake.calls.filter((call) => call[4] === "#{pane_id}").length;
+		try {
+			await waitFor(() => out.text().includes(FRAME_MARKER));
+			await delay(400);
+			// 8 ticks in 400 ms, but the active-pane probe is throttled to 500 ms
+			assert.equal(probeCount(), 1);
+			await waitFor(() => probeCount() >= 2, 1500);
 			process.emit("SIGINT");
 			assert.equal(await promise, 0);
 		} finally {
