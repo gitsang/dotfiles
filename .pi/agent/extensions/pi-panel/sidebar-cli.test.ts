@@ -70,6 +70,20 @@ const savedTmuxEnv: {
 	TMUX_TMPDIR: process.env.TMUX_TMPDIR,
 };
 
+// The shipped pi-status render config animates `piState.gen` with braille frames,
+// which would make the watch loop repaint at 10 Hz in every subagent test. Point
+// both pi-status config layers at nothing for this file; the animation tests swap
+// PI_STATUS_TEST_EXT_CONFIG for a temp config of their own.
+const savedFramesEnv: {
+	PI_STATUS_TEST_EXT_CONFIG: string | undefined;
+	PI_CODING_AGENT_DIR: string | undefined;
+} = {
+	PI_STATUS_TEST_EXT_CONFIG: process.env.PI_STATUS_TEST_EXT_CONFIG,
+	PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
+};
+const NO_EXTENSION_CONFIG = join(tmpdir(), "pi-panel-no-extension-config.json");
+const NO_AGENT_DIR = join(tmpdir(), "pi-panel-no-agent-dir");
+
 function restoreEnvVar(
 	name: "TMUX" | "TMUX_PANE" | "TMUX_TMPDIR",
 	value: string | undefined,
@@ -84,12 +98,18 @@ before(() => {
 	delete process.env.TMUX;
 	delete process.env.TMUX_PANE;
 	process.env.TMUX_TMPDIR = join(guardRoot, "tmux-tmp");
+	process.env.PI_STATUS_TEST_EXT_CONFIG = NO_EXTENSION_CONFIG;
+	process.env.PI_CODING_AGENT_DIR = NO_AGENT_DIR;
 });
 
 after(() => {
 	restoreEnvVar("TMUX", savedTmuxEnv.TMUX);
 	restoreEnvVar("TMUX_PANE", savedTmuxEnv.TMUX_PANE);
 	restoreEnvVar("TMUX_TMPDIR", savedTmuxEnv.TMUX_TMPDIR);
+	if (savedFramesEnv.PI_STATUS_TEST_EXT_CONFIG === undefined) delete process.env.PI_STATUS_TEST_EXT_CONFIG;
+	else process.env.PI_STATUS_TEST_EXT_CONFIG = savedFramesEnv.PI_STATUS_TEST_EXT_CONFIG;
+	if (savedFramesEnv.PI_CODING_AGENT_DIR === undefined) delete process.env.PI_CODING_AGENT_DIR;
+	else process.env.PI_CODING_AGENT_DIR = savedFramesEnv.PI_CODING_AGENT_DIR;
 	rmSync(guardRoot, { recursive: true, force: true });
 });
 
@@ -2438,6 +2458,169 @@ test("watch loop toggle click collapses and expands subagents without jumping", 
 		},
 	);
 });
+
+test(
+	"watch loop animates a running subagent at the frame cadence and stops when it completes",
+	{ timeout: 10000 },
+	async () => {
+		const frames = ["⠦", "⠧", "⠇"];
+		const configDir = mkdtempSync(join(tmpdir(), "pi-panel-frames-"));
+		const configPath = join(configDir, "pi-status.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({ render: { modules: { piState: { source: "state", valueMap: { gen: frames } } } } }),
+			"utf8",
+		);
+		const saved = process.env.PI_STATUS_TEST_EXT_CONFIG;
+		process.env.PI_STATUS_TEST_EXT_CONFIG = configPath;
+		try {
+			await withTempStore(async (dir) => {
+				const store = join(dir, "store");
+				const subagent = {
+					id: "sub-1",
+					type: "explore",
+					description: "look around",
+					status: "running",
+					depth: 1,
+					startedAt: Date.now(),
+					durationMs: 0,
+				};
+				const record = liveRecord({
+					title: "animated subagent",
+					cwd: "/work/proj",
+					subagents: [subagent],
+				});
+				writeRecord(store, record);
+				const stdin = fakeStdin();
+				const fake = scriptedRun(watchResponder());
+				const out = capture();
+				// --interval-ms 5000: no data tick can explain a repaint inside the
+				// window below, so every frame comes from the sidebar's frame clock.
+				const promise = main(
+					[
+						"watch",
+						"--store",
+						store,
+						"--no-color",
+						"--cols",
+						"80",
+						"--rows",
+						"20",
+						"--interval-ms",
+						"5000",
+					],
+					{
+						env: {},
+						run: fake.run,
+						stdin: stdin.stdin,
+						stdout: out.stream,
+						stderr: capture().stream,
+					},
+				);
+				try {
+					await waitFor(() => out.text().includes(FRAME_MARKER));
+					const first = frameScreens(out.text()).length;
+					// the store file is never touched, yet the glyph keeps advancing
+					await waitFor(() => frameScreens(out.text()).length >= first + 3, 2000);
+					const chunks = out
+						.text()
+						.split(FRAME_MARKER)
+						.slice(1)
+						.filter((chunk) => /\x1b\[\d+;1H/.test(chunk));
+					assert.ok(chunks.length >= 4, "at least three animation frames");
+					for (const chunk of chunks.slice(1)) {
+						// diff painting: an animation frame rewrites only the glyph row
+						assert.equal(
+							(chunk.match(/\x1b\[\d+;1H/g) ?? []).length,
+							1,
+							`one row per animation frame: ${JSON.stringify(chunk)}`,
+						);
+					}
+					const seen = new Set<string>();
+					for (const screen of frameScreens(out.text())) {
+						const row = screen.find((line) => line.includes("look around"));
+						const glyph = row === undefined ? undefined : /[⠦⠧⠇]/.exec(row)?.[0];
+						if (glyph !== undefined) seen.add(glyph);
+					}
+					assert.ok(seen.size >= 2, `expected the glyph to advance, saw ${JSON.stringify([...seen])}`);
+					assert.deepEqual(fake.calls, [], "animation frames never probe tmux or re-read data");
+					// Complete the subagent: one store change repaints the row, then the
+					// frame clock stops requesting draws.
+					writeRecord(store, {
+						...record,
+						subagents: [{ ...subagent, status: "completed", durationMs: 4000 }],
+					});
+					await waitFor(() => latestFrame(out).some((line) => line.includes("✓ explore look around")), 2000);
+					const settled = frameScreens(out.text()).length;
+					await delay(350);
+					assert.equal(frameScreens(out.text()).length, settled, "no frames after completion");
+					process.emit("SIGINT");
+					assert.equal(await promise, 0);
+				} finally {
+					process.emit("SIGINT");
+					await promise.catch(() => 0);
+				}
+			});
+		} finally {
+			process.env.PI_STATUS_TEST_EXT_CONFIG = saved;
+			rmSync(configDir, { recursive: true, force: true });
+		}
+	},
+);
+
+test(
+	"watch loop does not repaint on its own without a piState valueMap array",
+	{ timeout: 10000 },
+	async () => {
+		await withTempStore(async (dir) => {
+			const store = join(dir, "store");
+			writeRecord(
+				store,
+				liveRecord({
+					title: "static subagent",
+					cwd: "/work/proj",
+					subagents: [
+						{
+							id: "sub-1",
+							type: "explore",
+							description: "look around",
+							status: "running",
+							depth: 1,
+							startedAt: Date.now(),
+							durationMs: 0,
+						},
+					],
+				}),
+			);
+			const stdin = fakeStdin();
+			const fake = scriptedRun(watchResponder());
+			const out = capture();
+			const promise = main(
+				["watch", "--store", store, "--no-color", "--cols", "80", "--rows", "20", "--interval-ms", "5000"],
+				{
+					env: {},
+					run: fake.run,
+					stdin: stdin.stdin,
+					stdout: out.stream,
+					stderr: capture().stream,
+				},
+			);
+			try {
+				await waitFor(() => out.text().includes(FRAME_MARKER));
+				const first = latestFrame(out);
+				assert.ok(first.some((line) => line.includes("● explore look around")), `static ● glyph: ${first.join("\n")}`);
+				const frames = frameScreens(out.text()).length;
+				await delay(350);
+				assert.equal(frameScreens(out.text()).length, frames, "no 10 Hz repaint without frames");
+				process.emit("SIGINT");
+				assert.equal(await promise, 0);
+			} finally {
+				process.emit("SIGINT");
+				await promise.catch(() => 0);
+			}
+		});
+	},
+);
 
 test("watch loop toggle click on a tmux-less card creates no tmux calls", { timeout: 5000 }, async () => {
 	const record = liveRecord({

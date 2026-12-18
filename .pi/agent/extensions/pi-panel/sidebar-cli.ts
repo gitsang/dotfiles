@@ -875,6 +875,8 @@ interface RenderedFrame {
 	hits: SidebarHit[];
 	scrollOffset: number;
 	maxScrollOffset: number;
+	/** a visible row is driven by the frame clock (see SidebarRenderResult.animating) */
+	animating: boolean;
 }
 
 /** Row-clearing tail for a painted row: reset attributes, erase to end of line. */
@@ -1120,6 +1122,7 @@ function runWatch(
 			hits: result.hits,
 			scrollOffset: result.scrollOffset ?? 0,
 			maxScrollOffset: result.maxScrollOffset ?? 0,
+			animating: result.animating === true,
 		};
 	};
 	if (options.once) {
@@ -1224,6 +1227,10 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 	let scrollOffset = 0;
 	let maxScrollOffset = 0;
 	let lastPaintedLines: string[] = [];
+	// True while the last rendered frame holds a frame-clock row (an animated
+	// running subagent glyph): the loop then requests draws at the 100 ms frame
+	// cadence from cached records instead of waiting for the next 1 s data tick.
+	let animating = false;
 	const mouseState: MouseInputState = { buffer: "" };
 
 	const sleep = (ms: number): Promise<void> =>
@@ -1284,6 +1291,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		maxScrollOffset = frame.maxScrollOffset;
 		lastHits = frame.hits;
 		lastDrawAt = t;
+		animating = frame.animating;
 		if (refresh) needsDraw = false;
 		// Only rows whose text changed are written (see paintDiff): identical tick
 		// refreshes produce no bytes at all and a spinner touches one row.
@@ -1410,7 +1418,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 				needsDraw = true;
 				nextTick = t + intervalMs;
 			}
-			if (needsDraw && (lastDrawAt === null || t - lastDrawAt >= MIN_DRAW_GAP_MS)) {
+			if ((needsDraw || animating) && (lastDrawAt === null || t - lastDrawAt >= MIN_DRAW_GAP_MS)) {
 				const refresh = needsDraw;
 				const records = drawFrame(t, refresh);
 				if (refresh) {
@@ -1430,7 +1438,9 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 			if (stop) break;
 			const current = now();
 			let waitMs = Math.max(0, nextTick - current);
-			if (needsDraw) {
+			if (needsDraw || animating) {
+				// `animating` keeps the frame cadence (MIN_DRAW_GAP_MS = 100 ms, the
+				// pi-status valueMap frame length) without raising the data tick.
 				const throttleRemaining =
 					lastDrawAt === null
 						? 0

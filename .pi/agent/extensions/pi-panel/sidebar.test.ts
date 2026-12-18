@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { formatDuration, formatTokens, renderSidebar, renderSidebarLines, charWidth, visibleWidth } from "./sidebar.ts";
 import type { SidebarHit, SidebarRenderOptions } from "./sidebar.ts";
@@ -12,7 +15,16 @@ import type {
 	WorktreeInfo,
 } from "../pi-status/store.ts";
 
+// The shipped pi-status render config animates `piState.gen` with braille frames;
+// these tests assert the static `●` fallback, so point both pi-status config
+// layers at nothing. The config-driven frames are exercised by the animation
+// tests further down, which swap PI_STATUS_TEST_EXT_CONFIG for a temp file.
+process.env.PI_STATUS_TEST_EXT_CONFIG = join(tmpdir(), "pi-panel-no-extension-config.json");
+process.env.PI_CODING_AGENT_DIR = join(tmpdir(), "pi-panel-no-agent-dir");
+
 const NOW = 1_700_000_000_000;
+/** Frame length of pi-status's valueMap animation (100 ms per frame). */
+const FRAME_MS = 100;
 
 const TMUX: TmuxLocation = {
 	serverId: "/tmp/tmux-1000/default,1",
@@ -742,8 +754,8 @@ test("golden plain expanded subagent section", () => {
 		cardContent("~/container/aigw plain"),
 		frame("sep"),
 		cardContent(toggleContent("Subagents · 2 · 1 running", "▾")),
-		cardContent("- ● explore scan sidebar.ts · 12.3k tok · 20s"),
-		cardContent("- ✓ general done task · 1h2m"),
+		cardContent("● explore scan sidebar.ts · 12.3k tok · 20s"),
+		cardContent("✓ general done task · 1h2m"),
 		frame("bottom"),
 	]);
 });
@@ -760,8 +772,8 @@ test("golden colored expanded subagent section", () => {
 		cardContent(`${LABEL}~/container/aigw${RESET} plain`),
 		`${COMMENT}${frame("sep")}${RESET}`,
 		cardContent(`${COMMENT}Subagents · 2 · 1 running${RESET}${gap}${MARKER}▾${RESET}`),
-		cardContent(`${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}scan sidebar.ts${RESET}${TOKENS} · 12.3k tok${RESET}${COMMENT} · 20s${RESET}`),
-		cardContent(`${COMMENT}- ${RESET}${DONE}✓${RESET} ${SUB_TYPE}general${RESET} ${TITLE}done task${RESET}${COMMENT} · 1h2m${RESET}`),
+		cardContent(`${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}scan sidebar.ts${RESET}${TOKENS} · 12.3k tok${RESET}${COMMENT} · 20s${RESET}`),
+		cardContent(`${DONE}✓${RESET} ${SUB_TYPE}general${RESET} ${TITLE}done task${RESET}${COMMENT} · 1h2m${RESET}`),
 		`${COMMENT}${frame("bottom")}${RESET}`,
 	]);
 	for (const line of result.lines) {
@@ -881,8 +893,8 @@ test("expanded is the default and collapsed keys other agents opt-in per agent",
 		"~/container/aigw plain",
 		"<border>",
 		toggleContent("Subagents · 2 · 1 running", "▾"),
-		"- ● explore scan sidebar.ts · 12.3k tok · 20s",
-		"- ✓ general done task · 1h2m",
+		"● explore scan sidebar.ts · 12.3k tok · 20s",
+		"✓ general done task · 1h2m",
 		"<border>",
 	]);
 });
@@ -914,8 +926,153 @@ test("subagent glyphs cover every known status and unknown falls back to ·", ()
 	const rows = cardContents(lines)[0];
 	for (let index = 0; index < cases.length; index += 1) {
 		const [status, glyph] = cases[index];
-		assert.equal(rows[4 + index], `- ${glyph} t d · 2s`, `status ${status}`);
+		assert.equal(rows[4 + index], `${glyph} t d · 2s`, `status ${status}`);
 	}
+});
+
+// --- subagent row prefix + pi-status piState frame animation -----------------
+
+/** Run `run` with PI_STATUS_TEST_EXT_CONFIG pointing at a temp pi-status config
+ *  whose `piState` valueMap has `gen: frames` (undefined = no config layer). */
+function withPiStateFrames(frames: unknown, run: () => void): void {
+	const saved = process.env.PI_STATUS_TEST_EXT_CONFIG;
+	const dir = mkdtempSync(join(tmpdir(), "pi-panel-frames-"));
+	try {
+		if (frames === undefined) {
+			process.env.PI_STATUS_TEST_EXT_CONFIG = join(dir, "missing.json");
+		} else {
+			const path = join(dir, "pi-status.json");
+			writeFileSync(
+				path,
+				JSON.stringify({ render: { modules: { piState: { source: "state", valueMap: { gen: frames } } } } }),
+				"utf8",
+			);
+			process.env.PI_STATUS_TEST_EXT_CONFIG = path;
+		}
+		run();
+	} finally {
+		process.env.PI_STATUS_TEST_EXT_CONFIG = saved ?? join(tmpdir(), "pi-panel-no-extension-config.json");
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+const FRAMES = ["⠦", "⠧", "⠇", "⠏"];
+
+function runningSubagentRecord(overrides: Partial<SubagentSnapshot> = {}): ProcessStatusRecord {
+	return makeRecord({
+		title: "agent",
+		subagents: [
+			makeSubagent({
+				id: "s1",
+				type: "t",
+				description: "d",
+				status: "running",
+				startedAt: NOW,
+				durationMs: 0,
+				...overrides,
+			}),
+		],
+	});
+}
+
+test("subagent rows start at the status glyph: no `- ` prefix, nesting keeps its indent", () => {
+	const subagents = [
+		makeSubagent({ id: "s1", type: "explore", description: "top", status: "completed", depth: 1, durationMs: 1000 }),
+		makeSubagent({ id: "s2", type: "explore", description: "child", status: "completed", depth: 2, durationMs: 1000 }),
+		makeSubagent({ id: "s3", type: "explore", description: "grandchild", status: "completed", depth: 3, durationMs: 1000 }),
+	];
+	const record = makeRecord({ title: "agent", subagents });
+	const rows = cardContents(single(record, { maxSubagents: 20 }))[0];
+	assert.equal(rows[4], "✓ explore top · 1s");
+	assert.equal(rows[5], "  ✓ explore child · 1s");
+	assert.equal(rows[6], "    ✓ explore grandchild · 1s");
+	assert.ok(!rows.join("\n").includes("- "), "no dash prefix on any subagent row");
+	const colored = renderSidebarLines([record], { now: NOW, maxSubagents: 20, color: true }).lines;
+	// 0..2 header/blank/project, 3..4 top border + placeholder card line, 5 sep, 6 toggle header
+	assert.equal(
+		colored[7],
+		cardContent(`${DONE}✓${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}top${RESET}${COMMENT} · 1s${RESET}`),
+	);
+	assert.equal(
+		colored[8],
+		cardContent(`  ${DONE}✓${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}child${RESET}${COMMENT} · 1s${RESET}`),
+	);
+	assert.ok(!colored.join("\n").includes(`${COMMENT}- ${RESET}`), "no colored dash prefix either");
+});
+
+test("a running subagent's glyph follows pi-status's piState valueMap frames at options.now", () => {
+	withPiStateFrames(FRAMES, () => {
+		for (let step = 0; step < FRAMES.length * 2; step += 1) {
+			const now = NOW + step * FRAME_MS;
+			const result = renderSidebarLines([runningSubagentRecord({ startedAt: now })], { now });
+			assert.equal(cardContents(result.lines)[0][4], `${FRAMES[step % FRAMES.length]} t d · 0s`, `step ${step}`);
+			assert.equal(result.animating, true, `animating at step ${step}`);
+		}
+	});
+});
+
+test("only running subagents animate; every other status keeps its static glyph", () => {
+	const statuses: Array<[string, string]> = [
+		["queued", "○"],
+		["completed", "✓"],
+		["steered", "»"],
+		["aborted", "■"],
+		["stopped", "■"],
+		["error", "✗"],
+		["failed", "✗"],
+		["mystery", "·"],
+	];
+	withPiStateFrames(FRAMES, () => {
+		for (const [status, glyph] of statuses) {
+			for (const step of [0, 1, 2, 3]) {
+				const now = NOW + step * FRAME_MS;
+				const result = renderSidebarLines(
+					[runningSubagentRecord({ status, durationMs: 2000, startedAt: now - 2000 })],
+					{ now },
+				);
+				const row = cardContents(result.lines)[0][4];
+				assert.equal(row, `${glyph} t d · 2s`, `${status} at step ${step}`);
+				assert.equal(result.animating, false, `${status} animating at step ${step}`);
+			}
+		}
+	});
+});
+
+test("without a piState valueMap array the running glyph falls back to ● and nothing animates", () => {
+	withPiStateFrames(undefined, () => {
+		const result = renderSidebarLines([runningSubagentRecord({ startedAt: NOW - 2000 })], { now: NOW });
+		assert.equal(cardContents(result.lines)[0][4], "● t d · 2s");
+		assert.equal(result.animating, false);
+	});
+	// A plain string valueMap value is a fixed glyph, not an animation: the row
+	// keeps the built-in `●` and the frame clock stays off.
+	withPiStateFrames("\u281b", () => {
+		const result = renderSidebarLines([runningSubagentRecord({ startedAt: NOW - 2000 })], { now: NOW });
+		assert.equal(cardContents(result.lines)[0][4], "● t d · 2s");
+		assert.equal(result.animating, false);
+	});
+	// A one-frame array renders that frame but never advances, so it does not
+	// request animation frames either.
+	withPiStateFrames(["⠋"], () => {
+		const result = renderSidebarLines([runningSubagentRecord({ startedAt: NOW - 2000 })], { now: NOW });
+		assert.equal(cardContents(result.lines)[0][4], "⠋ t d · 2s");
+		assert.equal(result.animating, false);
+	});
+});
+
+test("animating only reports frame-clock rows that are actually visible", () => {
+	withPiStateFrames(FRAMES, () => {
+		const record = runningSubagentRecord();
+		// Collapsed: the running row is not drawn, so there is nothing to animate.
+		assert.equal(renderSidebarLines([record], { now: NOW, collapsed: new Set(["abcdef0123456789"]) }).animating, false);
+		// Hidden by maxSubagents: only the overflow line is drawn.
+		assert.equal(renderSidebarLines([record], { now: NOW, maxSubagents: 0 }).animating, false);
+		// Clipped away by the viewport (rows 0..4: header, blank, project, top
+		// border, card content line 1): the subagent row is below the window.
+		assert.equal(renderSidebarLines([record], { now: NOW, rows: 5 }).animating, false);
+		// Same record with a viewport that includes the row animates.
+		assert.equal(renderSidebarLines([record], { now: NOW, rows: 12 }).animating, true);
+	});
 });
 
 test("subagent rows indent by depth clamped to 1..3 (0 and NaN clamp to 1)", () => {
@@ -934,12 +1091,12 @@ test("subagent rows indent by depth clamped to 1..3 (0 and NaN clamp to 1)", () 
 	const lines = single(makeRecord({ title: "agent", subagents }), { maxSubagents: 20 });
 	const rows = cardContents(lines)[0];
 	const expected = [
-		"- ✓ explore d0 · 1s",
-		"  - ✓ explore d1 · 1s",
-		"    - ✓ explore d2 · 1s",
-		"    - ✓ explore d3 · 1s",
-		"- ✓ explore d4 · 1s",
-		"- ✓ explore d5 · 1s",
+		"✓ explore d0 · 1s",
+		"  ✓ explore d1 · 1s",
+		"    ✓ explore d2 · 1s",
+		"    ✓ explore d3 · 1s",
+		"✓ explore d4 · 1s",
+		"✓ explore d5 · 1s",
 	];
 	for (let index = 0; index < depths.length; index += 1) {
 		assert.equal(rows[4 + index], expected[index], `depth ${depths[index]}`);
@@ -953,9 +1110,9 @@ test("subagent description collapses whitespace and falls back to type", () => {
 		makeSubagent({ id: "c", type: "review", description: " \n\t ", status: "completed", durationMs: 1000, startedAt: NOW - 3000 }),
 	];
 	const rows = cardContents(single(makeRecord({ title: "agent", subagents }), { maxSubagents: 20 }))[0];
-	assert.equal(rows[4], "- ✓ explore scan sidebar now · 1s");
-	assert.equal(rows[5], "- ✓ plan plan · 1s");
-	assert.equal(rows[6], "- ✓ review review · 1s");
+	assert.equal(rows[4], "✓ explore scan sidebar now · 1s");
+	assert.equal(rows[5], "✓ plan plan · 1s");
+	assert.equal(rows[6], "✓ review review · 1s");
 });
 
 test("subagent duration uses now-startedAt for running/queued and durationMs otherwise", () => {
@@ -977,7 +1134,7 @@ test("subagent duration uses now-startedAt for running/queued and durationMs oth
 			makeRecord({ title: "agent", subagents: [makeSubagent({ id: "s", status, startedAt, durationMs, type: "t", description: "d" })] }),
 		);
 		const row = cardContents(lines)[0][4];
-		assert.equal(row, `- ${subagentGlyphFor(status)} t d · ${expected}`, `status ${status}`);
+		assert.equal(row, `${subagentGlyphFor(status)} t d · ${expected}`, `status ${status}`);
 	}
 });
 
@@ -1000,11 +1157,11 @@ test("subagent tokens segment: missing, zero, k, NaN, Infinity", () => {
 		const subagent = makeSubagent({ id: "s", type: "t", description: "d", status: "completed", durationMs: 5000, ...(tokens === undefined ? {} : { tokens }) });
 		return cardContents(single(makeRecord({ title: "agent", subagents: [subagent] })))[0][4];
 	};
-	assert.equal(rowFor(undefined), "- ✓ t d · 5s");
-	assert.equal(rowFor(0), "- ✓ t d · 0 tok · 5s");
-	assert.equal(rowFor(12_300), "- ✓ t d · 12.3k tok · 5s");
-	assert.equal(rowFor(Number.NaN), "- ✓ t d · 5s");
-	assert.equal(rowFor(Number.POSITIVE_INFINITY), "- ✓ t d · 5s");
+	assert.equal(rowFor(undefined), "✓ t d · 5s");
+	assert.equal(rowFor(0), "✓ t d · 0 tok · 5s");
+	assert.equal(rowFor(12_300), "✓ t d · 12.3k tok · 5s");
+	assert.equal(rowFor(Number.NaN), "✓ t d · 5s");
+	assert.equal(rowFor(Number.POSITIVE_INFINITY), "✓ t d · 5s");
 });
 
 test("subagents sort by startedAt asc then id asc; NaN startedAt sorts as 0", () => {
@@ -1014,17 +1171,17 @@ test("subagents sort by startedAt asc then id asc; NaN startedAt sorts as 0", ()
 		makeSubagent({ id: "a", description: "earliest", status: "completed", durationMs: 1000, startedAt: NOW - 5000 }),
 	];
 	const rows = cardContents(single(makeRecord({ title: "agent", subagents })))[0];
-	assert.equal(rows[4], "- ✓ explore earliest · 1s");
-	assert.equal(rows[5], "- ✓ explore first-by-id · 1s");
-	assert.equal(rows[6], "- ✓ explore second · 1s");
+	assert.equal(rows[4], "✓ explore earliest · 1s");
+	assert.equal(rows[5], "✓ explore first-by-id · 1s");
+	assert.equal(rows[6], "✓ explore second · 1s");
 
 	const nanFirst = [
 		makeSubagent({ id: "z", description: "nan", status: "completed", durationMs: 1000, startedAt: Number.NaN }),
 		makeSubagent({ id: "y", description: "ancient", status: "completed", durationMs: 1000, startedAt: NOW - 900_000 }),
 	];
 	const nanRows = cardContents(single(makeRecord({ title: "agent", subagents: nanFirst })))[0];
-	assert.equal(nanRows[4], "- ✓ explore nan · 1s");
-	assert.equal(nanRows[5], "- ✓ explore ancient · 1s");
+	assert.equal(nanRows[4], "✓ explore nan · 1s");
+	assert.equal(nanRows[5], "✓ explore ancient · 1s");
 });
 
 // ---------------------------------------------------------------------------
@@ -1048,8 +1205,8 @@ test("default maxSubagents is 8 rows with an overflow line at indent 2", () => {
 	const record = makeRecord({ title: "agent", tmux: TMUX, subagents: manySubagents(9) });
 	const lines = single(record);
 	const card = cardContents(lines)[0];
-	assert.equal(card[4], "- ✓ explore task 0 · 1s");
-	assert.equal(card[11], "- ✓ explore task 7 · 1s");
+	assert.equal(card[4], "✓ explore task 0 · 1s");
+	assert.equal(card[11], "✓ explore task 7 · 1s");
 	assert.equal(card[12], "  … +1 more");
 	assert.equal(card[13], "<border>");
 	assert.ok(lines.some((line) => stripAnsi(line).startsWith("│   … +1 more")));
@@ -1062,8 +1219,8 @@ test("maxSubagents caps shown rows and reports the hidden count", () => {
 		"statusline pending…",
 		"<border>",
 		toggleContent("Subagents · 4", "▾"),
-		"- ✓ explore task 0 · 1s",
-		"- ✓ explore task 1 · 1s",
+		"✓ explore task 0 · 1s",
+		"✓ explore task 1 · 1s",
 		"  … +2 more",
 		"<border>",
 	]);
@@ -1082,11 +1239,11 @@ test("maxSubagents NaN and negative behave as 0; Infinity behaves as the default
 	const nanRows = cardContents(single(nine, { maxSubagents: Number.NaN }))[0];
 	assert.equal(nanRows[1], "statusline pending…");
 	assert.ok(nanRows.includes("  … +9 more"));
-	assert.equal(nanRows.filter((row) => row.startsWith("- ")).length, 0, "no agent header row");
+	assert.equal(nanRows.filter((row) => row.includes(" explore task ")).length, 0, "no agent header row");
 	const negativeRows = cardContents(single(nine, { maxSubagents: -3 }))[0];
 	assert.deepEqual(negativeRows, nanRows);
 	const infinityRows = cardContents(single(nine, { maxSubagents: Number.POSITIVE_INFINITY }))[0];
-	assert.equal(infinityRows.filter((row) => row.startsWith("- ")).length, 8);
+	assert.equal(infinityRows.filter((row) => row.includes(" explore task ")).length, 8);
 	assert.ok(infinityRows.includes("  … +1 more"));
 });
 
@@ -1718,8 +1875,8 @@ test("golden plain clipping at width 20 (header, project, card content, toggle, 
 		"│ ~/container/aig… │",
 		"├──────────────────┤",
 		"│ Subagents · 2 ·… │",
-		"│ - ● explore sca… │",
-		"│ - ✓ general don… │",
+		"│ ● explore scan…  │",
+		"│ ✓ general done…  │",
 		"╰──────────────────╯",
 	]);
 });
@@ -1744,7 +1901,7 @@ test("colored clipping keeps valid SGR and terminates clipped lines with …\\x1
 	assert.equal(lines[7], `│ ${COMMENT}Subagents · 2 ·…${RESET} │`);
 	assert.equal(
 		lines[8],
-		`│ ${COMMENT}- ${RESET}${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}sca…${RESET} │`,
+		`│ ${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}scan…${RESET}  │`,
 	);
 	assert.equal(cellWidth(lines[8]), 20);
 });

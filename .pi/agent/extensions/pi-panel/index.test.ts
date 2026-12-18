@@ -337,6 +337,7 @@ interface SavedEnv {
 	TMUX_PANE: string | undefined;
 	PI_PANEL_TEST_AGENT_DIR: string | undefined;
 	PI_STATUS_TEST_EXT_CONFIG: string | undefined;
+	PI_CODING_AGENT_DIR: string | undefined;
 	PATH: string | undefined;
 	FAKE_TMUX_LOG: string | undefined;
 	FAKE_TMUX_PANES: string | undefined;
@@ -348,6 +349,7 @@ function saveEnv(): SavedEnv {
 		TMUX_PANE: process.env.TMUX_PANE,
 		PI_PANEL_TEST_AGENT_DIR: process.env.PI_PANEL_TEST_AGENT_DIR,
 		PI_STATUS_TEST_EXT_CONFIG: process.env.PI_STATUS_TEST_EXT_CONFIG,
+		PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
 		PATH: process.env.PATH,
 		FAKE_TMUX_LOG: process.env.FAKE_TMUX_LOG,
 		FAKE_TMUX_PANES: process.env.FAKE_TMUX_PANES,
@@ -362,6 +364,7 @@ function restoreEnv(saved: SavedEnv): void {
 			"TMUX_PANE",
 			"PI_PANEL_TEST_AGENT_DIR",
 			"PI_STATUS_TEST_EXT_CONFIG",
+			"PI_CODING_AGENT_DIR",
 			"PATH",
 			"FAKE_TMUX_LOG",
 			"FAKE_TMUX_PANES",
@@ -394,6 +397,9 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	// Keep the shipped pi-status/config.json render section (the extension layer,
 	// which overrides the global layer's `lines` wholesale) out of these tests.
 	process.env.PI_STATUS_TEST_EXT_CONFIG = join(root, "no-extension-config.json");
+	// pi-panel/sidebar.ts reads piState frames host-free from $PI_CODING_AGENT_DIR
+	// (the real getAgentDir() fallback), so point it at the temp agent dir too.
+	process.env.PI_CODING_AGENT_DIR = agentDir;
 	writeGlobalConfig(agentDir, { store: { directory: storeDir } });
 	const shutdowns: Array<() => void> = [];
 	t.after(() => {

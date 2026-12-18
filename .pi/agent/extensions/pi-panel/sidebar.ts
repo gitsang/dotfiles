@@ -1,4 +1,5 @@
 import type { State } from "../pi-status/aggregate.ts";
+import { piStateAnimationFrames, valueMapDisplay } from "../pi-status/pi-state-frames.ts";
 import type { ProcessStatusRecord, SubagentSnapshot } from "../pi-status/store.ts";
 import { parseProjectName } from "../pi-status/worktree.ts";
 
@@ -23,6 +24,12 @@ export interface SidebarRenderResult {
 	scrollOffset: number;
 	/** largest allowed scrollOffset; 0 when everything fits */
 	maxScrollOffset: number;
+	/**
+	 * True when a visible row is driven by the valueMap frame clock (a running
+	 * subagent row drawn with an array `piState` entry of ≥ 2 frames), so a
+	 * repaint at a later `now` can change the frame without the records changing.
+	 */
+	animating: boolean;
 }
 
 export interface SidebarRenderOptions {
@@ -103,6 +110,8 @@ interface EmittedRow {
 	text: string;
 	/** clickable target of this row, when any */
 	hit?: { kind: "jump" | "toggle"; record: ProcessStatusRecord };
+	/** row redrawn every frame by the valueMap frame clock */
+	animating?: boolean;
 }
 
 function colorize(enabled: boolean, code: string, text: string): string {
@@ -190,8 +199,18 @@ function compareSubagents(a: SubagentSnapshot, b: SubagentSnapshot): number {
 	return compareStrings(a.id, b.id);
 }
 
-function subagentGlyph(status: string): string {
+function subagentGlyph(status: string, now: number, frames: readonly string[] | undefined): string {
+	// Only running rows animate; every other status keeps its static glyph.
+	if (status === "running" && frames !== undefined) {
+		const frame = valueMapDisplay(frames, now);
+		if (frame !== undefined && frame.length > 0) return frame;
+	}
 	return SUBAGENT_GLYPH.get(status) ?? UNKNOWN_SUBAGENT_GLYPH;
+}
+
+/** True when `status`'s glyph advances with the frame clock (running + ≥2 frames). */
+function subagentAnimating(status: string, frames: readonly string[] | undefined): boolean {
+	return status === "running" && frames !== undefined && frames.length > 1;
 }
 
 function subagentColor(status: string): string {
@@ -436,20 +455,24 @@ function toggleHeaderContent(
 	return `${left}${" ".repeat(gap)}${marker}`;
 }
 
-function subagentRowContent(subagent: SubagentSnapshot, now: number, color: boolean): string {
+function subagentRowContent(
+	subagent: SubagentSnapshot,
+	now: number,
+	color: boolean,
+	frames: readonly string[] | undefined,
+): string {
 	const depth = subagentDepth(subagent);
 	const indent = "  ".repeat(depth - 1);
 	const type = subagent.type ?? "";
 	const collapsedDescription = oneLine(subagent.description ?? "");
 	const description = collapsedDescription.length > 0 ? collapsedDescription : type;
-	const glyph = subagentGlyph(subagent.status);
+	const glyph = subagentGlyph(subagent.status, now, frames);
 	const duration = subagentDuration(subagent, now);
 	const tokens =
 		typeof subagent.tokens === "number" && Number.isFinite(subagent.tokens)
 			? formatTokens(subagent.tokens)
 			: undefined;
 	let out = indent;
-	out += colorize(color, COLOR_COMMENT, "- ");
 	out += colorize(color, subagentColor(subagent.status), glyph);
 	out += ` ${colorize(color, COLOR_SUBAGENT_TYPE, type)} ${colorize(color, COLOR_TITLE, description)}`;
 	if (tokens !== undefined) out += colorize(color, COLOR_TOKENS, ` · ${tokens} tok`);
@@ -477,12 +500,15 @@ function cardRows(
 	maxSubagents: number,
 	collapsed: boolean,
 	focused: boolean,
+	frames: readonly string[] | undefined,
 ): EmittedRow[] {
 	const rows: EmittedRow[] = [];
-	const pushRow = (text: string, hit?: EmittedRow["hit"]): void => {
+	const pushRow = (text: string, hit?: EmittedRow["hit"], animating = false): void => {
 		const wrapped = focused ? focusWrap(text) : text;
-		if (hit === undefined) rows.push({ text: wrapped });
-		else rows.push({ text: wrapped, hit });
+		const row: EmittedRow = { text: wrapped };
+		if (hit !== undefined) row.hit = hit;
+		if (animating) row.animating = true;
+		rows.push(row);
 	};
 	const jumpHit: EmittedRow["hit"] = { kind: "jump", record };
 	pushRow(frameLine(width, "top", color, focused), jumpHit);
@@ -499,7 +525,11 @@ function cardRows(
 		if (!collapsed) {
 			const shown = subagents.slice(0, maxSubagents);
 			for (const subagent of shown) {
-				pushRow(cardContentLine(subagentRowContent(subagent, now, color), width), jumpHit);
+				pushRow(
+					cardContentLine(subagentRowContent(subagent, now, color, frames), width),
+					jumpHit,
+					subagentAnimating(subagent.status, frames),
+				);
 			}
 			const hidden = subagents.length - shown.length;
 			if (hidden > 0) pushRow(cardContentLine(overflowContent(hidden, color), width));
@@ -564,6 +594,9 @@ export function renderSidebarLines(
 		rows.push({ text: "" });
 		rows.push({ text: "no active agents" });
 	} else {
+		// Resolved once per render: the piStatus valueMap frames that drive a
+		// running subagent's glyph (undefined = no array entry -> static `●`).
+		const frames = piStateAnimationFrames();
 		let genCount = 0;
 		const groups = new Map<string, ProcessStatusRecord[]>();
 		for (const record of kept) {
@@ -605,7 +638,7 @@ export function renderSidebarLines(
 					record.tmux !== undefined &&
 					record.tmux.paneId === hostPaneId;
 				const collapsed = collapsedSet.has(agentId(record));
-				const card = cardRows(record, now, color, width, maxSubagents, collapsed, focused);
+				const card = cardRows(record, now, color, width, maxSubagents, collapsed, focused, frames);
 				for (const row of card) rows.push(row);
 			}
 		}
@@ -622,10 +655,12 @@ export function renderSidebarLines(
 
 	const lines: string[] = [];
 	const hits: SidebarHit[] = [];
+	let animating = false;
 	for (let visibleRow = 0; visibleRow < visibleCount; visibleRow += 1) {
 		const entry = rows[scrollOffset + visibleRow];
 		if (entry === undefined) break;
 		lines.push(fitToWidth(entry.text, width, false));
+		if (entry.animating === true) animating = true;
 		const target = entry.hit;
 		if (target === undefined) continue;
 		const hit: SidebarHit = {
@@ -642,7 +677,7 @@ export function renderSidebarLines(
 		hits.push(hit);
 	}
 	hits.sort((a, b) => a.row - b.row);
-	return { lines, hits, totalRows, scrollOffset, maxScrollOffset };
+	return { lines, hits, totalRows, scrollOffset, maxScrollOffset, animating };
 }
 
 export function renderSidebar(
