@@ -1002,6 +1002,41 @@ test("valueMap entries may be arrays of frames animated from the render clock", 
 	assert.ok(stripAnsi(colored[1]!).trimEnd() === "S");
 });
 
+test("kernel state is shared across separate module instances (jiti moduleCache:false)", async (t) => {
+	const a = getRenderModule();
+	// Pi loads each extension with its own jiti instance and moduleCache:false,
+	// so pi-status and pi-panel hold two copies of render.ts. Both must see the
+	// same render state / timing / invalidation listeners via the process-global kernel.
+	const b = (await import("./render.ts?second-instance")) as RenderModule;
+	assert.notEqual(a, b, "the second import must be a distinct module instance");
+	assert.notEqual(a.setRenderState, b.setRenderState);
+	t.after(() => {
+		a.setRenderState("idle");
+		a.resetTiming();
+	});
+	a.setRenderState("gen");
+	assert.equal(b.getRenderState(), "gen");
+	let notified = 0;
+	const unsubscribe = b.subscribeRenderInvalidation(() => {
+		notified += 1;
+	});
+	a.setRenderState("done");
+	assert.equal(notified, 1);
+	assert.equal(b.getRenderState(), "done");
+	unsubscribe();
+	// timing state lives in the same kernel
+	a.noteRequestStart();
+	a.noteMessageStart();
+	a.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	a.setRenderClock(() => 1000);
+	a.noteMessageEnd({ message: { role: "assistant", usage: { output: 10 } } });
+	const timingA = a.currentTaskTiming();
+	const timingB = b.currentTaskTiming();
+	assert.deepEqual(timingB, timingA);
+	assert.equal(timingA.measured, true);
+	a.setRenderClock(undefined);
+});
+
 test("valueMapDisplay resolves strings, frames and empty arrays deterministically", () => {
 	const mod = getRenderModule();
 	assert.equal(mod.valueMapDisplay(undefined, 0), undefined);

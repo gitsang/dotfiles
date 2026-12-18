@@ -94,26 +94,88 @@ export function valueMapDisplay(entry: ValueMapEntry | undefined, now: number): 
 	return entry[index] ?? "";
 }
 
-// Set while renderLines maps modules: true when any rendered module hit an
-// animated (array) valueMap entry, so the frame ticker can start/stop.
-let valueMapAnimationPending = false;
-let frameTicker: ReturnType<typeof setInterval> | null = null;
+// ─── shared kernel state ─────────────────────────────────────────────────────
+// Every extension importing this module must observe the same state, but Pi
+// loads each extension with its own jiti module cache (`moduleCache: false`),
+// so plain module-level variables would fork per extension (pi-status's
+// setRenderState would be invisible to pi-panel's renderLines). The mutable
+// kernel state therefore lives in one process-global slot.
+const KERNEL_KEY = Symbol.for("pi-status.render.kernel.v1");
+
+interface KernelState {
+	// valueMap animation
+	valueMapAnimationPending: boolean;
+	frameTicker: ReturnType<typeof setInterval> | null;
+	// per-message timing
+	requestStart: number | null;
+	msgStart: number | null;
+	firstToken: number | null;
+	lastTiming: { ttft: number | null; tps: number | null };
+	prefillTotalMs: number;
+	decodeTotalMs: number;
+	timingMeasured: boolean;
+	tpsOutSum: number;
+	tpsMsSum: number;
+	ttftHistory: number[];
+	// task elapsed timing
+	taskStartedAt: number | null;
+	lastTaskElapsedMs: number | null;
+	sessionTaskTotalMs: number;
+	elapsedTicker: ReturnType<typeof setInterval> | null;
+	// render state / focus / clock / invalidation
+	renderState: RenderState;
+	renderFocused: boolean;
+	renderClock: () => number;
+	renderListeners: Set<() => void>;
+}
+
+function createKernelState(): KernelState {
+	return {
+		valueMapAnimationPending: false,
+		frameTicker: null,
+		requestStart: null,
+		msgStart: null,
+		firstToken: null,
+		lastTiming: { ttft: null, tps: null },
+		prefillTotalMs: 0,
+		decodeTotalMs: 0,
+		timingMeasured: false,
+		tpsOutSum: 0,
+		tpsMsSum: 0,
+		ttftHistory: [],
+		taskStartedAt: null,
+		lastTaskElapsedMs: null,
+		sessionTaskTotalMs: 0,
+		elapsedTicker: null,
+		renderState: "idle",
+		renderFocused: true,
+		renderClock: () => Date.now(),
+		renderListeners: new Set(),
+	};
+}
+
+function kernel(): KernelState {
+	const host = globalThis as unknown as Record<symbol, KernelState | undefined>;
+	return host[KERNEL_KEY] ?? (host[KERNEL_KEY] = createKernelState());
+}
 
 function startFrameTicker(): void {
-	if (frameTicker) return;
-	frameTicker = setInterval(() => notifyRenderInvalidation(), VALUE_MAP_FRAME_MS);
-	if (typeof frameTicker.unref === "function") frameTicker.unref();
+	if (kernel().frameTicker) return;
+	const timer = setInterval(() => notifyRenderInvalidation(), VALUE_MAP_FRAME_MS);
+	if (typeof timer.unref === "function") timer.unref();
+	kernel().frameTicker = timer;
 }
 
 function stopFrameTicker(): void {
-	if (!frameTicker) return;
-	clearInterval(frameTicker);
-	frameTicker = null;
+	const timer = kernel().frameTicker;
+	if (!timer) return;
+	clearInterval(timer);
+	kernel().frameTicker = null;
 }
 
 /** True while an animated valueMap entry is on screen and the frame ticker runs. */
 export function isValueMapAnimationActive(): boolean {
-	return frameTicker !== null;
+	return kernel().frameTicker !== null;
 }
 
 // ─── formatters ──────────────────────────────────────────────────────────────
@@ -238,7 +300,7 @@ function fetchSource(source: string, sc: SourceContext, mc: ModuleConfig): any {
 		case "task.elapsed": return sc.task.elapsed;
 		case "task.elapsedTotal": return sc.task.elapsedTotal;
 		case "ext-status": return sc.footerData?.getExtensionStatuses?.()?.get(mc.key ?? "") ?? null;
-		case "state": return renderState;
+		case "state": return kernel().renderState;
 		case "literal": return mc.text ?? "";
 		case "focus": return sc.focus;
 		default: return null;
@@ -308,7 +370,7 @@ function renderModule(mc: ModuleConfig, sc: SourceContext): { text: string; part
 		}
 		const raw = fetchSource(mc.source, sc, mc);
 		const mapped = raw === null || raw === undefined ? undefined : mc.valueMap?.[String(raw)];
-		if (Array.isArray(mapped)) valueMapAnimationPending = true;
+		if (Array.isArray(mapped)) kernel().valueMapAnimationPending = true;
 		const displayValue = mapped === undefined ? raw : valueMapDisplay(mapped, renderClock());
 		const formatted = formatValue(mc.format, displayValue, mc.nullText);
 		if (formatted === "") return { text: "" };
@@ -502,12 +564,7 @@ function splitLine(
 	return visibleWidth(line) <= width ? line : truncateToWidth(line, width);
 }
 
-// ─── per-message timing state ────────────────────────────────────────────────
-let requestStart: number | null = null;
-let msgStart: number | null = null;
-let firstToken: number | null = null;
-let lastTiming: { ttft: number | null; tps: number | null } = { ttft: null, tps: null };
-
+// ─── per-message timing state (stored in the shared kernel) ──────────────────
 // Session totals for the elapsed breakdown. Prefill = request start → first
 // token (prompt processing + queueing); decode = first token → message end
 // (generation). Tool execution happens between messages, so neither window
@@ -515,62 +572,49 @@ let lastTiming: { ttft: number | null; tps: number | null } = { ttft: null, tps:
 // buffering gateway flushes the response in one burst, the first-token → end
 // window is unusable, so decode falls back to (request time - ttft) and the pair
 // still adds up to the measured response time.
-let prefillTotalMs = 0;
-let decodeTotalMs = 0;
-let timingMeasured = false;
 // Aggregate (weighted) TPS: Σ output tokens / Σ generation ms — robust against
 // burst-delivered responses, unlike a mean of per-message rates.
-let tpsOutSum = 0;
-let tpsMsSum = 0;
-const ttftHistory: number[] = [];
 // No real model sustains this; above it the "first token → end" window must be
 // an artifact of a buffering gateway that flushes the whole response at once.
 export const MAX_PLAUSIBLE_TPS = 1000;
 
-// ─── task elapsed timing state ───────────────────────────────────────────────
-let taskStartedAt: number | null = null;
-let lastTaskElapsedMs: number | null = null;
-let sessionTaskTotalMs = 0;
-let elapsedTicker: ReturnType<typeof setInterval> | null = null;
-
 // ─── render state / focus / clock / invalidation ─────────────────────────────
 const RENDER_STATES: readonly RenderState[] = ["idle", "gen", "done"];
-let renderState: RenderState = "idle";
-let renderFocused = true;
-let renderClock: () => number = () => Date.now();
-const renderListeners = new Set<() => void>();
 
 export function setRenderState(state: RenderState): void {
 	if (!RENDER_STATES.includes(state)) return;
-	if (state === renderState) return;
-	renderState = state;
+	const k = kernel();
+	if (state === k.renderState) return;
+	k.renderState = state;
 	notifyRenderInvalidation();
 }
 
 export function getRenderState(): RenderState {
-	return renderState;
+	return kernel().renderState;
 }
 
 export function setRenderFocus(focused: boolean): void {
 	if (typeof focused !== "boolean") return;
-	if (focused === renderFocused) return;
-	renderFocused = focused;
+	const k = kernel();
+	if (focused === k.renderFocused) return;
+	k.renderFocused = focused;
 	notifyRenderInvalidation();
 }
 
 export function isRenderFocused(): boolean {
-	return renderFocused;
+	return kernel().renderFocused;
 }
 
 export function subscribeRenderInvalidation(listener: () => void): () => void {
-	renderListeners.add(listener);
+	const listeners = kernel().renderListeners;
+	listeners.add(listener);
 	return () => {
-		renderListeners.delete(listener);
+		listeners.delete(listener);
 	};
 }
 
 function notifyRenderInvalidation(): void {
-	for (const listener of [...renderListeners]) {
+	for (const listener of [...kernel().renderListeners]) {
 		try {
 			listener();
 		} catch { /* ignore */ }
@@ -579,91 +623,102 @@ function notifyRenderInvalidation(): void {
 
 // Test hook: injected clock (Date.now by default).
 export function setRenderClock(now: (() => number) | undefined): void {
-	renderClock = now ?? (() => Date.now());
+	kernel().renderClock = now ?? (() => Date.now());
+}
+
+function renderClock(): number {
+	return kernel().renderClock();
 }
 
 // ─── task/turn lifecycle ─────────────────────────────────────────────────────
 function startElapsedTicker(): void {
-	if (elapsedTicker) return;
-	elapsedTicker = setInterval(() => notifyRenderInvalidation(), 1000);
-	if (typeof elapsedTicker.unref === "function") elapsedTicker.unref();
+	if (kernel().elapsedTicker) return;
+	const timer = setInterval(() => notifyRenderInvalidation(), 1000);
+	if (typeof timer.unref === "function") timer.unref();
+	kernel().elapsedTicker = timer;
 }
 
 function stopElapsedTicker(): void {
-	if (!elapsedTicker) return;
-	clearInterval(elapsedTicker);
-	elapsedTicker = null;
+	const timer = kernel().elapsedTicker;
+	if (!timer) return;
+	clearInterval(timer);
+	kernel().elapsedTicker = null;
 }
 
 export function beginTurn(): void {
-	if (taskStartedAt === null) taskStartedAt = renderClock();
+	const k = kernel();
+	if (k.taskStartedAt === null) k.taskStartedAt = renderClock();
 	startElapsedTicker();
 	notifyRenderInvalidation();
 }
 
 export function finishTurn(): void {
-	if (taskStartedAt !== null) {
-		lastTaskElapsedMs = renderClock() - taskStartedAt;
-		sessionTaskTotalMs += lastTaskElapsedMs;
+	const k = kernel();
+	if (k.taskStartedAt !== null) {
+		k.lastTaskElapsedMs = renderClock() - k.taskStartedAt;
+		k.sessionTaskTotalMs += k.lastTaskElapsedMs;
 	}
-	taskStartedAt = null;
+	k.taskStartedAt = null;
 	stopElapsedTicker();
 	stopFrameTicker();
-	valueMapAnimationPending = false;
+	k.valueMapAnimationPending = false;
 	notifyRenderInvalidation();
 }
 
 export function noteRequestStart(): void {
-	requestStart = renderClock();
+	kernel().requestStart = renderClock();
 }
 
 export function noteMessageStart(): void {
-	msgStart = requestStart;
-	firstToken = null;
+	const k = kernel();
+	k.msgStart = k.requestStart;
+	k.firstToken = null;
 }
 
 export function noteMessageUpdate(event: unknown): void {
 	const type = (event as any)?.assistantMessageEvent?.type;
-	if (typeof type === "string" && type && /_delta$/.test(type) && firstToken === null) firstToken = renderClock();
+	const k = kernel();
+	if (typeof type === "string" && type && /_delta$/.test(type) && k.firstToken === null) k.firstToken = renderClock();
 }
 
 export function noteMessageEnd(event: unknown): void {
 	const msg = (event as any)?.message;
+	const k = kernel();
 	if (msg?.role === "assistant") {
 		const output: number = msg?.usage?.output ?? 0;
-		if (firstToken !== null && msgStart !== null) {
+		if (k.firstToken !== null && k.msgStart !== null) {
 			const now = renderClock();
-			const ttft = firstToken - msgStart;
-			const genMs = Math.max(0, now - firstToken);
+			const ttft = k.firstToken - k.msgStart;
+			const genMs = Math.max(0, now - k.firstToken);
 			let tps = genMs > 0 ? output / (genMs / 1000) : null;
 			let msCounted = genMs;
 			// Buffering gateway: the entire response arrived in one burst, so
 			// "first token → end" is ~0. Fall back to end-to-end request
 			// throughput (output / time since request start) instead.
-			if (tps !== null && tps > MAX_PLAUSIBLE_TPS && now > msgStart) {
-				msCounted = now - msgStart;
+			if (tps !== null && tps > MAX_PLAUSIBLE_TPS && now > k.msgStart) {
+				msCounted = now - k.msgStart;
 				tps = msCounted > 0 ? output / (msCounted / 1000) : null;
 			}
-			lastTiming = { ttft: ttft >= 0 ? ttft : null, tps };
-			if (ttft >= 0) ttftHistory.push(ttft);
+			k.lastTiming = { ttft: ttft >= 0 ? ttft : null, tps };
+			if (ttft >= 0) k.ttftHistory.push(ttft);
 			if (tps !== null && output > 0 && msCounted > 0) {
-				tpsOutSum += output;
-				tpsMsSum += msCounted;
+				k.tpsOutSum += output;
+				k.tpsMsSum += msCounted;
 			}
 			// Session totals for the elapsed breakdown. When the buffering
 			// fallback kicked in, genMs is not a usable decode window; split the
 			// measured request time into ttft + remainder so the pair still adds up.
-			const requestMs = now - msgStart;
+			const requestMs = now - k.msgStart;
 			const buffered = msCounted !== genMs;
 			const ttftMs = ttft >= 0 ? ttft : 0;
 			const decodeMs = buffered ? Math.max(0, requestMs - ttftMs) : genMs;
-			prefillTotalMs += ttftMs;
-			decodeTotalMs += decodeMs;
-			timingMeasured = true;
-			firstToken = null;
+			k.prefillTotalMs += ttftMs;
+			k.decodeTotalMs += decodeMs;
+			k.timingMeasured = true;
+			k.firstToken = null;
 		}
 	}
-	requestStart = null;
+	k.requestStart = null;
 	notifyRenderInvalidation();
 }
 
@@ -672,39 +727,41 @@ export function noteThinkingLevel(): void {
 }
 
 export function resetTiming(): void {
-	lastTiming = { ttft: null, tps: null };
-	tpsOutSum = 0;
-	tpsMsSum = 0;
-	ttftHistory.length = 0;
-	prefillTotalMs = 0;
-	decodeTotalMs = 0;
-	timingMeasured = false;
-	lastTaskElapsedMs = null;
-	sessionTaskTotalMs = 0;
-	taskStartedAt = null;
-	requestStart = null;
-	msgStart = null;
-	firstToken = null;
+	const k = kernel();
+	k.lastTiming = { ttft: null, tps: null };
+	k.tpsOutSum = 0;
+	k.tpsMsSum = 0;
+	k.ttftHistory.length = 0;
+	k.prefillTotalMs = 0;
+	k.decodeTotalMs = 0;
+	k.timingMeasured = false;
+	k.lastTaskElapsedMs = null;
+	k.sessionTaskTotalMs = 0;
+	k.taskStartedAt = null;
+	k.requestStart = null;
+	k.msgStart = null;
+	k.firstToken = null;
 	stopElapsedTicker();
 	stopFrameTicker();
-	valueMapAnimationPending = false;
+	k.valueMapAnimationPending = false;
 	notifyRenderInvalidation();
 }
 
 export function currentTaskTiming(): TaskTiming {
+	const k = kernel();
 	const now = renderClock();
-	const ttftAvg = ttftHistory.length ? ttftHistory.reduce((a, b) => a + b, 0) / ttftHistory.length : null;
-	const tpsAvg = tpsMsSum > 0 ? tpsOutSum / (tpsMsSum / 1000) : null;
+	const ttftAvg = k.ttftHistory.length ? k.ttftHistory.reduce((a, b) => a + b, 0) / k.ttftHistory.length : null;
+	const tpsAvg = k.tpsMsSum > 0 ? k.tpsOutSum / (k.tpsMsSum / 1000) : null;
 	return {
-		elapsed: taskStartedAt !== null ? now - taskStartedAt : lastTaskElapsedMs,
-		elapsedTotal: sessionTaskTotalMs + (taskStartedAt !== null ? now - taskStartedAt : 0),
-		ttft: lastTiming.ttft,
-		tps: lastTiming.tps,
+		elapsed: k.taskStartedAt !== null ? now - k.taskStartedAt : k.lastTaskElapsedMs,
+		elapsedTotal: k.sessionTaskTotalMs + (k.taskStartedAt !== null ? now - k.taskStartedAt : 0),
+		ttft: k.lastTiming.ttft,
+		tps: k.lastTiming.tps,
 		ttftAvg,
 		tpsAvg,
-		prefill: timingMeasured ? prefillTotalMs : null,
-		decode: timingMeasured ? decodeTotalMs : null,
-		measured: timingMeasured,
+		prefill: k.timingMeasured ? k.prefillTotalMs : null,
+		decode: k.timingMeasured ? k.decodeTotalMs : null,
+		measured: k.timingMeasured,
 	};
 }
 
@@ -775,12 +832,12 @@ export function renderLines(
 		const cfg = loadRenderConfig(ctx);
 		const lines = opts?.lines ?? cfg.lines;
 		const resolved: RenderFocus = opts?.focus
-			?? (!cfg.focus.enabled || renderFocused ? "focused" : "unfocused");
+			?? (!cfg.focus.enabled || kernel().renderFocused ? "focused" : "unfocused");
 		const sc = buildSourceContext(ctx, footerData, resolved);
 		forceColor = resolved === "unfocused" && cfg.focus.dimUnfocused
 			? palette(cfg.focus.unfocusedColor)
 			: null;
-		valueMapAnimationPending = false;
+		kernel().valueMapAnimationPending = false;
 		const out = lines.map((line) => {
 			const groupSp = line.groupSep ?? " │ ";
 			const itemSp = line.sep ?? " ";
@@ -792,7 +849,7 @@ export function renderLines(
 			return splitLine(buildItems(line.left, sc, cfg), buildItems(line.right, sc, cfg), width, leftSp, rightSp, groupSp);
 		});
 		// Animate only while an array valueMap entry is actually on screen.
-		if (valueMapAnimationPending) startFrameTicker();
+		if (kernel().valueMapAnimationPending) startFrameTicker();
 		else stopFrameTicker();
 		return out;
 	} catch {

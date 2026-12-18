@@ -45,6 +45,10 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 Exported types: `ColorSpec`, `FocusConfig`, `LineConfig`, `ModuleConfig`, `RawRenderConfig`, `RenderConfig` (re-exported from `config-render.ts`), `RenderOptions`, `RenderState`, `RenderFocus`, `FooterDataLike`, `TaskTiming`; plus the loader re-exports `loadRenderConfig`, `resetRenderConfigCache` and the constant `MAX_PLAUSIBLE_TPS`.
 
+### Shared kernel state
+
+The mutable kernel state — `renderState`, `renderFocused`, `renderClock`, the `subscribeRenderInvalidation` listener set, the elapsed / frame tickers and all timing/task state — lives in one process-global slot (`Symbol.for("pi-status.render.kernel.v1")`). Pi loads every extension with its own jiti instance and `moduleCache: false`, so `pi-status`, `pi-statusline` and `pi-panel` each evaluate their own copy of `render.ts`; a plain module-level variable would fork per extension (pi-status's `setRenderState` would be invisible to pi-panel's `renderLines`). All copies read and write the same kernel object, so state, focus, timing and invalidation are shared across extensions.
+
 ### Lifecycle hooks (timing state)
 
 Timing/task/tps state lives in `render.ts` as module state and is driven by the surface extension forwarding Pi lifecycle events:

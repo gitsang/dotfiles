@@ -45,6 +45,10 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 导出的类型：`ColorSpec`、`FocusConfig`、`LineConfig`、`ModuleConfig`、`RawRenderConfig`、`RenderConfig`（自 `config-render.ts` 再导出）、`RenderOptions`、`RenderState`、`RenderFocus`、`FooterDataLike`、`TaskTiming`；另外再导出加载器的 `loadRenderConfig`、`resetRenderConfigCache` 以及常量 `MAX_PLAUSIBLE_TPS`。
 
+### 共享内核状态
+
+可变的内核状态 —— `renderState`、`renderFocused`、`renderClock`、`subscribeRenderInvalidation` 的监听集合、elapsed / frame 计时器以及全部 timing/task 状态 —— 都存放在同一个进程级全局槽（`Symbol.for("pi-status.render.kernel.v1")`）。Pi 加载每个扩展时各用独立的 jiti 实例且 `moduleCache: false`，所以 `pi-status`、`pi-statusline`、`pi-panel` 各自求值出一份 `render.ts` 副本；若用普通模块级变量，状态会按扩展分叉（pi-status 的 `setRenderState` 对 pi-panel 的 `renderLines` 不可见）。所有副本读写同一个 kernel 对象，因此 state、focus、timing 与失效通知在各扩展间共享。
+
 ### 生命周期钩子（计时状态）
 
 计时/任务/tps 状态作为模块级状态保存在 `render.ts` 中，由界面扩展转发 pi 生命周期事件来驱动：
