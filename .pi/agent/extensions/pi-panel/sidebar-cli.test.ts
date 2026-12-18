@@ -29,7 +29,7 @@ import {
 	ensureAllTick,
 	main,
 	parseArgs,
-	paintFrame,
+	paintDiff,
 	reloadAll,
 	resolveHostPaneId,
 	resolveRenderHeight,
@@ -249,22 +249,58 @@ function outputLines(text: string): string[] {
 	return lines;
 }
 
-function frameBodies(output: string): string[] {
-	return output.split(FRAME_MARKER).slice(1).map((part) => {
-		const end = part.indexOf("\x1b[J");
-		return end >= 0 ? part.slice(0, end) : part;
-	});
+const ROW_TAIL = "\x1b[0m\x1b[K";
+
+/** Apply one diff-paint chunk to a simulated pane screen (rows). */
+function applyPaint(screen: string[], body: string): string[] {
+	const next = screen.slice();
+	const parts = body.split(/\x1b\[(\d+);1H/);
+	for (let index = 1; index + 1 < parts.length; index += 2) {
+		const row = Number(parts[index]) - 1;
+		let content = parts[index + 1] ?? "";
+		if (content === "\x1b[J") {
+			next.length = Math.min(next.length, row);
+			continue;
+		}
+		content = content.endsWith(ROW_TAIL) ? content.slice(0, -ROW_TAIL.length) : content;
+		while (next.length < row) next.push("");
+		next[row] = content;
+	}
+	return next;
 }
 
-/** Rows of one frame body (paintFrame positions rows with `\x1b[<n>;1H`). */
+/**
+ * Replay every paint chunk in the output stream and return the full screen
+ * (row list) after each repaint. Frames are diff-based now, so a chunk only
+ * carries the rows that changed.
+ */
+function frameScreens(output: string): string[][] {
+	const screens: string[][] = [];
+	let screen: string[] = [];
+	for (const raw of output.split(FRAME_MARKER).slice(1)) {
+		// strip terminal protocol sequences (cursor hide/show, mouse on/off)
+		const chunk = raw.replace(/\x1b\[\?[0-9;]*[a-zA-Z]/g, "");
+		if (!/\x1b\[\d+;1H/.test(chunk)) continue;
+		screen = applyPaint(screen, chunk);
+		screens.push(screen);
+	}
+	return screens;
+}
+
+function frameBodies(output: string): string[] {
+	return frameScreens(output).map((screen) => screen.join("\n"));
+}
+
 function frameRows(body: string): string[] {
-	if (body.length === 0) return [];
-	return body.split(/\x1b\[\d+;1H/).map((row) => row.replace(/\x1b\[0m\x1b\[K$/, ""));
+	return body.length === 0 ? [] : body.split("\n");
 }
 
 function latestFrame(out: ReturnType<typeof capture>): string[] {
-	const bodies = frameBodies(out.text());
-	return frameRows(bodies[bodies.length - 1] ?? "");
+	const screens = frameScreens(out.text());
+	const screen = screens[screens.length - 1] ?? [];
+	let end = screen.length;
+	while (end > 0 && screen[end - 1] === "") end -= 1;
+	return screen.slice(0, end);
 }
 
 async function withTempStore(run: (dir: string) => Promise<void> | void): Promise<void> {
@@ -2205,25 +2241,36 @@ test("watch loop clips to the pane height, scrolls with the wheel, and keeps cli
 	});
 });
 
-test("paintFrame repaints in place without ED(2) or newlines (no tmux scrollback growth)", () => {
+test("paintDiff paints in place without ED(2) or newlines and only emits changed rows", () => {
 	const lines = [cardFrame("top", 20), "line-two", ""];
-	const painted = paintFrame(lines);
-	// tmux turns ED(2) into a scroll-up of the screen, filling scrollback on every
-	// repaint; the painter must never emit it, nor bare newlines (which scroll at
-	// the bottom row in raw mode).
-	assert.equal(painted.includes("\x1b[2J"), false);
-	assert.equal(painted.includes("\n"), false);
-	assert.equal(painted.startsWith("\x1b[H"), true);
-	assert.equal(painted.endsWith("\x1b[J"), true);
-	// every row is positioned absolutely and cleared to end-of-line
+	const first = paintDiff([], lines);
+	// tmux turns ED(2) (\x1b[2J) into a scroll-up of the screen, filling scrollback
+	// on every repaint; the painter must never emit it, nor bare newlines.
+	assert.equal(first.includes("\x1b[2J"), false);
+	assert.equal(first.includes("\n"), false);
+	// first paint: every row positioned absolutely + cleared to end-of-line, then
+	// the area below the frame cleared once.
 	assert.equal(
-		painted,
-		`\x1b[H${lines[0]}\x1b[0m\x1b[K` +
-			`\x1b[2;1H${lines[1]}\x1b[0m\x1b[K` +
-			"\x1b[3;1H\x1b[0m\x1b[K" +
-			"\x1b[J",
+		first,
+		"\x1b[H" +
+			`\x1b[1;1H${lines[0]}${ROW_TAIL}` +
+			`\x1b[2;1H${lines[1]}${ROW_TAIL}` +
+			`\x1b[3;1H${ROW_TAIL}` +
+			"\x1b[4;1H\x1b[J",
 	);
-	assert.equal(paintFrame([]), "\x1b[H\x1b[J");
+	// identical frame: no bytes at all
+	assert.equal(paintDiff(lines, lines), "");
+	// a spinner touching one row rewrites exactly that row
+	const spinning = ["\x1b[48;2;54;58;79m│ ⠴ spin │\x1b[0m", lines[1], lines[2]];
+	const diff = paintDiff(lines, spinning);
+	assert.equal(diff, `\x1b[H\x1b[1;1H${spinning[0]}${ROW_TAIL}`);
+	assert.equal(diff.includes("\x1b[2;1H"), false);
+	// a grown frame paints only the new rows
+	const grown = [...lines, cardFrame("bottom", 20)];
+	assert.equal(paintDiff(lines, grown), `\x1b[H\x1b[4;1H${grown[3]}${ROW_TAIL}`);
+	// a shrunk frame clears the rows that disappeared
+	assert.equal(paintDiff(grown, lines), `\x1b[H\x1b[4;1H${ROW_TAIL}`);
+	assert.equal(paintDiff([], []), "");
 });
 
 test("watch loop paints without clear-screen and skips identical tick repaints", { timeout: 5000 }, async () => {
@@ -2425,10 +2472,15 @@ test(
 	"watch loop click dispatches toggle and jump hits by kind",
 	{ skip: !hooksAvailable, timeout: 5000 },
 	async () => {
+		// The mocked renderer changes its first row after each toggle render, so a
+		// toggle click is observable as a diff-painted row (identical frames are
+		// not written at all).
 		const mockSource = [
+			"let toggles = 0;",
 			"export function renderSidebarLines() {",
+			"\ttoggles += 1;",
 			"\treturn {",
-			"\t\tlines: [\"row zero\", \"row one\", \"row two\"],",
+			"\t\tlines: [`row zero ${toggles}`, \"row one\", \"row two\"],",
 			"\t\thits: [",
 			"\t\t\t{ row: 0, kind: \"toggle\", agentId: \"a\" },",
 			"\t\t\t{ row: 1, kind: \"jump\", agentId: \"b\", windowId: \"@8\" },",

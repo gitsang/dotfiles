@@ -877,22 +877,43 @@ interface RenderedFrame {
 	maxScrollOffset: number;
 }
 
+/** Row-clearing tail for a painted row: reset attributes, erase to end of line. */
+const ROW_TAIL = "\x1b[0m\x1b[K";
+
 /**
- * Paint `lines` over the pane without a full-screen erase. tmux turns ED(2)
- * (`\x1b[2J`) into a scroll-up of the visible screen, so the old clear+redraw
- * pushed one frame per repaint into the pane's scrollback: with 17 sidebars at
- * 1 Hz (10 Hz while a valueMap animates) and a 1M-line history limit the tmux
- * server's memory and redraw cost ballooned over hours. Rows are positioned
- * absolutely, cleared to end-of-line, and only the area below the frame is
- * erased — no scrolling, no history growth.
+ * Diff-paint `lines` over the previous frame `prev` (empty array = nothing
+ * painted yet). Returns the bytes to write, or "" when nothing changed.
+ *
+ * Why not clear+redraw: tmux turns ED(2) (`\x1b[2J`) into a scroll-up of the
+ * visible screen, so the old `\x1b[H\x1b[2J` + frame pushed one full frame per
+ * repaint into the pane's scrollback (1M-line history limit × 17 sidebars =
+ * tmux server memory/CPU blowup). And repainting every row on every frame (even
+ * with absolute positioning) makes tmux re-send the whole pane to the client and
+ * bounce the terminal cursor between panes, which reads as flicker — so only
+ * the rows whose text actually changed are written. At 10 Hz a spinner therefore
+ * rewrites exactly one row.
  */
-export function paintFrame(lines: string[]): string {
-	let out = "\x1b[H";
+export function paintDiff(prev: readonly string[], lines: readonly string[]): string {
+	const first = prev.length === 0 && lines.length > 0;
+	let out = "";
 	for (let index = 0; index < lines.length; index += 1) {
-		if (index > 0) out += `\x1b[${index + 1};1H`;
-		out += `${lines[index] ?? ""}\x1b[0m\x1b[K`;
+		const line = lines[index] ?? "";
+		if (!first && index < prev.length && prev[index] === line) continue;
+		out += `\x1b[${index + 1};1H${line}${ROW_TAIL}`;
 	}
-	return `${out}\x1b[J`;
+	// Rows that disappeared (frame shrank) are cleared; the very first paint also
+	// clears everything below the frame once.
+	if (first) {
+		if (lines.length > 0) out += `\x1b[${lines.length + 1};1H\x1b[J`;
+	} else if (lines.length < prev.length) {
+		for (let index = lines.length; index < prev.length; index += 1) {
+			out += `\x1b[${index + 1};1H${ROW_TAIL}`;
+		}
+	}
+	// `\x1b[H` (cursor home) only — never `\x1b[2J` (ED 2), which tmux turns into a
+	// screen scroll-up that fills the pane scrollback on every repaint. It also
+	// sits at the end of the chunk so a stream of frames can be split on it.
+	return out.length > 0 ? `\x1b[H${out}` : "";
 }
 
 interface MouseInputState {
@@ -1202,7 +1223,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 	let lastHostProbeAt = Number.NEGATIVE_INFINITY;
 	let scrollOffset = 0;
 	let maxScrollOffset = 0;
-	let lastPainted = "";
+	let lastPaintedLines: string[] = [];
 	const mouseState: MouseInputState = { buffer: "" };
 
 	const sleep = (ms: number): Promise<void> =>
@@ -1238,7 +1259,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 	// The active-pane probe spawns a tmux client, so it is throttled: with the
 	// animated card rewrites arriving at 10 Hz a per-refresh probe meant ten
 	// tmux spawns per second per sidebar pane.
-	const drawFrame = (t: number, refresh: boolean, force = false): ProcessStatusRecord[] => {
+	const drawFrame = (t: number, refresh: boolean): ProcessStatusRecord[] => {
 		if (refresh) {
 			cachedRecords = reader.read();
 			// Only a window that actually hosts an agent can show a focused card, and
@@ -1264,12 +1285,12 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		lastHits = frame.hits;
 		lastDrawAt = t;
 		if (refresh) needsDraw = false;
-		// Identical tick refreshes are skipped so the pane is not rewritten for
-		// nothing; explicit user actions (toggle, scroll) always repaint.
-		const painted = `${frame.lines.join("\n")}\u0000${scrollOffset}`;
-		if (force || painted !== lastPainted) {
-			lastPainted = painted;
-			writeStream(stdout, paintFrame(frame.lines));
+		// Only rows whose text changed are written (see paintDiff): identical tick
+		// refreshes produce no bytes at all and a spinner touches one row.
+		const bytes = paintDiff(lastPaintedLines, frame.lines);
+		if (bytes.length > 0) {
+			lastPaintedLines = frame.lines.slice();
+			writeStream(stdout, bytes);
 		}
 		return cachedRecords;
 	};
@@ -1280,7 +1301,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 		if (next === scrollOffset) return;
 		scrollOffset = next;
 		// Immediate repaint from cached records: no store read, no tmux call.
-		drawFrame(now(), false, true);
+		drawFrame(now(), false);
 	};
 
 	const onClick = (row: number): void => {
@@ -1294,7 +1315,7 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 				collapsed.add(hit.agentId);
 			}
 			// Immediate redraw, bypassing the MIN_DRAW_GAP_MS throttle; no tmux calls.
-			drawFrame(now(), false, true);
+			drawFrame(now(), false);
 			return;
 		}
 		if (hit.serverId !== undefined && hit.serverId !== serverId) return;
