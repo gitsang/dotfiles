@@ -8,7 +8,7 @@ return {
       header = true, -- Show a one-line header with the slot number above each terminal
       open_path_on_click = true, -- Open file paths clicked in the terminal
       follow_output = false, -- Keep terminals following the latest output (losing and gaining focus)
-      tmux = false, -- Open the sidebar as a tmux pane when running inside tmux
+      tmux = true, -- Open the sidebar as a tmux pane when running inside tmux
       actions = {
         {
           name = "Translate",
