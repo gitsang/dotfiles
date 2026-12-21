@@ -313,6 +313,7 @@ test("ensure runs list-panes, split-window, and set-option with the exact argv",
 			expectedCommand,
 		],
 		["set-option", "-p", "-t", "%9", "@pi_sidebar", "1"],
+		["set-hook", "-w", "-t", "@3", "window-resized[9999]", "resize-pane -t %9 -x 34"],
 	]);
 });
 
@@ -475,6 +476,7 @@ test("ensure reuses an existing @pi_sidebar pane without splitting", () => {
 	assert.deepEqual(runner.calls, [
 		["display-message", "-p", "-t", "%1", "#{window_id}"],
 		["list-panes", "-t", "@3", "-F", listFormat],
+		["set-hook", "-w", "-t", "@3", "window-resized[9999]", "resize-pane -t %7 -x 34"],
 	]);
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 0);
 	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 0);
@@ -483,9 +485,10 @@ test("ensure reuses an existing @pi_sidebar pane without splitting", () => {
 	assert.equal(sidebar.ensure(), "%7");
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 0);
 	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 0);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-hook").length, 2);
 	assert.equal(runner.calls.filter((args) => args[0] === "list-panes").length, 2);
-	assert.equal(runner.calls.length, 3);
-	assert.deepEqual(runner.calls[runner.calls.length - 1], [
+	assert.equal(runner.calls.length, 5);
+	assert.deepEqual(runner.calls[runner.calls.length - 2], [
 		"list-panes",
 		"-t",
 		"@3",
@@ -539,8 +542,9 @@ test("ensure dedupes a second call after splitting", () => {
 	assert.equal(sidebar.paneId, "%9");
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 1);
 	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 1);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-hook").length, 2);
 	assert.equal(runner.calls.filter((args) => args[0] === "list-panes").length, 2);
-	assert.equal(runner.calls.length, 5);
+	assert.equal(runner.calls.length, 7);
 	assertSplitTargets(runner.calls, "@3");
 });
 
@@ -737,6 +741,7 @@ test("ensure reuses an existing sidebar pane in the TMUX_PANE window without spl
 	assert.deepEqual(runner.calls, [
 		["display-message", "-p", "-t", "%2", "#{window_id}"],
 		["list-panes", "-t", "@0", "-F", listFormat],
+		["set-hook", "-w", "-t", "@0", "window-resized[9999]", "resize-pane -t %7 -x 34"],
 	]);
 	assert.equal(splitCalls(runner.calls).length, 0);
 	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 0);

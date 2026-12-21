@@ -1000,7 +1000,7 @@ test("ensure splits a sidebar pane and marks it", async () => {
 		assert.equal(result.code, 0);
 		assert.equal(result.stdout, "%9\n");
 		assert.equal(result.stderr, "");
-		assert.equal(fake.calls.length, 4);
+		assert.equal(fake.calls.length, 5);
 		assert.deepEqual(fake.calls[0], ["display-message", "-p", "-t", "%2", "#{window_id}"]);
 		assert.deepEqual(fake.calls[1], [
 			"list-panes",
@@ -1029,6 +1029,14 @@ test("ensure splits a sidebar pane and marks it", async () => {
 		]);
 		assert.equal(typeof split[12], "string");
 		assert.deepEqual(fake.calls[3], ["set-option", "-p", "-t", "%9", "@pi_sidebar", "1"]);
+		assert.deepEqual(fake.calls[4], [
+			"set-hook",
+			"-w",
+			"-t",
+			"@3",
+			"window-resized[9999]",
+			"resize-pane -t %9 -x 34",
+		]);
 	});
 });
 
@@ -1253,7 +1261,7 @@ test("ensure and toggle split into the TMUX_PANE window when no client is attach
 		assert.equal(ensured.code, 0);
 		assert.equal(ensured.stdout, "%9\n");
 		assert.equal(ensured.stderr, "");
-		assert.equal(ensureFake.calls.length, 4);
+		assert.equal(ensureFake.calls.length, 5);
 		assert.deepEqual(ensureFake.calls[0], [
 			"display-message",
 			"-p",
@@ -1292,6 +1300,14 @@ test("ensure and toggle split into the TMUX_PANE window when no client is attach
 			"@pi_sidebar",
 			"1",
 		]);
+		assert.deepEqual(ensureFake.calls[4], [
+			"set-hook",
+			"-w",
+			"-t",
+			"@0",
+			"window-resized[9999]",
+			"resize-pane -t %9 -x 34",
+		]);
 
 		const toggleFake = scriptedRun(responder);
 		const toggled = await runMain(["toggle", "--store", store], {
@@ -1306,12 +1322,12 @@ test("ensure and toggle split into the TMUX_PANE window when no client is attach
 		assert.equal(toggleSplit[2], "@0");
 		assert.equal(toggleFake.calls.filter((call) => call[0] === "split-window").length, 1);
 		assert.deepEqual(toggleFake.calls[toggleFake.calls.length - 1], [
-			"set-option",
-			"-p",
+			"set-hook",
+			"-w",
 			"-t",
-			"%9",
-			"@pi_sidebar",
-			"1",
+			"@0",
+			"window-resized[9999]",
+			"resize-pane -t %9 -x 34",
 		]);
 	});
 });
@@ -1388,12 +1404,12 @@ test("toggle ensures a pane when none exists", async () => {
 		assert.equal(split[1], "-t");
 		assert.equal(split[2], "@3");
 		assert.deepEqual(fake.calls[fake.calls.length - 1], [
-			"set-option",
-			"-p",
+			"set-hook",
+			"-w",
 			"-t",
-			"%9",
-			"@pi_sidebar",
-			"1",
+			"@3",
+			"window-resized[9999]",
+			"resize-pane -t %9 -x 34",
 		]);
 	});
 });

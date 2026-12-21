@@ -32,6 +32,7 @@ import { collapsedSetFromState, createSidebarUiState } from "./sidebar-state.ts"
 import type { SidebarUiStateHandle } from "./sidebar-state.ts";
 import { VIEWER_FALLBACK_EXIT, runDaemonViewer } from "./sidebar-viewer.ts";
 import type { DaemonViewerContext } from "./sidebar-viewer.ts";
+import { sidebarResizeHookArgs } from "./sidebar-resize.ts";
 import { StatusStore, defaultStatusStoreDirectory, isProcessAlive } from "../pi-status/store.ts";
 import type { ProcessStatusRecord } from "../pi-status/store.ts";
 
@@ -633,6 +634,7 @@ function splitSidebarPane(
 	// stdout) is indistinguishable from its empty success output; the pane id is
 	// still reported and the pane keeps working, it is only not deduplicated later.
 	invokeTmux(run, ["set-option", "-p", "-t", created, "@pi_sidebar", "1"]);
+	invokeTmux(run, sidebarResizeHookArgs(windowId, created, options.width));
 	return created;
 }
 

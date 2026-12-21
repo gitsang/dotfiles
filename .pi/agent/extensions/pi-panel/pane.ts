@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sidebarResizeHookArgs } from "./sidebar-resize.ts";
 
 export interface TmuxSidebarConfig {
 	enabled: boolean;
@@ -125,6 +126,7 @@ export class TmuxSidebar {
 		const existing = findSidebarPane(listing);
 		if (existing) {
 			this.currentPaneId = existing;
+			invoke(this.run, sidebarResizeHookArgs(this.windowId, existing, this.config.width));
 			return existing;
 		}
 		this.currentPaneId = undefined;
@@ -145,6 +147,7 @@ export class TmuxSidebar {
 		]);
 		if (!created) return null;
 		invoke(this.run, ["set-option", "-p", "-t", created, "@pi_sidebar", "1"]);
+		invoke(this.run, sidebarResizeHookArgs(this.windowId, created, this.config.width));
 		this.currentPaneId = created;
 		return created;
 	}
