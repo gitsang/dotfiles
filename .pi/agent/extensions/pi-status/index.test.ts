@@ -1815,13 +1815,19 @@ test("pi-status mirrors its process state into the render kernel's state source"
 	assert.equal(render.getRenderState(), "gen");
 
 	pi.emitLifecycle("agent_settled", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.state, "done");
+	assert.equal(render.getRenderState(), "done");
+
+	// any strong focus signal from pi-focus clears done -> idle
+	pi.events.emit("pi-focus:change", { focused: true });
 	assert.equal(readRecord(harness.storeDir)?.state, "idle");
 	assert.equal(render.getRenderState(), "idle");
 
-	// unfocused settle marks the store record done and the render state follows
-	pi.events.emit("pi-focus:change", { focused: false });
-	pi.emitLifecycle("before_provider_request", {}, ctx);
-	pi.emitLifecycle("agent_settled", {}, ctx);
+	// an aborted run still settles to done; the Esc keystroke itself is the
+	// strong focus evidence that clears it
+	pi.emitLifecycle("agent_start", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.state, "gen");
+	pi.emitLifecycle("agent_settled", { aborted: true }, ctx);
 	assert.equal(readRecord(harness.storeDir)?.state, "done");
 	assert.equal(render.getRenderState(), "done");
 	pi.events.emit("pi-focus:change", { focused: true });
@@ -1865,6 +1871,10 @@ test("an externally published card survives a later pi-status state publish", { 
 
 	pi.emitLifecycle("agent_settled", {}, ctx);
 	const settled = readRecord(harness.storeDir);
-	assert.equal(settled?.state, "idle");
+	assert.equal(settled?.state, "done");
 	assert.deepEqual(settled?.card, card);
+	pi.events.emit("pi-focus:change", { focused: true });
+	const attended = readRecord(harness.storeDir);
+	assert.equal(attended?.state, "idle");
+	assert.deepEqual(attended?.card, card);
 });

@@ -71,7 +71,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 ### 状态 / 焦点 / 时钟访问器
 
-- `setRenderState(state)` / `getRenderState()` —— 渲染内核的模块级状态（`"idle"` | `"gen"` | `"done"`，默认 `"idle"`），内置 `state` 源读取它。非法值被忽略；真正变化时才发失效通知。pi-status 在每次 `setState` 时都把本进程状态镜像进去（激活、`before_provider_request` → `gen`、`agent_settled` → `idle`/`done`、focus-in 时 `done` → `idle`、`/pi-status state <s>`），并在停用时重置为 `idle`，因此 footer 与侧边栏卡片看到的 state 与存储记录一致。
+- `setRenderState(state)` / `getRenderState()` —— 渲染内核的模块级状态（`"idle"` | `"gen"` | `"done"`，默认 `"idle"`），内置 `state` 源读取它。非法值被忽略；真正变化时才发失效通知。pi-status 在每次 `setState` 时都把本进程状态镜像进去（激活、`agent_start`/`before_provider_request` → `gen`、`agent_settled` → `done`、focus-in 时 `done` → `idle`、`/pi-status state <s>`），并在停用时重置为 `idle`，因此 footer 与侧边栏卡片看到的 state 与存储记录一致。
 - `setRenderFocus(focused)` / `isRenderFocused()` —— 默认焦点解析使用的焦点状态（默认 `true`；非布尔值忽略；变化时发失效通知）。
 - `subscribeRenderInvalidation(listener)` —— 当状态、焦点、计时或任务耗时真正变化时回调；返回取消订阅函数。
 - `setRenderClock(now | undefined)` —— 测试钩子，用于注入时钟（默认 `Date.now`）。
@@ -216,7 +216,7 @@ footer 的行覆盖（只有 `lines`）放在 `~/.pi/agent/pi-statusline.json`�
 ## 说明
 
 - 只有交互式 TUI 会话会激活（`hasUI && mode === "tui"`）。进程内子代理子会话（`hasUI=false`、`mode="print"`）从不发布、不会删除父进程的记录，也不会改动共享状态。
-- 发布流程：`session_start` 激活、打开存储并发布；`before_provider_request` 把记录状态置为 `gen`；`agent_settled` 在聚焦时置为 `idle`、未聚焦时置为 `done`；收到 focus-in 事件时把 `done` 变回 `idle`。`message_end` 会重新计算 `usage`/`context` 并安排一次 200 ms 去抖的发布，子代理跟踪变化同理。`session_shutdown` 删除记录并停止 tmux sink。
+- 发布流程：`session_start` 激活、打开存储并发布；`agent_start`/`before_provider_request` 把记录状态置为 `gen`；`agent_settled` 置为 `done`；收到 `pi-focus` 的任意强聚焦证据（focus-in，见 pi-focus）时把 `done` 变回 `idle`。`message_end` 会重新计算 `usage`/`context` 并安排一次 200 ms 去抖的发布，子代理跟踪变化同理。`session_shutdown` 删除记录并停止 tmux sink。
 - 当窗口中最后一条记录消失时，tmux sink 会回到未改写状态，此时 `@pi_t` 被取消。
 - 焦点只来自独立的 `pi-focus` 扩展，通过 `pi-focus:change` 事件（`{ focused }`）传递。
 - 在 tmux 中如依赖焦点状态，请设置 `set -g focus-events on`。

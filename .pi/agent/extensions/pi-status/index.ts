@@ -6,8 +6,9 @@
  *   Pi lifecycle -> shared per-process status store -> pi-status:update
  *     -> tmux sink: aggregate records for this tmux window and update @pi_t
  *
- * Focus is supplied by the standalone pi-focus extension. When a turn settles
- * while unfocused it enters done; the next focus-in event returns it to idle.
+ * Focus is supplied by the standalone pi-focus extension. A running turn is
+ * busy (gen); a settled turn enters done; only strong focus evidence from
+ * pi-focus (see pi-focus) returns done to idle.
  *
  * Only interactive TUI sessions activate. In-process subagent child sessions
  * (hasUI=false, mode="print") are ignored so they cannot clobber the parent's
@@ -483,12 +484,19 @@ export default function (pi: ExtensionAPI): void {
 		schedulePublish();
 	});
 
+	pi.on("agent_start", () => {
+		if (active) setState("gen");
+	});
+
 	pi.on("before_provider_request", () => {
 		if (active) setState("gen");
 	});
 
 	pi.on("agent_settled", () => {
-		if (active) setState(focused ? "idle" : "done");
+		if (!active) return;
+		// A settled turn is done until the user shows attention (pi-focus
+		// rebroadcasts every attention signal; handleFocusEvent clears done).
+		setState("done");
 	});
 
 	pi.on("session_shutdown", () => {
