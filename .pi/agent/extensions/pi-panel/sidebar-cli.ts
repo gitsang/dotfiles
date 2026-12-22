@@ -34,6 +34,8 @@ import { VIEWER_FALLBACK_EXIT, runDaemonViewer } from "./sidebar-viewer.ts";
 import type { DaemonViewerContext } from "./sidebar-viewer.ts";
 import {
 	SIDEBAR_GUARD_OPTION,
+	SIDEBAR_MOVING_OPTION,
+	SIDEBAR_REBUILD_OPTION,
 	sidebarGuardCommands,
 	sidebarGuardValue,
 	sidebarSyncOffArgs,
@@ -539,6 +541,11 @@ interface PaneEntry {
 	marker: string;
 	sync?: string;
 	guard?: string;
+	left?: string;
+	height?: string;
+	windowHeight?: string;
+	moving?: string;
+	rebuild?: string;
 }
 
 function parseTsv(output: string): PaneEntry[] {
@@ -554,6 +561,11 @@ function parseTsv(output: string): PaneEntry[] {
 			marker: (fields[1] ?? "").trim(),
 			sync: fields[2]?.trim(),
 			guard: fields[3]?.trim(),
+			left: fields[4]?.trim(),
+			height: fields[5]?.trim(),
+			windowHeight: fields[6]?.trim(),
+			moving: fields[7]?.trim(),
+			rebuild: fields[8]?.trim(),
 		});
 	}
 	return panes;
@@ -570,17 +582,40 @@ function listPaneMarkers(run: TmuxRunner, windowId: string): PaneEntry[] {
 	return parseTsv(output);
 }
 
-// ensure-all also needs the pane's effective synchronize-panes value and guard
-// marker to repair panes created before the guard (or with an older width).
+// ensure-all also needs the pane's effective synchronize-panes value, guard
+// marker, geometry and the layout hook's transient window markers: repairable
+// panes are upgraded, extra sidebars deduped, and a pane mid-relocation (the
+// layout hook's break-pane gap) is never mistaken for a missing sidebar.
 function listSidebarGuardPanes(run: TmuxRunner, windowId: string): PaneEntry[] {
 	const output = invokeTmux(run, [
 		"list-panes",
 		"-t",
 		windowId,
 		"-F",
-		`#{pane_id}\t#{@pi_sidebar}\t#{synchronize-panes}\t#{${SIDEBAR_GUARD_OPTION}}`,
+		`#{pane_id}\t#{@pi_sidebar}\t#{synchronize-panes}\t#{${SIDEBAR_GUARD_OPTION}}` +
+			`\t#{pane_left}\t#{pane_height}\t#{window_height}\t#{${SIDEBAR_MOVING_OPTION}}` +
+			`\t#{${SIDEBAR_REBUILD_OPTION}}`,
 	]);
 	return parseTsv(output);
+}
+
+// Canonical sidebar when a window ended up with several: keep the full-height
+// left column when there is one, else a pane already carrying the current
+// guard, else the first pane.
+function pickCanonicalSidebar(
+	sidebars: PaneEntry[],
+	guardValue: string,
+): PaneEntry | undefined {
+	return (
+		sidebars.find(
+			(pane) =>
+				pane.left === "0" &&
+				pane.height !== undefined &&
+				pane.height === pane.windowHeight,
+		) ??
+		sidebars.find((pane) => pane.guard === guardValue) ??
+		sidebars[0]
+	);
 }
 
 interface WindowContext {
@@ -711,9 +746,9 @@ function runToggle(
 ): number {
 	const context = resolveWindowContext(env, run);
 	if (!isWindowContext(context)) return writeOutcome(context, stdout, stderr);
-	const existing = context.panes.find((pane) => pane.marker === "1");
-	if (existing) {
-		invokeTmux(run, ["kill-pane", "-t", existing.id]);
+	const existing = context.panes.filter((pane) => pane.marker === "1");
+	if (existing.length > 0) {
+		for (const pane of existing) invokeTmux(run, ["kill-pane", "-t", pane.id]);
 		return 0;
 	}
 	return writeOutcome(ensurePane(options, context, run, cwd), stdout, stderr);
@@ -1052,7 +1087,39 @@ export function ensureAllTick(
 		// Unlike ensure/toggle, an empty pane list is never treated as an empty window:
 		// a failed read must not cause a duplicate split.
 		if (panes.length === 0) continue;
-		const existing = panes.find((pane) => pane.marker === "1");
+		// The layout hook is relocating the sidebar (break-pane -> join-pane gap):
+		// the window may briefly look sidebar-less. Skip creation for this window
+		// and clear the transient markers so a failed hook can never wedge or
+		// loop the daemon.
+		if (panes.some((pane) => pane.moving === "1")) {
+			invokeTmux(run, ["set-option", "-wu", "-t", windowId, SIDEBAR_MOVING_OPTION]);
+			invokeTmux(run, ["set-option", "-wu", "-t", windowId, SIDEBAR_REBUILD_OPTION]);
+			continue;
+		}
+		if (panes.some((pane) => pane.rebuild === "1")) {
+			invokeTmux(run, ["set-option", "-wu", "-t", windowId, SIDEBAR_REBUILD_OPTION]);
+		}
+		let sidebars = panes.filter((pane) => pane.marker === "1");
+		// One sidebar per window: kill extra marker panes, keeping the canonical
+		// one, and point the window hooks at it before the kill's layout change
+		// reaches the layout hook.
+		if (sidebars.length > 1) {
+			const canonical = pickCanonicalSidebar(sidebars, guardValue);
+			if (canonical !== undefined) {
+				for (const args of sidebarGuardCommands(windowId, canonical.id, options.width)) {
+					invokeTmux(run, args);
+				}
+				for (const extra of sidebars) {
+					if (extra.id === canonical.id) continue;
+					invokeTmux(run, ["kill-pane", "-t", extra.id]);
+				}
+				// The guard commands above already brought the kept pane up to date.
+				canonical.guard = guardValue;
+				canonical.sync = "0";
+				sidebars = [canonical];
+			}
+		}
+		const existing = sidebars[0];
 		if (existing) {
 			if (existing.guard !== guardValue) {
 				for (const args of sidebarGuardCommands(windowId, existing.id, options.width)) {

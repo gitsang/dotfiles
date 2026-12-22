@@ -9,7 +9,10 @@
  *   stacks the sidebar as a full-width row (`tiled`, `even-vertical`,
  *   `main-horizontal`, ...), re-opens it as the full-height left column again
  *   (`break-pane` + `join-pane -hbfd`); both hooks skip while a pane is zoomed
- *   because resizing would unzoom the window;
+ *   because resizing would unzoom the window; the rebuild is latched by
+ *   `@pi_sidebar_rebuild` (at most one attempt per layout change, never a loop)
+ *   and shielded by `@pi_sidebar_moving` so `ensure-all` never mistakes the
+ *   temporary gap for a missing sidebar and splits a second one;
  * - the pane option `synchronize-panes off` keeps `synchronize-panes on`
  *   windows from duplicating keystrokes into the sidebar;
  * - `@pi_sidebar_guard` records the guard version + width so `ensure-all` can
@@ -22,8 +25,12 @@
 export const SIDEBAR_RESIZE_HOOK = "window-resized[9999]";
 export const SIDEBAR_LAYOUT_HOOK = "window-layout-changed[9999]";
 export const SIDEBAR_GUARD_OPTION = "@pi_sidebar_guard";
-export const SIDEBAR_GUARD_VERSION = 3;
+export const SIDEBAR_GUARD_VERSION = 4;
 export const SIDEBAR_SYNC_OPTION = "synchronize-panes";
+/** Window option set while the layout hook is relocating the sidebar pane. */
+export const SIDEBAR_MOVING_OPTION = "@pi_sidebar_moving";
+/** Window option latching a failed rebuild so the layout hook cannot loop. */
+export const SIDEBAR_REBUILD_OPTION = "@pi_sidebar_rebuild";
 
 function clampedWidth(width: number): number {
 	return Math.max(1, Math.trunc(width));
@@ -46,13 +53,28 @@ function resizeCommand(paneId: string, width: number): string {
  */
 function layoutHookCommand(windowId: string, paneId: string, width: number): string {
 	const columns = clampedWidth(width);
-	const stacked = "#{||:#{!=:#{pane_height},#{window_height}},#{!=:#{pane_left},0}}";
+	const inWindow = `#{==:#{window_id},${windowId}}`;
+	const inColumn = `#{&&:${inWindow},#{&&:#{==:#{pane_height},#{window_height}},#{==:#{pane_left},0}}}`;
+	const stacked = `#{||:#{!=:#{pane_height},#{window_height}},#{!=:#{pane_left},0}}`;
+	// Rebuild only when the pane is still in this window and no rebuild is
+	// already latched: the layout change caused by join-pane re-enters this
+	// hook, and a rebuild that does not restore the column must not loop.
+	const shouldRebuild = `#{&&:${inWindow},#{&&:${stacked},#{!=:#{${SIDEBAR_REBUILD_OPTION}},1}}}`;
 	const reopen = [
+		`set-option -w -t ${windowId} ${SIDEBAR_REBUILD_OPTION} 1`,
+		`set-option -w -t ${windowId} ${SIDEBAR_MOVING_OPTION} 1`,
 		`break-pane -d -s ${paneId} -n pi-sidebar`,
 		`join-pane -hbfd -l ${columns} -s ${paneId} -t ${windowId}`,
+		`set-option -wu -t ${windowId} ${SIDEBAR_MOVING_OPTION}`,
 	].join(" ; ");
 	return whileUnzoomed(
-		`${resizeCommand(paneId, width)} ; if-shell -F -t ${paneId} '${stacked}' '${reopen}'`,
+		[
+			resizeCommand(paneId, width),
+			// A restored column clears the latch so the next layout command can
+			// rebuild again; the latch only survives a rebuild that did not stick.
+			`if-shell -F -t ${paneId} '${inColumn}' 'set-option -wu -t ${windowId} ${SIDEBAR_REBUILD_OPTION}'`,
+			`if-shell -F -t ${paneId} '${shouldRebuild}' '${reopen}'`,
+		].join(" ; "),
 	);
 }
 
@@ -95,7 +117,7 @@ export function sidebarSyncOffArgs(paneId: string): string[] {
 	return ["set-option", "-p", "-t", paneId, SIDEBAR_SYNC_OPTION, "off"];
 }
 
-/** Guard marker value: version plus configured width, e.g. `3:34`. */
+/** Guard marker value: version plus configured width, e.g. `4:34`. */
 export function sidebarGuardValue(width: number): string {
 	return `${SIDEBAR_GUARD_VERSION}:${clampedWidth(width)}`;
 }

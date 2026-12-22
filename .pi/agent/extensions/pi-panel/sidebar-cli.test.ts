@@ -3127,7 +3127,7 @@ test("ensureAllTick repairs an unguarded sidebar pane with sync opt-out, hooks a
 		"-t",
 		"@1",
 		"-F",
-		"#{pane_id}\t#{@pi_sidebar}\t#{synchronize-panes}\t#{@pi_sidebar_guard}",
+		"#{pane_id}\t#{@pi_sidebar}\t#{synchronize-panes}\t#{@pi_sidebar_guard}\t#{pane_left}\t#{pane_height}\t#{window_height}\t#{@pi_sidebar_moving}\t#{@pi_sidebar_rebuild}",
 	]);
 	assert.deepEqual(fake.calls.slice(2), [
 		["set-option", "-p", "-t", "%3", "synchronize-panes", "off"],
@@ -3174,9 +3174,104 @@ test("ensureAllTick leaves a guarded sidebar pane with synchronize-panes off unt
 			"-t",
 			"@1",
 			"-F",
-			"#{pane_id}\t#{@pi_sidebar}\t#{synchronize-panes}\t#{@pi_sidebar_guard}",
+			"#{pane_id}\t#{@pi_sidebar}\t#{synchronize-panes}\t#{@pi_sidebar_guard}\t#{pane_left}\t#{pane_height}\t#{window_height}\t#{@pi_sidebar_moving}\t#{@pi_sidebar_rebuild}",
 		],
 	]);
+});
+
+test("ensureAllTick skips a window whose sidebar is mid-relocation and clears the transient markers", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n" },
+		// The sidebar pane was just broken out of the window and the layout hook
+		// set the moving marker before break-pane.
+		{ "@1": "%1\t\t0\t\t35\t20\t20\t1\t0\n" },
+		{ "@1": "%10\n" },
+	));
+	const result = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.created, []);
+	assert.equal(fake.calls.some((call) => call[0] === "split-window"), false);
+	assert.deepEqual(fake.calls.slice(2), [
+		["set-option", "-wu", "-t", "@1", "@pi_sidebar_moving"],
+		["set-option", "-wu", "-t", "@1", "@pi_sidebar_rebuild"],
+	]);
+});
+
+test("ensureAllTick clears a stale rebuild latch but still repairs the sidebar", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n" },
+		{ "@1": `%3\t1\t0\t${sidebarGuardValue(34)}\t0\t20\t20\t\t1\n` },
+	));
+	const result = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.created, []);
+	assert.deepEqual(fake.calls[2], [
+		"set-option",
+		"-wu",
+		"-t",
+		"@1",
+		"@pi_sidebar_rebuild",
+	]);
+});
+
+test("ensureAllTick keeps exactly one sidebar per window and kills extra marker panes", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n" },
+		// %4 is the canonical full-height left column; %3 is a duplicate right of it.
+		{
+			"@1": `%3\t1\t0\t${sidebarGuardValue(34)}\t35\t20\t20\t\t\n` +
+				`%4\t1\t0\t${sidebarGuardValue(34)}\t0\t20\t20\t\t\n` +
+				"%1\t\t0\t\t35\t20\t20\t\t\n",
+		},
+		{ "@1": "%10\n" },
+	));
+	const result = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.created, []);
+	assert.equal(fake.calls.some((call) => call[0] === "split-window"), false);
+	assert.deepEqual(fake.calls.slice(2), [
+		["set-option", "-p", "-t", "%4", "synchronize-panes", "off"],
+		sidebarResizeHookArgs("@1", "%4", 34),
+		sidebarLayoutHookArgs("@1", "%4", 34),
+		["set-option", "-p", "-t", "%4", "@pi_sidebar_guard", sidebarGuardValue(34)],
+		["kill-pane", "-t", "%3"],
+	]);
+});
+
+test("ensureAllTick re-guards the kept sidebar when duplicate sidebars carry a stale guard", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n" },
+		{
+			"@1": "%3\t1\t0\t3:34\t12\t10\t20\t\t\n" +
+				"%4\t1\t0\t3:34\t0\t20\t20\t\t\n",
+		},
+	));
+	const result = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.created, []);
+	const calls = fake.calls.slice(2);
+	assert.equal(calls.some((call) => call[0] === "kill-pane" && call[2] === "%3"), true);
+	assert.equal(calls.some((call) => call[0] === "split-window"), false);
+	assert.deepEqual(
+		calls.filter((call) => call[0] === "set-option" && call[4] === "@pi_sidebar_guard"),
+		[["set-option", "-p", "-t", "%4", "@pi_sidebar_guard", sidebarGuardValue(34)]],
+	);
 });
 
 test("ensureAllTick dedupes duplicate window ids and ignores blank lines", () => {

@@ -5,10 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { ensureAllTick } from "./sidebar-cli.ts";
 import {
 	SIDEBAR_GUARD_OPTION,
 	SIDEBAR_GUARD_VERSION,
 	SIDEBAR_LAYOUT_HOOK,
+	SIDEBAR_MOVING_OPTION,
+	SIDEBAR_REBUILD_OPTION,
 	SIDEBAR_RESIZE_HOOK,
 	sidebarGuardCommands,
 	sidebarGuardOptionArgs,
@@ -19,11 +22,11 @@ import {
 } from "./sidebar-resize.ts";
 
 test("guard value is version:width with the width clamped to a positive integer", () => {
-	assert.equal(SIDEBAR_GUARD_VERSION, 3);
-	assert.equal(sidebarGuardValue(34), `3:34`);
-	assert.equal(sidebarGuardValue(34.9), "3:34");
-	assert.equal(sidebarGuardValue(0), "3:1");
-	assert.equal(sidebarGuardValue(-5), "3:1");
+	assert.equal(SIDEBAR_GUARD_VERSION, 4);
+	assert.equal(sidebarGuardValue(34), `4:34`);
+	assert.equal(sidebarGuardValue(34.9), "4:34");
+	assert.equal(sidebarGuardValue(0), "4:1");
+	assert.equal(sidebarGuardValue(-5), "4:1");
 });
 
 test("resize hook keeps the sidebar width and skips while a pane is zoomed", () => {
@@ -44,8 +47,10 @@ test("layout hook resizes, then re-opens a stacked sidebar as the full-height le
 		"-t",
 		"@3",
 		SIDEBAR_LAYOUT_HOOK,
-		"if-shell -F \"#{==:#{window_zoomed_flag},0}\" \"resize-pane -t %9 -x 34 ; if-shell -F -t %9 '#{||:#{!=:#{pane_height},#{window_height}},#{!=:#{pane_left},0}}' 'break-pane -d -s %9 -n pi-sidebar ; join-pane -hbfd -l 34 -s %9 -t @3'\"",
+		"if-shell -F \"#{==:#{window_zoomed_flag},0}\" \"resize-pane -t %9 -x 34 ; if-shell -F -t %9 '#{&&:#{==:#{window_id},@3},#{&&:#{==:#{pane_height},#{window_height}},#{==:#{pane_left},0}}}' 'set-option -wu -t @3 @pi_sidebar_rebuild' ; if-shell -F -t %9 '#{&&:#{==:#{window_id},@3},#{&&:#{||:#{!=:#{pane_height},#{window_height}},#{!=:#{pane_left},0}},#{!=:#{@pi_sidebar_rebuild},1}}}' 'set-option -w -t @3 @pi_sidebar_rebuild 1 ; set-option -w -t @3 @pi_sidebar_moving 1 ; break-pane -d -s %9 -n pi-sidebar ; join-pane -hbfd -l 34 -s %9 -t @3 ; set-option -wu -t @3 @pi_sidebar_moving'\"",
 	]);
+	assert.equal(SIDEBAR_MOVING_OPTION, "@pi_sidebar_moving");
+	assert.equal(SIDEBAR_REBUILD_OPTION, "@pi_sidebar_rebuild");
 });
 
 test("sync opt-out, guard marker and the combined guard command list", () => {
@@ -63,7 +68,7 @@ test("sync opt-out, guard marker and the combined guard command list", () => {
 		"-t",
 		"%9",
 		SIDEBAR_GUARD_OPTION,
-		"3:34",
+		"4:34",
 	]);
 	assert.deepEqual(sidebarGuardCommands("@3", "%9", 34), [
 		sidebarSyncOffArgs("%9"),
@@ -133,10 +138,35 @@ function startTempTmux(t: TestContext): TempTmux {
 	// A second main pane so tiled/even-vertical actually stack panes.
 	assert.equal(tmux(["split-window", "-t", window, "sleep 60"]).status, 0);
 	assert.equal(tmux(["select-pane", "-t", window]).status, 0);
+	assert.equal(tmux(["set-option", "-p", "-t", sidebar, "@pi_sidebar", "1"]).status, 0);
 	for (const args of sidebarGuardCommands(window, sidebar, 20)) {
 		assert.equal(tmux(args).status, 0, `tmux ${args.join(" ")}`);
 	}
 	return { tmux, window, sidebar };
+}
+
+// ensureAllTick runner bound to the private temp tmux server (throws on failure
+// like pane.ts defaultRun; ensureAllTick swallows and treats it as empty output).
+function tempRunner(tmux: (args: string[]) => TmuxResult): (args: string[]) => string {
+	return (args) => {
+		const result = tmux(args);
+		if (result.status !== 0) throw new Error(`tmux ${args[0] ?? ""} failed`);
+		return result.stdout.trim();
+	};
+}
+
+function sidebarPanes(tmux: (args: string[]) => TmuxResult, window: string): string[] {
+	return tmux([
+		"list-panes",
+		"-t",
+		window,
+		"-F",
+		"#{pane_id}\t#{@pi_sidebar}",
+	])
+		.stdout.split(/\r?\n/)
+		.map((line) => line.split("\t"))
+		.filter((fields) => fields[0] !== "" && fields[1] === "1")
+		.map((fields) => fields[0] ?? "");
 }
 
 function paneGeometry(tmux: (args: string[]) => TmuxResult, pane: string): string {
@@ -240,6 +270,97 @@ test(
 		assert.ok(
 			sync.split(/\r?\n/).some((line) => line === `${server.sidebar}\t0`),
 			`sidebar pane is synchronized:\n${sync}`,
+		);
+	},
+);
+
+test(
+	"real tmux: ensure-all never adds a second sidebar during the layout hook's break-pane gap and cleans up duplicates",
+	{
+		skip: e2eEnabled
+			? false
+			: "set PI_STATUS_E2E_TMUX=1 to run the private tmux server e2e (spawns the real tmux binary)",
+		timeout: 30000,
+	},
+	async (t) => {
+		if (!tmuxBinaryAvailable()) {
+			t.skip("tmux binary not available");
+			return;
+		}
+		const server = startTempTmux(t);
+		const run = tempRunner(server.tmux);
+		const tick = () =>
+			ensureAllTick(
+				{
+					env: {},
+					store: "/tmp/pi-sidebar-resize-e2e-store",
+					width: 20,
+					allSessions: true,
+					exitWhenEmptySeconds: 0,
+				},
+				run,
+				"/tmp",
+			);
+		const moveMarker = (): string =>
+			server.tmux([
+				"display-message",
+				"-p",
+				"-t",
+				server.window,
+				`#{${SIDEBAR_MOVING_OPTION}}`,
+			]).stdout.trim();
+
+		// Deterministic race: the layout hook has set the moving marker and broken
+		// the sidebar out to its temp window; ensure-all ticks inside that gap.
+		assert.equal(
+			server.tmux(["set-option", "-w", "-t", server.window, SIDEBAR_MOVING_OPTION, "1"]).status,
+			0,
+		);
+		assert.equal(
+			server.tmux(["break-pane", "-d", "-s", server.sidebar, "-n", "pi-sidebar"]).status,
+			0,
+		);
+		const during = tick();
+		assert.deepEqual(during.created, []);
+		assert.equal(sidebarPanes(server.tmux, server.window).length, 0);
+		assert.equal(moveMarker(), "");
+		assert.equal(
+			server.tmux(["join-pane", "-hbfd", "-l", "20", "-s", server.sidebar, "-t", server.window]).status,
+			0,
+		);
+		assert.deepEqual(sidebarPanes(server.tmux, server.window), [server.sidebar]);
+
+		// Duplicate cleanup: a second marked pane in the window is killed, the
+		// canonical full-height left column is kept and stays hooked.
+		const duplicate = server.tmux([
+			"split-window",
+			"-h",
+			"-t",
+			server.window,
+			"-d",
+			"-P",
+			"-F",
+			"#{pane_id}",
+			"sleep 60",
+		]).stdout.trim();
+		assert.notEqual(duplicate, "");
+		assert.equal(
+			server.tmux(["set-option", "-p", "-t", duplicate, "@pi_sidebar", "1"]).status,
+			0,
+		);
+		assert.equal(sidebarPanes(server.tmux, server.window).length, 2);
+		const cleaned = tick();
+		assert.deepEqual(cleaned.created, []);
+		assert.deepEqual(sidebarPanes(server.tmux, server.window), [server.sidebar]);
+		const hook = server.tmux([
+			"show-hooks",
+			"-w",
+			"-t",
+			server.window,
+		]).stdout;
+		assert.ok(
+			hook.includes(`-t ${server.sidebar} -x 20`),
+			`window hook does not point at the kept sidebar:\n${hook}`,
 		);
 	},
 );
