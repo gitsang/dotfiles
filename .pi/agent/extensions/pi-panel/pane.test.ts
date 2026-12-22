@@ -15,6 +15,7 @@ import test, { after, afterEach, before } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { TmuxSidebar } from "./pane.ts";
+import { sidebarGuardValue, sidebarLayoutHookArgs, sidebarResizeHookArgs } from "./sidebar-resize.ts";
 import type { TmuxSidebarConfig, TmuxSidebarOptions } from "./pane.ts";
 
 const environment: NodeJS.ProcessEnv = {
@@ -313,7 +314,10 @@ test("ensure runs list-panes, split-window, and set-option with the exact argv",
 			expectedCommand,
 		],
 		["set-option", "-p", "-t", "%9", "@pi_sidebar", "1"],
-		["set-hook", "-w", "-t", "@3", "window-resized[9999]", "resize-pane -t %9 -x 34"],
+		["set-option", "-p", "-t", "%9", "synchronize-panes", "off"],
+		sidebarResizeHookArgs("@3", "%9", 34),
+		sidebarLayoutHookArgs("@3", "%9", 34),
+		["set-option", "-p", "-t", "%9", "@pi_sidebar_guard", sidebarGuardValue(34)],
 	]);
 });
 
@@ -473,27 +477,30 @@ test("ensure reuses an existing @pi_sidebar pane without splitting", () => {
 	const sidebar = ensureSidebar(runner);
 	assert.equal(sidebar.ensure(), "%7");
 	assert.equal(sidebar.paneId, "%7");
+	const guardCalls = [
+		["set-option", "-p", "-t", "%7", "synchronize-panes", "off"],
+		sidebarResizeHookArgs("@3", "%7", 34),
+		sidebarLayoutHookArgs("@3", "%7", 34),
+		["set-option", "-p", "-t", "%7", "@pi_sidebar_guard", sidebarGuardValue(34)],
+	];
 	assert.deepEqual(runner.calls, [
 		["display-message", "-p", "-t", "%1", "#{window_id}"],
 		["list-panes", "-t", "@3", "-F", listFormat],
-		["set-hook", "-w", "-t", "@3", "window-resized[9999]", "resize-pane -t %7 -x 34"],
+		...guardCalls,
 	]);
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 0);
-	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 0);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 2);
 
 	// A second ensure() re-lists instead of trusting the cached pane id.
 	assert.equal(sidebar.ensure(), "%7");
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 0);
-	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 0);
-	assert.equal(runner.calls.filter((args) => args[0] === "set-hook").length, 2);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 4);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-hook").length, 4);
 	assert.equal(runner.calls.filter((args) => args[0] === "list-panes").length, 2);
-	assert.equal(runner.calls.length, 5);
-	assert.deepEqual(runner.calls[runner.calls.length - 2], [
-		"list-panes",
-		"-t",
-		"@3",
-		"-F",
-		listFormat,
+	assert.equal(runner.calls.length, 11);
+	assert.deepEqual(runner.calls.slice(-5), [
+		["list-panes", "-t", "@3", "-F", listFormat],
+		...guardCalls,
 	]);
 });
 
@@ -504,7 +511,7 @@ test("ensure treats the current pane as the sidebar when it is flagged", () => {
 	const sidebar = ensureSidebar(runner, { env: { ...environment, TMUX_PANE: "%1" } });
 	assert.equal(sidebar.ensure(), "%1");
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 0);
-	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 0);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 2);
 });
 
 test("ensure splits when only unflagged panes exist", () => {
@@ -541,10 +548,10 @@ test("ensure dedupes a second call after splitting", () => {
 	assert.equal(sidebar.ensure(), "%9");
 	assert.equal(sidebar.paneId, "%9");
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 1);
-	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 1);
-	assert.equal(runner.calls.filter((args) => args[0] === "set-hook").length, 2);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 5);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-hook").length, 4);
 	assert.equal(runner.calls.filter((args) => args[0] === "list-panes").length, 2);
-	assert.equal(runner.calls.length, 7);
+	assert.equal(runner.calls.length, 13);
 	assertSplitTargets(runner.calls, "@3");
 });
 
@@ -597,8 +604,8 @@ test("ensure splits again when a previously created pane disappeared", () => {
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 2);
 	assertSplitTargets(runner.calls, "@3");
 	const setOptions = runner.calls.filter((args) => args[0] === "set-option");
-	assert.equal(setOptions.length, 2);
-	assert.deepEqual(setOptions[setOptions.length - 1], [
+	assert.equal(setOptions.length, 6);
+	assert.deepEqual(setOptions[3], [
 		"set-option",
 		"-p",
 		"-t",
@@ -741,10 +748,13 @@ test("ensure reuses an existing sidebar pane in the TMUX_PANE window without spl
 	assert.deepEqual(runner.calls, [
 		["display-message", "-p", "-t", "%2", "#{window_id}"],
 		["list-panes", "-t", "@0", "-F", listFormat],
-		["set-hook", "-w", "-t", "@0", "window-resized[9999]", "resize-pane -t %7 -x 34"],
+		["set-option", "-p", "-t", "%7", "synchronize-panes", "off"],
+		sidebarResizeHookArgs("@0", "%7", 34),
+		sidebarLayoutHookArgs("@0", "%7", 34),
+		["set-option", "-p", "-t", "%7", "@pi_sidebar_guard", sidebarGuardValue(34)],
 	]);
 	assert.equal(splitCalls(runner.calls).length, 0);
-	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 0);
+	assert.equal(runner.calls.filter((args) => args[0] === "set-option").length, 2);
 });
 
 function flagCount(tokens: string[], flag: string): number {
@@ -1313,10 +1323,13 @@ test("hasAnyPane never splits a window and never mutates paneId", () => {
 	const sidebar = ensureSidebar(runner);
 	assert.equal(sidebar.ensure(), "%9");
 	assert.equal(sidebar.paneId, "%9");
+	const before = runner.calls.length;
 	assert.equal(sidebar.hasAnyPane(), false);
 	assert.equal(sidebar.paneId, "%9");
 	assert.equal(runner.calls.filter((args) => args[0] === "split-window").length, 0);
-	assertNoPaneMutation(runner.calls);
+	assert.deepEqual(runner.calls.slice(before), [
+		["list-panes", "-a", "-F", anyPaneFormat],
+	]);
 });
 
 function shellWords(command: string): string[] {

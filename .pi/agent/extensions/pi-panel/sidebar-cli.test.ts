@@ -37,6 +37,7 @@ import {
 	shellQuote,
 } from "./sidebar-cli.ts";
 import type { CliIO, CliStdin } from "./sidebar-cli.ts";
+import { sidebarGuardValue, sidebarLayoutHookArgs, sidebarResizeHookArgs } from "./sidebar-resize.ts";
 
 const cliPath = join(dirname(fileURLToPath(import.meta.url)), "sidebar-cli.ts");
 const DEAD_PID = 2147483647;
@@ -1000,7 +1001,7 @@ test("ensure splits a sidebar pane and marks it", async () => {
 		assert.equal(result.code, 0);
 		assert.equal(result.stdout, "%9\n");
 		assert.equal(result.stderr, "");
-		assert.equal(fake.calls.length, 5);
+		assert.equal(fake.calls.length, 8);
 		assert.deepEqual(fake.calls[0], ["display-message", "-p", "-t", "%2", "#{window_id}"]);
 		assert.deepEqual(fake.calls[1], [
 			"list-panes",
@@ -1030,12 +1031,22 @@ test("ensure splits a sidebar pane and marks it", async () => {
 		assert.equal(typeof split[12], "string");
 		assert.deepEqual(fake.calls[3], ["set-option", "-p", "-t", "%9", "@pi_sidebar", "1"]);
 		assert.deepEqual(fake.calls[4], [
-			"set-hook",
-			"-w",
+			"set-option",
+			"-p",
 			"-t",
-			"@3",
-			"window-resized[9999]",
-			"resize-pane -t %9 -x 34",
+			"%9",
+			"synchronize-panes",
+			"off",
+		]);
+		assert.deepEqual(fake.calls[5], sidebarResizeHookArgs("@3", "%9", 34));
+		assert.deepEqual(fake.calls[6], sidebarLayoutHookArgs("@3", "%9", 34));
+		assert.deepEqual(fake.calls[7], [
+			"set-option",
+			"-p",
+			"-t",
+			"%9",
+			"@pi_sidebar_guard",
+			sidebarGuardValue(34),
 		]);
 	});
 });
@@ -1261,7 +1272,7 @@ test("ensure and toggle split into the TMUX_PANE window when no client is attach
 		assert.equal(ensured.code, 0);
 		assert.equal(ensured.stdout, "%9\n");
 		assert.equal(ensured.stderr, "");
-		assert.equal(ensureFake.calls.length, 5);
+		assert.equal(ensureFake.calls.length, 8);
 		assert.deepEqual(ensureFake.calls[0], [
 			"display-message",
 			"-p",
@@ -1301,12 +1312,22 @@ test("ensure and toggle split into the TMUX_PANE window when no client is attach
 			"1",
 		]);
 		assert.deepEqual(ensureFake.calls[4], [
-			"set-hook",
-			"-w",
+			"set-option",
+			"-p",
 			"-t",
-			"@0",
-			"window-resized[9999]",
-			"resize-pane -t %9 -x 34",
+			"%9",
+			"synchronize-panes",
+			"off",
+		]);
+		assert.deepEqual(ensureFake.calls[5], sidebarResizeHookArgs("@0", "%9", 34));
+		assert.deepEqual(ensureFake.calls[6], sidebarLayoutHookArgs("@0", "%9", 34));
+		assert.deepEqual(ensureFake.calls[7], [
+			"set-option",
+			"-p",
+			"-t",
+			"%9",
+			"@pi_sidebar_guard",
+			sidebarGuardValue(34),
 		]);
 
 		const toggleFake = scriptedRun(responder);
@@ -1322,12 +1343,12 @@ test("ensure and toggle split into the TMUX_PANE window when no client is attach
 		assert.equal(toggleSplit[2], "@0");
 		assert.equal(toggleFake.calls.filter((call) => call[0] === "split-window").length, 1);
 		assert.deepEqual(toggleFake.calls[toggleFake.calls.length - 1], [
-			"set-hook",
-			"-w",
+			"set-option",
+			"-p",
 			"-t",
-			"@0",
-			"window-resized[9999]",
-			"resize-pane -t %9 -x 34",
+			"%9",
+			"@pi_sidebar_guard",
+			sidebarGuardValue(34),
 		]);
 	});
 });
@@ -1404,12 +1425,12 @@ test("toggle ensures a pane when none exists", async () => {
 		assert.equal(split[1], "-t");
 		assert.equal(split[2], "@3");
 		assert.deepEqual(fake.calls[fake.calls.length - 1], [
-			"set-hook",
-			"-w",
+			"set-option",
+			"-p",
 			"-t",
-			"@3",
-			"window-resized[9999]",
-			"resize-pane -t %9 -x 34",
+			"%9",
+			"@pi_sidebar_guard",
+			sidebarGuardValue(34),
 		]);
 	});
 });
@@ -3026,7 +3047,7 @@ test("ensure-all is listed in the usage/help text", async () => {
 test("ensureAllTick creates a pane in each window without one and skips windows that already have @pi_sidebar=1", () => {
 	const fake = scriptedRun(ensureAllResponder(
 		{ all: "@1\n@2\n@3\n" },
-		{ "@1": "%1\t\n", "@2": "%2\t\n%3\t1\n", "@3": "%4\t\n" },
+		{ "@1": "%1\t\n", "@2": "%2\t\n%3\t1\t0\t" + sidebarGuardValue(34) + "\n", "@3": "%4\t\n" },
 		{ "@1": "%10\n", "@3": "%11\n" },
 	));
 	const result = ensureAllTick({
@@ -3070,7 +3091,11 @@ test("ensureAllTick creates a pane in each window without one and skips windows 
 	assert.equal(splits[1]?.[2], "@3");
 	assert.deepEqual(fake.calls.filter((call) => call[0] === "set-option"), [
 		["set-option", "-p", "-t", "%10", "@pi_sidebar", "1"],
+		["set-option", "-p", "-t", "%10", "synchronize-panes", "off"],
+		["set-option", "-p", "-t", "%10", "@pi_sidebar_guard", sidebarGuardValue(34)],
 		["set-option", "-p", "-t", "%11", "@pi_sidebar", "1"],
+		["set-option", "-p", "-t", "%11", "synchronize-panes", "off"],
+		["set-option", "-p", "-t", "%11", "@pi_sidebar_guard", sidebarGuardValue(34)],
 	]);
 	assert.equal(
 		fake.calls.some(
@@ -3080,6 +3105,78 @@ test("ensureAllTick creates a pane in each window without one and skips windows 
 		false,
 	);
 	assert.equal(fake.calls.filter((call) => call[0] === "list-panes" && call[2] === "@2").length, 1);
+});
+
+test("ensureAllTick repairs an unguarded sidebar pane with sync opt-out, hooks and width", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n" },
+		{ "@1": "%3\t1\n" },
+		{ "@1": "%10\n" },
+	));
+	const result = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.created, []);
+	assert.equal(result.targets?.[0], "@1");
+	assert.equal(fake.calls.some((call) => call[0] === "split-window"), false);
+	assert.deepEqual(fake.calls[1], [
+		"list-panes",
+		"-t",
+		"@1",
+		"-F",
+		"#{pane_id}\t#{@pi_sidebar}\t#{synchronize-panes}\t#{@pi_sidebar_guard}",
+	]);
+	assert.deepEqual(fake.calls.slice(2), [
+		["set-option", "-p", "-t", "%3", "synchronize-panes", "off"],
+		sidebarResizeHookArgs("@1", "%3", 34),
+		sidebarLayoutHookArgs("@1", "%3", 34),
+		["set-option", "-p", "-t", "%3", "@pi_sidebar_guard", sidebarGuardValue(34)],
+		["resize-pane", "-t", "%3", "-x", "34"],
+	]);
+});
+
+test("ensureAllTick turns synchronize-panes off for a guarded sidebar pane when it inherits on", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n" },
+		{ "@1": "%3\t1\t1\t" + sidebarGuardValue(34) + "\n" },
+	));
+	const result = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.created, []);
+	assert.deepEqual(fake.calls.slice(2), [
+		["set-option", "-p", "-t", "%3", "synchronize-panes", "off"],
+	]);
+});
+
+test("ensureAllTick leaves a guarded sidebar pane with synchronize-panes off untouched", () => {
+	const fake = scriptedRun(ensureAllResponder(
+		{ all: "@1\n" },
+		{ "@1": "%3\t1\t0\t" + sidebarGuardValue(34) + "\n" },
+	));
+	const result = ensureAllTick({
+		store: "/tmp/store",
+		width: 34,
+		allSessions: true,
+		exitWhenEmptySeconds: 0,
+	}, fake.run, "/work");
+	assert.deepEqual(result.created, []);
+	assert.deepEqual(fake.calls, [
+		["list-windows", "-a", "-F", "#{window_id}"],
+		[
+			"list-panes",
+			"-t",
+			"@1",
+			"-F",
+			"#{pane_id}\t#{@pi_sidebar}\t#{synchronize-panes}\t#{@pi_sidebar_guard}",
+		],
+	]);
 });
 
 test("ensureAllTick dedupes duplicate window ids and ignores blank lines", () => {
@@ -3179,6 +3276,8 @@ test("ensureAllTick skips a failed split without blocking other windows", () => 
 	assert.deepEqual(result.created, ["%11"]);
 	assert.deepEqual(fake.calls.filter((call) => call[0] === "set-option"), [
 		["set-option", "-p", "-t", "%11", "@pi_sidebar", "1"],
+		["set-option", "-p", "-t", "%11", "synchronize-panes", "off"],
+		["set-option", "-p", "-t", "%11", "@pi_sidebar_guard", sidebarGuardValue(34)],
 	]);
 });
 
@@ -3611,7 +3710,9 @@ test("ensure-all forwards --width/--session/--exit-when-empty into created panes
 		const run = (args: string[]): string => {
 			const command = args[0] ?? "";
 			if (command === "list-windows") return "@7\n";
-			if (command === "list-panes") return created ? "%7\t\n%17\t1\n" : "%7\t\n";
+			if (command === "list-panes") {
+				return created ? `%7\t\n%17\t1\t0\t${sidebarGuardValue(40)}\n` : "%7\t\n";
+			}
 			if (command === "split-window") {
 				created = true;
 				return "%17\n";
@@ -3661,6 +3762,8 @@ test("ensure-all forwards --width/--session/--exit-when-empty into created panes
 				);
 				assert.deepEqual(harness.fake.calls.filter((call) => call[0] === "set-option"), [
 					["set-option", "-p", "-t", "%17", "@pi_sidebar", "1"],
+					["set-option", "-p", "-t", "%17", "synchronize-panes", "off"],
+					["set-option", "-p", "-t", "%17", "@pi_sidebar_guard", sidebarGuardValue(40)],
 				]);
 				const code = await harness.finish();
 				assert.equal(code, 0);

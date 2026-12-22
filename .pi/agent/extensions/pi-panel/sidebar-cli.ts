@@ -32,7 +32,12 @@ import { collapsedSetFromState, createSidebarUiState } from "./sidebar-state.ts"
 import type { SidebarUiStateHandle } from "./sidebar-state.ts";
 import { VIEWER_FALLBACK_EXIT, runDaemonViewer } from "./sidebar-viewer.ts";
 import type { DaemonViewerContext } from "./sidebar-viewer.ts";
-import { sidebarResizeHookArgs } from "./sidebar-resize.ts";
+import {
+	SIDEBAR_GUARD_OPTION,
+	sidebarGuardCommands,
+	sidebarGuardValue,
+	sidebarSyncOffArgs,
+} from "./sidebar-resize.ts";
 import { StatusStore, defaultStatusStoreDirectory, isProcessAlive } from "../pi-status/store.ts";
 import type { ProcessStatusRecord } from "../pi-status/store.ts";
 
@@ -532,6 +537,8 @@ function decodeChunk(chunk: Buffer | string): string {
 interface PaneEntry {
 	id: string;
 	marker: string;
+	sync?: string;
+	guard?: string;
 }
 
 function parseTsv(output: string): PaneEntry[] {
@@ -542,7 +549,12 @@ function parseTsv(output: string): PaneEntry[] {
 		const fields = line.split("\t");
 		const id = (fields[0] ?? "").trim();
 		if (!id) continue;
-		panes.push({ id, marker: (fields[1] ?? "").trim() });
+		panes.push({
+			id,
+			marker: (fields[1] ?? "").trim(),
+			sync: fields[2]?.trim(),
+			guard: fields[3]?.trim(),
+		});
 	}
 	return panes;
 }
@@ -554,6 +566,19 @@ function listPaneMarkers(run: TmuxRunner, windowId: string): PaneEntry[] {
 		windowId,
 		"-F",
 		"#{pane_id}\t#{@pi_sidebar}",
+	]);
+	return parseTsv(output);
+}
+
+// ensure-all also needs the pane's effective synchronize-panes value and guard
+// marker to repair panes created before the guard (or with an older width).
+function listSidebarGuardPanes(run: TmuxRunner, windowId: string): PaneEntry[] {
+	const output = invokeTmux(run, [
+		"list-panes",
+		"-t",
+		windowId,
+		"-F",
+		`#{pane_id}\t#{@pi_sidebar}\t#{synchronize-panes}\t#{${SIDEBAR_GUARD_OPTION}}`,
 	]);
 	return parseTsv(output);
 }
@@ -634,7 +659,9 @@ function splitSidebarPane(
 	// stdout) is indistinguishable from its empty success output; the pane id is
 	// still reported and the pane keeps working, it is only not deduplicated later.
 	invokeTmux(run, ["set-option", "-p", "-t", created, "@pi_sidebar", "1"]);
-	invokeTmux(run, sidebarResizeHookArgs(windowId, created, options.width));
+	for (const args of sidebarGuardCommands(windowId, created, options.width)) {
+		invokeTmux(run, args);
+	}
 	return created;
 }
 
@@ -1019,12 +1046,24 @@ export function ensureAllTick(
 		});
 	};
 	const created: string[] = [];
+	const guardValue = sidebarGuardValue(options.width);
 	for (const windowId of targets) {
-		const panes = listPaneMarkers(run, windowId);
+		const panes = listSidebarGuardPanes(run, windowId);
 		// Unlike ensure/toggle, an empty pane list is never treated as an empty window:
 		// a failed read must not cause a duplicate split.
 		if (panes.length === 0) continue;
-		if (panes.some((pane) => pane.marker === "1")) continue;
+		const existing = panes.find((pane) => pane.marker === "1");
+		if (existing) {
+			if (existing.guard !== guardValue) {
+				for (const args of sidebarGuardCommands(windowId, existing.id, options.width)) {
+					invokeTmux(run, args);
+				}
+				invokeTmux(run, ["resize-pane", "-t", existing.id, "-x", String(options.width)]);
+			} else if (existing.sync === "1") {
+				invokeTmux(run, sidebarSyncOffArgs(existing.id));
+			}
+			continue;
+		}
 		const paneId = splitSidebarPane(options, windowId, run, cwd, paneCommand(windowId));
 		if (paneId !== null) created.push(paneId);
 	}
