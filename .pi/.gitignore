@@ -12,6 +12,7 @@ Thumbs.db
 *.swo
 *.log
 *.jsonl
+crashes.json
 
 # ===== Articates =====
 bin/
