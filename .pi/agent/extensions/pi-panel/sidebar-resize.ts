@@ -13,6 +13,12 @@
  *   `@pi_sidebar_rebuild` (at most one attempt per layout change, never a loop)
  *   and shielded by `@pi_sidebar_moving` so `ensure-all` never mistakes the
  *   temporary gap for a missing sidebar and splits a second one;
+ * - the layout hook ends with an auto-exit check: when the sidebar is the
+ *   only pane left in its window (every agent pane closed), it kills its own
+ *   pane so tmux destroys the window instead of leaving a sidebar-only one.
+ *   `@pi_sidebar` (the lone pane is the active one, so the format resolves on
+ *   it) keeps a stale hook from killing a lone non-sidebar pane, and
+ *   `@pi_sidebar_moving` skips the rebuild's break-pane gap;
  * - the pane option `synchronize-panes off` keeps `synchronize-panes on`
  *   windows from duplicating keystrokes into the sidebar;
  * - `@pi_sidebar_guard` records the guard version + width so `ensure-all` can
@@ -25,7 +31,7 @@
 export const SIDEBAR_RESIZE_HOOK = "window-resized[9999]";
 export const SIDEBAR_LAYOUT_HOOK = "window-layout-changed[9999]";
 export const SIDEBAR_GUARD_OPTION = "@pi_sidebar_guard";
-export const SIDEBAR_GUARD_VERSION = 4;
+export const SIDEBAR_GUARD_VERSION = 5;
 export const SIDEBAR_SYNC_OPTION = "synchronize-panes";
 /** Window option set while the layout hook is relocating the sidebar pane. */
 export const SIDEBAR_MOVING_OPTION = "@pi_sidebar_moving";
@@ -39,6 +45,23 @@ function clampedWidth(width: number): number {
 /** Only run the hook command while no pane of the window is zoomed. */
 function whileUnzoomed(command: string): string {
 	return `if-shell -F "#{==:#{window_zoomed_flag},0}" "${command}"`;
+}
+
+/**
+ * Exit condition for the sidebar pane: it is the only pane left in its window
+ * and still the guarded sidebar (with no relocation in flight). A lone pane is
+ * necessarily the active one, so the pane format `@pi_sidebar` resolves on it.
+ */
+function aloneCondition(): string {
+	return (
+		`#{&&:#{==:#{window_panes},1},` +
+		`#{&&:#{==:#{@pi_sidebar},1},#{!=:#{${SIDEBAR_MOVING_OPTION}},1}}}`
+	);
+}
+
+/** tmux command that closes the sidebar pane once it is alone in the window. */
+function exitWhenAloneCommand(paneId: string): string {
+	return `if-shell -F '${aloneCondition()}' 'kill-pane -t ${paneId}'`;
 }
 
 function resizeCommand(paneId: string, width: number): string {
@@ -67,15 +90,20 @@ function layoutHookCommand(windowId: string, paneId: string, width: number): str
 		`join-pane -hbfd -l ${columns} -s ${paneId} -t ${windowId}`,
 		`set-option -wu -t ${windowId} ${SIDEBAR_MOVING_OPTION}`,
 	].join(" ; ");
-	return whileUnzoomed(
-		[
-			resizeCommand(paneId, width),
-			// A restored column clears the latch so the next layout command can
-			// rebuild again; the latch only survives a rebuild that did not stick.
-			`if-shell -F -t ${paneId} '${inColumn}' 'set-option -wu -t ${windowId} ${SIDEBAR_REBUILD_OPTION}'`,
-			`if-shell -F -t ${paneId} '${shouldRebuild}' '${reopen}'`,
-		].join(" ; "),
-	);
+	return [
+		whileUnzoomed(
+			[
+				resizeCommand(paneId, width),
+				// A restored column clears the latch so the next layout command can
+				// rebuild again; the latch only survives a rebuild that did not stick.
+				`if-shell -F -t ${paneId} '${inColumn}' 'set-option -wu -t ${windowId} ${SIDEBAR_REBUILD_OPTION}'`,
+				`if-shell -F -t ${paneId} '${shouldRebuild}' '${reopen}'`,
+			].join(" ; "),
+		),
+		// Runs after the resize/rebuild body and outside whileUnzoomed: a window
+		// left with only the sidebar may still be flagged zoomed.
+		exitWhenAloneCommand(paneId),
+	].join(" ; ");
 }
 
 function hookArgs(

@@ -22,11 +22,11 @@ import {
 } from "./sidebar-resize.ts";
 
 test("guard value is version:width with the width clamped to a positive integer", () => {
-	assert.equal(SIDEBAR_GUARD_VERSION, 4);
-	assert.equal(sidebarGuardValue(34), `4:34`);
-	assert.equal(sidebarGuardValue(34.9), "4:34");
-	assert.equal(sidebarGuardValue(0), "4:1");
-	assert.equal(sidebarGuardValue(-5), "4:1");
+	assert.equal(SIDEBAR_GUARD_VERSION, 5);
+	assert.equal(sidebarGuardValue(34), `5:34`);
+	assert.equal(sidebarGuardValue(34.9), "5:34");
+	assert.equal(sidebarGuardValue(0), "5:1");
+	assert.equal(sidebarGuardValue(-5), "5:1");
 });
 
 test("resize hook keeps the sidebar width and skips while a pane is zoomed", () => {
@@ -47,7 +47,7 @@ test("layout hook resizes, then re-opens a stacked sidebar as the full-height le
 		"-t",
 		"@3",
 		SIDEBAR_LAYOUT_HOOK,
-		"if-shell -F \"#{==:#{window_zoomed_flag},0}\" \"resize-pane -t %9 -x 34 ; if-shell -F -t %9 '#{&&:#{==:#{window_id},@3},#{&&:#{==:#{pane_height},#{window_height}},#{==:#{pane_left},0}}}' 'set-option -wu -t @3 @pi_sidebar_rebuild' ; if-shell -F -t %9 '#{&&:#{==:#{window_id},@3},#{&&:#{||:#{!=:#{pane_height},#{window_height}},#{!=:#{pane_left},0}},#{!=:#{@pi_sidebar_rebuild},1}}}' 'set-option -w -t @3 @pi_sidebar_rebuild 1 ; set-option -w -t @3 @pi_sidebar_moving 1 ; break-pane -d -s %9 -n pi-sidebar ; join-pane -hbfd -l 34 -s %9 -t @3 ; set-option -wu -t @3 @pi_sidebar_moving'\"",
+		"if-shell -F \"#{==:#{window_zoomed_flag},0}\" \"resize-pane -t %9 -x 34 ; if-shell -F -t %9 '#{&&:#{==:#{window_id},@3},#{&&:#{==:#{pane_height},#{window_height}},#{==:#{pane_left},0}}}' 'set-option -wu -t @3 @pi_sidebar_rebuild' ; if-shell -F -t %9 '#{&&:#{==:#{window_id},@3},#{&&:#{||:#{!=:#{pane_height},#{window_height}},#{!=:#{pane_left},0}},#{!=:#{@pi_sidebar_rebuild},1}}}' 'set-option -w -t @3 @pi_sidebar_rebuild 1 ; set-option -w -t @3 @pi_sidebar_moving 1 ; break-pane -d -s %9 -n pi-sidebar ; join-pane -hbfd -l 34 -s %9 -t @3 ; set-option -wu -t @3 @pi_sidebar_moving'\" ; if-shell -F '#{&&:#{==:#{window_panes},1},#{&&:#{==:#{@pi_sidebar},1},#{!=:#{@pi_sidebar_moving},1}}}' 'kill-pane -t %9'",
 	]);
 	assert.equal(SIDEBAR_MOVING_OPTION, "@pi_sidebar_moving");
 	assert.equal(SIDEBAR_REBUILD_OPTION, "@pi_sidebar_rebuild");
@@ -68,7 +68,7 @@ test("sync opt-out, guard marker and the combined guard command list", () => {
 		"-t",
 		"%9",
 		SIDEBAR_GUARD_OPTION,
-		"4:34",
+		"5:34",
 	]);
 	assert.deepEqual(sidebarGuardCommands("@3", "%9", 34), [
 		sidebarSyncOffArgs("%9"),
@@ -271,6 +271,53 @@ test(
 			sync.split(/\r?\n/).some((line) => line === `${server.sidebar}\t0`),
 			`sidebar pane is synchronized:\n${sync}`,
 		);
+	},
+);
+
+async function waitFor(
+	predicate: () => boolean,
+	timeoutMs = 3000,
+): Promise<boolean> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (predicate()) return true;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	return predicate();
+}
+
+test(
+	"real tmux: the sidebar exits when it is the last pane left in its window",
+	{
+		skip: e2eEnabled
+			? false
+			: "set PI_STATUS_E2E_TMUX=1 to run the private tmux server e2e (spawns the real tmux binary)",
+		timeout: 30000,
+	},
+	async (t) => {
+		if (!tmuxBinaryAvailable()) {
+			t.skip("tmux binary not available");
+			return;
+		}
+		const server = startTempTmux(t);
+		const panes = (): string[] =>
+			server.tmux(["list-panes", "-t", server.window, "-F", "#{pane_id}"])
+				.stdout.split(/\r?\n/)
+				.map((line) => line.trim())
+				.filter((line) => line.length > 0);
+		const mains = panes().filter((pane) => pane !== server.sidebar);
+		assert.equal(mains.length, 2, `unexpected panes: ${panes().join(",")}`);
+
+		// Closing one of two main panes leaves two panes: the sidebar stays.
+		assert.equal(server.tmux(["kill-pane", "-t", mains[0] ?? ""]).status, 0);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.deepEqual(panes().sort(), [server.sidebar, mains[1] ?? ""].sort());
+
+		// Closing the last main pane leaves the sidebar alone: it exits and the
+		// window closes (the private server goes away with its last window).
+		assert.equal(server.tmux(["kill-pane", "-t", mains[1] ?? ""]).status, 0);
+		const exited = await waitFor(() => panes().length === 0);
+		assert.equal(exited, true, `sidebar pane survived as the last pane: ${panes().join(",")}`);
 	},
 );
 
