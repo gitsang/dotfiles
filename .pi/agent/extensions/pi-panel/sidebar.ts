@@ -199,14 +199,25 @@ function agentId(record: ProcessStatusRecord): string {
 	return sessionId.length > 0 ? sessionId : String(record.pid);
 }
 
+function cardSortTime(record: ProcessStatusRecord): number {
+	if (typeof record.lastDoneAt === "number" && Number.isFinite(record.lastDoneAt)) {
+		return record.lastDoneAt;
+	}
+	// Legacy records written before `lastDoneAt` existed: a running card's
+	// updatedAt moves on every publish, so never use it to order `gen` cards.
+	return record.state === "gen" ? 0 : record.updatedAt;
+}
+
 function compareCardsByUpdatedAt(a: ProcessStatusRecord, b: ProcessStatusRecord): number {
 	// `lastDoneAt` stays fixed while an agent is generating (its updatedAt keeps
 	// moving), so ordering is by the last completed turn and cards do not churn.
-	const aTime = a.lastDoneAt ?? a.updatedAt;
-	const bTime = b.lastDoneAt ?? b.updatedAt;
-	const byTime = bTime - aTime;
+	const byTime = cardSortTime(b) - cardSortTime(a);
 	if (byTime !== 0) return byTime;
-	return compareAgents(a, b);
+	// Stable tie-break: state priority, then pid (never updatedAt, which would
+	// reintroduce running-order churn).
+	const priority = STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state];
+	if (priority !== 0) return priority;
+	return a.pid - b.pid;
 }
 
 function compareAgents(a: ProcessStatusRecord, b: ProcessStatusRecord): number {

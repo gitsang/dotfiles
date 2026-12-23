@@ -1729,8 +1729,8 @@ const MOORE_DETACHED = makeWorktree({ root: "/home/sang/moore__worktrees/cleanup
 
 test("main repo and linked worktrees render as flat time-ordered cards without a ▌ header", () => {
 	const records = [
-		tagged(makeRecord({ pid: 11, sessionId: "main-1", state: "gen", updatedAt: NOW - 3000, title: "Main work", tmux: TMUX, worktree: MOORE_MAIN }), "main"),
-		tagged(makeRecord({ pid: 12, sessionId: "linked-1", state: "gen", updatedAt: NOW - 2000, title: "Linked work", tmux: TMUX_102, worktree: MOORE_LINKED }), "auth-flow"),
+		tagged(makeRecord({ pid: 11, sessionId: "main-1", state: "gen", updatedAt: NOW - 3000, lastDoneAt: NOW - 3000, title: "Main work", tmux: TMUX, worktree: MOORE_MAIN }), "main"),
+		tagged(makeRecord({ pid: 12, sessionId: "linked-1", state: "gen", updatedAt: NOW - 2000, lastDoneAt: NOW - 2000, title: "Linked work", tmux: TMUX_102, worktree: MOORE_LINKED }), "auth-flow"),
 		tagged(makeRecord({ pid: 13, sessionId: "no-branch", state: "idle", updatedAt: NOW - 1000, title: "Detached", tmux: TMUX_P9, worktree: MOORE_DETACHED }), "cleanup"),
 	];
 	const result = renderSidebarLines(records, { now: NOW });
@@ -1770,6 +1770,23 @@ test("cards sort by lastDoneAt so running heartbeats do not change order", () =>
 	);
 });
 
+test("legacy gen cards without lastDoneAt stay below done cards and do not churn", () => {
+	const done = tagged(makeRecord({ pid: 1, sessionId: "done", state: "done", updatedAt: NOW - 5000 }), "done");
+	const runA = tagged(makeRecord({ pid: 2, sessionId: "run-a", state: "gen", updatedAt: NOW - 1000 }), "run-a");
+	const runB = tagged(makeRecord({ pid: 3, sessionId: "run-b", state: "gen", updatedAt: NOW - 2000 }), "run-b");
+	assert.deepEqual(
+		cardContents(renderSidebarLines([done, runA, runB], { now: NOW }).lines).map((card) => card[1]),
+		["done", "run-a", "run-b"],
+	);
+	// A later heartbeat bumps runB's updatedAt past runA; order stays by pid tie-break.
+	const runBLater = { ...runB, updatedAt: NOW + 5000 };
+	const runALater = { ...runA, updatedAt: NOW + 9000 };
+	assert.deepEqual(
+		cardContents(renderSidebarLines([done, runALater, runBLater], { now: NOW }).lines).map((card) => card[1]),
+		["done", "run-a", "run-b"],
+	);
+});
+
 test("updatedAt desc outranks label, state, and project grouping", () => {
 	const records = [
 		tagged(
@@ -1778,6 +1795,7 @@ test("updatedAt desc outranks label, state, and project grouping", () => {
 				sessionId: "beta",
 				state: "gen",
 				updatedAt: NOW - 1000,
+				lastDoneAt: NOW - 1000,
 				title: "gen-beta",
 				worktree: makeWorktree({ root: "/home/sang/moore__worktrees/beta", name: "beta", branch: undefined }),
 			}),
@@ -1804,10 +1822,10 @@ test("updatedAt desc outranks label, state, and project grouping", () => {
 test("equal updatedAt falls through to state priority then pid asc", () => {
 	const w = (dir: string): WorktreeInfo => makeWorktree({ root: `/home/sang/moore__worktrees/${dir}`, name: dir, branch: "feat/x" });
 	const records = [
-		tagged(makeRecord({ pid: 21, sessionId: "i21", state: "idle", updatedAt: NOW - 1000, worktree: w("c") }), "i21"),
-		tagged(makeRecord({ pid: 23, sessionId: "g23", state: "gen", updatedAt: NOW - 5000, worktree: w("b") }), "g23"),
-		tagged(makeRecord({ pid: 24, sessionId: "g24", state: "gen", updatedAt: NOW - 1000, worktree: w("d") }), "g24"),
-		tagged(makeRecord({ pid: 22, sessionId: "g22", state: "gen", updatedAt: NOW - 5000, worktree: w("a") }), "g22"),
+		tagged(makeRecord({ pid: 21, sessionId: "i21", state: "idle", updatedAt: NOW - 1000, lastDoneAt: NOW - 1000, worktree: w("c") }), "i21"),
+		tagged(makeRecord({ pid: 23, sessionId: "g23", state: "gen", updatedAt: NOW - 5000, lastDoneAt: NOW - 5000, worktree: w("b") }), "g23"),
+		tagged(makeRecord({ pid: 24, sessionId: "g24", state: "gen", updatedAt: NOW - 1000, lastDoneAt: NOW - 1000, worktree: w("d") }), "g24"),
+		tagged(makeRecord({ pid: 22, sessionId: "g22", state: "gen", updatedAt: NOW - 5000, lastDoneAt: NOW - 5000, worktree: w("a") }), "g22"),
 	];
 	assert.deepEqual(
 		cardContents(renderSidebarLines(records, { now: NOW }).lines).map((card) => card[1]),
@@ -1817,12 +1835,12 @@ test("equal updatedAt falls through to state priority then pid asc", () => {
 
 test("updatedAt desc primary, then state priority, then pid asc", () => {
 	const records = [
-		tagged(makeRecord({ pid: 30, sessionId: "idle30", state: "idle", updatedAt: NOW - 1000 }), "idle30"),
-		tagged(makeRecord({ pid: 20, sessionId: "done20", state: "done", updatedAt: NOW - 1000 }), "done20"),
-		tagged(makeRecord({ pid: 12, sessionId: "gen12", state: "gen", updatedAt: NOW - 5000 }), "gen12"),
-		tagged(makeRecord({ pid: 11, sessionId: "gen11", state: "gen", updatedAt: NOW - 5000 }), "gen11"),
-		tagged(makeRecord({ pid: 13, sessionId: "gen13", state: "gen", updatedAt: NOW - 5000 }), "gen13"),
-		tagged(makeRecord({ pid: 14, sessionId: "gen14", state: "gen", updatedAt: NOW - 1000 }), "gen14"),
+		tagged(makeRecord({ pid: 30, sessionId: "idle30", state: "idle", updatedAt: NOW - 1000, lastDoneAt: NOW - 1000 }), "idle30"),
+		tagged(makeRecord({ pid: 20, sessionId: "done20", state: "done", updatedAt: NOW - 1000, lastDoneAt: NOW - 1000 }), "done20"),
+		tagged(makeRecord({ pid: 12, sessionId: "gen12", state: "gen", updatedAt: NOW - 5000, lastDoneAt: NOW - 5000 }), "gen12"),
+		tagged(makeRecord({ pid: 11, sessionId: "gen11", state: "gen", updatedAt: NOW - 5000, lastDoneAt: NOW - 5000 }), "gen11"),
+		tagged(makeRecord({ pid: 13, sessionId: "gen13", state: "gen", updatedAt: NOW - 5000, lastDoneAt: NOW - 5000 }), "gen13"),
+		tagged(makeRecord({ pid: 14, sessionId: "gen14", state: "gen", updatedAt: NOW - 1000, lastDoneAt: NOW - 1000 }), "gen14"),
 	];
 	assert.deepEqual(
 		cardContents(renderSidebarLines(records, { now: NOW }).lines).map((card) => card[1]),
@@ -2890,25 +2908,25 @@ test("agents lists one ref per rendered card in render order", () => {
 	const records = logicalFixture();
 	const full = renderSidebarLogicalFrame(records, { now: NOW, width: 44, color: true });
 	assert.deepEqual(full.agents, [
-		{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
 		{ agentId: "agent-b", paneId: TMUX_P9.paneId, windowId: TMUX_P9.windowId, serverId: TMUX_P9.serverId },
 		{ agentId: "agent-c", paneId: TMUX_OTHER_SERVER.paneId, windowId: TMUX_OTHER_SERVER.windowId, serverId: TMUX_OTHER_SERVER.serverId },
 		{ agentId: "agent-e" },
+		{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
 	]);
 	// refs follow the same filters as the rows
 	assert.deepEqual(
 		renderSidebarLogicalFrame(records, { now: NOW, width: 44, serverId: TMUX.serverId }).agents,
 		[
-			{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
 			{ agentId: "agent-b", paneId: TMUX_P9.paneId, windowId: TMUX_P9.windowId, serverId: TMUX_P9.serverId },
+			{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
 		],
 	);
 	// TMUX and TMUX_P9 share window @3: both cards render, the tmux-less record is dropped
 	assert.deepEqual(
 		renderSidebarLogicalFrame(records, { now: NOW, width: 44, allSessions: false, currentWindowId: "@3" }).agents,
 		[
-			{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
 			{ agentId: "agent-b", paneId: TMUX_P9.paneId, windowId: TMUX_P9.windowId, serverId: TMUX_P9.serverId },
+			{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
 		],
 	);
 	assert.deepEqual(renderSidebarLogicalFrame([], { now: NOW }).agents, []);
