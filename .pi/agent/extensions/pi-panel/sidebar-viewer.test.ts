@@ -445,6 +445,39 @@ test("viewer paints the focused variant for the focused agent's rows only", { ti
 	}
 });
 
+test("viewer highlights the header row when the sidebar pane itself is focused", { timeout: 10000 }, async () => {
+	const daemon = await startDaemon();
+	let h: ViewerHarness | null = null;
+	try {
+		h = startViewer({ socketPath: daemon.path, rows: 4, width: 40 });
+		await waitFor(() => daemon.hellos.length === 1);
+		const rows: SidebarLogicalRow[] = [
+			{ text: "Pi agents · 1", focused: "HEADER-FOCUSED" },
+			{ text: "" },
+			{ text: "plain-card", focused: "foc-card", agentId: "agA" },
+		];
+		const agents: SidebarAgentRef[] = [{ agentId: "agA", paneId: "%5", windowId: "@1" }];
+		// active pane is the viewer's own pane (%2): header focused, card plain
+		daemon.send(frameOf({ rows, agents, activePaneByWindow: { "@1": "%2" } }));
+		await waitFor(() => h!.out.text().includes("HEADER-FOCUSED"), 2000, "header focus paint");
+		const first = h.out.text();
+		assert.ok(first.includes("\x1b[1;1HHEADER-FOCUSED\x1b[0m\x1b[K"));
+		assert.ok(first.includes("\x1b[3;1Hplain-card\x1b[0m\x1b[K"));
+		assert.equal(first.includes("foc-card"), false);
+		// active pane moves to the agent: header plain, card focused
+		const beforeSecond = h.out.text().length;
+		daemon.send(frameOf({ seq: 2, rows, agents, activePaneByWindow: { "@1": "%5" } }));
+		await waitFor(() => h!.out.text().slice(beforeSecond).includes("foc-card"));
+		const second = h.out.text().slice(beforeSecond);
+		assert.ok(second.includes("\x1b[1;1HPi agents · 1\x1b[0m\x1b[K"));
+		assert.ok(second.includes("\x1b[3;1Hfoc-card\x1b[0m\x1b[K"));
+		assert.equal(await stopViewer(h), 0);
+	} finally {
+		if (h !== null) await stopViewer(h).catch(() => 0);
+		await daemon.close();
+	}
+});
+
 test("viewer scrolls locally and routes clicks to the daemon", { timeout: 10000 }, async () => {
 	const daemon = await startDaemon();
 	let h: ViewerHarness | null = null;

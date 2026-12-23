@@ -173,8 +173,11 @@ export async function runDaemonViewer(ctx: DaemonViewerContext): Promise<number>
 		if (scrollOffset < 0) scrollOffset = 0;
 		const activePane =
 			ctx.hostWindowId !== undefined ? frame.activePaneByWindow[ctx.hostWindowId] : undefined;
+		const selfPaneId = ctx.selfPaneId ?? ctx.env.TMUX_PANE;
+		const sidebarFocused =
+			activePane !== undefined && selfPaneId !== undefined && activePane === selfPaneId;
 		const focusAgentId =
-			activePane === undefined
+			activePane === undefined || sidebarFocused
 				? undefined
 				: frame.agents.find(
 						(agent) => agent.paneId !== undefined && agent.paneId === activePane,
@@ -184,11 +187,11 @@ export async function runDaemonViewer(ctx: DaemonViewerContext): Promise<number>
 		for (let index = scrollOffset; index < end; index += 1) {
 			const row = frame.rows[index];
 			if (row === undefined) continue;
+			const upperRowFocused = row.agentId === undefined && sidebarFocused;
 			const line =
 				ctx.color &&
-				row.agentId !== undefined &&
-				row.agentId === focusAgentId &&
-				row.focused !== undefined
+				row.focused !== undefined &&
+				((row.agentId !== undefined && row.agentId === focusAgentId) || upperRowFocused)
 					? row.focused
 					: row.text;
 			lines.push(line);

@@ -695,6 +695,15 @@ func (p *painter) focusAgentID() string {
 	return ""
 }
 
+// sidebarFocused reports whether this painter's own pane is the active pane of
+// its tmux window (the sidebar panel itself has focus).
+func (p *painter) sidebarFocused() bool {
+	if p.frame == nil || p.opts.window == "" || p.paneID == "" {
+		return false
+	}
+	return p.frame.ActivePaneByWindow[p.opts.window] == p.paneID
+}
+
 // visibleLines renders the current viewport: local scroll slicing, focus variant
 // selection and (when stale) the dim stale marker on the last visible row.
 func (p *painter) visibleLines() []string {
@@ -716,12 +725,19 @@ func (p *painter) visibleLines() []string {
 		count = 0
 	}
 	focusID := p.focusAgentID()
+	sidebarFocused := p.sidebarFocused()
 	lines := make([]string, 0, count)
 	for i := scroll; i < scroll+count; i++ {
 		row := rows[i]
 		text := row.Text
-		if focusID != "" && row.AgentID == focusID && row.Focused != "" {
-			text = row.Focused
+		if row.Focused != "" {
+			if row.AgentID != "" {
+				if focusID != "" && row.AgentID == focusID {
+					text = row.Focused
+				}
+			} else if sidebarFocused {
+				text = row.Focused
+			}
 		}
 		lines = append(lines, text)
 	}

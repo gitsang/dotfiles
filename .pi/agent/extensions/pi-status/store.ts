@@ -78,6 +78,8 @@ export interface ProcessStatusRecord {
 	sessionId: string;
 	state: State;
 	updatedAt: number;
+	/** last time this process entered the `done` state (stable while gen/idle updates arrive) */
+	lastDoneAt?: number;
 	tmux?: TmuxLocation;
 	cwd?: string;
 	title?: string;
@@ -225,6 +227,7 @@ export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 		!isState(record.state) ||
 		typeof record.updatedAt !== "number" ||
 		!Number.isFinite(record.updatedAt) ||
+		(record.lastDoneAt !== undefined && !isFiniteNumber(record.lastDoneAt)) ||
 		(record.tmux !== undefined && !isTmuxLocation(record.tmux)) ||
 		(record.cwd !== undefined && typeof record.cwd !== "string") ||
 		(record.title !== undefined && typeof record.title !== "string") ||
@@ -258,15 +261,21 @@ export class StatusStore {
 	}
 
 	publish(status: PublishedStatus): ProcessStatusRecord {
+		const previous = this.readOwnRecord(this.recordPath(this.pid));
 		// An explicit card wins; otherwise preserve the valid one already on disk
 		// for this pid (nullish `card` falls back the same way as undefined).
-		const card = status.card ?? this.readOwnRecord(this.recordPath(this.pid))?.card;
+		const card = status.card ?? previous?.card;
+		const updatedAt = Date.now();
+		// `done` transitions stamp lastDoneAt; gen/idle heartbeats keep the previous
+		// stamp (or seed it on first publish) so card ordering stays stable while running.
+		const lastDoneAt = status.state === "done" ? updatedAt : previous?.lastDoneAt ?? updatedAt;
 		const record: ProcessStatusRecord = {
 			version: RECORD_VERSION,
 			pid: this.pid,
 			sessionId: status.sessionId,
 			state: status.state,
-			updatedAt: Date.now(),
+			updatedAt,
+			lastDoneAt,
 			...(status.tmux ? { tmux: status.tmux } : {}),
 			...(status.cwd !== undefined ? { cwd: status.cwd } : {}),
 			...(status.title !== undefined ? { title: status.title } : {}),

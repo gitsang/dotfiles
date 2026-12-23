@@ -1643,6 +1643,7 @@ test("watch --once --rows clips the frame to the viewport and never queries pane
 			pid: process.pid,
 			sessionId: "vp-a",
 			state: "idle",
+			updatedAt: 2000,
 			cwd: "/work/proj",
 			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%5" },
 			card: { width: 30, lines: ["row-A0", "row-A1"] },
@@ -1651,6 +1652,7 @@ test("watch --once --rows clips the frame to the viewport and never queries pane
 			pid: process.ppid,
 			sessionId: "vp-b",
 			state: "idle",
+			updatedAt: 1000,
 			cwd: "/work/proj",
 			tmux: { serverId: TMUX_SERVER, windowId: "@3", paneId: "%9" },
 			card: { width: 30, lines: ["row-B0", "row-B1"] },
@@ -1809,7 +1811,7 @@ test("watch loop color defaults on for TTY-like stdout and --no-color wins", { t
 				assert.equal(await promise, 0);
 				const body = frameBodies(out.text())[0] ?? "";
 				if (scenario.colored) {
-					assert.match(body, /\x1b\[1;38;2;122;162;247m/);
+					assert.match(body, /\x1b\[38;2;86;95;137m/);
 				} else {
 					const rows = frameRows(body);
 					assert.ok(rows.length > 0);
@@ -1949,15 +1951,15 @@ test("watch loop click jumps to the hit window then pane in order", { timeout: 5
 		{ env: { TMUX: TMUX_ENV, TMUX_PANE: "%2" }, responder: watchResponder({ width: "80" }) },
 		async (harness) => {
 			const body = frameBodies(harness.out.text())[0] ?? "";
-			assert.match(body, /▌ proj/);
 			assert.match(body, /click target/);
-			harness.stdin.emit("\x1b[<0;5;3M"); // y=3 → row 2: project header hit
+			assert.ok(!body.includes("▌ proj"));
+			harness.stdin.emit("\x1b[<0;5;3M"); // y=3 → row 2: card top border
 			assert.deepEqual(harness.selectCalls(), [
 				["select-window", "-t", "@7"],
 				["select-pane", "-t", "%5"],
 			]);
-			harness.stdin.emit("\x1b[<0;5;4M"); // y=4 → row 3: agent header hit
-			harness.stdin.emit("\x1b[<0;5;5M"); // y=5 → row 4: agent detail hit
+			harness.stdin.emit("\x1b[<0;5;4M"); // y=4 → row 3: card content
+			harness.stdin.emit("\x1b[<0;5;5M"); // y=5 → row 4: card bottom border
 			assert.deepEqual(harness.selectCalls(), [
 				["select-window", "-t", "@7"],
 				["select-pane", "-t", "%5"],
@@ -2055,8 +2057,8 @@ test("watch loop click on subagent rows jumps to the parent agent pane", { timeo
 		],
 	});
 	await withClickLoop(record, { env: { TMUX: TMUX_ENV } }, async (harness) => {
-		harness.stdin.emit("\x1b[<0;5;6M"); // y=6 → row 5: card detail line
-		harness.stdin.emit("\x1b[<0;5;7M"); // y=7 → row 6: card border line
+		harness.stdin.emit("\x1b[<0;5;4M"); // y=4 → row 3: card detail line
+		harness.stdin.emit("\x1b[<0;5;5M"); // y=5 → row 4: separator border line
 		assert.deepEqual(harness.selectCalls(), [
 			["select-window", "-t", "@7"],
 			["select-pane", "-t", "%5"],
@@ -2275,6 +2277,7 @@ test("watch loop clips to the pane height, scrolls with the wheel, and keeps cli
 			pid: process.pid,
 			sessionId: "scroll-a",
 			state: "idle",
+			updatedAt: 2000,
 			cwd: "/work/proj",
 			worktree: { root: "/work/proj", name: "a", branch: "a", linked: false },
 			tmux: { serverId: TMUX_SERVER, windowId: "@7", paneId: "%5" },
@@ -2284,6 +2287,7 @@ test("watch loop clips to the pane height, scrolls with the wheel, and keeps cli
 			pid: process.ppid,
 			sessionId: "scroll-b",
 			state: "idle",
+			updatedAt: 1000,
 			cwd: "/work/proj",
 			worktree: { root: "/work/proj", name: "b", branch: "b", linked: false },
 			tmux: { serverId: TMUX_SERVER, windowId: "@7", paneId: "%9" },
@@ -2310,19 +2314,19 @@ test("watch loop clips to the pane height, scrolls with the wheel, and keeps cli
 			assert.deepEqual(latestFrame(out), [
 				"Pi agents · 2",
 				"",
-				"▌ proj",
 				cardFrame("top", 80),
 				cardRow("ROW-A0", 80),
+				cardRow("ROW-A1", 80),
 			]);
 			step("\x1b[<65;5;3M"); // wheel down: +3 rows
 			assert.deepEqual(latestFrame(out), [
-				cardFrame("top", 80),
 				cardRow("ROW-A0", 80),
 				cardRow("ROW-A1", 80),
 				cardFrame("bottom", 80),
 				cardFrame("top", 80),
+				cardRow("ROW-B0", 80),
 			]);
-			step("\x1b[<65;5;3M"); // wheel down again: clamps to maxScrollOffset 6 (11 rows - 5)
+			step("\x1b[<65;5;3M"); // wheel down again: clamps to maxScrollOffset 5 (10 rows - 5)
 			assert.deepEqual(latestFrame(out), [
 				cardFrame("bottom", 80),
 				cardFrame("top", 80),
@@ -2491,7 +2495,7 @@ test("watch loop re-resolves the pane height on SIGWINCH", { timeout: 5000 }, as
 			assert.equal(latestFrame(out).length, 3);
 			height = "7";
 			process.emit("SIGWINCH");
-			await waitFor(() => latestFrame(out).length === 7);
+			await waitFor(() => latestFrame(out).length === 6);
 			assert.ok(fake.calls.some((call) => call[4] === "#{pane_height}"));
 			process.emit("SIGINT");
 			assert.equal(await promise, 0);
@@ -2528,7 +2532,7 @@ test("watch loop toggle click collapses and expands subagents without jumping", 
 			assert.ok(toggleRow > 0);
 			assert.ok((first[toggleRow] ?? "").includes("▾"));
 			assert.ok((first[toggleRow + 1] ?? "").includes("look around"));
-			assert.equal(first.length, 10);
+			assert.equal(first.length, 9);
 
 			harness.stdin.emit(`\x1b[<0;5;${toggleRow + 1}M`);
 			await waitFor(() => (latestFrame(harness.out)[toggleRow] ?? "").includes("▸"));

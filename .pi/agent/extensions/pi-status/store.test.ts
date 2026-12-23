@@ -192,7 +192,7 @@ test("omits optional fields that are undefined", () => {
 		const raw = JSON.parse(readFileSync(join(directory, "811.json"), "utf8")) as Record<string, unknown>;
 		assert.deepEqual(
 			Object.keys(raw).sort(),
-			["pid", "sessionId", "state", "updatedAt", "version"],
+			["lastDoneAt", "pid", "sessionId", "state", "updatedAt", "version"],
 		);
 		for (const key of ["cwd", "title", "worktree", "subagents", "tmux", "card"]) {
 			assert.equal(Object.hasOwn(raw, key), false, `unexpected key ${key}`);
@@ -795,6 +795,36 @@ test("publish preserves card when updatedAt advances", async () => {
 		assert.ok(record);
 		assert.equal(record.updatedAt, second.updatedAt);
 		assert.deepEqual(record.card, card);
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("lastDoneAt is stamped on done and preserved across gen/idle publishes", async () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 839, (pid) => pid === 839);
+	try {
+		const first = store.publish({ sessionId: "s-839", state: "gen" });
+		assert.ok(typeof first.lastDoneAt === "number" && Number.isFinite(first.lastDoneAt));
+		const seeded = first.lastDoneAt;
+
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const running = store.publish({ sessionId: "s-839", state: "gen" });
+		assert.ok(running.updatedAt > first.updatedAt);
+		assert.equal(running.lastDoneAt, seeded, "gen heartbeat must not move lastDoneAt");
+
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const done = store.publish({ sessionId: "s-839", state: "done" });
+		assert.ok(done.updatedAt > running.updatedAt);
+		assert.ok((done.lastDoneAt ?? 0) >= done.updatedAt, "done stamps lastDoneAt");
+		const doneAt = done.lastDoneAt;
+
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const idle = store.publish({ sessionId: "s-839", state: "idle" });
+		assert.equal(idle.lastDoneAt, doneAt, "idle after done keeps lastDoneAt");
+		const record = store.get(839);
+		assert.equal(record?.lastDoneAt, doneAt);
 	} finally {
 		store.close();
 		rmSync(directory, { recursive: true, force: true });

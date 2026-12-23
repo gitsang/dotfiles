@@ -435,7 +435,7 @@ test("session-scoped and all-sessions clients get identical rows; activePaneByWi
 		assert.deepEqual(frameScoped.rows, frameAll.rows);
 		assert.deepEqual(frameScoped.hits, frameAll.hits);
 		assert.deepEqual(frameScoped.agents, frameAll.agents);
-		assert.deepEqual(frameAll.agents.map((agent) => agent.paneId), ["%1", "%3"]);
+		assert.deepEqual(frameAll.agents.map((agent) => agent.paneId), ["%3", "%1"]);
 		assert.equal(frameAll.rows.length, frameAll.totalRows);
 		assert.deepEqual(frameAll.activePaneByWindow, { "@1": "%1", "@2": "%3", "@3": "%4" });
 		assert.deepEqual(frameScoped.activePaneByWindow, frameAll.activePaneByWindow);

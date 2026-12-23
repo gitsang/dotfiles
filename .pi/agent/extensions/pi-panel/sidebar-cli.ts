@@ -1335,6 +1335,7 @@ async function runWatch(
 			...(scrollOffset > 0 ? { scrollOffset } : {}),
 			...(serverId !== undefined ? { serverId } : {}),
 			...(hostPaneId !== undefined ? { hostPaneId } : {}),
+			...(env.TMUX_PANE !== undefined ? { selfPaneId: env.TMUX_PANE } : {}),
 			collapsed,
 		});
 		return {

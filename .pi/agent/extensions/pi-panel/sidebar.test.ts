@@ -440,7 +440,6 @@ test("golden plain card renders statusline lines inside a bordered card", () => 
 	assert.deepEqual(result.lines, [
 		"Pi agents · 1 · 1 running",
 		"",
-		"▌ moore",
 		frame("top", 44),
 		cardContent(STATUS_LINES[0], 44),
 		cardContent(STATUS_LINES[1], 44),
@@ -450,15 +449,15 @@ test("golden plain card renders statusline lines inside a bordered card", () => 
 	for (const line of result.lines) {
 		assert.ok(cellWidth(line) <= 44, `line too wide: ${JSON.stringify(line)}`);
 	}
-	for (let row = 3; row <= 7; row += 1) {
+	for (let row = 2; row <= 6; row += 1) {
 		assert.equal(cellWidth(result.lines[row]), 44, `card row ${row} must be exactly W`);
 	}
-	assert.ok(result.lines[4].startsWith("│ "));
-	assert.ok(result.lines[4].endsWith(" │"));
+	assert.ok(result.lines[3].startsWith("│ "));
+	assert.ok(result.lines[3].endsWith(" │"));
 	assert.ok(!result.lines.join("\n").includes("\x1b"));
 });
 
-test("golden plain hits cover project header and every card row", () => {
+test("golden plain hits cover every card row", () => {
 	const result = renderSidebarLines([statuslineRecord()], { now: NOW, width: 44 });
 	assert.deepEqual(result.hits, [
 		hit(2, "jump", "sess-a-1234567", TMUX),
@@ -466,7 +465,6 @@ test("golden plain hits cover project header and every card row", () => {
 		hit(4, "jump", "sess-a-1234567", TMUX),
 		hit(5, "jump", "sess-a-1234567", TMUX),
 		hit(6, "jump", "sess-a-1234567", TMUX),
-		hit(7, "jump", "sess-a-1234567", TMUX),
 	]);
 });
 
@@ -545,7 +543,6 @@ test("placeholder card golden is colored comment gray only when color is true", 
 	assert.deepEqual(colored, [
 		"Pi agents · 1",
 		"",
-		`${PROJECT}▌ moore${RESET}`,
 		`${COMMENT}${frame("top", 44)}${RESET}`,
 		cardContent(`${COMMENT}statusline pending…${RESET}`, 44),
 		`${COMMENT}${frame("bottom", 44)}${RESET}`,
@@ -564,15 +561,15 @@ test("placeholder is padded/clipped like a statusline line", () => {
 	];
 	for (const [width, line] of expected) {
 		const plain = single(record, { width });
-		assert.equal(plain[4], line, `width ${width}`);
-		assert.equal(cellWidth(plain[4]), width, `width ${width}`);
+		assert.equal(plain[3], line, `width ${width}`);
+		assert.equal(cellWidth(plain[3]), width, `width ${width}`);
 		for (const candidate of plain) {
 			const end = cardLineEnd(stripAnsi(candidate));
 			if (end !== undefined) assert.equal(cellWidth(candidate), width, `card row width ${width}`);
 		}
 		const colored = single(record, { width, color: true });
-		assert.equal(stripAnsi(colored[4]), line, `colored width ${width}`);
-		assert.equal(cellWidth(colored[4]), width, `colored width ${width}`);
+		assert.equal(stripAnsi(colored[3]), line, `colored width ${width}`);
+		assert.equal(cellWidth(colored[3]), width, `colored width ${width}`);
 	}
 });
 
@@ -585,13 +582,12 @@ test("placeholder row carries a jump hit and the focus background", () => {
 		hit(2, "jump", "placeholder-focus", TMUX),
 		hit(3, "jump", "placeholder-focus", TMUX),
 		hit(4, "jump", "placeholder-focus", TMUX),
-		hit(5, "jump", "placeholder-focus", TMUX),
 	]);
-	assert.equal(focused.lines[4], focusWrap(unfocused.lines[4]));
-	assert.ok(focused.lines[4].includes(BG));
-	assert.ok(focused.lines[4].includes(`${COMMENT}statusline pending…${RESET}${BG}`));
-	assertFocusedLine(focused.lines[4]);
-	assert.equal(cellWidth(focused.lines[4]), 44);
+	assert.equal(focused.lines[3], focusWrap(unfocused.lines[3]));
+	assert.ok(focused.lines[3].includes(BG));
+	assert.ok(focused.lines[3].includes(`${COMMENT}statusline pending…${RESET}${BG}`));
+	assertFocusedLine(focused.lines[3]);
+	assert.equal(cellWidth(focused.lines[3]), 44);
 });
 
 test("non-empty statusline.lines of blank lines render those lines, not the placeholder", () => {
@@ -639,7 +635,7 @@ test("no v2-style content is ever emitted for any record shape", () => {
 	for (const record of shapes) {
 		for (const color of [false, true]) {
 			const result = renderSidebarLines([record], { now: NOW, width: 80, color });
-			assert.equal(result.lines.length, 6, "card is exactly one content row plus header/blank/project");
+			assert.equal(result.lines.length, 5, "card is exactly one content row plus header/blank");
 			for (const line of result.lines) {
 				const plain = stripAnsi(line);
 				assert.ok(!/\btoken\b/.test(plain), `token leak: ${JSON.stringify(plain)}`);
@@ -665,14 +661,13 @@ test("golden colored statusline card preserves statusline ANSI and colors chrome
 	assert.deepEqual(result.lines, [
 		"Pi agents · 1",
 		"",
-		`${PROJECT}▌ moore${RESET}`,
 		`${COMMENT}${frame("top", 44)}${RESET}`,
 		cardContent(`${GEN}  o11y${RESET}`, 44),
 		cardContent(`${LABEL}~/container/aigw${RESET} plain`, 44),
 		`${COMMENT}${frame("bottom", 44)}${RESET}`,
 	]);
-	assert.ok(result.lines[4].includes(`${GEN}  o11y${RESET}`));
-	assert.ok(result.lines[5].includes(`${LABEL}~/container/aigw${RESET} plain`));
+	assert.ok(result.lines[3].includes(`${GEN}  o11y${RESET}`));
+	assert.ok(result.lines[4].includes(`${LABEL}~/container/aigw${RESET} plain`));
 	for (const line of result.lines) {
 		assert.ok(!stripAnsi(line).includes("\x1b"), `dangling escape in ${JSON.stringify(line)}`);
 		assert.ok(cellWidth(line) <= 44);
@@ -709,7 +704,6 @@ test("golden plain placeholder card renders exactly one content line", () => {
 	assert.deepEqual(result.lines, [
 		"Pi agents · 1 · 1 running",
 		"",
-		"▌ repo",
 		frame("top"),
 		cardContent("statusline pending…"),
 		frame("bottom"),
@@ -721,14 +715,13 @@ test("golden colored placeholder card uses comment gray for the placeholder", ()
 	assert.deepEqual(result.lines, [
 		"Pi agents · 1 · 1 running",
 		"",
-		`${PROJECT}▌ repo${RESET}`,
 		`${COMMENT}${frame("top")}${RESET}`,
 		cardContent(`${COMMENT}statusline pending…${RESET}`),
 		`${COMMENT}${frame("bottom")}${RESET}`,
 	]);
 });
 
-test("agent label precedence is branch -> worktree name -> project name -> -", () => {
+test("cards are ordered by updatedAt desc (newest first) and render no project header", () => {
 	const root = "/w/r";
 	const records = [
 		makeRecord({ pid: 1, sessionId: "a", updatedAt: NOW - 1000, worktree: makeWorktree({ root, name: "wt-name", branch: "br" }) }),
@@ -737,11 +730,11 @@ test("agent label precedence is branch -> worktree name -> project name -> -", (
 		makeRecord({ pid: 4, sessionId: "d", updatedAt: NOW - 4000, worktree: makeWorktree({ root, name: "", branch: undefined }) }),
 	];
 	const result = renderSidebarLines(records, { now: NOW });
-	// labels: a=br, b=wt-name, c=cwd-proj, d="-"
 	const order = result.hits
 		.map((entry) => entry.agentId)
 		.filter((id, index, all) => index === 0 || all[index - 1] !== id);
-	assert.deepEqual(order, ["d", "a", "c", "b"]);
+	assert.deepEqual(order, ["a", "b", "c", "d"]);
+	assert.ok(!result.lines.some((line) => stripAnsi(line).startsWith("▌")));
 	for (const card of cardContents(result.lines)) {
 		assert.deepEqual(card, ["<border>", "statusline pending…", "<border>"]);
 	}
@@ -756,7 +749,6 @@ test("golden plain expanded subagent section", () => {
 	assert.deepEqual(result.lines, [
 		"Pi agents · 1 · 1 running",
 		"",
-		"▌ repo",
 		frame("top"),
 		cardContent("  o11y work"),
 		cardContent("~/container/aigw plain"),
@@ -774,7 +766,6 @@ test("golden colored expanded subagent section", () => {
 	assert.deepEqual(result.lines, [
 		"Pi agents · 1 · 1 running",
 		"",
-		`${PROJECT}▌ repo${RESET}`,
 		`${COMMENT}${frame("top")}${RESET}`,
 		cardContent(`${GEN}  o11y work${RESET}`),
 		cardContent(`${LABEL}~/container/aigw${RESET} plain`),
@@ -862,7 +853,6 @@ test("collapsed hides subagent rows and overflow, shows ▸, and keeps the toggl
 	assert.deepEqual(bySet.lines, [
 		"Pi agents · 1 · 1 running",
 		"",
-		"▌ repo",
 		frame("top"),
 		cardContent("  o11y work"),
 		cardContent("~/container/aigw plain"),
@@ -876,9 +866,8 @@ test("collapsed hides subagent rows and overflow, shows ▸, and keeps the toggl
 		[3, "jump"],
 		[4, "jump"],
 		[5, "jump"],
-		[6, "jump"],
-		[7, "toggle"],
-		[8, "jump"],
+		[6, "toggle"],
+		[7, "jump"],
 	]);
 });
 
@@ -996,13 +985,13 @@ test("subagent rows start at the status glyph: no `- ` prefix, nesting keeps its
 	assert.equal(rows[6], "    ✓ explore grandchild · 1s");
 	assert.ok(!rows.join("\n").includes("- "), "no dash prefix on any subagent row");
 	const colored = renderSidebarLines([record], { now: NOW, maxSubagents: 20, color: true }).lines;
-	// 0..2 header/blank/project, 3..4 top border + placeholder card line, 5 sep, 6 toggle header
+	// 0..1 header/blank, 2..3 top border + placeholder card line, 4 sep, 5 toggle header
 	assert.equal(
-		colored[7],
+		colored[6],
 		cardContent(`${DONE}✓${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}top${RESET}${COMMENT} · 1s${RESET}`),
 	);
 	assert.equal(
-		colored[8],
+		colored[7],
 		cardContent(`  ${DONE}✓${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}child${RESET}${COMMENT} · 1s${RESET}`),
 	);
 	assert.ok(!colored.join("\n").includes(`${COMMENT}- ${RESET}`), "no colored dash prefix either");
@@ -1261,17 +1250,16 @@ test("overflow line carries no hit", () => {
 	const overflowRow = result.lines.findIndex((line) => stripAnsi(line).includes("… +2 more"));
 	assert.ok(overflowRow > 0);
 	assert.ok(!result.hits.some((entry) => entry.row === overflowRow));
-	// rows: 0 header, 1 "", 2 project, 3 top, 4 placeholder, 5 border, 6 toggle, 7 sub, 8 overflow, 9 border
+	// rows: 0 header, 1 "", 2 top, 3 placeholder, 4 border, 5 toggle, 6 sub, 7 overflow, 8 border
 	assert.deepEqual(
 		result.hits.map((entry) => [entry.row, entry.kind]),
 		[
 			[2, "jump"],
 			[3, "jump"],
 			[4, "jump"],
-			[5, "jump"],
-			[6, "toggle"],
-			[7, "jump"],
-			[9, "jump"],
+			[5, "toggle"],
+			[6, "jump"],
+			[8, "jump"],
 		],
 	);
 });
@@ -1287,11 +1275,10 @@ test("golden hits for an expanded card: toggle header is the only toggle row", (
 		hit(3, "jump", "gen-1", TMUX),
 		hit(4, "jump", "gen-1", TMUX),
 		hit(5, "jump", "gen-1", TMUX),
-		hit(6, "jump", "gen-1", TMUX),
-		hit(7, "toggle", "gen-1", TMUX),
+		hit(6, "toggle", "gen-1", TMUX),
+		hit(7, "jump", "gen-1", TMUX),
 		hit(8, "jump", "gen-1", TMUX),
 		hit(9, "jump", "gen-1", TMUX),
-		hit(10, "jump", "gen-1", TMUX),
 	]);
 });
 
@@ -1304,14 +1291,14 @@ test("tmux-less records still yield hits with agentId and no location fields", (
 		subagents: [makeSubagent({ id: "s", status: "completed", durationMs: 1000 })],
 	});
 	const result = renderSidebarLines([record], { now: NOW });
-	// rows: 0 header, 1 "", 2 project, 3 border, 4 content, 5 border, 6 toggle, 7 sub row, 8 border
+	// rows: 0 header, 1 "", 2 border, 3 content, 4 border, 5 toggle, 6 sub row, 7 border
 	assert.deepEqual(result.hits, [
+		{ row: 2, kind: "jump", agentId: "no-tmux" },
 		{ row: 3, kind: "jump", agentId: "no-tmux" },
 		{ row: 4, kind: "jump", agentId: "no-tmux" },
-		{ row: 5, kind: "jump", agentId: "no-tmux" },
-		{ row: 6, kind: "toggle", agentId: "no-tmux" },
+		{ row: 5, kind: "toggle", agentId: "no-tmux" },
+		{ row: 6, kind: "jump", agentId: "no-tmux" },
 		{ row: 7, kind: "jump", agentId: "no-tmux" },
-		{ row: 8, kind: "jump", agentId: "no-tmux" },
 	]);
 	for (const entry of result.hits) {
 		assert.equal("paneId" in entry, false);
@@ -1320,7 +1307,7 @@ test("tmux-less records still yield hits with agentId and no location fields", (
 	}
 });
 
-test("project header hit is omitted when the first sorted agent has no tmux", () => {
+test("tmux-less and tmux cards emit no project header rows", () => {
 	const records = [
 		makeRecord({
 			pid: 1,
@@ -1341,20 +1328,19 @@ test("project header hit is omitted when the first sorted agent has no tmux", ()
 		}),
 	];
 	const result = renderSidebarLines(records, { now: NOW });
-	// rows: 0 header, 1 "", 2 project, 3-5 card A, 6-8 card B (no blank line between cards)
-	assert.equal(stripAnsi(result.lines[2]), "▌ app");
-	assert.ok(!result.hits.some((entry) => entry.row === 2), "project header must have no hit");
+	// rows: 0 header, 1 "", 2-4 card A, 5-7 card B (no project header, no blank line between cards)
+	assert.ok(!result.lines.some((line) => stripAnsi(line).startsWith("▌")));
 	assert.deepEqual(result.hits, [
+		{ row: 2, kind: "jump", agentId: "no-tmux-first" },
 		{ row: 3, kind: "jump", agentId: "no-tmux-first" },
 		{ row: 4, kind: "jump", agentId: "no-tmux-first" },
-		{ row: 5, kind: "jump", agentId: "no-tmux-first" },
+		hit(5, "jump", "tmux-second", TMUX),
 		hit(6, "jump", "tmux-second", TMUX),
 		hit(7, "jump", "tmux-second", TMUX),
-		hit(8, "jump", "tmux-second", TMUX),
 	]);
 });
 
-test("project header hit points at the first agent in sorted order", () => {
+test("cards sort by updatedAt desc regardless of state or project", () => {
 	const records = [
 		makeRecord({
 			pid: 1,
@@ -1376,9 +1362,10 @@ test("project header hit points at the first agent in sorted order", () => {
 		}),
 	];
 	const result = renderSidebarLines(records, { now: NOW });
-	// gen card first: rows 3-6, idle card rows 8-11
-	assert.deepEqual(result.hits[0], hit(2, "jump", "sess-gen", { ...TMUX, paneId: "%2" }));
-	assert.deepEqual(result.hits[1], hit(3, "jump", "sess-gen", { ...TMUX, paneId: "%2" }));
+	assert.ok(!result.lines.some((line) => stripAnsi(line).startsWith("▌")));
+	// updatedAt desc: newer idle card first (rows 2-4), gen card rows 5-7
+	assert.deepEqual(result.hits[0], hit(2, "jump", "sess-idle", { ...TMUX, paneId: "%1" }));
+	assert.deepEqual(result.hits[1], hit(3, "jump", "sess-idle", { ...TMUX, paneId: "%1" }));
 });
 
 test("agentId falls back to String(pid) and collapsed uses the same key", () => {
@@ -1473,12 +1460,12 @@ test("golden focused card wraps every card line and re-applies bg after inner re
 	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true });
 	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, hostPaneId: "%5" });
 	assert.equal(focused.lines.length, unfocused.lines.length);
-	// header, blank, project header are never wrapped
-	for (const row of [0, 1, 2]) {
+	// header, blank are never wrapped by hostPaneId focus
+	for (const row of [0, 1]) {
 		assert.equal(focused.lines[row], unfocused.lines[row]);
 		assert.ok(!focused.lines[row].startsWith(BG));
 	}
-	for (let row = 3; row < focused.lines.length; row += 1) {
+	for (let row = 2; row < focused.lines.length; row += 1) {
 		const unfocusedLine = unfocused.lines[row];
 		const kind = frameKindOf(stripAnsi(unfocusedLine));
 		const expected = kind === undefined
@@ -1508,15 +1495,15 @@ test("focused plain border and content lines match the exact wrap golden", () =>
 	});
 	const lines = single(record, { width: 44, color: true, hostPaneId: "%5" });
 	assert.equal(
-		lines[3],
+		lines[2],
 		`${BG}${ACCENT}${frame("top", 44)}${RESET}${BG}${RESET}`,
 	);
-	assert.equal(lines[4], `${BG}${cardContent("short", 44)}${RESET}`);
+	assert.equal(lines[3], `${BG}${cardContent("short", 44)}${RESET}`);
 	assert.equal(
-		lines[5],
+		lines[4],
 		`${BG}${ACCENT}${frame("bottom", 44)}${RESET}${BG}${RESET}`,
 	);
-	for (const line of lines.slice(3)) assertFocusedLine(line);
+	for (const line of lines.slice(2)) assertFocusedLine(line);
 });
 
 test("focused card with statusline ANSI applies bg around every reset", () => {
@@ -1557,9 +1544,8 @@ test("only the card whose tmux pane equals hostPaneId is focused", () => {
 	assert.equal(result.lines[bIndex + 1], `${COMMENT}${frame("bottom", 80)}${RESET}`);
 	assert.ok(!result.lines[bIndex - 1].includes(ACCENT));
 	assert.ok(!result.lines[bIndex + 1].includes(ACCENT));
-	// blank separator and project header are not focused
+	// blank separator is not focused
 	assert.ok(!result.lines[1].includes(BG));
-	assert.ok(!result.lines[2].includes(BG));
 });
 
 test("several agents in the same window: only the hostPaneId one is focused", () => {
@@ -1600,9 +1586,9 @@ test("color:false with hostPaneId set emits zero escape bytes", () => {
 	for (const width of [20, 44, 80]) {
 		const result = renderSidebarLines([record], { now: NOW, width, hostPaneId: "%5" });
 		assert.ok(!result.lines.join("\n").includes("\x1b"));
-		assert.equal(result.lines[3], frame("top", width), `width ${width} top frame`);
-		assert.equal(result.lines[6], frame("sep", width), `width ${width} separator frame`);
-		assert.equal(result.lines[9], frame("bottom", width), `width ${width} bottom frame`);
+		assert.equal(result.lines[2], frame("top", width), `width ${width} top frame`);
+		assert.equal(result.lines[5], frame("sep", width), `width ${width} separator frame`);
+		assert.equal(result.lines[8], frame("bottom", width), `width ${width} bottom frame`);
 	}
 });
 
@@ -1610,7 +1596,7 @@ test("focused card wraps divider, toggle header, subagent rows, and overflow lin
 	const record = focusFixture();
 	const unfocused = renderSidebarLines([record], { now: NOW, width: 44, color: true, maxSubagents: 1 });
 	const focused = renderSidebarLines([record], { now: NOW, width: 44, color: true, maxSubagents: 1, hostPaneId: "%5" });
-	for (let row = 3; row < focused.lines.length; row += 1) {
+	for (let row = 2; row < focused.lines.length; row += 1) {
 		const unfocusedLine = unfocused.lines[row];
 		const kind = frameKindOf(stripAnsi(unfocusedLine));
 		const expected = kind === undefined
@@ -1620,7 +1606,7 @@ test("focused card wraps divider, toggle header, subagent rows, and overflow lin
 		assertFocusedLine(focused.lines[row]);
 		assert.equal(cellWidth(unfocusedLine), 44, `row ${row}`);
 	}
-	assert.ok(focused.lines.slice(3).every((line) => cellWidth(line) === 44));
+	assert.ok(focused.lines.slice(2).every((line) => cellWidth(line) === 44));
 });
 
 test("focused rows still expose the same hits", () => {
@@ -1684,42 +1670,38 @@ function clippingCards(): ProcessStatusRecord[] {
 	];
 }
 
-test("two projects sort asc, cards are stacked without blank separators, and end without a trailing blank", () => {
+test("cards sort by updatedAt desc, stack without blank separators, and end without a trailing blank", () => {
 	const records = [
 		makeRecord({ pid: 3, sessionId: "zed", updatedAt: NOW - 1000, worktree: makeWorktree({ root: "/srv/zed", name: "zed", branch: undefined }), card: makeCard(["zed"]) }),
-		makeRecord({ pid: 1, sessionId: "alpha", updatedAt: NOW - 1000, cwd: "/srv/alpha", card: makeCard(["alpha"]) }),
-		makeRecord({ pid: 2, sessionId: "none", updatedAt: NOW - 1000, card: makeCard(["none"]) }),
+		makeRecord({ pid: 1, sessionId: "alpha", updatedAt: NOW - 2000, cwd: "/srv/alpha", card: makeCard(["alpha"]) }),
+		makeRecord({ pid: 2, sessionId: "none", updatedAt: NOW - 3000, card: makeCard(["none"]) }),
 	];
 	const lines = renderSidebarLines(records, { now: NOW }).lines;
 	assert.deepEqual(cardContents(lines), [
-		["<border>", "none", "<border>"],
-		["<border>", "alpha", "<border>"],
 		["<border>", "zed", "<border>"],
+		["<border>", "alpha", "<border>"],
+		["<border>", "none", "<border>"],
 	]);
-	const projectHeaders = lines.filter((line) => line.startsWith("▌"));
-	assert.deepEqual(projectHeaders, ["▌ ?", "▌ alpha", "▌ zed"]);
+	assert.ok(!lines.some((line) => line.startsWith("▌")));
 	assert.equal(lines[lines.length - 1], frame("bottom"));
 	assert.notEqual(lines[lines.length - 1], "");
-	// exactly one blank line between consecutive cards/projects
+	// exactly one blank line between consecutive cards
 	for (let index = 1; index < lines.length; index += 1) {
 		if (lines[index] === "" && lines[index - 1] === "") {
 			assert.fail(`double blank line at row ${index}`);
 		}
 	}
 	assert.deepEqual(
-		lines.map((line) => (line === "" ? "<blank>" : line.startsWith("▌") ? "<project>" : frameKindOf(stripAnsi(line)) !== undefined ? "<border>" : "<content>")),
+		lines.map((line) => (line === "" ? "<blank>" : frameKindOf(stripAnsi(line)) !== undefined ? "<border>" : "<content>")),
 		[
 			"<content>",
 			"<blank>",
-			"<project>",
 			"<border>",
 			"<content>",
 			"<border>",
-			"<project>",
 			"<border>",
 			"<content>",
 			"<border>",
-			"<project>",
 			"<border>",
 			"<content>",
 			"<border>",
@@ -1727,14 +1709,14 @@ test("two projects sort asc, cards are stacked without blank separators, and end
 	);
 });
 
-test("workmux siblings and same-project roots share one project block", () => {
+test("same-project records are not grouped under a project header", () => {
 	const records = [
-		tagged(makeRecord({ pid: 2, sessionId: "b", title: "bee", worktree: makeWorktree({ root: "/x/foo__worktrees/b", name: "b", branch: "b" }) }), "tag-b"),
-		tagged(makeRecord({ pid: 1, sessionId: "a", title: "ay", worktree: makeWorktree({ root: "/x/foo__worktrees/a", name: "a", branch: "a" }) }), "tag-a"),
-		tagged(makeRecord({ pid: 3, sessionId: "c", title: "see", cwd: "/other/foo", worktree: undefined }), "tag-c"),
+		tagged(makeRecord({ pid: 2, sessionId: "b", title: "bee", updatedAt: NOW - 2000, worktree: makeWorktree({ root: "/x/foo__worktrees/b", name: "b", branch: "b" }) }), "tag-b"),
+		tagged(makeRecord({ pid: 1, sessionId: "a", title: "ay", updatedAt: NOW - 1000, worktree: makeWorktree({ root: "/x/foo__worktrees/a", name: "a", branch: "a" }) }), "tag-a"),
+		tagged(makeRecord({ pid: 3, sessionId: "c", title: "see", updatedAt: NOW - 3000, cwd: "/other/foo", worktree: undefined }), "tag-c"),
 	];
 	const result = renderSidebarLines(records, { now: NOW });
-	assert.equal(result.lines.filter((line) => line.startsWith("▌")).length, 1);
+	assert.ok(!result.lines.some((line) => line.startsWith("▌")));
 	assert.deepEqual(
 		cardContents(result.lines).map((card) => card[1]),
 		["tag-a", "tag-b", "tag-c"],
@@ -1745,36 +1727,57 @@ const MOORE_MAIN = makeWorktree({ root: "/home/sang/moore", name: "moore", branc
 const MOORE_LINKED = makeWorktree({ root: "/home/sang/moore__worktrees/auth-flow", name: "auth-flow", branch: "feat/auth-flow", linked: true });
 const MOORE_DETACHED = makeWorktree({ root: "/home/sang/moore__worktrees/cleanup", name: "cleanup", branch: undefined, linked: true });
 
-test("main repo and linked worktrees of one project render under a single ▌ header", () => {
+test("main repo and linked worktrees render as flat time-ordered cards without a ▌ header", () => {
 	const records = [
 		tagged(makeRecord({ pid: 11, sessionId: "main-1", state: "gen", updatedAt: NOW - 3000, title: "Main work", tmux: TMUX, worktree: MOORE_MAIN }), "main"),
 		tagged(makeRecord({ pid: 12, sessionId: "linked-1", state: "gen", updatedAt: NOW - 2000, title: "Linked work", tmux: TMUX_102, worktree: MOORE_LINKED }), "auth-flow"),
 		tagged(makeRecord({ pid: 13, sessionId: "no-branch", state: "idle", updatedAt: NOW - 1000, title: "Detached", tmux: TMUX_P9, worktree: MOORE_DETACHED }), "cleanup"),
 	];
 	const result = renderSidebarLines(records, { now: NOW });
-	assert.equal(result.lines.filter((line) => line.startsWith("▌")).length, 1);
-	assert.equal(result.lines[2], "▌ moore");
+	assert.ok(!result.lines.some((line) => line.startsWith("▌")));
 	assert.deepEqual(
 		cardContents(result.lines).map((card) => card[1]),
 		["cleanup", "auth-flow", "main"],
 	);
-	// project header belongs to the first agent in label-asc order
 	assert.deepEqual(result.hits[0], hit(2, "jump", "no-branch", TMUX_P9));
 });
 
-test("root / keeps a non-empty project name", () => {
+test("root / renders no project header", () => {
 	const lines = single(makeRecord({ worktree: makeWorktree({ root: "/", name: "", branch: undefined }), title: "t" }));
-	assert.equal(lines[2], "▌ /");
+	assert.ok(!lines.some((line) => line.startsWith("▌")));
+	assert.equal(lines[2], frame("top"));
 });
 
-test("label asc outranks state priority inside a project", () => {
+test("cards sort by lastDoneAt so running heartbeats do not change order", () => {
+	const newerDone = tagged(makeRecord({ pid: 1, sessionId: "a", state: "done", updatedAt: NOW - 9000, lastDoneAt: NOW - 3000 }), "a");
+	const running = tagged(makeRecord({ pid: 2, sessionId: "b", state: "gen", updatedAt: NOW - 1000, lastDoneAt: NOW - 4000 }), "b");
+	const oldest = tagged(makeRecord({ pid: 3, sessionId: "c", state: "gen", updatedAt: NOW - 100, lastDoneAt: NOW - 8000 }), "c");
+	assert.deepEqual(
+		cardContents(renderSidebarLines([newerDone, running, oldest], { now: NOW }).lines).map((card) => card[1]),
+		["a", "b", "c"],
+	);
+	// another gen heartbeat that advances updatedAt (same lastDoneAt) keeps the order
+	const runningLater = { ...running, updatedAt: NOW + 5000 };
+	assert.deepEqual(
+		cardContents(renderSidebarLines([newerDone, runningLater, oldest], { now: NOW }).lines).map((card) => card[1]),
+		["a", "b", "c"],
+	);
+	// when the running card finishes (done → new lastDoneAt), it rises to the top
+	const finished = { ...runningLater, state: "done" as const, lastDoneAt: NOW + 6000 };
+	assert.deepEqual(
+		cardContents(renderSidebarLines([newerDone, finished, oldest], { now: NOW }).lines).map((card) => card[1]),
+		["b", "a", "c"],
+	);
+});
+
+test("updatedAt desc outranks label, state, and project grouping", () => {
 	const records = [
 		tagged(
 			makeRecord({
 				pid: 2,
 				sessionId: "beta",
 				state: "gen",
-				updatedAt: NOW - 9000,
+				updatedAt: NOW - 1000,
 				title: "gen-beta",
 				worktree: makeWorktree({ root: "/home/sang/moore__worktrees/beta", name: "beta", branch: undefined }),
 			}),
@@ -1785,7 +1788,7 @@ test("label asc outranks state priority inside a project", () => {
 				pid: 1,
 				sessionId: "alpha",
 				state: "idle",
-				updatedAt: NOW - 1000,
+				updatedAt: NOW - 9000,
 				title: "idle-alpha",
 				worktree: makeWorktree({ root: "/home/sang/moore__worktrees/alpha", name: "alpha", branch: undefined }),
 			}),
@@ -1794,11 +1797,11 @@ test("label asc outranks state priority inside a project", () => {
 	];
 	assert.deepEqual(
 		cardContents(renderSidebarLines(records, { now: NOW }).lines).map((card) => card[1]),
-		["alpha-line", "beta-line"],
+		["beta-line", "alpha-line"],
 	);
 });
 
-test("equal labels fall through to state priority, updatedAt desc, then pid asc", () => {
+test("equal updatedAt falls through to state priority then pid asc", () => {
 	const w = (dir: string): WorktreeInfo => makeWorktree({ root: `/home/sang/moore__worktrees/${dir}`, name: dir, branch: "feat/x" });
 	const records = [
 		tagged(makeRecord({ pid: 21, sessionId: "i21", state: "idle", updatedAt: NOW - 1000, worktree: w("c") }), "i21"),
@@ -1808,11 +1811,11 @@ test("equal labels fall through to state priority, updatedAt desc, then pid asc"
 	];
 	assert.deepEqual(
 		cardContents(renderSidebarLines(records, { now: NOW }).lines).map((card) => card[1]),
-		["g24", "g22", "g23", "i21"],
+		["g24", "i21", "g22", "g23"],
 	);
 });
 
-test("agents sort by state priority then updatedAt desc then pid asc", () => {
+test("updatedAt desc primary, then state priority, then pid asc", () => {
 	const records = [
 		tagged(makeRecord({ pid: 30, sessionId: "idle30", state: "idle", updatedAt: NOW - 1000 }), "idle30"),
 		tagged(makeRecord({ pid: 20, sessionId: "done20", state: "done", updatedAt: NOW - 1000 }), "done20"),
@@ -1823,21 +1826,18 @@ test("agents sort by state priority then updatedAt desc then pid asc", () => {
 	];
 	assert.deepEqual(
 		cardContents(renderSidebarLines(records, { now: NOW }).lines).map((card) => card[1]),
-		["gen14", "gen11", "gen12", "gen13", "done20", "idle30"],
+		["gen14", "done20", "idle30", "gen11", "gen12", "gen13"],
 	);
 });
 
-test("missing root and cwd group under ? and cwd-only uses its basename", () => {
+test("records without worktree or cwd render no project header", () => {
 	const records = [
 		tagged(makeRecord({ pid: 1, sessionId: "none", title: "none" }), "none"),
 		tagged(makeRecord({ pid: 2, sessionId: "empty", cwd: "", title: "empty" }), "empty"),
 		tagged(makeRecord({ pid: 3, sessionId: "other", cwd: "/srv/other-app", title: "other" }), "other"),
 	];
 	const lines = renderSidebarLines(records, { now: NOW }).lines;
-	assert.deepEqual(
-		lines.filter((line) => line.startsWith("▌")),
-		["▌ ?", "▌ other-app"],
-	);
+	assert.ok(!lines.some((line) => line.startsWith("▌")));
 	assert.deepEqual(
 		cardContents(lines).map((card) => card[1]),
 		["none", "empty", "other"],
@@ -1877,7 +1877,6 @@ test("golden plain clipping at width 20 (header, project, card content, toggle, 
 	assert.deepEqual(renderSidebarLines([record], { now: NOW, width: 20 }).lines, [
 		"Pi agents · 1 · 1 r…",
 		"",
-		"▌ repo",
 		"╭──────────────────╮",
 		"│   o11y work      │",
 		"│ ~/container/aig… │",
@@ -1904,28 +1903,27 @@ test("colored clipping keeps valid SGR and terminates clipped lines with …\\x1
 			assert.ok(line.includes(`…${RESET}`), `clipped color unterminated: ${JSON.stringify(line)}`);
 		}
 	}
-	assert.equal(lines[4], cardContent(`${GEN}  o11y work${RESET}`, 20));
-	assert.equal(lines[5], `│ ${LABEL}~/container/aig…${RESET} │`);
-	assert.equal(lines[7], `│ ${COMMENT}Subagents · 2 ·…${RESET} │`);
+	assert.equal(lines[3], cardContent(`${GEN}  o11y work${RESET}`, 20));
+	assert.equal(lines[4], `│ ${LABEL}~/container/aig…${RESET} │`);
+	assert.equal(lines[6], `│ ${COMMENT}Subagents · 2 ·…${RESET} │`);
 	assert.equal(
-		lines[8],
+		lines[7],
 		`│ ${GEN}●${RESET} ${SUB_TYPE}explore${RESET} ${TITLE}scan…${RESET}  │`,
 	);
-	assert.equal(cellWidth(lines[8]), 20);
+	assert.equal(cellWidth(lines[7]), 20);
 });
 
-test("project header is clipped to W", () => {
+test("no project header is emitted for long project names", () => {
 	const record = makeRecord({
 		worktree: makeWorktree({ root: "/work/aaaaaaaaaaaaaaaaaaaaaaaaa", name: "a".repeat(25), branch: "b" }),
 		title: "t",
 		card: makeCard(["x"]),
 	});
-	const lines = single(record, { width: 12 });
-	assert.equal(lines[2], "▌ aaaaaaaaa…");
-	assert.equal(cellWidth(lines[2]), 12);
-	const colored = single(record, { width: 12, color: true });
-	assert.equal(stripAnsi(colored[2]), "▌ aaaaaaaaa…");
-	assert.ok(colored[2].endsWith(`…${RESET}`));
+	for (const color of [false, true]) {
+		const lines = single(record, { width: 12, color });
+		assert.ok(!lines.some((line) => stripAnsi(line).startsWith("▌")));
+		for (const line of lines) assert.ok(cellWidth(line) <= 12);
+	}
 });
 
 test("ANSI-aware clipping of a statusline line at width 12 (color and plain)", () => {
@@ -1935,11 +1933,11 @@ test("ANSI-aware clipping of a statusline line at width 12 (color and plain)", (
 		card: makeCard([`${GEN}abcdefghijkl${RESET}`]),
 	});
 	const colored = single(record, { width: 12, color: true });
-	assert.equal(colored[4], `│ ${GEN}abcdefg…${RESET} │`);
-	assert.equal(cellWidth(colored[4]), 12);
+	assert.equal(colored[3], `│ ${GEN}abcdefg…${RESET} │`);
+	assert.equal(cellWidth(colored[3]), 12);
 	const plain = single(record, { width: 12 });
-	assert.equal(plain[4], "│ abcdefg… │");
-	assert.equal(cellWidth(plain[4]), 12);
+	assert.equal(plain[3], "│ abcdefg… │");
+	assert.equal(cellWidth(plain[3]), 12);
 });
 
 test("padding is added after the color reset and after a clipped ellipsis", () => {
@@ -1949,8 +1947,8 @@ test("padding is added after the color reset and after a clipped ellipsis", () =
 		card: makeCard([`${GEN}ab${RESET}`]),
 	});
 	const colored = single(coloredRecord, { width: 12, color: true });
-	assert.equal(colored[4], `│ ${GEN}ab${RESET}       │`);
-	assert.equal(cellWidth(colored[4]), 12);
+	assert.equal(colored[3], `│ ${GEN}ab${RESET}       │`);
+	assert.equal(cellWidth(colored[3]), 12);
 
 	const trailingSpaces = makeRecord({
 		pid: 2,
@@ -1958,8 +1956,8 @@ test("padding is added after the color reset and after a clipped ellipsis", () =
 		card: makeCard(["abc    defg"]),
 	});
 	const clipped = single(trailingSpaces, { width: 12 });
-	assert.equal(clipped[4], "│ abc…     │");
-	assert.equal(cellWidth(clipped[4]), 12);
+	assert.equal(clipped[3], "│ abc…     │");
+	assert.equal(cellWidth(clipped[3]), 12);
 });
 
 test("toggle header at tiny content width clips the label and drops the marker", () => {
@@ -2055,8 +2053,8 @@ test("options omitted entirely equals explicit defaults", () => {
 test("options.now defaults to Date.now() without throwing", () => {
 	const result = renderSidebarLines([makeRecord({ pid: 1, updatedAt: Date.now(), card: makeCard(["x"]) })]);
 	assert.equal(result.lines[0], "Pi agents · 1");
-	assert.equal(result.lines[2], "▌ ?");
-	assert.equal(stripAnsi(result.lines[4]).slice(2, -2).trimEnd(), "x");
+	assert.ok(!result.lines.some((line) => line.startsWith("▌")));
+	assert.equal(stripAnsi(result.lines[3]).slice(2, -2).trimEnd(), "x");
 });
 
 test("renderer is deterministic and never mutates records, statusline lines, subagents, or collapsed", () => {
@@ -2223,14 +2221,14 @@ test("CJK statusline card keeps every card line at exactly W cells (66-column re
 	}
 
 	const at44 = renderSidebarLines([cjkStatusRecord()], { now: NOW, width: 44 }).lines;
-	assert.equal(at44[4], `│ ${CJK_LINES[0]}${" ".repeat(40 - 30)} │`);
-	assert.equal(cellWidth(at44[4]), 44);
-	assert.equal(at44[5], cardContent(CJK_LINES[1], 44));
-	assert.equal(at44[6], cardContent(CJK_LINES[2], 44));
+	assert.equal(at44[3], `│ ${CJK_LINES[0]}${" ".repeat(40 - 30)} │`);
+	assert.equal(cellWidth(at44[3]), 44);
+	assert.equal(at44[4], cardContent(CJK_LINES[1], 44));
+	assert.equal(at44[5], cardContent(CJK_LINES[2], 44));
 
 	const at66 = renderSidebarLines([cjkStatusRecord()], { now: NOW, width: 66 }).lines;
-	assert.equal(cellWidth(at66[4]), 66);
-	assert.equal(at66[4], `│ ${CJK_LINES[0]}${" ".repeat(62 - 30)} │`);
+	assert.equal(cellWidth(at66[3]), 66);
+	assert.equal(at66[3], `│ ${CJK_LINES[0]}${" ".repeat(62 - 30)} │`);
 });
 
 test("a CJK record without a statusline renders the ASCII placeholder, never the v2 header", () => {
@@ -2252,9 +2250,9 @@ test("a CJK record without a statusline renders the ASCII placeholder, never the
 		const end = cardLineEnd(plain);
 		if (end !== undefined) assert.equal(cellWidth(line), 44, JSON.stringify(line));
 	}
-	assert.equal(stripAnsi(at44[2]), "▌ moore");
-	assert.equal(stripAnsi(at44[4]), cardContent("statusline pending…", 44));
-	assert.equal(cellWidth(stripAnsi(at44[4]).slice(2, -2)), 40);
+	assert.ok(!at44.some((line) => stripAnsi(line).startsWith("▌")));
+	assert.equal(stripAnsi(at44[3]), cardContent("statusline pending…", 44));
+	assert.equal(cellWidth(stripAnsi(at44[3]).slice(2, -2)), 40);
 	const joined = at44.join("\n");
 	assert.ok(!joined.includes("特性/中文分支"), "branch label must not be rendered");
 	assert.ok(!joined.includes(CJK_TITLE), "title must not be rendered");
@@ -2266,7 +2264,7 @@ test("a CJK record without a statusline renders the ASCII placeholder, never the
 		const end = cardLineEnd(plain);
 		if (end !== undefined) assert.equal(cellWidth(line), 40, JSON.stringify(line));
 	}
-	assert.equal(stripAnsi(at40[4]), cardContent("statusline pending…", 40));
+	assert.equal(stripAnsi(at40[3]), cardContent("statusline pending…", 40));
 	assert.ok(!at40.join("\n").includes("特性/中文分支"));
 });
 
@@ -2276,7 +2274,7 @@ function statuslineCardContent(text: string, width: number, color = false): stri
 		sessionId: "clip-cells",
 		card: makeCard([text]),
 	});
-	return single(record, { width, color })[4];
+	return single(record, { width, color })[3];
 }
 
 test("clipping at odd widths never emits a wide glyph in a single remaining cell", () => {
@@ -2307,7 +2305,7 @@ test("clipping at odd widths never emits a wide glyph in a single remaining cell
 	}
 });
 
-test("CJK project header clips within W cells", () => {
+test("CJK project names never render a project header", () => {
 	const record = makeRecord({
 		worktree: makeWorktree({
 			root: "/work/项目名称很长很长",
@@ -2316,13 +2314,11 @@ test("CJK project header clips within W cells", () => {
 		}),
 		card: makeCard(["x"]),
 	});
-	const lines = single(record, { width: 12 });
-	assert.equal(lines[2], "▌ 项目名称…");
-	assert.equal(cellWidth(lines[2]), 11);
-	assert.ok(cellWidth(lines[2]) <= 12);
-	const colored = single(record, { width: 12, color: true });
-	assert.equal(stripAnsi(colored[2]), "▌ 项目名称…");
-	assert.ok(colored[2].endsWith(`…${RESET}`));
+	for (const color of [false, true]) {
+		const lines = single(record, { width: 12, color });
+		assert.ok(!lines.some((line) => stripAnsi(line).startsWith("▌")));
+		for (const line of lines) assert.ok(cellWidth(line) <= 12);
+	}
 });
 
 test("focused CJK card keeps the gray background and exactly W cells (color: true)", () => {
@@ -2344,11 +2340,11 @@ test("focused CJK card keeps the gray background and exactly W cells (color: tru
 		const focused = renderSidebarLines([record], { now: NOW, width, color: true, hostPaneId: "%5" });
 		assert.equal(focused.lines.length, unfocused.lines.length);
 		assert.deepEqual(focused.hits, unfocused.hits);
-		for (const row of [0, 1, 2]) {
+		for (const row of [0, 1]) {
 			assert.equal(focused.lines[row], unfocused.lines[row]);
 			assert.ok(!focused.lines[row].startsWith(BG));
 		}
-		for (let row = 3; row < focused.lines.length; row += 1) {
+		for (let row = 2; row < focused.lines.length; row += 1) {
 			const unfocusedLine = unfocused.lines[row];
 			const kind = frameKindOf(stripAnsi(unfocusedLine));
 			const expected = kind === undefined
@@ -2419,11 +2415,11 @@ test("NFD CJK combining marks in wide ranges pad and fit cards to exactly W cell
 			width: 40,
 			color,
 		});
-		assert.equal(stripAnsi(result.lines[3]), frame("top", 40));
-		assert.equal(stripAnsi(result.lines[5]), frame("bottom", 40));
-		assert.equal(stripAnsi(result.lines[4]), expectedRow, `color ${color}`);
-		assert.equal(cellWidth(result.lines[4]), 40);
-		assert.equal(visibleWidth(result.lines[4]), 40);
+		assert.equal(stripAnsi(result.lines[2]), frame("top", 40));
+		assert.equal(stripAnsi(result.lines[4]), frame("bottom", 40));
+		assert.equal(stripAnsi(result.lines[3]), expectedRow, `color ${color}`);
+		assert.equal(cellWidth(result.lines[3]), 40);
+		assert.equal(visibleWidth(result.lines[3]), 40);
 		for (const line of result.lines) {
 			const plain = stripAnsi(line);
 			assert.ok(!plain.includes("\x1b"), `dangling escape: ${JSON.stringify(line)}`);
@@ -2442,9 +2438,9 @@ test("NFD CJK combining marks in wide ranges pad and fit cards to exactly W cell
 		[cjkStatusRecord({ card: makeCard([`${NFD_LINE}${" ".repeat(23)}`]) })],
 		{ now: NOW, width: 40 },
 	);
-	assert.equal(stripAnsi(prePadded.lines[4]), expectedRow);
-	assert.equal(cellWidth(prePadded.lines[4]), 40);
-	assert.equal(visibleWidth(prePadded.lines[4]), 40);
+	assert.equal(stripAnsi(prePadded.lines[3]), expectedRow);
+	assert.equal(cellWidth(prePadded.lines[3]), 40);
+	assert.equal(visibleWidth(prePadded.lines[3]), 40);
 	assert.ok(!prePadded.lines.join("\n").includes("…"), "pre-padded exact fit must not clip");
 });
 
@@ -2453,10 +2449,10 @@ test("NFD CJK clipping keeps wide-range marks zero-width and clips to W", () => 
 		now: NOW,
 		width: 16,
 	});
-	assert.equal(stripAnsi(result.lines[4]), "│ た\u3099く\u3099ん テス… │");
-	assert.equal(cellWidth(result.lines[4]), 16);
-	assert.equal(visibleWidth(result.lines[4]), 16);
-	assert.ok(stripAnsi(result.lines[4]).endsWith("… │"), JSON.stringify(stripAnsi(result.lines[4])));
+	assert.equal(stripAnsi(result.lines[3]), "│ た\u3099く\u3099ん テス… │");
+	assert.equal(cellWidth(result.lines[3]), 16);
+	assert.equal(visibleWidth(result.lines[3]), 16);
+	assert.ok(stripAnsi(result.lines[3]).endsWith("… │"), JSON.stringify(stripAnsi(result.lines[3])));
 });
 
 test("VS16 is never an emoji base after whitespace/control (charWidth/visibleWidth)", () => {
@@ -2486,17 +2482,17 @@ test("a card content line starting with U+FE0F stays exactly W cells (no re-clip
 		],
 		{ now: 0, width: 40 },
 	).lines;
-	assert.equal(bare[4], `│ \uFE0F${" ".repeat(36)} │`);
-	assert.equal(cellWidth(bare[4]), 40);
-	assert.equal(visibleWidth(bare[4]), 40);
-	assert.ok(stripAnsi(bare[4]).endsWith(" │"), JSON.stringify(bare[4]));
+	assert.equal(bare[3], `│ \uFE0F${" ".repeat(36)} │`);
+	assert.equal(cellWidth(bare[3]), 40);
+	assert.equal(visibleWidth(bare[3]), 40);
+	assert.ok(stripAnsi(bare[3]).endsWith(" │"), JSON.stringify(bare[3]));
 	assert.ok(!bare.join("\n").includes("…"), `leading VS16 must not clip: ${JSON.stringify(bare)}`);
 
 	const withWide = renderSidebarLines(
 		[cjkStatusRecord({ card: makeCard(["\uFE0F한"]) })],
 		{ now: NOW, width: 40 },
 	).lines;
-	assert.equal(withWide[4], `│ \uFE0F한${" ".repeat(34)} │`);
+	assert.equal(withWide[3], `│ \uFE0F한${" ".repeat(34)} │`);
 	for (const line of withWide) {
 		const plain = stripAnsi(line);
 		if (!plain.startsWith("│ ")) continue;
@@ -2540,11 +2536,11 @@ test("base + VS16 pairs clip at odd widths without splitting the pair or overflo
 
 test("card frame uses rounded box-drawing glyphs for top, separator, and bottom", () => {
 	const result = renderSidebarLines([fullRecord()], { now: NOW });
-	assert.equal(result.lines[3], frame("top"));
-	assert.equal(result.lines[6], frame("sep"));
-	assert.equal(result.lines[10], frame("bottom"));
+	assert.equal(result.lines[2], frame("top"));
+	assert.equal(result.lines[5], frame("sep"));
+	assert.equal(result.lines[9], frame("bottom"));
 	// content rows keep the vertical-bar chrome at exactly W cells
-	for (const row of [4, 5, 7, 8, 9]) {
+	for (const row of [3, 4, 6, 7, 8]) {
 		const plain = stripAnsi(result.lines[row]);
 		assert.ok(plain.startsWith("│ "), `row ${row} content start: ${JSON.stringify(plain)}`);
 		assert.ok(plain.endsWith(" │"), `row ${row} content end: ${JSON.stringify(plain)}`);
@@ -2555,11 +2551,11 @@ test("card frame uses rounded box-drawing glyphs for top, separator, and bottom"
 
 	// a card without subagents has only a top and a bottom frame, no separator
 	const noSubs = renderSidebarLines([fullRecord({ subagents: undefined })], { now: NOW });
-	assert.equal(noSubs.lines.length, 7);
-	assert.equal(noSubs.lines[3], frame("top"));
-	assert.equal(noSubs.lines[4], cardContent("  o11y work"));
-	assert.equal(noSubs.lines[5], cardContent("~/container/aigw plain"));
-	assert.equal(noSubs.lines[6], frame("bottom"));
+	assert.equal(noSubs.lines.length, 6);
+	assert.equal(noSubs.lines[2], frame("top"));
+	assert.equal(noSubs.lines[3], cardContent("  o11y work"));
+	assert.equal(noSubs.lines[4], cardContent("~/container/aigw plain"));
+	assert.equal(noSubs.lines[5], frame("bottom"));
 	assert.ok(!noSubs.lines.join("\n").includes("├"));
 });
 
@@ -2568,16 +2564,16 @@ test("unfocused card frame is comment gray; focused card frame uses the blue acc
 	assert.notEqual(ACCENT, PROJECT);
 
 	const unfocused = renderSidebarLines([fullRecord()], { now: NOW, color: true });
-	assert.equal(unfocused.lines[3], `${COMMENT}${frame("top")}${RESET}`);
-	assert.equal(unfocused.lines[6], `${COMMENT}${frame("sep")}${RESET}`);
-	assert.equal(unfocused.lines[10], `${COMMENT}${frame("bottom")}${RESET}`);
+	assert.equal(unfocused.lines[2], `${COMMENT}${frame("top")}${RESET}`);
+	assert.equal(unfocused.lines[5], `${COMMENT}${frame("sep")}${RESET}`);
+	assert.equal(unfocused.lines[9], `${COMMENT}${frame("bottom")}${RESET}`);
 	assert.ok(!unfocused.lines.join("\n").includes(ACCENT), "unfocused card must not use the accent");
 
 	const focused = renderSidebarLines([fullRecord()], { now: NOW, color: true, hostPaneId: "%5" });
-	assert.equal(focused.lines[3], focusedFrame("top"));
-	assert.equal(focused.lines[6], focusedFrame("sep"));
-	assert.equal(focused.lines[10], focusedFrame("bottom"));
-	for (const row of [3, 6, 10]) {
+	assert.equal(focused.lines[2], focusedFrame("top"));
+	assert.equal(focused.lines[5], focusedFrame("sep"));
+	assert.equal(focused.lines[9], focusedFrame("bottom"));
+	for (const row of [2, 5, 9]) {
 		const plain = stripAnsi(focused.lines[row]);
 		assert.equal(cellWidth(focused.lines[row]), 80, `focused frame row ${row} must be exactly W`);
 		assert.ok(focused.lines[row].includes(`${ACCENT}${plain}${RESET}`), `row ${row} must use the accent`);
@@ -2586,7 +2582,7 @@ test("unfocused card frame is comment gray; focused card frame uses the blue acc
 		assertFocusedLine(focused.lines[row]);
 	}
 	// content rows keep the gray wrap without an accent
-	for (const row of [4, 5, 7, 8, 9]) {
+	for (const row of [3, 4, 6, 7, 8]) {
 		assert.equal(focused.lines[row], focusWrap(unfocused.lines[row]), `row ${row}`);
 		assert.ok(!focused.lines[row].includes(ACCENT), `content row ${row} must not use the accent`);
 	}
@@ -2615,7 +2611,6 @@ test("consecutive cards in one project are stacked without blank lines", () => {
 	assert.deepEqual(lines, [
 		"Pi agents · 2",
 		"",
-		"▌ app",
 		frame("top"),
 		cardContent("one"),
 		frame("bottom"),
@@ -2640,17 +2635,17 @@ function scrollFixture(): ProcessStatusRecord[] {
 test("rows clips the render to a viewport and scrollOffset windows rows with relative hits", () => {
 	const records = scrollFixture();
 	const full = renderSidebarLines(records, { now: NOW, width: 44 });
-	// header + blank + project header + 5 cards x 3 rows
-	assert.equal(full.totalRows, 18);
+	// header + blank + 5 cards x 3 rows
+	assert.equal(full.totalRows, 17);
 	assert.equal(full.lines.length, full.totalRows);
 	assert.equal(full.scrollOffset, 0);
 	assert.equal(full.maxScrollOffset, 0);
 
 	const view = renderSidebarLines(records, { now: NOW, width: 44, rows: 8 });
-	assert.equal(view.totalRows, 18);
+	assert.equal(view.totalRows, 17);
 	assert.equal(view.lines.length, 8);
 	assert.equal(view.scrollOffset, 0);
-	assert.equal(view.maxScrollOffset, 10);
+	assert.equal(view.maxScrollOffset, 9);
 	// the top of the list is kept instead of being pushed off-screen
 	assert.deepEqual(view.lines, full.lines.slice(0, 8));
 
@@ -2663,7 +2658,7 @@ test("rows clips the render to a viewport and scrollOffset windows rows with rel
 		full.hits.filter((entry) => entry.row >= 5 && entry.row < 13).map((entry) => ({ ...entry, row: entry.row - 5 })),
 	);
 
-	assert.equal(renderSidebarLines(records, { now: NOW, rows: 8, scrollOffset: 999 }).scrollOffset, 10);
+	assert.equal(renderSidebarLines(records, { now: NOW, rows: 8, scrollOffset: 999 }).scrollOffset, 9);
 	assert.equal(renderSidebarLines(records, { now: NOW, rows: 8, scrollOffset: -3 }).scrollOffset, 0);
 	assert.equal(renderSidebarLines(records, { now: NOW, rows: 8, scrollOffset: 1.9 }).scrollOffset, 1);
 	assert.equal(renderSidebarLines(records, { now: NOW, rows: 8, scrollOffset: Number.NaN }).scrollOffset, 0);
@@ -2773,7 +2768,7 @@ test("logical frame rows equal renderSidebarLines lines across option variants",
 
 	const empty = renderSidebarLogicalFrame([], { now: NOW, color: true });
 	assert.equal(empty.totalRows, 3);
-	assert.deepEqual(empty.rows, [{ text: "Pi agents · 0" }, { text: "" }, { text: "no active agents" }]);
+	assert.deepEqual(empty.rows.map((row) => row.text), ["Pi agents · 0", "", "no active agents"]);
 	assert.deepEqual(empty.hits, []);
 	assert.deepEqual(empty.agents, []);
 	assert.equal(empty.animating, false);
@@ -2837,14 +2832,10 @@ test("color:false logical rows carry no focused variant, no agentId on non-card 
 		assert.equal(Object.prototype.hasOwnProperty.call(row, "focused"), false, JSON.stringify(row));
 		assert.ok(!row.text.includes("\x1b"), `unexpected SGR in ${JSON.stringify(row.text)}`);
 	}
-	// header, blank line, project headers and the empty-state rows stay untagged
+	// header and blank line stay untagged; no project header rows exist
 	assert.equal(frame.rows[0].agentId, undefined);
 	assert.equal(frame.rows[1].agentId, undefined);
-	const projectRows = frame.rows
-		.map((row, index) => ({ row, index }))
-		.filter(({ row }) => row.text.startsWith("▌"));
-	assert.ok(projectRows.length >= 2, "fixture spans two project headers");
-	for (const { row } of projectRows) assert.equal(row.agentId, undefined);
+	assert.ok(!frame.rows.some((row) => row.text.startsWith("▌")));
 
 	// every card row (frame glyphs and content) is tagged with its owner id
 	for (const [agent, count] of [
@@ -2855,13 +2846,12 @@ test("color:false logical rows carry no focused variant, no agentId on non-card 
 	] as const) {
 		assert.equal(frame.rows.filter((row) => row.agentId === agent).length, count, agent);
 	}
-	// card rows form contiguous runs (a card is never interleaved with other rows)
+	// untagged leader rows -> all four cards as one contiguous tagged run
 	const tagged = frame.rows.map((row) => row.agentId !== undefined);
-	// untagged leader rows -> app cards (a, b, e) -> other project header -> agent-c card
-	assert.equal(tagged.slice(0, 3).join(), "false,false,false");
-	assert.equal(tagged.slice(-4).join(), "false,true,true,true");
+	assert.equal(tagged.slice(0, 2).join(), "false,false");
+	assert.ok(tagged.slice(2).every((value) => value));
 	const transitions = tagged.filter((value, index) => index > 0 && value !== tagged[index - 1]).length;
-	assert.equal(transitions, 3, "two tagged card runs split by the second project header");
+	assert.equal(transitions, 1, "all cards form one contiguous run");
 });
 
 test("hits carry logical row indices into the full list", () => {
@@ -2875,15 +2865,8 @@ test("hits carry logical row indices into the full list", () => {
 		assert.ok(row !== undefined, `hit row ${entry.row} inside rows`);
 		if (row.agentId !== undefined) assert.equal(row.agentId, entry.agentId, `row ${entry.row}`);
 	}
-	// project header rows are jump hits for their first sorted agent
-	const projectIndices = full.rows
-		.map((row, index) => ({ row, index }))
-		.filter(({ row }) => stripAnsi(row.text).startsWith("▌"))
-		.map(({ index }) => index);
-	for (const index of projectIndices) {
-		const entry = full.hits.find((candidate) => candidate.row === index);
-		assert.ok(entry !== undefined && entry.kind === "jump", `project header hit at ${index}`);
-	}
+	// no project header rows (and therefore no project-header jump hits)
+	assert.ok(!full.rows.some((row) => stripAnsi(row.text).startsWith("▌")));
 	// the toggle hit sits exactly on the toggle header row of agent-a
 	const toggle = full.hits.find((entry) => entry.kind === "toggle");
 	assert.ok(toggle !== undefined);
@@ -2909,8 +2892,8 @@ test("agents lists one ref per rendered card in render order", () => {
 	assert.deepEqual(full.agents, [
 		{ agentId: "agent-a", paneId: TMUX.paneId, windowId: TMUX.windowId, serverId: TMUX.serverId },
 		{ agentId: "agent-b", paneId: TMUX_P9.paneId, windowId: TMUX_P9.windowId, serverId: TMUX_P9.serverId },
-		{ agentId: "agent-e" },
 		{ agentId: "agent-c", paneId: TMUX_OTHER_SERVER.paneId, windowId: TMUX_OTHER_SERVER.windowId, serverId: TMUX_OTHER_SERVER.serverId },
+		{ agentId: "agent-e" },
 	]);
 	// refs follow the same filters as the rows
 	assert.deepEqual(
@@ -2961,4 +2944,44 @@ test("logical frame animating follows frame-clock card rows regardless of viewpo
 		assert.equal(frame.animating, false);
 		assert.ok((frame.rows as SidebarLogicalRow[]).every((row) => row.animating === undefined));
 	});
+});
+
+test("sidebar focused (hostPaneId === selfPaneId) highlights the whole header row", () => {
+	const record = makeRecord({
+		pid: 1,
+		sessionId: "hdr-focus",
+		tmux: TMUX,
+		card: makeCard(["body"]),
+	});
+	const width = 44;
+	const plain = renderSidebarLines([record], { now: NOW, width, color: true, hostPaneId: "%2", selfPaneId: "%2" });
+	const expectedHeader = `${BG}${"Pi agents · 1".padEnd(width)}${RESET}`;
+	assert.equal(plain.lines[0], expectedHeader);
+	assert.ok(plain.lines[0].startsWith(BG));
+	assert.ok(plain.lines[0].endsWith(RESET));
+	assert.equal(cellWidth(plain.lines[0]), width);
+	assert.ok(!plain.lines[1].includes(BG));
+	// card rows stay unfocused when the sidebar itself owns focus
+	for (const line of plain.lines.slice(2)) assert.ok(!line.includes(BG));
+
+	// hostPaneId on an agent card must not highlight the header
+	const cardFocused = renderSidebarLines([record], { now: NOW, width, color: true, hostPaneId: "%5", selfPaneId: "%2" });
+	assert.equal(cardFocused.lines[0], "Pi agents · 1");
+	assert.ok(cardFocused.lines[2].startsWith(BG));
+
+	// empty state header is highlighted too when the sidebar is focused
+	const empty = renderSidebarLines([], { now: NOW, width, color: true, hostPaneId: "%2", selfPaneId: "%2" });
+	assert.equal(empty.lines[0], `${BG}${"Pi agents · 0".padEnd(width)}${RESET}`);
+});
+
+test("logical frames carry a focused header variant only when color is true", () => {
+	const record = makeRecord({ pid: 1, sessionId: "hdr-logical", tmux: TMUX, card: makeCard(["body"]) });
+	const width = 44;
+	const colored = renderSidebarLogicalFrame([record], { now: NOW, width, color: true });
+	assert.equal(colored.rows[0].agentId, undefined);
+	assert.equal(colored.rows[0].text, "Pi agents · 1");
+	assert.equal(colored.rows[0].focused, `${BG}${"Pi agents · 1".padEnd(width)}${RESET}`);
+	const plain = renderSidebarLogicalFrame([record], { now: NOW, width });
+	assert.equal(Object.prototype.hasOwnProperty.call(plain.rows[0], "focused"), false);
+	assert.equal(plain.rows[0].text, "Pi agents · 1");
 });
