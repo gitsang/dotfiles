@@ -67,7 +67,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - `ttft` = 请求开始 → 首个 delta；`tps` = 输出 token 数 /（首 token → 消息结束）。
 - 缓冲网关回退：当「首 token → 结束」窗口算出的速度超过 `MAX_PLAUSIBLE_TPS = 1000` tok/s 时，说明整个响应是一次性 flush 下来的，该窗口作废，改用从请求开始算的端到端吞吐。
 - `tps.avg` 是聚合值 Σ 输出 token / Σ 生成毫秒（不是每条消息速率的平均）；`ttft.avg` 是已测得 TTFT 的平均值。
-- `prefill` / `decode` 是给 `breakdown` 括号用的会话总计：prefill = Σ（请求开始 → 首 token），decode = Σ（首 token → 消息结束），触发缓冲回退时把请求耗时拆成 TTFT + 余量。两者只在有真实测量（`measured: true`）时累计。
+- `prefill` / `decode` 是给 `breakdown` 括号用的会话总计（同时以独立数据源 `task.breakdown` 暴露，好让 `(prefill/decode)` 单独成一个模块、单独设优先级）：prefill = Σ（请求开始 → 首 token），decode = Σ（首 token → 消息结束），触发缓冲回退时把请求耗时拆成 TTFT + 余量。两者只在有真实测量（`measured: true`）时累计。
 
 ### 状态 / 焦点 / 时钟访问器
 
@@ -113,7 +113,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
     "done": " " } }
 ```
 
-数据源：`session.cwd`、`session.name`、`footer.branch`、`model.id`、`thinking`、`usage.input`、`usage.output`、`usage.cacheRead`、`usage.cacheWrite`、`usage.ch`、`usage.cost`、`ctx.percent`、`ctx.tokens`、`ctx.window`、`ctx.nums`、`ctx.bar`、`ttft`、`ttft.avg`、`prefill`、`decode`、`tps`、`tps.avg`、`task.elapsed`、`task.elapsedTotal`、`ext-status`（用 `key` 取值）、`state`、`literal`（取 `text`）、`focus`。未知数据源、不存在的模块名、以及没有 `nullText` 的 null 值都会让该项从行中消失。
+数据源：`session.cwd`、`session.name`、`footer.branch`、`model.id`、`thinking`、`usage.input`、`usage.output`、`usage.cacheRead`、`usage.cacheWrite`、`usage.ch`、`usage.cost`、`ctx.percent`、`ctx.tokens`、`ctx.window`、`ctx.nums`、`ctx.bar`、`ttft`、`ttft.avg`、`prefill`、`decode`、`tps`、`tps.avg`、`task.elapsed`、`task.elapsedTotal`、`task.breakdown`、`ext-status`（用 `key` 取值）、`state`、`literal`（取 `text`）、`focus`。未知数据源、不存在的模块名、以及没有 `nullText` 的 null 值都会让该项从行中消失。
 
 格式化：`tok`、`pct`、`sec0`、`sec1`、`hms`、`tps1`、`dollars3`、`int`、`raw`（默认）。
 

@@ -67,7 +67,7 @@ Timing notes:
 - `ttft` = request start → first delta; `tps` = output tokens / (first token → message end).
 - Buffering-gateway fallback: when the first-token → end window implies more than `MAX_PLAUSIBLE_TPS = 1000` tok/s, the whole response arrived in one burst, so that window is discarded and TPS is computed end-to-end from the request start instead.
 - `tps.avg` is the aggregate Σ output tokens / Σ generation ms (not a mean of per-message rates); `ttft.avg` is the mean of measured TTFTs.
-- `prefill` / `decode` are session totals for the `breakdown` parens: prefill = Σ (request start → first token), decode = Σ (first token → message end), with the buffering fallback splitting the request time into TTFT + remainder. Both only accumulate from real measurements (`measured: true`).
+- `prefill` / `decode` are session totals for the `breakdown` parens (also exposed as the standalone `task.breakdown` source so the `(prefill/decode)` text can be its own module with its own priority): prefill = Σ (request start → first token), decode = Σ (first token → message end), with the buffering fallback splitting the request time into TTFT + remainder. Both only accumulate from real measurements (`measured: true`).
 
 ### State / focus / clock accessors
 
@@ -113,7 +113,7 @@ Module fields: `source`, `key` (`ext-status` key), `text` (`literal` text), `gly
     "done": " " } }
 ```
 
-Sources: `session.cwd`, `session.name`, `footer.branch`, `model.id`, `thinking`, `usage.input`, `usage.output`, `usage.cacheRead`, `usage.cacheWrite`, `usage.ch`, `usage.cost`, `ctx.percent`, `ctx.tokens`, `ctx.window`, `ctx.nums`, `ctx.bar`, `ttft`, `ttft.avg`, `prefill`, `decode`, `tps`, `tps.avg`, `task.elapsed`, `task.elapsedTotal`, `ext-status` (matched with `key`), `state`, `literal` (uses `text`), `focus`. An unknown source, a missing module name or a null value without `nullText` drops that item from the line.
+Sources: `session.cwd`, `session.name`, `footer.branch`, `model.id`, `thinking`, `usage.input`, `usage.output`, `usage.cacheRead`, `usage.cacheWrite`, `usage.ch`, `usage.cost`, `ctx.percent`, `ctx.tokens`, `ctx.window`, `ctx.nums`, `ctx.bar`, `ttft`, `ttft.avg`, `prefill`, `decode`, `tps`, `tps.avg`, `task.elapsed`, `task.elapsedTotal`, `task.breakdown`, `ext-status` (matched with `key`), `state`, `literal` (uses `text`), `focus`. An unknown source, a missing module name or a null value without `nullText` drops that item from the line.
 
 Formats: `tok`, `pct`, `sec0`, `sec1`, `hms`, `tps1`, `dollars3`, `int`, `raw` (default).
 

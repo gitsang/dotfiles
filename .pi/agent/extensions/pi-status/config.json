@@ -55,6 +55,7 @@
       {
         "left": [
           "elapsed",
+          "elapsedBreakdown",
           "ttftAvg",
           "tpsAvg"
         ],
@@ -178,13 +179,16 @@
       },
       "elapsed": {
         "source": "task.elapsedTotal",
-        "breakdown": true,
-        "breakdownColor": "comment",
         "glyph": "",
         "format": "hms",
         "nullText": "0s",
         "color": "green1",
         "priority": 95
+      },
+      "elapsedBreakdown": {
+        "source": "task.breakdown",
+        "color": "comment",
+        "priority": 20
       },
       "ctxLabel": {
         "source": "literal",

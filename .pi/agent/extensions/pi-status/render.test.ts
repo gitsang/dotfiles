@@ -1564,6 +1564,45 @@ test("task elapsed/elapsedTotal accumulate across turns; breakdown only shows wh
 	assert.equal(mod.currentTaskTiming().elapsedTotal, 12000);
 });
 
+test("task.breakdown renders as its own item and is dropped before elapsed on overflow", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	let now = 0;
+	mod.setRenderClock(() => now);
+	const ctx = makeCtx(h);
+	h.writeRender("agent", {
+		lines: [{ full: ["elapsed", "breakdown"], sep: "" }],
+		modules: {
+			elapsed: { source: "task.elapsedTotal", format: "hms", color: "yellow", priority: 90 },
+			breakdown: { source: "task.breakdown", color: "comment", priority: 20 },
+		},
+	});
+
+	mod.beginTurn();
+	now = 5000;
+	// not measured yet: task.breakdown is null and drops out of the line
+	let lines = render(ctx, makeFooter(), 80);
+	assert.equal(stripAnsi(lines[0]!).trimEnd(), "5s");
+
+	// a measured message fills the breakdown parens
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	now = 7000;
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
+	now = 10000;
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 300 } } });
+	lines = render(ctx, makeFooter(), 80);
+	assert.equal(stripAnsi(lines[0]!).trimEnd(), "10s(2s/3s)");
+	assert.ok(lines[0]!.includes(`\x1b[38;2;${RGB.comment}m(2s/3s)\x1b[0m`), "breakdown color not applied");
+
+	// overflow: the low-priority breakdown drops while elapsed survives
+	lines = render(ctx, makeFooter(), 4);
+	assert.equal(stripAnsi(lines[0]!), "10s");
+
+	// the inline `breakdown: true` flag on elapsedTotal still works
+	mod.resetTiming();
+});
+
 test("resetTiming clears history, totals and task state but keeps render state/focus", { skip: noHooks }, (t) => {
 	const mod = getRenderModule();
 	createHarness(t);

@@ -12,7 +12,7 @@
  * by cfg.focus.enabled). Output is identical to the old pi-statusline footer.
  *
  * Data sources are a fixed registry (cwd, model, usage, ctx.*, ttft, ttft.avg,
- * prefill, decode, tps, tps.avg, task.elapsed, task.elapsedTotal, thinking,
+ * prefill, decode, tps, tps.avg, task.elapsed, task.elapsedTotal, task.breakdown, thinking,
  * branch, title, ext-status, state, focus, literal). `state` is the built-in
  * pi-status per-process state (setRenderState); `ext-status` still reads other
  * extensions' ctx.ui.setStatus keys via footerData.getExtensionStatuses().
@@ -285,12 +285,24 @@ function fetchSource(source: string, sc: SourceContext, mc: ModuleConfig): any {
 		case "tps.avg": return sc.timingAvg.tps;
 		case "task.elapsed": return sc.task.elapsed;
 		case "task.elapsedTotal": return sc.task.elapsedTotal;
+		case "task.breakdown": return taskBreakdownText(sc.timing);
 		case "ext-status": return sc.footerData?.getExtensionStatuses?.()?.get(mc.key ?? "") ?? null;
 		case "state": return kernel().renderState;
 		case "literal": return mc.text ?? "";
 		case "focus": return sc.focus;
 		default: return null;
 	}
+}
+
+// Session prefill/decode totals as the "(prefill/decode)" parens, or null
+// until the first real measurement. Same text the `breakdown` flag appends
+// inline to task.elapsedTotal, exposed as its own source so it can live in a
+// separate module with its own (lower) drop priority.
+function taskBreakdownText(timing: SourceContext["timing"]): string | null {
+	if (!timing.measured) return null;
+	const pre = fmtHms(Math.max(0, timing.prefill ?? 0));
+	const dec = fmtHms(Math.max(0, timing.decode ?? 0));
+	return `(${pre}/${dec})`;
 }
 
 function resolveColor(spec: ColorSpec | undefined, value: any): string {
@@ -366,9 +378,8 @@ function renderModule(mc: ModuleConfig, sc: SourceContext): { text: string; part
 		// tool execution time is excluded. Colored separately (default: dim) by
 		// emitting an inner color that resets at the end of the body.
 		if (mc.breakdown && mc.source === "task.elapsedTotal" && sc.timing.measured) {
-			const pre = fmtHms(Math.max(0, sc.timing.prefill ?? 0));
-			const dec = fmtHms(Math.max(0, sc.timing.decode ?? 0));
-			body += c(resolveColor(mc.breakdownColor ?? "comment", raw), `(${pre}/${dec})`);
+			const breakdown = taskBreakdownText(sc.timing);
+			if (breakdown) body += c(resolveColor(mc.breakdownColor ?? "comment", raw), breakdown);
 		}
 		const color = moduleColor(mc, sc, raw);
 		const glyphPart = mc.glyph ? `${c(color, mc.glyph)} ` : "";
