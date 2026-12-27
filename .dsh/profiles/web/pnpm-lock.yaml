@@ -14,24 +14,12 @@ importers:
       '@gitsang/dsh-daemon':
         specifier: ^0.2.1
         version: 0.2.1
-      '@gitsang/dsh-experimental-auto-review-enhance':
-        specifier: ^0.1.2
-        version: 0.1.2
       '@gitsang/dsh-gateway':
         specifier: ^0.5.0
         version: 0.5.0
-      '@gitsang/dsh-interactive-run':
-        specifier: ^0.1.1
-        version: 0.1.1
-      '@gitsang/dsh-mobile':
-        specifier: 0.1.2
-        version: 0.1.2
       '@gitsang/dsh-qol':
-        specifier: ^0.2.1
-        version: 0.2.1
-      '@gitsang/dsh-statusline':
-        specifier: ^0.3.0
-        version: 0.3.0
+        specifier: ^0.3.2
+        version: 0.3.2
       dsh-video-preview:
         specifier: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz
         version: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz
@@ -82,11 +70,6 @@ packages:
     peerDependencies:
       '@deepseek-ai/cordis': ^4.0.4
 
-  '@gitsang/dsh-mobile@0.1.1':
-    resolution: {integrity: sha512-QmDqNeWNQQT8TXLY4bLQsRtkHkhiI68Pc/YwWV0IqbC7LhV0MIP8szsw5P0Y+gSrJQkEt+2xrrD8vRTQvK/vhQ==}
-    peerDependencies:
-      '@deepseek-ai/cordis': ~4.0.4
-
   '@gitsang/dsh-mobile@0.1.2':
     resolution: {integrity: sha512-maWNWOfAcr505QejNBaVfEwauyI9sm21JOpanktT9FOZxBP8/6q1lwhusw2lRqLHC1NNfQJd8GU398D3LQdOog==}
     peerDependencies:
@@ -98,8 +81,8 @@ packages:
       '@deepseek-ai/cordis': ~4.0.4
       react: ^18.2.0
 
-  '@gitsang/dsh-qol@0.2.1':
-    resolution: {integrity: sha512-9VbURVWf/+/ggU+f6CsGOrPaEl6YdTas/9BvG4amBvH2Uef5NN8ijm0UogWYlXdE0VFL2q6TYwApJg9GDYzZFw==}
+  '@gitsang/dsh-qol@0.3.2':
+    resolution: {integrity: sha512-C/x+t99hcRwkvYm0zT5Ot+/Skg9GBbxK9ij6+bSq6gsNt/ldEo3LYYuvEPrNbfPh3ETEXpPU00oBQG9c6WfQmg==}
     peerDependencies:
       '@deepseek-ai/cordis': ^4.0.4
 
@@ -163,17 +146,16 @@ snapshots:
 
   '@gitsang/dsh-interactive-run@0.1.1': {}
 
-  '@gitsang/dsh-mobile@0.1.1': {}
-
   '@gitsang/dsh-mobile@0.1.2': {}
 
   '@gitsang/dsh-no-preview-notice@0.1.0': {}
 
-  '@gitsang/dsh-qol@0.2.1':
+  '@gitsang/dsh-qol@0.3.2':
     dependencies:
       '@gitsang/dsh-enter-swap': 0.1.0
       '@gitsang/dsh-experimental-auto-review-enhance': 0.1.2
-      '@gitsang/dsh-mobile': 0.1.1
+      '@gitsang/dsh-interactive-run': 0.1.1
+      '@gitsang/dsh-mobile': 0.1.2
       '@gitsang/dsh-no-preview-notice': 0.1.0
       '@gitsang/dsh-reset-terminals': 0.1.0
       '@gitsang/dsh-session-tree': 0.1.0
