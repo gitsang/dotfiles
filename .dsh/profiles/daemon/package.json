@@ -1,0 +1,15 @@
+{
+  "name": "dsh-profile-daemon",
+  "private": true,
+  "dependencies": {
+    "@gitsang/dsh-daemon": "^0.2.1"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@gitsang/dsh-daemon"
+      ]
+    }
+  }
+}

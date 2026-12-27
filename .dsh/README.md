@@ -14,15 +14,13 @@ npm i -g @deepseek-ai/dsh pnpm
 # 3. 密钥（不进 git，从密码管理器/旧机器安全拷贝 ~/.dsh/.credentials.yaml）
 #    refs: SAIGW_API_KEY / YEALINK_API_KEY；records 段首次启动自动生成
 
-# 4. 一条命令激活全部 profile 插件
-~/.dsh/bootstrap.sh
-#    常驻服务：DSH_TRUSTED_HOST=<域名> DSH_PROXY=<如需> ~/.dsh/bootstrap.sh --daemon
-```
+# 4. 安装各 profile 插件（dsh 对未装依赖的 bundle 静默跳过，必须执行）
+for d in ~/.dsh/profiles/*/; do
+  [ -f "$d/package.json" ] && pnpm -C "$d" install
+done
 
-> dsh 对未安装的插件 bundle 是**静默跳过**，clone + checkout 只恢复配置清单，
-> 必须跑 bootstrap（或逐 profile `pnpm install`）插件才生效。
-> systemd unit 含本机 node 路径，是生成物，由 `--daemon` 每台机器重新生成。
-
+# 5. 常驻服务（systemd unit 含本机 node 路径，是生成物，每台机器生成一次）
+dsh --profile daemon install --trusted-host <域名> [--proxy http://...]
 启动后：web `http://127.0.0.1:3080`，gateway `http://127.0.0.1:3081`
 （签入 URL 见 `journalctl --user -u dsh-daemon`，token 持久化后重启不变）。
 

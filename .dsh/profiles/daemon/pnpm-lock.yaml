@@ -1,0 +1,46 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: false
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@gitsang/dsh-daemon':
+        specifier: ^0.2.1
+        version: 0.2.1
+
+packages:
+
+  '@deepseek-ai/dsh-cmdline@0.1.0-rc.8':
+    resolution: {integrity: sha512-xsnNFm2XpMD9wpBBLq80x8yXTi664DHywkLwxgAhDsWyp9tB2aSWaWVKxugPWSWwrB3F4nfloWqaeUfgXRFtBQ==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ^4.0.1
+      '@deepseek-ai/cordis-plugin-loader': ^1.0.2
+      '@deepseek-ai/dsh-invariants': ^0.1.0-rc.8
+
+  '@gitsang/dsh-daemon@0.2.1':
+    resolution: {integrity: sha512-Fk5CUvr3T3OYEs4+T/gOdZcLXTVNOGU3F2U0pHcFhCR9fUuNV2bpba74goZ8an33HkUZlrHtLTEiykL3wq62Qw==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ^4.0.4
+      react: ^18.2.0
+
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
+
+snapshots:
+
+  '@deepseek-ai/dsh-cmdline@0.1.0-rc.8': {}
+
+  '@gitsang/dsh-daemon@0.2.1':
+    dependencies:
+      '@deepseek-ai/dsh-cmdline': 0.1.0-rc.8
+      commander: 15.1.0
+    transitivePeerDependencies:
+      - '@deepseek-ai/cordis-plugin-loader'
+      - '@deepseek-ai/dsh-invariants'
+
+  commander@15.1.0: {}
