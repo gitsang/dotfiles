@@ -6,7 +6,7 @@
     "@gitsang/dsh-daemon": "^0.2.1",
     "@gitsang/dsh-gateway": "^0.5.0",
     "@gitsang/dsh-qol": "^0.3.2",
-    "dsh-video-preview": "https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz"
+    "dsh-video-preview": "npm:@orderg-x/dsh-video-preview@^0.7.4"
   },
   "dsh": {
     "profile": {

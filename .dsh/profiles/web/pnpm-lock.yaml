@@ -21,8 +21,8 @@ importers:
         specifier: ^0.3.2
         version: 0.3.2
       dsh-video-preview:
-        specifier: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz
-        version: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz
+        specifier: npm:@orderg-x/dsh-video-preview@^0.7.4
+        version: '@orderg-x/dsh-video-preview@0.7.4'
 
 packages:
 
@@ -111,18 +111,17 @@ packages:
       react: ^18.2.0
       react-dom: ^18.2.0
 
-  commander@15.1.0:
-    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
-    engines: {node: '>=22.12.0'}
-
-  dsh-video-preview@https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz:
-    resolution: {integrity: sha512-Oxi094bePbh0Yj/wHo4Hi1qNuEETawE6wtnStfko4MX1MSNkorFtqBTXyCqb/C2w7MAC99sCBZvpgjQVUyL8zQ==, tarball: https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz}
-    version: 0.3.0
+  '@orderg-x/dsh-video-preview@0.7.4':
+    resolution: {integrity: sha512-FGf7pX2G5fumr/qqcdp108I0vCpHkuWnAydknMZ67V8ST9UQLTs450wlGv4cCOVVdqtAeXjM0SyIAbXbJA0PIQ==}
     peerDependencies:
-      '@deepseek-ai/dsh-tools': '>=0.1.0-rc.1 <0.2.0-0 || >=0.2.0-rc.1 <0.3.0-0'
+      '@deepseek-ai/dsh-tools': '>=0.1.0-rc.1 <0.2.0-0 || >=0.2.0-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-0 <0.5.0-0'
     peerDependenciesMeta:
       '@deepseek-ai/dsh-tools':
         optional: true
+
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
 
 snapshots:
 
@@ -173,6 +172,6 @@ snapshots:
 
   '@gitsang/dsh-statusline@0.3.0': {}
 
-  commander@15.1.0: {}
+  '@orderg-x/dsh-video-preview@0.7.4': {}
 
-  dsh-video-preview@https://github.com/OrderG-X/dsh-video-preview/releases/latest/download/dsh-video-preview.tgz: {}
+  commander@15.1.0: {}
