@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.11.0",
+  "lastChangelogVersion": "1.12.0",
   "theme": "dark",
   "defaultTools": [
     "+codemode"
@@ -29,7 +29,7 @@
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@tintinweb/pi-tasks\",\"scope\":\"user\"}": "0.9.1",
     "{\"source\":\"npm:@tintinweb/pi-subagents\",\"scope\":\"user\"}": "0.27.0",
-    "{\"source\":\"npm:@justar_96/pi-telecom\",\"scope\":\"user\"}": "0.11.0"
+    "{\"source\":\"npm:@justar_96/pi-telecom\",\"scope\":\"user\"}": "0.12.0"
   },
   "radiusIntroShown": true
 }
