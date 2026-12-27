@@ -21,8 +21,8 @@ importers:
         specifier: ^0.5.0
         version: 0.5.0
       '@gitsang/dsh-interactive-run':
-        specifier: link:/home/sang/src/github.com/gitsang/dsh-qol/packages/dsh-interactive-run
-        version: link:../../../src/github.com/gitsang/dsh-qol/packages/dsh-interactive-run
+        specifier: ^0.1.1
+        version: 0.1.1
       '@gitsang/dsh-mobile':
         specifier: 0.1.2
         version: 0.1.2
@@ -76,6 +76,11 @@ packages:
       '@deepseek-ai/cordis': ^4.0.1
       '@deepseek-ai/schemastery': ^3.18.1
       react: ^18.2.0
+
+  '@gitsang/dsh-interactive-run@0.1.1':
+    resolution: {integrity: sha512-7jbi1KhnRaB9DM2PyMs2r+w5T438/bzJRPoRWTX3+gOYr/vs1nFDxFEf09Z2qedY/TPA0l/TKAvzCic6rM3W7w==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ^4.0.4
 
   '@gitsang/dsh-mobile@0.1.1':
     resolution: {integrity: sha512-QmDqNeWNQQT8TXLY4bLQsRtkHkhiI68Pc/YwWV0IqbC7LhV0MIP8szsw5P0Y+gSrJQkEt+2xrrD8vRTQvK/vhQ==}
@@ -155,6 +160,8 @@ snapshots:
   '@gitsang/dsh-experimental-auto-review-enhance@0.1.2': {}
 
   '@gitsang/dsh-gateway@0.5.0': {}
+
+  '@gitsang/dsh-interactive-run@0.1.1': {}
 
   '@gitsang/dsh-mobile@0.1.1': {}
 
