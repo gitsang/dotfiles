@@ -14,24 +14,16 @@ import {
 	isDeliverAs,
 	isRecord,
 	isThinkingLevel,
-	isWidgetPlacement,
-	normalizeNoticeLevel,
 	NEW_SESSION_INTERNAL_COMMAND,
 	RELOAD_INTERNAL_COMMAND,
 	type CommandInfo,
 	type ContextUsageInfo,
 	type DeltaKind,
-	type EditorTextMode,
-	type EditorTextMessage,
-	type FooterMessage,
 	type HandoffPayload,
-	type HeaderMessage,
 	type HelloMessage,
 	type MessageDeltaMessage,
 	type MessageEndMessage,
 	type ModelRef,
-	type NoticeLevel,
-	type NoticeMessage,
 	type PromptImage,
 	type ResultMessage,
 	type SendUserMessageOptions,
@@ -40,17 +32,11 @@ import {
 	type SnapshotMessage,
 	type SnapshotReason,
 	type StateMessage,
-	type StatusMessage,
 	type ThinkingLevel,
 	type ToolEndMessage,
 	type ToolStartMessage,
 	type ToolUpdateMessage,
-	type UiPromptOutcome,
-	type UiSurfaces,
 	type UserContentBlock,
-	type WidgetMessage,
-	type WidgetPlacement,
-	type WindowTitleMessage,
 } from "./protocol.ts";
 
 /** Max chars of a serialized `tool_update.partial` before truncation. */
@@ -96,12 +82,8 @@ export interface BridgeHost {
 	setSessionName(name: string): void;
 	/** Slash commands available via `prompt` (`pi.getCommands()`). */
 	listCommands(): CommandInfo[];
-	/** Current mirrored `ctx.ui` surfaces; null/undefined when the surface bridge is not installed. */
-	getUiSurfaces?(): UiSurfaces | null;
-	/** Resolves when compaction completes, rejects on failure. */
-	compact(customInstructions?: string): Promise<void>;
-	/** Resolves a pending bridged dialog; false when no such pending prompt exists. */
-	resolveUiPrompt(requestId: string, outcome: UiPromptOutcome): boolean;
+	/** Starts compaction asynchronously (`ctx.compact`); false when it cannot start. */
+	compact(customInstructions?: string): boolean;
 }
 
 export interface BridgeTransport {
@@ -229,8 +211,6 @@ export class SessionBridge {
 				title: meta.title,
 				sessionFile: meta.sessionFile,
 			};
-			const ui = this.uiSurfaces();
-			if (ui) message.ui = ui;
 			this.send(message);
 		} catch (error) {
 			this.logger?.error?.("failed to emit snapshot", formatError(error));
@@ -317,83 +297,6 @@ export class SessionBridge {
 			toolName,
 			isError: isError === true,
 			...(duration !== undefined ? { durationMs: duration } : {}),
-		};
-		this.send(frame);
-	}
-
-	// --- UI surface events (payloads are bounded by the surface tracker) ---
-
-	emitNotice(level: NoticeLevel, message: string): void {
-		if (!this.active) return;
-		const frame: NoticeMessage = {
-			type: "notice",
-			sessionId: this.sessionId,
-			level: normalizeNoticeLevel(level),
-			message: typeof message === "string" ? message : String(message ?? ""),
-		};
-		this.send(frame);
-	}
-
-	emitStatus(key: string, text: string | null): void {
-		if (!this.active) return;
-		const frame: StatusMessage = {
-			type: "status",
-			sessionId: this.sessionId,
-			key,
-			text: typeof text === "string" ? text : null,
-		};
-		this.send(frame);
-	}
-
-	emitWidget(key: string, placement: WidgetPlacement, lines: string[] | null): void {
-		if (!this.active) return;
-		const frame: WidgetMessage = {
-			type: "widget",
-			sessionId: this.sessionId,
-			key,
-			placement: isWidgetPlacement(placement) ? placement : "aboveEditor",
-			lines: Array.isArray(lines) ? lines.map((line) => (typeof line === "string" ? line : String(line ?? ""))) : null,
-		};
-		this.send(frame);
-	}
-
-	emitHeader(lines: string[] | null): void {
-		if (!this.active) return;
-		const frame: HeaderMessage = {
-			type: "header",
-			sessionId: this.sessionId,
-			lines: Array.isArray(lines) ? lines.map((line) => (typeof line === "string" ? line : String(line ?? ""))) : null,
-		};
-		this.send(frame);
-	}
-
-	emitFooter(lines: string[] | null): void {
-		if (!this.active) return;
-		const frame: FooterMessage = {
-			type: "footer",
-			sessionId: this.sessionId,
-			lines: Array.isArray(lines) ? lines.map((line) => (typeof line === "string" ? line : String(line ?? ""))) : null,
-		};
-		this.send(frame);
-	}
-
-	emitWindowTitle(title: string | null): void {
-		if (!this.active) return;
-		const frame: WindowTitleMessage = {
-			type: "window_title",
-			sessionId: this.sessionId,
-			title: typeof title === "string" ? title : null,
-		};
-		this.send(frame);
-	}
-
-	emitEditorText(text: string, mode: EditorTextMode): void {
-		if (!this.active) return;
-		const frame: EditorTextMessage = {
-			type: "editor_text",
-			sessionId: this.sessionId,
-			text: typeof text === "string" ? text : String(text ?? ""),
-			mode: mode === "append" ? "append" : "set",
 		};
 		this.send(frame);
 	}
@@ -556,31 +459,6 @@ export class SessionBridge {
 				this.dispatchInternalCommand(id, command, generation, RELOAD_INTERNAL_COMMAND);
 				return;
 			}
-			case "ui_prompt_result": {
-				if (typeof raw.requestId !== "string" || raw.requestId.length === 0) {
-					this.reply(generation, id, command, { ok: false, error: "invalid_request" });
-					return;
-				}
-				if (!isRecord(raw.outcome)) {
-					this.reply(generation, id, command, { ok: false, error: "invalid_request" });
-					return;
-				}
-				const outcome: UiPromptOutcome = {
-					answered: raw.outcome.answered === true,
-					...(raw.outcome.cancelled === true ? { cancelled: true } : {}),
-					...(typeof raw.outcome.confirmed === "boolean" ? { confirmed: raw.outcome.confirmed } : {}),
-					...(typeof raw.outcome.value === "string" ? { value: raw.outcome.value } : {}),
-				};
-				let found = false;
-				try {
-					found = this.host.resolveUiPrompt(raw.requestId, outcome);
-				} catch (error) {
-					this.logger?.warn?.("resolve ui prompt result failed", formatError(error));
-					found = false;
-				}
-				this.reply(generation, id, command, found ? { ok: true } : { ok: false, error: "not_found" });
-				return;
-			}
 			default: {
 				this.reply(generation, id, command, { ok: false, error: "unknown_command" });
 				return;
@@ -684,14 +562,20 @@ export class SessionBridge {
 			return;
 		}
 		const customInstructions = typeof raw.customInstructions === "string" ? raw.customInstructions : undefined;
+		let started = false;
 		try {
-			await this.host.compact(customInstructions);
+			// `ctx.compact` is fire-and-forget: completion arrives later via the
+			// `session_compact` / `session_compact_failed` hooks (which emit a snapshot).
+			started = this.host.compact(customInstructions);
 		} catch (error) {
-			this.logger?.warn?.("compaction failed", formatError(error));
+			this.logger?.warn?.("failed to start compaction", formatError(error));
+			started = false;
+		}
+		if (!started) {
 			this.reply(generation, id, command, { ok: false, error: "compact_failed" });
 			return;
 		}
-		this.reply(generation, id, command, { ok: true });
+		this.reply(generation, id, command, { ok: true, data: { disposition: "dispatched_unconfirmed" } });
 	}
 
 	private dispatchInternalCommand(
@@ -760,16 +644,6 @@ export class SessionBridge {
 		} catch (error) {
 			this.logger?.warn?.("failed to read session state", formatError(error));
 			return true;
-		}
-	}
-
-	private uiSurfaces(): UiSurfaces | null {
-		if (typeof this.host.getUiSurfaces !== "function") return null;
-		try {
-			return this.host.getUiSurfaces() ?? null;
-		} catch (error) {
-			this.logger?.warn?.("failed to read ui surfaces", formatError(error));
-			return null;
 		}
 	}
 

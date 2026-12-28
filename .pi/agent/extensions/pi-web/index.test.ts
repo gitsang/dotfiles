@@ -414,7 +414,7 @@ function footerTexts(ctx: FakeCtx): (string | undefined)[] {
 // Tests
 // ---------------------------------------------------------------------------
 
-test("session_start connects, sends hello + snapshot, sets footer status and wraps ui dialogs", async (t) => {
+test("session_start connects, sends hello + snapshot, sets footer status and leaves ctx.ui untouched", async (t) => {
 	const { daemon, pi, ctx } = await startHarness(t);
 	const connection = await daemon.waitForConnection(1);
 	assert.ok(connection);
@@ -463,11 +463,15 @@ test("session_start connects, sends hello + snapshot, sets footer status and wra
 	assert.equal(footerTexts(ctx).at(-1), "web ●");
 	assert.equal(pi.thinkingLevel, "high");
 
-	// UI bridge installed on the shared ctx.ui object
-	assert.notEqual(ctx.ui.confirm, ctx.fakeUi.originalConfirm);
-	assert.notEqual(ctx.ui.select, ctx.fakeUi.originalSelect);
-	assert.notEqual(ctx.ui.input, ctx.fakeUi.originalInput);
-	assert.notEqual(ctx.ui.editor, ctx.fakeUi.originalEditor);
+	// ctx.ui is never wrapped: dialogs/surfaces stay owned by pi/terminal
+	assert.equal(ctx.ui.confirm, ctx.fakeUi.originalConfirm);
+	assert.equal(ctx.ui.select, ctx.fakeUi.originalSelect);
+	assert.equal(ctx.ui.input, ctx.fakeUi.originalInput);
+	assert.equal(ctx.ui.editor, ctx.fakeUi.originalEditor);
+	assert.equal(ctx.ui.notify, ctx.fakeUi.originalNotify);
+	assert.equal(ctx.ui.setStatus, ctx.fakeUi.originalSetStatus);
+	assert.equal(ctx.ui.setWidget, ctx.fakeUi.originalSetWidget);
+	assert.equal("ui" in snapshot, false);
 });
 
 test("non-TUI modes leave ctx.ui untouched (pi RPC owns dialogs there)", async (t) => {
@@ -748,19 +752,27 @@ test("daemon commands are executed and produce exactly one result each", async (
 	assert.equal(result.error, "no_auth");
 	pi.setModelResult = true;
 
-	// compact complete + error
+	// compact starts asynchronously and acks immediately
 	result = await sendCommand(daemon, {
 		type: "compact",
 		id: "c-compact1",
 		sessionId: "sess-index-1",
 		customInstructions: "keep tests",
 	});
-	assert.deepEqual(result, { type: "result", id: "c-compact1", command: "compact", ok: true });
+	assert.deepEqual(result, {
+		type: "result",
+		id: "c-compact1",
+		command: "compact",
+		ok: true,
+		data: { disposition: "dispatched_unconfirmed" },
+	});
 	assert.equal(ctx.compactCalls.at(-1)?.customInstructions, "keep tests");
 	ctx.compactBehavior = (options) => options.onError?.(new Error("summary failed"));
 	result = await sendCommand(daemon, { type: "compact", id: "c-compact2", sessionId: "sess-index-1" });
-	assert.deepEqual(result, { type: "result", id: "c-compact2", command: "compact", ok: false, error: "compact_failed" });
+	assert.equal(result.ok, true);
 	ctx.compactBehavior = (options) => options.onComplete?.({});
+	result = await sendCommand(daemon, { type: "compact", id: "c-compact3", sessionId: "sess-index-1", customInstructions: 5 });
+	assert.equal(result.error, "invalid_request");
 
 	// get_snapshot emits snapshot(reason request) before the result
 	const before = daemon.recorded.length;
@@ -784,15 +796,9 @@ test("daemon commands are executed and produce exactly one result each", async (
 	assert.equal(result.ok, true);
 	assert.deepEqual(pi.userMessages.at(-1), { content: "/pi-web-internal-reload", options: { expandPromptTemplates: true } });
 
-	// ui_prompt_result not_found, unknown command, session mismatch
-	result = await sendCommand(daemon, {
-		type: "ui_prompt_result",
-		id: "c-ui",
-		sessionId: "sess-index-1",
-		requestId: "nope",
-		outcome: { answered: true },
-	});
-	assert.equal(result.error, "not_found");
+	// removed ui_prompt_result is an unknown command, as is anything else
+	result = await sendCommand(daemon, { type: "ui_prompt_result", id: "c-ui", sessionId: "sess-index-1" });
+	assert.equal(result.error, "unknown_command");
 	result = await sendCommand(daemon, { type: "wat", id: "c-unknown", sessionId: "sess-index-1" });
 	assert.equal(result.error, "unknown_command");
 	result = await sendCommand(daemon, { type: "prompt", id: "c-stale", sessionId: "old-session", text: "stale" });
@@ -807,52 +813,6 @@ test("daemon commands are executed and produce exactly one result each", async (
 	assert.equal(ctx.reloadCalls, 1);
 });
 
-test("ui dialog bridge end-to-end: web answer and agent abort", async (t) => {
-	const { daemon, pi, ctx } = await startHarness(t, { config: { uiPrompt: "web" } });
-	await daemon.waitForConnection(1);
-	await daemon.waitForFrameType("snapshot");
-
-	// Web answers a confirm dialog from another extension
-	const confirmPromise = ctx.ui.confirm("Allow?", "Run rm -rf?");
-	const prompt = await daemon.waitForFrameType("ui_prompt");
-	assert.equal(prompt.sessionId, "sess-index-1");
-	assert.equal(prompt.kind, "confirm");
-	assert.equal(prompt.title, "Allow?");
-	assert.equal(prompt.message, "Run rm -rf?");
-	assert.equal(prompt.timeoutMs, 300000);
-	const requestId = prompt.requestId as string;
-	const resolved = await sendCommand(daemon, {
-		type: "ui_prompt_result",
-		id: "ui-1",
-		sessionId: "sess-index-1",
-		requestId,
-		outcome: { answered: true, confirmed: true },
-	});
-	assert.deepEqual(resolved, { type: "result", id: "ui-1", command: "ui_prompt_result", ok: true });
-	assert.equal(await confirmPromise, true);
-	const settled = await daemon.waitForFrameType("ui_prompt_settled");
-	assert.equal(settled.requestId, requestId);
-	assert.equal(settled.source, "web");
-	assert.deepEqual(settled.outcome, { answered: true, confirmed: true });
-	assert.equal(ctx.fakeUi.calls.confirm, 0, "terminal dialog not used in web mode");
-
-	// Agent abort settles a pending prompt as aborted
-	const pending = ctx.ui.select("Pick", ["A", "B"]);
-	const prompt2 = await daemon.waitForFrameType("ui_prompt", { since: daemon.recorded.length - 1 });
-	const settledBefore = daemon.recorded.filter((entry) => entry.frame.type === "ui_prompt_settled").length;
-	await pi.emit("agent_settled", { type: "agent_settled", aborted: true }, ctx);
-	assert.equal(await pending, undefined);
-	await waitFor(
-		() => daemon.recorded.filter((entry) => entry.frame.type === "ui_prompt_settled").length > settledBefore,
-	);
-	const lastSettled = daemon.recorded
-		.filter((entry) => entry.frame.type === "ui_prompt_settled")
-		.at(-1)?.frame;
-	assert.equal(lastSettled?.requestId, prompt2.requestId);
-	assert.equal(lastSettled?.source, "aborted");
-	assert.deepEqual(lastSettled?.outcome, { answered: false, cancelled: true });
-});
-
 test("/pi-web status, reconnect and logs commands", async (t) => {
 	const { daemon, pi, ctx } = await startHarness(t);
 	await daemon.waitForConnection(1);
@@ -865,7 +825,6 @@ test("/pi-web status, reconnect and logs commands", async (t) => {
 	assert.match(statusNotice, /socket: .*agent\.sock/);
 	assert.match(statusNotice, /connection: connected/);
 	assert.match(statusNotice, /session: sess-index-1/);
-	assert.match(statusNotice, /uiPrompt: both/);
 	assert.match(statusNotice, /last error: none/);
 
 	// logs [n]
@@ -893,7 +852,7 @@ test("/pi-web status, reconnect and logs commands", async (t) => {
 	assert.ok(footerTexts(ctx).includes("web ○"));
 });
 
-test("disabled config: no connection, no status, no ui bridge", async (t) => {
+test("disabled config: no connection, no status, ctx.ui untouched", async (t) => {
 	const { daemon, pi, ctx } = await startHarness(t, { config: { enabled: false } });
 	await delay(60);
 	assert.equal(daemon.connections.length, 0);
@@ -916,16 +875,6 @@ test("invalid config logs a warning but still connects", async (t) => {
 	assert.match(ctx.notices.at(-1)?.message ?? "", /config warning.*invalid JSON/);
 });
 
-test("uiPrompt off skips dialog wrapping while connection still works", async (t) => {
-	const { daemon, ctx } = await startHarness(t, { config: { uiPrompt: "off" } });
-	await daemon.waitForConnection(1);
-	await daemon.waitForFrameType("snapshot");
-	assert.equal(ctx.ui.confirm, ctx.fakeUi.originalConfirm);
-	assert.equal(ctx.ui.select, ctx.fakeUi.originalSelect);
-	assert.equal(ctx.ui.input, ctx.fakeUi.originalInput);
-	assert.equal(ctx.ui.editor, ctx.fakeUi.originalEditor);
-});
-
 test("session_shutdown cleans up, stores handoff for session replacement, and the next instance sends it once", async (t) => {
 	const daemon = createFakeDaemon();
 	await daemon.listen();
@@ -934,7 +883,6 @@ test("session_shutdown cleans up, stores handoff for session replacement, and th
 		daemon.cleanup();
 	});
 	const agentDir = setupEnv(t, daemon);
-	writeConfig(agentDir, { uiPrompt: "web" });
 
 	// First instance
 	const pi1 = createFakePi();
@@ -943,27 +891,11 @@ test("session_shutdown cleans up, stores handoff for session replacement, and th
 	await pi1.emit("session_start", { type: "session_start", reason: "startup" }, ctx1);
 	await daemon.waitForConnection(1);
 	await daemon.waitForFrameType("snapshot");
-	assert.notEqual(ctx1.ui.confirm, ctx1.fakeUi.originalConfirm);
+	assert.equal(ctx1.ui.confirm, ctx1.fakeUi.originalConfirm);
 
-	// Pending UI prompt is settled as aborted on shutdown
-	const pendingConfirm = ctx1.ui.confirm("Pending", "Question");
-	const prompt = await daemon.waitForFrameType("ui_prompt");
-	assert.equal(ctx1.fakeUi.calls.confirm, 0);
-
-	const settledBefore = daemon.recorded.filter((entry) => entry.frame.type === "ui_prompt_settled").length;
 	await pi1.emit("session_shutdown", { type: "session_shutdown", reason: "new" }, ctx1);
 
-	assert.equal(await pendingConfirm, false);
-	await waitFor(
-		() => daemon.recorded.filter((entry) => entry.frame.type === "ui_prompt_settled").length > settledBefore,
-	);
-	const settled = daemon.recorded
-		.filter((entry) => entry.frame.type === "ui_prompt_settled")
-		.at(-1)?.frame;
-	assert.equal(settled?.requestId, prompt.requestId);
-	assert.equal(settled?.source, "aborted");
-
-	// Socket closed, footer cleared, ui restored
+	// Socket closed, footer cleared, ctx.ui remains untouched
 	await waitFor(() => daemon.connections[0]?.closed === true);
 	assert.equal(ctx1.ui.confirm, ctx1.fakeUi.originalConfirm);
 	assert.equal(footerTexts(ctx1).at(-1), undefined);
@@ -1056,230 +988,6 @@ test("unsupported_proto stops retries until the next session or a manual reconne
 	await daemon.waitForConnection(2);
 	await daemon.waitForFrameType("hello", { connection: 1 });
 	await waitFor(() => footerTexts(ctx).at(-1) === "web ●");
-});
-
-test("UI surfaces: TUI sessions mirror ctx.ui surfaces to wire events and snapshot.ui", async (t) => {
-	const { daemon, ctx } = await startHarness(t);
-	await daemon.waitForConnection(1);
-	await daemon.waitForFrameType("state");
-
-	// hello + snapshot come first; state set before connect is only in the snapshot
-	assert.deepEqual(
-		framesOn(daemon, 0).slice(0, 3).map((frame) => frame.type),
-		["hello", "snapshot", "state"],
-	);
-	const snapshot = await daemon.waitForFrameType("snapshot");
-	assert.deepEqual(snapshot.ui, {
-		statuses: { "pi-web": "web ●" },
-		widgets: [],
-		header: null,
-		footer: null,
-		windowTitle: null,
-	});
-
-	// wrappers replace the originals but the originals still run
-	assert.notEqual(ctx.ui.notify, ctx.fakeUi.originalNotify);
-	assert.notEqual(ctx.ui.setStatus, ctx.fakeUi.originalSetStatus);
-	assert.notEqual(ctx.ui.setWidget, ctx.fakeUi.originalSetWidget);
-	assert.notEqual(ctx.ui.setHeader, ctx.fakeUi.originalSetHeader);
-	assert.notEqual(ctx.ui.setFooter, ctx.fakeUi.originalSetFooter);
-	assert.notEqual(ctx.ui.setTitle, ctx.fakeUi.originalSetTitle);
-	assert.notEqual(ctx.ui.setEditorText, ctx.fakeUi.originalSetEditorText);
-	assert.notEqual(ctx.ui.pasteToEditor, ctx.fakeUi.originalPasteToEditor);
-
-	const start = daemon.recorded.length;
-	let disposed = 0;
-
-	ctx.ui.notify("build started", "warning");
-	ctx.ui.setStatus("build", "running");
-	ctx.ui.setWidget("todo", ["\u001b[33m1. do it\u001b[0m", "", ""]);
-	ctx.ui.setWidget("todo", (_tui: unknown, theme: FakeCtx["ui"]["theme"]) => ({
-		render: (width: number) => [theme.fg("accent", `w=${width}`), ""],
-		dispose: () => {
-			disposed += 1;
-		},
-	}));
-	ctx.ui.setWidget("todo", undefined);
-	ctx.ui.setHeader((_tui: unknown, theme: FakeCtx["ui"]["theme"]) => ({
-		render: () => [theme.fg("accent", "HEADER")],
-	}));
-	ctx.ui.setFooter(
-		(
-			_tui: unknown,
-			theme: FakeCtx["ui"]["theme"],
-			footerData: { getExtensionStatuses(): ReadonlyMap<string, string> },
-		) => ({
-			render: () => [theme.dim(`statuses=${footerData.getExtensionStatuses().get("build") ?? "-"}`)],
-		}),
-	);
-	ctx.ui.setTitle("pi - index");
-	ctx.ui.setEditorText("draft");
-	ctx.ui.pasteToEditor(" more");
-	ctx.ui.setHeader(undefined);
-	ctx.ui.setFooter(undefined);
-
-	const since = (): Record<string, unknown>[] =>
-		daemon.recorded.slice(start).map((entry) => entry.frame);
-	await waitFor(() => since().length >= 12);
-	const events = since();
-
-	assert.deepEqual(events[0], { type: "notice", sessionId: "sess-index-1", level: "warning", message: "build started" });
-	assert.deepEqual(events[1], { type: "status", sessionId: "sess-index-1", key: "build", text: "running" });
-	assert.deepEqual(events[2], {
-		type: "widget",
-		sessionId: "sess-index-1",
-		key: "todo",
-		placement: "aboveEditor",
-		lines: ["1. do it"],
-	});
-	assert.deepEqual(events[3], {
-		type: "widget",
-		sessionId: "sess-index-1",
-		key: "todo",
-		placement: "aboveEditor",
-		lines: ["w=100"],
-	});
-	assert.deepEqual(events[4], { type: "widget", sessionId: "sess-index-1", key: "todo", placement: "aboveEditor", lines: null });
-	assert.deepEqual(events[5], { type: "header", sessionId: "sess-index-1", lines: ["HEADER"] });
-	assert.deepEqual(events[6], { type: "footer", sessionId: "sess-index-1", lines: ["statuses=running"] });
-	assert.deepEqual(events[7], { type: "window_title", sessionId: "sess-index-1", title: "pi - index" });
-	assert.deepEqual(events[8], { type: "editor_text", sessionId: "sess-index-1", text: "draft", mode: "set" });
-	assert.deepEqual(events[9], { type: "editor_text", sessionId: "sess-index-1", text: " more", mode: "append" });
-	assert.deepEqual(events[10], { type: "header", sessionId: "sess-index-1", lines: null });
-	assert.deepEqual(events[11], { type: "footer", sessionId: "sess-index-1", lines: null });
-
-	// the original ctx.ui methods still received every call (TUI unaffected)
-	assert.deepEqual(ctx.notices.at(-1), { message: "build started", level: "warning" });
-	assert.deepEqual(ctx.statuses.at(-1), { key: "build", text: "running" });
-	assert.equal(ctx.surfaceCalls.setWidget.length, 3);
-	assert.equal(ctx.surfaceCalls.setHeader.length, 2);
-	assert.equal(ctx.surfaceCalls.setFooter.length, 2);
-	assert.deepEqual(ctx.surfaceCalls.setTitle, ["pi - index"]);
-	assert.deepEqual(ctx.surfaceCalls.setEditorText, ["draft"]);
-	assert.deepEqual(ctx.surfaceCalls.pasteToEditor, [" more"]);
-	assert.equal(disposed, 1, "the headless component render is disposed");
-
-	// snapshot.ui after the changes reflects the tracked state
-	const result = await sendCommand(daemon, { type: "get_snapshot", id: "snap-ui", sessionId: "sess-index-1" });
-	assert.equal(result.ok, true);
-	const fresh = since().filter((frame) => frame.type === "snapshot").at(-1);
-	assert.equal(fresh?.reason, "request");
-	assert.deepEqual(fresh?.ui, {
-		statuses: { "pi-web": "web ●", build: "running" },
-		widgets: [],
-		header: null,
-		footer: null,
-		windowTitle: "pi - index",
-	});
-});
-
-test("UI surfaces: a throwing component factory is logged and skipped, never breaking the plugin", async (t) => {
-	const { daemon, ctx } = await startHarness(t);
-	await daemon.waitForConnection(1);
-	await daemon.waitForFrameType("state");
-	const start = daemon.recorded.length;
-
-	// The original still runs; the tracker only logs the render failure and skips.
-	ctx.ui.setHeader(() => {
-		throw new Error("header exploded");
-	});
-	ctx.ui.setWidget("broken", () => {
-		throw new Error("widget exploded");
-	});
-
-	await delay(30);
-	const frames = daemon.recorded.slice(start).map((entry) => entry.frame);
-	assert.equal(frames.some((frame) => frame.type === "header" || frame.type === "widget"), false);
-	assert.equal(ctx.surfaceCalls.setHeader.length, 1);
-	assert.equal(ctx.surfaceCalls.setWidget.length, 1);
-	assert.equal(ctx.ui.setHeader !== ctx.fakeUi.originalSetHeader, true);
-
-	await ctx.ui.confirm("still works?", "original dialog");
-	assert.equal(ctx.fakeUi.calls.confirm, 1);
-});
-
-test("uiPrompt off: no dialog/surface wrappers, no surface events and snapshot.ui omitted", async (t) => {
-	const { daemon, ctx } = await startHarness(t, { config: { uiPrompt: "off" } });
-	await daemon.waitForConnection(1);
-	await daemon.waitForFrameType("state");
-
-	const snapshot = await daemon.waitForFrameType("snapshot");
-	assert.equal("ui" in snapshot, false);
-
-	assert.equal(ctx.ui.confirm, ctx.fakeUi.originalConfirm);
-	assert.equal(ctx.ui.notify, ctx.fakeUi.originalNotify);
-	assert.equal(ctx.ui.setStatus, ctx.fakeUi.originalSetStatus);
-	assert.equal(ctx.ui.setWidget, ctx.fakeUi.originalSetWidget);
-	assert.equal(ctx.ui.setHeader, ctx.fakeUi.originalSetHeader);
-	assert.equal(ctx.ui.setFooter, ctx.fakeUi.originalSetFooter);
-	assert.equal(ctx.ui.setTitle, ctx.fakeUi.originalSetTitle);
-	assert.equal(ctx.ui.setEditorText, ctx.fakeUi.originalSetEditorText);
-	assert.equal(ctx.ui.pasteToEditor, ctx.fakeUi.originalPasteToEditor);
-
-	const start = daemon.recorded.length;
-	ctx.ui.notify("quiet", "info");
-	ctx.ui.setStatus("build", "running");
-	ctx.ui.setWidget("todo", ["x"]);
-	ctx.ui.setTitle("pi - off");
-	ctx.ui.pasteToEditor("draft");
-
-	assert.equal(ctx.notices.at(-1)?.message, "quiet");
-	assert.deepEqual(ctx.statuses.at(-1), { key: "build", text: "running" });
-	assert.equal(ctx.surfaceCalls.setWidget.at(-1)?.key, "todo");
-
-	const result = await sendCommand(daemon, { type: "get_snapshot", id: "snap-off", sessionId: "sess-index-1" });
-	assert.equal(result.ok, true);
-	const frames = daemon.recorded.slice(start).map((entry) => entry.frame);
-	const fresh = frames.filter((frame) => frame.type === "snapshot").at(-1);
-	assert.equal(fresh?.reason, "request");
-	assert.equal("ui" in (fresh ?? {}), false);
-	assert.equal(
-		frames.some((frame) =>
-			["notice", "status", "widget", "header", "footer", "window_title", "editor_text"].includes(String(frame.type)),
-		),
-		false,
-	);
-});
-
-test("session_shutdown restores ctx.ui surface wrappers and a reload does not stack them", async (t) => {
-	const { daemon, pi, ctx } = await startHarness(t);
-	await daemon.waitForConnection(1);
-	await daemon.waitForFrameType("state");
-	assert.notEqual(ctx.ui.notify, ctx.fakeUi.originalNotify);
-	assert.notEqual(ctx.ui.setWidget, ctx.fakeUi.originalSetWidget);
-
-	await pi.emit("session_shutdown", { type: "session_shutdown", reason: "reload" }, ctx);
-	assert.equal(ctx.ui.confirm, ctx.fakeUi.originalConfirm);
-	assert.equal(ctx.ui.notify, ctx.fakeUi.originalNotify);
-	assert.equal(ctx.ui.setStatus, ctx.fakeUi.originalSetStatus);
-	assert.equal(ctx.ui.setWidget, ctx.fakeUi.originalSetWidget);
-	assert.equal(ctx.ui.setHeader, ctx.fakeUi.originalSetHeader);
-	assert.equal(ctx.ui.setFooter, ctx.fakeUi.originalSetFooter);
-	assert.equal(ctx.ui.setTitle, ctx.fakeUi.originalSetTitle);
-	assert.equal(ctx.ui.setEditorText, ctx.fakeUi.originalSetEditorText);
-	assert.equal(ctx.ui.pasteToEditor, ctx.fakeUi.originalPasteToEditor);
-
-	// Same process, same shared ctx.ui object: a new session instance re-wraps
-	// it once (no stacking) and keeps mirroring events.
-	await pi.emit("session_start", { type: "session_start", reason: "reload" }, ctx);
-	await daemon.waitForConnection(2);
-	await daemon.waitForFrameType("snapshot", { connection: 1 });
-	await daemon.waitForFrameType("state", { connection: 1 });
-	assert.notEqual(ctx.ui.notify, ctx.fakeUi.originalNotify);
-
-	const before = daemon.recorded.length;
-	ctx.ui.notify("after reload", "info");
-	await waitFor(() => daemon.recorded.slice(before).some((entry) => entry.frame.type === "notice"));
-	const notices = daemon.recorded
-		.slice(before)
-		.filter((entry) => entry.frame.type === "notice" && entry.frame.message === "after reload");
-	assert.equal(notices.length, 1, "one wrapper, one notice");
-	assert.deepEqual(notices[0]?.frame, {
-		type: "notice",
-		sessionId: "sess-index-1",
-		level: "info",
-		message: "after reload",
-	});
 });
 
 test("get_commands maps pi.getCommands() and reports failures", async (t) => {

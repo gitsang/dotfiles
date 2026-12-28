@@ -7,11 +7,10 @@
  * - initialize state via `get_state` / `get_entries` / `get_available_models` /
  *   `get_session_stats`
  * - normalize RPC session events into the pi-web wire event shapes
- *   (`message_delta`, `message_end`, `tool_*`, `state`, `ui_prompt`,
- *   `ui_prompt_settled`)
+ *   (`message_delta`, `message_end`, `tool_*`, `state`)
  * - translate wire commands (`prompt`, `abort`, `set_model`, `set_thinking`,
- *   `compact`, `get_snapshot`, `get_models`, `new_session`, `ui_prompt_result`,
- *   `ping`) into RPC commands / `extension_ui_response`
+ *   `compact`, `get_snapshot`, `get_models`, `get_commands`, `new_session`,
+ *   `set_session_name`, `reload`, `ping`) into RPC commands
  * - graceful shutdown: close stdin, SIGTERM after 3s, SIGKILL after 5s
  */
 
@@ -19,8 +18,6 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { formatError, type LoggerLike } from "./log.ts";
 import { reconstructBranch } from "./history.ts";
 import {
-	DEFAULT_UI_PROMPT_TIMEOUT_MS,
-	UI_PROMPT_KINDS,
 	boundToolPartial,
 	isDeliverAs,
 	isRecord,
@@ -28,14 +25,9 @@ import {
 	sanitizeCommands,
 	sanitizeModels,
 	sanitizeModel,
-	sanitizeNoticeLevel,
-	sanitizeUiPlacement,
 	type CommandResult,
 	type ContextUsage,
 	type ModelRef,
-	type UiPromptKind,
-	type UiPromptOutcome,
-	type UiPromptRequest,
 	type WireEvent,
 } from "./wire.ts";
 
@@ -94,7 +86,6 @@ export class RpcSession {
 	/** Active branch (root → leaf). */
 	branchEntries: unknown[] = [];
 	models: ModelRef[] = [];
-	pendingUiPrompts = new Map<string, UiPromptRequest>();
 	createdAt: string;
 	updatedAt: string;
 	pid: number | null = null;
@@ -118,7 +109,6 @@ export class RpcSession {
 	private stderrBuffer = "";
 	private requestSeq = 0;
 	private readonly pending = new Map<string, PendingRequest>();
-	private readonly uiTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	private currentAssistantTs: number | null = null;
 	private eventCounter = 0;
 	private initialized = false;
@@ -296,9 +286,6 @@ export class RpcSession {
 			this.pending.delete(id);
 			pending.resolve({ success: false, error: "exited" });
 		}
-		for (const timer of this.uiTimers.values()) clearTimeout(timer);
-		this.uiTimers.clear();
-		this.pendingUiPrompts.clear();
 		this.resolveExitWaiters();
 		const info: RpcExitInfo = { code, signal, expected: this.stopping, ...(error ? { error } : {}) };
 		if (!error && !this.stopping) {
@@ -375,7 +362,8 @@ export class RpcSession {
 			return;
 		}
 		if (type === "extension_ui_request") {
-			this.handleUiRequest(record);
+			// ctx.ui bridging is disabled: ignore RPC extension UI requests (pi's own
+			// timeout cancels pending RPC dialogs; fire-and-forget surfaces are dropped).
 			return;
 		}
 		this.eventCounter += 1;
@@ -481,9 +469,17 @@ export class RpcSession {
 				this.sessionName = name;
 				return this.stateEvent();
 			}
+			case "compaction_start": {
+				if (this.state === "busy") return null;
+				this.state = "busy";
+				return this.stateEvent();
+			}
 			case "compaction_end": {
-				if (isRecord(record.result)) this.scheduleEntriesRefresh("refresh");
-				return null;
+				this.scheduleEntriesRefresh("snapshot");
+				void this.refreshStatsQuietly();
+				const wasBusy = this.state === "busy";
+				this.state = "idle";
+				return wasBusy || isRecord(record.result) ? this.stateEvent() : null;
 			}
 			case "entry_appended": {
 				this.scheduleEntriesRefresh("refresh");
@@ -511,113 +507,6 @@ export class RpcSession {
 			title: this.sessionName,
 			sessionFile: this.sessionFile,
 		};
-	}
-
-	// -----------------------------------------------------------------------
-	// Extension UI records → wire ui_prompt / extension_ui_response
-	// -----------------------------------------------------------------------
-
-	private handleUiRequest(record: Record<string, unknown>): void {
-		const requestId = record.id;
-		const method = record.method;
-		if (typeof requestId !== "string" || requestId.length === 0) return;
-		if (typeof method !== "string") return;
-		if (!(UI_PROMPT_KINDS as readonly string[]).includes(method)) {
-			this.handleUiFireAndForget(record, method);
-			return;
-		}
-		const timeoutMs =
-			typeof record.timeout === "number" && Number.isFinite(record.timeout) && record.timeout > 0
-				? Math.trunc(record.timeout)
-				: DEFAULT_UI_PROMPT_TIMEOUT_MS;
-		const request: UiPromptRequest = {
-			requestId,
-			kind: method as UiPromptKind,
-			title: typeof record.title === "string" ? record.title : "",
-			timeoutMs,
-		};
-		if (typeof record.message === "string") request.message = record.message;
-		if (Array.isArray(record.options)) request.options = record.options.filter((o): o is string => typeof o === "string");
-		if (typeof record.placeholder === "string") request.placeholder = record.placeholder;
-		if (typeof record.prefill === "string") request.prefill = record.prefill;
-		this.pendingUiPrompts.set(requestId, request);
-		const timer = setTimeout(() => {
-			// pi auto-resolves dialogs on timeout; drop the stale pending prompt.
-			if (!this.pendingUiPrompts.has(requestId)) return;
-			this.pendingUiPrompts.delete(requestId);
-			this.uiTimers.delete(requestId);
-			const event: WireEvent = {
-				type: "ui_prompt_settled",
-				sessionId: this.id,
-				requestId,
-				outcome: { answered: false, cancelled: true },
-				source: "timeout",
-			};
-			this.onEvent?.(event);
-		}, timeoutMs + 1000);
-		timer.unref?.();
-		this.uiTimers.set(requestId, timer);
-		this.updatedAt = new Date(this.now()).toISOString();
-		const event: WireEvent = {
-			type: "ui_prompt",
-			sessionId: this.id,
-			requestId,
-			kind: request.kind,
-			title: request.title,
-			...(request.message !== undefined ? { message: request.message } : {}),
-			...(request.options !== undefined ? { options: request.options } : {}),
-			...(request.placeholder !== undefined ? { placeholder: request.placeholder } : {}),
-			...(request.prefill !== undefined ? { prefill: request.prefill } : {}),
-			timeoutMs: request.timeoutMs,
-		};
-		this.onEvent?.(event);
-	}
-
-	/**
-	 * Fire-and-forget `extension_ui_request` methods (rpc-extension-ui.md) are mapped
-	 * to the pi-web UI surface wire events; the registry tracks them per session.
-	 */
-	private handleUiFireAndForget(record: Record<string, unknown>, method: string): void {
-		let event: WireEvent | null = null;
-		switch (method) {
-			case "notify": {
-				const message = record.message;
-				if (typeof message !== "string") return;
-				event = { type: "notice", sessionId: this.id, level: sanitizeNoticeLevel(record.notifyType), message };
-				break;
-			}
-			case "setStatus": {
-				const key = record.statusKey;
-				if (typeof key !== "string" || key.length === 0) return;
-				const statusText = record.statusText;
-				const text = statusText === undefined || statusText === null || statusText === "" ? null : String(statusText);
-				event = { type: "status", sessionId: this.id, key, text };
-				break;
-			}
-			case "setWidget": {
-				const key = record.widgetKey;
-				if (typeof key !== "string" || key.length === 0) return;
-				const lines = Array.isArray(record.widgetLines) ? record.widgetLines.map((line) => String(line)) : null;
-				event = { type: "widget", sessionId: this.id, key, placement: sanitizeUiPlacement(record.widgetPlacement), lines };
-				break;
-			}
-			case "setTitle": {
-				const title = typeof record.title === "string" && record.title.length > 0 ? record.title : null;
-				event = { type: "window_title", sessionId: this.id, title };
-				break;
-			}
-			case "set_editor_text": {
-				const text = record.text;
-				if (typeof text !== "string") return;
-				event = { type: "editor_text", sessionId: this.id, text, mode: "set" };
-				break;
-			}
-			default:
-				// setHeader/setFooter are no-ops in RPC mode; unknown methods are ignored.
-				this.log.debug("ignoring rpc extension_ui_request", method);
-				return;
-		}
-		this.emitEvent(event);
 	}
 
 	private emitEvent(event: WireEvent): void {
@@ -768,8 +657,6 @@ export class RpcSession {
 				return this.cmdSetSessionName(fields);
 			case "reload":
 				return this.cmdReload();
-			case "ui_prompt_result":
-				return this.cmdUiPromptResult(fields);
 			default:
 				return { ok: false, error: "unknown_command" };
 		}
@@ -868,13 +755,13 @@ export class RpcSession {
 		}
 		const request: Record<string, unknown> = { type: "compact" };
 		if (typeof fields.customInstructions === "string") request.customInstructions = fields.customInstructions;
-		const res = await this.request(request, 600_000);
-		if (!res.success) {
-			if (res.error === "timeout") return { ok: false, error: "timeout" };
-			return { ok: false, error: "compact_failed" };
-		}
-		this.scheduleEntriesRefresh("refresh");
-		return { ok: true };
+		// pi's RPC `compact` response only arrives after compaction completes; don't
+		// block the HTTP command on it. `compaction_start`/`compaction_end` events
+		// drive state + entries refresh when it finishes.
+		void this.request(request, 600_000).then((res) => {
+			if (!res.success) this.log.warn("rpc compact failed", res.error ?? "rpc_error");
+		});
+		return { ok: true, data: { disposition: "dispatched_unconfirmed" } };
 	}
 
 	private async cmdGetSnapshot(): Promise<CommandResult> {
@@ -960,49 +847,6 @@ export class RpcSession {
 			// Best effort: the session may be mid-rebind right after reload.
 		}
 		return { ok: true, data: { disposition: "handled" } };
-	}
-
-	private async cmdUiPromptResult(fields: Record<string, unknown>): Promise<CommandResult> {
-		const requestId = fields.requestId;
-		if (typeof requestId !== "string" || requestId.length === 0 || !isRecord(fields.outcome)) {
-			return { ok: false, error: "invalid_request" };
-		}
-		const pending = this.pendingUiPrompts.get(requestId);
-		if (!pending) return { ok: false, error: "not_found" };
-		const rawOutcome = fields.outcome;
-		const outcome: UiPromptOutcome = { answered: rawOutcome.answered === true };
-		if (rawOutcome.cancelled === true) outcome.cancelled = true;
-		if (typeof rawOutcome.confirmed === "boolean") outcome.confirmed = rawOutcome.confirmed;
-		if (typeof rawOutcome.value === "string") outcome.value = rawOutcome.value;
-
-		const cancelled = outcome.answered !== true || outcome.cancelled === true;
-		let response: Record<string, unknown>;
-		if (cancelled) {
-			response = { type: "extension_ui_response", id: requestId, cancelled: true };
-		} else if (pending.kind === "confirm") {
-			response = { type: "extension_ui_response", id: requestId, confirmed: outcome.confirmed === true };
-		} else {
-			response = { type: "extension_ui_response", id: requestId, value: typeof outcome.value === "string" ? outcome.value : "" };
-		}
-		const timer = this.uiTimers.get(requestId);
-		if (timer) clearTimeout(timer);
-		this.uiTimers.delete(requestId);
-		this.pendingUiPrompts.delete(requestId);
-		if (!this.write(response)) return { ok: false, error: "not_connected" };
-		this.updatedAt = new Date(this.now()).toISOString();
-		const event: WireEvent = {
-			type: "ui_prompt_settled",
-			sessionId: this.id,
-			requestId,
-			outcome,
-			source: "web",
-		};
-		try {
-			this.onEvent?.(event);
-		} catch (error) {
-			this.log.error("rpc onEvent handler failed", formatError(error));
-		}
-		return { ok: true };
 	}
 
 	private emitStateEvent(): void {

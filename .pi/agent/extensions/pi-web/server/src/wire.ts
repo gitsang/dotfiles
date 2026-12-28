@@ -14,7 +14,6 @@ export const DAEMON_CLIENT_VERSION = VERSION;
 export const DEFAULT_PORT = 7717;
 export const DEFAULT_HOSTNAME = "0.0.0.0";
 export const DEFAULT_HEARTBEAT_MS = 15_000;
-export const DEFAULT_UI_PROMPT_TIMEOUT_MS = 300_000;
 export const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 export const COMPACT_COMMAND_TIMEOUT_MS = 600_000;
 export const MODELS_COMMAND_TIMEOUT_MS = 10_000;
@@ -34,12 +33,6 @@ export const MAX_TOOL_UPDATE_PREVIEW_CHARS = 8 * 1024;
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
-export const UI_PROMPT_KINDS = ["confirm", "select", "input", "editor"] as const;
-export type UiPromptKind = (typeof UI_PROMPT_KINDS)[number];
-
-export const UI_PROMPT_SOURCES = ["web", "terminal", "timeout", "aborted"] as const;
-export type UiPromptSource = (typeof UI_PROMPT_SOURCES)[number];
-
 export interface ModelRef {
 	provider: string;
 	id: string;
@@ -49,42 +42,6 @@ export interface ContextUsage {
 	tokens: number | null;
 	window: number;
 	percent: number | null;
-}
-
-export interface UiPromptRequest {
-	requestId: string;
-	kind: UiPromptKind;
-	title: string;
-	message?: string;
-	options?: string[];
-	placeholder?: string;
-	prefill?: string;
-	timeoutMs: number;
-}
-
-export interface UiPromptOutcome {
-	answered: boolean;
-	cancelled?: boolean;
-	confirmed?: boolean;
-	value?: string;
-}
-
-export type UiPlacement = "aboveEditor" | "belowEditor";
-export type NoticeLevel = "info" | "warning" | "error";
-
-export interface UiWidget {
-	key: string;
-	placement: UiPlacement;
-	lines: string[];
-}
-
-/** Current plugin UI surfaces (PROTOCOL.md / WEB_PROTOCOL.md UiSurfaces). */
-export interface UiSurfaces {
-	statuses: Record<string, string>;
-	widgets: UiWidget[];
-	header: string[] | null;
-	footer: string[] | null;
-	windowTitle: string | null;
 }
 
 export interface CommandInfo {
@@ -138,9 +95,7 @@ export interface SessionSnapshot {
 	seq: number;
 	entries: unknown[];
 	streaming: StreamingDraft | null;
-	pendingUiPrompts: UiPromptRequest[];
 	models: ModelRef[];
-	ui: UiSurfaces;
 }
 
 /** Wire event forwarded to browsers (PROTOCOL.md event shapes + sessionId). */
@@ -210,105 +165,6 @@ export function sanitizeContextUsage(value: unknown): ContextUsage | null {
 	const tokens = typeof value.tokens === "number" && Number.isFinite(value.tokens) ? value.tokens : null;
 	const percent = typeof value.percent === "number" && Number.isFinite(value.percent) ? value.percent : null;
 	return { tokens, window: windowVal, percent };
-}
-
-export function sanitizeUiPromptRequest(raw: Record<string, unknown>): UiPromptRequest | null {
-	const requestId = raw.requestId;
-	const kind = raw.kind;
-	if (typeof requestId !== "string" || requestId.length === 0) return null;
-	if (typeof kind !== "string" || !(UI_PROMPT_KINDS as readonly string[]).includes(kind)) return null;
-	const req: UiPromptRequest = {
-		requestId,
-		kind: kind as UiPromptKind,
-		title: typeof raw.title === "string" ? raw.title : "",
-		timeoutMs:
-			typeof raw.timeoutMs === "number" && Number.isFinite(raw.timeoutMs) && raw.timeoutMs > 0
-				? Math.trunc(raw.timeoutMs)
-				: DEFAULT_UI_PROMPT_TIMEOUT_MS,
-	};
-	if (typeof raw.message === "string") req.message = raw.message;
-	if (Array.isArray(raw.options)) req.options = raw.options.filter((o): o is string => typeof o === "string");
-	if (typeof raw.placeholder === "string") req.placeholder = raw.placeholder;
-	if (typeof raw.prefill === "string") req.prefill = raw.prefill;
-	return req;
-}
-
-export function sanitizeUiPromptOutcome(value: unknown): UiPromptOutcome {
-	const outcome: UiPromptOutcome = { answered: isRecord(value) && value.answered === true };
-	if (!isRecord(value)) return outcome;
-	if (value.cancelled === true) outcome.cancelled = true;
-	if (typeof value.confirmed === "boolean") outcome.confirmed = value.confirmed;
-	if (typeof value.value === "string") outcome.value = value.value;
-	return outcome;
-}
-
-export function sanitizeUiPromptSource(value: unknown): UiPromptSource {
-	return typeof value === "string" && (UI_PROMPT_SOURCES as readonly string[]).includes(value)
-		? (value as UiPromptSource)
-		: "web";
-}
-
-export function sanitizeNoticeLevel(value: unknown): NoticeLevel {
-	return value === "warning" || value === "error" || value === "info" ? value : "info";
-}
-
-export function sanitizeUiPlacement(value: unknown): UiPlacement {
-	return value === "belowEditor" ? "belowEditor" : "aboveEditor";
-}
-
-export function emptyUiSurfaces(): UiSurfaces {
-	return { statuses: {}, widgets: [], header: null, footer: null, windowTitle: null };
-}
-
-export function cloneUiSurfaces(ui: UiSurfaces): UiSurfaces {
-	const statuses: Record<string, string> = {};
-	for (const [key, text] of Object.entries(ui.statuses)) statuses[key] = text;
-	return {
-		statuses,
-		widgets: ui.widgets.map((widget) => ({ key: widget.key, placement: widget.placement, lines: widget.lines.slice() })),
-		header: ui.header ? ui.header.slice() : null,
-		footer: ui.footer ? ui.footer.slice() : null,
-		windowTitle: ui.windowTitle,
-	};
-}
-
-/** Returns the array when every element is a string, else null. */
-export function sanitizeStringLines(value: unknown): string[] | null {
-	if (!Array.isArray(value)) return null;
-	const out: string[] = [];
-	for (const item of value) {
-		if (typeof item !== "string") return null;
-		out.push(item);
-	}
-	return out;
-}
-
-/** Defensive normalization of a `UiSurfaces` value (invalid fields fall back to empty). */
-export function sanitizeUiSurfaces(value: unknown): UiSurfaces {
-	const out = emptyUiSurfaces();
-	if (!isRecord(value)) return out;
-	if (isRecord(value.statuses)) {
-		for (const [key, text] of Object.entries(value.statuses)) {
-			if (typeof text === "string") out.statuses[key] = text;
-		}
-	}
-	if (Array.isArray(value.widgets)) {
-		const seen = new Set<string>();
-		for (const item of value.widgets) {
-			if (!isRecord(item)) continue;
-			const key = item.key;
-			if (typeof key !== "string" || key.length === 0 || seen.has(key)) continue;
-			const lines = sanitizeStringLines(item.lines) ?? [];
-			seen.add(key);
-			out.widgets.push({ key, placement: sanitizeUiPlacement(item.placement), lines });
-		}
-	}
-	const header = sanitizeStringLines(value.header);
-	if (header) out.header = header;
-	const footer = sanitizeStringLines(value.footer);
-	if (footer) out.footer = footer;
-	if (typeof value.windowTitle === "string") out.windowTitle = value.windowTitle;
-	return out;
 }
 
 /** Normalizes a command list (extension / RPC `get_commands`): keeps name/description/source only. */

@@ -19,9 +19,7 @@ import {
 	DEFAULT_IDLE_TIMEOUT_MS,
 	MODELS_COMMAND_TIMEOUT_MS,
 	boundToolPartial,
-	cloneUiSurfaces,
 	countMessages,
-	emptyUiSurfaces,
 	extractMessageText,
 	firstUserPreview,
 	isDeliverAs,
@@ -32,13 +30,6 @@ import {
 	sanitizeContextUsage,
 	sanitizeModel,
 	sanitizeModels,
-	sanitizeNoticeLevel,
-	sanitizeStringLines,
-	sanitizeUiPlacement,
-	sanitizeUiPromptOutcome,
-	sanitizeUiPromptRequest,
-	sanitizeUiPromptSource,
-	sanitizeUiSurfaces,
 	type CommandInfo,
 	type CommandResult,
 	type ContextUsage,
@@ -47,8 +38,6 @@ import {
 	type SessionSummary,
 	type StreamingDraft,
 	type StreamSubscriber,
-	type UiPromptRequest,
-	type UiSurfaces,
 	type WireEvent,
 } from "./wire.ts";
 
@@ -80,7 +69,6 @@ export interface DaemonSessionLike {
 	leafId: string | null;
 	branchEntries: unknown[];
 	models: ModelRef[];
-	pendingUiPrompts: Map<string, UiPromptRequest>;
 	messageCount: number;
 	onEvent: ((event: WireEvent) => void) | null;
 	onEntries: ((entries: unknown[], leafId: string | null, reason: EntriesReason) => void) | null;
@@ -131,10 +119,8 @@ interface SessionRecord {
 	createdAt: string;
 	updatedAt: string;
 	models: ModelRef[];
-	pendingUiPrompts: Map<string, UiPromptRequest>;
 	streaming: StreamingDraft | null;
 	error: string | null;
-	ui: UiSurfaces;
 	/** Commands currently in flight on this record (idle auto-stop guard). */
 	inFlight: number;
 	conn?: ExtensionConnection;
@@ -396,9 +382,7 @@ export class SessionRegistry {
 			seq: this.currentSeq(record.id),
 			entries: record.entries,
 			streaming: record.streaming ? { ...record.streaming } : null,
-			pendingUiPrompts: [...record.pendingUiPrompts.values()],
 			models: [...record.models],
-			ui: cloneUiSurfaces(record.ui),
 		};
 	}
 
@@ -439,13 +423,11 @@ export class SessionRegistry {
 			seq: this.currentSeq(entry.id),
 			entries,
 			streaming: null,
-			pendingUiPrompts: [],
 			models: [],
-			ui: emptyUiSurfaces(),
 		};
 	}
 
-	/** Offline snapshot built synchronously from a closing record (empty UI surfaces). */
+	/** Offline snapshot built synchronously from a closing record. */
 	private offlineSnapshotSync(id: string, record: SessionRecord | null): SessionSnapshot {
 		const nowIso = new Date(this.now()).toISOString();
 		if (!record) {
@@ -464,10 +446,8 @@ export class SessionRegistry {
 				seq: this.currentSeq(id),
 				entries: [],
 				streaming: null,
-				pendingUiPrompts: [],
-				models: [],
-				ui: emptyUiSurfaces(),
-			};
+			models: [],
+		};
 		}
 		return {
 			id,
@@ -484,9 +464,7 @@ export class SessionRegistry {
 			seq: this.currentSeq(id),
 			entries: record.entries,
 			streaming: null,
-			pendingUiPrompts: [],
 			models: [],
-			ui: emptyUiSurfaces(),
 		};
 	}
 
@@ -561,10 +539,8 @@ export class SessionRegistry {
 			createdAt: existing?.createdAt ?? hist?.createdAt ?? nowIso,
 			updatedAt: nowIso,
 			models: existing?.models ?? [],
-			pendingUiPrompts: new Map(),
 			streaming: null,
 			error: null,
-			ui: emptyUiSurfaces(),
 			inFlight: 0,
 			conn,
 			syntheticSeq: existing?.syntheticSeq ?? 0,
@@ -641,7 +617,6 @@ export class SessionRegistry {
 		record.titleName = snapshot.title;
 		if (snapshot.sessionFile) record.sessionFile = snapshot.sessionFile;
 		record.streaming = null;
-		record.ui = sanitizeUiSurfaces(snapshot.ui);
 		record.updatedAt = nowIso;
 		this.emitSnapshotUpdate(record.id, this.recordSnapshot(record));
 		this.emitSessionUpdate(record.id, this.recordSummary(record));
@@ -773,88 +748,6 @@ export class SessionRegistry {
 				if (typeof raw.durationMs === "number" && Number.isFinite(raw.durationMs)) event.durationMs = raw.durationMs;
 				return event;
 			}
-			case "ui_prompt": {
-				const request = sanitizeUiPromptRequest(raw);
-				if (!request) return null;
-				record.pendingUiPrompts.set(request.requestId, request);
-				record.updatedAt = nowIso;
-				return { type: "ui_prompt", sessionId, ...request };
-			}
-			case "ui_prompt_settled": {
-				const requestId = raw.requestId;
-				if (typeof requestId !== "string" || requestId.length === 0) return null;
-				const outcome = sanitizeUiPromptOutcome(raw.outcome);
-				const source = sanitizeUiPromptSource(raw.source);
-				record.pendingUiPrompts.delete(requestId);
-				record.updatedAt = nowIso;
-				return { type: "ui_prompt_settled", sessionId, requestId, outcome, source };
-			}
-			case "notice": {
-				const message = raw.message;
-				if (typeof message !== "string") return null;
-				return { type: "notice", sessionId, level: sanitizeNoticeLevel(raw.level), message };
-			}
-			case "status": {
-				const key = raw.key;
-				if (typeof key !== "string" || key.length === 0) return null;
-				let text: string | null;
-				if (raw.text === null || raw.text === undefined) text = null;
-				else if (typeof raw.text === "string") text = raw.text;
-				else return null;
-				if (text === null) delete record.ui.statuses[key];
-				else record.ui.statuses[key] = text;
-				record.updatedAt = nowIso;
-				return { type: "status", sessionId, key, text };
-			}
-			case "widget": {
-				const key = raw.key;
-				if (typeof key !== "string" || key.length === 0) return null;
-				const placement = sanitizeUiPlacement(raw.placement);
-				let lines: string[] | null;
-				if (raw.lines === null || raw.lines === undefined) lines = null;
-				else {
-					const parsedLines = sanitizeStringLines(raw.lines);
-					if (!parsedLines) return null;
-					lines = parsedLines;
-				}
-				const index = record.ui.widgets.findIndex((widget) => widget.key === key);
-				if (lines === null) {
-					if (index >= 0) record.ui.widgets.splice(index, 1);
-				} else if (index >= 0) {
-					record.ui.widgets[index] = { key, placement, lines: lines.slice() };
-				} else {
-					record.ui.widgets.push({ key, placement, lines: lines.slice() });
-				}
-				record.updatedAt = nowIso;
-				return { type: "widget", sessionId, key, placement, lines: lines === null ? null : lines.slice() };
-			}
-			case "header":
-			case "footer": {
-				let lines: string[] | null;
-				if (raw.lines === null || raw.lines === undefined) lines = null;
-				else {
-					const parsedLines = sanitizeStringLines(raw.lines);
-					if (!parsedLines) return null;
-					lines = parsedLines;
-				}
-				record.ui[type] = lines === null ? null : lines.slice();
-				record.updatedAt = nowIso;
-				return { type, sessionId, lines: lines === null ? null : lines.slice() };
-			}
-			case "window_title": {
-				let title: string | null;
-				if (raw.title === null || raw.title === undefined) title = null;
-				else if (typeof raw.title === "string") title = raw.title;
-				else return null;
-				record.ui.windowTitle = title;
-				record.updatedAt = nowIso;
-				return { type: "window_title", sessionId, title };
-			}
-			case "editor_text": {
-				if (typeof raw.text !== "string") return null;
-				const mode = raw.mode === "append" ? "append" : "set";
-				return { type: "editor_text", sessionId, text: raw.text, mode };
-			}
 			default:
 				return null;
 		}
@@ -908,10 +801,8 @@ export class SessionRegistry {
 			createdAt: rpc.createdAt || nowIso,
 			updatedAt: rpc.updatedAt || nowIso,
 			models: rpc.models.slice(),
-			pendingUiPrompts: new Map(rpc.pendingUiPrompts),
 			streaming: null,
 			error: null,
-			ui: emptyUiSurfaces(),
 			inFlight: 0,
 			rpc,
 			syntheticSeq: 0,
@@ -948,7 +839,6 @@ export class SessionRegistry {
 		record.thinkingLevel = rpc.thinkingLevel;
 		record.contextUsage = rpc.contextUsage;
 		record.models = rpc.models.slice();
-		record.pendingUiPrompts = new Map(rpc.pendingUiPrompts);
 		record.messageCount = record.entries.length > 0 ? countMessages(record.entries) : rpc.messageCount;
 	}
 
@@ -987,8 +877,6 @@ export class SessionRegistry {
 		record.messageCount = 0;
 		record.titlePreview = null;
 		record.streaming = null;
-		record.pendingUiPrompts = new Map();
-		record.ui = emptyUiSurfaces();
 		record.syntheticSeq = 0;
 		record.createdAt = nowIso;
 		record.updatedAt = nowIso;
@@ -1029,7 +917,7 @@ export class SessionRegistry {
 		this.log.info("daemon session exited", `${id} (code ${info.code ?? "null"}, signal ${info.signal ?? "none"}${info.expected ? ", expected" : ""})`);
 		const offline = this.offlineSummarySync(id, record);
 		this.emitSessionUpdate(id, offline);
-		// Offline sessions carry empty UI surfaces; tell attached subscribers before closing.
+		// Tell attached subscribers about the offline snapshot before closing.
 		if (this.subscriberCount(id) > 0) this.emitSnapshotUpdate(id, this.offlineSnapshotSync(id, record));
 		this.closeSubscribers(id);
 		this.refreshHistorySummaryAsync(id);
@@ -1406,14 +1294,6 @@ export class SessionRegistry {
 					return { ok: false, error: "invalid_request" };
 				}
 				if (typeof fields.customInstructions === "string") payload.customInstructions = fields.customInstructions;
-				break;
-			}
-			case "ui_prompt_result": {
-				if (typeof fields.requestId !== "string" || fields.requestId.length === 0 || !isRecord(fields.outcome)) {
-					return { ok: false, error: "invalid_request" };
-				}
-				payload.requestId = fields.requestId;
-				payload.outcome = sanitizeUiPromptOutcome(fields.outcome);
 				break;
 			}
 			default:

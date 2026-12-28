@@ -4,18 +4,13 @@
  * The extension is a telemetry + control client of the pi-web daemon over a
  * local Unix domain socket (NDJSON, protocol v1, see PROTOCOL.md):
  *
- *   session_start -> load ~/.pi/agent/pi-web.json, install the ctx.ui dialog
- *                    bridge and UI surface mirroring (TUI + uiPrompt != "off"),
- *                    connect (hello + snapshot + snapshot.ui), footer status
- *                    `web ●/○`
- *   live events   -> message_delta / message_end / tool_* / state / ui_prompt* /
- *                    notice / status / widget / header / footer / window_title /
- *                    editor_text
+ *   session_start -> load ~/.pi/agent/pi-web.json, connect (hello + snapshot),
+ *                    footer status `web ●/○`
+ *   live events   -> message_delta / message_end / tool_* / state
  *   commands      -> prompt, abort, set_model, set_thinking, compact,
  *                    get_snapshot, get_models, get_commands, new_session, reload,
- *                    ui_prompt_result, ping
- *   shutdown      -> record session handoff, restore ctx.ui (dialogs + surfaces),
- *                    settle prompts, close socket, clear footer status
+ *                    set_session_name, ping
+ *   shutdown      -> record session handoff, close socket, clear footer status
  *
  * It never writes session files, never creates the socket directory, and never
  * throws into the pi process when the daemon is absent or misbehaving.
@@ -38,12 +33,9 @@ import {
 	type ContextUsageInfo,
 	type ModelRef,
 	type SessionState,
-	type UiPromptOutcome,
 	type UserContentBlock,
 	type SendUserMessageOptions,
 } from "./protocol.ts";
-import { installUiBridge, UiPromptManager, type UiDialogTarget } from "./ui-bridge.ts";
-import { installUiSurfaceBridge, takeEarlySurfaces, UiSurfaceTracker, type UiSurfaceTarget } from "./ui-surfaces.ts";
 
 const FOOTER_KEY = "pi-web";
 const FOOTER_CONNECTED = "web ●";
@@ -56,16 +48,10 @@ interface RuntimeState {
 	ctx: ExtensionContext | null;
 	configPath: string | null;
 	enabled: boolean;
-	uiPrompt: "off" | "web" | "both";
 	socketPath: string | null;
 	sessionId: string | null;
 	connection: Connection | null;
 	bridge: SessionBridge | null;
-	prompts: UiPromptManager | null;
-	restoreUi: (() => void) | null;
-	/** Mirrored `ctx.ui` surfaces; null when not installed (non-TUI / `uiPrompt: "off"`). */
-	surfaces: UiSurfaceTracker | null;
-	restoreSurfaces: (() => void) | null;
 	status: RuntimeConnectionState;
 	lastError: string | null;
 	footer: string | undefined;
@@ -175,15 +161,10 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		ctx: null,
 		configPath: null,
 		enabled: true,
-		uiPrompt: "both",
 		socketPath: null,
 		sessionId: null,
 		connection: null,
 		bridge: null,
-		prompts: null,
-		restoreUi: null,
-		surfaces: null,
-		restoreSurfaces: null,
 		status: "not-started",
 		lastError: null,
 		footer: undefined,
@@ -206,9 +187,6 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 
 	function handleConnectionStatus(status: ConnectionStatus, detail?: string): void {
 		state.status = status;
-		// Surface events are emitted only once the current connection has sent
-		// hello + snapshot; changes before/while offline are tracked for the next snapshot.
-		if (status !== "connected") state.surfaces?.setLive(false);
 		if (status === "connected") {
 			state.lastError = null;
 			setFooter(FOOTER_CONNECTED);
@@ -225,11 +203,6 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		}
 		if (detail) state.lastError = detail;
 		setFooter(FOOTER_RETRYING);
-		try {
-			state.prompts?.cancelWebOnly("aborted");
-		} catch (error) {
-			logger.warn("failed to cancel pending ui prompts", formatError(error));
-		}
 	}
 
 	registerPiWebCommands(pi, {
@@ -240,7 +213,6 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 			state: state.status === "not-started" ? "not started" : state.status,
 			sessionId: state.sessionId,
 			lastError: state.lastError,
-			uiPrompt: state.uiPrompt,
 		}),
 		reconnect: () => {
 			if (!state.enabled) return { ok: false, message: "pi-web: disabled" };
@@ -260,10 +232,6 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		state.ctx = ctx;
 		state.connection = null;
 		state.bridge = null;
-		state.prompts = null;
-		state.restoreUi = null;
-		state.surfaces = null;
-		state.restoreSurfaces = null;
 		state.sessionId = null;
 		state.socketPath = null;
 		state.lastError = null;
@@ -271,7 +239,6 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		const loaded = loadConfig({ env: process.env });
 		state.configPath = loaded.path;
 		state.enabled = loaded.config.enabled;
-		state.uiPrompt = loaded.config.uiPrompt;
 		for (const warning of loaded.warnings) logger.warn("config warning", warning);
 		logger.info(`session start (${event.reason})`, loaded.path);
 
@@ -297,77 +264,6 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		if (handoff) logger.info(`handoff from ${handoff.previousSessionId} (${handoff.reason})`);
 
 		let connection: Connection | null = null;
-		const prompts = new UiPromptManager({
-			sessionId,
-			send: (message) => connection?.send(message) ?? false,
-			logger,
-		});
-		state.prompts = prompts;
-
-		// Only wrap dialogs in TUI sessions. In rpc/json/print modes pi itself owns
-		// ctx.ui (e.g. RPC extension_ui_request records for RPC clients), and a
-		// web-only wrapper would answer dialogs locally when no daemon is attached.
-		if (ctx.mode === "tui" && ctx.hasUI && loaded.config.uiPrompt !== "off") {
-			try {
-				const restore = installUiBridge(ctx.ui as unknown as UiDialogTarget, {
-					mode: typeof ctx.mode === "string" ? ctx.mode : "unknown",
-					uiPrompt: loaded.config.uiPrompt,
-					prompts,
-					warn: (message, detail) => logger.warn(message, detail),
-				});
-				if (restore) {
-					state.restoreUi = restore;
-					logger.info(`ui dialog bridge installed (${loaded.config.uiPrompt})`);
-				} else {
-					logger.info("ui dialog bridge unavailable (ui methods missing)");
-				}
-			} catch (error) {
-				logger.warn("failed to install ui dialog bridge", formatError(error));
-			}
-
-			// Same lifecycle/condition as the dialog bridge: mirror the read-only UI
-			// surfaces (notify / status / widget / header / footer / title / editor text).
-			const uiTarget = ctx.ui as unknown as UiSurfaceTarget;
-			try {
-				// The early preload extension (loaded before plugins that set header/footer
-				// during their own session_start) may have recorded startup surfaces.
-				const earlySurfaces = takeEarlySurfaces(uiTarget);
-				const tracker = new UiSurfaceTracker({
-					sessionId,
-					emit: {
-						notice: (level, message) => state.bridge?.emitNotice(level, message),
-						status: (key, text) => state.bridge?.emitStatus(key, text),
-						widget: (key, placement, lines) => state.bridge?.emitWidget(key, placement, lines),
-						header: (lines) => state.bridge?.emitHeader(lines),
-						footer: (lines) => state.bridge?.emitFooter(lines),
-						windowTitle: (title) => state.bridge?.emitWindowTitle(title),
-						editorText: (text, mode) => state.bridge?.emitEditorText(text, mode),
-					},
-					getTheme: () => {
-						try {
-							return (ctx.ui as unknown as { theme?: unknown }).theme;
-						} catch {
-							return undefined;
-						}
-					},
-					logger,
-				});
-				if (earlySurfaces) tracker.seed(earlySurfaces);
-				const restore = installUiSurfaceBridge(uiTarget, {
-					tracker,
-					warn: (message, detail) => logger.warn(message, detail),
-				});
-				if (restore) {
-					state.surfaces = tracker;
-					state.restoreSurfaces = restore;
-					logger.info(`ui surface bridge installed (${loaded.config.uiPrompt})`);
-				} else {
-					logger.info("ui surface bridge unavailable (ui methods missing)");
-				}
-			} catch (error) {
-				logger.warn("failed to install ui surface bridge", formatError(error));
-			}
-		}
 
 		const host: BridgeHost = {
 			sessionId,
@@ -446,29 +342,17 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 				}
 				return commands;
 			},
-			getUiSurfaces: () => (state.surfaces ? state.surfaces.snapshot() : null),
-			compact: (customInstructions?: string) =>
-				new Promise<void>((resolve, reject) => {
-					const current = state.ctx;
-					if (!current) {
-						reject(new Error("no active session context"));
-						return;
-					}
-					try {
-						current.compact({
-							...(customInstructions !== undefined ? { customInstructions } : {}),
-							onComplete: () => resolve(),
-							onError: (error: unknown) => reject(error instanceof Error ? error : new Error(String(error))),
-						});
-					} catch (error) {
-						reject(error instanceof Error ? error : new Error(String(error)));
-					}
-				}),
-			resolveUiPrompt: (requestId: string, outcome: UiPromptOutcome) => {
+			compact: (customInstructions?: string) => {
+				const current = state.ctx;
+				if (!current) return false;
 				try {
-					return state.prompts?.resolve(requestId, outcome) ?? false;
+					current.compact({
+						...(customInstructions !== undefined ? { customInstructions } : {}),
+						onError: (error: unknown) => logger.warn("compaction failed", formatError(error)),
+					});
+					return true;
 				} catch (error) {
-					logger.warn("failed to resolve ui prompt", formatError(error));
+					logger.warn("failed to start compaction", formatError(error));
 					return false;
 				}
 			},
@@ -502,8 +386,6 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 			logger,
 			onOpen: () => {
 				state.bridge?.handleConnect();
-				// hello + snapshot are out; surface changes are emitted from here on.
-				state.surfaces?.setLive(true);
 			},
 			onMessage: (message) => {
 				const bridge = state.bridge;
@@ -531,33 +413,6 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 			}
 		}
 
-		try {
-			state.prompts?.cancelAll("aborted");
-		} catch (error) {
-			logger.warn("failed to cancel pending ui prompts", formatError(error));
-		}
-
-		const restore = state.restoreUi;
-		state.restoreUi = null;
-		if (restore) {
-			try {
-				restore();
-			} catch (error) {
-				logger.warn("failed to restore ui dialog bridge", formatError(error));
-			}
-		}
-
-		const restoreSurfaces = state.restoreSurfaces;
-		state.restoreSurfaces = null;
-		state.surfaces = null;
-		if (restoreSurfaces) {
-			try {
-				restoreSurfaces();
-			} catch (error) {
-				logger.warn("failed to restore ui surface bridge", formatError(error));
-			}
-		}
-
 		const bridge = state.bridge;
 		state.bridge = null;
 		if (bridge) {
@@ -578,7 +433,6 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 			}
 		}
 
-		state.prompts = null;
 		if (state.footer !== undefined) {
 			try {
 				if (typeof activeCtx?.ui?.setStatus === "function") activeCtx.ui.setStatus(FOOTER_KEY, undefined);
@@ -611,15 +465,8 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		state.bridge?.emitState();
 	});
 
-	pi.on("agent_settled", async (event, ctx) => {
+	pi.on("agent_settled", async (_event, ctx) => {
 		state.ctx = ctx;
-		if (event.aborted) {
-			try {
-				state.prompts?.cancelAll("aborted");
-			} catch (error) {
-				logger.warn("failed to cancel pending ui prompts on abort", formatError(error));
-			}
-		}
 		state.bridge?.emitState();
 	});
 
@@ -671,8 +518,11 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		state.bridge?.emitSnapshot("compact");
 	});
 
-	pi.on("session_compact_failed", async (_event, ctx) => {
+	pi.on("session_compact_failed", async (event, ctx) => {
 		state.ctx = ctx;
+		if (typeof event.error === "string" && event.error.length > 0) {
+			logger.warn("compaction failed", event.error);
+		}
 		state.bridge?.emitSnapshot("compact");
 	});
 }

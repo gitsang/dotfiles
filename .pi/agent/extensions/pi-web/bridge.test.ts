@@ -14,8 +14,6 @@ import type {
 	CommandInfo,
 	SendUserMessageOptions,
 	ThinkingLevel,
-	UiPromptOutcome,
-	UiSurfaces,
 	UserContentBlock,
 } from "./protocol.ts";
 
@@ -35,12 +33,8 @@ interface FakeHostState {
 	listCommandsCalls: number;
 	listCommandsResult: CommandInfo[];
 	listCommandsError: Error | null;
-	uiSurfaces: UiSurfaces | null;
-	uiSurfacesError: Error | null;
 	compactCalls: (string | undefined)[];
-	compactImpl: (customInstructions?: string) => Promise<void>;
-	resolvedPrompts: { requestId: string; outcome: UiPromptOutcome }[];
-	resolveResult: boolean;
+	compactImpl: (customInstructions?: string) => boolean;
 	sendUserMessageError: Error | null;
 	getMetaError: Error | null;
 }
@@ -74,12 +68,8 @@ function createFakeHost(overrides: Partial<FakeHostState> = {}): { host: BridgeH
 		listCommandsCalls: 0,
 		listCommandsResult: [],
 		listCommandsError: null,
-		uiSurfaces: null,
-		uiSurfacesError: null,
 		compactCalls: [],
-		compactImpl: async () => {},
-		resolvedPrompts: [],
-		resolveResult: true,
+		compactImpl: () => true,
 		sendUserMessageError: null,
 		getMetaError: null,
 		...overrides,
@@ -123,17 +113,9 @@ function createFakeHost(overrides: Partial<FakeHostState> = {}): { host: BridgeH
 			if (state.listCommandsError) throw state.listCommandsError;
 			return state.listCommandsResult;
 		},
-		getUiSurfaces: () => {
-			if (state.uiSurfacesError) throw state.uiSurfacesError;
-			return state.uiSurfaces;
-		},
 		compact: (customInstructions) => {
 			state.compactCalls.push(customInstructions);
 			return state.compactImpl(customInstructions);
-		},
-		resolveUiPrompt: (requestId, outcome) => {
-			state.resolvedPrompts.push({ requestId, outcome });
-			return state.resolveResult;
 		},
 	};
 	return { host, state };
@@ -645,37 +627,40 @@ test("set_thinking dispatches valid levels and rejects invalid ones", async () =
 	assert.deepEqual(state.setThinkingCalls, ["high"]);
 });
 
-test("compact replies after onComplete and reports compact_failed on error", async () => {
+test("compact acks immediately and reports compact_failed when it cannot start", async () => {
 	const { host, state } = createFakeHost();
 	const { transport, frames } = createTransport();
 	const bridge = new SessionBridge({ host, transport });
 
-	let finish: (() => void) | undefined;
 	state.compactImpl = (customInstructions) => {
 		assert.equal(customInstructions, "focus on tests");
-		return new Promise<void>((resolve) => {
-			finish = resolve;
-		});
+		return true;
 	};
-	const pending = bridge.handleMessage({
+	await bridge.handleMessage({
 		type: "compact",
 		id: "c1",
 		sessionId: "sess-1",
 		customInstructions: "focus on tests",
 	});
-	await new Promise((resolve) => setTimeout(resolve, 5));
-	assert.equal(frames.filter((frame) => frame.type === "result").length, 0, "no result before onComplete");
-	finish?.();
-	await pending;
-	assert.deepEqual(lastResult(frames), { type: "result", id: "c1", command: "compact", ok: true });
+	assert.deepEqual(lastResult(frames), {
+		type: "result",
+		id: "c1",
+		command: "compact",
+		ok: true,
+		data: { disposition: "dispatched_unconfirmed" },
+	});
 	assert.deepEqual(state.compactCalls, ["focus on tests"]);
 
-	state.compactImpl = async () => {
-		throw new Error("summary model failed");
-	};
+	state.compactImpl = () => false;
 	await bridge.handleMessage({ type: "compact", id: "c2", sessionId: "sess-1" });
 	assert.deepEqual(lastResult(frames), { type: "result", id: "c2", command: "compact", ok: false, error: "compact_failed" });
 	assert.deepEqual(state.compactCalls, ["focus on tests", undefined]);
+
+	state.compactImpl = () => {
+		throw new Error("boom");
+	};
+	await bridge.handleMessage({ type: "compact", id: "c2b", sessionId: "sess-1" });
+	assert.deepEqual(lastResult(frames), { type: "result", id: "c2b", command: "compact", ok: false, error: "compact_failed" });
 
 	await bridge.handleMessage({ type: "compact", id: "c3", sessionId: "sess-1", customInstructions: 12 });
 	assert.equal(lastResult(frames).error, "invalid_request");
@@ -732,43 +717,6 @@ test("new_session and reload dispatch hidden commands and ack", async () => {
 	state.sendUserMessageError = new Error("busy");
 	await bridge.handleMessage({ type: "new_session", id: "n2", sessionId: "sess-1" });
 	assert.deepEqual(lastResult(frames), { type: "result", id: "n2", command: "new_session", ok: false, error: "send_failed" });
-});
-
-test("ui_prompt_result resolves pending dialogs", async () => {
-	const { host, state } = createFakeHost();
-	const { transport, frames } = createTransport();
-	const bridge = new SessionBridge({ host, transport });
-
-	await bridge.handleMessage({
-		type: "ui_prompt_result",
-		id: "u1",
-		sessionId: "sess-1",
-		requestId: "req-1",
-		outcome: { answered: true, confirmed: true },
-	});
-	assert.deepEqual(state.resolvedPrompts.at(-1), { requestId: "req-1", outcome: { answered: true, confirmed: true } });
-	assert.deepEqual(lastResult(frames), { type: "result", id: "u1", command: "ui_prompt_result", ok: true });
-
-	state.resolveResult = false;
-	await bridge.handleMessage({
-		type: "ui_prompt_result",
-		id: "u2",
-		sessionId: "sess-1",
-		requestId: "missing",
-		outcome: { answered: false, cancelled: true },
-	});
-	assert.deepEqual(lastResult(frames), {
-		type: "result",
-		id: "u2",
-		command: "ui_prompt_result",
-		ok: false,
-		error: "not_found",
-	});
-
-	await bridge.handleMessage({ type: "ui_prompt_result", id: "u3", sessionId: "sess-1", outcome: { answered: true } });
-	assert.equal(lastResult(frames).error, "invalid_request");
-	await bridge.handleMessage({ type: "ui_prompt_result", id: "u4", sessionId: "sess-1", requestId: "req-2" });
-	assert.equal(lastResult(frames).error, "invalid_request");
 });
 
 test("daemon result unsupported_proto triggers onFatal; other results are ignored", async () => {
@@ -856,88 +804,4 @@ test("get_commands returns pi.getCommands() mapped entries and reports failures"
 	await bridge.handleMessage({ type: "get_commands", id: "c3", sessionId: "other-session" });
 	assert.equal(lastResult(frames).error, "session_mismatch");
 	assert.equal(state.listCommandsCalls, before);
-});
-
-test("snapshot carries ui surfaces on hello/tree/compact/request and omits them when unavailable", async () => {
-	const ui: UiSurfaces = {
-		statuses: { "pi-web": "web ●", build: "running" },
-		widgets: [{ key: "todo", placement: "aboveEditor", lines: ["1. do it"] }],
-		header: ["project"],
-		footer: null,
-		windowTitle: "pi - project",
-	};
-	const { host, state } = createFakeHost({ uiSurfaces: ui });
-	const { transport, frames } = createTransport();
-	const bridge = new SessionBridge({ host, transport });
-
-	bridge.handleConnect();
-	const snapshot = frames.find((frame) => frame.type === "snapshot") as Record<string, unknown>;
-	assert.deepEqual(snapshot?.ui, ui);
-
-	bridge.emitSnapshot("tree");
-	bridge.emitSnapshot("compact");
-	const trees = frames.filter((frame) => frame.type === "snapshot" && frame.reason === "tree");
-	const compacts = frames.filter((frame) => frame.type === "snapshot" && frame.reason === "compact");
-	assert.deepEqual(trees[0]?.ui, ui);
-	assert.deepEqual(compacts[0]?.ui, ui);
-
-	const requested = await command(bridge, frames, { type: "get_snapshot", id: "snap-1", sessionId: "sess-1" });
-	assert.deepEqual(requested[0]?.ui, ui);
-
-	// no surface bridge (off / non-TUI): the field is omitted, not empty
-	state.uiSurfaces = null;
-	bridge.emitSnapshot("request");
-	assert.equal("ui" in (frames.at(-1) as Record<string, unknown>), false);
-
-	// a throwing host never breaks snapshot emission
-	state.uiSurfacesError = new Error("surfaces exploded");
-	bridge.emitSnapshot("request");
-	assert.equal("ui" in (frames.at(-1) as Record<string, unknown>), false);
-	assert.equal((frames.at(-1) as Record<string, unknown>).type, "snapshot");
-});
-
-test("ui surface events are emitted with sessionId and normalized payloads", () => {
-	const { host } = createFakeHost();
-	const { transport, frames } = createTransport();
-	const bridge = new SessionBridge({ host, transport });
-
-	bridge.emitNotice("warning", "careful");
-	bridge.emitNotice("bogus" as unknown as "info", "fallback level");
-	bridge.emitStatus("build", "running");
-	bridge.emitStatus("build", null);
-	bridge.emitWidget("todo", "belowEditor", ["- a", "- b"]);
-	bridge.emitWidget("todo", "belowEditor", null);
-	bridge.emitWidget("todo", "weird" as unknown as "aboveEditor", null);
-	bridge.emitHeader(["h1"]);
-	bridge.emitHeader(null);
-	bridge.emitFooter(["f1"]);
-	bridge.emitFooter(null);
-	bridge.emitWindowTitle("pi - x");
-	bridge.emitWindowTitle(null);
-	bridge.emitEditorText("draft", "set");
-	bridge.emitEditorText(" more", "append");
-
-	assert.deepEqual(frames, [
-		{ type: "notice", sessionId: "sess-1", level: "warning", message: "careful" },
-		{ type: "notice", sessionId: "sess-1", level: "info", message: "fallback level" },
-		{ type: "status", sessionId: "sess-1", key: "build", text: "running" },
-		{ type: "status", sessionId: "sess-1", key: "build", text: null },
-		{ type: "widget", sessionId: "sess-1", key: "todo", placement: "belowEditor", lines: ["- a", "- b"] },
-		{ type: "widget", sessionId: "sess-1", key: "todo", placement: "belowEditor", lines: null },
-		{ type: "widget", sessionId: "sess-1", key: "todo", placement: "aboveEditor", lines: null },
-		{ type: "header", sessionId: "sess-1", lines: ["h1"] },
-		{ type: "header", sessionId: "sess-1", lines: null },
-		{ type: "footer", sessionId: "sess-1", lines: ["f1"] },
-		{ type: "footer", sessionId: "sess-1", lines: null },
-		{ type: "window_title", sessionId: "sess-1", title: "pi - x" },
-		{ type: "window_title", sessionId: "sess-1", title: null },
-		{ type: "editor_text", sessionId: "sess-1", text: "draft", mode: "set" },
-		{ type: "editor_text", sessionId: "sess-1", text: " more", mode: "append" },
-	]);
-
-	// stopped bridge emits nothing further
-	bridge.stop();
-	bridge.emitNotice("info", "after stop");
-	bridge.emitStatus("build", "x");
-	assert.equal(frames.length, 15);
 });

@@ -4,7 +4,7 @@
  * Optional file `<agent dir>/pi-web.json` (default `~/.pi/agent/pi-web.json`,
  * honouring PI_CODING_AGENT_DIR like pi itself):
  *
- *   { "enabled": true, "socket": null, "uiPrompt": "both" }
+ *   { "enabled": true, "socket": null }
  *
  * Missing/invalid files fall back to defaults and report warnings; they are
  * never fatal to the pi session.
@@ -14,18 +14,16 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { formatError } from "./log.ts";
-import { isRecord, isUiPromptMode, type UiPromptMode } from "./protocol.ts";
+import { isRecord } from "./protocol.ts";
 
 export interface PiWebConfig {
 	enabled: boolean;
 	socket: string | null;
-	uiPrompt: UiPromptMode;
 }
 
 export const DEFAULT_PI_WEB_CONFIG: Readonly<PiWebConfig> = {
 	enabled: true,
 	socket: null,
-	uiPrompt: "both",
 };
 
 export interface DefaultConfigPathOptions {
@@ -100,11 +98,6 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadConfigResult {
 			const trimmed = parsed.socket.trim();
 			config.socket = trimmed === "" ? null : trimmed;
 		} else warnings.push(`"socket" must be a string or null; using default null`);
-	}
-
-	if (parsed.uiPrompt !== undefined) {
-		if (isUiPromptMode(parsed.uiPrompt)) config.uiPrompt = parsed.uiPrompt;
-		else warnings.push(`"uiPrompt" must be "off", "web" or "both"; using default "both"`);
 	}
 
 	return { config, warnings, path, found: true };

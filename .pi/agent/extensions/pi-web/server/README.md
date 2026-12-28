@@ -50,7 +50,7 @@ pi-panel feed daemon ──(UDS NDJSON pi-panel/sidebar@1)──▶  (panels/)  
 | `src/extension-server.ts` | UDS NDJSON **server** for extension connections (PROTOCOL.md v1) |
 | `src/sessions.ts` | session registry: live extension + daemon-owned rpc + history merge, `seq` counter, SSE fan-out, command routing |
 | `src/history.ts` | pi session JSONL scanning/indexing (stat-cached), branch reconstruction |
-| `src/rpc-session.ts` | daemon-owned `pi --mode rpc` child: init, event normalization, command translation, `extension_ui_request` ↔ `ui_prompt` |
+| `src/rpc-session.ts` | daemon-owned `pi --mode rpc` child: init, event normalization, command translation (`extension_ui_request` ignored) |
 | `src/panels.ts` | panel descriptor watcher + `pi-panel/sidebar@1` UDS client, frame cache, actions |
 | `src/http.ts` | HTTP API, SSE streams, static frontend, auth middleware, Host/Origin checks |
 | `src/auth.ts` | password verify, HMAC cookie tokens, Bearer auth, login rate limiting |
@@ -142,7 +142,7 @@ Errors: `{ok:false, error:"code", message?}`. Status codes: 400/401/403/404/
 | `POST /api/sessions/:id/resume` | history → daemon (`pi --mode rpc --session <abs>` with `PI_WEB_DISABLE=1`); `200 {ok:true,id}`; `409 already_live`; `404 not_found` |
 | `POST /api/sessions/:id/prewarm` | history → starts the same auto-resume in the background (single-flight, idempotent), returns immediately `202 {ok:true,starting:true}`; live/daemon → `200 {ok:true,starting:false}`; unknown → `404` |
 | `POST /api/sessions/:id/stop` | graceful stop of a daemon-owned child (stdin EOF → SIGTERM 3s → SIGKILL 5s); `409 not_daemon_owned` for live/history |
-| `POST /api/sessions/:id/command` | `{command, ...fields}` → `200 {ok:true,data?}` or `200 {ok:false,error}`; history sessions auto-resume for `prompt`/`set_model`/`set_thinking`/`compact`/`new_session`/`reload`; `409 not_live` on history for `abort`/`ping`/`ui_prompt_result`; 404 unknown session |
+| `POST /api/sessions/:id/command` | `{command, ...fields}` → `200 {ok:true,data?}` or `200 {ok:false,error}`; history sessions auto-resume for `prompt`/`set_model`/`set_thinking`/`compact`/`new_session`/`reload`/`set_session_name`; `409 not_live` on history for `abort`/`ping`; 404 unknown session |
 | `GET /api/sessions/:id/commands` | `{commands:[{name,description?,source}]}`: live extension → `get_commands`, daemon rpc → RPC `get_commands`, history → `[]`; 404 unknown |
 | `GET /api/sessions/:id/models` | `{models:[{provider,id}]}` |
 | `GET /api/sessions/:id/stream` | SSE (see below) |
@@ -153,14 +153,15 @@ Errors: `{ok:false, error:"code", message?}`. Status codes: 400/401/403/404/
 
 Commands (same field names as `PROTOCOL.md`): `prompt`, `abort`, `set_model`,
 `set_thinking`, `compact`, `new_session`, `reload`, `get_snapshot`,
-`get_models`, `get_commands`, `ui_prompt_result`, `ping`. Command-level failures (`busy`,
+`get_models`, `get_commands`, `set_session_name`, `ping`. Command-level failures (`busy`,
 `timeout`, `not_found`, `session_mismatch`, `invalid_request`,
 `unknown_command`, ...) are returned with HTTP 200 and `{ok:false,error}`.
-Timeouts: `compact` 10 min, everything else 30s (models fetch 10s).
+`compact` acks immediately (`{disposition:"dispatched_unconfirmed"}`) and completion
+arrives as a `snapshot`; timeouts: everything else 30s (models fetch 10s).
 
 **Auto-resume on interaction (P1)**: on a `history` session the commands
-`prompt`, `set_model`, `set_thinking`, `compact`, `new_session`, `reload`
-transparently resume the session first (spawn `pi --mode rpc --session <abs>`
+`prompt`, `set_model`, `set_thinking`, `compact`, `new_session`, `reload`,
+`set_session_name` transparently resume the session first (spawn `pi --mode rpc --session <abs>`
 with `PI_WEB_DISABLE=1`, wait up to 15s until ready) and then run on the new
 daemon-owned session, returning the command's normal result. Concurrent
 commands share one in-flight spawn. Resume failure → `200 {ok:false,
@@ -169,7 +170,7 @@ spawn keeps going in the background). SSE subscribers attached to the history
 id get an `event: snapshot` (source `daemon`) + `event: session` as soon as the
 session becomes live and keep receiving its events. `get_snapshot` /
 `get_models` / `get_commands` on history stay read-only without resuming
-(`get_commands` → `[]`); `abort` / `ping` / `ui_prompt_result` on history →
+(`get_commands` → `[]`); `abort` / `ping` on history →
 `409 not_live`. `reload` resumes and then runs the hidden extension reload on
 the rpc child.
 
@@ -197,24 +198,18 @@ session's stream when a new `hello` carries `handoff`, followed by an offline
 `seq = ++counter`, so events always carry `seq > snapshot.seq`. Clients ignore
 events with `seq <= snapshot.seq`.
 
-**UI surface events (P1)**: `notice {level,message}`,
-`status {key,text|null}`, `widget {key,placement,lines|null}`,
-`header {lines|null}`, `footer {lines|null}`, `window_title {title|null}`,
-`editor_text {text,mode:"set"|"append"}` travel on the same named `event`
-channel with `seq`/`id`. `snapshot.ui` holds the tracked `UiSurfaces`
-(`statuses`, `widgets`, `header`, `footer`, `windowTitle`); `notice` and
-`editor_text` are transient and never stored. History/offline snapshots always
-carry empty surfaces.
+**`ctx.ui` is not bridged**: extension dialog/surface events (`ui_prompt`,
+`ui_prompt_settled`, `notice`, `status`, `widget`, `header`, `footer`,
+`window_title`, `editor_text`) are removed and ignored; snapshots carry no `ui`
+or `pendingUiPrompts` fields.
 
 Notes for the frontend:
 
 - `event: snapshot` can arrive after the initial one (entries were replaced) —
-  replace local entries/messages with it (and replace `ui` wholesale: a new
-  snapshot carries the full current surfaces, e.g. after history auto-resume
-  or after `new_session`).
+  replace local entries/messages with it.
 - Streams are kept open after extension disconnects (`event: session` reports
   history/offline); daemon-owned child exits send `event: session` (offline) +
-  `event: snapshot` (empty surfaces) and then end the stream; a `new_session`
+  `event: snapshot` and then end the stream; a `new_session`
   command on a daemon session rekeys the session:
   the old stream receives an offline `session` event and closes.
 - An SSE stream keeps a daemon-owned session from idle auto-stop; closing the
@@ -237,12 +232,6 @@ Notes for the frontend:
 - Live events are validated/normalized, cached into the session record
   (`streaming` draft accumulation on `message_delta`, cleared on assistant
   `message_end` or idle `state`), assigned `seq`, and fanned out.
-- **UI surfaces (P1)**: `snapshot.ui` replaces the record's tracked
-  `UiSurfaces` wholesale; `status`/`widget` upsert (keeping first-set order for
-  widgets/status keys) and clear on `text`/`lines` `null`; `header`/`footer`
-  set/clear; `window_title` set/clear. `notice` and `editor_text` are
-  broadcast but not stored. Invalid shapes are ignored. Surfaces are dropped
-  when a session becomes history/offline.
 - `message_end` also appends a synthetic entry (`id: "w<n>"`, `parentId` =
   current leaf) to the cached snapshot so new/reconnecting clients see the
   latest messages before the next extension snapshot; the next authoritative
@@ -275,37 +264,28 @@ Event normalization (RPC docs/json.md → wire events):
 | `message_end` | `message_end` |
 | `tool_execution_start` / `_update` / `_end` | `tool_start` / `tool_update` (partial bounded to 8 KiB preview) / `tool_end` (`durationMs`) |
 | `thinking_level_changed`, `session_info_changed` | `state` |
-| `extension_ui_request` (`select`/`confirm`/`input`/`editor`) | `ui_prompt` (pending until answered; stale timers settle as `source:"timeout"`) |
-| `extension_ui_request` `notify` `{message, notifyType?}` | `notice {level: notifyType ?? "info", message}` |
-| `extension_ui_request` `setStatus` `{statusKey, statusText?}` | `status {key, text}` (`undefined`/`""` → `null` clears) |
-| `extension_ui_request` `setWidget` `{widgetKey, widgetLines?, widgetPlacement?}` | `widget {key, placement, lines}` (lines `null` clears) |
-| `extension_ui_request` `setTitle` `{title}` | `window_title {title}` (empty/missing → `null`) |
-| `extension_ui_request` `set_editor_text` `{text}` | `editor_text {text, mode:"set"}` |
-| other `extension_ui_request` methods | ignored (debug log; `setHeader`/`setFooter` are no-ops in RPC mode) |
 
-RPC surface wire events are tracked by the registry exactly like extension
-surface events (`snapshot.ui`), and reset when a new child starts, on
-`new_session` (session id rekey) and on child exit (history snapshots use empty
-surfaces).
+RPC `extension_ui_request` records (dialogs and fire-and-forget surfaces) are
+ignored — `ctx.ui` is not bridged.
 
 Commands:
 
 - `prompt`: busy (streaming) + no `deliverAs` → `busy`; busy + `deliverAs:"steer"` → RPC `steer`; busy + `"followUp"` → RPC `follow_up`; idle → RPC `prompt` (images mapped to `{type:"image",data,mimeType}`). Result `{ok:true, data:{disposition:"dispatched_unconfirmed"}}` (same shape as the extension). RPC `streaming` errors map to `busy`. RPC `prompt` expands skill commands / prompt templates on pi's side.
-- `abort` → RPC `abort`; `set_model` → RPC `set_model` (errors map to `not_found`/`no_auth`/`set_model_failed`); `set_thinking` → RPC `set_thinking_level` (`invalid_level` for bad values); `compact` → RPC `compact` (10 min timeout, `compact_failed` on error); `get_snapshot` → refresh state/entries/stats; `get_models` → cached/refreshed model list; `get_commands` → RPC `get_commands`, mapped to `{name, description?, source}` (extra fields such as `sourceInfo` stripped; `list_commands_failed` on error); `new_session` → RPC `new_session` then re-init (new session id rekeys the registry entry, old id falls back to history); `ui_prompt_result` → `extension_ui_response` (`cancelled:true`, or `confirmed`, or `value`) plus a `ui_prompt_settled` (`source:"web"`); `ping` → `{pong:true}`.
+- `abort` → RPC `abort`; `set_model` → RPC `set_model` (errors map to `not_found`/`no_auth`/`set_model_failed`); `set_thinking` → RPC `set_thinking_level` (`invalid_level` for bad values); `compact` → sends RPC `compact` without waiting for the response (acks immediately; `compaction_start`/`compaction_end` drive state + snapshot refresh); `get_snapshot` → refresh state/entries/stats; `get_models` → cached/refreshed model list; `get_commands` → RPC `get_commands`, mapped to `{name, description?, source}` (extra fields such as `sourceInfo` stripped; `list_commands_failed` on error); `new_session` → RPC `new_session` then re-init (new session id rekeys the registry entry, old id falls back to history); `set_session_name` → RPC `set_session_name` then refresh state; `ping` → `{pong:true}`.
 - `reload` on a daemon-owned rpc session confirms the pi-web extension registered `/pi-web-internal-reload`, then sends that hidden extension command through RPC `prompt` (pi's RPC mode has no native reload command); it returns `{ok:false,error:"unsupported"}` when the extension is not installed. `set_session_name` → RPC `set_session_name`; `new_session` rekeys the session id.
 - `expandPromptTemplates:false` cannot disable pi's built-in expansion in RPC mode (pi expands skill commands/prompt templates automatically).
-- Child exit: session leaves the registry, SSE subscribers get `event: session` with an offline summary (prefers the history index) plus `event: snapshot` with empty surfaces, and the stream ends; `error` carries the exit code/stderr tail for unexpected exits.
+- Child exit: session leaves the registry, SSE subscribers get `event: session` with an offline summary (prefers the history index) plus `event: snapshot`, and the stream ends; `error` carries the exit code/stderr tail for unexpected exits.
 - Stop: close stdin → SIGTERM after 3s → SIGKILL after 5s (6s give-up).
 - **Idle auto-stop (P1)**: a daemon-owned session that is `idle`, has no command
   in flight and no SSE subscribers is stopped automatically after
   `PI_WEB_IDLE_TIMEOUT_MS` (default 600000 ms; `0` disables) using the same stop
   sequence, then becomes `history` (subscribers, if any raced in, get the
-  offline `session` + empty-UI `snapshot` events). The timer is (re)armed by
+  offline `session` + `snapshot` events). The timer is (re)armed by
   commands, rpc events, `busy`→`idle` state changes and SSE subscribe/unsubscribe;
   timers are unref'd and cleared on shutdown. Tests can override it with the
   `idleTimeoutMs` registry/daemon option or the env var.
 
-## P1 summary (auto-resume, prewarm, commands, surfaces, idle stop)
+## P1 summary (auto-resume, prewarm, commands, idle stop)
 
 - `GET /api/sessions/:id/commands` + `POST .../command {command:"get_commands"}`:
   live extension → extension `get_commands`; daemon rpc → RPC `get_commands`;
@@ -315,12 +295,13 @@ Commands:
   (`200 {ok:true,starting:false}`), `404` unknown. Failures are logged and the
   in-flight entry is cleared so the next command retries.
 - Auto-resume on interaction for history sessions: `prompt`, `set_model`,
-  `set_thinking`, `compact`, `new_session`, `reload`; single-flight spawn shared
+  `set_thinking`, `compact`, `new_session`, `reload`, `set_session_name`; single-flight spawn shared
   by concurrent commands; waits up to 15s (`spawn_failed` / `timeout` results);
   existing SSE subscribers on the history id receive the live `snapshot` +
   `session` update and the session's events; the session id stays the same.
-- `snapshot.ui` (`UiSurfaces`) is included in every `SessionSnapshot` (REST and
-  SSE) and in `UiSurfaces`-shaped events; empty for history/offline sessions.
+- `ctx.ui` bridging was removed (no `snapshot.ui`, no `pendingUiPrompts`, no
+  surface/dialog wire events).
+- `set_session_name` command forwards to the extension/RPC and updates the title.
 
 ## Panels
 
@@ -400,13 +381,12 @@ node --test
   installs.
 - Coverage: paths/env precedence + socket-path parity with the extension,
   `server.json`/scrypt/auth tokens/rate limiting, extension UDS server
-  (proto reject, hello/snapshot/events, P1 surface events + `snapshot.ui`,
-  command correlation, timeouts, supersede, oversized frames, close), history
+  (proto reject, hello/snapshot/events, command correlation, timeouts,
+  supersede, oversized frames, close), history
   index/branch/title/cache, registry merge/dedup/sort/seq/streaming/handoff/
-  daemon lifecycle, P1 UI surface tracking (extension + rpc, clears, history
-  empty), auto-resume/single-flight/prewarm, idle auto-stop (activity/
-  subscribers/`0`), RPC session normalization/commands/UI prompts/
-  `get_commands`/surface records/`new_session`/stop escalation/exit, HTTP API +
+  daemon lifecycle, auto-resume/single-flight/prewarm, idle auto-stop
+  (activity/subscribers/`0`), RPC session normalization/commands/
+  `get_commands`/`new_session`/stop escalation/exit, HTTP API +
   SSE (snapshot first, seq/id, state/session/handoff/ping, `commands`
   endpoint, prewarm 202/200/404, auto-resume over SSE, idle stop, errors, static
   files, panels), CLI subprocess tests (`version`, foreground `start` +

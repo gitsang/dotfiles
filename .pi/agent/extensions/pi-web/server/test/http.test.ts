@@ -388,7 +388,6 @@ test("sessions list/detail, live extension SSE stream, commands and handoff", as
 		assert.equal(snapshot.seq, 1);
 		assert.equal(snapshot.entries.length, 3);
 		assert.equal(snapshot.streaming, null);
-		assert.deepEqual(snapshot.pendingUiPrompts, []);
 		assert.deepEqual(snapshot.models, [{ provider: "anthropic", id: "claude-x" }, { provider: "openai", id: "gpt-4o" }]);
 
 		// models shorthand
@@ -458,23 +457,6 @@ test("sessions list/detail, live extension SSE stream, commands and handoff", as
 			assert.ok(stateEv.json.seq > 3);
 			const sessionEv2 = await sse.waitForEvent("session", (e) => e.json.state === "busy");
 			assert.equal(sessionEv2.json.title, "Live session");
-
-			// ui_prompt lands in the snapshot; ui_prompt_result is forwarded to the extension
-			ext.send({ type: "ui_prompt", sessionId: "live-1", requestId: "req-1", kind: "select", title: "Pick", options: ["A", "B"], timeoutMs: 60000 });
-			const uiEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "ui_prompt");
-			assert.equal(uiEv.json.event.requestId, "req-1");
-			assert.deepEqual(uiEv.json.event.options, ["A", "B"]);
-			const pendingSnap = (await fix.api("/api/sessions/live-1")).json.snapshot;
-			assert.equal(pendingSnap.pendingUiPrompts.length, 1);
-			assert.deepEqual(pendingSnap.pendingUiPrompts[0], { requestId: "req-1", kind: "select", title: "Pick", options: ["A", "B"], timeoutMs: 60000 });
-
-			const uiResult = await fix.api("/api/sessions/live-1/command", { method: "POST", body: { command: "ui_prompt_result", requestId: "req-1", outcome: { answered: true, value: "B" } } });
-			assert.deepEqual(uiResult.json, { ok: true });
-			const uiCmd = ext.commands.find((c) => c.type === "ui_prompt_result") as any;
-			assert.equal(uiCmd.requestId, "req-1");
-			assert.deepEqual(uiCmd.outcome, { answered: true, value: "B" });
-			ext.send({ type: "ui_prompt_settled", sessionId: "live-1", requestId: "req-1", outcome: { answered: true, value: "B" }, source: "web" });
-			await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "ui_prompt_settled");
 
 			// commands: prompt round-trip
 			const promptRes = await fix.api("/api/sessions/live-1/command", { method: "POST", body: { command: "prompt", text: "do it", deliverAs: "followUp" } });
@@ -604,7 +586,7 @@ test("SSE on a history session streams snapshot, session and pings; unknown sess
 // Daemon-owned rpc sessions via fake pi
 // ---------------------------------------------------------------------------
 
-test("daemon-owned rpc session: new, SSE events, commands, ui_prompt, new_session, stop, resume", async () => {
+test("daemon-owned rpc session: new, SSE events, commands, new_session, stop, resume", async () => {
 	const fix = await startFix();
 	try {
 		// new session
@@ -689,31 +671,9 @@ test("daemon-owned rpc session: new, SSE events, commands, ui_prompt, new_sessio
 			assert.deepEqual(think.json, { ok: true });
 			await waitFor(() => sse.events.some((e) => e.event === "event" && e.json.event.type === "state" && e.json.event.thinkingLevel === "high"), 2000);
 
-			// ui prompt round trip
-			const uiPromptRes = await fix.api(`/api/sessions/${id}/command`, { method: "POST", body: { command: "prompt", text: "/fake-ui" } });
-			assert.equal(uiPromptRes.json.ok, true);
-			const uiEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "ui_prompt", 3000);
-			assert.equal(uiEv.json.event.requestId, "ui-1");
-			assert.equal(uiEv.json.event.kind, "confirm");
-			assert.equal(uiEv.json.event.title, "Proceed?");
-			const pendingDetail = await fix.api(`/api/sessions/${id}`);
-			assert.equal(pendingDetail.json.snapshot.pendingUiPrompts.length, 1);
-			const uiForward = await fix.api(`/api/sessions/${id}/command`, { method: "POST", body: { command: "ui_prompt_result", requestId: "ui-1", outcome: { answered: true, confirmed: true } } });
-			assert.deepEqual(uiForward.json, { ok: true });
-			await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "ui_prompt_settled", 3000);
-			await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "message_end" && e.json.event.message?.role === "assistant", 3000);
-			const echoed = sse.events
-				.filter((e) => e.event === "event" && e.json?.event?.type === "message_end" && e.json.event.message?.role === "assistant")
-				.at(-1)!.json.event.message;
-			assert.equal(echoed.content[0].text, 'ui-response:{"type":"extension_ui_response","id":"ui-1","confirmed":true}');
-			await waitFor(() => {
-				const list = sse.events.filter((e) => e.event === "event" && e.json?.event?.type === "state");
-				return list.at(-1)?.json.event.state === "idle";
-			}, 3000);
-
-			// compact + get_snapshot command
+			// compact acks immediately (async compaction); get_snapshot still works
 			const compact = await fix.api(`/api/sessions/${id}/command`, { method: "POST", body: { command: "compact", customInstructions: "keep it short" } });
-			assert.deepEqual(compact.json, { ok: true });
+			assert.deepEqual(compact.json, { ok: true, data: { disposition: "dispatched_unconfirmed" } });
 			const snapshotCmd = await fix.api(`/api/sessions/${id}/command`, { method: "POST", body: { command: "get_snapshot" } });
 			assert.deepEqual(snapshotCmd.json, { ok: true });
 
@@ -1110,15 +1070,13 @@ void makeTempDir;
 // P1: UI surfaces, commands endpoint, auto-resume, prewarm, idle auto-stop
 // ---------------------------------------------------------------------------
 
-const EMPTY_UI = { statuses: {}, widgets: [], header: null, footer: null, windowTitle: null };
-
-test("P1: extension UI surface events broadcast as named SSE frames, snapshot.ui, commands endpoint", async () => {
+test("P1: session commands endpoint and removed ctx.ui surface events", async () => {
 	const fix = await startFix();
 	try {
 		const file = writeSessionFile(fix.env.sessionsDir, {
 			id: "ui-http",
 			cwd: "/work/ui-http",
-			entries: [messageEntry("u1", null, "user", "surface test")],
+			entries: [messageEntry("u1", null, "user", "commands test")],
 		});
 		const ext = await openExtension(fix, {
 			handler: (cmd) =>
@@ -1135,90 +1093,42 @@ test("P1: extension UI surface events broadcast as named SSE frames, snapshot.ui
 					: undefined,
 		});
 		ext.send(extensionHello("ui-http", { sessionFile: file }));
-		ext.send(
-			extensionSnapshot("ui-http", {
-				sessionFile: file,
-				ui: {
-					statuses: { build: "ok" },
-					widgets: [{ key: "w1", placement: "aboveEditor", lines: ["l1"] }],
-					header: ["HTop"],
-					footer: ["FBottom"],
-					windowTitle: "Win 1",
-				},
-			}),
-		);
+		ext.send(extensionSnapshot("ui-http", { sessionFile: file }));
 		await ext.waitForFrame((f) => f.type === "get_models");
 
-		// REST snapshot includes ui
+		// snapshots carry no ctx.ui surfaces / pending prompts
 		let detail = await fix.api("/api/sessions/ui-http");
-		assert.deepEqual(detail.json.snapshot.ui, {
-			statuses: { build: "ok" },
-			widgets: [{ key: "w1", placement: "aboveEditor", lines: ["l1"] }],
-			header: ["HTop"],
-			footer: ["FBottom"],
-			windowTitle: "Win 1",
-		});
+		assert.equal("ui" in detail.json.snapshot, false);
+		assert.equal("pendingUiPrompts" in detail.json.snapshot, false);
 
-		// history sessions have empty surfaces + empty command list
 		writeSessionFile(fix.env.sessionsDir, {
 			id: "hist-ui",
 			cwd: "/work/hist-ui",
 			entries: [messageEntry("h1", null, "user", "h")],
 		});
 		const histDetail = await fix.api("/api/sessions/hist-ui");
-		assert.deepEqual(histDetail.json.snapshot.ui, EMPTY_UI);
+		assert.equal("ui" in histDetail.json.snapshot, false);
 		const histCommands = await fix.api("/api/sessions/hist-ui/commands");
 		assert.equal(histCommands.status, 200);
 		assert.deepEqual(histCommands.json, { commands: [] });
 
-		// SSE: initial snapshot carries ui; live events arrive as named `event` frames with seq
+		// SSE: removed surface events are dropped; core events still stream as named `event` frames
 		const sse = await SseClient.open(`${fix.url}/api/sessions/ui-http/stream`, { headers: { Cookie: fix.cookie } });
 		try {
 			const snap = await sse.waitForEvent("snapshot");
-			assert.equal(snap.json.ui.windowTitle, "Win 1");
+			assert.equal("ui" in snap.json, false);
 			ext.send({ type: "notice", sessionId: "ui-http", level: "warning", message: "watch out" });
 			ext.send({ type: "status", sessionId: "ui-http", key: "build", text: "running" });
-			ext.send({ type: "status", sessionId: "ui-http", key: "build", text: null });
-			ext.send({ type: "widget", sessionId: "ui-http", key: "w2", placement: "belowEditor", lines: ["x", "y"] });
-			ext.send({ type: "widget", sessionId: "ui-http", key: "w1", placement: "aboveEditor", lines: null });
-			ext.send({ type: "header", sessionId: "ui-http", lines: null });
-			ext.send({ type: "footer", sessionId: "ui-http", lines: ["F2"] });
-			ext.send({ type: "window_title", sessionId: "ui-http", title: "Win 2" });
+			ext.send({ type: "widget", sessionId: "ui-http", key: "w1", placement: "aboveEditor", lines: ["x"] });
+			ext.send({ type: "footer", sessionId: "ui-http", lines: ["F"] });
 			ext.send({ type: "editor_text", sessionId: "ui-http", text: "abc", mode: "set" });
-			const noticeEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "notice");
-			assert.deepEqual(noticeEv.json.event, { type: "notice", sessionId: "ui-http", level: "warning", message: "watch out" });
-			assert.equal(noticeEv.id, String(noticeEv.json.seq));
-			const statusEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "status" && e.json.event.text === null);
-			assert.equal(statusEv.json.event.key, "build");
-			const widgetEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "widget" && e.json.event.key === "w2");
-			assert.equal(widgetEv.json.event.placement, "belowEditor");
-			const titleEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "window_title");
-			assert.equal(titleEv.json.event.title, "Win 2");
-			const editorEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "editor_text");
-			assert.deepEqual(editorEv.json.event, { type: "editor_text", sessionId: "ui-http", text: "abc", mode: "set" });
-			await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "footer" && Array.isArray(e.json.event.lines));
-
-			// tracked state after live events (notice/editor_text not persisted)
-			detail = await fix.api("/api/sessions/ui-http");
-			assert.deepEqual(detail.json.snapshot.ui, {
-				statuses: {},
-				widgets: [{ key: "w2", placement: "belowEditor", lines: ["x", "y"] }],
-				header: null,
-				footer: ["F2"],
-				windowTitle: "Win 2",
-			});
-
-			// snapshot.ui replaces tracked state wholesale and emits event: snapshot
-			ext.send(extensionSnapshot("ui-http", { sessionFile: file, ui: { statuses: { only: "1" } } }));
-			await sse.waitFor((e) => e.event === "snapshot" && e.json?.ui?.statuses?.only === "1");
-			detail = await fix.api("/api/sessions/ui-http");
-			assert.deepEqual(detail.json.snapshot.ui, {
-				statuses: { only: "1" },
-				widgets: [],
-				header: null,
-				footer: null,
-				windowTitle: null,
-			});
+			ext.send({ type: "message_delta", sessionId: "ui-http", messageTs: 7, contentIndex: 0, kind: "text", delta: "kept" });
+			const ev = await sse.waitFor((e) => e.event === "event");
+			assert.equal(ev.json.event.type, "message_delta");
+			assert.equal(ev.json.event.delta, "kept");
+			await new Promise((resolveDelay) => setTimeout(resolveDelay, 30));
+			const liveTypes = sse.events.filter((e) => e.event === "event").map((e) => e.json.event.type);
+			assert.deepEqual(liveTypes, ["message_delta"]);
 
 			// commands endpoint (live extension → get_commands)
 			const commandsRes = await fix.api("/api/sessions/ui-http/commands");
@@ -1243,14 +1153,14 @@ test("P1: extension UI surface events broadcast as named SSE frames, snapshot.ui
 			sse.close();
 		}
 
-		// extension disconnect → history snapshot uses empty surfaces
+		// extension disconnect → history snapshot still has no ui field
 		ext.close();
 		await waitFor(() => ext.closed);
 		await waitForAsync(async () => {
 			detail = await fix.api("/api/sessions/ui-http");
 			return detail.json.session.source === "history";
 		}, 4000);
-		assert.deepEqual(detail.json.snapshot.ui, EMPTY_UI);
+		assert.equal("ui" in detail.json.snapshot, false);
 	} finally {
 		await fix.cleanup();
 	}
@@ -1279,7 +1189,7 @@ test("P1: auto-resume via command on a history session: spawns fake pi --session
 		try {
 			const first = await sse.waitForEvent("snapshot");
 			assert.equal(first.json.source, "history");
-			assert.deepEqual(first.json.ui, EMPTY_UI);
+			assert.equal("ui" in first.json, false);
 
 			// read-only commands never resume
 			const readSnap = await fix.api("/api/sessions/hist-auto-http/command", { method: "POST", body: { command: "get_snapshot" } });
@@ -1302,7 +1212,7 @@ test("P1: auto-resume via command on a history session: spawns fake pi --session
 			// SSE subscribers on the history id get the live snapshot/session + streamed events
 			const liveSnap = await sse.waitFor((e) => e.event === "snapshot" && e.json?.source === "daemon");
 			assert.equal(liveSnap.json.id, "hist-auto-http");
-			assert.deepEqual(liveSnap.json.ui, EMPTY_UI);
+			assert.equal("ui" in liveSnap.json, false);
 			await sse.waitFor((e) => e.event === "session" && e.json?.source === "daemon" && e.json?.live === true);
 			await sse.waitFor(
 				(e) =>
@@ -1472,7 +1382,7 @@ test("P1: idle auto-stop (HTTP): idle daemon child stops and returns to history;
 		const after = await fix.api(`/api/sessions/${id}`);
 		assert.equal(after.json.session.source, "history");
 		assert.equal(after.json.session.state, "offline");
-		assert.deepEqual(after.json.snapshot.ui, EMPTY_UI);
+		assert.equal("ui" in after.json.snapshot, false);
 
 		// an SSE subscriber keeps the session alive; closing the stream arms the timer
 		const created2 = await fix.api("/api/sessions/new", { method: "POST", body: { cwd: fix.env.root } });

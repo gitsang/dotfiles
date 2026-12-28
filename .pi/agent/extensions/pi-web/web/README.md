@@ -98,11 +98,8 @@ daemon is bound to.
   entries by message id (role + timestamp + content hash), attaches
   `toolResult`s to tool cards and appends new live messages; `tool_start` /
   `tool_update` / `tool_end` drive the in-flight tool card; `state` updates
-  header fields and clears streaming on idle; `ui_prompt` /
-  `ui_prompt_settled` manage the dialog queue; `status` / `widget` / `header`
-  / `footer` / `window_title` update `conv.ui`; `notice` / `editor_text`
-  advance the watermark in the reducer (their UI side effects are applied by
-  `App.tsx` from the same envelope, with the same `seq > snapshot.seq` guard).
+  header fields and clears streaming on idle. `ctx.ui` events are not bridged
+  (removed surface/dialog event types are ignored).
 - **Composer**: auto-resizing textarea; Enter sends, Shift+Enter newline
   (Enter while busy steers). Idle: **Send** (`prompt` without `deliverAs`).
   Busy: explicit **Steer** (`deliverAs:"steer"`), **Follow up**
@@ -137,55 +134,17 @@ daemon is bound to.
   Enter sends), mouse hover/click selects. A space after the command or no
   match hides the menu. Prompts whose trimmed text starts with `/` are sent
   with `expandPromptTemplates: true`; other prompts are unchanged.
-- **Plugin UI surfaces (P1)** (`components/PluginSurfaces.tsx`):
-  - `ui.header` lines: plain-text `<pre>` strip above the chat, hidden when
-    null/empty; `ui.footer`: below the composer, above the status bar.
-  - `ui.widgets`: `aboveEditor` widgets above the composer, `belowEditor`
-    widgets below it; each a bordered `<pre>` block, key hidden, empty lines
-    skipped; ANSI stripped.
-  - `ui.statuses`: bottom status bar (`key: text` entries in object insertion
-    order, spacing between them, ellipsis/wrap on narrow screens), hidden
-    when empty.
-  - `notice` events: transient stack floating above the composer (max 5).
-    `info` auto-dismisses after 10 s; `warning` / `error` stay until the X
-    button is clicked. Identical consecutive `(level, message)` within 4 s are
-    deduped. `aria-live="polite"`, errors get `role="alert"`; separate from
-    error toasts.
-  - `window_title` (`ui.windowTitle`): when the selected session has a
-    non-null title → `document.title = windowTitle`; otherwise
-    `"<session title> · pi-web"`, else `pi-web`. Reset on session switch /
-    logout.
-  - `editor_text` events: injected into the composer draft through
-    `App` state `editorInject {seq, text, mode}`; the Composer applies new seqs
-    only (`set` replaces, `append` appends at the end, caret moved to the end)
-    and never touches the draft while no event arrives.
-  - All surface lines pass through `stripAnsi` (CSI/OSC/two-byte escapes) and
-    are rendered as plain text (no HTML).
-- **UI dialogs**: `pendingUiPrompts` from the snapshot or `ui_prompt` events
-  open a modal one at a time (`+N waiting` for queued prompts):
-  - `confirm`: **Confirm** → `{answered:true, confirmed:true}`; **Cancel** →
-    `{answered:true, confirmed:false}`.
-  - `select`: clicking an option → `{answered:true, value}`.
-  - `input` / `editor`: submit → `{answered:true, value}` (editor also
-    Ctrl/Cmd+Enter).
-  - Close button / `Esc` → `{answered:false, cancelled:true}`.
-  All go through `POST /api/sessions/:id/command {command:"ui_prompt_result",
-  requestId, outcome}`; the dialog closes on success (optimistically) and on
-  `ui_prompt_settled`. `not_found` (already settled by terminal/timeout) is
-  treated as closed.
-
 ## Mapping to `WEB_PROTOCOL.md`
 
 | Protocol piece | Where |
 |---|---|
 | cookie auth: `GET /api/auth/status`, `POST /api/auth`, `POST /api/logout`, 401 handling | `src/api.ts`, `src/components/Login.tsx`, `src/App.tsx` |
-| `SessionSummary` / `SessionSnapshot` / `UiSurfaces` / `UiPromptRequest` / `UiCommand` / events / `PanelFrame` types | `src/types.ts` |
+| `SessionSummary` / `SessionSnapshot` / `UiCommand` / events / `PanelFrame` types | `src/types.ts` |
 | `GET /api/sessions` (poll 2s), `POST /api/sessions/new`, `POST .../stop`, `POST .../resume` (kept in `api.ts`, unused by the UI) | `src/api.ts`, `src/App.tsx`, `src/components/Header.tsx`, `NewSessionDialog.tsx` |
 | `POST /api/sessions/:id/prewarm` (composer focus/keystroke) | `src/api.ts` (`prewarmSession`), `src/App.tsx` (`handleWake`), `src/components/Composer.tsx` |
 | `GET /api/sessions/:id/commands` + slash menu / `expandPromptTemplates` | `src/api.ts` (`getSessionCommands`), `src/commands.ts`, `src/App.tsx`, `src/components/Composer.tsx` |
-| `UiSurfaces` (`header` / `footer` / `widgets` / `statuses`) + `notice` + `window_title` + `editor_text` | `src/stream.ts`, `src/format.ts` (`stripAnsi`), `src/components/PluginSurfaces.tsx`, `src/App.tsx`, `src/components/Composer.tsx` |
 | `GET /api/sessions/:id/stream` (snapshot → events → session → ping) | `src/api.ts` (`openSessionStream`), `src/App.tsx` effect |
-| `POST /api/sessions/:id/command` (`prompt`/`abort`/`set_model`/`set_thinking`/`ui_prompt_result`/`get_models`) | `src/api.ts`, `src/App.tsx`, `Header.tsx`, `Composer.tsx`, `PromptDialog.tsx` |
+| `POST /api/sessions/:id/command` (`prompt`/`abort`/`set_model`/`set_thinking`/`compact`/`set_session_name`/`get_models`) | `src/api.ts`, `src/App.tsx`, `Header.tsx`, `Composer.tsx` |
 | `GET /api/sessions/:id/models` (`get_models` shorthand) | `src/api.ts` (`getSessionModels`) |
 | `GET /api/panels`, `GET /api/panels/:id/stream`, `POST /api/panels/:id/action` | `src/api.ts` (`listPanels`, `openPanelStream`, `sendPanelAction`), `src/components/PanelHost.tsx` |
 | raw `entries` (docs/session-format.md, message-types.md) → render model | `src/entries.ts` |
@@ -211,12 +170,12 @@ web/
     api.ts                 fetch wrappers, ApiError/describeError, SSE helpers
     types.ts               WEB_PROTOCOL.md + PROTOCOL.md + render-model types
     entries.ts             pure: raw entries / messages -> ConversationItem[], usage, titles
-    stream.ts              pure: snapshot + events reducer, prompt queue, models, UiSurfaces, applyEditorText
+    stream.ts              pure: snapshot + events reducer, models
     commands.ts            pure: slash-command matching / completion / isSlashPrompt
     format.ts              pure: tokens/cost/duration/relative-time/args/cwd/hash/stripAnsi helpers
-    styles.css             dark theme (CSS variables), surfaces/notices/command menu, responsive
+    styles.css             dark theme (CSS variables), command menu, responsive
     entries.test.ts        node:test — entry parsing, tool pairing, dedupe, usage, titles
-    stream.test.ts         node:test — deltas, message_end, tools, seq filter, state, prompts, surfaces
+    stream.test.ts         node:test — deltas, message_end, tools, seq filter, state
     commands.test.ts       node:test — slash-command matching, completion, prompt detection
     format.test.ts         node:test — formatting + stripAnsi helpers
     components/
@@ -230,8 +189,6 @@ web/
       Markdown.tsx         marked + DOMPurify (+ link hardening)
       ImageGrid.tsx        base64 image thumbnails
       Composer.tsx         textarea, slash-command menu, Steer/Follow up/Send/Stop, image attachments
-      PluginSurfaces.tsx   ui.header/widgets/footer/statuses + transient notice stack
-      PromptDialog.tsx     confirm/select/input/editor modal
       NewSessionDialog.tsx cwd dialog for POST /api/sessions/new
       Menu.tsx             minimal dropdown used by header chips
       Toasts.tsx           error/info toasts
@@ -256,10 +213,8 @@ npm run build
 The four `*.test.ts` files import only pure `.ts` modules (no JSX, no React,
 no DOM) and run directly under Node 26's native TypeScript type stripping and
 under `tsc --noEmit` (`allowImportingTsExtensions`, `erasableSyntaxOnly`).
-Coverage includes P1 surfaces: `snapshot.ui` defaults/normalization, status
-order/clear, widget upsert/clear/placement, header/footer/windowTitle,
-`notice`/`editor_text` seq handling, `applyEditorText`, `stripAnsi` and slash
-matching/completion.
+Coverage includes deltas, `message_end` reconciliation, tool lifecycle, seq
+filtering, state updates, `stripAnsi`, and slash-command matching/completion.
 
 ## Known limitations / notes
 
@@ -273,14 +228,9 @@ matching/completion.
   (read-only, no resume), so the model menu is empty until the session has
   been woken (prompt / set_thinking / prewarm). Thinking level still changes
   directly (auto-resume).
-- **Surfaces are plain text**: header/footer/widget lines and notice messages
-  are shown as monospace `<pre>` text with ANSI stripped (component factories
-  are rendered by the extension at 100 columns); there is no interactive
-  widget support. `notice` state is transient (not part of snapshots), and
-  `applySessionSummary` clears `conv.ui` when a session becomes `offline`.
-- **Dialogs**: full-screen `ctx.ui.custom` components are not bridged by the
-  extension (v1 non-goal). The expiry text in the dialog is static, not a live
-  countdown; the actual timeout is enforced by the pi side.
+- **No `ctx.ui` bridging**: extension dialogs and TUI surfaces (statusline,
+  widgets, notices, header/footer, window title, editor text injection) are not
+  shown in the web UI; they remain terminal-only.
 - **Theme**: dark only (`color-scheme: dark`), system fonts, CSS variables.
 - **Panels**: rendered as plain text (`color:false`) exactly as the daemon
   forwards `frame.rows[].text`; no HTML is injected. `animating: true` frames
@@ -310,18 +260,9 @@ matching/completion.
   4xx/5xx JSON `{ok:false, error, message?}` — both are surfaced as toasts with
   friendly hints for `not_live`, `already_live`, `busy`, `timeout`,
   `not_found`, `no_auth`, etc.
-- `ui_prompt` events must include `requestId` (snapshot `pendingUiPrompts`
-  are normalized too; missing `timeoutMs` defaults to 300000).
 - The composer sends `images: [{mimeType, data}]` (base64, no data-URL prefix)
   and `deliverAs` only for Steer (`steer`) / Follow up (`followUp`), and
   `expandPromptTemplates: true` only when the trimmed prompt starts with `/`.
-- P1 surfaces: `snapshot.ui` is optional — when absent/malformed the UI uses
-  empty defaults (`{statuses:{},widgets:[],header:null,footer:null,windowTitle:null}`).
-  Surface events `status` / `widget` / `header` / `footer` / `window_title` are
-  applied by the reducer (with `seq > snapshot.seq`), `notice` (`level`,
-  `message`) and `editor_text` (`text`, `mode: "set"|"append"`) are applied by
-  `App.tsx` under the same seq guard. `notice`/`editor_text` are not in
-  snapshots, so they must be emitted as events.
 - `GET /api/sessions/:id/commands` must return `{ commands: [{ name,
   description?, source }] }` (names without leading `/`; `[]` for history).
   The UI re-fetches it when the session source changes, so it relies on an

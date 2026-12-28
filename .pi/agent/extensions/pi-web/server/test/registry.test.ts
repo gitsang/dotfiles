@@ -12,7 +12,7 @@ import {
 } from "../src/sessions.ts";
 import type { ExtensionConnection, ExtensionHello } from "../src/extension-server.ts";
 import type { RpcSessionOptions } from "../src/rpc-session.ts";
-import type { CommandResult, ContextUsage, ModelRef, StreamSubscriber, UiPromptRequest, WireEvent } from "../src/wire.ts";
+import type { CommandResult, ContextUsage, ModelRef, StreamSubscriber, WireEvent } from "../src/wire.ts";
 import { makeTempDir, messageEntry, removeDir, waitFor, waitForAsync, waitForValue, writeSessionFile } from "./helpers.ts";
 
 interface Recorded {
@@ -163,7 +163,6 @@ class FakeDaemonSession implements DaemonSessionLike {
 	leafId: string | null = null;
 	branchEntries: unknown[] = [];
 	models: ModelRef[] = [{ provider: "fake", id: "fake-model" }];
-	pendingUiPrompts = new Map<string, UiPromptRequest>();
 	messageCount = 0;
 	onEvent: ((event: WireEvent) => void) | null = null;
 	onEntries: ((entries: unknown[], leafId: string | null, reason: "init" | "refresh" | "snapshot") => void) | null = null;
@@ -391,20 +390,16 @@ test("live session: snapshot/summary/seq/streaming/events/ui prompts", async () 
 	assert.deepEqual(afterState?.session.model, { provider: "openai", id: "gpt-4o" });
 	assert.equal(afterState?.session.sessionFile, "/tmp/renamed.jsonl");
 
-	// ui prompts
-	ctx.registry.handleExtensionEvent(conn as any, { type: "ui_prompt", sessionId: id, requestId: "req-1", kind: "confirm", title: "Proceed?", message: "Sure?", timeoutMs: 5000 });
-	let pending = (await ctx.registry.getSnapshotForStream(id))?.pendingUiPrompts ?? [];
-	assert.equal(pending.length, 1);
-	assert.deepEqual(pending[0], { requestId: "req-1", kind: "confirm", title: "Proceed?", message: "Sure?", timeoutMs: 5000 });
-	ctx.registry.handleExtensionEvent(conn as any, { type: "ui_prompt_settled", sessionId: id, requestId: "req-1", outcome: { answered: true, confirmed: true }, source: "web" });
-	pending = (await ctx.registry.getSnapshotForStream(id))?.pendingUiPrompts ?? [];
-	assert.equal(pending.length, 0);
-	assert.equal(sub.live().slice(-1)[0].data.event.type, "ui_prompt_settled");
+	// ctx.ui bridge events are no longer forwarded (removed in v1)
+	const liveBeforeRemoved = sub.live().length;
+	ctx.registry.handleExtensionEvent(conn as any, { type: "ui_prompt", sessionId: id, requestId: "req-1", kind: "confirm", title: "Proceed?", timeoutMs: 5000 });
+	ctx.registry.handleExtensionEvent(conn as any, { type: "notice", sessionId: id, level: "warning", message: "dropped" });
+	assert.equal(sub.live().length, liveBeforeRemoved);
 
 	// events from a stale connection are ignored
 	const otherConn = fakeConn({ sessionId: id });
 	ctx.registry.handleExtensionEvent(otherConn as any, { type: "message_delta", sessionId: id, messageTs: null, contentIndex: 0, kind: "text", delta: "stale" });
-	assert.equal(sub.live().slice(-1)[0].data.event.type, "ui_prompt_settled");
+	assert.equal(sub.live().length, liveBeforeRemoved);
 
 	// disconnect → offline/history summary; stream stays open
 	ctx.registry.handleExtensionClose(conn as any);
@@ -525,8 +520,6 @@ test("live commands: validation, routing, result mapping and models cache", asyn
 		assert.deepEqual(badModel, { ok: false, error: "invalid_request" });
 		const unknown = await ctx.registry.command("cmd-sess", "frobnicate", {});
 		assert.deepEqual(unknown, { ok: false, error: "unknown_command" });
-		const badUi = await ctx.registry.command("cmd-sess", "ui_prompt_result", { requestId: "r1" });
-		assert.deepEqual(badUi, { ok: false, error: "invalid_request" });
 
 		// error result passed through
 		const r2 = await ctx.registry.command("cmd-sess", "set_model", { provider: "p", modelId: "missing" });
@@ -536,11 +529,9 @@ test("live commands: validation, routing, result mapping and models cache", asyn
 		const r3 = await ctx.registry.command("cmd-sess", "set_thinking", { level: "high" });
 		assert.equal(r3.ok, true);
 
-		// ui_prompt_result sanitizes outcome
-		const r4 = await ctx.registry.command("cmd-sess", "ui_prompt_result", { requestId: "r1", outcome: { answered: true, confirmed: true, extra: "drop" } });
-		assert.equal(r4.ok, true);
-		const uiCall = conn.requests.find((r) => r.type === "ui_prompt_result")!;
-		assert.deepEqual(uiCall.outcome, { answered: true, confirmed: true });
+		// removed ctx.ui command is rejected as unknown
+		const r4 = await ctx.registry.command("cmd-sess", "ui_prompt_result", { requestId: "r1", outcome: { answered: true } });
+		assert.deepEqual(r4, { ok: false, error: "unknown_command" });
 
 		// compact timeout override option is accepted (result from fake too)
 		const r5 = await ctx.registry.command("cmd-sess", "compact", { customInstructions: "focus" });
@@ -576,7 +567,7 @@ test("history commands: read-only ones work without resume, auto-resume commands
 
 		for (const cmd of ["abort", "ping", "ui_prompt_result"]) {
 			await assert.rejects(
-				() => ctx.registry.command("hist-cmd", cmd, { requestId: "r1", outcome: { answered: true } }),
+				() => ctx.registry.command("hist-cmd", cmd, {}),
 				(error: unknown) => error instanceof RegistryError && error.code === "not_live",
 				`expected not_live for ${cmd}`,
 			);
@@ -595,7 +586,7 @@ test("history commands: read-only ones work without resume, auto-resume commands
 		assert.deepEqual(daemons[0].commands.at(-1), { command: "prompt", fields: { text: "hello again" } });
 		const detail = await ctx.registry.getSession("hist-cmd");
 		assert.equal(detail?.session.source, "daemon");
-		assert.equal(detail?.snapshot.ui.statuses && Object.keys(detail?.snapshot.ui.statuses ?? {}).length, 0);
+		assert.equal("ui" in (detail?.snapshot ?? {}), false);
 
 		// a second command now routes to the live child without spawning again
 		await ctx.registry.command("hist-cmd", "set_thinking", { level: "high" });
@@ -928,183 +919,6 @@ test("sequence numbers stay monotonic across reconnects", async () => {
 	}
 });
 
-const EMPTY_UI = {
-	statuses: {},
-	widgets: [],
-	header: null,
-	footer: null,
-	windowTitle: null,
-};
-
-test("UI surfaces: extension snapshot.ui, live surface events, invalid shapes, clears, history empty", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const ctx = makeRegistry({ sessionsDir });
-	try {
-		const file = writeSessionFile(sessionsDir, {
-			id: "ui-sess",
-			cwd: "/w/ui",
-			entries: [messageEntry("u1", null, "user", "hi")],
-		});
-		assert.ok(file.length > 0);
-		await ctx.history.scan();
-		// history snapshots always carry empty surfaces
-		assert.deepEqual((await ctx.registry.getSession("ui-sess"))?.snapshot.ui, EMPTY_UI);
-
-		const conn = fakeConn({ sessionId: "ui-sess" });
-		ctx.registry.handleHello(conn as any, hello("ui-sess", { sessionFile: file }));
-		assert.deepEqual((await ctx.registry.getSession("ui-sess"))?.snapshot.ui, EMPTY_UI);
-		ctx.registry.handleSnapshot(
-			conn as any,
-			snapshot("ui-sess", {
-				ui: {
-					statuses: { build: "running", lint: "ok" },
-					widgets: [
-						{ key: "w1", placement: "aboveEditor", lines: ["a", "b"] },
-						{ key: "w2", placement: "belowEditor", lines: ["c"] },
-					],
-					header: ["H1", "H2"],
-					footer: ["F1"],
-					windowTitle: "Title 1",
-				},
-			}),
-		);
-		let ui = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
-		assert.deepEqual(ui, {
-			statuses: { build: "running", lint: "ok" },
-			widgets: [
-				{ key: "w1", placement: "aboveEditor", lines: ["a", "b"] },
-				{ key: "w2", placement: "belowEditor", lines: ["c"] },
-			],
-			header: ["H1", "H2"],
-			footer: ["F1"],
-			windowTitle: "Title 1",
-		});
-
-		const sub = new RecordingSubscriber();
-		ctx.registry.addSubscriber("ui-sess", sub);
-		const send = (event: Record<string, unknown>) =>
-			ctx.registry.handleExtensionEvent(conn as any, { sessionId: "ui-sess", ...event } as any);
-
-		// notice / editor_text are transient: broadcast only, never tracked
-		send({ type: "notice", level: "warning", message: "careful" });
-		send({ type: "notice", message: "default level" });
-		send({ type: "editor_text", text: "prefill", mode: "set" });
-		const liveFrames = sub.live();
-		assert.equal(liveFrames.length, 3);
-		for (const frame of liveFrames) {
-			assert.equal(typeof frame.id, "number");
-			assert.equal(frame.data.seq, frame.id);
-		}
-		assert.deepEqual(liveFrames[0].data.event, { type: "notice", sessionId: "ui-sess", level: "warning", message: "careful" });
-		assert.deepEqual(liveFrames[1].data.event, { type: "notice", sessionId: "ui-sess", level: "info", message: "default level" });
-		assert.deepEqual(liveFrames[2].data.event, { type: "editor_text", sessionId: "ui-sess", text: "prefill", mode: "set" });
-		assert.deepEqual((await ctx.registry.getSession("ui-sess"))!.snapshot.ui, ui);
-
-		// status: set / update (keeps insertion order) / null clears
-		send({ type: "status", key: "build", text: "done" });
-		send({ type: "status", key: "new", text: "x" });
-		send({ type: "status", key: "lint", text: null });
-		ui = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
-		assert.deepEqual(Object.keys(ui.statuses), ["build", "new"]);
-		assert.deepEqual(ui.statuses, { build: "done", new: "x" });
-		assert.deepEqual(sub.live().at(-1)?.data.event, { type: "status", sessionId: "ui-sess", key: "lint", text: null });
-
-		// widget: upsert keeps first-set order, placement updates, null clears
-		send({ type: "widget", key: "w2", placement: "aboveEditor", lines: ["c2"] });
-		send({ type: "widget", key: "w3", placement: "belowEditor", lines: ["d"] });
-		send({ type: "widget", key: "w1", placement: "aboveEditor", lines: null });
-		ui = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
-		assert.deepEqual(ui.widgets, [
-			{ key: "w2", placement: "aboveEditor", lines: ["c2"] },
-			{ key: "w3", placement: "belowEditor", lines: ["d"] },
-		]);
-		assert.deepEqual(sub.live().at(-1)?.data.event, {
-			type: "widget",
-			sessionId: "ui-sess",
-			key: "w1",
-			placement: "aboveEditor",
-			lines: null,
-		});
-
-		// header/footer/window_title: set and clear
-		send({ type: "header", lines: ["New H"] });
-		send({ type: "header", lines: null });
-		send({ type: "footer", lines: ["New F"] });
-		send({ type: "window_title", title: "Title 2" });
-		send({ type: "window_title", title: null });
-		ui = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
-		assert.equal(ui.header, null);
-		assert.deepEqual(ui.footer, ["New F"]);
-		assert.equal(ui.windowTitle, null);
-
-		// invalid shapes are ignored: no broadcast, no state change
-		const snapshotBeforeInvalid = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
-		const liveBeforeInvalid = sub.live().length;
-		send({ type: "status", key: "", text: "x" });
-		send({ type: "status", key: "k", text: 5 });
-		send({ type: "widget", key: "wk", lines: "nope" });
-		send({ type: "widget", key: "wk", lines: ["ok", 2] });
-		send({ type: "header", lines: "bad" });
-		send({ type: "footer", lines: [1] });
-		send({ type: "window_title", title: 5 });
-		send({ type: "notice" });
-		send({ type: "editor_text", text: 5 });
-		assert.equal(sub.live().length, liveBeforeInvalid);
-		assert.deepEqual((await ctx.registry.getSession("ui-sess"))!.snapshot.ui, snapshotBeforeInvalid);
-
-		// snapshot.ui replaces tracked state wholesale (omitted ui → empty)
-		ctx.registry.handleSnapshot(conn as any, snapshot("ui-sess", { ui: { statuses: { only: "1" } } }));
-		assert.deepEqual((await ctx.registry.getSession("ui-sess"))!.snapshot.ui, {
-			statuses: { only: "1" },
-			widgets: [],
-			header: null,
-			footer: null,
-			windowTitle: null,
-		});
-		ctx.registry.handleSnapshot(conn as any, snapshot("ui-sess", {}));
-		assert.deepEqual((await ctx.registry.getSession("ui-sess"))!.snapshot.ui, EMPTY_UI);
-
-		// disconnect → the session falls back to history with empty surfaces
-		ctx.registry.handleSnapshot(conn as any, snapshot("ui-sess", { ui: { statuses: { a: "b" }, windowTitle: "T" } }));
-		ctx.registry.handleExtensionClose(conn as any);
-		const hist = await ctx.registry.getSession("ui-sess");
-		assert.equal(hist?.session.source, "history");
-		assert.deepEqual(hist?.snapshot.ui, EMPTY_UI);
-		assert.equal(sub.named("session").at(-1)?.data.source, "history");
-	} finally {
-		ctx.cleanup();
-	}
-});
-
-test("UI surfaces: daemon rpc wire events are tracked and reset on new_session/exit", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons) });
-	try {
-		const created = await ctx.registry.newSession("/tmp");
-		const d = daemons[0];
-		d.onEvent?.({ type: "status", sessionId: created.id, key: "ext", text: "working" });
-		d.onEvent?.({ type: "widget", sessionId: created.id, key: "w", placement: "belowEditor", lines: ["1"] });
-		d.onEvent?.({ type: "notice", sessionId: created.id, level: "info", message: "hi" });
-		let snap = (await ctx.registry.getSession(created.id))!.snapshot;
-		assert.deepEqual(snap.ui, {
-			statuses: { ext: "working" },
-			widgets: [{ key: "w", placement: "belowEditor", lines: ["1"] }],
-			header: null,
-			footer: null,
-			windowTitle: null,
-		});
-		// new_session rekeys and resets surfaces
-		d.id = "daemon-next";
-		d.onSessionIdChange?.(created.id, "daemon-next");
-		snap = (await ctx.registry.getSession("daemon-next"))!.snapshot;
-		assert.deepEqual(snap.ui, EMPTY_UI);
-	} finally {
-		await ctx.registry.shutdown();
-		ctx.cleanup();
-	}
-});
-
 test("idle auto-stop: stops idle daemon sessions, activity/subscribers reset, 0 disables, env override", async () => {
 	const sessionsDir = makeTempDir("pi-web-registry-");
 	const emptyFile = writeSessionFile(sessionsDir, {
@@ -1125,7 +939,7 @@ test("idle auto-stop: stops idle daemon sessions, activity/subscribers reset, 0 
 		await waitForAsync(async () => (await ctx1.registry.getSession("daemon-1"))?.session.source === "history", 2000);
 		const detail = await ctx1.registry.getSession("daemon-1");
 		assert.equal(detail?.session.source, "history");
-		assert.deepEqual(detail?.snapshot.ui, EMPTY_UI);
+		assert.equal("ui" in (detail?.snapshot ?? {}), false);
 	} finally {
 		await ctx1.registry.shutdown();
 	}

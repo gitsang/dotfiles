@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, KeyboardEvent } from "react";
-import type { ConversationState, DeliverAs, EditorTextInjection, PromptImage, UiCommand } from "../types.ts";
-import { applyEditorText } from "../stream.ts";
+import type { ConversationState, DeliverAs, PromptImage, UiCommand } from "../types.ts";
 import { completeSlashCommand, matchSlashCommands, normalizeCommandName } from "../commands.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { PaperclipIcon, SendIcon, StopIcon, XIcon } from "./Icons.tsx";
@@ -19,8 +18,6 @@ export interface ComposerProps {
   conv: ConversationState | null;
   /** Slash commands for the selected session (`[]` for history). */
   commands: UiCommand[];
-  /** Imperative draft injection from `editor_text` events (seq-guarded). */
-  editorInject: EditorTextInjection | null;
   onSend: (text: string, deliverAs: DeliverAs | undefined, images: PromptImage[]) => Promise<boolean>;
   onAbort: () => void;
   /** Called on focus/keystroke so a history session can be prewarmed. */
@@ -49,7 +46,7 @@ function readFileAsBase64(file: File): Promise<{ mimeType: string; data: string 
   });
 }
 
-export function Composer({ conv, commands, editorInject, onSend, onAbort, onWake, onToast }: ComposerProps) {
+export function Composer({ conv, commands, onSend, onAbort, onWake, onToast }: ComposerProps) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [sending, setSending] = useState(false);
@@ -58,7 +55,6 @@ export function Composer({ conv, commands, editorInject, onSend, onAbort, onWake
   const textRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const imageSeq = useRef(0);
-  const injectSeqRef = useRef(0);
 
   const state = conv?.state ?? null;
   const source = conv?.source ?? null;
@@ -96,28 +92,6 @@ export function Composer({ conv, commands, editorInject, onSend, onAbort, onWake
     setMenuIndex(0);
     setMenuDismissed(false);
   }, [conv?.sessionId]);
-
-  // Apply `editor_text` injections from the extension: `set` replaces the
-  // draft, `append` appends at the end. Only new injections are applied; the
-  // draft is never clobbered while no event arrives.
-  useEffect(() => {
-    const inject = editorInject;
-    if (!inject) return;
-    if (inject.seq === injectSeqRef.current) return;
-    injectSeqRef.current = inject.seq;
-    setText((prev) => applyEditorText(prev, { text: inject.text, mode: inject.mode }));
-    window.requestAnimationFrame(() => {
-      const el = textRef.current;
-      if (!el) return;
-      el.focus();
-      const end = el.value.length;
-      try {
-        el.setSelectionRange(end, end);
-      } catch {
-        // Some browsers refuse setSelectionRange on disabled inputs.
-      }
-    });
-  }, [editorInject]);
 
   const complete = (command: UiCommand) => {
     setText(completeSlashCommand(text, command.name));

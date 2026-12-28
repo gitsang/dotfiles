@@ -20,7 +20,6 @@ export interface PiWebStatusSnapshot {
 	state: string;
 	sessionId: string | null;
 	lastError: string | null;
-	uiPrompt: string;
 }
 
 export interface PiWebCommandDeps {
@@ -36,7 +35,6 @@ export function formatStatus(status: PiWebStatusSnapshot): string {
 		`socket: ${status.socketPath ?? "(unresolved)"}`,
 		`connection: ${status.state}`,
 		`session: ${status.sessionId ?? "-"}`,
-		`uiPrompt: ${status.uiPrompt}`,
 		`last error: ${status.lastError ?? "none"}`,
 	].join("\n");
 }

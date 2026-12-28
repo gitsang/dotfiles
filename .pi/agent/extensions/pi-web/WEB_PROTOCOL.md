@@ -133,37 +133,9 @@ SessionSnapshot (same shape for live, daemon and history):
   seq: number,                       // event watermark; subsequent events carry seq > snapshot.seq
   entries: unknown[],                // raw pi branch entries (docs/session-format.md)
   streaming: { messageTs: number | null, text: string, thinking: string } | null,
-  pendingUiPrompts: UiPromptRequest[],   // open bridged dialogs
-  models: { provider: string, id: string }[],   // available models for the picker (may be empty)
-  ui: UiSurfaces                     // current plugin UI surfaces (empty object fields for history)
+  models: { provider: string, id: string }[]    // available models for the picker (may be empty)
 }
 ```
-
-UiSurfaces (P1; same shape as `PROTOCOL.md`):
-
-```ts
-{
-  statuses: Record<string, string>,                            // setStatus map (insertion order)
-  widgets: { key: string, placement: "aboveEditor" | "belowEditor", lines: string[] }[],
-  header: string[] | null,                                     // setHeader lines
-  footer: string[] | null,                                     // setFooter lines
-  windowTitle: string | null                                   // setTitle
-}
-```
-
-- Live extension sessions: `snapshot.ui` comes from the extension's snapshot; the
-  daemon tracks and forwards `notice`, `status`, `widget`, `header`, `footer`,
-  `window_title`, `editor_text` wire events (see `PROTOCOL.md` §UI surfaces).
-- Daemon-owned rpc sessions: the daemon tracks the same `UiSurfaces` from pi RPC
-  `extension_ui_request` records (`notify` → `notice`, `setStatus` → `status`,
-  `setWidget` (`widgetLines`, `widgetPlacement`) → `widget`, `setTitle` →
-  `window_title`, `set_editor_text` → `editor_text` set; dialogs as before) and
-  includes the current state in snapshots. Surfaces reset when a new child starts
-  (`resume` / `new_session`).
-- History/offline snapshots use empty surfaces: `statuses:{}`, `widgets:[]`,
-  `header:null`, `footer:null`, `windowTitle:null`.
-
-UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title, message?, options?, placeholder?, prefill?, timeoutMs }`.
 
 ### Session stream (SSE)
 
@@ -174,10 +146,9 @@ UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title,
 - Then live events, each as a **named SSE event `event`** with `id: <seq>` and
   `data: { "seq": number, "event": <ExtensionEvent> }`:
   - `<ExtensionEvent>` uses the **exact extension protocol event shapes** from `PROTOCOL.md`
-    (`message_delta`, `message_end`, `tool_start`, `tool_update`, `tool_end`, `state`,
-    `ui_prompt`, `ui_prompt_settled`, `notice`, `status`, `widget`, `header`, `footer`,
-    `window_title`, `editor_text`) — both for live extension sessions and for daemon-owned
-    rpc sessions (daemon normalizes RPC events/records into the same shapes; `sessionId` is the session id).
+    (`message_delta`, `message_end`, `tool_start`, `tool_update`, `tool_end`, `state`) — both
+    for live extension sessions and for daemon-owned rpc sessions (`sessionId` is the session id).
+    `ctx.ui` events are not bridged: removed surface/dialog event types are ignored.
   - Clients ignore events whose `seq <= snapshot.seq` (already reflected in the snapshot).
   - `event: session` + `data: SessionSummary` when the session closes/errors/stops (state offline).
   - `event: ping` + `data: {}` heartbeat every 15s (also acceptable: SSE comment `: ping`).
@@ -194,7 +165,8 @@ UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title,
   - `prompt`: `{ text, images?: [{mimeType, data}], deliverAs?: "steer"|"followUp", expandPromptTemplates?: boolean }`
   - `abort`, `set_model { provider, modelId }`, `set_thinking { level }`, `compact { customInstructions? }`,
     `new_session`, `reload`, `get_snapshot`, `get_models`, `get_commands`,
-    `set_session_name { name }`, `ui_prompt_result { requestId, outcome }`, `ping`.
+    `set_session_name { name }`, `ping`. `compact` acks immediately with
+    `{ disposition: "dispatched_unconfirmed" }`; completion arrives as a `snapshot` event.
   - Live (`owner:"cli"`) sessions: daemon forwards as an extension command (own id) and maps the
     extension `result` to the HTTP response (timeout: prompt/abort/ping 30s, set_model/set_thinking/
     get_models/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`).
@@ -208,8 +180,8 @@ UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title,
     does not call `/resume` explicitly.
     `get_snapshot` / `get_models` on history still serve read-only without resuming
     (`models: []`); `get_commands` on history → `{ commands: [] }`; `abort` / `ping`
-    / `ui_prompt_result` on history → `{ ok:false, error:"not_live" }` (ping may
-    return ok with pong). Other endpoints unchanged.
+    on history → `{ ok:false, error:"not_live" }` (ping may return ok with pong).
+    Other endpoints unchanged.
   - Live (`owner:"cli"`) sessions: daemon forwards as an extension command (own id) and maps the
     extension `result` to the HTTP response (timeout: prompt/abort/ping 30s, set_model/set_thinking/
     get_models/get_commands/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`).
@@ -236,14 +208,15 @@ UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title,
 - `tool_start`: `{ sessionId, toolCallId, toolName, args }`
 - `tool_update`: `{ sessionId, toolCallId, toolName, partial }`
 - `tool_end`: `{ sessionId, toolCallId, toolName, isError, durationMs? }`
-- `ui_prompt` / `ui_prompt_settled` as in `PROTOCOL.md`.
 - `result` is consumed by the daemon (not forwarded).
+- `ctx.ui` dialogs/surfaces are not bridged (no `ui_prompt`, `notice`, `status`,
+  `widget`, `header`, `footer`, `window_title`, `editor_text` events).
 
 Daemon-owned rpc sessions: translate pi `--mode rpc` stdout JSONL per
 `docs/rpc.md`, `docs/json.md`, `docs/rpc-commands.md`, `docs/rpc-extension-ui.md` into the
 above shapes (assistant stream deltas → `message_delta`, `message_end` → `message_end`,
-tool events → `tool_*`, `agent_start`/`agent_settled` + model/thinking changes → `state`,
-RPC `extension_ui_request` → `ui_prompt` + reply `extension_ui_response` on `ui_prompt_result`).
+tool events → `tool_*`, `agent_start`/`agent_settled` + model/thinking changes → `state`;
+RPC `extension_ui_request` records are ignored — `ctx.ui` is not bridged).
 
 ## Panels
 
@@ -336,13 +309,13 @@ message or periodic rewrite). Details for the pi-panel change are in "pi-panel i
   replaces old; on close mark offline/history).
 - **Session registry**:
   - `live` map from extension connections (metadata from hello, snapshot from snapshot message,
-    state/events updates, pending ui prompts).
+    state/events updates).
   - `daemon` sessions: spawn `pi --mode rpc` children with env `PI_WEB_DISABLE=1` (extension off
     in those children; daemon speaks RPC JSONL itself). Resume uses `--session <abs file>`, new
     uses cwd. Capture stdout JSONL events and normalize to wire events; stdin commands for
     prompt/steer/follow_up/abort/set_model/set_thinking/compact/get_state/get_messages/
-    get_available_models; handle `extension_ui_request` → `ui_prompt` and answer via
-    `extension_ui_response`. On exit mark offline/history.
+    get_available_models; ignore `extension_ui_request` (no ctx.ui bridge). On exit mark
+    offline/history.
   - `history` index: scan pi sessions root with stat-based cache (size+mtime), parse session
     header (id/cwd/timestamp), count messages, title from session name entry (see
     `session-format.md` — `SessionInfoEntry`/info entries) or first user message preview;

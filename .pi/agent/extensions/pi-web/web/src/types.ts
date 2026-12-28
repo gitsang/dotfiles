@@ -14,11 +14,7 @@ export type SessionState = "busy" | "idle" | "offline";
 export type SessionOwner = "cli" | "daemon" | null;
 export type DeliverAs = "steer" | "followUp";
 export type DeltaKind = "text" | "thinking";
-export type UiPromptKind = "confirm" | "select" | "input" | "editor";
 export type ConnectionState = "idle" | "connecting" | "open" | "reconnecting";
-export type NoticeLevel = "info" | "warning" | "error";
-export type WidgetPlacement = "aboveEditor" | "belowEditor";
-export type EditorTextMode = "set" | "append";
 
 export interface ModelRef {
   provider: string;
@@ -66,57 +62,12 @@ export interface StreamingSnapshot {
   thinking: string;
 }
 
-export interface UiPromptRequest {
-  requestId: string;
-  kind: UiPromptKind;
-  title: string;
-  message?: string;
-  options?: string[];
-  placeholder?: string;
-  prefill?: string;
-  timeoutMs: number;
-}
-
-export interface UiPromptOutcome {
-  answered: boolean;
-  cancelled?: boolean;
-  confirmed?: boolean;
-  value?: string;
-}
-
-/** One `ctx.ui.setWidget` surface; `lines` are plain text (ANSI stripped on render). */
-export interface UiWidget {
-  key: string;
-  placement: WidgetPlacement;
-  lines: string[];
-}
-
-/**
- * Current plugin UI surfaces (WEB_PROTOCOL.md §SessionSnapshot, PROTOCOL.md
- * §UI surfaces). `statuses` preserves insertion order; `header`/`footer` are
- * `null` when no custom component is set; `windowTitle` is `null` when unset.
- */
-export interface UiSurfaces {
-  statuses: Record<string, string>;
-  widgets: UiWidget[];
-  header: string[] | null;
-  footer: string[] | null;
-  windowTitle: string | null;
-}
-
 /** Slash command entry from `GET /api/sessions/:id/commands` (`pi.getCommands()`). */
 export interface UiCommand {
   name: string;
   description?: string;
   /** `extension` | `prompt` | `skill` | `builtin` (kept open for forward compatibility). */
   source: string;
-}
-
-/** App -> Composer bridge for `editor_text` events (`setEditorText` / `pasteToEditor`). */
-export interface EditorTextInjection {
-  seq: number;
-  text: string;
-  mode: EditorTextMode;
 }
 
 export interface SessionSnapshot {
@@ -134,10 +85,7 @@ export interface SessionSnapshot {
   seq: number;
   entries: unknown[];
   streaming: StreamingSnapshot | null;
-  pendingUiPrompts: UiPromptRequest[];
   models: ModelRef[];
-  /** Plugin UI surfaces; absent on older daemons / history -> empty defaults. */
-  ui?: UiSurfaces;
 }
 
 export interface CommandResponse<T = unknown> {
@@ -213,95 +161,13 @@ export interface ToolEndEvent {
   durationMs?: number;
 }
 
-export interface UiPromptEvent {
-  type: "ui_prompt";
-  sessionId?: string;
-  requestId: string;
-  kind: UiPromptKind;
-  title: string;
-  message?: string;
-  options?: string[];
-  placeholder?: string;
-  prefill?: string;
-  timeoutMs?: number;
-}
-
-export interface UiPromptSettledEvent {
-  type: "ui_prompt_settled";
-  sessionId?: string;
-  requestId: string;
-  outcome?: UiPromptOutcome;
-  source?: string;
-}
-
-export interface NoticeEvent {
-  type: "notice";
-  sessionId?: string;
-  level?: NoticeLevel | string;
-  message: string;
-}
-
-export interface StatusEvent {
-  type: "status";
-  sessionId?: string;
-  key: string;
-  /** `null` clears the status entry. */
-  text: string | null;
-}
-
-export interface WidgetEvent {
-  type: "widget";
-  sessionId?: string;
-  key: string;
-  placement?: WidgetPlacement | string;
-  /** `null` clears the widget. */
-  lines: string[] | null;
-}
-
-export interface HeaderEvent {
-  type: "header";
-  sessionId?: string;
-  /** `null` restores the built-in header (clear). */
-  lines: string[] | null;
-}
-
-export interface FooterEvent {
-  type: "footer";
-  sessionId?: string;
-  /** `null` restores the built-in footer (clear). */
-  lines: string[] | null;
-}
-
-export interface WindowTitleEvent {
-  type: "window_title";
-  sessionId?: string;
-  /** `null` clears the custom window title. */
-  title: string | null;
-}
-
-export interface EditorTextEvent {
-  type: "editor_text";
-  sessionId?: string;
-  text: string;
-  mode: EditorTextMode;
-}
-
 export type SessionEvent =
   | StateEvent
   | MessageDeltaEvent
   | MessageEndEvent
   | ToolStartEvent
   | ToolUpdateEvent
-  | ToolEndEvent
-  | UiPromptEvent
-  | UiPromptSettledEvent
-  | NoticeEvent
-  | StatusEvent
-  | WidgetEvent
-  | HeaderEvent
-  | FooterEvent
-  | WindowTitleEvent
-  | EditorTextEvent;
+  | ToolEndEvent;
 
 export interface EventEnvelope {
   seq: number;
@@ -537,8 +403,5 @@ export interface ConversationState {
   models: ModelRef[];
   items: ConversationItem[];
   streaming: StreamDraft | null;
-  pendingUiPrompts: UiPromptRequest[];
   usage: UsageSummary;
-  /** Plugin UI surfaces tracked from `snapshot.ui` + surface events. */
-  ui: UiSurfaces;
 }

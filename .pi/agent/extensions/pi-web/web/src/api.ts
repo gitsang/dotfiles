@@ -21,7 +21,6 @@ import type {
   SessionSummary,
   ThinkingLevel,
   UiCommand,
-  UiPromptOutcome,
 } from "./types.ts";
 
 export class ApiError extends Error {
@@ -241,9 +240,6 @@ export function setSessionThinking(sessionId: string, level: ThinkingLevel | str
   return sendCommand(sessionId, { command: "set_thinking", level });
 }
 
-export function submitUiPromptResult(sessionId: string, requestId: string, outcome: UiPromptOutcome): Promise<CommandResponse> {
-  return sendCommand(sessionId, { command: "ui_prompt_result", requestId, outcome });
-}
 
 /** `GET /api/sessions/:id/commands` -> the session's slash commands (history -> []). */
 export async function getSessionCommands(sessionId: string): Promise<UiCommand[]> {

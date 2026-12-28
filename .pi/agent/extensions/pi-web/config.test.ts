@@ -9,7 +9,6 @@ import {
 	isHandoffReason,
 	isRecord,
 	isThinkingLevel,
-	isUiPromptMode,
 	resolveSocketPath,
 } from "./protocol.ts";
 
@@ -23,7 +22,7 @@ test("loadConfig returns defaults when the file is missing", (t) => {
 	const dir = tempDir(t);
 	const result = loadConfig({ configPath: join(dir, "pi-web.json") });
 	assert.equal(result.found, false);
-	assert.deepEqual(result.config, { enabled: true, socket: null, uiPrompt: "both" });
+	assert.deepEqual(result.config, { enabled: true, socket: null });
 	assert.deepEqual(result.config, DEFAULT_PI_WEB_CONFIG);
 	assert.deepEqual(result.warnings, []);
 });
@@ -49,16 +48,16 @@ test("loadConfig reads a valid config and ignores unknown fields", (t) => {
 	);
 	const result = loadConfig({ configPath: path });
 	assert.equal(result.found, true);
-	assert.deepEqual(result.config, { enabled: false, socket: "/run/pi-web/custom.sock", uiPrompt: "web" });
+	assert.deepEqual(result.config, { enabled: false, socket: "/run/pi-web/custom.sock" });
 	assert.deepEqual(result.warnings, []);
 });
 
 test("loadConfig fills partial configs with defaults", (t) => {
 	const dir = tempDir(t);
 	const path = join(dir, "pi-web.json");
-	writeFileSync(path, JSON.stringify({ uiPrompt: "off" }));
+	writeFileSync(path, JSON.stringify({ socket: "/run/pi-web/x.sock" }));
 	const result = loadConfig({ configPath: path });
-	assert.deepEqual(result.config, { enabled: true, socket: null, uiPrompt: "off" });
+	assert.deepEqual(result.config, { enabled: true, socket: "/run/pi-web/x.sock" });
 	assert.deepEqual(result.warnings, []);
 });
 
@@ -93,18 +92,18 @@ test("loadConfig falls back to defaults with warnings on invalid JSON or non-obj
 test("loadConfig warns and keeps defaults for wrong field types", (t) => {
 	const dir = tempDir(t);
 	const path = join(dir, "pi-web.json");
-	writeFileSync(path, JSON.stringify({ enabled: "yes", socket: 42, uiPrompt: "sometimes" }));
+	writeFileSync(path, JSON.stringify({ enabled: "yes", socket: 42 }));
 	const result = loadConfig({ configPath: path });
 	assert.deepEqual(result.config, DEFAULT_PI_WEB_CONFIG);
-	assert.equal(result.warnings.length, 3);
+	assert.equal(result.warnings.length, 2);
 });
 
 test("loadConfig preserves valid fields when another field is invalid", (t) => {
 	const dir = tempDir(t);
 	const path = join(dir, "pi-web.json");
-	writeFileSync(path, JSON.stringify({ enabled: false, uiPrompt: "sometimes" }));
+	writeFileSync(path, JSON.stringify({ enabled: false, socket: 7 }));
 	const result = loadConfig({ configPath: path });
-	assert.deepEqual(result.config, { enabled: false, socket: null, uiPrompt: "both" });
+	assert.deepEqual(result.config, { enabled: false, socket: null });
 	assert.equal(result.warnings.length, 1);
 });
 
@@ -122,10 +121,10 @@ test("defaultConfigPath honours PI_CODING_AGENT_DIR, then homeDir", () => {
 
 test("loadConfig resolves PI_CODING_AGENT_DIR from env when no explicit path", (t) => {
 	const dir = tempDir(t);
-	writeFileSync(join(dir, "pi-web.json"), JSON.stringify({ uiPrompt: "web" }));
+	writeFileSync(join(dir, "pi-web.json"), JSON.stringify({ socket: "/run/pi-web/x.sock" }));
 	const result = loadConfig({ env: { PI_CODING_AGENT_DIR: dir }, homeDir: "/nonexistent-home" });
 	assert.equal(result.path, join(dir, "pi-web.json"));
-	assert.equal(result.config.uiPrompt, "web");
+	assert.equal(result.config.socket, "/run/pi-web/x.sock");
 	assert.equal(result.found, true);
 });
 
@@ -173,10 +172,6 @@ test("protocol runtime guards", () => {
 	assert.equal(isThinkingLevel("max"), true);
 	assert.equal(isThinkingLevel("turbo"), false);
 	assert.equal(isThinkingLevel(3), false);
-	assert.equal(isUiPromptMode("off"), true);
-	assert.equal(isUiPromptMode("web"), true);
-	assert.equal(isUiPromptMode("both"), true);
-	assert.equal(isUiPromptMode("terminal"), false);
 	assert.equal(isHandoffReason("new"), true);
 	assert.equal(isHandoffReason("reload"), true);
 	assert.equal(isHandoffReason("quit"), false);

@@ -242,7 +242,8 @@ test("set_model, set_thinking, get_models, compact, get_snapshot", async () => {
 		assert.equal(h.events.length, beforeSnapshot); // get_snapshot refreshes state, emits no wire events
 
 		const compact = await s.sendCommand("compact", { customInstructions: "focus on auth" });
-		assert.equal(compact.ok, true);
+		assert.deepEqual(compact, { ok: true, data: { disposition: "dispatched_unconfirmed" } });
+		await waitFor(() => h.commands().some((c) => c.type === "compact"));
 		const compactCmd = h.commands().find((c) => c.type === "compact")!;
 		assert.equal(compactCmd.customInstructions, "focus on auth");
 		assert.equal((await s.sendCommand("compact", { customInstructions: 5 })).ok, false);
@@ -259,57 +260,6 @@ test("set_model, set_thinking, get_models, compact, get_snapshot", async () => {
 		assert.deepEqual(h.commands().at(-2)?.type, "set_session_name");
 		assert.equal((h.commands().filter((c) => c.type === "set_session_name").at(-1) as any).name, "Renamed");
 		assert.deepEqual(await s.sendCommand("set_session_name", { name: "   " }), { ok: false, error: "invalid_request" });
-	} finally {
-		await h.cleanup();
-	}
-});
-
-test("extension_ui_request becomes ui_prompt and ui_prompt_result answers with extension_ui_response", async () => {
-	const h = await startRpc();
-	try {
-		const s = h.session;
-		const promptResult = await s.sendCommand("prompt", { text: "/fake-ui" });
-		assert.equal(promptResult.ok, true);
-		await waitFor(() => h.events.some((e) => e.type === "ui_prompt"));
-		const uiPrompt = h.events.find((e) => e.type === "ui_prompt")!;
-		assert.equal(uiPrompt.requestId, "ui-1");
-		assert.equal(uiPrompt.kind, "confirm");
-		assert.equal(uiPrompt.title, "Proceed?");
-		assert.equal(uiPrompt.message, "Are you sure?");
-		assert.equal(uiPrompt.timeoutMs, 5000);
-		assert.equal(s.pendingUiPrompts.size, 1);
-		assert.equal(s.pendingUiPrompts.get("ui-1")?.kind, "confirm");
-
-		// unknown prompt id
-		assert.deepEqual(await s.sendCommand("ui_prompt_result", { requestId: "nope", outcome: { answered: true } }), { ok: false, error: "not_found" });
-		assert.deepEqual(await s.sendCommand("ui_prompt_result", { requestId: "ui-1" }), { ok: false, error: "invalid_request" });
-
-		const answered = await s.sendCommand("ui_prompt_result", { requestId: "ui-1", outcome: { answered: true, confirmed: true } });
-		assert.deepEqual(answered, { ok: true });
-		assert.equal(s.pendingUiPrompts.size, 0);
-		const settled = h.events.find((e) => e.type === "ui_prompt_settled")!;
-		assert.equal(settled.requestId, "ui-1");
-		assert.equal(settled.source, "web");
-		assert.deepEqual(settled.outcome, { answered: true, confirmed: true });
-
-		// the fake pi received the response and echoed it back in the assistant message
-		await waitFor(() => h.events.some((e) => e.type === "message_end" && (e.message as any)?.role === "assistant"));
-		const assistantEnd = h.events.find((e) => e.type === "message_end" && (e.message as any)?.role === "assistant")!;
-		const text = (assistantEnd.message as any).content[0].text as string;
-		assert.ok(text.startsWith("ui-response:"));
-		const echoed = JSON.parse(text.slice("ui-response:".length));
-		assert.deepEqual(echoed, { type: "extension_ui_response", id: "ui-1", confirmed: true });
-
-		// cancellation path → cancelled:true
-		await waitFor(() => s.state === "idle");
-		await s.sendCommand("prompt", { text: "/fake-ui again" });
-		await waitFor(() => h.events.filter((e) => e.type === "ui_prompt").length === 2);
-		const cancelled = await s.sendCommand("ui_prompt_result", { requestId: "ui-1", outcome: { answered: false, cancelled: true } });
-		assert.equal(cancelled.ok, true);
-		await waitFor(() => h.events.filter((e) => e.type === "message_end" && (e.message as any)?.role === "assistant").length === 2);
-		const secondAssistant = h.events.filter((e) => e.type === "message_end" && (e.message as any)?.role === "assistant")[1];
-		const echoed2 = JSON.parse(((secondAssistant.message as any).content[0].text as string).slice("ui-response:".length));
-		assert.deepEqual(echoed2, { type: "extension_ui_response", id: "ui-1", cancelled: true });
 	} finally {
 		await h.cleanup();
 	}
@@ -458,66 +408,6 @@ test("rpc request timeouts resolve without hanging", async () => {
 		assert.equal(ping.ok, true);
 		const state = await s.request({ type: "get_state" }, 2000);
 		assert.equal(state.success, true);
-	} finally {
-		await h.cleanup();
-	}
-});
-
-test("P1: fire-and-forget extension_ui_request records map to wire surface events", async () => {
-	const h = await startRpc();
-	try {
-		const s = h.session;
-		const res = await s.sendCommand("prompt", { text: "/fake-surface" });
-		assert.equal(res.ok, true);
-		await waitFor(() => s.state === "idle" && h.events.some((e) => e.type === "state" && e.state === "idle"));
-
-		assert.deepEqual(h.events.filter((e) => e.type === "notice"), [
-			{ type: "notice", sessionId: s.id, level: "warning", message: "Heads up" },
-			{ type: "notice", sessionId: s.id, level: "info", message: "Plain notice" },
-		]);
-		assert.deepEqual(h.events.filter((e) => e.type === "status"), [
-			{ type: "status", sessionId: s.id, key: "ext", text: "working" },
-			{ type: "status", sessionId: s.id, key: "progress", text: "3/5" },
-			{ type: "status", sessionId: s.id, key: "ext", text: "done" },
-		]);
-		assert.deepEqual(h.events.filter((e) => e.type === "widget"), [
-			{ type: "widget", sessionId: s.id, key: "w1", placement: "aboveEditor", lines: ["line a", "line b"] },
-			{ type: "widget", sessionId: s.id, key: "w2", placement: "belowEditor", lines: ["below 1"] },
-		]);
-		assert.deepEqual(h.events.find((e) => e.type === "window_title"), { type: "window_title", sessionId: s.id, title: "Fake Title" });
-		assert.deepEqual(h.events.find((e) => e.type === "editor_text"), { type: "editor_text", sessionId: s.id, text: "prefill", mode: "set" });
-		// fire-and-forget methods never create a pending dialog
-		assert.equal(s.pendingUiPrompts.size, 0);
-
-		// dialogs still work alongside surface events
-		await s.sendCommand("prompt", { text: "/fake-ui" });
-		await waitFor(() => h.events.some((e) => e.type === "ui_prompt"));
-		assert.equal(s.pendingUiPrompts.get("ui-1")?.kind, "confirm");
-		await s.sendCommand("ui_prompt_result", { requestId: "ui-1", outcome: { answered: true, confirmed: true } });
-		await waitFor(() => h.events.filter((e) => e.type === "state" && e.state === "idle").length >= 2);
-
-		// clearing surfaces
-		await s.sendCommand("prompt", { text: "/fake-surface-clear" });
-		await waitFor(() => h.events.filter((e) => e.type === "status").length === 4);
-		await waitFor(() => s.state === "idle");
-		assert.deepEqual(h.events.filter((e) => e.type === "status").at(-1), {
-			type: "status",
-			sessionId: s.id,
-			key: "ext",
-			text: null,
-		});
-		assert.deepEqual(h.events.filter((e) => e.type === "widget").at(-1), {
-			type: "widget",
-			sessionId: s.id,
-			key: "w1",
-			placement: "aboveEditor",
-			lines: null,
-		});
-		assert.deepEqual(h.events.filter((e) => e.type === "window_title").at(-1), {
-			type: "window_title",
-			sessionId: s.id,
-			title: null,
-		});
 	} finally {
 		await h.cleanup();
 	}

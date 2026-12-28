@@ -5,21 +5,15 @@ import type {
   ConnectionState,
   ConversationState,
   DeliverAs,
-  EditorTextInjection,
-  NoticeLevel,
   PromptImage,
   SessionSummary,
   ThinkingLevel,
   UiCommand,
-  UiPromptOutcome,
-  UiPromptRequest,
 } from "./types.ts";
 import {
   applyEvent,
   applySessionSummary,
   conversationFromSnapshot,
-  pendingPrompt,
-  removePendingPrompt,
   setConversationModels,
 } from "./stream.ts";
 import { isSlashPrompt, mergeSlashCommands, parseSlashCommand, resolveBuiltinAction } from "./commands.ts";
@@ -28,15 +22,6 @@ import { Sidebar } from "./components/Sidebar.tsx";
 import { Header } from "./components/Header.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { Composer } from "./components/Composer.tsx";
-import {
-  Notices,
-  UiFooterSurface,
-  UiHeaderSurface,
-  UiStatusBar,
-  UiWidgetsSurface,
-} from "./components/PluginSurfaces.tsx";
-import type { NoticeItem } from "./components/PluginSurfaces.tsx";
-import { PromptDialog } from "./components/PromptDialog.tsx";
 import { NewSessionDialog } from "./components/NewSessionDialog.tsx";
 import { Toasts } from "./components/Toasts.tsx";
 import type { Toast, ToastKind } from "./components/Toasts.tsx";
@@ -46,9 +31,6 @@ type AuthPhase = "loading" | "login" | "ready";
 const SELECTED_KEY = "pi-web.selectedSession";
 const SESSION_POLL_MS = 2000;
 const RECENT_SELECTION_GRACE_MS = 15000;
-const MAX_NOTICES = 5;
-const NOTICE_INFO_TTL_MS = 10_000;
-const NOTICE_DEDUPE_MS = 4000;
 
 function readStoredSelection(): string | null {
   try {
@@ -78,17 +60,12 @@ export default function App() {
   const [conv, setConv] = useState<ConversationState | null>(null);
   const [conn, setConn] = useState<ConnectionState>("idle");
 
-  // --- toasts + plugin notices -------------------------------------------
+  // --- toasts -------------------------------------------------------------
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
-  const [notices, setNotices] = useState<NoticeItem[]>([]);
-  const noticeSeq = useRef(0);
-  const lastNoticeRef = useRef<{ message: string; level: NoticeLevel; at: number } | null>(null);
 
-  // --- slash commands + editor_text injection ----------------------------
+  // --- slash commands -----------------------------------------------------
   const [commands, setCommands] = useState<UiCommand[]>([]);
-  const [editorInject, setEditorInject] = useState<EditorTextInjection | null>(null);
-  const editorInjectSeq = useRef(0);
 
   const selectedRef = useRef<string | null>(selectedId);
   selectedRef.current = selectedId;
@@ -114,39 +91,6 @@ export default function App() {
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
-  }, []);
-
-  const dismissNotice = useCallback((id: number) => {
-    setNotices((prev) => prev.filter((notice) => notice.id !== id));
-  }, []);
-
-  const clearNotices = useCallback(() => {
-    lastNoticeRef.current = null;
-    setNotices([]);
-  }, []);
-
-  /**
-   * `notice` events (`ctx.ui.notify`): transient stack above the composer.
-   * `info` auto-dismisses after 10s; `warning`/`error` stay until dismissed.
-   * Identical consecutive messages within a few seconds are deduped.
-   */
-  const pushNotice = useCallback((level: NoticeLevel, message: string) => {
-    const text = typeof message === "string" ? message.trim() : "";
-    if (!text) return;
-    const now = Date.now();
-    const last = lastNoticeRef.current;
-    if (last && last.message === text && last.level === level && now - last.at < NOTICE_DEDUPE_MS) {
-      last.at = now;
-      return;
-    }
-    lastNoticeRef.current = { message: text, level, at: now };
-    const id = ++noticeSeq.current;
-    setNotices((prev) => [...prev.slice(-(MAX_NOTICES - 1)), { id, level, message: text }]);
-    if (level === "info") {
-      window.setTimeout(() => {
-        setNotices((prev) => prev.filter((notice) => notice.id !== id));
-      }, NOTICE_INFO_TTL_MS);
-    }
   }, []);
 
   // --- auth boot ----------------------------------------------------------
@@ -177,11 +121,9 @@ export default function App() {
       setConv(null);
       setConn("idle");
       setCommands([]);
-      setEditorInject(null);
-      clearNotices();
     });
     return () => api.setUnauthorizedHandler(null);
-  }, [clearNotices]);
+  }, []);
 
   // Persist the selected session id across reloads.
   useEffect(() => {
@@ -193,17 +135,11 @@ export default function App() {
     }
   }, [selectedId]);
 
-  // Reflect the active session in the document title: a plugin `windowTitle`
-  // (`ctx.ui.setTitle`) wins; otherwise the session title, else `pi-web`.
-  const windowTitle = conv && conv.sessionId === selectedId ? conv.ui.windowTitle : null;
+  // Reflect the active session in the document title.
   const fallbackTitle = (conv && conv.sessionId === selectedId ? conv.title : "") || selectedSummary?.title || "";
   useEffect(() => {
-    if (windowTitle) {
-      document.title = windowTitle;
-      return;
-    }
     document.title = fallbackTitle ? `${fallbackTitle} · pi-web` : "pi-web";
-  }, [windowTitle, fallbackTitle]);
+  }, [fallbackTitle]);
 
   const handleLogin = useCallback(async (password: string) => {
     setLoginBusy(true);
@@ -231,10 +167,8 @@ export default function App() {
     setSelectedId(null);
     setLoginError(null);
     setCommands([]);
-    setEditorInject(null);
-    clearNotices();
     setPhase("login");
-  }, [clearNotices]);
+  }, []);
 
   // --- sessions list (poll + refresh after actions) -----------------------
   const refreshSessions = useCallback(async (): Promise<SessionSummary[] | null> => {
@@ -294,11 +228,9 @@ export default function App() {
       if (selectedRef.current === id) return;
       setConv(null);
       setConn(id ? "connecting" : "idle");
-      setEditorInject(null);
-      clearNotices();
       setSelectedId(id);
     },
-    [clearNotices],
+    [],
   );
 
   // --- slash commands for the selected session ----------------------------
@@ -402,24 +334,6 @@ export default function App() {
       },
       onEvent: (envelope) => {
         if (disposed) return;
-        // Transient surface events with side effects (notice stack, composer
-        // injection) are handled here; the reducer only advances the watermark.
-        const rawSeq = (envelope as { seq?: unknown }).seq;
-        const seq = typeof rawSeq === "number" && Number.isFinite(rawSeq) ? rawSeq : eventSeqRef.current + 1;
-        if (seq > eventSeqRef.current) {
-          eventSeqRef.current = seq;
-          const event = envelope.event;
-          if (event && typeof event === "object") {
-            if (event.type === "notice") {
-              const level: NoticeLevel = event.level === "warning" || event.level === "error" ? event.level : "info";
-              if (typeof event.message === "string") pushNotice(level, event.message);
-            } else if (event.type === "editor_text") {
-              const text = typeof event.text === "string" ? event.text : "";
-              const mode = event.mode === "append" ? "append" : "set";
-              setEditorInject({ seq: ++editorInjectSeq.current, text, mode });
-            }
-          }
-        }
         setConv((prev) => (prev && prev.sessionId === selectedId ? applyEvent(prev, envelope) : prev));
       },
       onSession: (summary) => {
@@ -444,7 +358,7 @@ export default function App() {
       disposed = true;
       source.close();
     };
-  }, [phase, selectedId, refreshSessions, selectSession, pushNotice]);
+  }, [phase, selectedId, refreshSessions, selectSession]);
 
   // --- actions -------------------------------------------------------------
   const handleAbort = useCallback(() => {
@@ -592,6 +506,7 @@ export default function App() {
             setConv((prev) => (prev && prev.sessionId === id ? { ...prev, thinkingLevel: level } : prev));
           }
           if (builtin.command === "set_session_name") void refreshSessions();
+          if (builtin.command === "compact") pushToast("Compaction started", "info");
           if (wasHistory) void refreshSessions();
           return true;
         } catch (error) {
@@ -619,26 +534,6 @@ export default function App() {
       }
     },
     [pushToast, refreshSessions, selectSession],
-  );
-
-  const handlePromptResult = useCallback(
-    async (prompt: UiPromptRequest, outcome: UiPromptOutcome) => {
-      const id = selectedRef.current;
-      if (!id) return;
-      try {
-        await api.submitUiPromptResult(id, prompt.requestId, outcome);
-        setConv((prev) => (prev && prev.sessionId === id ? removePendingPrompt(prev, prompt.requestId) : prev));
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401) return;
-        if (error instanceof ApiError && error.code === "not_found") {
-          // Already settled (terminal/timeout): drop it locally.
-          setConv((prev) => (prev && prev.sessionId === id ? removePendingPrompt(prev, prompt.requestId) : prev));
-          return;
-        }
-        pushToast(describeError(error, "Prompt failed"));
-      }
-    },
-    [pushToast],
   );
 
   const handleRefreshModels = useCallback(() => {
@@ -672,9 +567,6 @@ export default function App() {
   }
 
   const hasSelection = Boolean(selectedId);
-  const pending = conv ? pendingPrompt(conv) : null;
-  const promptCount = conv?.pendingUiPrompts.length ?? 0;
-  const ui = conv && conv.sessionId === selectedId ? conv.ui : null;
 
   return (
     <div className={`app-shell${sidebarOpen ? " sidebar-open" : ""}`}>
@@ -704,7 +596,6 @@ export default function App() {
           onStopDaemon={() => void handleStopDaemon()}
           onRefreshModels={handleRefreshModels}
         />
-        <UiHeaderSurface lines={ui?.header ?? null} />
         <ChatView
           conv={conv}
           selected={hasSelection}
@@ -714,32 +605,18 @@ export default function App() {
         />
         {hasSelection && (
           <div className="composer-dock">
-            <Notices notices={notices} onDismiss={dismissNotice} />
-            <UiWidgetsSurface widgets={ui?.widgets ?? []} placement="aboveEditor" />
             <Composer
               conv={conv}
               commands={commands}
-              editorInject={editorInject}
               onSend={handleSend}
               onAbort={handleAbort}
               onWake={handleWake}
               onToast={pushToast}
             />
-            <UiWidgetsSurface widgets={ui?.widgets ?? []} placement="belowEditor" />
-            <UiFooterSurface lines={ui?.footer ?? null} />
-            <UiStatusBar statuses={ui?.statuses ?? {}} />
           </div>
         )}
       </main>
 
-      {pending && (
-        <PromptDialog
-          key={pending.requestId}
-          prompt={pending}
-          queued={promptCount - 1}
-          onSubmit={handlePromptResult}
-        />
-      )}
       {newSessionOpen && (
         <NewSessionDialog onCancel={() => setNewSessionOpen(false)} onCreate={handleCreateSession} />
       )}
