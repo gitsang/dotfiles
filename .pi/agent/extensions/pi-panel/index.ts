@@ -30,6 +30,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderLines, resetRenderConfigCache, subscribeRenderInvalidation } from "../pi-status/render.ts";
+import { footerDataShim } from "../pi-status/footer-bridge.ts";
 import {
 	STATUS_UPDATE_CHANNEL,
 	StatusStore,
@@ -336,7 +337,10 @@ export default function (pi: ExtensionAPI): void {
 		const width = computeCardWidth(cfg.sidebar.width);
 		let lines: string[];
 		try {
-			lines = renderLines(activeCtx, undefined, width, {});
+			// The card renders the same lines as the footer but has no FooterDataProvider of its
+			// own: branch + extension statuses come from the bridge pi-statusline publishes
+			// (pi-status/footer-bridge.ts), so `ext-status` modules show in the sidebar too.
+			lines = renderLines(activeCtx, footerDataShim(), width, {});
 		} catch {
 			return;
 		}
