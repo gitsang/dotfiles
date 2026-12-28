@@ -128,7 +128,7 @@ export interface CommandResult {
 }
 
 export interface StreamSubscriber {
-	/** `event` null = SSE default "message" event (live session events). */
+	/** Named SSE `event` channel for live session events (`{seq, event}` payload). */
 	send(event: string | null, data: unknown, id?: number): void;
 	close(): void;
 	readonly closed: boolean;

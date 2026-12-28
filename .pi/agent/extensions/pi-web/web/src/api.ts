@@ -260,10 +260,18 @@ export async function sendPanelAction(panelId: string, action: PanelAction): Pro
 // SSE streams
 // ---------------------------------------------------------------------------
 
+export interface SessionHandoff {
+  previousSessionId: string;
+  sessionId: string;
+  reason?: string;
+}
+
 export interface SessionStreamHandlers {
   onSnapshot(snapshot: SessionSnapshot): void;
   onEvent(envelope: EventEnvelope): void;
   onSession(summary: SessionSummary): void;
+  /** The pi process replaced this session (`/new`, `/resume`, `/fork`); follow the new one. */
+  onHandoff?(handoff: SessionHandoff): void;
   onOpen?(): void;
   onError?(): void;
 }
@@ -288,6 +296,21 @@ export function openSessionStream(sessionId: string, handlers: SessionStreamHand
   source.addEventListener("session", (event) => {
     const data = parseJson((event as MessageEvent).data);
     if (isRecord(data)) handlers.onSession(data as unknown as SessionSummary);
+  });
+  source.addEventListener("handoff", (event) => {
+    const data = parseJson((event as MessageEvent).data);
+    if (
+      isRecord(data) &&
+      typeof data.previousSessionId === "string" &&
+      typeof data.sessionId === "string" &&
+      data.sessionId.length > 0
+    ) {
+      handlers.onHandoff?.({
+        previousSessionId: data.previousSessionId,
+        sessionId: data.sessionId,
+        reason: typeof data.reason === "string" ? data.reason : undefined,
+      });
+    }
   });
   source.addEventListener("ping", () => {
     // heartbeat only

@@ -160,10 +160,11 @@ Timeouts: `compact` 10 min, everything else 30s (models fetch 10s).
 On every connect: `event: snapshot` with the full `SessionSnapshot` (fresh,
 `seq` = current watermark), then `event: session` with the `SessionSummary`.
 
-Live events are the default SSE event type (`onmessage`), with `id: <seq>`:
+Live events are named SSE `event` frames (`addEventListener("event", ...)`) with `id: <seq>`:
 
 ```
 id: 2
+event: event
 data: {"seq":2,"event":{"type":"message_delta","sessionId":"...","messageTs":42,"contentIndex":0,"kind":"text","delta":"Hel"}}
 ```
 

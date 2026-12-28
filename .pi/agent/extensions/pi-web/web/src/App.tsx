@@ -263,6 +263,12 @@ export default function App() {
         setConv((prev) => (prev && prev.sessionId === selectedId ? applySessionSummary(prev, summary) : prev));
         setSessions((prev) => prev.map((session) => (session.id === summary.id ? { ...session, ...summary } : session)));
       },
+      onHandoff: (handoff) => {
+        if (disposed) return;
+        if (handoff.sessionId === selectedId) return;
+        void refreshSessions();
+        selectSession(handoff.sessionId);
+      },
       onError: () => {
         if (disposed) return;
         setConn("reconnecting");
@@ -273,7 +279,7 @@ export default function App() {
       disposed = true;
       source.close();
     };
-  }, [phase, selectedId, streamNonce]);
+  }, [phase, selectedId, streamNonce, refreshSessions, selectSession]);
 
   // --- actions -------------------------------------------------------------
   const handleAbort = useCallback(() => {

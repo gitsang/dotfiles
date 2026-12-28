@@ -33,7 +33,7 @@ class RecordingSubscriber implements StreamSubscriber {
 		return this.events.filter((e) => e.event === name);
 	}
 	live(): Recorded[] {
-		return this.events.filter((e) => e.event === null);
+		return this.events.filter((e) => e.event === "event");
 	}
 }
 

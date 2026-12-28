@@ -146,7 +146,8 @@ UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title,
   connection kept open. Cookie auth.
 - On every connect (and reconnect) the daemon first sends:
   - `event: snapshot` + `data: <SessionSnapshot JSON>` (fresh snapshot, current `seq`).
-- Then live events, each with SSE `id: <seq>` and `data: { "seq": number, "event": <ExtensionEvent> }`:
+- Then live events, each as a **named SSE event `event`** with `id: <seq>` and
+  `data: { "seq": number, "event": <ExtensionEvent> }`:
   - `<ExtensionEvent>` uses the **exact extension protocol event shapes** from `PROTOCOL.md`
     (`message_delta`, `message_end`, `tool_start`, `tool_update`, `tool_end`, `state`,
     `ui_prompt`, `ui_prompt_settled`) — both for live extension sessions and for daemon-owned

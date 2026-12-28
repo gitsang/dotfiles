@@ -421,15 +421,15 @@ test("sessions list/detail, live extension SSE stream, commands and handoff", as
 			assert.equal(sessionEvent.json.id, "live-1");
 			assert.equal(sessionEvent.json.source, "live");
 
-			// live events: default SSE event with id: <seq> and {seq, event}
+			// live events: named `event` SSE frames with id: <seq> and {seq, event}
 			ext.send({ type: "message_delta", sessionId: "live-1", messageTs: 42, contentIndex: 0, kind: "text", delta: "Hel" });
 			ext.send({ type: "message_delta", sessionId: "live-1", messageTs: 42, contentIndex: 0, kind: "text", delta: "lo" });
-			const delta = await sse.waitFor((e) => e.event === "message" && e.json?.event?.type === "message_delta");
+			const delta = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "message_delta");
 			assert.equal(delta.id, "2");
 			assert.equal(delta.json.seq, 2);
 			assert.equal(delta.json.event.sessionId, "live-1");
 			assert.equal(delta.json.event.delta, "Hel");
-			const delta2 = await sse.waitFor((e) => e.event === "message" && e.json?.seq === 3);
+			const delta2 = await sse.waitFor((e) => e.event === "event" && e.json?.seq === 3);
 			assert.equal(delta2.id, "3");
 
 			// snapshot reflects streaming draft
@@ -451,7 +451,7 @@ test("sessions list/detail, live extension SSE stream, commands and handoff", as
 				title: "Live session",
 				sessionFile: "/tmp/live-1.jsonl",
 			});
-			const stateEv = await sse.waitFor((e) => e.event === "message" && e.json?.event?.type === "state");
+			const stateEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "state");
 			assert.equal(stateEv.json.event.state, "busy");
 			assert.equal(stateEv.json.event.model.id, "gpt-4o");
 			assert.equal(typeof stateEv.json.seq, "number");
@@ -461,7 +461,7 @@ test("sessions list/detail, live extension SSE stream, commands and handoff", as
 
 			// ui_prompt lands in the snapshot; ui_prompt_result is forwarded to the extension
 			ext.send({ type: "ui_prompt", sessionId: "live-1", requestId: "req-1", kind: "select", title: "Pick", options: ["A", "B"], timeoutMs: 60000 });
-			const uiEv = await sse.waitFor((e) => e.event === "message" && e.json?.event?.type === "ui_prompt");
+			const uiEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "ui_prompt");
 			assert.equal(uiEv.json.event.requestId, "req-1");
 			assert.deepEqual(uiEv.json.event.options, ["A", "B"]);
 			const pendingSnap = (await fix.api("/api/sessions/live-1")).json.snapshot;
@@ -474,7 +474,7 @@ test("sessions list/detail, live extension SSE stream, commands and handoff", as
 			assert.equal(uiCmd.requestId, "req-1");
 			assert.deepEqual(uiCmd.outcome, { answered: true, value: "B" });
 			ext.send({ type: "ui_prompt_settled", sessionId: "live-1", requestId: "req-1", outcome: { answered: true, value: "B" }, source: "web" });
-			await sse.waitFor((e) => e.event === "message" && e.json?.event?.type === "ui_prompt_settled");
+			await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "ui_prompt_settled");
 
 			// commands: prompt round-trip
 			const promptRes = await fix.api("/api/sessions/live-1/command", { method: "POST", body: { command: "prompt", text: "do it", deliverAs: "followUp" } });
@@ -641,7 +641,7 @@ test("daemon-owned rpc session: new, SSE events, commands, ui_prompt, new_sessio
 			assert.deepEqual(promptRes.json, { ok: true, data: { disposition: "dispatched_unconfirmed" } });
 
 			const liveEvents = () =>
-				sse.events.filter((e) => e.event === "message").map((e) => ({ id: e.id, seq: e.json.seq, event: e.json.event }));
+				sse.events.filter((e) => e.event === "event").map((e) => ({ id: e.id, seq: e.json.seq, event: e.json.event }));
 			await waitFor(() => liveEvents().some((e) => e.event.type === "state" && e.event.state === "idle" && e.seq > 1), 4000);
 			const events = liveEvents();
 			const types = events.map((e) => e.event.type);
@@ -682,12 +682,12 @@ test("daemon-owned rpc session: new, SSE events, commands, ui_prompt, new_sessio
 			assert.deepEqual(goodModel.json, { ok: true });
 			const think = await fix.api(`/api/sessions/${id}/command`, { method: "POST", body: { command: "set_thinking", level: "high" } });
 			assert.deepEqual(think.json, { ok: true });
-			await waitFor(() => sse.events.some((e) => e.event === "message" && e.json.event.type === "state" && e.json.event.thinkingLevel === "high"), 2000);
+			await waitFor(() => sse.events.some((e) => e.event === "event" && e.json.event.type === "state" && e.json.event.thinkingLevel === "high"), 2000);
 
 			// ui prompt round trip
 			const uiPromptRes = await fix.api(`/api/sessions/${id}/command`, { method: "POST", body: { command: "prompt", text: "/fake-ui" } });
 			assert.equal(uiPromptRes.json.ok, true);
-			const uiEv = await sse.waitFor((e) => e.event === "message" && e.json?.event?.type === "ui_prompt", 3000);
+			const uiEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "ui_prompt", 3000);
 			assert.equal(uiEv.json.event.requestId, "ui-1");
 			assert.equal(uiEv.json.event.kind, "confirm");
 			assert.equal(uiEv.json.event.title, "Proceed?");
@@ -695,14 +695,14 @@ test("daemon-owned rpc session: new, SSE events, commands, ui_prompt, new_sessio
 			assert.equal(pendingDetail.json.snapshot.pendingUiPrompts.length, 1);
 			const uiForward = await fix.api(`/api/sessions/${id}/command`, { method: "POST", body: { command: "ui_prompt_result", requestId: "ui-1", outcome: { answered: true, confirmed: true } } });
 			assert.deepEqual(uiForward.json, { ok: true });
-			await sse.waitFor((e) => e.event === "message" && e.json?.event?.type === "ui_prompt_settled", 3000);
-			await sse.waitFor((e) => e.event === "message" && e.json?.event?.type === "message_end" && e.json.event.message?.role === "assistant", 3000);
+			await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "ui_prompt_settled", 3000);
+			await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "message_end" && e.json.event.message?.role === "assistant", 3000);
 			const echoed = sse.events
-				.filter((e) => e.event === "message" && e.json?.event?.type === "message_end" && e.json.event.message?.role === "assistant")
+				.filter((e) => e.event === "event" && e.json?.event?.type === "message_end" && e.json.event.message?.role === "assistant")
 				.at(-1)!.json.event.message;
 			assert.equal(echoed.content[0].text, 'ui-response:{"type":"extension_ui_response","id":"ui-1","confirmed":true}');
 			await waitFor(() => {
-				const list = sse.events.filter((e) => e.event === "message" && e.json?.event?.type === "state");
+				const list = sse.events.filter((e) => e.event === "event" && e.json?.event?.type === "state");
 				return list.at(-1)?.json.event.state === "idle";
 			}, 3000);
 
@@ -777,7 +777,7 @@ test("daemon-owned rpc session: new, SSE events, commands, ui_prompt, new_sessio
 			await resumedSse.waitForEvent("snapshot");
 			const promptResumed = await fix.api("/api/sessions/hist-resume-1/command", { method: "POST", body: { command: "prompt", text: "after resume" } });
 			assert.equal(promptResumed.json.ok, true);
-			await resumedSse.waitFor((e) => e.event === "message" && e.json?.event?.type === "message_end" && String(e.json.event.message?.content?.[0]?.text ?? e.json.event.message?.content).includes("echo: after resume"), 4000);
+			await resumedSse.waitFor((e) => e.event === "event" && e.json?.event?.type === "message_end" && String(e.json.event.message?.content?.[0]?.text ?? e.json.event.message?.content).includes("echo: after resume"), 4000);
 		} finally {
 			resumedSse.close();
 		}

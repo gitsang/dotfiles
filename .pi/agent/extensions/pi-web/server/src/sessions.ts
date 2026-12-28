@@ -225,7 +225,9 @@ export class SessionRegistry {
 
 	private broadcastWireEvent(record: SessionRecord, event: WireEvent): void {
 		const seq = this.nextSeq(record.id);
-		this.broadcast(record.id, null, { seq, event }, seq);
+		// Named SSE event `event` with data {seq, event}: matches the browser
+		// client's addEventListener("event") and the other named control events.
+		this.broadcast(record.id, "event", { seq, event }, seq);
 	}
 
 	// -----------------------------------------------------------------------
