@@ -46,7 +46,7 @@ tmux server
 agent 这一侧把自己的 footer 行渲染成 pi-status 记录里的 `card: { width, lines }`，这正是侧边栏绘制的内容。
 
 - 激活：TUI 会话（`hasUI && mode === "tui"`）的 `session_start` 且 `cfg.enabled` 为真时，打开 `new StatusStore(cfg.store.directory)`，立即渲染一次，并启动 `CARD_RENDER_INTERVAL_MS = 1000` 毫秒的定时器（已 unref）。`enabled` 为 false 时的 `session_start` 完全跳过激活。
-- 每次 tick（以及每次因事件触发的重算）都先算出 `width = computeCardWidth(cfg.sidebar.width)` —— 为 `│ ` 与 ` │` 留出边框后取 `Math.max(8, Math.trunc(width) - 4)`，配置宽度不是有限数字时取 `30` —— 再调用 `renderLines(ctx, undefined, width, {})`，因此卡片内容完全跟随 pi-status 的 `render` 配置（`lines`、`modules`、`focus`）。branch 与 `ext-status` 模块（service-tier、orchestrate、pi-auto-title、metrics-today-*）由 pi-status 渲染内核提供（`readGitBranch`、`setExternalStatus`），所以卡片不需要自己的 FooterDataProvider 也能显示与 footer 相同的值。
+- 每次 tick（以及每次因事件触发的重算）都先算出 `width = computeCardWidth(cfg.sidebar.width)` —— 为 `│ ` 与 ` │` 留出边框后取 `Math.max(8, Math.trunc(width) - 4)`，配置宽度不是有限数字时取 `30` —— 再调用 `renderLines(ctx, width, {})`，因此卡片内容完全跟随 pi-status 的 `render` 配置（`lines`、`modules`、`focus`）。branch 与 `ext-status` 模块（service-tier、orchestrate、pi-auto-title、metrics-today-*）由 pi-status 渲染内核提供（`readGitBranch`、`setExternalStatus`），所以卡片不需要自己的 FooterDataProvider 也能显示与 footer 相同的值。
 - 每当收到 `pi-status:update` 且其 `directory` 等于本进程的存储目录、`pid` 为空或等于本进程 pid 时重新渲染；每次收到 pi-status 的 `subscribeRenderInvalidation` 通知（state/focus/timing 变化、1 秒 elapsed ticker、100 毫秒动画帧 ticker）也会重新渲染。数组形式的 `valueMap` 项（例如会动的 `piState` spinner）就是靠它绕过 1 秒卡片定时器立即重绘的；`sameCard` 保证相同的快照不会被写入。
 - 只有当本 pid 的记录存在、且新快照与磁盘上的 `card` 不同（`sameCard` 比较宽度和每一行）时，才用 `store.publishCard({ width, lines })` 写入。渲染抛错、记录不存在、补丁失败都是静默空操作，会在下一个 tick 或下一次 update 时重试。
 - `session_shutdown` 清除定时器并关闭 store 句柄；记录、记录的 `card` 键以及任何侧边栏面板都不受影响。

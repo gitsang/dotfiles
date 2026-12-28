@@ -1842,6 +1842,44 @@ test("pi-status mirrors its process state into the render kernel's state source"
 	render.setRenderState("idle");
 });
 
+test("pi-status feeds the render kernel's focus and timing (ttft/tps/elapsed)", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const render = await import("./render.ts");
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-render-timing" });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	render.resetTiming();
+
+	// focus: pi-focus's event lands in the kernel focus state (line dimming)
+	render.setRenderFocus(true);
+	pi.events.emit("pi-focus:change", { focused: false });
+	assert.equal(render.isRenderFocused(), false);
+	pi.events.emit("pi-focus:change", { focused: true });
+	assert.equal(render.isRenderFocused(), true);
+
+	// timing: agent_start opens the task, the message events measure ttft/tps
+	pi.emitLifecycle("agent_start", {}, ctx);
+	pi.emitLifecycle("before_provider_request", {}, ctx);
+	pi.emitLifecycle("message_start", {}, ctx);
+	pi.emitLifecycle("message_update", { assistantMessageEvent: { type: "text_delta" } }, ctx);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	pi.emitLifecycle("message_end", { message: { role: "assistant", usage: { output: 10 } } }, ctx);
+	const during = render.currentTaskTiming();
+	assert.ok(during.ttft !== null, "ttft measured from message_start -> first token");
+	assert.ok(during.tps !== null && during.tps > 0, "tps measured from first token -> message_end");
+	assert.equal(during.measured, true);
+
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	const after = render.currentTaskTiming();
+	assert.ok(after.elapsedTotal >= 0, "task elapsed recorded on settle");
+	assert.equal(after.measured, true);
+
+	render.resetTiming();
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+});
+
 test("an externally published card survives a later pi-status state publish", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const workDir = join(harness.root, "work");

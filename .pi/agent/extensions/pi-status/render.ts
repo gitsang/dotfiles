@@ -3,7 +3,7 @@
  * library (used by pi-statusline's footer shell, pi-panel's card publisher and
  * pi-status itself).
  *
- * `renderLines(ctx, footerData, width, opts?)` renders the resolved render
+ * `renderLines(ctx, width, opts?)` renders the resolved render
  * config (see config-render.ts: defaults → ~/.pi/agent/pi-status.json `.render`
  * → pi-status/config.json `.render` → trusted <cwd>/.pi/pi-status.json
  * `.render`). `opts.lines` overrides the line list for one call (component
@@ -17,8 +17,7 @@
  * pi-status per-process state (setRenderState); `ext-status` reads the statuses
  * extensions publish with `setExternalStatus(key, text)`; `footer.branch` reads the
  * git branch straight from the repo's HEAD (cached, watched for changes). No
- * FooterDataProvider is needed any more — the second argument of `renderLines` is
- * accepted for compatibility and ignored.
+ * FooterDataProvider is involved.
  *
  * Timing/task state lives here as module state. Lifecycle hooks (mirroring the
  * old pi-statusline pi.on handlers 1:1):
@@ -230,16 +229,6 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme
 export type RenderState = "idle" | "gen" | "done";
 export type RenderFocus = "focused" | "unfocused";
 export interface RenderOptions { lines?: LineConfig[]; focus?: RenderFocus; }
-
-/**
- * Kept only so existing callers still compile: `renderLines()` takes it as its
- * second argument and ignores it. Branch and extension statuses now come from this
- * kernel (`readGitBranch()`, `setExternalStatus()`).
- */
-export interface FooterDataLike {
-	getGitBranch?(): string | null;
-	getExtensionStatuses?(): Map<string, string> | undefined;
-}
 
 export interface TaskTiming {
 	elapsed: number | null;
@@ -938,7 +927,6 @@ function buildSourceContext(ctx: any, focus: RenderFocus): SourceContext {
 // ─── render ──────────────────────────────────────────────────────────────────
 export function renderLines(
 	ctx: ExtensionContext,
-	_footerData: FooterDataLike | undefined,
 	width: number,
 	opts?: RenderOptions,
 ): string[] {

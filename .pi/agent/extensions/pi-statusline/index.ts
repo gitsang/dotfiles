@@ -6,7 +6,7 @@
  * `../pi-status/render.ts` (`renderLines`). What remains here is the surface:
  *
  *   - install `ctx.ui.setFooter` (TUI only) whose `render(width)` calls
- *     `renderLines(ctx, undefined, width, { lines })`
+ *     `renderLines(ctx, width, { lines })`
  *   - forward the pi session lifecycle events + `pi-focus:change` to the
  *     pi-status render kernel (timing/tps/task-elapsed + focus state)
  *   - a lines-only shell config (optional): `{ "lines": [...] }`
@@ -142,7 +142,7 @@ function setupFooter(ctx: ExtensionContext): void {
 			},
 			invalidate() {},
 			render(width: number): string[] {
-				return renderLines(ctx, undefined, width, opts);
+				return renderLines(ctx, width, opts);
 			},
 		};
 	});
@@ -156,56 +156,30 @@ export default function (pi: ExtensionAPI): void {
 	shellLines = undefined;
 	requestRender = undefined;
 
+	// Only tracks the state for the `/statusline focus` message: the kernel focus
+	// (setRenderFocus) is maintained by pi-status from the same event, and its
+	// invalidation repaints the footer.
 	pi.events.on(FOCUS_CHANNEL, (data: unknown) => {
 		if (!data || typeof data !== "object") return;
 		const next = (data as { focused?: unknown }).focused;
 		if (typeof next !== "boolean") return;
 		focusSeen = true;
-		if (next !== focused) {
-			focused = next;
-			setRenderFocus(focused);
-			requestRender?.();
-		}
+		focused = next;
 	});
 
-	// Lifecycle forwarding to the pi-status render kernel.
-	pi.on("agent_start", () => {
-		beginTurn();
-		requestRender?.();
-	});
-	pi.on("agent_settled", () => {
-		finishTurn();
-		requestRender?.();
-	});
-	pi.on("before_provider_request", () => {
-		noteRequestStart();
-	});
-	pi.on("message_start", () => {
-		noteMessageStart();
-	});
-	pi.on("message_update", (e: unknown) => {
-		noteMessageUpdate(e);
-	});
-	pi.on("message_end", (e: unknown) => {
-		noteMessageEnd(e);
-		requestRender?.();
-	});
-	pi.on("thinking_level_select", () => {
-		noteThinkingLevel();
-		requestRender?.();
-	});
+	// Timing/state/focus events are consumed by pi-status itself (it calls the render
+	// kernel's beginTurn/note*/setRender* functions); the shell only repaints when the
+	// kernel says something changed (subscribeRenderInvalidation) or the model changes.
 	pi.on("model_select", () => {
 		requestRender?.();
 	});
 
 	pi.on("session_start", (_e, ctx: ExtensionContext) => {
-		resetTiming();
 		shellLines = loadShellLines(ctx);
 		if (enabled && ctx.mode === "tui") setupFooter(ctx);
 	});
 
 	pi.on("session_shutdown", () => {
-		resetTiming();
 		requestRender = undefined;
 	});
 

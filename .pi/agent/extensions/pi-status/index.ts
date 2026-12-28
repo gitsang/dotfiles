@@ -44,7 +44,18 @@ import {
 	type StatusUpdateEvent,
 	type WorktreeInfo,
 } from "./store.ts";
-import { setRenderState } from "./render.ts";
+import {
+	beginTurn,
+	finishTurn,
+	noteMessageEnd,
+	noteMessageStart,
+	noteMessageUpdate,
+	noteRequestStart,
+	noteThinkingLevel,
+	resetTiming,
+	setRenderFocus,
+	setRenderState,
+} from "./render.ts";
 import { SubagentTracker } from "./subagents.ts";
 import { TmuxStatusSink, type TmuxSinkConfig } from "./tmux.ts";
 import { detectWorktree } from "./worktree.ts";
@@ -380,6 +391,7 @@ export default function (pi: ExtensionAPI): void {
 		if (typeof next !== "boolean") return;
 		focusSeen = true;
 		focused = next;
+		setRenderFocus(focused);
 		if (focused && state === "done") setState("idle");
 	}
 
@@ -471,6 +483,7 @@ export default function (pi: ExtensionAPI): void {
 	pi.events.on(STATUS_UPDATE_CHANNEL, handleStatusUpdate);
 
 	pi.on("session_start", (_event, ctx) => {
+		resetTiming();
 		if (!isTuiContext(ctx)) return;
 		if (active) deactivate();
 		cfg = loadConfig(ctx);
@@ -478,21 +491,40 @@ export default function (pi: ExtensionAPI): void {
 		captureSessionContext(ctx);
 	});
 
-	pi.on("message_end", (_event, ctx) => {
+	// Session lifecycle -> pi-status render kernel. The kernel's timing (ttft / tps /
+	// elapsed) and state source are fed here, from the extension that owns the status
+	// data, so the footer shell and the sidebar card only render.
+	pi.on("agent_start", () => {
+		beginTurn();
+		if (active) setState("gen");
+	});
+
+	pi.on("before_provider_request", () => {
+		noteRequestStart();
+		if (active) setState("gen");
+	});
+
+	pi.on("message_start", () => {
+		noteMessageStart();
+	});
+
+	pi.on("message_update", (event) => {
+		noteMessageUpdate(event);
+	});
+
+	pi.on("message_end", (event, ctx) => {
+		noteMessageEnd(event);
 		if (!active) return;
 		captureUsage(ctx);
 		schedulePublish();
 	});
 
-	pi.on("agent_start", () => {
-		if (active) setState("gen");
-	});
-
-	pi.on("before_provider_request", () => {
-		if (active) setState("gen");
+	pi.on("thinking_level_select", () => {
+		noteThinkingLevel();
 	});
 
 	pi.on("agent_settled", () => {
+		finishTurn();
 		if (!active) return;
 		// A settled turn is done until the user shows attention (pi-focus
 		// rebroadcasts every attention signal; handleFocusEvent clears done).
@@ -500,6 +532,7 @@ export default function (pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_shutdown", () => {
+		resetTiming();
 		deactivate();
 		unregisterExitCleanup();
 	});

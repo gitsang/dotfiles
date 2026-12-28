@@ -256,6 +256,10 @@ function createFakeCtx(options: FakeCtxOptions = {}): FakeCtxHandle {
 			renderRequests += 1;
 		},
 	};
+	// Branch comes from the pi-status kernel (it parses <cwd>/.git/HEAD); give the temp
+	// cwd a minimal git dir so the default footer renders "main" like the fake footerData did.
+	mkdirSync(join(cwd, ".git"), { recursive: true });
+	writeFileSync(join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
 	const branchListeners = new Set<() => void>();
 	const footerData: FakeFooterData = {
 		getGitBranch: () => "main",
@@ -460,6 +464,12 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 			return handle;
 		},
 		start(handle) {
+			const mod = getRender();
+			mod.resetGitBranchCache();
+			mod.clearExternalStatuses();
+			mod.setRenderFocus(true);
+			mod.setRenderState("idle");
+			mod.resetTiming();
 			pi.emitLifecycle("session_start", {}, handle.ctx);
 		},
 		shutdown(handle) {
@@ -486,16 +496,17 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 // Render the default pi-status footer directly for the same fake ctx/footerData
 // (the oracle for "no shell config → pi-status defaults").
 function defaultLines(handle: FakeCtxHandle, width: number): string[] {
-	return getRender().renderLines(handle.ctx as any, handle.footerData as any, width);
+	return getRender().renderLines(handle.ctx as any, width);
 }
 
 // Forward one measured assistant message through the lifecycle hooks.
-async function measureTurn(h: Harness, handle: FakeCtxHandle): Promise<void> {
-	h.pi.emitLifecycle("before_provider_request", {}, handle.ctx);
-	h.pi.emitLifecycle("message_start", {}, handle.ctx);
-	h.pi.emitLifecycle("message_update", { assistantMessageEvent: { type: "text_delta" } }, handle.ctx);
+async function measureTurn(_h: Harness, _handle: FakeCtxHandle): Promise<void> {
+	const mod = getRender();
+	mod.noteRequestStart();
+	mod.noteMessageStart();
+	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
 	await sleep(25);
-	h.pi.emitLifecycle("message_end", { message: { role: "assistant", usage: { output: 10 } } }, handle.ctx);
+	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 10 } } });
 }
 
 // ─── pure shell config resolver ──────────────────────────────────────────────
@@ -847,14 +858,16 @@ test("focus events dim the footer via the pi-status focus state", { skip: noHook
 	assert.ok(focusedLine.includes("\x1b[38;2;122;162;247m"), "blue module color when focused");
 	assert.equal(focusedLine.includes("\x1b[38;2;247;118;142m"), false);
 
+	// pi-status converts the pi-focus event into the kernel's focus state; its
+	// invalidation is what repaints the footer.
 	ctx.resetRenderRequests();
-	h.pi.events.emit("pi-focus:change", { focused: false });
-	assert.ok(ctx.renderRequests() >= 1, "focus change requests a render");
+	getRender().setRenderFocus(false);
+	assert.ok(ctx.renderRequests() >= 1, "focus change invalidates and requests a render");
 	const unfocusedLine = comp!.render(20)[0]!;
 	assert.ok(unfocusedLine.includes("\x1b[38;2;247;118;142m"), "dimmed to unfocusedColor when unfocused");
 	assert.equal(unfocusedLine.includes("\x1b[38;2;122;162;247m"), false);
 
-	h.pi.events.emit("pi-focus:change", { focused: true });
+	getRender().setRenderFocus(true);
 	const backLine = comp!.render(20)[0]!;
 	assert.ok(backLine.includes("\x1b[38;2;122;162;247m"), "blue again after refocus");
 	assert.equal(backLine.includes("\x1b[38;2;247;118;142m"), false);
@@ -919,7 +932,7 @@ test("timing lifecycle chain (before_provider_request → message_start/update/e
 	assert.notEqual(measured, "0.0tok/s");
 });
 
-test("agent_start/agent_settled/model_select/thinking_level_select request renders; session_start resets timing; session_shutdown clears requestRender", { skip: noHooks }, async (t) => {
+test("the shell repaints on kernel invalidation and model_select only; session_shutdown clears requestRender", { skip: noHooks }, async (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx();
 	h.writeAgentRender({
@@ -932,26 +945,34 @@ test("agent_start/agent_settled/model_select/thinking_level_select request rende
 	await measureTurn(h, ctx);
 	assert.notEqual(stripAnsi(comp!.render(40)[0]!), "0.0tok/s");
 
-	for (const event of ["agent_start", "agent_settled", "model_select", "thinking_level_select"]) {
+	// session lifecycle events are consumed by pi-status now: the shell does not listen
+	for (const event of ["agent_start", "agent_settled", "thinking_level_select", "message_end"]) {
 		ctx.resetRenderRequests();
-		h.pi.emitLifecycle(event, {}, ctx.ctx);
-		assert.ok(ctx.renderRequests() >= 1, `${event} requests a render`);
+		h.pi.emitLifecycle(event, { message: {} }, ctx.ctx);
+		assert.equal(ctx.renderRequests(), 0, `${event} is not the shell's concern`);
 	}
+	// model change still repaints (kernel model source reads ctx.model at render time)
+	ctx.resetRenderRequests();
+	h.pi.emitLifecycle("model_select", {}, ctx.ctx);
+	assert.ok(ctx.renderRequests() >= 1, "model_select requests a render");
 
-	// a fresh session_start resets timing state
+	// kernel invalidation reaches the shell
+	ctx.resetRenderRequests();
+	getRender().setRenderState("gen");
+	assert.ok(ctx.renderRequests() >= 1, "kernel invalidation requests a render");
+
+	// a fresh session_start resets the kernel timing state (pi-status does this in production)
 	h.start(ctx);
 	const comp2 = ctx.installFooter();
 	assert.ok(comp2);
 	assert.equal(stripAnsi(comp2!.render(40)[0]!), "0.0tok/s");
 
-	// shutdown clears requestRender; the render-less handlers become harmless no-ops
+	// shutdown clears requestRender; later events become harmless no-ops
 	h.shutdown(ctx);
 	ctx.resetRenderRequests();
 	assert.doesNotThrow(() => h.pi.emitLifecycle("model_select", {}, ctx.ctx));
 	assert.equal(ctx.renderRequests(), 0, "requestRender cleared after session_shutdown");
 	assert.doesNotThrow(() => h.pi.emitLifecycle("message_end", { message: {} }, ctx.ctx));
-	assert.doesNotThrow(() => h.pi.emitLifecycle("agent_start", {}, ctx.ctx));
-	assert.doesNotThrow(() => h.pi.emitLifecycle("agent_settled", {}, ctx.ctx));
 });
 
 test("pi-status render invalidation (state/focus) triggers the shell's tui.requestRender", { skip: noHooks }, (t) => {

@@ -29,11 +29,11 @@ pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (
 
 - `session_start` → `resetTiming()`，加载壳的 `lines`（`resolveShellLines` 汇总三层），并且只有在本壳启用且 `ctx.mode === "tui"` 时才调用 `ctx.ui.setFooter(...)` 安装 footer（print/headless 会话从不安装）。
 - 安装的 footer 对象是 `{ dispose(), invalidate(), render(width) }`：
-  - `render(width)` 返回 `renderLines(ctx, footerData, width, shellLines ? { lines: shellLines } : undefined)` —— 壳配置的 `lines` 只是一次性覆盖，其余（行样式、`modules`、`focus`）都来自 pi-status 的 `render` 配置。
+  - `render(width)` 返回 `renderLines(ctx, width, shellLines ? { lines: shellLines } : undefined)` —— 壳配置的 `lines` 只是一次性覆盖，其余（行样式、`modules`、`focus`）都来自 pi-status 的 `render` 配置。
   - `dispose()` 同时取消 footer data 的分支钩子与渲染失效监听；旧 footer 的 `dispose()` 不会清除新 footer 的重渲染回调。
 - 生命周期事件 1:1 转发进渲染内核：`agent_start` → `beginTurn()`、`agent_settled` → `finishTurn()`、`before_provider_request` → `noteRequestStart()`、`message_start` → `noteMessageStart()`、`message_update` → `noteMessageUpdate(event)`、`message_end` → `noteMessageEnd(event)`、`thinking_level_select` → `noteThinkingLevel()`；`model_select` 只是请求一次重渲染。
-- 消费 `pi-focus:change`（`{ focused: boolean }`）并转发给 `setRenderFocus(focused)`；状态变化时同时请求重渲染。pi-statusline 自己从不申请 DEC 1004 —— 独立的 `pi-focus` 扩展是唯一焦点来源。
-- 重渲染：footer 订阅 `subscribeRenderInvalidation(...)` 与 `footerData.onBranchChange(...)`，两者都调用 `tui.requestRender()`；生命周期处理器与 `pi-focus:change` 同样请求重渲染。
+- `pi-focus:change`（`{ focused: boolean }`）只用于 `/statusline focus` 的显示；内核焦点状态（`setRenderFocus`）与 state/计时由 pi-status 负责。pi-statusline 自己从不申请 DEC 1004 —— 独立的 `pi-focus` 扩展是唯一焦点来源。
+- 重渲染：footer 订阅 `subscribeRenderInvalidation(...)` 并调用 `tui.requestRender()` —— 内核变化时触发（state、focus、计时 ticker、`setExternalStatus`、git branch watcher）。`model_select` 也请求重渲染（model 源在渲染时读 `ctx.model`）；会话生命周期事件由 pi-status 消费，不归壳管。
 - `session_shutdown` → `resetTiming()`，并丢弃缓存的重渲染回调。
 
 计时/tps/任务耗时状态与焦点状态都是 pi-status 的 `render.ts` 中的模块级状态（见其 README）；`resetTiming()` 只清空计时历史，不动渲染状态与焦点。

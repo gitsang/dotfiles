@@ -33,7 +33,7 @@ pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (
 import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 ```
 
-`renderLines(ctx, footerData, width, opts?) -> string[]`
+`renderLines(ctx, width, opts?) -> string[]`
 
 - 通过分层加载器（`loadRenderConfig(ctx)`）解析 `ctx` 对应的渲染配置，因此会自动遵循 `~/.pi/agent/pi-status.json` 的 `.render`、本扩展 `config.json` 的 `.render`，以及受信任项目的 `<cwd>/.pi/pi-status.json` 的 `.render`（见「渲染配置」）。
 - `opts.lines` 在这一次调用中覆盖配置的行列表（footer 壳就是把自己的 `lines` 传到这里）；不传时使用解析出的 `cfg.lines`。
@@ -218,6 +218,6 @@ footer 的行覆盖（只有 `lines`）放在 `~/.pi/agent/pi-statusline.json`�
 - 只有交互式 TUI 会话会激活（`hasUI && mode === "tui"`）。进程内子代理子会话（`hasUI=false`、`mode="print"`）从不发布、不会删除父进程的记录，也不会改动共享状态。
 - 发布流程：`session_start` 激活、打开存储并发布；`agent_start`/`before_provider_request` 把记录状态置为 `gen`；`agent_settled` 置为 `done`；收到 `pi-focus` 的任意强聚焦证据（focus-in，见 pi-focus）时把 `done` 变回 `idle`。`message_end` 会重新计算 `usage`/`context` 并安排一次 200 ms 去抖的发布，子代理跟踪变化同理。`session_shutdown` 删除记录并停止 tmux sink。
 - 当窗口中最后一条记录消失时，tmux sink 会回到未改写状态，此时 `@pi_t` 被取消。
-- 焦点只来自独立的 `pi-focus` 扩展，通过 `pi-focus:change` 事件（`{ focused }`）传递。
+- 焦点只来自独立的 `pi-focus` 扩展，通过 `pi-focus:change` 事件（`{ focused }`）传递，由 pi-status 转成 `setRenderFocus()`。
 - 在 tmux 中如依赖焦点状态，请设置 `set -g focus-events on`。
 - 改完配置后执行 `/pi-status reload`，改完代码后执行 `/reload`。

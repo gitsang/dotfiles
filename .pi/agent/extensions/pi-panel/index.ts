@@ -4,7 +4,7 @@
  *
  * Flow:
  *   Pi lifecycle / pi-status:update / 1 s timer
- *     -> renderLines(ctx, undefined, computeCardWidth(width), {}) from pi-status
+ *     -> renderLines(ctx, computeCardWidth(width), {}) from pi-status
  *     -> store card patch (`card: { width, lines }`)
  *   sidebar-cli watches the same store and draws the card in a tmux pane.
  *   session_start (TUI only): if sidebar.enabled, ensure-all daemon via
@@ -338,7 +338,7 @@ export default function (pi: ExtensionAPI): void {
 		try {
 			// Branch and extension statuses come from the pi-status render kernel, so the card
 			// resolves `footer.branch` + the `ext-status` modules exactly like the footer does.
-			lines = renderLines(activeCtx, undefined, width, {});
+			lines = renderLines(activeCtx, width, {});
 		} catch {
 			return;
 		}

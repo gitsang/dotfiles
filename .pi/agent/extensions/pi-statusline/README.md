@@ -29,12 +29,12 @@ Imports are strictly one-way: `pi-statusline` imports from `../pi-status/render.
 
 - `session_start` → `resetTiming()`, load the shell `lines` (`resolveShellLines` over the three layers), and install the footer with `ctx.ui.setFooter(...)` only when the shell is enabled and `ctx.mode === "tui"` (never in print/headless sessions).
 - The installed footer object is `{ dispose(), invalidate(), render(width) }`:
-  - `render(width)` returns `renderLines(ctx, undefined, width, shellLines ? { lines: shellLines } : undefined)` — the shell config's `lines` is a per-call override, everything else comes from pi-status's `render` config (line styling, `modules`, `focus`).
+  - `render(width)` returns `renderLines(ctx, width, shellLines ? { lines: shellLines } : undefined)` — the shell config's `lines` is a per-call override, everything else comes from pi-status's `render` config (line styling, `modules`, `focus`).
   - It does **not** use pi's `footerData` at all: `footer.branch` and the `ext-status` modules are served by the pi-status render kernel (`readGitBranch`, `setExternalStatus`).
   - `dispose()` unsubscribes both the footer-data branch hook and the render-invalidation listener; a stale footer's `dispose()` never clears a newer footer's re-render callback.
 - Lifecycle events are forwarded 1:1 into the render kernel: `agent_start` → `beginTurn()`, `agent_settled` → `finishTurn()`, `before_provider_request` → `noteRequestStart()`, `message_start` → `noteMessageStart()`, `message_update` → `noteMessageUpdate(event)`, `message_end` → `noteMessageEnd(event)`, `thinking_level_select` → `noteThinkingLevel()`; `model_select` simply requests a re-render.
-- `pi-focus:change` (`{ focused: boolean }`) is consumed and forwarded to `setRenderFocus(focused)`; a change also requests a re-render. pi-statusline never owns DEC 1004 itself — the standalone `pi-focus` extension is the sole focus source.
-- Re-rendering: the footer subscribes `subscribeRenderInvalidation(...)` and calls `tui.requestRender()` — that fires on pi-status kernel changes (state, focus, timing tickers, `setExternalStatus`, the git-branch watcher). Lifecycle handlers and `pi-focus:change` request a render as well.
+- `pi-focus:change` (`{ focused: boolean }`) is only tracked for the `/statusline focus` message — the kernel focus state (`setRenderFocus`) and the state/timing feed are owned by pi-status. pi-statusline never owns DEC 1004 itself — the standalone `pi-focus` extension is the sole focus source.
+- Re-rendering: the footer subscribes `subscribeRenderInvalidation(...)` and calls `tui.requestRender()` — that fires on pi-status kernel changes (state, focus, timing tickers, `setExternalStatus`, the git-branch watcher). `model_select` also requests a render (the model source reads `ctx.model` at render time); session lifecycle events are pi-status's business, not the shell's.
 - `session_shutdown` → `resetTiming()` and drops the cached re-render callback.
 
 Timing/tps/task-elapsed state and focus state are module state inside pi-status's `render.ts` (see its README); `resetTiming()` clears timing history but leaves render state and focus alone.

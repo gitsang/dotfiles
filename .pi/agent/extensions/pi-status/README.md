@@ -33,7 +33,7 @@ Imports are strictly one-way: `pi-statusline` and `pi-panel` import from `pi-sta
 import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 ```
 
-`renderLines(ctx, footerData, width, opts?) -> string[]` (`footerData` is accepted for compatibility and **ignored** — see "Extension statuses & branch" below)
+`renderLines(ctx, width, opts?) -> string[]`
 
 - Resolves the render config for `ctx` through the layered loader (`loadRenderConfig(ctx)`), so it honours `~/.pi/agent/pi-status.json` `.render`, this extension's `config.json` `.render`, and a trusted project's `<cwd>/.pi/pi-status.json` `.render` (see "Render configuration").
 - `opts.lines` overrides the configured line list for this one call (the footer shell passes its `lines` here); without it the resolved `cfg.lines` is used.
@@ -53,6 +53,15 @@ Surfaces no longer borrow pi's `FooterDataProvider` (only the extension that cal
 - **Git branch** — `readGitBranch(cwd)` walks up to the git dir, parses `HEAD` (`ref: refs/heads/<name>`, else the short sha for a detached HEAD), caches per cwd for 1 s, and watches the git dir so an external `git switch` fires `notifyRenderInvalidation()`. `resetGitBranchCache()` forgets the cache (tests / cwd changes). `footer.branch` reads it.
 
 Both are stored in the same `globalThis` kernel slot as the render state ("Shared kernel state" below), so any extension that imports `render.ts` shares them.
+
+### Who feeds the kernel (the pi-status extension itself)
+
+The pi-status extension owns the session lifecycle side, so the footer shell and the sidebar card only render:
+
+- `setRenderState(idle|gen|done)` — derived from `agent_start` / `before_provider_request` / `agent_settled` (the same state it publishes to the store record).
+- `setRenderFocus(focused)` — converted from the `pi-focus:change` event pi-focus emits.
+- timing — `agent_start → beginTurn()`, `agent_settled → finishTurn()`, `before_provider_request → noteRequestStart()`, `message_start → noteMessageStart()`, `message_update → noteMessageUpdate(event)`, `message_end → noteMessageEnd(event)`, `thinking_level_select → noteThinkingLevel()`; `resetTiming()` on `session_start` / `session_shutdown` and from `/statusline-reset`.
+- usage / context / model / cwd / session name are **not** pushed: `renderLines()` reads them from `ctx` at render time.
 
 Exported types: `ColorSpec`, `FocusConfig`, `LineConfig`, `ModuleConfig`, `RawRenderConfig`, `RenderConfig` (re-exported from `config-render.ts`), `RenderOptions`, `RenderState`, `RenderFocus`, `FooterDataLike`, `TaskTiming`; plus the loader re-exports `loadRenderConfig`, `resetRenderConfigCache` and the constant `MAX_PLAUSIBLE_TPS`.
 
@@ -229,6 +238,6 @@ Footer line overrides (`lines` only) live in `~/.pi/agent/pi-statusline.json`; t
 - Only interactive TUI sessions activate (`hasUI && mode === "tui"`). In-process subagent child sessions (`hasUI=false`, `mode="print"`) never publish, never remove the parent's record and never touch shared state.
 - Publication flow: `session_start` activates, opens the store and publishes; `agent_start`/`before_provider_request` sets the record state to `gen`; `agent_settled` sets it to `done`; any strong focus evidence from `pi-focus` (focus-in, see pi-focus) returns `done` to `idle`; every such change also mirrors into the render kernel via `setRenderState` (reset to `idle` on deactivation). `message_end` recomputes `usage`/`context` and schedules a publish debounced by 200 ms, as do subagent tracker changes. `session_shutdown` removes the record and stops the tmux sink.
 - The tmux sink returns to its unpatched state when the last record of the window disappears; `@pi_t` is unset at that point.
-- Focus comes only from the standalone `pi-focus` extension over the `pi-focus:change` event (`{ focused }`).
+- Focus comes only from the standalone `pi-focus` extension over the `pi-focus:change` event (`{ focused }`), which pi-status converts with `setRenderFocus()`.
 - Inside tmux, add `set -g focus-events on` if you rely on focus state.
 - Run `/pi-status reload` after config edits, or `/reload` after code edits.

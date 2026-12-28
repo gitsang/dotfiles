@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import test from "node:test";
 import type { ModuleConfig } from "./config-render.ts";
-import type { FooterDataLike, RenderOptions, RenderState } from "./render.ts";
+import type { RenderOptions, RenderState } from "./render.ts";
 
 // render.ts value-imports the pi host packages; map them to data-URL stubs so
 // it imports under plain `node --test`. Type-only imports are erased before
@@ -186,15 +186,12 @@ function withStatuses(statuses: Record<string, string>): undefined {
 	return undefined;
 }
 
-const makeFooter = (): undefined => undefined;
-
 function render(
 	ctx: FakeCtx | Record<string, unknown>,
-	footerData: FooterDataLike | undefined,
 	width: number,
 	opts?: RenderOptions,
 ): string[] {
-	return getRenderModule().renderLines(ctx as never, footerData, width, opts);
+	return getRenderModule().renderLines(ctx as never, width, opts);
 }
 
 // Write a `render` section into the global (agent) or project pi-status.json
@@ -277,7 +274,6 @@ function renderSources(
 	h: Harness,
 	ctx: FakeCtx | Record<string, unknown>,
 	modules: Record<string, ModuleConfig>,
-	footerData: FooterDataLike | undefined,
 	width = 80,
 ): string[] {
 	const names = Object.keys(modules);
@@ -285,14 +281,14 @@ function renderSources(
 		lines: names.map((name) => ({ full: [name] })),
 		modules,
 	});
-	return render(ctx, footerData, width);
+	return render(ctx, width);
 }
 
 // ─── A. default config ───────────────────────────────────────────────────────
 test("default config renders the 4-line footer", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
 	const ctx = makeCtx(h);
-	const lines = render(ctx, makeFooter(), 80);
+	const lines = render(ctx, 80);
 	assert.equal(lines.length, 4);
 	for (const line of lines) {
 		assert.ok(stripAnsi(line).trim().length > 0, `empty line: ${JSON.stringify(line)}`);
@@ -314,7 +310,7 @@ test("default config renders the 4-line footer", { skip: noHooks }, (t) => {
 	assert.ok(fourth.includes("0.0s"), fourth);
 	assert.ok(fourth.includes("0.0tok/s"), fourth);
 	// output is identical across repeated calls
-	assert.deepEqual(render(ctx, makeFooter(), 80), lines);
+	assert.deepEqual(render(ctx, 80), lines);
 });
 
 test("render.ts re-exports the config loader and cache reset by identity", { skip: noHooks }, () => {
@@ -329,24 +325,23 @@ test("opts.lines overrides the configured lines without mutating config or opts"
 	const h = createHarness(t);
 	h.writeRender("agent", { modules: { only: lit("ONLY", { color: "blue" }) } });
 	const ctx = makeCtx(h);
-	const footer = makeFooter();
 	const opts: RenderOptions = { lines: [{ full: ["only"] }] };
 	const optsSnap = structuredClone(opts);
 	const cfgSnap = structuredClone(getConfigModule().loadRenderConfig(ctx as never));
 
-	const lines = render(ctx, footer, 40, opts);
+	const lines = render(ctx, 40, opts);
 	assert.deepEqual(lines, [fg(RGB.blue, "ONLY")]);
 	assert.deepEqual(opts, optsSnap, "opts were mutated");
 	assert.deepEqual(getConfigModule().loadRenderConfig(ctx as never), cfgSnap, "config was mutated");
 
 	// empty override renders nothing
-	assert.deepEqual(render(ctx, footer, 40, { lines: [] }), []);
+	assert.deepEqual(render(ctx, 40, { lines: [] }), []);
 	// an empty lines array in the config layer renders nothing as well
 	h.writeRender("agent", { lines: [], modules: { only: lit("ONLY", { color: "blue" }) } });
-	assert.deepEqual(render(ctx, footer, 40), []);
+	assert.deepEqual(render(ctx, 40), []);
 	// the configured default lines are still what an opts-less render uses
 	h.writeRender("agent", { modules: { only: lit("ONLY", { color: "blue" }) } });
-	assert.equal(render(ctx, footer, 40).length, 4);
+	assert.equal(render(ctx, 40).length, 4);
 });
 
 // ─── C. focus ────────────────────────────────────────────────────────────────
@@ -369,24 +364,23 @@ test("opts.focus unfocused dims the whole line; focused never dims", { skip: noH
 	const h = createHarness(t);
 	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "red" }));
 	const ctx = makeCtx(h);
-	const footer = makeFooter();
 
-	const unfocused = render(ctx, footer, 30, { focus: "unfocused" });
+	const unfocused = render(ctx, 30, { focus: "unfocused" });
 	assert.equal(unfocused.length, 2);
 	assert.equal(unfocused[0], fg(RGB.red, "PROBE"));
 	assert.ok(!unfocused[0]!.includes(RGB.blue), "module color leaked through the dim");
 	assert.ok(!unfocused[1]!.includes(RGB.magenta), "focus map color leaked through the dim");
 	assert.ok(unfocused[1]!.includes(`\x1b[38;2;${RGB.red}m*\x1b[0m`), unfocused[1]);
 
-	const focused = render(ctx, footer, 30, { focus: "focused" });
+	const focused = render(ctx, 30, { focus: "focused" });
 	assert.equal(focused[0], fg(RGB.blue, "PROBE"));
 	assert.ok(focused[1]!.includes(`\x1b[38;2;${RGB.green}m*\x1b[0m`), focused[1]);
 	assert.ok(!focused[0]!.includes(RGB.red));
 
 	// no forceColor leak between consecutive calls
-	const again = render(ctx, footer, 30, { focus: "focused" });
+	const again = render(ctx, 30, { focus: "focused" });
 	assert.deepEqual(again, focused);
-	const back = render(ctx, footer, 30, { focus: "unfocused" });
+	const back = render(ctx, 30, { focus: "unfocused" });
 	assert.deepEqual(back, unfocused);
 });
 
@@ -395,32 +389,31 @@ test("setRenderFocus drives the default focus; explicit opts.focus wins over it 
 	const h = createHarness(t);
 	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "red" }));
 	const ctx = makeCtx(h);
-	const footer = makeFooter();
 
 	assert.equal(mod.isRenderFocused(), true);
 	mod.setRenderFocus(false);
 	assert.equal(mod.isRenderFocused(), false);
-	const auto = render(ctx, footer, 30);
+	const auto = render(ctx, 30);
 	assert.deepEqual(auto, [fg(RGB.red, "PROBE"), `${fg(RGB.red, "PROBE")} ${fg(RGB.red, "*")}`]);
 
 	// explicit "focused" overrides the unfocused state
-	const explicitFocused = render(ctx, footer, 30, { focus: "focused" });
+	const explicitFocused = render(ctx, 30, { focus: "focused" });
 	assert.equal(explicitFocused[0], fg(RGB.blue, "PROBE"));
 
 	mod.setRenderFocus(true);
-	const refocused = render(ctx, footer, 30);
+	const refocused = render(ctx, 30);
 	assert.equal(refocused[0], fg(RGB.blue, "PROBE"));
 	assert.ok(refocused[1]!.includes(`\x1b[38;2;${RGB.green}m*\x1b[0m`));
 	// explicit "unfocused" overrides the focused state and does not leak
-	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg(RGB.red, "PROBE"));
-	assert.equal(render(ctx, footer, 30)[0], fg(RGB.blue, "PROBE"));
+	assert.equal(render(ctx, 30, { focus: "unfocused" })[0], fg(RGB.red, "PROBE"));
+	assert.equal(render(ctx, 30)[0], fg(RGB.blue, "PROBE"));
 
 	// explicit opts.focus ignores focus.enabled
 	h.writeRender("agent", focusConfig({ enabled: false, dimUnfocused: true, unfocusedColor: "red" }));
-	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg(RGB.red, "PROBE"));
+	assert.equal(render(ctx, 30, { focus: "unfocused" })[0], fg(RGB.red, "PROBE"));
 	// ... while the default is always focused when focus.enabled is false
 	mod.setRenderFocus(false);
-	assert.equal(render(ctx, footer, 30)[0], fg(RGB.blue, "PROBE"));
+	assert.equal(render(ctx, 30)[0], fg(RGB.blue, "PROBE"));
 });
 
 test("focus.dimUnfocused false keeps module colors but the focus source reads unfocused", { skip: noHooks }, (t) => {
@@ -443,15 +436,14 @@ test("focus.dimUnfocused false keeps module colors but the focus source reads un
 		focus: { enabled: true, dimUnfocused: false, unfocusedColor: "red" },
 	});
 	const ctx = makeCtx(h);
-	const footer = makeFooter();
 	mod.setRenderFocus(false);
-	const lines = render(ctx, footer, 40);
+	const lines = render(ctx, 40);
 	assert.equal(lines[0], fg(RGB.blue, "PROBE"));
 	assert.ok(!lines[0]!.includes(RGB.red), "dim color applied despite dimUnfocused:false");
 	assert.equal(lines[1], `${fg(RGB.magenta, "*")} ${fg(RGB.magenta, "unfocused")}`);
 
 	mod.setRenderFocus(true);
-	const focusedLines = render(ctx, footer, 40);
+	const focusedLines = render(ctx, 40);
 	assert.equal(focusedLines[1], `${fg(RGB.green, "*")} ${fg(RGB.green, "focused")}`);
 });
 
@@ -459,22 +451,21 @@ test("focus.unfocusedColor accepts palette names and raw R;G;B", { skip: noHooks
 	const mod = getRenderModule();
 	const h = createHarness(t);
 	const ctx = makeCtx(h);
-	const footer = makeFooter();
 
 	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "comment" }));
-	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg(RGB.comment, "PROBE"));
+	assert.equal(render(ctx, 30, { focus: "unfocused" })[0], fg(RGB.comment, "PROBE"));
 
 	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "1;2;3" }));
-	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg("1;2;3", "PROBE"));
+	assert.equal(render(ctx, 30, { focus: "unfocused" })[0], fg("1;2;3", "PROBE"));
 
 	// unknown palette name falls back to the default fg
 	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: true, unfocusedColor: "nosuch" }));
-	assert.equal(render(ctx, footer, 30, { focus: "unfocused" })[0], fg(RGB.fg, "PROBE"));
+	assert.equal(render(ctx, 30, { focus: "unfocused" })[0], fg(RGB.fg, "PROBE"));
 
 	// focus.enabled without dim keeps the focus source readable
 	mod.setRenderFocus(false);
 	h.writeRender("agent", focusConfig({ enabled: true, dimUnfocused: false, unfocusedColor: "comment" }));
-	assert.equal(render(ctx, footer, 30)[0], fg(RGB.blue, "PROBE"));
+	assert.equal(render(ctx, 30)[0], fg(RGB.blue, "PROBE"));
 });
 
 // ─── D. built-in state source ────────────────────────────────────────────────
@@ -496,10 +487,9 @@ test("state source reads the built-in render state, not ext-status pi-status", {
 	const h = createHarness(t);
 	h.writeRender("agent", STATE_CONFIG);
 	const ctx = makeCtx(h);
-	const footer = makeFooter();
 
 	assert.equal(mod.getRenderState(), "idle");
-	let lines = render(ctx, footer, 60);
+	let lines = render(ctx, 60);
 	assert.deepEqual(lines, [
 		fg(RGB.yellow, "idle"),
 		fg(RGB.comment, "I"),
@@ -508,7 +498,7 @@ test("state source reads the built-in render state, not ext-status pi-status", {
 
 	// setRenderState is reflected verbatim (valueMap + color.map keyed on the raw state)
 	mod.setRenderState("gen");
-	lines = render(ctx, footer, 60);
+	lines = render(ctx, 60);
 	assert.deepEqual(lines, [
 		fg(RGB.yellow, "gen"),
 		fg(RGB.cyan, "BUSY"), // color.map["gen"] wins over color.map["BUSY"]
@@ -516,7 +506,7 @@ test("state source reads the built-in render state, not ext-status pi-status", {
 	]);
 
 	mod.setRenderState("done");
-	lines = render(ctx, footer, 60);
+	lines = render(ctx, 60);
 	assert.deepEqual(lines, [
 		fg(RGB.yellow, "done"),
 		fg(RGB.comment, "D"),
@@ -525,14 +515,14 @@ test("state source reads the built-in render state, not ext-status pi-status", {
 
 	// an ext-status entry named "pi-status" is read verbatim from the map and
 	// has no effect on the built-in state source
-	lines = render(ctx, withStatuses({ "pi-status": "done" }), 60);
+	lines = (() => { withStatuses({ "pi-status": "done" }); return render(ctx, 60); })();
 	assert.deepEqual(lines, [
 		fg(RGB.yellow, "done"),
 		fg(RGB.comment, "D"),
 		`${fg(RGB.blue, "done")} ${fg(RGB.yellow, "done")}`,
 	]);
 	mod.setRenderState("idle");
-	lines = render(ctx, withStatuses({ "pi-status": "gen" }), 60);
+	lines = (() => { withStatuses({ "pi-status": "gen" }); return render(ctx, 60); })();
 	assert.deepEqual(lines, [
 		fg(RGB.yellow, "idle"),
 		fg(RGB.comment, "I"),
@@ -560,18 +550,18 @@ test("session.cwd folds HOME and truncate:'start' keeps the tail", { skip: noHoo
 	const h = createHarness(t);
 	process.env.HOME = h.home;
 	const mods = { cwdMod: { source: "session.cwd", color: "fg" } };
-	assert.equal(stripAnsi(renderSources(h, makeCtx(h, { sessionCwd: h.home }), mods, makeFooter())[0]!), "~");
+	assert.equal(stripAnsi(renderSources(h, makeCtx(h, { sessionCwd: h.home }), mods)[0]!), "~");
 	assert.equal(
-		stripAnsi(renderSources(h, makeCtx(h, { sessionCwd: join(h.home, "work") }), mods, makeFooter())[0]!),
+		stripAnsi(renderSources(h, makeCtx(h, { sessionCwd: join(h.home, "work") }), mods)[0]!),
 		`~${sep}work`,
 	);
 	assert.equal(
-		stripAnsi(renderSources(h, makeCtx(h, { sessionCwd: "/srv/apps/demo" }), mods, makeFooter())[0]!),
+		stripAnsi(renderSources(h, makeCtx(h, { sessionCwd: "/srv/apps/demo" }), mods)[0]!),
 		"/srv/apps/demo",
 	);
 
 	const startMods = { cwdMod: { source: "session.cwd", color: "blue", truncate: "start", priority: 100 } };
-	const lines = renderSources(h, makeCtx(h, { sessionCwd: "/srv/apps/pi-status/demo" }), startMods, makeFooter(), 10);
+	const lines = renderSources(h, makeCtx(h, { sessionCwd: "/srv/apps/pi-status/demo" }), startMods, 10);
 	assert.equal(stripAnsi(lines[0]!), "… tus/demo");
 	assert.equal(visibleWidth(lines[0]!), 10);
 	assert.ok(lines[0]!.includes(`\x1b[38;2;${RGB.blue}m`), "start truncation lost the module color");
@@ -586,7 +576,7 @@ test("session.name, footer.branch and model.id sources", { skip: noHooks }, (t) 
 	};
 	const ctx = makeCtx(h, { sessionName: "my-session", model: { id: "claude-x", contextWindow: 1000 } });
 	writeBranch(h, "feature/x");
-	const lines = renderSources(h, ctx, mods, makeFooter());
+	const lines = renderSources(h, ctx, mods);
 	assert.equal(stripAnsi(lines[0]!), "my-session");
 	assert.equal(stripAnsi(lines[1]!), "feature/x");
 	assert.equal(stripAnsi(lines[2]!), "claude-x");
@@ -594,11 +584,11 @@ test("session.name, footer.branch and model.id sources", { skip: noHooks }, (t) 
 
 	// outside a git repo there is no branch to read; nothing throws
 	h.writeRender("agent", { lines: [{ full: ["br"] }], modules: mods });
-	assert.deepEqual(render(makeCtx(h, { sessionCwd: h.home }), undefined, 40), [""]);
+	assert.deepEqual(render(makeCtx(h, { sessionCwd: h.home }), 40), [""]);
 
 	// null session name and null model id drop
 	const empty = makeCtx(h, { sessionName: null, model: null });
-	const emptyLines = renderSources(h, empty, mods, makeFooter());
+	const emptyLines = renderSources(h, empty, mods);
 	assert.equal(emptyLines[0], "");
 	assert.equal(stripAnsi(emptyLines[2]!), "");
 });
@@ -610,7 +600,7 @@ test("thinking source uses the last thinking_level_change level", { skip: noHook
 		makeCtx(h, {
 			branch: [...extra, ...values.map((thinkingLevel) => ({ type: "thinking_level_change", thinkingLevel }))],
 		});
-	const at = (ctx: FakeCtx) => stripAnsi(renderSources(h, ctx, mods, makeFooter())[0]!);
+	const at = (ctx: FakeCtx) => stripAnsi(renderSources(h, ctx, mods)[0]!);
 
 	assert.equal(at(levels(["high", "low"])), "low");
 	assert.equal(at(levels(["off"])), "off");
@@ -631,7 +621,7 @@ test("thinking source uses the last thinking_level_change level", { skip: noHook
 		throw new Error("branch boom");
 	};
 	assert.equal(at(throwing), "med");
-	assert.equal(renderSources(h, throwing, mods, makeFooter())[0], fg(RGB.magenta, "med"));
+	assert.equal(renderSources(h, throwing, mods)[0], fg(RGB.magenta, "med"));
 });
 
 test("usage sources sum assistant messages and compute the cache hit rate", { skip: noHooks }, (t) => {
@@ -663,7 +653,7 @@ test("usage sources sum assistant messages and compute the cache hit rate", { sk
 		},
 		{ type: "session_info", message: { role: "assistant", usage: { input: 777 } } },
 	];
-	const lines = renderSources(h, makeCtx(h, { branch }), mods, makeFooter());
+	const lines = renderSources(h, makeCtx(h, { branch }), mods);
 	assert.equal(stripAnsi(lines[0]!), "150");
 	assert.equal(stripAnsi(lines[1]!), "75");
 	assert.equal(stripAnsi(lines[2]!), "200");
@@ -682,7 +672,6 @@ test("usage sources sum assistant messages and compute the cache hit rate", { sk
 			chDropped: { source: "usage.ch", format: "pct" },
 			in: { source: "usage.input", format: "tok" },
 		},
-		makeFooter(),
 	);
 	assert.equal(stripAnsi(empty[0]!), "0%");
 	assert.equal(empty[1], "");
@@ -700,7 +689,6 @@ test("usage sources sum assistant messages and compute the cache hit rate", { sk
 			in: { source: "usage.input", format: "tok" },
 			ch: { source: "usage.ch", format: "pct", nullText: "n/a" },
 		},
-		makeFooter(),
 	);
 	assert.equal(stripAnsi(thrown[0]!), "0");
 	assert.equal(stripAnsi(thrown[1]!), "n/a");
@@ -725,12 +713,12 @@ test("ctx sources render percent, tokens, window, nums and the bar", { skip: noH
 	const ctxAt = (percent: number) =>
 		makeCtx(h, { contextUsage: { tokens: Math.round(percent * 10), contextWindow: 1000, percent } });
 
-	assert.equal(renderSources(h, ctxAt(49), mods, makeFooter())[0], fg(RGB.green, "49%"));
-	assert.equal(renderSources(h, ctxAt(50), mods, makeFooter())[0], fg(RGB.yellow, "50%"));
-	assert.equal(renderSources(h, ctxAt(79), mods, makeFooter())[0], fg(RGB.yellow, "79%"));
-	assert.equal(renderSources(h, ctxAt(80), mods, makeFooter())[0], fg(RGB.red, "80%"));
+	assert.equal(renderSources(h, ctxAt(49), mods)[0], fg(RGB.green, "49%"));
+	assert.equal(renderSources(h, ctxAt(50), mods)[0], fg(RGB.yellow, "50%"));
+	assert.equal(renderSources(h, ctxAt(79), mods)[0], fg(RGB.yellow, "79%"));
+	assert.equal(renderSources(h, ctxAt(80), mods)[0], fg(RGB.red, "80%"));
 
-	const half = renderSources(h, ctxAt(50), mods, makeFooter());
+	const half = renderSources(h, ctxAt(50), mods);
 	assert.equal(stripAnsi(half[1]!), "500");
 	assert.equal(stripAnsi(half[2]!), "1.0k");
 	assert.equal(stripAnsi(half[3]!), "500/1.0k");
@@ -749,7 +737,6 @@ test("ctx sources render percent, tokens, window, nums and the bar", { skip: noH
 			nums: { source: "ctx.nums", color: "fgDark" },
 			bar: { source: "ctx.bar", cells: 8, color: thresholds },
 		},
-		makeFooter(),
 	);
 	assert.equal(stripAnsi(nullLines[0]!), "?");
 	assert.equal(nullLines[1], "");
@@ -777,7 +764,7 @@ test("estimated context falls back to buildSessionContext/estimateTokens after c
 		nums: { source: "ctx.nums", color: "fgDark" },
 		bar: { source: "ctx.bar", cells: 8, color: "green" },
 	};
-	const est = renderSources(h, ctx, mods, makeFooter());
+	const est = renderSources(h, ctx, mods);
 	assert.equal(stripAnsi(est[0]!), "≈20%");
 	assert.equal(est[0], fg(RGB.yellow, "≈20%"), "estimateColor replaces color");
 	assert.equal(stripAnsi(est[1]!), "≈200");
@@ -791,7 +778,6 @@ test("estimated context falls back to buildSessionContext/estimateTokens after c
 		h,
 		ctx,
 		{ pct: { source: "ctx.percent", format: "pct", color: "green", estimateMarker: "" } },
-		makeFooter(),
 	);
 	assert.equal(stripAnsi(unmarked[0]!), "20%");
 	assert.equal(unmarked[0], fg(RGB.green, "20%"));
@@ -806,7 +792,6 @@ test("estimated context falls back to buildSessionContext/estimateTokens after c
 			pct: { source: "ctx.percent", format: "pct", nullText: "?" },
 			tokens: { source: "ctx.tokens", format: "tok", nullText: "-" },
 		},
-		makeFooter(),
 	);
 	assert.equal(stripAnsi(unknown[0]!), "?");
 	assert.equal(stripAnsi(unknown[1]!), "-");
@@ -822,7 +807,6 @@ test("estimated context falls back to buildSessionContext/estimateTokens after c
 			pct: { source: "ctx.percent", format: "pct", nullText: "?" },
 			tokens: { source: "ctx.tokens", format: "tok", nullText: "-" },
 		},
-		makeFooter(),
 	);
 	assert.equal(stripAnsi(thrown[0]!), "?");
 	assert.equal(stripAnsi(thrown[1]!), "-");
@@ -833,7 +817,6 @@ test("estimated context falls back to buildSessionContext/estimateTokens after c
 		h,
 		makeCtx(h, { contextUsage: { tokens: 400, contextWindow: 1000, percent: 40 } }),
 		{ pct: { source: "ctx.percent", format: "pct", color: "green", estimateColor: "yellow" } },
-		makeFooter(),
 	);
 	assert.equal(real[0], fg(RGB.green, "40%"));
 });
@@ -854,7 +837,7 @@ test("ttft/tps/prefill/decode sources reflect the timing state", { skip: noHooks
 	const ctx = makeCtx(h);
 
 	// nothing measured yet -> every timing source drops
-	const before = renderSources(h, ctx, mods, makeFooter());
+	const before = renderSources(h, ctx, mods);
 	assert.deepEqual(before, ["", "", "", "", "", ""]);
 
 	now = 1000;
@@ -865,7 +848,7 @@ test("ttft/tps/prefill/decode sources reflect the timing state", { skip: noHooks
 	now = 6000;
 	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 300 } } });
 
-	const after = renderSources(h, ctx, mods, makeFooter());
+	const after = renderSources(h, ctx, mods);
 	assert.equal(stripAnsi(after[0]!), "2.0s");
 	assert.equal(after[0], fg(RGB.green, "2.0s"));
 	assert.equal(stripAnsi(after[1]!), "2.0s");
@@ -887,7 +870,7 @@ test("literal, ext-status, unknown sources, undefined modules and nullText", { s
 		nullDropped: { source: "ext-status", key: "nope" },
 	};
 	const ctx = makeCtx(h);
-	const lines = renderSources(h, ctx, mods, withStatuses({ "service-tier": "priority" }));
+	const lines = (() => { withStatuses({ "service-tier": "priority" }); return renderSources(h, ctx, mods); })();
 	assert.equal(lines[0], fg(RGB.green, "L"));
 	assert.equal(lines[1], "");
 	assert.equal(lines[2], "");
@@ -901,7 +884,7 @@ test("literal, ext-status, unknown sources, undefined modules and nullText", { s
 		lines: [{ full: ["ghost"] }, { full: ["litText", "ghost"] }],
 		modules: { litText: { source: "literal", text: "L" } },
 	});
-	const ghostLines = render(ctx, makeFooter(), 40);
+	const ghostLines = render(ctx, 40);
 	assert.equal(ghostLines[0], "");
 	assert.equal(stripAnsi(ghostLines[1]!), "L");
 
@@ -910,7 +893,7 @@ test("literal, ext-status, unknown sources, undefined modules and nullText", { s
 		lines: [{ full: ["litText", "litText"] }],
 		modules: { litText: { source: "literal", text: "L" } },
 	});
-	assert.equal(stripAnsi(render(ctx, makeFooter(), 40)[0]!), "L L");
+	assert.equal(stripAnsi(render(ctx, 40)[0]!), "L L");
 });
 
 // ─── F. formatting ───────────────────────────────────────────────────────────
@@ -944,7 +927,7 @@ test("formatValue covers tok, pct, sec0, sec1, hms, tps1, dollars3, int, raw and
 	for (const [index, [text, extra]] of cases.entries()) {
 		mods[`f${index}`] = { source: "literal", text, ...extra };
 	}
-	const lines = renderSources(h, makeCtx(h), mods, makeFooter());
+	const lines = renderSources(h, makeCtx(h), mods);
 	for (const [index, [text, extra, expected]] of cases.entries()) {
 		assert.equal(
 			stripAnsi(lines[index]!),
@@ -971,7 +954,6 @@ test("glyph/prefix/suffix order, valueMap display and color.map keyed on the raw
 			nullDropped: { source: "session.name", nullText: "" },
 			nullShown: { source: "session.name", nullText: "-" },
 		},
-		makeFooter(),
 	);
 	assert.equal(stripAnsi(lines[0]!), "G [X]");
 	assert.equal(lines[0], `${fg(RGB.green, "G")} ${fg(RGB.green, "[X]")}`);
@@ -999,7 +981,7 @@ test("valueMap entries may be arrays of frames animated from the render clock", 
 	assert.equal(mod.VALUE_MAP_FRAME_MS, 100);
 	const frame = (at: number): string => {
 		now = at;
-		const lines = renderSources(h, ctx, modules, makeFooter());
+		const lines = renderSources(h, ctx, modules);
 		return `${stripAnsi(lines[0]!).trimEnd()} ${stripAnsi(lines[1]!).trimEnd()}`;
 	};
 	assert.equal(frame(0), "A S");
@@ -1010,7 +992,7 @@ test("valueMap entries may be arrays of frames animated from the render clock", 
 	assert.equal(frame(Number.NaN), "A S");
 	// color mapping still keys on the raw value, not the animated frame
 	now = 100;
-	const colored = renderSources(h, ctx, modules, makeFooter());
+	const colored = renderSources(h, ctx, modules);
 	assert.ok(colored[0]!.startsWith(fg(RGB.cyan, "B")), colored[0]);
 	assert.ok(stripAnsi(colored[1]!).trimEnd() === "S");
 });
@@ -1075,18 +1057,16 @@ test("the frame ticker runs only while an animated valueMap entry is on screen",
 		h,
 		ctx,
 		{ spinner: { source: "literal", text: "gen", valueMap: { gen: ["A", "B"] } } },
-		makeFooter(),
 	);
 	assert.equal(mod.isValueMapAnimationActive(), true);
 	// a render that only maps to a plain string stops the ticker again
-	renderSources(h, ctx, { still: { source: "literal", text: "gen", valueMap: { gen: "S" } } }, makeFooter());
+	renderSources(h, ctx, { still: { source: "literal", text: "gen", valueMap: { gen: "S" } } });
 	assert.equal(mod.isValueMapAnimationActive(), false);
 	// an array entry that is not selected by the raw value does not animate
 	renderSources(
 		h,
 		ctx,
 		{ spinner: { source: "literal", text: "idle", valueMap: { gen: ["A", "B"], idle: "I" } } },
-		makeFooter(),
 	);
 	assert.equal(mod.isValueMapAnimationActive(), false);
 });
@@ -1102,7 +1082,6 @@ test("palette names, raw RGB, unknown palette names and the ANSI escape form", {
 			unknownColor: { source: "literal", text: "U", color: "nosuchcolor" },
 			noColor: { source: "literal", text: "N" },
 		},
-		makeFooter(),
 	);
 	assert.equal(lines[0], "\x1b[38;2;125;207;255mC\x1b[0m");
 	assert.equal(lines[1], "\x1b[38;2;200;100;50mR\x1b[0m");
@@ -1140,14 +1119,14 @@ test("threshold colors support gte/gt/lte/lt and default, only for numeric raw v
 			color: { thresholds: [{ op: "gte" as const, n: 100, color: "red" }], default: "comment" },
 		},
 	};
-	const at50 = renderSources(h, ctxAt(50), mods, makeFooter());
+	const at50 = renderSources(h, ctxAt(50), mods);
 	assert.equal(at50[0], fg(RGB.green, "50"));
 	assert.equal(at50[1], fg(RGB.green, "50"));
 	assert.equal(at50[2], fg(RGB.comment, "50"));
-	const at49 = renderSources(h, ctxAt(49), mods, makeFooter());
+	const at49 = renderSources(h, ctxAt(49), mods);
 	assert.equal(at49[0], fg(RGB.green, "49"));
 	assert.equal(at49[1], fg(RGB.red, "49"));
-	const at51 = renderSources(h, ctxAt(51), mods, makeFooter());
+	const at51 = renderSources(h, ctxAt(51), mods);
 	assert.equal(at51[0], fg(RGB.red, "51"));
 	assert.equal(at51[1], fg(RGB.green, "51"));
 
@@ -1159,7 +1138,7 @@ test("threshold colors support gte/gt/lte/lt and default, only for numeric raw v
 			color: { thresholds: [{ op: "gte" as const, n: 0, color: "red" }], default: "comment" },
 		},
 	};
-	assert.equal(renderSources(h, makeCtx(h), strMods, makeFooter())[0], fg(RGB.comment, "50"));
+	assert.equal(renderSources(h, makeCtx(h), strMods)[0], fg(RGB.comment, "50"));
 });
 
 // ─── G. layout ───────────────────────────────────────────────────────────────
@@ -1175,7 +1154,7 @@ test("priority dropping drops low priorities first and clips pri >= 90 items", {
 			c: lit("CCCC", { priority: 40 }),
 		},
 	});
-	assert.equal(stripAnsi(render(ctx, makeFooter(), 10)[0]!), "AAAA BBBB");
+	assert.equal(stripAnsi(render(ctx, 10)[0]!), "AAAA BBBB");
 
 	h.writeRender("agent", {
 		lines: [{ full: ["a", "b"] }],
@@ -1184,7 +1163,7 @@ test("priority dropping drops low priorities first and clips pri >= 90 items", {
 			b: lit("BBBBBB", { priority: 90 }),
 		},
 	});
-	const clipped = render(ctx, makeFooter(), 10)[0]!;
+	const clipped = render(ctx, 10)[0]!;
 	assert.equal(stripAnsi(clipped), "AAAAAA BB…");
 	assert.equal(visibleWidth(clipped), 10);
 });
@@ -1199,7 +1178,7 @@ test("truncate:'end' keeps the module and ellipsizes it instead of dropping", { 
 			other: lit("ZZZ", { priority: 20 }),
 		},
 	});
-	const line = render(ctx, makeFooter(), 6)[0]!;
+	const line = render(ctx, 6)[0]!;
 	assert.equal(stripAnsi(line), "ABCDE…");
 	assert.equal(visibleWidth(line), 6);
 
@@ -1208,7 +1187,7 @@ test("truncate:'end' keeps the module and ellipsizes it instead of dropping", { 
 		lines: [{ full: ["p"] }],
 		modules: { p: lit("/very/long/path/project", { priority: 100, truncate: "start", color: "blue" }) },
 	});
-	const startLine = render(ctx, makeFooter(), 12)[0]!;
+	const startLine = render(ctx, 12)[0]!;
 	assert.equal(stripAnsi(startLine), "… th/project");
 	assert.equal(visibleWidth(startLine), 12);
 });
@@ -1228,7 +1207,7 @@ test("groups, groupSep and per-line sep/sepLeft/sepRight", { skip: noHooks }, (t
 			c: lit("C", { group: 1 }),
 		},
 	});
-	const grouped = render(ctx, makeFooter(), 60);
+	const grouped = render(ctx, 60);
 	assert.equal(stripAnsi(grouped[0]!), "A │ B C");
 	assert.equal(stripAnsi(grouped[1]!), "A │ B  C", "full lines use line.sep only");
 
@@ -1240,7 +1219,7 @@ test("groups, groupSep and per-line sep/sepLeft/sepRight", { skip: noHooks }, (t
 		],
 		modules: { a: lit("A"), b: lit("B", { group: 1 }), c: lit("C") },
 	});
-	const sepLines = render(ctx, makeFooter(), 20);
+	const sepLines = render(ctx, 20);
 	assert.equal(stripAnsi(sepLines[0]!), "A | B");
 	assert.equal(stripAnsi(sepLines[1]!), `A_C${" ".repeat(16)}B`);
 	assert.equal(stripAnsi(sepLines[2]!), `A${" ".repeat(18)}B`);
@@ -1249,23 +1228,22 @@ test("groups, groupSep and per-line sep/sepLeft/sepRight", { skip: noHooks }, (t
 test("split lines pad to exactly width; tiny widths never throw and never exceed width", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
 	const ctx = makeCtx(h);
-	const footer = makeFooter();
 
 	// default 4-line config: split lines pad to the full width
-	const wide = render(ctx, footer, 60);
+	const wide = render(ctx, 60);
 	assert.equal(wide.length, 4);
 	assert.equal(visibleWidth(wide[0]!), 60);
 	assert.equal(visibleWidth(wide[1]!), 60);
 	assert.equal(visibleWidth(wide[2]!), 60);
 
 	// width 0 -> nothing over-wide
-	const zero = render(ctx, footer, 0);
+	const zero = render(ctx, 0);
 	assert.equal(zero.length, 4);
 	for (const line of zero) assert.equal(line, "", JSON.stringify(line));
 
 	// tiny widths never throw and never exceed the width
 	for (const width of [1, 2, 3, 5, 8, 12, 19]) {
-		const lines = render(ctx, footer, width);
+		const lines = render(ctx, width);
 		assert.equal(lines.length, 4);
 		for (const line of lines) {
 			assert.ok(
@@ -1281,7 +1259,7 @@ test("split lines pad to exactly width; tiny widths never throw and never exceed
 		modules: { l: lit("AAAAAAAAAA", { priority: 100 }), r: lit("BBBBBBBBBB", { priority: 100 }) },
 	});
 	for (const width of [0, 1, 5, 9, 10, 21]) {
-		const line = render(ctx, footer, width)[0]!;
+		const line = render(ctx, width)[0]!;
 		assert.ok(
 			visibleWidth(line) <= width,
 			`width ${width}: got ${visibleWidth(line)} from ${JSON.stringify(stripAnsi(line))}`,
@@ -1298,13 +1276,12 @@ test("error path returns one blank padded line and the next render recovers", { 
 		focus: { enabled: true, dimUnfocused: true, unfocusedColor: "red" },
 	});
 	const ctx = makeCtx(h, { trusted: true });
-	const footer = makeFooter();
-	assert.equal(render(ctx, footer, 30)[0], fg(RGB.blue, "A"));
+	assert.equal(render(ctx, 30)[0], fg(RGB.blue, "A"));
 
 	// getContextUsage throwing
 	const badUsage = { ...ctx, getContextUsage: () => { throw new Error("usage boom"); } };
-	assert.deepEqual(render(badUsage, footer, 30), [" ".repeat(30)]);
-	assert.deepEqual(render(badUsage, footer, 30, { focus: "unfocused" }), [" ".repeat(30)]);
+	assert.deepEqual(render(badUsage, 30), [" ".repeat(30)]);
+	assert.deepEqual(render(badUsage, 30, { focus: "unfocused" }), [" ".repeat(30)]);
 
 	// ctx.cwd getter throwing (config load failure on a trusted project)
 	const badCwd = { ...ctx } as FakeCtx;
@@ -1314,12 +1291,12 @@ test("error path returns one blank padded line and the next render recovers", { 
 			throw new Error("cwd boom");
 		},
 	});
-	assert.deepEqual(render(badCwd, footer, 30), [" ".repeat(30)]);
+	assert.deepEqual(render(badCwd, 30), [" ".repeat(30)]);
 
 	// non-array lines and null line entries
-	assert.deepEqual(render(ctx, footer, 30, { lines: "x" as unknown as [] }), [" ".repeat(30)]);
+	assert.deepEqual(render(ctx, 30, { lines: "x" as unknown as [] }), [" ".repeat(30)]);
 	h.writeRender("agent", { lines: [null as unknown as { full: string[] }] });
-	assert.deepEqual(render(ctx, footer, 30), [" ".repeat(30)]);
+	assert.deepEqual(render(ctx, 30), [" ".repeat(30)]);
 
 	// recovery: no stale forceColor from the failed unfocused renders
 	h.writeRender("agent", {
@@ -1328,7 +1305,7 @@ test("error path returns one blank padded line and the next render recovers", { 
 		focus: { enabled: true, dimUnfocused: true, unfocusedColor: "red" },
 	});
 	mod.setRenderFocus(true);
-	const recovered = render(ctx, footer, 30);
+	const recovered = render(ctx, 30);
 	assert.equal(recovered[0], fg(RGB.blue, "A"));
 
 	// session source failures are swallowed per module, never fatal
@@ -1344,11 +1321,11 @@ test("error path returns one blank padded line and the next render recovers", { 
 			getBranch: () => [],
 		},
 	};
-	const badSessionLines = render(badSession, footer, 30);
+	const badSessionLines = render(badSession, 30);
 	assert.equal(badSessionLines[0], "");
 	assert.equal(badSessionLines[1], fg(RGB.blue, "A"));
 	const noManager = { ...ctx, sessionManager: undefined };
-	const noManagerLines = render(noManager, footer, 30);
+	const noManagerLines = render(noManager, 30);
 	assert.equal(noManagerLines[0], "");
 	assert.equal(noManagerLines[1], fg(RGB.blue, "A"));
 });
@@ -1532,14 +1509,14 @@ test("task elapsed/elapsedTotal accumulate across turns; breakdown only shows wh
 	};
 
 	// nothing yet: elapsed is unknown (dropped), elapsedTotal is 0s without a breakdown
-	let lines = renderSources(h, ctx, mods, makeFooter());
+	let lines = renderSources(h, ctx, mods);
 	assert.equal(lines[0], "");
 	assert.equal(lines[1], fg(RGB.yellow, "0s"));
 
 	now = 0;
 	mod.beginTurn();
 	now = 5000;
-	lines = renderSources(h, ctx, mods, makeFooter());
+	lines = renderSources(h, ctx, mods);
 	assert.equal(lines[0], fg(RGB.yellow, "5s"));
 	assert.equal(lines[1], fg(RGB.yellow, "5s"));
 
@@ -1551,7 +1528,7 @@ test("task elapsed/elapsedTotal accumulate across turns; breakdown only shows wh
 	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
 	now = 10000;
 	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 300 } } });
-	lines = renderSources(h, ctx, mods, makeFooter());
+	lines = renderSources(h, ctx, mods);
 	assert.equal(stripAnsi(lines[0]!), "10s");
 	assert.equal(stripAnsi(lines[1]!), "10s(2s/3s)");
 	assert.ok(
@@ -1562,14 +1539,14 @@ test("task elapsed/elapsedTotal accumulate across turns; breakdown only shows wh
 	// finishTurn freezes elapsed and folds it into the session total
 	mod.finishTurn();
 	now = 25000;
-	lines = renderSources(h, ctx, mods, makeFooter());
+	lines = renderSources(h, ctx, mods);
 	assert.equal(stripAnsi(lines[0]!), "10s");
 	assert.equal(stripAnsi(lines[1]!), "10s(2s/3s)");
 
 	// second turn accumulates
 	mod.beginTurn();
 	now = 27000;
-	lines = renderSources(h, ctx, mods, makeFooter());
+	lines = renderSources(h, ctx, mods);
 	assert.equal(stripAnsi(lines[0]!), "2s");
 	assert.equal(stripAnsi(lines[1]!), "12s(2s/3s)");
 	mod.finishTurn();
@@ -1594,7 +1571,7 @@ test("task.breakdown renders as its own item and is dropped before elapsed on ov
 	mod.beginTurn();
 	now = 5000;
 	// not measured yet: task.breakdown is null and drops out of the line
-	let lines = render(ctx, makeFooter(), 80);
+	let lines = render(ctx, 80);
 	assert.equal(stripAnsi(lines[0]!).trimEnd(), "5s");
 
 	// a measured message fills the breakdown parens
@@ -1604,12 +1581,12 @@ test("task.breakdown renders as its own item and is dropped before elapsed on ov
 	mod.noteMessageUpdate({ assistantMessageEvent: { type: "text_delta" } });
 	now = 10000;
 	mod.noteMessageEnd({ message: { role: "assistant", usage: { output: 300 } } });
-	lines = render(ctx, makeFooter(), 80);
+	lines = render(ctx, 80);
 	assert.equal(stripAnsi(lines[0]!).trimEnd(), "10s(2s/3s)");
 	assert.ok(lines[0]!.includes(`\x1b[38;2;${RGB.comment}m(2s/3s)\x1b[0m`), "breakdown color not applied");
 
 	// overflow: the low-priority breakdown drops while elapsed survives
-	lines = render(ctx, makeFooter(), 4);
+	lines = render(ctx, 4);
 	assert.equal(stripAnsi(lines[0]!), "10s");
 
 	// the inline `breakdown: true` flag on elapsedTotal still works
