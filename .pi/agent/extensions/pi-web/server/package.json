@@ -1,0 +1,17 @@
+{
+  "name": "pi-web-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "pi-web daemon + CLI: local HTTP/SSE control plane for the pi coding agent (zero runtime dependencies)",
+  "type": "module",
+  "bin": {
+    "pi-web": "./bin/pi-web.js"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node bin/pi-web.js start",
+    "test": "node --test"
+  }
+}

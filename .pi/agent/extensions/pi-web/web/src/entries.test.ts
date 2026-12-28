@@ -1,0 +1,447 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  applyMessageEnd,
+  deriveTitle,
+  entriesToItems,
+  mergeConversationItem,
+  messageToItems,
+  summarizeUsage,
+  upsertConversationItem,
+} from "./entries.ts";
+import type { AssistantItem, CustomItem, CompactionItem, ToolItem, UserItem } from "./types.ts";
+
+function messageEntry(id: string, message: Record<string, unknown>, timestamp = "2024-12-03T14:00:01.000Z") {
+  return { type: "message", id, parentId: null, timestamp, message };
+}
+
+const userEntry = messageEntry("e-user", { role: "user", content: "Fix the bug", timestamp: 1733234401000 });
+const assistantEntry = messageEntry("e-assistant", {
+  role: "assistant",
+  content: [
+    { type: "thinking", thinking: "Let me look at the file" },
+    { type: "text", text: "Sure, reading `a.ts`." },
+    { type: "toolCall", id: "call_1", name: "read", arguments: { path: "a.ts" } },
+  ],
+  provider: "anthropic",
+  model: "claude-sonnet-4-5",
+  usage: { input: 100, output: 50, cacheRead: 20, cacheWrite: 0, totalTokens: 170, cost: { total: 0.0123 } },
+  stopReason: "toolUse",
+  timestamp: 1733234402000,
+});
+const toolResultEntry = messageEntry("e-result", {
+  role: "toolResult",
+  toolCallId: "call_1",
+  toolName: "read",
+  content: [{ type: "text", text: "file contents" }],
+  isError: false,
+  timestamp: 1733234403000,
+});
+const finalAssistantEntry = messageEntry("e-final", {
+  role: "assistant",
+  content: [{ type: "text", text: "Done" }],
+  provider: "anthropic",
+  model: "claude-sonnet-4-5",
+  usage: { input: 10, output: 5, totalTokens: 15, cost: { total: 0.001 } },
+  stopReason: "stop",
+  timestamp: 1733234404000,
+});
+
+test("entriesToItems: user, assistant blocks, tool call/result pairing, order", () => {
+  const entries = [
+    { type: "session", version: 3, id: "sess", timestamp: "2024-12-03T14:00:00.000Z", cwd: "/repo" },
+    messageEntry("e-system", { role: "system", content: "", timestamp: 1733234400000 }),
+    userEntry,
+    { type: "model_change", id: "e-model", parentId: "e-user", timestamp: "2024-12-03T14:00:01.500Z", provider: "openai", modelId: "gpt-4o" },
+    assistantEntry,
+    { type: "thinking_level_change", id: "e-think", parentId: "e-assistant", timestamp: "2024-12-03T14:00:02.500Z", thinkingLevel: "high" },
+    toolResultEntry,
+    finalAssistantEntry,
+  ];
+
+  const items = entriesToItems(entries);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["user", "assistant", "tool", "assistant"],
+  );
+
+  const user = items[0] as UserItem;
+  assert.equal(user.text, "Fix the bug");
+  assert.equal(user.timestamp, 1733234401000);
+  assert.deepEqual(user.images, []);
+  assert.ok(user.id.startsWith("user:"));
+
+  const assistant = items[1] as AssistantItem;
+  assert.deepEqual(assistant.blocks, [
+    { type: "thinking", thinking: "Let me look at the file" },
+    { type: "text", text: "Sure, reading `a.ts`." },
+  ]);
+  assert.deepEqual(assistant.model, { provider: "anthropic", model: "claude-sonnet-4-5" });
+  assert.deepEqual(assistant.usage, {
+    input: 100,
+    output: 50,
+    cacheRead: 20,
+    cacheWrite: 0,
+    totalTokens: 170,
+    costTotal: 0.0123,
+  });
+  assert.equal(assistant.stopReason, "toolUse");
+  assert.equal(assistant.errorMessage, null);
+
+  const tool = items[2] as ToolItem;
+  assert.equal(tool.id, "tool:call_1");
+  assert.equal(tool.toolCallId, "call_1");
+  assert.equal(tool.toolName, "read");
+  assert.deepEqual(tool.args, { path: "a.ts" });
+  assert.equal(tool.status, "ok");
+  assert.equal(tool.resultText, "file contents");
+  assert.equal(tool.isError, false);
+  assert.equal(tool.endedAt, 1733234403000);
+  assert.equal(tool.timestamp, 1733234402000);
+
+  const final = items[3] as AssistantItem;
+  assert.deepEqual(final.blocks, [{ type: "text", text: "Done" }]);
+  assert.equal(final.timestamp, 1733234404000);
+});
+
+test("entriesToItems: error tool results and orphan tool results", () => {
+  const failed = messageEntry("e-fail", {
+    role: "assistant",
+    content: [{ type: "toolCall", id: "call_2", name: "bash", arguments: { command: "false" } }],
+    timestamp: 2000,
+  });
+  const failedResult = messageEntry("e-fail-result", {
+    role: "toolResult",
+    toolCallId: "call_2",
+    toolName: "bash",
+    content: [{ type: "text", text: "boom" }],
+    isError: true,
+    timestamp: 2100,
+  });
+  const orphanResult = messageEntry("e-orphan", {
+    role: "toolResult",
+    toolCallId: "call_9",
+    toolName: "read",
+    content: [{ type: "text", text: "orphan output" }],
+    isError: false,
+    timestamp: 2200,
+  });
+
+  const items = entriesToItems([failed, failedResult, orphanResult]);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["assistant", "tool", "tool"],
+  );
+  const errorTool = items[1] as ToolItem;
+  assert.equal(errorTool.id, "tool:call_2");
+  assert.equal(errorTool.status, "error");
+  assert.equal(errorTool.isError, true);
+  assert.equal(errorTool.resultText, "boom");
+
+  const orphan = items[2] as ToolItem;
+  assert.equal(orphan.id, "tool:call_9");
+  assert.equal(orphan.status, "ok");
+  assert.equal(orphan.toolName, "read");
+  assert.equal(orphan.resultText, "orphan output");
+  assert.equal(orphan.args, undefined);
+});
+
+test("entriesToItems: tool card stays in place when tool result is far later", () => {
+  const items = entriesToItems([
+    assistantEntry,
+    messageEntry("e-user-2", { role: "user", content: "also check b", timestamp: 1733234402500 }),
+    toolResultEntry,
+  ]);
+  // assistant, tool, user, no second tool appended
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["assistant", "tool", "user"],
+  );
+  assert.equal((items[1] as ToolItem).status, "ok");
+  assert.equal((items[1] as ToolItem).resultText, "file contents");
+});
+
+test("entriesToItems: redacted thinking, empty text blocks skipped, errorMessage kept", () => {
+  const items = entriesToItems([
+    messageEntry("e-err", {
+      role: "assistant",
+      content: [{ type: "text", text: "" }, { type: "thinking", thinking: "", redacted: true }],
+      provider: "anthropic",
+      model: "claude",
+      errorMessage: "overloaded",
+      stopReason: "error",
+      timestamp: 3000,
+    }),
+  ]);
+  const assistant = items[0] as AssistantItem;
+  assert.deepEqual(assistant.blocks, [{ type: "thinking", thinking: "", redacted: true }]);
+  assert.equal(assistant.errorMessage, "overloaded");
+  assert.equal(assistant.stopReason, "error");
+  assert.equal(assistant.usage, null);
+});
+
+test("entriesToItems: custom entries, custom messages, bash execution, compaction", () => {
+  const items = entriesToItems([
+    { type: "message", id: "c1", timestamp: "2024-12-03T14:00:00.000Z", message: { role: "custom", customType: "note", content: "visible custom", display: true, timestamp: 4000 } },
+    { type: "message", id: "c2", timestamp: "2024-12-03T14:00:00.000Z", message: { role: "custom", customType: "note", content: "hidden custom", display: false, timestamp: 4100 } },
+    { type: "message", id: "c3", timestamp: "2024-12-03T14:00:00.000Z", message: { role: "bashExecution", command: "ls", output: "a.ts\nb.ts", exitCode: 0, timestamp: 4200 } },
+    { type: "message", id: "c4", timestamp: "2024-12-03T14:00:00.000Z", message: { role: "bashExecution", command: "false", output: "", exitCode: 1, timestamp: 4300 } },
+    { type: "custom_message", id: "cm1", parentId: null, timestamp: "2024-12-03T14:00:05.000Z", customType: "inject", content: "injected context", display: true },
+    { type: "custom_message", id: "cm2", parentId: null, timestamp: "2024-12-03T14:00:05.000Z", customType: "inject", content: "hidden", display: false },
+    { type: "custom", id: "x1", parentId: null, timestamp: "2024-12-03T14:00:06.000Z", customType: "state", data: { count: 1 } },
+    { type: "label", id: "l1", parentId: null, timestamp: "2024-12-03T14:00:07.000Z", targetId: "c1", label: "checkpoint" },
+    { type: "compaction", id: "comp1", parentId: null, timestamp: "2024-12-03T14:10:00.000Z", summary: "Summarized earlier work", tokensBefore: 50000 },
+  ]);
+
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["custom", "custom", "custom", "custom", "compaction"],
+  );
+  const first = items[0] as CustomItem;
+  assert.equal(first.customType, "note");
+  assert.equal(first.text, "visible custom");
+  const bash = items[1] as CustomItem;
+  assert.equal(bash.customType, "bash");
+  assert.equal(bash.text, "$ ls\na.ts\nb.ts");
+  const failing = items[2] as CustomItem;
+  assert.equal(failing.text, "$ false\n[exit code 1]");
+  const injected = items[3] as CustomItem;
+  assert.equal(injected.customType, "inject");
+  assert.equal(injected.text, "injected context");
+  assert.equal(injected.timestamp, Date.parse("2024-12-03T14:00:05.000Z"));
+
+  const compaction = items[4] as CompactionItem;
+  assert.equal(compaction.kind, "compaction");
+  assert.equal(compaction.summary, "Summarized earlier work");
+  assert.equal(compaction.tokensBefore, 50000);
+  assert.equal(compaction.id, "compaction:comp1");
+});
+
+test("entriesToItems: images in user/tool content", () => {
+  const items = entriesToItems([
+    messageEntry("img-user", {
+      role: "user",
+      content: [
+        { type: "text", text: "look at this" },
+        { type: "image", data: "QUJD", mimeType: "image/png" },
+      ],
+      timestamp: 5000,
+    }),
+    {
+      type: "message",
+      id: "img-tool",
+      timestamp: "2024-12-03T14:00:01.000Z",
+      message: {
+        role: "toolResult",
+        toolCallId: "call_img",
+        toolName: "screenshot",
+        content: [
+          { type: "text", text: "captured" },
+          { type: "image", data: "REVG", mimeType: "image/jpeg" },
+        ],
+        isError: false,
+        timestamp: 5100,
+      },
+    },
+  ]);
+  const user = items[0] as UserItem;
+  assert.equal(user.text, "look at this");
+  assert.deepEqual(user.images, [{ type: "image", data: "QUJD", mimeType: "image/png" }]);
+  const tool = items[1] as ToolItem;
+  assert.equal(tool.resultText, "captured");
+  assert.deepEqual(tool.resultImages, [{ type: "image", data: "REVG", mimeType: "image/jpeg" }]);
+});
+
+test("entriesToItems: malformed input is tolerated", () => {
+  const items = entriesToItems([
+    null,
+    42,
+    "nope",
+    { type: "message" },
+    { type: "message", id: "bad", message: null },
+    { type: "message", id: "empty-user", message: { role: "user", content: "   ", timestamp: 1 } },
+    { type: "unknown_entry", id: "u" },
+    { noType: true },
+  ]);
+  assert.deepEqual(items, []);
+  assert.deepEqual(entriesToItems(null), []);
+  assert.deepEqual(entriesToItems({}), []);
+});
+
+test("messageToItems + applyMessageEnd: dedupe with entries and attach tool results", () => {
+  const entries = [userEntry, assistantEntry, finalAssistantEntry];
+  const base = entriesToItems(entries);
+  assert.equal(base.length, 4); // user, assistant, tool(pending), assistant
+  const pendingTool = base[2] as ToolItem;
+  assert.equal(pendingTool.status, "pending");
+  assert.deepEqual(pendingTool.args, { path: "a.ts" });
+
+  // Duplicate user + assistant messages (already in entries) must not be appended.
+  let items = applyMessageEnd(base, { role: "user", content: "Fix the bug", timestamp: 1733234401000 });
+  items = applyMessageEnd(items, {
+    role: "assistant",
+    content: assistantEntry.message.content,
+    provider: "anthropic",
+    model: "claude-sonnet-4-5",
+    usage: { input: 100, output: 50, cacheRead: 20, cacheWrite: 0, totalTokens: 170, cost: { total: 0.0123 } },
+    stopReason: "toolUse",
+    timestamp: 1733234402000,
+  });
+  assert.equal(items.length, 4);
+
+  // Tool result attaches to the existing tool card in place.
+  items = applyMessageEnd(items, {
+    role: "toolResult",
+    toolCallId: "call_1",
+    toolName: "read",
+    content: [{ type: "text", text: "file contents" }],
+    isError: false,
+    timestamp: 1733234403000,
+  });
+  assert.equal(items.length, 4);
+  const attached = items[2] as ToolItem;
+  assert.equal(attached.id, "tool:call_1");
+  assert.equal(attached.status, "ok");
+  assert.equal(attached.resultText, "file contents");
+  assert.deepEqual(attached.args, { path: "a.ts" });
+
+  // New live messages append in order.
+  items = applyMessageEnd(items, { role: "user", content: "next question", timestamp: 1733234500000 });
+  items = applyMessageEnd(items, {
+    role: "assistant",
+    content: [{ type: "text", text: "new answer" }],
+    timestamp: 1733234501000,
+  });
+  assert.equal(items.length, 6);
+  assert.equal((items[4] as UserItem).text, "next question");
+  assert.equal((items[5] as AssistantItem).blocks[0]?.type, "text");
+});
+
+test("messageToItems: live assistant message with tool call creates assistant + tool card", () => {
+  const items = messageToItems({
+    role: "assistant",
+    content: [
+      { type: "thinking", thinking: "hmm" },
+      { type: "toolCall", id: "call_live", name: "bash", arguments: { command: "ls" } },
+    ],
+    timestamp: 9000,
+  });
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["assistant", "tool"],
+  );
+  const assistant = items[0] as AssistantItem;
+  assert.deepEqual(assistant.blocks, [{ type: "thinking", thinking: "hmm" }]);
+  const tool = items[1] as ToolItem;
+  assert.equal(tool.id, "tool:call_live");
+  assert.deepEqual(tool.args, { command: "ls" });
+  assert.equal(tool.status, "pending");
+});
+
+test("upsertConversationItem: merges tool fields without downgrading status", () => {
+  const existing: ToolItem = {
+    kind: "tool",
+    id: "tool:call_x",
+    toolCallId: "call_x",
+    toolName: "read",
+    args: { path: "x.ts" },
+    status: "running",
+    startedAt: 1000,
+  };
+  const merged = upsertConversationItem([existing], {
+    kind: "tool",
+    id: "tool:call_x",
+    toolCallId: "call_x",
+    toolName: "read",
+    args: undefined,
+    status: "pending",
+    timestamp: 2000,
+  })[0] as ToolItem;
+  assert.equal(merged.status, "running");
+  assert.deepEqual(merged.args, { path: "x.ts" });
+  assert.equal(merged.startedAt, 1000);
+
+  const withResult = mergeConversationItem(
+    { ...merged, durationMs: 250 },
+    {
+      kind: "tool",
+      id: "tool:call_x",
+      toolCallId: "call_x",
+      toolName: "read",
+      args: undefined,
+      status: "ok",
+      resultText: "done",
+      isError: false,
+      timestamp: 3000,
+    },
+  ) as ToolItem;
+  assert.equal(withResult.status, "ok");
+  assert.equal(withResult.resultText, "done");
+  assert.deepEqual(withResult.args, { path: "x.ts" });
+  assert.equal(withResult.durationMs, 250);
+});
+
+test("summarizeUsage totals assistant messages, toolResult usage and usage entries", () => {
+  const usage = summarizeUsage([
+    { type: "message", message: { role: "system", content: "", timestamp: 1 } },
+    {
+      type: "message",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "a" }],
+        usage: { input: 100, output: 50, cacheRead: 20, cacheWrite: 0, totalTokens: 170, cost: { total: 0.01 } },
+        timestamp: 2,
+      },
+    },
+    {
+      type: "message",
+      message: {
+        role: "toolResult",
+        toolCallId: "c",
+        toolName: "read",
+        content: [],
+        usage: { input: 10, output: 5, totalTokens: 15, cost: { total: 0.002 } },
+        timestamp: 3,
+      },
+    },
+    {
+      type: "usage",
+      kind: "cache_warm",
+      usage: { input: 0, output: 0, cacheRead: 50000, totalTokens: 50000, cost: { total: 0.015 } },
+    },
+    { type: "compaction", summary: "s", usage: { input: 1, output: 1, totalTokens: 2, cost: { total: 0.001 } } },
+    { type: "message", message: { role: "user", content: "hi", timestamp: 4 } },
+  ]);
+  assert.deepEqual(usage, {
+    input: 111,
+    output: 56,
+    cacheRead: 50020,
+    cacheWrite: 0,
+    totalTokens: 50187,
+    costTotal: 0.028,
+  });
+});
+
+test("deriveTitle: session name, then first user message preview, then fallback", () => {
+  const withName = deriveTitle([
+    { type: "session", id: "s" },
+    userEntry,
+    { type: "session_info", id: "i1", name: "Refactor auth module" },
+    { type: "session_info", id: "i2", name: "Latest Name" },
+  ]);
+  assert.equal(withName, "Latest Name");
+
+  const withUser = deriveTitle([userEntry]);
+  assert.equal(withUser, "Fix the bug");
+
+  const longUser = deriveTitle([
+    messageEntry("long", { role: "user", content: `${"x".repeat(200)}\nsecond line`, timestamp: 1 }),
+  ]);
+  assert.ok(longUser.length <= 80);
+  assert.ok(longUser.endsWith("…"));
+  assert.ok(!longUser.includes("\n"));
+
+  assert.equal(deriveTitle([{ type: "session", id: "s" }], "my-project"), "my-project");
+  assert.equal(deriveTitle(null, "fallback"), "fallback");
+});

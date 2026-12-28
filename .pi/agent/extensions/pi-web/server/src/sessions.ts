@@ -1,0 +1,1102 @@
+/**
+ * Session registry: merges live extension sessions (`source:"live"`),
+ * daemon-owned rpc children (`source:"daemon"`) and on-disk history
+ * (`source:"history"`) into the WEB_PROTOCOL.md `SessionSummary` /
+ * `SessionSnapshot` shapes, assigns monotonic per-session `seq` numbers and
+ * fans events out to SSE subscribers.
+ */
+
+import { stat } from "node:fs/promises";
+import { formatError, type LoggerLike } from "./log.ts";
+import { HistoryIndex, type SessionIndexEntry } from "./history.ts";
+import { RpcSession, type EntriesReason, type RpcExitInfo, type RpcSessionOptions } from "./rpc-session.ts";
+import type { ExtensionConnection, ExtensionEvent, ExtensionHello, ExtensionSnapshot } from "./extension-server.ts";
+import { homeDirectory } from "./paths.ts";
+import {
+	COMPACT_COMMAND_TIMEOUT_MS,
+	DEFAULT_COMMAND_TIMEOUT_MS,
+	MODELS_COMMAND_TIMEOUT_MS,
+	boundToolPartial,
+	countMessages,
+	extractMessageText,
+	firstUserPreview,
+	isDeliverAs,
+	isRecord,
+	previewText,
+	projectName,
+	sanitizeContextUsage,
+	sanitizeModel,
+	sanitizeModels,
+	sanitizeUiPromptOutcome,
+	sanitizeUiPromptRequest,
+	sanitizeUiPromptSource,
+	type CommandResult,
+	type ContextUsage,
+	type ModelRef,
+	type SessionSnapshot,
+	type SessionSummary,
+	type StreamingDraft,
+	type StreamSubscriber,
+	type UiPromptRequest,
+	type WireEvent,
+} from "./wire.ts";
+
+export type RegistryErrorCode = "not_found" | "not_live" | "already_live" | "not_daemon_owned" | "invalid_cwd" | "spawn_failed";
+
+export class RegistryError extends Error {
+	readonly code: RegistryErrorCode;
+	constructor(code: RegistryErrorCode, message?: string) {
+		super(message ?? code);
+		this.name = "RegistryError";
+		this.code = code;
+	}
+}
+
+/** Structural interface for daemon-owned sessions (RpcSession in production, stubs in tests). */
+export interface DaemonSessionLike {
+	id: string;
+	readonly cwd: string;
+	sessionFile: string | null;
+	pid: number | null;
+	createdAt: string;
+	updatedAt: string;
+	state: "idle" | "busy";
+	model: ModelRef | null;
+	thinkingLevel: string | null;
+	contextUsage: ContextUsage | null;
+	sessionName: string | null;
+	entries: unknown[];
+	leafId: string | null;
+	branchEntries: unknown[];
+	models: ModelRef[];
+	pendingUiPrompts: Map<string, UiPromptRequest>;
+	messageCount: number;
+	onEvent: ((event: WireEvent) => void) | null;
+	onEntries: ((entries: unknown[], leafId: string | null, reason: EntriesReason) => void) | null;
+	onSessionIdChange: ((oldId: string, newId: string) => void) | null;
+	onExit: ((info: RpcExitInfo) => void) | null;
+	sendCommand(command: string, fields: Record<string, unknown>): Promise<CommandResult>;
+	stop(): Promise<void>;
+	start(): Promise<void>;
+}
+
+export interface CommandTimeouts {
+	defaultMs?: number;
+	compactMs?: number;
+	modelsMs?: number;
+}
+
+export interface SessionRegistryOptions {
+	history: HistoryIndex;
+	log: LoggerLike;
+	now?: () => number;
+	env?: NodeJS.ProcessEnv;
+	piBin?: string;
+	defaultCwd?: string;
+	commandTimeouts?: CommandTimeouts;
+	/** Test hook: replace the RPC session implementation. */
+	createRpc?: (options: RpcSessionOptions) => DaemonSessionLike;
+}
+
+interface SessionRecord {
+	kind: "extension" | "daemon";
+	id: string;
+	cwd: string;
+	sessionFile: string | null;
+	pid: number | null;
+	titleName: string | null;
+	titlePreview: string | null;
+	state: "idle" | "busy";
+	model: ModelRef | null;
+	thinkingLevel: string | null;
+	contextUsage: ContextUsage | null;
+	entries: unknown[];
+	leafId: string | null;
+	messageCount: number;
+	createdAt: string;
+	updatedAt: string;
+	models: ModelRef[];
+	pendingUiPrompts: Map<string, UiPromptRequest>;
+	streaming: StreamingDraft | null;
+	error: string | null;
+	conn?: ExtensionConnection;
+	rpc?: DaemonSessionLike;
+	syntheticSeq: number;
+}
+
+export class SessionRegistry {
+	private readonly options: SessionRegistryOptions;
+	private readonly log: LoggerLike;
+	private readonly now: () => number;
+	private readonly history: HistoryIndex;
+	private readonly env: NodeJS.ProcessEnv;
+	private readonly piBin: string;
+	private readonly timeouts: Required<CommandTimeouts>;
+	private readonly createRpc: (options: RpcSessionOptions) => DaemonSessionLike;
+	private readonly live = new Map<string, SessionRecord>();
+	private readonly daemon = new Map<string, SessionRecord>();
+	private readonly daemonByRpc = new Map<DaemonSessionLike, SessionRecord>();
+	private readonly subscribers = new Map<string, Set<StreamSubscriber>>();
+	private readonly seqById = new Map<string, number>();
+	private cmdSeq = 0;
+
+	constructor(options: SessionRegistryOptions) {
+		this.options = options;
+		this.log = options.log;
+		this.now = options.now ?? Date.now;
+		this.history = options.history;
+		this.env = options.env ?? process.env;
+		this.piBin = options.piBin ?? "pi";
+		this.timeouts = {
+			defaultMs: options.commandTimeouts?.defaultMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
+			compactMs: options.commandTimeouts?.compactMs ?? COMPACT_COMMAND_TIMEOUT_MS,
+			modelsMs: options.commandTimeouts?.modelsMs ?? MODELS_COMMAND_TIMEOUT_MS,
+		};
+		this.createRpc = options.createRpc ?? ((rpcOptions) => new RpcSession(rpcOptions));
+	}
+
+	// -----------------------------------------------------------------------
+	// Sequence numbers / subscribers / broadcast
+	// -----------------------------------------------------------------------
+
+	currentSeq(id: string): number {
+		return this.seqById.get(id) ?? 1;
+	}
+
+	private nextSeq(id: string): number {
+		const seq = this.currentSeq(id) + 1;
+		this.seqById.set(id, seq);
+		return seq;
+	}
+
+	addSubscriber(id: string, subscriber: StreamSubscriber): () => void {
+		let set = this.subscribers.get(id);
+		if (!set) {
+			set = new Set();
+			this.subscribers.set(id, set);
+		}
+		set.add(subscriber);
+		return () => {
+			const current = this.subscribers.get(id);
+			if (!current) return;
+			current.delete(subscriber);
+			if (current.size === 0) this.subscribers.delete(id);
+		};
+	}
+
+	subscriberCount(id: string): number {
+		return this.subscribers.get(id)?.size ?? 0;
+	}
+
+	private broadcast(id: string, event: string | null, data: unknown, sseId?: number): void {
+		const set = this.subscribers.get(id);
+		if (!set || set.size === 0) return;
+		for (const sub of [...set]) {
+			if (sub.closed) continue;
+			try {
+				sub.send(event, data, sseId);
+			} catch (error) {
+				this.log.debug("sse subscriber send failed", formatError(error));
+			}
+		}
+	}
+
+	private emitSessionUpdate(id: string, summary: SessionSummary | null): void {
+		if (!summary) return;
+		this.broadcast(id, "session", summary);
+	}
+
+	private emitSnapshotUpdate(id: string, snapshot: SessionSnapshot): void {
+		this.broadcast(id, "snapshot", snapshot);
+	}
+
+	private closeSubscribers(id: string): void {
+		const set = this.subscribers.get(id);
+		if (!set) return;
+		this.subscribers.delete(id);
+		for (const sub of [...set]) {
+			try {
+				sub.close();
+			} catch {
+				// ignore
+			}
+		}
+	}
+
+	private broadcastWireEvent(record: SessionRecord, event: WireEvent): void {
+		const seq = this.nextSeq(record.id);
+		this.broadcast(record.id, null, { seq, event }, seq);
+	}
+
+	// -----------------------------------------------------------------------
+	// Summaries / snapshots
+	// -----------------------------------------------------------------------
+
+	private displayTitle(record: SessionRecord): string {
+		if (record.titleName) return record.titleName;
+		if (record.titlePreview) return record.titlePreview;
+		return projectName(record.cwd) || "session";
+	}
+
+	private recordSummary(record: SessionRecord): SessionSummary {
+		const summary: SessionSummary = {
+			id: record.id,
+			sessionFile: record.sessionFile,
+			cwd: record.cwd,
+			title: this.displayTitle(record),
+			project: projectName(record.cwd) || "session",
+			createdAt: record.createdAt,
+			updatedAt: record.updatedAt,
+			messageCount: record.messageCount,
+			source: record.kind === "extension" ? "live" : "daemon",
+			live: true,
+			state: record.state,
+			owner: record.kind === "extension" ? "cli" : "daemon",
+			model: record.model,
+			thinkingLevel: record.thinkingLevel,
+			contextUsage: record.contextUsage,
+			error: record.error ?? null,
+		};
+		if (record.pid !== null) summary.pid = record.pid;
+		return summary;
+	}
+
+	private recordSnapshot(record: SessionRecord): SessionSnapshot {
+		return {
+			id: record.id,
+			source: record.kind === "extension" ? "live" : "daemon",
+			state: record.state,
+			model: record.model,
+			thinkingLevel: record.thinkingLevel,
+			contextUsage: record.contextUsage,
+			title: this.displayTitle(record),
+			cwd: record.cwd,
+			sessionFile: record.sessionFile,
+			live: true,
+			owner: record.kind === "extension" ? "cli" : "daemon",
+			seq: this.currentSeq(record.id),
+			entries: record.entries,
+			streaming: record.streaming ? { ...record.streaming } : null,
+			pendingUiPrompts: [...record.pendingUiPrompts.values()],
+			models: [...record.models],
+		};
+	}
+
+	private historySummary(entry: SessionIndexEntry): SessionSummary {
+		return {
+			id: entry.id,
+			sessionFile: entry.sessionFile,
+			cwd: entry.cwd,
+			title: entry.title,
+			project: projectName(entry.cwd) || "session",
+			createdAt: entry.createdAt,
+			updatedAt: entry.updatedAt,
+			messageCount: entry.messageCount,
+			source: "history",
+			live: false,
+			state: "offline",
+			owner: null,
+			model: entry.model,
+			thinkingLevel: entry.thinkingLevel,
+			contextUsage: null,
+			error: null,
+		};
+	}
+
+	private historySnapshot(entry: SessionIndexEntry, entries: unknown[]): SessionSnapshot {
+		return {
+			id: entry.id,
+			source: "history",
+			state: "offline",
+			model: entry.model,
+			thinkingLevel: entry.thinkingLevel,
+			contextUsage: null,
+			title: entry.title,
+			cwd: entry.cwd,
+			sessionFile: entry.sessionFile,
+			live: false,
+			owner: null,
+			seq: this.currentSeq(entry.id),
+			entries,
+			streaming: null,
+			pendingUiPrompts: [],
+			models: [],
+		};
+	}
+
+	/** Builds an offline summary synchronously from a closed record or cached history. */
+	private offlineSummarySync(id: string, record: SessionRecord | null): SessionSummary | null {
+		const idx = this.history.peek(id) ?? (record?.sessionFile ? this.history.peekByFile(record.sessionFile) : null);
+		if (idx) {
+			const summary = this.historySummary(idx);
+			if (record?.error) summary.error = record.error;
+			return summary;
+		}
+		if (!record) return null;
+		const base = this.recordSummary(record);
+		return {
+			...base,
+			source: "history",
+			live: false,
+			state: "offline",
+			owner: null,
+			contextUsage: null,
+			error: record.error ?? null,
+		};
+	}
+
+	private refreshHistorySummaryAsync(id: string): void {
+		void (async () => {
+			try {
+				const idx = await this.history.getById(id);
+				if (!idx) return;
+				if (this.live.has(id) || this.daemon.has(id)) return;
+				this.emitSessionUpdate(id, this.historySummary(idx));
+			} catch (error) {
+				this.log.debug("history summary refresh failed", formatError(error));
+			}
+		})();
+	}
+
+	// -----------------------------------------------------------------------
+	// Extension connection handlers
+	// -----------------------------------------------------------------------
+
+	handleHello(conn: ExtensionConnection, hello: ExtensionHello): void {
+		const id = hello.session.sessionId;
+		const nowIso = new Date(this.now()).toISOString();
+		if (hello.handoff && hello.handoff.previousSessionId && hello.handoff.previousSessionId !== id) {
+			this.handleHandoff(hello.handoff.previousSessionId, id, hello.handoff.reason);
+		}
+		const existing = this.live.get(id);
+		if (existing && existing.conn && existing.conn !== conn) {
+			try {
+				existing.conn.destroy();
+			} catch {
+				// ignore
+			}
+		}
+		const hist = this.history.peek(id) ?? (hello.session.sessionFile ? this.history.peekByFile(hello.session.sessionFile) : null);
+		const record: SessionRecord = {
+			kind: "extension",
+			id,
+			cwd: hello.session.cwd,
+			sessionFile: hello.session.sessionFile,
+			pid: hello.session.pid > 0 ? hello.session.pid : null,
+			titleName: hello.session.title,
+			titlePreview: existing?.titlePreview ?? hist?.preview ?? null,
+			state: hello.session.state,
+			model: hello.session.model,
+			thinkingLevel: hello.session.thinkingLevel,
+			contextUsage: hello.session.contextUsage,
+			entries: existing?.entries ?? [],
+			leafId: existing?.leafId ?? null,
+			messageCount: existing?.messageCount ?? hist?.messageCount ?? 0,
+			createdAt: existing?.createdAt ?? hist?.createdAt ?? nowIso,
+			updatedAt: nowIso,
+			models: existing?.models ?? [],
+			pendingUiPrompts: new Map(),
+			streaming: null,
+			error: null,
+			conn,
+			syntheticSeq: existing?.syntheticSeq ?? 0,
+		};
+		this.live.set(id, record);
+		this.log.info("extension session connected", `${id} (${hello.client.name} ${hello.client.version}, pid ${hello.session.pid || "?"})`);
+		this.emitSessionUpdate(id, this.recordSummary(record));
+		void this.fetchModelsForExtension(record);
+		if (!hist) void this.hydrateFromHistory(record);
+	}
+
+	private async hydrateFromHistory(record: SessionRecord): Promise<void> {
+		try {
+			const idx = await this.history.getById(record.id);
+			if (!idx) return;
+			if (this.live.get(record.id) !== record) return;
+			let changed = false;
+			if (record.titlePreview === null && idx.preview !== null) {
+				record.titlePreview = idx.preview;
+				changed = true;
+			}
+			if (record.entries.length === 0) {
+				if (record.messageCount === 0 && idx.messageCount > 0) {
+					record.messageCount = idx.messageCount;
+					changed = true;
+				}
+				if (record.createdAt !== idx.createdAt) {
+					record.createdAt = idx.createdAt;
+					changed = true;
+				}
+			}
+			if (changed) this.emitSessionUpdate(record.id, this.recordSummary(record));
+		} catch (error) {
+			this.log.debug("extension session history hydrate failed", formatError(error));
+		}
+	}
+
+	private handleHandoff(previousId: string, newId: string, reason: string): void {
+		const prev = this.live.get(previousId);
+		let offline: SessionSummary | null = null;
+		if (prev) {
+			this.live.delete(previousId);
+			const prevConn = prev.conn;
+			prev.conn = undefined;
+			try {
+				prevConn?.destroy();
+			} catch {
+				// ignore
+			}
+			offline = this.offlineSummarySync(previousId, prev);
+		} else {
+			offline = this.offlineSummarySync(previousId, null);
+		}
+		this.log.info("session handoff", `${previousId} → ${newId} (${reason})`);
+		if (offline) this.emitSessionUpdate(previousId, offline);
+		this.broadcast(previousId, "handoff", { previousSessionId: previousId, sessionId: newId, reason });
+		this.closeSubscribers(previousId);
+		if (!offline) this.refreshHistorySummaryAsync(previousId);
+	}
+
+	handleSnapshot(conn: ExtensionConnection, snapshot: ExtensionSnapshot): void {
+		const record = this.live.get(snapshot.sessionId);
+		if (!record || record.conn !== conn) return;
+		const nowIso = new Date(this.now()).toISOString();
+		record.entries = Array.isArray(snapshot.entries) ? snapshot.entries : [];
+		const lastId = lastEntryId(record.entries);
+		record.leafId = snapshot.leafId ?? lastId;
+		record.messageCount = countMessages(record.entries);
+		record.titlePreview = firstUserPreview(record.entries);
+		record.state = snapshot.state;
+		record.model = snapshot.model;
+		record.thinkingLevel = snapshot.thinkingLevel;
+		record.contextUsage = snapshot.contextUsage;
+		record.titleName = snapshot.title;
+		if (snapshot.sessionFile) record.sessionFile = snapshot.sessionFile;
+		record.streaming = null;
+		record.updatedAt = nowIso;
+		this.emitSnapshotUpdate(record.id, this.recordSnapshot(record));
+		this.emitSessionUpdate(record.id, this.recordSummary(record));
+	}
+
+	handleExtensionEvent(conn: ExtensionConnection, event: ExtensionEvent): void {
+		const record = this.live.get(event.sessionId);
+		if (!record || record.conn !== conn) return;
+		this.processWireEvent(record, event);
+	}
+
+	handleExtensionClose(conn: ExtensionConnection): void {
+		const id = conn.sessionId;
+		if (!id) return;
+		const record = this.live.get(id);
+		if (!record || record.conn !== conn) return;
+		this.live.delete(id);
+		record.conn = undefined;
+		this.log.info("extension session disconnected", id);
+		const offline = this.offlineSummarySync(id, record);
+		this.emitSessionUpdate(id, offline);
+		this.refreshHistorySummaryAsync(id);
+	}
+
+	private processWireEvent(record: SessionRecord, raw: Record<string, unknown>): void {
+		const normalized = this.applyWireEvent(record, raw);
+		if (!normalized) return;
+		this.broadcastWireEvent(record, normalized);
+		if (normalized.type === "state" || normalized.type === "message_end") {
+			this.emitSessionUpdate(record.id, this.recordSummary(record));
+		}
+	}
+
+	/** Validates/normalizes one wire event and updates the record's cached state. */
+	private applyWireEvent(record: SessionRecord, raw: Record<string, unknown>): WireEvent | null {
+		const type = raw.type;
+		if (typeof type !== "string") return null;
+		const nowIso = new Date(this.now()).toISOString();
+		const sessionId = record.id;
+		switch (type) {
+			case "state": {
+				const nextState = raw.state === "busy" ? "busy" : raw.state === "idle" ? "idle" : null;
+				if (nextState === null) return null;
+				record.state = nextState;
+				record.model = sanitizeModel(raw.model);
+				record.thinkingLevel = typeof raw.thinkingLevel === "string" && raw.thinkingLevel.length > 0 ? raw.thinkingLevel : null;
+				record.contextUsage = sanitizeContextUsage(raw.contextUsage);
+				record.titleName = typeof raw.title === "string" && raw.title.trim().length > 0 ? raw.title.trim() : null;
+				if (typeof raw.sessionFile === "string" && raw.sessionFile.length > 0) record.sessionFile = raw.sessionFile;
+				if (nextState === "idle") record.streaming = null;
+				record.updatedAt = nowIso;
+				return {
+					type: "state",
+					sessionId,
+					state: record.state,
+					model: record.model,
+					thinkingLevel: record.thinkingLevel,
+					contextUsage: record.contextUsage,
+					title: record.titleName,
+					sessionFile: record.sessionFile,
+				};
+			}
+			case "message_delta": {
+				const delta = raw.delta;
+				if (typeof delta !== "string") return null;
+				const kind = raw.kind === "thinking" ? "thinking" : "text";
+				const messageTs = typeof raw.messageTs === "number" && Number.isFinite(raw.messageTs) ? raw.messageTs : null;
+				const contentIndex =
+					typeof raw.contentIndex === "number" && Number.isFinite(raw.contentIndex) ? Math.max(0, Math.trunc(raw.contentIndex)) : 0;
+				let draft = record.streaming;
+				if (!draft) draft = { messageTs, text: "", thinking: "" };
+				if (messageTs !== null) {
+					if (draft.messageTs !== null && draft.messageTs !== messageTs) draft = { messageTs, text: "", thinking: "" };
+					draft.messageTs = messageTs;
+				}
+				if (kind === "text") draft.text += delta;
+				else draft.thinking += delta;
+				record.streaming = draft;
+				record.updatedAt = nowIso;
+				return { type: "message_delta", sessionId, messageTs, contentIndex, kind, delta };
+			}
+			case "message_end": {
+				const message = raw.message;
+				if (isRecord(message) && message.role === "assistant") record.streaming = null;
+				const entryId = `w${++record.syntheticSeq}`;
+				const entry = { type: "message", id: entryId, parentId: record.leafId, timestamp: nowIso, message };
+				record.entries = [...record.entries, entry];
+				record.leafId = entryId;
+				record.messageCount = countMessages(record.entries);
+				if (isRecord(message) && message.role === "user" && record.titlePreview === null) {
+					const preview = previewText(extractMessageText(message), 80);
+					if (preview.length > 0) record.titlePreview = preview;
+				}
+				record.updatedAt = nowIso;
+				return { type: "message_end", sessionId, message };
+			}
+			case "tool_start": {
+				record.updatedAt = nowIso;
+				return {
+					type: "tool_start",
+					sessionId,
+					toolCallId: typeof raw.toolCallId === "string" ? raw.toolCallId : "",
+					toolName: typeof raw.toolName === "string" ? raw.toolName : "",
+					args: raw.args,
+				};
+			}
+			case "tool_update": {
+				const partial = boundToolPartial(raw.partial);
+				if (partial === undefined) return null;
+				record.updatedAt = nowIso;
+				return {
+					type: "tool_update",
+					sessionId,
+					toolCallId: typeof raw.toolCallId === "string" ? raw.toolCallId : "",
+					toolName: typeof raw.toolName === "string" ? raw.toolName : "",
+					partial,
+				};
+			}
+			case "tool_end": {
+				record.updatedAt = nowIso;
+				const event: WireEvent = {
+					type: "tool_end",
+					sessionId,
+					toolCallId: typeof raw.toolCallId === "string" ? raw.toolCallId : "",
+					toolName: typeof raw.toolName === "string" ? raw.toolName : "",
+					isError: raw.isError === true,
+				};
+				if (typeof raw.durationMs === "number" && Number.isFinite(raw.durationMs)) event.durationMs = raw.durationMs;
+				return event;
+			}
+			case "ui_prompt": {
+				const request = sanitizeUiPromptRequest(raw);
+				if (!request) return null;
+				record.pendingUiPrompts.set(request.requestId, request);
+				record.updatedAt = nowIso;
+				return { type: "ui_prompt", sessionId, ...request };
+			}
+			case "ui_prompt_settled": {
+				const requestId = raw.requestId;
+				if (typeof requestId !== "string" || requestId.length === 0) return null;
+				const outcome = sanitizeUiPromptOutcome(raw.outcome);
+				const source = sanitizeUiPromptSource(raw.source);
+				record.pendingUiPrompts.delete(requestId);
+				record.updatedAt = nowIso;
+				return { type: "ui_prompt_settled", sessionId, requestId, outcome, source };
+			}
+			default:
+				return null;
+		}
+	}
+
+	private nextCommandId(): string {
+		return `cmd-${++this.cmdSeq}-${Math.random().toString(36).slice(2, 8)}`;
+	}
+
+	private async fetchModelsForExtension(record: SessionRecord): Promise<void> {
+		const conn = record.conn;
+		if (!conn || conn.closed || record.models.length > 0) return;
+		try {
+			const res = await conn.request(
+				{ type: "get_models", id: this.nextCommandId(), sessionId: record.id },
+				this.timeouts.modelsMs,
+			);
+			if (res.ok && isRecord(res.data) && this.live.get(record.id) === record) {
+				record.models = sanitizeModels(res.data.models);
+			}
+		} catch (error) {
+			this.log.debug("extension get_models failed", formatError(error));
+		}
+	}
+
+	// -----------------------------------------------------------------------
+	// Daemon-owned rpc sessions
+	// -----------------------------------------------------------------------
+
+	private defaultCwd(): string {
+		return this.options.defaultCwd ?? homeDirectory(this.env);
+	}
+
+	private attachDaemon(rpc: DaemonSessionLike): SessionRecord {
+		const nowIso = new Date(this.now()).toISOString();
+		const record: SessionRecord = {
+			kind: "daemon",
+			id: rpc.id || "pending",
+			cwd: rpc.cwd,
+			sessionFile: rpc.sessionFile,
+			pid: rpc.pid,
+			titleName: rpc.sessionName,
+			titlePreview: null,
+			state: rpc.state,
+			model: rpc.model,
+			thinkingLevel: rpc.thinkingLevel,
+			contextUsage: rpc.contextUsage,
+			entries: rpc.branchEntries.slice(),
+			leafId: rpc.leafId,
+			messageCount: rpc.messageCount,
+			createdAt: rpc.createdAt || nowIso,
+			updatedAt: rpc.updatedAt || nowIso,
+			models: rpc.models.slice(),
+			pendingUiPrompts: new Map(rpc.pendingUiPrompts),
+			streaming: null,
+			error: null,
+			rpc,
+			syntheticSeq: 0,
+		};
+		record.titlePreview = firstUserPreview(record.entries);
+		record.messageCount = record.entries.length > 0 ? countMessages(record.entries) : rpc.messageCount;
+		rpc.onEvent = (event) => this.handleDaemonEvent(rpc, event);
+		rpc.onEntries = (entries, leafId, reason) => this.handleDaemonEntries(rpc, entries, leafId, reason);
+		rpc.onSessionIdChange = (oldId, newId) => this.rekeyDaemon(rpc, oldId, newId);
+		rpc.onExit = (info) => this.handleDaemonExit(rpc, info);
+		this.daemonByRpc.set(rpc, record);
+		return record;
+	}
+
+	private detachDaemonHooks(rpc: DaemonSessionLike): void {
+		rpc.onEvent = null;
+		rpc.onEntries = null;
+		rpc.onSessionIdChange = null;
+		rpc.onExit = null;
+		this.daemonByRpc.delete(rpc);
+	}
+
+	private syncDaemon(record: SessionRecord): void {
+		const rpc = record.rpc;
+		if (!rpc) return;
+		record.cwd = rpc.cwd;
+		record.sessionFile = rpc.sessionFile;
+		record.pid = rpc.pid;
+		if (rpc.createdAt) record.createdAt = rpc.createdAt;
+		if (rpc.updatedAt) record.updatedAt = rpc.updatedAt;
+		record.titleName = rpc.sessionName;
+		record.state = rpc.state;
+		record.model = rpc.model;
+		record.thinkingLevel = rpc.thinkingLevel;
+		record.contextUsage = rpc.contextUsage;
+		record.models = rpc.models.slice();
+		record.pendingUiPrompts = new Map(rpc.pendingUiPrompts);
+		record.messageCount = record.entries.length > 0 ? countMessages(record.entries) : rpc.messageCount;
+	}
+
+	private handleDaemonEvent(rpc: DaemonSessionLike, event: WireEvent): void {
+		const record = this.daemonByRpc.get(rpc);
+		if (!record) return;
+		this.processWireEvent(record, event);
+	}
+
+	private handleDaemonEntries(rpc: DaemonSessionLike, entries: unknown[], leafId: string | null, reason: EntriesReason): void {
+		const record = this.daemonByRpc.get(rpc);
+		if (!record) return;
+		record.entries = entries.slice();
+		record.leafId = leafId;
+		record.messageCount = countMessages(record.entries);
+		record.titlePreview = firstUserPreview(record.entries);
+		record.updatedAt = new Date(this.now()).toISOString();
+		if (reason === "snapshot") {
+			this.emitSnapshotUpdate(record.id, this.recordSnapshot(record));
+			this.emitSessionUpdate(record.id, this.recordSummary(record));
+		} else if (reason === "init") {
+			// Initial entries are part of the first snapshot fetched by clients.
+		}
+	}
+
+	private rekeyDaemon(rpc: DaemonSessionLike, oldId: string, newId: string): void {
+		const record = this.daemonByRpc.get(rpc);
+		if (!record) return;
+		const oldOffline = this.offlineSummarySync(oldId, record);
+		if (this.daemon.get(oldId) === record) this.daemon.delete(oldId);
+		const nowIso = new Date(this.now()).toISOString();
+		record.id = newId;
+		record.entries = [];
+		record.leafId = null;
+		record.messageCount = 0;
+		record.titlePreview = null;
+		record.streaming = null;
+		record.pendingUiPrompts = new Map();
+		record.syntheticSeq = 0;
+		record.createdAt = nowIso;
+		record.updatedAt = nowIso;
+		// Mirror metadata from the rpc child without pulling its stale entries back in
+		// (a fresh `get_entries` snapshot follows via onEntries).
+		record.cwd = rpc.cwd;
+		record.sessionFile = rpc.sessionFile;
+		record.pid = rpc.pid;
+		record.titleName = rpc.sessionName;
+		record.state = rpc.state;
+		record.model = rpc.model;
+		record.thinkingLevel = rpc.thinkingLevel;
+		record.contextUsage = rpc.contextUsage;
+		record.models = rpc.models.slice();
+		record.messageCount = 0;
+		this.daemon.set(newId, record);
+		this.log.info("daemon session replaced", `${oldId} → ${newId}`);
+		this.emitSessionUpdate(oldId, oldOffline);
+		this.closeSubscribers(oldId);
+		// A new session id is a new history candidate; the old one keeps its file.
+		if (!oldOffline) this.refreshHistorySummaryAsync(oldId);
+		this.emitSessionUpdate(newId, this.recordSummary(record));
+	}
+
+	private handleDaemonExit(rpc: DaemonSessionLike, info: RpcExitInfo): void {
+		const record = this.daemonByRpc.get(rpc);
+		if (!record) return;
+		this.detachDaemonHooks(rpc);
+		const id = record.id;
+		if (this.daemon.get(id) === record) this.daemon.delete(id);
+		// Capture final state from the rpc before building the offline summary.
+		if (rpc.sessionFile) record.sessionFile = rpc.sessionFile;
+		if (rpc.pid !== null) record.pid = rpc.pid;
+		record.error = info.error ?? (info.expected ? null : `pi rpc exited (code ${info.code ?? "null"})`);
+		this.log.info("daemon session exited", `${id} (code ${info.code ?? "null"}, signal ${info.signal ?? "none"}${info.expected ? ", expected" : ""})`);
+		const offline = this.offlineSummarySync(id, record);
+		this.emitSessionUpdate(id, offline);
+		this.closeSubscribers(id);
+		this.refreshHistorySummaryAsync(id);
+	}
+
+	private async spawnDaemon(options: { cwd: string; sessionFile: string | null }): Promise<{ id: string }> {
+		const rpcFactory = this.createRpc;
+		const rpc = rpcFactory({
+			cwd: options.cwd,
+			sessionFile: options.sessionFile,
+			piBin: this.piBin,
+			env: this.env,
+			log: this.log,
+			now: this.now,
+		});
+		const record = this.attachDaemon(rpc);
+		try {
+			await rpc.start();
+		} catch (error) {
+			this.detachDaemonHooks(rpc);
+			try {
+				await rpc.stop();
+			} catch {
+				// ignore
+			}
+			throw new RegistryError("spawn_failed", formatError(error));
+		}
+		if (!rpc.id) {
+			this.detachDaemonHooks(rpc);
+			try {
+				await rpc.stop();
+			} catch {
+				// ignore
+			}
+			throw new RegistryError("spawn_failed", "pi did not report a session id");
+		}
+		const previous = this.daemon.get(rpc.id);
+		if (previous && previous !== record && previous.rpc) {
+			// Same session id already owned: stop the old child first.
+			this.log.warn("replacing existing daemon session", rpc.id);
+			this.handleDaemonExit(previous.rpc, { code: null, signal: null, expected: true });
+		}
+		record.id = rpc.id;
+		this.syncDaemon(record);
+		this.daemon.set(record.id, record);
+		this.emitSessionUpdate(record.id, this.recordSummary(record));
+		return { id: record.id };
+	}
+
+	async newSession(cwdInput?: string | null): Promise<{ id: string }> {
+		let cwd: string;
+		if (typeof cwdInput === "string" && cwdInput.length > 0) {
+			cwd = cwdInput;
+			try {
+				const st = await stat(cwd);
+				if (!st.isDirectory()) throw new RegistryError("invalid_cwd", `not a directory: ${cwd}`);
+			} catch (error) {
+				if (error instanceof RegistryError) throw error;
+				throw new RegistryError("invalid_cwd", `cwd does not exist: ${cwd}`);
+			}
+		} else {
+			cwd = this.defaultCwd();
+		}
+		return this.spawnDaemon({ cwd, sessionFile: null });
+	}
+
+	async resumeSession(id: string): Promise<{ id: string }> {
+		if (this.live.has(id) || this.daemon.has(id)) throw new RegistryError("already_live");
+		const idx = await this.history.getById(id);
+		if (!idx) throw new RegistryError("not_found");
+		try {
+			const st = await stat(idx.sessionFile);
+			if (!st.isFile()) throw new RegistryError("not_found");
+		} catch (error) {
+			if (error instanceof RegistryError) throw error;
+			throw new RegistryError("not_found");
+		}
+		let cwd = idx.cwd || this.defaultCwd();
+		try {
+			const st = await stat(cwd);
+			if (!st.isDirectory()) cwd = this.defaultCwd();
+		} catch {
+			cwd = this.defaultCwd();
+		}
+		return this.spawnDaemon({ cwd, sessionFile: idx.sessionFile });
+	}
+
+	async stopSession(id: string): Promise<void> {
+		const record = this.daemon.get(id);
+		if (!record) {
+			if (this.live.has(id)) throw new RegistryError("not_daemon_owned");
+			const idx = await this.history.getById(id);
+			if (idx) throw new RegistryError("not_daemon_owned");
+			throw new RegistryError("not_found");
+		}
+		const rpc = record.rpc;
+		if (!rpc) throw new RegistryError("not_daemon_owned");
+		await rpc.stop();
+		if (this.daemonByRpc.get(rpc) !== undefined) {
+			this.handleDaemonExit(rpc, { code: null, signal: null, expected: true });
+		}
+	}
+
+	// -----------------------------------------------------------------------
+	// HTTP-facing queries
+	// -----------------------------------------------------------------------
+
+	async listSessions(): Promise<SessionSummary[]> {
+		const historyList = await this.history.list();
+		const result = new Map<string, SessionSummary>();
+		for (const entry of historyList) result.set(entry.id, this.historySummary(entry));
+		const liveFiles = new Set<string>();
+		for (const record of this.daemon.values()) {
+			this.syncDaemon(record);
+			result.set(record.id, this.recordSummary(record));
+			if (record.sessionFile) liveFiles.add(record.sessionFile);
+		}
+		for (const record of this.live.values()) {
+			result.set(record.id, this.recordSummary(record));
+			if (record.sessionFile) liveFiles.add(record.sessionFile);
+		}
+		if (liveFiles.size > 0) {
+			for (const [id, summary] of [...result]) {
+				if (summary.source === "history" && summary.sessionFile && liveFiles.has(summary.sessionFile)) {
+					result.delete(id);
+				}
+			}
+		}
+		return [...result.values()].sort(compareSummaries);
+	}
+
+	async getSession(id: string): Promise<{ session: SessionSummary; snapshot: SessionSnapshot } | null> {
+		const live = this.live.get(id);
+		if (live) return { session: this.recordSummary(live), snapshot: this.recordSnapshot(live) };
+		const daemon = this.daemon.get(id);
+		if (daemon) {
+			this.syncDaemon(daemon);
+			return { session: this.recordSummary(daemon), snapshot: this.recordSnapshot(daemon) };
+		}
+		const idx = await this.history.getById(id);
+		if (!idx) return null;
+		const entries = await this.readHistoryBranch(idx);
+		return { session: this.historySummary(idx), snapshot: this.historySnapshot(idx, entries) };
+	}
+
+	async getSnapshotForStream(id: string): Promise<SessionSnapshot | null> {
+		const live = this.live.get(id);
+		if (live) return this.recordSnapshot(live);
+		const daemon = this.daemon.get(id);
+		if (daemon) {
+			this.syncDaemon(daemon);
+			return this.recordSnapshot(daemon);
+		}
+		const idx = await this.history.getById(id);
+		if (!idx) return null;
+		const entries = await this.readHistoryBranch(idx);
+		return this.historySnapshot(idx, entries);
+	}
+
+	private async readHistoryBranch(idx: SessionIndexEntry): Promise<unknown[]> {
+		try {
+			const detail = await this.history.readBranch(idx.sessionFile);
+			return detail.entries;
+		} catch (error) {
+			this.log.warn("failed to read session branch", `${idx.sessionFile}: ${formatError(error)}`);
+			return [];
+		}
+	}
+
+	async modelsFor(id: string): Promise<{ models: ModelRef[] } | null> {
+		const live = this.live.get(id);
+		if (live) {
+			if (live.models.length === 0) await this.extensionCommand(live, "get_models", {});
+			return { models: [...live.models] };
+		}
+		const daemon = this.daemon.get(id);
+		if (daemon && daemon.rpc) {
+			if (daemon.rpc.models.length === 0) await daemon.rpc.sendCommand("get_models", {});
+			this.syncDaemon(daemon);
+			return { models: [...daemon.models] };
+		}
+		const idx = await this.history.getById(id);
+		if (!idx) return null;
+		return { models: [] };
+	}
+
+	// -----------------------------------------------------------------------
+	// Commands
+	// -----------------------------------------------------------------------
+
+	async command(id: string, command: string, fields: Record<string, unknown>): Promise<CommandResult> {
+		if (typeof command !== "string" || command.length === 0) return { ok: false, error: "invalid_request" };
+		const live = this.live.get(id);
+		if (live) return this.extensionCommand(live, command, fields);
+		const daemon = this.daemon.get(id);
+		if (daemon && daemon.rpc) {
+			this.syncDaemon(daemon);
+			const result = await daemon.rpc.sendCommand(command, fields);
+			if (this.daemon.get(daemon.id) === daemon) this.syncDaemon(daemon);
+			return result;
+		}
+		const idx = await this.history.getById(id);
+		if (!idx) throw new RegistryError("not_found");
+		if (command === "get_models") return { ok: true, data: { models: [] } };
+		if (command === "get_snapshot") return { ok: true };
+		throw new RegistryError("not_live");
+	}
+
+	private async extensionCommand(record: SessionRecord, command: string, fields: Record<string, unknown>): Promise<CommandResult> {
+		const conn = record.conn;
+		if (!conn || conn.closed) return { ok: false, error: "not_connected" };
+		const payload: Record<string, unknown> & { type: string; id: string; sessionId: string } = {
+			type: command,
+			id: this.nextCommandId(),
+			sessionId: record.id,
+		};
+		switch (command) {
+			case "prompt": {
+				if (typeof fields.text !== "string") return { ok: false, error: "invalid_request" };
+				payload.text = fields.text;
+				if (fields.images !== undefined) {
+					if (!Array.isArray(fields.images)) return { ok: false, error: "invalid_request" };
+					payload.images = fields.images;
+				}
+				if (fields.deliverAs !== undefined) {
+					if (!isDeliverAs(fields.deliverAs)) return { ok: false, error: "invalid_request" };
+					payload.deliverAs = fields.deliverAs;
+				}
+				if (fields.expandPromptTemplates === true) payload.expandPromptTemplates = true;
+				break;
+			}
+			case "abort":
+			case "get_snapshot":
+			case "get_models":
+			case "new_session":
+			case "reload":
+			case "ping":
+				break;
+			case "set_model": {
+				if (typeof fields.provider !== "string" || fields.provider.length === 0 || typeof fields.modelId !== "string" || fields.modelId.length === 0) {
+					return { ok: false, error: "invalid_request" };
+				}
+				payload.provider = fields.provider;
+				payload.modelId = fields.modelId;
+				break;
+			}
+			case "set_thinking": {
+				if (typeof fields.level !== "string" || fields.level.length === 0) return { ok: false, error: "invalid_request" };
+				payload.level = fields.level;
+				break;
+			}
+			case "compact": {
+				if (fields.customInstructions !== undefined && typeof fields.customInstructions !== "string") {
+					return { ok: false, error: "invalid_request" };
+				}
+				if (typeof fields.customInstructions === "string") payload.customInstructions = fields.customInstructions;
+				break;
+			}
+			case "ui_prompt_result": {
+				if (typeof fields.requestId !== "string" || fields.requestId.length === 0 || !isRecord(fields.outcome)) {
+					return { ok: false, error: "invalid_request" };
+				}
+				payload.requestId = fields.requestId;
+				payload.outcome = sanitizeUiPromptOutcome(fields.outcome);
+				break;
+			}
+			default:
+				return { ok: false, error: "unknown_command" };
+		}
+		const timeoutMs = command === "compact" ? this.timeouts.compactMs : this.timeouts.defaultMs;
+		const result = await conn.request(payload, timeoutMs);
+		if (command === "get_models" && result.ok && isRecord(result.data) && this.live.get(record.id) === record) {
+			record.models = sanitizeModels(result.data.models);
+		}
+		return result;
+	}
+
+	// -----------------------------------------------------------------------
+	// Shutdown
+	// -----------------------------------------------------------------------
+
+	async shutdown(): Promise<void> {
+		const rpcs = [...this.daemon.values()].map((record) => record.rpc).filter((rpc): rpc is DaemonSessionLike => rpc !== undefined);
+		await Promise.all(
+			rpcs.map(async (rpc) => {
+				try {
+					await rpc.stop();
+				} catch (error) {
+					this.log.debug("rpc stop failed during shutdown", formatError(error));
+				}
+			}),
+		);
+		for (const id of [...this.subscribers.keys()]) this.closeSubscribers(id);
+	}
+}
+
+export function compareSummaries(a: SessionSummary, b: SessionSummary): number {
+	const aBusy = a.state === "busy" ? 0 : 1;
+	const bBusy = b.state === "busy" ? 0 : 1;
+	if (aBusy !== bBusy) return aBusy - bBusy;
+	const at = Date.parse(a.updatedAt);
+	const bt = Date.parse(b.updatedAt);
+	const aTime = Number.isNaN(at) ? 0 : at;
+	const bTime = Number.isNaN(bt) ? 0 : bt;
+	if (aTime !== bTime) return bTime - aTime;
+	return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function lastEntryId(entries: unknown[]): string | null {
+	for (let i = entries.length - 1; i >= 0; i -= 1) {
+		const entry = entries[i];
+		if (isRecord(entry) && typeof entry.id === "string" && entry.id.length > 0) return entry.id;
+	}
+	return null;
+}

@@ -1,0 +1,361 @@
+# pi-web daemon + CLI (`server/`)
+
+Local daemon and CLI for the pi-web system: the Unix-domain-socket server the
+`pi-web` pi extension connects to (`../PROTOCOL.md`), and the HTTP + SSE API the
+React frontend and panel providers speak (`../WEB_PROTOCOL.md`).
+
+- Zero runtime npm dependencies (Node built-ins only).
+- Runs directly on Node ≥ 22.18 / Node 26 native TypeScript stripping: erasable
+  TS syntax only (no enums, no namespaces, no constructor parameter
+  properties), relative imports with explicit `.ts` extensions.
+- No WebSocket: browser transport is HTTP + SSE (`EventSource`).
+
+## Quick start
+
+```bash
+cd ~/.pi/agent/extensions/pi-web/server
+
+node bin/pi-web.js start --no-open            # foreground; prints URL + generated password once
+node bin/pi-web.js start -d                   # detached; logs to <dataDir>/pi-web.log
+node bin/pi-web.js status                     # exit 0 running / 1 not running
+node bin/pi-web.js stop
+node bin/pi-web.js logs -n 50 [-f]
+node bin/pi-web.js set-password [password]    # generates + prints one when omitted
+node bin/pi-web.js doctor                     # PASS/WARN/FAIL checks
+node bin/pi-web.js service install|uninstall|status
+node bin/pi-web.js version | open | help
+```
+
+`node src/cli.ts ...` works too; every command works from any cwd.
+
+Global flags (accepted where sensible): `--port N`, `--host H`, `--web-dir PATH`,
+`--data-dir PATH`; `start` also takes `--no-open`, `-d|--daemon`,
+`--password PW`, and the internal `--log-file` (mirrors logs to
+`<dataDir>/pi-web.log`, used by `-d`).
+
+## Architecture
+
+```
+pi CLI/TUI process ──(pi-web extension, UDS NDJSON: PROTOCOL.md)──┐
+                                                                  ▼
+browser ──(HTTP + SSE, cookie auth: WEB_PROTOCOL.md)──▶  pi-web daemon  ──(pi --mode rpc, JSONL)──▶ pi child processes
+pi-panel feed daemon ──(UDS NDJSON pi-panel/sidebar@1)──▶  (panels/)    └─(reads) pi session JSONL files (history)
+```
+
+| file | role |
+|---|---|
+| `bin/pi-web.js` | `#!/usr/bin/env node` wrapper → `src/cli.ts` |
+| `src/cli.ts` | CLI: `start/status/stop/logs/set-password/service/doctor/version/open` |
+| `src/daemon.ts` | orchestration: config/password bootstrap, single-instance lock, servers, graceful shutdown |
+| `src/extension-server.ts` | UDS NDJSON **server** for extension connections (PROTOCOL.md v1) |
+| `src/sessions.ts` | session registry: live extension + daemon-owned rpc + history merge, `seq` counter, SSE fan-out, command routing |
+| `src/history.ts` | pi session JSONL scanning/indexing (stat-cached), branch reconstruction |
+| `src/rpc-session.ts` | daemon-owned `pi --mode rpc` child: init, event normalization, command translation, `extension_ui_request` ↔ `ui_prompt` |
+| `src/panels.ts` | panel descriptor watcher + `pi-panel/sidebar@1` UDS client, frame cache, actions |
+| `src/http.ts` | HTTP API, SSE streams, static frontend, auth middleware, Host/Origin checks |
+| `src/auth.ts` | password verify, HMAC cookie tokens, Bearer auth, login rate limiting |
+| `src/config.ts` | `server.json` load/save (0600), scrypt password hashing, cookie secret derivation, pid file |
+| `src/paths.ts` | runtime/socket/data/sessions/web dir resolution, Host/Origin helpers |
+| `src/lock.ts` | single-instance lock + stale socket detection/cleanup |
+| `src/service.ts` | systemd user unit + launchd plist text builders (pure) |
+| `src/wire.ts` | shared wire types/constants/sanitizers |
+| `src/log.ts` | timestamped logger (stdout/stderr + optional file) |
+| `fixtures/fake-pi.mjs` | scripted fake `pi --mode rpc` used by the tests |
+| `test/*.test.ts` | `node:test` suites (hermetic: temp dirs, ephemeral ports, fake extension/panel/pi) |
+
+## Paths and environment
+
+Runtime dir (mirrors the extension's `protocol.ts`):
+
+1. `$XDG_RUNTIME_DIR/pi-web` when `XDG_RUNTIME_DIR` is set and absolute
+2. else `/tmp/pi-web-<uid>`
+
+Inside it (0700): `agent.sock` (0600; extension bridge), `panels/` (panel
+descriptors), `server.lock` (single-instance lock). When `PI_WEB_SOCKET` points
+elsewhere, the socket is created there and the lock lives next to it
+(`<dirname>/server.lock`) so isolated instances do not fight over the shared
+runtime dir; the panels dir still follows the runtime dir rule above.
+
+Data dir: `$PI_WEB_DATA_DIR` else `~/.pi/agent/pi-web` (0700) with:
+`server.json` (0600: `{ port, hostname, passwordHash, createdAt }`),
+`pi-web.pid`, `pi-web.log`.
+
+Env vars:
+
+| variable | effect |
+|---|---|
+| `PI_WEB_PORT` | HTTP port (over `server.json`, over default **7717**). `0` = ephemeral (foreground only). |
+| `PI_WEB_HOST` / `PI_WEB_HOSTNAME` | bind hostname (default `127.0.0.1`) |
+| `PI_WEB_PASSWORD` | password override for this run (takes precedence over `server.json`; never printed) |
+| `PI_WEB_DATA_DIR` | data dir override |
+| `PI_WEB_SOCKET` | extension socket path override (must match the extension) |
+| `PI_WEB_SESSION_DIR` | pi sessions root for history (else `PI_CODING_AGENT_SESSION_DIR`, else `<agent dir>/sessions`) |
+| `PI_WEB_WEB_DIR` | static frontend dir (else `--web-dir`, else `<repo>/web/dist`) |
+| `PI_WEB_PI_BIN` | **test/dev override** for the `pi` binary used for daemon-owned `pi --mode rpc` children (default `pi`). |
+| `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR` | pi agent/session dir fallbacks |
+| `XDG_RUNTIME_DIR` | runtime dir base |
+
+Precedence: CLI flags > env > `server.json` > defaults. `--port`/`--host` given
+to `start` are persisted into `server.json` (so `status`/`stop` work without
+flags); env overrides are per-run and never persisted.
+
+## Authentication and security
+
+- Password auth. `POST /api/auth {password}` → `200 {ok:true}` +
+  `Set-Cookie: pi_web=<token>; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`.
+  Wrong password → `401 {ok:false,error:"invalid_password"}`; 10 failed
+  attempts per IP per minute → `429 {ok:false,error:"rate_limited"}`.
+- Token format `v1.<exp>.<nonce>.<hmac-sha256>` signed with a secret derived
+  from the effective password material (env/CLI override password, else the
+  stored `scrypt$salt$hash`), so changing the password invalidates cookies.
+- `GET /api/auth/status` (no auth) → `{authenticated, passwordRequired}`.
+- `POST /api/logout` (no auth needed) clears the cookie.
+- All other `/api/*` require the cookie **or** `Authorization: Bearer
+  <password-or-token>` (CLI/tests). `GET /api/health` is unauthenticated.
+- First start with no `passwordHash` and no `PI_WEB_PASSWORD`/`--password`:
+  generates a random password, prints it **once** in the startup banner
+  (stdout + log file), stores only the scrypt hash. Passwords/cookies/tokens
+  are never logged afterwards.
+- Host header must be loopback (`localhost`, `127.*`, `::1`) or the configured
+  hostname; cross-origin `Origin` on `POST`/mutating requests is rejected
+  (`403 bad_origin`). Binding `0.0.0.0`/`::` allows any Host (remote exposure is
+  the operator's choice — there is no TLS).
+- `pi-web stop` verifies the target via `/api/health` (or `/proc/<pid>/cmdline`)
+  before sending SIGTERM, then SIGKILL after 5s.
+
+## HTTP API summary
+
+Errors: `{ok:false, error:"code", message?}`. Status codes: 400/401/403/404/
+405/409/413/429/500/502/503.
+
+| method + path | notes |
+|---|---|
+| `GET /api/health` | no auth: `{ok,name:"pi-web",version,pid,uptimeSec,port}` |
+| `POST /api/auth` | login |
+| `GET /api/auth/status` | no auth |
+| `POST /api/logout` | clear cookie |
+| `GET /api/sessions` | `{sessions: SessionSummary[]}` (busy first, then `updatedAt` desc; live/daemon wins over history, dedup also by sessionFile) |
+| `POST /api/sessions/new {cwd?}` | spawns daemon-owned `pi --mode rpc` in `cwd` (default `$HOME`); `201 {ok:true,id}`; invalid cwd → `400 invalid_cwd`; spawn failure → `500 spawn_failed` |
+| `GET /api/sessions/:id` | `{session, snapshot}`; 404 unknown |
+| `POST /api/sessions/:id/resume` | history → daemon (`pi --mode rpc --session <abs>` with `PI_WEB_DISABLE=1`); `200 {ok:true,id}`; `409 already_live`; `404 not_found` |
+| `POST /api/sessions/:id/stop` | graceful stop of a daemon-owned child (stdin EOF → SIGTERM 3s → SIGKILL 5s); `409 not_daemon_owned` for live/history |
+| `POST /api/sessions/:id/command` | `{command, ...fields}` → `200 {ok:true,data?}` or `200 {ok:false,error}`; 409 `not_live` for history (except `get_snapshot`/`get_models`); 404 unknown session |
+| `GET /api/sessions/:id/models` | `{models:[{provider,id}]}` |
+| `GET /api/sessions/:id/stream` | SSE (see below) |
+| `GET /api/panels` | `{panels:[{descriptor, available, error?}]}` |
+| `GET /api/panels/:id/stream` | SSE: `panel`, cached + live `frame`, `ping` |
+| `POST /api/panels/:id/action` | `{t:"resize",width}` / `{t:"toggle",agentId}` / `{t:"ping"}` forwarded verbatim; 404 unknown, 502 unavailable, 400 invalid |
+| non-`/api` GET | static `web/dist` (SPA fallback to `index.html`, `no-cache` for HTML, `immutable` for `/assets/*`, friendly 503 page if the dist is missing) |
+
+Commands (same field names as `PROTOCOL.md`): `prompt`, `abort`, `set_model`,
+`set_thinking`, `compact`, `new_session`, `reload`, `get_snapshot`,
+`get_models`, `ui_prompt_result`, `ping`. Command-level failures (`busy`,
+`timeout`, `not_found`, `session_mismatch`, `invalid_request`,
+`unknown_command`, ...) are returned with HTTP 200 and `{ok:false,error}`.
+Timeouts: `compact` 10 min, everything else 30s (models fetch 10s).
+
+### SSE wire shape (session stream)
+
+On every connect: `event: snapshot` with the full `SessionSnapshot` (fresh,
+`seq` = current watermark), then `event: session` with the `SessionSummary`.
+
+Live events are the default SSE event type (`onmessage`), with `id: <seq>`:
+
+```
+id: 2
+data: {"seq":2,"event":{"type":"message_delta","sessionId":"...","messageTs":42,"contentIndex":0,"kind":"text","delta":"Hel"}}
+```
+
+Control events: `event: session` (summary changes: state, message_end,
+disconnect, stop), `event: snapshot` (entries changed: extension snapshot after
+hello/tree/compact, daemon `get_snapshot`/`new_session` refresh),
+`event: handoff` `{previousSessionId, sessionId, reason}` (sent on the old
+session's stream when a new `hello` carries `handoff`, followed by an offline
+`session` event and stream close), `event: ping` `{}` every 15s.
+
+`seq` starts at 1 per session id and only increases; every live event gets
+`seq = ++counter`, so events always carry `seq > snapshot.seq`. Clients ignore
+events with `seq <= snapshot.seq`.
+
+Notes for the frontend:
+
+- `event: snapshot` can arrive after the initial one (entries were replaced) —
+  replace local entries/messages with it.
+- Streams are kept open after extension disconnects (`event: session` reports
+  history/offline); daemon-owned child exits send `event: session` and then end
+  the stream; a `new_session` command on a daemon session rekeys the session:
+  the old stream receives an offline `session` event and closes.
+- `POST /api/sessions/:id/command {command:"new_session"}` on a **daemon**
+  session returns `{ok:true, data:{cancelled:false, id:"<new session id>"}}` so
+  the UI can navigate to the new id (extension-backed sessions return
+  `{disposition:"dispatched_unconfirmed"}`; the new session appears via
+  `handoff`/sessions list).
+
+## Extension bridge (daemon side of PROTOCOL.md)
+
+- Socket dir 0700 / socket 0600; accepts multiple concurrent connections.
+- `hello` with `proto !== 1` → `result{ok:false,error:"unsupported_proto"}` then close.
+- A new `hello` for a known `sessionId` supersedes the old connection (old
+  socket destroyed; its pending commands resolve `{ok:false,error:"disconnected"}`).
+- `hello.handoff.previousSessionId` moves the old session to history/offline,
+  emits `session` + `handoff` on its stream and closes that stream.
+- `snapshot` replaces entries/leaf/metadata and emits `event: snapshot`.
+- Live events are validated/normalized, cached into the session record
+  (`streaming` draft accumulation on `message_delta`, cleared on assistant
+  `message_end` or idle `state`), assigned `seq`, and fanned out.
+- `message_end` also appends a synthetic entry (`id: "w<n>"`, `parentId` =
+  current leaf) to the cached snapshot so new/reconnecting clients see the
+  latest messages before the next extension snapshot; the next authoritative
+  `snapshot` replaces it.
+- Commands carry a daemon-chosen `id` and `sessionId`; extension `result`
+  frames resolve the pending HTTP request; unknown command types are rejected
+  locally with `unknown_command`; malformed/oversized frames are skipped
+  without dropping the connection (max inbound frame 256 MiB).
+- On `hello` the daemon asks the extension for `get_models` (5s/10s timeout) to
+  populate the model picker; failures are ignored (`models: []`).
+
+## Daemon-owned `pi --mode rpc` sessions
+
+Spawned as `pi --mode rpc` (resume adds `--session <abs file>`) with
+`PI_WEB_DISABLE=1` and cwd = session cwd (or `$HOME` / requested cwd), stdin
+kept open, stdout split on LF only (never `readline`), non-JSON lines ignored,
+stderr tail kept for exit diagnostics.
+
+Init: `get_state`, `get_entries`, `get_available_models`, `get_session_stats`.
+`entries` for snapshots = active branch reconstructed by walking `parentId`
+from `leafId`; refreshed via coalesced `get_entries` after `message_end`,
+`compaction_end`, `entry_appended`, `get_snapshot`, and `new_session`.
+
+Event normalization (RPC docs/json.md → wire events):
+
+| RPC record | wire event |
+|---|---|
+| `agent_start` / `agent_settled` | `state` (`busy` / `idle`) |
+| `message_update` with `assistantMessageEvent.text_delta` / `thinking_delta` | `message_delta` (`kind: "text" \| "thinking"`, `messageTs` from assistant `message_start`, `contentIndex`) |
+| `message_end` | `message_end` |
+| `tool_execution_start` / `_update` / `_end` | `tool_start` / `tool_update` (partial bounded to 8 KiB preview) / `tool_end` (`durationMs`) |
+| `thinking_level_changed`, `session_info_changed` | `state` |
+| `extension_ui_request` (`select`/`confirm`/`input`/`editor`) | `ui_prompt` (pending until answered; stale timers settle as `source:"timeout"`) |
+| fire-and-forget UI requests (`notify`, `setStatus`, ...) | ignored |
+
+Commands:
+
+- `prompt`: busy (streaming) + no `deliverAs` → `busy`; busy + `deliverAs:"steer"` → RPC `steer`; busy + `"followUp"` → RPC `follow_up`; idle → RPC `prompt` (images mapped to `{type:"image",data,mimeType}`). Result `{ok:true, data:{disposition:"dispatched_unconfirmed"}}` (same shape as the extension). RPC `streaming` errors map to `busy`.
+- `abort` → RPC `abort`; `set_model` → RPC `set_model` (errors map to `not_found`/`no_auth`/`set_model_failed`); `set_thinking` → RPC `set_thinking_level` (`invalid_level` for bad values); `compact` → RPC `compact` (10 min timeout, `compact_failed` on error); `get_snapshot` → refresh state/entries/stats; `get_models` → cached/refreshed model list; `new_session` → RPC `new_session` then re-init (new session id rekeys the registry entry, old id falls back to history); `ui_prompt_result` → `extension_ui_response` (`cancelled:true`, or `confirmed`, or `value`) plus a `ui_prompt_settled` (`source:"web"`); `ping` → `{pong:true}`.
+- **`reload` is not supported on daemon-owned sessions** (`{ok:false, error:"unsupported"}`): pi's RPC mode has no reload command (restart the session with stop + resume instead).
+- `expandPromptTemplates:false` cannot disable pi's built-in expansion in RPC mode (pi expands skill commands/prompt templates automatically).
+- Child exit: session leaves the registry, SSE subscribers get `event: session` with an offline summary (prefers the history index) and the stream ends; `error` carries the exit code/stderr tail for unexpected exits.
+- Stop: close stdin → SIGTERM after 3s → SIGKILL after 5s (6s give-up).
+
+## Panels
+
+Watches `<runtimeDir>/panels/*.json` (`fs.watch` + 2s rescan). A descriptor is
+valid when `proto === 1`, `panelProto === "pi-panel/sidebar@1"`, `pid` is
+alive, `updatedAt` is within ±60s, the socket path exists (`isSocket`), `id`
+matches `[A-Za-z0-9._-]+` and `transport.kind === "uds-ndjson"`. Invalid/stale
+descriptors are ignored (their files are left for the provider to clean up or
+refresh). Per valid descriptor the daemon opens a UDS NDJSON connection and
+sends `hello {t:"hello", proto:1, client:"webui", allSessions:true,
+width: descriptor.defaultWidth ?? 34, color:false}`; on `hello_ok` the panel is
+`available` and frames (`t:"frame"`) are sanitized into `PanelFrame`, cached
+(last frame) and fanned out to SSE subscribers. Reconnect backoff 500ms → ×2 →
+5s; `ping` every 20s. `resize`/`toggle`/`ping` actions are forwarded verbatim
+when the panel is available (502 otherwise). No panel daemons running is
+normal (`GET /api/panels` → `{panels: []}`).
+
+## History index
+
+Sessions root resolution as in WEB_PROTOCOL.md (`PI_WEB_SESSION_DIR` →
+`PI_CODING_AGENT_SESSION_DIR` → `<agent dir>/sessions`). Recursively scans
+`**/*.jsonl`; cache keyed by absolute path + `size` + `mtimeMs` so unchanged
+files are not re-read. Streaming parse (tolerates malformed/truncated lines):
+
+- header (`type:"session"`): `id`, `cwd`, `timestamp`; id falls back to the
+  filename segment after the first `_`.
+- title: latest `session_info.name` (empty clears it) → first user message
+  preview (whitespace collapsed, ~80 chars with `…`) → basename of `cwd` →
+  folder basename.
+- `messageCount`: `type:"message"` entries with role ≠ `system`.
+- `model` from the last `model_change` entry (else the first assistant
+  message's `provider`/`model`); `thinkingLevel` from the last
+  `thinking_level_change`.
+- `createdAt` = header timestamp (else mtime); `updatedAt` = last entry
+  timestamp (else mtime).
+- Active branch = walk `parentId` from the last entry (or an explicit leaf id)
+  backwards; legacy v1 files without ids are returned as-is; missing parents
+  and cycles end the walk safely. Full snapshot reads are capped at 200k
+  entries / 256 MiB per file.
+- History sessions: `source:"history", live:false, state:"offline", owner:null`,
+  snapshot `seq` = current watermark, `models: []`, `contextUsage: null`.
+
+## Single instance, shutdown, service
+
+- Lock `<lockPath>` (pid inside, 0600): live pid → `AlreadyRunningError`
+  (`start` exits 1; `-d` reports the running URL and exits 0); stale locks and
+  stale socket files are replaced/removed atomically. `<dataDir>/pi-web.pid` is
+  written on start.
+- SIGINT/SIGTERM (and SIGHUP for foreground `start`) → stop accepting, close
+  SSE, stop daemon-owned rpc children (stdin EOF + SIGTERM/SIGKILL), close the
+  extension server, stop panel feeds, remove pid/lock/socket. A second signal
+  force-exits.
+- `pi-web service install` writes `~/.config/systemd/user/pi-web.service`
+  (`ExecStart=<node> <cli> start --no-open`, `WorkingDirectory=<home>`,
+  `Environment=XDG_RUNTIME_DIR=/run/user/%U`, `Restart=on-failure`,
+  `WantedBy=default.target`) and runs `systemctl --user daemon-reload` +
+  `enable --now` best-effort; macOS writes `~/Library/LaunchAgents/com.pi-web.plist`
+  and calls `launchctl load -w`; other platforms print "unsupported". Unit and
+  plist text come from pure builders in `src/service.ts`.
+- `pi-web doctor` checks node/TS, data/runtime dir perms, `server.json`
+  password, socket/lock state, web dist, sessions root, the `pi` binary, and
+  port/daemon health.
+
+## Tests
+
+Hermetic `node:test` suites (`test/*.test.ts`), run from `server/`:
+
+```bash
+cd ~/.pi/agent/extensions/pi-web/server
+node --test
+```
+
+- Temp dirs for `PI_WEB_DATA_DIR` / `PI_WEB_SOCKET` / `PI_WEB_SESSION_DIR` /
+  `XDG_RUNTIME_DIR`; ephemeral HTTP ports (`--port 0`); fake UDS extension and
+  panel servers; a scripted fake `pi --mode rpc` (`fixtures/fake-pi.mjs`)
+  injected via `PI_WEB_PI_BIN`. No real model APIs, no network, no global
+  installs.
+- Coverage: paths/env precedence + socket-path parity with the extension,
+  `server.json`/scrypt/auth tokens/rate limiting, extension UDS server
+  (proto reject, hello/snapshot/events, command correlation, timeouts,
+  supersede, oversized frames, close), history index/branch/title/cache,
+  registry merge/dedup/sort/seq/streaming/handoff/daemon lifecycle, RPC session
+  normalization/commands/UI prompts/`new_session`/stop escalation/exit,
+  HTTP API + SSE (snapshot first, seq/id, state/session/handoff/ping, errors,
+  static files, panels), CLI subprocess tests (`version`, foreground `start` +
+  `status` + `stop`, `-d` daemon mode, `set-password`, `doctor`, `open`,
+  refusal to kill unrelated pids), lock/single-instance/graceful shutdown.
+
+Typecheck (optional; uses the frontend's installed TypeScript, no global
+install): create a temp tsconfig with `strict`, `erasableSyntaxOnly`,
+`verbatimModuleSyntax`, `allowImportingTsExtensions`, `module: ESNext`,
+`moduleResolution: bundler`, `types: ["node"]` (+ typeRoots pointing at
+`web/node_modules/@types`) including `server/src/**/*.ts` and
+`server/test/**/*.ts`, then run `web/node_modules/.bin/tsc -p <tmp tsconfig>`.
+Do not commit a machine-specific tsconfig.
+
+## Limitations / deviations
+
+- `PI_WEB_PI_BIN` is a test/dev env override (also listed in WEB_PROTOCOL.md)
+  (default `pi`).
+- `reload` is unsupported for daemon-owned rpc sessions (`unsupported`).
+- `pi-web logout` intentionally works without authentication (it only clears
+  the cookie).
+- `GET /api/sessions/:id/stream` also emits `event: session` once after the
+  initial snapshot and `event: snapshot` when entries are replaced; these are
+  additive to WEB_PROTOCOL.md.
+- History titles use the first user message in file order (not branch order)
+  to avoid a full tree walk during indexing; `GET /api/sessions/:id` returns
+  the active branch entries.
+- Panel descriptor files for stale descriptors are ignored but not deleted
+  (avoids racing the provider); `updatedAt` refresh is the provider's job.
+- Multi-machine/remote exposure, TLS and panel protocols other than
+  `pi-panel/sidebar@1` are out of scope for v1.
