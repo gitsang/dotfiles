@@ -85,7 +85,7 @@ Env vars:
 | variable | effect |
 |---|---|
 | `PI_WEB_PORT` | HTTP port (over `server.json`, over default **7717**). `0` = ephemeral (foreground only). |
-| `PI_WEB_HOST` / `PI_WEB_HOSTNAME` | bind hostname (default `127.0.0.1`) |
+| `PI_WEB_HOST` / `PI_WEB_HOSTNAME` | bind hostname (default `0.0.0.0`; pass `127.0.0.1` for loopback-only) |
 | `PI_WEB_PASSWORD` | password override for this run (takes precedence over `server.json`; never printed) |
 | `PI_WEB_DATA_DIR` | data dir override |
 | `PI_WEB_SOCKET` | extension socket path override (must match the extension) |
@@ -117,7 +117,8 @@ flags); env overrides are per-run and never persisted.
   (stdout + log file), stores only the scrypt hash. Passwords/cookies/tokens
   are never logged afterwards.
 - Host header must be loopback (`localhost`, `127.*`, `::1`) or the configured
-  hostname; cross-origin `Origin` on `POST`/mutating requests is rejected
+  hostname (wildcard binds like `0.0.0.0` allow any Host); cross-origin `Origin`
+  on `POST`/mutating requests is rejected (also waived for wildcard binds)
   (`403 bad_origin`). Binding `0.0.0.0`/`::` allows any Host (remote exposure is
   the operator's choice — there is no TLS).
 - `pi-web stop` verifies the target via `/api/health` (or `/proc/<pid>/cmdline`)

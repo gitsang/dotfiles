@@ -12,7 +12,7 @@ export const DAEMON_CLIENT_NAME = "pi-web-daemon";
 export const DAEMON_CLIENT_VERSION = VERSION;
 
 export const DEFAULT_PORT = 7717;
-export const DEFAULT_HOSTNAME = "127.0.0.1";
+export const DEFAULT_HOSTNAME = "0.0.0.0";
 export const DEFAULT_HEARTBEAT_MS = 15_000;
 export const DEFAULT_UI_PROMPT_TIMEOUT_MS = 300_000;
 export const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;

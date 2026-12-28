@@ -3,7 +3,7 @@
 Status: draft, v1. Companion to `PROTOCOL.md` (extension ↔ daemon).
 
 - **Extension ↔ daemon**: `PROTOCOL.md` (NDJSON over `$RUNTIME/pi-web/agent.sock`).
-- **Daemon ↔ browser**: HTTPS-less local HTTP + SSE on `127.0.0.1:<port>` (this file).
+- **Daemon ↔ browser**: HTTP + SSE on the configured hostname (default `0.0.0.0`) and port (this file).
 - **Panel provider ↔ daemon**: panel descriptor file + UDS NDJSON (this file, "Panels").
 
 All names are `pi-web` (no `pi-webui` / `pi-web-control` / `pi-web-ui`).
@@ -25,7 +25,7 @@ Data dir: `$PI_WEB_DATA_DIR` if set, else `~/.pi/agent/pi-web` (0700). Contains:
 
 - `server.json` — daemon config: `{ "port": number, "hostname": string, "passwordHash": string | null, "createdAt": string }`
   - `passwordHash` is `scrypt` (Node `crypto.scryptSync`) with salt, format owned by the daemon.
-  - Default port **7717**, default hostname **127.0.0.1**.
+  - Default port **7717**, default hostname **0.0.0.0** (`--host 127.0.0.1` for loopback-only).
   - Written/updated by `pi-web start` and `pi-web set-password`. Perms 0600.
 - `pi-web.pid` — pid of the running daemon.
 - `pi-web.log` — log file (used when started with `-d` / service).
@@ -33,7 +33,7 @@ Data dir: `$PI_WEB_DATA_DIR` if set, else `~/.pi/agent/pi-web` (0700). Contains:
 Env overrides (highest precedence for the CLI/daemon):
 
 - `PI_WEB_PORT` — HTTP port (over `server.json`, over default 7717)
-- `PI_WEB_HOST` / `PI_WEB_HOSTNAME` — bind hostname (default `127.0.0.1`)
+- `PI_WEB_HOST` / `PI_WEB_HOSTNAME` — bind hostname (default `0.0.0.0`)
 - `PI_WEB_PASSWORD` — password override for this run (no hash needed; takes precedence over `server.json`; intended for tests/dev)
 - `PI_WEB_DATA_DIR`, `PI_WEB_SOCKET` (socket path, must match extension), `PI_WEB_SESSION_DIR` (explicit pi sessions root), `PI_WEB_WEB_DIR` (static frontend dir), `PI_WEB_PI_BIN` (override the `pi` binary path; tests/dev), `PI_WEB_DISABLE` (consumed by the extension, not the daemon)
 

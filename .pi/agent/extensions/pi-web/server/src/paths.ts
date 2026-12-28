@@ -144,7 +144,7 @@ export function resolveEffectivePort(options: {
 	return DEFAULT_PORT;
 }
 
-/** Hostname precedence: CLI option > `PI_WEB_HOST`/`PI_WEB_HOSTNAME` > server.json > 127.0.0.1. */
+/** Hostname precedence: CLI option > `PI_WEB_HOST`/`PI_WEB_HOSTNAME` > server.json > 0.0.0.0. */
 export function resolveEffectiveHost(options: {
 	env?: NodeJS.ProcessEnv;
 	cliHost?: string | null;

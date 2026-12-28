@@ -100,7 +100,7 @@ test("port and hostname precedence", () => {
 	assert.equal(resolveEffectiveHost({ env: { PI_WEB_HOST: "localhost" }, configHost: "0.0.0.0" }), "localhost");
 	assert.equal(resolveEffectiveHost({ env: { PI_WEB_HOSTNAME: "localhost" } }), "localhost");
 	assert.equal(resolveEffectiveHost({ env: {}, configHost: "0.0.0.0" }), "0.0.0.0");
-	assert.equal(resolveEffectiveHost({ env: {} }), "127.0.0.1");
+	assert.equal(resolveEffectiveHost({ env: {} }), "0.0.0.0");
 
 	assert.equal(connectHostname("0.0.0.0"), "127.0.0.1");
 	assert.equal(connectHostname("127.0.0.1"), "127.0.0.1");
@@ -132,7 +132,7 @@ test("server.json load/save defaults and perms", () => {
 		const missing = loadServerConfig(dir);
 		assert.equal(missing.exists, false);
 		assert.equal(missing.config.port, 7717);
-		assert.equal(missing.config.hostname, "127.0.0.1");
+		assert.equal(missing.config.hostname, "0.0.0.0");
 		assert.equal(missing.config.passwordHash, null);
 		assert.ok(!Number.isNaN(Date.parse(missing.config.createdAt)));
 
@@ -155,7 +155,7 @@ test("server.json load/save defaults and perms", () => {
 		writeFileSync(path, JSON.stringify({ port: "x", hostname: 5, passwordHash: "nope", createdAt: "yesterday" }), { mode: 0o600 });
 		const invalid = loadServerConfig(dir);
 		assert.equal(invalid.config.port, 7717);
-		assert.equal(invalid.config.hostname, "127.0.0.1");
+		assert.equal(invalid.config.hostname, "0.0.0.0");
 		assert.equal(invalid.config.passwordHash, null);
 		assert.ok(invalid.warnings.length >= 3);
 	} finally {
