@@ -6,7 +6,7 @@
  * `../pi-status/render.ts` (`renderLines`). What remains here is the surface:
  *
  *   - install `ctx.ui.setFooter` (TUI only) whose `render(width)` calls
- *     `renderLines(ctx, footerData, width, { lines })`
+ *     `renderLines(ctx, undefined, width, { lines })`
  *   - forward the pi session lifecycle events + `pi-focus:change` to the
  *     pi-status render kernel (timing/tps/task-elapsed + focus state)
  *   - a lines-only shell config (optional): `{ "lines": [...] }`
@@ -46,7 +46,6 @@ import {
 	type LineConfig,
 	type RenderOptions,
 } from "../pi-status/render.ts";
-import { clearFooterDataProvider, setFooterDataProvider } from "../pi-status/footer-bridge.ts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -125,32 +124,25 @@ function focusStateMessage(ctx: ExtensionContext): string {
 }
 
 function setupFooter(ctx: ExtensionContext): void {
-	ctx.ui.setFooter((tui: any, _theme: any, footerData: any) => {
+	ctx.ui.setFooter((tui: any) => {
 		const wantRender = (): void => {
 			tui.requestRender?.();
 		};
 		requestRender = wantRender;
-		// Publish this footer's data provider so pi-panel's card publisher (same process,
-		// no footerData of its own) renders branch + `ext-status` modules too.
-		const bridge = footerData ?? null;
-		setFooterDataProvider(bridge);
-		const unsubBranch = footerData?.onBranchChange?.(wantRender) ?? (() => {});
+		// Branch changes and new extension statuses reach us through the pi-status render
+		// kernel (its git watcher + setExternalStatus both call notifyRenderInvalidation).
 		const unsubInvalid = subscribeRenderInvalidation(wantRender);
 		const opts: RenderOptions | undefined = shellLines ? { lines: shellLines } : undefined;
 		return {
 			dispose() {
 				try {
-					unsubBranch();
-				} catch { /* ignore */ }
-				try {
 					unsubInvalid();
 				} catch { /* ignore */ }
 				if (requestRender === wantRender) requestRender = undefined;
-				clearFooterDataProvider(bridge);
 			},
 			invalidate() {},
 			render(width: number): string[] {
-				return renderLines(ctx, footerData, width, opts);
+				return renderLines(ctx, undefined, width, opts);
 			},
 		};
 	});
@@ -241,7 +233,6 @@ export default function (pi: ExtensionAPI): void {
 			} else {
 				ctx.ui.setFooter(undefined);
 				requestRender = undefined;
-				setFooterDataProvider(null);
 				ctx.ui.notify("statusline disabled (default footer restored)", "info");
 			}
 		},

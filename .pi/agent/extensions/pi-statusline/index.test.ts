@@ -706,21 +706,22 @@ test("renderLines error path falls back to a blank line of the requested width t
 	assert.deepEqual(comp!.render(33), [" ".repeat(33)]);
 });
 
-test("footerData.onBranchChange requests a render; dispose unsubscribes branch + invalidation", { skip: noHooks }, (t) => {
+test("footer requests a render on kernel invalidation (branch + statuses share it); dispose unsubscribes", { skip: noHooks }, (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx();
 	h.start(ctx);
 	const comp = ctx.installFooter();
 	assert.ok(comp);
-	assert.equal(ctx.branchListenerCount(), 1);
-	ctx.resetRenderRequests();
-	ctx.emitBranchChange();
-	assert.equal(ctx.renderRequests(), 1);
-	comp!.dispose();
+	// the footer no longer subscribes to pi's footerData branch notifications: the pi-status
+	// kernel's git watcher and setExternalStatus() both call notifyRenderInvalidation()
 	assert.equal(ctx.branchListenerCount(), 0);
 	ctx.resetRenderRequests();
-	ctx.emitBranchChange();
-	assert.equal(ctx.renderRequests(), 0);
+	getRender().setExternalStatus("probe", "on");
+	assert.ok(ctx.renderRequests() >= 1, "a status publish invalidates the footer");
+	comp!.dispose();
+	ctx.resetRenderRequests();
+	getRender().setExternalStatus("probe", undefined);
+	assert.equal(ctx.renderRequests(), 0, "disposed footer no longer listens to invalidation");
 	getRender().setRenderState("gen");
 	assert.equal(ctx.renderRequests(), 0, "disposed footer no longer listens to invalidation");
 	getRender().setRenderState("idle");

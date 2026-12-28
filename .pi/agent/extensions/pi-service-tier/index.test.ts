@@ -17,8 +17,10 @@ async function harness({ id = "gpt-5.4", provider = "custom-gateway", trusted = 
 		["/extension/config.json", JSON.stringify(local)],
 		["/project/.pi/pi-service-tier.json", JSON.stringify(project)],
 	]);
+	const statuses = new Map();
 	const dependencies = {
 		"@earendil-works/pi-coding-agent": { CONFIG_DIR_NAME: ".pi", getAgentDir: () => "/agent" },
+		"../pi-status/render.ts": { setExternalStatus: (key, value) => statuses.set(key, value) },
 		"node:fs": { readFileSync: (filename) => {
 			if (!files.has(filename)) throw new Error("ENOENT");
 			return files.get(filename);
@@ -39,7 +41,6 @@ async function harness({ id = "gpt-5.4", provider = "custom-gateway", trusted = 
 	await module.evaluate();
 	const events = new Map();
 	const commands = new Map();
-	const statuses = new Map();
 	const notices = [];
 	const ctx = {
 		model: { provider, id }, cwd: "/project", hasUI: true,

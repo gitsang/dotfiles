@@ -54,6 +54,7 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { setExternalStatus } from "../pi-status/render.ts";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -250,22 +251,22 @@ export default function (pi: ExtensionAPI) {
 	 *  footerData.getExtensionStatuses(). Value: tier name, "off", or undefined. */
 	const STATUS_KEY = "service-tier";
 
-	/** Publish the active tier for the current (or given) model as a footer
-	 *  status. setStatus() triggers a TUI re-render, so the display updates live. */
+	/** Publish the active tier for the current (or given) model into the pi-status
+	 *  kernel (setExternalStatus); the invalidation it fires repaints the surfaces. */
 	const publishStatus = (
 		ctx: ExtensionContext,
 		model?: { provider: string; id: string } | null,
 	) => {
 		const m = model ?? ctx.model;
 		if (!m) {
-			ctx.ui.setStatus(STATUS_KEY, undefined);
+			setExternalStatus(STATUS_KEY, undefined);
 			return;
 		}
 		const { tier } = resolveActive(state.config, state.overrides, m.provider, m.id);
 		// undefined → non-GPT model / no active tier → clear status
 		// null     → explicitly disabled via /service-tier off → "off"
 		// string   → the tier name being injected
-		ctx.ui.setStatus(STATUS_KEY, tier === undefined ? undefined : tier === null ? "off" : tier);
+		setExternalStatus(STATUS_KEY, tier === undefined ? undefined : tier === null ? "off" : tier);
 	};
 
 	const reloadConfig = (ctx: ExtensionContext) => {

@@ -14,8 +14,11 @@
  * Data sources are a fixed registry (cwd, model, usage, ctx.*, ttft, ttft.avg,
  * prefill, decode, tps, tps.avg, task.elapsed, task.elapsedTotal, task.breakdown, thinking,
  * branch, title, ext-status, state, focus, literal). `state` is the built-in
- * pi-status per-process state (setRenderState); `ext-status` still reads other
- * extensions' ctx.ui.setStatus keys via footerData.getExtensionStatuses().
+ * pi-status per-process state (setRenderState); `ext-status` reads the statuses
+ * extensions publish with `setExternalStatus(key, text)`; `footer.branch` reads the
+ * git branch straight from the repo's HEAD (cached, watched for changes). No
+ * FooterDataProvider is needed any more — the second argument of `renderLines` is
+ * accepted for compatibility and ignored.
  *
  * Timing/task state lives here as module state. Lifecycle hooks (mirroring the
  * old pi-statusline pi.on handlers 1:1):
@@ -28,7 +31,8 @@
 
 import { buildSessionContext, estimateTokens, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { readFileSync, statSync, watch, type FSWatcher } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	loadRenderConfig,
 	type ColorSpec,
@@ -113,6 +117,11 @@ interface KernelState {
 	renderFocused: boolean;
 	renderClock: () => number;
 	renderListeners: Set<() => void>;
+	// extension statuses published through setExternalStatus (ext-status modules)
+	externalStatuses: Map<string, string>;
+	// git branch cache + watchers, keyed by the cwd the caller asked about
+	branchCache: Map<string, { branch: string | null; at: number; dir: string | null }>;
+	branchWatchers: Map<string, FSWatcher>;
 }
 
 function createKernelState(): KernelState {
@@ -137,6 +146,9 @@ function createKernelState(): KernelState {
 		renderFocused: true,
 		renderClock: () => Date.now(),
 		renderListeners: new Set(),
+		externalStatuses: new Map(),
+		branchCache: new Map(),
+		branchWatchers: new Map(),
 	};
 }
 
@@ -219,6 +231,11 @@ export type RenderState = "idle" | "gen" | "done";
 export type RenderFocus = "focused" | "unfocused";
 export interface RenderOptions { lines?: LineConfig[]; focus?: RenderFocus; }
 
+/**
+ * Kept only so existing callers still compile: `renderLines()` takes it as its
+ * second argument and ignores it. Branch and extension statuses now come from this
+ * kernel (`readGitBranch()`, `setExternalStatus()`).
+ */
 export interface FooterDataLike {
 	getGitBranch?(): string | null;
 	getExtensionStatuses?(): Map<string, string> | undefined;
@@ -239,7 +256,6 @@ export interface TaskTiming {
 // ─── source registry ────────────────────────────────────────────────────────
 interface SourceContext {
 	ctx: any;
-	footerData: any;
 	model: any;
 	focus: RenderFocus;
 	usage: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; ch: number | null };
@@ -260,7 +276,7 @@ function fetchSource(source: string, sc: SourceContext, mc: ModuleConfig): any {
 	switch (source) {
 		case "session.cwd": return fmtCwd(sc.ctx.sessionManager.getCwd(), process.env.HOME || process.env.USERPROFILE);
 		case "session.name": return sc.ctx.sessionManager.getSessionName();
-		case "footer.branch": return sc.footerData?.getGitBranch?.() ?? null;
+		case "footer.branch": return readGitBranch(sc.ctx?.sessionManager?.getCwd?.() ?? sc.ctx?.cwd);
 		case "model.id": return sc.model?.id ?? null;
 		case "thinking": return currentThinking(sc.ctx);
 		case "usage.input": return sc.usage.input;
@@ -286,7 +302,7 @@ function fetchSource(source: string, sc: SourceContext, mc: ModuleConfig): any {
 		case "task.elapsed": return sc.task.elapsed;
 		case "task.elapsedTotal": return sc.task.elapsedTotal;
 		case "task.breakdown": return taskBreakdownText(sc.timing);
-		case "ext-status": return sc.footerData?.getExtensionStatuses?.()?.get(mc.key ?? "") ?? null;
+		case "ext-status": return getExternalStatuses().get(mc.key ?? "") ?? null;
 		case "state": return kernel().renderState;
 		case "literal": return mc.text ?? "";
 		case "focus": return sc.focus;
@@ -627,6 +643,109 @@ function renderClock(): number {
 	return kernel().renderClock();
 }
 
+// ─── extension statuses (ext-status modules) ─────────────────────────────────
+// The one place extensions publish footer statuses: pi-orchestrate, pi-service-tier,
+// pi-auto-title and pi-metrics call setExternalStatus(key, text) instead of
+// ctx.ui.setStatus(), and every surface that renders lines (footer shell, sidebar
+// cards) reads them from this kernel — one write, one read, no second copy to drift.
+
+/** Publish an extension status under `key`; `undefined` (or "") clears it. */
+export function setExternalStatus(key: string, text: string | undefined): void {
+	if (typeof key !== "string" || key.length === 0) return;
+	const k = kernel();
+	const map = k.externalStatuses;
+	const next = text === undefined || text === null || text === "" ? undefined : String(text);
+	if (map.get(key) === next) return;
+	if (next === undefined) map.delete(key);
+	else map.set(key, next);
+	notifyRenderInvalidation();
+}
+
+/** Live map of published extension statuses (`ext-status` modules read it by `key`). */
+export function getExternalStatuses(): Map<string, string> {
+	return kernel().externalStatuses;
+}
+
+/** Drop every published status (tests / session teardown). */
+export function clearExternalStatuses(): void {
+	const k = kernel();
+	if (k.externalStatuses.size === 0) return;
+	k.externalStatuses.clear();
+	notifyRenderInvalidation();
+}
+
+// ─── git branch (footer.branch source) ───────────────────────────────────────
+// pi used to hand the branch over inside its FooterDataProvider; we read it
+// ourselves instead: walk up to the git dir, parse HEAD, cache for a second and
+// watch the git dir so a `git switch` outside pi repaints the surfaces.
+
+const BRANCH_CACHE_TTL_MS = 1000;
+
+function findGitDir(startDir: string): string | null {
+	let dir = resolve(startDir);
+	for (let depth = 0; depth < 40; depth++) {
+		const dot = join(dir, ".git");
+		try {
+			const st = statSync(dot);
+			if (st.isDirectory()) return dot;
+			if (st.isFile()) {
+				const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dot, "utf8"));
+				return m ? resolve(dir, m[1]!) : null;
+			}
+		} catch { /* keep walking up */ }
+		const parent = dirname(dir);
+		if (parent === dir) return null;
+		dir = parent;
+	}
+	return null;
+}
+
+function readHeadBranch(gitDir: string): string | null {
+	try {
+		const head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+		const m = /^ref:\s*refs\/heads\/(.+)$/.exec(head);
+		if (m) return m[1]!;
+		if (/^[0-9a-f]{40,}$/i.test(head)) return head.slice(0, 7); // detached HEAD
+	} catch { /* unreadable HEAD */ }
+	return null;
+}
+
+function watchGitDir(gitDir: string): void {
+	const k = kernel();
+	if (k.branchWatchers.has(gitDir)) return;
+	try {
+		const w = watch(gitDir, { persistent: false }, (_event, filename) => {
+			if (filename && filename !== "HEAD" && filename !== "packed-refs") return;
+			for (const [cwd, entry] of [...k.branchCache]) {
+				if (entry.dir === gitDir) k.branchCache.delete(cwd);
+			}
+			notifyRenderInvalidation();
+		});
+		w.on("error", () => { /* watchers are best-effort */ });
+		w.unref?.();
+		k.branchWatchers.set(gitDir, w);
+	} catch { /* no watcher: the 1 s cache still picks changes up */ }
+}
+
+/** Current branch of the repo containing `cwd` (short sha when detached), or null. */
+export function readGitBranch(cwd: string | undefined | null): string | null {
+	if (!cwd) return null;
+	const k = kernel();
+	const now = Date.now();
+	const cached = k.branchCache.get(cwd);
+	if (cached && now - cached.at < BRANCH_CACHE_TTL_MS) return cached.branch;
+	const dir = findGitDir(cwd);
+	const branch = dir ? readHeadBranch(dir) : null;
+	k.branchCache.set(cwd, { branch, at: now, dir });
+	if (dir) watchGitDir(dir);
+	return branch;
+}
+
+/** Forget cached branches (tests / cwd changes). */
+export function resetGitBranchCache(): void {
+	kernel().branchCache.clear();
+}
+
 // ─── task/turn lifecycle ─────────────────────────────────────────────────────
 function startElapsedTicker(): void {
 	if (kernel().elapsedTicker) return;
@@ -780,7 +899,7 @@ function computeUsage(ctx: any) {
 	return { input, output, cacheRead, cacheWrite, cost, ch };
 }
 
-function buildSourceContext(ctx: any, footerData: any, focus: RenderFocus): SourceContext {
+function buildSourceContext(ctx: any, focus: RenderFocus): SourceContext {
 	const usage = computeUsage(ctx);
 	const coreUsage = ctx.getContextUsage();
 	// After compaction, the core deliberately reports tokens: null ("unknown")
@@ -805,7 +924,6 @@ function buildSourceContext(ctx: any, footerData: any, focus: RenderFocus): Sour
 	const tt = currentTaskTiming();
 	return {
 		ctx,
-		footerData,
 		model: ctx.model,
 		focus,
 		usage,
@@ -820,7 +938,7 @@ function buildSourceContext(ctx: any, footerData: any, focus: RenderFocus): Sour
 // ─── render ──────────────────────────────────────────────────────────────────
 export function renderLines(
 	ctx: ExtensionContext,
-	footerData: FooterDataLike | undefined,
+	_footerData: FooterDataLike | undefined,
 	width: number,
 	opts?: RenderOptions,
 ): string[] {
@@ -830,7 +948,7 @@ export function renderLines(
 		const lines = opts?.lines ?? cfg.lines;
 		const resolved: RenderFocus = opts?.focus
 			?? (!cfg.focus.enabled || kernel().renderFocused ? "focused" : "unfocused");
-		const sc = buildSourceContext(ctx, footerData, resolved);
+		const sc = buildSourceContext(ctx, resolved);
 		forceColor = resolved === "unfocused" && cfg.focus.dimUnfocused
 			? palette(cfg.focus.unfocusedColor)
 			: null;

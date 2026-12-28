@@ -39,6 +39,7 @@ import {
 	type ExtensionContext,
 	type SessionMessageEntry,
 } from "@earendil-works/pi-coding-agent";
+import { setExternalStatus } from "../pi-status/render.ts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -317,17 +318,17 @@ export default function (pi: ExtensionAPI) {
 		}
 		if (!ctx.hasUI) return;
 		if (!generating) {
-			ctx.ui.setStatus(STATUS_KEY, undefined);
+			setExternalStatus(STATUS_KEY, undefined);
 			return;
 		}
 		if (ctx.mode !== "tui") {
-			ctx.ui.setStatus(STATUS_KEY, `${SPINNER_FRAMES[0]!}`);
+			setExternalStatus(STATUS_KEY, `${SPINNER_FRAMES[0]!}`);
 			return;
 		}
 
 		let frame = 0;
 		const render = () => {
-			ctx.ui.setStatus(STATUS_KEY, `${SPINNER_FRAMES[frame]!}`);
+			setExternalStatus(STATUS_KEY, `${SPINNER_FRAMES[frame]!}`);
 			frame = (frame + 1) % SPINNER_FRAMES.length;
 		};
 		render();

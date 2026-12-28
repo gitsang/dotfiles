@@ -169,16 +169,24 @@ function makeCtx(h: Harness, options: CtxOptions = {}): FakeCtx {
 	};
 }
 
-function makeFooter(
-	options: { branch?: string | null; statuses?: Record<string, string> } = {},
-): FooterDataLike {
-	const branch = options.branch === undefined ? "main" : options.branch;
-	const statuses = options.statuses ?? {};
-	return {
-		getGitBranch: () => branch,
-		getExtensionStatuses: () => new Map(Object.entries(statuses)),
-	};
+// Branch + extension statuses now come from the pi-status kernel, not from a
+// FooterDataProvider: point HEAD at a branch, or publish statuses, then render with
+// `undefined` as the (ignored) footerData argument.
+function writeBranch(h: Harness, head: string | null): void {
+	const file = join(h.cwd, ".git", "HEAD");
+	if (head === null) rmSync(join(h.cwd, ".git"), { recursive: true, force: true });
+	else writeFileSync(file, `ref: refs/heads/${head}\n`);
+	getRenderModule().resetGitBranchCache();
 }
+
+function withStatuses(statuses: Record<string, string>): undefined {
+	const mod = getRenderModule();
+	mod.clearExternalStatuses();
+	for (const [key, value] of Object.entries(statuses)) mod.setExternalStatus(key, value);
+	return undefined;
+}
+
+const makeFooter = (): undefined => undefined;
 
 function render(
 	ctx: FakeCtx | Record<string, unknown>,
@@ -214,6 +222,9 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	mkdirSync(agentDir, { recursive: true });
 	mkdirSync(cwd, { recursive: true });
 	mkdirSync(home, { recursive: true });
+	// A minimal git repo: the kernel reads <cwd>/.git/HEAD directly, so a HEAD file is enough.
+	mkdirSync(join(cwd, ".git"), { recursive: true });
+	writeFileSync(join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
 	process.env.PI_STATUS_TEST_AGENT_DIR = agentDir;
 	// Keep the shipped extension config out of the defaults these tests pin.
 	process.env.PI_STATUS_TEST_EXT_CONFIG = join(agentDir, "no-extension-config.json");
@@ -227,6 +238,8 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	mod.setRenderState("idle");
 	mod.setRenderFocus(true);
 	mod.resetRenderConfigCache();
+	mod.clearExternalStatuses();
+	mod.resetGitBranchCache();
 	t.after(() => {
 		mod.setRenderFocus(true);
 		mod.setRenderState("idle");
@@ -512,14 +525,14 @@ test("state source reads the built-in render state, not ext-status pi-status", {
 
 	// an ext-status entry named "pi-status" is read verbatim from the map and
 	// has no effect on the built-in state source
-	lines = render(ctx, makeFooter({ statuses: { "pi-status": "done" } }), 60);
+	lines = render(ctx, withStatuses({ "pi-status": "done" }), 60);
 	assert.deepEqual(lines, [
 		fg(RGB.yellow, "done"),
 		fg(RGB.comment, "D"),
 		`${fg(RGB.blue, "done")} ${fg(RGB.yellow, "done")}`,
 	]);
 	mod.setRenderState("idle");
-	lines = render(ctx, makeFooter({ statuses: { "pi-status": "gen" } }), 60);
+	lines = render(ctx, withStatuses({ "pi-status": "gen" }), 60);
 	assert.deepEqual(lines, [
 		fg(RGB.yellow, "idle"),
 		fg(RGB.comment, "I"),
@@ -572,16 +585,16 @@ test("session.name, footer.branch and model.id sources", { skip: noHooks }, (t) 
 		mid: { source: "model.id", color: "blue" },
 	};
 	const ctx = makeCtx(h, { sessionName: "my-session", model: { id: "claude-x", contextWindow: 1000 } });
-	const lines = renderSources(h, ctx, mods, makeFooter({ branch: "feature/x" }));
+	writeBranch(h, "feature/x");
+	const lines = renderSources(h, ctx, mods, makeFooter());
 	assert.equal(stripAnsi(lines[0]!), "my-session");
 	assert.equal(stripAnsi(lines[1]!), "feature/x");
 	assert.equal(stripAnsi(lines[2]!), "claude-x");
 	assert.equal(lines[0], fg(RGB.comment, "my-session"));
 
-	// footerData undefined / minimal drops branch + ext-status without throwing
+	// outside a git repo there is no branch to read; nothing throws
 	h.writeRender("agent", { lines: [{ full: ["br"] }], modules: mods });
-	assert.deepEqual(render(ctx, undefined, 40), [""]);
-	assert.deepEqual(render(ctx, {}, 40), [""]);
+	assert.deepEqual(render(makeCtx(h, { sessionCwd: h.home }), undefined, 40), [""]);
 
 	// null session name and null model id drop
 	const empty = makeCtx(h, { sessionName: null, model: null });
@@ -874,7 +887,7 @@ test("literal, ext-status, unknown sources, undefined modules and nullText", { s
 		nullDropped: { source: "ext-status", key: "nope" },
 	};
 	const ctx = makeCtx(h);
-	const lines = renderSources(h, ctx, mods, makeFooter({ statuses: { "service-tier": "priority" } }));
+	const lines = renderSources(h, ctx, mods, withStatuses({ "service-tier": "priority" }));
 	assert.equal(lines[0], fg(RGB.green, "L"));
 	assert.equal(lines[1], "");
 	assert.equal(lines[2], "");

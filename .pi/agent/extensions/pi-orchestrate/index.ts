@@ -34,6 +34,7 @@ import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setExternalStatus } from "../pi-status/render.ts";
 import {
 	buildOrchestrateSection,
 	describeMode,
@@ -231,18 +232,14 @@ export default function orchestrate(pi: ExtensionAPI) {
 		if (ctx.hasUI) ctx.ui.notify(msg, level);
 	};
 
-	/* Footer status value: plain text, no colour codes — pi-status/pi-statusline style it
-	 * themselves through the `orchestrate` ext-status module (render.ts reads
-	 * footerData.getExtensionStatuses().get("orchestrate")). */
-	const publishStatus = (ctx: ExtensionContext) => {
+	/* Footer status value: plain text, no colour codes. Published through the pi-status
+	 * kernel (setExternalStatus) — the `orchestrate` ext-status module reads it from there,
+	 * and every surface (footer shell, sidebar card) renders from the same map. */
+	const publishStatus = () => {
 		try {
-			if (!cfg().statusBar || mode === "off") {
-				ctx.ui.setStatus(STATUS_KEY, undefined);
-				return;
-			}
-			ctx.ui.setStatus(STATUS_KEY, `orchestrate:${mode}`);
+			setExternalStatus(STATUS_KEY, !cfg().statusBar || mode === "off" ? undefined : `orchestrate:${mode}`);
 		} catch {
-			// status is best-effort (print/json modes have no footer)
+			// status is best-effort
 		}
 	};
 
@@ -261,7 +258,7 @@ export default function orchestrate(pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
 		mode = "off";
 		refreshConfig(ctx);
-		publishStatus(ctx);
+		publishStatus();
 	});
 
 	// Inject the directive (top-level sessions only) + the worktree path rule (always).
@@ -380,7 +377,7 @@ export default function orchestrate(pi: ExtensionAPI) {
 
 	const setMode = (ctx: ExtensionContext, next: OrchestrateMode) => {
 		mode = next;
-		publishStatus(ctx);
+		publishStatus();
 		if (next === "off") {
 			notify(ctx, "orchestrate: off");
 			return;

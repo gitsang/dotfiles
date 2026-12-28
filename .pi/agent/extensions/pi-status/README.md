@@ -33,7 +33,7 @@ Imports are strictly one-way: `pi-statusline` and `pi-panel` import from `pi-sta
 import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 ```
 
-`renderLines(ctx, footerData, width, opts?) -> string[]`
+`renderLines(ctx, footerData, width, opts?) -> string[]` (`footerData` is accepted for compatibility and **ignored** — see "Extension statuses & branch" below)
 
 - Resolves the render config for `ctx` through the layered loader (`loadRenderConfig(ctx)`), so it honours `~/.pi/agent/pi-status.json` `.render`, this extension's `config.json` `.render`, and a trusted project's `<cwd>/.pi/pi-status.json` `.render` (see "Render configuration").
 - `opts.lines` overrides the configured line list for this one call (the footer shell passes its `lines` here); without it the resolved `cfg.lines` is used.
@@ -43,7 +43,16 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 `FooterDataLike` is `{ getGitBranch?(): string | null; getExtensionStatuses?(): Map<string, string> | undefined }` — the footer data object the surface receives; `undefined` is fine and simply leaves `footer.branch` / `ext-status` empty.
 
-Only the footer factory (`ctx.ui.setFooter()`) gets that object from pi. `footer-bridge.ts` carries it to in-process surfaces that have none — `pi-statusline` publishes it with `setFooterDataProvider()` (`clearFooterDataProvider()` on dispose / toggle-off) and `pi-panel`'s card publisher passes `footerDataShim()` to `renderLines()`, so the sidebar card shows `footer.branch` and the `ext-status` modules too. The slot is a `Symbol.for("pi-status.footer-bridge.v1")` on `globalThis` for the reason described under "Shared kernel state" below.
+Deprecated: the kernel no longer reads it. `footer.branch` and `ext-status` now come from the kernel itself (next section).
+
+### Extension statuses & branch (the kernel API)
+
+Surfaces no longer borrow pi's `FooterDataProvider` (only the extension that calls `ctx.ui.setFooter()` ever gets one). Two things live in the render kernel instead:
+
+- **Extension statuses** — `setExternalStatus(key, text | undefined)` publishes a status, `getExternalStatuses()` returns the live `Map`, `clearExternalStatuses()` drops them all. Extensions that used to call `ctx.ui.setStatus(key, text)` (`pi-orchestrate`, `pi-service-tier`, `pi-auto-title`, `pi-metrics`) call `setExternalStatus` instead; `ext-status` modules read this map, so every surface (footer shell, sidebar card) sees the same values from one write.
+- **Git branch** — `readGitBranch(cwd)` walks up to the git dir, parses `HEAD` (`ref: refs/heads/<name>`, else the short sha for a detached HEAD), caches per cwd for 1 s, and watches the git dir so an external `git switch` fires `notifyRenderInvalidation()`. `resetGitBranchCache()` forgets the cache (tests / cwd changes). `footer.branch` reads it.
+
+Both are stored in the same `globalThis` kernel slot as the render state ("Shared kernel state" below), so any extension that imports `render.ts` shares them.
 
 Exported types: `ColorSpec`, `FocusConfig`, `LineConfig`, `ModuleConfig`, `RawRenderConfig`, `RenderConfig` (re-exported from `config-render.ts`), `RenderOptions`, `RenderState`, `RenderFocus`, `FooterDataLike`, `TaskTiming`; plus the loader re-exports `loadRenderConfig`, `resetRenderConfigCache` and the constant `MAX_PLAUSIBLE_TPS`.
 

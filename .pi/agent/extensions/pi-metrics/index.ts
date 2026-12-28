@@ -15,8 +15,8 @@
  * toolResult messages) is intentionally NOT recorded (pi excludes it from
  * main context accounting too) — possible future addition.
  *
- * Statusline integration (decoupled, via ctx.ui.setStatus + pi-statusline's
- * ext-status source). Raw numeric strings are published so pi-statusline's
+ * Statusline integration (via pi-status's setExternalStatus; the `ext-status`
+ * modules render it). Raw numeric strings are published so pi-status's
  * `format` field controls display:
  *   metrics-today-tokens / metrics-today-cost
  *   metrics-month-tokens / metrics-month-cost
@@ -30,6 +30,7 @@
  */
 
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { setExternalStatus } from "../pi-status/render.ts";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MetricsStore, bucketTokens, type Bucket, type UsageSource } from "./store.ts";
@@ -65,12 +66,12 @@ function pushStatus(ctx: ExtensionContext): void {
 		const month = store.thisMonth();
 		const total = store.total();
 		const round6 = (n: number): string => String(Math.round(n * 1e6) / 1e6);
-		ctx.ui.setStatus(STATUS_KEYS.todayTokens, String(bucketTokens(today)));
-		ctx.ui.setStatus(STATUS_KEYS.todayCost, round6(today.cost));
-		ctx.ui.setStatus(STATUS_KEYS.monthTokens, String(bucketTokens(month)));
-		ctx.ui.setStatus(STATUS_KEYS.monthCost, round6(month.cost));
-		ctx.ui.setStatus(STATUS_KEYS.totalTokens, String(bucketTokens(total)));
-		ctx.ui.setStatus(STATUS_KEYS.totalCost, round6(total.cost));
+		setExternalStatus(STATUS_KEYS.todayTokens, String(bucketTokens(today)));
+		setExternalStatus(STATUS_KEYS.todayCost, round6(today.cost));
+		setExternalStatus(STATUS_KEYS.monthTokens, String(bucketTokens(month)));
+		setExternalStatus(STATUS_KEYS.monthCost, round6(month.cost));
+		setExternalStatus(STATUS_KEYS.totalTokens, String(bucketTokens(total)));
+		setExternalStatus(STATUS_KEYS.totalCost, round6(total.cost));
 	} catch {
 		// ignore — metrics must never break the session
 	}
