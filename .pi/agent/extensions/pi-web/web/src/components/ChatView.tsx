@@ -61,7 +61,7 @@ export function ChatView({ conv, selected, conn, hasSessions, onNewSession }: Ch
             </div>
             <p className="empty-hint">
               Terminal sessions show up here automatically once the pi-web daemon is running; older sessions on disk
-              appear as history and can be resumed in the web.
+              appear as history and wake up automatically when you send them a message.
             </p>
           </div>
         </div>
@@ -87,6 +87,7 @@ export function ChatView({ conv, selected, conn, hasSessions, onNewSession }: Ch
     );
   }
 
+  const history = conv.source === "history" || conv.state === "offline";
   const showNoMessages = visibleItems.length === 0 && !hasStreamContent && conv.state !== "busy";
 
   return (
@@ -107,14 +108,12 @@ export function ChatView({ conv, selected, conn, hasSessions, onNewSession }: Ch
               <span>Agent is working…</span>
             </div>
           )}
-          {conv.state === "offline" && (
-            <div className="offline-note">
-              This session is offline. Use <strong>Resume in web</strong> in the header to spawn a daemon-owned
-              <code>pi --mode rpc</code> session from its saved history.
+          {showNoMessages && (
+            <div className="chat-blank-hint">
+              {history
+                ? "History session — send a prompt below and it wakes up automatically."
+                : "No messages yet — send a prompt below to get started."}
             </div>
-          )}
-          {showNoMessages && conv.state !== "offline" && (
-            <div className="chat-blank-hint">No messages yet — send a prompt below to get started.</div>
           )}
         </div>
       </div>

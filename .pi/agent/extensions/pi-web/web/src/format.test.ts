@@ -15,6 +15,7 @@ import {
   isRecord,
   shortCwd,
   sourceLabel,
+  stripAnsi,
   truncate,
 } from "./format.ts";
 
@@ -142,4 +143,20 @@ test("isRecord and hashString", () => {
   assert.equal(hashString("hello"), hashString("hello"));
   assert.notEqual(hashString("hello"), hashString("hello!"));
   assert.equal(hashString("hello").length, 8);
+});
+
+test("stripAnsi removes CSI, OSC and two-byte escapes", () => {
+  assert.equal(stripAnsi("\u001b[31mred\u001b[0m"), "red");
+  assert.equal(stripAnsi("\u001b[1;32mgreen\u001b[39m text"), "green text");
+  assert.equal(stripAnsi("\u001b[38;5;208m256-color\u001b[0m"), "256-color");
+  // OSC 8 hyperlink + OSC 0 title (BEL and ST terminated).
+  assert.equal(stripAnsi("\u001b]8;;https://example.com\u0007link\u001b]8;;\u0007"), "link");
+  assert.equal(stripAnsi("\u001b]0;title\u001b\\plain"), "plain");
+  // Cursor / erase / private-mode sequences.
+  assert.equal(stripAnsi("a\u001b[2Kb\r\nc"), "ab\r\nc");
+  assert.equal(stripAnsi("\u001b[?25lhide cursor\u001b[?25h"), "hide cursor");
+  assert.equal(stripAnsi("\u001b[2mπ 100%\u001b[0m ─\u001b[1D─"), "π 100% ──");
+  // Plain text, tabs and newlines are untouched.
+  assert.equal(stripAnsi("plain text\nsecond\tline"), "plain text\nsecond\tline");
+  assert.equal(stripAnsi(""), "");
 });

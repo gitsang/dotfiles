@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDaemon, AlreadyRunningError, type DaemonOptions, type RunningDaemon } from "../src/daemon.ts";
 import { connectExtensionClient, extractCookie, httpJson, makeTempDir, messageEntry, rawRequest, removeDir, SseClient, startFakePanelServer, waitFor, writeFakePi, writeSessionFile, type ExtensionClient, type TestEnv } from "./helpers.ts";
@@ -484,14 +484,19 @@ test("sessions list/detail, live extension SSE stream, commands and handoff", as
 			assert.equal(promptCmd.deliverAs, "followUp");
 			assert.equal(promptCmd.sessionId, "live-1");
 
-			// history session: command → 409 not_live (except get_snapshot/get_models)
-			const notLive = await fix.api("/api/sessions/hist-only/command", { method: "POST", body: { command: "prompt", text: "x" } });
+			// history session: abort/ping/ui_prompt_result → 409 not_live; read-only commands work
+			const notLive = await fix.api("/api/sessions/hist-only/command", { method: "POST", body: { command: "abort" } });
 			assert.equal(notLive.status, 409);
 			assert.deepEqual(notLive.json, { ok: false, error: "not_live" });
+			const notLiveUi = await fix.api("/api/sessions/hist-only/command", { method: "POST", body: { command: "ui_prompt_result", requestId: "r1", outcome: { answered: true } } });
+			assert.equal(notLiveUi.status, 409);
+			assert.deepEqual(notLiveUi.json, { ok: false, error: "not_live" });
 			const historySnap = await fix.api("/api/sessions/hist-only/command", { method: "POST", body: { command: "get_snapshot" } });
 			assert.deepEqual(historySnap.json, { ok: true });
 			const historyModels = await fix.api("/api/sessions/hist-only/command", { method: "POST", body: { command: "get_models" } });
 			assert.deepEqual(historyModels.json, { ok: true, data: { models: [] } });
+			const historyCommands = await fix.api("/api/sessions/hist-only/command", { method: "POST", body: { command: "get_commands" } });
+			assert.deepEqual(historyCommands.json, { ok: true, data: { commands: [] } });
 			const unknownSessionCmd = await fix.api("/api/sessions/nope/command", { method: "POST", body: { command: "ping" } });
 			assert.equal(unknownSessionCmd.status, 404);
 			const badCommand = await fix.api("/api/sessions/live-1/command", { method: "POST", body: { command: "" } });
@@ -1100,3 +1105,404 @@ async function waitForAsync(condition: () => Promise<boolean>, timeoutMs = 4000,
 
 void removeDir;
 void makeTempDir;
+
+// ---------------------------------------------------------------------------
+// P1: UI surfaces, commands endpoint, auto-resume, prewarm, idle auto-stop
+// ---------------------------------------------------------------------------
+
+const EMPTY_UI = { statuses: {}, widgets: [], header: null, footer: null, windowTitle: null };
+
+test("P1: extension UI surface events broadcast as named SSE frames, snapshot.ui, commands endpoint", async () => {
+	const fix = await startFix();
+	try {
+		const file = writeSessionFile(fix.env.sessionsDir, {
+			id: "ui-http",
+			cwd: "/work/ui-http",
+			entries: [messageEntry("u1", null, "user", "surface test")],
+		});
+		const ext = await openExtension(fix, {
+			handler: (cmd) =>
+				cmd.type === "get_commands"
+					? {
+							ok: true,
+							data: {
+								commands: [
+									{ name: "deploy", description: "Deploy", source: "extension", sourceInfo: { path: "/x" } },
+									{ name: "skill:t", source: "skill" },
+								],
+							},
+						}
+					: undefined,
+		});
+		ext.send(extensionHello("ui-http", { sessionFile: file }));
+		ext.send(
+			extensionSnapshot("ui-http", {
+				sessionFile: file,
+				ui: {
+					statuses: { build: "ok" },
+					widgets: [{ key: "w1", placement: "aboveEditor", lines: ["l1"] }],
+					header: ["HTop"],
+					footer: ["FBottom"],
+					windowTitle: "Win 1",
+				},
+			}),
+		);
+		await ext.waitForFrame((f) => f.type === "get_models");
+
+		// REST snapshot includes ui
+		let detail = await fix.api("/api/sessions/ui-http");
+		assert.deepEqual(detail.json.snapshot.ui, {
+			statuses: { build: "ok" },
+			widgets: [{ key: "w1", placement: "aboveEditor", lines: ["l1"] }],
+			header: ["HTop"],
+			footer: ["FBottom"],
+			windowTitle: "Win 1",
+		});
+
+		// history sessions have empty surfaces + empty command list
+		writeSessionFile(fix.env.sessionsDir, {
+			id: "hist-ui",
+			cwd: "/work/hist-ui",
+			entries: [messageEntry("h1", null, "user", "h")],
+		});
+		const histDetail = await fix.api("/api/sessions/hist-ui");
+		assert.deepEqual(histDetail.json.snapshot.ui, EMPTY_UI);
+		const histCommands = await fix.api("/api/sessions/hist-ui/commands");
+		assert.equal(histCommands.status, 200);
+		assert.deepEqual(histCommands.json, { commands: [] });
+
+		// SSE: initial snapshot carries ui; live events arrive as named `event` frames with seq
+		const sse = await SseClient.open(`${fix.url}/api/sessions/ui-http/stream`, { headers: { Cookie: fix.cookie } });
+		try {
+			const snap = await sse.waitForEvent("snapshot");
+			assert.equal(snap.json.ui.windowTitle, "Win 1");
+			ext.send({ type: "notice", sessionId: "ui-http", level: "warning", message: "watch out" });
+			ext.send({ type: "status", sessionId: "ui-http", key: "build", text: "running" });
+			ext.send({ type: "status", sessionId: "ui-http", key: "build", text: null });
+			ext.send({ type: "widget", sessionId: "ui-http", key: "w2", placement: "belowEditor", lines: ["x", "y"] });
+			ext.send({ type: "widget", sessionId: "ui-http", key: "w1", placement: "aboveEditor", lines: null });
+			ext.send({ type: "header", sessionId: "ui-http", lines: null });
+			ext.send({ type: "footer", sessionId: "ui-http", lines: ["F2"] });
+			ext.send({ type: "window_title", sessionId: "ui-http", title: "Win 2" });
+			ext.send({ type: "editor_text", sessionId: "ui-http", text: "abc", mode: "set" });
+			const noticeEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "notice");
+			assert.deepEqual(noticeEv.json.event, { type: "notice", sessionId: "ui-http", level: "warning", message: "watch out" });
+			assert.equal(noticeEv.id, String(noticeEv.json.seq));
+			const statusEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "status" && e.json.event.text === null);
+			assert.equal(statusEv.json.event.key, "build");
+			const widgetEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "widget" && e.json.event.key === "w2");
+			assert.equal(widgetEv.json.event.placement, "belowEditor");
+			const titleEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "window_title");
+			assert.equal(titleEv.json.event.title, "Win 2");
+			const editorEv = await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "editor_text");
+			assert.deepEqual(editorEv.json.event, { type: "editor_text", sessionId: "ui-http", text: "abc", mode: "set" });
+			await sse.waitFor((e) => e.event === "event" && e.json?.event?.type === "footer" && Array.isArray(e.json.event.lines));
+
+			// tracked state after live events (notice/editor_text not persisted)
+			detail = await fix.api("/api/sessions/ui-http");
+			assert.deepEqual(detail.json.snapshot.ui, {
+				statuses: {},
+				widgets: [{ key: "w2", placement: "belowEditor", lines: ["x", "y"] }],
+				header: null,
+				footer: ["F2"],
+				windowTitle: "Win 2",
+			});
+
+			// snapshot.ui replaces tracked state wholesale and emits event: snapshot
+			ext.send(extensionSnapshot("ui-http", { sessionFile: file, ui: { statuses: { only: "1" } } }));
+			await sse.waitFor((e) => e.event === "snapshot" && e.json?.ui?.statuses?.only === "1");
+			detail = await fix.api("/api/sessions/ui-http");
+			assert.deepEqual(detail.json.snapshot.ui, {
+				statuses: { only: "1" },
+				widgets: [],
+				header: null,
+				footer: null,
+				windowTitle: null,
+			});
+
+			// commands endpoint (live extension → get_commands)
+			const commandsRes = await fix.api("/api/sessions/ui-http/commands");
+			assert.equal(commandsRes.status, 200);
+			assert.deepEqual(commandsRes.json, {
+				commands: [
+					{ name: "deploy", description: "Deploy", source: "extension" },
+					{ name: "skill:t", source: "skill" },
+				],
+			});
+			const cmdFrame = ext.commands.at(-1) as any;
+			assert.equal(cmdFrame.type, "get_commands");
+			assert.equal(cmdFrame.sessionId, "ui-http");
+			// auth + unknown session + wrong method
+			const unauth = await rawRequest(`${fix.url}/api/sessions/ui-http/commands`);
+			assert.equal(unauth.status, 401);
+			const unknown = await fix.api("/api/sessions/nope/commands");
+			assert.equal(unknown.status, 404);
+			const wrongMethod = await fix.api("/api/sessions/ui-http/commands", { method: "POST", body: {} });
+			assert.equal(wrongMethod.status, 405);
+		} finally {
+			sse.close();
+		}
+
+		// extension disconnect → history snapshot uses empty surfaces
+		ext.close();
+		await waitFor(() => ext.closed);
+		await waitForAsync(async () => {
+			detail = await fix.api("/api/sessions/ui-http");
+			return detail.json.session.source === "history";
+		}, 4000);
+		assert.deepEqual(detail.json.snapshot.ui, EMPTY_UI);
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("P1: auto-resume via command on a history session: spawns fake pi --session, SSE updates, single-flight, failures", async () => {
+	const fix = await startFix();
+	const startups = (): any[] => {
+		try {
+			return readFileSync(fix.piLog, "utf8")
+				.split("\n")
+				.filter((line) => line.trim().length > 0)
+				.map((line) => JSON.parse(line))
+				.filter((record) => record.type === "__startup");
+		} catch {
+			return [];
+		}
+	};
+	try {
+		const file = writeSessionFile(fix.env.sessionsDir, {
+			id: "hist-auto-http",
+			cwd: fix.env.root,
+			entries: [messageEntry("h1", null, "user", "old message", "2025-01-02T03:05:00.000Z")],
+		});
+		const sse = await SseClient.open(`${fix.url}/api/sessions/hist-auto-http/stream`, { headers: { Cookie: fix.cookie } });
+		try {
+			const first = await sse.waitForEvent("snapshot");
+			assert.equal(first.json.source, "history");
+			assert.deepEqual(first.json.ui, EMPTY_UI);
+
+			// read-only commands never resume
+			const readSnap = await fix.api("/api/sessions/hist-auto-http/command", { method: "POST", body: { command: "get_snapshot" } });
+			assert.deepEqual(readSnap.json, { ok: true });
+			const readModels = await fix.api("/api/sessions/hist-auto-http/command", { method: "POST", body: { command: "get_models" } });
+			assert.deepEqual(readModels.json, { ok: true, data: { models: [] } });
+			const readCommands = await fix.api("/api/sessions/hist-auto-http/command", { method: "POST", body: { command: "get_commands" } });
+			assert.deepEqual(readCommands.json, { ok: true, data: { commands: [] } });
+			assert.equal(startups().length, 0);
+
+			// prompt auto-resumes transparently and returns the command result
+			const promptRes = await fix.api("/api/sessions/hist-auto-http/command", { method: "POST", body: { command: "prompt", text: "after auto resume" } });
+			assert.equal(promptRes.status, 200);
+			assert.deepEqual(promptRes.json, { ok: true, data: { disposition: "dispatched_unconfirmed" } });
+			const started = startups();
+			assert.equal(started.length, 1);
+			assert.deepEqual(started[0].argv, ["--mode", "rpc", "--session", file]);
+			assert.equal(started[0].disable, "1");
+
+			// SSE subscribers on the history id get the live snapshot/session + streamed events
+			const liveSnap = await sse.waitFor((e) => e.event === "snapshot" && e.json?.source === "daemon");
+			assert.equal(liveSnap.json.id, "hist-auto-http");
+			assert.deepEqual(liveSnap.json.ui, EMPTY_UI);
+			await sse.waitFor((e) => e.event === "session" && e.json?.source === "daemon" && e.json?.live === true);
+			await sse.waitFor(
+				(e) =>
+					e.event === "event" &&
+					e.json?.event?.type === "message_end" &&
+					JSON.stringify(e.json.event.message ?? "").includes("echo: after auto resume"),
+				5000,
+			);
+			const detail = await fix.api("/api/sessions/hist-auto-http");
+			assert.equal(detail.json.session.source, "daemon");
+		} finally {
+			sse.close();
+		}
+
+		// concurrent commands on a history session share a single spawn
+		const file2 = writeSessionFile(fix.env.sessionsDir, {
+			id: "hist-auto-http-2",
+			cwd: fix.env.root,
+			entries: [messageEntry("h1", null, "user", "two", "2025-01-02T03:05:00.000Z")],
+		});
+		const [p1, p2] = await Promise.all([
+			fix.api("/api/sessions/hist-auto-http-2/command", { method: "POST", body: { command: "prompt", text: "concurrent prompt" } }),
+			fix.api("/api/sessions/hist-auto-http-2/command", { method: "POST", body: { command: "set_thinking", level: "high" } }),
+		]);
+		assert.deepEqual(p1.json, { ok: true, data: { disposition: "dispatched_unconfirmed" } });
+		assert.deepEqual(p2.json, { ok: true });
+		const spawns2 = startups().filter((record) => Array.isArray(record.argv) && record.argv.includes(file2));
+		assert.equal(spawns2.length, 1);
+
+		// abort/ui_prompt_result on history stay not_live without resuming; unknown → 404
+		writeSessionFile(fix.env.sessionsDir, {
+			id: "hist-cmd-idle",
+			cwd: fix.env.root,
+			entries: [messageEntry("h1", null, "user", "x")],
+		});
+		const before = startups().length;
+		const abortRes = await fix.api("/api/sessions/hist-cmd-idle/command", { method: "POST", body: { command: "abort" } });
+		assert.equal(abortRes.status, 409);
+		assert.deepEqual(abortRes.json, { ok: false, error: "not_live" });
+		const uiRes = await fix.api("/api/sessions/hist-cmd-idle/command", {
+			method: "POST",
+			body: { command: "ui_prompt_result", requestId: "r1", outcome: { answered: true } },
+		});
+		assert.equal(uiRes.status, 409);
+		assert.deepEqual(uiRes.json, { ok: false, error: "not_live" });
+		assert.equal(startups().length, before);
+		const unknownRes = await fix.api("/api/sessions/never-here/command", { method: "POST", body: { command: "prompt", text: "x" } });
+		assert.equal(unknownRes.status, 404);
+		assert.deepEqual(unknownRes.json, { ok: false, error: "not_found" });
+
+		// resume failure → command result {ok:false, error:"spawn_failed"} (200), daemon stays healthy
+		const badFix = await startFix({ piBin: join(fix.env.root, "no-such-pi") });
+		try {
+			const badFile = writeSessionFile(badFix.env.sessionsDir, {
+				id: "hist-fail-http",
+				cwd: badFix.env.root,
+				entries: [messageEntry("h1", null, "user", "x")],
+			});
+			assert.ok(badFile.length > 0);
+			const failed = await badFix.api("/api/sessions/hist-fail-http/command", { method: "POST", body: { command: "prompt", text: "hi" } });
+			assert.equal(failed.status, 200);
+			assert.deepEqual(failed.json, { ok: false, error: "spawn_failed" });
+			const health = await badFix.api("/api/health");
+			assert.equal(health.status, 200);
+		} finally {
+			await badFix.cleanup();
+		}
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("P1: prewarm endpoint: 202/200/404, idempotent background spawn, command reuses it", async () => {
+	const fix = await startFix();
+	const startups = (daemonFix: DaemonFix): any[] => {
+		try {
+			return readFileSync(daemonFix.piLog, "utf8")
+				.split("\n")
+				.filter((line) => line.trim().length > 0)
+				.map((line) => JSON.parse(line))
+				.filter((record) => record.type === "__startup");
+		} catch {
+			return [];
+		}
+	};
+	try {
+		const file = writeSessionFile(fix.env.sessionsDir, {
+			id: "hist-prewarm-http",
+			cwd: fix.env.root,
+			entries: [messageEntry("h1", null, "user", "warm me", "2025-01-02T03:05:00.000Z")],
+		});
+		const [r1, r2] = await Promise.all([
+			fix.api("/api/sessions/hist-prewarm-http/prewarm", { method: "POST", body: {} }),
+			fix.api("/api/sessions/hist-prewarm-http/prewarm", { method: "POST", body: {} }),
+		]);
+		assert.equal(r1.status, 202);
+		assert.deepEqual(r1.json, { ok: true, starting: true });
+		assert.equal(r2.status, 202);
+		assert.deepEqual(r2.json, { ok: true, starting: true });
+
+		await waitForAsync(async () => (await fix.api("/api/sessions/hist-prewarm-http")).json.session.source === "daemon", 4000);
+		assert.equal(startups(fix).filter((record) => record.argv.includes(file)).length, 1);
+		// already live → 200 starting:false
+		const again = await fix.api("/api/sessions/hist-prewarm-http/prewarm", { method: "POST", body: {} });
+		assert.equal(again.status, 200);
+		assert.deepEqual(again.json, { ok: true, starting: false });
+		// the next command uses the prewarmed child (no second spawn)
+		const promptRes = await fix.api("/api/sessions/hist-prewarm-http/command", { method: "POST", body: { command: "prompt", text: "post prewarm" } });
+		assert.equal(promptRes.json.ok, true);
+		assert.equal(startups(fix).filter((record) => record.argv.includes(file)).length, 1);
+
+		// unknown → 404, wrong method → 405
+		const missing = await fix.api("/api/sessions/nope/prewarm", { method: "POST", body: {} });
+		assert.equal(missing.status, 404);
+		assert.deepEqual(missing.json, { ok: false, error: "not_found" });
+		const wrongMethod = await fix.api("/api/sessions/hist-prewarm-http/prewarm");
+		assert.equal(wrongMethod.status, 405);
+
+		// live extension session → 200 starting:false
+		const ext = await openExtension(fix);
+		ext.send(extensionHello("prewarm-live"));
+		ext.send(extensionSnapshot("prewarm-live"));
+		await ext.waitForFrame((f) => f.type === "get_models");
+		const liveRes = await fix.api("/api/sessions/prewarm-live/prewarm", { method: "POST", body: {} });
+		assert.equal(liveRes.status, 200);
+		assert.deepEqual(liveRes.json, { ok: true, starting: false });
+		ext.close();
+
+		// background resume failure is logged, does not crash; the next command retries
+		const badFix = await startFix({ piBin: join(fix.env.root, "no-such-pi") });
+		try {
+			const badFile = writeSessionFile(badFix.env.sessionsDir, {
+				id: "hist-prewarm-fail",
+				cwd: badFix.env.root,
+				entries: [messageEntry("h1", null, "user", "x")],
+			});
+			assert.ok(badFile.length > 0);
+			const warm = await badFix.api("/api/sessions/hist-prewarm-fail/prewarm", { method: "POST", body: {} });
+			assert.equal(warm.status, 202);
+			await new Promise((resolveDelay) => setTimeout(resolveDelay, 150));
+			const healthy = await badFix.api("/api/health");
+			assert.equal(healthy.status, 200);
+			const detail = await badFix.api("/api/sessions/hist-prewarm-fail");
+			assert.equal(detail.json.session.source, "history");
+			const cmd = await badFix.api("/api/sessions/hist-prewarm-fail/command", { method: "POST", body: { command: "prompt", text: "retry" } });
+			assert.deepEqual(cmd.json, { ok: false, error: "spawn_failed" });
+		} finally {
+			await badFix.cleanup();
+		}
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("P1: idle auto-stop (HTTP): idle daemon child stops and returns to history; subscribers prevent it; 0 disables", async () => {
+	const fix = await startFix({ idleTimeoutMs: 160 });
+	try {
+		// idle session stops on its own and falls back to history
+		const created = await fix.api("/api/sessions/new", { method: "POST", body: { cwd: fix.env.root } });
+		assert.equal(created.status, 201);
+		const id = created.json.id as string;
+		const summary = (await fix.api(`/api/sessions/${id}`)).json.session;
+		assert.equal(summary.source, "daemon");
+		assert.equal(isAlive(summary.pid), true);
+		await waitForAsync(async () => (await fix.api(`/api/sessions/${id}`)).json.session.source === "history", 4000);
+		await waitFor(() => !isAlive(summary.pid), 2000);
+		const after = await fix.api(`/api/sessions/${id}`);
+		assert.equal(after.json.session.source, "history");
+		assert.equal(after.json.session.state, "offline");
+		assert.deepEqual(after.json.snapshot.ui, EMPTY_UI);
+
+		// an SSE subscriber keeps the session alive; closing the stream arms the timer
+		const created2 = await fix.api("/api/sessions/new", { method: "POST", body: { cwd: fix.env.root } });
+		const id2 = created2.json.id as string;
+		const sse = await SseClient.open(`${fix.url}/api/sessions/${id2}/stream`, { headers: { Cookie: fix.cookie } });
+		try {
+			await sse.waitForEvent("snapshot");
+			await new Promise((resolveDelay) => setTimeout(resolveDelay, 400)); // > 2x idle timeout
+			const still = await fix.api(`/api/sessions/${id2}`);
+			assert.equal(still.json.session.source, "daemon");
+		} finally {
+			sse.close();
+		}
+		await waitForAsync(async () => {
+			const detail = await fix.api(`/api/sessions/${id2}`);
+			return detail.status === 404 || detail.json.session.source === "history";
+		}, 4000);
+	} finally {
+		await fix.cleanup();
+	}
+
+	// 0 disables idle auto-stop
+	const fixOff = await startFix({ idleTimeoutMs: 0 });
+	try {
+		const created = await fixOff.api("/api/sessions/new", { method: "POST", body: { cwd: fixOff.env.root } });
+		const id = created.json.id as string;
+		await new Promise((resolveDelay) => setTimeout(resolveDelay, 400));
+		const detail = await fixOff.api(`/api/sessions/${id}`);
+		assert.equal(detail.json.session.source, "daemon");
+	} finally {
+		await fixOff.cleanup();
+	}
+});

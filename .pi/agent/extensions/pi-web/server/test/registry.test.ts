@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import { HistoryIndex } from "../src/history.ts";
 import { NOOP_LOGGER } from "../src/log.ts";
@@ -10,8 +11,9 @@ import {
 	type SessionRegistryOptions,
 } from "../src/sessions.ts";
 import type { ExtensionConnection, ExtensionHello } from "../src/extension-server.ts";
+import type { RpcSessionOptions } from "../src/rpc-session.ts";
 import type { CommandResult, ContextUsage, ModelRef, StreamSubscriber, UiPromptRequest, WireEvent } from "../src/wire.ts";
-import { makeTempDir, messageEntry, removeDir, writeSessionFile } from "./helpers.ts";
+import { makeTempDir, messageEntry, removeDir, waitFor, waitForAsync, waitForValue, writeSessionFile } from "./helpers.ts";
 
 interface Recorded {
 	event: string | null;
@@ -184,6 +186,7 @@ class FakeDaemonSession implements DaemonSessionLike {
 	async sendCommand(command: string, fields: Record<string, unknown>): Promise<CommandResult> {
 		this.commands.push({ command, fields });
 		if (command === "get_models") return { ok: true, data: { models: this.models } };
+		if (command === "get_commands") return { ok: true, data: { commands: [{ name: "fake-cmd", description: "Fake", source: "extension", sourceInfo: { path: "/x" } }] } };
 		if (command === "get_snapshot") return { ok: true };
 		if (command === "prompt") return { ok: true, data: { disposition: "dispatched_unconfirmed" } };
 		return { ok: true };
@@ -197,6 +200,32 @@ class FakeDaemonSession implements DaemonSessionLike {
 			exit({ code: 0, signal: null, expected: true });
 		}
 	}
+}
+
+/** Builds a `createRpc` hook that mirrors pi: resuming a file keeps its session id. */
+function fakeDaemonFactory(
+	daemons: FakeDaemonSession[],
+	options: { startDelayMs?: number; startError?: Error; sessionFileDelayMs?: number } = {},
+): (rpcOptions: RpcSessionOptions) => DaemonSessionLike {
+	return (rpcOptions) => {
+		const fromFile = rpcOptions.sessionFile
+			? rpcOptions.sessionFile.split("/").pop()!.replace(/\.jsonl$/, "").split("_").pop()
+			: null;
+		const session = new FakeDaemonSession(fromFile || `daemon-${daemons.length + 1}`);
+		session.cwd = rpcOptions.cwd;
+		session.sessionFile = rpcOptions.sessionFile ?? null;
+		if (options.startError) session.startError = options.startError;
+		const delay = options.startDelayMs ?? 0;
+		if (delay > 0) {
+			const originalStart = session.start.bind(session);
+			session.start = async () => {
+				await new Promise((resolveDelay) => setTimeout(resolveDelay, delay));
+				await originalStart();
+			};
+		}
+		daemons.push(session);
+		return session;
+	};
 }
 
 test("merges live, daemon and history with dedup and sorting", async () => {
@@ -525,11 +554,12 @@ test("live commands: validation, routing, result mapping and models cache", asyn
 	}
 });
 
-test("history commands: get_snapshot/get_models work, others 409 not_live, unknown 404", async () => {
+test("history commands: read-only ones work without resume, auto-resume commands spawn and run, others not_live", async () => {
 	const sessionsDir = makeTempDir("pi-web-registry-");
-	const ctx = makeRegistry({ sessionsDir });
+	const daemons: FakeDaemonSession[] = [];
+	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons) });
 	try {
-		writeSessionFile(sessionsDir, {
+		const histFile = writeSessionFile(sessionsDir, {
 			id: "hist-cmd",
 			cwd: "/w/p",
 			entries: [messageEntry("u1", null, "user", "hello")],
@@ -538,9 +568,15 @@ test("history commands: get_snapshot/get_models work, others 409 not_live, unkno
 		assert.deepEqual(snap, { ok: true });
 		const models = await ctx.registry.command("hist-cmd", "get_models", {});
 		assert.deepEqual(models, { ok: true, data: { models: [] } });
-		for (const cmd of ["prompt", "abort", "ping", "compact", "new_session"]) {
+		const commands = await ctx.registry.command("hist-cmd", "get_commands", {});
+		assert.deepEqual(commands, { ok: true, data: { commands: [] } });
+		assert.deepEqual(await ctx.registry.commandsFor("hist-cmd"), { commands: [] });
+		// history + read-only commands never spawn a child
+		assert.equal(daemons.length, 0);
+
+		for (const cmd of ["abort", "ping", "ui_prompt_result"]) {
 			await assert.rejects(
-				() => ctx.registry.command("hist-cmd", cmd, { text: "x" }),
+				() => ctx.registry.command("hist-cmd", cmd, { requestId: "r1", outcome: { answered: true } }),
 				(error: unknown) => error instanceof RegistryError && error.code === "not_live",
 				`expected not_live for ${cmd}`,
 			);
@@ -549,14 +585,157 @@ test("history commands: get_snapshot/get_models work, others 409 not_live, unkno
 			() => ctx.registry.command("missing", "ping", {}),
 			(error: unknown) => error instanceof RegistryError && error.code === "not_found",
 		);
+		assert.equal(daemons.length, 0);
+
+		// prompt transparently resumes the history session, then runs on the child
+		const promptResult = await ctx.registry.command("hist-cmd", "prompt", { text: "hello again" });
+		assert.deepEqual(promptResult, { ok: true, data: { disposition: "dispatched_unconfirmed" } });
+		assert.equal(daemons.length, 1);
+		assert.equal(daemons[0].sessionFile, histFile);
+		assert.deepEqual(daemons[0].commands.at(-1), { command: "prompt", fields: { text: "hello again" } });
 		const detail = await ctx.registry.getSession("hist-cmd");
-		assert.equal(detail?.session.source, "history");
-		assert.equal(detail?.snapshot.seq, 1);
-		assert.equal(detail?.snapshot.entries.length, 1);
-		assert.equal(detail?.snapshot.owner, null);
-		assert.deepEqual(await ctx.registry.modelsFor("hist-cmd"), { models: [] });
+		assert.equal(detail?.session.source, "daemon");
+		assert.equal(detail?.snapshot.ui.statuses && Object.keys(detail?.snapshot.ui.statuses ?? {}).length, 0);
+
+		// a second command now routes to the live child without spawning again
+		await ctx.registry.command("hist-cmd", "set_thinking", { level: "high" });
+		assert.equal(daemons.length, 1);
+
+		// unknown session and history read-only helpers
 		assert.equal(await ctx.registry.modelsFor("nope"), null);
+		assert.equal(await ctx.registry.commandsFor("nope"), null);
 	} finally {
+		await ctx.registry.shutdown();
+		ctx.cleanup();
+	}
+});
+
+test("auto-resume: single-flight spawn, subscriber update, each auto-resume command", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const daemons: FakeDaemonSession[] = [];
+	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons, { startDelayMs: 40 }) });
+	try {
+		const histFile = writeSessionFile(sessionsDir, {
+			id: "hist-auto",
+			cwd: "/w/auto",
+			entries: [messageEntry("u1", null, "user", "resume me")],
+		});
+		await ctx.history.scan();
+		const sub = new RecordingSubscriber();
+		ctx.registry.addSubscriber("hist-auto", sub);
+
+		// concurrent commands share one in-flight resume
+		const [promptResult, thinkingResult] = await Promise.all([
+			ctx.registry.command("hist-auto", "prompt", { text: "concurrent" }),
+			ctx.registry.command("hist-auto", "set_thinking", { level: "low" }),
+		]);
+		assert.equal(promptResult.ok, true);
+		assert.equal(thinkingResult.ok, true);
+		assert.equal(daemons.length, 1);
+		assert.equal(daemons[0].sessionFile, histFile);
+		const names = daemons[0].commands.map((c) => c.command);
+		assert.ok(names.includes("prompt"));
+		assert.ok(names.includes("set_thinking"));
+		// subscribers on the history id saw the session become live
+		assert.ok(sub.named("session").some((e) => e.data.source === "daemon" && e.data.live === true));
+		assert.ok(sub.named("snapshot").some((e) => e.data.source === "daemon"));
+
+		// every auto-resume command spawns (fresh history session each time)
+		const autoCommands: Array<[string, Record<string, unknown>]> = [
+			["set_model", { provider: "p", modelId: "m" }],
+			["compact", {}],
+			["new_session", {}],
+			["reload", {}],
+		];
+		for (const [index, [cmd, fields]] of autoCommands.entries()) {
+			const id = `hist-cmd-${index}`;
+			writeSessionFile(sessionsDir, { id, cwd: "/w/auto", entries: [messageEntry("u1", null, "user", "x")] });
+			await ctx.history.scan();
+			const before: number = daemons.length;
+			const result = await ctx.registry.command(id, cmd, fields);
+			assert.equal(result.ok, true, `expected ok for ${cmd}`);
+			assert.equal(daemons.length, before + 1, `expected a spawn for ${cmd}`);
+			assert.equal(daemons.at(-1)!.commands.at(-1)?.command, cmd);
+		}
+	} finally {
+		await ctx.registry.shutdown();
+		ctx.cleanup();
+	}
+});
+
+test("auto-resume failures: spawn_failed and timeout, next command retries", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const failing: FakeDaemonSession[] = [];
+	const failCtx = makeRegistry({
+		sessionsDir,
+		createRpc: fakeDaemonFactory(failing, { startError: new Error("ENOENT pi") }),
+	});
+	const slow: FakeDaemonSession[] = [];
+	const slowCtx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(slow, { startDelayMs: 120 }), resumeTimeoutMs: 30 });
+	try {
+		writeSessionFile(sessionsDir, { id: "hist-fail", cwd: "/w/fail", entries: [messageEntry("u1", null, "user", "x")] });
+		await failCtx.history.scan();
+		const failed = await failCtx.registry.command("hist-fail", "prompt", { text: "hi" });
+		assert.deepEqual(failed, { ok: false, error: "spawn_failed" });
+		assert.equal(failing.length, 1);
+		// the in-flight entry was cleared: the next command retries with a fresh spawn
+		const retried = await failCtx.registry.command("hist-fail", "prompt", { text: "hi" });
+		assert.deepEqual(retried, { ok: false, error: "spawn_failed" });
+		assert.equal(failing.length, 2);
+
+		const timedOut = await slowCtx.registry.command("hist-fail", "prompt", { text: "hi" });
+		assert.deepEqual(timedOut, { ok: false, error: "timeout" });
+		assert.equal(slow.length, 1);
+		// the background resume still completes and the session becomes daemon-owned
+		await waitForValue(() => (slowCtx.registry as any).daemon.get("hist-fail"));
+		const detail = await slowCtx.registry.getSession("hist-fail");
+		assert.equal(detail?.session.source, "daemon");
+		// subsequent command routes to the resumed child without another spawn
+		const after = await slowCtx.registry.command("hist-fail", "prompt", { text: "after" });
+		assert.equal(after.ok, true);
+		assert.equal(slow.length, 1);
+	} finally {
+		await failCtx.registry.shutdown();
+		await slowCtx.registry.shutdown();
+		failCtx.cleanup();
+	}
+});
+
+test("prewarm: starts background resume, idempotent, live/unknown/failure handling", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const daemons: FakeDaemonSession[] = [];
+	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons, { startDelayMs: 60 }) });
+	const failing: FakeDaemonSession[] = [];
+	const failCtx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(failing, { startError: new Error("no pi") }) });
+	try {
+		writeSessionFile(sessionsDir, { id: "hist-warm", cwd: "/w/warm", entries: [messageEntry("u1", null, "user", "x")] });
+		writeSessionFile(sessionsDir, { id: "hist-warm-fail", cwd: "/w/warm", entries: [messageEntry("u1", null, "user", "x")] });
+		await ctx.history.scan();
+		await failCtx.history.scan();
+
+		assert.equal(await ctx.registry.prewarm("nope"), null);
+		// idempotent while in flight → a single spawn
+		assert.equal(await ctx.registry.prewarm("hist-warm"), "starting");
+		assert.equal(await ctx.registry.prewarm("hist-warm"), "starting");
+		await waitForValue(() => (ctx.registry as any).daemon.get("hist-warm"));
+		assert.equal(daemons.length, 1);
+		// now live → starting:false
+		assert.equal(await ctx.registry.prewarm("hist-warm"), "live");
+		// a follow-up command uses the prewarmed child
+		const result = await ctx.registry.command("hist-warm", "prompt", { text: "warm" });
+		assert.equal(result.ok, true);
+		assert.equal(daemons.length, 1);
+
+		// prewarm failure is logged, not thrown; next call retries
+		assert.equal(await failCtx.registry.prewarm("hist-warm-fail"), "starting");
+		await waitFor(() => failing.length === 1 && failing[0].startError !== null && !(failCtx.registry as any).resumeInFlight.has("hist-warm-fail"));
+		assert.equal((failCtx.registry as any).daemon.has("hist-warm-fail"), false);
+		assert.equal(await failCtx.registry.prewarm("hist-warm-fail"), "starting");
+		await waitFor(() => failing.length === 2);
+		assert.equal((await failCtx.registry.command("hist-warm-fail", "prompt", { text: "x" })).error, "spawn_failed");
+	} finally {
+		await ctx.registry.shutdown();
+		await failCtx.registry.shutdown();
 		ctx.cleanup();
 	}
 });
@@ -744,6 +923,323 @@ test("sequence numbers stay monotonic across reconnects", async () => {
 		assert.equal(ev.data.seq, 3);
 		assert.ok(ev.data.seq > snap1!.seq);
 	} finally {
+		ctx.cleanup();
+	}
+});
+
+const EMPTY_UI = {
+	statuses: {},
+	widgets: [],
+	header: null,
+	footer: null,
+	windowTitle: null,
+};
+
+test("UI surfaces: extension snapshot.ui, live surface events, invalid shapes, clears, history empty", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const ctx = makeRegistry({ sessionsDir });
+	try {
+		const file = writeSessionFile(sessionsDir, {
+			id: "ui-sess",
+			cwd: "/w/ui",
+			entries: [messageEntry("u1", null, "user", "hi")],
+		});
+		assert.ok(file.length > 0);
+		await ctx.history.scan();
+		// history snapshots always carry empty surfaces
+		assert.deepEqual((await ctx.registry.getSession("ui-sess"))?.snapshot.ui, EMPTY_UI);
+
+		const conn = fakeConn({ sessionId: "ui-sess" });
+		ctx.registry.handleHello(conn as any, hello("ui-sess", { sessionFile: file }));
+		assert.deepEqual((await ctx.registry.getSession("ui-sess"))?.snapshot.ui, EMPTY_UI);
+		ctx.registry.handleSnapshot(
+			conn as any,
+			snapshot("ui-sess", {
+				ui: {
+					statuses: { build: "running", lint: "ok" },
+					widgets: [
+						{ key: "w1", placement: "aboveEditor", lines: ["a", "b"] },
+						{ key: "w2", placement: "belowEditor", lines: ["c"] },
+					],
+					header: ["H1", "H2"],
+					footer: ["F1"],
+					windowTitle: "Title 1",
+				},
+			}),
+		);
+		let ui = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
+		assert.deepEqual(ui, {
+			statuses: { build: "running", lint: "ok" },
+			widgets: [
+				{ key: "w1", placement: "aboveEditor", lines: ["a", "b"] },
+				{ key: "w2", placement: "belowEditor", lines: ["c"] },
+			],
+			header: ["H1", "H2"],
+			footer: ["F1"],
+			windowTitle: "Title 1",
+		});
+
+		const sub = new RecordingSubscriber();
+		ctx.registry.addSubscriber("ui-sess", sub);
+		const send = (event: Record<string, unknown>) =>
+			ctx.registry.handleExtensionEvent(conn as any, { sessionId: "ui-sess", ...event } as any);
+
+		// notice / editor_text are transient: broadcast only, never tracked
+		send({ type: "notice", level: "warning", message: "careful" });
+		send({ type: "notice", message: "default level" });
+		send({ type: "editor_text", text: "prefill", mode: "set" });
+		const liveFrames = sub.live();
+		assert.equal(liveFrames.length, 3);
+		for (const frame of liveFrames) {
+			assert.equal(typeof frame.id, "number");
+			assert.equal(frame.data.seq, frame.id);
+		}
+		assert.deepEqual(liveFrames[0].data.event, { type: "notice", sessionId: "ui-sess", level: "warning", message: "careful" });
+		assert.deepEqual(liveFrames[1].data.event, { type: "notice", sessionId: "ui-sess", level: "info", message: "default level" });
+		assert.deepEqual(liveFrames[2].data.event, { type: "editor_text", sessionId: "ui-sess", text: "prefill", mode: "set" });
+		assert.deepEqual((await ctx.registry.getSession("ui-sess"))!.snapshot.ui, ui);
+
+		// status: set / update (keeps insertion order) / null clears
+		send({ type: "status", key: "build", text: "done" });
+		send({ type: "status", key: "new", text: "x" });
+		send({ type: "status", key: "lint", text: null });
+		ui = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
+		assert.deepEqual(Object.keys(ui.statuses), ["build", "new"]);
+		assert.deepEqual(ui.statuses, { build: "done", new: "x" });
+		assert.deepEqual(sub.live().at(-1)?.data.event, { type: "status", sessionId: "ui-sess", key: "lint", text: null });
+
+		// widget: upsert keeps first-set order, placement updates, null clears
+		send({ type: "widget", key: "w2", placement: "aboveEditor", lines: ["c2"] });
+		send({ type: "widget", key: "w3", placement: "belowEditor", lines: ["d"] });
+		send({ type: "widget", key: "w1", placement: "aboveEditor", lines: null });
+		ui = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
+		assert.deepEqual(ui.widgets, [
+			{ key: "w2", placement: "aboveEditor", lines: ["c2"] },
+			{ key: "w3", placement: "belowEditor", lines: ["d"] },
+		]);
+		assert.deepEqual(sub.live().at(-1)?.data.event, {
+			type: "widget",
+			sessionId: "ui-sess",
+			key: "w1",
+			placement: "aboveEditor",
+			lines: null,
+		});
+
+		// header/footer/window_title: set and clear
+		send({ type: "header", lines: ["New H"] });
+		send({ type: "header", lines: null });
+		send({ type: "footer", lines: ["New F"] });
+		send({ type: "window_title", title: "Title 2" });
+		send({ type: "window_title", title: null });
+		ui = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
+		assert.equal(ui.header, null);
+		assert.deepEqual(ui.footer, ["New F"]);
+		assert.equal(ui.windowTitle, null);
+
+		// invalid shapes are ignored: no broadcast, no state change
+		const snapshotBeforeInvalid = (await ctx.registry.getSession("ui-sess"))!.snapshot.ui;
+		const liveBeforeInvalid = sub.live().length;
+		send({ type: "status", key: "", text: "x" });
+		send({ type: "status", key: "k", text: 5 });
+		send({ type: "widget", key: "wk", lines: "nope" });
+		send({ type: "widget", key: "wk", lines: ["ok", 2] });
+		send({ type: "header", lines: "bad" });
+		send({ type: "footer", lines: [1] });
+		send({ type: "window_title", title: 5 });
+		send({ type: "notice" });
+		send({ type: "editor_text", text: 5 });
+		assert.equal(sub.live().length, liveBeforeInvalid);
+		assert.deepEqual((await ctx.registry.getSession("ui-sess"))!.snapshot.ui, snapshotBeforeInvalid);
+
+		// snapshot.ui replaces tracked state wholesale (omitted ui → empty)
+		ctx.registry.handleSnapshot(conn as any, snapshot("ui-sess", { ui: { statuses: { only: "1" } } }));
+		assert.deepEqual((await ctx.registry.getSession("ui-sess"))!.snapshot.ui, {
+			statuses: { only: "1" },
+			widgets: [],
+			header: null,
+			footer: null,
+			windowTitle: null,
+		});
+		ctx.registry.handleSnapshot(conn as any, snapshot("ui-sess", {}));
+		assert.deepEqual((await ctx.registry.getSession("ui-sess"))!.snapshot.ui, EMPTY_UI);
+
+		// disconnect → the session falls back to history with empty surfaces
+		ctx.registry.handleSnapshot(conn as any, snapshot("ui-sess", { ui: { statuses: { a: "b" }, windowTitle: "T" } }));
+		ctx.registry.handleExtensionClose(conn as any);
+		const hist = await ctx.registry.getSession("ui-sess");
+		assert.equal(hist?.session.source, "history");
+		assert.deepEqual(hist?.snapshot.ui, EMPTY_UI);
+		assert.equal(sub.named("session").at(-1)?.data.source, "history");
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("UI surfaces: daemon rpc wire events are tracked and reset on new_session/exit", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const daemons: FakeDaemonSession[] = [];
+	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons) });
+	try {
+		const created = await ctx.registry.newSession("/tmp");
+		const d = daemons[0];
+		d.onEvent?.({ type: "status", sessionId: created.id, key: "ext", text: "working" });
+		d.onEvent?.({ type: "widget", sessionId: created.id, key: "w", placement: "belowEditor", lines: ["1"] });
+		d.onEvent?.({ type: "notice", sessionId: created.id, level: "info", message: "hi" });
+		let snap = (await ctx.registry.getSession(created.id))!.snapshot;
+		assert.deepEqual(snap.ui, {
+			statuses: { ext: "working" },
+			widgets: [{ key: "w", placement: "belowEditor", lines: ["1"] }],
+			header: null,
+			footer: null,
+			windowTitle: null,
+		});
+		// new_session rekeys and resets surfaces
+		d.id = "daemon-next";
+		d.onSessionIdChange?.(created.id, "daemon-next");
+		snap = (await ctx.registry.getSession("daemon-next"))!.snapshot;
+		assert.deepEqual(snap.ui, EMPTY_UI);
+	} finally {
+		await ctx.registry.shutdown();
+		ctx.cleanup();
+	}
+});
+
+test("idle auto-stop: stops idle daemon sessions, activity/subscribers reset, 0 disables, env override", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const emptyFile = writeSessionFile(sessionsDir, {
+		id: "daemon-1",
+		cwd: "/tmp",
+		entries: [messageEntry("u1", null, "user", "idle")],
+	});
+	assert.ok(emptyFile.length > 0);
+
+	// a) small timeout via options → idle child stopped, back to history
+	const daemons1: FakeDaemonSession[] = [];
+	const ctx1 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons1), idleTimeoutMs: 70 });
+	try {
+		await ctx1.history.scan();
+		const created = await ctx1.registry.newSession("/tmp");
+		assert.equal(created.id, "daemon-1");
+		await waitFor(() => daemons1[0].stopped, 2000);
+		await waitForAsync(async () => (await ctx1.registry.getSession("daemon-1"))?.session.source === "history", 2000);
+		const detail = await ctx1.registry.getSession("daemon-1");
+		assert.equal(detail?.session.source, "history");
+		assert.deepEqual(detail?.snapshot.ui, EMPTY_UI);
+	} finally {
+		await ctx1.registry.shutdown();
+	}
+
+	// b) activity (commands) resets the timer
+	const daemons2: FakeDaemonSession[] = [];
+	const ctx2 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons2), idleTimeoutMs: 400 });
+	try {
+		const created = await ctx2.registry.newSession("/tmp");
+		await delay(200);
+		await ctx2.registry.command(created.id, "ping", {});
+		await delay(250);
+		assert.equal(daemons2[0].stopped, false, "command must have reset the idle timer");
+		await waitFor(() => daemons2[0].stopped, 2000);
+	} finally {
+		await ctx2.registry.shutdown();
+	}
+
+	// c) an SSE subscriber keeps the session alive; unsubscribe arms the timer
+	const daemons3: FakeDaemonSession[] = [];
+	const ctx3 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons3), idleTimeoutMs: 80 });
+	try {
+		const created = await ctx3.registry.newSession("/tmp");
+		const unsubscribe = ctx3.registry.addSubscriber(created.id, new RecordingSubscriber());
+		await delay(220);
+		assert.equal(daemons3[0].stopped, false, "subscribers must pause idle auto-stop");
+		unsubscribe();
+		await waitFor(() => daemons3[0].stopped, 2000);
+	} finally {
+		await ctx3.registry.shutdown();
+	}
+
+	// d) busy state (or a command in flight) pauses the timer
+	const daemons4: FakeDaemonSession[] = [];
+	const ctx4 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons4), idleTimeoutMs: 70 });
+	try {
+		const created = await ctx4.registry.newSession("/tmp");
+		daemons4[0].onEvent?.({ type: "state", sessionId: created.id, state: "busy", model: null, thinkingLevel: null, contextUsage: null, title: null, sessionFile: null });
+		await delay(200);
+		assert.equal(daemons4[0].stopped, false, "busy sessions must not be auto-stopped");
+		daemons4[0].onEvent?.({ type: "state", sessionId: created.id, state: "idle", model: null, thinkingLevel: null, contextUsage: null, title: null, sessionFile: null });
+		await waitFor(() => daemons4[0].stopped, 2000);
+	} finally {
+		await ctx4.registry.shutdown();
+	}
+
+	// e) env PI_WEB_IDLE_TIMEOUT_MS=0 disables; a small env value works without the option
+	const daemons5: FakeDaemonSession[] = [];
+	const ctx5 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons5), env: { PI_WEB_IDLE_TIMEOUT_MS: "0" } });
+	const daemons6: FakeDaemonSession[] = [];
+	const ctx6 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons6), env: { PI_WEB_IDLE_TIMEOUT_MS: "60" } });
+	try {
+		await ctx5.registry.newSession("/tmp");
+		await ctx6.registry.newSession("/tmp");
+		await waitFor(() => daemons6[0].stopped, 2000);
+		assert.equal(daemons5[0].stopped, false, "PI_WEB_IDLE_TIMEOUT_MS=0 must disable auto-stop");
+	} finally {
+		await ctx5.registry.shutdown();
+		await ctx6.registry.shutdown();
+		removeDir(sessionsDir);
+	}
+});
+
+test("daemon commands endpoint helpers: commandsFor maps extension/rpc get_commands", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const daemons: FakeDaemonSession[] = [];
+	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons) });
+	try {
+		// live extension: sanitized to name/description/source
+		const conn = fakeConn({
+			sessionId: "cmd-list-live",
+			onRequest: (cmd) =>
+				cmd.type === "get_commands"
+					? {
+							ok: true,
+							data: {
+								commands: [
+									{ name: "deploy", description: "Deploy app", source: "extension", extra: "drop" },
+									{ name: "skill:x", source: "skill" },
+									{ name: "", source: "bad" },
+									{ name: "deploy", source: "duplicate" },
+								],
+							},
+						}
+					: { ok: true },
+		});
+		ctx.registry.handleHello(conn as any, hello("cmd-list-live"));
+		ctx.registry.handleSnapshot(conn as any, snapshot("cmd-list-live"));
+		assert.deepEqual(await ctx.registry.commandsFor("cmd-list-live"), {
+			commands: [
+				{ name: "deploy", description: "Deploy app", source: "extension" },
+				{ name: "skill:x", source: "skill" },
+			],
+		});
+		const viaCommand = await ctx.registry.command("cmd-list-live", "get_commands", {});
+		assert.deepEqual(viaCommand, {
+			ok: true,
+			data: { commands: [{ name: "deploy", description: "Deploy app", source: "extension" }, { name: "skill:x", source: "skill" }] },
+		});
+		assert.equal((conn as any).requests.at(-1).type, "get_commands");
+
+		// daemon rpc: routed through rpc.sendCommand("get_commands")
+		const created = await ctx.registry.newSession("/tmp");
+		assert.deepEqual(await ctx.registry.commandsFor(created.id), {
+			commands: [{ name: "fake-cmd", description: "Fake", source: "extension" }],
+		});
+		assert.equal(daemons[0].commands.at(-1)?.command, "get_commands");
+
+		// unknown session → null; extension error → empty list
+		assert.equal(await ctx.registry.commandsFor("nope"), null);
+		const failing = fakeConn({ sessionId: "cmd-list-fail", onRequest: () => ({ ok: false, error: "list_commands_failed" }) });
+		ctx.registry.handleHello(failing as any, hello("cmd-list-fail"));
+		assert.deepEqual(await ctx.registry.commandsFor("cmd-list-fail"), { commands: [] });
+	} finally {
+		await ctx.registry.shutdown();
 		ctx.cleanup();
 	}
 });

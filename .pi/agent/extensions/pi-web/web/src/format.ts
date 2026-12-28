@@ -9,6 +9,20 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * ANSI escape sequences emitted by TUI components: OSC (`ESC ] ... BEL|ST`),
+ * CSI (`ESC [ ... final`, plus the 8-bit `0x9b` form) and two-byte escapes
+ * (`ESC` intermediates + final). Plain text, tabs and newlines are untouched.
+ */
+const ANSI_ESCAPE_PATTERN =
+  /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|\u009b[0-?]*[ -/]*[@-~]|\u001b[ -/]*[@-~]/g;
+
+/** Strip ANSI escape sequences from TUI-rendered text (surfaces: header/widgets/footer). */
+export function stripAnsi(text: string): string {
+  if (!text) return "";
+  return text.replace(ANSI_ESCAPE_PATTERN, "");
+}
+
 /** FNV-1a 32-bit hash rendered as fixed-width hex. Deterministic, non-crypto. */
 export function hashString(text: string): string {
   let hash = 0x811c9dc5;

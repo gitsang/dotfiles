@@ -70,6 +70,8 @@ export interface DaemonOptions {
 	/** Test hooks. */
 	heartbeatMs?: number;
 	commandTimeouts?: CommandTimeouts;
+	idleTimeoutMs?: number;
+	resumeTimeoutMs?: number;
 	piBin?: string | null;
 	now?: () => number;
 	startPanels?: boolean;
@@ -222,6 +224,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 		piBin,
 		defaultCwd: homeDirectory(env),
 		...(options.commandTimeouts ? { commandTimeouts: options.commandTimeouts } : {}),
+		...(options.idleTimeoutMs !== undefined ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
+		...(options.resumeTimeoutMs !== undefined ? { resumeTimeoutMs: options.resumeTimeoutMs } : {}),
 	});
 
 	const extensionServer = new ExtensionServer({

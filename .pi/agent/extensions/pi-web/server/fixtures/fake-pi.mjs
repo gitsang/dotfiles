@@ -5,6 +5,9 @@
 //   contains "/fake-slow"  -> stays streaming until abort (or 5s safety timeout)
 //   contains "/fake-ui"    -> emits extension_ui_request confirm, waits for response,
 //                             then replies with the response echoed in message text
+//   contains "/fake-surface" -> emits fire-and-forget extension_ui_request records
+//                             (notify/setStatus/setWidget/setTitle/set_editor_text)
+//   contains "/fake-surface-clear" -> clears status/widget/title surfaces
 // Env:
 //   FAKE_PI_LOG          append every received command record (JSONL)
 //   FAKE_PI_SESSION_DIR  write session JSONL files here
@@ -211,6 +214,30 @@ function runPrompt(text) {
 			});
 			return;
 		}
+		if (text.includes("/fake-surface-clear")) {
+			send({ type: "extension_ui_request", id: "ui-c1", method: "setStatus", statusKey: "ext" });
+			send({ type: "extension_ui_request", id: "ui-c2", method: "setWidget", widgetKey: "w1" });
+			send({ type: "extension_ui_request", id: "ui-c3", method: "setTitle", title: "" });
+			emitMessage("assistant", [{ type: "text", text: "surfaces cleared" }]);
+			finishRun(false);
+			return;
+		}
+		if (text.includes("/fake-surface")) {
+			send({ type: "extension_ui_request", id: "ui-n1", method: "notify", message: "Heads up", notifyType: "warning" });
+			send({ type: "extension_ui_request", id: "ui-n2", method: "notify", message: "Plain notice" });
+			send({ type: "extension_ui_request", id: "ui-s1", method: "setStatus", statusKey: "ext", statusText: "working" });
+			send({ type: "extension_ui_request", id: "ui-s2", method: "setStatus", statusKey: "progress", statusText: "3/5" });
+			send({ type: "extension_ui_request", id: "ui-s3", method: "setStatus", statusKey: "ext", statusText: "done" });
+			send({ type: "extension_ui_request", id: "ui-w1", method: "setWidget", widgetKey: "w1", widgetLines: ["line a", "line b"], widgetPlacement: "aboveEditor" });
+			send({ type: "extension_ui_request", id: "ui-w2", method: "setWidget", widgetKey: "w2", widgetLines: ["below 1"], widgetPlacement: "belowEditor" });
+			send({ type: "extension_ui_request", id: "ui-t1", method: "setTitle", title: "Fake Title" });
+			send({ type: "extension_ui_request", id: "ui-e1", method: "set_editor_text", text: "prefill" });
+			// unsupported in RPC mode: must be ignored gracefully
+			send({ type: "extension_ui_request", id: "ui-h1", method: "setHeader", title: "nope" });
+			emitMessage("assistant", [{ type: "text", text: "surfaces set" }]);
+			finishRun(false);
+			return;
+		}
 		const ts = Date.now();
 		send({ type: "message_start", message: { role: "assistant", content: [], timestamp: ts } });
 		send({ type: "message_update", usage: {}, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: `echo: ${text}` } });
@@ -276,6 +303,20 @@ function handleCommand(record) {
 			return;
 		case "get_available_models":
 			respond(id, "get_available_models", true, { models: MODELS });
+			return;
+		case "get_commands":
+			respond(id, "get_commands", true, {
+				commands: [
+					{
+						name: "fake-cmd",
+						description: "Fake command",
+						source: "extension",
+						sourceInfo: { path: "/tmp/fake-cmd.js", source: "local", scope: "user", origin: "top-level" },
+					},
+					{ name: "skill:demo", source: "skill" },
+					{ name: "tpl", description: "Prompt template", source: "prompt", sourceInfo: { path: "/tmp/tpl.md" } },
+				],
+			});
 			return;
 		case "get_session_stats":
 			respond(id, "get_session_stats", true, {

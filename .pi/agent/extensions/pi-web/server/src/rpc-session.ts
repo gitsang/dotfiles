@@ -25,8 +25,11 @@ import {
 	isDeliverAs,
 	isRecord,
 	isThinkingLevel,
+	sanitizeCommands,
 	sanitizeModels,
 	sanitizeModel,
+	sanitizeNoticeLevel,
+	sanitizeUiPlacement,
 	type CommandResult,
 	type ContextUsage,
 	type ModelRef,
@@ -520,8 +523,7 @@ export class RpcSession {
 		if (typeof requestId !== "string" || requestId.length === 0) return;
 		if (typeof method !== "string") return;
 		if (!(UI_PROMPT_KINDS as readonly string[]).includes(method)) {
-			// Fire-and-forget methods (notify/setStatus/setWidget/setTitle/set_editor_text) are ignored.
-			this.log.debug("ignoring rpc extension_ui_request", method);
+			this.handleUiFireAndForget(record, method);
 			return;
 		}
 		const timeoutMs =
@@ -569,6 +571,62 @@ export class RpcSession {
 			timeoutMs: request.timeoutMs,
 		};
 		this.onEvent?.(event);
+	}
+
+	/**
+	 * Fire-and-forget `extension_ui_request` methods (rpc-extension-ui.md) are mapped
+	 * to the pi-web UI surface wire events; the registry tracks them per session.
+	 */
+	private handleUiFireAndForget(record: Record<string, unknown>, method: string): void {
+		let event: WireEvent | null = null;
+		switch (method) {
+			case "notify": {
+				const message = record.message;
+				if (typeof message !== "string") return;
+				event = { type: "notice", sessionId: this.id, level: sanitizeNoticeLevel(record.notifyType), message };
+				break;
+			}
+			case "setStatus": {
+				const key = record.statusKey;
+				if (typeof key !== "string" || key.length === 0) return;
+				const statusText = record.statusText;
+				const text = statusText === undefined || statusText === null || statusText === "" ? null : String(statusText);
+				event = { type: "status", sessionId: this.id, key, text };
+				break;
+			}
+			case "setWidget": {
+				const key = record.widgetKey;
+				if (typeof key !== "string" || key.length === 0) return;
+				const lines = Array.isArray(record.widgetLines) ? record.widgetLines.map((line) => String(line)) : null;
+				event = { type: "widget", sessionId: this.id, key, placement: sanitizeUiPlacement(record.widgetPlacement), lines };
+				break;
+			}
+			case "setTitle": {
+				const title = typeof record.title === "string" && record.title.length > 0 ? record.title : null;
+				event = { type: "window_title", sessionId: this.id, title };
+				break;
+			}
+			case "set_editor_text": {
+				const text = record.text;
+				if (typeof text !== "string") return;
+				event = { type: "editor_text", sessionId: this.id, text, mode: "set" };
+				break;
+			}
+			default:
+				// setHeader/setFooter are no-ops in RPC mode; unknown methods are ignored.
+				this.log.debug("ignoring rpc extension_ui_request", method);
+				return;
+		}
+		this.emitEvent(event);
+	}
+
+	private emitEvent(event: WireEvent): void {
+		this.updatedAt = new Date(this.now()).toISOString();
+		try {
+			this.onEvent?.(event);
+		} catch (error) {
+			this.log.error("rpc onEvent handler failed", formatError(error));
+		}
 	}
 
 	// -----------------------------------------------------------------------
@@ -702,6 +760,8 @@ export class RpcSession {
 				return this.cmdGetSnapshot();
 			case "get_models":
 				return this.cmdGetModels();
+			case "get_commands":
+				return this.cmdGetCommands();
 			case "new_session":
 				return this.cmdNewSession();
 			case "reload":
@@ -825,6 +885,16 @@ export class RpcSession {
 	private async cmdGetModels(): Promise<CommandResult> {
 		if (this.models.length === 0) await this.refreshModels();
 		return { ok: true, data: { models: this.models } };
+	}
+
+	private async cmdGetCommands(): Promise<CommandResult> {
+		const res = await this.request({ type: "get_commands" }, this.requestTimeoutMs);
+		if (!res.success) {
+			if (res.error === "timeout") return { ok: false, error: "timeout" };
+			return { ok: false, error: "list_commands_failed" };
+		}
+		const raw = isRecord(res.data) ? res.data.commands : undefined;
+		return { ok: true, data: { commands: sanitizeCommands(raw) } };
 	}
 
 	private async cmdNewSession(): Promise<CommandResult> {

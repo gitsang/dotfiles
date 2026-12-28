@@ -13,23 +13,33 @@ import { RpcSession, type EntriesReason, type RpcExitInfo, type RpcSessionOption
 import type { ExtensionConnection, ExtensionEvent, ExtensionHello, ExtensionSnapshot } from "./extension-server.ts";
 import { homeDirectory } from "./paths.ts";
 import {
+	AUTO_RESUME_TIMEOUT_MS,
 	COMPACT_COMMAND_TIMEOUT_MS,
 	DEFAULT_COMMAND_TIMEOUT_MS,
+	DEFAULT_IDLE_TIMEOUT_MS,
 	MODELS_COMMAND_TIMEOUT_MS,
 	boundToolPartial,
+	cloneUiSurfaces,
 	countMessages,
+	emptyUiSurfaces,
 	extractMessageText,
 	firstUserPreview,
 	isDeliverAs,
 	isRecord,
 	previewText,
 	projectName,
+	sanitizeCommands,
 	sanitizeContextUsage,
 	sanitizeModel,
 	sanitizeModels,
+	sanitizeNoticeLevel,
+	sanitizeStringLines,
+	sanitizeUiPlacement,
 	sanitizeUiPromptOutcome,
 	sanitizeUiPromptRequest,
 	sanitizeUiPromptSource,
+	sanitizeUiSurfaces,
+	type CommandInfo,
 	type CommandResult,
 	type ContextUsage,
 	type ModelRef,
@@ -38,6 +48,7 @@ import {
 	type StreamingDraft,
 	type StreamSubscriber,
 	type UiPromptRequest,
+	type UiSurfaces,
 	type WireEvent,
 } from "./wire.ts";
 
@@ -94,6 +105,10 @@ export interface SessionRegistryOptions {
 	piBin?: string;
 	defaultCwd?: string;
 	commandTimeouts?: CommandTimeouts;
+	/** Max wait for an auto-resume spawn before the command returns `timeout` (default 15s). */
+	resumeTimeoutMs?: number;
+	/** Idle auto-stop timeout for daemon-owned sessions (default env PI_WEB_IDLE_TIMEOUT_MS or 600000; 0 disables). */
+	idleTimeoutMs?: number;
 	/** Test hook: replace the RPC session implementation. */
 	createRpc?: (options: RpcSessionOptions) => DaemonSessionLike;
 }
@@ -119,9 +134,33 @@ interface SessionRecord {
 	pendingUiPrompts: Map<string, UiPromptRequest>;
 	streaming: StreamingDraft | null;
 	error: string | null;
+	ui: UiSurfaces;
+	/** Commands currently in flight on this record (idle auto-stop guard). */
+	inFlight: number;
 	conn?: ExtensionConnection;
 	rpc?: DaemonSessionLike;
 	syntheticSeq: number;
+}
+
+/** Commands on a history session that transparently resume it first (WEB_PROTOCOL.md P1). */
+const AUTO_RESUME_COMMANDS = new Set(["prompt", "set_model", "set_thinking", "compact", "new_session", "reload"]);
+
+class ResumeTimeoutError extends Error {
+	constructor() {
+		super("resume timeout");
+		this.name = "ResumeTimeoutError";
+	}
+}
+
+function resolveIdleTimeoutMs(options: SessionRegistryOptions): number {
+	const given = options.idleTimeoutMs;
+	if (typeof given === "number" && Number.isFinite(given)) return Math.max(0, Math.trunc(given));
+	const raw = (options.env ?? process.env).PI_WEB_IDLE_TIMEOUT_MS;
+	if (typeof raw === "string" && raw.trim().length > 0) {
+		const parsed = Number(raw);
+		if (Number.isFinite(parsed) && parsed >= 0) return Math.trunc(parsed);
+	}
+	return DEFAULT_IDLE_TIMEOUT_MS;
 }
 
 export class SessionRegistry {
@@ -132,12 +171,17 @@ export class SessionRegistry {
 	private readonly env: NodeJS.ProcessEnv;
 	private readonly piBin: string;
 	private readonly timeouts: Required<CommandTimeouts>;
+	private readonly resumeTimeoutMs: number;
+	private readonly idleTimeoutMs: number;
 	private readonly createRpc: (options: RpcSessionOptions) => DaemonSessionLike;
 	private readonly live = new Map<string, SessionRecord>();
 	private readonly daemon = new Map<string, SessionRecord>();
 	private readonly daemonByRpc = new Map<DaemonSessionLike, SessionRecord>();
 	private readonly subscribers = new Map<string, Set<StreamSubscriber>>();
 	private readonly seqById = new Map<string, number>();
+	private readonly resumeInFlight = new Map<string, Promise<{ id: string }>>();
+	private readonly idleTimers = new Map<SessionRecord, ReturnType<typeof setTimeout>>();
+	private readonly idleStopping = new Set<SessionRecord>();
 	private cmdSeq = 0;
 
 	constructor(options: SessionRegistryOptions) {
@@ -152,6 +196,8 @@ export class SessionRegistry {
 			compactMs: options.commandTimeouts?.compactMs ?? COMPACT_COMMAND_TIMEOUT_MS,
 			modelsMs: options.commandTimeouts?.modelsMs ?? MODELS_COMMAND_TIMEOUT_MS,
 		};
+		this.resumeTimeoutMs = options.resumeTimeoutMs ?? AUTO_RESUME_TIMEOUT_MS;
+		this.idleTimeoutMs = resolveIdleTimeoutMs(options);
 		this.createRpc = options.createRpc ?? ((rpcOptions) => new RpcSession(rpcOptions));
 	}
 
@@ -176,16 +222,87 @@ export class SessionRegistry {
 			this.subscribers.set(id, set);
 		}
 		set.add(subscriber);
+		this.touchIdleById(id);
 		return () => {
 			const current = this.subscribers.get(id);
 			if (!current) return;
 			current.delete(subscriber);
 			if (current.size === 0) this.subscribers.delete(id);
+			this.touchIdleById(id);
 		};
 	}
 
 	subscriberCount(id: string): number {
 		return this.subscribers.get(id)?.size ?? 0;
+	}
+
+	// -----------------------------------------------------------------------
+	// Idle auto-stop (daemon-owned sessions only)
+	// -----------------------------------------------------------------------
+
+	private clearIdleTimer(record: SessionRecord): void {
+		const timer = this.idleTimers.get(record);
+		if (timer) {
+			clearTimeout(timer);
+			this.idleTimers.delete(record);
+		}
+	}
+
+	private touchIdleById(id: string): void {
+		const record = this.daemon.get(id);
+		if (record) this.touchIdle(record);
+	}
+
+	/**
+	 * (Re)arms the idle auto-stop timer for a daemon-owned record. Ineligible
+	 * records (busy, command in flight, SSE subscribers, stopping) keep no timer.
+	 */
+	private touchIdle(record: SessionRecord): void {
+		this.clearIdleTimer(record);
+		if (record.kind !== "daemon" || !record.rpc) return;
+		if (this.idleTimeoutMs <= 0) return;
+		if (this.idleStopping.has(record)) return;
+		if (this.daemonByRpc.get(record.rpc) === undefined) return;
+		if (record.state !== "idle") return;
+		if (record.inFlight > 0) return;
+		if (this.subscriberCount(record.id) > 0) return;
+		const timer = setTimeout(() => {
+			this.idleTimers.delete(record);
+			this.handleIdleTimeout(record);
+		}, this.idleTimeoutMs);
+		timer.unref?.();
+		this.idleTimers.set(record, timer);
+	}
+
+	private idleEligible(record: SessionRecord): boolean {
+		if (record.kind !== "daemon" || !record.rpc) return false;
+		if (this.idleStopping.has(record)) return false;
+		if (this.daemonByRpc.get(record.rpc) === undefined) return false;
+		if (record.state !== "idle") return false;
+		if (record.inFlight > 0) return false;
+		if (this.subscriberCount(record.id) > 0) return false;
+		return true;
+	}
+
+	private handleIdleTimeout(record: SessionRecord): void {
+		if (!this.idleEligible(record)) return;
+		const rpc = record.rpc;
+		if (!rpc) return;
+		this.idleStopping.add(record);
+		this.log.info("auto-stopping idle daemon session", record.id);
+		void rpc
+			.stop()
+			.then(() => {
+				this.idleStopping.delete(record);
+				if (this.daemonByRpc.get(rpc) !== undefined) {
+					this.handleDaemonExit(rpc, { code: null, signal: null, expected: true });
+				}
+			})
+			.catch((error) => {
+				this.idleStopping.delete(record);
+				this.log.warn("idle auto-stop failed", `${record.id}: ${formatError(error)}`);
+				this.touchIdle(record);
+			});
 	}
 
 	private broadcast(id: string, event: string | null, data: unknown, sseId?: number): void {
@@ -281,6 +398,7 @@ export class SessionRegistry {
 			streaming: record.streaming ? { ...record.streaming } : null,
 			pendingUiPrompts: [...record.pendingUiPrompts.values()],
 			models: [...record.models],
+			ui: cloneUiSurfaces(record.ui),
 		};
 	}
 
@@ -323,6 +441,52 @@ export class SessionRegistry {
 			streaming: null,
 			pendingUiPrompts: [],
 			models: [],
+			ui: emptyUiSurfaces(),
+		};
+	}
+
+	/** Offline snapshot built synchronously from a closing record (empty UI surfaces). */
+	private offlineSnapshotSync(id: string, record: SessionRecord | null): SessionSnapshot {
+		const nowIso = new Date(this.now()).toISOString();
+		if (!record) {
+			return {
+				id,
+				source: "history",
+				state: "offline",
+				model: null,
+				thinkingLevel: null,
+				contextUsage: null,
+				title: "session",
+				cwd: "",
+				sessionFile: null,
+				live: false,
+				owner: null,
+				seq: this.currentSeq(id),
+				entries: [],
+				streaming: null,
+				pendingUiPrompts: [],
+				models: [],
+				ui: emptyUiSurfaces(),
+			};
+		}
+		return {
+			id,
+			source: "history",
+			state: "offline",
+			model: record.model,
+			thinkingLevel: record.thinkingLevel,
+			contextUsage: null,
+			title: this.displayTitle(record),
+			cwd: record.cwd,
+			sessionFile: record.sessionFile,
+			live: false,
+			owner: null,
+			seq: this.currentSeq(id),
+			entries: record.entries,
+			streaming: null,
+			pendingUiPrompts: [],
+			models: [],
+			ui: emptyUiSurfaces(),
 		};
 	}
 
@@ -400,6 +564,8 @@ export class SessionRegistry {
 			pendingUiPrompts: new Map(),
 			streaming: null,
 			error: null,
+			ui: emptyUiSurfaces(),
+			inFlight: 0,
 			conn,
 			syntheticSeq: existing?.syntheticSeq ?? 0,
 		};
@@ -475,6 +641,7 @@ export class SessionRegistry {
 		record.titleName = snapshot.title;
 		if (snapshot.sessionFile) record.sessionFile = snapshot.sessionFile;
 		record.streaming = null;
+		record.ui = sanitizeUiSurfaces(snapshot.ui);
 		record.updatedAt = nowIso;
 		this.emitSnapshotUpdate(record.id, this.recordSnapshot(record));
 		this.emitSessionUpdate(record.id, this.recordSummary(record));
@@ -506,6 +673,7 @@ export class SessionRegistry {
 		if (normalized.type === "state" || normalized.type === "message_end") {
 			this.emitSessionUpdate(record.id, this.recordSummary(record));
 		}
+		if (record.kind === "daemon") this.touchIdle(record);
 	}
 
 	/** Validates/normalizes one wire event and updates the record's cached state. */
@@ -621,6 +789,72 @@ export class SessionRegistry {
 				record.updatedAt = nowIso;
 				return { type: "ui_prompt_settled", sessionId, requestId, outcome, source };
 			}
+			case "notice": {
+				const message = raw.message;
+				if (typeof message !== "string") return null;
+				return { type: "notice", sessionId, level: sanitizeNoticeLevel(raw.level), message };
+			}
+			case "status": {
+				const key = raw.key;
+				if (typeof key !== "string" || key.length === 0) return null;
+				let text: string | null;
+				if (raw.text === null || raw.text === undefined) text = null;
+				else if (typeof raw.text === "string") text = raw.text;
+				else return null;
+				if (text === null) delete record.ui.statuses[key];
+				else record.ui.statuses[key] = text;
+				record.updatedAt = nowIso;
+				return { type: "status", sessionId, key, text };
+			}
+			case "widget": {
+				const key = raw.key;
+				if (typeof key !== "string" || key.length === 0) return null;
+				const placement = sanitizeUiPlacement(raw.placement);
+				let lines: string[] | null;
+				if (raw.lines === null || raw.lines === undefined) lines = null;
+				else {
+					const parsedLines = sanitizeStringLines(raw.lines);
+					if (!parsedLines) return null;
+					lines = parsedLines;
+				}
+				const index = record.ui.widgets.findIndex((widget) => widget.key === key);
+				if (lines === null) {
+					if (index >= 0) record.ui.widgets.splice(index, 1);
+				} else if (index >= 0) {
+					record.ui.widgets[index] = { key, placement, lines: lines.slice() };
+				} else {
+					record.ui.widgets.push({ key, placement, lines: lines.slice() });
+				}
+				record.updatedAt = nowIso;
+				return { type: "widget", sessionId, key, placement, lines: lines === null ? null : lines.slice() };
+			}
+			case "header":
+			case "footer": {
+				let lines: string[] | null;
+				if (raw.lines === null || raw.lines === undefined) lines = null;
+				else {
+					const parsedLines = sanitizeStringLines(raw.lines);
+					if (!parsedLines) return null;
+					lines = parsedLines;
+				}
+				record.ui[type] = lines === null ? null : lines.slice();
+				record.updatedAt = nowIso;
+				return { type, sessionId, lines: lines === null ? null : lines.slice() };
+			}
+			case "window_title": {
+				let title: string | null;
+				if (raw.title === null || raw.title === undefined) title = null;
+				else if (typeof raw.title === "string") title = raw.title;
+				else return null;
+				record.ui.windowTitle = title;
+				record.updatedAt = nowIso;
+				return { type: "window_title", sessionId, title };
+			}
+			case "editor_text": {
+				if (typeof raw.text !== "string") return null;
+				const mode = raw.mode === "append" ? "append" : "set";
+				return { type: "editor_text", sessionId, text: raw.text, mode };
+			}
 			default:
 				return null;
 		}
@@ -677,6 +911,8 @@ export class SessionRegistry {
 			pendingUiPrompts: new Map(rpc.pendingUiPrompts),
 			streaming: null,
 			error: null,
+			ui: emptyUiSurfaces(),
+			inFlight: 0,
 			rpc,
 			syntheticSeq: 0,
 		};
@@ -736,6 +972,7 @@ export class SessionRegistry {
 		} else if (reason === "init") {
 			// Initial entries are part of the first snapshot fetched by clients.
 		}
+		this.touchIdle(record);
 	}
 
 	private rekeyDaemon(rpc: DaemonSessionLike, oldId: string, newId: string): void {
@@ -751,6 +988,7 @@ export class SessionRegistry {
 		record.titlePreview = null;
 		record.streaming = null;
 		record.pendingUiPrompts = new Map();
+		record.ui = emptyUiSurfaces();
 		record.syntheticSeq = 0;
 		record.createdAt = nowIso;
 		record.updatedAt = nowIso;
@@ -773,11 +1011,14 @@ export class SessionRegistry {
 		// A new session id is a new history candidate; the old one keeps its file.
 		if (!oldOffline) this.refreshHistorySummaryAsync(oldId);
 		this.emitSessionUpdate(newId, this.recordSummary(record));
+		this.touchIdle(record);
 	}
 
 	private handleDaemonExit(rpc: DaemonSessionLike, info: RpcExitInfo): void {
 		const record = this.daemonByRpc.get(rpc);
 		if (!record) return;
+		this.clearIdleTimer(record);
+		this.idleStopping.delete(record);
 		this.detachDaemonHooks(rpc);
 		const id = record.id;
 		if (this.daemon.get(id) === record) this.daemon.delete(id);
@@ -788,6 +1029,8 @@ export class SessionRegistry {
 		this.log.info("daemon session exited", `${id} (code ${info.code ?? "null"}, signal ${info.signal ?? "none"}${info.expected ? ", expected" : ""})`);
 		const offline = this.offlineSummarySync(id, record);
 		this.emitSessionUpdate(id, offline);
+		// Offline sessions carry empty UI surfaces; tell attached subscribers before closing.
+		if (this.subscriberCount(id) > 0) this.emitSnapshotUpdate(id, this.offlineSnapshotSync(id, record));
 		this.closeSubscribers(id);
 		this.refreshHistorySummaryAsync(id);
 	}
@@ -832,7 +1075,11 @@ export class SessionRegistry {
 		record.id = rpc.id;
 		this.syncDaemon(record);
 		this.daemon.set(record.id, record);
+		// Subscribers attached to the pre-spawn id (e.g. SSE on a history session that
+		// was auto-resumed) get the live snapshot + summary immediately.
+		this.emitSnapshotUpdate(record.id, this.recordSnapshot(record));
 		this.emitSessionUpdate(record.id, this.recordSummary(record));
+		this.touchIdle(record);
 		return { id: record.id };
 	}
 
@@ -884,10 +1131,81 @@ export class SessionRegistry {
 		}
 		const rpc = record.rpc;
 		if (!rpc) throw new RegistryError("not_daemon_owned");
+		this.clearIdleTimer(record);
+		this.idleStopping.add(record);
 		await rpc.stop();
+		this.idleStopping.delete(record);
 		if (this.daemonByRpc.get(rpc) !== undefined) {
 			this.handleDaemonExit(rpc, { code: null, signal: null, expected: true });
 		}
+	}
+
+	// -----------------------------------------------------------------------
+	// Auto-resume (history → daemon) / prewarm
+	// -----------------------------------------------------------------------
+
+	/** Single-flight resume: concurrent callers share one spawn. */
+	private resumeOnce(id: string): Promise<{ id: string }> {
+		const existing = this.resumeInFlight.get(id);
+		if (existing) return existing;
+		if (this.live.has(id) || this.daemon.has(id)) return Promise.resolve({ id });
+		let promise: Promise<{ id: string }>;
+		promise = this.resumeSession(id).finally(() => {
+			if (this.resumeInFlight.get(id) === promise) this.resumeInFlight.delete(id);
+		});
+		this.resumeInFlight.set(id, promise);
+		return promise;
+	}
+
+	/**
+	 * Waits (bounded by resumeTimeoutMs) for a history session to become
+	 * daemon-owned. Shared single-flight spawn; never throws for spawn failures.
+	 */
+	private async ensureDaemon(id: string): Promise<{ ok: true; id: string } | { ok: false; result: CommandResult }> {
+		if (this.daemon.has(id)) return { ok: true, id };
+		if (this.live.has(id)) return { ok: true, id };
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		try {
+			const timeout = new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new ResumeTimeoutError()), this.resumeTimeoutMs);
+				timer.unref?.();
+			});
+			const resumed = await Promise.race([this.resumeOnce(id), timeout]);
+			if (this.daemon.has(resumed.id)) return { ok: true, id: resumed.id };
+			if (this.live.has(resumed.id)) return { ok: true, id: resumed.id };
+			return { ok: false, result: { ok: false, error: "spawn_failed" } };
+		} catch (error) {
+			if (error instanceof ResumeTimeoutError) return { ok: false, result: { ok: false, error: "timeout" } };
+			if (error instanceof RegistryError) {
+				if (error.code === "not_found") throw error;
+				if (error.code === "already_live") {
+					if (this.daemon.has(id)) return { ok: true, id };
+					if (this.live.has(id)) return { ok: true, id };
+					return { ok: false, result: { ok: false, error: "spawn_failed" } };
+				}
+				return { ok: false, result: { ok: false, error: "spawn_failed" } };
+			}
+			this.log.warn("auto-resume failed", `${id}: ${formatError(error)}`);
+			return { ok: false, result: { ok: false, error: "spawn_failed" } };
+		} finally {
+			if (timer) clearTimeout(timer);
+		}
+	}
+
+	/**
+	 * `POST /api/sessions/:id/prewarm`: starts the auto-resume in the background
+	 * (single-flight, idempotent) and returns immediately. `null` = unknown session.
+	 */
+	async prewarm(id: string): Promise<"starting" | "live" | null> {
+		if (this.live.has(id) || this.daemon.has(id)) return "live";
+		const idx = await this.history.getById(id);
+		if (!idx) return null;
+		if (!this.resumeInFlight.has(id)) {
+			void this.resumeOnce(id).catch((error) => {
+				this.log.warn("prewarm resume failed", `${id}: ${formatError(error)}`);
+			});
+		}
+		return "starting";
 	}
 
 	// -----------------------------------------------------------------------
@@ -964,7 +1282,7 @@ export class SessionRegistry {
 		}
 		const daemon = this.daemon.get(id);
 		if (daemon && daemon.rpc) {
-			if (daemon.rpc.models.length === 0) await daemon.rpc.sendCommand("get_models", {});
+			if (daemon.rpc.models.length === 0) await this.daemonCommand(daemon, "get_models", {});
 			this.syncDaemon(daemon);
 			return { models: [...daemon.models] };
 		}
@@ -973,25 +1291,64 @@ export class SessionRegistry {
 		return { models: [] };
 	}
 
+	/** `GET /api/sessions/:id/commands`: `null` = unknown session. */
+	async commandsFor(id: string): Promise<{ commands: CommandInfo[] } | null> {
+		const live = this.live.get(id);
+		if (live) {
+			const result = await this.extensionCommand(live, "get_commands", {});
+			return { commands: result.ok && isRecord(result.data) ? sanitizeCommands(result.data.commands) : [] };
+		}
+		const daemon = this.daemon.get(id);
+		if (daemon && daemon.rpc) {
+			const result = await this.daemonCommand(daemon, "get_commands", {});
+			return { commands: result.ok && isRecord(result.data) ? sanitizeCommands(result.data.commands) : [] };
+		}
+		const idx = await this.history.getById(id);
+		if (!idx) return null;
+		return { commands: [] };
+	}
+
 	// -----------------------------------------------------------------------
 	// Commands
 	// -----------------------------------------------------------------------
+
+	/** Routes one command to a daemon-owned rpc child, guarding idle auto-stop. */
+	private async daemonCommand(record: SessionRecord, command: string, fields: Record<string, unknown>): Promise<CommandResult> {
+		const rpc = record.rpc;
+		if (!rpc) return { ok: false, error: "not_connected" };
+		record.inFlight += 1;
+		this.touchIdle(record);
+		try {
+			this.syncDaemon(record);
+			const result = await rpc.sendCommand(command, fields);
+			if (this.daemon.get(record.id) === record) this.syncDaemon(record);
+			return result;
+		} finally {
+			record.inFlight = Math.max(0, record.inFlight - 1);
+			if (this.daemon.get(record.id) === record) this.touchIdle(record);
+		}
+	}
 
 	async command(id: string, command: string, fields: Record<string, unknown>): Promise<CommandResult> {
 		if (typeof command !== "string" || command.length === 0) return { ok: false, error: "invalid_request" };
 		const live = this.live.get(id);
 		if (live) return this.extensionCommand(live, command, fields);
 		const daemon = this.daemon.get(id);
-		if (daemon && daemon.rpc) {
-			this.syncDaemon(daemon);
-			const result = await daemon.rpc.sendCommand(command, fields);
-			if (this.daemon.get(daemon.id) === daemon) this.syncDaemon(daemon);
-			return result;
-		}
+		if (daemon && daemon.rpc) return this.daemonCommand(daemon, command, fields);
 		const idx = await this.history.getById(id);
 		if (!idx) throw new RegistryError("not_found");
 		if (command === "get_models") return { ok: true, data: { models: [] } };
+		if (command === "get_commands") return { ok: true, data: { commands: [] } };
 		if (command === "get_snapshot") return { ok: true };
+		if (AUTO_RESUME_COMMANDS.has(command)) {
+			const resumed = await this.ensureDaemon(id);
+			if (!resumed.ok) return resumed.result;
+			const target = this.daemon.get(resumed.id);
+			if (target && target.rpc) return this.daemonCommand(target, command, fields);
+			const extension = this.live.get(resumed.id);
+			if (extension) return this.extensionCommand(extension, command, fields);
+			return { ok: false, error: "spawn_failed" };
+		}
 		throw new RegistryError("not_live");
 	}
 
@@ -1021,6 +1378,7 @@ export class SessionRegistry {
 			case "abort":
 			case "get_snapshot":
 			case "get_models":
+			case "get_commands":
 			case "new_session":
 			case "reload":
 			case "ping":
@@ -1061,6 +1419,9 @@ export class SessionRegistry {
 		if (command === "get_models" && result.ok && isRecord(result.data) && this.live.get(record.id) === record) {
 			record.models = sanitizeModels(result.data.models);
 		}
+		if (command === "get_commands" && result.ok && isRecord(result.data)) {
+			return { ok: true, data: { commands: sanitizeCommands(result.data.commands) } };
+		}
 		return result;
 	}
 
@@ -1069,6 +1430,7 @@ export class SessionRegistry {
 	// -----------------------------------------------------------------------
 
 	async shutdown(): Promise<void> {
+		for (const record of [...this.idleTimers.keys()]) this.clearIdleTimer(record);
 		const rpcs = [...this.daemon.values()].map((record) => record.rpc).filter((rpc): rpc is DaemonSessionLike => rpc !== undefined);
 		await Promise.all(
 			rpcs.map(async (rpc) => {

@@ -16,6 +16,9 @@ crashes.json
 
 # ===== Articates =====
 bin/
+# pi-web CLI launcher is source code, not a binary artifact
+!agent/extensions/pi-web/server/bin/
+!agent/extensions/pi-web/server/bin/pi-web.js
 node_modules/
 *.bak.*
 

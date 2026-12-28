@@ -42,6 +42,21 @@ export type UiPromptSource = (typeof UI_PROMPT_SOURCES)[number];
 export const HANDOFF_REASONS = ["new", "resume", "fork", "reload"] as const;
 export type HandoffReason = (typeof HANDOFF_REASONS)[number];
 
+export const NOTICE_LEVELS = ["info", "warning", "error"] as const;
+export type NoticeLevel = (typeof NOTICE_LEVELS)[number];
+
+export const WIDGET_PLACEMENTS = ["aboveEditor", "belowEditor"] as const;
+export type WidgetPlacement = (typeof WIDGET_PLACEMENTS)[number];
+
+export type EditorTextMode = "set" | "append";
+
+export const COMMAND_SOURCES = ["extension", "prompt", "skill"] as const;
+export type SlashCommandSource = (typeof COMMAND_SOURCES)[number];
+
+/** Caps for one UI surface update (lines and UTF-8 bytes). */
+export const MAX_SURFACE_LINES = 200;
+export const MAX_SURFACE_BYTES = 64 * 1024;
+
 export type SessionState = "idle" | "busy";
 export type DeliverAs = "steer" | "followUp";
 export type DeltaKind = "text" | "thinking";
@@ -104,6 +119,31 @@ export interface HelloMessage {
 	handoff?: HandoffPayload;
 }
 
+/** A widget as tracked by the extension (`lines` are plain text, ANSI stripped). */
+export interface UiWidgetSurface {
+	key: string;
+	placement: WidgetPlacement;
+	lines: string[];
+}
+
+/** Current plugin UI state mirrored from `ctx.ui` (PROTOCOL.md §UI surfaces). */
+export interface UiSurfaces {
+	/** `setStatus` map; key insertion order is preserved. */
+	statuses: Record<string, string>;
+	/** Widgets in set order; updating an existing key keeps its position. */
+	widgets: UiWidgetSurface[];
+	/** `setHeader` lines, or null when no custom header is set. */
+	header: string[] | null;
+	/** `setFooter` lines, or null when no custom footer is set. */
+	footer: string[] | null;
+	/** `setTitle` value, or null when unset. */
+	windowTitle: string | null;
+}
+
+export function emptyUiSurfaces(): UiSurfaces {
+	return { statuses: {}, widgets: [], header: null, footer: null, windowTitle: null };
+}
+
 export interface SnapshotMessage {
 	type: "snapshot";
 	sessionId: string;
@@ -116,6 +156,8 @@ export interface SnapshotMessage {
 	contextUsage: ContextUsageInfo | null;
 	title: string | null;
 	sessionFile: string | null;
+	/** Present when the UI surface bridge is active (TUI + `uiPrompt !== "off"`). */
+	ui?: UiSurfaces;
 }
 
 export interface StateMessage {
@@ -197,6 +239,64 @@ export interface UiPromptSettledMessage {
 	source: UiPromptSource;
 }
 
+export interface NoticeMessage {
+	type: "notice";
+	sessionId: string;
+	level: NoticeLevel;
+	message: string;
+}
+
+export interface StatusMessage {
+	type: "status";
+	sessionId: string;
+	key: string;
+	/** null clears the key. */
+	text: string | null;
+}
+
+export interface WidgetMessage {
+	type: "widget";
+	sessionId: string;
+	key: string;
+	placement: WidgetPlacement;
+	/** null clears the key. */
+	lines: string[] | null;
+}
+
+export interface HeaderMessage {
+	type: "header";
+	sessionId: string;
+	/** null restores the built-in header. */
+	lines: string[] | null;
+}
+
+export interface FooterMessage {
+	type: "footer";
+	sessionId: string;
+	/** null restores the built-in footer. */
+	lines: string[] | null;
+}
+
+export interface WindowTitleMessage {
+	type: "window_title";
+	sessionId: string;
+	title: string | null;
+}
+
+export interface EditorTextMessage {
+	type: "editor_text";
+	sessionId: string;
+	text: string;
+	mode: EditorTextMode;
+}
+
+/** One entry of `get_commands` data (`pi.getCommands()` mapped). */
+export interface CommandInfo {
+	name: string;
+	description?: string;
+	source: SlashCommandSource;
+}
+
 export interface ResultMessage {
 	type: "result";
 	id: string;
@@ -217,6 +317,13 @@ export type ExtensionToDaemonMessage =
 	| ToolEndMessage
 	| UiPromptMessage
 	| UiPromptSettledMessage
+	| NoticeMessage
+	| StatusMessage
+	| WidgetMessage
+	| HeaderMessage
+	| FooterMessage
+	| WindowTitleMessage
+	| EditorTextMessage
 	| ResultMessage;
 
 // ---------------------------------------------------------------------------
@@ -293,6 +400,12 @@ export interface GetModelsCommand {
 	sessionId?: string;
 }
 
+export interface GetCommandsCommand {
+	type: "get_commands";
+	id: string;
+	sessionId?: string;
+}
+
 export interface PingCommand {
 	type: "ping";
 	id: string;
@@ -307,6 +420,7 @@ export type DaemonCommand =
 	| CompactCommand
 	| GetSnapshotCommand
 	| GetModelsCommand
+	| GetCommandsCommand
 	| NewSessionCommand
 	| ReloadCommand
 	| UiPromptResultCommand
@@ -338,6 +452,38 @@ export function isHandoffReason(value: unknown): value is HandoffReason {
 
 export function isDeliverAs(value: unknown): value is DeliverAs {
 	return value === "steer" || value === "followUp";
+}
+
+export function isWidgetPlacement(value: unknown): value is WidgetPlacement {
+	return value === "aboveEditor" || value === "belowEditor";
+}
+
+export function normalizeNoticeLevel(value: unknown): NoticeLevel {
+	return value === "warning" || value === "error" ? value : "info";
+}
+
+export function isSlashCommandSource(value: unknown): value is SlashCommandSource {
+	return value === "extension" || value === "prompt" || value === "skill";
+}
+
+/**
+ * Truncates `text` to at most `maxBytes` UTF-8 bytes without splitting a code
+ * point. Used to bound UI surface payloads (64 KiB per update).
+ */
+export function truncateUtf8(text: string, maxBytes: number = MAX_SURFACE_BYTES): string {
+	if (typeof text !== "string" || text.length === 0) return "";
+	const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.floor(maxBytes) : 0;
+	if (limit === 0) return "";
+	if (Buffer.byteLength(text, "utf8") <= limit) return text;
+	let bytes = 0;
+	let out = "";
+	for (const char of text) {
+		const size = Buffer.byteLength(char, "utf8");
+		if (bytes + size > limit) break;
+		out += char;
+		bytes += size;
+	}
+	return out;
 }
 
 // ---------------------------------------------------------------------------

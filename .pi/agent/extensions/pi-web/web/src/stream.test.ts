@@ -2,9 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  applyEditorText,
   applyEvent,
   applySessionSummary,
   conversationFromSnapshot,
+  emptyUiSurfaces,
+  normalizeUiSurfaces,
   pendingPrompt,
   removePendingPrompt,
   setConversationModels,
@@ -18,6 +21,7 @@ import type {
   SessionSummary,
   ToolItem,
   UiPromptRequest,
+  UiSurfaces,
   UserItem,
 } from "./types.ts";
 
@@ -534,4 +538,217 @@ test("usage accounting: toolResult and user message_end do not add usage", () =>
   state = applyEvent(state, envelope(7, { type: "message_end", message: { role: "user", content: "hi", timestamp: 2 } }), 1100);
   assert.equal(state.usage.totalTokens, 0);
   assert.equal(state.items.length, 2);
+});
+
+// ---------------------------------------------------------------------------
+// P1 plugin UI surfaces (snapshot.ui + status/widget/header/footer/title)
+// ---------------------------------------------------------------------------
+
+test("conversationFromSnapshot: ui defaults to empty surfaces when absent", () => {
+  const state = baseState();
+  assert.deepEqual(state.ui, { statuses: {}, widgets: [], header: null, footer: null, windowTitle: null });
+  assert.deepEqual(normalizeUiSurfaces(undefined), emptyUiSurfaces());
+  assert.deepEqual(normalizeUiSurfaces(null), emptyUiSurfaces());
+  assert.deepEqual(normalizeUiSurfaces("nope"), emptyUiSurfaces());
+  // Every normalize call returns fresh collections (never shared).
+  assert.notEqual(emptyUiSurfaces().statuses, emptyUiSurfaces().statuses);
+});
+
+test("conversationFromSnapshot: ui is normalized defensively (order, drops, defaults)", () => {
+  const raw = {
+    statuses: { a: "1", bad: 2, "": "x" },
+    widgets: [
+      { key: "w1", placement: "belowEditor", lines: ["one", 3, "two"] },
+      { key: "", placement: "aboveEditor", lines: ["no key"] },
+      { key: "empty", placement: "aboveEditor", lines: [] },
+      { key: "w3", placement: "sideways", lines: ["x"] },
+      { key: "w1", placement: "nope", lines: ["replaced"] },
+      "garbage",
+    ],
+    header: "not-an-array",
+    footer: ["f1", "f2"],
+    windowTitle: "   ",
+  } as unknown as UiSurfaces;
+  const state = baseState({ ui: raw });
+  assert.deepEqual(state.ui.statuses, { a: "1" });
+  // Upsert by key keeps the first-set position; invalid placement -> aboveEditor.
+  assert.deepEqual(state.ui.widgets, [
+    { key: "w1", placement: "aboveEditor", lines: ["replaced"] },
+    { key: "w3", placement: "aboveEditor", lines: ["x"] },
+  ]);
+  assert.equal(state.ui.header, null);
+  assert.deepEqual(state.ui.footer, ["f1", "f2"]);
+  assert.equal(state.ui.windowTitle, null);
+
+  const titled = baseState({
+    ui: { statuses: {}, widgets: [], header: [], footer: [], windowTitle: "Build: green" },
+  });
+  assert.equal(titled.ui.header, null);
+  assert.equal(titled.ui.footer, null);
+  assert.equal(titled.ui.windowTitle, "Build: green");
+});
+
+test("status events: set/update/clear preserve insertion order and advance seq", () => {
+  let state = baseState(); // snapshot seq = 5
+  state = applyEvent(state, envelope(6, { type: "status", key: "a", text: "1" }), 1000);
+  state = applyEvent(state, envelope(7, { type: "status", key: "b", text: "2" }), 1000);
+  state = applyEvent(state, envelope(8, { type: "status", key: "a", text: "1b" }), 1000);
+  assert.deepEqual(Object.keys(state.ui.statuses), ["a", "b"]);
+  assert.equal(state.ui.statuses.a, "1b");
+  assert.equal(state.ui.statuses.b, "2");
+  assert.equal(state.seq, 8);
+
+  // Clearing removes the key; remaining keys keep their order.
+  state = applyEvent(state, envelope(9, { type: "status", key: "a", text: null }), 1000);
+  assert.deepEqual(state.ui.statuses, { b: "2" });
+  assert.equal(state.seq, 9);
+
+  // Clearing an unknown key or a malformed event still advances seq, no crash.
+  state = applyEvent(state, envelope(10, { type: "status", key: "zzz", text: null }), 1000);
+  assert.deepEqual(state.ui.statuses, { b: "2" });
+  assert.equal(state.seq, 10);
+  state = applyEvent(state, envelope(11, { type: "status", text: "orphan" }), 1000);
+  assert.deepEqual(state.ui.statuses, { b: "2" });
+  assert.equal(state.seq, 11);
+  // Re-setting a cleared key appends it at the end again.
+  state = applyEvent(state, envelope(12, { type: "status", key: "a", text: "1c" }), 1000);
+  assert.deepEqual(Object.keys(state.ui.statuses), ["b", "a"]);
+});
+
+test("widget events: upsert by key keeps first-set order; null/[] clears", () => {
+  let state = baseState();
+  state = applyEvent(state, envelope(6, { type: "widget", key: "w1", placement: "aboveEditor", lines: ["a"] }), 1000);
+  state = applyEvent(state, envelope(7, { type: "widget", key: "w2", placement: "belowEditor", lines: ["b"] }), 1000);
+  // Omitted placement keeps the existing placement.
+  state = applyEvent(state, envelope(8, { type: "widget", key: "w1", lines: ["a2"] }), 1000);
+  assert.deepEqual(state.ui.widgets, [
+    { key: "w1", placement: "aboveEditor", lines: ["a2"] },
+    { key: "w2", placement: "belowEditor", lines: ["b"] },
+  ]);
+  // Explicit placement change replaces in place (first-set position kept).
+  state = applyEvent(state, envelope(9, { type: "widget", key: "w1", placement: "belowEditor", lines: ["a3", "x"] }), 1000);
+  assert.deepEqual(state.ui.widgets.map((widget) => widget.key), ["w1", "w2"]);
+  assert.deepEqual(state.ui.widgets[0], { key: "w1", placement: "belowEditor", lines: ["a3", "x"] });
+  // A new key without placement defaults to aboveEditor.
+  state = applyEvent(state, envelope(10, { type: "widget", key: "w0", lines: ["top"] }), 1000);
+  assert.deepEqual(state.ui.widgets.map((widget) => widget.key), ["w1", "w2", "w0"]);
+  assert.equal(state.ui.widgets[2].placement, "aboveEditor");
+  // lines: null removes the key; an empty array also clears it.
+  state = applyEvent(state, envelope(11, { type: "widget", key: "w1", lines: null }), 1000);
+  assert.deepEqual(state.ui.widgets.map((widget) => widget.key), ["w2", "w0"]);
+  state = applyEvent(state, envelope(12, { type: "widget", key: "w2", lines: [] }), 1000);
+  assert.deepEqual(state.ui.widgets.map((widget) => widget.key), ["w0"]);
+  // Missing key / unknown clear is ignored but advances seq.
+  state = applyEvent(state, envelope(13, { type: "widget", lines: ["orphan"] }), 1000);
+  assert.equal(state.seq, 13);
+  assert.deepEqual(state.ui.widgets.map((widget) => widget.key), ["w0"]);
+  state = applyEvent(state, envelope(14, { type: "widget", key: "ghost", lines: null }), 1000);
+  assert.equal(state.seq, 14);
+  assert.deepEqual(state.ui.widgets.map((widget) => widget.key), ["w0"]);
+});
+
+test("header/footer/window_title events set and clear independently", () => {
+  let state = baseState();
+  state = applyEvent(state, envelope(6, { type: "header", lines: ["H1", "H2"] }), 1000);
+  state = applyEvent(state, envelope(7, { type: "footer", lines: ["F1"] }), 1000);
+  state = applyEvent(state, envelope(8, { type: "window_title", title: "Build status" }), 1000);
+  state = applyEvent(state, envelope(9, { type: "status", key: "pi-web", text: "web ●" }), 1000);
+  assert.deepEqual(state.ui.header, ["H1", "H2"]);
+  assert.deepEqual(state.ui.footer, ["F1"]);
+  assert.equal(state.ui.windowTitle, "Build status");
+
+  state = applyEvent(state, envelope(10, { type: "header", lines: null }), 1000);
+  assert.equal(state.ui.header, null);
+  assert.deepEqual(state.ui.footer, ["F1"]);
+  assert.equal(state.ui.windowTitle, "Build status");
+  assert.deepEqual(state.ui.statuses, { "pi-web": "web ●" });
+
+  state = applyEvent(state, envelope(11, { type: "footer", lines: [] }), 1000);
+  assert.equal(state.ui.footer, null);
+  assert.deepEqual(state.ui.header, null);
+
+  state = applyEvent(state, envelope(12, { type: "window_title", title: null }), 1000);
+  assert.equal(state.ui.windowTitle, null);
+  // Empty title clears too; non-string title is ignored as a clear.
+  state = applyEvent(state, envelope(13, { type: "window_title", title: "Again" }), 1000);
+  assert.equal(state.ui.windowTitle, "Again");
+  state = applyEvent(state, envelope(14, { type: "window_title", title: "  " }), 1000);
+  assert.equal(state.ui.windowTitle, null);
+  assert.equal(state.seq, 14);
+});
+
+test("notice/editor_text advance seq without mutating state; stale envelopes ignored", () => {
+  let state = baseState({
+    ui: { statuses: { s: "1" }, widgets: [], header: null, footer: null, windowTitle: null },
+  });
+  const before = state;
+  state = applyEvent(state, envelope(6, { type: "notice", level: "warning", message: "careful" }), 1000);
+  assert.equal(state.seq, 6);
+  assert.equal(state.ui, before.ui);
+  assert.equal(state.items, before.items);
+
+  state = applyEvent(state, envelope(7, { type: "editor_text", text: "hello", mode: "set" }), 1000);
+  assert.equal(state.seq, 7);
+  assert.equal(state.ui, before.ui);
+  assert.equal(state.items, before.items);
+  assert.deepEqual(state.ui.statuses, { s: "1" });
+
+  // Stale surface envelopes (seq <= state.seq) are ignored entirely.
+  const stale = applyEvent(state, envelope(7, { type: "status", key: "s", text: "late" }), 1000);
+  assert.equal(stale, state);
+  assert.equal(stale.ui.statuses.s, "1");
+  const staleNotice = applyEvent(state, envelope(6, { type: "notice", level: "info", message: "late" }), 1000);
+  assert.equal(staleNotice, state);
+});
+
+test("applySessionSummary: offline clears plugin surfaces", () => {
+  let state = baseState({
+    state: "busy",
+    ui: {
+      statuses: { pi: "web ●" },
+      widgets: [{ key: "w", placement: "aboveEditor", lines: ["x"] }],
+      header: ["H"],
+      footer: ["F"],
+      windowTitle: "T",
+    },
+  });
+  const summary: SessionSummary = {
+    id: "sess-1",
+    sessionFile: "/tmp/sess-1.jsonl",
+    cwd: "/repo",
+    title: "Test session",
+    project: "repo",
+    createdAt: "2024-12-03T14:00:00.000Z",
+    updatedAt: "2024-12-03T14:01:00.000Z",
+    messageCount: 3,
+    source: "history",
+    live: false,
+    state: "offline",
+    owner: null,
+    model: null,
+    thinkingLevel: null,
+    contextUsage: null,
+  };
+  state = applySessionSummary(state, summary);
+  assert.deepEqual(state.ui, emptyUiSurfaces());
+
+  // Non-offline summaries leave surfaces untouched.
+  let busy = baseState({
+    ui: { statuses: { pi: "web ●" }, widgets: [], header: ["H"], footer: null, windowTitle: null },
+  });
+  const busySummary: SessionSummary = { ...summary, source: "daemon", live: true, state: "busy", owner: "daemon" };
+  busy = applySessionSummary(busy, busySummary);
+  assert.equal(busy.state, "busy");
+  assert.deepEqual(busy.ui.statuses, { pi: "web ●" });
+  assert.deepEqual(busy.ui.header, ["H"]);
+});
+
+test("applyEditorText: set replaces the draft, append appends at the end", () => {
+  assert.equal(applyEditorText("draft", { text: "hello", mode: "set" }), "hello");
+  assert.equal(applyEditorText("draft", { text: "hello world", mode: "set" }), "hello world");
+  assert.equal(applyEditorText("hello", { text: " world", mode: "append" }), "hello world");
+  assert.equal(applyEditorText("", { text: "pasted", mode: "append" }), "pasted");
+  assert.equal(applyEditorText("keep", { text: "", mode: "append" }), "keep");
+  assert.equal(applyEditorText("gone", { text: "", mode: "set" }), "");
+  assert.equal(applyEditorText("draft", { text: 42, mode: "set" } as unknown as { text: string; mode: "set" }), "");
 });

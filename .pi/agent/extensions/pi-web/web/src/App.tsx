@@ -5,9 +5,12 @@ import type {
   ConnectionState,
   ConversationState,
   DeliverAs,
+  EditorTextInjection,
+  NoticeLevel,
   PromptImage,
   SessionSummary,
   ThinkingLevel,
+  UiCommand,
   UiPromptOutcome,
   UiPromptRequest,
 } from "./types.ts";
@@ -19,11 +22,20 @@ import {
   removePendingPrompt,
   setConversationModels,
 } from "./stream.ts";
+import { isSlashPrompt } from "./commands.ts";
 import { Login } from "./components/Login.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { Header } from "./components/Header.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { Composer } from "./components/Composer.tsx";
+import {
+  Notices,
+  UiFooterSurface,
+  UiHeaderSurface,
+  UiStatusBar,
+  UiWidgetsSurface,
+} from "./components/PluginSurfaces.tsx";
+import type { NoticeItem } from "./components/PluginSurfaces.tsx";
 import { PromptDialog } from "./components/PromptDialog.tsx";
 import { NewSessionDialog } from "./components/NewSessionDialog.tsx";
 import { Toasts } from "./components/Toasts.tsx";
@@ -34,6 +46,9 @@ type AuthPhase = "loading" | "login" | "ready";
 const SELECTED_KEY = "pi-web.selectedSession";
 const SESSION_POLL_MS = 2000;
 const RECENT_SELECTION_GRACE_MS = 15000;
+const MAX_NOTICES = 5;
+const NOTICE_INFO_TTL_MS = 10_000;
+const NOTICE_DEDUPE_MS = 4000;
 
 function readStoredSelection(): string | null {
   try {
@@ -62,15 +77,29 @@ export default function App() {
   // --- live conversation --------------------------------------------------
   const [conv, setConv] = useState<ConversationState | null>(null);
   const [conn, setConn] = useState<ConnectionState>("idle");
-  const [streamNonce, setStreamNonce] = useState(0);
 
-  // --- toasts -------------------------------------------------------------
+  // --- toasts + plugin notices -------------------------------------------
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
+  const [notices, setNotices] = useState<NoticeItem[]>([]);
+  const noticeSeq = useRef(0);
+  const lastNoticeRef = useRef<{ message: string; level: NoticeLevel; at: number } | null>(null);
+
+  // --- slash commands + editor_text injection ----------------------------
+  const [commands, setCommands] = useState<UiCommand[]>([]);
+  const [editorInject, setEditorInject] = useState<EditorTextInjection | null>(null);
+  const editorInjectSeq = useRef(0);
 
   const selectedRef = useRef<string | null>(selectedId);
   selectedRef.current = selectedId;
+  const convRef = useRef<ConversationState | null>(conv);
+  convRef.current = conv;
   const recentSelectionRef = useRef<{ id: string; at: number } | null>(null);
+  const prewarmedRef = useRef<string | null>(null);
+  const eventSeqRef = useRef(0);
+
+  const selectedSummary = selectedId ? (sessions.find((session) => session.id === selectedId) ?? null) : null;
+  const convSource = conv && conv.sessionId === selectedId ? conv.source : null;
 
   const pushToast = useCallback((text: string, kind: ToastKind = "error") => {
     const id = ++toastSeq.current;
@@ -85,6 +114,39 @@ export default function App() {
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
+  }, []);
+
+  const dismissNotice = useCallback((id: number) => {
+    setNotices((prev) => prev.filter((notice) => notice.id !== id));
+  }, []);
+
+  const clearNotices = useCallback(() => {
+    lastNoticeRef.current = null;
+    setNotices([]);
+  }, []);
+
+  /**
+   * `notice` events (`ctx.ui.notify`): transient stack above the composer.
+   * `info` auto-dismisses after 10s; `warning`/`error` stay until dismissed.
+   * Identical consecutive messages within a few seconds are deduped.
+   */
+  const pushNotice = useCallback((level: NoticeLevel, message: string) => {
+    const text = typeof message === "string" ? message.trim() : "";
+    if (!text) return;
+    const now = Date.now();
+    const last = lastNoticeRef.current;
+    if (last && last.message === text && last.level === level && now - last.at < NOTICE_DEDUPE_MS) {
+      last.at = now;
+      return;
+    }
+    lastNoticeRef.current = { message: text, level, at: now };
+    const id = ++noticeSeq.current;
+    setNotices((prev) => [...prev.slice(-(MAX_NOTICES - 1)), { id, level, message: text }]);
+    if (level === "info") {
+      window.setTimeout(() => {
+        setNotices((prev) => prev.filter((notice) => notice.id !== id));
+      }, NOTICE_INFO_TTL_MS);
+    }
   }, []);
 
   // --- auth boot ----------------------------------------------------------
@@ -114,9 +176,12 @@ export default function App() {
       setSessionsLoaded(false);
       setConv(null);
       setConn("idle");
+      setCommands([]);
+      setEditorInject(null);
+      clearNotices();
     });
     return () => api.setUnauthorizedHandler(null);
-  }, []);
+  }, [clearNotices]);
 
   // Persist the selected session id across reloads.
   useEffect(() => {
@@ -128,11 +193,17 @@ export default function App() {
     }
   }, [selectedId]);
 
-  // Reflect the active session in the document title.
+  // Reflect the active session in the document title: a plugin `windowTitle`
+  // (`ctx.ui.setTitle`) wins; otherwise the session title, else `pi-web`.
+  const windowTitle = conv && conv.sessionId === selectedId ? conv.ui.windowTitle : null;
+  const fallbackTitle = (conv && conv.sessionId === selectedId ? conv.title : "") || selectedSummary?.title || "";
   useEffect(() => {
-    const title = conv?.title || (sessions.find((session) => session.id === selectedId)?.title ?? "");
-    document.title = title ? `${title} · pi-web` : "pi-web";
-  }, [conv?.title, sessions, selectedId]);
+    if (windowTitle) {
+      document.title = windowTitle;
+      return;
+    }
+    document.title = fallbackTitle ? `${fallbackTitle} · pi-web` : "pi-web";
+  }, [windowTitle, fallbackTitle]);
 
   const handleLogin = useCallback(async (password: string) => {
     setLoginBusy(true);
@@ -159,8 +230,11 @@ export default function App() {
     setConn("idle");
     setSelectedId(null);
     setLoginError(null);
+    setCommands([]);
+    setEditorInject(null);
+    clearNotices();
     setPhase("login");
-  }, []);
+  }, [clearNotices]);
 
   // --- sessions list (poll + refresh after actions) -----------------------
   const refreshSessions = useCallback(async (): Promise<SessionSummary[] | null> => {
@@ -214,12 +288,82 @@ export default function App() {
     };
   }, [phase, refreshSessions]);
 
-  const selectSession = useCallback((id: string | null) => {
-    setSidebarOpen(false);
-    if (selectedRef.current === id) return;
-    setConv(null);
-    setConn(id ? "connecting" : "idle");
-    setSelectedId(id);
+  const selectSession = useCallback(
+    (id: string | null) => {
+      setSidebarOpen(false);
+      if (selectedRef.current === id) return;
+      setConv(null);
+      setConn(id ? "connecting" : "idle");
+      setEditorInject(null);
+      clearNotices();
+      setSelectedId(id);
+    },
+    [clearNotices],
+  );
+
+  // --- slash commands for the selected session ----------------------------
+  // Fetched on selection, and re-fetched when the session's source changes
+  // (history -> daemon/live after auto-resume, or back to history on idle
+  // auto-stop) so freshly loaded extension commands appear. History -> [].
+  const commandRefreshKey = `${convSource ?? ""}|${selectedSummary?.source ?? ""}|${selectedSummary?.live ? "1" : "0"}`;
+  useEffect(() => {
+    if (phase !== "ready" || !selectedId) {
+      setCommands([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getSessionCommands(selectedId)
+      .then((list) => {
+        if (!cancelled) setCommands(list);
+      })
+      .catch(() => {
+        if (!cancelled) setCommands([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [phase, selectedId, commandRefreshKey]);
+
+  // Prewarm is armed once per selection/source transition: the first composer
+  // focus/keystroke on a history session starts the daemon's auto-resume in
+  // the background (fire-and-forget; selection alone never spawns a process).
+  useEffect(() => {
+    prewarmedRef.current = null;
+  }, [selectedId, commandRefreshKey]);
+
+  // A history session that just became live/daemon may not have delivered a
+  // fresh snapshot with models yet (only a `session` summary / `state` event):
+  // fill the model picker once the source flips.
+  useEffect(() => {
+    if (phase !== "ready" || !selectedId || !convSource || convSource === "history") return;
+    if ((convRef.current?.models.length ?? 0) > 0) return;
+    let cancelled = false;
+    api
+      .getSessionModels(selectedId)
+      .then((models) => {
+        if (cancelled || models.length === 0) return;
+        setConv((prev) => (prev && prev.sessionId === selectedId ? setConversationModels(prev, models) : prev));
+      })
+      .catch(() => {
+        // Non-fatal: the picker stays empty until the menu is reopened.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [phase, selectedId, convSource]);
+
+  const handleWake = useCallback(() => {
+    const id = selectedRef.current;
+    if (!id) return;
+    if (prewarmedRef.current === id) return;
+    const current = convRef.current;
+    const source = current && current.sessionId === id ? current.source : null;
+    if (source !== "history") return;
+    prewarmedRef.current = id;
+    void api.prewarmSession(id).catch(() => {
+      // Best effort; the next command (or another focus) resumes again.
+    });
   }, []);
 
   // --- session SSE stream --------------------------------------------------
@@ -232,12 +376,15 @@ export default function App() {
     let disposed = false;
     setConv(null);
     setConn("connecting");
+    eventSeqRef.current = 0;
 
     const source = api.openSessionStream(selectedId, {
       onSnapshot: (snapshot) => {
         if (disposed) return;
         const snapshotId = typeof snapshot.id === "string" && snapshot.id ? snapshot.id : selectedId;
         if (snapshotId !== selectedId) return;
+        eventSeqRef.current =
+          typeof snapshot.seq === "number" && Number.isFinite(snapshot.seq) ? snapshot.seq : eventSeqRef.current;
         setConv(conversationFromSnapshot(snapshot));
         setConn("open");
         // Snapshots may carry an empty model list; fill it through get_models.
@@ -255,6 +402,24 @@ export default function App() {
       },
       onEvent: (envelope) => {
         if (disposed) return;
+        // Transient surface events with side effects (notice stack, composer
+        // injection) are handled here; the reducer only advances the watermark.
+        const rawSeq = (envelope as { seq?: unknown }).seq;
+        const seq = typeof rawSeq === "number" && Number.isFinite(rawSeq) ? rawSeq : eventSeqRef.current + 1;
+        if (seq > eventSeqRef.current) {
+          eventSeqRef.current = seq;
+          const event = envelope.event;
+          if (event && typeof event === "object") {
+            if (event.type === "notice") {
+              const level: NoticeLevel = event.level === "warning" || event.level === "error" ? event.level : "info";
+              if (typeof event.message === "string") pushNotice(level, event.message);
+            } else if (event.type === "editor_text") {
+              const text = typeof event.text === "string" ? event.text : "";
+              const mode = event.mode === "append" ? "append" : "set";
+              setEditorInject({ seq: ++editorInjectSeq.current, text, mode });
+            }
+          }
+        }
         setConv((prev) => (prev && prev.sessionId === selectedId ? applyEvent(prev, envelope) : prev));
       },
       onSession: (summary) => {
@@ -279,7 +444,7 @@ export default function App() {
       disposed = true;
       source.close();
     };
-  }, [phase, selectedId, streamNonce, refreshSessions, selectSession]);
+  }, [phase, selectedId, refreshSessions, selectSession, pushNotice]);
 
   // --- actions -------------------------------------------------------------
   const handleAbort = useCallback(() => {
@@ -295,55 +460,35 @@ export default function App() {
     async (provider: string, modelId: string) => {
       const id = selectedRef.current;
       if (!id) return;
+      const wasHistory = convRef.current?.sessionId === id && convRef.current?.source === "history";
       try {
         await api.setSessionModel(id, provider, modelId);
         setConv((prev) => (prev && prev.sessionId === id ? { ...prev, model: { provider, id: modelId } } : prev));
+        if (wasHistory) void refreshSessions();
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return;
         pushToast(describeError(error, "Model change failed"));
       }
     },
-    [pushToast],
+    [pushToast, refreshSessions],
   );
 
   const handleSetThinking = useCallback(
     async (level: ThinkingLevel) => {
       const id = selectedRef.current;
       if (!id) return;
+      const wasHistory = convRef.current?.sessionId === id && convRef.current?.source === "history";
       try {
         await api.setSessionThinking(id, level);
         setConv((prev) => (prev && prev.sessionId === id ? { ...prev, thinkingLevel: level } : prev));
+        if (wasHistory) void refreshSessions();
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return;
         pushToast(describeError(error, "Thinking level change failed"));
       }
     },
-    [pushToast],
+    [pushToast, refreshSessions],
   );
-
-  const handleResume = useCallback(async () => {
-    const id = selectedRef.current;
-    if (!id) return;
-    try {
-      await api.resumeSession(id);
-      pushToast("Resuming session in the daemon…", "info");
-      void refreshSessions();
-      setStreamNonce((value) => value + 1);
-      // Give the daemon-owned rpc child a moment to register, then reconnect again.
-      window.setTimeout(() => {
-        setStreamNonce((value) => value + 1);
-        void refreshSessions();
-      }, 700);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) return;
-      if (error instanceof ApiError && error.code === "already_live") {
-        setStreamNonce((value) => value + 1);
-        void refreshSessions();
-        return;
-      }
-      pushToast(describeError(error, "Resume failed"));
-    }
-  }, [pushToast, refreshSessions]);
 
   const handleStopDaemon = useCallback(async () => {
     const id = selectedRef.current;
@@ -382,15 +527,24 @@ export default function App() {
     async (text: string, deliverAs: DeliverAs | undefined, images: PromptImage[]): Promise<boolean> => {
       const id = selectedRef.current;
       if (!id) return false;
+      const wasHistory = convRef.current?.sessionId === id && convRef.current?.source === "history";
+      // Slash prompts go through pi's prompt-template expansion so extension
+      // commands / skills / templates execute on the pi side.
+      const expandPromptTemplates = isSlashPrompt(text) ? true : undefined;
       try {
-        await api.promptSession(id, text, { deliverAs, images: images.length > 0 ? images : undefined });
+        await api.promptSession(id, text, {
+          deliverAs,
+          images: images.length > 0 ? images : undefined,
+          expandPromptTemplates,
+        });
+        if (wasHistory) void refreshSessions();
         return true;
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 401)) pushToast(describeError(error, "Send failed"));
         return false;
       }
     },
-    [pushToast],
+    [pushToast, refreshSessions],
   );
 
   const handlePromptResult = useCallback(
@@ -444,9 +598,9 @@ export default function App() {
   }
 
   const hasSelection = Boolean(selectedId);
-  const selectedSummary = selectedId ? (sessions.find((session) => session.id === selectedId) ?? null) : null;
   const pending = conv ? pendingPrompt(conv) : null;
   const promptCount = conv?.pendingUiPrompts.length ?? 0;
+  const ui = conv && conv.sessionId === selectedId ? conv.ui : null;
 
   return (
     <div className={`app-shell${sidebarOpen ? " sidebar-open" : ""}`}>
@@ -473,10 +627,10 @@ export default function App() {
           onAbort={handleAbort}
           onSetModel={(provider, modelId) => void handleSetModel(provider, modelId)}
           onSetThinking={(level) => void handleSetThinking(level)}
-          onResume={() => void handleResume()}
           onStopDaemon={() => void handleStopDaemon()}
           onRefreshModels={handleRefreshModels}
         />
+        <UiHeaderSurface lines={ui?.header ?? null} />
         <ChatView
           conv={conv}
           selected={hasSelection}
@@ -485,13 +639,22 @@ export default function App() {
           onNewSession={() => setNewSessionOpen(true)}
         />
         {hasSelection && (
-          <Composer
-            conv={conv}
-            onSend={handleSend}
-            onAbort={handleAbort}
-            onResume={() => void handleResume()}
-            onToast={pushToast}
-          />
+          <div className="composer-dock">
+            <Notices notices={notices} onDismiss={dismissNotice} />
+            <UiWidgetsSurface widgets={ui?.widgets ?? []} placement="aboveEditor" />
+            <Composer
+              conv={conv}
+              commands={commands}
+              editorInject={editorInject}
+              onSend={handleSend}
+              onAbort={handleAbort}
+              onWake={handleWake}
+              onToast={pushToast}
+            />
+            <UiWidgetsSurface widgets={ui?.widgets ?? []} placement="belowEditor" />
+            <UiFooterSurface lines={ui?.footer ?? null} />
+            <UiStatusBar statuses={ui?.statuses ?? {}} />
+          </div>
         )}
       </main>
 

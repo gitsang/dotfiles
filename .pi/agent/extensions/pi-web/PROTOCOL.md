@@ -106,7 +106,8 @@ Immediately after connecting the extension sends `hello`, then a `snapshot`.
   "thinkingLevel": "high",
   "contextUsage": { "tokens": 0, "window": 0, "percent": 0 },
   "title": "name or null",
-  "sessionFile": "/abs/path or null"
+  "sessionFile": "/abs/path or null",
+  "ui": { /* UiSurfaces — current plugin UI state, see "UI surfaces" */ }
 }
 ```
 
@@ -132,6 +133,13 @@ All events carry `sessionId`. Timestamps are epoch ms unless noted.
 | `state` | `state: "idle"\|"busy"`, `model`, `thinkingLevel`, `contextUsage`, `title`, `sessionFile` | `agent_start`, `agent_settled`, `model_select`, `thinking_level_select`, `session_info_changed`, `session_start` initial sync (in addition to snapshot) |
 | `ui_prompt` | see below | an extension dialog (confirm/select/input/editor) was opened; sent only when `uiPrompt != "off"` |
 | `ui_prompt_settled` | `requestId`, `outcome`, `source: "web"\|"terminal"\|"timeout"\|"aborted"` | the prompt was resolved/abandoned, by either side |
+| `notice` | `level: "info"\|"warning"\|"error"`, `message: string` | `ctx.ui.notify` (surface bridge) |
+| `status` | `key: string`, `text: string \| null` | `ctx.ui.setStatus`; `null` clears the key |
+| `widget` | `key: string`, `placement: "aboveEditor"\|"belowEditor"`, `lines: string[] \| null` | `ctx.ui.setWidget`; `null` clears the key |
+| `header` | `lines: string[] \| null` | `ctx.ui.setHeader`; `null` restores the built-in header (clear) |
+| `footer` | `lines: string[] \| null` | `ctx.ui.setFooter`; `null` restores the built-in footer (clear) |
+| `window_title` | `title: string \| null` | `ctx.ui.setTitle` |
+| `editor_text` | `text: string`, `mode: "set"\|"append"` | `ctx.ui.setEditorText` (`set`), `ctx.ui.pasteToEditor` (`append`) |
 | `result` | `id`, `command`, `ok: boolean`, `error?: string`, `data?: unknown` | reply to every daemon command |
 
 Notes:
@@ -161,6 +169,7 @@ error `"session_mismatch"` (protects against stale commands after session switch
 | `compact` | `customInstructions?: string` | `ctx.compact({ customInstructions?, onComplete, onError })`; reply ok when `onComplete` fires, error `"compact_failed"` on error. |
 | `get_snapshot` | — | Extension sends a fresh `snapshot` (`reason:"request"`), then `result` ok. |
 | `get_models` | — | `result ok:true, data:{ models: [{ provider, id }] }` from `ctx.modelRegistry.getAvailable()` (may be empty); error `"list_models_failed"` on failure. |
+| `get_commands` | — | `result ok:true, data:{ commands: [{ name, description?, source: "extension"\|"prompt"\|"skill" }] }` from `pi.getCommands()` (names without leading slash); error `"list_commands_failed"`. |
 | `new_session` | — | `pi.sendUserMessage("/pi-web-internal-new", { expandPromptTemplates: true })`; result `ok:true, data:{disposition:"dispatched_unconfirmed"}`. The extension registers the hidden command `/pi-web-internal-new` whose handler awaits `ctx.newSession()`. |
 | `reload` | — | `pi.sendUserMessage("/pi-web-internal-reload", { expandPromptTemplates: true })`; hidden command handler awaits `ctx.reload()`. Result dispatched. |
 | `ui_prompt_result` | `requestId: string`, `outcome: { answered: boolean, cancelled?: boolean, confirmed?: boolean, value?: string }` | Resolve the pending bridged dialog with that outcome; `ok:true` or error `"not_found"`. |
@@ -217,6 +226,52 @@ Outcome semantics follow pi's `ctx.ui` return values:
   on timeout resolve with the cancel value (`false` / `undefined`).
 - If the agent is aborted while a prompt is pending, settle it as cancelled.
 - `custom` full-screen components are NOT bridged in v1.
+
+## UI surfaces (P1, extension → daemon)
+
+Beyond dialogs, the extension mirrors the rest of the TUI `ctx.ui` surfaces to the
+web so TUI plugins keep their visible UI. Installed only in TUI sessions
+(`ctx.mode === "tui"`) when `uiPrompt !== "off"`, from the same shared-`ctx.ui`
+wrapper family as the dialogs (restored on `session_shutdown`, never stacked).
+The **original method is still called** so the terminal TUI is unaffected; the
+bridge only observes/forwards.
+
+| `ctx.ui` call | wire event | notes |
+|---|---|---|
+| `notify(message, type?)` | `notice` | `level` defaults to `"info"` |
+| `setStatus(key, text \| undefined)` | `status` | `text: null` clears |
+| `setWidget(key, content \| undefined, {placement}?)` | `widget` | `content` may be `string[]` or a component factory `(tui, theme) => Component`; `undefined` clears. `placement` defaults `"aboveEditor"` |
+| `setHeader(factory \| undefined)` | `header` | component factory rendered best-effort; `undefined` clears |
+| `setFooter(factory \| undefined)` | `footer` | component factory rendered best-effort; `undefined` clears |
+| `setTitle(title)` | `window_title` | title string |
+| `setEditorText(text)` | `editor_text` (`mode:"set"`) | |
+| `pasteToEditor(text)` | `editor_text` (`mode:"append"`) | |
+
+Component factories (widget/header/footer) are rendered inside the extension with a
+minimal stub `tui` (`{ requestRender(){}, terminal: { columns: 100, rows: 40 } }`)
+and the real `ctx.ui.theme`, at width **100** columns, then ANSI is stripped and
+trailing blank lines trimmed. Failures/throws are logged and the surface update is
+skipped (never breaks the plugin or the TUI). Caps: ≤ 200 lines and ≤ 64 KiB per
+surface update.
+
+`UiSurfaces` (tracked by the extension while the bridge is active; included in
+every `snapshot.ui`; replaced wholesale on each snapshot):
+
+```json
+{
+  "statuses": { "<key>": "<text>" },
+  "widgets": [ { "key": "...", "placement": "aboveEditor", "lines": ["..."] } ],
+  "header": ["..."],
+  "footer": ["..."],
+  "windowTitle": "..."
+}
+```
+
+- `statuses` preserves insertion order (JS object order); `header`/`footer` are
+  `null` when no custom component is set; `windowTitle` is `null` when unset;
+  `widgets` are in set order with `placement` and plain-text `lines`.
+- When the wrapper is unavailable/disabled (`uiPrompt: "off"` or non-TUI), events
+  are not sent and `snapshot.ui` may be omitted or empty.
 
 ## Handoff across session replacement (`/new`, `/resume`, `/fork`, `/reload`)
 

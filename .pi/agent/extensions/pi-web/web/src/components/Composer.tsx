@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, KeyboardEvent } from "react";
-import type { ConversationState, DeliverAs, PromptImage } from "../types.ts";
+import type { ConversationState, DeliverAs, EditorTextInjection, PromptImage, UiCommand } from "../types.ts";
+import { applyEditorText } from "../stream.ts";
+import { completeSlashCommand, matchSlashCommands, normalizeCommandName } from "../commands.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { PaperclipIcon, SendIcon, StopIcon, XIcon } from "./Icons.tsx";
 
 const MAX_IMAGES = 4;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const COMMAND_MENU_ID = "composer-command-menu";
 
 interface AttachedImage extends PromptImage {
   id: number;
@@ -14,9 +17,14 @@ interface AttachedImage extends PromptImage {
 
 export interface ComposerProps {
   conv: ConversationState | null;
+  /** Slash commands for the selected session (`[]` for history). */
+  commands: UiCommand[];
+  /** Imperative draft injection from `editor_text` events (seq-guarded). */
+  editorInject: EditorTextInjection | null;
   onSend: (text: string, deliverAs: DeliverAs | undefined, images: PromptImage[]) => Promise<boolean>;
   onAbort: () => void;
-  onResume: () => void;
+  /** Called on focus/keystroke so a history session can be prewarmed. */
+  onWake: () => void;
   onToast: (text: string, kind?: ToastKind) => void;
 }
 
@@ -41,18 +49,36 @@ function readFileAsBase64(file: File): Promise<{ mimeType: string; data: string 
   });
 }
 
-export function Composer({ conv, onSend, onAbort, onResume, onToast }: ComposerProps) {
+export function Composer({ conv, commands, editorInject, onSend, onAbort, onWake, onToast }: ComposerProps) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [sending, setSending] = useState(false);
+  const [menuIndex, setMenuIndex] = useState(0);
+  const [menuDismissed, setMenuDismissed] = useState(false);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const imageSeq = useRef(0);
+  const injectSeqRef = useRef(0);
 
   const state = conv?.state ?? null;
+  const source = conv?.source ?? null;
   const busy = state === "busy";
   const offline = state === "offline";
-  const ready = conv !== null && !offline;
+  // History sessions are wakeable: the daemon auto-resumes them on the first
+  // command (prompt / set_model / set_thinking / ...). No explicit Resume click.
+  const history = source === "history";
+  const ready = conv !== null && (!offline || history);
+
+  const slash = useMemo(() => matchSlashCommands(text, commands), [text, commands]);
+  const menuOpen = ready && slash.active && !menuDismissed && slash.items.length > 0;
+  const activeIndex = slash.items.length > 0 ? Math.min(menuIndex, slash.items.length - 1) : 0;
+
+  // Reset the highlighted suggestion when the typed slash prefix changes
+  // (also re-opens the menu after Esc once the user keeps typing).
+  useEffect(() => {
+    setMenuIndex(0);
+    setMenuDismissed(false);
+  }, [slash.prefix]);
 
   // Auto-resize the textarea to its content (capped).
   useEffect(() => {
@@ -67,7 +93,47 @@ export function Composer({ conv, onSend, onAbort, onResume, onToast }: ComposerP
     setText("");
     setImages([]);
     setSending(false);
+    setMenuIndex(0);
+    setMenuDismissed(false);
   }, [conv?.sessionId]);
+
+  // Apply `editor_text` injections from the extension: `set` replaces the
+  // draft, `append` appends at the end. Only new injections are applied; the
+  // draft is never clobbered while no event arrives.
+  useEffect(() => {
+    const inject = editorInject;
+    if (!inject) return;
+    if (inject.seq === injectSeqRef.current) return;
+    injectSeqRef.current = inject.seq;
+    setText((prev) => applyEditorText(prev, { text: inject.text, mode: inject.mode }));
+    window.requestAnimationFrame(() => {
+      const el = textRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      try {
+        el.setSelectionRange(end, end);
+      } catch {
+        // Some browsers refuse setSelectionRange on disabled inputs.
+      }
+    });
+  }, [editorInject]);
+
+  const complete = (command: UiCommand) => {
+    setText(completeSlashCommand(text, command.name));
+    setMenuIndex(0);
+    window.requestAnimationFrame(() => {
+      const el = textRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      try {
+        el.setSelectionRange(end, end);
+      } catch {
+        // ignore
+      }
+    });
+  };
 
   const send = async (deliverAs?: DeliverAs) => {
     if (!ready || sending) return;
@@ -89,7 +155,32 @@ export function Composer({ conv, onSend, onAbort, onResume, onToast }: ComposerP
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) return;
+    if (menuOpen) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setMenuIndex((activeIndex + 1) % slash.items.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setMenuIndex((activeIndex - 1 + slash.items.length) % slash.items.length);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenuDismissed(true);
+        return;
+      }
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+        event.preventDefault();
+        const command = slash.items[activeIndex];
+        if (command) complete(command);
+        return;
+      }
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
     if (busy) void send("steer");
     else void send(undefined);
@@ -124,25 +215,29 @@ export function Composer({ conv, onSend, onAbort, onResume, onToast }: ComposerP
   };
 
   const canSend = ready && !sending && (text.trim().length > 0 || images.length > 0);
+  const sendingLabel = history ? "Waking…" : "Sending…";
   const placeholder = !conv
     ? "Connecting to session…"
-    : offline
-      ? "Session is offline — resume it to send prompts"
-      : busy
-        ? "Steer the running turn (Enter) or queue a follow-up…"
-        : "Send a message…";
+    : history
+      ? "Send a message to wake this session…"
+      : !ready
+        ? "Session is offline"
+        : busy
+          ? "Steer the running turn (Enter) or queue a follow-up…"
+          : "Send a message…";
+  const hint = !conv
+    ? "Waiting for the session snapshot…"
+    : history
+      ? "History session · sending a message wakes it automatically · Enter to send · Shift+Enter for newline"
+      : !ready
+        ? "Session is offline"
+        : busy
+          ? "Enter steers the running turn · Follow up queues for the next turn · Shift+Enter for newline"
+          : "Enter to send · Shift+Enter for newline";
 
   return (
     <div className="composer">
       <div className="composer-inner">
-        {offline && (
-          <div className="composer-offline">
-            <span>Session is offline — resume it to continue the conversation.</span>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onResume}>
-              Resume in web
-            </button>
-          </div>
-        )}
         {images.length > 0 && (
           <div className="composer-images">
             {images.map((image) => (
@@ -160,16 +255,45 @@ export function Composer({ conv, onSend, onAbort, onResume, onToast }: ComposerP
             ))}
           </div>
         )}
+        {menuOpen && (
+          <div className="command-menu" id={COMMAND_MENU_ID} role="listbox" aria-label="Slash commands">
+            {slash.items.map((command, index) => (
+              <button
+                key={normalizeCommandName(command.name)}
+                type="button"
+                role="option"
+                aria-selected={index === activeIndex}
+                className={`command-item${index === activeIndex ? " active" : ""}`}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => setMenuIndex(index)}
+                onClick={() => complete(command)}
+              >
+                <span className="command-name">/{normalizeCommandName(command.name)}</span>
+                {command.description ? <span className="command-desc">{command.description}</span> : null}
+                <span className="command-source">{command.source}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="composer-row">
           <textarea
             ref={textRef}
             className="composer-input"
             rows={1}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              setText(event.target.value);
+              if (history) onWake();
+            }}
+            onFocus={() => {
+              if (history) onWake();
+            }}
             onKeyDown={onKeyDown}
             placeholder={placeholder}
             aria-label="Message"
+            aria-autocomplete="list"
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen ? COMMAND_MENU_ID : undefined}
             disabled={!ready || sending}
           />
           <div className="composer-actions">
@@ -205,7 +329,13 @@ export function Composer({ conv, onSend, onAbort, onResume, onToast }: ComposerP
                   onClick={() => void send("steer")}
                   title="Deliver now, steering the current turn"
                 >
-                  Steer
+                  {sending ? (
+                    <>
+                      <span className="spinner spinner-xs" /> {sendingLabel}
+                    </>
+                  ) : (
+                    "Steer"
+                  )}
                 </button>
               </>
             ) : (
@@ -216,20 +346,20 @@ export function Composer({ conv, onSend, onAbort, onResume, onToast }: ComposerP
                 onClick={() => void send(undefined)}
                 title="Send (Enter)"
               >
-                <SendIcon size={14} /> Send
+                {sending ? (
+                  <>
+                    <span className="spinner spinner-xs" /> {sendingLabel}
+                  </>
+                ) : (
+                  <>
+                    <SendIcon size={14} /> Send
+                  </>
+                )}
               </button>
             )}
           </div>
         </div>
-        <div className="composer-hint">
-          {!conv
-            ? "Waiting for the session snapshot…"
-            : offline
-              ? "Offline · resume in web to continue"
-              : busy
-                ? "Enter steers the running turn · Follow up queues for the next turn · Shift+Enter for newline"
-                : "Enter to send · Shift+Enter for newline"}
-        </div>
+        <div className="composer-hint">{hint}</div>
       </div>
     </div>
   );

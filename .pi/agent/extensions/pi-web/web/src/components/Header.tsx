@@ -30,7 +30,6 @@ export interface HeaderProps {
   onAbort: () => void;
   onSetModel: (provider: string, modelId: string) => void;
   onSetThinking: (level: ThinkingLevel) => void;
-  onResume: () => void;
   onStopDaemon: () => void;
   onRefreshModels: () => void;
 }
@@ -154,7 +153,6 @@ export function Header({
   onAbort,
   onSetModel,
   onSetThinking,
-  onResume,
   onStopDaemon,
   onRefreshModels,
 }: HeaderProps) {
@@ -184,6 +182,10 @@ export function Header({
   const models = conv?.models ?? [];
   const usage = conv?.usage ?? null;
   const offline = state === "offline";
+  // History sessions are woken transparently by the first command (prompt /
+  // set_model / set_thinking / ...): no explicit Resume button, selectors stay usable.
+  const history = source === "history";
+  const interactive = conv !== null && (!offline || history);
 
   return (
     <header className="main-header">
@@ -195,7 +197,12 @@ export function Header({
           <h1 className="header-title" title={title}>
             {title}
           </h1>
-          <span className={`badge source-${source}`}>{sourceLabel(source)}</span>
+          <span
+            className={`badge source-${source}`}
+            title={history ? "History session — send a message to wake it automatically" : undefined}
+          >
+            {sourceLabel(source)}
+          </span>
           <span className={`badge state-badge state-${state}`}>
             {state === "busy" && <span className="spinner spinner-xs" />}
             {state}
@@ -211,11 +218,11 @@ export function Header({
         <ModelMenu
           model={model}
           models={models}
-          disabled={offline || !conv}
+          disabled={!interactive}
           onSelect={onSetModel}
           onRefresh={onRefreshModels}
         />
-        <ThinkingMenu level={thinkingLevel} disabled={offline || !conv} onSelect={onSetThinking} />
+        <ThinkingMenu level={thinkingLevel} disabled={!interactive} onSelect={onSetThinking} />
         {contextUsage && (
           <span className="chip ctx-chip" title={`Context usage: ${formatContextUsage(contextUsage)}`}>
             {formatContextUsage(contextUsage)}
@@ -229,11 +236,6 @@ export function Header({
         {state === "busy" && (
           <button type="button" className="btn btn-danger-ghost btn-sm" onClick={onAbort} title="Stop the agent (abort)">
             <StopIcon size={12} /> Stop
-          </button>
-        )}
-        {state === "offline" && (
-          <button type="button" className="btn btn-primary btn-sm" onClick={onResume} title="Resume this session in the web">
-            Resume in web
           </button>
         )}
         {source === "daemon" && (

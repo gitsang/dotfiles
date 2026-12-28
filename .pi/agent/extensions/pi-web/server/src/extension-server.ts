@@ -21,8 +21,10 @@ import {
 	isRecord,
 	sanitizeContextUsage,
 	sanitizeModel,
+	sanitizeUiSurfaces,
 	type CommandResult,
 	type UiPromptOutcome,
+	type UiSurfaces,
 } from "./wire.ts";
 
 export interface ExtensionHello {
@@ -56,6 +58,8 @@ export interface ExtensionSnapshot {
 	contextUsage: { tokens: number | null; window: number; percent: number | null } | null;
 	title: string | null;
 	sessionFile: string | null;
+	/** Current plugin UI surfaces; absent/empty in `sanitizeUiSurfaces` terms when not sent. */
+	ui: UiSurfaces;
 }
 
 export type ExtensionEvent = Record<string, unknown> & { type: string; sessionId: string };
@@ -307,6 +311,7 @@ function normalizeSnapshot(raw: Record<string, unknown>): ExtensionSnapshot | nu
 		contextUsage: sanitizeContextUsage(raw.contextUsage),
 		title: typeof raw.title === "string" && raw.title.trim().length > 0 ? raw.title.trim() : null,
 		sessionFile: typeof raw.sessionFile === "string" && raw.sessionFile.length > 0 ? raw.sessionFile : null,
+		ui: sanitizeUiSurfaces(raw.ui),
 	};
 }
 
@@ -319,6 +324,13 @@ const KNOWN_EVENT_TYPES = new Set([
 	"tool_end",
 	"ui_prompt",
 	"ui_prompt_settled",
+	"notice",
+	"status",
+	"widget",
+	"header",
+	"footer",
+	"window_title",
+	"editor_text",
 ]);
 
 export class ExtensionServer {

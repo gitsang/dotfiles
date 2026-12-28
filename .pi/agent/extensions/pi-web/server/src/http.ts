@@ -412,6 +412,18 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 					sendJson(res, 200, { ok: true, id: resumed.id });
 					return;
 				}
+				if (action === "prewarm") {
+					if (method !== "POST") throw new HttpError(405, "method_not_allowed");
+					await readJsonBody(req);
+					const state = await options.registry.prewarm(id);
+					if (!state) throw new HttpError(404, "not_found");
+					if (state === "starting") {
+						sendJson(res, 202, { ok: true, starting: true });
+						return;
+					}
+					sendJson(res, 200, { ok: true, starting: false });
+					return;
+				}
 				if (action === "stop") {
 					if (method !== "POST") throw new HttpError(405, "method_not_allowed");
 					await readJsonBody(req);
@@ -435,6 +447,13 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 					const models = await options.registry.modelsFor(id);
 					if (!models) throw new HttpError(404, "not_found");
 					sendJson(res, 200, { models: models.models });
+					return;
+				}
+				if (action === "commands") {
+					if (method !== "GET") throw new HttpError(405, "method_not_allowed");
+					const commands = await options.registry.commandsFor(id);
+					if (!commands) throw new HttpError(404, "not_found");
+					sendJson(res, 200, { commands: commands.commands });
 					return;
 				}
 				if (action === "stream") {

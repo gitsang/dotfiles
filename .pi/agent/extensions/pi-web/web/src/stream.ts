@@ -19,6 +19,7 @@ import {
 import { isRecord, truncate } from "./format.ts";
 import type {
   ConversationState,
+  EditorTextMode,
   EventEnvelope,
   ModelRef,
   SessionSnapshot,
@@ -27,6 +28,9 @@ import type {
   StreamSegment,
   ToolItem,
   UiPromptRequest,
+  UiSurfaces,
+  UiWidget,
+  WidgetPlacement,
 } from "./types.ts";
 
 const DEFAULT_UI_PROMPT_TIMEOUT_MS = 300_000;
@@ -52,6 +56,65 @@ function normalizePrompt(raw: Record<string, unknown>): UiPromptRequest | null {
       typeof raw.timeoutMs === "number" && Number.isFinite(raw.timeoutMs) && raw.timeoutMs > 0
         ? raw.timeoutMs
         : DEFAULT_UI_PROMPT_TIMEOUT_MS,
+  };
+}
+
+/** Empty UI surfaces (history/offline snapshots, older daemons, missing `ui`). */
+export function emptyUiSurfaces(): UiSurfaces {
+  return { statuses: {}, widgets: [], header: null, footer: null, windowTitle: null };
+}
+
+function normalizeLines(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const lines = raw.filter((line): line is string => typeof line === "string");
+  return lines.length > 0 ? lines : null;
+}
+
+function normalizePlacement(raw: unknown, fallback: WidgetPlacement): WidgetPlacement {
+  if (raw === "aboveEditor" || raw === "belowEditor") return raw;
+  return fallback;
+}
+
+/** Insert or replace a widget by key, preserving the first-set position. */
+function upsertWidget(widgets: UiWidget[], widget: UiWidget): UiWidget[] {
+  const index = widgets.findIndex((entry) => entry.key === widget.key);
+  if (index === -1) return [...widgets, widget];
+  const next = widgets.slice();
+  next[index] = widget;
+  return next;
+}
+
+/** Defensively normalize `snapshot.ui` (absent/malformed -> empty defaults). */
+export function normalizeUiSurfaces(raw: unknown): UiSurfaces {
+  if (!isRecord(raw)) return emptyUiSurfaces();
+  const statuses: Record<string, string> = {};
+  if (isRecord(raw.statuses)) {
+    for (const [key, value] of Object.entries(raw.statuses)) {
+      if (!key || typeof value !== "string") continue;
+      statuses[key] = value;
+    }
+  }
+  let widgets: UiWidget[] = [];
+  if (Array.isArray(raw.widgets)) {
+    for (const entry of raw.widgets) {
+      if (!isRecord(entry)) continue;
+      const key = typeof entry.key === "string" ? entry.key : "";
+      const lines = normalizeLines(entry.lines);
+      if (!key || !lines) continue;
+      widgets = upsertWidget(widgets, {
+        key,
+        placement: normalizePlacement(entry.placement, "aboveEditor"),
+        lines,
+      });
+    }
+  }
+  const rawTitle = raw.windowTitle;
+  return {
+    statuses,
+    widgets,
+    header: normalizeLines(raw.header),
+    footer: normalizeLines(raw.footer),
+    windowTitle: typeof rawTitle === "string" && rawTitle.trim() ? rawTitle : null,
   };
 }
 
@@ -91,6 +154,7 @@ export function conversationFromSnapshot(snapshot: SessionSnapshot): Conversatio
     streaming,
     pendingUiPrompts,
     usage: summarizeUsage(entries),
+    ui: normalizeUiSurfaces(snapshot.ui),
   };
 }
 
@@ -329,6 +393,58 @@ function applyUiPromptSettled(state: ConversationState, event: Record<string, un
   return { ...state, seq, pendingUiPrompts: pending };
 }
 
+/** `ctx.ui.setStatus(key, text|null)`: set/clear, preserving insertion order. */
+function applyStatusEvent(state: ConversationState, event: Record<string, unknown>, seq: number): ConversationState {
+  const key = typeof event.key === "string" ? event.key : "";
+  if (!key) return { ...state, seq };
+  const statuses = { ...state.ui.statuses };
+  if (typeof event.text === "string") {
+    statuses[key] = event.text;
+  } else if (key in statuses) {
+    delete statuses[key];
+  } else {
+    return { ...state, seq };
+  }
+  return { ...state, seq, ui: { ...state.ui, statuses } };
+}
+
+/** `ctx.ui.setWidget(key, lines|null, {placement})`: upsert by key; `null` clears. */
+function applyWidgetEvent(state: ConversationState, event: Record<string, unknown>, seq: number): ConversationState {
+  const key = typeof event.key === "string" ? event.key : "";
+  if (!key) return { ...state, seq };
+  const lines = normalizeLines(event.lines);
+  if (!lines) {
+    const widgets = state.ui.widgets.filter((entry) => entry.key !== key);
+    if (widgets.length === state.ui.widgets.length) return { ...state, seq };
+    return { ...state, seq, ui: { ...state.ui, widgets } };
+  }
+  const existing = state.ui.widgets.find((entry) => entry.key === key);
+  const placement = normalizePlacement(event.placement, existing?.placement ?? "aboveEditor");
+  const widgets = upsertWidget(state.ui.widgets, { key, placement, lines });
+  return { ...state, seq, ui: { ...state.ui, widgets } };
+}
+
+/** `ctx.ui.setHeader` / `ctx.ui.setFooter`: replace lines or clear with `null`. */
+function applyLinesEvent(
+  state: ConversationState,
+  event: Record<string, unknown>,
+  seq: number,
+  field: "header" | "footer",
+): ConversationState {
+  const lines = normalizeLines(event.lines);
+  if (lines === null && state.ui[field] === null) return { ...state, seq };
+  const ui = field === "header" ? { ...state.ui, header: lines } : { ...state.ui, footer: lines };
+  return { ...state, seq, ui };
+}
+
+/** `ctx.ui.setTitle`: replace/clear the browser document title for this session. */
+function applyWindowTitleEvent(state: ConversationState, event: Record<string, unknown>, seq: number): ConversationState {
+  const raw = event.title;
+  const title = typeof raw === "string" && raw.trim() ? raw : null;
+  if (title === state.ui.windowTitle) return { ...state, seq };
+  return { ...state, seq, ui: { ...state.ui, windowTitle: title } };
+}
+
 /**
  * Apply one `{seq, event}` SSE envelope. Envelopes with `seq <= state.seq`
  * are ignored (already reflected in the snapshot).
@@ -358,6 +474,21 @@ export function applyEvent(state: ConversationState, envelope: EventEnvelope, no
       return applyUiPrompt(state, rawEvent, seq);
     case "ui_prompt_settled":
       return applyUiPromptSettled(state, rawEvent, seq);
+    case "notice":
+    case "editor_text":
+      // Transient side effects (notice stack, composer injection) are handled
+      // by App from the same envelope; the reducer only advances the watermark.
+      return seq === state.seq ? state : { ...state, seq };
+    case "status":
+      return applyStatusEvent(state, rawEvent, seq);
+    case "widget":
+      return applyWidgetEvent(state, rawEvent, seq);
+    case "header":
+      return applyLinesEvent(state, rawEvent, seq, "header");
+    case "footer":
+      return applyLinesEvent(state, rawEvent, seq, "footer");
+    case "window_title":
+      return applyWindowTitleEvent(state, rawEvent, seq);
     default:
       // Unknown event types are ignored (forward compatibility), seq advances.
       return seq === state.seq ? state : { ...state, seq };
@@ -383,8 +514,20 @@ export function applySessionSummary(state: ConversationState, summary: SessionSu
   if (next.state === "offline") {
     next.streaming = null;
     next.pendingUiPrompts = [];
+    // Offline == history: no live extension, so plugin surfaces are gone.
+    next.ui = emptyUiSurfaces();
   }
   return next;
+}
+
+/**
+ * Apply an `editor_text` event to the current composer draft (`set` replaces,
+ * `append` appends at the end — `ctx.ui.setEditorText` / `pasteToEditor`).
+ */
+export function applyEditorText(current: string, evt: { text: string; mode: EditorTextMode }): string {
+  const text = typeof evt?.text === "string" ? evt.text : "";
+  if (evt?.mode === "append") return `${typeof current === "string" ? current : ""}${text}`;
+  return text;
 }
 
 /** First pending bridged dialog (dialogs are answered one at a time). */

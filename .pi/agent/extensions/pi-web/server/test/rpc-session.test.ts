@@ -453,3 +453,83 @@ test("rpc request timeouts resolve without hanging", async () => {
 		await h.cleanup();
 	}
 });
+
+test("P1: fire-and-forget extension_ui_request records map to wire surface events", async () => {
+	const h = await startRpc();
+	try {
+		const s = h.session;
+		const res = await s.sendCommand("prompt", { text: "/fake-surface" });
+		assert.equal(res.ok, true);
+		await waitFor(() => s.state === "idle" && h.events.some((e) => e.type === "state" && e.state === "idle"));
+
+		assert.deepEqual(h.events.filter((e) => e.type === "notice"), [
+			{ type: "notice", sessionId: s.id, level: "warning", message: "Heads up" },
+			{ type: "notice", sessionId: s.id, level: "info", message: "Plain notice" },
+		]);
+		assert.deepEqual(h.events.filter((e) => e.type === "status"), [
+			{ type: "status", sessionId: s.id, key: "ext", text: "working" },
+			{ type: "status", sessionId: s.id, key: "progress", text: "3/5" },
+			{ type: "status", sessionId: s.id, key: "ext", text: "done" },
+		]);
+		assert.deepEqual(h.events.filter((e) => e.type === "widget"), [
+			{ type: "widget", sessionId: s.id, key: "w1", placement: "aboveEditor", lines: ["line a", "line b"] },
+			{ type: "widget", sessionId: s.id, key: "w2", placement: "belowEditor", lines: ["below 1"] },
+		]);
+		assert.deepEqual(h.events.find((e) => e.type === "window_title"), { type: "window_title", sessionId: s.id, title: "Fake Title" });
+		assert.deepEqual(h.events.find((e) => e.type === "editor_text"), { type: "editor_text", sessionId: s.id, text: "prefill", mode: "set" });
+		// fire-and-forget methods never create a pending dialog
+		assert.equal(s.pendingUiPrompts.size, 0);
+
+		// dialogs still work alongside surface events
+		await s.sendCommand("prompt", { text: "/fake-ui" });
+		await waitFor(() => h.events.some((e) => e.type === "ui_prompt"));
+		assert.equal(s.pendingUiPrompts.get("ui-1")?.kind, "confirm");
+		await s.sendCommand("ui_prompt_result", { requestId: "ui-1", outcome: { answered: true, confirmed: true } });
+		await waitFor(() => h.events.filter((e) => e.type === "state" && e.state === "idle").length >= 2);
+
+		// clearing surfaces
+		await s.sendCommand("prompt", { text: "/fake-surface-clear" });
+		await waitFor(() => h.events.filter((e) => e.type === "status").length === 4);
+		await waitFor(() => s.state === "idle");
+		assert.deepEqual(h.events.filter((e) => e.type === "status").at(-1), {
+			type: "status",
+			sessionId: s.id,
+			key: "ext",
+			text: null,
+		});
+		assert.deepEqual(h.events.filter((e) => e.type === "widget").at(-1), {
+			type: "widget",
+			sessionId: s.id,
+			key: "w1",
+			placement: "aboveEditor",
+			lines: null,
+		});
+		assert.deepEqual(h.events.filter((e) => e.type === "window_title").at(-1), {
+			type: "window_title",
+			sessionId: s.id,
+			title: null,
+		});
+	} finally {
+		await h.cleanup();
+	}
+});
+
+test("P1: get_commands maps RPC commands to name/description/source", async () => {
+	const h = await startRpc();
+	try {
+		const res = await h.session.sendCommand("get_commands", {});
+		assert.deepEqual(res, {
+			ok: true,
+			data: {
+				commands: [
+					{ name: "fake-cmd", description: "Fake command", source: "extension" },
+					{ name: "skill:demo", source: "skill" },
+					{ name: "tpl", description: "Prompt template", source: "prompt" },
+				],
+			},
+		});
+		assert.ok(h.commands().some((c) => c.type === "get_commands"));
+	} finally {
+		await h.cleanup();
+	}
+});

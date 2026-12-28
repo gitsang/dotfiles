@@ -134,9 +134,34 @@ SessionSnapshot (same shape for live, daemon and history):
   entries: unknown[],                // raw pi branch entries (docs/session-format.md)
   streaming: { messageTs: number | null, text: string, thinking: string } | null,
   pendingUiPrompts: UiPromptRequest[],   // open bridged dialogs
-  models: { provider: string, id: string }[]   // available models for the picker (may be empty)
+  models: { provider: string, id: string }[],   // available models for the picker (may be empty)
+  ui: UiSurfaces                     // current plugin UI surfaces (empty object fields for history)
 }
 ```
+
+UiSurfaces (P1; same shape as `PROTOCOL.md`):
+
+```ts
+{
+  statuses: Record<string, string>,                            // setStatus map (insertion order)
+  widgets: { key: string, placement: "aboveEditor" | "belowEditor", lines: string[] }[],
+  header: string[] | null,                                     // setHeader lines
+  footer: string[] | null,                                     // setFooter lines
+  windowTitle: string | null                                   // setTitle
+}
+```
+
+- Live extension sessions: `snapshot.ui` comes from the extension's snapshot; the
+  daemon tracks and forwards `notice`, `status`, `widget`, `header`, `footer`,
+  `window_title`, `editor_text` wire events (see `PROTOCOL.md` §UI surfaces).
+- Daemon-owned rpc sessions: the daemon tracks the same `UiSurfaces` from pi RPC
+  `extension_ui_request` records (`notify` → `notice`, `setStatus` → `status`,
+  `setWidget` (`widgetLines`, `widgetPlacement`) → `widget`, `setTitle` →
+  `window_title`, `set_editor_text` → `editor_text` set; dialogs as before) and
+  includes the current state in snapshots. Surfaces reset when a new child starts
+  (`resume` / `new_session`).
+- History/offline snapshots use empty surfaces: `statuses:{}`, `widgets:[]`,
+  `header:null`, `footer:null`, `windowTitle:null`.
 
 UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title, message?, options?, placeholder?, prefill?, timeoutMs }`.
 
@@ -150,8 +175,9 @@ UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title,
   `data: { "seq": number, "event": <ExtensionEvent> }`:
   - `<ExtensionEvent>` uses the **exact extension protocol event shapes** from `PROTOCOL.md`
     (`message_delta`, `message_end`, `tool_start`, `tool_update`, `tool_end`, `state`,
-    `ui_prompt`, `ui_prompt_settled`) — both for live extension sessions and for daemon-owned
-    rpc sessions (daemon normalizes RPC events into the same shapes; `sessionId` is the session id).
+    `ui_prompt`, `ui_prompt_settled`, `notice`, `status`, `widget`, `header`, `footer`,
+    `window_title`, `editor_text`) — both for live extension sessions and for daemon-owned
+    rpc sessions (daemon normalizes RPC events/records into the same shapes; `sessionId` is the session id).
   - Clients ignore events whose `seq <= snapshot.seq` (already reflected in the snapshot).
   - `event: session` + `data: SessionSummary` when the session closes/errors/stops (state offline).
   - `event: ping` + `data: {}` heartbeat every 15s (also acceptable: SSE comment `: ping`).
@@ -167,14 +193,39 @@ UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title,
   Fields/commands mirror the extension protocol (`PROTOCOL.md`):
   - `prompt`: `{ text, images?: [{mimeType, data}], deliverAs?: "steer"|"followUp", expandPromptTemplates?: boolean }`
   - `abort`, `set_model { provider, modelId }`, `set_thinking { level }`, `compact { customInstructions? }`,
-    `new_session`, `reload`, `get_snapshot`, `get_models`, `ui_prompt_result { requestId, outcome }`, `ping`.
+    `new_session`, `reload`, `get_snapshot`, `get_models`, `get_commands`,
+    `ui_prompt_result { requestId, outcome }`, `ping`.
   - Live (`owner:"cli"`) sessions: daemon forwards as an extension command (own id) and maps the
     extension `result` to the HTTP response (timeout: prompt/abort/ping 30s, set_model/set_thinking/
     get_models/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`).
   - Daemon-owned rpc sessions: daemon translates to pi `--mode rpc` commands / events; same result shape.
-  - History/offline session → `409 { ok:false, error:"not_live" }` (client should `resume` first;
-    except `get_snapshot`/`get_models` may still work from history with `models: []`).
+  - **Auto-resume on interaction (P1)**: for a `history` session, commands
+    `prompt`, `set_model`, `set_thinking`, `compact`, `new_session`, `reload` first
+    transparently resume the session (spawn `pi --mode rpc --session <file>` with
+    `PI_WEB_DISABLE=1`, wait up to 15s until ready; concurrent commands share one
+    in-flight resume) and then execute on the new daemon-owned session; the HTTP
+    response is the command result (`spawn_failed`/`timeout` on failure). The client
+    does not call `/resume` explicitly.
+    `get_snapshot` / `get_models` on history still serve read-only without resuming
+    (`models: []`); `get_commands` on history → `{ commands: [] }`; `abort` / `ping`
+    / `ui_prompt_result` on history → `{ ok:false, error:"not_live" }` (ping may
+    return ok with pong). Other endpoints unchanged.
+  - Live (`owner:"cli"`) sessions: daemon forwards as an extension command (own id) and maps the
+    extension `result` to the HTTP response (timeout: prompt/abort/ping 30s, set_model/set_thinking/
+    get_models/get_commands/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`).
+  - Daemon-owned rpc sessions: daemon translates to pi `--mode rpc` commands / events; same result shape.
+- `POST /api/sessions/:id/prewarm` (P1): for a `history` session, start the same
+  auto-resume in the background (single-flight, idempotent) and return immediately:
+  `202 { ok:true, starting:true }`. Live/daemon session → `200 { ok:true, starting:false }`.
+  Unknown session → 404. Failures are logged; the next command retries/resumes.
+  Used by the UI when the composer gets focus/input so a later send is instant.
+- `GET /api/sessions/:id/commands` → `{ commands: [{ name, description?, source }] }`:
+  live extension → `get_commands`; daemon rpc → RPC `get_commands`; history → `[]`.
 - `GET /api/sessions/:id/models` → `{ models: [{provider, id}] }` (shorthand: `get_models`).
+- **Idle auto-stop (P1)**: a daemon-owned session that is `idle`, has no command in
+  flight and no SSE subscribers for `PI_WEB_IDLE_TIMEOUT_MS` (default 600000 ms,
+  `0` disables) is stopped automatically (child stdin EOF → SIGTERM → SIGKILL) and
+  returns to `history`. Timers are reset by commands, events and SSE subscribe/unsubscribe.
 
 ### Events on the wire (daemon → browser) — same as extension events
 

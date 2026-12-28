@@ -20,6 +20,7 @@ import type {
   SessionSnapshot,
   SessionSummary,
   ThinkingLevel,
+  UiCommand,
   UiPromptOutcome,
 } from "./types.ts";
 
@@ -45,7 +46,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 const ERROR_HINTS: Record<string, string> = {
   invalid_password: "Invalid password",
   unauthorized: "Session expired — please sign in again",
-  not_live: "Session is not live — resume it in the web first",
+  not_live: "Session is not live",
   already_live: "Session is already live",
   not_daemon_owned: "Session is not owned by the daemon",
   not_found: "Not found",
@@ -55,6 +56,7 @@ const ERROR_HINTS: Record<string, string> = {
   unknown_command: "Command not supported by this session",
   no_auth: "Model has no credentials available",
   list_models_failed: "Could not list models",
+  spawn_failed: "Could not wake the session (spawn failed)",
   compact_failed: "Compaction failed",
   session_mismatch: "Session changed on the pi side — refresh",
 };
@@ -186,6 +188,15 @@ export async function stopSession(id: string): Promise<void> {
   await request(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: "POST" });
 }
 
+/**
+ * Start the daemon's transparent auto-resume in the background for a history
+ * session (single-flight, idempotent). Live/daemon sessions answer 200 with
+ * `starting: false`. Best-effort: callers swallow errors.
+ */
+export async function prewarmSession(id: string): Promise<void> {
+  await request(`/api/sessions/${encodeURIComponent(id)}/prewarm`, { method: "POST" });
+}
+
 // ---------------------------------------------------------------------------
 // Session commands (POST /api/sessions/:id/command)
 // ---------------------------------------------------------------------------
@@ -232,6 +243,25 @@ export function setSessionThinking(sessionId: string, level: ThinkingLevel | str
 
 export function submitUiPromptResult(sessionId: string, requestId: string, outcome: UiPromptOutcome): Promise<CommandResponse> {
   return sendCommand(sessionId, { command: "ui_prompt_result", requestId, outcome });
+}
+
+/** `GET /api/sessions/:id/commands` -> the session's slash commands (history -> []). */
+export async function getSessionCommands(sessionId: string): Promise<UiCommand[]> {
+  const payload = await request<{ commands?: unknown }>(`/api/sessions/${encodeURIComponent(sessionId)}/commands`);
+  if (!isRecord(payload) || !Array.isArray(payload.commands)) return [];
+  const commands: UiCommand[] = [];
+  for (const entry of payload.commands) {
+    if (!isRecord(entry) || typeof entry.name !== "string") continue;
+    const name = entry.name.trim().replace(/^\/+/, "");
+    if (!name) continue;
+    const command: UiCommand = {
+      name,
+      source: typeof entry.source === "string" && entry.source ? entry.source : "extension",
+    };
+    if (typeof entry.description === "string" && entry.description) command.description = entry.description;
+    commands.push(command);
+  }
+  return commands;
 }
 
 export async function getSessionModels(sessionId: string): Promise<ModelRef[]> {

@@ -14,15 +14,24 @@ import {
 	isDeliverAs,
 	isRecord,
 	isThinkingLevel,
+	isWidgetPlacement,
+	normalizeNoticeLevel,
 	NEW_SESSION_INTERNAL_COMMAND,
 	RELOAD_INTERNAL_COMMAND,
+	type CommandInfo,
 	type ContextUsageInfo,
 	type DeltaKind,
+	type EditorTextMode,
+	type EditorTextMessage,
+	type FooterMessage,
 	type HandoffPayload,
+	type HeaderMessage,
 	type HelloMessage,
 	type MessageDeltaMessage,
 	type MessageEndMessage,
 	type ModelRef,
+	type NoticeLevel,
+	type NoticeMessage,
 	type PromptImage,
 	type ResultMessage,
 	type SendUserMessageOptions,
@@ -31,12 +40,17 @@ import {
 	type SnapshotMessage,
 	type SnapshotReason,
 	type StateMessage,
+	type StatusMessage,
 	type ThinkingLevel,
 	type ToolEndMessage,
 	type ToolStartMessage,
 	type ToolUpdateMessage,
 	type UiPromptOutcome,
+	type UiSurfaces,
 	type UserContentBlock,
+	type WidgetMessage,
+	type WidgetPlacement,
+	type WindowTitleMessage,
 } from "./protocol.ts";
 
 /** Max chars of a serialized `tool_update.partial` before truncation. */
@@ -78,6 +92,10 @@ export interface BridgeHost {
 	setThinkingLevel(level: ThinkingLevel): void;
 	/** Models available in the running pi session. */
 	listModels(): ModelRef[];
+	/** Slash commands available via `prompt` (`pi.getCommands()`). */
+	listCommands(): CommandInfo[];
+	/** Current mirrored `ctx.ui` surfaces; null/undefined when the surface bridge is not installed. */
+	getUiSurfaces?(): UiSurfaces | null;
 	/** Resolves when compaction completes, rejects on failure. */
 	compact(customInstructions?: string): Promise<void>;
 	/** Resolves a pending bridged dialog; false when no such pending prompt exists. */
@@ -209,6 +227,8 @@ export class SessionBridge {
 				title: meta.title,
 				sessionFile: meta.sessionFile,
 			};
+			const ui = this.uiSurfaces();
+			if (ui) message.ui = ui;
 			this.send(message);
 		} catch (error) {
 			this.logger?.error?.("failed to emit snapshot", formatError(error));
@@ -295,6 +315,83 @@ export class SessionBridge {
 			toolName,
 			isError: isError === true,
 			...(duration !== undefined ? { durationMs: duration } : {}),
+		};
+		this.send(frame);
+	}
+
+	// --- UI surface events (payloads are bounded by the surface tracker) ---
+
+	emitNotice(level: NoticeLevel, message: string): void {
+		if (!this.active) return;
+		const frame: NoticeMessage = {
+			type: "notice",
+			sessionId: this.sessionId,
+			level: normalizeNoticeLevel(level),
+			message: typeof message === "string" ? message : String(message ?? ""),
+		};
+		this.send(frame);
+	}
+
+	emitStatus(key: string, text: string | null): void {
+		if (!this.active) return;
+		const frame: StatusMessage = {
+			type: "status",
+			sessionId: this.sessionId,
+			key,
+			text: typeof text === "string" ? text : null,
+		};
+		this.send(frame);
+	}
+
+	emitWidget(key: string, placement: WidgetPlacement, lines: string[] | null): void {
+		if (!this.active) return;
+		const frame: WidgetMessage = {
+			type: "widget",
+			sessionId: this.sessionId,
+			key,
+			placement: isWidgetPlacement(placement) ? placement : "aboveEditor",
+			lines: Array.isArray(lines) ? lines.map((line) => (typeof line === "string" ? line : String(line ?? ""))) : null,
+		};
+		this.send(frame);
+	}
+
+	emitHeader(lines: string[] | null): void {
+		if (!this.active) return;
+		const frame: HeaderMessage = {
+			type: "header",
+			sessionId: this.sessionId,
+			lines: Array.isArray(lines) ? lines.map((line) => (typeof line === "string" ? line : String(line ?? ""))) : null,
+		};
+		this.send(frame);
+	}
+
+	emitFooter(lines: string[] | null): void {
+		if (!this.active) return;
+		const frame: FooterMessage = {
+			type: "footer",
+			sessionId: this.sessionId,
+			lines: Array.isArray(lines) ? lines.map((line) => (typeof line === "string" ? line : String(line ?? ""))) : null,
+		};
+		this.send(frame);
+	}
+
+	emitWindowTitle(title: string | null): void {
+		if (!this.active) return;
+		const frame: WindowTitleMessage = {
+			type: "window_title",
+			sessionId: this.sessionId,
+			title: typeof title === "string" ? title : null,
+		};
+		this.send(frame);
+	}
+
+	emitEditorText(text: string, mode: EditorTextMode): void {
+		if (!this.active) return;
+		const frame: EditorTextMessage = {
+			type: "editor_text",
+			sessionId: this.sessionId,
+			text: typeof text === "string" ? text : String(text ?? ""),
+			mode: mode === "append" ? "append" : "set",
 		};
 		this.send(frame);
 	}
@@ -418,6 +515,19 @@ export class SessionBridge {
 				}
 				const list = Array.isArray(models) ? models : [];
 				this.reply(generation, id, command, { ok: true, data: { models: list } });
+				return;
+			}
+			case "get_commands": {
+				let commands: CommandInfo[];
+				try {
+					commands = this.host.listCommands();
+				} catch (error) {
+					this.logger?.warn?.("list commands failed", formatError(error));
+					this.reply(generation, id, command, { ok: false, error: "list_commands_failed" });
+					return;
+				}
+				const list = Array.isArray(commands) ? commands : [];
+				this.reply(generation, id, command, { ok: true, data: { commands: list } });
 				return;
 			}
 			case "new_session": {
@@ -632,6 +742,16 @@ export class SessionBridge {
 		} catch (error) {
 			this.logger?.warn?.("failed to read session state", formatError(error));
 			return true;
+		}
+	}
+
+	private uiSurfaces(): UiSurfaces | null {
+		if (typeof this.host.getUiSurfaces !== "function") return null;
+		try {
+			return this.host.getUiSurfaces() ?? null;
+		} catch (error) {
+			this.logger?.warn?.("failed to read ui surfaces", formatError(error));
+			return null;
 		}
 	}
 
