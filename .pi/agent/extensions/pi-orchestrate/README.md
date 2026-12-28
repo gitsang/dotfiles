@@ -11,7 +11,10 @@
 
 - **不持久化**：每个会话都从 `off` 开始，必须手动 `/orchestrate on` 或 `/orchestrate swarm`。
 - 只有**提示词注入**，不摘工具、不拦 `tool_call`（除了下面 worktree 路径改写那一层）。
-- 状态栏常驻：`⚙ orchestrate:on` / `⚙ orchestrate:swarm`，`off` 时不显示。
+- 状态栏常驻：向 pi 发布 `orchestrate` 状态的原始值 `orchestrate:on` / `orchestrate:swarm`（`off` 时不发布）。
+  `pi-status` / `pi-statusline` 里有一个 `ext-status` 模块（key `orchestrate`）把它渲染成 `⚙ on`（黄）/ `⚙ swarm`（洋红）
+  显示在 footer 第二行右侧（`branch` 右边，priority 90），见 `../pi-status/config.json` 的 `render.modules.orchestrate`；
+  改配置后 `/pi-status reload` 或 `/reload`。
 
 ## 注入方式
 

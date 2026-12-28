@@ -46,6 +46,7 @@ import {
 	type LineConfig,
 	type RenderOptions,
 } from "../pi-status/render.ts";
+import { clearFooterDataProvider, setFooterDataProvider } from "../pi-status/footer-bridge.ts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -129,6 +130,10 @@ function setupFooter(ctx: ExtensionContext): void {
 			tui.requestRender?.();
 		};
 		requestRender = wantRender;
+		// Publish this footer's data provider so pi-panel's card publisher (same process,
+		// no footerData of its own) renders branch + `ext-status` modules too.
+		const bridge = footerData ?? null;
+		setFooterDataProvider(bridge);
 		const unsubBranch = footerData?.onBranchChange?.(wantRender) ?? (() => {});
 		const unsubInvalid = subscribeRenderInvalidation(wantRender);
 		const opts: RenderOptions | undefined = shellLines ? { lines: shellLines } : undefined;
@@ -141,6 +146,7 @@ function setupFooter(ctx: ExtensionContext): void {
 					unsubInvalid();
 				} catch { /* ignore */ }
 				if (requestRender === wantRender) requestRender = undefined;
+				clearFooterDataProvider(bridge);
 			},
 			invalidate() {},
 			render(width: number): string[] {
@@ -235,6 +241,7 @@ export default function (pi: ExtensionAPI): void {
 			} else {
 				ctx.ui.setFooter(undefined);
 				requestRender = undefined;
+				setFooterDataProvider(null);
 				ctx.ui.notify("statusline disabled (default footer restored)", "info");
 			}
 		},

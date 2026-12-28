@@ -31,7 +31,8 @@
         ],
         "sepLeft": " ",
         "right": [
-          "branch"
+          "branch",
+          "orchestrate"
         ],
         "sepRight": " "
       },
@@ -133,6 +134,23 @@
           "default": "fgDark"
         },
         "priority": 35
+      },
+      "orchestrate": {
+        "source": "ext-status",
+        "key": "orchestrate",
+        "glyph": "⚙",
+        "valueMap": {
+          "orchestrate:on": "on",
+          "orchestrate:swarm": "swarm"
+        },
+        "color": {
+          "map": {
+            "orchestrate:on": "yellow",
+            "orchestrate:swarm": "magenta"
+          },
+          "default": "fgDark"
+        },
+        "priority": 90
       },
       "tokIn": {
         "source": "usage.input",

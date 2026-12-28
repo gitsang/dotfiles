@@ -43,6 +43,8 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 `FooterDataLike` is `{ getGitBranch?(): string | null; getExtensionStatuses?(): Map<string, string> | undefined }` — the footer data object the surface receives; `undefined` is fine and simply leaves `footer.branch` / `ext-status` empty.
 
+Only the footer factory (`ctx.ui.setFooter()`) gets that object from pi. `footer-bridge.ts` carries it to in-process surfaces that have none — `pi-statusline` publishes it with `setFooterDataProvider()` (`clearFooterDataProvider()` on dispose / toggle-off) and `pi-panel`'s card publisher passes `footerDataShim()` to `renderLines()`, so the sidebar card shows `footer.branch` and the `ext-status` modules too. The slot is a `Symbol.for("pi-status.footer-bridge.v1")` on `globalThis` for the reason described under "Shared kernel state" below.
+
 Exported types: `ColorSpec`, `FocusConfig`, `LineConfig`, `ModuleConfig`, `RawRenderConfig`, `RenderConfig` (re-exported from `config-render.ts`), `RenderOptions`, `RenderState`, `RenderFocus`, `FooterDataLike`, `TaskTiming`; plus the loader re-exports `loadRenderConfig`, `resetRenderConfigCache` and the constant `MAX_PLAUSIBLE_TPS`.
 
 ### Shared kernel state

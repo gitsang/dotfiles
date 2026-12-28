@@ -236,21 +236,16 @@ export default function orchestrate(pi: ExtensionAPI) {
 		if (ctx.hasUI) ctx.ui.notify(msg, level);
 	};
 
+	/* Footer status value: plain text, no colour codes — pi-status/pi-statusline style it
+	 * themselves through the `orchestrate` ext-status module (render.ts reads
+	 * footerData.getExtensionStatuses().get("orchestrate")). */
 	const publishStatus = (ctx: ExtensionContext) => {
 		try {
 			if (!cfg().statusBar || mode === "off") {
 				ctx.ui.setStatus(STATUS_KEY, undefined);
 				return;
 			}
-			const text = mode === "swarm" ? "⚙ orchestrate:swarm" : "⚙ orchestrate:on";
-			const color = mode === "swarm" ? "accent" : "warning";
-			let rendered = text;
-			try {
-				if (ctx.ui.theme?.fg) rendered = ctx.ui.theme.fg(color, text);
-			} catch {
-				// plain text is fine
-			}
-			ctx.ui.setStatus(STATUS_KEY, rendered);
+			ctx.ui.setStatus(STATUS_KEY, `orchestrate:${mode}`);
 		} catch {
 			// status is best-effort (print/json modes have no footer)
 		}
