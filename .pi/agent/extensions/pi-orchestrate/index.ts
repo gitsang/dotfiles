@@ -56,7 +56,6 @@ interface Config extends PromptOptions {
 const DEFAULT_CONFIG: Config = {
 	worktreeRestrain: true,
 	statusBar: true,
-	allowTrivialSelfWork: true,
 	swarm: { inFlight: 6, inFlightMax: 8, totalMax: 24 },
 };
 
@@ -98,10 +97,6 @@ function loadConfig(): LoadResult {
 	if (raw.statusBar !== undefined) {
 		if (typeof raw.statusBar === "boolean") config.statusBar = raw.statusBar;
 		else warn("statusBar must be a boolean — keeping default");
-	}
-	if (raw.allowTrivialSelfWork !== undefined) {
-		if (typeof raw.allowTrivialSelfWork === "boolean") config.allowTrivialSelfWork = raw.allowTrivialSelfWork;
-		else warn("allowTrivialSelfWork must be a boolean — keeping default");
 	}
 	if (raw.swarm !== undefined) {
 		if (raw.swarm && typeof raw.swarm === "object" && !Array.isArray(raw.swarm)) {
@@ -282,10 +277,7 @@ export default function orchestrate(pi: ExtensionAPI) {
 		const sections = spo.sections;
 		if (!sections) return;
 		if (mode !== "off" && !isSubagentSession(ctx)) {
-			sections.orchestrate = buildOrchestrateSection(mode, {
-				allowTrivialSelfWork: cfg().allowTrivialSelfWork,
-				swarm: cfg().swarm,
-			});
+			sections.orchestrate = buildOrchestrateSection(mode, { swarm: cfg().swarm });
 		} else if ("orchestrate" in sections) {
 			delete sections.orchestrate;
 		}
@@ -373,10 +365,10 @@ export default function orchestrate(pi: ExtensionAPI) {
 	const statusText = (): string => {
 		const lines: string[] = [];
 		lines.push(`orchestrate: ${mode}`);
-		lines.push(`  ${describeMode(mode, { allowTrivialSelfWork: cfg().allowTrivialSelfWork, swarm: cfg().swarm })}`);
+		lines.push(`  ${describeMode(mode, { swarm: cfg().swarm })}`);
 		lines.push("  (each session starts off; nothing is persisted)");
 		lines.push(
-			`  worktreeRestrain: ${cfg().worktreeRestrain ? "on" : "off"} · statusBar: ${cfg().statusBar ? "on" : "off"} · allowTrivialSelfWork: ${cfg().allowTrivialSelfWork ? "on" : "off"}`,
+			`  worktreeRestrain: ${cfg().worktreeRestrain ? "on" : "off"} · statusBar: ${cfg().statusBar ? "on" : "off"}`,
 		);
 		lines.push(`  swarm: inFlight ${cfg().swarm.inFlight} … ${cfg().swarm.inFlightMax}, totalMax ${cfg().swarm.totalMax}`);
 		if (loaded.warnings.length > 0) {
@@ -397,9 +389,7 @@ export default function orchestrate(pi: ExtensionAPI) {
 		const blurb =
 			next === "swarm"
 				? `orchestrate: swarm — in-flight ${swarm.inFlight}-${swarm.inFlightMax}, max ${swarm.totalMax} agents per task; parallel writers use isolation: "worktree"`
-				: `orchestrate: on — delegate by default; parallel writers use isolation: "worktree"${
-						cfg().allowTrivialSelfWork ? "; genuinely trivial steps may be done directly" : ""
-					}`;
+				: `orchestrate: on — delegate by default; parallel writers use isolation: "worktree"`;
 		notify(ctx, `${blurb}\nTakes effect from your next message.`);
 	};
 

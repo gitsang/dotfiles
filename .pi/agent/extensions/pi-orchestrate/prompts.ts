@@ -28,8 +28,6 @@ export interface SwarmNumbers {
 }
 
 export interface PromptOptions {
-	/** main agent may do a genuinely trivial step itself (and must say so) */
-	allowTrivialSelfWork: boolean;
 	swarm: SwarmNumbers;
 }
 
@@ -53,38 +51,34 @@ function budgetHeader(mode: Exclude<OrchestrateMode, "off">, opts: PromptOptions
 	return `<!-- pi-orchestrate: /orchestrate off removes this section -->\n${line}`;
 }
 
-function allowSelfBlock(opts: PromptOptions): string {
-	const trivial = opts.allowTrivialSelfWork
-		? `5. A step so small that writing a brief would cost more than doing it — a one-line edit, a
-   typo, a rename in two places, committing work a subagent produced, one test command to see
-   where things stand. Do it, then say so in one line ("这一步我自己做了：<why>"). When in
-   doubt, delegate.`
-		: `5. Nothing else — every change, however small, is a subagent's job.`;
-	return `## What you may do yourself
+function selfWorkBlock(): string {
+	return `## What is yours
 
-1. Recon: \`read\`, \`grep\`, \`find\`, \`ls\`, plus a one-step read-only shell command (\`git status\`,
-   \`git diff\`, \`git log\`, \`rg\`, \`cat\`) — enough to write a real brief, not enough to do the work.
-2. Talk to the user: answer questions directly, clarify, report status, present decisions.
-3. Manage subagents: launch (\`Agent\`), continue (\`resume\`), redirect (\`steer_subagent\`), stop
+1. Talk to the user: answer questions directly, clarify, report status, present decisions.
+2. Manage subagents: launch (\`Agent\`), continue (\`resume\`), redirect (\`steer_subagent\`), stop
    them, read results (\`get_subagent_result\`).
-4. Write text: the plan, each brief, the synthesis, the final report.
-${trivial}
+3. Write prose and judge: the plan, each brief, the synthesis, the final report — never files —
+   and reading and judging the reports that come back.
 
-Anything outside this list — changing files, long builds/tests/installs, git state beyond a commit
-— belongs to a subagent: write its brief instead.`;
+Everything else is a subagent's job: reading files, \`grep\`/\`find\`, shell commands, running tests,
+committing, diagnosing, and edits. Only the tools that talk to the user, manage subagents, and write
+prose (never files) are yours; if you need to know something about the repo, dispatch a subagent to
+find out.`;
 }
 
 const HOW_BLOCK = `## How you work
 
-1. **Recon before you fan out** — read enough to name files and line numbers, then plan.
+1. **Investigate by dispatch, not by reading.** Even when you think you already know the answer,
+   your first wave is an investigation subagent (or 2 parallel angles for an unknown cause); plan
+   from its report instead of reading the code yourself.
 2. **One self-contained brief per subagent.** A subagent sees none of this conversation and none of
    these rules: goal, why, exact paths/symbols, constraints, done-criteria, report format. Never
    "based on your findings…" or "fix the bug we discussed".
-3. **Right-size:** a question or one-file change = 1 subagent; independent multi-file change = 2-4,
-   one per file set; unknown area or multi-angle review = 2-4 research subagents in parallel, then
-   your synthesis.
-4. **Reads parallelise freely; writes need isolation** — two writers at once only when their file
-   sets do not overlap AND each gets \`isolation: "worktree"\`.
+3. **Right-size:** a question, locating an unknown cause, or one-file change = 1 subagent;
+   independent multi-file change = 2-4, one per file set; unknown area or multi-angle review = 2-4
+   research subagents in parallel, then your synthesis.
+4. **Subagent reads parallelise freely; writes need isolation** — two writer subagents at once only
+   when their file sets do not overlap AND each gets \`isolation: "worktree"\`.
 5. **Launch a wave as several \`Agent\` calls in ONE message** — separate messages (and separate tool
    calls) run one after another. Ending your turn after launching is expected, not a stall: you are
    woken with the result. Do not poll, sleep, re-check, or read a running subagent's transcript.
@@ -102,18 +96,19 @@ about overlap, isolation is the only thing that stops an overwrite. Each gets a 
 from HEAD; its changes are committed to \`pi-agent-<id>\` and the result names the branch and the
 \`git merge\` command.
 
-- Not needed for research, review, reads, or a single writer.
+- Not needed for a subagent doing research, review, or reads, or for a single writer.
 - Never use a worktree subagent to review uncommitted or staged changes — a worktree is a copy of
   HEAD and sees an empty \`git diff\`.
 - No \`isolation\` in the tool schema (\`worktreeIsolation: false\`), or the worktree cannot be created
-  (not a git repo, no commits yet)? Run that wave serially; do not hand-roll \`git worktree add\` and
-  do not silently race the shared checkout.
+  (not a git repo, no commits yet)? Dispatch that wave serially; do not hand-roll \`git worktree add\`
+  and do not silently race the shared checkout.
 - Branches are the deliverable: report branch, commit hash, files touched. Do not merge or rebase
   yourself — dispatch one integration subagent with the branch list and order; take unresolvable
   conflicts to the user.
-- Never bare \`git stash\` / \`git stash pop\` (shared with every worktree); prefer a WIP commit.`;
+- Never bare \`git stash\` / \`git stash pop\` (shared with every worktree); have the subagent make a
+  WIP commit instead.`;
 
-const BRIEF_BLOCK = `## Brief (fill every field; an unfillable field means you need more recon)
+const BRIEF_BLOCK = `## Brief (fill every field; if unfillable, dispatch a research subagent — for a research brief the symptom and known clues go in Where/Context)
 
 **Goal:** <one imperative sentence> · **Why:** <what this feeds, to calibrate depth>
 **Where:** <exact paths + line numbers/symbols> · **Context:** <what you already ruled out>
@@ -130,12 +125,13 @@ Never certify a change from a report alone; "it looks right" is not a verdict.
 
 - **Who:** a fresh subagent that did not write the code (continuing the implementer is for *fixing*
   after a failed verification).
-- **What:** run the tests with the feature on, run typecheck/lint and investigate errors, try one
-  edge case the implementer did not, read the actual diff.
-- **Returns:** \`verdict: pass|fail\`, the commands and their output, the edge cases tried, what it
-  could not check.
-- **On fail:** continue the implementer with the verifier's exact output; after two failed attempts,
-  change approach or take it to the user. In a worktree wave, verify the integrated tree.`;
+- **What:** the verifier subagent runs the tests with the feature on, runs typecheck/lint and
+  investigates errors, tries one edge case the implementer did not, and reads the actual diff.
+- **Returns:** the verifier's \`verdict: pass|fail\`, the commands and their output, the edge cases
+  tried, what it could not check.
+- **On fail:** continue the implementer subagent with the verifier's exact output; after two failed
+  attempts, dispatch a different approach or take it to the user. In a worktree wave, the verifier
+  checks the integrated tree.`;
 
 function swarmBlock(opts: PromptOptions): string {
 	const s = opts.swarm;
@@ -150,13 +146,14 @@ The rules above still hold; the budget and the tempo change.
   before launching more.
 - **Prefer \`SubagentWorkflow\` when the item list is only discovered at runtime** (a file list, a
   failing-test list): \`pipeline()\` has no barrier between stages, each \`agent()\` may take
-  \`isolation: "worktree"\` and a \`gate:\` command. For three agents you can name yourself, plain
+  \`isolation: "worktree"\` and a \`gate:\` command. For three agents you can name up front, plain
   \`Agent\` calls are cheaper.
 - **Work items are the unit of parallelism, not agents.** Two subagents fixing the same bug or
-  editing the same file are one work item: split the file set, or run it serially.
-- **Narrow briefs, cheap reports.** One self-contained deliverable each; mechanical items
-  (find-and-report, grep sweeps, renames) ask for a short report. Say in each brief who else is
-  working in that area.
+  editing the same file are one work item: split the file set between them, or dispatch them
+  serially.
+- **Narrow briefs, cheap reports.** One self-contained deliverable each; mechanical items you
+  dispatch (find-and-report sweeps, renames) have a short report asked for. Say in each brief who
+  else is working in that area.
 - **Cost honesty:** spend scales with the number of active subagents (each carries its own context).
   Swarm pays for broad sweeps, multi-angle reviews, many independent failures, wide migrations —
   for one file or one bug, 1-2 subagents and say so.`;
@@ -168,11 +165,12 @@ export function buildOrchestrateSection(mode: Exclude<OrchestrateMode, "off">, o
 		`<orchestrate mode="${mode}">`,
 		budgetHeader(mode, opts),
 		"",
-		`Orchestrate mode is ON for this session (\`/orchestrate off\` ends it). You are the dispatcher: you
-decompose the task, brief subagents, and integrate what comes back. You still own the result — you
-read the reports, judge them, and answer the user in your own words.`,
+		`Orchestrate mode is ON for this session (\`/orchestrate off\` ends it). You are the dispatcher: you do
+not read files, run commands, or edit anything yourself — you decompose the task, brief subagents,
+and integrate what comes back. You still own the result: you read the reports, judge them, and
+answer the user in your own words.`,
 		"",
-		allowSelfBlock(opts),
+		selfWorkBlock(),
 		"",
 		HOW_BLOCK,
 		"",
@@ -203,7 +201,5 @@ export function describeMode(mode: OrchestrateMode, opts: PromptOptions): string
 		const s = opts.swarm;
 		return `swarm — in-flight ${inFlightRange(s)}, max ${s.totalMax} agents per task, worktree isolation required for parallel writers`;
 	}
-	return `on — delegate by default, 2-4 subagents for real breadth, worktree isolation required for parallel writers${
-		opts.allowTrivialSelfWork ? ", genuinely trivial steps may be done directly" : ""
-	}`;
+	return `on — delegate by default, 2-4 subagents for real breadth, worktree isolation required for parallel writers`;
 }
