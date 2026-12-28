@@ -176,12 +176,16 @@ export async function runDaemonViewer(ctx: DaemonViewerContext): Promise<number>
 		const selfPaneId = ctx.selfPaneId ?? ctx.env.TMUX_PANE;
 		const sidebarFocused =
 			activePane !== undefined && selfPaneId !== undefined && activePane === selfPaneId;
-		const focusAgentId =
-			activePane === undefined || sidebarFocused
-				? undefined
-				: frame.agents.find(
-						(agent) => agent.paneId !== undefined && agent.paneId === activePane,
-					)?.agentId;
+		// Several agents can share one tmux pane (e.g. two pi processes that
+		// lived in the same pane), so focus every agent whose pane matches.
+		const focusAgentIds = new Set<string>();
+		if (activePane !== undefined && !sidebarFocused) {
+			for (const agent of frame.agents) {
+				if (agent.paneId !== undefined && agent.paneId === activePane) {
+					focusAgentIds.add(agent.agentId);
+				}
+			}
+		}
 		const lines: string[] = [];
 		const end = Math.min(total, scrollOffset + count);
 		for (let index = scrollOffset; index < end; index += 1) {
@@ -191,7 +195,7 @@ export async function runDaemonViewer(ctx: DaemonViewerContext): Promise<number>
 			const line =
 				ctx.color &&
 				row.focused !== undefined &&
-				((row.agentId !== undefined && row.agentId === focusAgentId) || upperRowFocused)
+				((row.agentId !== undefined && focusAgentIds.has(row.agentId)) || upperRowFocused)
 					? row.focused
 					: row.text;
 			lines.push(line);

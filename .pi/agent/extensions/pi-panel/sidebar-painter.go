@@ -679,20 +679,25 @@ func (p *painter) clampScroll() {
 	}
 }
 
-func (p *painter) focusAgentID() string {
+// focusAgentIDs returns the ids of every agent whose tmux pane is the active
+// pane of this painter's window. Several agents can share one pane (e.g. two pi
+// processes that lived in the same pane), so all of them are focused. When the
+// sidebar pane itself has focus, no agent card is focused (header only).
+func (p *painter) focusAgentIDs() map[string]bool {
 	if p.frame == nil || p.opts.window == "" {
-		return ""
+		return nil
 	}
 	active := p.frame.ActivePaneByWindow[p.opts.window]
-	if active == "" {
-		return ""
+	if active == "" || p.sidebarFocused() {
+		return nil
 	}
+	ids := make(map[string]bool)
 	for _, agent := range p.frame.Agents {
 		if agent.PaneID != "" && agent.PaneID == active {
-			return agent.AgentID
+			ids[agent.AgentID] = true
 		}
 	}
-	return ""
+	return ids
 }
 
 // sidebarFocused reports whether this painter's own pane is the active pane of
@@ -724,7 +729,7 @@ func (p *painter) visibleLines() []string {
 	if count < 0 {
 		count = 0
 	}
-	focusID := p.focusAgentID()
+	focusIDs := p.focusAgentIDs()
 	sidebarFocused := p.sidebarFocused()
 	lines := make([]string, 0, count)
 	for i := scroll; i < scroll+count; i++ {
@@ -732,7 +737,7 @@ func (p *painter) visibleLines() []string {
 		text := row.Text
 		if row.Focused != "" {
 			if row.AgentID != "" {
-				if focusID != "" && row.AgentID == focusID {
+				if focusIDs[row.AgentID] {
 					text = row.Focused
 				}
 			} else if sidebarFocused {

@@ -445,6 +445,50 @@ test("viewer paints the focused variant for the focused agent's rows only", { ti
 	}
 });
 
+test("viewer focuses every agent that shares the active pane", { timeout: 10000 }, async () => {
+	const daemon = await startDaemon();
+	let h: ViewerHarness | null = null;
+	try {
+		h = startViewer({ socketPath: daemon.path, rows: 5, width: 40 });
+		await waitFor(() => daemon.hellos.length === 1);
+		const rows: SidebarLogicalRow[] = [
+			{ text: "Header" },
+			{ text: "plainA1", focused: "focA1", agentId: "agA" },
+			{ text: "plainB1", focused: "focB1", agentId: "agB" },
+			{ text: "plainC1", focused: "focC1", agentId: "agC" },
+		];
+		const agents: SidebarAgentRef[] = [
+			{ agentId: "agA", paneId: "%5", windowId: "@1" },
+			{ agentId: "agB", paneId: "%5", windowId: "@1" },
+			{ agentId: "agC", paneId: "%6", windowId: "@1" },
+		];
+		// agA and agB share pane %5: both cards focus when %5 is active.
+		daemon.send(frameOf({ rows, agents, activePaneByWindow: { "@1": "%5" } }));
+		await waitFor(() => h!.out.text().includes("focB1"), 2000, "shared-pane focused paint");
+		const first = h.out.text();
+		assert.ok(first.includes("\x1b[2;1HfocA1\x1b[0m\x1b[K"));
+		assert.ok(first.includes("\x1b[3;1HfocB1\x1b[0m\x1b[K"));
+		assert.ok(first.includes("\x1b[4;1HplainC1\x1b[0m\x1b[K"));
+		assert.equal(first.includes("plainA1"), false);
+		assert.equal(first.includes("plainB1"), false);
+		assert.equal(first.includes("focC1"), false);
+		// Active pane moves to agC's pane: only agC focuses, both shared-pane cards go plain.
+		const beforeSecond = h.out.text().length;
+		daemon.send(frameOf({ seq: 2, rows, agents, activePaneByWindow: { "@1": "%6" } }));
+		await waitFor(() => h!.out.text().slice(beforeSecond).includes("focC1"));
+		const second = h.out.text().slice(beforeSecond);
+		assert.ok(second.includes("\x1b[2;1HplainA1\x1b[0m\x1b[K"));
+		assert.ok(second.includes("\x1b[3;1HplainB1\x1b[0m\x1b[K"));
+		assert.ok(second.includes("\x1b[4;1HfocC1\x1b[0m\x1b[K"));
+		assert.equal(second.includes("focA1"), false);
+		assert.equal(second.includes("focB1"), false);
+		assert.equal(await stopViewer(h), 0);
+	} finally {
+		if (h !== null) await stopViewer(h).catch(() => 0);
+		await daemon.close();
+	}
+});
+
 test("viewer highlights the header row when the sidebar pane itself is focused", { timeout: 10000 }, async () => {
 	const daemon = await startDaemon();
 	let h: ViewerHarness | null = null;
@@ -455,22 +499,30 @@ test("viewer highlights the header row when the sidebar pane itself is focused",
 			{ text: "Pi agents · 1", focused: "HEADER-FOCUSED" },
 			{ text: "" },
 			{ text: "plain-card", focused: "foc-card", agentId: "agA" },
+			{ text: "plain-card2", focused: "foc-card2", agentId: "agB" },
 		];
-		const agents: SidebarAgentRef[] = [{ agentId: "agA", paneId: "%5", windowId: "@1" }];
-		// active pane is the viewer's own pane (%2): header focused, card plain
+		// agA and agB share pane %5; the viewer's own pane is %2.
+		const agents: SidebarAgentRef[] = [
+			{ agentId: "agA", paneId: "%5", windowId: "@1" },
+			{ agentId: "agB", paneId: "%5", windowId: "@1" },
+		];
+		// active pane is the viewer's own pane (%2): header focused, cards plain
 		daemon.send(frameOf({ rows, agents, activePaneByWindow: { "@1": "%2" } }));
 		await waitFor(() => h!.out.text().includes("HEADER-FOCUSED"), 2000, "header focus paint");
 		const first = h.out.text();
 		assert.ok(first.includes("\x1b[1;1HHEADER-FOCUSED\x1b[0m\x1b[K"));
 		assert.ok(first.includes("\x1b[3;1Hplain-card\x1b[0m\x1b[K"));
+		assert.ok(first.includes("\x1b[4;1Hplain-card2\x1b[0m\x1b[K"));
 		assert.equal(first.includes("foc-card"), false);
-		// active pane moves to the agent: header plain, card focused
+		assert.equal(first.includes("foc-card2"), false);
+		// active pane moves to the shared agent pane: header plain, both cards focused
 		const beforeSecond = h.out.text().length;
 		daemon.send(frameOf({ seq: 2, rows, agents, activePaneByWindow: { "@1": "%5" } }));
-		await waitFor(() => h!.out.text().slice(beforeSecond).includes("foc-card"));
+		await waitFor(() => h!.out.text().slice(beforeSecond).includes("foc-card2"));
 		const second = h.out.text().slice(beforeSecond);
 		assert.ok(second.includes("\x1b[1;1HPi agents · 1\x1b[0m\x1b[K"));
 		assert.ok(second.includes("\x1b[3;1Hfoc-card\x1b[0m\x1b[K"));
+		assert.ok(second.includes("\x1b[4;1Hfoc-card2\x1b[0m\x1b[K"));
 		assert.equal(await stopViewer(h), 0);
 	} finally {
 		if (h !== null) await stopViewer(h).catch(() => 0);

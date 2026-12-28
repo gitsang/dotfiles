@@ -1566,6 +1566,20 @@ test("several agents in the same window: only the hostPaneId one is focused", ()
 	assert.equal(focusedCards(rightFocused), 1);
 });
 
+test("agents sharing one tmux pane are all focused when that pane is active", () => {
+	const sharedA = makeRecord({ pid: 1, sessionId: "shared-a", tmux: TMUX, cwd: "/work/proj", card: makeCard(["shared-a-line"]) });
+	const sharedB = makeRecord({ pid: 2, sessionId: "shared-b", tmux: TMUX, cwd: "/work/proj", card: makeCard(["shared-b-line"]) });
+	const other = makeRecord({ pid: 3, sessionId: "other-pane", tmux: TMUX_P9, cwd: "/work/proj", card: makeCard(["other-line"]) });
+	const result = renderSidebarLines([sharedA, sharedB, other], { now: NOW, width: 44, color: true, hostPaneId: "%5" });
+	const rows = (needle: string): string[] => result.lines.filter((line) => stripAnsi(line).includes(needle));
+	assert.ok(rows("shared-a-line").every((line) => line.startsWith(BG)));
+	assert.ok(rows("shared-b-line").every((line) => line.startsWith(BG)));
+	assert.ok(rows("other-line").every((line) => !line.includes(BG)));
+	// both cards sharing the active pane carry the focus background and frame accent
+	const focusedCards = result.lines.filter((line) => line.startsWith(BG) && stripAnsi(line).startsWith("╭")).length;
+	assert.equal(focusedCards, 2);
+});
+
 test("omitted hostPaneId, non-matching pane, and tmux-less records are never focused", () => {
 	const tmuxRecord = focusFixture();
 	const noHost = renderSidebarLines([tmuxRecord], { now: NOW, color: true });
