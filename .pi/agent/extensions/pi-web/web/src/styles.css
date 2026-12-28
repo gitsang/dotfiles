@@ -1088,6 +1088,10 @@ a {
   padding: 2px 0;
 }
 
+.working-indicator.compaction-indicator {
+  color: var(--accent);
+}
+
 /* Messages */
 .msg {
   display: flex;

@@ -46,6 +46,7 @@ function baseMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
 		model: { provider: "anthropic", id: "claude-sonnet" },
 		thinkingLevel: "high",
 		state: "idle",
+		compaction: null,
 		contextUsage: { tokens: 1200, window: 200000, percent: 0.6 },
 		...overrides,
 	};
@@ -177,6 +178,7 @@ test("hello + snapshot + state on connect, handoff only on first hello", () => {
 		model: { provider: "anthropic", id: "claude-sonnet" },
 		thinkingLevel: "high",
 		state: "idle",
+		compaction: null,
 		contextUsage: { tokens: 1200, window: 200000, percent: 0.6 },
 	});
 	assert.deepEqual(hello.handoff, { previousSessionId: "old-session", reason: "new" });
@@ -189,6 +191,7 @@ test("hello + snapshot + state on connect, handoff only on first hello", () => {
 		entries: [{ type: "message", id: "e1" }],
 		leafId: "e1",
 		state: "idle",
+		compaction: null,
 		model: { provider: "anthropic", id: "claude-sonnet" },
 		thinkingLevel: "high",
 		contextUsage: { tokens: 1200, window: 200000, percent: 0.6 },
@@ -201,6 +204,7 @@ test("hello + snapshot + state on connect, handoff only on first hello", () => {
 		type: "state",
 		sessionId: "sess-1",
 		state: "idle",
+		compaction: null,
 		model: { provider: "anthropic", id: "claude-sonnet" },
 		thinkingLevel: "high",
 		contextUsage: { tokens: 1200, window: 200000, percent: 0.6 },

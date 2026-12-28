@@ -18,6 +18,7 @@ import {
 } from "./entries.ts";
 import { isRecord, truncate } from "./format.ts";
 import type {
+  CompactionInfo,
   ConversationState,
   EventEnvelope,
   ModelRef,
@@ -29,6 +30,14 @@ import type {
 } from "./types.ts";
 
 const MAX_PARTIAL_CHARS = 4000;
+
+function normalizeCompaction(value: unknown): CompactionInfo | null {
+  if (!isRecord(value)) return null;
+  if (value.reason === "manual" || value.reason === "threshold" || value.reason === "overflow") {
+    return { reason: value.reason };
+  }
+  return null;
+}
 
 /** Build reducer state from a fresh `snapshot` SSE frame (connect / reconnect). */
 export function conversationFromSnapshot(snapshot: SessionSnapshot): ConversationState {
@@ -50,6 +59,7 @@ export function conversationFromSnapshot(snapshot: SessionSnapshot): Conversatio
     owner: snapshot.owner ?? null,
     live: snapshot.live === true,
     state: snapshot.state ?? "offline",
+    compaction: normalizeCompaction(snapshot.compaction),
     title: typeof snapshot.title === "string" ? snapshot.title : "",
     cwd: typeof snapshot.cwd === "string" ? snapshot.cwd : "",
     sessionFile: snapshot.sessionFile ?? null,
@@ -110,6 +120,7 @@ function applyDelta(state: ConversationState, event: Record<string, unknown>, se
 function applyStateEvent(state: ConversationState, event: Record<string, unknown>, seq: number): ConversationState {
   const next: ConversationState = { ...state, seq };
   if (event.state === "busy" || event.state === "idle" || event.state === "offline") next.state = event.state;
+  if ("compaction" in event) next.compaction = normalizeCompaction(event.compaction);
   if ("model" in event) next.model = (event.model as ModelRef | null) ?? null;
   if ("thinkingLevel" in event) next.thinkingLevel = typeof event.thinkingLevel === "string" ? event.thinkingLevel : null;
   if ("contextUsage" in event) next.contextUsage = (event.contextUsage as ConversationState["contextUsage"]) ?? null;
@@ -321,6 +332,7 @@ export function applySessionSummary(state: ConversationState, summary: SessionSu
   if (summaryId && state.sessionId && summaryId !== state.sessionId) return state;
   const next: ConversationState = { ...state };
   if (summary.state === "busy" || summary.state === "idle" || summary.state === "offline") next.state = summary.state;
+  if ("compaction" in summary) next.compaction = normalizeCompaction(summary.compaction);
   if (summary.source === "live" || summary.source === "daemon" || summary.source === "history") next.source = summary.source;
   if ("owner" in summary) next.owner = summary.owner ?? null;
   if (typeof summary.live === "boolean") next.live = summary.live;
@@ -332,6 +344,7 @@ export function applySessionSummary(state: ConversationState, summary: SessionSu
   if ("contextUsage" in summary) next.contextUsage = summary.contextUsage ?? null;
   if (next.state === "offline") {
     next.streaming = null;
+    next.compaction = null;
   }
   return next;
 }

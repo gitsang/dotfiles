@@ -98,8 +98,12 @@ daemon is bound to.
   entries by message id (role + timestamp + content hash), attaches
   `toolResult`s to tool cards and appends new live messages; `tool_start` /
   `tool_update` / `tool_end` drive the in-flight tool card; `state` updates
-  header fields and clears streaming on idle. `ctx.ui` events are not bridged
-  (removed surface/dialog event types are ignored).
+  header fields, `compaction` (`manual` → “Compacting context…”, otherwise
+  “Auto-compacting…”) and clears streaming on idle. While compacting, the chat
+  shows a spinner status row and the header badge reads `compacting`; the
+  snapshot's compaction entry appears as a divider when compaction finishes.
+  `ctx.ui` events are not bridged (removed surface/dialog event types are
+  ignored).
 - **Composer**: auto-resizing textarea; Enter sends, Shift+Enter newline
   (Enter while busy steers). Idle: **Send** (`prompt` without `deliverAs`).
   Busy: explicit **Steer** (`deliverAs:"steer"`), **Follow up**
@@ -214,16 +218,18 @@ The four `*.test.ts` files import only pure `.ts` modules (no JSX, no React,
 no DOM) and run directly under Node 26's native TypeScript type stripping and
 under `tsc --noEmit` (`allowImportingTsExtensions`, `erasableSyntaxOnly`).
 Coverage includes deltas, `message_end` reconciliation, tool lifecycle, seq
-filtering, state updates, `stripAnsi`, and slash-command matching/completion.
+filtering, state + compaction updates, `stripAnsi`, and slash-command
+matching/completion.
 
 ## Known limitations / notes
 
 - **Image attachments** are supported in the composer (up to 4 images, ≤5MB
   each, base64) and rendered in messages/tool results; there is no paste-into-
   composer handler or drag-and-drop yet.
-- **No session deletion / tree / fork / compact** actions in the UI (the
-  protocol's `DELETE /api/sessions/:id` is optional v1; `/tree` and `/fork` are
-  non-goals in PROTOCOL.md; `compact` has no button yet).
+- **No session deletion / tree / fork** actions in the UI (the protocol's
+  `DELETE /api/sessions/:id` is optional v1; `/tree` and `/fork` are
+  non-goals in PROTOCOL.md). `/compact [instructions]` works via the composer
+  slash command; there is no dedicated compact button.
 - **History model picker**: `get_models` on a history session returns `[]`
   (read-only, no resume), so the model menu is empty until the session has
   been woken (prompt / set_thinking / prewarm). Thinking level still changes

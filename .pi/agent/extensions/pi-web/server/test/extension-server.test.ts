@@ -113,13 +113,14 @@ test("hello, snapshot and live events are normalized and routed", async () => {
 	const h = await startHarness();
 	try {
 		const client = await connectExtensionClient(h.socketPath);
-		client.send(helloFrame("sess-a", { title: "My session", state: "busy" }));
+		client.send(helloFrame("sess-a", { title: "My session", state: "busy", compaction: { reason: "threshold" } }));
 		await waitFor(() => h.hellos.length === 1);
 		const hello = h.hellos[0].hello;
 		assert.equal(hello.proto, 1);
 		assert.equal(hello.session.sessionId, "sess-a");
 		assert.equal(hello.session.title, "My session");
 		assert.equal(hello.session.state, "busy");
+		assert.deepEqual(hello.session.compaction, { reason: "threshold" });
 		assert.deepEqual(hello.session.model, { provider: "anthropic", id: "claude-x" });
 		assert.equal(h.hellos[0].conn.sessionId, "sess-a");
 
@@ -130,6 +131,7 @@ test("hello, snapshot and live events are normalized and routed", async () => {
 			entries: [{ type: "message", id: "u1", parentId: null, timestamp: "2025-01-01T00:00:00.000Z", message: { role: "user", content: "hi" } }],
 			leafId: "u1",
 			state: "busy",
+			compaction: { reason: "manual" },
 			model: { provider: "anthropic", id: "claude-x" },
 			thinkingLevel: "high",
 			contextUsage: null,
@@ -140,10 +142,11 @@ test("hello, snapshot and live events are normalized and routed", async () => {
 		assert.equal(h.snapshots[0].snapshot.reason, "hello");
 		assert.equal(h.snapshots[0].snapshot.entries.length, 1);
 		assert.equal(h.snapshots[0].snapshot.leafId, "u1");
+		assert.deepEqual(h.snapshots[0].snapshot.compaction, { reason: "manual" });
 
 		// events: sessionId is filled from the handshake when omitted
 		client.send({ type: "message_delta", sessionId: "sess-a", messageTs: 100, contentIndex: 0, kind: "text", delta: "Hel" });
-		client.send({ type: "state", state: "idle", model: null, thinkingLevel: null, contextUsage: null, title: null, sessionFile: null });
+		client.send({ type: "state", state: "idle", compaction: { reason: "manual" }, model: null, thinkingLevel: null, contextUsage: null, title: null, sessionFile: null });
 		client.send({ type: "unknown_event_type", foo: 1 });
 		client.socket.write("this is not json\n\n");
 		client.socket.write("{\"not\":\"an object?\"}\n");
@@ -154,6 +157,7 @@ test("hello, snapshot and live events are normalized and routed", async () => {
 		assert.equal(h.events[0].event.delta, "Hel");
 		assert.equal(h.events[1].event.type, "state");
 		assert.equal(h.events[1].event.sessionId, "sess-a");
+		assert.deepEqual((h.events[1].event as any).compaction, { reason: "manual" });
 		assert.equal(h.events[2].event.type, "tool_start");
 
 		// connection close triggers onClose once with the connection

@@ -28,8 +28,10 @@ import {
 	isHandoffReason,
 	isRecord,
 	isSlashCommandSource,
+	isCompactionReason,
 	resolveSocketPath,
 	type CommandInfo,
+	type CompactionInfo,
 	type ContextUsageInfo,
 	type ModelRef,
 	type SessionState,
@@ -52,6 +54,8 @@ interface RuntimeState {
 	sessionId: string | null;
 	connection: Connection | null;
 	bridge: SessionBridge | null;
+	compaction: CompactionInfo | null;
+	forceIdle: boolean;
 	status: RuntimeConnectionState;
 	lastError: string | null;
 	footer: string | undefined;
@@ -73,8 +77,16 @@ function normalizeContextUsage(usage: unknown): ContextUsageInfo | null {
 	};
 }
 
-function readSessionMeta(pi: ExtensionAPI, ctx: ExtensionContext | null, logger: RingLogger): SessionMeta {
-	if (!ctx) return { sessionFile: null, title: null, model: null, thinkingLevel: null, state: "idle", contextUsage: null };
+function readSessionMeta(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext | null,
+	logger: RingLogger,
+	compaction: CompactionInfo | null,
+	forceIdle: boolean,
+): SessionMeta {
+	if (!ctx) {
+		return { sessionFile: null, title: null, model: null, thinkingLevel: null, state: "idle", compaction, contextUsage: null };
+	}
 	const sessionManager = ctx.sessionManager;
 
 	let sessionFile: string | null = null;
@@ -119,7 +131,7 @@ function readSessionMeta(pi: ExtensionAPI, ctx: ExtensionContext | null, logger:
 
 	let state: SessionState = "idle";
 	try {
-		state = ctx.isIdle() ? "idle" : "busy";
+		state = forceIdle ? "idle" : compaction ? "busy" : ctx.isIdle() ? "idle" : "busy";
 	} catch (error) {
 		logger.warn("failed to read idle state", formatError(error));
 	}
@@ -131,7 +143,7 @@ function readSessionMeta(pi: ExtensionAPI, ctx: ExtensionContext | null, logger:
 		logger.warn("failed to read context usage", formatError(error));
 	}
 
-	return { sessionFile, title, model, thinkingLevel, state, contextUsage };
+	return { sessionFile, title, model, thinkingLevel, state, compaction, contextUsage };
 }
 
 function readBranch(ctx: ExtensionContext | null, logger: RingLogger): unknown[] {
@@ -165,6 +177,8 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		sessionId: null,
 		connection: null,
 		bridge: null,
+		compaction: null,
+		forceIdle: false,
 		status: "not-started",
 		lastError: null,
 		footer: undefined,
@@ -232,6 +246,8 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		state.ctx = ctx;
 		state.connection = null;
 		state.bridge = null;
+		state.compaction = null;
+		state.forceIdle = false;
 		state.sessionId = null;
 		state.socketPath = null;
 		state.lastError = null;
@@ -271,7 +287,7 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 			host: hostname(),
 			pid: process.pid,
 			mode: typeof ctx.mode === "string" ? ctx.mode : "unknown",
-			getMeta: () => readSessionMeta(pi, state.ctx, logger),
+			getMeta: () => readSessionMeta(pi, state.ctx, logger, state.compaction, state.forceIdle),
 			getBranch: () => readBranch(state.ctx, logger),
 			getLeafId: () => readLeafId(state.ctx, logger),
 			sendUserMessage: (content: string | UserContentBlock[], options: SendUserMessageOptions) => {
@@ -513,16 +529,38 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		state.bridge?.emitSnapshot("tree");
 	});
 
-	pi.on("session_compact", async (_event, ctx) => {
+	pi.on("session_before_compact", async (event, ctx) => {
 		state.ctx = ctx;
+		const reason = isCompactionReason(event.reason) ? event.reason : "manual";
+		state.compaction = { reason };
+		state.forceIdle = false;
+		state.bridge?.emitState();
+	});
+
+	pi.on("session_compact", async (event, ctx) => {
+		state.ctx = ctx;
+		const reason = isCompactionReason(event.reason) ? event.reason : "manual";
+		state.compaction = null;
+		// `session_compact` fires before pi clears isCompacting; manual compaction
+		// leaves the session idle right after this hook.
+		state.forceIdle = reason === "manual";
 		state.bridge?.emitSnapshot("compact");
+		state.bridge?.emitState();
+		state.forceIdle = false;
 	});
 
 	pi.on("session_compact_failed", async (event, ctx) => {
 		state.ctx = ctx;
-		if (typeof event.error === "string" && event.error.length > 0) {
+		const reason = isCompactionReason(event.reason) ? event.reason : "manual";
+		if (typeof event.errorMessage === "string" && event.errorMessage.length > 0) {
+			logger.warn("compaction failed", event.errorMessage);
+		} else if (typeof event.error === "string" && event.error.length > 0) {
 			logger.warn("compaction failed", event.error);
 		}
+		state.compaction = null;
+		state.forceIdle = reason === "manual";
 		state.bridge?.emitSnapshot("compact");
+		state.bridge?.emitState();
+		state.forceIdle = false;
 	});
 }

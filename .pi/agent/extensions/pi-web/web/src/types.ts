@@ -27,6 +27,11 @@ export interface ContextUsage {
   percent: number | null;
 }
 
+export type CompactionReason = "manual" | "threshold" | "overflow";
+export interface CompactionInfo {
+  reason: CompactionReason;
+}
+
 // ---------------------------------------------------------------------------
 // REST shapes (WEB_PROTOCOL.md)
 // ---------------------------------------------------------------------------
@@ -48,6 +53,7 @@ export interface SessionSummary {
   source: SessionSource;
   live: boolean;
   state: SessionState;
+  compaction?: CompactionInfo | null;
   owner: SessionOwner;
   model: ModelRef | null;
   thinkingLevel: string | null;
@@ -74,6 +80,7 @@ export interface SessionSnapshot {
   id: string;
   source: SessionSource;
   state: SessionState;
+  compaction?: CompactionInfo | null;
   model: ModelRef | null;
   thinkingLevel: string | null;
   contextUsage: ContextUsage | null;
@@ -114,6 +121,7 @@ export interface StateEvent {
   type: "state";
   sessionId?: string;
   state: SessionState;
+  compaction?: CompactionInfo | null;
   model?: ModelRef | null;
   thinkingLevel?: string | null;
   contextUsage?: ContextUsage | null;
@@ -394,6 +402,7 @@ export interface ConversationState {
   owner: SessionOwner;
   live: boolean;
   state: SessionState;
+  compaction: CompactionInfo | null;
   title: string;
   cwd: string;
   sessionFile: string | null;

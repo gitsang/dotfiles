@@ -87,8 +87,8 @@ only connects.
 ## Snapshot
 
 Every `snapshot` (`reason: "hello" | "tree" | "compact" | "request"`) carries
-entries, leaf id, state, model, thinking level, context usage, title and
-session file.
+entries, leaf id, state, compaction (`{reason}` while compacting, else `null`),
+model, thinking level, context usage, title and session file.
 
 ## Commands
 
@@ -111,9 +111,10 @@ session file.
   `"unknown_command"`.
 - `prompt`, `new_session`, `reload`, `compact` ack immediately with
   `{ disposition: "dispatched_unconfirmed" }`. `compact` starts
-  `ctx.compact(...)` and does not wait for completion; completion arrives via
-  the `session_compact` / `session_compact_failed` hooks (which emit a
-  `snapshot` with `reason:"compact"`).
+  `ctx.compact(...)` and does not wait for completion. `session_before_compact`
+  emits a `state` with `state:"busy"` and `compaction:{reason}`;
+  `session_compact` / `session_compact_failed` clear it and emit a `snapshot`
+  (`reason:"compact"`) plus `state` (manual compaction returns to `idle`).
 - `set_session_name` trims and applies `pi.setSessionName(name)` then emits a
   fresh `state`.
 - `get_commands` returns `pi.getCommands()` mapped to `{ name, description?,

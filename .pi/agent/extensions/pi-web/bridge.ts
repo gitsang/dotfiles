@@ -17,6 +17,7 @@ import {
 	NEW_SESSION_INTERNAL_COMMAND,
 	RELOAD_INTERNAL_COMMAND,
 	type CommandInfo,
+	type CompactionInfo,
 	type ContextUsageInfo,
 	type DeltaKind,
 	type HandoffPayload,
@@ -50,6 +51,7 @@ export interface SessionMeta {
 	model: ModelRef | null;
 	thinkingLevel: string | null;
 	state: SessionState;
+	compaction: CompactionInfo | null;
 	contextUsage: ContextUsageInfo | null;
 }
 
@@ -59,6 +61,7 @@ export const EMPTY_SESSION_META: Readonly<SessionMeta> = {
 	model: null,
 	thinkingLevel: null,
 	state: "idle",
+	compaction: null,
 	contextUsage: null,
 };
 
@@ -205,6 +208,7 @@ export class SessionBridge {
 				entries,
 				leafId,
 				state: meta.state,
+				compaction: meta.compaction,
 				model: meta.model,
 				thinkingLevel: meta.thinkingLevel,
 				contextUsage: meta.contextUsage,
@@ -225,6 +229,7 @@ export class SessionBridge {
 				type: "state",
 				sessionId: this.sessionId,
 				state: meta.state,
+				compaction: meta.compaction,
 				model: meta.model,
 				thinkingLevel: meta.thinkingLevel,
 				contextUsage: meta.contextUsage,
@@ -613,6 +618,7 @@ export class SessionBridge {
 			model: meta.model,
 			thinkingLevel: meta.thinkingLevel,
 			state: meta.state,
+			compaction: meta.compaction,
 			contextUsage: meta.contextUsage,
 		};
 		const message: HelloMessage = {

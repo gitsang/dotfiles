@@ -89,6 +89,7 @@ function hello(sessionId: string, overrides: Partial<ExtensionHello["session"]> 
 			model: { provider: "anthropic", id: "claude-x" },
 			thinkingLevel: "high",
 			state: "idle",
+			compaction: null,
 			contextUsage: { tokens: 10, window: 100, percent: 10 },
 			...overrides,
 		},
@@ -106,6 +107,7 @@ function snapshot(sessionId: string, overrides: Record<string, unknown> = {}): a
 		],
 		leafId: "u1",
 		state: "idle",
+		compaction: null,
 		model: { provider: "anthropic", id: "claude-x" },
 		thinkingLevel: "high",
 		contextUsage: { tokens: 10, window: 100, percent: 10 },
@@ -155,6 +157,7 @@ class FakeDaemonSession implements DaemonSessionLike {
 	createdAt = new Date(1_750_000_000_000).toISOString();
 	updatedAt = new Date(1_750_000_000_000).toISOString();
 	state: "idle" | "busy" = "idle";
+	compaction: { reason: "manual" | "threshold" | "overflow" } | null = null;
 	model: ModelRef | null = { provider: "fake", id: "fake-model" };
 	thinkingLevel: string | null = "medium";
 	contextUsage: ContextUsage | null = { tokens: 5, window: 100, percent: 5 };
@@ -301,6 +304,62 @@ test("merges live, daemon and history with dedup and sorting", async () => {
 	} finally {
 		ctx.cleanup();
 	}
+});
+
+test("live session: compaction state is tracked from state/snapshot and cleared on end/offline", async () => {
+	const ctx = makeRegistry();
+	const id = "sess-compact";
+	const sub = new RecordingSubscriber();
+	ctx.registry.addSubscriber(id, sub);
+	const conn = fakeConn({ sessionId: id });
+	ctx.registry.handleHello(conn as any, hello(id, { state: "busy", compaction: { reason: "manual" } }));
+	ctx.registry.handleSnapshot(conn as any, snapshot(id, { state: "busy", compaction: { reason: "manual" } }));
+	let detail = await ctx.registry.getSession(id);
+	assert.deepEqual(detail?.session.compaction, { reason: "manual" });
+	assert.deepEqual(detail?.snapshot.compaction, { reason: "manual" });
+
+	// state event clears compaction (idle after manual compaction)
+	ctx.registry.handleExtensionEvent(conn as any, {
+		type: "state",
+		sessionId: id,
+		state: "idle",
+		compaction: null,
+		model: { provider: "anthropic", id: "claude-x" },
+		thinkingLevel: "high",
+		contextUsage: null,
+		title: null,
+		sessionFile: null,
+	});
+	detail = await ctx.registry.getSession(id);
+	assert.equal(detail?.session.compaction, null);
+	assert.equal(detail?.snapshot.compaction, null);
+	assert.equal(detail?.session.state, "idle");
+	const lastEvent = sub.live().at(-1)?.data.event as Record<string, unknown>;
+	assert.equal(lastEvent.type, "state");
+	assert.equal("compaction" in lastEvent, true);
+	assert.equal(lastEvent.compaction, null);
+
+	// auto-compaction reason round-trips through snapshots too
+	ctx.registry.handleExtensionEvent(conn as any, {
+		type: "state",
+		sessionId: id,
+		state: "busy",
+		compaction: { reason: "threshold" },
+		model: null,
+		thinkingLevel: null,
+		contextUsage: null,
+		title: null,
+		sessionFile: null,
+	});
+	detail = await ctx.registry.getSession(id);
+	assert.deepEqual(detail?.snapshot.compaction, { reason: "threshold" });
+
+	// disconnect clears compaction in the offline summary event
+	ctx.registry.handleExtensionClose(conn as any);
+	const offline = sub.named("session").slice(-1)[0].data;
+	assert.equal(offline.state, "offline");
+	assert.equal(offline.compaction, null);
+	ctx.cleanup();
 });
 
 test("live session: snapshot/summary/seq/streaming/events/ui prompts", async () => {

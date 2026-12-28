@@ -19,6 +19,7 @@ import {
 	MAX_EXTENSION_FRAME_BYTES,
 	PROTO_VERSION,
 	isRecord,
+	sanitizeCompaction,
 	sanitizeContextUsage,
 	sanitizeModel,
 	type CommandResult,
@@ -39,6 +40,7 @@ export interface ExtensionHello {
 		model: { provider: string; id: string } | null;
 		thinkingLevel: string | null;
 		state: "idle" | "busy";
+		compaction: { reason: "manual" | "threshold" | "overflow" } | null;
 		contextUsage: { tokens: number | null; window: number; percent: number | null } | null;
 	};
 	handoff?: { previousSessionId: string; reason: string };
@@ -50,6 +52,7 @@ export interface ExtensionSnapshot {
 	entries: unknown[];
 	leafId: string | null;
 	state: "idle" | "busy";
+	compaction: { reason: "manual" | "threshold" | "overflow" } | null;
 	model: { provider: string; id: string } | null;
 	thinkingLevel: string | null;
 	contextUsage: { tokens: number | null; window: number; percent: number | null } | null;
@@ -276,6 +279,7 @@ function normalizeHello(raw: Record<string, unknown>): ExtensionHello | null {
 			model: sanitizeModel(session.model),
 			thinkingLevel: typeof session.thinkingLevel === "string" && session.thinkingLevel.length > 0 ? session.thinkingLevel : null,
 			state: session.state === "busy" ? "busy" : "idle",
+			compaction: sanitizeCompaction(session.compaction),
 			contextUsage: sanitizeContextUsage(session.contextUsage),
 		},
 	};
@@ -301,6 +305,7 @@ function normalizeSnapshot(raw: Record<string, unknown>): ExtensionSnapshot | nu
 		entries: Array.isArray(raw.entries) ? raw.entries : [],
 		leafId: typeof raw.leafId === "string" && raw.leafId.length > 0 ? raw.leafId : null,
 		state: raw.state === "busy" ? "busy" : "idle",
+		compaction: sanitizeCompaction(raw.compaction),
 		model: sanitizeModel(raw.model),
 		thinkingLevel: typeof raw.thinkingLevel === "string" && raw.thinkingLevel.length > 0 ? raw.thinkingLevel : null,
 		contextUsage: sanitizeContextUsage(raw.contextUsage),

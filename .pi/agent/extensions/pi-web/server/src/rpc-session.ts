@@ -19,6 +19,7 @@ import { formatError, type LoggerLike } from "./log.ts";
 import { reconstructBranch } from "./history.ts";
 import {
 	boundToolPartial,
+	isCompactionReason,
 	isDeliverAs,
 	isRecord,
 	isThinkingLevel,
@@ -26,6 +27,7 @@ import {
 	sanitizeModels,
 	sanitizeModel,
 	type CommandResult,
+	type CompactionInfo,
 	type ContextUsage,
 	type ModelRef,
 	type WireEvent,
@@ -79,6 +81,7 @@ export class RpcSession {
 	thinkingLevel: string | null = null;
 	contextUsage: ContextUsage | null = null;
 	state: "idle" | "busy" = "idle";
+	compaction: CompactionInfo | null = null;
 	messageCount = 0;
 	/** Raw append-order entries from `get_entries`. */
 	entries: unknown[] = [];
@@ -97,6 +100,7 @@ export class RpcSession {
 	onSessionIdChange: ((oldId: string, newId: string) => void) | null = null;
 	onExit: ((info: RpcExitInfo) => void) | null = null;
 
+	private agentBusy = false;
 	private readonly options: RpcSessionOptions;
 	private readonly log: LoggerLike;
 	private readonly now: () => number;
@@ -387,11 +391,13 @@ export class RpcSession {
 		if (typeof type !== "string") return null;
 		switch (type) {
 			case "agent_start": {
-				this.state = "busy";
+				this.agentBusy = true;
+				this.recomputeState();
 				return this.stateEvent();
 			}
 			case "agent_settled": {
-				this.state = "idle";
+				this.agentBusy = false;
+				this.recomputeState();
 				void this.refreshStatsQuietly();
 				return this.stateEvent();
 			}
@@ -470,16 +476,17 @@ export class RpcSession {
 				return this.stateEvent();
 			}
 			case "compaction_start": {
-				if (this.state === "busy") return null;
-				this.state = "busy";
+				const reason = isCompactionReason(record.reason) ? record.reason : "manual";
+				this.compaction = { reason };
+				this.recomputeState();
 				return this.stateEvent();
 			}
 			case "compaction_end": {
+				this.compaction = null;
+				this.recomputeState();
 				this.scheduleEntriesRefresh("snapshot");
 				void this.refreshStatsQuietly();
-				const wasBusy = this.state === "busy";
-				this.state = "idle";
-				return wasBusy || isRecord(record.result) ? this.stateEvent() : null;
+				return this.stateEvent();
 			}
 			case "entry_appended": {
 				this.scheduleEntriesRefresh("refresh");
@@ -501,12 +508,17 @@ export class RpcSession {
 			type: "state",
 			sessionId: this.id,
 			state: this.state,
+			compaction: this.compaction,
 			model: this.model,
 			thinkingLevel: this.thinkingLevel,
 			contextUsage: this.contextUsage,
 			title: this.sessionName,
 			sessionFile: this.sessionFile,
 		};
+	}
+
+	private recomputeState(): void {
+		this.state = this.agentBusy || this.compaction !== null ? "busy" : "idle";
 	}
 
 	private emitEvent(event: WireEvent): void {
@@ -539,7 +551,8 @@ export class RpcSession {
 		this.sessionName = typeof data.sessionName === "string" && data.sessionName.trim().length > 0 ? data.sessionName.trim() : null;
 		this.model = sanitizeModel(data.model);
 		this.thinkingLevel = typeof data.thinkingLevel === "string" && data.thinkingLevel.length > 0 ? data.thinkingLevel : null;
-		this.state = data.isStreaming === true ? "busy" : "idle";
+		this.agentBusy = data.isStreaming === true;
+		this.recomputeState();
 		if (typeof data.messageCount === "number" && Number.isFinite(data.messageCount)) this.messageCount = Math.max(0, Math.trunc(data.messageCount));
 		this.updatedAt = new Date(this.now()).toISOString();
 	}
@@ -700,7 +713,8 @@ export class RpcSession {
 		// Only mark busy optimistically when no session events raced ahead of the
 		// response (agent_start/agent_settled already carry the authoritative state).
 		if ((disposition === "started" || disposition === "queued") && this.eventCounter === epochBefore) {
-			this.state = "busy";
+			this.agentBusy = true;
+			this.recomputeState();
 		}
 		return { ok: true, data: { disposition: "dispatched_unconfirmed" } };
 	}
@@ -708,7 +722,8 @@ export class RpcSession {
 	private async cmdAbort(): Promise<CommandResult> {
 		const res = await this.request({ type: "abort" });
 		if (!res.success) return { ok: false, error: res.error === "timeout" ? "timeout" : "abort_failed" };
-		this.state = "idle";
+		this.agentBusy = false;
+		this.recomputeState();
 		return { ok: true };
 	}
 
@@ -798,6 +813,8 @@ export class RpcSession {
 		if (!cancelled) {
 			this.messageCount = 0;
 			this.contextUsage = null;
+			this.compaction = null;
+			this.recomputeState();
 			await this.refreshEntries("snapshot");
 			await this.refreshStats();
 		}

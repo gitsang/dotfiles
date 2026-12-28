@@ -89,6 +89,15 @@ export function ChatView({ conv, selected, conn, hasSessions, onNewSession }: Ch
 
   const history = conv.source === "history" || conv.state === "offline";
   const showNoMessages = visibleItems.length === 0 && !hasStreamContent && conv.state !== "busy";
+  const compaction = conv.compaction;
+  const compactionLabel =
+    compaction?.reason === "manual"
+      ? "Compacting context…"
+      : compaction?.reason === "overflow"
+        ? "Context overflow detected, auto-compacting…"
+        : compaction
+          ? "Auto-compacting…"
+          : null;
 
   return (
     <div className="chat-view">
@@ -101,12 +110,20 @@ export function ChatView({ conv, selected, conn, hasSessions, onNewSession }: Ch
           {visibleItems.map((item) => (
             <ConversationItemView key={item.id} item={item} />
           ))}
-          {hasStreamContent && <StreamingMessage text={streamText} thinking={streamThinking} />}
-          {conv.state === "busy" && !hasStreamContent && (
-            <div className="working-indicator">
+          {hasStreamContent && !compaction && <StreamingMessage text={streamText} thinking={streamThinking} />}
+          {compaction && compactionLabel ? (
+            <div className="working-indicator compaction-indicator" role="status">
               <span className="spinner" />
-              <span>Agent is working…</span>
+              <span>{compactionLabel}</span>
             </div>
+          ) : (
+            conv.state === "busy" &&
+            !hasStreamContent && (
+              <div className="working-indicator">
+                <span className="spinner" />
+                <span>Agent is working…</span>
+              </div>
+            )
           )}
           {showNoMessages && (
             <div className="chat-blank-hint">

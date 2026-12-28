@@ -173,6 +173,7 @@ export function Header({
   }
 
   const state: SessionState = conv?.state ?? summary?.state ?? "offline";
+  const compaction = conv?.compaction ?? summary?.compaction ?? null;
   const source: SessionSource = conv?.source ?? summary?.source ?? "history";
   const title = conv?.title || summary?.title || "Untitled session";
   const cwd = conv?.cwd || summary?.cwd || "";
@@ -204,8 +205,8 @@ export function Header({
             {sourceLabel(source)}
           </span>
           <span className={`badge state-badge state-${state}`}>
-            {state === "busy" && <span className="spinner spinner-xs" />}
-            {state}
+            {(state === "busy" || compaction) && <span className="spinner spinner-xs" />}
+            {compaction ? "compacting" : state}
           </span>
           {conn === "reconnecting" && <span className="badge conn-warn">reconnecting…</span>}
           {conn === "connecting" && <span className="badge conn-warn">connecting…</span>}

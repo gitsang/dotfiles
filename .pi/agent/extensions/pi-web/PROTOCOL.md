@@ -71,6 +71,7 @@ Immediately after connecting the extension sends `hello`, then a `snapshot`.
     "model": { "provider": "...", "id": "..." },
     "thinkingLevel": "high",
     "state": "idle | busy",
+    "compaction": { "reason": "manual | threshold | overflow" } | null,
     "contextUsage": { "tokens": 0, "window": 0, "percent": 0 }
   },
   "handoff": { "previousSessionId": "uuid", "reason": "new | resume | fork | reload" }
@@ -91,6 +92,7 @@ replies with `result { ok:false, error:"unsupported_proto" }` and closes.
   "entries": [ /* SessionEntry[] — ctx.sessionManager.getBranch() */ ],
   "leafId": "entry-id or null",
   "state": "idle | busy",
+  "compaction": { "reason": "manual | threshold | overflow" } | null,
   "model": { "provider": "...", "id": "..." },
   "thinkingLevel": "high",
   "contextUsage": { "tokens": 0, "window": 0, "percent": 0 },
@@ -102,6 +104,10 @@ replies with `result { ok:false, error:"unsupported_proto" }` and closes.
 - `entries` is the raw active branch from `ctx.sessionManager.getBranch()`.
 - Sent right after `hello`, and again after `session_tree` / compaction
   (`session_compact`, `session_compact_failed`) with the matching `reason`.
+- `compaction` is non-null while a compaction is in progress (state is `busy`);
+  `session_before_compact` sets it, `session_compact`/`session_compact_failed`
+  clear it. Manual compaction ends `idle`; auto-compaction inside an agent run
+  keeps the agent state.
 - Also sent in response to `get_snapshot`.
 
 ## Live events (extension → daemon)
@@ -115,7 +121,7 @@ All events carry `sessionId`.
 | `tool_start` | `toolCallId`, `toolName`, `args: unknown` | `tool_execution_start` |
 | `tool_update` | `toolCallId`, `toolName`, `partial: unknown` | `tool_execution_update` (bounded to 8 KiB) |
 | `tool_end` | `toolCallId`, `toolName`, `isError: boolean`, `durationMs?: number` | `tool_execution_end` |
-| `state` | `state`, `model`, `thinkingLevel`, `contextUsage`, `title`, `sessionFile` | agent/model/thinking/title changes and initial sync |
+| `state` | `state`, `compaction`, `model`, `thinkingLevel`, `contextUsage`, `title`, `sessionFile` | agent/model/thinking/title/compaction changes and initial sync |
 | `result` | `id`, `command`, `ok: boolean`, `error?: string`, `data?: unknown` | reply to every daemon command |
 
 ## Commands (daemon → extension)
@@ -165,7 +171,11 @@ Command replies:
 - `session_shutdown`: record handoff if applicable, close socket, clear footer status.
 - `session_info_changed`, `model_select`, `thinking_level_select`, `agent_start`,
   `agent_settled`: emit `state`.
-- `session_tree`, `session_compact`, `session_compact_failed`: re-emit `snapshot`.
+- `session_before_compact`: set `compaction { reason }` (state becomes `busy`)
+  and emit `state`.
+- `session_compact`, `session_compact_failed`: clear `compaction`, re-emit
+  `snapshot` (`reason:"compact"`) and `state` (manual compaction ends `idle`).
+- `session_tree`: re-emit `snapshot` (`reason:"tree"`).
 - Commands `/pi-web [status|reconnect|logs [n]]` and hidden
   `/pi-web-internal-new`, `/pi-web-internal-reload`.
 - Footer status via `ctx.ui.setStatus("pi-web", ...)`: `web ●` connected,

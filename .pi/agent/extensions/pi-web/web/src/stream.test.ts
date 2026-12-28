@@ -359,6 +359,47 @@ test("applySessionSummary: offline clears streaming; other session ids ignored",
   assert.equal(unchanged, state);
 });
 
+test("compaction state comes from snapshot/state events/session summaries", () => {
+  let state = baseState({ state: "busy", compaction: { reason: "manual" } });
+  assert.deepEqual(state.compaction, { reason: "manual" });
+
+  state = applyEvent(state, envelope(6, { type: "state", state: "busy", compaction: { reason: "threshold" } }));
+  assert.deepEqual(state.compaction, { reason: "threshold" });
+
+  // Malformed/unknown reasons normalize to null; omitted fields keep state.
+  state = applyEvent(state, envelope(7, { type: "state", state: "busy", compaction: { reason: "bogus" } }));
+  assert.equal(state.compaction, null);
+  state = applyEvent(state, envelope(8, { type: "state", state: "busy", compaction: { reason: "manual" } }));
+  assert.deepEqual(state.compaction, { reason: "manual" });
+
+  state = applyEvent(state, envelope(9, { type: "state", state: "idle", compaction: null }));
+  assert.equal(state.compaction, null);
+
+  const summary: SessionSummary = {
+    id: "sess-1",
+    sessionFile: "/tmp/sess-1.jsonl",
+    cwd: "/repo",
+    title: "Test session",
+    project: "repo",
+    createdAt: "2024-12-03T14:00:00.000Z",
+    updatedAt: "2024-12-03T14:01:00.000Z",
+    messageCount: 1,
+    source: "live",
+    live: true,
+    state: "busy",
+    compaction: { reason: "manual" },
+    owner: "cli",
+    model: null,
+    thinkingLevel: null,
+    contextUsage: null,
+  };
+  state = applySessionSummary(state, summary);
+  assert.deepEqual(state.compaction, { reason: "manual" });
+  state = applySessionSummary(state, { ...summary, source: "history", live: false, state: "offline", compaction: null });
+  assert.equal(state.state, "offline");
+  assert.equal(state.compaction, null);
+});
+
 test("unknown event types advance seq without touching state", () => {
   const state = baseState();
   const next = applyEvent(state, envelope(6, { type: "something_new", payload: 1 }), 1000);

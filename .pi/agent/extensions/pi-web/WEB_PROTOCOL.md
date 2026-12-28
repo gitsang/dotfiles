@@ -88,6 +88,7 @@ SessionSummary:
   source: "live" | "daemon" | "history",
   live: boolean,                   // process/extension attached right now
   state: "busy" | "idle" | "offline",
+  compaction: { reason: "manual" | "threshold" | "overflow" } | null,
   owner: "cli" | "daemon" | null,  // live extension in a CLI session vs daemon-owned rpc child
   model: { provider: string, id: string } | null,
   thinkingLevel: string | null,
@@ -122,6 +123,7 @@ SessionSnapshot (same shape for live, daemon and history):
   id: string,
   source: "live" | "daemon" | "history",
   state: "busy" | "idle" | "offline",
+  compaction: { reason: "manual" | "threshold" | "overflow" } | null,
   model: { provider: string, id: string } | null,
   thinkingLevel: string | null,
   contextUsage: { tokens: number | null, window: number, percent: number | null } | null,
@@ -202,7 +204,15 @@ SessionSnapshot (same shape for live, daemon and history):
 ### Events on the wire (daemon → browser) — same as extension events
 
 - `hello`/`snapshot` from the extension are consumed by the daemon, not forwarded.
-- `state`: `{ sessionId, state, model, thinkingLevel, contextUsage, title, sessionFile }`
+- `state`: `{ sessionId, state, compaction, model, thinkingLevel, contextUsage, title, sessionFile }`
+  (`compaction` non-null while compacting; `state` is `busy`, reason is
+  `manual | threshold | overflow`). `snapshot`/`session` summaries carry the
+  same `compaction` field; history/offline sessions have `compaction: null`.
+  Live extension: `session_before_compact` → state with compaction;
+  `session_compact`/`session_compact_failed` → snapshot (compaction entry) +
+  state clearing compaction. RPC: `compaction_start`/`compaction_end` records
+  are normalized into the same state events (and `compaction_end` triggers an
+  entries snapshot).
 - `message_delta`: `{ sessionId, messageTs, contentIndex, kind: "text"|"thinking", delta }`
 - `message_end`: `{ sessionId, message }` (AgentMessage)
 - `tool_start`: `{ sessionId, toolCallId, toolName, args }`
@@ -215,8 +225,9 @@ SessionSnapshot (same shape for live, daemon and history):
 Daemon-owned rpc sessions: translate pi `--mode rpc` stdout JSONL per
 `docs/rpc.md`, `docs/json.md`, `docs/rpc-commands.md`, `docs/rpc-extension-ui.md` into the
 above shapes (assistant stream deltas → `message_delta`, `message_end` → `message_end`,
-tool events → `tool_*`, `agent_start`/`agent_settled` + model/thinking changes → `state`;
-RPC `extension_ui_request` records are ignored — `ctx.ui` is not bridged).
+tool events → `tool_*`, `agent_start`/`agent_settled` + model/thinking changes +
+`compaction_start`/`compaction_end` → `state`; RPC `extension_ui_request`
+records are ignored — `ctx.ui` is not bridged).
 
 ## Panels
 

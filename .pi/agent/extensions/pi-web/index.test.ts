@@ -437,6 +437,7 @@ test("session_start connects, sends hello + snapshot, sets footer status and lea
 		model: { provider: "anthropic", id: "claude-x" },
 		thinkingLevel: "high",
 		state: "idle",
+		compaction: null,
 		contextUsage: { tokens: 50, window: 1000, percent: 5 },
 	});
 	assert.equal("handoff" in hello, false);
@@ -472,6 +473,41 @@ test("session_start connects, sends hello + snapshot, sets footer status and lea
 	assert.equal(ctx.ui.setStatus, ctx.fakeUi.originalSetStatus);
 	assert.equal(ctx.ui.setWidget, ctx.fakeUi.originalSetWidget);
 	assert.equal("ui" in snapshot, false);
+});
+
+test("manual compaction is mirrored as busy + reason, then idle with the compaction entry", async (t) => {
+	const { daemon, pi, ctx } = await startHarness(t);
+	await daemon.waitForConnection(1);
+	await daemon.waitForFrameType("snapshot");
+
+	ctx.idle = false;
+	await pi.emit(
+		"session_before_compact",
+		{ type: "session_before_compact", reason: "manual", customInstructions: undefined, willRetry: false },
+		ctx,
+	);
+	const startState = await daemon.waitForRecorded(
+		(frame) => frame.type === "state" && (frame.compaction as { reason?: string } | null)?.reason === "manual",
+	);
+	assert.equal(startState.state, "busy");
+	assert.deepEqual(startState.compaction, { reason: "manual" });
+
+	ctx.branch = [{ type: "compaction", id: "c1", parentId: null, timestamp: "2025-01-01T00:00:00.000Z", summary: "s", tokensBefore: 1000 }];
+	ctx.leafId = "c1";
+	ctx.idle = true;
+	await pi.emit(
+		"session_compact",
+		{ type: "session_compact", compactionEntry: { id: "c1" }, fromExtension: false, reason: "manual", willRetry: false },
+		ctx,
+	);
+	const snap = await daemon.waitForRecorded(
+		(frame) => frame.type === "snapshot" && Array.isArray(frame.entries) && frame.entries.some((e: any) => e.type === "compaction"),
+	);
+	assert.equal(snap.state, "idle");
+	assert.equal(snap.compaction, null);
+	assert.deepEqual((snap.entries as unknown[]).map((e: any) => e.type), ["compaction"]);
+	const endState = await daemon.waitForRecorded((frame) => frame.type === "state" && frame.compaction === null && frame.state === "idle");
+	assert.equal(endState.compaction, null);
 });
 
 test("non-TUI modes leave ctx.ui untouched (pi RPC owns dialogs there)", async (t) => {

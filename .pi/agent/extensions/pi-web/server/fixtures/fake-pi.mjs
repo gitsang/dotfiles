@@ -382,6 +382,7 @@ function handleCommand(record) {
 			return;
 		}
 		case "compact": {
+			send({ type: "compaction_start", reason: "manual" });
 			respond(id, "compact", true, {
 				summary: "compacted summary",
 				firstKeptEntryId: entries.length > 0 ? entries[0].id : null,

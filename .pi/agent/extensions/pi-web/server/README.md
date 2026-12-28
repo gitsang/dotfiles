@@ -264,6 +264,8 @@ Event normalization (RPC docs/json.md → wire events):
 | `message_end` | `message_end` |
 | `tool_execution_start` / `_update` / `_end` | `tool_start` / `tool_update` (partial bounded to 8 KiB preview) / `tool_end` (`durationMs`) |
 | `thinking_level_changed`, `session_info_changed` | `state` |
+| `compaction_start` | `state` with `state:"busy"` and `compaction:{reason}` (reason normalized to `manual`/`threshold`/`overflow`) |
+| `compaction_end` | `state` clearing `compaction` (state stays `busy` if the agent is still running), then entries refresh + stats |
 
 RPC `extension_ui_request` records (dialogs and fire-and-forget surfaces) are
 ignored — `ctx.ui` is not bridged.
@@ -271,7 +273,7 @@ ignored — `ctx.ui` is not bridged.
 Commands:
 
 - `prompt`: busy (streaming) + no `deliverAs` → `busy`; busy + `deliverAs:"steer"` → RPC `steer`; busy + `"followUp"` → RPC `follow_up`; idle → RPC `prompt` (images mapped to `{type:"image",data,mimeType}`). Result `{ok:true, data:{disposition:"dispatched_unconfirmed"}}` (same shape as the extension). RPC `streaming` errors map to `busy`. RPC `prompt` expands skill commands / prompt templates on pi's side.
-- `abort` → RPC `abort`; `set_model` → RPC `set_model` (errors map to `not_found`/`no_auth`/`set_model_failed`); `set_thinking` → RPC `set_thinking_level` (`invalid_level` for bad values); `compact` → sends RPC `compact` without waiting for the response (acks immediately; `compaction_start`/`compaction_end` drive state + snapshot refresh); `get_snapshot` → refresh state/entries/stats; `get_models` → cached/refreshed model list; `get_commands` → RPC `get_commands`, mapped to `{name, description?, source}` (extra fields such as `sourceInfo` stripped; `list_commands_failed` on error); `new_session` → RPC `new_session` then re-init (new session id rekeys the registry entry, old id falls back to history); `set_session_name` → RPC `set_session_name` then refresh state; `ping` → `{pong:true}`.
+- `abort` → RPC `abort`; `set_model` → RPC `set_model` (errors map to `not_found`/`no_auth`/`set_model_failed`); `set_thinking` → RPC `set_thinking_level` (`invalid_level` for bad values); `compact` → sends RPC `compact` without waiting for the response (acks immediately; `compaction_start`/`compaction_end` normalize to `state` events carrying `compaction {reason}` then `null`, and `compaction_end` refreshes entries/stats); `get_snapshot` → refresh state/entries/stats; `get_models` → cached/refreshed model list; `get_commands` → RPC `get_commands`, mapped to `{name, description?, source}` (extra fields such as `sourceInfo` stripped; `list_commands_failed` on error); `new_session` → RPC `new_session` then re-init (new session id rekeys the registry entry, old id falls back to history); `set_session_name` → RPC `set_session_name` then refresh state; `ping` → `{pong:true}`.
 - `reload` on a daemon-owned rpc session confirms the pi-web extension registered `/pi-web-internal-reload`, then sends that hidden extension command through RPC `prompt` (pi's RPC mode has no native reload command); it returns `{ok:false,error:"unsupported"}` when the extension is not installed. `set_session_name` → RPC `set_session_name`; `new_session` rekeys the session id.
 - `expandPromptTemplates:false` cannot disable pi's built-in expansion in RPC mode (pi expands skill commands/prompt templates automatically).
 - Child exit: session leaves the registry, SSE subscribers get `event: session` with an offline summary (prefers the history index) plus `event: snapshot`, and the stream ends; `error` carries the exit code/stderr tail for unexpected exits.
@@ -301,6 +303,10 @@ Commands:
   `session` update and the session's events; the session id stays the same.
 - `ctx.ui` bridging was removed (no `snapshot.ui`, no `pendingUiPrompts`, no
   surface/dialog wire events).
+- Compaction status: `compaction {reason}` on state/snapshot/summary while
+  compacting; extension hooks `session_before_compact` / `session_compact` /
+  `session_compact_failed` and RPC `compaction_start` / `compaction_end` feed
+  it (cleared on end/offline/history).
 - `set_session_name` command forwards to the extension/RPC and updates the title.
 
 ## Panels
@@ -341,8 +347,9 @@ files are not re-read. Streaming parse (tolerates malformed/truncated lines):
   backwards; legacy v1 files without ids are returned as-is; missing parents
   and cycles end the walk safely. Full snapshot reads are capped at 200k
   entries / 256 MiB per file.
-- History sessions: `source:"history", live:false, state:"offline", owner:null`,
-  snapshot `seq` = current watermark, `models: []`, `contextUsage: null`.
+- History sessions: `source:"history", live:false, state:"offline", compaction:null,
+  owner:null`, snapshot `seq` = current watermark, `models: []`,
+  `contextUsage: null`.
 
 ## Single instance, shutdown, service
 

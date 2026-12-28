@@ -27,11 +27,13 @@ import {
 	previewText,
 	projectName,
 	sanitizeCommands,
+	sanitizeCompaction,
 	sanitizeContextUsage,
 	sanitizeModel,
 	sanitizeModels,
 	type CommandInfo,
 	type CommandResult,
+	type CompactionInfo,
 	type ContextUsage,
 	type ModelRef,
 	type SessionSnapshot,
@@ -61,6 +63,7 @@ export interface DaemonSessionLike {
 	createdAt: string;
 	updatedAt: string;
 	state: "idle" | "busy";
+	compaction?: CompactionInfo | null;
 	model: ModelRef | null;
 	thinkingLevel: string | null;
 	contextUsage: ContextUsage | null;
@@ -110,6 +113,7 @@ interface SessionRecord {
 	titleName: string | null;
 	titlePreview: string | null;
 	state: "idle" | "busy";
+	compaction: CompactionInfo | null;
 	model: ModelRef | null;
 	thinkingLevel: string | null;
 	contextUsage: ContextUsage | null;
@@ -356,6 +360,7 @@ export class SessionRegistry {
 			source: record.kind === "extension" ? "live" : "daemon",
 			live: true,
 			state: record.state,
+			compaction: record.compaction,
 			owner: record.kind === "extension" ? "cli" : "daemon",
 			model: record.model,
 			thinkingLevel: record.thinkingLevel,
@@ -371,6 +376,7 @@ export class SessionRegistry {
 			id: record.id,
 			source: record.kind === "extension" ? "live" : "daemon",
 			state: record.state,
+			compaction: record.compaction,
 			model: record.model,
 			thinkingLevel: record.thinkingLevel,
 			contextUsage: record.contextUsage,
@@ -399,6 +405,7 @@ export class SessionRegistry {
 			source: "history",
 			live: false,
 			state: "offline",
+			compaction: null,
 			owner: null,
 			model: entry.model,
 			thinkingLevel: entry.thinkingLevel,
@@ -412,6 +419,7 @@ export class SessionRegistry {
 			id: entry.id,
 			source: "history",
 			state: "offline",
+			compaction: null,
 			model: entry.model,
 			thinkingLevel: entry.thinkingLevel,
 			contextUsage: null,
@@ -435,6 +443,7 @@ export class SessionRegistry {
 				id,
 				source: "history",
 				state: "offline",
+				compaction: null,
 				model: null,
 				thinkingLevel: null,
 				contextUsage: null,
@@ -453,6 +462,7 @@ export class SessionRegistry {
 			id,
 			source: "history",
 			state: "offline",
+			compaction: null,
 			model: record.model,
 			thinkingLevel: record.thinkingLevel,
 			contextUsage: null,
@@ -483,6 +493,7 @@ export class SessionRegistry {
 			source: "history",
 			live: false,
 			state: "offline",
+			compaction: null,
 			owner: null,
 			contextUsage: null,
 			error: record.error ?? null,
@@ -530,6 +541,7 @@ export class SessionRegistry {
 			titleName: hello.session.title,
 			titlePreview: existing?.titlePreview ?? hist?.preview ?? null,
 			state: hello.session.state,
+			compaction: sanitizeCompaction(hello.session.compaction),
 			model: hello.session.model,
 			thinkingLevel: hello.session.thinkingLevel,
 			contextUsage: hello.session.contextUsage,
@@ -611,6 +623,7 @@ export class SessionRegistry {
 		record.messageCount = countMessages(record.entries);
 		record.titlePreview = firstUserPreview(record.entries);
 		record.state = snapshot.state;
+		record.compaction = sanitizeCompaction(snapshot.compaction);
 		record.model = snapshot.model;
 		record.thinkingLevel = snapshot.thinkingLevel;
 		record.contextUsage = snapshot.contextUsage;
@@ -662,6 +675,7 @@ export class SessionRegistry {
 				const nextState = raw.state === "busy" ? "busy" : raw.state === "idle" ? "idle" : null;
 				if (nextState === null) return null;
 				record.state = nextState;
+				record.compaction = sanitizeCompaction(raw.compaction);
 				record.model = sanitizeModel(raw.model);
 				record.thinkingLevel = typeof raw.thinkingLevel === "string" && raw.thinkingLevel.length > 0 ? raw.thinkingLevel : null;
 				record.contextUsage = sanitizeContextUsage(raw.contextUsage);
@@ -673,6 +687,7 @@ export class SessionRegistry {
 					type: "state",
 					sessionId,
 					state: record.state,
+					compaction: record.compaction,
 					model: record.model,
 					thinkingLevel: record.thinkingLevel,
 					contextUsage: record.contextUsage,
@@ -792,6 +807,7 @@ export class SessionRegistry {
 			titleName: rpc.sessionName,
 			titlePreview: null,
 			state: rpc.state,
+			compaction: rpc.compaction ?? null,
 			model: rpc.model,
 			thinkingLevel: rpc.thinkingLevel,
 			contextUsage: rpc.contextUsage,
@@ -835,6 +851,7 @@ export class SessionRegistry {
 		if (rpc.updatedAt) record.updatedAt = rpc.updatedAt;
 		record.titleName = rpc.sessionName;
 		record.state = rpc.state;
+		record.compaction = rpc.compaction ?? null;
 		record.model = rpc.model;
 		record.thinkingLevel = rpc.thinkingLevel;
 		record.contextUsage = rpc.contextUsage;
@@ -887,6 +904,7 @@ export class SessionRegistry {
 		record.pid = rpc.pid;
 		record.titleName = rpc.sessionName;
 		record.state = rpc.state;
+		record.compaction = rpc.compaction ?? null;
 		record.model = rpc.model;
 		record.thinkingLevel = rpc.thinkingLevel;
 		record.contextUsage = rpc.contextUsage;

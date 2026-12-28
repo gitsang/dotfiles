@@ -31,6 +31,11 @@ export const MAX_HTTP_BODY_BYTES = 64 * 1024 * 1024;
 export const MAX_TOOL_UPDATE_PREVIEW_CHARS = 8 * 1024;
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const COMPACTION_REASONS = ["manual", "threshold", "overflow"] as const;
+export type CompactionReason = (typeof COMPACTION_REASONS)[number];
+export interface CompactionInfo {
+	reason: CompactionReason;
+}
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 export interface ModelRef {
@@ -66,6 +71,7 @@ export interface SessionSummary {
 	source: SessionSource;
 	live: boolean;
 	state: SessionState;
+	compaction: CompactionInfo | null;
 	owner: SessionOwner;
 	model: ModelRef | null;
 	thinkingLevel: string | null;
@@ -84,6 +90,7 @@ export interface SessionSnapshot {
 	id: string;
 	source: SessionSource;
 	state: SessionState;
+	compaction: CompactionInfo | null;
 	model: ModelRef | null;
 	thinkingLevel: string | null;
 	contextUsage: ContextUsage | null;
@@ -132,6 +139,16 @@ export function isThinkingLevel(value: unknown): value is ThinkingLevel {
 
 export function isDeliverAs(value: unknown): value is "steer" | "followUp" {
 	return value === "steer" || value === "followUp";
+}
+
+export function isCompactionReason(value: unknown): value is CompactionReason {
+	return typeof value === "string" && (COMPACTION_REASONS as readonly string[]).includes(value);
+}
+
+/** Normalizes `{reason}` compaction info; malformed/unknown values become null. */
+export function sanitizeCompaction(value: unknown): CompactionInfo | null {
+	if (!isRecord(value)) return null;
+	return isCompactionReason(value.reason) ? { reason: value.reason } : null;
 }
 
 export function sanitizeModel(value: unknown): ModelRef | null {

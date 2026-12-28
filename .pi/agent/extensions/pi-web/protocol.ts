@@ -37,6 +37,16 @@ export type SessionState = "idle" | "busy";
 export type DeliverAs = "steer" | "followUp";
 export type DeltaKind = "text" | "thinking";
 
+export const COMPACTION_REASONS = ["manual", "threshold", "overflow"] as const;
+export type CompactionReason = (typeof COMPACTION_REASONS)[number];
+export interface CompactionInfo {
+	reason: CompactionReason;
+}
+
+export function isCompactionReason(value: unknown): value is CompactionReason {
+	return typeof value === "string" && (COMPACTION_REASONS as readonly string[]).includes(value);
+}
+
 export interface ModelRef {
 	provider: string;
 	id: string;
@@ -84,6 +94,7 @@ export interface SessionDescriptor {
 	model: ModelRef | null;
 	thinkingLevel: string | null;
 	state: SessionState;
+	compaction?: CompactionInfo | null;
 	contextUsage: ContextUsageInfo | null;
 }
 
@@ -102,6 +113,7 @@ export interface SnapshotMessage {
 	entries: unknown[];
 	leafId: string | null;
 	state: SessionState;
+	compaction?: CompactionInfo | null;
 	model: ModelRef | null;
 	thinkingLevel: string | null;
 	contextUsage: ContextUsageInfo | null;
@@ -113,6 +125,7 @@ export interface StateMessage {
 	type: "state";
 	sessionId: string;
 	state: SessionState;
+	compaction?: CompactionInfo | null;
 	model: ModelRef | null;
 	thinkingLevel: string | null;
 	contextUsage: ContextUsageInfo | null;
