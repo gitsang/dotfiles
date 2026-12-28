@@ -1,0 +1,10 @@
+{
+  "worktreeRestrain": true,
+  "statusBar": true,
+  "allowTrivialSelfWork": true,
+  "swarm": {
+    "inFlight": 6,
+    "inFlightMax": 8,
+    "totalMax": 24
+  }
+}
