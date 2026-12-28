@@ -90,8 +90,12 @@ const c = (rgb: string, s: string): string => (s === "" ? "" : `\x1b[38;2;${forc
 // setRenderState would be invisible to pi-panel's renderLines). The mutable
 // kernel state therefore lives in one process-global slot.
 const KERNEL_KEY = Symbol.for("pi-status.render.kernel.v1");
+/** Bump when KernelState gains fields so a `/reload`ed newer module backfills them. */
+const KERNEL_VERSION = 2;
 
 interface KernelState {
+	/** Shape version of the process-global kernel; see kernel(). */
+	kernelVersion: number;
 	// valueMap animation
 	valueMapAnimationPending: boolean;
 	frameTicker: ReturnType<typeof setInterval> | null;
@@ -125,6 +129,7 @@ interface KernelState {
 
 function createKernelState(): KernelState {
 	return {
+		kernelVersion: KERNEL_VERSION,
 		valueMapAnimationPending: false,
 		frameTicker: null,
 		requestStart: null,
@@ -153,7 +158,26 @@ function createKernelState(): KernelState {
 
 function kernel(): KernelState {
 	const host = globalThis as unknown as Record<symbol, KernelState | undefined>;
-	return host[KERNEL_KEY] ?? (host[KERNEL_KEY] = createKernelState());
+	const existing = host[KERNEL_KEY];
+	if (!existing) {
+		const fresh = createKernelState();
+		host[KERNEL_KEY] = fresh;
+		return fresh;
+	}
+	if (existing.kernelVersion !== KERNEL_VERSION) {
+		// pi loads extensions with separate jiti caches, so the kernel outlives
+		// `/reload` on globalThis. A process that started on an older build can
+		// hold a kernel object missing newer fields (e.g. externalStatuses);
+		// backfill those fields from a fresh state instead of handing callers an
+		// incomplete kernel (`undefined.get(...)`).
+		const fresh = createKernelState();
+		const target = existing as unknown as Record<string, unknown>;
+		for (const key of Object.keys(fresh) as Array<keyof KernelState>) {
+			if (target[key] === undefined) target[key] = fresh[key];
+		}
+		target.kernelVersion = KERNEL_VERSION;
+	}
+	return existing;
 }
 
 function startFrameTicker(): void {

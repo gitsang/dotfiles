@@ -1758,3 +1758,42 @@ test("the elapsed ticker interval is unref'd so it cannot hold the process open"
 	assert.equal(handle.hasRef?.(), false);
 	mod.finishTurn();
 });
+
+test("a stale kernel from an older build is backfilled on reload (externalStatuses missing)", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const KEY = Symbol.for("pi-status.render.kernel.v1");
+	const host = globalThis as unknown as Record<symbol, Record<string, unknown> | undefined>;
+	const saved = host[KEY];
+	t.after(() => {
+		if (saved === undefined) delete host[KEY];
+		else host[KEY] = saved;
+	});
+
+	// Simulate a kernel object created by an older build: no kernelVersion, no
+	// externalStatuses / branchCache / branchWatchers, but existing listeners.
+	const listeners = new Set<() => void>();
+	const stale: Record<string, unknown> = host[KEY] ? { ...host[KEY] } : {};
+	delete stale.kernelVersion;
+	delete stale.externalStatuses;
+	delete stale.branchCache;
+	delete stale.branchWatchers;
+	stale.renderListeners = listeners;
+	host[KEY] = stale;
+
+	let invalidations = 0;
+	const unsub = mod.subscribeRenderInvalidation(() => {
+		invalidations += 1;
+	});
+	try {
+		mod.setExternalStatus("svc", "high");
+		assert.equal(mod.getExternalStatuses().get("svc"), "high");
+		assert.equal(host[KEY], stale, "kernel identity is preserved across the reload");
+		assert.equal(host[KEY]!.renderListeners, listeners, "existing listeners survive");
+		assert.equal(invalidations, 1);
+		mod.setExternalStatus("svc", undefined);
+		assert.equal(mod.getExternalStatuses().size, 0);
+	} finally {
+		unsub();
+		mod.clearExternalStatuses();
+	}
+});
