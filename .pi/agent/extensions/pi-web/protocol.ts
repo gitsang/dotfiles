@@ -406,6 +406,13 @@ export interface GetCommandsCommand {
 	sessionId?: string;
 }
 
+export interface SetSessionNameCommand {
+	type: "set_session_name";
+	id: string;
+	sessionId?: string;
+	name: string;
+}
+
 export interface PingCommand {
 	type: "ping";
 	id: string;
@@ -421,6 +428,7 @@ export type DaemonCommand =
 	| GetSnapshotCommand
 	| GetModelsCommand
 	| GetCommandsCommand
+	| SetSessionNameCommand
 	| NewSessionCommand
 	| ReloadCommand
 	| UiPromptResultCommand

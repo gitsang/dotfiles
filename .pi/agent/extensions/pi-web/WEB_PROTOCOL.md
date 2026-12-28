@@ -194,13 +194,13 @@ UiPromptRequest: `{ requestId, kind: "confirm"|"select"|"input"|"editor", title,
   - `prompt`: `{ text, images?: [{mimeType, data}], deliverAs?: "steer"|"followUp", expandPromptTemplates?: boolean }`
   - `abort`, `set_model { provider, modelId }`, `set_thinking { level }`, `compact { customInstructions? }`,
     `new_session`, `reload`, `get_snapshot`, `get_models`, `get_commands`,
-    `ui_prompt_result { requestId, outcome }`, `ping`.
+    `set_session_name { name }`, `ui_prompt_result { requestId, outcome }`, `ping`.
   - Live (`owner:"cli"`) sessions: daemon forwards as an extension command (own id) and maps the
     extension `result` to the HTTP response (timeout: prompt/abort/ping 30s, set_model/set_thinking/
     get_models/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`).
   - Daemon-owned rpc sessions: daemon translates to pi `--mode rpc` commands / events; same result shape.
   - **Auto-resume on interaction (P1)**: for a `history` session, commands
-    `prompt`, `set_model`, `set_thinking`, `compact`, `new_session`, `reload` first
+    `prompt`, `set_model`, `set_thinking`, `compact`, `new_session`, `reload`, `set_session_name` first
     transparently resume the session (spawn `pi --mode rpc --session <file>` with
     `PI_WEB_DISABLE=1`, wait up to 15s until ready; concurrent commands share one
     in-flight resume) and then execute on the new daemon-owned session; the HTTP

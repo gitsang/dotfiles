@@ -340,3 +340,15 @@ matching/completion.
   entries and pairs results by `toolCallId`; live `tool_start` arriving before
   the assistant `message_end` is also handled (the card is moved after the
   assistant message when it lands).
+
+
+## Built-in slash commands (web)
+
+`pi.getCommands()` only lists extension / prompt-template / skill commands, so the
+composer also ships pi's built-in slash command catalogue (`src/commands.ts`):
+`/reload`, `/new`, `/compact [instructions]`, `/name <name>`,
+`/model provider/id`, `/thinking <level>` are mapped onto daemon commands
+(`reload`, `new_session`, `compact`, `set_session_name`, `set_model`,
+`set_thinking`). `/model` and `/thinking` without arguments (and the remaining
+TUI-only built-ins such as `/resume`, `/tree`, `/fork`, `/export`, `/mcp`,
+`/settings`, `/login`, `/quit`) show a hint that they need the pi terminal.

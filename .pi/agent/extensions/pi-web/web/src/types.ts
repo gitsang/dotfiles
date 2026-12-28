@@ -108,7 +108,7 @@ export interface UiSurfaces {
 export interface UiCommand {
   name: string;
   description?: string;
-  /** `extension` | `prompt` | `skill` (kept open for forward compatibility). */
+  /** `extension` | `prompt` | `skill` | `builtin` (kept open for forward compatibility). */
   source: string;
 }
 

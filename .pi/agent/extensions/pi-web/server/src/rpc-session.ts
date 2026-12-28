@@ -764,8 +764,10 @@ export class RpcSession {
 				return this.cmdGetCommands();
 			case "new_session":
 				return this.cmdNewSession();
+			case "set_session_name":
+				return this.cmdSetSessionName(fields);
 			case "reload":
-				return { ok: false, error: "unsupported" };
+				return this.cmdReload();
 			case "ui_prompt_result":
 				return this.cmdUiPromptResult(fields);
 			default:
@@ -916,6 +918,48 @@ export class RpcSession {
 		const data: Record<string, unknown> = { cancelled };
 		if (this.id !== previousId) data.id = this.id;
 		return { ok: true, data };
+	}
+
+	private async cmdSetSessionName(fields: Record<string, unknown>): Promise<CommandResult> {
+		const name = fields.name;
+		if (typeof name !== "string" || name.trim().length === 0) return { ok: false, error: "invalid_request" };
+		const res = await this.request({ type: "set_session_name", name: name.trim() }, this.requestTimeoutMs);
+		if (!res.success) {
+			if (res.error === "timeout") return { ok: false, error: "timeout" };
+			return { ok: false, error: "set_name_failed" };
+		}
+		await this.refreshState();
+		this.updatedAt = new Date(this.now()).toISOString();
+		return { ok: true };
+	}
+
+	/**
+	 * Reload extensions/skills/templates through the same hidden command the
+	 * live-extension bridge uses (`/pi-web-internal-reload`), after confirming
+	 * the pi-web extension registered it. pi's RPC mode has no native reload
+	 * command, but extension commands execute with a command context whose
+	 * reload() action is wired to session.reload().
+	 */
+	private async cmdReload(): Promise<CommandResult> {
+		const commandsRes = await this.request({ type: "get_commands" }, this.requestTimeoutMs);
+		if (!commandsRes.success || !isRecord(commandsRes.data) || !Array.isArray(commandsRes.data.commands)) {
+			return { ok: false, error: commandsRes.error === "timeout" ? "timeout" : "reload_failed" };
+		}
+		const hasHidden = commandsRes.data.commands.some(
+			(entry) => isRecord(entry) && entry.name === "pi-web-internal-reload",
+		);
+		if (!hasHidden) return { ok: false, error: "unsupported" };
+		const res = await this.request({ type: "prompt", message: "/pi-web-internal-reload" }, this.requestTimeoutMs);
+		if (!res.success) {
+			if (res.error === "timeout") return { ok: false, error: "timeout" };
+			return { ok: false, error: "reload_failed" };
+		}
+		try {
+			await this.refreshState();
+		} catch {
+			// Best effort: the session may be mid-rebind right after reload.
+		}
+		return { ok: true, data: { disposition: "handled" } };
 	}
 
 	private async cmdUiPromptResult(fields: Record<string, unknown>): Promise<CommandResult> {

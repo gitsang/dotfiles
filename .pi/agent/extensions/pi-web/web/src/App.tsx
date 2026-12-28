@@ -22,7 +22,7 @@ import {
   removePendingPrompt,
   setConversationModels,
 } from "./stream.ts";
-import { isSlashPrompt } from "./commands.ts";
+import { isSlashPrompt, mergeSlashCommands, parseSlashCommand, resolveBuiltinAction } from "./commands.ts";
 import { Login } from "./components/Login.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { Header } from "./components/Header.tsx";
@@ -315,10 +315,10 @@ export default function App() {
     api
       .getSessionCommands(selectedId)
       .then((list) => {
-        if (!cancelled) setCommands(list);
+        if (!cancelled) setCommands(mergeSlashCommands(list));
       })
       .catch(() => {
-        if (!cancelled) setCommands([]);
+        if (!cancelled) setCommands(mergeSlashCommands([]));
       });
     return () => {
       cancelled = true;
@@ -528,6 +528,80 @@ export default function App() {
       const id = selectedRef.current;
       if (!id) return false;
       const wasHistory = convRef.current?.sessionId === id && convRef.current?.source === "history";
+
+      // Built-in pi slash commands need the terminal UI in pi; the web maps the
+      // ones a browser can execute onto daemon commands (and explains the rest).
+      const parsed = parseSlashCommand(text);
+      const builtin = parsed ? resolveBuiltinAction(parsed.name, parsed.args) : null;
+      if (builtin) {
+        try {
+          if (builtin.kind === "terminal_only") {
+            pushToast(`/${builtin.name} needs the pi terminal (TUI); not available in the browser.`, "info");
+            return false;
+          }
+          if (builtin.kind === "hint") {
+            pushToast(builtin.message, "info");
+            return false;
+          }
+          if (builtin.kind === "new_session") {
+            const res = await api.sendCommand<{ id?: unknown; cancelled?: unknown }>(id, { command: "new_session" });
+            const newId = res.data && typeof res.data.id === "string" && res.data.id ? res.data.id : null;
+            if (newId && newId !== id) {
+              recentSelectionRef.current = { id: newId, at: Date.now() };
+              selectSession(newId);
+            }
+            pushToast("Started a new session", "info");
+            void refreshSessions();
+            return true;
+          }
+          if (builtin.kind === "model") {
+            const reference = builtin.reference.trim();
+            let provider: string | undefined;
+            let modelId: string | undefined;
+            if (reference.includes("/")) {
+              const slash = reference.indexOf("/");
+              provider = reference.slice(0, slash);
+              modelId = reference.slice(slash + 1);
+            } else {
+              const matches = (convRef.current?.models ?? []).filter((model) => model.id === reference);
+              if (matches.length === 1) {
+                provider = matches[0].provider;
+                modelId = matches[0].id;
+              } else {
+                pushToast(
+                  matches.length > 1 ? "Model name is ambiguous; use /model provider/id." : "Unknown model; use /model provider/id.",
+                  "error",
+                );
+                return false;
+              }
+            }
+            if (!provider || !modelId) {
+              pushToast("Usage: /model [provider/model]", "info");
+              return false;
+            }
+            await api.setSessionModel(id, provider, modelId);
+            setConv((prev) => (prev && prev.sessionId === id ? { ...prev, model: { provider: provider!, id: modelId! } } : prev));
+            if (wasHistory) void refreshSessions();
+            return true;
+          }
+          // builtin.kind === "command"
+          const fields = builtin.fields ?? {};
+          await api.sendCommand(id, { command: builtin.command, ...fields });
+          if (builtin.command === "set_thinking" && typeof fields.level === "string") {
+            const level = fields.level;
+            setConv((prev) => (prev && prev.sessionId === id ? { ...prev, thinkingLevel: level } : prev));
+          }
+          if (builtin.command === "set_session_name") void refreshSessions();
+          if (wasHistory) void refreshSessions();
+          return true;
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 401)) {
+            pushToast(describeError(error, `/${parsed?.name ?? "command"} failed`));
+          }
+          return false;
+        }
+      }
+
       // Slash prompts go through pi's prompt-template expansion so extension
       // commands / skills / templates execute on the pi side.
       const expandPromptTemplates = isSlashPrompt(text) ? true : undefined;
@@ -544,7 +618,7 @@ export default function App() {
         return false;
       }
     },
-    [pushToast, refreshSessions],
+    [pushToast, refreshSessions, selectSession],
   );
 
   const handlePromptResult = useCallback(

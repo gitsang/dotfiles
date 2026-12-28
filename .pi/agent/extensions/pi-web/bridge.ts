@@ -92,6 +92,8 @@ export interface BridgeHost {
 	setThinkingLevel(level: ThinkingLevel): void;
 	/** Models available in the running pi session. */
 	listModels(): ModelRef[];
+	/** Set the session display name (`pi.setSessionName`). */
+	setSessionName(name: string): void;
 	/** Slash commands available via `prompt` (`pi.getCommands()`). */
 	listCommands(): CommandInfo[];
 	/** Current mirrored `ctx.ui` surfaces; null/undefined when the surface bridge is not installed. */
@@ -515,6 +517,22 @@ export class SessionBridge {
 				}
 				const list = Array.isArray(models) ? models : [];
 				this.reply(generation, id, command, { ok: true, data: { models: list } });
+				return;
+			}
+			case "set_session_name": {
+				if (typeof raw.name !== "string" || raw.name.trim().length === 0) {
+					this.reply(generation, id, command, { ok: false, error: "invalid_request" });
+					return;
+				}
+				try {
+					this.host.setSessionName(raw.name.trim());
+				} catch (error) {
+					this.logger?.warn?.("set session name failed", formatError(error));
+					this.reply(generation, id, command, { ok: false, error: "set_name_failed" });
+					return;
+				}
+				this.reply(generation, id, command, { ok: true });
+				this.emitState();
 				return;
 			}
 			case "get_commands": {

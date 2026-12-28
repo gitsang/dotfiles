@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { completeSlashCommand, isSlashPrompt, matchSlashCommands, normalizeCommandName } from "./commands.ts";
+import { BUILTIN_COMMANDS, completeSlashCommand, isSlashPrompt, matchSlashCommands, mergeSlashCommands, normalizeCommandName, parseSlashCommand, resolveBuiltinAction } from "./commands.ts";
 import type { UiCommand } from "./types.ts";
 
 const COMMANDS: UiCommand[] = [
@@ -79,4 +79,52 @@ test("completeSlashCommand completes to '/<name> ' and keeps arguments", () => {
   // Non-slash text and empty command names are returned unchanged.
   assert.equal(completeSlashCommand("plain text", "model"), "plain text");
   assert.equal(completeSlashCommand("/mo", ""), "/mo");
+});
+
+test("mergeSlashCommands adds built-ins without shadowing session commands", () => {
+  const server: UiCommand[] = [
+    { name: "pi-web", description: "pi-web bridge", source: "extension" },
+    { name: "reload", description: "custom reload", source: "extension" },
+    { name: "skill:demo", source: "skill" },
+  ];
+  const merged = mergeSlashCommands(server);
+  const names = merged.map((command) => command.name);
+  assert.ok(names.includes("pi-web"));
+  assert.ok(names.includes("reload"));
+  assert.ok(names.includes("compact"));
+  assert.ok(names.includes("resume"));
+  // server reload wins, built-in reload not duplicated
+  assert.equal(names.filter((name) => name === "reload").length, 1);
+  assert.equal(merged.find((command) => command.name === "reload")?.description, "custom reload");
+  assert.equal(merged.find((command) => command.name === "compact")?.source, "builtin");
+  // no duplicate builtins when merging twice
+  assert.equal(mergeSlashCommands(merged).filter((c) => c.name === "reload").length, 1);
+  assert.ok(BUILTIN_COMMANDS.some((command) => command.name === "reload"));
+});
+
+test("parseSlashCommand splits name and args", () => {
+  assert.deepEqual(parseSlashCommand("/reload"), { name: "reload", args: "" });
+  assert.deepEqual(parseSlashCommand("  /model  provider/id "), { name: "model", args: "provider/id" });
+  assert.deepEqual(parseSlashCommand("/compact keep auth notes"), { name: "compact", args: "keep auth notes" });
+  assert.equal(parseSlashCommand("plain"), null);
+  assert.equal(parseSlashCommand("/"), null);
+  assert.equal(parseSlashCommand(""), null);
+});
+
+test("resolveBuiltinAction maps browser-executable built-ins and rejects TUI-only ones", () => {
+  assert.deepEqual(resolveBuiltinAction("reload"), { kind: "command", command: "reload" });
+  assert.deepEqual(resolveBuiltinAction("new"), { kind: "new_session" });
+  assert.deepEqual(resolveBuiltinAction("compact", ""), { kind: "command", command: "compact" });
+  assert.deepEqual(resolveBuiltinAction("compact", "keep auth"), { kind: "command", command: "compact", fields: { customInstructions: "keep auth" } });
+  assert.deepEqual(resolveBuiltinAction("name", "My session"), { kind: "command", command: "set_session_name", fields: { name: "My session" } });
+  assert.deepEqual(resolveBuiltinAction("thinking", "low"), { kind: "command", command: "set_thinking", fields: { level: "low" } });
+  assert.equal(resolveBuiltinAction("thinking", "bogus")?.kind, "hint");
+  assert.equal(resolveBuiltinAction("thinking", "")?.kind, "hint");
+  assert.deepEqual(resolveBuiltinAction("model", "anthropic/claude"), { kind: "model", reference: "anthropic/claude" });
+  assert.equal(resolveBuiltinAction("model", "")?.kind, "hint");
+  assert.equal(resolveBuiltinAction("name", "")?.kind, "hint");
+  assert.deepEqual(resolveBuiltinAction("resume", ""), { kind: "terminal_only", name: "resume" });
+  assert.deepEqual(resolveBuiltinAction("tree", ""), { kind: "terminal_only", name: "tree" });
+  assert.equal(resolveBuiltinAction("pi-web", ""), null, "extension commands are not built-ins");
+  assert.equal(resolveBuiltinAction("skill:demo", ""), null);
 });

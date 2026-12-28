@@ -249,7 +249,16 @@ test("set_model, set_thinking, get_models, compact, get_snapshot", async () => {
 
 		assert.deepEqual(await s.sendCommand("ping", {}), { ok: true, data: { pong: true } });
 		assert.deepEqual(await s.sendCommand("frobnicate", {}), { ok: false, error: "unknown_command" });
-		assert.deepEqual(await s.sendCommand("reload", {}), { ok: false, error: "unsupported" });
+		// reload runs the hidden extension command when the extension provides it
+		assert.deepEqual(await s.sendCommand("reload", {}), { ok: true, data: { disposition: "handled" } });
+		assert.ok(h.commands().some((c) => c.type === "get_commands"));
+		assert.ok(h.commands().some((c) => c.type === "prompt" && c.message === "/pi-web-internal-reload"));
+
+		// set_session_name maps to the RPC command and refreshes state
+		assert.deepEqual(await s.sendCommand("set_session_name", { name: "  Renamed  " }), { ok: true });
+		assert.deepEqual(h.commands().at(-2)?.type, "set_session_name");
+		assert.equal((h.commands().filter((c) => c.type === "set_session_name").at(-1) as any).name, "Renamed");
+		assert.deepEqual(await s.sendCommand("set_session_name", { name: "   " }), { ok: false, error: "invalid_request" });
 	} finally {
 		await h.cleanup();
 	}
@@ -523,6 +532,7 @@ test("P1: get_commands maps RPC commands to name/description/source", async () =
 			data: {
 				commands: [
 					{ name: "fake-cmd", description: "Fake command", source: "extension" },
+					{ name: "pi-web-internal-reload", description: "Internal reload", source: "extension" },
 					{ name: "skill:demo", source: "skill" },
 					{ name: "tpl", description: "Prompt template", source: "prompt" },
 				],

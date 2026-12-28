@@ -143,7 +143,7 @@ interface SessionRecord {
 }
 
 /** Commands on a history session that transparently resume it first (WEB_PROTOCOL.md P1). */
-const AUTO_RESUME_COMMANDS = new Set(["prompt", "set_model", "set_thinking", "compact", "new_session", "reload"]);
+const AUTO_RESUME_COMMANDS = new Set(["prompt", "set_model", "set_thinking", "compact", "new_session", "reload", "set_session_name"]);
 
 class ResumeTimeoutError extends Error {
 	constructor() {
@@ -1394,6 +1394,11 @@ export class SessionRegistry {
 			case "set_thinking": {
 				if (typeof fields.level !== "string" || fields.level.length === 0) return { ok: false, error: "invalid_request" };
 				payload.level = fields.level;
+				break;
+			}
+			case "set_session_name": {
+				if (typeof fields.name !== "string" || fields.name.trim().length === 0) return { ok: false, error: "invalid_request" };
+				payload.name = fields.name.trim();
 				break;
 			}
 			case "compact": {

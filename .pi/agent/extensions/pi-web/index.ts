@@ -418,6 +418,9 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 					return [];
 				}
 			},
+			setSessionName: (name: string) => {
+				pi.setSessionName(name);
+			},
 			listCommands: (): CommandInfo[] => {
 				// Slash commands usable via `prompt` in this session; names keep pi's
 				// format (no leading slash) and undefined fields are omitted.

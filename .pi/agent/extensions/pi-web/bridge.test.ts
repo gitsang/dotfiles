@@ -31,6 +31,7 @@ interface FakeHostState {
 	listModelsCalls: number;
 	listModelsResult: { provider: string; id: string }[];
 	listModelsError: Error | null;
+	setSessionNameCalls: string[];
 	listCommandsCalls: number;
 	listCommandsResult: CommandInfo[];
 	listCommandsError: Error | null;
@@ -69,6 +70,7 @@ function createFakeHost(overrides: Partial<FakeHostState> = {}): { host: BridgeH
 		listModelsCalls: 0,
 		listModelsResult: [{ provider: "anthropic", id: "claude-sonnet" }],
 		listModelsError: null,
+		setSessionNameCalls: [],
 		listCommandsCalls: 0,
 		listCommandsResult: [],
 		listCommandsError: null,
@@ -112,6 +114,9 @@ function createFakeHost(overrides: Partial<FakeHostState> = {}): { host: BridgeH
 			state.listModelsCalls += 1;
 			if (state.listModelsError) throw state.listModelsError;
 			return state.listModelsResult;
+		},
+		setSessionName: (name) => {
+			state.setSessionNameCalls.push(name);
 		},
 		listCommands: () => {
 			state.listCommandsCalls += 1;
@@ -536,6 +541,30 @@ test("abort only calls ctx.abort when not idle", async () => {
 	await bridge.handleMessage({ type: "abort", id: "a2", sessionId: "sess-1" });
 	assert.equal(state.abortCalls, 1);
 	assert.equal(lastResult(frames).ok, true);
+});
+
+test("set_session_name trims, rejects empty, and emits state", async () => {
+	const { host, state } = createFakeHost();
+	const { transport, frames } = createTransport();
+	const bridge = new SessionBridge({ host, transport });
+	bridge.handleConnect();
+	frames.length = 0;
+
+	await bridge.handleMessage({ type: "set_session_name", id: "n1", sessionId: "sess-1", name: "  My session  " });
+	assert.deepEqual(state.setSessionNameCalls, ["My session"]);
+	const results = frames.filter((frame) => frame.type === "result");
+	assert.deepEqual(results[0], { type: "result", id: "n1", command: "set_session_name", ok: true });
+	assert.ok(frames.some((frame) => frame.type === "state"));
+
+	await bridge.handleMessage({ type: "set_session_name", id: "n2", sessionId: "sess-1", name: "   " });
+	assert.equal(state.setSessionNameCalls.length, 1);
+	assert.deepEqual(frames.filter((frame) => frame.type === "result").at(-1), {
+		type: "result",
+		id: "n2",
+		command: "set_session_name",
+		ok: false,
+		error: "invalid_request",
+	});
 });
 
 test("get_models returns the available model list and errors are reported", async () => {

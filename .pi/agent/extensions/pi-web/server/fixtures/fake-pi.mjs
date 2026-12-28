@@ -313,6 +313,7 @@ function handleCommand(record) {
 						source: "extension",
 						sourceInfo: { path: "/tmp/fake-cmd.js", source: "local", scope: "user", origin: "top-level" },
 					},
+					{ name: "pi-web-internal-reload", description: "Internal reload", source: "extension" },
 					{ name: "skill:demo", source: "skill" },
 					{ name: "tpl", description: "Prompt template", source: "prompt", sourceInfo: { path: "/tmp/tpl.md" } },
 				],
@@ -328,6 +329,10 @@ function handleCommand(record) {
 			return;
 		case "prompt": {
 			const message = String(record.message ?? "");
+			if (message === "/pi-web-internal-reload") {
+				respond(id, "prompt", true, { disposition: "handled" });
+				return;
+			}
 			if (streaming) {
 				respond(id, "prompt", false, undefined, "Agent is streaming; specify streamingBehavior to queue the message");
 				return;

@@ -170,6 +170,7 @@ error `"session_mismatch"` (protects against stale commands after session switch
 | `get_snapshot` | — | Extension sends a fresh `snapshot` (`reason:"request"`), then `result` ok. |
 | `get_models` | — | `result ok:true, data:{ models: [{ provider, id }] }` from `ctx.modelRegistry.getAvailable()` (may be empty); error `"list_models_failed"` on failure. |
 | `get_commands` | — | `result ok:true, data:{ commands: [{ name, description?, source: "extension"\|"prompt"\|"skill" }] }` from `pi.getCommands()` (names without leading slash); error `"list_commands_failed"`. |
+| `set_session_name` | `name: string` (non-empty after trim) | `pi.setSessionName(name.trim())`, reply ok then emit `state` (refreshed title); errors `"invalid_request"` / `"set_name_failed"`. |
 | `new_session` | — | `pi.sendUserMessage("/pi-web-internal-new", { expandPromptTemplates: true })`; result `ok:true, data:{disposition:"dispatched_unconfirmed"}`. The extension registers the hidden command `/pi-web-internal-new` whose handler awaits `ctx.newSession()`. |
 | `reload` | — | `pi.sendUserMessage("/pi-web-internal-reload", { expandPromptTemplates: true })`; hidden command handler awaits `ctx.reload()`. Result dispatched. |
 | `ui_prompt_result` | `requestId: string`, `outcome: { answered: boolean, cancelled?: boolean, confirmed?: boolean, value?: string }` | Resolve the pending bridged dialog with that outcome; `ok:true` or error `"not_found"`. |

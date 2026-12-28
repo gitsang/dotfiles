@@ -646,6 +646,7 @@ test("auto-resume: single-flight spawn, subscriber update, each auto-resume comm
 			["compact", {}],
 			["new_session", {}],
 			["reload", {}],
+			["set_session_name", { name: "Auto name" }],
 		];
 		for (const [index, [cmd, fields]] of autoCommands.entries()) {
 			const id = `hist-cmd-${index}`;

@@ -170,8 +170,8 @@ id get an `event: snapshot` (source `daemon`) + `event: session` as soon as the
 session becomes live and keep receiving its events. `get_snapshot` /
 `get_models` / `get_commands` on history stay read-only without resuming
 (`get_commands` → `[]`); `abort` / `ping` / `ui_prompt_result` on history →
-`409 not_live`. `reload` resumes and then returns `unsupported` on the rpc
-child (see Limitations).
+`409 not_live`. `reload` resumes and then runs the hidden extension reload on
+the rpc child.
 
 ### SSE wire shape (session stream)
 
@@ -292,7 +292,7 @@ Commands:
 
 - `prompt`: busy (streaming) + no `deliverAs` → `busy`; busy + `deliverAs:"steer"` → RPC `steer`; busy + `"followUp"` → RPC `follow_up`; idle → RPC `prompt` (images mapped to `{type:"image",data,mimeType}`). Result `{ok:true, data:{disposition:"dispatched_unconfirmed"}}` (same shape as the extension). RPC `streaming` errors map to `busy`. RPC `prompt` expands skill commands / prompt templates on pi's side.
 - `abort` → RPC `abort`; `set_model` → RPC `set_model` (errors map to `not_found`/`no_auth`/`set_model_failed`); `set_thinking` → RPC `set_thinking_level` (`invalid_level` for bad values); `compact` → RPC `compact` (10 min timeout, `compact_failed` on error); `get_snapshot` → refresh state/entries/stats; `get_models` → cached/refreshed model list; `get_commands` → RPC `get_commands`, mapped to `{name, description?, source}` (extra fields such as `sourceInfo` stripped; `list_commands_failed` on error); `new_session` → RPC `new_session` then re-init (new session id rekeys the registry entry, old id falls back to history); `ui_prompt_result` → `extension_ui_response` (`cancelled:true`, or `confirmed`, or `value`) plus a `ui_prompt_settled` (`source:"web"`); `ping` → `{pong:true}`.
-- **`reload` is not supported on daemon-owned sessions** (`{ok:false, error:"unsupported"}`): pi's RPC mode has no reload command (restart the session with stop + resume instead).
+- `reload` on a daemon-owned rpc session confirms the pi-web extension registered `/pi-web-internal-reload`, then sends that hidden extension command through RPC `prompt` (pi's RPC mode has no native reload command); it returns `{ok:false,error:"unsupported"}` when the extension is not installed. `set_session_name` → RPC `set_session_name`; `new_session` rekeys the session id.
 - `expandPromptTemplates:false` cannot disable pi's built-in expansion in RPC mode (pi expands skill commands/prompt templates automatically).
 - Child exit: session leaves the registry, SSE subscribers get `event: session` with an offline summary (prefers the history index) plus `event: snapshot` with empty surfaces, and the stream ends; `error` carries the exit code/stderr tail for unexpected exits.
 - Stop: close stdin → SIGTERM after 3s → SIGKILL after 5s (6s give-up).
@@ -425,9 +425,7 @@ Do not commit a machine-specific tsconfig.
 
 - `PI_WEB_PI_BIN` is a test/dev env override (also listed in WEB_PROTOCOL.md)
   (default `pi`).
-- `reload` is unsupported for daemon-owned rpc sessions (`unsupported`); on a
-  history session the auto-resume spawn still happens first, then `reload`
-  returns `unsupported`.
+- `reload` on a daemon-owned rpc session sends the hidden `/pi-web-internal-reload` extension command; it returns `{ok:false,error:"unsupported"}` when the pi-web extension is not installed.
 - `ping` on a history session returns `409 not_live` (not `{pong:true}`);
   `get_snapshot` / `get_models` / `get_commands` are the read-only history
   commands that never spawn a child.
