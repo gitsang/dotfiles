@@ -131,14 +131,18 @@ test("config mode: off is the default and injects nothing", async () => {
 });
 
 test("the injected section requires the dispatcher to track progress with tasks", async () => {
-	const h = await harness({ config: { mode: "on" } });
-	const section = h.beforeAgentStart().sections.orchestrate;
-	assert.match(section, /## What is yours/);
-	assert.match(section, /TaskCreate/);
-	assert.match(section, /TaskUpdate/);
-	assert.match(section, /TaskList/);
-	assert.match(section, /TaskGet/);
-	assert.match(section, /keep the task list showing that same state/);
+	// Pin the requirement itself (capability + imperative phrasing), not the example tool names in
+	// parentheses: dropping those examples must not fail this test.
+	for (const mode of ["on", "swarm"]) {
+		const h = await harness({ config: { mode } });
+		const section = h.beforeAgentStart().sections.orchestrate;
+		assert.match(section, /## What is yours/);
+		assert.match(section, /if the install gives you a task\/todo-list tool/);
+		assert.match(section, /make one task per work item/);
+		assert.match(section, /update its status/);
+		assert.match(section, /read the list back before each wave/);
+		assert.match(section, /keep the task list showing that same state/);
+	}
 });
 
 test("the injected section phrases tool needs as soft, capability-level dependencies", async () => {

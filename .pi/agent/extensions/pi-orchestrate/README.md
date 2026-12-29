@@ -67,7 +67,9 @@ pi 只 diff 变化的 section 做一次小 patch，不烧整个 prompt cache；�
 - **提示词不绑定插件**：subagent 派发只要求「任何能派发子 agent 的工具」，进度只要求「任何提供
   todo/task list 的工具」；括号里的 `Agent`/`resume`/`steer_subagent`/`get_subagent_result` 与
   `TaskCreate`/`TaskUpdate`/`TaskList`/`TaskGet` 只是本机 `@tintinweb/pi-subagents` / `@tintinweb/pi-tasks`
-  的示例工具名。卸掉任一插件时措辞仍然成立（工具不存在则对应条目自动失效，不指向不存在的硬依赖）。
+  的示例工具名。卸掉对应插件后这些要求本身依然成立：条目写成条件句（`if the install gives you …`），
+  条件不成立时那条要求自然跳过。注意扩展不做运行时工具探测，所以括号里的示例工具名**仍会照原样渲染**，
+  它们只是示例，不代表本机装了这个插件。
 - 不与 `@tintinweb/pi-subagents` 竞争：不注册 `Workflow`/`SubagentWorkflow` 工具；节名用
   `orchestrate`（`sections.swarm` 被 `pi-swarm-board` 占用）。
 - 扩展命令 `/pi-orchestrate` 不再与 prompt 模板 `$PI_CODING_AGENT_DIR/prompts/orchestrate.md` 同名，因此不会遮蔽它。
