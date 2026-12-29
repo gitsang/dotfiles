@@ -99,9 +99,15 @@ Browser ES module with React 19 externalized (the host resolves `react` and
 - header `Pi agents` + count pill + running indicator; when the active tmux
   scope hides other live records it shows an `all N` switch (and `tmux only`
   to switch back), with a tooltip explaining the scope;
-- agent cards with a native state dot / CSS spinner, title, model/thinking/
-  service-tier/orchestrate chips, semantic rows from `card.web` (cwd, branch,
-  token/cost metrics, context progress bar, timings), and click-to-open;
+- agent cards with a native state dot / CSS spinner, title, and model /
+  thinking / service-tier chips hoisted from the **first configured line**
+  only (later lines keep their configured placement, e.g. `orchestrate` stays
+  on the cwd/branch line), semantic rows from `card.web` (cwd, branch, metric
+  icons for tokens/cache/cost/elapsed/speed, context progress bar), and
+  click-to-open;
+- lines are measured against the actual sidebar width; items with
+  `priority < 90` are dropped lowest-priority-first until the line fits
+  (mirroring the terminal card's fit rule), and lines never wrap/overflow;
 - native subagent list with status dots, type, description, tokens and live
   duration (queued/running duration derived client-side from `startedAt`);
   collapse/expand calls the shared `toggle` RPC;

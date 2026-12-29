@@ -151,6 +151,8 @@ const METRIC_LABELS: Record<string, string> = {
 	tpsAvg: "speed",
 };
 const SKIPPED_EXT_KEYS = new Set(["pi-title"]);
+const DEFAULT_MAX_COLS = 40;
+const PX_PER_COL = 6.4;
 
 const CSS = `
 .pi-panel-section {
@@ -291,10 +293,17 @@ const CSS = `
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 3px;
   max-width: 58%;
   overflow: hidden;
 }
+.pi-panel-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 2px;
+}
+.pi-panel-chip-icon svg { width: 10px; height: 10px; display: block; }
 .pi-panel-chip {
   display: inline-flex;
   align-items: baseline;
@@ -330,29 +339,51 @@ const CSS = `
   align-items: center;
   gap: 6px;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 .pi-panel-line-left,
 .pi-panel-line-right {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 2px 6px;
   min-width: 0;
+  overflow: hidden;
+}
+.pi-panel-line-left {
+  flex: 1 1 auto;
 }
 .pi-panel-line-right {
+  flex: 0 1 auto;
   margin-left: auto;
   justify-content: flex-end;
+  max-width: 100%;
 }
 .pi-panel-item {
   display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
+  align-items: center;
+  gap: 3px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   line-height: 1.5;
   min-width: 0;
+  flex: 0 0 auto;
+}
+.pi-panel-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  opacity: 0.72;
+}
+.pi-panel-item-icon svg {
+  width: 12px;
+  height: 12px;
+  display: block;
 }
 .pi-panel-item.metric {
   background: color-mix(in srgb, var(--bg-active, #202a37) 65%, transparent);
@@ -368,7 +399,8 @@ const CSS = `
 }
 .pi-panel-item.cwd {
   display: block;
-  flex: 1 1 100%;
+  flex: 1 1 0;
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -573,6 +605,199 @@ function itemTitle(item: WebCardItem): string {
 	return item.text;
 }
 
+function isWideCodePoint(cp: number): boolean {
+	return (
+		(cp >= 0x1100 && cp <= 0x115f) ||
+		(cp >= 0x2e80 && cp <= 0xa4cf) ||
+		(cp >= 0xac00 && cp <= 0xd7a3) ||
+		(cp >= 0xf900 && cp <= 0xfaff) ||
+		(cp >= 0xfe30 && cp <= 0xfe4f) ||
+		(cp >= 0xff00 && cp <= 0xff60) ||
+		(cp >= 0xffe0 && cp <= 0xffe6) ||
+		(cp >= 0x1f300 && cp <= 0x1faff) ||
+		(cp >= 0x20000 && cp <= 0x3fffd)
+	);
+}
+
+function textCols(text: string): number {
+	let cols = 0;
+	for (const ch of text) {
+		const cp = ch.codePointAt(0) ?? 0;
+		if (cp >= 0x300 && cp <= 0x36f) continue;
+		cols += isWideCodePoint(cp) ? 2 : 1;
+	}
+	return cols;
+}
+
+function itemCols(item: WebCardItem): number {
+	if (item.bar !== undefined) return 8;
+	if (item.source === "session.cwd") return 10;
+	const base = Math.min(textCols(item.text), 22);
+	if (METRIC_LABELS[item.key] !== undefined) return base + 3;
+	if (
+		item.source === "model.id" ||
+		item.source === "thinking" ||
+		item.source === "footer.branch" ||
+		item.source === "ext-status"
+	) {
+		return base + 3;
+	}
+	return base;
+}
+
+function lineItemsWidth(line: WebCardLine): number {
+	if (line.full !== undefined) {
+		const items = line.full;
+		if (items.length === 0) return 0;
+		return items.reduce((sum, item) => sum + itemCols(item), 0) + (items.length - 1);
+	}
+	const left = line.left ?? [];
+	const right = line.right ?? [];
+	const leftWidth = left.reduce((sum, item) => sum + itemCols(item), 0) + Math.max(0, left.length - 1);
+	const rightWidth = right.reduce((sum, item) => sum + itemCols(item), 0) + Math.max(0, right.length - 1);
+	if (left.length > 0 && right.length > 0) return leftWidth + 1 + rightWidth;
+	return leftWidth + rightWidth;
+}
+
+/** Drop lowest-priority (<90) items until the line fits the measured width. */
+function fitWebLine(line: WebCardLine, maxCols: number): WebCardLine {
+	if (lineItemsWidth(line) <= maxCols) return line;
+	const candidates: Array<{ item: WebCardItem; order: number }> = [];
+	let order = 0;
+	const collect = (items: WebCardItem[] | undefined): void => {
+		for (const item of items ?? []) {
+			if (item.priority < 90) candidates.push({ item, order: order++ });
+			else order += 1;
+		}
+	};
+	if (line.full !== undefined) collect(line.full);
+	else {
+		collect(line.left);
+		collect(line.right);
+	}
+	candidates.sort((a, b) => a.item.priority - b.item.priority || a.order - b.order);
+	const removed = new Set<WebCardItem>();
+	for (const candidate of candidates) {
+		removed.add(candidate.item);
+		const filtered: WebCardLine = {};
+		if (line.full !== undefined) {
+			const full = line.full.filter((item) => !removed.has(item));
+			if (full.length > 0) filtered.full = full;
+		} else {
+			const left = (line.left ?? []).filter((item) => !removed.has(item));
+			const right = (line.right ?? []).filter((item) => !removed.has(item));
+			if (left.length > 0) filtered.left = left;
+			if (right.length > 0) filtered.right = right;
+		}
+		if (lineItemsWidth(filtered) <= maxCols) return filtered;
+	}
+	const filtered: WebCardLine = {};
+	if (line.full !== undefined) {
+		const full = line.full.filter((item) => !removed.has(item));
+		if (full.length > 0) filtered.full = full;
+	} else {
+		const left = (line.left ?? []).filter((item) => !removed.has(item));
+		const right = (line.right ?? []).filter((item) => !removed.has(item));
+		if (left.length > 0) filtered.left = left;
+		if (right.length > 0) filtered.right = right;
+	}
+	return filtered;
+}
+
+const SVG_PROPS = {
+	viewBox: "0 0 16 16",
+	fill: "none",
+	stroke: "currentColor",
+	strokeWidth: 1.4,
+	strokeLinecap: "round" as const,
+	strokeLinejoin: "round" as const,
+	"aria-hidden": true,
+};
+
+function metricIcon(key: string): ReactNode | null {
+	switch (key) {
+		case "tokIn":
+			return (
+				<svg {...SVG_PROPS}>
+					<path d="M8 2.5v8" />
+					<path d="m5 7.5 3 3 3-3" />
+					<path d="M3 13.5h10" />
+				</svg>
+			);
+		case "tokOut":
+			return (
+				<svg {...SVG_PROPS}>
+					<path d="M8 13.5v-8" />
+					<path d="m5 8.5 3-3 3 3" />
+					<path d="M3 2.5h10" />
+				</svg>
+			);
+		case "cacheR":
+		case "cacheW":
+		case "cacheHit":
+			return (
+				<svg {...SVG_PROPS}>
+					<ellipse cx="8" cy="4" rx="4.5" ry="2" />
+					<path d="M3.5 4v4c0 1.1 2 2 4.5 2s4.5-.9 4.5-2V4" />
+					<path d="M3.5 8v4c0 1.1 2 2 4.5 2s4.5-.9 4.5-2V8" />
+				</svg>
+			);
+		case "cost":
+		case "todayCost":
+			return (
+				<svg {...SVG_PROPS}>
+					<circle cx="8" cy="8" r="5.5" />
+					<path d="M9.4 5.6c-.4-.4-.9-.6-1.5-.6-1 0-1.8.6-1.8 1.4 0 .8.7 1.1 1.7 1.4.9.3 1.7.6 1.7 1.4s-.8 1.4-1.8 1.4c-.7 0-1.3-.2-1.8-.7" />
+					<path d="M8 3.7v8.6" />
+				</svg>
+			);
+		case "todayTok":
+			return (
+				<svg {...SVG_PROPS}>
+					<rect x="2.5" y="4" width="11" height="9" rx="1.5" />
+					<path d="M2.5 7h11M5.5 2.5v3M10.5 2.5v3" />
+				</svg>
+			);
+		case "elapsed":
+		case "elapsedBreakdown":
+			return (
+				<svg {...SVG_PROPS}>
+					<circle cx="8" cy="8" r="5.5" />
+					<path d="M8 4.7V8l2.1 1.3" />
+				</svg>
+			);
+		case "ttft":
+		case "ttftAvg":
+			return (
+				<svg {...SVG_PROPS}>
+					<path d="M9 1.7 3.8 8.8H8l-.9 5.5 5.1-7.1H8z" />
+				</svg>
+			);
+		case "tps":
+		case "tpsAvg":
+			return (
+				<svg {...SVG_PROPS}>
+					<path d="M2.7 11.2a5.8 5.8 0 1 1 10.6 0" />
+					<path d="M8 8.3 10.4 5.9" />
+					<circle cx="8" cy="8.3" r="1" />
+				</svg>
+			);
+		default:
+			return null;
+	}
+}
+
+function branchIcon(): ReactNode {
+	return (
+		<svg {...SVG_PROPS}>
+			<circle cx="4" cy="3.5" r="1.4" />
+			<circle cx="4" cy="12.5" r="1.4" />
+			<circle cx="12" cy="5.2" r="1.4" />
+			<path d="M4 4.9v6.2M12 6.6c0 2.3-3.7 2.5-8 2.4" />
+		</svg>
+	);
+}
+
 function renderItem(item: WebCardItem, key: string): ReactNode {
 	const color = cssColor(item.color);
 	const style: CSSProperties = { color };
@@ -597,11 +822,27 @@ function renderItem(item: WebCardItem, key: string): ReactNode {
 			</span>
 		);
 	}
+	if (item.source === "footer.branch") {
+		return (
+			<span key={key} className="pi-panel-chip branch" style={{ color }} title={itemTitle(item)}>
+				<span className="pi-panel-chip-icon">{branchIcon()}</span>
+				{item.text}
+			</span>
+		);
+	}
 	const label = METRIC_LABELS[item.key];
 	if (label !== undefined) {
+		const icon = metricIcon(item.key);
 		return (
-			<span key={key} className={classNameParts.join(" ")} data-source={item.source} title={itemTitle(item)}>
-				<span className="pi-panel-item-label">{label}</span>
+			<span
+				key={key}
+				className={classNameParts.join(" ")}
+				data-source={item.source}
+				title={`${label}: ${item.text}`}
+			>
+				{icon !== null
+					? <span className="pi-panel-item-icon" aria-label={label}>{icon}</span>
+					: <span className="pi-panel-item-label">{label}</span>}
 				<span style={style}>{item.text}</span>
 			</span>
 		);
@@ -644,7 +885,8 @@ function cardView(agent: WebAgent): CardView {
 	let titleFromCard = "";
 	const web = agent.card;
 	if (web !== undefined && Array.isArray(web.lines)) {
-		for (const line of web.lines) {
+		for (let lineIndex = 0; lineIndex < web.lines.length; lineIndex += 1) {
+			const line = web.lines[lineIndex];
 			if (!line || typeof line !== "object") continue;
 			const filterItems = (items: WebCardItem[] | undefined): WebCardItem[] => {
 				if (!Array.isArray(items)) return [];
@@ -655,7 +897,10 @@ function cardView(agent: WebAgent): CardView {
 						titleFromCard = item.text;
 					}
 					if (itemIsSkipped(item)) continue;
-					if (itemIsBadge(item)) {
+					// The configured badges stay in the header only when they come
+					// from the first line; later lines keep their own layout (e.g.
+					// `swarm` stays on the cwd/branch line where the config put it).
+					if (lineIndex === 0 && itemIsBadge(item)) {
 						badges.push(item);
 						continue;
 					}
@@ -689,12 +934,17 @@ interface AgentCardProps {
 	now: number;
 	collapsed: boolean;
 	selected: boolean;
+	maxCols: number;
 	onToggle: (agentId: string) => void;
 	onOpen: (agentId: string) => void;
 }
 
-function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentCardProps) {
+function AgentCard({ agent, now, collapsed, selected, maxCols, onToggle, onOpen }: AgentCardProps) {
 	const view = useMemo(() => cardView(agent), [agent]);
+	const lines = useMemo(
+		() => view.lines.map((line) => fitWebLine(line, maxCols)).filter((line) => line.full !== undefined || line.left !== undefined || line.right !== undefined),
+		[view.lines, maxCols],
+	);
 	const subagents = useMemo(
 		() => (Array.isArray(agent.subagents) ? agent.subagents.slice().sort(compareSubagents) : []),
 		[agent.subagents],
@@ -704,11 +954,13 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 	const shownSubagents = subagents.slice(0, MAX_SUBAGENTS);
 
 	const renderLine = (line: WebCardLine, index: number): ReactNode => {
+		const renderInline = (item: WebCardItem, itemIndex: number): ReactNode =>
+			itemIsBadge(item) ? renderBadge(item, `${index}-${itemIndex}`) : renderItem(item, `${index}-${itemIndex}`);
 		if (line.full !== undefined) {
 			return (
 				<div className="pi-panel-line" key={index}>
 					<div className="pi-panel-line-left">
-						{line.full.map((item, itemIndex) => renderItem(item, `${index}-f-${itemIndex}`))}
+						{line.full.map(renderInline)}
 					</div>
 				</div>
 			);
@@ -717,12 +969,12 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 			<div className="pi-panel-line" key={index}>
 				{line.left !== undefined && line.left.length > 0 && (
 					<div className="pi-panel-line-left">
-						{line.left.map((item, itemIndex) => renderItem(item, `${index}-l-${itemIndex}`))}
+						{line.left.map(renderInline)}
 					</div>
 				)}
 				{line.right !== undefined && line.right.length > 0 && (
 					<div className="pi-panel-line-right">
-						{line.right.map((item, itemIndex) => renderItem(item, `${index}-r-${itemIndex}`))}
+						{line.right.map(renderInline)}
 					</div>
 				)}
 			</div>
@@ -756,8 +1008,8 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 					</span>
 				)}
 			</div>
-			{view.lines.length > 0 && (
-				<div className="pi-panel-lines">{view.lines.map(renderLine)}</div>
+			{lines.length > 0 && (
+				<div className="pi-panel-lines">{lines.map(renderLine)}</div>
 			)}
 			{subagents.length > 0 && (
 				<div className="pi-panel-subagents">
@@ -811,8 +1063,28 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	const [frame, setFrame] = useState<AgentsFrame | null>(null);
 	const [scopeMode, setScopeMode] = useState<"auto" | "all">("auto");
 	const [now, setNow] = useState<number>(() => Date.now());
+	const [maxCols, setMaxCols] = useState<number>(DEFAULT_MAX_COLS);
+	const sectionRef = useRef<HTMLDivElement | null>(null);
 	const eventsRef = useRef(plugin.events);
 	eventsRef.current = plugin.events;
+
+	// Measure the real sidebar width and translate it to approximate terminal
+	// columns so low-priority card items can be hidden before they overflow.
+	useEffect(() => {
+		const node = sectionRef.current;
+		if (!node) return;
+		const measure = () => {
+			const widthPx = node.clientWidth;
+			if (!Number.isFinite(widthPx) || widthPx <= 0) return;
+			const next = Math.max(14, Math.floor((widthPx - 20) / PX_PER_COL));
+			setMaxCols((prev) => (prev === next ? prev : next));
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, []);
 
 	// One SSE subscription per scope; structured frames arrive on store or
 	// collapse-state changes (no terminal-text frame polling).
@@ -912,6 +1184,7 @@ export function Sidebar({ plugin, host }: SlotProps) {
 					now={now}
 					collapsed={collapsedSet.has(agent.agentId)}
 					selected={selected}
+					maxCols={maxCols}
 					onToggle={handleToggle}
 					onOpen={handleOpen}
 				/>
@@ -920,7 +1193,7 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	}
 
 	return (
-		<div className="pi-panel-section">
+		<div className="pi-panel-section" ref={sectionRef}>
 			<style>{CSS}</style>
 			<div className="pi-panel-head">
 				<span className="pi-panel-title">Pi agents</span>

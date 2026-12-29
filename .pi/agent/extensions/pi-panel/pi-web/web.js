@@ -29,6 +29,8 @@ const METRIC_LABELS = {
 	tpsAvg: "speed"
 };
 const SKIPPED_EXT_KEYS = /* @__PURE__ */ new Set(["pi-title"]);
+const DEFAULT_MAX_COLS = 40;
+const PX_PER_COL = 6.4;
 const CSS = `
 .pi-panel-section {
   border-top: 1px solid var(--border, #222b36);
@@ -168,10 +170,17 @@ const CSS = `
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 3px;
   max-width: 58%;
   overflow: hidden;
 }
+.pi-panel-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 2px;
+}
+.pi-panel-chip-icon svg { width: 10px; height: 10px; display: block; }
 .pi-panel-chip {
   display: inline-flex;
   align-items: baseline;
@@ -207,29 +216,51 @@ const CSS = `
   align-items: center;
   gap: 6px;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 .pi-panel-line-left,
 .pi-panel-line-right {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 2px 6px;
   min-width: 0;
+  overflow: hidden;
+}
+.pi-panel-line-left {
+  flex: 1 1 auto;
 }
 .pi-panel-line-right {
+  flex: 0 1 auto;
   margin-left: auto;
   justify-content: flex-end;
+  max-width: 100%;
 }
 .pi-panel-item {
   display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
+  align-items: center;
+  gap: 3px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   line-height: 1.5;
   min-width: 0;
+  flex: 0 0 auto;
+}
+.pi-panel-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  opacity: 0.72;
+}
+.pi-panel-item-icon svg {
+  width: 12px;
+  height: 12px;
+  display: block;
 }
 .pi-panel-item.metric {
   background: color-mix(in srgb, var(--bg-active, #202a37) 65%, transparent);
@@ -245,7 +276,8 @@ const CSS = `
 }
 .pi-panel-item.cwd {
   display: block;
-  flex: 1 1 100%;
+  flex: 1 1 0;
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -439,6 +471,202 @@ function itemTitle(item) {
 	if (item.source === "ext-status" && item.extKey !== void 0) return `${item.extKey}: ${item.text}`;
 	return item.text;
 }
+function isWideCodePoint(cp) {
+	return cp >= 4352 && cp <= 4447 || cp >= 11904 && cp <= 42191 || cp >= 44032 && cp <= 55203 || cp >= 63744 && cp <= 64255 || cp >= 65072 && cp <= 65103 || cp >= 65280 && cp <= 65376 || cp >= 65504 && cp <= 65510 || cp >= 127744 && cp <= 129791 || cp >= 131072 && cp <= 262141;
+}
+function textCols(text) {
+	let cols = 0;
+	for (const ch of text) {
+		const cp = ch.codePointAt(0) ?? 0;
+		if (cp >= 768 && cp <= 879) continue;
+		cols += isWideCodePoint(cp) ? 2 : 1;
+	}
+	return cols;
+}
+function itemCols(item) {
+	if (item.bar !== void 0) return 8;
+	if (item.source === "session.cwd") return 10;
+	const base = Math.min(textCols(item.text), 22);
+	if (METRIC_LABELS[item.key] !== void 0) return base + 3;
+	if (item.source === "model.id" || item.source === "thinking" || item.source === "footer.branch" || item.source === "ext-status") return base + 3;
+	return base;
+}
+function lineItemsWidth(line) {
+	if (line.full !== void 0) {
+		const items = line.full;
+		if (items.length === 0) return 0;
+		return items.reduce((sum, item) => sum + itemCols(item), 0) + (items.length - 1);
+	}
+	const left = line.left ?? [];
+	const right = line.right ?? [];
+	const leftWidth = left.reduce((sum, item) => sum + itemCols(item), 0) + Math.max(0, left.length - 1);
+	const rightWidth = right.reduce((sum, item) => sum + itemCols(item), 0) + Math.max(0, right.length - 1);
+	if (left.length > 0 && right.length > 0) return leftWidth + 1 + rightWidth;
+	return leftWidth + rightWidth;
+}
+/** Drop lowest-priority (<90) items until the line fits the measured width. */
+function fitWebLine(line, maxCols) {
+	if (lineItemsWidth(line) <= maxCols) return line;
+	const candidates = [];
+	let order = 0;
+	const collect = (items) => {
+		for (const item of items ?? []) if (item.priority < 90) candidates.push({
+			item,
+			order: order++
+		});
+		else order += 1;
+	};
+	if (line.full !== void 0) collect(line.full);
+	else {
+		collect(line.left);
+		collect(line.right);
+	}
+	candidates.sort((a, b) => a.item.priority - b.item.priority || a.order - b.order);
+	const removed = /* @__PURE__ */ new Set();
+	for (const candidate of candidates) {
+		removed.add(candidate.item);
+		const filtered = {};
+		if (line.full !== void 0) {
+			const full = line.full.filter((item) => !removed.has(item));
+			if (full.length > 0) filtered.full = full;
+		} else {
+			const left = (line.left ?? []).filter((item) => !removed.has(item));
+			const right = (line.right ?? []).filter((item) => !removed.has(item));
+			if (left.length > 0) filtered.left = left;
+			if (right.length > 0) filtered.right = right;
+		}
+		if (lineItemsWidth(filtered) <= maxCols) return filtered;
+	}
+	const filtered = {};
+	if (line.full !== void 0) {
+		const full = line.full.filter((item) => !removed.has(item));
+		if (full.length > 0) filtered.full = full;
+	} else {
+		const left = (line.left ?? []).filter((item) => !removed.has(item));
+		const right = (line.right ?? []).filter((item) => !removed.has(item));
+		if (left.length > 0) filtered.left = left;
+		if (right.length > 0) filtered.right = right;
+	}
+	return filtered;
+}
+const SVG_PROPS = {
+	viewBox: "0 0 16 16",
+	fill: "none",
+	stroke: "currentColor",
+	strokeWidth: 1.4,
+	strokeLinecap: "round",
+	strokeLinejoin: "round",
+	"aria-hidden": true
+};
+function metricIcon(key) {
+	switch (key) {
+		case "tokIn": return /* @__PURE__ */ jsxs("svg", {
+			...SVG_PROPS,
+			children: [
+				/* @__PURE__ */ jsx("path", { d: "M8 2.5v8" }),
+				/* @__PURE__ */ jsx("path", { d: "m5 7.5 3 3 3-3" }),
+				/* @__PURE__ */ jsx("path", { d: "M3 13.5h10" })
+			]
+		});
+		case "tokOut": return /* @__PURE__ */ jsxs("svg", {
+			...SVG_PROPS,
+			children: [
+				/* @__PURE__ */ jsx("path", { d: "M8 13.5v-8" }),
+				/* @__PURE__ */ jsx("path", { d: "m5 8.5 3-3 3 3" }),
+				/* @__PURE__ */ jsx("path", { d: "M3 2.5h10" })
+			]
+		});
+		case "cacheR":
+		case "cacheW":
+		case "cacheHit": return /* @__PURE__ */ jsxs("svg", {
+			...SVG_PROPS,
+			children: [
+				/* @__PURE__ */ jsx("ellipse", {
+					cx: "8",
+					cy: "4",
+					rx: "4.5",
+					ry: "2"
+				}),
+				/* @__PURE__ */ jsx("path", { d: "M3.5 4v4c0 1.1 2 2 4.5 2s4.5-.9 4.5-2V4" }),
+				/* @__PURE__ */ jsx("path", { d: "M3.5 8v4c0 1.1 2 2 4.5 2s4.5-.9 4.5-2V8" })
+			]
+		});
+		case "cost":
+		case "todayCost": return /* @__PURE__ */ jsxs("svg", {
+			...SVG_PROPS,
+			children: [
+				/* @__PURE__ */ jsx("circle", {
+					cx: "8",
+					cy: "8",
+					r: "5.5"
+				}),
+				/* @__PURE__ */ jsx("path", { d: "M9.4 5.6c-.4-.4-.9-.6-1.5-.6-1 0-1.8.6-1.8 1.4 0 .8.7 1.1 1.7 1.4.9.3 1.7.6 1.7 1.4s-.8 1.4-1.8 1.4c-.7 0-1.3-.2-1.8-.7" }),
+				/* @__PURE__ */ jsx("path", { d: "M8 3.7v8.6" })
+			]
+		});
+		case "todayTok": return /* @__PURE__ */ jsxs("svg", {
+			...SVG_PROPS,
+			children: [/* @__PURE__ */ jsx("rect", {
+				x: "2.5",
+				y: "4",
+				width: "11",
+				height: "9",
+				rx: "1.5"
+			}), /* @__PURE__ */ jsx("path", { d: "M2.5 7h11M5.5 2.5v3M10.5 2.5v3" })]
+		});
+		case "elapsed":
+		case "elapsedBreakdown": return /* @__PURE__ */ jsxs("svg", {
+			...SVG_PROPS,
+			children: [/* @__PURE__ */ jsx("circle", {
+				cx: "8",
+				cy: "8",
+				r: "5.5"
+			}), /* @__PURE__ */ jsx("path", { d: "M8 4.7V8l2.1 1.3" })]
+		});
+		case "ttft":
+		case "ttftAvg": return /* @__PURE__ */ jsx("svg", {
+			...SVG_PROPS,
+			children: /* @__PURE__ */ jsx("path", { d: "M9 1.7 3.8 8.8H8l-.9 5.5 5.1-7.1H8z" })
+		});
+		case "tps":
+		case "tpsAvg": return /* @__PURE__ */ jsxs("svg", {
+			...SVG_PROPS,
+			children: [
+				/* @__PURE__ */ jsx("path", { d: "M2.7 11.2a5.8 5.8 0 1 1 10.6 0" }),
+				/* @__PURE__ */ jsx("path", { d: "M8 8.3 10.4 5.9" }),
+				/* @__PURE__ */ jsx("circle", {
+					cx: "8",
+					cy: "8.3",
+					r: "1"
+				})
+			]
+		});
+		default: return null;
+	}
+}
+function branchIcon() {
+	return /* @__PURE__ */ jsxs("svg", {
+		...SVG_PROPS,
+		children: [
+			/* @__PURE__ */ jsx("circle", {
+				cx: "4",
+				cy: "3.5",
+				r: "1.4"
+			}),
+			/* @__PURE__ */ jsx("circle", {
+				cx: "4",
+				cy: "12.5",
+				r: "1.4"
+			}),
+			/* @__PURE__ */ jsx("circle", {
+				cx: "12",
+				cy: "5.2",
+				r: "1.4"
+			}),
+			/* @__PURE__ */ jsx("path", { d: "M4 4.9v6.2M12 6.6c0 2.3-3.7 2.5-8 2.4" })
+		]
+	});
+}
 function renderItem(item, key) {
 	const color = cssColor(item.color);
 	const style = { color };
@@ -462,19 +690,35 @@ function renderItem(item, key) {
 			})
 		}, key);
 	}
-	const label = METRIC_LABELS[item.key];
-	if (label !== void 0) return /* @__PURE__ */ jsxs("span", {
-		className: classNameParts.join(" "),
-		"data-source": item.source,
+	if (item.source === "footer.branch") return /* @__PURE__ */ jsxs("span", {
+		className: "pi-panel-chip branch",
+		style: { color },
 		title: itemTitle(item),
 		children: [/* @__PURE__ */ jsx("span", {
-			className: "pi-panel-item-label",
-			children: label
-		}), /* @__PURE__ */ jsx("span", {
-			style,
-			children: item.text
-		})]
+			className: "pi-panel-chip-icon",
+			children: branchIcon()
+		}), item.text]
 	}, key);
+	const label = METRIC_LABELS[item.key];
+	if (label !== void 0) {
+		const icon = metricIcon(item.key);
+		return /* @__PURE__ */ jsxs("span", {
+			className: classNameParts.join(" "),
+			"data-source": item.source,
+			title: `${label}: ${item.text}`,
+			children: [icon !== null ? /* @__PURE__ */ jsx("span", {
+				className: "pi-panel-item-icon",
+				"aria-label": label,
+				children: icon
+			}) : /* @__PURE__ */ jsx("span", {
+				className: "pi-panel-item-label",
+				children: label
+			}), /* @__PURE__ */ jsx("span", {
+				style,
+				children: item.text
+			})]
+		}, key);
+	}
 	return /* @__PURE__ */ jsx("span", {
 		className: classNameParts.join(" "),
 		"data-source": item.source,
@@ -502,7 +746,8 @@ function cardView(agent) {
 	const lines = [];
 	let titleFromCard = "";
 	const web = agent.card;
-	if (web !== void 0 && Array.isArray(web.lines)) for (const line of web.lines) {
+	if (web !== void 0 && Array.isArray(web.lines)) for (let lineIndex = 0; lineIndex < web.lines.length; lineIndex += 1) {
+		const line = web.lines[lineIndex];
 		if (!line || typeof line !== "object") continue;
 		const filterItems = (items) => {
 			if (!Array.isArray(items)) return [];
@@ -511,7 +756,7 @@ function cardView(agent) {
 				if (!item || typeof item !== "object") continue;
 				if (item.source === "session.name" && item.text.length > 0 && titleFromCard.length === 0) titleFromCard = item.text;
 				if (itemIsSkipped(item)) continue;
-				if (itemIsBadge(item)) {
+				if (lineIndex === 0 && itemIsBadge(item)) {
 					badges.push(item);
 					continue;
 				}
@@ -537,28 +782,30 @@ function cardView(agent) {
 		lines
 	};
 }
-function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
+function AgentCard({ agent, now, collapsed, selected, maxCols, onToggle, onOpen }) {
 	const view = useMemo(() => cardView(agent), [agent]);
+	const lines = useMemo(() => view.lines.map((line) => fitWebLine(line, maxCols)).filter((line) => line.full !== void 0 || line.left !== void 0 || line.right !== void 0), [view.lines, maxCols]);
 	const subagents = useMemo(() => Array.isArray(agent.subagents) ? agent.subagents.slice().sort(compareSubagents) : [], [agent.subagents]);
 	const runningSubagents = subagents.filter((sub) => sub.status === "running").length;
 	const hiddenSubagents = Math.max(0, subagents.length - MAX_SUBAGENTS);
 	const shownSubagents = subagents.slice(0, MAX_SUBAGENTS);
 	const renderLine = (line, index) => {
+		const renderInline = (item, itemIndex) => itemIsBadge(item) ? renderBadge(item, `${index}-${itemIndex}`) : renderItem(item, `${index}-${itemIndex}`);
 		if (line.full !== void 0) return /* @__PURE__ */ jsx("div", {
 			className: "pi-panel-line",
 			children: /* @__PURE__ */ jsx("div", {
 				className: "pi-panel-line-left",
-				children: line.full.map((item, itemIndex) => renderItem(item, `${index}-f-${itemIndex}`))
+				children: line.full.map(renderInline)
 			})
 		}, index);
 		return /* @__PURE__ */ jsxs("div", {
 			className: "pi-panel-line",
 			children: [line.left !== void 0 && line.left.length > 0 && /* @__PURE__ */ jsx("div", {
 				className: "pi-panel-line-left",
-				children: line.left.map((item, itemIndex) => renderItem(item, `${index}-l-${itemIndex}`))
+				children: line.left.map(renderInline)
 			}), line.right !== void 0 && line.right.length > 0 && /* @__PURE__ */ jsx("div", {
 				className: "pi-panel-line-right",
-				children: line.right.map((item, itemIndex) => renderItem(item, `${index}-r-${itemIndex}`))
+				children: line.right.map(renderInline)
 			})]
 		}, index);
 	};
@@ -596,9 +843,9 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 					})
 				]
 			}),
-			view.lines.length > 0 && /* @__PURE__ */ jsx("div", {
+			lines.length > 0 && /* @__PURE__ */ jsx("div", {
 				className: "pi-panel-lines",
-				children: view.lines.map(renderLine)
+				children: lines.map(renderLine)
 			}),
 			subagents.length > 0 && /* @__PURE__ */ jsxs("div", {
 				className: "pi-panel-subagents",
@@ -668,8 +915,25 @@ function Sidebar({ plugin, host }) {
 	const [frame, setFrame] = useState(null);
 	const [scopeMode, setScopeMode] = useState("auto");
 	const [now, setNow] = useState(() => Date.now());
+	const [maxCols, setMaxCols] = useState(DEFAULT_MAX_COLS);
+	const sectionRef = useRef(null);
 	const eventsRef = useRef(plugin.events);
 	eventsRef.current = plugin.events;
+	useEffect(() => {
+		const node = sectionRef.current;
+		if (!node) return;
+		const measure = () => {
+			const widthPx = node.clientWidth;
+			if (!Number.isFinite(widthPx) || widthPx <= 0) return;
+			const next = Math.max(14, Math.floor((widthPx - 20) / PX_PER_COL));
+			setMaxCols((prev) => prev === next ? prev : next);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, []);
 	useEffect(() => {
 		let active = true;
 		setFrame(null);
@@ -744,12 +1008,14 @@ function Sidebar({ plugin, host }) {
 			now,
 			collapsed: collapsedSet.has(agent.agentId),
 			selected,
+			maxCols,
 			onToggle: handleToggle,
 			onOpen: handleOpen
 		}, agent.agentId);
 	});
 	return /* @__PURE__ */ jsxs("div", {
 		className: "pi-panel-section",
+		ref: sectionRef,
 		children: [
 			/* @__PURE__ */ jsx("style", { children: CSS }),
 			/* @__PURE__ */ jsxs("div", {
