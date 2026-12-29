@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+	BRANCH_CACHE_MAX_ENTRIES,
 	HistoryIndex,
 	indexSessionFile,
 	readSessionBranch,
@@ -217,6 +218,59 @@ test("readSessionBranch returns the active branch entries only", async () => {
 		assert.ok(detail);
 		const branch2 = await idx.readBranch(detail!.sessionFile);
 		assert.equal(branch2.entries.length, 4);
+	} finally {
+		removeDir(dir);
+	}
+});
+
+test("HistoryIndex.readBranch caches by size+mtime and invalidates when the file changes", async () => {
+	const dir = makeTempDir("pi-web-history-");
+	try {
+		const file = writeSessionFile(dir, {
+			id: "branch-cache-1",
+			cwd: "/w/cache",
+			entries: [messageEntry("a1", null, "user", "one")],
+		});
+		const idx = new HistoryIndex(dir);
+		const first = await idx.readBranch(file);
+		assert.deepEqual(first.entries.map((e: any) => e.id), ["a1"]);
+		// unchanged stat → cached branch object reused (no JSONL re-parse)
+		const second = await idx.readBranch(file);
+		assert.equal(second, first);
+
+		// append an entry (size and mtime change) → cache invalidated and re-read
+		const appended = JSON.stringify(messageEntry("a2", "a1", "assistant", "two", "2025-01-02T03:06:00.000Z"));
+		writeFileSync(file, `${readFileSync(file, "utf8")}${appended}\n`);
+		const future = new Date(Date.now() + 5000);
+		utimesSync(file, future, future);
+		const third = await idx.readBranch(file);
+		assert.notEqual(third, first);
+		assert.deepEqual(third.entries.map((e: any) => e.id), ["a1", "a2"]);
+
+		// invalidateFile drops the cached branch as well
+		idx.invalidateFile(file);
+		const fourth = await idx.readBranch(file);
+		assert.notEqual(fourth, third);
+		assert.deepEqual(fourth.entries.map((e: any) => e.id), ["a1", "a2"]);
+
+		// LRU keeps at most BRANCH_CACHE_MAX_ENTRIES branches
+		const files: string[] = [];
+		for (let index = 0; index < BRANCH_CACHE_MAX_ENTRIES + 2; index += 1) {
+			const extra = writeSessionFile(dir, {
+				id: `branch-lru-${index}`,
+				cwd: "/w/cache",
+				createdAt: `2025-01-03T00:00:0${index}.000Z`,
+				entries: [messageEntry(`u${index}`, null, "user", `m${index}`)],
+			});
+			files.push(extra);
+			await idx.readBranch(extra);
+		}
+		const oldest = await idx.readBranch(files[0]);
+		const oldestAgain = await idx.readBranch(files[files.length - 1]);
+		assert.notEqual(oldest, oldestAgain);
+		// the most recently used branch is still cached
+		const newest = await idx.readBranch(files[files.length - 1]);
+		assert.equal(newest, oldestAgain);
 	} finally {
 		removeDir(dir);
 	}

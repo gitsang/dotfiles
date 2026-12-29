@@ -113,6 +113,9 @@ SessionSummary:
 - `POST /api/sessions/:id/stop` → stop a `daemon`-owned rpc child gracefully (close stdin, SIGTERM
   after 3s, SIGKILL after 5s); becomes `history`. For `live`/`history` → `409 { ok:false, error:"not_daemon_owned" }`.
 - `GET /api/sessions/:id` → `{ session: SessionSummary, snapshot: SessionSnapshot }`; `404` unknown.
+  The snapshot's `entries` is the tail window of the active branch (see Entry pagination below);
+  older entries come from `GET /api/sessions/:id/entries`.
+- `GET /api/sessions/:id/entries?before=<cursor>&limit=<n>` → `SessionEntriesPage`; see Entry pagination below.
 - `DELETE /api/sessions/:id` — optional v1 (delete file via trash/rm only for non-live); may be omitted.
 
 SessionSnapshot (same shape for live, daemon and history):
@@ -132,18 +135,84 @@ SessionSnapshot (same shape for live, daemon and history):
   live: boolean,
   owner: "cli" | "daemon" | null,
   seq: number,                       // event watermark; subsequent events carry seq > snapshot.seq
-  entries: unknown[],                // raw pi branch entries (docs/session-format.md)
+  entries: unknown[],                // TAIL window of the active branch (raw pi branch entries, docs/session-format.md)
+  entriesTruncated?: boolean,        // true when older entries exist before entries[0]; server always emits this
+  entriesBefore?: string | null,     // opaque cursor for the next older page (points at entries[0]); null when none
+  entriesStart?: number,             // absolute active-branch index of entries[0]
+  entryCount?: number,               // total active-branch entry count
+  usage?: UsageSummary | null,       // authoritative usage totals over the FULL active branch (not just the tail)
   streaming: { messageTs: number | null, text: string, thinking: string } | null,
   models: { provider: string, id: string }[]    // available models for the picker (may be empty)
 }
 ```
+
+UsageSummary (same shape as the web `UsageSummary` / `summarizeUsage`; server always emits it
+on new snapshots, computed over the FULL active branch so header totals stay accurate):
+
+```ts
+interface UsageSummary {
+  input: number,
+  output: number,
+  cacheRead: number,
+  cacheWrite: number,
+  totalTokens: number,
+  costTotal: number
+}
+```
+
+The additive snapshot fields above are optional in TypeScript for backward compatibility with
+older daemons, but every server-built snapshot (`GET /api/sessions/:id`, SSE `snapshot` frames,
+and all snapshots broadcast on state/entries changes, spawn or exit) emits `entriesTruncated`,
+`entriesBefore`, `entriesStart`, `entryCount` and `usage`.
+
+Snapshot trimming: `entries` is the last `DEFAULT_ENTRY_PAGE_SIZE = 80` entries of the active
+branch (root → leaf order), or the full branch when it has `<= 80` entries. The server retains
+the full active branch for live/daemon sessions in memory and for history sessions via the
+history branch reader, so older entries can always be paged in.
+
+#### Entry pagination (`GET /api/sessions/:id/entries`)
+
+Fetches older pages of the active branch for `history`, `live` and `daemon` sessions uniformly
+(authenticated like the other session routes).
+
+- Query: `before=<cursor>` (optional), `limit=<n>` (optional).
+  - Omit `before` → tail page (same window as the snapshot).
+  - `before` is the opaque cursor from a snapshot's `entriesBefore` or a previous page's `before`.
+  - `limit` default **80** when absent, invalid or `<= 0`; clamped to `1..200`
+    (`MAX_ENTRY_PAGE_SIZE = 200`).
+- Response `200`: `SessionEntriesPage`
+
+```ts
+interface SessionEntriesPage {
+  sessionId: string,
+  entries: unknown[],    // ascending root → leaf, immediately older than `before` (or the tail page)
+  before: string | null, // cursor for the next older page; null when hasMore is false
+  hasMore: boolean,
+  startIndex: number,    // absolute active-branch index of entries[0]
+  entryCount: number     // total active-branch entries
+}
+```
+
+- Cursors are opaque server-generated strings (base64url JSON: `{ "id": entryId }` when the
+  entry has a non-empty string `id`, else `{ "i": absoluteIndex }` for legacy no-`id` sessions).
+  Clients must never parse or construct them.
+- Cursors resolve against the current active branch (tree/compaction/branch changes included).
+  If a cursor cannot be resolved on the current branch → `409 { ok: false, error: "cursor_stale" }`.
+  Cursors are not `seq` values and are not invalidated by new messages appended at the leaf.
+- Unknown session → `404 { ok: false, error: "not_found" }`.
+- Page requests are read-only: they do NOT increment `seq`, emit SSE frames, wake/resume a
+  history session, or touch/reset daemon idle timers.
 
 ### Session stream (SSE)
 
 - `GET /api/sessions/:id/stream` → `Content-Type: text/event-stream`, `Cache-Control: no-cache`,
   connection kept open. Cookie auth.
 - On every connect (and reconnect) the daemon first sends:
-  - `event: snapshot` + `data: <SessionSnapshot JSON>` (fresh snapshot, current `seq`).
+  - `event: snapshot` + `data: <SessionSnapshot JSON>` (fresh snapshot, current `seq`;
+    `entries` is tail-trimmed to `DEFAULT_ENTRY_PAGE_SIZE = 80` with `entriesTruncated`/
+    `entriesBefore`/`entriesStart`/`entryCount`/`usage`; older entries via `/entries`).
+- `snapshot` control events broadcast when a session changes (state/entries refresh, spawn,
+  exit) are tail-trimmed the same way.
 - Then live events, each as a **named SSE event `event`** with `id: <seq>` and
   `data: { "seq": number, "event": <ExtensionEvent> }`:
   - `<ExtensionEvent>` uses the **exact extension protocol event shapes** from `PROTOCOL.md`
@@ -278,7 +347,10 @@ The old `panels/` descriptor + `pi-panel/sidebar@1` NDJSON frame protocol and it
   - `history` index: scan pi sessions root with stat-based cache (size+mtime), parse session
     header (id/cwd/timestamp), count messages, title from session name entry (see
     `session-format.md` — `SessionInfoEntry`/info entries) or first user message preview;
-    lazily parse full entries/branch on `GET /api/sessions/:id`.
+    lazily parse full entries/branch on `GET /api/sessions/:id` or `/entries`; a small LRU
+    branch cache keyed by `(sessionFile, size, mtimeMs)` (max 8, invalidated by stat) avoids
+    re-reading the whole JSONL for successive page requests. Full `record.entries` stays in
+    memory for live/daemon sessions (snapshots slice a tail window at emission time only).
   - Per-session `seq` counter (starts at 1; snapshot.seq = current; every emitted event ++),
     per-session ring buffer optional (since every SSE connect/reconnect gets a fresh snapshot).
   - Coalesce/throttle `tool_update` frames only if needed; do not drop `message_delta`.

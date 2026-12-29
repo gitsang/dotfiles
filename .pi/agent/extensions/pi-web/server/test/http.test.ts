@@ -1583,3 +1583,156 @@ test("P1: idle auto-stop (HTTP): idle daemon child stops and returns to history;
 		await fixOff.cleanup();
 	}
 });
+
+// ---------------------------------------------------------------------------
+// On-demand session entry pagination
+// ---------------------------------------------------------------------------
+
+function numberedSessionEntries(count: number, prefix = "e"): Record<string, unknown>[] {
+	const entries: Record<string, unknown>[] = [];
+	for (let index = 0; index < count; index += 1) {
+		const id = `${prefix}${index}`;
+		const parentId = index === 0 ? null : `${prefix}${index - 1}`;
+		entries.push(index % 2 === 0 ? messageEntry(id, parentId, "user", `msg ${index}`) : messageEntry(id, parentId, "assistant", `reply ${index}`));
+	}
+	return entries;
+}
+
+test("on-demand entries: trimmed snapshots, backward paging, cursor errors, limit clamp", async () => {
+	const fix = await startFix();
+	try {
+		const count = 230;
+		const entries = numberedSessionEntries(count);
+		writeSessionFile(fix.env.sessionsDir, { id: "hist-entries", cwd: "/work/entries", entries });
+
+		// detail snapshot carries only the tail window + full-branch usage
+		const detail = await fix.api("/api/sessions/hist-entries");
+		assert.equal(detail.status, 200);
+		const snap = detail.json.snapshot;
+		assert.equal(snap.entryCount, count);
+		assert.equal(snap.entries.length, 80);
+		assert.equal(snap.entriesStart, 150);
+		assert.equal(snap.entriesTruncated, true);
+		assert.equal(snap.entries[0].id, "e150");
+		assert.equal(snap.entries[79].id, "e229");
+		assert.equal(typeof snap.entriesBefore, "string");
+		// 115 assistant entries on the full branch (snapshot tail only contains 40)
+		assert.deepEqual(snap.usage, { input: 115, output: 115, cacheRead: 0, cacheWrite: 0, totalTokens: 230, costTotal: 0 });
+		assert.equal(snap.seq, 1);
+
+		// tail page (no before) matches the snapshot window
+		const tail = await fix.api("/api/sessions/hist-entries/entries");
+		assert.equal(tail.status, 200);
+		assert.equal(tail.json.sessionId, "hist-entries");
+		assert.equal(tail.json.entryCount, count);
+		assert.equal(tail.json.startIndex, 150);
+		assert.equal(tail.json.hasMore, true);
+		assert.equal(tail.json.before, snap.entriesBefore);
+		assert.deepEqual(tail.json.entries.map((e: any) => e.id), snap.entries.map((e: any) => e.id));
+
+		// follow cursors backwards with limit=100 → 50..149, then 0..49 with hasMore:false
+		const page1 = await fix.api(`/api/sessions/hist-entries/entries?before=${encodeURIComponent(tail.json.before)}&limit=100`);
+		assert.equal(page1.status, 200);
+		assert.equal(page1.json.startIndex, 50);
+		assert.equal(page1.json.entryCount, count);
+		assert.equal(page1.json.hasMore, true);
+		assert.equal(page1.json.entries.length, 100);
+		assert.equal(page1.json.entries[0].id, "e50");
+		assert.equal(page1.json.entries[99].id, "e149");
+		const page2 = await fix.api(`/api/sessions/hist-entries/entries?before=${encodeURIComponent(page1.json.before)}&limit=100`);
+		assert.equal(page2.status, 200);
+		assert.equal(page2.json.startIndex, 0);
+		assert.equal(page2.json.hasMore, false);
+		assert.equal(page2.json.before, null);
+		assert.equal(page2.json.entries.length, 50);
+		assert.equal(page2.json.entries[0].id, "e0");
+		assert.equal(page2.json.entries[49].id, "e49");
+
+		// limit clamp 1..200; invalid/<=0 → default 80
+		const clamped = await fix.api("/api/sessions/hist-entries/entries?limit=999");
+		assert.equal(clamped.json.entries.length, 200);
+		assert.equal(clamped.json.startIndex, 30);
+		assert.equal(clamped.json.hasMore, true);
+		const zeroLimit = await fix.api("/api/sessions/hist-entries/entries?limit=0");
+		assert.equal(zeroLimit.json.entries.length, 80);
+		assert.equal(zeroLimit.json.startIndex, 150);
+		const badLimit = await fix.api("/api/sessions/hist-entries/entries?limit=abc");
+		assert.equal(badLimit.json.entries.length, 80);
+		const tiny = await fix.api("/api/sessions/hist-entries/entries?limit=2");
+		assert.equal(tiny.json.entries.length, 2);
+		assert.equal(tiny.json.startIndex, 228);
+		assert.deepEqual(tiny.json.entries.map((e: any) => e.id), ["e228", "e229"]);
+
+		// unknown session → 404; stale/unresolvable cursor → 409
+		const missing = await fix.api("/api/sessions/does-not-exist/entries");
+		assert.equal(missing.status, 404);
+		assert.deepEqual(missing.json, { ok: false, error: "not_found" });
+		const garbage = await fix.api("/api/sessions/hist-entries/entries?before=garbage");
+		assert.equal(garbage.status, 409);
+		assert.deepEqual(garbage.json, { ok: false, error: "cursor_stale" });
+		const missingId = Buffer.from(JSON.stringify({ id: "not-on-branch" }), "utf8").toString("base64url");
+		const stale = await fix.api(`/api/sessions/hist-entries/entries?before=${missingId}`);
+		assert.equal(stale.status, 409);
+		assert.deepEqual(stale.json, { ok: false, error: "cursor_stale" });
+
+		// route auth/method checks
+		const unauth = await httpJson(`${fix.url}/api/sessions/hist-entries/entries`);
+		assert.equal(unauth.status, 401);
+		const badMethod = await fix.api("/api/sessions/hist-entries/entries", { method: "POST", body: {} });
+		assert.equal(badMethod.status, 405);
+
+		// page reads did not bump seq, change the source, or spawn/resume anything
+		const after = await fix.api("/api/sessions/hist-entries");
+		assert.equal(after.json.snapshot.seq, 1);
+		assert.equal(after.json.session.source, "history");
+		assert.equal(existsSync(fix.piLog), false);
+
+		// SSE snapshot is trimmed too, and page GETs emit no SSE frames
+		const sse = await SseClient.open(`${fix.url}/api/sessions/hist-entries/stream`, { headers: { Cookie: fix.cookie } });
+		try {
+			assert.equal(sse.status, 200);
+			const snapEvent = await sse.waitForEvent("snapshot");
+			assert.equal(snapEvent.json.entries.length, 80);
+			assert.equal(snapEvent.json.entriesStart, 150);
+			assert.equal(snapEvent.json.entriesTruncated, true);
+			assert.equal(snapEvent.json.entryCount, count);
+			assert.equal(snapEvent.json.entriesBefore, snap.entriesBefore);
+			assert.deepEqual(snapEvent.json.usage, snap.usage);
+			await sse.waitForEvent("session");
+			const eventsBefore = sse.events.length;
+			const page = await fix.api(`/api/sessions/hist-entries/entries?before=${encodeURIComponent(snap.entriesBefore)}&limit=10`);
+			assert.equal(page.status, 200);
+			await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+			assert.equal(sse.events.length, eventsBefore);
+		} finally {
+			sse.close();
+		}
+
+		// live extension session works through the same endpoint with the same trimming
+		const liveEntries = numberedSessionEntries(90, "l");
+		const ext = await openExtension(fix, { models: [{ provider: "anthropic", id: "claude-x" }] });
+		try {
+			ext.send(extensionHello("live-entries"));
+			ext.send(extensionSnapshot("live-entries", { entries: liveEntries, leafId: "l89" }));
+			await ext.waitForFrame((f) => f.type === "get_models");
+			const liveDetail = await fix.api("/api/sessions/live-entries");
+			assert.equal(liveDetail.status, 200);
+			const liveSnap = liveDetail.json.snapshot;
+			assert.equal(liveSnap.source, "live");
+			assert.equal(liveSnap.entryCount, 90);
+			assert.equal(liveSnap.entries.length, 80);
+			assert.equal(liveSnap.entriesStart, 10);
+			assert.equal(liveSnap.entriesTruncated, true);
+			const older = await fix.api(`/api/sessions/live-entries/entries?before=${encodeURIComponent(liveSnap.entriesBefore)}&limit=10`);
+			assert.equal(older.status, 200);
+			assert.equal(older.json.startIndex, 0);
+			assert.equal(older.json.hasMore, false);
+			assert.equal(older.json.before, null);
+			assert.deepEqual(older.json.entries.map((e: any) => e.id), liveEntries.slice(0, 10).map((e) => e.id));
+		} finally {
+			ext.close();
+		}
+	} finally {
+		await fix.cleanup();
+	}
+});

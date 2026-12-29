@@ -22,6 +22,11 @@ export const AUTO_RESUME_TIMEOUT_MS = 15_000;
 /** Daemon-owned sessions idle this long (no command, no SSE subscriber) are auto-stopped; 0 disables. */
 export const DEFAULT_IDLE_TIMEOUT_MS = 600_000;
 
+/** Default page/tail window size for session entries sent to browsers. */
+export const DEFAULT_ENTRY_PAGE_SIZE = 80;
+/** Hard cap for `GET /api/sessions/:id/entries?limit=` (larger values clamp). */
+export const MAX_ENTRY_PAGE_SIZE = 200;
+
 /** Max inbound NDJSON frame accepted from an extension connection (snapshots can be large). */
 export const MAX_EXTENSION_FRAME_BYTES = 256 * 1024 * 1024;
 /** Max HTTP JSON request body accepted (prompt images are base64 in JSON). */
@@ -86,6 +91,16 @@ export interface StreamingDraft {
 	thinking: string;
 }
 
+/** Full-branch usage totals (structurally identical to web's `UsageSummary`). */
+export interface UsageSummary {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	totalTokens: number;
+	costTotal: number;
+}
+
 export interface SessionSnapshot {
 	id: string;
 	source: SessionSource;
@@ -100,9 +115,34 @@ export interface SessionSnapshot {
 	live: boolean;
 	owner: SessionOwner;
 	seq: number;
+	/** Tail window of the active branch (or the full branch when it fits in the page size). */
 	entries: unknown[];
+	/** True when older entries exist before `entries[0]`. Emitted on every server-built snapshot. */
+	entriesTruncated?: boolean;
+	/** Opaque cursor for the next older page (points at `entries[0]`); null when no older entries. */
+	entriesBefore?: string | null;
+	/** Absolute active-branch index of `entries[0]`. */
+	entriesStart?: number;
+	/** Total number of entries on the active branch. */
+	entryCount?: number;
+	/** Authoritative usage totals over the FULL active branch. */
+	usage?: UsageSummary | null;
 	streaming: StreamingDraft | null;
 	models: ModelRef[];
+}
+
+/** Response of `GET /api/sessions/:id/entries?before=<cursor>&limit=<n>`. */
+export interface SessionEntriesPage {
+	sessionId: string;
+	/** Ascending root → leaf entries, immediately older than `before` (or the tail page). */
+	entries: unknown[];
+	/** Opaque cursor for the next older page; null when `hasMore` is false. */
+	before: string | null;
+	hasMore: boolean;
+	/** Absolute active-branch index of `entries[0]`. */
+	startIndex: number;
+	/** Total active-branch entry count. */
+	entryCount: number;
 }
 
 /** Wire event forwarded to browsers (PROTOCOL.md event shapes + sessionId). */

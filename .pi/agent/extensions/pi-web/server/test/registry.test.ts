@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import { HistoryIndex } from "../src/history.ts";
+import { decodeEntryCursor } from "../src/entries.ts";
 import { NOOP_LOGGER } from "../src/log.ts";
 import {
 	RegistryError,
@@ -1114,6 +1115,361 @@ test("daemon commands endpoint helpers: commandsFor maps extension/rpc get_comma
 		assert.deepEqual(await ctx.registry.commandsFor("cmd-list-fail"), { commands: [] });
 	} finally {
 		await ctx.registry.shutdown();
+		ctx.cleanup();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// On-demand session entry pagination (server side)
+// ---------------------------------------------------------------------------
+
+function numberedBranch(count: number, prefix = "e"): Record<string, unknown>[] {
+	const entries: Record<string, unknown>[] = [];
+	for (let index = 0; index < count; index += 1) {
+		const id = `${prefix}${index}`;
+		const parentId = index === 0 ? null : `${prefix}${index - 1}`;
+		entries.push(index % 2 === 0 ? messageEntry(id, parentId, "user", `msg ${index}`) : messageEntry(id, parentId, "assistant", `reply ${index}`));
+	}
+	return entries;
+}
+
+test("entries: history snapshot, full usage, backward paging and read-only page reads", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	let rpcCalls = 0;
+	const ctx = makeRegistry({
+		sessionsDir,
+		createRpc: (rpcOptions) => {
+			rpcCalls += 1;
+			return fakeDaemonFactory([], {})(rpcOptions);
+		},
+	});
+	try {
+		const count = 130;
+		const entries = numberedBranch(count);
+		writeSessionFile(sessionsDir, { id: "hist-big", cwd: "/w/big", entries });
+
+		const sub = new RecordingSubscriber();
+		ctx.registry.addSubscriber("hist-big", sub);
+
+		const detail = await ctx.registry.getSession("hist-big");
+		assert.ok(detail);
+		const snap = detail!.snapshot;
+		assert.equal(snap.source, "history");
+		assert.equal(snap.seq, 1);
+		assert.equal(snap.entryCount, count);
+		assert.equal(snap.entriesStart, 50);
+		assert.equal(snap.entries.length, 80);
+		assert.equal(snap.entriesTruncated, true);
+		assert.equal((snap.entries[0] as any).id, "e50");
+		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "e50" });
+		// usage totals the FULL branch (65 assistant entries), not just the 80-entry tail (40)
+		assert.deepEqual(snap.usage, { input: 65, output: 65, cacheRead: 0, cacheWrite: 0, totalTokens: 130, costTotal: 0 });
+
+		// tail page (no before) matches the snapshot window
+		const tail = await ctx.registry.entriesPage("hist-big");
+		assert.ok(tail);
+		assert.equal(tail!.sessionId, "hist-big");
+		assert.deepEqual(tail!.entries.map((e: any) => e.id), snap.entries.map((e: any) => e.id));
+		assert.equal(tail!.startIndex, 50);
+		assert.equal(tail!.entryCount, count);
+		assert.equal(tail!.hasMore, true);
+		assert.equal(tail!.before, snap.entriesBefore);
+
+		// follow cursors backwards with limit 30: 20..49 then 0..19
+		const collected: string[] = [];
+		const starts: number[] = [];
+		const lengths: number[] = [];
+		let before: string | null = snap.entriesBefore ?? null;
+		while (before) {
+			const page = await ctx.registry.entriesPage("hist-big", { before, limit: "30" });
+			assert.ok(page);
+			starts.push(page!.startIndex);
+			lengths.push(page!.entries.length);
+			assert.equal(page!.entryCount, count);
+			assert.equal((page!.entries[0] as any).id, `e${page!.startIndex}`);
+			assert.equal((page!.entries[page!.entries.length - 1] as any).id, `e${page!.startIndex + page!.entries.length - 1}`);
+			assert.equal(page!.hasMore, page!.startIndex > 0);
+			assert.equal(page!.before !== null, page!.hasMore);
+			collected.unshift(...page!.entries.map((e: any) => e.id));
+			before = page!.before;
+		}
+		assert.deepEqual(starts, [20, 0]);
+		assert.deepEqual(lengths, [30, 20]);
+		assert.deepEqual(collected, entries.slice(0, 50).map((e) => e.id));
+
+		// read-only: no seq bump, no SSE broadcast, no auto-resume/rpc spawn
+		assert.equal(ctx.registry.currentSeq("hist-big"), 1);
+		assert.equal(sub.events.length, 0);
+		assert.equal(rpcCalls, 0);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("entries: stale cursors (malformed, missing id, branch changed), limit clamp, unknown session", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const ctx = makeRegistry({ sessionsDir });
+	try {
+		assert.equal(await ctx.registry.entriesPage("does-not-exist"), null);
+
+		// branch change: cursor pointing at a leaf that is no longer on the active branch
+		const entries = [
+			messageEntry("a1", null, "user", "one"),
+			messageEntry("a2", "a1", "assistant", "two"),
+			messageEntry("b1", "a1", "user", "sibling"),
+		];
+		writeSessionFile(sessionsDir, { id: "hist-branch", cwd: "/w/branch", entries });
+		const tail = await ctx.registry.entriesPage("hist-branch", { limit: "1" });
+		assert.ok(tail);
+		assert.deepEqual(tail!.entries.map((e: any) => e.id), ["b1"]);
+		assert.equal(tail!.startIndex, 1);
+		assert.deepEqual(decodeEntryCursor(tail!.before!), { id: "b1" });
+		const b1Cursor = tail!.before!;
+
+		await assert.rejects(
+			() => ctx.registry.entriesPage("hist-branch", { before: "not-a-cursor" }),
+			(error: unknown) => error instanceof RegistryError && error.code === "cursor_stale",
+		);
+		// before the branch change, the b1 cursor resolves to the leaf at index 1
+		const beforeLeaf = await ctx.registry.entriesPage("hist-branch", { before: b1Cursor, limit: "2" });
+		assert.deepEqual(beforeLeaf!.entries.map((e: any) => e.id), ["a1"]);
+		assert.equal(beforeLeaf!.startIndex, 0);
+		assert.equal(beforeLeaf!.hasMore, false);
+		assert.equal(beforeLeaf!.before, null);
+
+		// append a new leaf branching off a1 → active branch is a1,c1 and the old b1 cursor is stale
+		writeSessionFile(sessionsDir, {
+			id: "hist-branch",
+			cwd: "/w/branch",
+			entries: [...entries, messageEntry("c1", "a1", "user", "new leaf")],
+		});
+		await assert.rejects(
+			() => ctx.registry.entriesPage("hist-branch", { before: b1Cursor, limit: "2" }),
+			(error: unknown) => error instanceof RegistryError && error.code === "cursor_stale",
+		);
+		const fresh = await ctx.registry.entriesPage("hist-branch", { limit: "5" });
+		assert.deepEqual(fresh!.entries.map((e: any) => e.id), ["a1", "c1"]);
+
+		// limit normalization/clamp
+		const bigEntries = numberedBranch(230, "b");
+		writeSessionFile(sessionsDir, { id: "hist-clamp", cwd: "/w/clamp", entries: bigEntries });
+		const clamped = await ctx.registry.entriesPage("hist-clamp", { limit: "999" });
+		assert.equal(clamped!.entries.length, 200);
+		assert.equal(clamped!.startIndex, 30);
+		assert.equal(clamped!.hasMore, true);
+		const zero = await ctx.registry.entriesPage("hist-clamp", { limit: "0" });
+		assert.equal(zero!.entries.length, 80);
+		const invalid = await ctx.registry.entriesPage("hist-clamp", { limit: "abc" });
+		assert.equal(invalid!.entries.length, 80);
+		const small = await ctx.registry.entriesPage("hist-clamp", { limit: "2" });
+		assert.equal(small!.entries.length, 2);
+		assert.equal(small!.startIndex, 228);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("entries: legacy no-id history branch pages with index cursors", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const ctx = makeRegistry({ sessionsDir });
+	try {
+		const entries = Array.from({ length: 5 }, (_, index) => ({
+			type: "message",
+			timestamp: `2025-01-02T03:05:0${index}.000Z`,
+			message: { role: "user", content: `legacy ${index}` },
+		}));
+		writeSessionFile(sessionsDir, { id: "hist-legacy", cwd: "/w/legacy", entries });
+		const tail = await ctx.registry.entriesPage("hist-legacy", { limit: "2" });
+		assert.equal(tail!.startIndex, 3);
+		assert.equal(tail!.hasMore, true);
+		assert.deepEqual(decodeEntryCursor(tail!.before!), { i: 3 });
+		assert.deepEqual(tail!.entries.map((e: any) => e.message.content), ["legacy 3", "legacy 4"]);
+
+		const middle = await ctx.registry.entriesPage("hist-legacy", { before: tail!.before, limit: "2" });
+		assert.equal(middle!.startIndex, 1);
+		assert.equal(middle!.hasMore, true);
+		assert.deepEqual(decodeEntryCursor(middle!.before!), { i: 1 });
+		assert.deepEqual(middle!.entries.map((e: any) => e.message.content), ["legacy 1", "legacy 2"]);
+
+		const root = await ctx.registry.entriesPage("hist-legacy", { before: middle!.before, limit: "2" });
+		assert.equal(root!.startIndex, 0);
+		assert.equal(root!.hasMore, false);
+		assert.equal(root!.before, null);
+		assert.deepEqual(root!.entries.map((e: any) => e.message.content), ["legacy 0"]);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("entries: live snapshots/broadcasts are tail-trimmed while the full branch stays server-side", async () => {
+	const ctx = makeRegistry();
+	try {
+		const id = "live-big";
+		const entries = numberedBranch(90, "l");
+		const sub = new RecordingSubscriber();
+		ctx.registry.addSubscriber(id, sub);
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { entries }));
+
+		const detail = await ctx.registry.getSession(id);
+		assert.ok(detail);
+		const snap = detail!.snapshot;
+		assert.equal(snap.entryCount, 90);
+		assert.equal(snap.entriesStart, 10);
+		assert.equal(snap.entries.length, 80);
+		assert.equal(snap.entriesTruncated, true);
+		assert.equal((snap.entries[0] as any).id, "l10");
+		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "l10" });
+		// full-branch usage: 45 assistant entries (indices 1,3,...,89)
+		assert.deepEqual(snap.usage, { input: 45, output: 45, cacheRead: 0, cacheWrite: 0, totalTokens: 90, costTotal: 0 });
+
+		// the snapshot broadcast from handleSnapshot is trimmed identically
+		const broadcasts = sub.named("snapshot");
+		assert.equal(broadcasts.length, 1);
+		const broadcast = broadcasts[0].data;
+		assert.equal(broadcast.entries.length, 80);
+		assert.equal(broadcast.entriesStart, 10);
+		assert.equal(broadcast.entriesTruncated, true);
+		assert.equal(broadcast.entryCount, 90);
+		assert.equal(broadcast.entriesBefore, snap.entriesBefore);
+
+		// older pages slice the live record's full active branch
+		const older = await ctx.registry.entriesPage(id, { before: snap.entriesBefore, limit: "10" });
+		assert.ok(older);
+		assert.deepEqual(older!.entries.map((e: any) => e.id), entries.slice(0, 10).map((e) => e.id));
+		assert.equal(older!.startIndex, 0);
+		assert.equal(older!.hasMore, false);
+		assert.equal(older!.before, null);
+		assert.equal(ctx.registry.currentSeq(id), 1);
+
+		// full record.entries was kept: an appended event still yields entryCount 91
+		ctx.registry.handleExtensionEvent(conn as any, {
+			type: "message_end",
+			sessionId: id,
+			message: { role: "assistant", content: [{ type: "text", text: "new" }] },
+		});
+		const after = await ctx.registry.getSession(id);
+		assert.equal(after!.snapshot.entryCount, 91);
+		assert.equal(after!.snapshot.entries.length, 80);
+		assert.equal(after!.snapshot.entriesStart, 11);
+		assert.equal(ctx.registry.currentSeq(id), 2);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("entries: daemon records slice uniformly and snapshot broadcasts are trimmed", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const daemons: FakeDaemonSession[] = [];
+	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons), idleTimeoutMs: 0 });
+	try {
+		const created = await ctx.registry.newSession(sessionsDir);
+		const daemon = daemons[0];
+		const entries = numberedBranch(85, "d");
+		const sub = new RecordingSubscriber();
+		ctx.registry.addSubscriber(daemon.id, sub);
+		daemon.branchEntries = entries;
+		daemon.onEntries?.(entries, "d84", "snapshot");
+
+		const detail = await ctx.registry.getSession(created.id);
+		assert.ok(detail);
+		const snap = detail!.snapshot;
+		assert.equal(snap.source, "daemon");
+		assert.equal(snap.entryCount, 85);
+		assert.equal(snap.entriesStart, 5);
+		assert.equal(snap.entries.length, 80);
+		assert.equal(snap.entriesTruncated, true);
+		assert.equal((snap.entries[0] as any).id, "d5");
+		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "d5" });
+
+		const broadcasts = sub.named("snapshot");
+		assert.ok(broadcasts.length >= 1);
+		const last = broadcasts[broadcasts.length - 1].data;
+		assert.equal(last.entries.length, 80);
+		assert.equal(last.entriesStart, 5);
+		assert.equal(last.entriesTruncated, true);
+		assert.equal(last.entryCount, 85);
+		assert.equal(last.entriesBefore, snap.entriesBefore);
+
+		const older = await ctx.registry.entriesPage(created.id, { before: snap.entriesBefore, limit: "5" });
+		assert.ok(older);
+		assert.deepEqual(older!.entries.map((e: any) => e.id), ["d0", "d1", "d2", "d3", "d4"]);
+		assert.equal(older!.startIndex, 0);
+		assert.equal(older!.hasMore, false);
+		assert.equal(older!.before, null);
+		assert.equal(ctx.registry.currentSeq(created.id), 1);
+
+		// exit broadcast (offline snapshot) is tail-trimmed too
+		await ctx.registry.stopSession(created.id);
+		const afterExit = sub.named("snapshot");
+		const exitSnap = afterExit[afterExit.length - 1].data;
+		assert.equal(exitSnap.source, "history");
+		assert.equal(exitSnap.entries.length, 80);
+		assert.equal(exitSnap.entriesStart, 5);
+		assert.equal(exitSnap.entriesTruncated, true);
+		assert.equal(exitSnap.entryCount, 85);
+		assert.equal(exitSnap.entriesBefore, snap.entriesBefore);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("entries: spawn snapshot broadcast is tail-trimmed", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const entries = numberedBranch(85, "s");
+	const daemons: FakeDaemonSession[] = [];
+	const ctx = makeRegistry({
+		sessionsDir,
+		createRpc: (rpcOptions) => {
+			const session = fakeDaemonFactory(daemons, {})(rpcOptions);
+			const originalStart = session.start.bind(session);
+			session.start = async () => {
+				session.branchEntries = entries;
+				session.leafId = "s84";
+				session.onEntries?.(entries, "s84", "init");
+				await originalStart();
+			};
+			return session;
+		},
+	});
+	try {
+		const sub = new RecordingSubscriber();
+		ctx.registry.addSubscriber("daemon-1", sub);
+		const created = await ctx.registry.newSession(sessionsDir);
+		assert.equal(created.id, "daemon-1");
+		const snaps = sub.named("snapshot");
+		assert.ok(snaps.length >= 1);
+		const first = snaps[0].data;
+		assert.equal(first.source, "daemon");
+		assert.equal(first.entryCount, 85);
+		assert.equal(first.entries.length, 80);
+		assert.equal(first.entriesStart, 5);
+		assert.equal(first.entriesTruncated, true);
+		assert.deepEqual(decodeEntryCursor(first.entriesBefore), { id: "s5" });
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("entries: page reads do not reset daemon idle auto-stop", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const daemons: FakeDaemonSession[] = [];
+	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons), idleTimeoutMs: 80 });
+	try {
+		const created = await ctx.registry.newSession(sessionsDir);
+		const daemon = daemons[0];
+		daemon.branchEntries = [messageEntry("d0", null, "user", "only")];
+		daemon.onEntries?.(daemon.branchEntries, "d0", "init");
+		const started = Date.now();
+		while (!daemon.stopped && Date.now() - started < 1000) {
+			const page = await ctx.registry.entriesPage(created.id, { limit: "1" });
+			if (!page) break;
+			await delay(20);
+		}
+		assert.equal(daemon.stopped, true);
+		assert.ok(Date.now() - started < 800);
+	} finally {
 		ctx.cleanup();
 	}
 });
