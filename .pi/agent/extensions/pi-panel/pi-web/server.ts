@@ -25,7 +25,7 @@
  *
  * No tmux calls and no child processes are ever spawned here.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -408,17 +408,68 @@ const parentSessionFileCache = new Map<string, { path: string | null; checkedAt:
 const agentRecordSessionCache = new Map<string, { mtimeMs: number; size: number; sessions: Map<string, string> }>();
 
 /**
- * Child session uuid of a subagent session file (`<timestamp>_<uuid>.jsonl`),
- * or `undefined` when the basename is not that shape.
+ * Child session uuid of a subagent session file, or `undefined` when it cannot
+ * be determined. `<timestamp>_<uuid>.jsonl` basenames are parsed directly; any
+ * other `.jsonl` (e.g. npm:pi-subagents `run-0/session.jsonl` children) falls
+ * back to reading the file's session header. Header ids are immutable, so a
+ * resolved id is cached per path; a miss is NOT cached because the header line
+ * may simply not be flushed yet when a freshly started child is first probed.
  */
+const sessionHeaderIdCache = new Map<string, string>();
+/** Upper bound for `sessionHeaderIdCache` (header ids are only cached on a hit). */
+const MAX_SESSION_HEADER_IDS = 2048;
+
 export function sessionIdFromSessionFile(sessionFile: string): string | undefined {
 	const name = basename(sessionFile);
 	if (!name.endsWith(".jsonl")) return undefined;
 	const stem = name.slice(0, -".jsonl".length);
 	const separator = stem.lastIndexOf("_");
-	if (separator < 0) return undefined;
-	const candidate = stem.slice(separator + 1);
-	return /^[0-9a-f][0-9a-f-]{7,}$/i.test(candidate) ? candidate : undefined;
+	if (separator >= 0) {
+		const candidate = stem.slice(separator + 1);
+		if (/^[0-9a-f][0-9a-f-]{7,}$/i.test(candidate)) return candidate;
+	}
+	const cached = sessionHeaderIdCache.get(sessionFile);
+	if (cached !== undefined) return cached;
+	const id = readSessionHeaderId(sessionFile);
+	if (id === null) return undefined;
+	if (sessionHeaderIdCache.size >= MAX_SESSION_HEADER_IDS) {
+		const oldest = sessionHeaderIdCache.keys().next();
+		if (!oldest.done) sessionHeaderIdCache.delete(oldest.value);
+	}
+	sessionHeaderIdCache.set(sessionFile, id);
+	return id;
+}
+
+/** First-line `{"type":"session","id":…}` header uuid, or `null`. */
+function readSessionHeaderId(path: string): string | null {
+	let fd: number | undefined;
+	try {
+		fd = openSync(path, "r");
+		const chunk = Buffer.alloc(4096);
+		const bytes = readSync(fd, chunk, 0, chunk.length, 0);
+		const firstLine = chunk.toString("utf8", 0, bytes).split("\n", 1)[0] ?? "";
+		const header = JSON.parse(firstLine) as { type?: unknown; id?: unknown };
+		if (
+			header &&
+			typeof header === "object" &&
+			header.type === "session" &&
+			typeof header.id === "string" &&
+			/^[0-9a-f][0-9a-f-]{7,}$/i.test(header.id)
+		) {
+			return header.id;
+		}
+	} catch {
+		// Missing, unreadable or malformed session files resolve to nothing.
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Closing must not mask the lookup result.
+			}
+		}
+	}
+	return null;
 }
 
 /** Locate `<sessionsRoot>/<project-slug>/*_<parentSessionId>.jsonl`. */
@@ -499,14 +550,28 @@ function readAgentRecordSessions(path: string): Map<string, string> {
 
 /**
  * Subagent snapshots kept from before pi-status published `sessionFile` have
- * none; their parent session's `subagents:record` entries still name it.
- * Reads the parent session file only when a subagent is actually missing one.
+ * none, and snapshots whose `sessionFile` points at the parent session itself
+ * (a pi-status regression) resolve to the already-selected session. In both
+ * cases the parent session's `subagents:record` entries still name the real
+ * child file, so the fallback map replaces the unusable value.
  */
 function toWebSubagent(
 	subagent: SubagentSnapshot,
 	fallback: Map<string, string> | undefined,
+	parentSessionId: string | undefined,
+	parentFile: string | null,
 ): WebSubagent {
-	const sessionFile = subagent.sessionFile ?? fallback?.get(subagent.id);
+	let sessionFile = subagent.sessionFile;
+	if (fallback !== undefined && fallback.has(subagent.id)) {
+		const unusable =
+			sessionFile === undefined ||
+			(parentSessionId !== undefined && sessionIdFromSessionFile(sessionFile) === parentSessionId) ||
+			(parentFile !== null && sessionFile === parentFile);
+		if (unusable) {
+			const fromRecord = fallback.get(subagent.id);
+			if (fromRecord !== undefined) sessionFile = fromRecord;
+		}
+	}
 	const sessionId = sessionFile !== undefined ? sessionIdFromSessionFile(sessionFile) : undefined;
 	return {
 		...subagent,
@@ -518,12 +583,20 @@ function toWebSubagent(
 function toWebSubagents(record: ProcessStatusRecord): WebSubagent[] | undefined {
 	const subagents = record.subagents;
 	if (subagents === undefined) return undefined;
+	const parentSessionId = record.sessionId.length > 0 ? record.sessionId : undefined;
+	const parentFile = parentSessionId !== undefined ? findParentSessionFile(parentSessionId) : null;
+	const pointsAtParent = (sessionFile: string): boolean =>
+		(parentSessionId !== undefined && sessionIdFromSessionFile(sessionFile) === parentSessionId) ||
+		(parentFile !== null && sessionFile === parentFile);
 	let fallback: Map<string, string> | undefined;
-	if (subagents.some((subagent) => subagent.sessionFile === undefined) && record.sessionId.length > 0) {
-		const parentFile = findParentSessionFile(record.sessionId);
-		if (parentFile !== null) fallback = readAgentRecordSessions(parentFile);
+	if (
+		parentSessionId !== undefined &&
+		parentFile !== null &&
+		subagents.some((subagent) => subagent.sessionFile === undefined || pointsAtParent(subagent.sessionFile))
+	) {
+		fallback = readAgentRecordSessions(parentFile);
 	}
-	return subagents.map((subagent) => toWebSubagent(subagent, fallback));
+	return subagents.map((subagent) => toWebSubagent(subagent, fallback, parentSessionId, parentFile));
 }
 
 function toWebAgent(record: ProcessStatusRecord): WebAgent {

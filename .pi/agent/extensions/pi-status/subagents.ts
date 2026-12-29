@@ -140,6 +140,8 @@ export class SubagentTracker {
 	private readonly records = new Map<string, SubagentSnapshot>();
 	/** per-record source rank (min across contributing sources) */
 	private readonly ranks = new Map<string, number>();
+	/** True once the async-file source has produced a record for this session. */
+	private sawFileRecord = false;
 	private readonly unsubscribers: Array<() => void> = [];
 	private readonly pending = new Set<PendingReply>();
 	private readonly changeListeners = new Set<() => void>();
@@ -187,14 +189,10 @@ export class SubagentTracker {
 			const snapshot = toSubagentSnapshot(candidate);
 			if (snapshot && this.apply(snapshot, rank)) this.notify();
 		};
-		if (this.sourceSwitches?.rpc !== false) {
-			this.trackSource(
-				startFleetRpcSource(this.events, ingest, {
-					pollMs: this.rpcPollMs,
-					now: this.now,
-				}),
-			);
-		}
+		// The file source runs before the fleet RPC so its synchronous initial
+		// scan wins: fleet rows are a fallback for installs without async run
+		// files, and would otherwise duplicate every live run (fleet keys are
+		// opaque counters uncorrelated with run ids).
 		if (this.asyncRoots !== undefined && this.sourceSwitches?.file !== false) {
 			this.trackSource(
 				startAsyncFileSource(ingest, {
@@ -202,6 +200,18 @@ export class SubagentTracker {
 					pollMs: this.filePollMs,
 					now: this.now,
 					sessionId: this.sessionId,
+				}),
+			);
+		}
+		if (this.sourceSwitches?.rpc !== false) {
+			const fleetIngest = (candidate: unknown, rank: number): void => {
+				if (this.sawFileRecord) return;
+				ingest(candidate, rank);
+			};
+			this.trackSource(
+				startFleetRpcSource(this.events, fleetIngest, {
+					pollMs: this.rpcPollMs,
+					now: this.now,
 				}),
 			);
 		}
@@ -335,6 +345,21 @@ export class SubagentTracker {
 	}
 
 	private apply(incoming: SubagentSnapshot, rank: number = SOURCE_RANK.legacy): boolean {
+		// A subagent record must never point at the parent session itself: the
+		// web click-through would resolve to the already-selected parent and
+		// look dead. Dropping the field entirely lets the pi-panel server fall
+		// back to the parent's `subagents:record` child file.
+		if (this.sessionId !== undefined && incoming.sessionFile === this.sessionId) {
+			const { sessionFile: _pointsAtParent, ...rest } = incoming;
+			incoming = rest as SubagentSnapshot;
+		}
+		if (rank === SOURCE_RANK.file && !this.sawFileRecord) {
+			// The richer file source owns this session's view: drop rows that
+			// only the fallback fleet source provided (opaque keys, no run
+			// correlation), so one live run stays one record.
+			this.sawFileRecord = true;
+			this.purgeFleetOnlyRecords();
+		}
 		const existing = this.records.get(incoming.id);
 		if (!existing) {
 			this.records.set(incoming.id, incoming);
@@ -418,6 +443,19 @@ export class SubagentTracker {
 		}
 	}
 
+	/**
+	 * Fleet rows are fallback-only (see startSources): once the file source has
+	 * data, records that only the fleet provided are dropped. A fleet key that
+	 * merged with a legacy record keeps its higher-priority rank and survives.
+	 */
+	private purgeFleetOnlyRecords(): void {
+		for (const [id, rank] of [...this.ranks]) {
+			if (rank !== SOURCE_RANK.rpc) continue;
+			this.records.delete(id);
+			this.ranks.delete(id);
+		}
+	}
+
 	private notify(): void {
 		for (const listener of [...this.changeListeners]) {
 			try {
@@ -435,6 +473,10 @@ export class SubagentTracker {
  * update instead beats its own stale predecessor. The terminal-most side
  * governs the status timeline (a terminal record is never downgraded), and
  * startedAt keeps the authoritative first observation.
+ *
+ * sessionFile invariant: empty never overwrites non-empty, and parent-pointing
+ * paths are stripped at the single ingestion point (SubagentTracker.apply),
+ * so a richer source can only ever fill or replace with a child-session path.
  */
 function mergeCrossRank(
 	existing: SubagentSnapshot,

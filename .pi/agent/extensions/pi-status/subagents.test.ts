@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { SubagentTracker, toSubagentSnapshot } from "./subagents.ts";
 import type { SubagentEventBus } from "./subagents.ts";
 import {
 	FLEET_RPC_READY_EVENT,
 	FLEET_RPC_REPLY_PREFIX,
 	FLEET_RPC_REQUEST_EVENT,
+	mapAsyncStatus,
 } from "./subagent-sources.ts";
 
 const LIFECYCLE_CHANNELS = [
@@ -964,15 +965,17 @@ test("async file source maps status.json and marks vanished runs stopped", (t) =
 	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
 	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-test-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
+	// A real child session file on disk: only existing paths are surfaced.
+	const childFile = join(root, "child-session.jsonl");
+	writeFileSync(childFile, '{"type":"session","id":"01a2b655-7a6d-7408-8edb-3309574ad5d2"}');
 	writeRunStatus(root, "run-1", {
 		runId: "run-1",
 		state: "running",
 		mode: "single",
 		startedAt: 100,
 		sessionId: "/my/session.jsonl",
-		steps: [{ agent: "worker", description: "build it" }],
+		steps: [{ agent: "worker", description: "build it", sessionFile: childFile }],
 		totalTokens: { input: 1, output: 2, total: 3 },
-		sessionFile: "/tmp/s.jsonl",
 	});
 	const statusPath = join(root, "pi-subagents-test", "async-subagent-runs", "run-1", "status.json");
 	const { tracker } = createTracker(t, {
@@ -991,16 +994,21 @@ test("async file source maps status.json and marks vanished runs stopped", (t) =
 	assert.equal(row.type, "worker");
 	assert.equal(row.description, "build it");
 	assert.equal(row.tokens, 3);
-	assert.equal(row.sessionFile, "/tmp/s.jsonl");
+	assert.equal(row.sessionFile, childFile);
 
-	// A status.json that disappears while non-terminal becomes "stopped".
+	// A status.json that disappears while non-terminal becomes "stopped",
+	// keeping the run's display metadata instead of turning into a blank row.
 	rmSync(statusPath);
 	t.mock.timers.tick(1000);
 	row = tracker.snapshot()[0];
 	assert.equal(row.status, "stopped");
 	assert.equal(row.completedAt, 0);
+	assert.equal(row.type, "worker");
+	assert.equal(row.description, "build it");
 
-	// A re-appearing status.json completes the run again.
+	// A re-appearing status.json completes the run again. The sessionFile is
+	// gone from the re-written file (no steps, no layout), but the stored
+	// child path survives the merge — empty never overwrites non-empty.
 	writeFileSync(
 		statusPath,
 		JSON.stringify({
@@ -1017,6 +1025,7 @@ test("async file source maps status.json and marks vanished runs stopped", (t) =
 	assert.equal(row.status, "completed");
 	assert.equal(row.completedAt, 400);
 	assert.equal(row.durationMs, 300);
+	assert.equal(row.sessionFile, childFile);
 
 	// A vanished terminal record keeps its terminal status instead.
 	rmSync(statusPath);
@@ -1151,14 +1160,15 @@ test("tool events map in-process subagent end events as fallback records", (t) =
 test("cross-source records for the same id merge without losing fields", (t) => {
 	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-merge-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const childFile = join(root, "child-session.jsonl");
+	writeFileSync(childFile, "{}");
 	writeRunStatus(root, "run-1", {
 		runId: "run-1",
 		state: "running",
 		startedAt: 100,
 		sessionId: "/my/session.jsonl",
-		steps: [{ agent: "worker", description: "build it" }],
+		steps: [{ agent: "worker", description: "build it", sessionFile: childFile }],
 		totalTokens: { input: 1, output: 2, total: 42 },
-		sessionFile: "/tmp/s.jsonl",
 	});
 	const { core, handlers } = fakeCore();
 	const { tracker } = createTracker(t, {
@@ -1194,7 +1204,9 @@ test("cross-source records for the same id merge without losing fields", (t) => 
 	assert.equal(row?.tokens, 42);
 	assert.equal(row?.type, "worker");
 	assert.equal(row?.description, "build it");
-	assert.equal(row?.sessionFile, "/tmp/s.jsonl");
+	// The tool end has no sessionFile; the file source's child path survives
+	// the merge (empty never overwrites non-empty).
+	assert.equal(row?.sessionFile, childFile);
 	assert.equal(tracker.snapshot().length, 1);
 });
 
@@ -1236,18 +1248,21 @@ test("a terminal legacy record is never downgraded by a live fleet entry", (t) =
 
 test("fleet rpc synthesizes stopped records for keys that disappear", (t) => {
 	const { bus, tracker } = createTracker(t, { now: () => 0, rpcPollMs: 1000 });
-	let fleet = [{ key: "k1", agent: "worker", startedAt: 10 }];
+	let fleet = [{ key: "k1", agent: "worker", startedAt: 10, goal: "build it" }];
 	respondWithFleet(bus, () => fleet);
 	tracker.subscribe();
 	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["k1"]);
 	assert.equal(tracker.snapshot()[0].status, "running");
 
-	// Empty fleet: the previously seen key is synthetic-stopped.
+	// Empty fleet: the previously seen key is synthetic-stopped, keeping the
+	// key's display metadata instead of turning into a blank row.
 	fleet = [];
 	bus.emit(FLEET_RPC_READY_EVENT, {});
 	const row = tracker.snapshot()[0];
 	assert.equal(row.id, "k1");
 	assert.equal(row.status, "stopped");
+	assert.equal(row.type, "worker");
+	assert.equal(row.description, "build it");
 	assert.equal(tracker.activeCount(), 0);
 });
 
@@ -1307,23 +1322,207 @@ test("file source does not re-emit unchanged candidates on every poll", (t) => {
 	assert.equal(tracker.snapshot()[0].status, "completed");
 });
 
-test("file source surfaces sessionId path as sessionFile", (t) => {
-	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-sid-"));
+test("file source never surfaces the parent session file as sessionFile", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-parent-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
+	// Real status.json files carry the PARENT session file path in both
+	// `sessionId` and (sometimes) the top-level `sessionFile`.
+	const parentFile = "/home/u/.pi/agent/sessions/x/2026-01-01T00-00-00-000Z_p-01a2b655-7a6d-7408-8edb-3309574ad5d2.jsonl";
 	writeRunStatus(root, "r", {
 		runId: "r",
 		state: "running",
 		startedAt: 1,
-		sessionId: "/home/u/.pi/agent/sessions/x/child.jsonl",
+		sessionId: parentFile,
+		sessionFile: parentFile,
 	});
 	const { tracker } = createTracker(t, {
 		now: () => 0,
 		asyncRoots: [root],
 		filePollMs: 0,
-		sessionId: "/home/u/.pi/agent/sessions/x/child.jsonl",
+		sessionId: parentFile,
 	});
 	tracker.subscribe();
-	assert.equal(tracker.snapshot()[0].sessionFile, "/home/u/.pi/agent/sessions/x/child.jsonl");
+	const row = tracker.snapshot()[0];
+	assert.equal(Object.hasOwn(row, "sessionFile"), false);
+});
+
+test("an existing parent session file named by steps/top-level is never the child sessionFile", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-parent-guard-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	// A real parent session file on disk (not just an unresolvable path string),
+	// so the parent-equality guard is what rejects it, not the existsSync check.
+	const parentStem = "2026-01-01T00-00-00-000Z_p-01a2b655-7a6d-7408-8edb-3309574ad5d2";
+	const parentFile = join(root, "sessions", "proj", `${parentStem}.jsonl`);
+	mkdirSync(dirname(parentFile), { recursive: true });
+	writeFileSync(parentFile, '{"type":"session","id":"01a2b655-7a6d-7408-8edb-3309574ad5d2"}');
+	const parentPointing = {
+		runId: "abc12345",
+		state: "running",
+		mode: "workflow",
+		startedAt: 1,
+		sessionId: parentFile,
+	};
+
+	// steps[].sessionFile AND the top-level sessionFile both name the parent, and
+	// no run-layout child exists yet → the record carries no sessionFile at all.
+	const bare = mapAsyncStatus({
+		...parentPointing,
+		sessionFile: parentFile,
+		steps: [{ agent: "worker", description: "build it", sessionFile: parentFile }],
+	});
+	assert.ok(bare);
+	assert.equal(Object.hasOwn(bare, "sessionFile"), false);
+
+	// Once the run-layout child exists it is derived instead of the parent.
+	const childFile = join(root, "sessions", "proj", parentStem, "abc12345", "run-0", "session.jsonl");
+	mkdirSync(dirname(childFile), { recursive: true });
+	writeFileSync(childFile, '{"type":"session","id":"01a2b888-7a6d-7408-8edb-3309574ad5d3"}');
+	const derived = mapAsyncStatus({
+		...parentPointing,
+		steps: [{ agent: "worker", sessionFile: parentFile }],
+	});
+	assert.ok(derived);
+	assert.equal(derived.sessionFile, childFile);
+});
+
+test("file source derives the run-layout child file when steps lack a sessionFile", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-layout-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const parentFile = join(
+		root,
+		"sessions",
+		"proj",
+		"2026-01-01T00-00-00-000Z_p-01a2b655-7a6d-7408-8edb-3309574ad5d2.jsonl",
+	);
+	mkdirSync(dirname(parentFile), { recursive: true });
+	writeFileSync(parentFile, "{}");
+	const childFile = join(
+		root,
+		"sessions",
+		"proj",
+		"2026-01-01T00-00-00-000Z_p-01a2b655-7a6d-7408-8edb-3309574ad5d2",
+		"abc12345",
+		"run-0",
+		"session.jsonl",
+	);
+	mkdirSync(dirname(childFile), { recursive: true });
+	writeFileSync(childFile, '{"type":"session","id":"01a2b888-7a6d-7408-8edb-3309574ad5d3"}');
+	writeRunStatus(root, "abc12345", {
+		runId: "abc12345",
+		state: "running",
+		startedAt: 1,
+		sessionId: parentFile,
+	});
+	const { tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root],
+		filePollMs: 0,
+		sessionId: parentFile,
+	});
+	tracker.subscribe();
+	assert.equal(tracker.snapshot()[0].sessionFile, childFile);
+});
+
+test("a legacy record pointing at the parent session drops its sessionFile", (t) => {
+	const { bus, tracker } = createTracker(t, { now: () => 0, sessionId: "/my/parent.jsonl" });
+	tracker.subscribe();
+	bus.emit("subagents:created", agentInfo({ sessionFile: "/my/parent.jsonl" }));
+	assert.equal(Object.hasOwn(tracker.snapshot()[0], "sessionFile"), false);
+	// A real child path is kept.
+	bus.emit("subagents:started", agentInfo({ status: "running", sessionFile: "/my/child.jsonl" }));
+	assert.equal(tracker.snapshot()[0].sessionFile, "/my/child.jsonl");
+});
+
+test("fleet rows yield once the async-file source has data for the session", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-fleetyield-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	writeRunStatus(root, "run-1", {
+		runId: "run-1",
+		state: "running",
+		startedAt: 1,
+		sessionId: "/my/session.jsonl",
+		steps: [{ agent: "worker", description: "real run" }],
+	});
+	const { bus, tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root],
+		filePollMs: 0,
+		sessionId: "/my/session.jsonl",
+	});
+	respondWithFleet(bus, () => [{ key: "fleet-1", agent: "worker", startedAt: 10, goal: "ghost row" }]);
+	tracker.subscribe();
+	// One live run = one record: the opaque fleet row never joins the view.
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["run-1"]);
+	assert.equal(tracker.activeCount(), 1);
+});
+
+test("file data arriving later purges fleet-only rows", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-fleetpurge-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const { bus, tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root],
+		filePollMs: 1000,
+		sessionId: "/my/session.jsonl",
+	});
+	respondWithFleet(bus, () => [{ key: "fleet-1", agent: "worker", startedAt: 10, goal: "ghost row" }]);
+	tracker.subscribe();
+	// No run files yet: the fleet fallback is the only view.
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["fleet-1"]);
+
+	// The run lands on disk: the file record replaces the opaque fleet row.
+	writeRunStatus(root, "run-9", {
+		runId: "run-9",
+		state: "running",
+		startedAt: 20,
+		sessionId: "/my/session.jsonl",
+		steps: [{ agent: "worker", description: "real run" }],
+	});
+	t.mock.timers.tick(1000);
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["run-9"]);
+	assert.equal(tracker.activeCount(), 1);
+});
+
+test("sessionFile merging: the richer source wins, and empty never overwrites", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-sfmerge-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const fileChild = join(root, "file-child.jsonl");
+	writeFileSync(fileChild, "{}");
+	const { bus, tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root],
+		filePollMs: 1000,
+		sessionId: "/my/session.jsonl",
+		sources: { rpc: false },
+	});
+	tracker.subscribe();
+	// Legacy row first, with its own child path.
+	bus.emit("subagents:created", agentInfo({ id: "run-1", sessionFile: "/legacy/child.jsonl" }));
+	assert.equal(tracker.snapshot()[0].sessionFile, "/legacy/child.jsonl");
+	// The richer file source wins the conflict with a different child path.
+	writeRunStatus(root, "run-1", {
+		runId: "run-1",
+		state: "running",
+		startedAt: 100,
+		sessionId: "/my/session.jsonl",
+		steps: [{ agent: "worker", sessionFile: fileChild }],
+	});
+	t.mock.timers.tick(1000);
+	assert.equal(tracker.snapshot()[0].sessionFile, fileChild);
+	assert.equal(tracker.snapshot()[0].type, "worker");
+	// A file row without a sessionFile must not erase the stored child path.
+	writeRunStatus(root, "run-1", {
+		runId: "run-1",
+		state: "complete",
+		startedAt: 100,
+		endedAt: 200,
+		sessionId: "/my/session.jsonl",
+	});
+	t.mock.timers.tick(1000);
+	assert.equal(tracker.snapshot()[0].sessionFile, fileChild);
+	assert.equal(tracker.snapshot()[0].status, "completed");
 });
 
 test("fleet entries are accepted even when the tracker has a sessionId (plugin pre-filters)", (t) => {
@@ -1515,9 +1714,10 @@ test("tool source caps the unpaired start-args cache", (t) => {
 	const recent = tracker.snapshot().find((r) => r.id === "t-1004");
 	assert.equal(recent?.type, "scout");
 	assert.equal(recent?.description, "task 1004");
-	// The evicted oldest start no longer has cached args.
+	// The evicted oldest start no longer has cached args: the type falls back
+	// to the tool name so the row is never blank.
 	end?.({ toolCallId: "t-0", toolName: "subagent", isError: false, durationMs: 5, result: {} });
 	const old = tracker.snapshot().find((r) => r.id === "t-0");
-	assert.equal(old?.type, "");
+	assert.equal(old?.type, "subagent");
 	assert.equal(old?.description, "");
 });

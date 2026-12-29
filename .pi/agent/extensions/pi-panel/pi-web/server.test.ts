@@ -201,6 +201,54 @@ test("sessionIdFromSessionFile derives the child uuid from the basename", () => 
 	assert.equal(sessionIdFromSessionFile(""), undefined);
 });
 
+test("sessionIdFromSessionFile reads the header id for run-layout child files", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-panel-web-sessionfile-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+
+	// npm:pi-subagents children live at <parentStem>/<runId>/run-0/session.jsonl.
+	const runDir = join(root, "2026-01-01T00-00-00-000Z_parent-uuid", "abc12345", "run-0");
+	mkdirSync(runDir, { recursive: true });
+	const childFile = join(runDir, "session.jsonl");
+	writeFileSync(childFile, [
+		JSON.stringify({ type: "session", version: 3, id: "01a2b655-7a6d-7408-8edb-3309574ad5d2", timestamp: "x" }),
+		JSON.stringify({ type: "message", content: "ignored" }),
+	].join("\n"));
+	assert.equal(sessionIdFromSessionFile(childFile), "01a2b655-7a6d-7408-8edb-3309574ad5d2");
+	// Header ids are immutable: the lookup is cached per path even after the
+	// file changes (the second write would otherwise win).
+	writeFileSync(childFile, JSON.stringify({ type: "session", id: "01a2b655-0000-7000-8000-00000000ffff" }));
+	assert.equal(sessionIdFromSessionFile(childFile), "01a2b655-7a6d-7408-8edb-3309574ad5d2");
+
+	// Missing, corrupt, or non-session headers resolve to nothing.
+	assert.equal(sessionIdFromSessionFile(join(root, "missing", "session.jsonl")), undefined);
+	const corruptDir = join(root, "corrupt", "run-0");
+	mkdirSync(corruptDir, { recursive: true });
+	writeFileSync(join(corruptDir, "session.jsonl"), "{not json");
+	assert.equal(sessionIdFromSessionFile(join(corruptDir, "session.jsonl")), undefined);
+	const notSessionDir = join(root, "other", "run-0");
+	mkdirSync(notSessionDir, { recursive: true });
+	writeFileSync(
+		join(notSessionDir, "session.jsonl"),
+		JSON.stringify({ type: "message", id: "01a2b655-7a6d-7408-8edb-3309574ad5d3" }),
+	);
+	assert.equal(sessionIdFromSessionFile(join(notSessionDir, "session.jsonl")), undefined);
+});
+
+test("sessionIdFromSessionFile does not cache a miss (header may not be flushed yet)", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-panel-web-sessionfile-miss-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const childFile = join(root, "run-0", "session.jsonl");
+	mkdirSync(join(root, "run-0"), { recursive: true });
+	// File exists but the session header line is not there yet.
+	writeFileSync(childFile, "");
+	assert.equal(sessionIdFromSessionFile(childFile), undefined);
+	writeFileSync(
+		childFile,
+		JSON.stringify({ type: "session", id: "01a2b655-7a6d-7408-8edb-3309574ad5d2" }) + "\n",
+	);
+	assert.equal(sessionIdFromSessionFile(childFile), "01a2b655-7a6d-7408-8edb-3309574ad5d2");
+});
+
 test("subagents carry sessionFile + child sessionId, falling back to the parent session's records", async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "pi-panel-web-plugin-"));
 	const agentDir = join(root, "agent");
@@ -336,5 +384,111 @@ test("subagents carry sessionFile + child sessionId, falling back to the parent 
 	const weird = subagent("parent-missing", "sub-weird-path");
 	assert.equal(weird?.sessionFile, "/tmp/foo.jsonl");
 	assert.equal(weird?.sessionId, undefined);
+	stop?.();
+});
+
+test("a parent-pointing sessionFile falls back to the record's child file, and run-layout children resolve", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-panel-web-plugin-"));
+	const agentDir = join(root, "agent");
+	const storeDir = join(root, "store");
+	const projectDir = join(agentDir, "sessions", "--demo--");
+	mkdirSync(projectDir, { recursive: true });
+	mkdirSync(storeDir, { recursive: true });
+	writeFileSync(join(agentDir, "pi-panel.json"), JSON.stringify({ store: { directory: storeDir } }));
+	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const children = [spawn("sleep", ["30"])];
+	const pids = children.map((child) => child.pid as number);
+	let dispose: (() => void) | undefined;
+	t.after(async () => {
+		try {
+			dispose?.();
+		} catch {
+			// ignore
+		}
+		for (const child of children) child.kill();
+		if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	// Parent session named with a uuid, so its own file parses as a session id.
+	const parentSessionId = "01a2b777-7a6d-7408-8edb-3309574ad5d2";
+	const parentFile = join(projectDir, `2026-01-01T00-00-00-000Z_${parentSessionId}.jsonl`);
+	// Real run-layout child with its own header id.
+	const childRunDir = join(projectDir, `2026-01-01T00-00-00-000Z_${parentSessionId}`, "abc12345", "run-0");
+	mkdirSync(childRunDir, { recursive: true });
+	const runChildFile = join(childRunDir, "session.jsonl");
+	writeFileSync(runChildFile, JSON.stringify({ type: "session", id: "01a2b888-7a6d-7408-8edb-3309574ad5d3" }));
+	// The parent's records name the `<ts>_<uuid>.jsonl` child file.
+	writeFileSync(parentFile, [
+		JSON.stringify({
+			type: "custom",
+			customType: "subagents:record",
+			data: { id: "sub-parentfile", sessionFile: "/sessions/--demo--/2026-01-02T00-00-00-000Z_01a2b000-0000-7000-8000-000000000001.jsonl" },
+		}),
+		JSON.stringify({
+			type: "custom",
+			customType: "subagents:record",
+			data: { id: "sub-runlayout", sessionFile: "/sessions/--demo--/unused.jsonl" },
+		}),
+	].join("\n"));
+
+	writeFileSync(
+		join(storeDir, `${pids[0]}.json`),
+		JSON.stringify(
+			makeRecord({
+				pid: pids[0]!,
+				sessionId: parentSessionId,
+				state: "gen",
+				updatedAt: 3000,
+				subagents: [
+					// sessionFile points at the PARENT session itself: the record's
+					// child file must win, otherwise the click resolves to the
+					// already-selected parent and looks dead.
+					{ id: "sub-parentfile", type: "worker", description: "parent path", status: "running", depth: 1, startedAt: 1, durationMs: 2, sessionFile: parentFile },
+					// run-layout child: resolved via the session header id.
+					{ id: "sub-runlayout", type: "worker", description: "run layout", status: "running", depth: 1, startedAt: 2, durationMs: 2, sessionFile: runChildFile },
+				],
+			}),
+		),
+	);
+
+	let streamHandler:
+		| ((client: StreamClientCapture, req: { method: string; path: string; query: Record<string, string> }) => void | (() => void))
+		| undefined;
+	const ctx = {
+		name: "pi-panel.sidebar",
+		version: "0.2.0",
+		log: { debug() {}, info() {}, warn() {}, error() {} },
+		rpc: {
+			register() {
+				return () => {};
+			},
+		},
+		events: {
+			stream(_name: string, handler: typeof streamHandler) {
+				streamHandler = handler;
+				return () => {};
+			},
+		},
+	};
+	dispose = await activate(ctx as never);
+	assert.ok(streamHandler, "frames stream registered");
+
+	const client = makeClient();
+	const req = { method: "GET", path: "/api/plugins/pi-panel.sidebar/events/frames", query: {} };
+	const stop = streamHandler!(client, req);
+	assert.equal(client.frames.length, 1);
+	const subs = client.frames[0]!.agents.find((agent) => agent.agentId === parentSessionId)?.subagents ?? [];
+	const byId = (id: string) => subs.find((entry) => entry.id === id);
+
+	const parentPointed = byId("sub-parentfile");
+	assert.equal(parentPointed?.sessionFile, "/sessions/--demo--/2026-01-02T00-00-00-000Z_01a2b000-0000-7000-8000-000000000001.jsonl");
+	assert.equal(parentPointed?.sessionId, "01a2b000-0000-7000-8000-000000000001");
+
+	const runLayout = byId("sub-runlayout");
+	assert.equal(runLayout?.sessionFile, runChildFile);
+	assert.equal(runLayout?.sessionId, "01a2b888-7a6d-7408-8edb-3309574ad5d3");
 	stop?.();
 });

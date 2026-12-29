@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 /**
  * Pluggable data sources for SubagentTracker beyond the legacy
@@ -13,6 +13,9 @@ import { join } from "node:path";
 
 /** Source precedence for same-id field merges (lower rank wins conflicts). */
 export const SOURCE_RANK = { file: 1, tool: 2, rpc: 3, legacy: 4 } as const;
+
+/** Cap for per-key display metadata retained for synthetic stop records. */
+const MAX_SEEN_META = 1000;
 
 export interface SubagentCandidateSink {
 	(candidate: unknown, rank: number): void;
@@ -78,6 +81,24 @@ function pickString(values: unknown[]): string | undefined {
 		if (isNonEmptyString(value)) return value;
 	}
 	return undefined;
+}
+
+function firstExistingPath(values: unknown[]): string | undefined {
+	for (const value of values) {
+		if (!isNonEmptyString(value)) continue;
+		const path = value.trim();
+		if (!path) continue;
+		try {
+			if (existsSync(path)) return path;
+		} catch {
+			// An unreadable path is treated like a missing one.
+		}
+	}
+	return undefined;
+}
+
+function nonEmpty(value: unknown): string | undefined {
+	return isNonEmptyString(value) ? value : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -154,6 +175,8 @@ export function startFleetRpcSource(
 	let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 	const seenKeys = new Set<string>();
 	const lastFleet = new Map<string, string>();
+	/** Last display metadata per key, so a synthesized stop is not a blank row. */
+	const seenMeta = new Map<string, { type: string; description: string }>();
 
 	const finishPending = (): void => {
 		if (pendingTimer !== undefined) {
@@ -188,7 +211,19 @@ export function startFleetRpcSource(
 				for (const entry of entries) {
 					const candidate = mapFleetEntry(entry, at);
 					if (!candidate) continue;
-					if (isNonEmptyString(candidate.id)) nextKeys.add(candidate.id);
+					if (isNonEmptyString(candidate.id)) {
+						nextKeys.add(candidate.id);
+						seenMeta.set(candidate.id, {
+							type: typeof candidate.type === "string" ? candidate.type : "",
+							description: typeof candidate.description === "string" ? candidate.description : "",
+						});
+						if (seenMeta.size > MAX_SEEN_META) {
+							for (const metaKey of seenMeta.keys()) {
+								seenMeta.delete(metaKey);
+								if (seenMeta.size <= MAX_SEEN_META) break;
+							}
+						}
+					}
 					// Skip unchanged re-emissions (durationMs grows every poll and
 					// would otherwise trigger a republish on every tick).
 					const { durationMs: _ignored, ...stable } = candidate;
@@ -204,11 +239,14 @@ export function startFleetRpcSource(
 						if (nextKeys.has(key)) continue;
 						seenKeys.delete(key);
 						lastFleet.delete(key);
+						// Keep the key's display metadata so the synthesized stop is
+						// not a blank row; it is overwritten when the key reappears.
+						const meta = seenMeta.get(key) ?? { type: "", description: "" };
 						sink(
 							{
 								id: key,
-								type: "",
-								description: "",
+								type: meta.type,
+								description: meta.description,
 								status: "stopped",
 								depth: 1,
 								startedAt: at,
@@ -276,6 +314,52 @@ export interface AsyncFileSourceOptions {
 }
 
 /**
+ * Locate the child session file for an async run. `steps[].sessionFile` names
+ * the child session directly (workflow steps name their child; single-mode
+ * runs name the executor session); when no step carries an existing path, the
+ * run's top-level `sessionFile` is used if it exists and differs from the
+ * parent, then the plugin's workflow layout
+ * `<parentDir>/<parentStem>/<runId>/run-0/session.jsonl` is derived.
+ *
+ * The top-level `sessionId` field always names the PARENT session file, so it
+ * is never used as the record's sessionFile and any candidate equal to it is
+ * rejected — a parent path would make the web click-through resolve to the
+ * already-selected parent session and look dead.
+ */
+function childSessionFile(raw: Record<string, unknown>, runId: string): string | undefined {
+	const parentPath = nonEmpty(raw.sessionId)?.trim();
+	const usable = (value: unknown): string | undefined => {
+		const path = nonEmpty(value)?.trim();
+		if (!path || !path.endsWith(".jsonl") || (parentPath !== undefined && path === parentPath)) {
+			return undefined;
+		}
+		try {
+			return existsSync(path) ? path : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	const steps = Array.isArray(raw.steps) ? raw.steps : [];
+	const fromSteps = firstExistingPath(
+		steps
+			.map((step) => (isRecord(step) ? step.sessionFile : undefined))
+			.filter((path) => path !== undefined && (parentPath === undefined || path.trim() !== parentPath)),
+	);
+	if (fromSteps !== undefined) return fromSteps;
+	const topLevel = usable(raw.sessionFile);
+	if (topLevel !== undefined) return topLevel;
+	if (!parentPath || !parentPath.endsWith(".jsonl")) return undefined;
+	const stem = basename(parentPath).replace(/\.jsonl$/, "");
+	if (!stem) return undefined;
+	const derived = join(dirname(parentPath), stem, runId, "run-0", "session.jsonl");
+	try {
+		return existsSync(derived) ? derived : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * Map one on-disk `AsyncStatus` (async-subagent-runs/<run>/status.json) into a
  * snapshot-shaped candidate. The id is always the run id so it correlates with
  * the tool-event source, which keys by `details.asyncId`/`details.runId`.
@@ -296,13 +380,7 @@ export function mapAsyncStatus(raw: unknown): Record<string, unknown> | null {
 		: isNonEmptyString(raw.workflowKey)
 			? raw.workflowKey
 			: undefined;
-	// Real status.json carries `sessionId` as the parent session *file path*
-	// (pi-subagents session-identity.ts); surface it as sessionFile.
-	const sessionFile = isNonEmptyString(raw.sessionFile)
-		? raw.sessionFile
-		: isNonEmptyString(raw.sessionId) && raw.sessionId.endsWith(".jsonl")
-			? raw.sessionId
-			: undefined;
+	const sessionFile = childSessionFile(raw, id);
 	return {
 		id,
 		type: pickString(steps.map((step) => step.agent)) ?? (isNonEmptyString(raw.mode) ? raw.mode : ""),
@@ -322,6 +400,8 @@ export function mapAsyncStatus(raw: unknown): Record<string, unknown> | null {
 interface SeenRun {
 	startedAt: number;
 	terminal: boolean;
+	type?: string;
+	description?: string;
 }
 
 /**
@@ -400,7 +480,14 @@ export function startAsyncFileSource(sink: SubagentCandidateSink, options: Async
 					const id = candidate.id;
 					present.add(id);
 					const rawState = isRecord(raw) && typeof raw.state === "string" ? raw.state : "";
-					seen.set(id, { startedAt: candidate.startedAt, terminal: ASYNC_TERMINAL_STATES.has(rawState) });
+					seen.set(id, {
+						startedAt: candidate.startedAt,
+						terminal: ASYNC_TERMINAL_STATES.has(rawState),
+						...(nonEmpty(candidate.type) !== undefined ? { type: nonEmpty(candidate.type) } : {}),
+						...(nonEmpty(candidate.description) !== undefined
+							? { description: nonEmpty(candidate.description) }
+							: {}),
+					});
 					const signature = JSON.stringify(candidate);
 					if (lastEmitted.get(id) === signature) continue;
 					lastEmitted.set(id, signature);
@@ -413,11 +500,13 @@ export function startAsyncFileSource(sink: SubagentCandidateSink, options: Async
 			seen.delete(id);
 			lastEmitted.delete(id);
 			const completedAt = now();
+			// Retain the run's display metadata so the synthesized stop is not a
+			// blank row in the sidebar.
 			sink(
 				{
 					id,
-					type: "",
-					description: "",
+					type: info.type ?? "",
+					description: info.description ?? "",
 					status: "stopped",
 					depth: 1,
 					startedAt: info.startedAt,
@@ -540,13 +629,15 @@ export function startToolEventSource(
 				const endedAt = now();
 				const cached = startArgs.get(data.toolCallId);
 				startArgs.delete(data.toolCallId);
-				const agent = isNonEmptyString(cached?.agent) ? cached.agent : "";
-				const task = isNonEmptyString(cached?.task) ? cached.task : "";
+				const argsAgent = nonEmpty(cached?.agent);
+				const task = nonEmpty(cached?.task);
 				sink(
 					{
 						id,
-						type: agent,
-						description: truncate(task || agent, 200),
+						// The agent name from the start args is the meaningful type;
+						// fall back to the tool name so the row is never blank.
+						type: argsAgent ?? (isNonEmptyString(data.toolName) ? data.toolName : ""),
+						description: truncate(task ?? argsAgent ?? "", 200),
 						status: isError ? "error" : "completed",
 						depth: 1,
 						startedAt: durationMs !== undefined ? Math.max(0, endedAt - durationMs) : endedAt,
