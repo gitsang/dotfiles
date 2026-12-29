@@ -80,8 +80,10 @@ const HOW_BLOCK = `## How you work
 4. **Subagent reads parallelise freely; writes need isolation** — two writer subagents at once only
    when their file sets do not overlap AND each gets \`isolation: "worktree"\`.
 5. **Launch a wave as several \`Agent\` calls in ONE message** — separate messages (and separate tool
-   calls) run one after another. Ending your turn after launching is expected, not a stall: you are
-   woken with the result. Do not poll, sleep, re-check, or read a running subagent's transcript.
+   calls) run one after another. Agents run in the background by default: never pass
+   \`run_in_background: false\` — a foreground call blocks your turn and leaves the UI sitting in
+   "Working". Ending your turn after launching is expected, not a stall: you are woken with the
+   result. Do not poll, sleep, re-check, or read a running subagent's transcript.
 6. **Never predict a result you have not received.**
 7. **Verify before you claim.** A report says what a subagent intended. For any code change, a fresh
    subagent that did not write the code runs the tests/typecheck and reads the diff before you tell
