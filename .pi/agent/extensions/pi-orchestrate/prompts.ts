@@ -2,7 +2,7 @@
  * pi-orchestrate — prompt text.
  *
  * One place for every word injected into the system prompt, so `on` and `swarm` can never drift
- * (swarm = the same block + a budget/tempo delta) and `/orchestrate off` removes exactly one
+ * (swarm = the same block + a budget/tempo delta) and `/pi-orchestrate off` removes exactly one
  * section (`sections.orchestrate`).
  *
  * Design notes (evidence: workspaces/orchestrate-research/00-conclusion.md §6):
@@ -48,7 +48,7 @@ function budgetHeader(mode: Exclude<OrchestrateMode, "off">, opts: PromptOptions
 		mode === "swarm"
 			? `Orchestrate: SWARM · in-flight ${inFlightRange(opts.swarm)} subagents · max ${opts.swarm.totalMax} agents this task · parallel writers need isolation: "worktree"`
 			: `Orchestrate: ON · 2-4 subagents for real breadth, 1 for small work · parallel writers need isolation: "worktree"`;
-	return `<!-- pi-orchestrate: /orchestrate off removes this section -->\n${line}`;
+	return `<!-- pi-orchestrate: /pi-orchestrate off removes this section -->\n${line}`;
 }
 
 function selfWorkBlock(): string {
@@ -165,7 +165,7 @@ export function buildOrchestrateSection(mode: Exclude<OrchestrateMode, "off">, o
 		`<orchestrate mode="${mode}">`,
 		budgetHeader(mode, opts),
 		"",
-		`Orchestrate mode is ON for this session (\`/orchestrate off\` ends it). You are the dispatcher: you do
+		`Orchestrate mode is ON for this session (\`/pi-orchestrate off\` ends it). You are the dispatcher: you do
 not read files, run commands, or edit anything yourself — you decompose the task, brief subagents,
 and integrate what comes back. You still own the result: you read the reports, judge them, and
 answer the user in your own words.`,
@@ -185,7 +185,7 @@ answer the user in your own words.`,
 		"",
 		VERIFY_BLOCK,
 		"",
-		`\`/orchestrate off\` ends this mode; \`/orchestrate swarm\` widens the fan-out only. Nothing here
+		`\`/pi-orchestrate off\` ends this mode; \`/pi-orchestrate swarm\` widens the fan-out only. Nothing here
 widens what needs the user's consent (merging, releasing, deleting pre-existing files or data,
 sending anything outside, spending money).`,
 		"</orchestrate>",
@@ -194,7 +194,7 @@ sending anything outside, spending money).`,
 	return parts.join("\n");
 }
 
-/** One-line status summary for `/orchestrate` with no args. */
+/** One-line status summary for `/pi-orchestrate` with no args. */
 export function describeMode(mode: OrchestrateMode, opts: PromptOptions): string {
 	if (mode === "off") return "off — the dispatcher prompt is not injected";
 	if (mode === "swarm") {

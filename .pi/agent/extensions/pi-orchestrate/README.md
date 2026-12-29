@@ -3,13 +3,15 @@
 把主 agent 变成**调度器（dispatcher）**的 pi 扩展。
 
 ```
-/orchestrate            # 看当前状态与配置
-/orchestrate on         # 开启：默认派 subagent 干活
-/orchestrate off        # 关闭（默认值）
-/orchestrate swarm      # 开启 + 大幅提高并行扇出（同一套规则 + 预算/tempo 增量块）
+/pi-orchestrate         # 看当前状态与配置
+/pi-orchestrate on      # 开启：默认派 subagent 干活
+/pi-orchestrate off     # 关闭（仅本会话）
+/pi-orchestrate swarm   # 开启 + 大幅提高并行扇出（同一套规则 + 预算/tempo 增量块）
 ```
 
-- **不持久化**：每个会话都从 `off` 开始，必须手动 `/orchestrate on` 或 `/orchestrate swarm`。
+- **默认模式可配**：每个会话开始时按 `config.json` 的 `mode`（`off` / `on` / `swarm`，默认 `off`）启动；
+  `/pi-orchestrate on|off|swarm` 只覆盖**当前会话**，不写回 `config.json`，新开/恢复会话又回到 config 默认值。
+  `/pi-orchestrate status` 会标明当前模式来自 `config` 还是 `session override`。
 - 只有**提示词注入**，不摘工具、不拦 `tool_call`（除了下面 worktree 路径改写那一层）。
 - 状态栏常驻：向 pi 发布 `orchestrate` 状态的原始值 `orchestrate:on` / `orchestrate:swarm`（`off` 时不发布）。
   `pi-status` / `pi-statusline` 里有一个 `ext-status` 模块（key `orchestrate`）把它渲染成 `⚙ on`（黄）/ `⚙ swarm`（洋红）
@@ -42,6 +44,7 @@ pi 只 diff 变化的 section 做一次小 patch，不烧整个 prompt cache；�
 
 | 键 | 默认 | 作用 |
 |---|---|---|
+| `mode` | `"off"` | 每个会话启动时的默认模式：`"off"` / `"on"` / `"swarm"`（大小写、首尾空白不敏感；其它值告警并回退 `"off"`）。只在 `session_start` 时读取；`/pi-orchestrate on\|off\|swarm` 只在本会话内覆盖，不写回配置 |
 | `worktreeRestrain` | `true` | 吸收 `pi-worktree-restrain` 的能力：注入 `.worktrees/<name>` 路径规则（`promptGuidelines`，与模式无关、始终生效）+ `tool_call` 把你写的 `git worktree add <repo 外路径>` 改写到 `<repo>/.worktrees/<name>` 并确保 `.gitignore` 有 `.worktrees/`；`cd`/`pushd`/`git -C` 这类无法判定 cwd 的调用会被 block 并给出原因 |
 | `statusBar` | `true` | 状态栏常驻指示 |
 | `swarm.inFlight` / `swarm.inFlightMax` / `swarm.totalMax` | `6` / `8` / `24` | swarm 预算头与提示词数字（`inFlight……inFlightMax` 会渲染成 `6-8`）。pi 后台并发池默认 10，超出只会排队；>25 个排程会触发 `⚠ Large workflow` 警告 |
@@ -58,7 +61,7 @@ pi 只 diff 变化的 section 做一次小 patch，不烧整个 prompt cache；�
 
 - 不与 `@tintinweb/pi-subagents` 竞争：不注册 `Workflow`/`SubagentWorkflow` 工具；节名用
   `orchestrate`（`sections.swarm` 被 `pi-swarm-board` 占用）。
-- 扩展命令 `/orchestrate` 会遮蔽同名 prompt 模板 `$PI_CODING_AGENT_DIR/prompts/orchestrate.md`。
+- 扩展命令 `/pi-orchestrate` 不再与 prompt 模板 `$PI_CODING_AGENT_DIR/prompts/orchestrate.md` 同名，因此不会遮蔽它。
 - 命令在流式期间执行时，注入的 section 已建好 → 提示词从**下一条消息**开始生效。
 - 没有硬限制（只有提示词）：主 agent 依然能调 `edit`/`write`/`bash`/`read`，只是在提示词里
   **不允许**它自己干活（只允许和用户对话、管 subagent、写文字）；需要 code 级硬保证时再说

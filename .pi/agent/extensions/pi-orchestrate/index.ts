@@ -1,14 +1,14 @@
 /**
  * pi-orchestrate — make the main agent a dispatcher.
  *
- *   /orchestrate            show the current mode
- *   /orchestrate on         delegate by default (prompt injection only)
- *   /orchestrate off        back to normal
- *   /orchestrate swarm      same rules, much wider fan-out (see config.json → swarm)
+ *   /pi-orchestrate         show the current mode
+ *   /pi-orchestrate on      delegate by default (prompt injection only)
+ *   /pi-orchestrate off     back to normal
+ *   /pi-orchestrate swarm   same rules, much wider fan-out (see config.json → swarm)
  *
  * What it does
- *  1. Mode state lives in memory only: EVERY session starts in `off` and has to be turned on
- *     by hand (no persistence, on purpose).
+ *  1. Session mode starts from `config.json` → `mode` (default `off`) at every `session_start`.
+ *     Slash commands override it for the current session only and never rewrite config.json.
  *  2. `before_agent_start` writes the directive into `event.systemPromptOptions.sections.orchestrate`
  *     (and deletes it when off). Pi diffs sections and patches only the changed one, so switching
  *     costs one small system-message patch instead of a full prompt-cache miss. Sections render
@@ -48,6 +48,8 @@ const EXT_DIR = dirname(fileURLToPath(import.meta.url));
 const STATUS_KEY = "orchestrate";
 
 interface Config extends PromptOptions {
+	/** mode every session starts in (default `off`); slash commands override per session */
+	mode: OrchestrateMode;
 	/** absorb pi-worktree-restrain: `.worktrees/` guideline + `git worktree add` relocation */
 	worktreeRestrain: boolean;
 	/** footer status line (`⚙ orchestrate:on|swarm`) */
@@ -55,6 +57,7 @@ interface Config extends PromptOptions {
 }
 
 const DEFAULT_CONFIG: Config = {
+	mode: "off",
 	worktreeRestrain: true,
 	statusBar: true,
 	swarm: { inFlight: 6, inFlightMax: 8, totalMax: 24 },
@@ -91,6 +94,11 @@ function loadConfig(): LoadResult {
 		}
 	}
 
+	if (raw.mode !== undefined) {
+		const m = typeof raw.mode === "string" ? raw.mode.trim().toLowerCase() : "";
+		if (m === "off" || m === "on" || m === "swarm") config.mode = m;
+		else warn('mode must be "off", "on" or "swarm" — using "off"');
+	}
 	if (raw.worktreeRestrain !== undefined) {
 		if (typeof raw.worktreeRestrain === "boolean") config.worktreeRestrain = raw.worktreeRestrain;
 		else warn("worktreeRestrain must be a boolean — keeping default");
@@ -225,6 +233,8 @@ async function ensureIgnored(pi: ExtensionAPI, root: string): Promise<void> {
 
 export default function orchestrate(pi: ExtensionAPI) {
 	let mode: OrchestrateMode = "off";
+	/** where the current `mode` came from: config.json default vs a slash-command override */
+	let modeSource: "config" | "session" = "config";
 	let loaded: LoadResult = { config: DEFAULT_CONFIG, warnings: [] };
 	const cfg = () => loaded.config;
 
@@ -248,16 +258,17 @@ export default function orchestrate(pi: ExtensionAPI) {
 		if (loaded.warnings.length > 0) {
 			notify(
 				ctx,
-				`pi-orchestrate: ${loaded.warnings.length} config warning(s) — /orchestrate status shows them`,
+				`pi-orchestrate: ${loaded.warnings.length} config warning(s) — /pi-orchestrate status shows them`,
 				"warning",
 			);
 		}
 	};
 
-	// Every session starts OFF — the mode is never persisted.
+	// Every session starts in the config.json default; slash overrides are session-only.
 	pi.on("session_start", (_event, ctx) => {
-		mode = "off";
 		refreshConfig(ctx);
+		mode = cfg().mode;
+		modeSource = "config";
 		publishStatus();
 	});
 
@@ -361,9 +372,11 @@ export default function orchestrate(pi: ExtensionAPI) {
 
 	const statusText = (): string => {
 		const lines: string[] = [];
-		lines.push(`orchestrate: ${mode}`);
+		lines.push(`orchestrate: ${mode} (${modeSource === "config" ? "from config" : "from session override"})`);
 		lines.push(`  ${describeMode(mode, { swarm: cfg().swarm })}`);
-		lines.push("  (each session starts off; nothing is persisted)");
+		lines.push(
+			`  (each session starts in mode "${cfg().mode}" from config.json; slash commands override for this session only)`,
+		);
 		lines.push(
 			`  worktreeRestrain: ${cfg().worktreeRestrain ? "on" : "off"} · statusBar: ${cfg().statusBar ? "on" : "off"}`,
 		);
@@ -377,6 +390,7 @@ export default function orchestrate(pi: ExtensionAPI) {
 
 	const setMode = (ctx: ExtensionContext, next: OrchestrateMode) => {
 		mode = next;
+		modeSource = "session";
 		publishStatus();
 		if (next === "off") {
 			notify(ctx, "orchestrate: off");
@@ -390,8 +404,8 @@ export default function orchestrate(pi: ExtensionAPI) {
 		notify(ctx, `${blurb}\nTakes effect from your next message.`);
 	};
 
-	pi.registerCommand("orchestrate", {
-		description: 'Orchestrate mode (dispatcher prompt): /orchestrate [on|off|swarm] — no arg = status',
+	pi.registerCommand("pi-orchestrate", {
+		description: 'Orchestrate mode (dispatcher prompt): /pi-orchestrate [on|off|swarm] — no arg = status',
 		getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
 			const items: AutocompleteItem[] = ["on", "off", "swarm", "status"].map((v) => ({ value: v, label: v }));
 			const filtered = items.filter((i) => i.value.startsWith(prefix));
@@ -410,7 +424,7 @@ export default function orchestrate(pi: ExtensionAPI) {
 			}
 			notify(
 				ctx,
-				`orchestrate: unknown argument "${args.trim()}". Usage: /orchestrate [on|off|swarm] (no arg = status)`,
+				`orchestrate: unknown argument "${args.trim()}". Usage: /pi-orchestrate [on|off|swarm] (no arg = status)`,
 				"warning",
 			);
 		},
