@@ -1,5 +1,5 @@
 {
-  "mode": "off",
+  "mode": "swarm",
   "worktreeRestrain": true,
   "statusBar": true,
   "swarm": {
