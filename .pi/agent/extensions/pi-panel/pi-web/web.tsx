@@ -348,7 +348,7 @@ const CSS = `
   flex-wrap: nowrap;
   gap: 2px 8px;
   min-width: 0;
-  overflow: visible;
+  overflow: hidden;
 }
 .pi-panel-line-left {
   flex: 1 1 0;
@@ -725,6 +725,7 @@ function renderItem(item: WebCardItem, key: string): ReactNode {
 				key={key}
 				className="pi-panel-ctxbar"
 				title={pct === null ? "context usage: ?" : `context ${Math.round(clamped)}%${item.estimated ? " (estimated)" : ""}`}
+				{...fitItemProps(item)}
 			>
 				<span
 					className="pi-panel-ctxbar-fill"

@@ -225,7 +225,7 @@ const CSS = `
   flex-wrap: nowrap;
   gap: 2px 8px;
   min-width: 0;
-  overflow: visible;
+  overflow: hidden;
 }
 .pi-panel-line-left {
   flex: 1 1 0;
@@ -615,6 +615,7 @@ function renderItem(item, key) {
 		return /* @__PURE__ */ jsx("span", {
 			className: "pi-panel-ctxbar",
 			title: pct === null ? "context usage: ?" : `context ${Math.round(clamped)}%${item.estimated ? " (estimated)" : ""}`,
+			...fitItemProps(item),
 			children: /* @__PURE__ */ jsx("span", {
 				className: "pi-panel-ctxbar-fill",
 				style: {
