@@ -41,6 +41,7 @@ import {
 	type SessionMessageEntry,
 } from "@earendil-works/pi-coding-agent";
 import { setExternalStatus } from "../pi-status/render.ts";
+import { piTitleArgumentCompletions } from "./completions.ts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -600,6 +601,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.registerCommand("pi-title", {
 		description: 'Auto session titles: [auto [on|off] | gen | set "title"]',
+		getArgumentCompletions: (prefix: string) => piTitleArgumentCompletions(prefix),
 		handler: piTitleHandler,
 	});
 }
