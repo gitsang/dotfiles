@@ -553,6 +553,16 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 					sendJson(res, 200, result);
 					return;
 				}
+				if (action === "entries") {
+					if (method !== "GET") throw new HttpError(405, "method_not_allowed");
+					const page = await options.registry.entriesPage(id, {
+						before: url.searchParams.get("before"),
+						limit: url.searchParams.get("limit"),
+					});
+					if (!page) throw new HttpError(404, "not_found");
+					sendJson(res, 200, page);
+					return;
+				}
 				if (action === "models") {
 					if (method !== "GET") throw new HttpError(405, "method_not_allowed");
 					const models = await options.registry.modelsFor(id);
@@ -900,6 +910,7 @@ function mapError(error: unknown): { status: number; code: string; message?: str
 			case "not_live":
 			case "already_live":
 			case "not_daemon_owned":
+			case "cursor_stale":
 				return { status: 409, code: error.code };
 			case "invalid_cwd":
 				return { status: 400, code: "invalid_cwd", message: error.message };

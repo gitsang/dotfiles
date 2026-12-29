@@ -9,6 +9,7 @@
 import { stat } from "node:fs/promises";
 import { formatError, type LoggerLike } from "./log.ts";
 import { HistoryIndex, type SessionIndexEntry } from "./history.ts";
+import { buildEntriesPage, sliceTailWindow, summarizeUsage } from "./entries.ts";
 import { RpcSession, type EntriesReason, type RpcExitInfo, type RpcSessionOptions } from "./rpc-session.ts";
 import type { ExtensionConnection, ExtensionEvent, ExtensionHello, ExtensionSnapshot } from "./extension-server.ts";
 import { homeDirectory } from "./paths.ts";
@@ -36,6 +37,7 @@ import {
 	type CompactionInfo,
 	type ContextUsage,
 	type ModelRef,
+	type SessionEntriesPage,
 	type SessionSnapshot,
 	type SessionSummary,
 	type StreamingDraft,
@@ -43,7 +45,14 @@ import {
 	type WireEvent,
 } from "./wire.ts";
 
-export type RegistryErrorCode = "not_found" | "not_live" | "already_live" | "not_daemon_owned" | "invalid_cwd" | "spawn_failed";
+export type RegistryErrorCode =
+	| "not_found"
+	| "not_live"
+	| "already_live"
+	| "not_daemon_owned"
+	| "invalid_cwd"
+	| "spawn_failed"
+	| "cursor_stale";
 
 export class RegistryError extends Error {
 	readonly code: RegistryErrorCode;
@@ -386,7 +395,7 @@ export class SessionRegistry {
 			live: true,
 			owner: record.kind === "extension" ? "cli" : "daemon",
 			seq: this.currentSeq(record.id),
-			entries: record.entries,
+			...snapshotEntryFields(record.entries),
 			streaming: record.streaming ? { ...record.streaming } : null,
 			models: [...record.models],
 		};
@@ -429,7 +438,7 @@ export class SessionRegistry {
 			live: false,
 			owner: null,
 			seq: this.currentSeq(entry.id),
-			entries,
+			...snapshotEntryFields(entries),
 			streaming: null,
 			models: [],
 		};
@@ -453,10 +462,10 @@ export class SessionRegistry {
 				live: false,
 				owner: null,
 				seq: this.currentSeq(id),
-				entries: [],
+				...snapshotEntryFields([]),
 				streaming: null,
-			models: [],
-		};
+				models: [],
+			};
 		}
 		return {
 			id,
@@ -472,7 +481,7 @@ export class SessionRegistry {
 			live: false,
 			owner: null,
 			seq: this.currentSeq(id),
-			entries: record.entries,
+			...snapshotEntryFields(record.entries),
 			streaming: null,
 			models: [],
 		};
@@ -1180,6 +1189,39 @@ export class SessionRegistry {
 		}
 	}
 
+	/**
+	 * `GET /api/sessions/:id/entries`: one page of the active branch for live,
+	 * daemon or history sessions. Read-only: does not bump `seq`, emit SSE,
+	 * wake history/auto-resume or touch idle timers. Unknown session → null;
+	 * unresolvable cursor → RegistryError("cursor_stale").
+	 */
+	async entriesPage(
+		id: string,
+		options: { before?: string | null; limit?: string | number | null } = {},
+	): Promise<SessionEntriesPage | null> {
+		const live = this.live.get(id);
+		if (live) return this.buildEntriesPageFor(id, live.entries, options);
+		const daemon = this.daemon.get(id);
+		if (daemon) {
+			this.syncDaemon(daemon);
+			return this.buildEntriesPageFor(id, daemon.entries, options);
+		}
+		const idx = await this.history.getById(id);
+		if (!idx) return null;
+		const entries = await this.readHistoryBranch(idx);
+		return this.buildEntriesPageFor(id, entries, options);
+	}
+
+	private buildEntriesPageFor(
+		id: string,
+		entries: unknown[],
+		options: { before?: string | null; limit?: string | number | null },
+	): SessionEntriesPage {
+		const result = buildEntriesPage(entries, { sessionId: id, before: options.before, limit: options.limit });
+		if (!result.ok) throw new RegistryError("cursor_stale");
+		return result.page;
+	}
+
 	async modelsFor(id: string): Promise<{ models: ModelRef[] } | null> {
 		const live = this.live.get(id);
 		if (live) {
@@ -1358,6 +1400,21 @@ export function compareSummaries(a: SessionSummary, b: SessionSummary): number {
 	const bTime = Number.isNaN(bt) ? 0 : bt;
 	if (aTime !== bTime) return bTime - aTime;
 	return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** Tail-window + full-branch usage fields shared by every server-built snapshot. */
+function snapshotEntryFields(
+	entries: unknown[],
+): Required<Pick<SessionSnapshot, "entries" | "entriesTruncated" | "entriesBefore" | "entriesStart" | "entryCount" | "usage">> {
+	const window = sliceTailWindow(entries);
+	return {
+		entries: window.entries,
+		entriesTruncated: window.entriesTruncated,
+		entriesBefore: window.entriesBefore,
+		entriesStart: window.entriesStart,
+		entryCount: window.entryCount,
+		usage: summarizeUsage(entries),
+	};
 }
 
 function lastEntryId(entries: unknown[]): string | null {

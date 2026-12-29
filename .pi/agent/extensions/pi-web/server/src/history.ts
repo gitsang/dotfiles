@@ -17,6 +17,8 @@ export const DEFAULT_TITLE_PREVIEW_CHARS = 80;
 export const MAX_BRANCH_ENTRIES = 200_000;
 /** Max bytes read per session file when building full snapshots. */
 export const MAX_SESSION_FILE_BYTES = 256 * 1024 * 1024;
+/** Max distinct session files kept in the branch cache (LRU). */
+export const BRANCH_CACHE_MAX_ENTRIES = 8;
 
 export interface SessionIndexEntry {
 	sessionFile: string;
@@ -320,6 +322,12 @@ function statSyncSafe(path: string): { size: number; mtimeMs: number } | null {
 	}
 }
 
+interface CachedBranch {
+	size: number;
+	mtimeMs: number;
+	branch: SessionBranch;
+}
+
 /**
  * Stat-cached history index over a pi sessions root. Changed files are
  * re-parsed incrementally; unchanged files reuse the cached summary.
@@ -327,6 +335,8 @@ function statSyncSafe(path: string): { size: number; mtimeMs: number } | null {
 export class HistoryIndex {
 	private readonly root: string;
 	private cache = new Map<string, SessionIndexEntry>();
+	/** Stat-keyed LRU of reconstructed branches; successive page reads avoid re-parsing JSONL. */
+	private branchCache = new Map<string, CachedBranch>();
 	private chain: Promise<unknown> = Promise.resolve();
 
 	constructor(root: string) {
@@ -417,14 +427,42 @@ export class HistoryIndex {
 		return entries.find((entry) => entry.sessionFile === abs) ?? null;
 	}
 
-	/** Reads the active branch for a session file. */
+	/**
+	 * Reads the active branch for a session file, cached by `(file, size, mtimeMs)`
+	 * (small LRU, invalidated by stat) so successive page requests do not re-parse
+	 * the whole JSONL each time.
+	 */
 	async readBranch(file: string): Promise<SessionBranch> {
-		return readSessionBranch(file);
+		const abs = resolve(file);
+		let st: { size: number; mtimeMs: number };
+		try {
+			const statInfo = await stat(abs);
+			st = { size: statInfo.size, mtimeMs: statInfo.mtimeMs };
+		} catch {
+			return readSessionBranch(abs);
+		}
+		const cached = this.branchCache.get(abs);
+		if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs) {
+			this.branchCache.delete(abs);
+			this.branchCache.set(abs, cached);
+			return cached.branch;
+		}
+		const branch = await readSessionBranch(abs);
+		this.branchCache.delete(abs);
+		this.branchCache.set(abs, { size: st.size, mtimeMs: st.mtimeMs, branch });
+		while (this.branchCache.size > BRANCH_CACHE_MAX_ENTRIES) {
+			const oldest = this.branchCache.keys().next().value;
+			if (oldest === undefined) break;
+			this.branchCache.delete(oldest);
+		}
+		return branch;
 	}
 
 	/** Drops the cached entry for a file so the next scan re-reads it. */
 	invalidateFile(file: string): void {
-		this.cache.delete(resolve(file));
+		const abs = resolve(file);
+		this.cache.delete(abs);
+		this.branchCache.delete(abs);
 	}
 }
 
