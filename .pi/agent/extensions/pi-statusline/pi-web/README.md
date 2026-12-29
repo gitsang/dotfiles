@@ -30,7 +30,8 @@ Discovered by the pi-web daemon at
 `../index.ts` (with helpers in `../web-snapshot.ts`) publishes a record per
 live process while the shell is enabled and `ctx.mode` is `tui` or `rpc`:
 
-- Snapshot: `renderWebCard(ctx, { lines })` → `sanitizeStatuslineWebCard()`
+- Snapshot: `renderWebCard(ctx, { lines })` with the effective web rows (see
+  [Plugin config](#plugin-config)) → `sanitizeStatuslineWebCard()`
   (drops the animated `state` frame, removes lines that become empty) →
   `statusline.publish({ sessionId, state, cwd, title, card: { width: 1, lines: [],
   web } })`.
@@ -81,6 +82,45 @@ erasable TypeScript only, no external dependencies). It:
 If stream registration throws, activation tears down the store/watch and
 rethrows so the daemon marks the plugin `loaded: false`.
 
+## Plugin config (web-only `lines`)
+
+The web statusline has its own config file next to this plugin:
+
+```
+.pi/agent/extensions/pi-statusline/pi-web/config.json
+```
+
+(`~/.pi/agent/extensions/pi-statusline/pi-web/config.json`; override the path
+with the `PI_STATUSLINE_WEB_CONFIG` env var for tests/custom layouts). It uses
+the **existing** lines-only shell config shape — `{ "lines": LineConfig[] }`,
+the same schema as `~/.pi/agent/pi-statusline.json` / `.pi/pi-statusline.json`
+— and only tunes the pi-web statusline; the TUI footer never reads it.
+
+- Effective web rows = plugin config `lines` ?? shell `lines` ?? pi-status
+  `render.lines` / built-in defaults.
+- Missing, malformed, or lines-less file falls back to the shell `lines` /
+  pi-status `render.lines` (only `lines` is recognized, resolved by the same
+  `resolveShellLines` helper as the shell config).
+- The file is read on `session_start` and on `/pi-statusline reload`; existing
+  pi processes need `/reload` (or a restart) to pick up edits.
+
+The shipped config omits the first footer row (state/title + model/thinking/stier)
+so the browser statusline shows only rows 2-4:
+
+```json
+{
+  "lines": [
+    { "left": ["cwd"], "sepLeft": " ", "right": ["branch", "orchestrate"], "sepRight": " " },
+    { "left": ["tokIn", "tokOut", "cacheR", "cacheW", "cacheHit", "cost"], "sepLeft": " ", "right": ["ctxBar", "ctxPct", "ctxNums"], "sepRight": " " },
+    { "left": ["elapsed", "elapsedBreakdown", "ttftAvg", "tpsAvg"], "sepLeft": " " }
+  ]
+}
+```
+
+Edit that `lines` array to show a different subset/order of rows in the
+browser (module names come from pi-status's `render.modules`). To show the
+full footer again, delete this `lines` (or the file) and reload.
+
 ## Web facet (`web.tsx` → `web.js`)
 
 Browser ES module with React 19 externalized (the host resolves `react` and
@@ -94,7 +134,9 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   in/out/cache/cost/elapsed/speed, context bar, and priority-based
   overflow fitting (`data-fit-item` / `data-priority`) so items are dropped
   lowest-priority-first instead of shrinking or wrapping.
-- Skips the animated `state` frame and `pi-title` extension statuses.
+- Skips the animated `state` frame, `session.name`, and `pi-title` extension
+  statuses; whatever rows/items remain in the published `WebCard` are rendered
+  as-is (which rows exist is controlled by the plugin config, not hardcoded).
 - Falls back to the host composer hint (`host.composer.hint`) while loading or
   when `payload.web` is `null` (history, offline, or no live publisher) — so
   the host's own hint is never lost.

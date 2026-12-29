@@ -10,6 +10,7 @@
  *   - forward the pi session lifecycle events + `pi-focus:change` to the
  *     pi-status render kernel (timing/tps/task-elapsed + focus state)
  *   - a lines-only shell config (optional): `{ "lines": [...] }`
+ *   - web-only plugin config (optional): `pi-web/config.json` (`{ "lines": [...] }`)
  *   - `/pi-statusline [reload|focus]` (+ toggle) and `/pi-statusline:reset`
  *
  * CONFIG (precedence: later overrides earlier)
@@ -19,6 +20,12 @@
  * Only `lines` is recognized. `modules` and `focus` live in pi-status
  * (`~/.pi/agent/pi-status.json` → `render.{lines,modules,focus}`). When no
  * layer supplies `lines`, pi-status's own `render.lines` / defaults apply.
+ *
+ * The pi-web plugin has its own config file (`pi-web/config.json`, overridable
+ * via PI_STATUSLINE_WEB_CONFIG) that only tunes the web statusline. It uses the
+ * same lines-only shell config shape (`{ "lines": LineConfig[] }`), resolved by
+ * `resolveShellLines`: effective web rows = plugin config `lines` ?? shell
+ * `lines` ?? pi-status render.lines. The TUI footer never reads this file.
  *
  * See config.example.json for the shell config template.
  */
@@ -107,10 +114,35 @@ function loadShellLines(ctx: ExtensionContext): LineConfig[] | undefined {
 	}
 }
 
+// ─── pi-web plugin config (web-only) ─────────────────────────────────────────
+/** Env override for the pi-web plugin config path (tests / custom layouts). */
+export const WEB_CONFIG_ENV = "PI_STATUSLINE_WEB_CONFIG";
+
+function webConfigPath(): string {
+	const explicit = process.env[WEB_CONFIG_ENV]?.trim();
+	if (explicit) return explicit;
+	return join(EXT_DIR, "pi-web", "config.json");
+}
+
+/**
+ * Web-only lines override from `pi-web/config.json`, using the existing
+ * lines-only shell config shape (`resolveShellLines([config])`). Missing,
+ * malformed, or lines-less files yield `undefined` (fall back to shell lines /
+ * pi-status render.lines).
+ */
+export function loadWebConfigLines(path: string = webConfigPath()): LineConfig[] | undefined {
+	try {
+		return resolveShellLines([readJson(path)]);
+	} catch {
+		return undefined;
+	}
+}
+
 // ─── shell state ─────────────────────────────────────────────────────────────
 let enabled = true;
 let requestRender: (() => void) | undefined;
 let shellLines: LineConfig[] | undefined;
+let webLines: LineConfig[] | undefined;
 
 // ─── pi-web statusline publisher ──────────────────────────────────────────────
 // Mirrors the TUI footer as a structured WebCard for the pi-web composer
@@ -143,11 +175,22 @@ function webSessionTitle(ctx: ExtensionContext): string | undefined {
 	return undefined;
 }
 
+function resolveWebLines(ctx: ExtensionContext): LineConfig[] | undefined {
+	if (webLines !== undefined) return webLines;
+	if (shellLines !== undefined) return shellLines;
+	try {
+		return loadRenderConfig(ctx).lines;
+	} catch {
+		return undefined;
+	}
+}
+
 function publishWebNow(): void {
 	if (!enabled || !webStore || !webContext || !isWebMode(webContext)) return;
 	let card: WebCard;
 	try {
-		card = sanitizeStatuslineWebCard(renderWebCard(webContext, shellLines ? { lines: shellLines } : undefined));
+		const lines = resolveWebLines(webContext);
+		card = sanitizeStatuslineWebCard(renderWebCard(webContext, lines !== undefined ? { lines } : undefined));
 	} catch {
 		return;
 	}
@@ -276,6 +319,7 @@ export default function (pi: ExtensionAPI): void {
 	focused = true;
 	focusSeen = false;
 	shellLines = undefined;
+	webLines = undefined;
 	requestRender = undefined;
 
 	// Only tracks the state for the `/pi-statusline focus` message: the kernel focus
@@ -299,6 +343,7 @@ export default function (pi: ExtensionAPI): void {
 
 	pi.on("session_start", (_e, ctx: ExtensionContext) => {
 		shellLines = loadShellLines(ctx);
+		webLines = loadWebConfigLines();
 		if (enabled) {
 			if (ctx.mode === "tui") setupFooter(ctx);
 			startWebPublisher(ctx);
@@ -319,6 +364,7 @@ export default function (pi: ExtensionAPI): void {
 			if (sub === "reload") {
 				resetRenderConfigCache();
 				shellLines = loadShellLines(ctx);
+				webLines = loadWebConfigLines();
 				if (enabled) {
 					if (ctx.mode === "tui") setupFooter(ctx);
 					startWebPublisher(ctx);
@@ -334,6 +380,7 @@ export default function (pi: ExtensionAPI): void {
 			enabled = !enabled;
 			if (enabled && isWebMode(ctx)) {
 				shellLines = loadShellLines(ctx);
+				webLines = loadWebConfigLines();
 				if (ctx.mode === "tui") setupFooter(ctx);
 				startWebPublisher(ctx);
 				ctx.ui.notify("statusline enabled", "info");

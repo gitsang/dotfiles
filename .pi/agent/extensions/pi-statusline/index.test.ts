@@ -350,6 +350,7 @@ interface SavedEnv {
 	PI_STATUSLINE_TEST_AGENT_DIR: string | undefined;
 	PI_STATUS_TEST_EXT_CONFIG: string | undefined;
 	PI_STATUSLINE_WEB_STORE_DIR: string | undefined;
+	PI_STATUSLINE_WEB_CONFIG: string | undefined;
 }
 
 function writeJsonFile(path: string, value: unknown): void {
@@ -384,6 +385,7 @@ interface Harness {
 	projectShellPath: string;
 	agentRenderPath: string;
 	projectRenderPath: string;
+	webConfigPath: string;
 	makeCtx(options?: FakeCtxOptions): FakeCtxHandle;
 	start(handle: FakeCtxHandle): void;
 	shutdown(handle: FakeCtxHandle): void;
@@ -392,6 +394,8 @@ interface Harness {
 	writeProjectConfig(config: unknown): void;
 	writeAgentRender(config: unknown): void;
 	writeProjectRender(config: unknown): void;
+	writeWebConfig(config: unknown): void;
+	writeWebConfigRaw(text: string): void;
 }
 
 // Every test gets a temp agent dir + temp project cwd, so the real user's
@@ -402,6 +406,7 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 		PI_STATUSLINE_TEST_AGENT_DIR: process.env.PI_STATUSLINE_TEST_AGENT_DIR,
 		PI_STATUS_TEST_EXT_CONFIG: process.env.PI_STATUS_TEST_EXT_CONFIG,
 		PI_STATUSLINE_WEB_STORE_DIR: process.env.PI_STATUSLINE_WEB_STORE_DIR,
+		PI_STATUSLINE_WEB_CONFIG: process.env.PI_STATUSLINE_WEB_CONFIG,
 	};
 	const root = mkdtempSync(join(tmpdir(), "pi-statusline-shell-"));
 	const agentDir = join(root, "agent");
@@ -422,6 +427,10 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	const projectShellPath = join(projectPiDir, "pi-statusline.json");
 	const agentRenderPath = join(agentDir, "pi-status.json");
 	const projectRenderPath = join(projectPiDir, "pi-status.json");
+	const webConfigPath = join(root, "web-config.json");
+	// Never pick up the shipped pi-web/config.json (it hides row 0); tests opt in
+	// by writing this isolated file.
+	process.env.PI_STATUSLINE_WEB_CONFIG = webConfigPath;
 	t.after(() => {
 		for (const handle of handles) {
 			try {
@@ -462,6 +471,11 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 		} else {
 			process.env.PI_STATUSLINE_WEB_STORE_DIR = saved.PI_STATUSLINE_WEB_STORE_DIR;
 		}
+		if (saved.PI_STATUSLINE_WEB_CONFIG === undefined) {
+			delete process.env.PI_STATUSLINE_WEB_CONFIG;
+		} else {
+			process.env.PI_STATUSLINE_WEB_CONFIG = saved.PI_STATUSLINE_WEB_CONFIG;
+		}
 	});
 	return {
 		root,
@@ -473,6 +487,7 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 		projectShellPath,
 		agentRenderPath,
 		projectRenderPath,
+		webConfigPath,
 		makeCtx(options = {}) {
 			const handle = createFakeCtx({ cwd, ...options });
 			handles.push(handle);
@@ -504,6 +519,12 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 		},
 		writeProjectRender(config) {
 			writeJsonFile(projectRenderPath, config);
+		},
+		writeWebConfig(config) {
+			writeJsonFile(webConfigPath, config);
+		},
+		writeWebConfigRaw(text) {
+			writeRawFile(webConfigPath, text);
 		},
 	};
 }
@@ -1061,6 +1082,7 @@ test("deleted render-service / sidebar exports are gone; shell exports remain", 
 	}
 	assert.equal(mod.SHELL_CONFIG_NAME, "pi-statusline.json");
 	assert.equal(typeof mod.resolveShellLines, "function");
+	assert.equal(typeof mod.loadWebConfigLines, "function");
 	assert.equal(typeof mod.default, "function");
 });
 
@@ -1080,6 +1102,40 @@ test("pi-statusline-sidebar.json is never read", { skip: noHooks }, (t) => {
 	assert.equal(lines.join("\n").includes("EVIL"), false);
 });
 
+
+test("loadWebConfigLines: plugin config uses the existing lines-only shell shape", { skip: noHooks }, () => {
+	const mod = getModule();
+	assert.equal(mod.WEB_CONFIG_ENV, "PI_STATUSLINE_WEB_CONFIG");
+	const shippedPath = join(SELF_DIR, "pi-web", "config.json");
+	const shipped = JSON.parse(readFileSync(shippedPath, "utf8"));
+	assert.deepEqual(Object.keys(shipped), ["lines"], "plugin config only carries the existing `lines` key");
+	const shippedLines = mod.loadWebConfigLines(shippedPath);
+	assert.ok(shippedLines && shippedLines.length === 3, "shipped plugin config supplies web rows 2-4");
+	// shipped rows mirror pi-status/config.json rows 2-4 (cwd/branch, tokens/ctx, timings)
+	const renderConfig = JSON.parse(readFileSync(join(SELF_DIR, "..", "pi-status", "config.json"), "utf8"));
+	assert.deepEqual(shippedLines, renderConfig.render.lines.slice(1));
+	// missing / malformed / lines-less / non-object files yield undefined (fallback)
+	const dir = mkdtempSync(join(tmpdir(), "pi-statusline-webcfg-"));
+	try {
+		const missing = join(dir, "missing.json");
+		assert.equal(mod.loadWebConfigLines(missing), undefined);
+		const bad = join(dir, "bad.json");
+		writeRawFile(bad, "{ not json");
+		assert.equal(mod.loadWebConfigLines(bad), undefined);
+		const noLines = join(dir, "no-lines.json");
+		writeJsonFile(noLines, { modules: { a: 1 }, other: true });
+		assert.equal(mod.loadWebConfigLines(noLines), undefined);
+		const badLines = join(dir, "bad-lines.json");
+		writeJsonFile(badLines, { lines: "nope" });
+		assert.equal(mod.loadWebConfigLines(badLines), undefined);
+		const custom = join(dir, "custom.json");
+		const lines = [{ left: ["cwd"], right: ["branch"] }];
+		writeJsonFile(custom, { lines });
+		assert.deepEqual(mod.loadWebConfigLines(custom), lines);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 // ─── pi-web composer statusline publisher ────────────────────────────────────
 test("web statusline snapshot is published for rpc/tui sessions and removed on shutdown", { skip: noHooks }, () => {
@@ -1117,6 +1173,127 @@ test("web statusline honors the pi-statusline shell lines override", { skip: noH
 	assert.equal(web.lines.length, 1);
 	assert.deepEqual((web.lines[0]?.left ?? []).map((item) => item.key), ["model"]);
 	assert.deepEqual((web.lines[0]?.right ?? []).map((item) => item.key), ["branch"]);
+});
+
+test("web statusline honors plugin config lines override while the TUI footer stays unaffected", { skip: noHooks }, () => {
+	const h = createHarness(test);
+	h.writeAgentRender({
+		render: {
+			lines: [{ full: ["marker"] }],
+			modules: {
+				marker: { source: "literal", text: "ROW-OK" },
+			},
+		},
+	});
+	// TUI shell config renders the marker row; the web plugin config renders its own rows.
+	h.writeAgentConfig({ lines: [{ full: ["marker"] }] });
+	h.writeWebConfig({ lines: [{ left: ["model"], right: ["branch"] }] });
+	const handle = h.makeCtx({ mode: "tui", sessionId: "session-webcfg" });
+	h.start(handle);
+	const store = new StatusStore(h.webStoreDir);
+	const web = store.list()[0]?.card?.web;
+	store.close();
+	assert.ok(web);
+	assert.equal(web.lines.length, 1);
+	const flat = web.lines.flatMap((line) => [...(line.left ?? []), ...(line.right ?? []), ...(line.full ?? [])]);
+	assert.equal(flat.some((item) => item.key === "marker"), false, "web override rows replace shell rows");
+	assert.deepEqual((web.lines[0]?.left ?? []).map((item) => item.key), ["model"]);
+	assert.deepEqual((web.lines[0]?.right ?? []).map((item) => item.key), ["branch"]);
+
+	const comp = handle.installFooter();
+	assert.ok(comp);
+	const tuiLines = comp!.render(80).map(stripAnsi);
+	assert.equal(tuiLines.length, 1, "TUI still renders the shell lines");
+	assert.match(tuiLines[0]!, /ROW-OK/);
+});
+
+test("plugin config web lines fall back to shell lines / pi-status render lines when missing or without lines", { skip: noHooks }, () => {
+	// Missing plugin config (harness env points at an isolated missing file) → shell lines apply to web.
+	const h = createHarness(test);
+	h.writeAgentConfig({ lines: [{ left: ["model"] }, { left: ["cwd"], right: ["branch"] }] });
+	const handle = h.makeCtx({ mode: "rpc", sessionId: "session-fallback-shell" });
+	h.start(handle);
+	let store = new StatusStore(h.webStoreDir);
+	let web = store.list()[0]?.card?.web;
+	store.close();
+	assert.ok(web);
+	assert.equal(web.lines.length, 2, "shell lines used when plugin config is missing");
+	assert.deepEqual((web.lines[0]?.left ?? []).map((item) => item.key), ["model"]);
+	h.shutdown(handle);
+
+	// Plugin config present but without a valid `lines` array → still falls back.
+	const h2 = createHarness(test);
+	h2.writeAgentConfig({ lines: [{ left: ["model"] }] });
+	h2.writeWebConfig({ lines: "nope" });
+	const handle2 = h2.makeCtx({ mode: "rpc", sessionId: "session-fallback-invalid" });
+	h2.start(handle2);
+	store = new StatusStore(h2.webStoreDir);
+	web = store.list()[0]?.card?.web;
+	store.close();
+	assert.ok(web);
+	assert.equal(web.lines.length, 1, "invalid plugin lines ignored → shell lines");
+	assert.deepEqual((web.lines[0]?.left ?? []).map((item) => item.key), ["model"]);
+
+	// Neither plugin config nor shell lines → pi-status render.lines.
+	const h3 = createHarness(test);
+	h3.writeAgentRender({
+		render: {
+			lines: [{ left: ["cwd"], right: ["branch"] }],
+			modules: {
+				cwd: { source: "session.cwd", color: "fg", truncate: "start", priority: 100 },
+				branch: { source: "footer.branch", color: "green", priority: 60 },
+			},
+		},
+	});
+	const handle3 = h3.makeCtx({ mode: "rpc", sessionId: "session-fallback-render" });
+	h3.start(handle3);
+	store = new StatusStore(h3.webStoreDir);
+	web = store.list()[0]?.card?.web;
+	store.close();
+	assert.ok(web);
+	assert.equal(web.lines.length, 1);
+	assert.deepEqual((web.lines[0]?.left ?? []).map((item) => item.key), ["cwd"]);
+	assert.deepEqual((web.lines[0]?.right ?? []).map((item) => item.key), ["branch"]);
+});
+
+test("web config env override isolates tests from the shipped plugin config", { skip: noHooks }, () => {
+	const h = createHarness(test);
+	assert.equal(process.env.PI_STATUSLINE_WEB_CONFIG, h.webConfigPath, "harness points at an isolated temp config");
+	// Default harness config file does not exist, so the shipped hide-first-row
+	// config (pi-web/config.json lines 2-4) must not be applied.
+	h.writeAgentConfig({ lines: [{ left: ["model"] }, { left: ["cwd"], right: ["branch"] }] });
+	const handle = h.makeCtx({ mode: "rpc", sessionId: "session-env-isolation" });
+	h.start(handle);
+	const store = new StatusStore(h.webStoreDir);
+	const web = store.list()[0]?.card?.web;
+	store.close();
+	assert.ok(web);
+	assert.equal(web.lines.length, 2, "shipped plugin config is not read under test env");
+	assert.deepEqual((web.lines[0]?.left ?? []).map((item) => item.key), ["model"]);
+});
+
+test("/pi-statusline reload picks up plugin web config changes", { skip: noHooks }, async () => {
+	const h = createHarness(test);
+	h.writeAgentRender({
+		render: {
+			lines: [{ full: ["marker"] }],
+			modules: { marker: { source: "literal", text: "ROW-OK" } },
+		},
+	});
+	h.writeAgentConfig({ lines: [{ full: ["marker"] }, { left: ["model"] }] });
+	h.writeWebConfig({ lines: [{ left: ["model"] }] });
+	const ctx = h.makeCtx({ mode: "rpc", sessionId: "session-reload-web" });
+	h.start(ctx);
+	const store = new StatusStore(h.webStoreDir);
+	assert.equal(store.list()[0]?.card?.web?.lines.length, 1);
+	h.writeWebConfig({ lines: [{ left: ["cwd"], right: ["branch"] }] });
+	// cached until reload, even on an immediate publish trigger
+	h.pi.emitLifecycle("model_select", {}, ctx.ctx);
+	assert.deepEqual((store.list()[0]?.card?.web?.lines[0]?.left ?? []).map((item) => item.key), ["model"]);
+	await h.pi.runCommand("reload", ctx.ctx);
+	const reloaded = store.list()[0]?.card?.web;
+	assert.deepEqual((reloaded?.lines[0]?.left ?? []).map((item) => item.key), ["cwd"], "reload republishes with the new web config");
+	store.close();
 });
 
 test("web statusline is not published for non-interactive modes and follows the toggle", { skip: noHooks }, async () => {

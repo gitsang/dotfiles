@@ -74,10 +74,11 @@ pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (
 
 `pi-statusline/pi-web/` 是一个 pi-web 插件（`plugin.json` 名为 `pi-statusline.footer`），含 server facet（`server.ts`）与 web facet（`web.tsx` → `web.js`）：
 
-- **发布器**（本扩展）：在 `tui` 与 `rpc` 模式下把同一份壳行渲染成结构化 `WebCard`，去掉动画 `state` 帧，并为每个活跃进程向 `<pi-status 运行时目录>/statusline` 子存储写入一条记录（可用 `PI_STATUSLINE_WEB_STORE_DIR` 覆盖）。父存储中的 tmux 侧边栏 / pi-panel 记录不受影响。去重键包含 session id、会话标题、渲染状态与卡片，因此改标题会重新发布。发布在 `session_start` 启动，在 `session_shutdown`、`/pi-statusline` 关闭开关以及进程退出时停止（并删除记录）。
+- **发布器**（本扩展）：在 `tui` 与 `rpc` 模式下把壳行渲染成结构化 `WebCard`（若 `pi-web/config.json` 提供 web 专属 `lines` 覆盖则优先使用），去掉动画 `state` 帧，并为每个活跃进程向 `<pi-status 运行时目录>/statusline` 子存储写入一条记录（可用 `PI_STATUSLINE_WEB_STORE_DIR` 覆盖）。父存储中的 tmux 侧边栏 / pi-panel 记录不受影响。去重键包含 session id、会话标题、渲染状态与卡片，因此改标题会重新发布。发布在 `session_start` 启动，在 `session_shutdown`、`/pi-statusline` 关闭开关以及进程退出时停止（并删除记录）。
 - **Server facet**：注册 `statusline` 流（`?sessionId=<id>&pid=<pid>`），监听该子存储并发送 `{ sessionId, pid, state, updatedAt, web: WebCard | null }`。已死 pid 与没有合法 `card.web` 的记录会被忽略；同时提供 `sessionId` 与 `pid` 时记录必须两者都匹配（避免 pid 被复用后泄漏别的会话的卡片）。匹配不到时返回 `web: null`。
 - **Web facet**：注册 `composer.status` 插槽，在 pi-web composer 下方渲染状态行。没有活跃状态栏时（历史/离线/加载中，或 `web: null`）回退为宿主 composer 提示（`host.composer.hint`）。
 - `/pi-statusline` 开关控制发布器：关闭会删除记录，打开会重新发布。
+- **插件配置**：`pi-web/config.json`（即 `.pi/agent/extensions/pi-statusline/pi-web/config.json`，可用 `PI_STATUSLINE_WEB_CONFIG` 覆盖路径）沿用现有的只含 `lines` 的壳配置结构 `{ "lines": LineConfig[] }`。有效 web 行 = 插件 `lines` ?? 壳 `lines` ?? pi-status `render.lines`。它只影响 web：TUI footer 仍按壳 `lines` 渲染。在 `session_start` 与 `/pi-statusline reload` 时读取（文件缺失或非法时回退）。详见 `pi-web/README.md`。
 
 浏览器包 `pi-web/web.js` 由 `web.tsx` 构建；修改 web facet 后用以下命令重建：
 

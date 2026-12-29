@@ -1,0 +1,20 @@
+{
+  "lines": [
+    {
+      "left": ["cwd"],
+      "sepLeft": " ",
+      "right": ["branch", "orchestrate"],
+      "sepRight": " "
+    },
+    {
+      "left": ["tokIn", "tokOut", "cacheR", "cacheW", "cacheHit", "cost"],
+      "sepLeft": " ",
+      "right": ["ctxBar", "ctxPct", "ctxNums"],
+      "sepRight": " "
+    },
+    {
+      "left": ["elapsed", "elapsedBreakdown", "ttftAvg", "tpsAvg"],
+      "sepLeft": " "
+    }
+  ]
+}
