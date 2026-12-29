@@ -511,170 +511,10 @@ a {
   border-right: 1px solid var(--border);
 }
 
-.sidebar-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 12px 8px;
-}
-
-.sidebar-tools {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 0 12px 10px;
-}
-
-.filter-input {
-  padding: 6px 9px;
-  font-size: 12.5px;
-}
-
-.sessions-scroll {
-  /* Basis 0 so a huge session list takes only the leftover space and can
-     never squeeze a plugin slot out of the sidebar. */
-  flex: 1 1 0;
-  min-height: 110px;
-  overflow-y: auto;
-  padding: 2px 8px 8px;
-}
-
 .sidebar-note {
   padding: 10px 8px;
   color: var(--text-faint);
   font-size: 12.5px;
-}
-
-.sidebar-warn {
-  margin: 8px 4px 0;
-  padding: 7px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(230, 180, 80, 0.35);
-  background: var(--amber-soft);
-  color: var(--amber);
-  font-size: 12px;
-}
-
-.session-group {
-  margin-bottom: 4px;
-}
-
-.group-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 6px 6px;
-  border: none;
-  background: transparent;
-  color: var(--text-faint);
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  text-align: left;
-  border-radius: var(--radius-sm);
-}
-
-.group-head:hover {
-  color: var(--text-dim);
-  background: var(--bg-hover);
-}
-
-.group-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.group-count {
-  color: var(--text-faint);
-  font-weight: 500;
-  font-size: 11px;
-}
-
-.group-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.session-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  text-align: left;
-  color: var(--text);
-}
-
-.session-row:hover {
-  background: var(--bg-hover);
-}
-
-.session-row.selected {
-  background: var(--accent-soft);
-  border-color: rgba(76, 195, 138, 0.32);
-}
-
-.session-row .status-dot {
-  margin-top: 5px;
-}
-
-.session-main {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.session-title {
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
-.session-cwd {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-size: 10.5px;
-}
-
-.session-time {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-.session-error {
-  color: #f08a84;
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------ */
@@ -682,11 +522,11 @@ a {
 /* ------------------------------------------------------------------ */
 
 .plugin-slot {
-  /* Do not shrink below the content-sized slot: the slot owns up to half the
-     sidebar and scrolls internally; sessions-scroll takes the rest. */
-  flex: 0 0 auto;
+  /* The sidebar column is a plugin surface: the slot owns the whole column
+     and scrolls internally. */
+  flex: 1 1 auto;
   min-height: 0;
-  max-height: 50%;
+  max-height: none;
   display: flex;
   flex-direction: column;
   overflow-y: auto;

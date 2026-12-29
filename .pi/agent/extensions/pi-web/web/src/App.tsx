@@ -52,8 +52,6 @@ export default function App() {
 
   // --- sessions + selection ----------------------------------------------
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [sessionsLoaded, setSessionsLoaded] = useState(false);
-  const [daemonReachable, setDaemonReachable] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(readStoredSelection);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
@@ -120,7 +118,6 @@ export default function App() {
       unloadPlugins();
       setPhase((prev) => (prev === "ready" ? "login" : prev));
       setSessions([]);
-      setSessionsLoaded(false);
       setConv(null);
       setConn("idle");
       setCommands([]);
@@ -161,29 +158,13 @@ export default function App() {
     }
   }, []);
 
-  const handleLogout = useCallback(async () => {
-    await api.logout();
-    unloadPlugins();
-    setSessions([]);
-    setSessionsLoaded(false);
-    setConv(null);
-    setConn("idle");
-    setSelectedId(null);
-    setLoginError(null);
-    setCommands([]);
-    setPhase("login");
-  }, []);
-
   // --- sessions list (poll + refresh after actions) -----------------------
   const refreshSessions = useCallback(async (): Promise<SessionSummary[] | null> => {
     try {
       const list = await api.listSessions();
       setSessions(list);
-      setSessionsLoaded(true);
-      setDaemonReachable(true);
       return list;
-    } catch (error) {
-      if (!(error instanceof ApiError && error.status === 401)) setDaemonReachable(false);
+    } catch {
       return null;
     }
   }, []);
@@ -600,12 +581,8 @@ export default function App() {
     <div className={`app-shell${sidebarOpen ? " sidebar-open" : ""}`}>
       <Sidebar
         sessions={sessions}
-        sessionsLoaded={sessionsLoaded}
-        daemonReachable={daemonReachable}
         selectedId={selectedId}
         onSelect={selectSession}
-        onNewSession={() => setNewSessionOpen(true)}
-        onLogout={() => void handleLogout()}
         onToast={pushToast}
       />
       {sidebarOpen && (
