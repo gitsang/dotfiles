@@ -262,7 +262,8 @@ const CSS = `
   display: block;
 }
 .pi-panel-item.metric {
-  background: color-mix(in srgb, var(--bg-active, #202a37) 65%, transparent);
+  background: rgba(10, 14, 20, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
   border-radius: 4px;
   padding: 0 4px;
   gap: 3px;
@@ -652,6 +653,7 @@ function renderItem(item, key) {
 			className: classNameParts.join(" "),
 			"data-source": item.source,
 			title: `${label}: ${item.text}`,
+			style,
 			...fitItemProps(item),
 			children: [icon !== null ? /* @__PURE__ */ jsx("span", {
 				className: "pi-panel-item-icon",
@@ -660,10 +662,7 @@ function renderItem(item, key) {
 			}) : /* @__PURE__ */ jsx("span", {
 				className: "pi-panel-item-label",
 				children: label
-			}), /* @__PURE__ */ jsx("span", {
-				style,
-				children: item.text
-			})]
+			}), /* @__PURE__ */ jsx("span", { children: item.text })]
 		}, key);
 	}
 	return /* @__PURE__ */ jsx("span", {
