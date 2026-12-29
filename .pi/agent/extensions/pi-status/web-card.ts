@@ -38,8 +38,6 @@ export interface WebCardItem {
 	bar?: WebCardBar;
 	/** truncation hint from the module config, when set */
 	truncate?: "start" | "end";
-	/** primitive raw source value (useful for semantic web styling) */
-	value?: string | number | boolean | null;
 }
 
 export interface WebCardLine {
@@ -82,13 +80,6 @@ function isItem(value: unknown): value is WebCardItem {
 	if (value.estimated !== undefined && typeof value.estimated !== "boolean") return false;
 	if (value.bar !== undefined && !isBar(value.bar)) return false;
 	if (value.truncate !== undefined && value.truncate !== "start" && value.truncate !== "end") return false;
-	if (value.value !== undefined
-		&& value.value !== null
-		&& typeof value.value !== "string"
-		&& typeof value.value !== "number"
-		&& typeof value.value !== "boolean") {
-		return false;
-	}
 	return true;
 }
 

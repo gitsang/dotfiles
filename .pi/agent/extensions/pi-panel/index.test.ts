@@ -934,6 +934,44 @@ test("card timer dedupes identical snapshots and republishes changed renders", {
 	assert.ok(cardB.lines.join("").includes("MARKER-BB"), cardB.lines.join(""));
 });
 
+test("card publisher dedupes when only sub-second elapsed changes in the web model", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	mkdirSync(harness.agentDir, { recursive: true });
+	writeFileSync(
+		join(harness.agentDir, "pi-status.json"),
+		`${JSON.stringify({
+			render: {
+				modules: { elapsed: { source: "task.elapsedTotal", format: "hms", color: "yellow" } },
+				lines: [{ full: ["elapsed"] }],
+			},
+		})}\n`,
+		"utf8",
+	);
+	const render = await import("../pi-status/render.ts");
+	render.resetRenderConfigCache();
+	let now = 10_000;
+	render.setRenderClock(() => now);
+	render.beginTurn();
+	const pi = createFakePi();
+	getExtension()(pi);
+	publishRecord(harness.storeDir, "sess-elapsed");
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-elapsed" });
+	harness.shutdown(pi, ctx);
+	try {
+		startSession(pi, ctx, harness.agentDir);
+		const path = recordPath(harness.storeDir);
+		const before = statSync(path, { bigint: true });
+		now = 10_400;
+		await delay(1200);
+		const after = statSync(path, { bigint: true });
+		assert.equal(after.mtimeNs, before.mtimeNs, "sub-second elapsed changes must not rewrite the card");
+	} finally {
+		render.finishTurn();
+		render.setRenderClock(undefined);
+		render.resetRenderConfigCache();
+	}
+});
+
 test("card publisher republishes animated valueMap frames before the 1 s card timer", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	mkdirSync(harness.agentDir, { recursive: true });

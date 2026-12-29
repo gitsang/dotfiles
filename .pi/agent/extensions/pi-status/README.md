@@ -43,7 +43,7 @@ import { renderLines, renderWebCard, resetRenderConfigCache } from "../pi-status
 
 `renderWebCard(ctx, opts?) -> WebCard`
 
-- Structured, ANSI-free counterpart of `renderLines()` for browser surfaces: resolves the same render config and sources, but returns `{ version: 1, lines: [{ left?, right?, full? }] }` where each item is `{ key, source, text, color, group, priority, extKey?, estimated?, bar?, truncate?, value? }`.
+- Structured, ANSI-free counterpart of `renderLines()` for browser surfaces: resolves the same render config and sources, but returns `{ version: 1, lines: [{ left?, right?, full? }] }` where each item is `{ key, source, text, color, group, priority, extKey?, estimated?, bar?, truncate? }`.
 - Drops Nerd Font glyphs and layout padding; `ctx.bar` carries `bar: { percent, cells, estimated? }` for a native progress bar, and `ext-status` items expose `extKey`.
 - pi-panel publishes this model alongside the terminal lines in the status store (`card.web`), so web plugins render native DOM without parsing ANSI or depending on terminal fonts.
 

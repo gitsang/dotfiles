@@ -28,7 +28,6 @@ interface WebCardItem {
 	estimated?: boolean;
 	bar?: WebCardBar;
 	truncate?: "start" | "end";
-	value?: string | number | boolean | null;
 }
 
 interface WebCardLine {

@@ -1847,3 +1847,25 @@ test("renderWebCard emits structured ANSI-free items and a bar model", { skip: n
 		}
 	}
 });
+
+
+test("renderWebCard omits clock-derived raw values so unchanged frames dedupe", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	h.writeRender("agent", {
+		lines: [{ full: ["elapsed"] }],
+		modules: {
+			elapsed: { source: "task.elapsedTotal", format: "hms", color: "yellow" },
+		},
+	});
+	let now = 10_000;
+	mod.setRenderClock(() => now);
+	mod.beginTurn();
+	const ctx = makeCtx(h);
+	const first = mod.renderWebCard(ctx as never);
+	now = 10_400;
+	const second = mod.renderWebCard(ctx as never);
+	assert.equal(first.lines[0]?.full?.[0]?.text, "0s");
+	assert.deepEqual(first, second);
+	assert.equal(JSON.stringify(first), JSON.stringify(second));
+});

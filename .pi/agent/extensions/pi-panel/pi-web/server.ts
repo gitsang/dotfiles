@@ -317,13 +317,11 @@ function fallbackWebCard(record: ProcessStatusRecord): WebCard {
 		left.push(fallbackItem("cwd", "session.cwd", record.cwd, P.fg, {
 			priority: 100,
 			truncate: "start",
-			value: record.cwd,
 		}));
 	}
 	if (record.worktree?.branch) {
 		right.push(fallbackItem("branch", "footer.branch", record.worktree.branch, P.green, {
 			priority: 60,
-			value: record.worktree.branch,
 		}));
 	}
 	if (left.length > 0 || right.length > 0) {
@@ -337,22 +335,18 @@ function fallbackWebCard(record: ProcessStatusRecord): WebCard {
 		const items: WebCardItem[] = [
 			fallbackItem("tokIn", "usage.input", formatTokens(usage.input), P.cyan, {
 				priority: 100,
-				value: usage.input,
 			}),
 			fallbackItem("tokOut", "usage.output", formatTokens(usage.output), P.green1, {
 				priority: 95,
-				value: usage.output,
 			}),
 		];
 		if (usage.cacheRead > 0) {
 			items.push(fallbackItem("cacheR", "usage.cacheRead", formatTokens(usage.cacheRead), P.blue5, {
 				priority: 50,
-				value: usage.cacheRead,
 			}));
 		}
 		items.push(fallbackItem("cost", "usage.cost", `$${usage.cost.toFixed(3)}`, P.orange, {
 			priority: 70,
-			value: usage.cost,
 		}));
 		lines.push({ left: items });
 	}
@@ -364,19 +358,17 @@ function fallbackWebCard(record: ProcessStatusRecord): WebCard {
 		const filled = Math.max(0, Math.min(cells, Math.round((Math.max(0, Math.min(100, pct)) / 100) * cells)));
 		const bar = fallbackItem("ctxBar", "ctx.bar", `[${"█".repeat(filled)}${"░".repeat(cells - filled)}]`, color, {
 			priority: 60,
-			value: pct,
 			bar: { percent: pct, cells },
 		});
 		const pctItem = fallbackItem("ctxPct", "ctx.percent", `${Math.round(pct)}%`, color, {
 			priority: 95,
-			value: pct,
 		});
 		const nums = fallbackItem(
 			"ctxNums",
 			"ctx.nums",
 			`${formatTokens(context.tokens)}/${formatTokens(context.window)}`,
 			P.fgDark,
-			{ priority: 40, value: context.tokens },
+			{ priority: 40 },
 		);
 		lines.push({ left: [bar, pctItem], right: [nums] });
 	}

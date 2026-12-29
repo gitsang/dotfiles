@@ -483,9 +483,10 @@ function renderModuleWeb(
 		if (mc.source === "ext-status") item.extKey = mc.key ?? "";
 		if (sc.ctxEstimated && ESTIMATED_CTX_SOURCES.has(mc.source)) item.estimated = true;
 		if (mc.truncate === "start" || mc.truncate === "end") item.truncate = mc.truncate;
-		if (raw === null || typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
-			item.value = raw;
-		}
+		// Deliberately no raw `value`: daemon-side dedupe (sameCard) compares
+		// JSON, so a clock-derived raw field (e.g. elapsedTotal ms) would change
+		// every call even when the formatted text is identical and spin the
+		// card-publisher/store-watch feedback loop.
 		return item;
 	} catch {
 		return null;
