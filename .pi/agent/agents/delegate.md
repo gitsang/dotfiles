@@ -1,7 +1,7 @@
 ---
 name: delegate
 description: Lightweight subagent that inherits the parent model with no default reads
-model: saigw/glm-5.2
+model: saigw/deepseek
 fallbackModels:
   - saigw/kimi-k2.7-code
   - saigw/qwen3.7-max

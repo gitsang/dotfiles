@@ -2,10 +2,10 @@
 name: scout
 description: Fast codebase recon that returns compressed context for handoff
 tools: read, grep, find, ls, bash, write, intercom
-model: saigw/deepseek-v4-flash
+model: saigw/deepseek
 fallbackModels:
   - saigw/minimax-m3
-  - saigw/deepseek-v4-flash
+  - saigw/deepseek
 thinking: low
 systemPromptMode: replace
 inheritProjectContext: true

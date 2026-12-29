@@ -2,10 +2,10 @@
 name: context-builder
 description: Analyzes requirements and codebase, generates context and meta-prompt
 tools: read, grep, find, ls, bash, write, web_search, intercom
-model: saigw/deepseek-v4-flash
+model: saigw/deepseek
 fallbackModels:
   - saigw/minimax-m3
-  - saigw/deepseek-v4-flash
+  - saigw/deepseek
 thinking: medium
 systemPromptMode: replace
 inheritProjectContext: true

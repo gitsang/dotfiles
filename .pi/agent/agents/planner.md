@@ -2,7 +2,7 @@
 name: planner
 description: Creates implementation plans from context and requirements
 tools: read, grep, find, ls, intercom
-model: saigw/glm-5.2
+model: saigw/deepseek
 fallbackModels:
   - saigw/kimi-k2.7-code
   - saigw/qwen3.7-max
