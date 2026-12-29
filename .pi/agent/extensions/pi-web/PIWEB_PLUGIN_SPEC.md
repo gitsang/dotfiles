@@ -191,10 +191,20 @@ interface PluginSlotProps<H = HostSlotProps> {
   host: H;
 }
 
+interface ComposerHostContext {
+  /** Host composer hint; plugins may fall back to it while they have no data. */
+  hint: string;
+  sessionId: string | null;
+  source: "live" | "daemon" | "history" | null;
+  state: "busy" | "idle" | "offline" | null;
+}
+
 interface HostSlotProps {
   selectedSession: { id: string; pid?: number | null } | null;
   openSession(agentId: string): void;
   toast(text: string, kind?: "error" | "info" | "success"): void;
+  /** Present when rendering the `composer.status` slot. */
+  composer?: ComposerHostContext;
 }
 ```
 
@@ -203,6 +213,12 @@ Host-declared slots in v1:
 - `sidebar.left` — a list slot below the session list in the left sidebar; the
   plugin renders its own section and passes `host.selectedSession` for selection
   highlighting and `host.openSession(agentId)` to navigate.
+- `composer.status` — the line below the composer input. When at least one
+  contribution is registered, the host replaces its default composer hint with
+  the slot and passes `host.composer` (`hint`, `sessionId`, `source`, `state`);
+  a plugin that has no live data should render `host.composer.hint` itself (or
+  `null` when it is empty), so the host hint is never lost. With no
+  contributions the host renders the hint directly.
 
 Future slots (reserved names, not yet rendered): `sidebar.right`, `statusbar`,
 `composer.actions`, `main` (keyed pages), `message.renderer`, `tool.renderer`,

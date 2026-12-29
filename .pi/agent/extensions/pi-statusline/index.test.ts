@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { LineConfig } from "../pi-status/render.ts";
+import { StatusStore } from "../pi-status/store.ts";
 
 // index.ts value-imports the pi host packages (and so do ../pi-status/render.ts
 // and ../pi-status/config-render.ts transitively); map them to data-URL stubs
@@ -146,6 +147,7 @@ interface FakeCtx {
 		getBranch(): unknown[];
 		getCwd(): string;
 		getSessionName(): string;
+		getSessionId(): string;
 	};
 	getContextUsage(): unknown;
 	model: { id: string; contextWindow: number };
@@ -160,6 +162,7 @@ interface FakeCtxOptions {
 	mode?: string;
 	cwd?: string;
 	sessionName?: string;
+	sessionId?: string;
 	projectTrusted?: boolean;
 	getContextUsage?: () => unknown;
 }
@@ -292,6 +295,7 @@ function createFakeCtx(options: FakeCtxOptions = {}): FakeCtxHandle {
 			getBranch: () => [],
 			getCwd: () => cwd,
 			getSessionName: () => sessionName,
+			getSessionId: () => options.sessionId ?? "session-test",
 		},
 		getContextUsage: options.getContextUsage ?? (() => null),
 		model: { id: "m", contextWindow: 1000 },
@@ -345,6 +349,7 @@ function createFakeCtx(options: FakeCtxOptions = {}): FakeCtxHandle {
 interface SavedEnv {
 	PI_STATUSLINE_TEST_AGENT_DIR: string | undefined;
 	PI_STATUS_TEST_EXT_CONFIG: string | undefined;
+	PI_STATUSLINE_WEB_STORE_DIR: string | undefined;
 }
 
 function writeJsonFile(path: string, value: unknown): void {
@@ -373,6 +378,7 @@ interface Harness {
 	root: string;
 	agentDir: string;
 	cwd: string;
+	webStoreDir: string;
 	pi: FakePi;
 	agentShellPath: string;
 	projectShellPath: string;
@@ -395,16 +401,19 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	const saved: SavedEnv = {
 		PI_STATUSLINE_TEST_AGENT_DIR: process.env.PI_STATUSLINE_TEST_AGENT_DIR,
 		PI_STATUS_TEST_EXT_CONFIG: process.env.PI_STATUS_TEST_EXT_CONFIG,
+		PI_STATUSLINE_WEB_STORE_DIR: process.env.PI_STATUSLINE_WEB_STORE_DIR,
 	};
 	const root = mkdtempSync(join(tmpdir(), "pi-statusline-shell-"));
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "work");
+	const webStoreDir = join(root, "web-statusline");
 	mkdirSync(agentDir, { recursive: true });
 	mkdirSync(cwd, { recursive: true });
 	process.env.PI_STATUSLINE_TEST_AGENT_DIR = agentDir;
 	// Keep the shipped pi-status/config.json render section (the extension layer,
 	// which overrides the global layer's `lines` wholesale) out of these tests.
 	process.env.PI_STATUS_TEST_EXT_CONFIG = join(root, "no-extension-config.json");
+	process.env.PI_STATUSLINE_WEB_STORE_DIR = webStoreDir;
 	const pi = createFakePi();
 	getExtension()(pi);
 	const handles: FakeCtxHandle[] = [];
@@ -448,11 +457,17 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 		} else {
 			process.env.PI_STATUS_TEST_EXT_CONFIG = saved.PI_STATUS_TEST_EXT_CONFIG;
 		}
+		if (saved.PI_STATUSLINE_WEB_STORE_DIR === undefined) {
+			delete process.env.PI_STATUSLINE_WEB_STORE_DIR;
+		} else {
+			process.env.PI_STATUSLINE_WEB_STORE_DIR = saved.PI_STATUSLINE_WEB_STORE_DIR;
+		}
 	});
 	return {
 		root,
 		agentDir,
 		cwd,
+		webStoreDir,
 		pi,
 		agentShellPath,
 		projectShellPath,
@@ -1063,4 +1078,107 @@ test("pi-statusline-sidebar.json is never read", { skip: noHooks }, (t) => {
 	const lines = comp!.render(60);
 	assert.deepEqual(lines, defaultLines(ctx, 60), "sidebar override file has no effect");
 	assert.equal(lines.join("\n").includes("EVIL"), false);
+});
+
+
+// ─── pi-web composer statusline publisher ────────────────────────────────────
+test("web statusline snapshot is published for rpc/tui sessions and removed on shutdown", { skip: noHooks }, () => {
+	const h = createHarness(test);
+	const handle = h.makeCtx({ mode: "rpc", sessionId: "session-rpc", sessionName: "Web session" });
+	h.start(handle);
+	const store = new StatusStore(h.webStoreDir);
+	const records = store.list();
+	assert.equal(records.length, 1);
+	const record = records[0]!;
+	assert.equal(record.sessionId, "session-rpc");
+	assert.equal(record.state, "idle");
+	const web = record.card?.web;
+	assert.ok(web && web.lines.length > 0, "published web card has lines");
+	const flat = web.lines.flatMap((line) => [...(line.left ?? []), ...(line.right ?? []), ...(line.full ?? [])]);
+	assert.equal(flat.some((item) => item.source === "state"), false, "animated state frames are stripped");
+	assert.ok(flat.some((item) => item.key === "model" && item.text === "m"));
+	assert.ok(flat.some((item) => item.key === "cwd"));
+	assert.ok(flat.some((item) => item.key === "branch" && item.text === "main"));
+	store.close();
+	h.shutdown(handle);
+	const after = new StatusStore(h.webStoreDir).list();
+	assert.equal(after.length, 0);
+});
+
+test("web statusline honors the pi-statusline shell lines override", { skip: noHooks }, () => {
+	const h = createHarness(test);
+	h.writeAgentConfig({ lines: [{ left: ["model"], right: ["branch"] }] });
+	const handle = h.makeCtx({ mode: "rpc", sessionId: "session-lines" });
+	h.start(handle);
+	const store = new StatusStore(h.webStoreDir);
+	const web = store.list()[0]?.card?.web;
+	store.close();
+	assert.ok(web);
+	assert.equal(web.lines.length, 1);
+	assert.deepEqual((web.lines[0]?.left ?? []).map((item) => item.key), ["model"]);
+	assert.deepEqual((web.lines[0]?.right ?? []).map((item) => item.key), ["branch"]);
+});
+
+test("web statusline is not published for non-interactive modes and follows the toggle", { skip: noHooks }, async () => {
+	const h = createHarness(test);
+	const printCtx = h.makeCtx({ mode: "print", sessionId: "session-print" });
+	h.start(printCtx);
+	assert.equal(new StatusStore(h.webStoreDir).list().length, 0);
+	h.shutdown(printCtx);
+
+	const ctx = h.makeCtx({ mode: "tui", sessionId: "session-toggle" });
+	h.start(ctx);
+	const store = new StatusStore(h.webStoreDir);
+	assert.equal(store.list().length, 1);
+	await h.pi.runCommand("", ctx.ctx);
+	assert.equal(store.list().length, 0);
+	await h.pi.runCommand("", ctx.ctx);
+	assert.equal(store.list().length, 1);
+	store.close();
+});
+
+test("web statusline toggle off→on works in rpc mode (no footer installed)", { skip: noHooks }, async () => {
+	const h = createHarness(test);
+	const ctx = h.makeCtx({ mode: "rpc", sessionId: "session-rpc-toggle" });
+	h.start(ctx);
+	assert.equal(ctx.setFooterCalls().length, 0, "rpc mode never installs a TUI footer");
+	const store = new StatusStore(h.webStoreDir);
+	assert.equal(store.list().length, 1);
+
+	await h.pi.runCommand("", ctx.ctx);
+	assert.ok(ctx.lastNotification().includes("statusline disabled"));
+	assert.equal(store.list().length, 0);
+
+	await h.pi.runCommand("", ctx.ctx);
+	assert.ok(ctx.lastNotification().includes("statusline enabled"));
+	assert.equal(store.list().length, 1);
+	assert.equal(ctx.footerFactory(), null, "rpc mode toggle-on still installs no footer");
+	store.close();
+});
+
+test("web statusline publisher never throws when the runtime store dir is unwritable", { skip: noHooks }, async () => {
+	const h = createHarness(test);
+	const blocker = join(h.root, "not-a-dir");
+	writeFileSync(blocker, "x");
+	process.env.PI_STATUSLINE_WEB_STORE_DIR = join(blocker, "statusline");
+	const ctx = h.makeCtx({ mode: "rpc", sessionId: "session-unwritable" });
+	assert.doesNotThrow(() => h.start(ctx));
+	await assert.doesNotReject(() => h.pi.runCommand("", ctx.ctx));
+	assert.ok(ctx.lastNotification().includes("statusline disabled"));
+	await assert.doesNotReject(() => h.pi.runCommand("", ctx.ctx));
+	assert.ok(ctx.lastNotification().includes("statusline enabled"));
+});
+
+test("web statusline republishes when the session title changes", { skip: noHooks }, () => {
+	const h = createHarness(test);
+	const ctx = h.makeCtx({ mode: "rpc", sessionId: "session-title", sessionName: "First title" });
+	h.start(ctx);
+	const store = new StatusStore(h.webStoreDir);
+	assert.equal(store.list()[0]?.title, "First title");
+
+	ctx.ctx.sessionManager.getSessionName = () => "Renamed title";
+	// model_select triggers an immediate publish (and the 1s timer would too)
+	h.pi.emitLifecycle("model_select", {}, ctx.ctx);
+	assert.equal(store.list()[0]?.title, "Renamed title");
+	store.close();
 });

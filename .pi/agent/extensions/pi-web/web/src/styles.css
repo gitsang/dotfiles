@@ -1779,6 +1779,19 @@ a {
   padding: 0 2px;
 }
 
+/* Composer status slot: pi-statusline (or another plugin) owns the line below
+   the input row. Override the sidebar-oriented .plugin-slot flex/scroll rules. */
+.plugin-slot[data-slot="composer.status"] {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+  display: block;
+}
+.plugin-slot[data-slot="composer.status"] > * + * {
+  border-top: none;
+}
+
 /* ------------------------------------------------------------------ */
 /* Modals, prompt dialog, toasts                                       */
 /* ------------------------------------------------------------------ */

@@ -12,7 +12,9 @@
  *
  * Only interactive TUI sessions activate. In-process subagent child sessions
  * (hasUI=false, mode="print") are ignored so they cannot clobber the parent's
- * published record.
+ * published record or the shared render kernel state; RPC sessions
+ * (mode="rpc", no TUI footer) mirror their kernel render state for the
+ * pi-web statusline publisher.
  *
  * Config precedence (later layers override earlier ones):
  *   ~/.pi/agent/pi-tmux-status.json (legacy)
@@ -484,7 +486,13 @@ export default function (pi: ExtensionAPI): void {
 
 	pi.on("session_start", (_event, ctx) => {
 		resetTiming();
-		if (!isTuiContext(ctx)) return;
+		if (!isTuiContext(ctx)) {
+			// RPC sessions (pi-web) have no TUI footer, so mirror their kernel
+			// state for the web statusline publisher. Print/headless child
+			// sessions must not touch the shared kernel state.
+			if (ctx.mode === "rpc") setRenderState("idle");
+			return;
+		}
 		if (active) deactivate();
 		cfg = loadConfig(ctx);
 		activate(pi, ctx);
@@ -494,9 +502,10 @@ export default function (pi: ExtensionAPI): void {
 	// Session lifecycle -> pi-status render kernel. The kernel's timing (ttft / tps /
 	// elapsed) and state source are fed here, from the extension that owns the status
 	// data, so the footer shell and the sidebar card only render.
-	pi.on("agent_start", () => {
+	pi.on("agent_start", (_event, ctx) => {
 		beginTurn();
 		if (active) setState("gen");
+		else if (ctx.mode === "rpc") setRenderState("gen");
 	});
 
 	pi.on("before_provider_request", () => {
@@ -523,17 +532,24 @@ export default function (pi: ExtensionAPI): void {
 		noteThinkingLevel();
 	});
 
-	pi.on("agent_settled", () => {
+	pi.on("agent_settled", (_event, ctx) => {
 		finishTurn();
-		if (!active) return;
+		if (!active) {
+			if (ctx.mode === "rpc") setRenderState("done");
+			return;
+		}
 		// A settled turn is done until the user shows attention (pi-focus
 		// rebroadcasts every attention signal; handleFocusEvent clears done).
 		setState("done");
 	});
 
-	pi.on("session_shutdown", () => {
+	pi.on("session_shutdown", (_event, ctx) => {
+		const wasActive = active;
 		resetTiming();
 		deactivate();
+		// deactivate() already resets the kernel state for an active TUI session;
+		// RPC sessions have no store activation, so reset their mirrored state here.
+		if (wasActive || ctx.mode === "rpc") setRenderState("idle");
 		unregisterExitCleanup();
 	});
 

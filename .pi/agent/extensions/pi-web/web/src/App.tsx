@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api.ts";
 import { ApiError, describeError } from "./api.ts";
 import type {
@@ -27,6 +27,7 @@ import { Toasts } from "./components/Toasts.tsx";
 import type { Toast, ToastKind } from "./components/Toasts.tsx";
 import { loadPlugins, setHostActions, unloadPlugins } from "./plugins/runtime.tsx";
 import { findSessionByAgentId } from "./plugins/session.ts";
+import type { HostSlotProps } from "./plugins/types.ts";
 
 type AuthPhase = "loading" | "login" | "ready";
 
@@ -236,6 +237,15 @@ export default function App() {
   useEffect(() => {
     setHostActions({ openSession: openSessionForAgent, toast: pushToast });
   }, [openSessionForAgent, pushToast]);
+
+  const composerSlotHost = useMemo<HostSlotProps>(
+    () => ({
+      selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
+      openSession: openSessionForAgent,
+      toast: pushToast,
+    }),
+    [selectedSummary, openSessionForAgent, pushToast],
+  );
 
   useEffect(() => {
     if (phase !== "ready") return;
@@ -613,6 +623,7 @@ export default function App() {
             <Composer
               conv={conv}
               commands={commands}
+              slotHost={composerSlotHost}
               onSend={handleSend}
               onAbort={handleAbort}
               onWake={handleWake}

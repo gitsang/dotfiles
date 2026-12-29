@@ -59,10 +59,12 @@ daemon is bound to.
   facet (`web` entry URL), calling its exported `activate(ctx)`. Plugins
   register React components into host-declared slots with
   `ctx.slots.register(slot, {id, order?}, component)`; v1 renders
-  `sidebar.left` below the session list. Slot components receive
+  `sidebar.left` below the session list and `composer.status` below the
+  composer. Slot components receive
   `{ plugin, host }`: `plugin` is the plugin's own client API
   (`name`, `version`, `title`, `rpc.call`, `events.open`, `host`) and `host`
-  is `{ selectedSession, openSession, toast }`. Each contribution has its own
+  is `{ selectedSession, openSession, toast }`, plus `composer: { hint,
+  sessionId, source, state }` in the `composer.status` slot. Each contribution has its own
   error boundary; load/activation failures are logged and shown as a small
   non-blocking note under the slot. See **Plugin host** below.
 - **Header**: title, short cwd, source badge (`CLI live` / `daemon` /
@@ -164,15 +166,21 @@ facets. The browser loads only the web facet.
   into an undeclared slot (or with a duplicate id) is ignored with a console
   warning.
 - **Slots** (`src/plugins/registry.ts` + `src/plugins/Slot.tsx`): declared
-  slots in v1 = `sidebar.left`. Contributions sort by ascending `order`
-  (default 100) then `id`; snapshots are cached and exposed via
-  `useSyncExternalStore`. `<PluginSlot name="..." host={...} />` wraps each
+  slots in v1 = `sidebar.left` and `composer.status`. Contributions sort by
+  ascending `order` (default 100) then `id`; snapshots are cached and exposed
+  via `useSyncExternalStore`. `<PluginSlot name="..." host={...} />` wraps each
   contribution in a React error boundary and passes
   `{ plugin: { name, version, title, rpc, events, host }, host }`.
   `host` is `{ selectedSession: { id, pid? } | null, openSession(agentId),
   toast(text, kind?) }`; `openSession` resolves `agentId` against sessions by
   `id === agentId` or `String(pid) === agentId` / `Number(agentId) === pid`
   and toasts `No session found for agent …` when unmatched.
+  `composer.status` is rendered inside the composer card: when at least one
+  contribution is registered, the slot replaces the default
+  `<div class="composer-hint">` and receives `host.composer = { hint,
+  sessionId, source, state }`; a plugin with no live data renders
+  `host.composer.hint` itself (fallback semantics), so the host hint is not
+  lost. With no contributions the bare hint element renders as before.
 - **Shared React platform**: `src/main.tsx` sets
   `globalThis.__PI_WEB_PLATFORM__ = { React, ReactDOM, ReactDOMClient,
   jsxRuntime }` from namespace imports of `react`, `react-dom`,
@@ -315,12 +323,15 @@ undeclared slot/duplicate id/stable snapshots).
   (read-only, no resume), so the model menu is empty until the session has
   been woken (prompt / set_thinking / prewarm). Thinking level still changes
   directly (auto-resume).
-- **No `ctx.ui` bridging**: extension dialogs and TUI surfaces (statusline,
-  widgets, notices, header/footer, window title, editor text injection) are not
-  shown in the web UI; they remain terminal-only.
+- **No `ctx.ui` bridging**: extension dialogs and TUI surfaces (widgets,
+  notices, header/footer, window title, editor text injection) are not shown in
+  the web UI; they remain terminal-only. The one mirrored surface is the
+  statusline: the pi-statusline plugin renders the footer as the
+  `composer.status` slot from its own published snapshot (see
+  `../../pi-statusline/pi-web/README.md`), falling back to the composer hint.
 - **Theme**: dark only (`color-scheme: dark`), system fonts, CSS variables.
-- **Plugins**: only the `sidebar.left` slot is rendered in v1 (the other slot
-  names are reserved). Plugin loading happens once per login; enabling,
+- **Plugins**: only `sidebar.left` and `composer.status` are rendered in v1
+  (the other slot names are reserved). Plugin loading happens once per login; enabling,
   disabling or changing plugin code needs a daemon restart and browser
   refresh. Activation failures are logged and shown as a small sidebar note
   (tooltip has the message); a slot component that throws is caught by its

@@ -14,6 +14,16 @@ export interface PluginSlotPropsHost {
   host: HostSlotProps;
 }
 
+/** True once any plugin has registered a contribution into `slot`. */
+export function useSlotHasContributions(name: string): boolean {
+  const contributions = useSyncExternalStore(
+    subscribe,
+    () => getSnapshot(name),
+    () => getSnapshot(name),
+  );
+  return contributions.length > 0;
+}
+
 function fallbackPlugin(host: HostSlotProps): PluginClientApi {
   return {
     name: "pi-web",

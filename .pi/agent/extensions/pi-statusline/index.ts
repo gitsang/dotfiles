@@ -32,6 +32,7 @@ import {
 import {
 	beginTurn,
 	finishTurn,
+	getRenderState,
 	loadRenderConfig,
 	noteMessageEnd,
 	noteMessageStart,
@@ -39,6 +40,7 @@ import {
 	noteRequestStart,
 	noteThinkingLevel,
 	renderLines,
+	renderWebCard,
 	resetRenderConfigCache,
 	resetTiming,
 	setRenderFocus,
@@ -46,6 +48,12 @@ import {
 	type LineConfig,
 	type RenderOptions,
 } from "../pi-status/render.ts";
+import { StatusStore } from "../pi-status/store.ts";
+import type { WebCard } from "../pi-status/web-card.ts";
+import {
+	sanitizeStatuslineWebCard,
+	statuslineWebStoreDirectory,
+} from "./web-snapshot.ts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,6 +111,120 @@ function loadShellLines(ctx: ExtensionContext): LineConfig[] | undefined {
 let enabled = true;
 let requestRender: (() => void) | undefined;
 let shellLines: LineConfig[] | undefined;
+
+// ─── pi-web statusline publisher ──────────────────────────────────────────────
+// Mirrors the TUI footer as a structured WebCard for the pi-web composer
+// status slot. Separate runtime sub-store: tmux sidebar records stay untouched.
+const WEB_PUBLISH_INTERVAL_MS = 1000;
+let webStore: StatusStore | null = null;
+let webContext: ExtensionContext | null = null;
+let webTimer: ReturnType<typeof setInterval> | undefined;
+let webUnsub: (() => void) | null = null;
+let webLastKey = "";
+let webExitRegistered = false;
+
+function isWebMode(ctx: ExtensionContext): boolean {
+	return ctx.mode === "tui" || ctx.mode === "rpc";
+}
+
+function webSessionId(ctx: ExtensionContext): string {
+	try {
+		const id = (ctx.sessionManager as { getSessionId?: () => unknown }).getSessionId?.();
+		if (typeof id === "string" && id.length > 0) return id;
+	} catch { /* ignore */ }
+	return `pid-${process.pid}`;
+}
+
+function webSessionTitle(ctx: ExtensionContext): string | undefined {
+	try {
+		const name = (ctx.sessionManager as { getSessionName?: () => unknown }).getSessionName?.();
+		if (typeof name === "string" && name.length > 0) return name;
+	} catch { /* ignore */ }
+	return undefined;
+}
+
+function publishWebNow(): void {
+	if (!enabled || !webStore || !webContext || !isWebMode(webContext)) return;
+	let card: WebCard;
+	try {
+		card = sanitizeStatuslineWebCard(renderWebCard(webContext, shellLines ? { lines: shellLines } : undefined));
+	} catch {
+		return;
+	}
+	const sessionId = webSessionId(webContext);
+	const title = webSessionTitle(webContext);
+	const state = getRenderState();
+	const key = JSON.stringify({ sessionId, title, state, card });
+	if (key === webLastKey) return;
+	try {
+		webStore.publish({
+			sessionId,
+			state,
+			...(webContext.cwd ? { cwd: webContext.cwd } : {}),
+			...(title !== undefined ? { title } : {}),
+			card: { width: 1, lines: [], web: card },
+		});
+		webLastKey = key;
+	} catch {
+		// A failed web snapshot must never break the footer shell.
+	}
+}
+
+function stopWebPublisher(removeRecord = true): void {
+	if (webTimer !== undefined) {
+		clearInterval(webTimer);
+		webTimer = undefined;
+	}
+	if (webUnsub !== null) {
+		try {
+			webUnsub();
+		} catch { /* ignore */ }
+		webUnsub = null;
+	}
+	if (webStore !== null) {
+		try {
+			if (removeRecord) webStore.remove();
+		} catch { /* ignore */ }
+		try {
+			webStore.close();
+		} catch { /* ignore */ }
+		webStore = null;
+	}
+	webContext = null;
+	webLastKey = "";
+}
+
+function handleWebExit(): void {
+	stopWebPublisher(true);
+}
+
+function startWebPublisher(ctx: ExtensionContext): void {
+	stopWebPublisher(true);
+	if (!enabled || !isWebMode(ctx)) return;
+	let store: StatusStore;
+	try {
+		store = new StatusStore(statuslineWebStoreDirectory());
+	} catch {
+		// An unwritable runtime dir must never break the footer shell or the toggle.
+		return;
+	}
+	webContext = ctx;
+	webStore = store;
+	webLastKey = "";
+	try {
+		if (!webExitRegistered) {
+			webExitRegistered = true;
+			process.once("exit", handleWebExit);
+		}
+		publishWebNow();
+		webTimer = setInterval(() => publishWebNow(), WEB_PUBLISH_INTERVAL_MS);
+		webTimer.unref?.();
+		webUnsub = subscribeRenderInvalidation(() => publishWebNow());
+	} catch {
+		// Leave no partial publisher state behind (store is already open).
+		stopWebPublisher(true);
+	}
+}
 
 // Focus subscription: the standalone pi-focus extension is the sole DEC 1004
 // owner; we only consume its event-bus channel and forward to render.ts.
@@ -172,15 +294,22 @@ export default function (pi: ExtensionAPI): void {
 	// kernel says something changed (subscribeRenderInvalidation) or the model changes.
 	pi.on("model_select", () => {
 		requestRender?.();
+		publishWebNow();
 	});
 
 	pi.on("session_start", (_e, ctx: ExtensionContext) => {
 		shellLines = loadShellLines(ctx);
-		if (enabled && ctx.mode === "tui") setupFooter(ctx);
+		if (enabled) {
+			if (ctx.mode === "tui") setupFooter(ctx);
+			startWebPublisher(ctx);
+		} else {
+			stopWebPublisher(true);
+		}
 	});
 
 	pi.on("session_shutdown", () => {
 		requestRender = undefined;
+		stopWebPublisher(true);
 	});
 
 	pi.registerCommand("pi-statusline", {
@@ -190,7 +319,10 @@ export default function (pi: ExtensionAPI): void {
 			if (sub === "reload") {
 				resetRenderConfigCache();
 				shellLines = loadShellLines(ctx);
-				if (enabled && ctx.mode === "tui") setupFooter(ctx);
+				if (enabled) {
+					if (ctx.mode === "tui") setupFooter(ctx);
+					startWebPublisher(ctx);
+				}
 				ctx.ui.notify("pi-statusline config reloaded", "info");
 				requestRender?.();
 				return;
@@ -200,13 +332,15 @@ export default function (pi: ExtensionAPI): void {
 				return;
 			}
 			enabled = !enabled;
-			if (enabled && ctx.mode === "tui") {
+			if (enabled && isWebMode(ctx)) {
 				shellLines = loadShellLines(ctx);
-				setupFooter(ctx);
+				if (ctx.mode === "tui") setupFooter(ctx);
+				startWebPublisher(ctx);
 				ctx.ui.notify("statusline enabled", "info");
 			} else {
 				ctx.ui.setFooter(undefined);
 				requestRender = undefined;
+				stopWebPublisher(true);
 				ctx.ui.notify("statusline disabled (default footer restored)", "info");
 			}
 		},
@@ -218,6 +352,7 @@ export default function (pi: ExtensionAPI): void {
 			resetTiming();
 			ctx.ui.notify("statusline timing history reset", "info");
 			requestRender?.();
+			publishWebNow();
 		},
 	});
 }

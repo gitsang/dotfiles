@@ -48,11 +48,22 @@ export interface HostSelectedSession {
   pid?: number | null;
 }
 
+/** Extra context for the `composer.status` slot (line below the composer). */
+export interface ComposerHostContext {
+  /** Host composer hint; plugins may show it while no statusline data exists. */
+  hint: string;
+  sessionId: string | null;
+  source: "live" | "daemon" | "history" | null;
+  state: "busy" | "idle" | "offline" | null;
+}
+
 /** Slot props provided by the host to every registered slot component. */
 export interface HostSlotProps {
   selectedSession: HostSelectedSession | null;
   openSession(agentId: string): void;
   toast(text: string, kind?: PluginToastKind): void;
+  /** Present when rendering the `composer.status` slot. */
+  composer?: ComposerHostContext;
 }
 
 /**

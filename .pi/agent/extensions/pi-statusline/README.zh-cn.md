@@ -27,7 +27,7 @@ pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (
 
 ## 行为
 
-- `session_start` → `resetTiming()`，加载壳的 `lines`（`resolveShellLines` 汇总三层），并且只有在本壳启用且 `ctx.mode === "tui"` 时才调用 `ctx.ui.setFooter(...)` 安装 footer（print/headless 会话从不安装）。
+- `session_start` → `resetTiming()`，加载壳的 `lines`（`resolveShellLines` 汇总三层）；本壳启用时，仅在 `ctx.mode === "tui"` 下调用 `ctx.ui.setFooter(...)` 安装 footer（print/headless 会话从不安装），并在 `tui` 与 `rpc` 模式下启动 pi-web 状态栏发布器（见 [pi-web 插件](#pi-web-插件)）。
 - 安装的 footer 对象是 `{ dispose(), invalidate(), render(width) }`：
   - `render(width)` 返回 `renderLines(ctx, width, shellLines ? { lines: shellLines } : undefined)` —— 壳配置的 `lines` 只是一次性覆盖，其余（行样式、`modules`、`focus`）都来自 pi-status 的 `render` 配置。
   - `dispose()` 同时取消 footer data 的分支钩子与渲染失效监听；旧 footer 的 `dispose()` 不会清除新 footer 的重渲染回调。
@@ -40,7 +40,7 @@ pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (
 
 ## 命令
 
-- `/pi-statusline`（不带参数）—— 开关 footer。打开时（仅 TUI）重新加载壳的 `lines` 并重新安装 footer，提示 `statusline enabled`；关闭时调用 `ctx.ui.setFooter(undefined)` 恢复默认 footer，提示 `statusline disabled (default footer restored)`。非 TUI（`ctx.mode !== "tui"`）时这个开关总走关闭分支 —— 那边永远不会安装 footer。
+- `/pi-statusline`（不带参数）—— 开关状态栏。在 `tui`/`rpc` 模式下，打开时重新加载壳的 `lines`，仅 TUI 重新安装 footer，(重新)启动 pi-web 状态栏发布器，并提示 `statusline enabled`；关闭时调用 `ctx.ui.setFooter(undefined)` 恢复默认 footer、停止发布器（删除已发布记录），并提示 `statusline disabled (default footer restored)`。`rpc` 模式下不会安装 TUI footer，但这个开关仍控制 pi-web 发布器。其他模式（`print` 等）下开关总走关闭分支 —— 不安装 footer，也不发布任何内容。
 - `/pi-statusline reload` —— `resetRenderConfigCache()`、重读壳的 `lines`、在已启用且处于 TUI 时重新安装 footer、提示 `pi-statusline config reloaded`，并请求重渲染。这也会吃到 pi-status 自己 `render` 段的改动。
 - `/pi-statusline focus` —— 打印焦点状态：`statusline focus: <focused|unfocused> | via pi-focus (<event seen|waiting for event|disabled>)`，当设置了 `$TMUX` 时再追加 ` | tmux: needs 'set -g focus-events on'`。焦点跟踪关闭或当前为聚焦时 `<state>` 为 `focused`；括号内文本在 `focus.enabled` 为 false 时是 `disabled`，否则是 `event seen` 或 `waiting for event`。
 - `/pi-statusline:reset` —— `resetTiming()` 并提示 `statusline timing history reset`；清空 TTFT/TPS/prefill/decode/任务耗时历史。
@@ -69,3 +69,20 @@ pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (
 `modules` 与 `focus` 在这里**不**会被读取 —— 壳配置里即使写了这两个键也会被忽略；它们位于 `~/.pi/agent/pi-status.json`（pi-status 的配置）的 `render` 下。行的形状：`{ left?, right?, full?, sep?, sepLeft?, sepRight?, groupSep? }` —— 模块名来自 pi-status 的 `render.modules`（`cwd`、`title`、`branch`、`model`、`thinking`、`stier`、`tokIn`、`tokOut`、`cacheR`、`cacheW`、`cacheHit`、`cost`、`elapsed`、`ctxLabel`、`ctxBar`、`ctxPct`、`ctxNums`、`ttft`、`ttftAvg`、`tps`、`tpsAvg`，以及你在那里自定义的模块）。
 
 改完配置后执行 `/pi-statusline reload`。带注释的模板见 `config.example.json`。
+
+## pi-web 插件
+
+`pi-statusline/pi-web/` 是一个 pi-web 插件（`plugin.json` 名为 `pi-statusline.footer`），含 server facet（`server.ts`）与 web facet（`web.tsx` → `web.js`）：
+
+- **发布器**（本扩展）：在 `tui` 与 `rpc` 模式下把同一份壳行渲染成结构化 `WebCard`，去掉动画 `state` 帧，并为每个活跃进程向 `<pi-status 运行时目录>/statusline` 子存储写入一条记录（可用 `PI_STATUSLINE_WEB_STORE_DIR` 覆盖）。父存储中的 tmux 侧边栏 / pi-panel 记录不受影响。去重键包含 session id、会话标题、渲染状态与卡片，因此改标题会重新发布。发布在 `session_start` 启动，在 `session_shutdown`、`/pi-statusline` 关闭开关以及进程退出时停止（并删除记录）。
+- **Server facet**：注册 `statusline` 流（`?sessionId=<id>&pid=<pid>`），监听该子存储并发送 `{ sessionId, pid, state, updatedAt, web: WebCard | null }`。已死 pid 与没有合法 `card.web` 的记录会被忽略；同时提供 `sessionId` 与 `pid` 时记录必须两者都匹配（避免 pid 被复用后泄漏别的会话的卡片）。匹配不到时返回 `web: null`。
+- **Web facet**：注册 `composer.status` 插槽，在 pi-web composer 下方渲染状态行。没有活跃状态栏时（历史/离线/加载中，或 `web: null`）回退为宿主 composer 提示（`host.composer.hint`）。
+- `/pi-statusline` 开关控制发布器：关闭会删除记录，打开会重新发布。
+
+浏览器包 `pi-web/web.js` 由 `web.tsx` 构建；修改 web facet 后用以下命令重建：
+
+```bash
+node <pi-web>/scripts/build-plugin-web.mjs <pi-statusline>/pi-web
+```
+
+插件文件布局与流协议见 `pi-web/README.md`。

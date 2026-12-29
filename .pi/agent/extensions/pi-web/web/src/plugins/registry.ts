@@ -9,7 +9,7 @@
  * that slot changes, as required by `useSyncExternalStore`.
  */
 
-export const DECLARED_SLOTS = ["sidebar.left"] as const;
+export const DECLARED_SLOTS = ["sidebar.left", "composer.status"] as const;
 export type DeclaredSlot = (typeof DECLARED_SLOTS)[number];
 
 export const DEFAULT_SLOT_ORDER = 100;

@@ -1,0 +1,13 @@
+{
+  "name": "pi-statusline.footer",
+  "version": "0.1.0",
+  "title": "Status line",
+  "description": "pi-statusline status line below the pi-web composer",
+  "default": "on",
+  "requires": [],
+  "piWeb": {
+    "api": "^1",
+    "server": "server.ts",
+    "web": "web.js"
+  }
+}

@@ -33,9 +33,10 @@ beforeEach(() => {
   reset();
 });
 
-test("declared slots v1 contains sidebar.left only", () => {
-  assert.deepEqual([...DECLARED_SLOTS], ["sidebar.left"]);
+test("declared slots v1 contains sidebar.left and composer.status", () => {
+  assert.deepEqual([...DECLARED_SLOTS], ["sidebar.left", "composer.status"]);
   assert.equal(isDeclaredSlot("sidebar.left"), true);
+  assert.equal(isDeclaredSlot("composer.status"), true);
   assert.equal(isDeclaredSlot("sidebar.right"), false);
 });
 

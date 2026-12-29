@@ -1842,6 +1842,87 @@ test("pi-status mirrors its process state into the render kernel's state source"
 	render.setRenderState("idle");
 });
 
+test("print/headless child sessions never mirror their state into the render kernel", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const render = await import("./render.ts");
+	render.setRenderState("idle");
+
+	// Parent TUI session running a turn -> kernel state gen.
+	const parentPi = createFakePi();
+	getExtension()(parentPi);
+	const parent = createFakeCtx({ cwd: harness.root, sessionId: "parent-render-state" });
+	harness.shutdown(parentPi, parent.ctx);
+	startSession(parentPi, parent.ctx, harness.agentDir);
+	parentPi.emitLifecycle("agent_start", {}, parent.ctx);
+	assert.equal(render.getRenderState(), "gen");
+
+	// In-process subagent child (hasUI=false, mode=print) must not clobber it.
+	const childPi = createFakePi();
+	getExtension()(childPi);
+	const child = createFakeCtx({
+		hasUI: false,
+		mode: "print",
+		cwd: harness.root,
+		sessionId: "print-child",
+	});
+	harness.shutdown(childPi, child.ctx);
+	startSession(childPi, child.ctx, harness.agentDir);
+	assert.equal(render.getRenderState(), "gen", "print session_start does not reset kernel state");
+	childPi.emitLifecycle("agent_settled", {}, child.ctx);
+	assert.equal(render.getRenderState(), "gen", "print agent_settled does not set done");
+	childPi.emitLifecycle("session_shutdown", {}, child.ctx);
+	assert.equal(render.getRenderState(), "gen", "print session_shutdown does not reset kernel state");
+
+	// Parent settles -> done; a print child's agent_start/shutdown must keep done.
+	parentPi.emitLifecycle("agent_settled", {}, parent.ctx);
+	assert.equal(render.getRenderState(), "done");
+	const child2Pi = createFakePi();
+	getExtension()(child2Pi);
+	const child2 = createFakeCtx({
+		hasUI: false,
+		mode: "print",
+		cwd: harness.root,
+		sessionId: "print-child-2",
+	});
+	harness.shutdown(child2Pi, child2.ctx);
+	startSession(child2Pi, child2.ctx, harness.agentDir);
+	child2Pi.emitLifecycle("agent_start", {}, child2.ctx);
+	assert.equal(render.getRenderState(), "done", "print agent_start does not set gen");
+	child2Pi.emitLifecycle("session_shutdown", {}, child2.ctx);
+	assert.equal(render.getRenderState(), "done", "print session_shutdown does not set idle");
+
+	parentPi.emitLifecycle("session_shutdown", {}, parent.ctx);
+	render.setRenderState("idle");
+});
+
+test("rpc sessions mirror render kernel state for the pi-web publisher without publishing a record", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const render = await import("./render.ts");
+	render.setRenderState("gen");
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		hasUI: false,
+		mode: "rpc",
+		cwd: harness.root,
+		sessionId: "rpc-render-state",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.equal(render.getRenderState(), "idle", "rpc session_start resets kernel state");
+	assert.equal(readRecord(harness.storeDir), null, "rpc sessions do not publish to the status store");
+
+	pi.emitLifecycle("agent_start", {}, ctx);
+	assert.equal(render.getRenderState(), "gen", "rpc agent_start mirrors gen");
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	assert.equal(render.getRenderState(), "done", "rpc agent_settled mirrors done");
+	pi.emitLifecycle("agent_start", {}, ctx);
+	assert.equal(render.getRenderState(), "gen");
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+	assert.equal(render.getRenderState(), "idle", "rpc session_shutdown resets kernel state");
+	render.setRenderState("idle");
+});
+
 test("pi-status feeds the render kernel's focus and timing (ttft/tps/elapsed)", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const render = await import("./render.ts");

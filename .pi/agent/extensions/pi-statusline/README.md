@@ -27,7 +27,7 @@ Imports are strictly one-way: `pi-statusline` imports from `../pi-status/render.
 
 ## What it does
 
-- `session_start` → `resetTiming()`, load the shell `lines` (`resolveShellLines` over the three layers), and install the footer with `ctx.ui.setFooter(...)` only when the shell is enabled and `ctx.mode === "tui"` (never in print/headless sessions).
+- `session_start` → `resetTiming()`, load the shell `lines` (`resolveShellLines` over the three layers), and — when the shell is enabled — install the footer with `ctx.ui.setFooter(...)` only in `ctx.mode === "tui"` (never in print/headless sessions) and start the pi-web statusline publisher in `tui` and `rpc` modes (see [pi-web plugin](#pi-web-plugin)).
 - The installed footer object is `{ dispose(), invalidate(), render(width) }`:
   - `render(width)` returns `renderLines(ctx, width, shellLines ? { lines: shellLines } : undefined)` — the shell config's `lines` is a per-call override, everything else comes from pi-status's `render` config (line styling, `modules`, `focus`).
   - It does **not** use pi's `footerData` at all: `footer.branch` and the `ext-status` modules are served by the pi-status render kernel (`readGitBranch`, `setExternalStatus`).
@@ -41,7 +41,7 @@ Timing/tps/task-elapsed state and focus state are module state inside pi-status'
 
 ## Commands
 
-- `/pi-statusline` (no argument) — toggle the footer. Turning it on (TUI only) reloads the shell lines and re-installs the footer, notifying `statusline enabled`; turning it off calls `ctx.ui.setFooter(undefined)` to restore the default footer and notifies `statusline disabled (default footer restored)`. Outside the TUI (`ctx.mode !== "tui"`) the toggle always lands in that disable branch — no footer is ever installed there.
+- `/pi-statusline` (no argument) — toggle the statusline. In `tui`/`rpc` modes, turning it on reloads the shell lines, re-installs the footer only in the TUI, (re)starts the pi-web statusline publisher, and notifies `statusline enabled`; turning it off calls `ctx.ui.setFooter(undefined)` to restore the default footer, stops the publisher (removing its published record), and notifies `statusline disabled (default footer restored)`. In `rpc` mode no TUI footer is ever installed, but the toggle still controls the pi-web publisher. In other modes (`print`, etc.) the toggle always lands in the disable branch — no footer is installed and nothing is published.
 - `/pi-statusline reload` — `resetRenderConfigCache()`, re-read the shell lines, re-install the footer when enabled in the TUI, notify `pi-statusline config reloaded`, and request a re-render. This also picks up edits to pi-status's own `render` section.
 - `/pi-statusline focus` — print the focus state: `statusline focus: <focused|unfocused> | via pi-focus (<event seen|waiting for event|disabled>)`, plus ` | tmux: needs 'set -g focus-events on'` when `$TMUX` is set. `<state>` is `focused` when focus tracking is disabled or the state is focused; the parenthesised tracking text is `disabled` when `focus.enabled` is false, else `event seen` or `waiting for event`.
 - `/pi-statusline:reset` — `resetTiming()` and notify `statusline timing history reset`; clears TTFT/TPS/prefill/decode/task-elapsed history.
@@ -70,3 +70,20 @@ Only `lines` is read. A later layer with an array `lines` replaces the earlier o
 `modules` and `focus` are **not** read here — a shell config that carries them is ignored for those keys; they live under `render` in `~/.pi/agent/pi-status.json` (pi-status's config). Line shape: `{ left?, right?, full?, sep?, sepLeft?, sepRight?, groupSep? }` — module names come from pi-status's `render.modules` (`cwd`, `title`, `branch`, `model`, `thinking`, `stier`, `tokIn`, `tokOut`, `cacheR`, `cacheW`, `cacheHit`, `cost`, `elapsed`, `ctxLabel`, `ctxBar`, `ctxPct`, `ctxNums`, `ttft`, `ttftAvg`, `tps`, `tpsAvg`, plus any module you define there).
 
 Run `/pi-statusline reload` after edits. See `config.example.json` for the annotated template.
+
+## pi-web plugin
+
+`pi-statusline/pi-web/` is a pi-web plugin (`plugin.json` name `pi-statusline.footer`) with a server facet (`server.ts`) and a web facet (`web.tsx` → `web.js`):
+
+- **Publisher** (this extension): in `tui` and `rpc` modes it renders the same shell lines as a structured `WebCard`, strips the animated `state` frame, and writes one record per live process into the `<pi-status runtime>/statusline` sub-store (overridable with `PI_STATUSLINE_WEB_STORE_DIR`). tmux sidebar / pi-panel records in the parent store are not touched. The record dedupe key includes session id, session title, render state and card, so a title change republishes. Publishing starts on `session_start` and stops (removing the record) on `session_shutdown`, on the `/pi-statusline` toggle off, and on process exit.
+- **Server facet**: registers the `statusline` stream (`?sessionId=<id>&pid=<pid>`) which watches that sub-store and sends `{ sessionId, pid, state, updatedAt, web: WebCard | null }`. Dead pids and records without a valid `card.web` are ignored; when both `sessionId` and `pid` are supplied the record must match both (so a reused pid never leaks another session's card). A missing match yields `web: null`.
+- **Web facet**: registers the `composer.status` slot to render the line below the pi-web composer. With no live statusline (history/offline/loading, or `web: null`) it falls back to the host composer hint (`host.composer.hint`).
+- `/pi-statusline` toggle controls the publisher: off removes the record, on republishes it.
+
+The browser bundle `pi-web/web.js` is built from `web.tsx`; rebuild it after editing the web facet with:
+
+```bash
+node <pi-web>/scripts/build-plugin-web.mjs <pi-statusline>/pi-web
+```
+
+See `pi-web/README.md` for the plugin file layout and stream contract.

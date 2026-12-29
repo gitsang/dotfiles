@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, KeyboardEvent } from "react";
 import type { ConversationState, DeliverAs, PromptImage, UiCommand } from "../types.ts";
 import { completeSlashCommand, matchSlashCommands, normalizeCommandName } from "../commands.ts";
+import { PluginSlot, useSlotHasContributions } from "../plugins/Slot.tsx";
+import type { HostSlotProps } from "../plugins/types.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { PaperclipIcon, SendIcon, StopIcon, XIcon } from "./Icons.tsx";
 
@@ -18,6 +20,8 @@ export interface ComposerProps {
   conv: ConversationState | null;
   /** Slash commands for the selected session (`[]` for history). */
   commands: UiCommand[];
+  /** Host actions + selected session for plugin slots rendered inside the composer. */
+  slotHost: HostSlotProps;
   onSend: (text: string, deliverAs: DeliverAs | undefined, images: PromptImage[]) => Promise<boolean>;
   onAbort: () => void;
   /** Called on focus/keystroke so a history session can be prewarmed. */
@@ -46,7 +50,7 @@ function readFileAsBase64(file: File): Promise<{ mimeType: string; data: string 
   });
 }
 
-export function Composer({ conv, commands, onSend, onAbort, onWake, onToast }: ComposerProps) {
+export function Composer({ conv, commands, slotHost, onSend, onAbort, onWake, onToast }: ComposerProps) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [sending, setSending] = useState(false);
@@ -208,6 +212,19 @@ export function Composer({ conv, commands, onSend, onAbort, onWake, onToast }: C
         : busy
           ? "Enter steers the running turn · Follow up queues for the next turn · Shift+Enter for newline"
           : "Enter to send · Shift+Enter for newline";
+  const hasStatusSlot = useSlotHasContributions("composer.status");
+  const statusHost = useMemo<HostSlotProps>(
+    () => ({
+      ...slotHost,
+      composer: {
+        hint,
+        sessionId: conv?.sessionId ?? null,
+        source,
+        state: conv ? (conv.state === "busy" ? "busy" : conv.state === "offline" ? "offline" : "idle") : null,
+      },
+    }),
+    [slotHost, hint, conv?.sessionId, source, conv?.state],
+  );
 
   return (
     <div className="composer">
@@ -333,7 +350,11 @@ export function Composer({ conv, commands, onSend, onAbort, onWake, onToast }: C
             )}
           </div>
         </div>
-        <div className="composer-hint">{hint}</div>
+        {hasStatusSlot ? (
+          <PluginSlot name="composer.status" host={statusHost} />
+        ) : (
+          <div className="composer-hint">{hint}</div>
+        )}
       </div>
     </div>
   );
