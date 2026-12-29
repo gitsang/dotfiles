@@ -2,7 +2,7 @@ return {
   {
     "gitsang/codock.nvim",
     opts = {
-      width = 80, -- Width of the vertical split
+      width = 70, -- Width of the vertical split
       codock_cmd = "pi", -- Command to run in the terminal (pi, opencode, claude, codex, etc.)
       copy_to_clipboard = false, -- Copy to system clipboard
       header = true, -- Show a one-line header with the slot number above each terminal
