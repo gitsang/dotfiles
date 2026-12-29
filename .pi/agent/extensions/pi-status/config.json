@@ -60,12 +60,7 @@
           "ttftAvg",
           "tpsAvg"
         ],
-        "sepLeft": " ",
-        "right": [
-          "todayTok",
-          "todayCost"
-        ],
-        "sepRight": " "
+        "sepLeft": " "
       }
     ],
     "modules": {
