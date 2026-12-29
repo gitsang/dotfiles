@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, KeyboardEvent } from "react";
-import type { ConversationState, DeliverAs, PromptImage, UiCommand } from "../types.ts";
+import type {
+  ConversationState,
+  DeliverAs,
+  ModelRef,
+  PromptImage,
+  ThinkingLevel,
+  UiCommand,
+} from "../types.ts";
 import { completeSlashCommand, matchSlashCommands, normalizeCommandName } from "../commands.ts";
 import { PluginSlot, useSlotHasContributions } from "../plugins/Slot.tsx";
 import type { HostSlotProps } from "../plugins/types.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { PaperclipIcon, SendIcon, StopIcon, XIcon } from "./Icons.tsx";
+import { ModelMenu, ThinkingMenu } from "./Selectors.tsx";
 
 const MAX_IMAGES = 4;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -22,6 +30,14 @@ export interface ComposerProps {
   commands: UiCommand[];
   /** Host actions + selected session for plugin slots rendered inside the composer. */
   slotHost: HostSlotProps;
+  model: ModelRef | null;
+  thinkingLevel: string | null;
+  models: ModelRef[];
+  /** Model/thinking selectors are usable for live and wakeable history sessions. */
+  interactive: boolean;
+  onSetModel: (provider: string, modelId: string) => void;
+  onSetThinking: (level: ThinkingLevel) => void;
+  onRefreshModels: () => void;
   onSend: (text: string, deliverAs: DeliverAs | undefined, images: PromptImage[]) => Promise<boolean>;
   onAbort: () => void;
   /** Called on focus/keystroke so a history session can be prewarmed. */
@@ -50,7 +66,22 @@ function readFileAsBase64(file: File): Promise<{ mimeType: string; data: string 
   });
 }
 
-export function Composer({ conv, commands, slotHost, onSend, onAbort, onWake, onToast }: ComposerProps) {
+export function Composer({
+  conv,
+  commands,
+  slotHost,
+  model,
+  thinkingLevel,
+  models,
+  interactive,
+  onSetModel,
+  onSetThinking,
+  onRefreshModels,
+  onSend,
+  onAbort,
+  onWake,
+  onToast,
+}: ComposerProps) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [sending, setSending] = useState(false);
@@ -201,7 +232,7 @@ export function Composer({ conv, commands, slotHost, onSend, onAbort, onWake, on
       : !ready
         ? "Session is offline"
         : busy
-          ? "Steer the running turn (Enter) or queue a follow-up…"
+          ? "Steer the running turn (Enter)…"
           : "Send a message…";
   const hint = !conv
     ? "Waiting for the session snapshot…"
@@ -210,7 +241,7 @@ export function Composer({ conv, commands, slotHost, onSend, onAbort, onWake, on
       : !ready
         ? "Session is offline"
         : busy
-          ? "Enter steers the running turn · Follow up queues for the next turn · Shift+Enter for newline"
+          ? "Enter steers the running turn · Shift+Enter for newline"
           : "Enter to send · Shift+Enter for newline";
   const hasStatusSlot = useSlotHasContributions("composer.status");
   const statusHost = useMemo<HostSlotProps>(
@@ -287,7 +318,7 @@ export function Composer({ conv, commands, slotHost, onSend, onAbort, onWake, on
             aria-controls={menuOpen ? COMMAND_MENU_ID : undefined}
             disabled={!ready || sending}
           />
-          <div className="composer-actions">
+          <div className="composer-toolbar">
             <button
               type="button"
               className="icon-btn composer-attach"
@@ -299,55 +330,39 @@ export function Composer({ conv, commands, slotHost, onSend, onAbort, onWake, on
               <PaperclipIcon size={16} />
             </button>
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onFilesPicked} />
-            {busy ? (
-              <>
+            <div className="composer-actions">
+              <ModelMenu
+                model={model}
+                models={models}
+                disabled={!interactive}
+                onSelect={onSetModel}
+                onRefresh={onRefreshModels}
+              />
+              <ThinkingMenu level={thinkingLevel} disabled={!interactive} onSelect={onSetThinking} />
+              {busy ? (
                 <button type="button" className="btn btn-danger-ghost" onClick={onAbort} title="Stop the agent (abort)">
                   <StopIcon size={12} /> Stop
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  disabled={!canSend}
-                  onClick={() => void send("followUp")}
-                  title="Queue as a follow-up after the current turn"
-                >
-                  Follow up
-                </button>
+              ) : (
                 <button
                   type="button"
                   className="btn btn-primary"
                   disabled={!canSend}
-                  onClick={() => void send("steer")}
-                  title="Deliver now, steering the current turn"
+                  onClick={() => void send(undefined)}
+                  title="Send (Enter)"
                 >
                   {sending ? (
                     <>
                       <span className="spinner spinner-xs" /> {sendingLabel}
                     </>
                   ) : (
-                    "Steer"
+                    <>
+                      <SendIcon size={14} /> Send
+                    </>
                   )}
                 </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!canSend}
-                onClick={() => void send(undefined)}
-                title="Send (Enter)"
-              >
-                {sending ? (
-                  <>
-                    <span className="spinner spinner-xs" /> {sendingLabel}
-                  </>
-                ) : (
-                  <>
-                    <SendIcon size={14} /> Send
-                  </>
-                )}
-              </button>
-            )}
+              )}
+            </div>
           </div>
         </div>
         {hasStatusSlot ? (

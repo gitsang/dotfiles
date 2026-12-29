@@ -51,7 +51,7 @@ daemon is bound to.
 - **Sidebar**: sessions from `GET /api/sessions` (polled every 2s + refreshed
   after actions), grouped by `project` (collapsible group headers), client-side
   filter, and per-row status dot (`busy` pulsing / `idle` green / `offline`
-  grey), source badge (`CLI live` / `daemon` / `history`) and relative
+  grey), source badge (`live` / `daemon` / `history`) and relative
   `updatedAt`. **New session** opens a small dialog (optional cwd) →
   `POST /api/sessions/new`.
 - **Plugins** (below sessions): after login the page fetches
@@ -67,16 +67,14 @@ daemon is bound to.
   sessionId, source, state }` in the `composer.status` slot. Each contribution has its own
   error boundary; load/activation failures are logged and shown as a small
   non-blocking note under the slot. See **Plugin host** below.
-- **Header**: title, short cwd, source badge (`CLI live` / `daemon` /
-  `history`), state badge, connection state (`connecting…` / `reconnecting…`),
-  model picker (`snapshot.models`, filled via
-  `GET /api/sessions/:id/models` when the snapshot list is empty; `set_model`),
-  thinking picker (`off`…`max`; `set_thinking`), context usage
-  (`tokens/window (%)`), session usage (`tokens · cost`), **Stop** while busy
-  (`abort`), **Stop daemon** when `source === "daemon"`
-  (`POST /api/sessions/:id/stop`). There is **no Resume button**: history
-  sessions are woken transparently by the first command (see below), and the
-  model/thinking selectors stay enabled for them.
+- **Header**: icon-only session state indicator at the far left (spinner
+  while busy/compacting, check when idle, offline icon otherwise), title, short
+  cwd, source badge (`live` / `daemon` / `history`), connection state
+  (`connecting…` / `reconnecting…`), and **Stop daemon** when
+  `source === "daemon"` (`POST /api/sessions/:id/stop`). There is **no Resume
+  button**: history sessions are woken transparently by the first command (see
+  below). Model/thinking selectors live in the composer toolbar; context and
+  session usage chips are not shown.
 - **Conversation**: built from `snapshot.entries` (raw pi session branch
   entries) and live events — user/assistant messages, collapsible
   `Thinking` blocks (collapsed by default), Markdown text (rendered with
@@ -107,10 +105,14 @@ daemon is bound to.
   `ctx.ui` events are not bridged (removed surface/dialog event types are
   ignored).
 - **Composer**: auto-resizing textarea; Enter sends, Shift+Enter newline
-  (Enter while busy steers). Idle: **Send** (`prompt` without `deliverAs`).
-  Busy: explicit **Steer** (`deliverAs:"steer"`), **Follow up**
-  (`deliverAs:"followUp"`) and **Stop** (`abort`). Optional image attachments
-  (paperclip, up to 4 images ≤5MB each, base64 + mimeType in `images`).
+  (Enter while busy steers with `deliverAs:"steer"`). A vertical toolbar sits
+  below the input: attach (paperclip) on the left, and on the right the model
+  picker (`snapshot.models`, filled via `GET /api/sessions/:id/models` when the
+  snapshot list is empty; `set_model`), thinking picker (`off`…`max`;
+  `set_thinking`), and **Send** (`prompt` without `deliverAs`) or **Stop**
+  (`abort`) while busy. Selectors stay enabled for wakeable history sessions.
+  Optional image attachments (paperclip, up to 4 images ≤5MB each, base64 +
+  mimeType in `images`).
   Command errors surface as toasts. Sending is disabled while the request is
   in flight; messages are echoed from events/snapshot (no optimistic bubble).
   While the request is in flight the button shows a spinner with
@@ -274,15 +276,16 @@ web/
     components/
       Login.tsx            password card
       Sidebar.tsx          brand, new session, filter, grouped session list, PluginSlot, plugin errors
-      Header.tsx           title/badges/model + thinking menus/usage/Stop/Stop daemon
+      Header.tsx           state indicator, title/source badges, Stop daemon
       ChatView.tsx         conversation scroll area, auto-follow, empty/loading/offline states
       MessageItems.tsx     user/assistant/custom/compaction items, streaming message
       ToolCard.tsx         collapsible tool call card
       Markdown.tsx         marked + DOMPurify (+ link hardening)
       ImageGrid.tsx        base64 image thumbnails
-      Composer.tsx         textarea, slash-command menu, Steer/Follow up/Send/Stop, image attachments
+      Composer.tsx         textarea, slash-command menu, vertical toolbar (attach, model, thinking, Send/Stop), image attachments
+      Selectors.tsx        ModelMenu and ThinkingMenu used by the composer toolbar
       NewSessionDialog.tsx cwd dialog for POST /api/sessions/new
-      Menu.tsx             minimal dropdown used by header chips
+      Menu.tsx             minimal dropdown used by the model/thinking selectors
       Toasts.tsx           error/info toasts
       Icons.tsx            small inline SVG icons
   dist/                    build output (npm run build) — served by the daemon
@@ -320,9 +323,9 @@ undeclared slot/duplicate id/stable snapshots).
   non-goals in PROTOCOL.md). `/compact [instructions]` works via the composer
   slash command; there is no dedicated compact button.
 - **History model picker**: `get_models` on a history session returns `[]`
-  (read-only, no resume), so the model menu is empty until the session has
-  been woken (prompt / set_thinking / prewarm). Thinking level still changes
-  directly (auto-resume).
+  (read-only, no resume), so the composer's model menu is empty until the
+  session has been woken (prompt / set_thinking / prewarm). Thinking level
+  still changes directly (auto-resume).
 - **No `ctx.ui` bridging**: extension dialogs and TUI surfaces (widgets,
   notices, header/footer, window title, editor text injection) are not shown in
   the web UI; they remain terminal-only. The one mirrored surface is the
@@ -342,7 +345,7 @@ undeclared slot/duplicate id/stable snapshots).
 - **Session `title`** in the snapshot is used as-is; `deriveTitle(entries,
   fallback)` in `entries.ts` is available if the daemon ever sends an empty
   title and the UI needs a client-side fallback.
-- **Usage totals** in the header are computed from assistant messages (plus
+- **Usage totals** in the conversation state are computed from assistant messages (plus
   `usage`/`compaction`/`branch_summary` entries and tool-result usage in
   snapshots); live updates add each new assistant `message_end` once.
 - **Reconnect**: EventSource auto-reconnect relies on the daemon sending a
@@ -362,7 +365,7 @@ undeclared slot/duplicate id/stable snapshots).
   friendly hints for `not_live`, `already_live`, `busy`, `timeout`,
   `not_found`, `no_auth`, etc.
 - The composer sends `images: [{mimeType, data}]` (base64, no data-URL prefix)
-  and `deliverAs` only for Steer (`steer`) / Follow up (`followUp`), and
+  and `deliverAs: "steer"` only for Enter while busy, and
   `expandPromptTemplates: true` only when the trimmed prompt starts with `/`.
 - `GET /api/sessions/:id/commands` must return `{ commands: [{ name,
   description?, source }] }` (names without leading `/`; `[]` for history).

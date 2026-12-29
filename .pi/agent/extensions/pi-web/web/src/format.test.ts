@@ -128,7 +128,7 @@ test("formatModelRef and sourceLabel", () => {
   assert.equal(formatModelRef({ provider: "anthropic", id: "claude-sonnet-4-5" }), "anthropic/claude-sonnet-4-5");
   assert.equal(formatModelRef({ provider: "", id: "claude" }), "claude");
   assert.equal(formatModelRef({ provider: "openai", id: "" }), "openai");
-  assert.equal(sourceLabel("live"), "CLI live");
+  assert.equal(sourceLabel("live"), "live");
   assert.equal(sourceLabel("daemon"), "daemon");
   assert.equal(sourceLabel("history"), "history");
   assert.equal(sourceLabel(null), "unknown");

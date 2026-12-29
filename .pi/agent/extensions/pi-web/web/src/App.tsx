@@ -681,6 +681,13 @@ export default function App() {
   }
 
   const hasSelection = Boolean(selectedId);
+  const sessionState = conv?.state ?? selectedSummary?.state ?? "offline";
+  const sessionSource = conv?.source ?? selectedSummary?.source ?? "history";
+  const selectorsModel = conv?.model ?? selectedSummary?.model ?? null;
+  const selectorsThinkingLevel = conv?.thinkingLevel ?? selectedSummary?.thinkingLevel ?? null;
+  const selectorsModels = conv?.models ?? [];
+  // Same rule the header used: live/idle sessions plus wakeable history ones.
+  const selectorsInteractive = conv !== null && (sessionState !== "offline" || sessionSource === "history");
 
   return (
     <div className={`app-shell${sidebarOpen ? " sidebar-open" : ""}`}>
@@ -700,11 +707,7 @@ export default function App() {
           conn={conn}
           hasSelection={hasSelection}
           onMenu={() => setSidebarOpen((value) => !value)}
-          onAbort={handleAbort}
-          onSetModel={(provider, modelId) => void handleSetModel(provider, modelId)}
-          onSetThinking={(level) => void handleSetThinking(level)}
           onStopDaemon={() => void handleStopDaemon()}
-          onRefreshModels={handleRefreshModels}
         />
         <ChatView
           conv={conv}
@@ -723,6 +726,13 @@ export default function App() {
               conv={conv}
               commands={commands}
               slotHost={composerSlotHost}
+              model={selectorsModel}
+              thinkingLevel={selectorsThinkingLevel}
+              models={selectorsModels}
+              interactive={selectorsInteractive}
+              onSetModel={(provider, modelId) => void handleSetModel(provider, modelId)}
+              onSetThinking={(level) => void handleSetThinking(level)}
+              onRefreshModels={handleRefreshModels}
               onSend={handleSend}
               onAbort={handleAbort}
               onWake={handleWake}
