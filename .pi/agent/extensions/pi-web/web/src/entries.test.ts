@@ -253,6 +253,26 @@ test("entriesToItems: images in user/tool content", () => {
   assert.deepEqual(tool.resultImages, [{ type: "image", data: "REVG", mimeType: "image/jpeg" }]);
 });
 
+test("entriesToItems: startIndex offsets fallback ids for entries without ids", () => {
+  const entries = [
+    { type: "custom_message", customType: "note", content: "a", display: true, timestamp: "2024-12-03T14:00:00.000Z" },
+    { type: "custom_message", customType: "note", content: "b", display: true, timestamp: "2024-12-03T14:00:01.000Z" },
+    { type: "compaction", id: "comp1", summary: "c", timestamp: "2024-12-03T14:00:02.000Z" },
+    { type: "custom_message", customType: "note", content: "c", display: true, timestamp: "2024-12-03T14:00:03.000Z" },
+  ];
+  const head = entriesToItems(entries);
+  assert.equal(head[0].id, "custom-entry:e1");
+  assert.equal(head[1].id, "custom-entry:e2");
+  assert.equal(head[2].id, "compaction:comp1");
+  assert.equal(head[3].id, "custom-entry:e4");
+
+  const tail = entriesToItems(entries, 80);
+  assert.equal(tail[0].id, "custom-entry:e81");
+  assert.equal(tail[1].id, "custom-entry:e82");
+  assert.equal(tail[2].id, "compaction:comp1");
+  assert.equal(tail[3].id, "custom-entry:e84");
+});
+
 test("entriesToItems: malformed input is tolerated", () => {
   const items = entriesToItems([
     null,

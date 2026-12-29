@@ -753,6 +753,8 @@ a {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Scroll restoration after prepends is compensated manually. */
+  overflow-anchor: none;
 }
 
 .chat-inner {
@@ -820,6 +822,48 @@ a {
   font-size: 12.5px;
   text-align: center;
   padding: 18px 0;
+}
+
+.chat-history-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-align: center;
+}
+
+.chat-history-loading {
+  color: var(--text-dim);
+}
+
+.chat-history-error {
+  flex-wrap: wrap;
+  color: #f08a84;
+}
+
+.chat-history-more {
+  padding: 2px 0;
+}
+
+.chat-history-more-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    background 0.12s ease;
+}
+
+.chat-history-more-btn:hover {
+  color: var(--text);
+  background: var(--bg-hover);
 }
 
 .working-indicator {

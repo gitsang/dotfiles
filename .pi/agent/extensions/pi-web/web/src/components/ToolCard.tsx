@@ -39,7 +39,7 @@ export function ToolCard({ item }: { item: ToolItem }) {
   const resultText = item.resultText ?? "";
 
   return (
-    <div className={`tool-card tool-${item.status}`}>
+    <div className={`tool-card tool-${item.status}`} data-item-id={item.id}>
       <button
         type="button"
         className="tool-head"

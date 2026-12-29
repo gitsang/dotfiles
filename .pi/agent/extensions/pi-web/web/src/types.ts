@@ -91,8 +91,29 @@ export interface SessionSnapshot {
   owner: SessionOwner;
   seq: number;
   entries: unknown[];
+  /** True when the snapshot only carries the tail of the active branch. */
+  entriesTruncated?: boolean;
+  /** Opaque cursor for loading entries immediately older than `entries[0]`. */
+  entriesBefore?: string | null;
+  /** Absolute active-branch index of `entries[0]` (defaults to 0). */
+  entriesStart?: number;
+  /** Total number of entries on the active branch. */
+  entryCount?: number;
+  /** Authoritative full-session usage; falls back to tail-only summarization when absent. */
+  usage?: UsageSummary | null;
   streaming: StreamingSnapshot | null;
   models: ModelRef[];
+}
+
+export interface SessionEntriesPage {
+  sessionId: string;
+  /** Ascending root->leaf entries immediately older than the requested `before` cursor. */
+  entries: unknown[];
+  /** Next older cursor, or null when there is nothing older. */
+  before: string | null;
+  hasMore: boolean;
+  startIndex: number;
+  entryCount: number;
 }
 
 export interface CommandResponse<T = unknown> {
@@ -349,4 +370,7 @@ export interface ConversationState {
   items: ConversationItem[];
   streaming: StreamDraft | null;
   usage: UsageSummary;
+  hasMoreOlder: boolean;
+  olderCursor: string | null;
+  entryCount: number;
 }

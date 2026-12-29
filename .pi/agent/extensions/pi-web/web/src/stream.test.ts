@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   applyEvent,
+  applyOlderPage,
   applySessionSummary,
   conversationFromSnapshot,
   setConversationModels,
@@ -12,6 +13,7 @@ import type {
   AssistantItem,
   ConversationState,
   EventEnvelope,
+  SessionEntriesPage,
   SessionSnapshot,
   SessionSummary,
   ToolItem,
@@ -41,6 +43,10 @@ function makeSnapshot(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot
 
 function envelope(seq: number, event: Record<string, unknown>): EventEnvelope {
   return { seq, event: event as never };
+}
+
+function messageEntry(id: string, message: Record<string, unknown>) {
+  return { type: "message", id, parentId: null, timestamp: "2024-12-03T14:00:01.000Z", message };
 }
 
 function baseState(overrides: Partial<SessionSnapshot> = {}): ConversationState {
@@ -503,4 +509,253 @@ test("usage accounting: toolResult and user message_end do not add usage", () =>
   state = applyEvent(state, envelope(7, { type: "message_end", message: { role: "user", content: "hi", timestamp: 2 } }), 1100);
   assert.equal(state.usage.totalTokens, 0);
   assert.equal(state.items.length, 2);
+});
+
+test("conversationFromSnapshot: pagination fields, authoritative usage and fallback entry ids", () => {
+  const entries = [
+    { type: "custom_message", customType: "note", content: "older", display: true, timestamp: "2024-12-03T14:00:00.000Z" },
+    messageEntry("m1", {
+      role: "assistant",
+      content: [{ type: "text", text: "hi" }],
+      usage: { input: 1, output: 1, totalTokens: 2, cost: { total: 0.01 } },
+      timestamp: 1000,
+    }),
+  ];
+  const authoritative = { input: 100, output: 50, cacheRead: 10, cacheWrite: 0, totalTokens: 160, costTotal: 0.5 };
+  const state = conversationFromSnapshot(
+    makeSnapshot({
+      entries,
+      entriesTruncated: true,
+      entriesBefore: "cursor-older",
+      entriesStart: 80,
+      entryCount: 120,
+      usage: authoritative,
+    }),
+  );
+  assert.equal(state.hasMoreOlder, true);
+  assert.equal(state.olderCursor, "cursor-older");
+  assert.equal(state.entryCount, 120);
+  assert.deepEqual(state.usage, authoritative);
+  assert.equal(state.items[0]?.id, "custom-entry:e81");
+
+  // Back-compat: absent pagination fields default to no older entries and the
+  // tail-only usage summarization.
+  const fallbackState = conversationFromSnapshot(makeSnapshot({ entries }));
+  assert.equal(fallbackState.hasMoreOlder, false);
+  assert.equal(fallbackState.olderCursor, null);
+  assert.equal(fallbackState.entryCount, 2);
+  assert.equal(fallbackState.usage.totalTokens, 2);
+  assert.equal(fallbackState.usage.costTotal, 0.01);
+  assert.equal(fallbackState.items[0]?.id, "custom-entry:e1");
+
+  // Explicit null usage also falls back to the tail summary.
+  const nullUsage = conversationFromSnapshot(makeSnapshot({ entries, usage: null }));
+  assert.equal(nullUsage.usage.totalTokens, 2);
+});
+
+test("applyOlderPage: ignores wrong-session/missing pages and updates metadata on empty pages", () => {
+  const state = baseState({
+    entries: [messageEntry("t1", { role: "user", content: "tail", timestamp: 2000 })],
+    entriesTruncated: true,
+    entriesBefore: "cursor-tail",
+    entriesStart: 2,
+    entryCount: 10,
+  });
+
+  const wrongSession = applyOlderPage(state, {
+    sessionId: "sess-other",
+    entries: [messageEntry("o1", { role: "user", content: "older", timestamp: 1000 })],
+    before: null,
+    hasMore: false,
+    startIndex: 0,
+    entryCount: 11,
+  });
+  assert.equal(wrongSession, state);
+
+  const missing = applyOlderPage(state, null as unknown as SessionEntriesPage);
+  assert.equal(missing, state);
+
+  // An empty page that changes nothing keeps state identity (avoids loops).
+  const unchanged = applyOlderPage(state, {
+    sessionId: "sess-1",
+    entries: [],
+    before: "cursor-tail",
+    hasMore: true,
+    startIndex: 0,
+    entryCount: 10,
+  });
+  assert.equal(unchanged, state);
+
+  const done = applyOlderPage(state, {
+    sessionId: "sess-1",
+    entries: [],
+    before: null,
+    hasMore: false,
+    startIndex: 0,
+    entryCount: 10,
+  });
+  assert.notEqual(done, state);
+  assert.equal(done.hasMoreOlder, false);
+  assert.equal(done.olderCursor, null);
+  assert.equal(done.entryCount, 10);
+  assert.equal(done.items, state.items);
+});
+
+test("applyOlderPage: prepends older items, preserves state fields and advances pagination", () => {
+  const state = baseState({
+    entries: [messageEntry("t1", { role: "user", content: "tail question", timestamp: 2000 })],
+    entriesTruncated: true,
+    entriesBefore: "cursor-tail",
+    entriesStart: 2,
+    entryCount: 4,
+    seq: 9,
+    state: "busy",
+    title: "Kept title",
+    compaction: { reason: "manual" },
+    streaming: { messageTs: 3000, text: "part", thinking: "" },
+  });
+  const tailItem = state.items[0];
+
+  const next = applyOlderPage(state, {
+    sessionId: "sess-1",
+    entries: [
+      messageEntry("o1", { role: "user", content: "older question", timestamp: 1000 }),
+      messageEntry("o2", { role: "assistant", content: [{ type: "text", text: "older answer" }], timestamp: 1500 }),
+    ],
+    before: "cursor-more",
+    hasMore: true,
+    startIndex: 0,
+    entryCount: 4,
+  });
+
+  assert.equal(next.sessionId, "sess-1");
+  assert.equal(next.seq, 9);
+  assert.equal(next.state, "busy");
+  assert.equal(next.title, "Kept title");
+  assert.deepEqual(next.compaction, { reason: "manual" });
+  assert.deepEqual(next.streaming, state.streaming);
+  assert.deepEqual(next.usage, state.usage);
+  assert.deepEqual(next.models, state.models);
+  assert.equal(next.source, state.source);
+  assert.equal(next.live, state.live);
+  assert.equal(next.hasMoreOlder, true);
+  assert.equal(next.olderCursor, "cursor-more");
+  assert.equal(next.entryCount, 4);
+  assert.deepEqual(
+    next.items.map((item) => item.kind),
+    ["user", "assistant", "user"],
+  );
+  assert.equal(next.items[2], tailItem);
+
+  const finished = applyOlderPage(next, {
+    sessionId: "sess-1",
+    entries: [messageEntry("o0", { role: "user", content: "root", timestamp: 500 })],
+    before: null,
+    hasMore: false,
+    startIndex: 0,
+    entryCount: 4,
+  });
+  assert.equal(finished.hasMoreOlder, false);
+  assert.equal(finished.olderCursor, null);
+  assert.deepEqual(
+    finished.items.map((item) => item.kind),
+    ["user", "user", "assistant", "user"],
+  );
+});
+
+test("applyOlderPage: tool call in older page merges with orphan toolResult in tail", () => {
+  const state = baseState({
+    entries: [
+      messageEntry("r1", {
+        role: "toolResult",
+        toolCallId: "call_1",
+        toolName: "read",
+        content: [{ type: "text", text: "file contents" }],
+        isError: false,
+        timestamp: 2000,
+      }),
+      messageEntry("u2", { role: "user", content: "next", timestamp: 2500 }),
+    ],
+    entriesTruncated: true,
+    entriesBefore: "cursor-tail",
+    entriesStart: 2,
+    entryCount: 4,
+  });
+  // The tail alone yields an orphan tool card (its call lives in the older page).
+  assert.deepEqual(
+    state.items.map((item) => item.kind),
+    ["tool", "user"],
+  );
+  const orphan = state.items[0] as ToolItem;
+  assert.equal(orphan.id, "tool:call_1");
+  assert.equal(orphan.resultText, "file contents");
+  assert.equal(orphan.args, undefined);
+  const tailUser = state.items[1];
+
+  const next = applyOlderPage(state, {
+    sessionId: "sess-1",
+    entries: [
+      messageEntry("u1", { role: "user", content: "read the file", timestamp: 1000 }),
+      messageEntry("a1", {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Reading" },
+          { type: "toolCall", id: "call_1", name: "read", arguments: { path: "a.ts" } },
+        ],
+        timestamp: 1500,
+      }),
+    ],
+    before: null,
+    hasMore: false,
+    startIndex: 0,
+    entryCount: 4,
+  });
+
+  assert.deepEqual(
+    next.items.map((item) => item.kind),
+    ["user", "assistant", "tool", "user"],
+  );
+  const tools = next.items.filter((item) => item.id === "tool:call_1");
+  assert.equal(tools.length, 1);
+  const tool = tools[0] as ToolItem;
+  assert.equal(tool.status, "ok");
+  assert.equal(tool.isError, false);
+  assert.equal(tool.resultText, "file contents");
+  assert.equal(tool.toolName, "read");
+  assert.deepEqual(tool.args, { path: "a.ts" });
+  assert.equal(tool.timestamp, 1500);
+  assert.equal(tool.endedAt, 2000);
+  assert.equal(next.items[3], tailUser);
+});
+
+test("applyOlderPage: duplicate ids are deduped into the older position", () => {
+  const shared = messageEntry("shared", { role: "user", content: "same message", timestamp: 1000 });
+  const state = baseState({
+    entries: [shared, messageEntry("tail-2", { role: "user", content: "tail only", timestamp: 2000 })],
+    entriesTruncated: true,
+    entriesBefore: "cursor-tail",
+    entriesStart: 1,
+    entryCount: 3,
+  });
+  const tailOnly = state.items[1];
+
+  const next = applyOlderPage(state, {
+    sessionId: "sess-1",
+    entries: [messageEntry("older-1", { role: "user", content: "older only", timestamp: 500 }), shared],
+    before: null,
+    hasMore: false,
+    startIndex: 0,
+    entryCount: 3,
+  });
+
+  assert.deepEqual(
+    next.items.map((item) => item.kind),
+    ["user", "user", "user"],
+  );
+  const ids = next.items.map((item) => item.id);
+  assert.equal(new Set(ids).size, 3);
+  assert.equal((next.items[0] as UserItem).text, "older only");
+  assert.equal((next.items[1] as UserItem).text, "same message");
+  assert.equal((next.items[2] as UserItem).text, "tail only");
+  assert.equal(next.items[2], tailOnly);
 });
