@@ -28,7 +28,7 @@ function ThinkingBlock({ thinking, redacted, live }: { thinking: string; redacte
 
 function UserMessage({ item }: { item: UserItem }) {
   return (
-    <article className="msg msg-user">
+    <article className="msg msg-user" data-item-id={item.id}>
       <div className="msg-head">
         <span className="msg-role">You</span>
         {item.timestamp !== null && <span className="msg-time">{formatClock(item.timestamp)}</span>}
@@ -45,7 +45,7 @@ function AssistantMessage({ item }: { item: AssistantItem }) {
   const hasError = Boolean(item.errorMessage);
   if (item.blocks.length === 0 && !hasError) return null;
   return (
-    <article className="msg msg-assistant">
+    <article className="msg msg-assistant" data-item-id={item.id}>
       <div className="msg-head">
         <span className="msg-role">Assistant</span>
         {item.model?.model && (
@@ -78,7 +78,7 @@ function AssistantMessage({ item }: { item: AssistantItem }) {
 function CustomMessage({ item }: { item: CustomItem }) {
   const isShell = item.customType === "bash";
   return (
-    <article className="msg msg-custom">
+    <article className="msg msg-custom" data-item-id={item.id}>
       <div className="msg-head">
         <span className="msg-role">{isShell ? "Shell" : item.customType}</span>
         {item.timestamp !== null && <span className="msg-time">{formatClock(item.timestamp)}</span>}
@@ -93,7 +93,7 @@ function CustomMessage({ item }: { item: CustomItem }) {
 
 function CompactionDivider({ item }: { item: CompactionItem }) {
   return (
-    <div className="compaction-divider">
+    <div className="compaction-divider" data-item-id={item.id}>
       <div className="compaction-line" />
       <details className="compaction-details">
         <summary>

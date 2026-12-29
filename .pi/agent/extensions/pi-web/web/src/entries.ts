@@ -338,12 +338,20 @@ export function messageToItems(message: unknown): ConversationItem[] {
  * Convert raw session entries (active branch from `SessionSnapshot.entries`,
  * docs/session-format.md) into render items. Unknown / metadata entries are
  * ignored; a `compaction` entry becomes a subtle divider.
+ *
+ * `startIndex` is the absolute active-branch index of `entries[0]` (used when
+ * converting a tail/page separately) so fallback ids for entries without ids
+ * stay globally unique.
  */
-export function entriesToItems(entries: unknown): ConversationItem[] {
+export function entriesToItems(entries: unknown, startIndex: number = 0): ConversationItem[] {
   const items: ConversationItem[] = [];
   if (!Array.isArray(entries)) return items;
   const toolIndex = new Map<string, number>();
-  let fallbackIndex = 0;
+  const baseIndex = typeof startIndex === "number" && Number.isFinite(startIndex) && startIndex > 0 ? Math.floor(startIndex) : 0;
+  // `fallbackIndex` is incremented before use, so the first entry at
+  // `startIndex = 0` gets `e1` (preserving existing behavior) and a page at
+  // `startIndex = 80` starts at `e81` without colliding with entries 0..79.
+  let fallbackIndex = baseIndex;
 
   for (const raw of entries) {
     fallbackIndex += 1;

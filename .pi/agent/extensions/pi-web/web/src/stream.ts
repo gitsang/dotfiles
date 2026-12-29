@@ -19,9 +19,11 @@ import {
 import { isRecord, truncate } from "./format.ts";
 import type {
   CompactionInfo,
+  ConversationItem,
   ConversationState,
   EventEnvelope,
   ModelRef,
+  SessionEntriesPage,
   SessionSnapshot,
   SessionSummary,
   StreamDraft,
@@ -42,6 +44,10 @@ function normalizeCompaction(value: unknown): CompactionInfo | null {
 /** Build reducer state from a fresh `snapshot` SSE frame (connect / reconnect). */
 export function conversationFromSnapshot(snapshot: SessionSnapshot): ConversationState {
   const entries = Array.isArray(snapshot.entries) ? snapshot.entries : [];
+  const entriesStart =
+    typeof snapshot.entriesStart === "number" && Number.isFinite(snapshot.entriesStart) && snapshot.entriesStart > 0
+      ? Math.floor(snapshot.entriesStart)
+      : 0;
   let streaming: StreamDraft | null = null;
   const rawStreaming = snapshot.streaming;
   if (rawStreaming && (typeof rawStreaming.messageTs === "number" || rawStreaming.text || rawStreaming.thinking)) {
@@ -67,10 +73,83 @@ export function conversationFromSnapshot(snapshot: SessionSnapshot): Conversatio
     thinkingLevel: snapshot.thinkingLevel ?? null,
     contextUsage: snapshot.contextUsage ?? null,
     models: Array.isArray(snapshot.models) ? snapshot.models : [],
-    items: entriesToItems(entries),
+    items: entriesToItems(entries, entriesStart),
     streaming,
-    usage: summarizeUsage(entries),
+    usage: snapshot.usage ?? summarizeUsage(entries),
+    hasMoreOlder: snapshot.entriesTruncated === true,
+    olderCursor: typeof snapshot.entriesBefore === "string" && snapshot.entriesBefore ? snapshot.entriesBefore : null,
+    entryCount:
+      typeof snapshot.entryCount === "number" && Number.isFinite(snapshot.entryCount)
+        ? snapshot.entryCount
+        : entries.length,
   };
+}
+
+/**
+ * Prepend older-page items before existing tail items. Duplicates are merged by
+ * id into the earlier (older) position; tail items that are not duplicated
+ * keep their object identity for React.memo.
+ */
+export function prependOlderItems(older: ConversationItem[], existing: ConversationItem[]): ConversationItem[] {
+  if (older.length === 0) return existing;
+
+  const olderIndexById = new Map<string, number>();
+  const mergedOlder: ConversationItem[] = [];
+  for (const item of older) {
+    const index = olderIndexById.get(item.id);
+    if (index === undefined) {
+      olderIndexById.set(item.id, mergedOlder.length);
+      mergedOlder.push(item);
+    } else {
+      mergedOlder[index] = mergeConversationItem(mergedOlder[index], item);
+    }
+  }
+
+  const existingById = new Map<string, ConversationItem>();
+  for (const item of existing) {
+    if (!existingById.has(item.id)) existingById.set(item.id, item);
+  }
+
+  const mergedIds = new Set(mergedOlder.map((item) => item.id));
+  const result: ConversationItem[] = mergedOlder.map((item) => {
+    const later = existingById.get(item.id);
+    return later ? mergeConversationItem(item, later) : item;
+  });
+  for (const item of existing) {
+    if (!mergedIds.has(item.id)) result.push(item);
+  }
+  return result;
+}
+
+/**
+ * Apply an older entries page: prepend its items (merging boundary duplicates)
+ * and advance the pagination metadata while preserving all other state fields.
+ */
+export function applyOlderPage(state: ConversationState, page: SessionEntriesPage): ConversationState {
+  if (!isRecord(page)) return state;
+  if (page.sessionId !== state.sessionId) return state;
+
+  const pageEntries = Array.isArray(page.entries) ? page.entries : [];
+  const startIndex =
+    typeof page.startIndex === "number" && Number.isFinite(page.startIndex) && page.startIndex > 0
+      ? Math.floor(page.startIndex)
+      : 0;
+  const olderItems = pageEntries.length > 0 ? entriesToItems(pageEntries, startIndex) : [];
+  const items = olderItems.length > 0 ? prependOlderItems(olderItems, state.items) : state.items;
+  const hasMoreOlder = page.hasMore === true;
+  const olderCursor = hasMoreOlder ? (typeof page.before === "string" && page.before ? page.before : null) : null;
+  const entryCount =
+    typeof page.entryCount === "number" && Number.isFinite(page.entryCount) ? page.entryCount : state.entryCount;
+
+  if (
+    items === state.items &&
+    hasMoreOlder === state.hasMoreOlder &&
+    olderCursor === state.olderCursor &&
+    entryCount === state.entryCount
+  ) {
+    return state;
+  }
+  return { ...state, items, hasMoreOlder, olderCursor, entryCount };
 }
 
 /** Combined streaming text/thinking for a draft (base from snapshot + deltas). */

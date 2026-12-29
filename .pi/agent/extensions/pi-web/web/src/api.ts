@@ -14,6 +14,7 @@ import type {
   EventEnvelope,
   ModelRef,
   PromptImage,
+  SessionEntriesPage,
   SessionSnapshot,
   SessionSummary,
   ThinkingLevel,
@@ -55,6 +56,7 @@ const ERROR_HINTS: Record<string, string> = {
   spawn_failed: "Could not wake the session (spawn failed)",
   compact_failed: "Compaction failed",
   session_mismatch: "Session changed on the pi side — refresh",
+  cursor_stale: "Conversation history changed on the server — retry to refresh",
 };
 
 export function describeError(error: unknown, prefix?: string): string {
@@ -164,6 +166,19 @@ export async function listSessions(): Promise<SessionSummary[]> {
 
 export function getSession(id: string): Promise<{ session: SessionSummary; snapshot: SessionSnapshot }> {
   return request(`/api/sessions/${encodeURIComponent(id)}`);
+}
+
+/** `GET /api/sessions/:id/entries?before=<cursor>&limit=<n>` -> older entries page. */
+export function getSessionEntries(
+  sessionId: string,
+  options: { before?: string | null; limit?: number } = {},
+): Promise<SessionEntriesPage> {
+  const params = new URLSearchParams();
+  if (options.before) params.set("before", options.before);
+  if (options.limit !== undefined && Number.isFinite(options.limit)) params.set("limit", String(options.limit));
+  const query = params.toString();
+  const path = `/api/sessions/${encodeURIComponent(sessionId)}/entries${query ? `?${query}` : ""}`;
+  return request<SessionEntriesPage>(path);
 }
 
 export async function createSession(cwd?: string): Promise<{ id: string }> {

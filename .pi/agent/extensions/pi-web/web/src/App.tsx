@@ -12,6 +12,7 @@ import type {
 } from "./types.ts";
 import {
   applyEvent,
+  applyOlderPage,
   applySessionSummary,
   conversationFromSnapshot,
   setConversationModels,
@@ -60,6 +61,8 @@ export default function App() {
   // --- live conversation --------------------------------------------------
   const [conv, setConv] = useState<ConversationState | null>(null);
   const [conn, setConn] = useState<ConnectionState>("idle");
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
 
   // --- toasts -------------------------------------------------------------
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -75,6 +78,9 @@ export default function App() {
   const recentSelectionRef = useRef<{ id: string; at: number } | null>(null);
   const prewarmedRef = useRef<string | null>(null);
   const eventSeqRef = useRef(0);
+  const olderTokenRef = useRef(0);
+  const olderLoadingRef = useRef(false);
+  const olderStaleRef = useRef(false);
 
   const selectedSummary = selectedId ? (sessions.find((session) => session.id === selectedId) ?? null) : null;
   const convSource = conv && conv.sessionId === selectedId ? conv.source : null;
@@ -93,6 +99,19 @@ export default function App() {
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
   }, []);
+
+  // Invalidate any in-flight older-page request and clear its UI state.
+  const invalidateOlderPage = useCallback(() => {
+    olderTokenRef.current += 1;
+    olderLoadingRef.current = false;
+    olderStaleRef.current = false;
+    setOlderLoading(false);
+    setOlderError(null);
+  }, []);
+
+  useEffect(() => {
+    invalidateOlderPage();
+  }, [selectedId, invalidateOlderPage]);
 
   // --- auth boot ----------------------------------------------------------
   useEffect(() => {
@@ -122,9 +141,10 @@ export default function App() {
       setConv(null);
       setConn("idle");
       setCommands([]);
+      invalidateOlderPage();
     });
     return () => api.setUnauthorizedHandler(null);
-  }, []);
+  }, [invalidateOlderPage]);
 
   // Persist the selected session id across reloads.
   useEffect(() => {
@@ -334,6 +354,9 @@ export default function App() {
         if (disposed) return;
         const snapshotId = typeof snapshot.id === "string" && snapshot.id ? snapshot.id : selectedId;
         if (snapshotId !== selectedId) return;
+        // A fresh snapshot replaces the conversation (and its pagination), so
+        // any older-page request from before it must not apply.
+        invalidateOlderPage();
         eventSeqRef.current =
           typeof snapshot.seq === "number" && Number.isFinite(snapshot.seq) ? snapshot.seq : eventSeqRef.current;
         setConv(conversationFromSnapshot(snapshot));
@@ -377,7 +400,79 @@ export default function App() {
       disposed = true;
       source.close();
     };
-  }, [phase, selectedId, refreshSessions, selectSession]);
+  }, [phase, selectedId, refreshSessions, selectSession, invalidateOlderPage]);
+
+  // --- older entries pagination -------------------------------------------
+  const handleLoadOlder = useCallback(async () => {
+    const id = selectedRef.current;
+    if (!id) return;
+    const current = convRef.current;
+    if (!current || current.sessionId !== id) return;
+    if (olderLoadingRef.current) return;
+    const refreshingStale = olderStaleRef.current;
+    if (!refreshingStale && (!current.hasMoreOlder || !current.olderCursor)) return;
+
+    const token = ++olderTokenRef.current;
+    olderLoadingRef.current = true;
+    setOlderLoading(true);
+    setOlderError(null);
+    const finish = () => {
+      if (olderTokenRef.current !== token) return;
+      olderLoadingRef.current = false;
+      setOlderLoading(false);
+    };
+
+    // A stale cursor no longer resolves (branch changed). Refresh the snapshot
+    // once on explicit retry instead of looping on the dead cursor.
+    if (refreshingStale) {
+      try {
+        const result = await api.getSession(id);
+        if (olderTokenRef.current !== token || selectedRef.current !== id) return;
+        const snapshot = result?.snapshot;
+        const prev = convRef.current;
+        if (
+          snapshot &&
+          prev &&
+          prev.sessionId === id &&
+          (typeof snapshot.id !== "string" || !snapshot.id || snapshot.id === id) &&
+          !(typeof snapshot.seq === "number" && Number.isFinite(snapshot.seq) && snapshot.seq < prev.seq)
+        ) {
+          olderStaleRef.current = false;
+          setConv(conversationFromSnapshot(snapshot));
+          setOlderError(null);
+        } else {
+          setOlderError("Conversation changed while refreshing — retry to reload older messages.");
+        }
+      } catch (error) {
+        if (olderTokenRef.current !== token || selectedRef.current !== id) return;
+        if (!(error instanceof ApiError && error.status === 401)) {
+          setOlderError(describeError(error, "Could not refresh this conversation"));
+        }
+      } finally {
+        finish();
+      }
+      return;
+    }
+
+    const cursor = current.olderCursor as string;
+    try {
+      const page = await api.getSessionEntries(id, { before: cursor });
+      if (olderTokenRef.current !== token || selectedRef.current !== id) return;
+      setConv((prev) =>
+        prev && prev.sessionId === id && prev.olderCursor === cursor ? applyOlderPage(prev, page) : prev,
+      );
+      setOlderError(null);
+    } catch (error) {
+      if (olderTokenRef.current !== token || selectedRef.current !== id) return;
+      if (error instanceof ApiError && error.status === 401) return;
+      if (error instanceof ApiError && error.code === "cursor_stale") {
+        olderStaleRef.current = true;
+      }
+      setOlderError(describeError(error, "Could not load older messages"));
+    } finally {
+      finish();
+    }
+  }, []);
 
   // --- actions -------------------------------------------------------------
   const handleAbort = useCallback(() => {
@@ -617,6 +712,10 @@ export default function App() {
           conn={conn}
           hasSessions={sessions.length > 0}
           onNewSession={() => setNewSessionOpen(true)}
+          hasMoreOlder={conv && conv.sessionId === selectedId ? conv.hasMoreOlder : false}
+          loadingOlder={olderLoading}
+          olderError={olderError}
+          onLoadOlder={handleLoadOlder}
         />
         {hasSelection && (
           <div className="composer-dock">
