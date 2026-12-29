@@ -1,15 +1,15 @@
 /**
- * pi-auto-title — automatic session titles for pi.
+ * pi-title — automatic session titles for pi.
  *
  * - Generates a short title as soon as the first user input is submitted (default on).
  * - Regenerates the title after compaction, from the compaction summary (default on).
  * - Optionally refreshes the title every N user inputs (default off).
- * - Manual regeneration / control via the `/auto-title` command.
+ * - Manual control via the single `/pi-title` command.
  * - Titles are shown in the TUI via pi.setSessionName() (session selector + header).
  *
  * Config files (JSON, project overrides global):
  *   <ext-dir>/config.json            (global, lives next to this extension)
- *   <cwd>/.pi/pi-auto-title.json        (project, trusted only)
+ *   <cwd>/.pi/pi-title.json          (project, trusted only)
  *   See config.example.json for a filled-in template.
  *
  * Config schema (all optional):
@@ -25,11 +25,12 @@
  * }
  *
  * Command:
- *   /auto-title            regenerate now
- *   /auto-title regen      (same)
- *   /auto-title off        disable auto-generation for this session
- *   /auto-title on         re-enable auto-generation
- *   /auto-title status     show current config + state
+ *   /pi-title              show current title, auto flag + config
+ *   /pi-title auto         same as status for the auto flag
+ *   /pi-title auto on      re-enable auto-generation for this session
+ *   /pi-title auto off     disable auto-generation for this session
+ *   /pi-title gen          regenerate the title now
+ *   /pi-title set "..."    set the session title directly (disables auto here)
  */
 
 import { complete } from "@earendil-works/pi-ai/compat";
@@ -46,7 +47,7 @@ import { fileURLToPath } from "node:url";
 
 /** Directory this extension lives in — config is read next to it. */
 const EXT_DIR = dirname(fileURLToPath(import.meta.url));
-const STATUS_KEY = "pi-auto-title";
+const STATUS_KEY = "pi-title";
 const SPINNER_FRAMES = ["⠦", "⠧", "⠇", "⠏", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠤"];
 
 type Language = "auto" | "zh" | "en";
@@ -109,7 +110,7 @@ function loadConfig(ctx: ExtensionContext): AutoTitleConfig {
 
 	let merged: AutoTitleConfig = tryRead(join(EXT_DIR, "config.json")) ?? {};
 	if (ctx.isProjectTrusted()) {
-		const project = tryRead(join(ctx.cwd, CONFIG_DIR_NAME, "pi-auto-title.json"));
+		const project = tryRead(join(ctx.cwd, CONFIG_DIR_NAME, "pi-title.json"));
 		if (project) merged = { ...merged, ...project };
 	}
 	return merged;
@@ -341,9 +342,9 @@ export default function (pi: ExtensionAPI) {
 			if (idx > 0) {
 				const m = ctx.modelRegistry.find(cfg.model.slice(0, idx), cfg.model.slice(idx + 1));
 				if (m) return m;
-				notify(ctx, `pi-auto-title: configured model "${cfg.model}" not found, falling back to current model`, "warning");
+				notify(ctx, `pi-title: configured model "${cfg.model}" not found, falling back to current model`, "warning");
 			} else {
-				notify(ctx, `pi-auto-title: invalid model "${cfg.model}", expected "provider/modelId"`, "warning");
+				notify(ctx, `pi-title: invalid model "${cfg.model}", expected "provider/modelId"`, "warning");
 			}
 		}
 		return ctx.model;
@@ -359,18 +360,18 @@ export default function (pi: ExtensionAPI) {
 		const cfg = state.config;
 		const model = resolveModel(ctx, cfg);
 		if (!model) {
-			if (isCurrent()) notify(ctx, "pi-auto-title: no model available", "warning");
+			if (isCurrent()) notify(ctx, "pi-title: no model available", "warning");
 			return;
 		}
 
 		const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
 		if (!isCurrent()) return;
 		if (!auth.ok) {
-			notify(ctx, `pi-auto-title: auth failed: ${auth.error}`, "warning");
+			notify(ctx, `pi-title: auth failed: ${auth.error}`, "warning");
 			return;
 		}
 		if (!auth.apiKey) {
-			notify(ctx, `pi-auto-title: no api key for ${model.provider}/${model.id}`, "warning");
+			notify(ctx, `pi-title: no api key for ${model.provider}/${model.id}`, "warning");
 			return;
 		}
 
@@ -419,14 +420,14 @@ export default function (pi: ExtensionAPI) {
 		);
 
 		if (!title) {
-			if (isCurrent()) notify(ctx, "pi-auto-title: model returned an empty title", "warning");
+			if (isCurrent()) notify(ctx, "pi-title: model returned an empty title", "warning");
 			return;
 		}
 
 		if (!isCurrent()) return;
 		pi.setSessionName(title);
 		if (cfg.setTerminalTitle && ctx.hasUI) ctx.ui.setTitle(`pi - ${title}`);
-		notify(ctx, `pi-auto-title (${source}): ${title}`, "info");
+		notify(ctx, `pi-title (${source}): ${title}`, "info");
 	};
 
 	const runGenerate = async (ctx: ExtensionContext, source: GenSource, text: string) => {
@@ -439,7 +440,7 @@ export default function (pi: ExtensionAPI) {
 			await generate(ctx, source, text, epoch);
 		} catch (err) {
 			if (epoch === state.generationEpoch) {
-				notify(ctx, `pi-auto-title: ${err instanceof Error ? err.message : String(err)}`, "error");
+				notify(ctx, `pi-title: ${err instanceof Error ? err.message : String(err)}`, "error");
 			}
 		} finally {
 			if (epoch === state.generationEpoch) {
@@ -501,30 +502,22 @@ export default function (pi: ExtensionAPI) {
 		void runGenerate(ctx, "compact", text);
 	});
 
-	// The extension lives in pi-auto-title/ and the status key is "pi-auto-title",
-	// but the command was historically registered as "/auto-title". Register both
-	// names so both `/pi-auto-title` and `/auto-title` work.
-	const autoTitleHandler: Parameters<ExtensionAPI["registerCommand"]>[1]["handler"] = async (args, ctx) => {
-		const sub = (args.trim().split(/\s+/)[0] ?? "").toLowerCase();
+	const USAGE_WARNING = 'pi-title: usage: /pi-title [auto [on|off] | gen | set "title"]';
 
-		if (sub === "off") {
-			state.enabled = false;
-			notify(ctx, "pi-auto-title: disabled for this session", "info");
-			return;
-		}
-		if (sub === "on") {
-			state.enabled = true;
-			notify(ctx, "pi-auto-title: enabled", "info");
-			return;
-		}
-		if (sub === "status" || sub === "config") {
+	const piTitleHandler: Parameters<ExtensionAPI["registerCommand"]>[1]["handler"] = async (args, ctx) => {
+		const trimmed = (args ?? "").trim();
+		const match = /^(\S+)([\s\S]*)$/.exec(trimmed);
+		const sub = (match?.[1] ?? "").toLowerCase();
+		const rest = (match?.[2] ?? "").trim();
+
+		const showStatus = () => {
 			reloadConfig(ctx);
 			const c = state.config;
 			notify(
 				ctx,
 				[
-					`session enabled: ${state.enabled}`,
 					`current title: ${pi.getSessionName() ?? "(none)"}`,
+					`session enabled: ${state.enabled}`,
 					`user inputs this session: ${state.roundCount}`,
 					`model: ${c.model ?? "(current model)"}`,
 					`onFirstTurn: ${c.onFirstTurn}`,
@@ -534,28 +527,79 @@ export default function (pi: ExtensionAPI) {
 					`language: ${c.language}`,
 					`setTerminalTitle: ${c.setTerminalTitle}`,
 					`includeAssistantOutput: ${c.includeAssistantOutput}`,
-				].join("\n"),
+				]
+					.join("\n"),
+				"info",
+			);
+		};
+
+		// bare -> status
+		if (!trimmed) {
+			showStatus();
+			return;
+		}
+
+		if (sub === "auto") {
+			const flag = (rest.split(/\s+/)[0] ?? "").toLowerCase();
+			if (!flag) {
+				showStatus();
+				return;
+			}
+			if (flag === "on") {
+				state.enabled = true;
+				notify(ctx, "pi-title: auto enabled for this session", "info");
+				return;
+			}
+			if (flag === "off") {
+				state.enabled = false;
+				notify(ctx, "pi-title: auto disabled for this session", "info");
+				return;
+			}
+			notify(ctx, USAGE_WARNING, "warning");
+			return;
+		}
+
+		if (sub === "gen") {
+			reloadConfig(ctx);
+			const text = buildConversationText(ctx, state.config.includeAssistantOutput);
+			if (!text.trim()) {
+				notify(ctx, "pi-title: no conversation to title yet", "warning");
+				return;
+			}
+			await runGenerate(ctx, "manual", text);
+			return;
+		}
+
+		if (sub === "set") {
+			let title = rest.trim();
+			const first = title[0];
+			if (title.length >= 2 && (first === '"' || first === "'") && title[title.length - 1] === first) {
+				title = title.slice(1, -1).trim();
+			}
+			if (!title) {
+				notify(ctx, 'pi-title: usage: /pi-title set "my title"', "warning");
+				return;
+			}
+			try {
+				pi.setSessionName(title);
+			} catch (err) {
+				notify(ctx, `pi-title: failed to set title: ${err instanceof Error ? err.message : String(err)}`, "error");
+				return;
+			}
+			state.enabled = false;
+			notify(
+				ctx,
+				`pi-title: title set to "${title}" (auto disabled for this session; /pi-title auto on to re-enable)`,
 				"info",
 			);
 			return;
 		}
 
-		// default / "regen" / "gen" / "now" -> regenerate immediately
-		reloadConfig(ctx);
-		const text = buildConversationText(ctx, state.config.includeAssistantOutput);
-		if (!text.trim()) {
-			notify(ctx, "pi-auto-title: no conversation to title yet", "warning");
-			return;
-		}
-		await runGenerate(ctx, "manual", text);
+		notify(ctx, USAGE_WARNING, "warning");
 	};
 
-	pi.registerCommand("pi-auto-title", {
-		description: "Auto session titles: [regen|on|off|status] (alias: /auto-title)",
-		handler: autoTitleHandler,
-	});
-	pi.registerCommand("auto-title", {
-		description: "Auto session titles: [regen|on|off|status] (alias: /pi-auto-title)",
-		handler: autoTitleHandler,
+	pi.registerCommand("pi-title", {
+		description: 'Auto session titles: [auto [on|off] | gen | set "title"]',
+		handler: piTitleHandler,
 	});
 }

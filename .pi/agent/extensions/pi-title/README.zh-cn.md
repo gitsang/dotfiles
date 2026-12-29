@@ -1,4 +1,4 @@
-# pi-auto-title
+# pi-title
 
 自动为 pi 会话生成简短标题。
 
@@ -10,13 +10,17 @@
 
 ## 使用
 
-- `/pi-auto-title` 或 `/auto-title`（互为别名）— 立即生成/刷新标题。
-- `/pi-auto-title`/`/auto-title` `on` / `off` — 启用/禁用本次会话自动标题。
-- `/pi-auto-title`/`/auto-title` `status` — 查看当前配置与状态。
+只有一个命令：`/pi-title`。
+
+- `/pi-title` — 查看当前标题、自动生成开关与配置快照。
+- `/pi-title auto` — 查看 auto 开关状态（同状态输出）。
+- `/pi-title auto on` / `/pi-title auto off` — 启用/禁用本次会话自动标题。
+- `/pi-title gen` — 立即生成/刷新标题。
+- `/pi-title set "我的标题"` — 直接设置会话标题（同时会禁用本次会话的自动生成，避免后续轮次或压缩覆盖手动标题；用 `/pi-title auto on` 重新启用）。
 
 ## 配置
 
-读取本扩展目录下的 `config.json`；项目级覆盖：`<cwd>/.pi/pi-auto-title.json`（仅受信任项目）。所有字段见 `config.example.json`（`model`、`onFirstTurn`、`onCompact`、`refreshEveryTurns`、`maxTitleLength`、`language`、`setTerminalTitle`、`includeAssistantOutput`）。
+读取本扩展目录下的 `config.json`；项目级覆盖：`<cwd>/.pi/pi-title.json`（仅受信任项目）。所有字段见 `config.example.json`（`model`、`onFirstTurn`、`onCompact`、`refreshEveryTurns`、`maxTitleLength`、`language`、`setTerminalTitle`、`includeAssistantOutput`）。
 
 `maxTitleLength` 按终端显示列数计算：CJK/全角/宽字符计 2 列，组合标记计 0 列，普通字符计 1 列。
 

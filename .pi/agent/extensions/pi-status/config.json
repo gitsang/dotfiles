@@ -94,7 +94,7 @@
       },
       "autoTitle": {
         "source": "ext-status",
-        "key": "pi-auto-title",
+        "key": "pi-title",
         "color": "yellow",
         "priority": 110
       },

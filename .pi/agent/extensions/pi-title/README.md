@@ -1,4 +1,4 @@
-# pi-auto-title
+# pi-title
 
 Automatically generates short session titles for pi.
 
@@ -10,13 +10,17 @@ Automatically generates short session titles for pi.
 
 ## Usage
 
-- `/pi-auto-title` or `/auto-title` (aliases) — generate/refresh the title now.
-- `/pi-auto-title`/`/auto-title` `on` / `off` — enable/disable for the current session.
-- `/pi-auto-title`/`/auto-title` `status` — show current config and state.
+One command: `/pi-title`.
+
+- `/pi-title` — show the current title, auto on/off, and the config snapshot.
+- `/pi-title auto` — same as status for the auto flag.
+- `/pi-title auto on` / `/pi-title auto off` — enable/disable auto-generation for the current session.
+- `/pi-title gen` — regenerate the title now.
+- `/pi-title set "my title"` — set the session title directly (also disables auto-generation for this session so later turns/compaction don't overwrite it; `/pi-title auto on` to re-enable).
 
 ## Configuration
 
-Reads `config.json` next to this extension; project override: `<cwd>/.pi/pi-auto-title.json` (trusted projects only). See `config.example.json` for all fields (`model`, `onFirstTurn`, `onCompact`, `refreshEveryTurns`, `maxTitleLength`, `language`, `setTerminalTitle`, `includeAssistantOutput`).
+Reads `config.json` next to this extension; project override: `<cwd>/.pi/pi-title.json` (trusted projects only). See `config.example.json` for all fields (`model`, `onFirstTurn`, `onCompact`, `refreshEveryTurns`, `maxTitleLength`, `language`, `setTerminalTitle`, `includeAssistantOutput`).
 
 `maxTitleLength` is measured in terminal display columns: CJK/wide/fullwidth glyphs count as 2, combining marks count as 0, and regular characters count as 1.
 

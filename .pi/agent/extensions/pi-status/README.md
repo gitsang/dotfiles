@@ -49,7 +49,7 @@ Deprecated: the kernel no longer reads it. `footer.branch` and `ext-status` now 
 
 Surfaces no longer borrow pi's `FooterDataProvider` (only the extension that calls `ctx.ui.setFooter()` ever gets one). Two things live in the render kernel instead:
 
-- **Extension statuses** — `setExternalStatus(key, text | undefined)` publishes a status, `getExternalStatuses()` returns the live `Map`, `clearExternalStatuses()` drops them all. Extensions that used to call `ctx.ui.setStatus(key, text)` (`pi-orchestrate`, `pi-service-tier`, `pi-auto-title`, `pi-metrics`) call `setExternalStatus` instead; `ext-status` modules read this map, so every surface (footer shell, sidebar card) sees the same values from one write.
+- **Extension statuses** — `setExternalStatus(key, text | undefined)` publishes a status, `getExternalStatuses()` returns the live `Map`, `clearExternalStatuses()` drops them all. Extensions that used to call `ctx.ui.setStatus(key, text)` (`pi-orchestrate`, `pi-service-tier`, `pi-title`, `pi-metrics`) call `setExternalStatus` instead; `ext-status` modules read this map, so every surface (footer shell, sidebar card) sees the same values from one write.
 - **Git branch** — `readGitBranch(cwd)` walks up to the git dir, parses `HEAD` (`ref: refs/heads/<name>`, else the short sha for a detached HEAD), caches per cwd for 1 s, and watches the git dir so an external `git switch` fires `notifyRenderInvalidation()`. `resetGitBranchCache()` forgets the cache (tests / cwd changes). `footer.branch` reads it.
 
 Both are stored in the same `globalThis` kernel slot as the render state ("Shared kernel state" below), so any extension that imports `render.ts` shares them.

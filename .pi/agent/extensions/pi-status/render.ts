@@ -658,7 +658,7 @@ function renderClock(): number {
 
 // ─── extension statuses (ext-status modules) ─────────────────────────────────
 // The one place extensions publish footer statuses: pi-orchestrate, pi-service-tier,
-// pi-auto-title and pi-metrics call setExternalStatus(key, text) instead of
+// pi-title and pi-metrics call setExternalStatus(key, text) instead of
 // ctx.ui.setStatus(), and every surface that renders lines (footer shell, sidebar
 // cards) reads them from this kernel — one write, one read, no second copy to drift.
 
