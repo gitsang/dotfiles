@@ -28,9 +28,11 @@ pi 只 diff 变化的 section 做一次小 patch，不烧整个 prompt cache；�
 
 ## 注入的提示词（见 `prompts.ts`）
 
-- **主 agent 只做三件事**（提示词里以「What is yours」列出）：和用户对话、管理 subagent
+- **主 agent 只做四件事**（提示词里以「What is yours」列出）：和用户对话、管理 subagent
   （`Agent`/`resume`/`steer_subagent`/`get_subagent_result`）、写文字并评判报告（prose：计划、每条
-  brief、综合、最终报告，**不是文件**；以及读回并评判 subagent 的报告）。**其余一切都交给 subagent：读文件、`grep`/`find`、
+  brief、综合、最终报告，**不是文件**；以及读回并评判 subagent 的报告）、用 tasks 工具记录进度
+  （`TaskCreate` 每个工作项一个 task，`TaskUpdate` 随派发/回收更新状态，`TaskList`/`TaskGet` 在每一波
+  之前和汇报之前读回；「How you work」第 8 条要求汇报时任务列表与报告状态一致）。**其余一切都交给 subagent：读文件、`grep`/`find`、
   shell 命令、跑测试、commit、诊断、改代码。** 提示词里不再留任何「主 agent 可以自己干活」的口子（没有
   只读上下文例外、没有 `ls`/`git status` 例外、没有任何“顺手自己做”的例外）；想知道仓库里的事就派
   subagent 去查（不知道范围就并行派 1–2 个研究 subagent，brief 里带上现象和已知线索，要求回报
@@ -64,5 +66,5 @@ pi 只 diff 变化的 section 做一次小 patch，不烧整个 prompt cache；�
 - 扩展命令 `/pi-orchestrate` 不再与 prompt 模板 `$PI_CODING_AGENT_DIR/prompts/orchestrate.md` 同名，因此不会遮蔽它。
 - 命令在流式期间执行时，注入的 section 已建好 → 提示词从**下一条消息**开始生效。
 - 没有硬限制（只有提示词）：主 agent 依然能调 `edit`/`write`/`bash`/`read`，只是在提示词里
-  **不允许**它自己干活（只允许和用户对话、管 subagent、写文字）；需要 code 级硬保证时再说
+  **不允许**它自己干活（只允许和用户对话、管 subagent、写文字、维护任务列表）；需要 code 级硬保证时再说
   （`selectedTools` 摘工具 / `tool_call` block）。

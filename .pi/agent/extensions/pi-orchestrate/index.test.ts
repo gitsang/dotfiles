@@ -130,6 +130,17 @@ test("config mode: off is the default and injects nothing", async () => {
 	assert.match(await h.status(), /^orchestrate: off \(from config\)/);
 });
 
+test("the injected section requires the dispatcher to track progress with tasks", async () => {
+	const h = await harness({ config: { mode: "on" } });
+	const section = h.beforeAgentStart().sections.orchestrate;
+	assert.match(section, /## What is yours/);
+	assert.match(section, /TaskCreate/);
+	assert.match(section, /TaskUpdate/);
+	assert.match(section, /TaskList/);
+	assert.match(section, /TaskGet/);
+	assert.match(section, /keep the task list showing that same state/);
+});
+
 test("shipped config.json keeps mode off", () => {
 	const raw = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));
 	assert.equal(raw.mode, "off");

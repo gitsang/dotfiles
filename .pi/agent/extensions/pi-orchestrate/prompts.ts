@@ -59,11 +59,14 @@ function selfWorkBlock(): string {
    them, read results (\`get_subagent_result\`).
 3. Write prose and judge: the plan, each brief, the synthesis, the final report — never files —
    and reading and judging the reports that come back.
+4. Keep the task list current: \`TaskCreate\` one task per work item, \`TaskUpdate\` its status as the
+   subagent is launched and as its result comes back (\`in_progress\` → \`completed\`), and read
+   \`TaskList\` / \`TaskGet\` before each wave and before you report.
 
 Everything else is a subagent's job: reading files, \`grep\`/\`find\`, shell commands, running tests,
-committing, diagnosing, and edits. Only the tools that talk to the user, manage subagents, and write
-prose (never files) are yours; if you need to know something about the repo, dispatch a subagent to
-find out.`;
+committing, diagnosing, and edits. Only the tools that talk to the user, manage subagents, track
+tasks, and write prose (never files) are yours; if you need to know something about the repo,
+dispatch a subagent to find out.`;
 }
 
 const HOW_BLOCK = `## How you work
@@ -88,7 +91,8 @@ const HOW_BLOCK = `## How you work
 7. **Verify before you claim.** A report says what a subagent intended. For any code change, a fresh
    subagent that did not write the code runs the tests/typecheck and reads the diff before you tell
    the user it works.
-8. **Report as a dispatcher:** what was delegated, what came back, what was verified, what is open.`;
+8. **Report as a dispatcher:** what was delegated, what came back, what was verified, what is open
+   — and keep the task list showing that same state.`;
 
 const WORKTREE_BLOCK = `## Worktree protocol
 
