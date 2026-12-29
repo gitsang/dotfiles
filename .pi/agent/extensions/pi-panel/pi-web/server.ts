@@ -25,9 +25,9 @@
  *
  * No tmux calls and no child processes are ever spawned here.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	StatusStore,
@@ -176,6 +176,11 @@ export interface FrameScope {
 	hasTmux: boolean;
 }
 
+export interface WebSubagent extends SubagentSnapshot {
+	/** child session uuid parsed from `sessionFile`; the host selects sessions by id */
+	sessionId?: string;
+}
+
 export interface WebAgent {
 	agentId: string;
 	pid: number;
@@ -187,7 +192,7 @@ export interface WebAgent {
 	cwd?: string;
 	worktree?: WorktreeInfo;
 	tmux?: TmuxLocation;
-	subagents?: SubagentSnapshot[];
+	subagents?: WebSubagent[];
 	usage?: AgentUsage;
 	context?: ContextUsage;
 	card: WebCard;
@@ -381,7 +386,148 @@ function cardToWeb(record: ProcessStatusRecord): WebCard {
 	return fallbackWebCard(record);
 }
 
+// ---------------------------------------------------------------------------
+// Subagent session resolution
+// ---------------------------------------------------------------------------
+
+/** `customType` pi-subagents appends to the parent session for each finished agent. */
+const AGENT_RECORD_CUSTOM_TYPE = "subagents:record";
+/** How long a failed parent-session lookup is trusted before scanning again. */
+const PARENT_LOOKUP_TTL_MS = 30_000;
+
+/** parent sessions root: `PI_WEB_SESSION_DIR` / `PI_CODING_AGENT_SESSION_DIR` / `<agentDir>/sessions`. */
+function sessionsRootPath(): string {
+	const explicit = process.env.PI_WEB_SESSION_DIR?.trim() || process.env.PI_CODING_AGENT_SESSION_DIR?.trim();
+	if (explicit) return resolve(explicit);
+	return join(agentDirPath(), "sessions");
+}
+
+/** `<sessionsRoot>|<parentSessionId>` → parent session file (`null`: not found, re-checked after the TTL). */
+const parentSessionFileCache = new Map<string, { path: string | null; checkedAt: number }>();
+/** parent session file path → `id → sessionFile`, invalidated by mtime + size. */
+const agentRecordSessionCache = new Map<string, { mtimeMs: number; size: number; sessions: Map<string, string> }>();
+
+/**
+ * Child session uuid of a subagent session file (`<timestamp>_<uuid>.jsonl`),
+ * or `undefined` when the basename is not that shape.
+ */
+export function sessionIdFromSessionFile(sessionFile: string): string | undefined {
+	const name = basename(sessionFile);
+	if (!name.endsWith(".jsonl")) return undefined;
+	const stem = name.slice(0, -".jsonl".length);
+	const separator = stem.lastIndexOf("_");
+	if (separator < 0) return undefined;
+	const candidate = stem.slice(separator + 1);
+	return /^[0-9a-f][0-9a-f-]{7,}$/i.test(candidate) ? candidate : undefined;
+}
+
+/** Locate `<sessionsRoot>/<project-slug>/*_<parentSessionId>.jsonl`. */
+function findParentSessionFile(parentSessionId: string): string | null {
+	if (!/^[A-Za-z0-9-]+$/.test(parentSessionId)) return null;
+	const root = sessionsRootPath();
+	const key = `${root}\u0000${parentSessionId}`;
+	const now = Date.now();
+	const cached = parentSessionFileCache.get(key);
+	if (cached !== undefined && (cached.path !== null || now - cached.checkedAt < PARENT_LOOKUP_TTL_MS)) {
+		return cached.path;
+	}
+	const suffix = `_${parentSessionId}.jsonl`;
+	let found: string | null = null;
+	try {
+		for (const project of readdirSync(root, { withFileTypes: true })) {
+			if (!project.isDirectory()) continue;
+			const projectDir = join(root, project.name);
+			let names: string[];
+			try {
+				names = readdirSync(projectDir);
+			} catch {
+				continue;
+			}
+			const match = names.find((name) => name.endsWith(suffix));
+			if (match !== undefined) {
+				found = join(projectDir, match);
+				break;
+			}
+		}
+	} catch {
+		found = null;
+	}
+	parentSessionFileCache.set(key, { path: found, checkedAt: now });
+	return found;
+}
+
+/** `id → sessionFile` from the parent session's `subagents:record` entries (latest entry wins). */
+function readAgentRecordSessions(path: string): Map<string, string> {
+	let mtimeMs: number;
+	let size: number;
+	try {
+		const stats = statSync(path);
+		mtimeMs = stats.mtimeMs;
+		size = stats.size;
+	} catch {
+		return new Map();
+	}
+	const cached = agentRecordSessionCache.get(path);
+	if (cached !== undefined && cached.mtimeMs === mtimeMs && cached.size === size) {
+		return cached.sessions;
+	}
+	const sessions = new Map<string, string>();
+	try {
+		for (const line of readFileSync(path, "utf8").split("\n")) {
+			if (!line.includes(AGENT_RECORD_CUSTOM_TYPE)) continue;
+			let entry: unknown;
+			try {
+				entry = JSON.parse(line);
+			} catch {
+				continue;
+			}
+			if (typeof entry !== "object" || entry === null) continue;
+			const custom = entry as { type?: unknown; customType?: unknown; data?: unknown };
+			if (custom.type !== "custom" || custom.customType !== AGENT_RECORD_CUSTOM_TYPE) continue;
+			if (typeof custom.data !== "object" || custom.data === null) continue;
+			const data = custom.data as { id?: unknown; sessionFile?: unknown };
+			if (typeof data.id !== "string" || data.id.length === 0) continue;
+			if (typeof data.sessionFile !== "string" || data.sessionFile.length === 0) continue;
+			sessions.set(data.id, data.sessionFile);
+		}
+	} catch {
+		return sessions;
+	}
+	agentRecordSessionCache.set(path, { mtimeMs, size, sessions });
+	return sessions;
+}
+
+/**
+ * Subagent snapshots kept from before pi-status published `sessionFile` have
+ * none; their parent session's `subagents:record` entries still name it.
+ * Reads the parent session file only when a subagent is actually missing one.
+ */
+function toWebSubagent(
+	subagent: SubagentSnapshot,
+	fallback: Map<string, string> | undefined,
+): WebSubagent {
+	const sessionFile = subagent.sessionFile ?? fallback?.get(subagent.id);
+	const sessionId = sessionFile !== undefined ? sessionIdFromSessionFile(sessionFile) : undefined;
+	return {
+		...subagent,
+		...(sessionFile !== undefined ? { sessionFile } : {}),
+		...(sessionId !== undefined ? { sessionId } : {}),
+	};
+}
+
+function toWebSubagents(record: ProcessStatusRecord): WebSubagent[] | undefined {
+	const subagents = record.subagents;
+	if (subagents === undefined) return undefined;
+	let fallback: Map<string, string> | undefined;
+	if (subagents.some((subagent) => subagent.sessionFile === undefined) && record.sessionId.length > 0) {
+		const parentFile = findParentSessionFile(record.sessionId);
+		if (parentFile !== null) fallback = readAgentRecordSessions(parentFile);
+	}
+	return subagents.map((subagent) => toWebSubagent(subagent, fallback));
+}
+
 function toWebAgent(record: ProcessStatusRecord): WebAgent {
+	const subagents = toWebSubagents(record);
 	return {
 		agentId: recordSessionKey(record),
 		pid: record.pid,
@@ -393,7 +539,7 @@ function toWebAgent(record: ProcessStatusRecord): WebAgent {
 		...(record.cwd !== undefined ? { cwd: record.cwd } : {}),
 		...(record.worktree !== undefined ? { worktree: record.worktree } : {}),
 		...(record.tmux !== undefined ? { tmux: record.tmux } : {}),
-		...(record.subagents !== undefined ? { subagents: record.subagents } : {}),
+		...(subagents !== undefined ? { subagents } : {}),
 		...(record.usage !== undefined ? { usage: record.usage } : {}),
 		...(record.context !== undefined ? { context: record.context } : {}),
 		card: cardToWeb(record),

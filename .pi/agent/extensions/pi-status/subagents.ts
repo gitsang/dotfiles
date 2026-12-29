@@ -99,6 +99,7 @@ export function toSubagentSnapshot(info: unknown): SubagentSnapshot | null {
 		durationMs,
 		...(tokens !== undefined ? { tokens } : {}),
 		...(isNonEmptyString(raw.error) ? { error: raw.error } : {}),
+		...(isNonEmptyString(raw.sessionFile) ? { sessionFile: raw.sessionFile } : {}),
 	};
 }
 

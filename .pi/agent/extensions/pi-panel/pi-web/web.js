@@ -36,8 +36,11 @@ const CSS = `
   border-top: 1px solid var(--border, #222b36);
   display: flex;
   flex-direction: column;
+  /* The host's sidebar.left slot is a full-height flex column; fill it and let
+     .pi-panel-agents scroll instead of capping the section at half the viewport. */
+  flex: 1 1 auto;
   min-height: 0;
-  max-height: 50vh;
+  max-height: none;
   background: var(--bg-elev, #10151b);
   color: var(--text, #e7ecf2);
   font-family: var(--sans, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
@@ -595,6 +598,16 @@ function branchIcon() {
 		]
 	});
 }
+function orchestrateIcon() {
+	return /* @__PURE__ */ jsxs("svg", {
+		...SVG_PROPS,
+		children: [/* @__PURE__ */ jsx("circle", {
+			cx: "8",
+			cy: "8",
+			r: "2.1"
+		}), /* @__PURE__ */ jsx("path", { d: "M8 2.3v1.5M8 12.2v1.5M2.3 8h1.5M12.2 8h1.5M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1" })]
+	});
+}
 function fitItemProps(item) {
 	return {
 		"data-fit-item": "1",
@@ -678,8 +691,8 @@ function renderBadge(item, key, placement = "header") {
 	const classes = ["pi-panel-chip"];
 	if (item.source === "model.id") classes.push("model");
 	else if (item.source === "ext-status") classes.push("ext");
-	let text = item.text;
-	if (item.source === "thinking") text = `thinking ${item.text}`;
+	const text = item.text;
+	const icon = item.source === "ext-status" && item.extKey === "orchestrate" ? orchestrateIcon() : null;
 	const fitProps = placement === "header" ? {
 		"data-fit-badge": "1",
 		"data-priority": item.priority
@@ -687,12 +700,16 @@ function renderBadge(item, key, placement = "header") {
 		"data-fit-item": "1",
 		"data-priority": item.priority
 	};
-	return /* @__PURE__ */ jsx("span", {
+	return /* @__PURE__ */ jsxs("span", {
 		className: classes.join(" "),
 		style: { color },
 		title: itemTitle(item),
 		...fitProps,
-		children: text
+		children: [icon !== null ? /* @__PURE__ */ jsx("span", {
+			className: "pi-panel-chip-icon",
+			"aria-label": "orchestrate",
+			children: icon
+		}) : null, text]
 	}, key);
 }
 function cardView(agent) {
@@ -927,9 +944,10 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 					children: [shownSubagents.map((sub) => /* @__PURE__ */ jsxs("div", {
 						className: `pi-panel-sub-row status-${sub.status}`,
 						title: sub.description ?? sub.type ?? sub.id,
+						"data-subagent-session": sub.sessionId,
 						onClick: (event) => {
 							event.stopPropagation();
-							onOpen(agent.agentId);
+							onOpen(sub.sessionId ?? agent.agentId);
 						},
 						children: [
 							/* @__PURE__ */ jsx("span", {

@@ -49,6 +49,8 @@ export interface SubagentSnapshot {
 	/** total tokens (info.tokens.total), when reported */
 	tokens?: number;
 	error?: string;
+	/** the agent's own pi session file (`<ts>_<childSessionUuid>.jsonl`), when it has one */
+	sessionFile?: string;
 }
 
 export interface CardSnapshot {
@@ -171,6 +173,7 @@ function isSubagentSnapshot(value: unknown): value is SubagentSnapshot {
 	if (subagent.parentAgentId !== undefined && typeof subagent.parentAgentId !== "string") return false;
 	if (subagent.workflowId !== undefined && typeof subagent.workflowId !== "string") return false;
 	if (subagent.error !== undefined && typeof subagent.error !== "string") return false;
+	if (subagent.sessionFile !== undefined && typeof subagent.sessionFile !== "string") return false;
 	if (subagent.depth !== undefined && (!isFiniteNumber(subagent.depth) || subagent.depth < 0)) return false;
 	if (subagent.durationMs !== undefined && (!isFiniteNumber(subagent.durationMs) || subagent.durationMs < 0)) return false;
 	if (subagent.completedAt !== undefined && !isFiniteNumber(subagent.completedAt)) return false;

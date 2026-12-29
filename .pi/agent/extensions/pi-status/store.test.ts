@@ -255,6 +255,7 @@ test("rejects malformed optional fields", () => {
 		{ subagents: [{ id: "a", status: "running", startedAt: 1, parentAgentId: 5 }] },
 		{ subagents: [{ id: "a", status: "running", startedAt: 1, workflowId: 5 }] },
 		{ subagents: [{ id: "a", status: "running", startedAt: 1, error: null }] },
+		{ subagents: [{ id: "a", status: "running", startedAt: 1, sessionFile: 5 }] },
 		{ subagents: [{ id: "a", status: "running", startedAt: 1, completedAt: "x" }] },
 		{ subagents: [{ id: "a", status: "running", startedAt: 1, depth: -1 }] },
 		{ subagents: [{ id: "a", status: "running", startedAt: 1, durationMs: -1 }] },

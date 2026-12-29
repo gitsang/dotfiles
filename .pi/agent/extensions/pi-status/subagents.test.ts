@@ -135,6 +135,7 @@ test("toSubagentSnapshot maps a full SubagentInfo", () => {
 		durationMs: 500,
 		tokens: 30,
 		error: "boom",
+		sessionFile: "/tmp/session.jsonl",
 	});
 	assert.deepEqual(Object.keys(snapshot).sort(), [
 		"completedAt",
@@ -144,6 +145,7 @@ test("toSubagentSnapshot maps a full SubagentInfo", () => {
 		"error",
 		"id",
 		"parentAgentId",
+		"sessionFile",
 		"startedAt",
 		"status",
 		"tokens",
@@ -193,6 +195,7 @@ test("toSubagentSnapshot applies lenient defaults", () => {
 			description: null,
 			depth: 0,
 			durationMs: -50,
+			sessionFile: 7,
 		}),
 		{
 			id: "a",

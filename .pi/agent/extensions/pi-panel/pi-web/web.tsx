@@ -52,6 +52,10 @@ interface SubagentSnapshot {
 	durationMs?: number;
 	tokens?: number;
 	error?: string;
+	/** the subagent's own pi session file, when it has one */
+	sessionFile?: string;
+	/** child session uuid resolved by the server facet; selects the subagent's own session */
+	sessionId?: string;
 }
 
 interface WebAgent {
@@ -159,8 +163,11 @@ const CSS = `
   border-top: 1px solid var(--border, #222b36);
   display: flex;
   flex-direction: column;
+  /* The host's sidebar.left slot is a full-height flex column; fill it and let
+     .pi-panel-agents scroll instead of capping the section at half the viewport. */
+  flex: 1 1 auto;
   min-height: 0;
-  max-height: 50vh;
+  max-height: none;
   background: var(--bg-elev, #10151b);
   color: var(--text, #e7ecf2);
   font-family: var(--sans, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
@@ -705,6 +712,15 @@ function branchIcon(): ReactNode {
 	);
 }
 
+function orchestrateIcon(): ReactNode {
+	return (
+		<svg {...SVG_PROPS}>
+			<circle cx="8" cy="8" r="2.1" />
+			<path d="M8 2.3v1.5M8 12.2v1.5M2.3 8h1.5M12.2 8h1.5M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1" />
+		</svg>
+	);
+}
+
 function fitItemProps(item: WebCardItem): { "data-fit-item": string; "data-priority": number } {
 	return { "data-fit-item": "1", "data-priority": item.priority };
 }
@@ -799,8 +815,8 @@ function renderBadge(item: WebCardItem, key: string, placement: "header" | "item
 	const classes = ["pi-panel-chip"];
 	if (item.source === "model.id") classes.push("model");
 	else if (item.source === "ext-status") classes.push("ext");
-	let text = item.text;
-	if (item.source === "thinking") text = `thinking ${item.text}`;
+	const text = item.text;
+	const icon = item.source === "ext-status" && item.extKey === "orchestrate" ? orchestrateIcon() : null;
 	const fitProps = placement === "header"
 		? { "data-fit-badge": "1", "data-priority": item.priority }
 		: { "data-fit-item": "1", "data-priority": item.priority };
@@ -812,6 +828,9 @@ function renderBadge(item: WebCardItem, key: string, placement: "header" | "item
 			title={itemTitle(item)}
 			{...fitProps}
 		>
+			{icon !== null
+				? <span className="pi-panel-chip-icon" aria-label="orchestrate">{icon}</span>
+				: null}
 			{text}
 		</span>
 	);
@@ -1084,9 +1103,10 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 									key={sub.id}
 									className={`pi-panel-sub-row status-${sub.status}`}
 									title={sub.description ?? sub.type ?? sub.id}
+									data-subagent-session={sub.sessionId}
 									onClick={(event) => {
 										event.stopPropagation();
-										onOpen(agent.agentId);
+										onOpen(sub.sessionId ?? agent.agentId);
 									}}
 								>
 									<span className="pi-panel-sub-dot" aria-hidden="true" />
