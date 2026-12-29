@@ -12,7 +12,7 @@
  *  2. `before_agent_start` writes the directive into `event.systemPromptOptions.sections.orchestrate`
  *     (and deletes it when off). Pi diffs sections and patches only the changed one, so switching
  *     costs one small system-message patch instead of a full prompt-cache miss. Sections render
- *     after `<cwd>`, which is where @tintinweb/pi-subagents truncates the inherited prompt — so a
+ *     after `<cwd>`, the region where subagent plugins truncate the inherited prompt — so a
  *     subagent never inherits these rules. Nothing is injected into a subagent session.
  *  3. It also absorbs pi-worktree-restrain's job: the `.worktrees/` path rule as a
  *     `promptGuidelines` bullet (always on, mode-independent) plus the `tool_call` hook that
@@ -133,13 +133,23 @@ function loadConfig(): LoadResult {
 
 /**
  * True inside a subagent session (which must do the work, not dispatch).
- *  - `PI_SUBAGENT_CHILD=1` is set by subprocess-based runtimes (nicobailon/pi-subagents, pi-telecom).
- *  - @tintinweb/pi-subagents children are IN-PROCESS: they bind extensions with an empty UI context
- *    and a session whose header carries `parentSession`. Interactive `/fork` is `tui`, so it is not
- *    mistaken for a child.
+ *  - Subprocess-based runtimes mark their children with a `PI_*SUBAGENT*` env var. The established
+ *    convention is `PI_SUBAGENT_CHILD=1` (pi-subagents, pi-telecom, ...), so any
+ *    `PI_*SUBAGENT*(CHILD|DEPTH)` var whose value is 1 or more counts as a child. Cap-style
+ *    configuration vars (`PI_SUBAGENT_MAX_DEPTH`, `*_LIMIT_*`, ...) are NOT child markers — a cap
+ *    being exported says nothing about who is asking — hence the MAX/MIN/LIMIT/TOTAL/CAP exclusion.
+ *    The pattern matches the naming convention on purpose; it is not pinned to one plugin's name.
+ *  - In-process subagent runtimes bind extensions with an empty UI context and a session whose
+ *    header carries `parentSession`. Interactive `/fork` is `tui`, so it is not mistaken for a
+ *    child.
  */
+const SUBAGENT_CHILD_ENV =
+	/^PI_(?![A-Z0-9_]*(?:MAX|MIN|LIMIT|TOTAL|CAP)_)[A-Z0-9_]*SUBAGENT[A-Z0-9_]*(CHILD|DEPTH)$/;
+
 function isSubagentSession(ctx: ExtensionContext): boolean {
-	if (process.env.PI_SUBAGENT_CHILD === "1") return true;
+	for (const [name, value] of Object.entries(process.env)) {
+		if (SUBAGENT_CHILD_ENV.test(name) && /^[1-9]\d*$/.test(value ?? "")) return true;
+	}
 	try {
 		if (ctx.mode === "print" && !ctx.hasUI) {
 			const header = ctx.sessionManager.getHeader?.() as { parentSession?: string } | undefined;
@@ -399,8 +409,8 @@ export default function orchestrate(pi: ExtensionAPI) {
 		const swarm = cfg().swarm;
 		const blurb =
 			next === "swarm"
-				? `orchestrate: swarm — in-flight ${swarm.inFlight}-${swarm.inFlightMax}, max ${swarm.totalMax} agents per task; parallel writers use isolation: "worktree"`
-				: `orchestrate: on — delegate by default; parallel writers use isolation: "worktree"`;
+				? `orchestrate: swarm — in-flight ${swarm.inFlight}-${swarm.inFlightMax}, max ${swarm.totalMax} agents per task; parallel writers run worktree-isolated`
+				: `orchestrate: on — delegate by default; parallel writers run worktree-isolated`;
 		notify(ctx, `${blurb}\nTakes effect from your next message.`);
 	};
 

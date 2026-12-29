@@ -6,11 +6,14 @@
  * section (`sections.orchestrate`).
  *
  * Design notes (evidence: workspaces/orchestrate-research/00-conclusion.md §6):
- *  - Injected as `sections.orchestrate`, which pi renders AFTER the `<cwd>` section — the one place
- *    `@tintinweb/pi-subagents`' `inheritableParentPrompt()` truncates, so a subagent never inherits
- *    these rules (and must never be told to dispatch again).
- *  - Nothing here repeats what the `Agent` tool description already says
- *    ("Never delegate understanding", "Trust but verify", the `isolation: "worktree"` bullet).
+ *  - Injected as `sections.orchestrate`, which pi renders AFTER the `<cwd>` section — the region
+ *    where subagent plugins truncate the inherited prompt, so a subagent never inherits these rules
+ *    (and must never be told to dispatch again).
+ *  - Plugin-agnostic on purpose: no plugin name, tool name, or parameter name is baked in — only
+ *    capability wording ("whatever subagent-dispatch tools this install provides"); whatever tool
+ *    the install has, that tool's own schema is the source of truth for parameter usage.
+ *  - Nothing here repeats what the install's subagent tool description already says
+ *    ("Never delegate understanding", "Trust but verify", worktree isolation for parallel writers).
  *  - Positive phrasing first, prohibition next to it; no MUST/ONLY shouting (it makes models fire
  *    one tool call and end the turn).
  *  - Kept short on purpose: it rides in the system prompt of every request while the mode is on.
@@ -46,8 +49,8 @@ function inFlightRange(s: SwarmNumbers): string {
 function budgetHeader(mode: Exclude<OrchestrateMode, "off">, opts: PromptOptions): string {
 	const line =
 		mode === "swarm"
-			? `Orchestrate: SWARM · in-flight ${inFlightRange(opts.swarm)} subagents · max ${opts.swarm.totalMax} agents this task · parallel writers need isolation: "worktree"`
-			: `Orchestrate: ON · 2-4 subagents for real breadth, 1 for small work · parallel writers need isolation: "worktree"`;
+			? `Orchestrate: SWARM · in-flight ${inFlightRange(opts.swarm)} subagents · max ${opts.swarm.totalMax} agents this task · parallel writers need worktree isolation (if the dispatch tool offers it)`
+			: `Orchestrate: ON · 2-4 subagents for real breadth, 1 for small work · parallel writers need worktree isolation (if the dispatch tool offers it)`;
 	return `<!-- pi-orchestrate: /pi-orchestrate off removes this section -->\n${line}`;
 }
 
@@ -56,12 +59,11 @@ function selfWorkBlock(): string {
 
 1. Talk to the user: answer questions directly, clarify, report status, present decisions.
 2. Manage subagents: launch, continue, redirect, stop, and read results — through whatever
-   subagent-dispatch tools this install provides (here: \`Agent\`, \`resume\`, \`steer_subagent\`,
-   \`get_subagent_result\`).
+   subagent-dispatch tools this install provides; parameter usage follows each tool's own schema.
 3. Write prose and judge: the plan, each brief, the synthesis, the final report — never files —
    and reading and judging the reports that come back.
-4. Keep the task list current: if the install gives you a task/todo-list tool (here: \`TaskCreate\`,
-   \`TaskUpdate\`, \`TaskList\`, \`TaskGet\`), make one task per work item, update its status as the
+4. Keep the task list current: if the install gives you a task/todo-list tool, make one task per work item,
+   update its status as the
    subagent is launched and as its result comes back, and read the list back before each wave and
    before you report.
 
@@ -83,10 +85,11 @@ const HOW_BLOCK = `## How you work
    independent multi-file change = 2-4, one per file set; unknown area or multi-angle review = 2-4
    research subagents in parallel, then your synthesis.
 4. **Subagent reads parallelise freely; writes need isolation** — two writer subagents at once only
-   when their file sets do not overlap AND each gets \`isolation: "worktree"\`.
+   when their file sets do not overlap AND each runs worktree-isolated (via the dispatch tool's
+   per-agent isolation option, when it offers one).
 5. **Launch a wave as several subagent calls in ONE message** — separate messages (and separate tool
    calls) run one after another. Subagents should run in the background (the usual default; do not
-   pass a foreground flag such as \`run_in_background: false\`): a foreground call blocks your turn
+   opt into foreground/blocking execution if the tool offers a choice): a foreground call blocks your turn
    and leaves the UI sitting in "Working". Ending your turn after launching is expected, not a
    stall: you are woken with the result. Do not poll, sleep, re-check, or read a running subagent's
    transcript.
@@ -100,7 +103,7 @@ const HOW_BLOCK = `## How you work
 const WORKTREE_BLOCK = `## Worktree protocol
 
 When two or more subagents write in the same repository in the same wave, run EACH with worktree
-isolation (here \`isolation: "worktree"\`) — even if the file sets look disjoint: if a brief is wrong
+isolation (via whatever per-agent isolation option the dispatch tool provides) — even if the file sets look disjoint: if a brief is wrong
 about overlap, isolation is the only thing that stops an overwrite. Each gets a worktree and branch
 from HEAD; its changes are committed to a branch the result names, together with the \`git merge\`
 command.
@@ -108,8 +111,8 @@ command.
 - Not needed for a subagent doing research, review, or reads, or for a single writer.
 - Never use a worktree subagent to review uncommitted or staged changes — a worktree is a copy of
   HEAD and sees an empty \`git diff\`.
-- If the dispatch tool offers no worktree isolation (no \`isolation\` in its schema, e.g.
-  \`worktreeIsolation: false\`), or the worktree cannot be created (not a git repo, no commits yet):
+- If the dispatch tool offers no worktree isolation, or the worktree cannot be created (not a git
+  repo, no commits yet):
   dispatch that wave serially; do not hand-roll \`git worktree add\` and do not silently race the
   shared checkout.
 - Branches are the deliverable: report branch, commit hash, files touched. Do not merge or rebase
@@ -154,9 +157,10 @@ The rules above still hold; the budget and the tempo change.
   phase; do not queue the whole plan at once.
 - **At most ${s.totalMax} subagents for this task**; at ${s.totalMax}, stop, report, and ask the user
   before launching more.
-- **Prefer a workflow runner (here \`SubagentWorkflow\`) when one is available and the item list is
-  only discovered at runtime** (a file list, a failing-test list): its stages run without a barrier
-  between them, each item may take \`isolation: "worktree"\` and a \`gate:\` command. For three agents
+- **Prefer a scripted/fan-out workflow runner when the dispatch tool provides one and the item list
+  is only discovered at runtime** (a file list, a failing-test list): its stages run without a
+  barrier between them, and where the runner supports it each item can get its own isolation and a
+  host-run verify/gate command. For three agents
   you can name up front, plain one-shot subagent calls are cheaper.
 - **Work items are the unit of parallelism, not agents.** Two subagents fixing the same bug or
   editing the same file are one work item: split the file set between them, or dispatch them

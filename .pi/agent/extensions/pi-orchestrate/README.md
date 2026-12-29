@@ -22,25 +22,25 @@
 
 `before_agent_start` 里写 `event.systemPromptOptions.sections.orchestrate`（`off` 时 `delete`）。
 pi 只 diff 变化的 section 做一次小 patch，不烧整个 prompt cache；而 `sections` 渲染在 `<cwd>`
-之后，`@tintinweb/pi-subagents` 继承父提示词时在 `<cwd>` 处截断 ⇒ **子代理不会继承这些规则**，
-扩展也会在子代理会话里跳过注入（`PI_SUBAGENT_CHILD=1`，或 `ctx.mode === "print" && !ctx.hasUI`
-且 session header 有 `parentSession`）。
+之后，subagent 插件继承父提示词时在 `<cwd>` 处截断 ⇒ **子代理不会继承这些规则**，
+扩展也会在子代理会话里跳过注入（存在 `PI_*SUBAGENT*(CHILD|DEPTH)` 类环境变量且值 ≥1——约定名是
+`PI_SUBAGENT_CHILD=1`；或 `ctx.mode === "print" && !ctx.hasUI` 且 session header 有 `parentSession`）。
 
 ## 注入的提示词（见 `prompts.ts`）
 
 - **主 agent 只做四件事**（提示词里以「What is yours」列出）：和用户对话、管理 subagent（用本机装上的
-  **任何能派发子 agent 的工具**：launch / continue / redirect / stop / 读回结果，括号里是本机
-  `@tintinweb/pi-subagents` 的示例名 `Agent`/`resume`/`steer_subagent`/`get_subagent_result`）、写文字并
+  **任何能派发子 agent 的工具**：launch / continue / redirect / stop / 读回结果；参数用法以工具自己的
+  schema 为准）、写文字并
   评判报告（prose：计划、每条 brief、综合、最终报告，**不是文件**；以及读回并评判 subagent 的报告）、
   维护任务列表（用本机**任何提供 todo/task list 的工具**：每个工作项一个 task，随派发/回收更新状态，
-  每一波之前和汇报之前读回；括号里是本机 `@tintinweb/pi-tasks` 的示例名
-  `TaskCreate`/`TaskUpdate`/`TaskList`/`TaskGet`；「How you work」第 8 条要求汇报时任务列表与报告状态
+  每一波之前和汇报之前读回；「How you work」第 8 条要求汇报时任务列表与报告状态
   一致）。**其余一切都交给 subagent：读文件、`grep`/`find`、
   shell 命令、跑测试、commit、诊断、改代码。** 提示词里不再留任何「主 agent 可以自己干活」的口子（没有
   只读上下文例外、没有 `ls`/`git status` 例外、没有任何“顺手自己做”的例外）；想知道仓库里的事就派
   subagent 去查（不知道范围就并行派 1–2 个研究 subagent，brief 里带上现象和已知线索，要求回报
   文件/行号、根因、证据、建议修法）。
-- **并行写**：同一波里两个以上写者必须各自 `isolation: "worktree"`；只读研究不需要；worktree 代理
+- **并行写**：同一波里两个以上写者必须各自用派发工具提供的 worktree/单代理隔离选项隔离（工具没有该
+  选项时该波退化为串行）；只读研究不需要；worktree 代理
   不能用来评审未提交 diff；分支由集成 subagent 合并，主 agent 不自己 merge。
 - **brief 模板**、**验证**（换一个没写代码的新 subagent 验证，不能只信报告）。
 - **swarm 增量**：在飞 6–8、按波次、单任务总量 ≤24（`config.json` 可改），并说明成本。
@@ -65,12 +65,10 @@ pi 只 diff 变化的 section 做一次小 patch，不烧整个 prompt cache；�
 ## 其他注意
 
 - **提示词不绑定插件**：subagent 派发只要求「任何能派发子 agent 的工具」，进度只要求「任何提供
-  todo/task list 的工具」；括号里的 `Agent`/`resume`/`steer_subagent`/`get_subagent_result` 与
-  `TaskCreate`/`TaskUpdate`/`TaskList`/`TaskGet` 只是本机 `@tintinweb/pi-subagents` / `@tintinweb/pi-tasks`
-  的示例工具名。卸掉对应插件后这些要求本身依然成立：条目写成条件句（`if the install gives you …`），
-  条件不成立时那条要求自然跳过。注意扩展不做运行时工具探测，所以括号里的示例工具名**仍会照原样渲染**，
-  它们只是示例，不代表本机装了这个插件。
-- 不与 `@tintinweb/pi-subagents` 竞争：不注册 `Workflow`/`SubagentWorkflow` 工具；节名用
+  todo/task list 的工具」；提示词里不出现任何插件名、工具名或参数名（没有 `here: <工具名>` 之类的
+  示例括号），参数用法以工具自己的 schema 为准。换掉/卸掉 subagent 插件后这些要求本身依然成立：
+  条目写成条件句（`if the install gives you …`），条件不成立时那条要求自然跳过。
+- 不与任何 subagent 插件竞争：不注册任何派发/工作流类工具；节名用
   `orchestrate`（`sections.swarm` 被 `pi-swarm-board` 占用）。
 - 扩展命令 `/pi-orchestrate` 不再与 prompt 模板 `$PI_CODING_AGENT_DIR/prompts/orchestrate.md` 同名，因此不会遮蔽它。
 - 命令在流式期间执行时，注入的 section 已建好 → 提示词从**下一条消息**开始生效。

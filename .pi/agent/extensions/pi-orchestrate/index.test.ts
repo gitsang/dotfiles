@@ -10,7 +10,18 @@ import { SourceTextModule, SyntheticModule } from "node:vm";
 const indexSource = stripTypeScriptTypes(readFileSync(new URL("./index.ts", import.meta.url), "utf8"));
 const promptsSource = stripTypeScriptTypes(readFileSync(new URL("./prompts.ts", import.meta.url), "utf8"));
 
-async function harness({ config = { mode: "off" } } = {}) {
+// Hermeticity: this suite may itself execute inside a subagent child process whose environment
+// carries PI_SUBAGENT_CHILD=1 (e.g. when run from a pi-subagents worker). Strip ambient
+// PI_*SUBAGENT*(CHILD|DEPTH) vars — including cap-style config such as PI_SUBAGENT_MAX_DEPTH,
+// i.e. broader than the runtime pattern on purpose — once up front so the ambient environment
+// cannot decide whether the directive is injected; the tests that exercise the env branch set
+// their own vars explicitly (and restore them).
+const SUBAGENT_CHILD_ENV_RE = /^PI_[A-Z0-9_]*SUBAGENT[A-Z0-9_]*(CHILD|DEPTH)$/;
+for (const name of Object.keys(process.env)) {
+	if (SUBAGENT_CHILD_ENV_RE.test(name)) delete process.env[name];
+}
+
+async function harness({ config = { mode: "off" }, ctx: ctxOverrides = {} } = {}) {
 	const files = new Map([["/extension/config.json", JSON.stringify(config)]]);
 	const statuses = new Map();
 
@@ -57,6 +68,7 @@ async function harness({ config = { mode: "off" } } = {}) {
 		cwd: "/project",
 		hasUI: true,
 		ui: { notify: (text, level) => notices.push({ text, level }) },
+		...ctxOverrides,
 	};
 	module.namespace.default({
 		on: (name, handler) => events.set(name, handler),
@@ -148,14 +160,125 @@ test("the injected section requires the dispatcher to track progress with tasks"
 test("the injected section phrases tool needs as soft, capability-level dependencies", async () => {
 	const h = await harness({ config: { mode: "on" } });
 	const section = h.beforeAgentStart().sections.orchestrate;
-	// capability first, plugin example names only in parentheses
+	// capability first — no plugin, tool, or parameter name is baked into the prompt
 	assert.match(section, /subagent-dispatch tools this install provides/);
 	assert.match(section, /task\/todo-list tool/);
-	assert.match(section, /here: `Agent`, `resume`, `steer_subagent`/);
-	assert.match(section, /here: `TaskCreate`/);
+	// plugin-agnostic blacklist: no known plugin tool/parameter name may render, so the prompt
+	// stays valid whichever subagent plugin (or none) the install loads
+	assert.doesNotMatch(
+		section,
+		/`Agent`|`resume`|steer_subagent|get_subagent_result|SubagentWorkflow|TaskCreate|isolation:\s*"worktree"|worktreeIsolation|run_in_background|workflowScript|gate:/,
+	);
 	// never claim a specific plugin tool is the only way to dispatch or track
 	assert.doesNotMatch(section, /Launch a wave as several `Agent` calls/);
 	assert.doesNotMatch(section, /`TaskCreate` one task per work item/);
+});
+
+test("no directive is injected into a subprocess subagent session (PI_*SUBAGENT* env convention)", async () => {
+	process.env.PI_SUBAGENT_CHILD = "1";
+	try {
+		const h = await harness({ config: { mode: "swarm" } });
+		assert.equal("orchestrate" in h.beforeAgentStart().sections, false);
+	} finally {
+		delete process.env.PI_SUBAGENT_CHILD;
+	}
+});
+
+test("the env check matches the PI_*SUBAGENT*(CHILD|DEPTH) naming convention, not one plugin's exact name", async () => {
+	process.env.PI_EXAMPLE_SUBAGENT_DEPTH = "2";
+	try {
+		const h = await harness({ config: { mode: "swarm" } });
+		assert.equal("orchestrate" in h.beforeAgentStart().sections, false);
+	} finally {
+		delete process.env.PI_EXAMPLE_SUBAGENT_DEPTH;
+	}
+});
+
+test("cap-style config vars are not child markers: PI_SUBAGENT_MAX_DEPTH=2 keeps the directive", async () => {
+	process.env.PI_SUBAGENT_MAX_DEPTH = "2";
+	try {
+		const h = await harness({ config: { mode: "swarm" } });
+		assert.match(h.beforeAgentStart().sections.orchestrate, /<orchestrate mode="swarm">/);
+	} finally {
+		delete process.env.PI_SUBAGENT_MAX_DEPTH;
+	}
+});
+
+// Locks the verifier-probed env-name semantics. MATCH: PI_SUBAGENT_CHILD, PI_SUBAGENT_DEPTH,
+// PI_EXAMPLE_SUBAGENT_DEPTH. nomatch: cap config, suffix caps, plurals, bare/unprefixed names,
+// trailing junk, other tools' vars.
+test("env-name semantics: child/depth markers count, cap config and lookalikes do not", async () => {
+	const childNames = ["PI_SUBAGENT_CHILD", "PI_SUBAGENT_DEPTH", "PI_EXAMPLE_SUBAGENT_DEPTH"];
+	const nonChildNames = [
+		"PI_SUBAGENT_MAX_DEPTH",
+		"PI_SUBAGENT_DEPTH_MAX",
+		"PI_SUBAGENT_CHILDREN",
+		"PI_SUBAGENT",
+		"SUBAGENT_CHILD",
+		"PI_SUBAGENT_CHILD_X",
+		"PI_TELEGRAM_CHILD",
+		"PI_WEB_STATUS",
+	];
+	try {
+		for (const name of childNames) {
+			process.env[name] = "1";
+			const h = await harness({ config: { mode: "swarm" } });
+			assert.equal("orchestrate" in h.beforeAgentStart().sections, false, `${name}=1 must suppress injection`);
+			delete process.env[name];
+		}
+		for (const name of nonChildNames) {
+			process.env[name] = "2";
+			const h = await harness({ config: { mode: "swarm" } });
+			assert.match(
+				h.beforeAgentStart().sections.orchestrate,
+				/<orchestrate mode="swarm">/,
+				`${name}=2 must keep injection`,
+			);
+			delete process.env[name];
+		}
+	} finally {
+		for (const name of [...childNames, ...nonChildNames]) delete process.env[name];
+	}
+});
+
+// Value verdicts per verifier probe: 1/2/10 are child markers; 0/01/true/""/-1/1.0/"1 " are not.
+test("env-value semantics: only positive integers count as child markers", async () => {
+	try {
+		for (const value of ["1", "2", "10"]) {
+			process.env.PI_SUBAGENT_DEPTH = value;
+			const h = await harness({ config: { mode: "swarm" } });
+			assert.equal("orchestrate" in h.beforeAgentStart().sections, false, `PI_SUBAGENT_DEPTH=${value} must suppress injection`);
+		}
+		delete process.env.PI_SUBAGENT_DEPTH;
+		for (const value of ["0", "01", "true", "", "-1", "1.0", "1 "]) {
+			process.env.PI_SUBAGENT_DEPTH = value;
+			const h = await harness({ config: { mode: "swarm" } });
+			assert.match(
+				h.beforeAgentStart().sections.orchestrate,
+				/<orchestrate mode="swarm">/,
+				`PI_SUBAGENT_DEPTH=${JSON.stringify(value)} must keep injection`,
+			);
+		}
+	} finally {
+		delete process.env.PI_SUBAGENT_DEPTH;
+	}
+});
+
+test("no directive is injected into an in-process subagent session (print + no UI + parentSession)", async () => {
+	const h = await harness({
+		config: { mode: "swarm" },
+		ctx: {
+			mode: "print",
+			hasUI: false,
+			sessionManager: { getHeader: () => ({ parentSession: "/tmp/parent/session.jsonl" }) },
+		},
+	});
+	assert.equal("orchestrate" in h.beforeAgentStart().sections, false);
+});
+
+test("a top-level print run (no parentSession header) is still the dispatcher and gets the directive", async () => {
+	const h = await harness({ config: { mode: "swarm" }, ctx: { mode: "print", hasUI: false } });
+	assert.match(h.beforeAgentStart().sections.orchestrate, /<orchestrate mode="swarm">/);
 });
 
 test("shipped config.example.json keeps mode off", () => {
