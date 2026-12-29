@@ -1,0 +1,109 @@
+/**
+ * `<PluginSlot name="..." host={...} />` renders the contributions registered
+ * into a host-declared slot, sorted by `order` then `id`, each wrapped in its
+ * own React error boundary so one broken plugin component cannot break the page.
+ */
+import { Component, useSyncExternalStore } from "react";
+import type { ComponentType, ErrorInfo, ReactNode } from "react";
+import { getSnapshot, subscribe } from "./registry.ts";
+import { getSlotPluginApi } from "./runtime.tsx";
+import type { HostSlotProps, PluginClientApi, PluginSlotProps } from "./types.ts";
+
+export interface PluginSlotPropsHost {
+  name: string;
+  host: HostSlotProps;
+}
+
+function fallbackPlugin(host: HostSlotProps): PluginClientApi {
+  return {
+    name: "pi-web",
+    version: "",
+    title: "pi-web",
+    rpc: {
+      call<T = unknown>(): Promise<T> {
+        return Promise.reject(new Error("pi-web: no plugin context for this slot contribution"));
+      },
+    },
+    events: {
+      open() {
+        return {
+          on() {
+            return () => {};
+          },
+          close() {},
+        };
+      },
+    },
+    host: {
+      openSession: host.openSession,
+      toast: host.toast,
+    },
+  };
+}
+
+interface SlotErrorBoundaryProps {
+  pluginName: string;
+  slot: string;
+  contributionId: string;
+  children?: ReactNode;
+}
+
+interface SlotErrorBoundaryState {
+  error: Error | null;
+}
+
+class SlotErrorBoundary extends Component<SlotErrorBoundaryProps, SlotErrorBoundaryState> {
+  state: SlotErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: unknown): SlotErrorBoundaryState {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error(
+      `pi-web: plugin "${this.props.pluginName}" slot "${this.props.slot}" contribution "${this.props.contributionId}" failed to render`,
+      error,
+      info,
+    );
+  }
+
+  render(): ReactNode {
+    if (this.state.error) {
+      return (
+        <div className="plugin-slot-error" role="status" title={this.state.error.message}>
+          Plugin component failed to render
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export function PluginSlot({ name, host }: PluginSlotPropsHost) {
+  const contributions = useSyncExternalStore(
+    subscribe,
+    () => getSnapshot(name),
+    () => getSnapshot(name),
+  );
+  if (contributions.length === 0) return null;
+
+  return (
+    <div className="plugin-slot" data-slot={name}>
+      {contributions.map((contribution) => {
+        const plugin = getSlotPluginApi(name, contribution.id) ?? fallbackPlugin(host);
+        const Contribution = contribution.component as ComponentType<PluginSlotProps<HostSlotProps>>;
+        const props: PluginSlotProps<HostSlotProps> = { plugin, host };
+        return (
+          <SlotErrorBoundary
+            key={contribution.id}
+            pluginName={plugin.name}
+            slot={name}
+            contributionId={contribution.id}
+          >
+            <Contribution {...props} />
+          </SlotErrorBoundary>
+        );
+      })}
+    </div>
+  );
+}

@@ -1,0 +1,14 @@
+{
+  "name": "pi-panel.sidebar",
+  "version": "0.2.0",
+  "title": "Agents",
+  "description": "Agent cards and subagents from the pi-panel sidebar",
+  "icon": "panel-left",
+  "default": "on",
+  "requires": [],
+  "piWeb": {
+    "api": "^1",
+    "server": "server.ts",
+    "web": "web.js"
+  }
+}

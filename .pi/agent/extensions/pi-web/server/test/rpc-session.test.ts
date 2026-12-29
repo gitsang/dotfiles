@@ -246,9 +246,10 @@ test("set_model, set_thinking, get_models, compact, get_snapshot", async () => {
 		await waitFor(() => h.commands().some((c) => c.type === "compact"));
 		const compactCmd = h.commands().find((c) => c.type === "compact")!;
 		assert.equal(compactCmd.customInstructions, "focus on auth");
-		const compactionStates = h.events.filter((e) => e.type === "state").map((e) => e.compaction);
-		assert.ok(compactionStates.some((c) => (c as { reason?: string } | null)?.reason === "manual"));
-		assert.ok(compactionStates.some((c) => c === null));
+		await waitFor(() =>
+			h.events.some((e) => e.type === "state" && (e.compaction as { reason?: string } | null)?.reason === "manual"),
+		);
+		await waitFor(() => h.events.some((e) => e.type === "state" && e.compaction === null));
 		assert.equal((await s.sendCommand("compact", { customInstructions: 5 })).ok, false);
 
 		assert.deepEqual(await s.sendCommand("ping", {}), { ok: true, data: { pong: true } });

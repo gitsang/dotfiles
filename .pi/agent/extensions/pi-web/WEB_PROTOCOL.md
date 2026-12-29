@@ -1,10 +1,10 @@
-# pi-web web protocol v1 (daemon ↔ browser / CLI / panels)
+# pi-web web protocol v1 (daemon ↔ browser / CLI / plugins)
 
 Status: draft, v1. Companion to `PROTOCOL.md` (extension ↔ daemon).
 
 - **Extension ↔ daemon**: `PROTOCOL.md` (NDJSON over `$RUNTIME/pi-web/agent.sock`).
 - **Daemon ↔ browser**: HTTP + SSE on the configured hostname (default `0.0.0.0`) and port (this file).
-- **Panel provider ↔ daemon**: panel descriptor file + UDS NDJSON (this file, "Panels").
+- **Plugins (extensions)**: local plugin manifests + server/web facets (see `PIWEB_PLUGIN_SPEC.md`).
 
 All names are `pi-web` (no `pi-webui` / `pi-web-control` / `pi-web-ui`).
 
@@ -18,7 +18,6 @@ Runtime dir (same resolution as the extension's `protocol.ts`):
 Inside the runtime dir (0700):
 
 - `agent.sock` (0600) — extension bridge UDS server (daemon listens; see `PROTOCOL.md`).
-- `panels/` (0700) — panel descriptor files written by panel providers (e.g. pi-panel).
 - `server.lock` — single-instance lock (pid inside; stale lock replaced if pid dead).
 
 Data dir: `$PI_WEB_DATA_DIR` if set, else `~/.pi/agent/pi-web` (0700). Contains:
@@ -35,7 +34,7 @@ Env overrides (highest precedence for the CLI/daemon):
 - `PI_WEB_PORT` — HTTP port (over `server.json`, over default 7717)
 - `PI_WEB_HOST` / `PI_WEB_HOSTNAME` — bind hostname (default `0.0.0.0`)
 - `PI_WEB_PASSWORD` — password override for this run (no hash needed; takes precedence over `server.json`; intended for tests/dev)
-- `PI_WEB_DATA_DIR`, `PI_WEB_SOCKET` (socket path, must match extension), `PI_WEB_SESSION_DIR` (explicit pi sessions root), `PI_WEB_WEB_DIR` (static frontend dir), `PI_WEB_PI_BIN` (override the `pi` binary path; tests/dev), `PI_WEB_DISABLE` (consumed by the extension, not the daemon)
+- `PI_WEB_DATA_DIR`, `PI_WEB_SOCKET` (socket path, must match extension), `PI_WEB_SESSION_DIR` (explicit pi sessions root), `PI_WEB_WEB_DIR` (static frontend dir), `PI_WEB_PI_BIN` (override the `pi` binary path; tests/dev), `PI_WEB_DISABLE` (consumed by the extension, not the daemon), `PI_WEB_PLUGINS_DIRS` (colon-separated extra plugin roots)
 
 Pi sessions root for history scanning:
 
@@ -229,83 +228,32 @@ tool events → `tool_*`, `agent_start`/`agent_settled` + model/thinking changes
 `compaction_start`/`compaction_end` → `state`; RPC `extension_ui_request`
 records are ignored — `ctx.ui` is not bridged).
 
-## Panels
+## Plugins
 
-Panel providers (first: `pi-panel`) register a web panel by writing a descriptor and serving a
-UDS NDJSON protocol the daemon consumes.
+pi-web is a plugin host: the web page is composed from fixed slots and local
+plugins. Plugins are discovered from:
 
-### Descriptor file
+1. `<agentDir>/extensions/*/pi-web/plugin.json`
+2. `<dataDir>/plugins/*/plugin.json`
+3. each colon-separated root in `PI_WEB_PLUGINS_DIRS` (`<root>/*/plugin.json`)
 
-Path: `<runtimeDir>/panels/<id>.json` (e.g. `pi-panel.sidebar.json`), 0600, atomic tmp+rename.
-Stale descriptors (pid dead, socket unreachable, or `updatedAt` older than 60s without heartbeat)
-are ignored/cleaned up.
+Each plugin is a directory with a plain JSON `plugin.json` manifest and optional
+`server.ts|js` (trusted Node facet loaded by the daemon) and `web.tsx` → built
+`web.js` (browser ES module using the host's shared React via an import map).
+The full manifest schema, server/web `ctx` APIs, slots (`sidebar.left` in v1),
+shared React rules, lifecycle, versioning and trust model are specified in
+[`PIWEB_PLUGIN_SPEC.md`](PIWEB_PLUGIN_SPEC.md).
 
-```json
-{
-  "proto": 1,
-  "id": "pi-panel.sidebar",
-  "title": "Agents",
-  "provider": "pi-panel",
-  "panelProto": "pi-panel/sidebar@1",
-  "transport": { "kind": "uds-ndjson", "path": "/run/user/1000/pi-panel/webui-<hash>.sock" },
-  "pid": 12345,
-  "storeDir": "/run/user/1000/pi-status",
-  "tmuxServerId": "default",
-  "defaultWidth": 34,
-  "updatedAt": 1700000000000
-}
-```
+Plugin HTTP API (all cookie/Bearer authenticated):
 
-- `id`: `<provider>.<panel>`; `title`: display name; `pid`: owning daemon pid (liveness);
-  `updatedAt`: epoch ms, refreshed at least every 30s (or heartbeat on socket);
-  `transport.path`: UDS NDJSON socket path; `panelProto`: protocol name + version.
-- v1 supports exactly `panelProto: "pi-panel/sidebar@1"`.
+- `GET /api/plugins` → `{ plugins: [{ name, version, title, description?, icon?, enabled, loaded, error, hasServer, hasWeb, web? }] }`
+- `GET /api/plugins/:name/web/*` → plugin static assets (web facet bundle; traversal and manifest/server files rejected)
+- `POST /api/plugins/:name/rpc/:method` → `{ ok: true, data }` or `{ ok: false, error, message? }`
+- `GET /api/plugins/:name/events/:stream?…` → SSE named events from the plugin server facet + `ping` heartbeats
 
-### Panel HTTP API (browser ↔ daemon)
-
-- `GET /api/panels` → `{ panels: [{ descriptor: PanelDescriptor, available: boolean, error?: string }] }`
-- `GET /api/panels/:id/stream` → SSE: cookie auth.
-  - `event: panel` `data: { id, title, available }` (on open/changes)
-  - `event: frame` `data: PanelFrame` (forwarded frames; latest frame also sent immediately on connect if cached)
-  - `event: ping` every 15s
-- `POST /api/panels/:id/action` `{ "t": "resize", "width": number }` or `{ "t": "toggle", "agentId": string }` or `{ "t": "ping" }` → forwards the same record to the panel UDS; `{ ok: true }` (404 unknown panel, 502 panel unavailable).
-
-PanelFrame (from the pi-panel sidebar renderer, viewport-independent):
-
-```ts
-{
-  rows: { text: string, focused?: string, agentId?: string, animating?: boolean }[],
-  hits: { row: number, kind: "jump" | "toggle", agentId: string, paneId?: string, windowId?: string, serverId?: string }[],
-  totalRows: number,
-  animating: boolean,
-  agents: { agentId: string, paneId?: string, windowId?: string, serverId?: string }[],
-  collapsed?: string[],
-  storeRecordCount?: number,
-  width?: number,
-  seq?: number
-}
-```
-
-- Browser renders `rows[].text` (the daemon requests `color: false`, so rows are plain text; `focused` is absent). `hits` map clicks: `toggle` → `POST action {t:"toggle", agentId}`; `jump` → frontend navigates to the session whose `id === agentId` or whose `pid === Number(agentId)` (agentId is `sessionId` else `String(pid)` per pi-panel).
-- `animating: true`: browser may re-render at ~100ms (frames keep coming from the panel daemon) — no special action needed.
-
-### `pi-panel/sidebar@1` wire protocol (daemon ↔ panel feed daemon)
-
-NDJSON over the descriptor's UDS, identical to pi-panel's existing sidebar daemon protocol
-(`~/.pi/agent/extensions/pi-panel/sidebar-protocol.ts`, `SidebarClientHello` etc.), with the web
-client as an additional viewer:
-
-- daemon → panel: `{ "t": "hello", "proto": 1, "client": "webui", "allSessions": true, "width": 34, "color": false }`
-- panel → daemon: `{ "t": "hello_ok", "proto": 1, "pid": 1234, "seq": 1 }`, then
-  `{ "t": "frame", "seq": n, "width": 34, "totalRows": n, "animating": false, "collapsed": [...],
-     "rows": [...], "hits": [...], "agents": [...], "activePaneByWindow": {}, "storeRecordCount": n }`
-- daemon → panel: `{ "t": "resize", "width": N }`, `{ "t": "toggle", "agentId": "..." }`, `{ "t": "ping" }`
-- panel → daemon: `{ "t": "pong" }`, `{ "t": "error", "message": "..." }`, `{ "t": "bye" }`
-
-The pi-panel side must serve this **without requiring tmux panes** (plain `pi-status` store watch +
-`renderSidebarLogicalFrame`, same collapsed state via `sidebar-ui.json`), keep one feed daemon per
-`(storeDir)` with a lock, write/remove the descriptor itself, and refresh `updatedAt` (heartbeat
-message or periodic rewrite). Details for the pi-panel change are in "pi-panel integration" below.
+The old `panels/` descriptor + `pi-panel/sidebar@1` NDJSON frame protocol and its
+`/api/panels*` routes were removed in v1; pi-panel now ships a normal plugin in
+`~/.pi/agent/extensions/pi-panel/pi-web/`.
 
 ## Daemon internals (implementation guidance, not wire contract)
 
@@ -334,16 +282,16 @@ message or periodic rewrite). Details for the pi-panel change are in "pi-panel i
   - Per-session `seq` counter (starts at 1; snapshot.seq = current; every emitted event ++),
     per-session ring buffer optional (since every SSE connect/reconnect gets a fresh snapshot).
   - Coalesce/throttle `tool_update` frames only if needed; do not drop `message_delta`.
-- **Panel manager**: watch (`fs.watch` + periodic rescan) `runtimeDir/panels/*.json`, maintain one
-  UDS client per valid descriptor speaking `pi-panel/sidebar@1` (hello with width from
-  descriptor.defaultWidth ?? 34, color false; reconnect with backoff; send heartbeat/ping),
-  cache last frame, fan out frames to SSE subscribers, expose actions. Remove stale descriptors
-  or mark unavailable.
+- **Plugin host**: discover plugin manifests (see `PIWEB_PLUGIN_SPEC.md`), validate `piWeb.api`
+  compatibility, dynamically import each server facet (`activate(ctx)`), isolate failures, keep
+  RPC handlers and SSE stream handlers per plugin, dispose registrations in reverse order on
+  shutdown; serve plugin web assets/RPC/SSE under authenticated `/api/plugins/*` routes (see
+  `server/src/plugins.ts`).
 - **Static frontend**: serve `web/dist` (CLI `--web-dir` / `PI_WEB_WEB_DIR` override; default
   `path.resolve(import.meta.dirname, "../../web/dist")` relative to `server/src`). SPA fallback
   to `index.html` for non-`/api` GETs; `Cache-Control: no-cache` for index.html, immutable for
   hashed assets. If dist is missing, return a friendly 503 page/message telling how to build.
-- **Shutdown**: SIGINT/SIGTERM → stop accepting, close SSE/UDS/panel sockets, stop daemon-owned
+- **Shutdown**: SIGINT/SIGTERM → stop accepting, close SSE/UDS sockets and dispose plugins, stop daemon-owned
   rpc children (stdin EOF + SIGTERM), remove socket/lock/pid files.
 - **Logging**: timestamped lines to stdout/stderr + dataDir `pi-web.log` when daemonized; ring of
   recent logs for `pi-web logs`; never log passwords/cookies/tokens. Redact secrets? optional v1.
@@ -385,44 +333,12 @@ Global flags: `--port`, `--host`, `--web-dir`, `--data-dir` accepted where sensi
 Testability: CLI must honour `PI_WEB_DATA_DIR`, `PI_WEB_SOCKET`, `PI_WEB_PORT` and support
 `--no-open`, and must not require a real TTY.
 
-## pi-panel integration (changes in `~/.pi/agent/extensions/pi-panel/`)
-
-Goal: pi-panel registers a web panel so the daemon (and React UI) can display the same sidebar
-content as the tmux sidebar, without depending on tmux panes.
-
-- Add a small webui registration module (e.g. `webui.ts` / `webui-feed.ts`) implementing a generic
-  `registerWebuiPanel(descriptorInfo)` helper for `PanelDefinition`s (first user: `sidebar`).
-- Config: `~/.pi/agent/pi-panel.json` / existing config layers accept `webui: { enabled?: boolean, width?: number }`
-  (default enabled true, width = sidebar.width). Document in README + config.example.json.
-- Feed daemon (new CLI subcommand in `sidebar-cli.ts` or a new entry file, e.g. `webui-daemon`):
-  one per `(storeDir)` with lock in store dir (`webui-feed-<hash>.lock`, same pattern as
-  sidebar-daemon), watches the pi-status store (`StatusStore.subscribe` + 1s tick), renders
-  `renderSidebarLogicalFrame(records, { allSessions: true, width, color: false, collapsed, now })`
-  with no tmux probing/activePaneByWindow (empty map) and serves the `pi-panel/sidebar@1` NDJSON
-  protocol over a UDS in `$XDG_RUNTIME_DIR/pi-panel/` (path ≤100 bytes fallback like
-  sidebar-protocol), sharing the collapsed set via existing `sidebar-ui.json` (reuse
-  `sidebar-state.ts`). Handles hello(proto 1)/resize/toggle/ping, 100ms animation cadence while
-  `animating`, 1s tick + debounced store refresh, multiple clients, per-client backpressure
-  (≤1 pending frame), idle exit (e.g. exit after 60s with no clients AND no store records? — must
-  keep running while any TUI session exists; simplest: exit after 60s with zero connected clients
-  and zero store records, or write descriptor only while daemon lives and restart on next
-  TUI `session_start`). Descriptor lives at `<runtimeDir>/pi-web/panels/pi-panel.sidebar.json`
-  (fields in "Descriptor file" above), written by the feed daemon on start (atomic tmp+rename
-  0600) and removed on clean exit; refresh `updatedAt` every ~10s and respond to pings.
-- Extension lifecycle (`index.ts`): on `session_start` when `isTuiContext(ctx)` and enabled:
-  spawn the feed daemon detached (spawn(process.execPath, [sidebar-cli.ts, "webui-daemon",
-  "--store <storeDir>", ...], { detached: true, stdio: "ignore" }).unref(); singleton lock makes
-  duplicates a no-op; do NOT require tmux/$TMUX); on `/pi-panel:sidebar disable` stop it too
-  (and remove descriptor) or document; `enable` restarts. When `webui.enabled` false: don't
-  spawn/write anything. Keep sidebar pane behavior unchanged.
-- Do not break existing pi-panel tests; add tests for: config merge/resolve, descriptor write/read/
-  atomic/stale/lock, feed daemon frames with fake store records and a real UDS client (hello →
-  hello_ok + frame; resize changes width; toggle updates collapsed state; malformed lines skipped;
-  exit-when-empty), extension lifecycle spawn hook (mock/spy, no real spawn in unit test or use
-  fake binary), and the existing pi-web protocol shape compatibility (rows/hits/agents).
-
 ## Frontend (`~/.pi/agent/extensions/pi-web/web/`)
 
 React + TypeScript + Vite, no pi-web-ui library. Layout: login → app shell with
-left sidebar (sessions grouped by project + pi-panel panel section) and main chat area.
-Use only the HTTP/SSE API above (cookie auth, EventSource). Details are in the subagent brief.
+left sidebar (sessions grouped by project + plugin slot `sidebar.left`) and main chat area.
+Plugin web facets are dynamically imported from `/api/plugins/:name/web/...` and register
+React components into host slots; bare `react` / `react/jsx-runtime` / `react-dom` /
+`react-dom/client` resolve through the document import map to the host's shared React
+platform (`/sdk/*.js`). Use only the HTTP/SSE API above (cookie auth, EventSource).
+Details are in `PIWEB_PLUGIN_SPEC.md` and `web/README.md`.

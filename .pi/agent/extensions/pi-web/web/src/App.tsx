@@ -25,6 +25,8 @@ import { Composer } from "./components/Composer.tsx";
 import { NewSessionDialog } from "./components/NewSessionDialog.tsx";
 import { Toasts } from "./components/Toasts.tsx";
 import type { Toast, ToastKind } from "./components/Toasts.tsx";
+import { loadPlugins, setHostActions, unloadPlugins } from "./plugins/runtime.tsx";
+import { findSessionByAgentId } from "./plugins/session.ts";
 
 type AuthPhase = "loading" | "login" | "ready";
 
@@ -115,6 +117,7 @@ export default function App() {
 
   useEffect(() => {
     api.setUnauthorizedHandler(() => {
+      unloadPlugins();
       setPhase((prev) => (prev === "ready" ? "login" : prev));
       setSessions([]);
       setSessionsLoaded(false);
@@ -160,6 +163,7 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     await api.logout();
+    unloadPlugins();
     setSessions([]);
     setSessionsLoaded(false);
     setConv(null);
@@ -232,6 +236,30 @@ export default function App() {
     },
     [],
   );
+
+  // --- plugins (web facets) ------------------------------------------------
+  // Host actions used by `ctx.host.openSession` / `ctx.host.toast`; kept in
+  // sync with the latest callbacks so plugins always see current sessions.
+  const openSessionForAgent = useCallback(
+    (agentId: string) => {
+      const target = findSessionByAgentId(sessions, agentId);
+      if (target) {
+        selectSession(target.id);
+        return;
+      }
+      pushToast(`No session found for agent ${agentId}`, "info");
+    },
+    [sessions, selectSession, pushToast],
+  );
+
+  useEffect(() => {
+    setHostActions({ openSession: openSessionForAgent, toast: pushToast });
+  }, [openSessionForAgent, pushToast]);
+
+  useEffect(() => {
+    if (phase !== "ready") return;
+    void loadPlugins();
+  }, [phase]);
 
   // --- slash commands for the selected session ----------------------------
   // Fetched on selection, and re-fetched when the session's source changes

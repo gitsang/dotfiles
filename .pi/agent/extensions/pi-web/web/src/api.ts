@@ -13,9 +13,6 @@ import type {
   DeliverAs,
   EventEnvelope,
   ModelRef,
-  PanelAction,
-  PanelFrame,
-  PanelInfo,
   PromptImage,
   SessionSnapshot,
   SessionSummary,
@@ -269,17 +266,67 @@ export async function getSessionModels(sessionId: string): Promise<ModelRef[]> {
 }
 
 // ---------------------------------------------------------------------------
-// Panels (pi-panel sidebar)
+// Plugins (PIWEB_PLUGIN_SPEC.md)
 // ---------------------------------------------------------------------------
 
-export async function listPanels(): Promise<PanelInfo[]> {
-  const payload = await request<{ panels?: unknown }>("/api/panels");
-  if (!isRecord(payload) || !Array.isArray(payload.panels)) return [];
-  return payload.panels.filter((entry): entry is PanelInfo => isRecord(entry) && isRecord(entry.descriptor));
+export interface PluginInfo {
+  name: string;
+  version: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  enabled: boolean;
+  loaded: boolean;
+  error?: string | null;
+  /** Entry URL for dynamic import when the plugin has a loaded web facet. */
+  web?: string;
+  hasServer?: boolean;
+  hasWeb?: boolean;
 }
 
-export async function sendPanelAction(panelId: string, action: PanelAction): Promise<void> {
-  await request(`/api/panels/${encodeURIComponent(panelId)}/action`, { method: "POST", body: action });
+/** `GET /api/plugins` -> valid plugin descriptors (payload.plugins filtered). */
+export async function listPlugins(): Promise<PluginInfo[]> {
+  const payload = await request<{ plugins?: unknown }>("/api/plugins");
+  if (!isRecord(payload) || !Array.isArray(payload.plugins)) return [];
+  const plugins: PluginInfo[] = [];
+  for (const entry of payload.plugins) {
+    if (!isRecord(entry) || typeof entry.name !== "string" || entry.name.length === 0) continue;
+    const info: PluginInfo = {
+      name: entry.name,
+      version: typeof entry.version === "string" ? entry.version : "",
+      title: typeof entry.title === "string" && entry.title.length > 0 ? entry.title : entry.name,
+      enabled: entry.enabled !== false,
+      loaded: entry.loaded === true,
+    };
+    if (typeof entry.description === "string") info.description = entry.description;
+    if (typeof entry.icon === "string") info.icon = entry.icon;
+    if (entry.error === null || typeof entry.error === "string") info.error = entry.error;
+    if (typeof entry.web === "string" && entry.web.length > 0) info.web = entry.web;
+    if (typeof entry.hasServer === "boolean") info.hasServer = entry.hasServer;
+    if (typeof entry.hasWeb === "boolean") info.hasWeb = entry.hasWeb;
+    plugins.push(info);
+  }
+  return plugins;
+}
+
+/**
+ * `POST /api/plugins/:name/rpc/:method` with a JSON body (`params`).
+ * Expects `{ok:true, data}` and returns `data`; backend errors throw ApiError.
+ */
+export async function callPluginRpc<T = unknown>(name: string, method: string, params?: unknown): Promise<T> {
+  const payload = await request<unknown>(
+    `/api/plugins/${encodeURIComponent(name)}/rpc/${encodeURIComponent(method)}`,
+    { method: "POST", body: params === undefined ? {} : params },
+  );
+  if (!isRecord(payload)) throw new ApiError(500, "bad_response", "empty plugin rpc response");
+  if (payload.ok !== true) {
+    throw new ApiError(
+      200,
+      typeof payload.error === "string" ? payload.error : "rpc_failed",
+      typeof payload.message === "string" ? payload.message : undefined,
+    );
+  }
+  return payload.data as T;
 }
 
 // ---------------------------------------------------------------------------
@@ -336,39 +383,6 @@ export function openSessionStream(sessionId: string, handlers: SessionStreamHand
         sessionId: data.sessionId,
         reason: typeof data.reason === "string" ? data.reason : undefined,
       });
-    }
-  });
-  source.addEventListener("ping", () => {
-    // heartbeat only
-  });
-  source.onopen = () => handlers.onOpen?.();
-  source.onerror = () => handlers.onError?.();
-  return source;
-}
-
-export interface PanelStreamHandlers {
-  onPanel(info: { id: string; title?: string; available: boolean }): void;
-  onFrame(frame: PanelFrame): void;
-  onOpen?(): void;
-  onError?(): void;
-}
-
-/** Open `GET /api/panels/:id/stream` for a pi-panel sidebar frame feed. */
-export function openPanelStream(panelId: string, handlers: PanelStreamHandlers): EventSource {
-  const source = new EventSource(`/api/panels/${encodeURIComponent(panelId)}/stream`);
-  source.addEventListener("panel", (event) => {
-    const data = parseJson((event as MessageEvent).data);
-    if (!isRecord(data)) return;
-    handlers.onPanel({
-      id: typeof data.id === "string" ? data.id : panelId,
-      title: typeof data.title === "string" ? data.title : undefined,
-      available: data.available !== false,
-    });
-  });
-  source.addEventListener("frame", (event) => {
-    const data = parseJson((event as MessageEvent).data);
-    if (isRecord(data) && Array.isArray(data.rows) && Array.isArray(data.hits)) {
-      handlers.onFrame(data as unknown as PanelFrame);
     }
   });
   source.addEventListener("ping", () => {

@@ -1,9 +1,12 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { SessionSummary } from "../types.ts";
 import { basename, formatRelativeTime, shortCwd, sourceLabel, truncate } from "../format.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { ChevronIcon, LogoutIcon, PlusIcon } from "./Icons.tsx";
-import { PanelHost } from "./PanelHost.tsx";
+import { PluginSlot } from "../plugins/Slot.tsx";
+import { usePluginErrors } from "../plugins/runtime.tsx";
+import { findSessionByAgentId } from "../plugins/session.ts";
+import type { HostSlotProps } from "../plugins/types.ts";
 
 export interface SidebarProps {
   sessions: SessionSummary[];
@@ -101,6 +104,24 @@ export function Sidebar({
   );
   const filtering = filter.trim().length > 0;
 
+  const openSession = useCallback(
+    (agentId: string) => {
+      const target = findSessionByAgentId(sessions, agentId);
+      if (target) onSelect(target.id);
+      else onToast(`No session found for agent ${agentId}`, "info");
+    },
+    [sessions, onSelect, onToast],
+  );
+  const slotHost = useMemo<HostSlotProps>(
+    () => ({
+      selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
+      openSession,
+      toast: onToast,
+    }),
+    [selectedSummary, openSession, onToast],
+  );
+  const pluginErrors = usePluginErrors();
+
   const toggleGroup = (project: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -176,12 +197,17 @@ export function Sidebar({
         {!daemonReachable && <div className="sidebar-warn">Daemon unreachable — retrying…</div>}
       </div>
 
-      <PanelHost
-        sessions={sessions}
-        selectedSession={selectedSummary}
-        onSelectSession={onSelect}
-        onToast={onToast}
-      />
+      <PluginSlot name="sidebar.left" host={slotHost} />
+
+      {pluginErrors.length > 0 && (
+        <div className="plugin-errors" role="status">
+          {pluginErrors.map((error, index) => (
+            <div className="sidebar-note plugin-error" key={`${error.plugin}:${index}`} title={error.message}>
+              {error.plugin === "*" ? "Plugins failed to load" : `Plugin ${error.plugin} failed to load`}
+            </div>
+          ))}
+        </div>
+      )}
     </aside>
   );
 }

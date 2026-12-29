@@ -35,9 +35,13 @@ export function resolveSocketPath(env: NodeJS.ProcessEnv = process.env, uid: num
 	return join(resolveRuntimeDir(env, uid), "agent.sock");
 }
 
-/** Panels descriptor directory: `<runtimeDir>/panels`. */
-export function resolvePanelsDir(env: NodeJS.ProcessEnv = process.env, uid: number = currentUid()): string {
-	return join(resolveRuntimeDir(env, uid), "panels");
+/**
+ * Standalone installed plugins dir: `<dataDir>/plugins` (each subdirectory holds
+ * a `plugin.json`). Runtime-installed plugin roots also include the agent
+ * extensions dir and `PI_WEB_PLUGINS_DIRS`; see `plugins.ts`.
+ */
+export function resolveInstalledPluginsDir(env: NodeJS.ProcessEnv = process.env): string {
+	return join(resolveDataDir(env), "plugins");
 }
 
 /**

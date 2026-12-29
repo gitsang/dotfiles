@@ -6,7 +6,8 @@
   "description": "pi-web React frontend (coding-agent web UI for pi)",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "gen-sdk": "node scripts/gen-sdk.mjs",
+    "build": "node scripts/gen-sdk.mjs && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test src/*.test.ts"

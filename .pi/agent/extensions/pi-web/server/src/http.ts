@@ -17,7 +17,7 @@ import { formatError, type LoggerLike } from "./log.ts";
 import type { AuthManager } from "./auth.ts";
 import { isAllowedHostHeader, isAllowedOrigin } from "./paths.ts";
 import { RegistryError, type SessionRegistry } from "./sessions.ts";
-import type { PanelManager, PanelSubscriber } from "./panels.ts";
+import type { PluginManager, PluginRequest, PluginStreamClient } from "./plugins.ts";
 import {
 	DEFAULT_HEARTBEAT_MS,
 	MAX_HTTP_BODY_BYTES,
@@ -32,7 +32,7 @@ export interface HttpServerOptions {
 	port: number;
 	auth: AuthManager;
 	registry: SessionRegistry;
-	panels: PanelManager;
+	plugins: PluginManager;
 	webDir: string;
 	version: string;
 	log: LoggerLike;
@@ -133,8 +133,8 @@ function beginSse(res: ServerResponse): void {
 	}
 }
 
-/** SSE writer implementing both session and panel subscriber contracts. */
-export class SseConnection implements StreamSubscriber, PanelSubscriber {
+/** SSE writer implementing the session stream subscriber contract. */
+export class SseConnection implements StreamSubscriber {
 	private readonly res: ServerResponse;
 	private paused = true;
 	private queue: Array<{ event: string | null; data: unknown; id?: number }> = [];
@@ -225,6 +225,117 @@ export async function readRequestBody(req: IncomingMessage, maxBytes: number = M
 	});
 }
 
+async function readJsonBodyValue(req: IncomingMessage): Promise<unknown> {
+	const raw = await readRequestBody(req);
+	if (raw.trim().length === 0) return undefined;
+	try {
+		return JSON.parse(raw);
+	} catch {
+		throw new HttpError(400, "invalid_json");
+	}
+}
+
+function searchParamsRecord(params: URLSearchParams): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [key, value] of params) {
+		Object.defineProperty(out, key, { value, enumerable: true, configurable: true, writable: true });
+	}
+	return out;
+}
+
+/** SSE writer for a plugin stream (`PluginStreamClient`), buffering until headers are sent. */
+class PluginSseClient implements PluginStreamClient {
+	readonly query: Record<string, string>;
+	private readonly res: ServerResponse;
+	private isClosed = false;
+	private started = false;
+	private buffer: string[] = [];
+	private closeCallbacks: Array<() => void> = [];
+
+	constructor(res: ServerResponse, query: Record<string, string>) {
+		this.res = res;
+		this.query = query;
+	}
+
+	get closed(): boolean {
+		return this.isClosed;
+	}
+
+	start(): void {
+		if (this.started) return;
+		this.started = true;
+		const queued = this.buffer;
+		this.buffer = [];
+		for (const chunk of queued) this.write(chunk);
+	}
+
+	send(event: string, data: unknown): void {
+		if (this.isClosed) return;
+		const safeEvent = String(event).replace(/[\r\n]/g, "");
+		let payload: string;
+		try {
+			payload = JSON.stringify(data);
+		} catch {
+			payload = "null";
+		}
+		if (payload === undefined) payload = "null";
+		const chunk = `event: ${safeEvent}\ndata: ${payload}\n\n`;
+		if (!this.started) {
+			this.buffer.push(chunk);
+			return;
+		}
+		this.write(chunk);
+	}
+
+	onClose(callback: () => void): void {
+		if (this.isClosed) {
+			try {
+				callback();
+			} catch {
+				// ignore callback errors
+			}
+			return;
+		}
+		this.closeCallbacks.push(callback);
+	}
+
+	markClosed(): void {
+		if (this.isClosed) return;
+		this.isClosed = true;
+		this.buffer = [];
+		const callbacks = this.closeCallbacks.splice(0);
+		for (const callback of callbacks) {
+			try {
+				callback();
+			} catch {
+				// ignore callback errors
+			}
+		}
+	}
+
+	close(): void {
+		if (this.isClosed) return;
+		this.markClosed();
+		try {
+			if (!this.res.writableEnded) this.res.end();
+		} catch {
+			// ignore
+		}
+	}
+
+	private write(chunk: string): void {
+		if (this.isClosed || this.res.writableEnded || this.res.destroyed) {
+			this.markClosed();
+			return;
+		}
+		try {
+			this.res.write(chunk);
+		} catch {
+			this.markClosed();
+		}
+	}
+}
+
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 	const raw = await readRequestBody(req);
 	if (raw.trim().length === 0) return {};
@@ -304,7 +415,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 		}
 		const pathname = url.pathname;
 		if (pathname === "/api" || pathname.startsWith("/api/")) {
-			await handleApi(req, res, method, pathname);
+			await handleApi(req, res, method, pathname, url);
 			return;
 		}
 		await handleStatic(req, res, method, pathname);
@@ -314,7 +425,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 	// API
 	// ---------------------------------------------------------------------
 
-	async function handleApi(req: IncomingMessage, res: ServerResponse, method: string, pathname: string): Promise<void> {
+	async function handleApi(req: IncomingMessage, res: ServerResponse, method: string, pathname: string, url: URL): Promise<void> {
 		// Unauthenticated endpoints
 		if (pathname === "/api/health") {
 			if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "method_not_allowed");
@@ -466,25 +577,40 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 			throw new HttpError(404, "not_found");
 		}
 
-		// /api/panels ...
-		if (segments[0] === "panels") {
+		// /api/plugins ...
+		if (segments[0] === "plugins") {
 			if (segments.length === 1) {
 				if (method !== "GET") throw new HttpError(405, "method_not_allowed");
-				sendJson(res, 200, { panels: options.panels.list() });
+				sendJson(res, 200, { plugins: options.plugins.list() });
 				return;
 			}
-			const panelId = segments[1];
-			if (segments.length === 3 && segments[2] === "stream") {
-				if (method !== "GET") throw new HttpError(405, "method_not_allowed");
-				await handlePanelStream(req, res, panelId);
-				return;
-			}
-			if (segments.length === 3 && segments[2] === "action") {
+			const pluginName = segments[1];
+			if (segments.length === 4 && segments[2] === "rpc") {
 				if (method !== "POST") throw new HttpError(405, "method_not_allowed");
-				const body = await readJsonBody(req);
-				const result = options.panels.action(panelId, body);
-				if (!result.ok) throw new HttpError(result.status, result.error);
-				sendJson(res, 200, { ok: true });
+				const rpcMethod = segments[3];
+				const raw = await readJsonBodyValue(req);
+				const params = raw === undefined ? {} : raw;
+				const query = searchParamsRecord(url.searchParams);
+				const reqInfo: PluginRequest = { method, path: pathname, query };
+				const result = await options.plugins.callRpc(pluginName, rpcMethod, params, reqInfo);
+				if (!result.ok) throw new HttpError(result.status, result.error, result.message);
+				sendJson(res, 200, { ok: true, data: result.data === undefined ? null : result.data });
+				return;
+			}
+			if (segments.length === 4 && segments[2] === "events") {
+				if (method !== "GET") throw new HttpError(405, "method_not_allowed");
+				const streamName = segments[3];
+				const query = searchParamsRecord(url.searchParams);
+				if (!options.plugins.hasStream(pluginName, streamName)) throw new HttpError(404, "not_found");
+				await handlePluginStream(req, res, pluginName, streamName, pathname, query);
+				return;
+			}
+			if (segments.length >= 3 && segments[2] === "web") {
+				if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "method_not_allowed");
+				const relPath = segments.slice(3).join("/");
+				const entry = await options.plugins.getWebEntry(pluginName, relPath);
+				if (!entry.ok) throw new HttpError(entry.status, entry.error);
+				await streamFile(req, res, method, entry.filePath, entry.size, "no-cache");
 				return;
 			}
 			throw new HttpError(404, "not_found");
@@ -536,36 +662,76 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 		subscriber.resume();
 	}
 
-	async function handlePanelStream(req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
-		const status = options.panels.get(id);
-		if (!status) throw new HttpError(404, "panel_not_found");
-		const subscriber = new SseConnection(res);
+	async function handlePluginStream(
+		req: IncomingMessage,
+		res: ServerResponse,
+		name: string,
+		streamName: string,
+		pathname: string,
+		query: Record<string, string>,
+	): Promise<void> {
+		const client = new PluginSseClient(res, { ...query });
 		beginSse(res);
-		const unsubscribe = options.panels.subscribe(id, subscriber);
+		client.start();
 		const heartbeat = setInterval(() => {
-			if (!subscriber.closed) subscriber.send("ping", {});
+			if (!client.closed) client.send("ping", {});
 		}, heartbeatMs);
 		heartbeat.unref?.();
+		let pluginCleanup: (() => void) | null = null;
 		let cleaned = false;
 		const cleanup = () => {
 			if (cleaned) return;
 			cleaned = true;
 			clearInterval(heartbeat);
-			unsubscribe();
+			const run = pluginCleanup;
+			pluginCleanup = null;
+			if (run) {
+				try {
+					run();
+				} catch (error) {
+					log.warn("plugin stream cleanup failed", `${name}.${streamName}: ${formatError(error)}`);
+				}
+			}
 		};
-		req.on("close", cleanup);
-		res.on("close", cleanup);
-		res.on("error", cleanup);
-		const panelInfo: Record<string, unknown> = {
-			id: status.descriptor.id,
-			title: status.descriptor.title,
-			available: status.available,
+		const onGone = () => {
+			client.markClosed();
+			cleanup();
 		};
-		if (!status.available && status.error) panelInfo.error = status.error;
-		subscriber.send("panel", panelInfo);
-		const frame = options.panels.latestFrame(id);
-		if (frame) subscriber.send("frame", frame);
-		subscriber.resume();
+		req.on("close", onGone);
+		res.on("close", onGone);
+		res.on("error", onGone);
+		try {
+			const result = await options.plugins.openStream(name, streamName, client, {
+				method: "GET",
+				path: pathname,
+				query: { ...query },
+			});
+			if (result.ok) {
+				pluginCleanup = result.cleanup;
+				if (client.closed) cleanup();
+			} else {
+				log.warn("plugin stream failed", `${name}.${streamName}: ${result.message ?? result.error}`);
+				if (!client.closed) {
+					client.send("error", { error: result.error, message: result.message ?? result.error });
+					client.markClosed();
+					try {
+						if (!res.writableEnded) res.end();
+					} catch {
+						// ignore
+					}
+				}
+				cleanup();
+			}
+		} catch (error) {
+			log.error("plugin stream failed", `${name}.${streamName}: ${formatError(error)}`);
+			client.markClosed();
+			cleanup();
+			try {
+				if (!res.writableEnded) res.end();
+			} catch {
+				// ignore
+			}
+		}
 	}
 
 	// ---------------------------------------------------------------------

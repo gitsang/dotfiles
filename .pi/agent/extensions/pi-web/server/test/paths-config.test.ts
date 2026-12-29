@@ -12,8 +12,8 @@ import {
 	resolveDataDir,
 	resolveEffectiveHost,
 	resolveEffectivePort,
+	resolveInstalledPluginsDir,
 	resolveLockPath,
-	resolvePanelsDir,
 	resolvePiBin,
 	resolveRuntimeDir,
 	resolveSessionsRoot,
@@ -55,8 +55,11 @@ test("runtime/explicit socket directories", () => {
 	assert.equal(resolveRuntimeDir({ XDG_RUNTIME_DIR: "not-absolute" }, 1000), "/tmp/pi-web-1000");
 	assert.equal(resolveRuntimeDir({}, 42), "/tmp/pi-web-42");
 	assert.equal(resolveSocketPath({}, 42), "/tmp/pi-web-42/agent.sock");
-	assert.equal(resolvePanelsDir({ XDG_RUNTIME_DIR: "/run/user/1000" }, 1000), "/run/user/1000/pi-web/panels");
-	assert.equal(resolvePanelsDir({}, 42), "/tmp/pi-web-42/panels");
+});
+
+test("installed plugins dir follows data dir", () => {
+	assert.equal(resolveInstalledPluginsDir({ HOME: "/h", PI_WEB_DATA_DIR: "/tmp/d" }), "/tmp/d/plugins");
+	assert.equal(resolveInstalledPluginsDir({ HOME: "/h" }), "/h/.pi/agent/pi-web/plugins");
 });
 
 test("lock path follows PI_WEB_SOCKET override", () => {

@@ -4,7 +4,7 @@
 
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http";
-import { connect, createServer, type Server as NetServer, type Socket } from "node:net";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -56,7 +56,6 @@ export interface TestEnv {
 	dataDir: string;
 	runtimeDir: string;
 	socketPath: string;
-	panelsDir: string;
 	sessionsDir: string;
 	webDir: string;
 	agentDir: string;
@@ -70,11 +69,10 @@ export function makeTestEnv(options: { withWeb?: boolean } = {}): TestEnv {
 	const dataDir = join(root, "data");
 	const runtimeDir = join(root, "run", "pi-web");
 	const socketPath = join(root, "run", "agent.sock");
-	const panelsDir = join(runtimeDir, "panels");
 	const sessionsDir = join(root, "sessions");
 	const webDir = join(root, "web");
 	const agentDir = join(root, "agent");
-	for (const dir of [home, dataDir, join(root, "run"), runtimeDir, panelsDir, sessionsDir, webDir, agentDir]) {
+	for (const dir of [home, dataDir, join(root, "run"), runtimeDir, sessionsDir, webDir, agentDir]) {
 		mkdirSync(dir, { recursive: true });
 	}
 	if (options.withWeb) {
@@ -89,6 +87,7 @@ export function makeTestEnv(options: { withWeb?: boolean } = {}): TestEnv {
 		PI_WEB_SOCKET: socketPath,
 		PI_WEB_SESSION_DIR: sessionsDir,
 		PI_CODING_AGENT_DIR: agentDir,
+		PI_WEB_PLUGINS_DIRS: "",
 		PATH: process.env.PATH ?? "",
 	};
 	return {
@@ -97,7 +96,6 @@ export function makeTestEnv(options: { withWeb?: boolean } = {}): TestEnv {
 		dataDir,
 		runtimeDir,
 		socketPath,
-		panelsDir,
 		sessionsDir,
 		webDir,
 		agentDir,
@@ -397,132 +395,6 @@ export async function waitForValue<T>(getter: () => T | undefined, timeoutMs = 4
 		if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
 		await delay(10);
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Fake panel UDS server (speaks pi-panel/sidebar@1)
-// ---------------------------------------------------------------------------
-
-export interface FakePanelServer {
-	socketPath: string;
-	descriptorPath: string;
-	descriptor: Record<string, unknown>;
-	hellos: Record<string, unknown>[];
-	messages: Record<string, unknown>[];
-	connectionCount: number;
-	sendFrame(frameOverrides?: Record<string, unknown>): void;
-	sendRaw(record: Record<string, unknown>): void;
-	close(): Promise<void>;
-	cleanup(): void;
-}
-
-export function makePanelFrame(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-	return {
-		t: "frame",
-		seq: 1,
-		width: 34,
-		totalRows: 2,
-		animating: false,
-		collapsed: [],
-		rows: [{ text: "Agent one" }, { text: "Agent two", agentId: "sess-1" }],
-		hits: [{ row: 1, kind: "toggle", agentId: "sess-1" }],
-		agents: [{ agentId: "sess-1" }],
-		activePaneByWindow: {},
-		storeRecordCount: 2,
-		...overrides,
-	};
-}
-
-export async function startFakePanelServer(
-	panelsDir: string,
-	options: { id?: string; title?: string; defaultWidth?: number; silent?: boolean } = {},
-): Promise<FakePanelServer> {
-	const id = options.id ?? "pi-panel.sidebar";
-	const title = options.title ?? "Agents";
-	const socketPath = join(panelsDir, `panel-${id.replace(/[^a-zA-Z0-9]/g, "-")}.sock`);
-	const server: NetServer = createServer((socket) => {
-		fake.connectionCount += 1;
-		let buffer = "";
-		socket.setEncoding("utf8");
-		socket.on("data", (chunk: string) => {
-			buffer += chunk;
-			let nl = buffer.indexOf("\n");
-			while (nl !== -1) {
-				const line = buffer.slice(0, nl);
-				buffer = buffer.slice(nl + 1);
-				if (line.trim().length > 0) {
-					try {
-						const parsed = JSON.parse(line) as Record<string, unknown>;
-						fake.messages.push(parsed);
-						if (parsed.t === "hello") {
-							fake.hellos.push(parsed);
-							if (!options.silent) {
-								socket.write(`${JSON.stringify({ t: "hello_ok", proto: 1, pid: process.pid, seq: 1 })}\n`);
-								socket.write(`${JSON.stringify(makePanelFrame())}\n`);
-							}
-						} else if (parsed.t === "ping") {
-							if (!options.silent) socket.write(`${JSON.stringify({ t: "pong", seq: 1 })}\n`);
-						}
-					} catch {
-						// ignore malformed
-					}
-				}
-				nl = buffer.indexOf("\n");
-			}
-		});
-		socket.on("error", () => {});
-	});
-	const fake: FakePanelServer = {
-		socketPath,
-		descriptorPath: join(panelsDir, `${id}.json`),
-		descriptor: {},
-		hellos: [],
-		messages: [],
-		connectionCount: 0,
-		sendFrame(frameOverrides: Record<string, unknown> = {}) {
-			fake.sendRaw(makePanelFrame(frameOverrides));
-		},
-		sendRaw(record: Record<string, unknown>) {
-			for (const socket of sockets) socket.write(`${JSON.stringify(record)}\n`);
-		},
-		async close() {
-			for (const socket of sockets) socket.destroy();
-			await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
-		},
-		cleanup() {
-			try {
-				rmSync(fake.descriptorPath, { force: true });
-			} catch {
-				// ignore
-			}
-		},
-	};
-	const sockets = new Set<Socket>();
-	server.on("connection", (socket) => {
-		sockets.add(socket);
-		socket.on("close", () => sockets.delete(socket));
-	});
-	await new Promise<void>((resolvePromise, reject) => {
-		server.once("error", reject);
-		server.listen(socketPath, () => {
-			server.removeListener("error", reject);
-			resolvePromise();
-		});
-	});
-	const descriptor = {
-		proto: 1,
-		id,
-		title,
-		provider: "pi-panel",
-		panelProto: "pi-panel/sidebar@1",
-		transport: { kind: "uds-ndjson", path: socketPath },
-		pid: process.pid,
-		updatedAt: Date.now(),
-		defaultWidth: options.defaultWidth ?? 34,
-	};
-	fake.descriptor = descriptor;
-	writeFileSync(fake.descriptorPath, JSON.stringify(descriptor), { mode: 0o600 });
-	return fake;
 }
 
 // ---------------------------------------------------------------------------

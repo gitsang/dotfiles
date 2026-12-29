@@ -38,6 +38,11 @@ The binding contract is [`PROTOCOL.md`](./PROTOCOL.md) (v1).
 | `testing.ts` | shared test helpers (fake UDS daemon, `waitFor`) |
 | `*.test.ts` | `node:test` suites (no build step, no package.json) |
 
+Daemon, web UI, plugin host: see [`server/README.md`](./server/README.md),
+[`web/README.md`](./web/README.md), [`WEB_PROTOCOL.md`](./WEB_PROTOCOL.md) and
+[`PIWEB_PLUGIN_SPEC.md`](./PIWEB_PLUGIN_SPEC.md) (plugin manifest/facets, slots
+and shared React; `pi-panel.sidebar` in `../pi-panel/pi-web/` is the first plugin).
+
 ## Configuration
 
 Optional file `~/.pi/agent/pi-web.json` (also honours `PI_CODING_AGENT_DIR`):

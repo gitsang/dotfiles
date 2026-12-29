@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { startDaemon, AlreadyRunningError, type DaemonOptions, type RunningDaemon } from "../src/daemon.ts";
-import { connectExtensionClient, extractCookie, httpJson, makeTempDir, messageEntry, rawRequest, removeDir, SseClient, startFakePanelServer, waitFor, writeFakePi, writeSessionFile, type ExtensionClient, type TestEnv } from "./helpers.ts";
+import { connectExtensionClient, extractCookie, httpJson, makeTempDir, messageEntry, rawRequest, removeDir, SseClient, waitFor, writeFakePi, writeSessionFile, type ExtensionClient, type TestEnv } from "./helpers.ts";
 import { makeTestEnv } from "./helpers.ts";
 import { isProcessAlive as isAlive } from "../src/lock.ts";
 
@@ -22,9 +22,11 @@ interface DaemonFix {
 }
 
 async function startFix(
-	options: Partial<DaemonOptions> & { withWeb?: boolean; password?: string | null } = {},
+	options: Partial<DaemonOptions> & { withWeb?: boolean; password?: string | null; prepare?: (env: TestEnv) => void } = {},
 ): Promise<DaemonFix> {
-	const env = makeTestEnv({ withWeb: options.withWeb !== false });
+	const { withWeb, password: passwordOption, prepare, ...daemonOptions } = options;
+	const env = makeTestEnv({ withWeb: withWeb !== false });
+	prepare?.(env);
 	const piBin = writeFakePi(env.root);
 	const piLog = join(env.root, "pi-commands.log");
 	const daemonEnv: Record<string, string> = {
@@ -32,7 +34,7 @@ async function startFix(
 		FAKE_PI_SESSION_DIR: env.sessionsDir,
 		FAKE_PI_LOG: piLog,
 	};
-	const password = options.password === undefined ? PASSWORD : options.password;
+	const password = passwordOption === undefined ? PASSWORD : passwordOption;
 	const daemon = await startDaemon({
 		env: daemonEnv,
 		dataDir: env.dataDir,
@@ -45,9 +47,7 @@ async function startFix(
 		piBin,
 		heartbeatMs: 120,
 		commandTimeouts: { defaultMs: 250, compactMs: 600, modelsMs: 200 },
-		rescanIntervalMs: 80,
-		descriptorTtlMs: 4000,
-		...options,
+		...daemonOptions,
 	});
 	const url = daemon.url;
 	let cookie = "";
@@ -198,7 +198,7 @@ test("health, auth flow, bearer tokens, cookie flags, host/origin checks", async
 		// protected endpoints reject unauthenticated requests
 		for (const [method, path] of [
 			["GET", "/api/sessions"],
-			["GET", "/api/panels"],
+			["GET", "/api/plugins"],
 			["GET", "/api/sessions/abc"],
 			["POST", "/api/sessions/new"],
 			["POST", "/api/sessions/abc/command"],
@@ -856,120 +856,287 @@ test("static frontend: index, hashed assets, SPA fallback, traversal blocked, mi
 });
 
 // ---------------------------------------------------------------------------
-// Panels over HTTP
+// Plugins over HTTP
 // ---------------------------------------------------------------------------
 
-test("panels HTTP API: list, SSE stream (panel + cached/live frames), actions, errors", async () => {
-	const fix = await startFix();
-	const panel = await startFakePanelServer(fix.env.panelsDir, { defaultWidth: 36 });
+const GOOD_PLUGIN_SERVER = `
+let activeStreams = 0;
+let disposed = 0;
+let closedCallbacks = 0;
+
+export async function activate(ctx) {
+	ctx.rpc.register("echo", (params, req) => ({
+		params,
+		method: req.method,
+		path: req.path,
+		query: req.query,
+	}));
+	ctx.rpc.register("fail", () => {
+		throw new Error("boom");
+	});
+	ctx.rpc.register("stats", () => ({ activeStreams, disposed, closedCallbacks }));
+	ctx.events.stream("ticks", (client, req) => {
+		activeStreams += 1;
+		client.send("hello", { query: client.query, reqQuery: req.query });
+		let n = 0;
+		const timer = setInterval(() => {
+			n += 1;
+			client.send("tick", { n });
+		}, 25);
+		client.onClose(() => {
+			closedCallbacks += 1;
+		});
+		return () => {
+			activeStreams -= 1;
+			disposed += 1;
+			clearInterval(timer);
+		};
+	});
+	ctx.events.stream("broken", async () => {
+		throw new Error("stream exploded");
+	});
+	ctx.log.info("good plugin activated");
+}
+`;
+
+const GOOD_WEB_JS = `export async function activate() { return undefined; }\n`;
+const GOOD_DATA_JSON = `{"hello":"plugin"}\n`;
+
+function writePluginDir(dir: string, files: Record<string, string>): void {
+	mkdirSync(dir, { recursive: true });
+	for (const [name, content] of Object.entries(files)) {
+		const full = join(dir, name);
+		mkdirSync(dirname(full), { recursive: true });
+		writeFileSync(full, content);
+	}
+}
+
+function writeTestPlugins(env: TestEnv): void {
+	const root = join(env.dataDir, "plugins");
+	writePluginDir(join(root, "good"), {
+		"plugin.json": JSON.stringify({
+			name: "good.plugin",
+			version: "0.1.0",
+			title: "Good Plugin",
+			description: "HTTP fixture",
+			icon: "star",
+			piWeb: { api: "^1", server: "server.js", web: "web.js" },
+		}),
+		"server.js": GOOD_PLUGIN_SERVER,
+		"web.js": GOOD_WEB_JS,
+		"data.json": GOOD_DATA_JSON,
+	});
+	writePluginDir(join(root, "bad"), {
+		"plugin.json": JSON.stringify({ name: "bad.plugin", version: "0.0.1", title: "Bad Plugin", piWeb: { api: "1", server: "server.js" } }),
+		"server.js": `export function activate() { throw new Error("activation exploded"); }\n`,
+	});
+	writePluginDir(join(root, "off"), {
+		"plugin.json": JSON.stringify({
+			name: "off.plugin",
+			version: "0.1.0",
+			title: "Off Plugin",
+			default: "off",
+			piWeb: { api: "1", server: "server.js" },
+		}),
+		"server.js": `export function activate() { throw new Error("must not load"); }\n`,
+	});
+	writePluginDir(join(root, "future"), {
+		"plugin.json": JSON.stringify({ name: "future.plugin", version: "2.0.0", title: "Future Plugin", piWeb: { api: "2" } }),
+	});
+}
+
+test("plugins HTTP API: list shape, auth, web assets, path safety, RPC statuses", async () => {
+	const fix = await startFix({ prepare: writeTestPlugins });
 	try {
-		// wait for discovery + hello_ok
-		let panels: any = null;
-		await waitForAsync(async () => {
-			const res = await fix.api("/api/panels");
-			panels = res.json;
-			return res.status === 200 && panels.panels.length === 1 && panels.panels[0].available === true;
-		}, 4000);
-		assert.equal(panels.panels[0].descriptor.id, "pi-panel.sidebar");
-		assert.equal(panels.panels[0].descriptor.title, "Agents");
-		assert.equal(panels.panels[0].descriptor.defaultWidth, 36);
-		assert.equal(panels.panels[0].error, undefined);
-		await waitFor(() => panel.hellos.length >= 1, 2000);
-		assert.equal(panel.hellos[0].width, 36);
-		assert.equal(panel.hellos[0].color, false);
-
-		// unknown panel stream → 404 JSON before SSE headers
-		const missingStream = await rawRequest(`${fix.url}/api/panels/nope/stream`, { headers: { Cookie: fix.cookie } });
-		assert.equal(missingStream.status, 404);
-		assert.deepEqual(missingStream.json, { ok: false, error: "panel_not_found" });
-
-		const sse = await SseClient.open(`${fix.url}/api/panels/pi-panel.sidebar/stream`, { headers: { Cookie: fix.cookie } });
-		try {
-			assert.equal(sse.status, 200);
-			const panelEv = await sse.waitForEvent("panel");
-			assert.deepEqual(panelEv.json, { id: "pi-panel.sidebar", title: "Agents", available: true });
-			const frameEv = await sse.waitForEvent("frame");
-			assert.equal(frameEv.json.rows.length, 2);
-			assert.equal(frameEv.json.hits[0].kind, "toggle");
-			assert.equal(frameEv.json.agents[0].agentId, "sess-1");
-
-			panel.sendFrame({ seq: 2, totalRows: 1, rows: [{ text: "New row" }], hits: [], agents: [] });
-			const frame2 = await sse.waitForEvent("frame", (e) => e.json?.seq === 2, 2000);
-			assert.equal(frame2.json.rows[0].text, "New row");
-			await sse.waitForEvent("ping", () => true, 2000);
-		} finally {
-			sse.close();
+		// auth required for plugin routes
+		for (const [method, path] of [
+			["GET", "/api/plugins"],
+			["GET", "/api/plugins/good.plugin/web/web.js"],
+			["GET", "/api/plugins/good.plugin/events/ticks"],
+			["POST", "/api/plugins/good.plugin/rpc/echo"],
+		] as const) {
+			const res = await httpJson(`${fix.url}${path}`, { method, ...(method === "POST" ? { body: {} } : {}) });
+			assert.equal(res.status, 401, `${method} ${path}`);
+			assert.deepEqual(res.json, { ok: false, error: "unauthorized" });
 		}
 
-		// actions forward to the panel UDS
-		const resize = await fix.api("/api/panels/pi-panel.sidebar/action", { method: "POST", body: { t: "resize", width: 50 } });
-		assert.deepEqual(resize.json, { ok: true });
-		const toggle = await fix.api("/api/panels/pi-panel.sidebar/action", { method: "POST", body: { t: "toggle", agentId: "sess-1" } });
-		assert.deepEqual(toggle.json, { ok: true });
-		const ping = await fix.api("/api/panels/pi-panel.sidebar/action", { method: "POST", body: { t: "ping" } });
-		assert.deepEqual(ping.json, { ok: true });
-		await waitFor(() => panel.messages.some((m) => m.t === "resize" && m.width === 50), 2000);
-		assert.ok(panel.messages.some((m) => m.t === "toggle" && m.agentId === "sess-1"));
-		assert.ok(panel.messages.some((m) => m.t === "ping"));
+		const list = await fix.api("/api/plugins");
+		assert.equal(list.status, 200);
+		const plugins: any[] = list.json.plugins;
+		assert.equal(plugins.length, 4);
+		const good = plugins.find((p) => p.name === "good.plugin");
+		assert.deepEqual(good, {
+			name: "good.plugin",
+			version: "0.1.0",
+			title: "Good Plugin",
+			description: "HTTP fixture",
+			icon: "star",
+			enabled: true,
+			loaded: true,
+			error: null,
+			hasServer: true,
+			hasWeb: true,
+			web: "/api/plugins/good.plugin/web/web.js",
+		});
+		const bad = plugins.find((p) => p.name === "bad.plugin");
+		assert.equal(bad.enabled, true);
+		assert.equal(bad.loaded, false);
+		assert.match(bad.error, /activation exploded/);
+		assert.equal(bad.hasServer, true);
+		assert.equal(bad.hasWeb, false);
+		assert.equal(bad.web, undefined);
+		const off = plugins.find((p) => p.name === "off.plugin");
+		assert.deepEqual(off, {
+			name: "off.plugin",
+			version: "0.1.0",
+			title: "Off Plugin",
+			enabled: false,
+			loaded: false,
+			error: null,
+			hasServer: true,
+			hasWeb: false,
+		});
+		const future = plugins.find((p) => p.name === "future.plugin");
+		assert.equal(future.enabled, false);
+		assert.equal(future.loaded, false);
+		assert.match(future.error, /incompatible piWeb\.api/);
 
-		const unknownAction = await fix.api("/api/panels/nope/action", { method: "POST", body: { t: "ping" } });
-		assert.equal(unknownAction.status, 404);
-		assert.equal(unknownAction.json.error, "panel_not_found");
-		const badAction = await fix.api("/api/panels/pi-panel.sidebar/action", { method: "POST", body: { t: "resize", width: 1 } });
-		assert.equal(badAction.status, 400);
-		assert.equal(badAction.json.error, "invalid_action");
-		const badBody = await fix.api("/api/panels/pi-panel.sidebar/action", { method: "POST", body: { t: "explode" } });
-		assert.equal(badBody.status, 400);
+		// web facet: files served from the plugin directory with no-cache
+		const webJs = await fix.api("/api/plugins/good.plugin/web/web.js");
+		assert.equal(webJs.status, 200);
+		assert.match(String(webJs.headers["content-type"]), /text\/javascript/);
+		assert.equal(webJs.headers["cache-control"], "no-cache");
+		assert.equal(webJs.body, GOOD_WEB_JS);
+		const data = await fix.api("/api/plugins/good.plugin/web/data.json");
+		assert.equal(data.status, 200);
+		assert.match(String(data.headers["content-type"]), /application\/json/);
+		assert.deepEqual(data.json, { hello: "plugin" });
+		const head = await rawRequest(`${fix.url}/api/plugins/good.plugin/web/web.js`, { method: "HEAD", headers: { Cookie: fix.cookie } });
+		assert.equal(head.status, 200);
+		assert.equal(head.body, "");
+		assert.equal(Number(head.headers["content-length"]), Buffer.byteLength(GOOD_WEB_JS));
 
-		// remove descriptor → panel list empty; stream receives unavailable panel event
-		const sse2 = await SseClient.open(`${fix.url}/api/panels/pi-panel.sidebar/stream`, { headers: { Cookie: fix.cookie } });
-		try {
-			await sse2.waitForEvent("panel");
-			panel.cleanup();
-			const gone = await sse2.waitForEvent("panel", (e) => e.json.available === false, 3000);
-			assert.equal(gone.json.id, "pi-panel.sidebar");
-			await waitForAsync(async () => (await fix.api("/api/panels")).json.panels.length === 0, 3000);
-		} finally {
-			sse2.close();
+		// manifests, server facet files, traversal and unknowns are not exposed
+		for (const path of [
+			"/api/plugins/good.plugin/web/plugin.json",
+			"/api/plugins/good.plugin/web/server.js",
+			"/api/plugins/good.plugin/web/..%2fplugin.json",
+			"/api/plugins/good.plugin/web/..%2f..%2fsecret.txt",
+		] as const) {
+			const res = await rawRequest(`${fix.url}${path}`, { headers: { Cookie: fix.cookie } });
+			assert.equal(res.status, 403, path);
+			assert.deepEqual(res.json, { ok: false, error: "forbidden" });
+			assert.ok(!res.body.includes("good.plugin") && !res.body.includes("activeStreams"));
 		}
+		const missingAsset = await fix.api("/api/plugins/good.plugin/web/nope.js");
+		assert.equal(missingAsset.status, 404);
+		assert.deepEqual(missingAsset.json, { ok: false, error: "not_found" });
+		const missingPluginWeb = await fix.api("/api/plugins/nope/web/web.js");
+		assert.equal(missingPluginWeb.status, 404);
+		const offWeb = await fix.api("/api/plugins/off.plugin/web/web.js");
+		assert.equal(offWeb.status, 404);
+		const postWeb = await rawRequest(`${fix.url}/api/plugins/good.plugin/web/web.js`, { method: "POST", headers: { Cookie: fix.cookie } });
+		assert.equal(postWeb.status, 405);
+
+		// RPC
+		const echo = await fix.api("/api/plugins/good.plugin/rpc/echo?foo=bar", { method: "POST", body: { x: 1 } });
+		assert.equal(echo.status, 200);
+		assert.deepEqual(echo.json, {
+			ok: true,
+			data: { params: { x: 1 }, method: "POST", path: "/api/plugins/good.plugin/rpc/echo", query: { foo: "bar" } },
+		});
+		const emptyBody = await fix.api("/api/plugins/good.plugin/rpc/echo", { method: "POST", body: "" });
+		assert.equal(emptyBody.status, 200);
+		assert.deepEqual(emptyBody.json.data.params, {});
+		const invalidJson = await rawRequest(`${fix.url}/api/plugins/good.plugin/rpc/echo`, {
+			method: "POST",
+			headers: { Cookie: fix.cookie, "Content-Type": "application/json" },
+			body: "{oops",
+		});
+		assert.equal(invalidJson.status, 400);
+		assert.deepEqual(invalidJson.json, { ok: false, error: "invalid_json" });
+		const failed = await fix.api("/api/plugins/good.plugin/rpc/fail", { method: "POST", body: {} });
+		assert.equal(failed.status, 500);
+		assert.deepEqual(failed.json, { ok: false, error: "plugin_error", message: "boom" });
+		const unknownMethod = await fix.api("/api/plugins/good.plugin/rpc/nope", { method: "POST", body: {} });
+		assert.equal(unknownMethod.status, 404);
+		assert.deepEqual(unknownMethod.json, { ok: false, error: "not_found" });
+		const unknownPlugin = await fix.api("/api/plugins/nope/rpc/echo", { method: "POST", body: {} });
+		assert.equal(unknownPlugin.status, 404);
+		const badPluginRpc = await fix.api("/api/plugins/bad.plugin/rpc/echo", { method: "POST", body: {} });
+		assert.equal(badPluginRpc.status, 404);
+		const offPluginRpc = await fix.api("/api/plugins/off.plugin/rpc/echo", { method: "POST", body: {} });
+		assert.equal(offPluginRpc.status, 404);
+		const methodNotAllowed = await fix.api("/api/plugins/good.plugin/rpc/echo", { method: "GET" });
+		assert.equal(methodNotAllowed.status, 405);
 	} finally {
-		await panel.close().catch(() => {});
 		await fix.cleanup();
 	}
 });
 
-test("panels HTTP: unavailable panel action returns 502; stale descriptors are not listed", async () => {
-	const fix = await startFix();
-	const silent = await startFakePanelServer(fix.env.panelsDir, { id: "pi-panel.silent", title: "Silent", silent: true });
+test("plugins HTTP: SSE named events + ping, cleanup on close, handler errors isolated, stop disposes", async () => {
+	const fix = await startFix({ prepare: writeTestPlugins });
 	try {
+		// unknown stream → 404 JSON before SSE headers
+		const missingStream = await rawRequest(`${fix.url}/api/plugins/good.plugin/events/nope`, { headers: { Cookie: fix.cookie } });
+		assert.equal(missingStream.status, 404);
+		assert.deepEqual(missingStream.json, { ok: false, error: "not_found" });
+		const missingPluginStream = await rawRequest(`${fix.url}/api/plugins/nope/events/ticks`, { headers: { Cookie: fix.cookie } });
+		assert.equal(missingPluginStream.status, 404);
+
+		const sse = await SseClient.open(`${fix.url}/api/plugins/good.plugin/events/ticks?alpha=1&beta=two`, {
+			headers: { Cookie: fix.cookie },
+		});
+		try {
+			assert.equal(sse.status, 200);
+			assert.match(String(sse.headers["content-type"]), /text\/event-stream/);
+			const hello = await sse.waitForEvent("hello");
+			assert.deepEqual(hello.json, {
+				query: { alpha: "1", beta: "two" },
+				reqQuery: { alpha: "1", beta: "two" },
+			});
+			const tick = await sse.waitForEvent("tick");
+			assert.equal(typeof tick.json.n, "number");
+			await sse.waitForEvent("ping", () => true, 2000);
+
+			const stats1 = await fix.api("/api/plugins/good.plugin/rpc/stats", { method: "POST", body: {} });
+			assert.equal(stats1.json.data.activeStreams, 1);
+		} finally {
+			sse.close();
+		}
 		await waitForAsync(async () => {
-			const res = await fix.api("/api/panels");
-			return res.json.panels.length === 1;
-		}, 4000);
-		const list = await fix.api("/api/panels");
-		assert.equal(list.json.panels[0].available, false);
-		const action = await fix.api("/api/panels/pi-panel.silent/action", { method: "POST", body: { t: "ping" } });
-		assert.equal(action.status, 502);
-		assert.deepEqual(action.json, { ok: false, error: "panel_unavailable" });
-		// stale descriptor written later is ignored by the rescan
-		writeFileSync(
-			join(fix.env.panelsDir, "pi-panel.stale.json"),
-			JSON.stringify({
-				proto: 1,
-				id: "pi-panel.stale",
-				title: "Stale",
-				provider: "pi-panel",
-				panelProto: "pi-panel/sidebar@1",
-				transport: { kind: "uds-ndjson", path: silent.socketPath },
-				pid: process.pid,
-				updatedAt: Date.now() - 300_000,
-			}),
-		);
-		await new Promise((r) => setTimeout(r, 250));
-		const list2 = await fix.api("/api/panels");
-		assert.equal(list2.json.panels.some((p: any) => p.descriptor.id === "pi-panel.stale"), false);
+			const res = await fix.api("/api/plugins/good.plugin/rpc/stats", { method: "POST", body: {} });
+			return res.json.data.activeStreams === 0 && res.json.data.disposed === 1 && res.json.data.closedCallbacks === 1;
+		}, 3000);
+
+		// async handler rejection does not crash the daemon; client sees an error event / close
+		const broken = await SseClient.open(`${fix.url}/api/plugins/good.plugin/events/broken`, { headers: { Cookie: fix.cookie } });
+		try {
+			const errEv = await broken.waitForEvent("error", () => true, 2000);
+			assert.equal(errEv.json.error, "plugin_error");
+			assert.match(errEv.json.message, /stream exploded/);
+		} finally {
+			broken.close();
+		}
+		assert.equal((await fix.api("/api/plugins")).status, 200);
+
+		// opening an SSE stream, then stopping the plugin host closes it and removes handlers
+		const sse2 = await SseClient.open(`${fix.url}/api/plugins/good.plugin/events/ticks`, { headers: { Cookie: fix.cookie } });
+		try {
+			await sse2.waitForEvent("hello");
+			await fix.daemon.plugins.stop();
+			await waitFor(() => sse2.ended, 2000);
+			assert.equal((await fix.api("/api/plugins")).json.plugins.length, 0);
+			const afterStop = await fix.api("/api/plugins/good.plugin/rpc/echo", { method: "POST", body: {} });
+			assert.equal(afterStop.status, 404);
+			const afterStopStream = await rawRequest(`${fix.url}/api/plugins/good.plugin/events/ticks`, { headers: { Cookie: fix.cookie } });
+			assert.equal(afterStopStream.status, 404);
+			const afterStopWeb = await fix.api("/api/plugins/good.plugin/web/web.js");
+			assert.equal(afterStopWeb.status, 404);
+		} finally {
+			sse2.close();
+		}
 	} finally {
-		await silent.close().catch(() => {});
 		await fix.cleanup();
 	}
 });

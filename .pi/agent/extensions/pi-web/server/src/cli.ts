@@ -34,8 +34,8 @@ import {
 	resolveDataDir,
 	resolveEffectiveHost,
 	resolveEffectivePort,
+	resolveInstalledPluginsDir,
 	resolveLockPath,
-	resolvePanelsDir,
 	resolvePiBin,
 	resolveSocketPath,
 	resolveSessionsRoot,
@@ -705,7 +705,7 @@ async function cmdDoctor(parsed: ParsedArgs, env: NodeJS.ProcessEnv): Promise<nu
 	const runtimeDir = resolveRuntimeDir(env);
 	const socketPath = resolveSocketPath(env);
 	const lockPath = resolveLockPath({ env, socketPath });
-	const panelsDir = resolvePanelsDir(env);
+	const pluginsDir = resolveInstalledPluginsDir(env);
 	const webDir = resolveWebDir({ env, webDir: parsed.values.get("web-dir") ?? null });
 	const sessionsRoot = resolveSessionsRoot(env);
 
@@ -757,7 +757,8 @@ async function cmdDoctor(parsed: ParsedArgs, env: NodeJS.ProcessEnv): Promise<nu
 	} else {
 		pass("socket", `${socketPath} (free)`);
 	}
-	if (!existsSync(panelsDir)) pass("panels dir", `${panelsDir} (created on start)`);
+	if (existsSync(pluginsDir)) pass("plugins dir", pluginsDir);
+	else pass("plugins dir", `${pluginsDir} (does not exist yet; optional, plugins are discovered from it on start)`);
 
 	// web dist
 	const indexFile = join(webDir, "index.html");

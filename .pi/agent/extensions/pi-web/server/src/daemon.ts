@@ -1,6 +1,6 @@
 /**
  * pi-web daemon orchestration: config, password bootstrap, single-instance
- * lock, extension UDS server, HTTP+SSE server, panel manager and graceful
+ * lock, extension UDS server, HTTP+SSE server, plugin host and graceful
  * shutdown.
  */
 
@@ -24,15 +24,15 @@ import {
 import { ExtensionServer } from "./extension-server.ts";
 import { startHttpServer, type HttpServerHandle } from "./http.ts";
 import { acquireLock, fileExists, isSocketAccepting, removeStaleSocket, type LockHandle } from "./lock.ts";
-import { PanelManager } from "./panels.ts";
+import { PluginManager } from "./plugins.ts";
 import {
 	displayUrl,
 	homeDirectory,
+	resolveAgentDir,
 	resolveDataDir,
 	resolveEffectiveHost,
 	resolveEffectivePort,
 	resolveLockPath,
-	resolvePanelsDir,
 	resolvePiBin,
 	resolveSocketPath,
 	resolveSessionsRoot,
@@ -74,9 +74,10 @@ export interface DaemonOptions {
 	resumeTimeoutMs?: number;
 	piBin?: string | null;
 	now?: () => number;
-	startPanels?: boolean;
-	descriptorTtlMs?: number;
-	rescanIntervalMs?: number;
+	/** Set false to skip scanning/loading pi-web plugins (tests). */
+	startPlugins?: boolean;
+	/** Explicit plugin roots (each subdirectory holds plugin.json); overrides discovery. */
+	pluginRoots?: string[];
 }
 
 export interface RunningDaemon {
@@ -87,7 +88,6 @@ export interface RunningDaemon {
 	socketPath: string;
 	dataDir: string;
 	runtimeDir: string;
-	panelsDir: string;
 	webDir: string;
 	sessionsRoot: string;
 	logFilePath: string | null;
@@ -97,7 +97,7 @@ export interface RunningDaemon {
 	log: Logger;
 	auth: AuthManager;
 	registry: SessionRegistry;
-	panels: PanelManager;
+	plugins: PluginManager;
 	extensionServer: ExtensionServer;
 	http: HttpServerHandle;
 	close(): Promise<void>;
@@ -109,7 +109,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 	const dataDir = options.dataDir ? resolvePathLike(options.dataDir) : resolveDataDir(env);
 	const socketPath = options.socketPath ? resolvePathLike(options.socketPath) : resolveSocketPath(env);
 	const runtimeDir = resolveRuntimeDir(env);
-	const panelsDir = resolvePanelsDir(env);
+	const agentDir = resolveAgentDir(env);
 	const sessionsRoot = resolveSessionsRoot(env);
 	const webDir = resolveWebDir({ env, ...(options.webDir ? { webDir: options.webDir } : {}) });
 	const piBin = options.piBin ?? resolvePiBin(env);
@@ -243,14 +243,23 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 		throw new Error(`failed to listen on extension socket ${socketPath}: ${formatError(error)}`);
 	}
 
-	const panels = new PanelManager({
-		panelsDir,
+	const plugins = new PluginManager({
 		log,
-		now,
-		...(options.descriptorTtlMs !== undefined ? { descriptorTtlMs: options.descriptorTtlMs } : {}),
-		...(options.rescanIntervalMs !== undefined ? { rescanIntervalMs: options.rescanIntervalMs } : {}),
+		env,
+		dataDir,
+		agentDir,
+		...(options.pluginRoots ? { pluginRoots: options.pluginRoots } : {}),
 	});
-	if (options.startPanels !== false) panels.start();
+	if (options.startPlugins !== false) {
+		try {
+			await plugins.start();
+		} catch (error) {
+			log.warn("plugin host start failed", formatError(error));
+		}
+		const pluginEntries = plugins.list();
+		const loadedPlugins = pluginEntries.filter((entry) => entry.loaded).length;
+		log.info("pi-web plugins", `${loadedPlugins} loaded / ${pluginEntries.length} discovered`);
+	}
 
 	let http: HttpServerHandle;
 	try {
@@ -259,7 +268,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 			port,
 			auth,
 			registry,
-			panels,
+			plugins,
 			webDir,
 			version: VERSION,
 			log,
@@ -268,7 +277,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 			...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
 		});
 	} catch (error) {
-		panels.stop();
+		await plugins.stop();
 		await extensionServer.close();
 		await cleanupOnFailure();
 		throw new Error(`failed to listen on http://${host}:${port}: ${formatError(error)}`);
@@ -316,9 +325,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 			log.debug("extension server close failed", formatError(error));
 		}
 		try {
-			panels.stop();
+			await plugins.stop();
 		} catch (error) {
-			log.debug("panel manager stop failed", formatError(error));
+			log.debug("plugin host stop failed", formatError(error));
 		}
 		removePidFile(dataDir, process.pid);
 		lock.release();
@@ -339,7 +348,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 		socketPath,
 		dataDir,
 		runtimeDir,
-		panelsDir,
 		webDir,
 		sessionsRoot,
 		logFilePath: logFile,
@@ -349,7 +357,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 		log,
 		auth,
 		registry,
-		panels,
+		plugins,
 		extensionServer,
 		http,
 		close,

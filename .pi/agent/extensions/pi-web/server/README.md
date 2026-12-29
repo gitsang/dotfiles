@@ -1,8 +1,9 @@
 # pi-web daemon + CLI (`server/`)
 
 Local daemon and CLI for the pi-web system: the Unix-domain-socket server the
-`pi-web` pi extension connects to (`../PROTOCOL.md`), and the HTTP + SSE API the
-React frontend and panel providers speak (`../WEB_PROTOCOL.md`).
+`pi-web` pi extension connects to (`../PROTOCOL.md`), the HTTP + SSE API the
+React frontend and plugins speak (`../WEB_PROTOCOL.md`), and the plugin host
+(`../PIWEB_PLUGIN_SPEC.md`).
 
 - Zero runtime npm dependencies (Node built-ins only).
 - Runs directly on Node ≥ 22.18 / Node 26 native TypeScript stripping: erasable
@@ -39,7 +40,7 @@ Global flags (accepted where sensible): `--port N`, `--host H`, `--web-dir PATH`
 pi CLI/TUI process ──(pi-web extension, UDS NDJSON: PROTOCOL.md)──┐
                                                                   ▼
 browser ──(HTTP + SSE, cookie auth: WEB_PROTOCOL.md)──▶  pi-web daemon  ──(pi --mode rpc, JSONL)──▶ pi child processes
-pi-panel feed daemon ──(UDS NDJSON pi-panel/sidebar@1)──▶  (panels/)    └─(reads) pi session JSONL files (history)
+local plugins ──(plugin.json + server facet in-process / web facet)──▶    └─(reads) pi session JSONL files (history)
 ```
 
 | file | role |
@@ -51,7 +52,7 @@ pi-panel feed daemon ──(UDS NDJSON pi-panel/sidebar@1)──▶  (panels/)  
 | `src/sessions.ts` | session registry: live extension + daemon-owned rpc + history merge, `seq` counter, SSE fan-out, command routing |
 | `src/history.ts` | pi session JSONL scanning/indexing (stat-cached), branch reconstruction |
 | `src/rpc-session.ts` | daemon-owned `pi --mode rpc` child: init, event normalization, command translation (`extension_ui_request` ignored) |
-| `src/panels.ts` | panel descriptor watcher + `pi-panel/sidebar@1` UDS client, frame cache, actions |
+| `src/plugins.ts` | plugin host: manifest discovery/validation, server facet loader, RPC/SSE/web asset routing |
 | `src/http.ts` | HTTP API, SSE streams, static frontend, auth middleware, Host/Origin checks |
 | `src/auth.ts` | password verify, HMAC cookie tokens, Bearer auth, login rate limiting |
 | `src/config.ts` | `server.json` load/save (0600), scrypt password hashing, cookie secret derivation, pid file |
@@ -61,7 +62,7 @@ pi-panel feed daemon ──(UDS NDJSON pi-panel/sidebar@1)──▶  (panels/)  
 | `src/wire.ts` | shared wire types/constants/sanitizers |
 | `src/log.ts` | timestamped logger (stdout/stderr + optional file) |
 | `fixtures/fake-pi.mjs` | scripted fake `pi --mode rpc` used by the tests |
-| `test/*.test.ts` | `node:test` suites (hermetic: temp dirs, ephemeral ports, fake extension/panel/pi) |
+| `test/*.test.ts` | `node:test` suites (hermetic: temp dirs, ephemeral ports, fake extension/plugin/pi) |
 
 ## Paths and environment
 
@@ -70,15 +71,15 @@ Runtime dir (mirrors the extension's `protocol.ts`):
 1. `$XDG_RUNTIME_DIR/pi-web` when `XDG_RUNTIME_DIR` is set and absolute
 2. else `/tmp/pi-web-<uid>`
 
-Inside it (0700): `agent.sock` (0600; extension bridge), `panels/` (panel
-descriptors), `server.lock` (single-instance lock). When `PI_WEB_SOCKET` points
-elsewhere, the socket is created there and the lock lives next to it
-(`<dirname>/server.lock`) so isolated instances do not fight over the shared
-runtime dir; the panels dir still follows the runtime dir rule above.
+Inside it (0700): `agent.sock` (0600; extension bridge) and `server.lock`
+(single-instance lock). When `PI_WEB_SOCKET` points elsewhere, the socket is
+created there and the lock lives next to it (`<dirname>/server.lock`) so
+isolated instances do not fight over the shared runtime dir.
 
 Data dir: `$PI_WEB_DATA_DIR` else `~/.pi/agent/pi-web` (0700) with:
 `server.json` (0600: `{ port, hostname, passwordHash, createdAt }`),
-`pi-web.pid`, `pi-web.log`.
+`pi-web.pid`, `pi-web.log`, and optional `plugins/` (installed plugin
+directories, each with `plugin.json`).
 
 Env vars:
 
@@ -92,6 +93,7 @@ Env vars:
 | `PI_WEB_SESSION_DIR` | pi sessions root for history (else `PI_CODING_AGENT_SESSION_DIR`, else `<agent dir>/sessions`) |
 | `PI_WEB_WEB_DIR` | static frontend dir (else `--web-dir`, else `<repo>/web/dist`) |
 | `PI_WEB_PI_BIN` | **test/dev override** for the `pi` binary used for daemon-owned `pi --mode rpc` children (default `pi`). |
+| `PI_WEB_PLUGINS_DIRS` | colon-separated extra plugin roots; each entry is a directory whose immediate subdirectories contain `plugin.json`. |
 | `PI_WEB_IDLE_TIMEOUT_MS` | idle auto-stop timeout for daemon-owned sessions (default `600000` ms = 10 min; `0` disables). |
 | `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR` | pi agent/session dir fallbacks |
 | `XDG_RUNTIME_DIR` | runtime dir base |
@@ -146,9 +148,10 @@ Errors: `{ok:false, error:"code", message?}`. Status codes: 400/401/403/404/
 | `GET /api/sessions/:id/commands` | `{commands:[{name,description?,source}]}`: live extension → `get_commands`, daemon rpc → RPC `get_commands`, history → `[]`; 404 unknown |
 | `GET /api/sessions/:id/models` | `{models:[{provider,id}]}` |
 | `GET /api/sessions/:id/stream` | SSE (see below) |
-| `GET /api/panels` | `{panels:[{descriptor, available, error?}]}` |
-| `GET /api/panels/:id/stream` | SSE: `panel`, cached + live `frame`, `ping` |
-| `POST /api/panels/:id/action` | `{t:"resize",width}` / `{t:"toggle",agentId}` / `{t:"ping"}` forwarded verbatim; 404 unknown, 502 unavailable, 400 invalid |
+| `GET /api/plugins` | `{plugins:[{name,version,title,description?,icon?,enabled,loaded,error,hasServer,hasWeb,web?}]}`; `web` is the entry URL for loaded plugins with a web facet |
+| `POST /api/plugins/:name/rpc/:method` | JSON body params → `200 {ok:true,data}`; unknown plugin/method `404 not_found`; handler failure `500 {ok:false,error:"plugin_error",message}`; invalid JSON `400 invalid_json` |
+| `GET /api/plugins/:name/events/:stream?…` | SSE: named events from the plugin server facet + `ping` heartbeats; `404 not_found` before headers if the stream is not registered |
+| `GET\|HEAD /api/plugins/:name/web/*` | static file from the plugin directory (`Cache-Control: no-cache`); traversal, `plugin.json` and server facet files rejected (`403 forbidden`); unknown `404` |
 | non-`/api` GET | static `web/dist` (SPA fallback to `index.html`, `no-cache` for HTML, `immutable` for `/assets/*`, friendly 503 page if the dist is missing) |
 
 Commands (same field names as `PROTOCOL.md`): `prompt`, `abort`, `set_model`,
@@ -309,21 +312,40 @@ Commands:
   it (cleared on end/offline/history).
 - `set_session_name` command forwards to the extension/RPC and updates the title.
 
-## Panels
+## Plugin host
 
-Watches `<runtimeDir>/panels/*.json` (`fs.watch` + 2s rescan). A descriptor is
-valid when `proto === 1`, `panelProto === "pi-panel/sidebar@1"`, `pid` is
-alive, `updatedAt` is within ±60s, the socket path exists (`isSocket`), `id`
-matches `[A-Za-z0-9._-]+` and `transport.kind === "uds-ndjson"`. Invalid/stale
-descriptors are ignored (their files are left for the provider to clean up or
-refresh). Per valid descriptor the daemon opens a UDS NDJSON connection and
-sends `hello {t:"hello", proto:1, client:"webui", allSessions:true,
-width: descriptor.defaultWidth ?? 34, color:false}`; on `hello_ok` the panel is
-`available` and frames (`t:"frame"`) are sanitized into `PanelFrame`, cached
-(last frame) and fanned out to SSE subscribers. Reconnect backoff 500ms → ×2 →
-5s; `ping` every 20s. `resize`/`toggle`/`ping` actions are forwarded verbatim
-when the panel is available (502 otherwise). No panel daemons running is
-normal (`GET /api/panels` → `{panels: []}`).
+`src/plugins.ts` implements the v1 plugin host described in
+`../PIWEB_PLUGIN_SPEC.md`.
+
+- Discovery at start: `<agentDir>/extensions/*/pi-web/plugin.json`,
+  `<dataDir>/plugins/*/plugin.json`, and every colon-separated root in
+  `PI_WEB_PLUGINS_DIRS` (`<root>/*/plugin.json`), in that order. Duplicate
+  plugin names keep the first discovered manifest.
+- `plugin.json` validation: `name` (`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`,
+  max 128, `pi.`/`piweb.` reserved), `version`, `title` (max 200), optional
+  `description`/`icon`/`default` (`"on"`/`"off"`)/`requires`, required `piWeb`
+  with `api` (`1`, `"1"`, `"^1"`, `"^1.x"`, `"1.x"`, … match host API v1),
+  optional relative `piWeb.server` and `piWeb.web` paths that must stay inside
+  the plugin directory; manifests are limited to 16 KiB.
+- Invalid manifests, incompatible API versions and `default: "off"` plugins are
+  listed by `GET /api/plugins` (`loaded: false`, `error` set for the first two)
+  but not loaded.
+- Loaded server facets are imported with `pathToFileURL` and called with
+  `activate(ctx)` (or a default-exported function). `ctx` exposes `name`,
+  `version`, `log`, `rpc.register(method, handler)` and
+  `events.stream(name, handler)`; method/stream names match
+  `^[A-Za-z0-9_.-]{1,64}$` and duplicates throw. Registrations are per-plugin.
+- Failures are isolated per plugin: import/activation throws mark the plugin
+  `loaded: false` with the error message, dispose any partial registrations,
+  and the daemon plus other plugins keep running.
+- Disposal on failure/shutdown runs returned disposers (function, `{dispose}`
+  or array), registration disposers and active stream clients in reverse order.
+- Web facet files are served only from inside the plugin directory (realpath
+  checked); `plugin.json`, the server facet file, path traversal and symlink
+  escapes are rejected. RPC/SSE calls require auth and are namespaced under
+  `/api/plugins/<name>`.
+- Reloading plugin code requires a daemon restart (and browser refresh for the
+  web facet); live enable/disable is planned for a later iteration.
 
 ## History index
 
@@ -359,7 +381,8 @@ files are not re-read. Streaming parse (tolerates malformed/truncated lines):
   written on start.
 - SIGINT/SIGTERM (and SIGHUP for foreground `start`) → stop accepting, close
   SSE, stop daemon-owned rpc children (stdin EOF + SIGTERM/SIGKILL), close the
-  extension server, stop panel feeds, remove pid/lock/socket. A second signal
+  extension server, stop the plugin host (dispose registrations), remove
+  pid/lock/socket. A second signal
   force-exits.
 - `pi-web service install` writes `~/.config/systemd/user/pi-web.service`
   (`ExecStart=<node> <cli> start --no-open`, `WorkingDirectory=<home>`,
@@ -369,8 +392,8 @@ files are not re-read. Streaming parse (tolerates malformed/truncated lines):
   and calls `launchctl load -w`; other platforms print "unsupported". Unit and
   plist text come from pure builders in `src/service.ts`.
 - `pi-web doctor` checks node/TS, data/runtime dir perms, `server.json`
-  password, socket/lock state, web dist, sessions root, the `pi` binary, and
-  port/daemon health.
+  password, socket/lock state, the installed plugins dir (`<dataDir>/plugins`),
+  web dist, sessions root, the `pi` binary, and port/daemon health.
 
 ## Tests
 
@@ -382,10 +405,10 @@ node --test
 ```
 
 - Temp dirs for `PI_WEB_DATA_DIR` / `PI_WEB_SOCKET` / `PI_WEB_SESSION_DIR` /
-  `XDG_RUNTIME_DIR`; ephemeral HTTP ports (`--port 0`); fake UDS extension and
-  panel servers; a scripted fake `pi --mode rpc` (`fixtures/fake-pi.mjs`)
-  injected via `PI_WEB_PI_BIN`. No real model APIs, no network, no global
-  installs.
+  `XDG_RUNTIME_DIR`; ephemeral HTTP ports (`--port 0`); a fake UDS extension
+  server; temp plugin roots with fixture plugins; a scripted fake
+  `pi --mode rpc` (`fixtures/fake-pi.mjs`) injected via `PI_WEB_PI_BIN`. No
+  real model APIs, no network, no global installs.
 - Coverage: paths/env precedence + socket-path parity with the extension,
   `server.json`/scrypt/auth tokens/rate limiting, extension UDS server
   (proto reject, hello/snapshot/events, command correlation, timeouts,
@@ -396,7 +419,9 @@ node --test
   `get_commands`/`new_session`/stop escalation/exit, HTTP API +
   SSE (snapshot first, seq/id, state/session/handoff/ping, `commands`
   endpoint, prewarm 202/200/404, auto-resume over SSE, idle stop, errors, static
-  files, panels), CLI subprocess tests (`version`, foreground `start` +
+  files, plugin list/web/RPC/SSE), plugin host unit tests (manifest validation,
+  API compatibility, discovery order, duplicates, failure isolation, disposal
+  order, web path safety), CLI subprocess tests (`version`, foreground `start` +
   `status` + `stop`, `-d` daemon mode, `set-password`, `doctor`, `open`,
   refusal to kill unrelated pids), lock/single-instance/graceful shutdown.
 
@@ -430,7 +455,8 @@ Do not commit a machine-specific tsconfig.
 - History titles use the first user message in file order (not branch order)
   to avoid a full tree walk during indexing; `GET /api/sessions/:id` returns
   the active branch entries.
-- Panel descriptor files for stale descriptors are ignored but not deleted
-  (avoids racing the provider); `updatedAt` refresh is the provider's job.
-- Multi-machine/remote exposure, TLS and panel protocols other than
-  `pi-panel/sidebar@1` are out of scope for v1.
+- Multi-machine/remote exposure and TLS are out of scope for v1.
+- Plugin reload, live enable/disable and the `default: "off"` toggle are not
+  implemented in v1 (`default: "off"` plugins are listed but never loaded).
+- `PluginRequest.method` carries the HTTP method (`POST` for RPC, `GET` for
+  SSE); `path` is the request pathname and `query` the parsed query string.

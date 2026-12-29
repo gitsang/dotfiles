@@ -1,13 +1,21 @@
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
+import * as React from "react";
+import * as ReactDOM from "react-dom";
+import * as ReactDOMClient from "react-dom/client";
+import * as jsxRuntime from "react/jsx-runtime";
 import App from "./App.tsx";
 import "./styles.css";
+
+// Shared React platform for plugin web facets. Plugin bundles are loaded with
+// native dynamic import and resolve bare `react` / `react/jsx-runtime` /
+// `react-dom` / `react-dom/client` specifiers through the document import map
+// to `/sdk/*.js`, which re-export these exact host module namespaces.
+globalThis.__PI_WEB_PLATFORM__ = { React, ReactDOM, ReactDOMClient, jsxRuntime };
 
 const container = document.getElementById("root");
 if (!container) throw new Error("pi-web: #root element is missing");
 
-createRoot(container).render(
-  <StrictMode>
+ReactDOMClient.createRoot(container).render(
+  <React.StrictMode>
     <App />
-  </StrictMode>,
+  </React.StrictMode>,
 );
