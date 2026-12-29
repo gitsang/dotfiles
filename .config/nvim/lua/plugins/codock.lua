@@ -2,12 +2,13 @@ return {
   {
     "gitsang/codock.nvim",
     opts = {
-      width = 70, -- Width of the vertical split
-      codock_cmd = "pi", -- Command to run in the terminal (crush, opencode, claude, gemini-cli, etc.)
+      width = 80, -- Width of the vertical split
+      codock_cmd = "pi", -- Command to run in the terminal (pi, opencode, claude, codex, etc.)
       copy_to_clipboard = false, -- Copy to system clipboard
       header = true, -- Show a one-line header with the slot number above each terminal
       open_path_on_click = true, -- Open file paths clicked in the terminal
       tmux = false, -- Open the sidebar as a tmux pane when running inside tmux
+      root = "git", -- Where new terminals start: the git project root or the current path ("git" or "cwd")
       actions = {
         {
           name = "Translate",
@@ -41,6 +42,7 @@ return {
       "CodockActions",
       "CodockWidth",
       "CodockTmux",
+      "CodockRoot",
     },
     keys = {
       { "<leader>CCO", "<cmd>Codock opencode<cr>", desc = "Open Opencode", mode = { "n", "v" } },
