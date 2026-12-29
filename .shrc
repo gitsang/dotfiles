@@ -142,6 +142,9 @@ export BUILDAH_FORMAT=docker
 # editor
 export EDITOR=nvim
 
+# pi-telecom: disable auto session naming
+export PI_TELECOM_SESSION_NAME=off
+
 # xdg
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
