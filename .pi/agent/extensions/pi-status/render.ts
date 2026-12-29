@@ -43,6 +43,15 @@ import {
 // consumers without the pi host module loader (pi-panel's sidebar CLI) can use
 // the same cadence; render.ts re-exports it unchanged.
 import { VALUE_MAP_FRAME_MS, valueMapDisplay } from "./pi-state-frames.ts";
+import { WEB_CARD_VERSION, type WebCard, type WebCardItem, type WebCardLine } from "./web-card.ts";
+
+export type {
+	WebCard,
+	WebCardBar,
+	WebCardItem,
+	WebCardLine,
+} from "./web-card.ts";
+export { isWebCard, WEB_CARD_VERSION } from "./web-card.ts";
 
 export type {
 	ColorSpec,
@@ -420,6 +429,109 @@ function renderModule(mc: ModuleConfig, sc: SourceContext): { text: string; part
 	} catch {
 		return { text: "" };
 	}
+}
+
+// ─── web card model ──────────────────────────────────────────────────────────
+// Same resolved render config and data sources as renderLines(), but emits a
+// structured, ANSI-free model for browser clients (native chips / bars instead
+// of terminal text). `glyph` is intentionally dropped: Nerd Font codepoints do
+// not render in the browser and the web surface supplies its own visuals.
+function renderModuleWeb(
+	mc: ModuleConfig,
+	sc: SourceContext,
+	key: string,
+): WebCardItem | null {
+	try {
+		if (mc.source === "focus" && mc.glyph) return null;
+		const base = {
+			key,
+			source: mc.source,
+			group: mc.group ?? 0,
+			priority: mc.priority ?? 50,
+		};
+		if (mc.source === "ctx.bar") {
+			const pct = sc.ctxUsage?.percent ?? null;
+			const color = moduleColor(mc, sc, pct);
+			const cells = Math.max(0, Math.min(40, Math.trunc(mc.cells ?? 8)));
+			const clamped = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+			const filled = pct == null ? 0 : Math.round((clamped / 100) * cells);
+			const item: WebCardItem = {
+				...base,
+				text: `${estimatePrefix(mc, sc)}[${"█".repeat(filled)}${"░".repeat(cells - filled)}]`,
+				color,
+				bar: {
+					percent: pct,
+					cells,
+					...(sc.ctxEstimated ? { estimated: true } : {}),
+				},
+			};
+			if (sc.ctxEstimated) item.estimated = true;
+			return item;
+		}
+		const raw = fetchSource(mc.source, sc, mc);
+		const mapped = raw === null || raw === undefined ? undefined : mc.valueMap?.[String(raw)];
+		const displayValue = mapped === undefined ? raw : valueMapDisplay(mapped, renderClock());
+		const formatted = formatValue(mc.format, displayValue, mc.nullText);
+		if (formatted === "") return null;
+		let text = `${estimatePrefix(mc, sc)}${mc.prefix ?? ""}${formatted}${mc.suffix ?? ""}`;
+		if (mc.breakdown && mc.source === "task.elapsedTotal" && sc.timing.measured) {
+			const breakdown = taskBreakdownText(sc.timing);
+			if (breakdown) text += breakdown;
+		}
+		const color = moduleColor(mc, sc, raw);
+		const item: WebCardItem = { ...base, text, color };
+		if (mc.source === "ext-status") item.extKey = mc.key ?? "";
+		if (sc.ctxEstimated && ESTIMATED_CTX_SOURCES.has(mc.source)) item.estimated = true;
+		if (mc.truncate === "start" || mc.truncate === "end") item.truncate = mc.truncate;
+		if (raw === null || typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
+			item.value = raw;
+		}
+		return item;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Structured counterpart of renderLines() for web UIs: same config/source
+ * resolution, no ANSI, no Nerd Font glyphs, and `ctx.bar` carries its numeric
+ * percentage so browsers can draw a real progress bar.
+ */
+export function renderWebCard(
+	ctx: ExtensionContext,
+	opts?: RenderOptions,
+): WebCard {
+	const cfg = loadRenderConfig(ctx);
+	const lines = opts?.lines ?? cfg.lines;
+	const resolved: RenderFocus = opts?.focus
+		?? (!cfg.focus.enabled || kernel().renderFocused ? "focused" : "unfocused");
+	const sc = buildSourceContext(ctx, resolved);
+	const itemsFor = (names: string[] | undefined): WebCardItem[] => {
+		const out: WebCardItem[] = [];
+		for (const name of names ?? []) {
+			const mc = cfg.modules[name];
+			if (!mc) continue;
+			const item = renderModuleWeb(mc, sc, name);
+			if (item !== null && item.text !== "") out.push(item);
+		}
+		return out;
+	};
+	const webLines: WebCardLine[] = [];
+	for (const line of lines) {
+		if (line.full !== undefined) {
+			const full = itemsFor(line.full);
+			if (full.length > 0) webLines.push({ full });
+			continue;
+		}
+		const left = itemsFor(line.left);
+		const right = itemsFor(line.right);
+		if (left.length === 0 && right.length === 0) continue;
+		const webLine: WebCardLine = {};
+		if (left.length > 0) webLine.left = left;
+		if (right.length > 0) webLine.right = right;
+		webLines.push(webLine);
+	}
+	return { version: WEB_CARD_VERSION, lines: webLines };
 }
 
 // ─── layout items ───────────────────────────────────────────────────────────

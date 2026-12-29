@@ -1,54 +1,92 @@
 /**
  * pi-panel.sidebar — pi-web plugin browser facet (React 19, built to web.js).
  *
- * Registers the `Agents` section into the host's `sidebar.left` slot. Frames
- * are rendered verbatim as monospace text (the server facet owns the pi-panel
- * sidebar renderer); row hits map to `toggle` RPC calls (subagent collapse) or
- * `host.openSession(agentId)` jumps. The SSE stream is reopened with a new
- * `width` whenever the section's resolved column count changes.
+ * Registers the `Agents` section into the host's `sidebar.left` slot. The
+ * server facet streams structured agent records + pi-status's ANSI-free web
+ * card model; this component renders them as native DOM (state dot/spinner,
+ * chips, context progress bar, native subagent rows) instead of terminal text.
+ * Collapse clicks map to the shared `toggle` RPC; opening an agent (or one of
+ * its subagents) delegates to the host session navigation.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, CSSProperties, ReactNode } from "react";
 
-const DEFAULT_COLS = 34;
-const MIN_COLS = 16;
-const MAX_COLS = 120;
-const PX_PER_COL = 8;
-const RESIZE_DEBOUNCE_MS = 150;
-
-interface SidebarHit {
-	row: number;
-	kind: "jump" | "toggle";
-	agentId: string;
-	paneId?: string;
-	windowId?: string;
-	serverId?: string;
+interface WebCardBar {
+	percent: number | null;
+	cells: number;
+	estimated?: boolean;
 }
 
-interface SidebarRow {
+interface WebCardItem {
+	key: string;
+	source: string;
 	text: string;
-	focused?: string;
-	agentId?: string;
-	animating?: boolean;
+	color: string;
+	group: number;
+	priority: number;
+	extKey?: string;
+	estimated?: boolean;
+	bar?: WebCardBar;
+	truncate?: "start" | "end";
+	value?: string | number | boolean | null;
 }
 
-interface SidebarAgentRef {
+interface WebCardLine {
+	left?: WebCardItem[];
+	right?: WebCardItem[];
+	full?: WebCardItem[];
+}
+
+interface WebCard {
+	version: number;
+	lines: WebCardLine[];
+}
+
+interface SubagentSnapshot {
+	id: string;
+	type?: string;
+	description?: string;
+	status: string;
+	depth?: number;
+	startedAt: number;
+	completedAt?: number;
+	durationMs?: number;
+	tokens?: number;
+	error?: string;
+}
+
+interface WebAgent {
 	agentId: string;
-	paneId?: string;
-	windowId?: string;
-	serverId?: string;
+	pid: number;
+	sessionId: string;
+	state: "idle" | "gen" | "done";
+	updatedAt: number;
+	lastDoneAt?: number;
+	title?: string;
+	cwd?: string;
+	worktree?: { root: string; name: string; branch?: string; linked: boolean };
+	tmux?: { serverId: string; windowId: string; paneId: string };
+	subagents?: SubagentSnapshot[];
+	usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; total: number };
+	context?: { tokens: number; window: number; percent: number };
+	card: WebCard;
 }
 
-interface SidebarFrame {
+interface FrameScope {
+	mode: "auto" | "all";
+	tmuxScoped: boolean;
+	serverId: string | null;
+	hasTmux: boolean;
+}
+
+interface AgentsFrame {
 	seq: number;
-	width: number;
-	totalRows: number;
-	animating: boolean;
-	collapsed: string[];
-	rows: SidebarRow[];
-	hits: SidebarHit[];
-	agents: SidebarAgentRef[];
+	scope: FrameScope;
 	storeRecordCount: number;
+	totalAgents: number;
+	genCount: number;
+	collapsed: string[];
+	agents: WebAgent[];
 }
 
 interface PluginEventConnection {
@@ -96,65 +134,376 @@ interface PluginWebContext {
 	};
 }
 
+const MAX_SUBAGENTS = 8;
+const METRIC_LABELS: Record<string, string> = {
+	tokIn: "in",
+	tokOut: "out",
+	cacheR: "cache",
+	cacheW: "cache w",
+	cacheHit: "hit",
+	cost: "cost",
+	todayTok: "today",
+	todayCost: "today",
+	elapsed: "elapsed",
+	elapsedBreakdown: "split",
+	ttft: "ttft",
+	ttftAvg: "ttft",
+	tps: "speed",
+	tpsAvg: "speed",
+};
+const SKIPPED_EXT_KEYS = new Set(["pi-title"]);
+
 const CSS = `
 .pi-panel-section {
-  border-top: 1px solid var(--border, #2a323c);
+  border-top: 1px solid var(--border, #222b36);
   display: flex;
   flex-direction: column;
   min-height: 0;
   max-height: 50vh;
-  background: var(--bg-elev, #161b22);
-  color: var(--text, #e6edf3);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: 11.5px;
-  line-height: 1.4;
+  background: var(--bg-elev, #10151b);
+  color: var(--text, #e7ecf2);
+  font-family: var(--sans, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  font-size: 12px;
+  line-height: 1.45;
 }
-.pi-panel-rows {
+.pi-panel-head {
+  flex: 0 0 auto;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border, #222b36);
+  min-width: 0;
+}
+.pi-panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.pi-panel-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-active, #202a37);
+  color: var(--text-dim, #9aa7b6);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pi-panel-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent, #4cc38a);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pi-panel-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pi-panel-pulse 1.2s ease-in-out infinite;
+}
+.pi-panel-head-spacer { flex: 1 1 auto; }
+.pi-panel-scope {
+  border: 1px solid var(--border, #222b36);
+  background: transparent;
+  color: var(--text-faint, #6c7887);
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pi-panel-scope:hover {
+  color: var(--text, #e7ecf2);
+  background: var(--bg-hover, #1c2430);
+}
+.pi-panel-agents {
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 6px 8px;
-  box-sizing: border-box;
+  padding: 4px 5px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
-.pi-panel-row {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 1.4em;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
+.pi-panel-card {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 4px 6px 5px;
+  cursor: pointer;
+  min-width: 0;
+  outline: none;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.pi-panel-card:hover,
+.pi-panel-card:focus-visible {
+  background: var(--bg-hover, #1c2430);
+}
+.pi-panel-card.selected {
+  background: color-mix(in srgb, var(--accent, #4cc38a) 13%, transparent);
+  border-color: color-mix(in srgb, var(--accent, #4cc38a) 38%, transparent);
+}
+.pi-panel-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 20px;
+}
+.pi-panel-state-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-faint, #6c7887);
+}
+.pi-panel-card.state-gen .pi-panel-state-dot {
+  width: 9px;
+  height: 9px;
   background: transparent;
-  color: inherit;
-  font: inherit;
-  line-height: inherit;
-  text-align: left;
-  white-space: pre;
+  border: 1.5px solid var(--blue, #5aa9e6);
+  border-top-color: transparent;
+  animation: pi-panel-spin 0.8s linear infinite;
+}
+.pi-panel-card.state-done .pi-panel-state-dot {
+  background: var(--accent, #4cc38a);
+}
+.pi-panel-agent-title {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: default;
-  user-select: text;
+  white-space: nowrap;
+  font-weight: 500;
+  font-size: 12px;
 }
-.pi-panel-hit {
+.pi-panel-badges {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 58%;
+  overflow: hidden;
+}
+.pi-panel-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.55;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+}
+.pi-panel-chip.model {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+.pi-panel-chip.ext {
+  text-transform: none;
+}
+.pi-panel-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  min-width: 0;
+}
+.pi-panel-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.pi-panel-line-left,
+.pi-panel-line-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.pi-panel-line-right {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.pi-panel-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 1.5;
+  min-width: 0;
+}
+.pi-panel-item.metric {
+  background: color-mix(in srgb, var(--bg-active, #202a37) 65%, transparent);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.pi-panel-item-label {
+  font-size: 9.5px;
+  opacity: 0.55;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-weight: 600;
+}
+.pi-panel-item.cwd {
+  display: block;
+  flex: 1 1 100%;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  color: var(--text-dim, #9aa7b6) !important;
+}
+.pi-panel-item.literal {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.65;
+}
+.pi-panel-item.estimated { font-style: italic; }
+.pi-panel-ctxbar {
+  display: inline-flex;
+  align-items: center;
+  width: 52px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-active, #202a37);
+  overflow: hidden;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+.pi-panel-ctxbar-fill {
+  height: 100%;
+  border-radius: 999px;
+  min-width: 0;
+}
+.pi-panel-subagents {
+  margin-top: 3px;
+  padding-top: 2px;
+  border-top: 1px dashed var(--border, #222b36);
+}
+.pi-panel-sub-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 2px 1px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim, #9aa7b6);
+  font-size: 10.5px;
+  text-align: left;
   cursor: pointer;
 }
-.pi-panel-hit:hover {
-  background: rgba(255, 255, 255, 0.06);
+.pi-panel-sub-toggle:hover { color: var(--text, #e7ecf2); background: var(--bg-hover, #1c2430); }
+.pi-panel-chevron {
+  display: inline-block;
+  font-size: 9px;
+  line-height: 1;
+  transition: transform 0.12s ease;
+  transform: rotate(0deg);
 }
-.pi-panel-row.selected {
-  background: color-mix(in srgb, var(--accent, #4cc38a) 18%, transparent);
-  box-shadow: inset 2px 0 0 var(--accent, #4cc38a);
-}
-.pi-panel-row.animating {
+.pi-panel-chevron.open { transform: rotate(90deg); }
+.pi-panel-sub-running {
   color: var(--accent, #4cc38a);
+  font-size: 10px;
+}
+.pi-panel-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 1px 0 1px 11px;
+}
+.pi-panel-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 1px 3px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--text-dim, #9aa7b6);
+  cursor: pointer;
+}
+.pi-panel-sub-row:hover { background: var(--bg-hover, #1c2430); color: var(--text, #e7ecf2); }
+.pi-panel-sub-dot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-faint, #6c7887);
+}
+.pi-panel-sub-row.status-running .pi-panel-sub-dot {
+  background: var(--blue, #5aa9e6);
+  animation: pi-panel-pulse 1.2s ease-in-out infinite;
+}
+.pi-panel-sub-row.status-queued .pi-panel-sub-dot { background: var(--amber, #e6b450); }
+.pi-panel-sub-row.status-completed .pi-panel-sub-dot { background: var(--accent, #4cc38a); }
+.pi-panel-sub-row.status-error .pi-panel-sub-dot,
+.pi-panel-sub-row.status-failed .pi-panel-sub-dot,
+.pi-panel-sub-row.status-aborted .pi-panel-sub-dot,
+.pi-panel-sub-row.status-stopped .pi-panel-sub-dot { background: var(--red, #e5534b); }
+.pi-panel-sub-type {
+  flex: 0 0 auto;
+  color: var(--amber, #e6b450);
+  font-size: 10px;
+  font-weight: 500;
+}
+.pi-panel-sub-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text, #e7ecf2);
+}
+.pi-panel-sub-meta {
+  flex: 0 0 auto;
+  color: var(--text-faint, #6c7887);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.pi-panel-sub-more {
+  padding: 1px 3px;
+  color: var(--text-faint, #6c7887);
+  font-size: 10px;
+  font-style: italic;
 }
 .pi-panel-empty {
-  color: var(--text-dim, #8b949e);
-  padding: 4px 0;
-  font-style: italic;
+  padding: 12px 10px;
+  color: var(--text-dim, #9aa7b6);
+  font-size: 11.5px;
+  text-align: center;
+}
+@keyframes pi-panel-spin { to { transform: rotate(360deg); } }
+@keyframes pi-panel-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.75); }
 }
 `;
 
@@ -164,50 +513,320 @@ function describeError(error: unknown): string {
 	return "Unknown error";
 }
 
+function cssColor(rgb: string): string {
+	return /^\d{1,3};\d{1,3};\d{1,3}$/.test(rgb) ? `rgb(${rgb.replaceAll(";", ",")})` : "currentColor";
+}
+
+function formatTokens(n: number): string {
+	if (!Number.isFinite(n) || n <= 0) return "0";
+	if (n < 1000) return String(Math.round(n));
+	if (n < 1_000_000) {
+		const thousands = (n / 1000).toFixed(1);
+		return thousands === "1000.0" ? "1M" : `${thousands.replace(/\.0$/, "")}k`;
+	}
+	const millions = (n / 1_000_000).toFixed(1);
+	return `${millions.replace(/\.0$/, "")}M`;
+}
+
+function formatDuration(ms: number): string {
+	if (!Number.isFinite(ms) || ms <= 0) return "0s";
+	const totalSeconds = Math.floor(ms / 1000);
+	if (totalSeconds < 60) return `${totalSeconds}s`;
+	const totalMinutes = Math.floor(totalSeconds / 60);
+	if (totalMinutes < 60) return `${totalMinutes}m`;
+	const hours = Math.floor(totalMinutes / 60);
+	const minutes = totalMinutes % 60;
+	return minutes === 0 ? `${hours}h` : `${hours}h${minutes}m`;
+}
+
+function subagentDuration(sub: SubagentSnapshot, now: number): string {
+	if (sub.status === "running" || sub.status === "queued") {
+		const startedAt = Number.isFinite(sub.startedAt) ? sub.startedAt : 0;
+		return formatDuration(Math.max(0, now - startedAt));
+	}
+	return formatDuration(Number.isFinite(sub.durationMs) ? Math.max(0, sub.durationMs ?? 0) : 0);
+}
+
+function compareSubagents(a: SubagentSnapshot, b: SubagentSnapshot): number {
+	const startA = Number.isFinite(a.startedAt) ? a.startedAt : 0;
+	const startB = Number.isFinite(b.startedAt) ? b.startedAt : 0;
+	if (startA !== startB) return startA - startB;
+	return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function itemIsBadge(item: WebCardItem): boolean {
+	if (item.source === "model.id" || item.source === "thinking") return true;
+	if (item.source === "ext-status" && (item.extKey === "service-tier" || item.extKey === "orchestrate")) return true;
+	return false;
+}
+
+function itemIsSkipped(item: WebCardItem): boolean {
+	if (item.source === "state" || item.source === "session.name") return true;
+	if (item.source === "ext-status" && item.extKey !== undefined && SKIPPED_EXT_KEYS.has(item.extKey)) return true;
+	return false;
+}
+
+function itemTitle(item: WebCardItem): string {
+	if (item.source === "session.cwd") return item.text;
+	if (item.source === "model.id") return `model: ${item.text}`;
+	if (item.source === "thinking") return `thinking: ${item.text}`;
+	if (item.source === "ext-status" && item.extKey !== undefined) return `${item.extKey}: ${item.text}`;
+	return item.text;
+}
+
+function renderItem(item: WebCardItem, key: string): ReactNode {
+	const color = cssColor(item.color);
+	const style: CSSProperties = { color };
+	const classNameParts = ["pi-panel-item"];
+	if (item.source === "session.cwd") classNameParts.push("cwd");
+	else if (item.source === "literal") classNameParts.push("literal");
+	else if (METRIC_LABELS[item.key] !== undefined || item.source.startsWith("usage.")) classNameParts.push("metric");
+	if (item.estimated) classNameParts.push("estimated");
+	if (item.bar !== undefined) {
+		const pct = item.bar.percent;
+		const clamped = pct === null || !Number.isFinite(pct) ? 0 : Math.max(0, Math.min(100, pct));
+		return (
+			<span
+				key={key}
+				className="pi-panel-ctxbar"
+				title={pct === null ? "context usage: ?" : `context ${Math.round(clamped)}%${item.estimated ? " (estimated)" : ""}`}
+			>
+				<span
+					className="pi-panel-ctxbar-fill"
+					style={{ width: `${clamped}%`, background: color }}
+				/>
+			</span>
+		);
+	}
+	const label = METRIC_LABELS[item.key];
+	if (label !== undefined) {
+		return (
+			<span key={key} className={classNameParts.join(" ")} data-source={item.source} title={itemTitle(item)}>
+				<span className="pi-panel-item-label">{label}</span>
+				<span style={style}>{item.text}</span>
+			</span>
+		);
+	}
+	return (
+		<span key={key} className={classNameParts.join(" ")} data-source={item.source} title={itemTitle(item)} style={style}>
+			{item.text}
+		</span>
+	);
+}
+
+function renderBadge(item: WebCardItem, key: string): ReactNode {
+	const color = cssColor(item.color);
+	const classes = ["pi-panel-chip"];
+	if (item.source === "model.id") classes.push("model");
+	else if (item.source === "ext-status") classes.push("ext");
+	let text = item.text;
+	if (item.source === "thinking") text = `thinking ${item.text}`;
+	return (
+		<span
+			key={key}
+			className={classes.join(" ")}
+			style={{ color }}
+			title={itemTitle(item)}
+		>
+			{text}
+		</span>
+	);
+}
+
+interface CardView {
+	title: string;
+	badges: WebCardItem[];
+	lines: WebCardLine[];
+}
+
+function cardView(agent: WebAgent): CardView {
+	const badges: WebCardItem[] = [];
+	const lines: WebCardLine[] = [];
+	let titleFromCard = "";
+	const web = agent.card;
+	if (web !== undefined && Array.isArray(web.lines)) {
+		for (const line of web.lines) {
+			if (!line || typeof line !== "object") continue;
+			const filterItems = (items: WebCardItem[] | undefined): WebCardItem[] => {
+				if (!Array.isArray(items)) return [];
+				const kept: WebCardItem[] = [];
+				for (const item of items) {
+					if (!item || typeof item !== "object") continue;
+					if (item.source === "session.name" && item.text.length > 0 && titleFromCard.length === 0) {
+						titleFromCard = item.text;
+					}
+					if (itemIsSkipped(item)) continue;
+					if (itemIsBadge(item)) {
+						badges.push(item);
+						continue;
+					}
+					kept.push(item);
+				}
+				return kept;
+			};
+			const next: WebCardLine = {};
+			if (Array.isArray(line.full)) {
+				const full = filterItems(line.full);
+				if (full.length > 0) next.full = full;
+			} else {
+				const left = filterItems(line.left);
+				const right = filterItems(line.right);
+				if (left.length > 0) next.left = left;
+				if (right.length > 0) next.right = right;
+			}
+			if (next.full !== undefined || next.left !== undefined || next.right !== undefined) lines.push(next);
+		}
+	}
+	const title = agent.title && agent.title.length > 0
+		? agent.title
+		: titleFromCard.length > 0
+			? titleFromCard
+			: `Session ${agent.agentId.slice(0, 8)}`;
+	return { title, badges, lines };
+}
+
+interface AgentCardProps {
+	agent: WebAgent;
+	now: number;
+	collapsed: boolean;
+	selected: boolean;
+	onToggle: (agentId: string) => void;
+	onOpen: (agentId: string) => void;
+}
+
+function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentCardProps) {
+	const view = useMemo(() => cardView(agent), [agent]);
+	const subagents = useMemo(
+		() => (Array.isArray(agent.subagents) ? agent.subagents.slice().sort(compareSubagents) : []),
+		[agent.subagents],
+	);
+	const runningSubagents = subagents.filter((sub) => sub.status === "running").length;
+	const hiddenSubagents = Math.max(0, subagents.length - MAX_SUBAGENTS);
+	const shownSubagents = subagents.slice(0, MAX_SUBAGENTS);
+
+	const renderLine = (line: WebCardLine, index: number): ReactNode => {
+		if (line.full !== undefined) {
+			return (
+				<div className="pi-panel-line" key={index}>
+					<div className="pi-panel-line-left">
+						{line.full.map((item, itemIndex) => renderItem(item, `${index}-f-${itemIndex}`))}
+					</div>
+				</div>
+			);
+		}
+		return (
+			<div className="pi-panel-line" key={index}>
+				{line.left !== undefined && line.left.length > 0 && (
+					<div className="pi-panel-line-left">
+						{line.left.map((item, itemIndex) => renderItem(item, `${index}-l-${itemIndex}`))}
+					</div>
+				)}
+				{line.right !== undefined && line.right.length > 0 && (
+					<div className="pi-panel-line-right">
+						{line.right.map((item, itemIndex) => renderItem(item, `${index}-r-${itemIndex}`))}
+					</div>
+				)}
+			</div>
+		);
+	};
+
+	return (
+		<div
+			className={[
+				"pi-panel-card",
+				`state-${agent.state}`,
+				selected ? "selected" : "",
+			].filter((part) => part.length > 0).join(" ")}
+			role="button"
+			tabIndex={0}
+			onClick={() => onOpen(agent.agentId)}
+			onKeyDown={(event) => {
+				if (event.key === "Enter" || event.key === " ") {
+					event.preventDefault();
+					onOpen(agent.agentId);
+				}
+			}}
+			title={agent.cwd !== undefined ? `${view.title}\n${agent.cwd}` : view.title}
+		>
+			<div className="pi-panel-card-head">
+				<span className="pi-panel-state-dot" aria-hidden="true" />
+				<span className="pi-panel-agent-title">{view.title}</span>
+				{view.badges.length > 0 && (
+					<span className="pi-panel-badges">
+						{view.badges.map((item, index) => renderBadge(item, `badge-${index}`))}
+					</span>
+				)}
+			</div>
+			{view.lines.length > 0 && (
+				<div className="pi-panel-lines">{view.lines.map(renderLine)}</div>
+			)}
+			{subagents.length > 0 && (
+				<div className="pi-panel-subagents">
+					<button
+						type="button"
+						className="pi-panel-sub-toggle"
+						onClick={(event) => {
+							event.stopPropagation();
+							onToggle(agent.agentId);
+						}}
+					>
+						<span className={`pi-panel-chevron ${collapsed ? "" : "open"}`}>▸</span>
+						<span>Subagents · {subagents.length}</span>
+						{runningSubagents > 0 && (
+							<span className="pi-panel-sub-running">{runningSubagents} running</span>
+						)}
+					</button>
+					{!collapsed && (
+						<div className="pi-panel-sub-list">
+							{shownSubagents.map((sub) => (
+								<div
+									key={sub.id}
+									className={`pi-panel-sub-row status-${sub.status}`}
+									title={sub.description ?? sub.type ?? sub.id}
+									onClick={(event) => {
+										event.stopPropagation();
+										onOpen(agent.agentId);
+									}}
+								>
+									<span className="pi-panel-sub-dot" aria-hidden="true" />
+									<span className="pi-panel-sub-type">{sub.type ?? "agent"}</span>
+									<span className="pi-panel-sub-desc">{sub.description ?? sub.id}</span>
+									{sub.tokens !== undefined && sub.tokens > 0 && (
+										<span className="pi-panel-sub-meta">{formatTokens(sub.tokens)}</span>
+									)}
+									<span className="pi-panel-sub-meta">{subagentDuration(sub, now)}</span>
+								</div>
+							))}
+							{hiddenSubagents > 0 && (
+								<div className="pi-panel-sub-more">+{hiddenSubagents} more</div>
+							)}
+						</div>
+					)}
+				</div>
+			)}
+		</div>
+	);
+}
+
 export function Sidebar({ plugin, host }: SlotProps) {
-	const containerRef = useRef<HTMLDivElement | null>(null);
+	const [frame, setFrame] = useState<AgentsFrame | null>(null);
+	const [scopeMode, setScopeMode] = useState<"auto" | "all">("auto");
+	const [now, setNow] = useState<number>(() => Date.now());
 	const eventsRef = useRef(plugin.events);
 	eventsRef.current = plugin.events;
-	const [cols, setCols] = useState<number>(DEFAULT_COLS);
-	const [frame, setFrame] = useState<SidebarFrame | null>(null);
 
-	// Columns from the section width: clamp(16..120, round(px / 8)), debounced.
-	useEffect(() => {
-		const node = containerRef.current;
-		if (!node) return;
-		let timer: ReturnType<typeof setTimeout> | null = null;
-		const measure = () => {
-			const widthPx = node.clientWidth;
-			if (!Number.isFinite(widthPx) || widthPx <= 0) return;
-			const next = Math.max(MIN_COLS, Math.min(MAX_COLS, Math.round(widthPx / PX_PER_COL)));
-			setCols((prev) => (prev === next ? prev : next));
-		};
-		measure();
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
-			if (timer !== null) clearTimeout(timer);
-			timer = setTimeout(() => {
-				timer = null;
-				measure();
-			}, RESIZE_DEBOUNCE_MS);
-		});
-		observer.observe(node);
-		return () => {
-			if (timer !== null) clearTimeout(timer);
-			observer.disconnect();
-		};
-	}, []);
-
-	// One SSE subscription per width; the host's `open` passes `width` as a
-	// query parameter to the plugin's `frames` stream.
+	// One SSE subscription per scope; structured frames arrive on store or
+	// collapse-state changes (no terminal-text frame polling).
 	useEffect(() => {
 		let active = true;
-		const conn = eventsRef.current.open("frames", { width: String(cols) });
+		setFrame(null);
+		const query = scopeMode === "all" ? { scope: "all" } : {};
+		const conn = eventsRef.current.open("frames", query);
 		const off = conn.on("frame", (data) => {
 			if (!active) return;
 			if (typeof data !== "object" || data === null) return;
-			const next = data as SidebarFrame;
-			if (!Array.isArray(next.rows)) return;
+			const next = data as AgentsFrame;
+			if (!Array.isArray(next.agents)) return;
 			setFrame(next);
 		});
 		return () => {
@@ -223,16 +842,24 @@ export function Sidebar({ plugin, host }: SlotProps) {
 				// ignore
 			}
 		};
-	}, [cols]);
+	}, [scopeMode]);
 
-	const hitByRow = useMemo(() => {
-		const map = new Map<number, SidebarHit>();
-		if (frame === null) return map;
-		for (const hit of frame.hits) {
-			if (hit === null || typeof hit !== "object") continue;
-			if (!map.has(hit.row)) map.set(hit.row, hit);
-		}
-		return map;
+	// Running/queued subagent durations are derived from startedAt on the
+	// client, so a local 1 s clock keeps them moving even when no frame arrives.
+	const hasTimedSubagents = useMemo(() => {
+		if (frame === null) return false;
+		return frame.agents.some((agent) =>
+			(agent.subagents ?? []).some((sub) => sub.status === "running" || sub.status === "queued"),
+		);
+	}, [frame]);
+	useEffect(() => {
+		if (!hasTimedSubagents) return;
+		const timer = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(timer);
+	}, [hasTimedSubagents]);
+
+	const collapsedSet = useMemo(() => {
+		return new Set(frame?.collapsed ?? []);
 	}, [frame]);
 
 	const selectedKeys = useMemo(() => {
@@ -245,67 +872,89 @@ export function Sidebar({ plugin, host }: SlotProps) {
 		return keys;
 	}, [host.selectedSession]);
 
-	const handleHit = (hit: SidebarHit) => {
-		if (hit.kind === "toggle") {
-			const rpc = plugin.rpc;
-			void Promise.resolve()
-				.then(() => rpc.call("toggle", { agentId: hit.agentId }))
-				.catch((error: unknown) => {
-					host.toast(`Toggle failed: ${describeError(error)}`, "error");
-				});
-			return;
-		}
-		if (hit.kind === "jump") {
-			host.openSession(hit.agentId);
-		}
+	const handleToggle = (agentId: string) => {
+		const rpc = plugin.rpc;
+		void Promise.resolve()
+			.then(() => rpc.call("toggle", { agentId }))
+			.catch((error: unknown) => {
+				host.toast(`Toggle failed: ${describeError(error)}`, "error");
+			});
 	};
+
+	const handleOpen = (agentId: string) => {
+		host.openSession(agentId);
+	};
+
+	const totalAgents = frame?.totalAgents ?? 0;
+	const genCount = frame?.genCount ?? 0;
+	const storeCount = frame?.storeRecordCount ?? 0;
+	const scope = frame?.scope;
+	const showAllToggle = scope !== undefined
+		&& scope.mode === "auto"
+		&& scope.hasTmux
+		&& storeCount > totalAgents;
+	const showTmuxToggle = scope !== undefined
+		&& scope.mode === "all"
+		&& scope.hasTmux;
 
 	let body: ReactNode;
 	if (frame === null) {
 		body = <div className="pi-panel-empty">Loading agents…</div>;
-	} else if (frame.rows.length === 0) {
-		body = <div className="pi-panel-empty">No agents</div>;
+	} else if (frame.agents.length === 0) {
+		body = <div className="pi-panel-empty">No active agents</div>;
 	} else {
-		body = frame.rows.map((row, index) => {
-			const hit = hitByRow.get(index);
-			const rowAgentId = typeof row.agentId === "string" ? row.agentId : undefined;
-			const hitAgentId = hit !== undefined && typeof hit.agentId === "string" ? hit.agentId : undefined;
+		body = frame.agents.map((agent) => {
 			const selected =
-				(rowAgentId !== undefined && selectedKeys.has(rowAgentId)) ||
-				(hitAgentId !== undefined && selectedKeys.has(hitAgentId));
-			const className = [
-				"pi-panel-row",
-				selected ? "selected" : "",
-				row.animating === true ? "animating" : "",
-				hit !== undefined ? "pi-panel-hit" : "",
-			]
-				.filter((part) => part.length > 0)
-				.join(" ");
-			const text = typeof row.text === "string" ? row.text : "";
-			if (hit !== undefined) {
-				return (
-					<button
-						key={index}
-						type="button"
-						className={className}
-						onClick={() => handleHit(hit)}
-					>
-						{text}
-					</button>
-				);
-			}
+				selectedKeys.has(agent.agentId) || selectedKeys.has(String(agent.pid));
 			return (
-				<div key={index} className={className}>
-					{text}
-				</div>
+				<AgentCard
+					key={agent.agentId}
+					agent={agent}
+					now={now}
+					collapsed={collapsedSet.has(agent.agentId)}
+					selected={selected}
+					onToggle={handleToggle}
+					onOpen={handleOpen}
+				/>
 			);
 		});
 	}
 
 	return (
-		<div className="pi-panel-section" ref={containerRef}>
+		<div className="pi-panel-section">
 			<style>{CSS}</style>
-			<div className="pi-panel-rows">{body}</div>
+			<div className="pi-panel-head">
+				<span className="pi-panel-title">Pi agents</span>
+				<span className="pi-panel-count">{totalAgents}</span>
+				{genCount > 0 && (
+					<span className="pi-panel-running">
+						<span className="pi-panel-running-dot" aria-hidden="true" />
+						{genCount} running
+					</span>
+				)}
+				<span className="pi-panel-head-spacer" />
+				{showAllToggle && (
+					<button
+						type="button"
+						className="pi-panel-scope"
+						title={`Showing active tmux scope (${totalAgents} of ${storeCount} live pi-status records)`}
+						onClick={() => setScopeMode("all")}
+					>
+						all {storeCount}
+					</button>
+				)}
+				{showTmuxToggle && (
+					<button
+						type="button"
+						className="pi-panel-scope"
+						title="Show only the active tmux server, like the tmux sidebar"
+						onClick={() => setScopeMode("auto")}
+					>
+						tmux only
+					</button>
+				)}
+			</div>
+			<div className="pi-panel-agents">{body}</div>
 		</div>
 	);
 }

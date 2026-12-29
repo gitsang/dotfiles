@@ -39,51 +39,75 @@ erasable TypeScript only, no external dependencies). It:
   updates `<storeDir>/sidebar-ui.json` through `sidebar-state`'s lock-protected
   read-modify-write (same shared state the tmux sidebar daemon uses, so
   collapse toggles agree across tmux and web);
-- registers SSE stream `frames?width=N` (width clamped 4..500, default 34) that
-  renders **all** store records via `renderSidebarLogicalFrame(..., { color:
-  false, width, collapsed })` — no tmux filter, no tmux calls, no child
-  processes. Each client is independent (own width, seq, timers, last content),
-  receives an initial `frame` immediately, re-renders on store/state changes, a
-  1 s tick, and ~100 ms animation ticks while a row is animating; frames are
-  sent only when content (excluding per-connection `seq`) changes.
+- registers SSE stream `frames` (query `?scope=auto|all`) that emits a
+  **structured** agent frame (no terminal lines, no ANSI, no Nerd Font glyphs).
+  Default `auto` scope selects the tmux server with the most recently updated
+  record — the same server a tmux sidebar daemon scopes to — so the web header
+  count matches `Pi agents · N` in tmux. `?scope=all` streams every live store
+  record (all tmux servers + tmux-less processes). When no record carries a
+  tmux location, `auto` falls back to all records. No tmux calls and no child
+  processes are ever spawned here.
+- Each agent carries the structured card model from pi-status's
+  `renderWebCard()` (stored by pi-panel's agent-side publisher as `card.web`).
+  Legacy records without `card.web` get a small semantic fallback built from
+  `ProcessStatusRecord` fields (`cwd`, `worktree.branch`, `usage`, `context`),
+  so the browser never parses terminal text.
 
 `event: frame` payload:
 
 ```json
 {
   "seq": 1,
-  "width": 34,
-  "totalRows": 8,
-  "animating": false,
+  "scope": {
+    "mode": "auto",
+    "tmuxScoped": true,
+    "serverId": "/tmp/tmux-1001/default,71560",
+    "hasTmux": true
+  },
+  "storeRecordCount": 15,
+  "totalAgents": 3,
+  "genCount": 1,
   "collapsed": [],
-  "rows": [{ "text": "Pi agents · 1 · 1 running", "agentId": "…" }],
-  "hits": [{ "row": 5, "kind": "toggle", "agentId": "…" }],
-  "agents": [{ "agentId": "…" }],
-  "storeRecordCount": 1
+  "agents": [
+    {
+      "agentId": "…",
+      "pid": 123,
+      "sessionId": "…",
+      "state": "gen",
+      "updatedAt": 0,
+      "title": "…",
+      "cwd": "/work/repo",
+      "worktree": { "root": "/work/repo", "name": "repo", "branch": "main", "linked": false },
+      "subagents": [],
+      "card": { "version": 1, "lines": [{ "left": [{ "key": "cwd", "source": "session.cwd", "text": "~/repo", "color": "194;202;245", "group": 0, "priority": 100 }] }] }
+    }
+  ]
 }
 ```
 
-There is no TUI focus / active-pane field (`focused`, `activePaneByWindow` are
-omitted); focus and selection are resolved client-side.
+Frames are sent when the store or shared collapse state changes (content
+deduped per connection, excluding `seq`). There is no TUI focus / active-pane
+field; selection is resolved client-side against `host.selectedSession`.
 
 ## Web facet (`web.tsx` → `web.js`)
 
 Browser ES module with React 19 externalized (the host resolves `react` and
 `react/jsx-runtime` through its import map). `activate(ctx)` registers the
 `Sidebar` component into the `sidebar.left` slot as `pi-panel.sidebar`
-(order 50). The component:
+(order 50). The component renders native React DOM rather than terminal text:
 
-- measures its container with a `ResizeObserver` and derives columns as
-  `clamp(16..120, round(px / 8))` (debounced ~150 ms, default 34); changing the
-  width reopens the `frames` SSE stream with the new `width` query parameter;
-- renders `frame.rows[].text` verbatim (monospace, `white-space: pre`), mapping
-  `hits` to clickable rows: `toggle` calls the `toggle` RPC (errors surface via
-  `host.toast(..., "error")`), `jump` calls `host.openSession(agentId)`;
-- highlights rows whose `row.agentId` / `hit.agentId` match
-  `host.selectedSession.id` or `String(host.selectedSession.pid)` (`.selected`)
-  and marks animated rows (`.animating`); shows `Loading agents…` until the
-  first frame and a small empty state when there are no rows;
-- ships scoped `.pi-panel-*` CSS with host CSS-var fallbacks; no global
+- header `Pi agents` + count pill + running indicator; when the active tmux
+  scope hides other live records it shows an `all N` switch (and `tmux only`
+  to switch back), with a tooltip explaining the scope;
+- agent cards with a native state dot / CSS spinner, title, model/thinking/
+  service-tier/orchestrate chips, semantic rows from `card.web` (cwd, branch,
+  token/cost metrics, context progress bar, timings), and click-to-open;
+- native subagent list with status dots, type, description, tokens and live
+  duration (queued/running duration derived client-side from `startedAt`);
+  collapse/expand calls the shared `toggle` RPC;
+- highlights the card matching `host.selectedSession.id` / pid (`.selected`);
+  shows `Loading agents…` until the first frame and `No active agents` when
+  empty; ships scoped `.pi-panel-*` CSS with host CSS-var fallbacks; no global
   selectors, no `document.body` mutation.
 
 ### Rebuild `web.js`

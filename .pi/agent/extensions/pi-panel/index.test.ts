@@ -655,6 +655,11 @@ test("sameCard compares width and lines safely", { skip: noHooks }, () => {
 	assert.equal(sameCard(a, { width: 31, lines: ["a", "b"] }), false);
 	assert.equal(sameCard(a, { width: 30, lines: ["a"] }), false);
 	assert.equal(sameCard(a, { width: 30, lines: ["a", "c"] }), false);
+	const web = { version: 1 as const, lines: [] };
+	const withWeb: CardSnapshot = { ...a, web };
+	assert.equal(sameCard(withWeb, { ...a, web }), true);
+	assert.equal(sameCard(withWeb, a), false);
+	assert.equal(sameCard(withWeb, { ...a, web: { version: 1, lines: [{ full: [] }] } }), false);
 });
 
 test("loadConfig layers defaults, global, extension config and trusted project", { skip: noHooks }, (t) => {
@@ -831,6 +836,10 @@ test("card publisher writes renderLines output into the store card", { skip: noH
 		assert.equal(typeof line, "string");
 	}
 	assert.equal(card.lines.every((line) => line.length > 0), true);
+	assert.ok(card.web, "structured web card published");
+	assert.equal(card.web.version, 1);
+	assert.ok(card.web.lines.length > 0, "web model carries lines");
+	assert.equal(JSON.stringify(card.web).includes("\\u001b"), false);
 });
 
 test("card publisher uses the configured sidebar width", { skip: noHooks }, (t) => {

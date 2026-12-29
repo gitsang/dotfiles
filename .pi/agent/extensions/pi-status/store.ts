@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { State } from "./aggregate.ts";
+import { cloneWebCard, isWebCard, type WebCard } from "./web-card.ts";
 
 export const STATUS_UPDATE_CHANNEL = "pi-status:update";
 const RECORD_VERSION = 1;
@@ -53,6 +54,8 @@ export interface SubagentSnapshot {
 export interface CardSnapshot {
 	width: number;
 	lines: string[];
+	/** structured web render model (optional; legacy writers only publish lines) */
+	web?: WebCard;
 }
 
 export interface AgentUsage {
@@ -207,11 +210,16 @@ function isCardSnapshot(value: unknown): value is CardSnapshot {
 	const snapshot = value as Partial<CardSnapshot>;
 	return isFiniteNumber(snapshot.width) && snapshot.width > 0
 		&& Array.isArray(snapshot.lines)
-		&& snapshot.lines.every((line) => typeof line === "string");
+		&& snapshot.lines.every((line) => typeof line === "string")
+		&& (snapshot.web === undefined || isWebCard(snapshot.web));
 }
 
 function cloneCardSnapshot(snapshot: CardSnapshot): CardSnapshot {
-	return { width: snapshot.width, lines: [...snapshot.lines] };
+	return {
+		width: snapshot.width,
+		lines: [...snapshot.lines],
+		...(snapshot.web !== undefined ? { web: cloneWebCard(snapshot.web) } : {}),
+	};
 }
 
 export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {

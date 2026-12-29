@@ -30,7 +30,7 @@ Imports are strictly one-way: `pi-statusline` and `pi-panel` import from `pi-sta
 `render.ts` is the render kernel; `config-render.ts` is its config loader. Both are ordinary modules any extension can import (no extension initialisation needed, no event-bus protocol).
 
 ```ts
-import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
+import { renderLines, renderWebCard, resetRenderConfigCache } from "../pi-status/render.ts";
 ```
 
 `renderLines(ctx, width, opts?) -> string[]`
@@ -40,6 +40,12 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - `opts.focus` (`"focused"` | `"unfocused"`) overrides the focus state for this one call. When omitted the default is `renderFocused` (set by `setRenderFocus`), gated by `focus.enabled`: with `focus.enabled: false` the result is always `"focused"`. Dimming (`focus.dimUnfocused` → every color forced to `focus.unfocusedColor`) only happens when the resolved focus is `"unfocused"` **and** `focus.dimUnfocused` is set.
 - Each configured line is rendered: `full` lines are a single block, `left`/`right` lines are padded so the right block is flush with `width`. Every returned line is at most `width` visible columns; overflowing items are dropped lowest-`priority`-first (only items with `priority < 90` and without `truncate: "end"`), then the left block is ellipsized (`…`), then the line is clipped.
 - On any error the function returns a single blank line padded to `width`: `["".padEnd(width)]`.
+
+`renderWebCard(ctx, opts?) -> WebCard`
+
+- Structured, ANSI-free counterpart of `renderLines()` for browser surfaces: resolves the same render config and sources, but returns `{ version: 1, lines: [{ left?, right?, full? }] }` where each item is `{ key, source, text, color, group, priority, extKey?, estimated?, bar?, truncate?, value? }`.
+- Drops Nerd Font glyphs and layout padding; `ctx.bar` carries `bar: { percent, cells, estimated? }` for a native progress bar, and `ext-status` items expose `extKey`.
+- pi-panel publishes this model alongside the terminal lines in the status store (`card.web`), so web plugins render native DOM without parsing ANSI or depending on terminal fonts.
 
 `FooterDataLike` is `{ getGitBranch?(): string | null; getExtensionStatuses?(): Map<string, string> | undefined }` — the footer data object the surface receives; `undefined` is fine and simply leaves `footer.branch` / `ext-status` empty.
 
@@ -63,7 +69,7 @@ The pi-status extension owns the session lifecycle side, so the footer shell and
 - timing — `agent_start → beginTurn()`, `agent_settled → finishTurn()`, `before_provider_request → noteRequestStart()`, `message_start → noteMessageStart()`, `message_update → noteMessageUpdate(event)`, `message_end → noteMessageEnd(event)`, `thinking_level_select → noteThinkingLevel()`; `resetTiming()` on `session_start` / `session_shutdown` and from `/pi-statusline:reset`.
 - usage / context / model / cwd / session name are **not** pushed: `renderLines()` reads them from `ctx` at render time.
 
-Exported types: `ColorSpec`, `FocusConfig`, `LineConfig`, `ModuleConfig`, `RawRenderConfig`, `RenderConfig` (re-exported from `config-render.ts`), `RenderOptions`, `RenderState`, `RenderFocus`, `FooterDataLike`, `TaskTiming`; plus the loader re-exports `loadRenderConfig`, `resetRenderConfigCache` and the constant `MAX_PLAUSIBLE_TPS`.
+Exported types: `ColorSpec`, `FocusConfig`, `LineConfig`, `ModuleConfig`, `RawRenderConfig`, `RenderConfig` (re-exported from `config-render.ts`), `RenderOptions`, `RenderState`, `RenderFocus`, `FooterDataLike`, `TaskTiming`, `WebCard`, `WebCardLine`, `WebCardItem`, `WebCardBar`; plus the loader re-exports `loadRenderConfig`, `resetRenderConfigCache` and the constant `MAX_PLAUSIBLE_TPS`.
 
 ### Shared kernel state
 
@@ -175,11 +181,11 @@ Required fields: `version: 1`, `pid`, `sessionId`, `state` (`idle` | `gen` | `do
 - `subagents` — array of `{ id, type, description, status, depth, parentAgentId?, workflowId?, startedAt, completedAt?, durationMs, tokens?, error? }`.
 - `usage` — `{ input, output, cacheRead, cacheWrite, cost, total }`; omitted when nothing was used.
 - `context` — `{ tokens, window, percent }`; omitted when the host does not report it.
-- `card` — `{ width, lines }`, the rendered footer lines for a panel card. **This key is published by `pi-panel`**, not by pi-status.
+- `card` — `{ width, lines, web? }`: rendered terminal footer lines plus the optional structured `renderWebCard()` model (`web`). **This key is published by `pi-panel`**, not by pi-status; see `web-card.ts` for the model shape and validator.
 
 `publish()` writes the full record and preserves an existing on-disk `card` (`status.card ?? existing.card`), so a pi-status state update never drops the panel's snapshot. `publishCard(snapshot | undefined)` patches only the `card` key of this process's own record (`undefined` removes the key) and is a strict no-op — no write, no event — when the record is missing, unreadable, invalid or belongs to another pid.
 
-Records are validated on read: malformed optional fields (`worktree`, `subagents`, `usage`, `context`, `card` — e.g. `card.width <= 0` or `card.lines` holding non-strings) reject the whole record, which is then skipped (and pruned on `list()`). `publish()` and `publishCard()` are the only writers in this extension; pi-status never writes `card`.
+Records are validated on read: malformed optional fields (`worktree`, `subagents`, `usage`, `context`, `card` — e.g. `card.width <= 0`, `card.lines` holding non-strings or an invalid `card.web` model) reject the whole record, which is then skipped (and pruned on `list()`). `publish()` and `publishCard()` are the only writers in this extension; pi-status never writes `card`.
 
 ## tmux sink
 

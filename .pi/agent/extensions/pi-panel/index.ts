@@ -5,7 +5,8 @@
  * Flow:
  *   Pi lifecycle / pi-status:update / 1 s timer
  *     -> renderLines(ctx, computeCardWidth(width), {}) from pi-status
- *     -> store card patch (`card: { width, lines }`)
+ *     -> store card patch (`card: { width, lines, web }`); `web` is the
+ *        ANSI-free structured model from renderWebCard() for browser UIs
  *   sidebar-cli watches the same store and draws the card in a tmux pane.
  *   session_start (TUI only): if sidebar.enabled, ensure-all daemon via
  *   `tmux run-shell -b` (all windows, --all-sessions per config).
@@ -29,7 +30,7 @@ import {
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderLines, resetRenderConfigCache, subscribeRenderInvalidation } from "../pi-status/render.ts";
+import { renderLines, renderWebCard, resetRenderConfigCache, subscribeRenderInvalidation } from "../pi-status/render.ts";
 import {
 	STATUS_UPDATE_CHANNEL,
 	StatusStore,
@@ -317,7 +318,8 @@ export function sameCard(a: CardSnapshot | undefined, b: CardSnapshot | undefine
 	for (let index = 0; index < a.lines.length; index += 1) {
 		if (a.lines[index] !== b.lines[index]) return false;
 	}
-	return true;
+	if (a.web === undefined || b.web === undefined) return a.web === b.web;
+	return JSON.stringify(a.web) === JSON.stringify(b.web);
 }
 
 export default function (pi: ExtensionAPI): void {
@@ -343,7 +345,17 @@ export default function (pi: ExtensionAPI): void {
 			return;
 		}
 		if (!Array.isArray(lines)) return;
-		const snapshot: CardSnapshot = { width, lines: [...lines] };
+		let web: CardSnapshot["web"];
+		try {
+			web = renderWebCard(activeCtx, {});
+		} catch {
+			web = undefined;
+		}
+		const snapshot: CardSnapshot = {
+			width,
+			lines: [...lines],
+			...(web !== undefined ? { web } : {}),
+		};
 		let record;
 		try {
 			record = store.get(process.pid);

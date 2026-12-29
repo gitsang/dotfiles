@@ -600,6 +600,53 @@ test("publishCard patches only card and preserves every other field", () => {
 	}
 });
 
+test("card snapshots round-trip the optional structured web model", () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 838, (pid) => pid === 838);
+	const webCard = {
+		version: 1 as const,
+		lines: [
+			{
+				left: [
+					{ key: "title", source: "session.name", text: "session", color: "224;175;104", group: 0, priority: 30 },
+					{
+						key: "ctxBar",
+						source: "ctx.bar",
+						text: "[██░░]",
+						color: "158;206;106",
+						group: 0,
+						priority: 60,
+						bar: { percent: 50, cells: 4 },
+					},
+				],
+				right: [
+					{ key: "model", source: "model.id", text: "auto", color: "122;162;247", group: 0, priority: 95 },
+				],
+			},
+		],
+	};
+	try {
+		store.publish({ sessionId: "s-838", state: "gen", tmux, cwd: "/work/repo" });
+		store.publishCard({ ...card, web: webCard });
+		const record = store.get(838);
+		assert.deepEqual(record?.card, { ...card, web: webCard });
+
+		// publish() preserves the patched card including its structured model.
+		const published = store.publish({ sessionId: "s-838", state: "idle" });
+		assert.deepEqual(published.card, { ...card, web: webCard });
+
+		// Invalid web models fail the card snapshot validation (record is dropped).
+		const rawPath = join(directory, "838.json");
+		const raw = JSON.parse(readFileSync(rawPath, "utf8")) as Record<string, unknown>;
+		raw.card = { ...card, web: { version: 1, lines: [{ left: [{ key: "x" }] }] } };
+		writeFileSync(rawPath, JSON.stringify(raw));
+		assert.equal(store.get(838), null);
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
 test("publishCard(undefined) removes the key and leaves the rest intact", () => {
 	const directory = temporaryStore();
 	const store = new StatusStore(directory, 831, (pid) => pid === 831);

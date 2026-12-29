@@ -1797,3 +1797,53 @@ test("a stale kernel from an older build is backfilled on reload (externalStatus
 		mod.clearExternalStatuses();
 	}
 });
+
+
+test("renderWebCard emits structured ANSI-free items and a bar model", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	h.writeRender("agent", {
+		lines: [
+			{ left: ["title", "badge"], right: ["model"] },
+			{ full: ["ctx"] },
+		],
+		modules: {
+			title: { source: "session.name", color: "yellow" },
+			badge: { source: "ext-status", key: "svc", color: "blue" },
+			model: { source: "model.id", color: "blue" },
+			ctx: { source: "ctx.bar", cells: 4, color: "green" },
+		},
+	});
+	mod.setExternalStatus("svc", "priority");
+	const ctx = makeCtx(h, {
+		sessionName: "My session",
+		contextUsage: { tokens: 500, contextWindow: 1000, percent: 50 },
+		model: { id: "auto", contextWindow: 1000 },
+	});
+	const card = mod.renderWebCard(ctx as never);
+	assert.equal(card.version, 1);
+	assert.equal(card.lines.length, 2);
+	const first = card.lines[0];
+	assert.ok(first);
+	assert.deepEqual(
+		first.left?.map((item) => [item.key, item.text, item.source]),
+		[
+			["title", "My session", "session.name"],
+			["badge", "priority", "ext-status"],
+		],
+	);
+	assert.equal(first.left?.[1]?.extKey, "svc");
+	assert.equal(first.right?.[0]?.key, "model");
+	assert.equal(first.right?.[0]?.text, "auto");
+	const second = card.lines[1];
+	const bar = second?.full?.[0];
+	assert.ok(bar?.bar, "ctx.bar carries structured bar info");
+	assert.equal(bar.bar.percent, 50);
+	assert.equal(bar.bar.cells, 4);
+	assert.equal(bar.text.includes("\x1b"), false);
+	for (const line of card.lines) {
+		for (const item of [...(line.left ?? []), ...(line.right ?? []), ...(line.full ?? [])]) {
+			assert.equal(item.text.includes("\x1b"), false, item.text);
+		}
+	}
+});
