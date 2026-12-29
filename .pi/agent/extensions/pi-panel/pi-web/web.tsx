@@ -385,8 +385,7 @@ const CSS = `
   display: block;
 }
 .pi-panel-item.metric {
-  background: rgba(10, 14, 20, 0.72);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  background: color-mix(in srgb, var(--bg-active, #202a37) 65%, transparent);
   border-radius: 4px;
   padding: 0 2px;
   gap: 1px;
