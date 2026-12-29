@@ -28,11 +28,14 @@ pi 只 diff 变化的 section 做一次小 patch，不烧整个 prompt cache；�
 
 ## 注入的提示词（见 `prompts.ts`）
 
-- **主 agent 只做四件事**（提示词里以「What is yours」列出）：和用户对话、管理 subagent
-  （`Agent`/`resume`/`steer_subagent`/`get_subagent_result`）、写文字并评判报告（prose：计划、每条
-  brief、综合、最终报告，**不是文件**；以及读回并评判 subagent 的报告）、用 tasks 工具记录进度
-  （`TaskCreate` 每个工作项一个 task，`TaskUpdate` 随派发/回收更新状态，`TaskList`/`TaskGet` 在每一波
-  之前和汇报之前读回；「How you work」第 8 条要求汇报时任务列表与报告状态一致）。**其余一切都交给 subagent：读文件、`grep`/`find`、
+- **主 agent 只做四件事**（提示词里以「What is yours」列出）：和用户对话、管理 subagent（用本机装上的
+  **任何能派发子 agent 的工具**：launch / continue / redirect / stop / 读回结果，括号里是本机
+  `@tintinweb/pi-subagents` 的示例名 `Agent`/`resume`/`steer_subagent`/`get_subagent_result`）、写文字并
+  评判报告（prose：计划、每条 brief、综合、最终报告，**不是文件**；以及读回并评判 subagent 的报告）、
+  维护任务列表（用本机**任何提供 todo/task list 的工具**：每个工作项一个 task，随派发/回收更新状态，
+  每一波之前和汇报之前读回；括号里是本机 `@tintinweb/pi-tasks` 的示例名
+  `TaskCreate`/`TaskUpdate`/`TaskList`/`TaskGet`；「How you work」第 8 条要求汇报时任务列表与报告状态
+  一致）。**其余一切都交给 subagent：读文件、`grep`/`find`、
   shell 命令、跑测试、commit、诊断、改代码。** 提示词里不再留任何「主 agent 可以自己干活」的口子（没有
   只读上下文例外、没有 `ls`/`git status` 例外、没有任何“顺手自己做”的例外）；想知道仓库里的事就派
   subagent 去查（不知道范围就并行派 1–2 个研究 subagent，brief 里带上现象和已知线索，要求回报
@@ -61,6 +64,10 @@ pi 只 diff 变化的 section 做一次小 patch，不烧整个 prompt cache；�
 
 ## 其他注意
 
+- **提示词不绑定插件**：subagent 派发只要求「任何能派发子 agent 的工具」，进度只要求「任何提供
+  todo/task list 的工具」；括号里的 `Agent`/`resume`/`steer_subagent`/`get_subagent_result` 与
+  `TaskCreate`/`TaskUpdate`/`TaskList`/`TaskGet` 只是本机 `@tintinweb/pi-subagents` / `@tintinweb/pi-tasks`
+  的示例工具名。卸掉任一插件时措辞仍然成立（工具不存在则对应条目自动失效，不指向不存在的硬依赖）。
 - 不与 `@tintinweb/pi-subagents` 竞争：不注册 `Workflow`/`SubagentWorkflow` 工具；节名用
   `orchestrate`（`sections.swarm` 被 `pi-swarm-board` 占用）。
 - 扩展命令 `/pi-orchestrate` 不再与 prompt 模板 `$PI_CODING_AGENT_DIR/prompts/orchestrate.md` 同名，因此不会遮蔽它。

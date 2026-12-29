@@ -141,7 +141,21 @@ test("the injected section requires the dispatcher to track progress with tasks"
 	assert.match(section, /keep the task list showing that same state/);
 });
 
-test("shipped config.json keeps mode off", () => {
-	const raw = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));
+test("the injected section phrases tool needs as soft, capability-level dependencies", async () => {
+	const h = await harness({ config: { mode: "on" } });
+	const section = h.beforeAgentStart().sections.orchestrate;
+	// capability first, plugin example names only in parentheses
+	assert.match(section, /subagent-dispatch tools this install provides/);
+	assert.match(section, /task\/todo-list tool/);
+	assert.match(section, /here: `Agent`, `resume`, `steer_subagent`/);
+	assert.match(section, /here: `TaskCreate`/);
+	// never claim a specific plugin tool is the only way to dispatch or track
+	assert.doesNotMatch(section, /Launch a wave as several `Agent` calls/);
+	assert.doesNotMatch(section, /`TaskCreate` one task per work item/);
+});
+
+test("shipped config.example.json keeps mode off", () => {
+	// config.json is user configuration — never assert on it here.
+	const raw = JSON.parse(readFileSync(new URL("./config.example.json", import.meta.url), "utf8"));
 	assert.equal(raw.mode, "off");
 });
