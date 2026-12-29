@@ -30,7 +30,7 @@ const METRIC_LABELS = {
 };
 const SKIPPED_EXT_KEYS = /* @__PURE__ */ new Set(["pi-title"]);
 /** Must match the CSS column-gap of .pi-panel-line and .pi-panel-line-left/right. */
-const LINE_GAP_PX = 4;
+const LINE_GAP_PX = 3;
 const CSS = `
 .pi-panel-section {
   border-top: 1px solid var(--border, #222b36);
@@ -172,7 +172,7 @@ const CSS = `
   display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 2px;
+  gap: 1px;
   overflow: visible;
 }
 .pi-panel-chip-icon {
@@ -185,10 +185,10 @@ const CSS = `
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  gap: 2px;
+  gap: 1px;
   overflow: visible;
   white-space: nowrap;
-  padding: 0 4px;
+  padding: 0 3px;
   border-radius: 999px;
   font-size: 10px;
   font-weight: 500;
@@ -213,7 +213,7 @@ const CSS = `
 .pi-panel-line {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
   flex-wrap: nowrap;
   overflow: hidden;
@@ -223,7 +223,7 @@ const CSS = `
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 2px 4px;
+  gap: 1px 3px;
   min-width: 0;
   overflow: hidden;
 }
@@ -239,7 +239,7 @@ const CSS = `
 .pi-panel-item {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 11px;
@@ -265,8 +265,8 @@ const CSS = `
   background: rgba(10, 14, 20, 0.72);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
   border-radius: 4px;
-  padding: 0 3px;
-  gap: 2px;
+  padding: 0 2px;
+  gap: 1px;
 }
 .pi-panel-item-label {
   font-size: 9.5px;
