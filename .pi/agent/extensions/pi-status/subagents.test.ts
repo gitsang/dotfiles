@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SubagentTracker, toSubagentSnapshot } from "./subagents.ts";
 import type { SubagentEventBus } from "./subagents.ts";
+import {
+	FLEET_RPC_READY_EVENT,
+	FLEET_RPC_REPLY_PREFIX,
+	FLEET_RPC_REQUEST_EVENT,
+} from "./subagent-sources.ts";
 
 const LIFECYCLE_CHANNELS = [
 	"subagents:created",
@@ -837,4 +845,679 @@ test("dispose clears pending backfill timers", (t) => {
 	// Letting the timer's scheduled time pass must not call a stale cleanup.
 	t.mock.timers.tick(5000);
 	assert.equal(bus.listenerCount(channel), 0);
+});
+
+// ---------------------------------------------------------------------------
+// Fleet RPC source (npm:pi-subagents `subagents:rpc:v1`)
+// ---------------------------------------------------------------------------
+
+const FLEET_REQUEST_CHANNEL = FLEET_RPC_REQUEST_EVENT;
+
+function fleetReply(entries: unknown[]): unknown {
+	return {
+		version: 1,
+		success: true,
+		data: { fleet: { version: 1, entries, totalActive: entries.length, omitted: 0 } },
+	};
+}
+
+function respondWithFleet(bus: FakeEventBus, entries: () => unknown[]): void {
+	bus.on(FLEET_REQUEST_CHANNEL, (payload) => {
+		const { requestId } = payload as { requestId: string };
+		bus.emit(`${FLEET_RPC_REPLY_PREFIX}${requestId}`, fleetReply(entries()));
+	});
+}
+
+test("fleet rpc: subscribe queries status and maps fleet entries", (t) => {
+	const { bus, tracker } = createTracker(t, { now: () => 5000 });
+	let changes = 0;
+	tracker.onChange(() => {
+		changes++;
+	});
+	respondWithFleet(bus, () => [
+		{
+			key: "k1",
+			agent: "scout",
+			startedAt: 4000,
+			tokens: { input: 5, output: 7, total: 12 },
+			goal: "look around",
+		},
+	]);
+	tracker.subscribe();
+
+	const snapshot = tracker.snapshot();
+	assert.equal(snapshot.length, 1);
+	assert.deepEqual(snapshot[0], {
+		id: "k1",
+		type: "scout",
+		description: "look around",
+		status: "running",
+		depth: 1,
+		startedAt: 4000,
+		durationMs: 1000,
+		tokens: 12,
+	});
+	assert.equal(changes, 1);
+	assert.equal(tracker.activeCount(), 1);
+});
+
+test("fleet rpc: malformed replies are ignored and reply listeners cleaned up", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const { bus, tracker } = createTracker(t, { now: () => 0 });
+	let envelope: unknown = { success: false };
+	bus.on(FLEET_REQUEST_CHANNEL, (payload) => {
+		const { requestId } = payload as { requestId: string };
+		bus.emit(`${FLEET_RPC_REPLY_PREFIX}${requestId}`, envelope);
+	});
+	tracker.subscribe();
+	assert.deepEqual(tracker.snapshot(), []);
+
+	const rejected: unknown[] = [
+		{ success: false },
+		{ success: true },
+		{ success: true, data: {} },
+		{ success: true, data: { fleet: { entries: "nope" } } },
+		{ success: true, data: { fleet: { entries: [null, 3, { key: "k" }] } } },
+		null,
+	];
+	for (const candidate of rejected) {
+		envelope = candidate;
+		bus.emit(FLEET_RPC_READY_EVENT, {});
+	}
+	assert.deepEqual(tracker.snapshot(), []);
+	for (const entry of bus.emitted.filter((e) => e.event === FLEET_REQUEST_CHANNEL)) {
+		const channel = `${FLEET_RPC_REPLY_PREFIX}${(entry.data as { requestId: string }).requestId}`;
+		assert.equal(bus.listenerCount(channel), 0, `listener leaked on ${channel}`);
+	}
+});
+
+test("fleet rpc: poll interval picks up new entries; dispose stops polling", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const { bus, tracker } = createTracker(t, { now: () => 0, rpcPollMs: 1000 });
+	let entries: unknown[] = [];
+	respondWithFleet(bus, () => entries);
+	tracker.subscribe();
+	assert.deepEqual(tracker.snapshot(), []);
+
+	entries = [{ key: "k2", agent: "worker", startedAt: 10 }];
+	t.mock.timers.tick(1000);
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["k2"]);
+
+	tracker.dispose();
+	const requestsBefore = bus.emitted.filter((e) => e.event === FLEET_REQUEST_CHANNEL).length;
+	t.mock.timers.tick(10_000);
+	const requestsAfter = bus.emitted.filter((e) => e.event === FLEET_REQUEST_CHANNEL).length;
+	assert.equal(requestsAfter, requestsBefore);
+});
+
+// ---------------------------------------------------------------------------
+// Async run file source (pi-subagents-*/async-subagent-runs/*/status.json)
+// ---------------------------------------------------------------------------
+
+function writeRunStatus(root: string, run: string, status: unknown): void {
+	const runsDir = join(root, "pi-subagents-test", "async-subagent-runs", run);
+	mkdirSync(runsDir, { recursive: true });
+	writeFileSync(join(runsDir, "status.json"), JSON.stringify(status));
+}
+
+test("async file source maps status.json and marks vanished runs stopped", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-test-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	writeRunStatus(root, "run-1", {
+		runId: "run-1",
+		state: "running",
+		mode: "single",
+		startedAt: 100,
+		sessionId: "/my/session.jsonl",
+		steps: [{ agent: "worker", description: "build it" }],
+		totalTokens: { input: 1, output: 2, total: 3 },
+		sessionFile: "/tmp/s.jsonl",
+	});
+	const statusPath = join(root, "pi-subagents-test", "async-subagent-runs", "run-1", "status.json");
+	const { tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root],
+		filePollMs: 1000,
+		sessionId: "/my/session.jsonl",
+	});
+	tracker.subscribe();
+
+	// The initial scan is synchronous, so no tick is needed for the first read.
+	// Single-mode runs have no toolCallId; the id is the run id.
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["run-1"]);
+	let row = tracker.snapshot()[0];
+	assert.equal(row.status, "running");
+	assert.equal(row.type, "worker");
+	assert.equal(row.description, "build it");
+	assert.equal(row.tokens, 3);
+	assert.equal(row.sessionFile, "/tmp/s.jsonl");
+
+	// A status.json that disappears while non-terminal becomes "stopped".
+	rmSync(statusPath);
+	t.mock.timers.tick(1000);
+	row = tracker.snapshot()[0];
+	assert.equal(row.status, "stopped");
+	assert.equal(row.completedAt, 0);
+
+	// A re-appearing status.json completes the run again.
+	writeFileSync(
+		statusPath,
+		JSON.stringify({
+			runId: "run-1",
+			state: "complete",
+			startedAt: 100,
+			endedAt: 400,
+			sessionId: "/my/session.jsonl",
+			totalTokens: { input: 1, output: 2, total: 3 },
+		}),
+	);
+	t.mock.timers.tick(1000);
+	row = tracker.snapshot()[0];
+	assert.equal(row.status, "completed");
+	assert.equal(row.completedAt, 400);
+	assert.equal(row.durationMs, 300);
+
+	// A vanished terminal record keeps its terminal status instead.
+	rmSync(statusPath);
+	t.mock.timers.tick(1000);
+	assert.equal(tracker.snapshot()[0].status, "completed");
+
+	// dispose stops the poll timer: new files no longer surface.
+	tracker.dispose();
+	writeRunStatus(root, "run-2", { runId: "run-2", state: "running", startedAt: 5 });
+	t.mock.timers.tick(10_000);
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["run-1"]);
+});
+
+test("async file source swallows missing roots and malformed files", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-bad-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	mkdirSync(join(root, "pi-subagents-x", "async-subagent-runs", "bad"), { recursive: true });
+	writeFileSync(join(root, "pi-subagents-x", "async-subagent-runs", "bad", "status.json"), "not json{");
+	const { tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root, join(root, "does-not-exist")],
+		filePollMs: 0,
+		sessionId: "/my/session.jsonl",
+	});
+	tracker.subscribe();
+	assert.deepEqual(tracker.snapshot(), []);
+});
+
+test("async file source filters by sessionId", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-session-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	writeRunStatus(root, "run-a", {
+		runId: "run-a",
+		state: "running",
+		startedAt: 1,
+		sessionId: "/my/session.jsonl",
+	});
+	writeRunStatus(root, "run-b", {
+		runId: "run-b",
+		state: "running",
+		startedAt: 2,
+		sessionId: "/other/session.jsonl",
+	});
+	const { tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root],
+		filePollMs: 0,
+		sessionId: "/my/session.jsonl",
+	});
+	tracker.subscribe();
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["run-a"]);
+});
+
+// ---------------------------------------------------------------------------
+// Tool-event fallback source (pi core tool_execution_*)
+// ---------------------------------------------------------------------------
+
+function fakeCore(): {
+	core: { on(event: string, handler: (data: unknown) => void): unknown };
+	handlers: Map<string, (data: unknown) => void>;
+} {
+	const handlers = new Map<string, (data: unknown) => void>();
+	return {
+		core: {
+			on: (event, handler) => {
+				handlers.set(event, handler);
+				return () => handlers.delete(event);
+			},
+		},
+		handlers,
+	};
+}
+
+test("tool events map in-process subagent end events as fallback records", (t) => {
+	const { core, handlers } = fakeCore();
+	const { tracker } = createTracker(t, { now: () => 1000, coreEvents: core, sources: { rpc: false } });
+	tracker.subscribe();
+
+	// The source caches args from the start event and keys the end record by
+	// details.asyncId/runId so it correlates with the file source.
+	handlers.get("tool_execution_start")?.({
+		toolCallId: "t1",
+		toolName: "subagent",
+		args: { agent: "scout", task: "look around" },
+	});
+	handlers.get("tool_execution_end")?.({
+		toolCallId: "t1",
+		toolName: "subagent",
+		isError: false,
+		durationMs: 120,
+		result: { details: { asyncId: "run-1", mode: "single" } },
+	});
+	let row = tracker.snapshot().find((r) => r.id === "run-1");
+	assert.deepEqual(row, {
+		id: "run-1",
+		type: "scout",
+		description: "look around",
+		status: "completed",
+		depth: 1,
+		startedAt: 880,
+		completedAt: 1000,
+		durationMs: 120,
+	});
+	assert.equal(tracker.activeCount(), 0);
+
+	// Falls back to toolCallId when details has no run id and there was no start.
+	handlers.get("tool_execution_end")?.({
+		toolCallId: "t2",
+		toolName: "subagent",
+		isError: true,
+		result: { text: "boom happened" },
+	});
+	row = tracker.snapshot().find((r) => r.id === "t2");
+	assert.equal(row?.status, "error");
+	assert.equal(row?.error, "boom happened");
+
+	// Start/update events and non-subagent tools are ignored.
+	handlers.get("tool_execution_start")?.({ toolCallId: "t3", toolName: "read", args: {} });
+	handlers.get("tool_execution_update")?.({ toolCallId: "run-1", toolName: "subagent", partialResult: "x" });
+	handlers.get("tool_execution_end")?.({ toolCallId: "t4", toolName: "read", args: {}, result: {} });
+	assert.deepEqual(tracker.snapshot().map((r) => r.id).sort(), ["run-1", "t2"]);
+
+	// dispose unsubscribes the core handlers and drops the start-args cache.
+	tracker.dispose();
+	assert.equal(handlers.size, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Cross-source merging
+// ---------------------------------------------------------------------------
+
+test("cross-source records for the same id merge without losing fields", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-merge-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	writeRunStatus(root, "run-1", {
+		runId: "run-1",
+		state: "running",
+		startedAt: 100,
+		sessionId: "/my/session.jsonl",
+		steps: [{ agent: "worker", description: "build it" }],
+		totalTokens: { input: 1, output: 2, total: 42 },
+		sessionFile: "/tmp/s.jsonl",
+	});
+	const { core, handlers } = fakeCore();
+	const { tracker } = createTracker(t, {
+		now: () => 10_000,
+		asyncRoots: [root],
+		filePollMs: 0,
+		coreEvents: core,
+		sources: { rpc: false },
+		sessionId: "/my/session.jsonl",
+	});
+	tracker.subscribe();
+	assert.equal(tracker.snapshot().length, 1);
+
+	// Tool end keys by run id and governs the status timeline; the file source
+	// keeps its richer metadata (tokens, agent type, description, sessionFile).
+	handlers.get("tool_execution_start")?.({
+		toolCallId: "call_1",
+		toolName: "subagent",
+		args: { agent: "scout", task: "look around" },
+	});
+	handlers.get("tool_execution_end")?.({
+		toolCallId: "call_1",
+		toolName: "subagent",
+		isError: false,
+		durationMs: 120,
+		result: { details: { asyncId: "run-1", mode: "single" } },
+	});
+	const row = tracker.snapshot().find((r) => r.id === "run-1");
+	assert.equal(row?.status, "completed");
+	assert.equal(row?.completedAt, 10_000);
+	assert.equal(row?.durationMs, 120);
+	assert.equal(row?.startedAt, 100);
+	assert.equal(row?.tokens, 42);
+	assert.equal(row?.type, "worker");
+	assert.equal(row?.description, "build it");
+	assert.equal(row?.sessionFile, "/tmp/s.jsonl");
+	assert.equal(tracker.snapshot().length, 1);
+});
+
+test("a terminal legacy record is never downgraded by a live fleet entry", (t) => {
+	const { bus, tracker } = createTracker(t, { now: () => 0, sources: { file: false } });
+	let fleetHasShared = false;
+	respondWithFleet(bus, () =>
+		fleetHasShared ? [{ key: "shared", agent: "worker", startedAt: 100, goal: "again" }] : [],
+	);
+	tracker.subscribe();
+	// The initial fleet query sees nothing; a legacy completion lands first.
+	assert.deepEqual(tracker.snapshot(), []);
+	bus.emit(
+		"subagents:completed",
+		agentInfo({
+			id: "shared",
+			status: "completed",
+			startedAt: 100,
+			completedAt: 200,
+			durationMs: 100,
+			tokens: { input: 2, output: 3, total: 5 },
+		}),
+	);
+	assert.equal(tracker.snapshot()[0]?.status, "completed");
+
+	// A live fleet entry for the same id must not regress the terminal record,
+	// but its richer view (goal text) still fills the record.
+	fleetHasShared = true;
+	bus.emit(FLEET_RPC_READY_EVENT, {});
+	const row = tracker.snapshot()[0];
+	assert.equal(row.status, "completed");
+	assert.equal(row.completedAt, 200);
+	assert.equal(row.durationMs, 100);
+	assert.equal(row.tokens, 5);
+	assert.equal(row.type, "worker");
+	assert.equal(row.description, "again");
+	assert.equal(tracker.snapshot().length, 1);
+});
+
+test("fleet rpc synthesizes stopped records for keys that disappear", (t) => {
+	const { bus, tracker } = createTracker(t, { now: () => 0, rpcPollMs: 1000 });
+	let fleet = [{ key: "k1", agent: "worker", startedAt: 10 }];
+	respondWithFleet(bus, () => fleet);
+	tracker.subscribe();
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["k1"]);
+	assert.equal(tracker.snapshot()[0].status, "running");
+
+	// Empty fleet: the previously seen key is synthetic-stopped.
+	fleet = [];
+	bus.emit(FLEET_RPC_READY_EVENT, {});
+	const row = tracker.snapshot()[0];
+	assert.equal(row.id, "k1");
+	assert.equal(row.status, "stopped");
+	assert.equal(tracker.activeCount(), 0);
+});
+
+test("fleet key reuse after synthetic stop starts a fresh run", (t) => {
+	const { bus, tracker } = createTracker(t, { now: () => 0 });
+	let fleet = [{ key: "k1", agent: "worker", startedAt: 10 }];
+	respondWithFleet(bus, () => fleet);
+	tracker.subscribe();
+	fleet = [];
+	bus.emit(FLEET_RPC_READY_EVENT, {});
+	assert.equal(tracker.snapshot()[0].status, "stopped");
+
+	// Same opaque key, new child (newer startedAt): must not stay terminal.
+	fleet = [{ key: "k1", agent: "scout", startedAt: 500, goal: "second child" }];
+	bus.emit(FLEET_RPC_READY_EVENT, {});
+	const rows = tracker.snapshot();
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0].status, "running");
+	assert.equal(rows[0].type, "scout");
+	assert.equal(rows[0].startedAt, 500);
+	assert.equal(tracker.activeCount(), 1);
+});
+
+test("file source does not re-emit unchanged candidates on every poll", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-dedup-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const statusPath = join(root, "pi-subagents-s", "async-subagent-runs", "r", "status.json");
+	mkdirSync(join(root, "pi-subagents-s", "async-subagent-runs", "r"), { recursive: true });
+	writeFileSync(statusPath, JSON.stringify({
+		runId: "r",
+		state: "running",
+		startedAt: 1,
+		sessionId: "/my/session.jsonl",
+	}));
+	const { tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root],
+		filePollMs: 1000,
+		sessionId: "/my/session.jsonl",
+	});
+	let changes = 0;
+	tracker.onChange(() => {
+		changes++;
+	});
+	tracker.subscribe();
+	assert.equal(changes, 1);
+	t.mock.timers.tick(3000);
+	assert.equal(changes, 1, "unchanged polls must not notify");
+
+	writeFileSync(
+		statusPath,
+		JSON.stringify({ runId: "r", state: "complete", startedAt: 1, endedAt: 9, sessionId: "/my/session.jsonl" }),
+	);
+	t.mock.timers.tick(1000);
+	assert.equal(changes, 2, "changed status must notify");
+	assert.equal(tracker.snapshot()[0].status, "completed");
+});
+
+test("file source surfaces sessionId path as sessionFile", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-sid-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	writeRunStatus(root, "r", {
+		runId: "r",
+		state: "running",
+		startedAt: 1,
+		sessionId: "/home/u/.pi/agent/sessions/x/child.jsonl",
+	});
+	const { tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root],
+		filePollMs: 0,
+		sessionId: "/home/u/.pi/agent/sessions/x/child.jsonl",
+	});
+	tracker.subscribe();
+	assert.equal(tracker.snapshot()[0].sessionFile, "/home/u/.pi/agent/sessions/x/child.jsonl");
+});
+
+test("fleet entries are accepted even when the tracker has a sessionId (plugin pre-filters)", (t) => {
+	const { bus, tracker } = createTracker(t, {
+		now: () => 5000,
+		sessionId: "/my/session.jsonl",
+		sources: { file: false },
+	});
+	// Real fleet entries carry no sessionId field; the plugin already scopes
+	// the fleet to the authoritative session, so the source must not filter.
+	respondWithFleet(bus, () => [
+		{ key: "fleet-1", agent: "worker", startedAt: 4000, tokens: { input: 1, output: 2, total: 3 } },
+	]);
+	tracker.subscribe();
+	const rows = tracker.snapshot();
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0].id, "fleet-1");
+	assert.equal(rows[0].status, "running");
+	assert.equal(tracker.activeCount(), 1);
+});
+
+test("file source is fail-closed when sessionId is missing or empty", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-failclosed-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	writeRunStatus(root, "r", {
+		runId: "r",
+		state: "running",
+		startedAt: 1,
+		sessionId: "/some/session.jsonl",
+	});
+	for (const sessionId of [undefined, "", "   "]) {
+		const { tracker } = createTracker(t, {
+			now: () => 0,
+			asyncRoots: [root],
+			filePollMs: 0,
+			...(sessionId !== undefined ? { sessionId } : {}),
+		});
+		tracker.subscribe();
+		assert.deepEqual(tracker.snapshot(), [], `sessionId=${JSON.stringify(sessionId)} must emit nothing`);
+		tracker.dispose();
+	}
+});
+
+test("fleet truncation suppresses synthetic stops for omitted keys", (t) => {
+	const { bus, tracker } = createTracker(t, { now: () => 0 });
+	let reply = {
+		version: 1,
+		success: true,
+		data: {
+			fleet: {
+				version: 1,
+				entries: [{ key: "fleet-1", agent: "worker", startedAt: 10 }],
+				totalActive: 20,
+				omitted: 19,
+			},
+		},
+	};
+	bus.on(FLEET_REQUEST_CHANNEL, (payload) => {
+		const { requestId } = payload as { requestId: string };
+		bus.emit(`${FLEET_RPC_REPLY_PREFIX}${requestId}`, reply);
+	});
+	tracker.subscribe();
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["fleet-1"]);
+
+	// fleet-1 drops out of the bounded window while the fleet is truncated:
+	// it may still be active, so no synthetic stopped is emitted.
+	reply = {
+		version: 1,
+		success: true,
+		data: {
+			fleet: {
+				version: 1,
+				entries: [{ key: "fleet-2", agent: "scout", startedAt: 20 }],
+				totalActive: 20,
+				omitted: 19,
+			},
+		},
+	};
+	bus.emit(FLEET_RPC_READY_EVENT, {});
+	const rows = tracker.snapshot();
+	assert.deepEqual(rows.map((r) => r.id).sort(), ["fleet-1", "fleet-2"]);
+	assert.equal(rows.find((r) => r.id === "fleet-1")?.status, "running");
+
+	// Once the fleet is no longer truncated, missing keys are stopped.
+	reply = {
+		version: 1,
+		success: true,
+		data: { fleet: { version: 1, entries: [], totalActive: 0, omitted: 0 } },
+	};
+	bus.emit(FLEET_RPC_READY_EVENT, {});
+	assert.equal(tracker.activeCount(), 0);
+	assert.ok(tracker.snapshot().every((r) => r.status === "stopped"));
+});
+
+test("transient status.json read failure does not mark a run stopped", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-transient-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const statusPath = join(root, "pi-subagents-s", "async-subagent-runs", "r", "status.json");
+	mkdirSync(join(root, "pi-subagents-s", "async-subagent-runs", "r"), { recursive: true });
+	writeFileSync(statusPath, JSON.stringify({
+		runId: "r",
+		state: "running",
+		startedAt: 1,
+		sessionId: "/my/session.jsonl",
+	}));
+	const { tracker } = createTracker(t, {
+		now: () => 0,
+		asyncRoots: [root],
+		filePollMs: 1000,
+		sessionId: "/my/session.jsonl",
+	});
+	tracker.subscribe();
+	assert.equal(tracker.snapshot()[0].status, "running");
+
+	// Torn write: file exists but is momentarily unparseable.
+	writeFileSync(statusPath, "{torn");
+	t.mock.timers.tick(1000);
+	assert.equal(tracker.snapshot()[0].status, "running", "unreadable-but-present must not stop");
+
+	// Recovery: the next poll reads the valid file again.
+	writeFileSync(statusPath, JSON.stringify({
+		runId: "r",
+		state: "running",
+		startedAt: 1,
+		sessionId: "/my/session.jsonl",
+	}));
+	t.mock.timers.tick(1000);
+	assert.equal(tracker.snapshot()[0].status, "running");
+});
+
+test("file source aux-map cap evicts oldest terminal runs, keeps live ones", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const root = mkdtempSync(join(tmpdir(), "pi-status-subagents-cap-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const runsDir = join(root, "pi-subagents-s", "async-subagent-runs");
+	mkdirSync(runsDir, { recursive: true });
+	const sessionId = "/my/session.jsonl";
+	// 1002 terminal runs (oldest startedAt first) plus one live run.
+	for (let i = 1; i <= 1002; i++) {
+		const dir = join(runsDir, `done-${i}`);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "status.json"), JSON.stringify({
+			runId: `done-${i}`,
+			state: "complete",
+			startedAt: i,
+			endedAt: i + 1,
+			sessionId,
+		}));
+	}
+	const liveDir = join(runsDir, "live");
+	mkdirSync(liveDir, { recursive: true });
+	writeFileSync(join(liveDir, "status.json"), JSON.stringify({
+		runId: "live",
+		state: "running",
+		startedAt: 500,
+		sessionId,
+	}));
+	const { tracker } = createTracker(t, {
+		now: () => 10_000,
+		asyncRoots: [root],
+		filePollMs: 1000,
+		sessionId,
+		maxRecords: 2000,
+	});
+	tracker.subscribe();
+	assert.equal(tracker.snapshot().length, 1003);
+
+	// The live run vanishes: because non-terminal entries sort last in the
+	// cap eviction, its seen entry survived and a synthetic stop is emitted.
+	rmSync(join(liveDir, "status.json"));
+	t.mock.timers.tick(1000);
+	const live = tracker.snapshot().find((r) => r.id === "live");
+	assert.equal(live?.status, "stopped");
+});
+
+test("tool source caps the unpaired start-args cache", (t) => {
+	const { core, handlers } = fakeCore();
+	const { tracker } = createTracker(t, { now: () => 1000, coreEvents: core, sources: { rpc: false } });
+	tracker.subscribe();
+	const start = handlers.get("tool_execution_start");
+	const end = handlers.get("tool_execution_end");
+	// 1005 unpaired starts: the oldest entries must be evicted (cap 1000).
+	for (let i = 0; i < 1005; i++) {
+		start?.({ toolCallId: `t-${i}`, toolName: "subagent", args: { agent: "scout", task: `task ${i}` } });
+	}
+	// A recent start still pairs with its end.
+	end?.({ toolCallId: "t-1004", toolName: "subagent", isError: false, durationMs: 5, result: {} });
+	const recent = tracker.snapshot().find((r) => r.id === "t-1004");
+	assert.equal(recent?.type, "scout");
+	assert.equal(recent?.description, "task 1004");
+	// The evicted oldest start no longer has cached args.
+	end?.({ toolCallId: "t-0", toolName: "subagent", isError: false, durationMs: 5, result: {} });
+	const old = tracker.snapshot().find((r) => r.id === "t-0");
+	assert.equal(old?.type, "");
+	assert.equal(old?.description, "");
 });

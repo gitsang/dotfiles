@@ -163,6 +163,7 @@ interface FakeCtx {
 	sessionManager: {
 		getSessionId(): string;
 		getSessionName(): string;
+		getSessionFile(): string | undefined;
 		getBranch(): unknown[];
 	};
 	ui: {
@@ -252,6 +253,7 @@ interface FakeCtxOptions {
 	cwd?: string;
 	sessionId?: string;
 	sessionName?: string;
+	sessionFile?: string;
 	branch?: unknown[];
 	contextUsage?: ContextUsageImpl;
 	projectTrusted?: boolean;
@@ -276,6 +278,7 @@ function createFakeCtx(options: FakeCtxOptions = {}): {
 		sessionManager: {
 			getSessionId: () => sessionId,
 			getSessionName: () => sessionName,
+			getSessionFile: () => options.sessionFile,
 			getBranch: () => branch,
 		},
 		ui: {
@@ -405,7 +408,9 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	const root = mkdtempSync(join(tmpdir(), "pi-status-wiring-"));
 	const agentDir = join(root, "agent");
 	const storeDir = join(root, "store");
-	writeEnvConfig(agentDir, { store: { directory: storeDir } });
+	// Hermetic wiring tests: the async-file subagent source must not scan the
+	// machine's real pi-subagents temp scopes (the host machine may have live runs).
+	writeEnvConfig(agentDir, { store: { directory: storeDir }, subagents: { asyncRoots: [] } });
 	const shutdowns: Array<() => void> = [];
 	t.after(() => {
 		for (const fn of shutdowns.reverse()) {
@@ -535,7 +540,7 @@ test("isTuiContext accepts only interactive TUI contexts", { skip: noHooks }, ()
 	assert.equal(check(false, "print"), false);
 });
 
-test("DEFAULTS and resolveConfig expose only the data/tmux-sink config", { skip: noHooks }, () => {
+test("DEFAULTS and resolveConfig expose data, tmux-sink and subagents config", { skip: noHooks }, () => {
 	const mod = getModule();
 	assert.equal(mod.SB_PUBLISH_DEBOUNCE_MS, 200);
 	assert.deepEqual(mod.DEFAULTS.tmux, {
@@ -568,6 +573,9 @@ test("DEFAULTS and resolveConfig expose only the data/tmux-sink config", { skip:
 	assert.equal(typeof resolved.store.directory, "string");
 	assert.ok(resolved.store.directory.length > 0);
 	assert.equal(resolved.enabled, true);
+	assert.deepEqual(resolved.subagents, { asyncRoots: mod.DEFAULTS.subagents.asyncRoots });
+	assert.ok(Array.isArray(resolved.subagents.asyncRoots));
+	assert.ok(resolved.subagents.asyncRoots.length > 0);
 });
 
 test("resolveConfig ignores removed sidebar/statusline config keys", { skip: noHooks }, () => {
@@ -580,19 +588,34 @@ test("resolveConfig ignores removed sidebar/statusline config keys", { skip: noH
 	assert.equal(Object.hasOwn(resolved, "statusline"), false);
 });
 
-test("mergeConfig deep-merges store and tmux across layers", { skip: noHooks }, () => {
+test("mergeConfig deep-merges store, tmux and subagents across layers", { skip: noHooks }, () => {
 	const { mergeConfig, resolveConfig } = getModule();
 	const merged = mergeConfig(
-		{ store: { directory: "/a" }, tmux: { idle: "i", activeGlyph: "p" } },
-		{ store: { directory: "/b" }, tmux: { busy: "b" } },
+		{ store: { directory: "/a" }, tmux: { idle: "i", activeGlyph: "p" }, subagents: { asyncRoots: ["/x"] } },
+		{ store: { directory: "/b" }, tmux: { busy: "b" }, subagents: { asyncRoots: ["/y"] } },
 	);
 	assert.equal(merged.store?.directory, "/b");
 	assert.equal(merged.tmux?.idle, "i");
 	assert.equal(merged.tmux?.busy, "b");
 	assert.equal(merged.tmux?.activeGlyph, "p");
+	assert.deepEqual(merged.subagents?.asyncRoots, ["/y"]);
 	const resolved = resolveConfig(merged);
 	assert.equal(resolved.store.directory, "/b");
 	assert.equal(resolved.tmux.busy, "b");
+	assert.deepEqual(resolved.subagents.asyncRoots, ["/y"]);
+});
+
+test("resolveConfig validates subagents.asyncRoots: empty array disables, junk falls back", { skip: noHooks }, () => {
+	const { resolveConfig } = getModule();
+	assert.deepEqual(resolveConfig({ subagents: { asyncRoots: [] } }).subagents.asyncRoots, []);
+	assert.deepEqual(
+		resolveConfig({ subagents: { asyncRoots: ["/tmp/x", "", 3, null] } as never }).subagents.asyncRoots,
+		["/tmp/x"],
+	);
+	assert.deepEqual(
+		resolveConfig({ subagents: { asyncRoots: "nope" } as never }).subagents.asyncRoots,
+		[tmpdir()],
+	);
 });
 
 test("normalizeConfigLayer maps legacy flat fields to the tmux block", { skip: noHooks }, () => {
@@ -1996,4 +2019,57 @@ test("an externally published card survives a later pi-status state publish", { 
 	const attended = readRecord(harness.storeDir);
 	assert.equal(attended?.state, "idle");
 	assert.deepEqual(attended?.card, card);
+});
+
+test("async file source wiring: asyncRoots config scans runs filtered by sessionFile", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const runsRoot = join(harness.root, "tmp-scope");
+	const myRun = join(runsRoot, "pi-subagents-shared", "async-subagent-runs", "mine");
+	const otherRun = join(runsRoot, "pi-subagents-shared", "async-subagent-runs", "theirs");
+	mkdirSync(myRun, { recursive: true });
+	mkdirSync(otherRun, { recursive: true });
+	const sessionFile = join(harness.root, "mine.jsonl");
+	writeFileSync(
+		join(myRun, "status.json"),
+		JSON.stringify({
+			runId: "mine",
+			sessionId: sessionFile,
+			mode: "single",
+			state: "running",
+			startedAt: Date.now() - 50,
+			steps: [{ agent: "worker", description: "own run" }],
+		}),
+	);
+	writeFileSync(
+		join(otherRun, "status.json"),
+		JSON.stringify({
+			runId: "theirs",
+			sessionId: join(harness.root, "other.jsonl"),
+			mode: "single",
+			state: "running",
+			startedAt: Date.now() - 40,
+		}),
+	);
+	writeEnvConfig(harness.agentDir, {
+		store: { directory: harness.storeDir },
+		subagents: { asyncRoots: [runsRoot] },
+	});
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-files",
+		sessionFile,
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	// The initial file scan is synchronous at subscribe, so the first publish
+	// already carries this session's run — and only this session's run.
+	await delay(50);
+	const agents = subagentsOf(readRecord(harness.storeDir));
+	assert.deepEqual(agents.map((a) => a.id), ["mine"]);
+	assert.equal(agents[0].status, "running");
+	assert.equal(agents[0].type, "worker");
+	assert.equal(agents[0].description, "own run");
 });

@@ -34,6 +34,7 @@ import {
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { countStates, type State } from "./aggregate.ts";
@@ -85,10 +86,16 @@ export interface LegacyTmuxGlyphConfig {
 	inactiveGlyph?: string;
 }
 
+interface RawSubagentsConfig {
+	/** temp roots scanned for pi-subagents async run status files; empty disables the file source */
+	asyncRoots?: string[];
+}
+
 export interface PiStatusConfig {
 	enabled?: boolean;
 	store?: RawStoreConfig;
 	tmux?: RawTmuxConfig;
+	subagents?: RawSubagentsConfig;
 
 	// Legacy flat pi-status/pi-tmux-status fields.
 	idle?: string;
@@ -101,6 +108,7 @@ export interface ResolvedConfig {
 	enabled: boolean;
 	store: { directory: string };
 	tmux: TmuxSinkConfig;
+	subagents: { asyncRoots: string[] };
 }
 
 export const DEFAULTS: ResolvedConfig = {
@@ -114,6 +122,7 @@ export const DEFAULTS: ResolvedConfig = {
 		activeGlyph: "\ue795",
 		inactiveGlyph: "\uf489",
 	},
+	subagents: { asyncRoots: [tmpdir()] },
 };
 
 export function isTuiContext(ctx: ExtensionContext): boolean {
@@ -271,10 +280,15 @@ export function mergeConfig(base: PiStatusConfig, override: PiStatusConfig | nul
 		...normalized,
 		store: { ...base.store, ...normalized.store },
 		tmux: { ...base.tmux, ...normalized.tmux },
+		subagents: { ...base.subagents, ...normalized.subagents },
 	};
 }
 
 export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
+	const rawAsyncRoots = raw.subagents?.asyncRoots;
+	const asyncRoots = Array.isArray(rawAsyncRoots)
+		? rawAsyncRoots.filter((root): root is string => typeof root === "string" && root.length > 0)
+		: DEFAULTS.subagents.asyncRoots;
 	return {
 		enabled: raw.enabled ?? DEFAULTS.enabled,
 		store: {
@@ -290,6 +304,7 @@ export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
 			inactiveGlyph:
 				raw.tmux?.inactiveGlyph ?? raw.tmuxGlyph?.inactiveGlyph ?? DEFAULTS.tmux.inactiveGlyph,
 		},
+		subagents: { asyncRoots },
 	};
 }
 
@@ -404,7 +419,15 @@ export default function (pi: ExtensionAPI): void {
 		sessionId = ctx.sessionManager.getSessionId();
 		store = new StatusStore(cfg.store.directory);
 		tmuxSink = cfg.tmux.enabled ? TmuxStatusSink.create(store, cfg.tmux) : null;
-		tracker = new SubagentTracker(api.events);
+		tracker = new SubagentTracker(api.events, {
+			// Tool-call fallback source via pi core events; async run files from
+			// the configured temp roots (machine-wide pi-subagents scopes by default).
+			coreEvents: {
+				on: (event, handler) => api.on(event as never, handler as never),
+			},
+			...(cfg.subagents.asyncRoots.length > 0 ? { asyncRoots: cfg.subagents.asyncRoots } : {}),
+			sessionId: ctx.sessionManager.getSessionFile?.() ?? undefined,
+		});
 		unsubscribeTracker = tracker.onChange(() => schedulePublish());
 		tracker.subscribe();
 

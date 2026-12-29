@@ -209,6 +209,8 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - `enabled` —— 本扩展在 TUI 会话中是否激活的总开关。
 - `store.directory` —— 共享运行时目录；留空使用默认值（`$XDG_RUNTIME_DIR/pi-status`，否则 `/tmp/pi-status-<uid>`）。
 - `tmux.*` —— 上面列出的 tmux sink 键。
+- `subagents.asyncRoots` —— 扫描 `pi-subagents` 插件异步运行状态文件（`pi-subagents-*/async-subagent-runs/*/status.json`）的临时目录根，默认 `[os.tmpdir()]`（平台临时目录：Linux 为 `/tmp`，macOS 为 `/var/folders/…`，不要硬编码 `/tmp`）。**这些临时目录是机器级的**：同一用户其它 pi 会话的状态文件也在其中，因此文件源按当前会话的会话文件过滤（`status.json.sessionId` 必须等于 `ctx.sessionManager.getSessionFile()`），且**拿不到会话文件时不产出任何记录（fail-closed）**。设为 `[]` 可完全关闭文件源（fleet RPC 与 tool 事件源仍工作）；也可指定具体目录缩小扫描范围。
+- 数据源说明：插件的 fleet RPC 本身已按当前会话过滤，fleet 源不再额外做会话过滤。fleet 的 key 是不透明计数器（`fleet-N`）而非 run id，因此同一 run 可能同时出现 fleet 行与 file/tool 行，两者不合并（已接受的限制）。插件截断 fleet（>16 活跃子代理）时，源不会为窗口中缺失的 key 补发 stopped。
 - `render.{lines,modules,focus}` —— 渲染库读取的渲染配置（见「渲染配置」）；随扩展发布的 `config.json` 不含 `render` 键。
 
 footer 的行覆盖（只有 `lines`）放在 `~/.pi/agent/pi-statusline.json`；侧边栏放在 `~/.pi/agent/pi-panel.json`。带注释的模板见 `config.example.json`。

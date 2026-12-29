@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { SubagentSnapshot } from "./store.ts";
+import {
+	SOURCE_RANK,
+	startAsyncFileSource,
+	startFleetRpcSource,
+	startToolEventSource,
+	type CoreEventAdapter,
+} from "./subagent-sources.ts";
 
 export type { SubagentSnapshot };
+export type { CoreEventAdapter, SOURCE_RANK };
 
 export interface SubagentEventBus {
 	on(event: string, handler: (data: unknown) => void): () => void;
@@ -15,6 +23,18 @@ export interface SubagentTrackerOptions {
 	maxRecords?: number;
 	/** clock, injectable for tests; default Date.now */
 	now?: () => number;
+	/** pi core-event adapter enabling the tool-call fallback source */
+	coreEvents?: CoreEventAdapter;
+	/** temp roots scanned for async run status files; file source off unless provided */
+	asyncRoots?: readonly string[];
+	/** fleet RPC poll interval ms; default 5000 */
+	rpcPollMs?: number;
+	/** async file poll interval ms; default 3000 */
+	filePollMs?: number;
+	/** per-source kill switches (legacy lifecycle channels always stay on) */
+	sources?: { rpc?: boolean; file?: boolean; tools?: boolean };
+	/** Current session file path, used to filter the async-file source (other sources are plugin/session-scoped). Empty/missing values disable the file source (fail-closed). */
+	sessionId?: string;
 }
 
 const LIFECYCLE_CHANNELS = [
@@ -32,6 +52,8 @@ const DEFAULT_KEEP_COMPLETED_MS = 10 * 60 * 1000;
 const DEFAULT_MAX_RECORDS = 50;
 const BACKFILL_TIMEOUT_MS = 2000;
 const HARD_CAP_FACTOR = 2;
+const DEFAULT_RPC_POLL_MS = 5000;
+const DEFAULT_FILE_POLL_MS = 3000;
 
 interface PendingReply {
 	off: () => void;
@@ -116,9 +138,17 @@ function isTokenTotal(value: unknown): value is { total: number } {
 export class SubagentTracker {
 	private readonly events: SubagentEventBus;
 	private readonly records = new Map<string, SubagentSnapshot>();
+	/** per-record source rank (min across contributing sources) */
+	private readonly ranks = new Map<string, number>();
 	private readonly unsubscribers: Array<() => void> = [];
 	private readonly pending = new Set<PendingReply>();
 	private readonly changeListeners = new Set<() => void>();
+	private readonly coreEvents: CoreEventAdapter | undefined;
+	private readonly asyncRoots: readonly string[] | undefined;
+	private readonly rpcPollMs: number;
+	private readonly filePollMs: number;
+	private readonly sourceSwitches: { rpc?: boolean; file?: boolean; tools?: boolean } | undefined;
+	private readonly sessionId: string | undefined;
 	private readonly now: () => number;
 	private readonly keepCompletedMs: number;
 	private readonly maxRecords: number;
@@ -127,12 +157,18 @@ export class SubagentTracker {
 
 	constructor(events: SubagentEventBus, options?: SubagentTrackerOptions) {
 		this.events = events;
+		this.coreEvents = options?.coreEvents;
+		this.asyncRoots = options?.asyncRoots;
+		this.rpcPollMs = Math.max(0, finiteOr(options?.rpcPollMs, DEFAULT_RPC_POLL_MS));
+		this.filePollMs = Math.max(0, finiteOr(options?.filePollMs, DEFAULT_FILE_POLL_MS));
+		this.sourceSwitches = options?.sources;
+		this.sessionId = options?.sessionId;
 		this.keepCompletedMs = Math.max(0, finiteOr(options?.keepCompletedMs, DEFAULT_KEEP_COMPLETED_MS));
 		this.maxRecords = Math.max(1, Math.trunc(finiteOr(options?.maxRecords, DEFAULT_MAX_RECORDS)));
 		this.now = typeof options?.now === "function" ? options.now : Date.now;
 	}
 
-	/** Listen for lifecycle events and backfill; idempotent. */
+	/** Listen for lifecycle events, backfill, and start the plugin sources; idempotent. */
 	subscribe(): void {
 		if (this.subscribed) return;
 		this.subscribed = true;
@@ -142,6 +178,50 @@ export class SubagentTracker {
 		}
 		this.addListener(READY_CHANNEL, () => this.backfill());
 		this.backfill();
+		this.startSources();
+	}
+
+	/** Start the optional plugin sources; legacy channels stay wired in subscribe(). */
+	private startSources(): void {
+		const ingest = (candidate: unknown, rank: number): void => {
+			const snapshot = toSubagentSnapshot(candidate);
+			if (snapshot && this.apply(snapshot, rank)) this.notify();
+		};
+		if (this.sourceSwitches?.rpc !== false) {
+			this.trackSource(
+				startFleetRpcSource(this.events, ingest, {
+					pollMs: this.rpcPollMs,
+					now: this.now,
+				}),
+			);
+		}
+		if (this.asyncRoots !== undefined && this.sourceSwitches?.file !== false) {
+			this.trackSource(
+				startAsyncFileSource(ingest, {
+					roots: this.asyncRoots,
+					pollMs: this.filePollMs,
+					now: this.now,
+					sessionId: this.sessionId,
+				}),
+			);
+		}
+		if (this.coreEvents !== undefined && this.sourceSwitches?.tools !== false) {
+			this.trackSource(
+				startToolEventSource(this.coreEvents, ingest, {
+					now: this.now,
+				}),
+			);
+		}
+	}
+
+	private trackSource(stop: () => void): void {
+		this.unsubscribers.push(() => {
+			try {
+				stop();
+			} catch {
+				// One failing source must not block the rest of disposal.
+			}
+		});
 	}
 
 	/** Ask pi-subagents for its current records and adopt the reply once. */
@@ -231,6 +311,7 @@ export class SubagentTracker {
 			}
 		}
 		this.unsubscribers.length = 0;
+		this.ranks.clear();
 		for (const pending of [...this.pending]) {
 			pending.finish();
 		}
@@ -253,10 +334,29 @@ export class SubagentTracker {
 		}
 	}
 
-	private apply(incoming: SubagentSnapshot): boolean {
+	private apply(incoming: SubagentSnapshot, rank: number = SOURCE_RANK.legacy): boolean {
 		const existing = this.records.get(incoming.id);
-		if (!this.shouldApply(existing, incoming)) return false;
-		this.records.set(incoming.id, incoming);
+		if (!existing) {
+			this.records.set(incoming.id, incoming);
+			this.ranks.set(incoming.id, rank);
+			this.pruneOverflow();
+			return true;
+		}
+		const existingRank = this.ranks.get(incoming.id) ?? SOURCE_RANK.legacy;
+		if (existingRank === rank && rank === SOURCE_RANK.legacy) {
+			// Same-source legacy update: historical gate + replace semantics.
+			if (!this.shouldApply(existing, incoming)) return false;
+			this.records.set(incoming.id, incoming);
+			this.pruneOverflow();
+			return true;
+		}
+		// Cross-source updates (and plugin-source updates within one source)
+		// merge field-wise so no source drops another's information. The
+		// terminal-most side governs the status timeline; the richer (lower-rank)
+		// side wins field conflicts, while a fresher same-source update beats
+		// its own stale predecessor.
+		this.records.set(incoming.id, mergeCrossRank(existing, incoming, existingRank, rank));
+		this.ranks.set(incoming.id, Math.min(existingRank, rank));
 		this.pruneOverflow();
 		return true;
 	}
@@ -314,6 +414,7 @@ export class SubagentTracker {
 		for (const record of evictable) {
 			if (this.records.size <= cap) return;
 			this.records.delete(record.id);
+			this.ranks.delete(record.id);
 		}
 	}
 
@@ -326,6 +427,51 @@ export class SubagentTracker {
 			}
 		}
 	}
+}
+
+/**
+ * Cross-source merge for the same id. The richer (lower-rank) snapshot wins
+ * field conflicts; the thinner side only fills gaps. A fresher same-source
+ * update instead beats its own stale predecessor. The terminal-most side
+ * governs the status timeline (a terminal record is never downgraded), and
+ * startedAt keeps the authoritative first observation.
+ */
+function mergeCrossRank(
+	existing: SubagentSnapshot,
+	incoming: SubagentSnapshot,
+	existingRank: number,
+	incomingRank: number,
+): SubagentSnapshot {
+	// A strictly newer startedAt on a *live* incoming record is a new run of
+	// the same id (resume, or an opaque fleet key reused after a session
+	// reset): replace wholesale. Terminal incomings never restart a record —
+	// their startedAt may be derived (endedAt - durationMs) and imprecise.
+	if (incoming.startedAt > existing.startedAt && !isTerminalStatus(incoming.status)) {
+		return { ...incoming };
+	}
+	const sameRank = existingRank === incomingRank;
+	const hi = sameRank ? incoming : existingRank <= incomingRank ? existing : incoming;
+	const lo = sameRank ? existing : hi === existing ? incoming : existing;
+	const gov =
+		isTerminalStatus(existing.status) && !isTerminalStatus(incoming.status)
+			? existing
+			: isTerminalStatus(incoming.status) && !isTerminalStatus(existing.status)
+				? incoming
+				: hi;
+	const merged: SubagentSnapshot = { ...lo };
+	for (const [key, value] of Object.entries(hi)) {
+		if (value === undefined) continue;
+		if ((key === "type" || key === "description") && value === "") continue;
+		// The existing record observed the true start for same-source updates.
+		if (sameRank && key === "startedAt") continue;
+		(merged as Record<string, unknown>)[key] = value;
+	}
+	merged.status = gov.status;
+	if (gov.completedAt !== undefined) merged.completedAt = gov.completedAt;
+	else if (!isTerminalStatus(gov.status)) delete merged.completedAt;
+	if (isFiniteNumber(gov.durationMs)) merged.durationMs = gov.durationMs;
+	if (gov.error !== undefined) merged.error = gov.error;
+	return merged;
 }
 
 function extractListReply(data: unknown): SubagentSnapshot[] | null {

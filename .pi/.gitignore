@@ -21,6 +21,7 @@ bin/
 !agent/extensions/pi-web/server/bin/pi-web.js
 node_modules/
 *.bak.*
+*.bak-*
 
 # ===== Runtime history =====
 scheduler/
@@ -30,6 +31,9 @@ agent/checkpoints/
 agent/sessions/
 agent/install/
 agent/pi-web/
+agent/missions/
+agent/.pi-subagents/
+agent/extensions/.pi-subagents/
 
 # ===== Agents =====
 .worktrees
