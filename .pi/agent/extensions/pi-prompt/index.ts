@@ -3,9 +3,9 @@
  *
  * Every file in ./prompts/ (*.md, *.txt, *.prompt) becomes a command:
  *
- *     /prompt:<filename>        insert the prompt text into the input box
- *     /prompt                   list available prompts and pick one
- *     /prompt <name>            insert a specific prompt directly
+ *     /pi-prompt:<filename>     insert the prompt text into the input box
+ *     /pi-prompt                list available prompts and pick one
+ *     /pi-prompt <name>         insert a specific prompt directly
  *
  * The prompt text lands in the editor for review/editing before you send.
  * It is never auto-read by the agent and never sent without you pressing Enter —
@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 
 const PROMPT_EXTS = new Set([".md", ".txt", ".prompt"]);
 const PROMPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), "prompts");
-const COMMAND_NAME = "prompt";
+const COMMAND_NAME = "pi-prompt";
 
 interface PromptDef {
   name: string;
@@ -99,7 +99,7 @@ export default async function piPrompt(pi: ExtensionAPI) {
 
   await loadPrompts();
 
-  // Register one command per configured prompt: /prompt:<name>
+  // Register one command per configured prompt: /pi-prompt:<name>
   for (const prompt of prompts.values()) {
     pi.registerCommand(`${COMMAND_NAME}:${prompt.name}`, {
       description: prompt.description || `Insert prompt "${prompt.name}" into the input box`,
@@ -107,7 +107,7 @@ export default async function piPrompt(pi: ExtensionAPI) {
     });
   }
 
-  // Bare /prompt: list & pick, or /prompt <name> to insert directly
+  // Bare /pi-prompt: list & pick, or /pi-prompt <name> to insert directly
   pi.registerCommand(COMMAND_NAME, {
     description: "Insert a configured prompt into the input box",
     getArgumentCompletions: (prefix) => {
@@ -138,7 +138,7 @@ export default async function piPrompt(pi: ExtensionAPI) {
     },
   });
 
-  // Catch unknown /prompt:<name> before it reaches the agent.
+  // Catch unknown /pi-prompt:<name> before it reaches the agent.
   pi.on("input", async (event, ctx) => {
     if (!event.text.startsWith(`/${COMMAND_NAME}:`)) return { action: "continue" };
     if (!ctx.hasUI) return { action: "continue" }; // non-interactive: let it pass through

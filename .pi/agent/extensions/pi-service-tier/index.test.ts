@@ -52,7 +52,7 @@ async function harness({ id = "gpt-5.4", provider = "custom-gateway", trusted = 
 		registerCommand: (name, command) => commands.set(name, command) });
 	events.get("session_start")({}, ctx);
 	return { ctx, events, statuses, notices,
-		command: (args) => commands.get("service-tier").handler(args, ctx),
+		command: (args) => commands.get("pi-service-tier").handler(args, ctx),
 		request: (payload = {}) => {
 			events.get("before_provider_request")({ payload }, ctx);
 			return payload;

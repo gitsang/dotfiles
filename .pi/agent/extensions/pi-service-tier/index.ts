@@ -29,15 +29,15 @@
  *   - Both settings apply to all model IDs starting with `gpt-`.
  *   - `default`: string sent when no session override is active. null/omitted =
  *     send nothing by default.
- *   - `allowed`: tiers accepted by `/service-tier <value>`. null/omitted = any
+ *   - `allowed`: tiers accepted by `/pi-service-tier <value>`. null/omitted = any
  *     tier accepted (soft warning if not a known OpenAI tier).
  *
- * COMMAND  /service-tier
- *   /service-tier              status (current model, capable?, active tier, allowed)
- *   /service-tier <tier>       set session override (validated against `allowed`)
- *   /service-tier off          explicitly send NO service_tier this session
- *   /service-tier on | reset   clear override, fall back to config default
- *   /service-tier list         list allowed tiers for the current model
+ * COMMAND  /pi-service-tier
+ *   /pi-service-tier              status (current model, capable?, active tier, allowed)
+ *   /pi-service-tier <tier>       set session override (validated against `allowed`)
+ *   /pi-service-tier off          explicitly send NO service_tier this session
+ *   /pi-service-tier on | reset   clear override, fall back to config default
+ *   /pi-service-tier list         list allowed tiers for the current model
  *
  *   Switching is refused when the current model ID does not start with `gpt-`.
  *
@@ -264,7 +264,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		const { tier } = resolveActive(state.config, state.overrides, m.provider, m.id);
 		// undefined → non-GPT model / no active tier → clear status
-		// null     → explicitly disabled via /service-tier off → "off"
+		// null     → explicitly disabled via /pi-service-tier off → "off"
 		// string   → the tier name being injected
 		setExternalStatus(STATUS_KEY, tier === undefined ? undefined : tier === null ? "off" : tier);
 	};
@@ -290,7 +290,7 @@ export default function (pi: ExtensionAPI) {
 		// Surface malformed-config errors so they aren't silently ignored.
 		if (state.warnings.length > 0 && ctx.hasUI) {
 			ctx.ui.notify(
-				`pi-service-tier: ${state.warnings.length} config warning(s) — run /service-tier status to view.`,
+				`pi-service-tier: ${state.warnings.length} config warning(s) — run /pi-service-tier status to view.`,
 				"warning",
 			);
 		}
@@ -374,8 +374,8 @@ export default function (pi: ExtensionAPI) {
 		state.overrides.set(modelKey(provider, id), tier);
 	};
 
-	pi.registerCommand("service-tier", {
-		description: "OpenAI service_tier: [<tier>|off|on|reset|list|status]",
+	pi.registerCommand("pi-service-tier", {
+		description: "pi-service-tier: OpenAI service_tier [<tier>|off|on|reset|list|status]",
 		getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
 			const items: AutocompleteItem[] = [];
 			// Reserved subcommands first.

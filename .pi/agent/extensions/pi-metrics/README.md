@@ -10,6 +10,6 @@ Data is stored append-only in `events.jsonl` next to this extension and publishe
 
 ## Usage
 
-- `/metrics` — show today / month / total summary.
+- `/pi-metrics` — show today / month / total summary.
 
 No configuration.

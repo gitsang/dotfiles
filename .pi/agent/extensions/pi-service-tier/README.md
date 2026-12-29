@@ -6,11 +6,11 @@ Automatically applies to model IDs starting with `gpt-` (case-sensitive), regard
 
 ## Usage
 
-- `/service-tier` or `/service-tier status` — current model capability, active tier, allowed tiers.
-- `/service-tier <tier>` — set session override.
-- `/service-tier off` — send no `service_tier` this session.
-- `/service-tier on` / `reset` — clear override and fall back to config default.
-- `/service-tier list` — list allowed tiers for the current model.
+- `/pi-service-tier` or `/pi-service-tier status` — current model capability, active tier, allowed tiers.
+- `/pi-service-tier <tier>` — set session override.
+- `/pi-service-tier off` — send no `service_tier` this session.
+- `/pi-service-tier on` / `reset` — clear override and fall back to config default.
+- `/pi-service-tier list` — list allowed tiers for the current model.
 
 ## Configuration
 
@@ -29,6 +29,6 @@ Only two top-level settings are needed; no `providers` or `models` mapping:
 ```
 
 - `default`: tier sent without a session override. Null or omitted means no default injection.
-- `allowed`: tiers accepted by `/service-tier <tier>`. Null or omitted allows any tier.
+- `allowed`: tiers accepted by `/pi-service-tier <tier>`. Null or omitted allows any tier.
 
 Configuration files merge by field in the order above. Session overrides remain scoped to each `provider/modelId`. Run `/reload` after updating the extension code. See `config.example.json`.

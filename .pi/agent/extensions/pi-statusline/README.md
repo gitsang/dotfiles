@@ -18,7 +18,7 @@ Thin footer shell over the `pi-status` render library. This extension owns only 
    ┌──────────────────────────────────┐                 ┌─────────────────┐
    │ pi-statusline  thin footer shell │                 │ pi-panel        │
    │ ctx.ui.setFooter()               │                 │ sidebar + cards │
-   │ /statusline                      │                 │ /pi-panel       │
+   │ /pi-statusline                   │                 │ /pi-panel       │
    └──────────────────────────────────┘                 └─────────────────┘
 pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
 ```
@@ -33,7 +33,7 @@ Imports are strictly one-way: `pi-statusline` imports from `../pi-status/render.
   - It does **not** use pi's `footerData` at all: `footer.branch` and the `ext-status` modules are served by the pi-status render kernel (`readGitBranch`, `setExternalStatus`).
   - `dispose()` unsubscribes both the footer-data branch hook and the render-invalidation listener; a stale footer's `dispose()` never clears a newer footer's re-render callback.
 - Lifecycle events are forwarded 1:1 into the render kernel: `agent_start` → `beginTurn()`, `agent_settled` → `finishTurn()`, `before_provider_request` → `noteRequestStart()`, `message_start` → `noteMessageStart()`, `message_update` → `noteMessageUpdate(event)`, `message_end` → `noteMessageEnd(event)`, `thinking_level_select` → `noteThinkingLevel()`; `model_select` simply requests a re-render.
-- `pi-focus:change` (`{ focused: boolean }`) is only tracked for the `/statusline focus` message — the kernel focus state (`setRenderFocus`) and the state/timing feed are owned by pi-status. pi-statusline never owns DEC 1004 itself — the standalone `pi-focus` extension is the sole focus source.
+- `pi-focus:change` (`{ focused: boolean }`) is only tracked for the `/pi-statusline focus` message — the kernel focus state (`setRenderFocus`) and the state/timing feed are owned by pi-status. pi-statusline never owns DEC 1004 itself — the standalone `pi-focus` extension is the sole focus source.
 - Re-rendering: the footer subscribes `subscribeRenderInvalidation(...)` and calls `tui.requestRender()` — that fires on pi-status kernel changes (state, focus, timing tickers, `setExternalStatus`, the git-branch watcher). `model_select` also requests a render (the model source reads `ctx.model` at render time); session lifecycle events are pi-status's business, not the shell's.
 - `session_shutdown` → `resetTiming()` and drops the cached re-render callback.
 
@@ -41,10 +41,10 @@ Timing/tps/task-elapsed state and focus state are module state inside pi-status'
 
 ## Commands
 
-- `/statusline` (no argument) — toggle the footer. Turning it on (TUI only) reloads the shell lines and re-installs the footer, notifying `statusline enabled`; turning it off calls `ctx.ui.setFooter(undefined)` to restore the default footer and notifies `statusline disabled (default footer restored)`. Outside the TUI (`ctx.mode !== "tui"`) the toggle always lands in that disable branch — no footer is ever installed there.
-- `/statusline reload` — `resetRenderConfigCache()`, re-read the shell lines, re-install the footer when enabled in the TUI, notify `pi-statusline config reloaded`, and request a re-render. This also picks up edits to pi-status's own `render` section.
-- `/statusline focus` — print the focus state: `statusline focus: <focused|unfocused> | via pi-focus (<event seen|waiting for event|disabled>)`, plus ` | tmux: needs 'set -g focus-events on'` when `$TMUX` is set. `<state>` is `focused` when focus tracking is disabled or the state is focused; the parenthesised tracking text is `disabled` when `focus.enabled` is false, else `event seen` or `waiting for event`.
-- `/statusline-reset` — `resetTiming()` and notify `statusline timing history reset`; clears TTFT/TPS/prefill/decode/task-elapsed history.
+- `/pi-statusline` (no argument) — toggle the footer. Turning it on (TUI only) reloads the shell lines and re-installs the footer, notifying `statusline enabled`; turning it off calls `ctx.ui.setFooter(undefined)` to restore the default footer and notifies `statusline disabled (default footer restored)`. Outside the TUI (`ctx.mode !== "tui"`) the toggle always lands in that disable branch — no footer is ever installed there.
+- `/pi-statusline reload` — `resetRenderConfigCache()`, re-read the shell lines, re-install the footer when enabled in the TUI, notify `pi-statusline config reloaded`, and request a re-render. This also picks up edits to pi-status's own `render` section.
+- `/pi-statusline focus` — print the focus state: `statusline focus: <focused|unfocused> | via pi-focus (<event seen|waiting for event|disabled>)`, plus ` | tmux: needs 'set -g focus-events on'` when `$TMUX` is set. `<state>` is `focused` when focus tracking is disabled or the state is focused; the parenthesised tracking text is `disabled` when `focus.enabled` is false, else `event seen` or `waiting for event`.
+- `/pi-statusline:reset` — `resetTiming()` and notify `statusline timing history reset`; clears TTFT/TPS/prefill/decode/task-elapsed history.
 
 ## Config
 
@@ -69,4 +69,4 @@ Only `lines` is read. A later layer with an array `lines` replaces the earlier o
 
 `modules` and `focus` are **not** read here — a shell config that carries them is ignored for those keys; they live under `render` in `~/.pi/agent/pi-status.json` (pi-status's config). Line shape: `{ left?, right?, full?, sep?, sepLeft?, sepRight?, groupSep? }` — module names come from pi-status's `render.modules` (`cwd`, `title`, `branch`, `model`, `thinking`, `stier`, `tokIn`, `tokOut`, `cacheR`, `cacheW`, `cacheHit`, `cost`, `elapsed`, `ctxLabel`, `ctxBar`, `ctxPct`, `ctxNums`, `ttft`, `ttftAvg`, `tps`, `tpsAvg`, plus any module you define there).
 
-Run `/statusline reload` after edits. See `config.example.json` for the annotated template.
+Run `/pi-statusline reload` after edits. See `config.example.json` for the annotated template.

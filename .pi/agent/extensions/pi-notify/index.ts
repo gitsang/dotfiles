@@ -6,7 +6,7 @@
  * url/body templates). The trigger and channel registries make it trivial to
  * add more timings and push targets in later versions.
  *
- *   /notify status | test | on | off | help
+ *   /pi-notify status | test | on | off | help
  *
  * Config: `$PI_NOTIFY_CONFIG`, else `config.json` next to this extension.
  * See config.example.json.
@@ -77,7 +77,7 @@ export default function piNotify(pi: ExtensionAPI) {
 
 	// ---- commands ------------------------------------------------------------
 
-	pi.registerCommand("notify", {
+	pi.registerCommand("pi-notify", {
 		description: "pi-notify: status|test|on|off|help",
 		handler: async (args, ctx) => {
 			const command = (args ?? "").trim().split(/\s+/)[0] ?? "";
@@ -118,7 +118,7 @@ export default function piNotify(pi: ExtensionAPI) {
 
 				case "help":
 					ctx.ui.notify(
-						"pi-notify: /notify status | test | on | off | help",
+						"pi-notify: /pi-notify status | test | on | off | help",
 						"info",
 					);
 					return;

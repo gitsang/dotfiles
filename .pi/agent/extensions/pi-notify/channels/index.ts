@@ -31,7 +31,7 @@ export function createChannel(config: ChannelConfig): Channel | undefined {
 	return factory ? factory(config) : undefined;
 }
 
-/** Human-readable label for logs and `/notify status`. */
+/** Human-readable label for logs and `/pi-notify status`. */
 export function channelName(config: ChannelConfig, index: number): string {
 	const name = typeof config.name === "string" && config.name.trim()
 		? config.name.trim()

@@ -84,10 +84,10 @@ URL 中的占位符会做 URL 编码；`headers`/`body` 值里的 `${ENV}` 环�
 ## 命令
 
 ```
-/notify status   查看配置、渠道与上次推送结果
-/notify test     向所有启用渠道发送测试消息
-/notify on|off   会话级总开关（不持久化）
-/notify help     帮助
+/pi-notify status   查看配置、渠道与上次推送结果
+/pi-notify test     向所有启用渠道发送测试消息
+/pi-notify on|off   会话级总开关（不持久化）
+/pi-notify help     帮助
 ```
 
 ## 通知日志
@@ -97,7 +97,7 @@ URL 中的占位符会做 URL 编码；`headers`/`body` 值里的 `${ENV}` 环�
 
 ```
 ~/.pi/agent/extensions/pi-notify/
-├── index.ts          入口：绑定触发器、注册 /notify 命令
+├── index.ts          入口：绑定触发器、注册 /pi-notify 命令
 ├── events/           触发时机注册表（extension point #1）
 │   ├── index.ts       Trigger 接口 + ALL_TRIGGERS
 │   └── task-complete.ts   agent_settled → 推送

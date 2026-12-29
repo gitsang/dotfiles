@@ -10,7 +10,7 @@
  *   - forward the pi session lifecycle events + `pi-focus:change` to the
  *     pi-status render kernel (timing/tps/task-elapsed + focus state)
  *   - a lines-only shell config (optional): `{ "lines": [...] }`
- *   - `/statusline [reload|focus]` (+ toggle) and `/statusline-reset`
+ *   - `/pi-statusline [reload|focus]` (+ toggle) and `/pi-statusline:reset`
  *
  * CONFIG (precedence: later overrides earlier)
  *   global     ~/.pi/agent/pi-statusline.json
@@ -156,7 +156,7 @@ export default function (pi: ExtensionAPI): void {
 	shellLines = undefined;
 	requestRender = undefined;
 
-	// Only tracks the state for the `/statusline focus` message: the kernel focus
+	// Only tracks the state for the `/pi-statusline focus` message: the kernel focus
 	// (setRenderFocus) is maintained by pi-status from the same event, and its
 	// invalidation repaints the footer.
 	pi.events.on(FOCUS_CHANNEL, (data: unknown) => {
@@ -183,7 +183,7 @@ export default function (pi: ExtensionAPI): void {
 		requestRender = undefined;
 	});
 
-	pi.registerCommand("statusline", {
+	pi.registerCommand("pi-statusline", {
 		description: "Toggle pi-statusline footer (| reload | focus)",
 		handler: async (args, ctx) => {
 			const sub = args.trim().toLowerCase();
@@ -212,7 +212,7 @@ export default function (pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerCommand("statusline-reset", {
+	pi.registerCommand("pi-statusline:reset", {
 		description: "Reset TTFT/TPS/prefill/decode/task-elapsed history",
 		handler: async (_args, ctx) => {
 			resetTiming();

@@ -27,7 +27,7 @@ export type EventToggles = Partial<Record<NotifyEvent, boolean>>;
 export interface BaseChannel {
 	/** Channel type id, e.g. "webhook". */
 	type: string;
-	/** Display name used in logs and `/notify` output. Defaults to `type`. */
+	/** Display name used in logs and `/pi-notify` output. Defaults to `type`. */
 	name?: string;
 	enabled?: boolean;
 	/** Overrides the global `events` switches for this channel only. */

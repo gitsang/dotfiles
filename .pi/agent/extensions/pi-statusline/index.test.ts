@@ -237,7 +237,7 @@ function createFakePi(): FakePi {
 		emitLifecycle(name, event, ctx) {
 			for (const handler of [...(lifecycle.get(name) ?? [])]) handler(event, ctx);
 		},
-		async runCommand(args, ctx, name = "statusline") {
+		async runCommand(args, ctx, name = "pi-statusline") {
 			const def = commands.get(name);
 			if (!def) throw new Error(`command not registered: ${name}`);
 			await def.handler(args, ctx);
@@ -739,7 +739,7 @@ test("footer requests a render on kernel invalidation (branch + statuses share i
 });
 
 // ─── commands ────────────────────────────────────────────────────────────────
-test("/statusline reload re-reads shell config and re-installs the footer", { skip: noHooks }, async (t) => {
+test("/pi-statusline reload re-reads shell config and re-installs the footer", { skip: noHooks }, async (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx();
 	h.writeAgentRender({
@@ -767,7 +767,7 @@ test("/statusline reload re-reads shell config and re-installs the footer", { sk
 	assert.equal(stripAnsi(comp2!.render(30)[0]!), "SHELL-2");
 });
 
-test("/statusline reload clears the pi-status render config cache", { skip: noHooks }, async (t) => {
+test("/pi-statusline reload clears the pi-status render config cache", { skip: noHooks }, async (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx();
 	const fixed = new Date(1700000000000);
@@ -793,7 +793,7 @@ test("/statusline reload clears the pi-status render config cache", { skip: noHo
 	assert.equal(stripAnsi(comp!.render(30)[0]!), "BBB");
 });
 
-test("/statusline (no arg) toggles the footer off and back on (re-reading shell config)", { skip: noHooks }, async (t) => {
+test("/pi-statusline (no arg) toggles the footer off and back on (re-reading shell config)", { skip: noHooks }, async (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx();
 	h.writeAgentRender({
@@ -827,7 +827,7 @@ test("/statusline (no arg) toggles the footer off and back on (re-reading shell 
 	assert.equal(stripAnsi(comp2!.render(30)[0]!), "RE-ENABLED");
 });
 
-test("/statusline (no arg) in non-tui mode goes to the disabled branch and never installs a footer", { skip: noHooks }, async (t) => {
+test("/pi-statusline (no arg) in non-tui mode goes to the disabled branch and never installs a footer", { skip: noHooks }, async (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx({ mode: "print" });
 	h.start(ctx);
@@ -873,7 +873,7 @@ test("focus events dim the footer via the pi-status focus state", { skip: noHook
 	assert.equal(backLine.includes("\x1b[38;2;247;118;142m"), false);
 });
 
-test("/statusline focus reports focus config + event state", { skip: noHooks }, async (t) => {
+test("/pi-statusline focus reports focus config + event state", { skip: noHooks }, async (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx();
 	h.writeAgentRender({ render: { focus: { enabled: true } } });
@@ -893,7 +893,7 @@ test("/statusline focus reports focus config + event state", { skip: noHooks }, 
 	assert.match(ctx.lastNotification(), /^statusline focus: focused \| via pi-focus \(disabled\)/);
 });
 
-test("/statusline-reset clears timing history and requests a render", { skip: noHooks }, async (t) => {
+test("/pi-statusline:reset clears timing history and requests a render", { skip: noHooks }, async (t) => {
 	const h = createHarness(t);
 	const ctx = h.makeCtx();
 	h.writeAgentRender({
@@ -908,7 +908,7 @@ test("/statusline-reset clears timing history and requests a render", { skip: no
 	assert.match(measured, /\d+\.\dtok\/s/);
 	assert.notEqual(measured, "0.0tok/s");
 	ctx.resetRenderRequests();
-	await h.pi.runCommand("", ctx.ctx, "statusline-reset");
+	await h.pi.runCommand("", ctx.ctx, "pi-statusline:reset");
 	assert.ok(ctx.lastNotification().includes("timing history reset"));
 	assert.equal(stripAnsi(comp!.render(40)[0]!), "0.0tok/s");
 	assert.ok(ctx.renderRequests() >= 1, "reset requests a render");

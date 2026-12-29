@@ -234,13 +234,13 @@ export function loadConfig(): NotifyConfig {
 	return config;
 }
 
-/** Drop the mtime caches — used by `/notify` so status output is always fresh. */
+/** Drop the mtime caches — used by `/pi-notify` so status output is always fresh. */
 export function invalidateConfigCache(): void {
 	cache = undefined;
 	envCache = undefined;
 }
 
-/** Sensitive keys — masked in `/notify status` output. */
+/** Sensitive keys — masked in `/pi-notify status` output. */
 export const SECRET_KEYS = new Set(["url", "token", "secret", "Authorization", "authorization"]);
 
 export function maskSecret(key: string, value: unknown): string {

@@ -26,7 +26,7 @@
  *                 "format":"tok", "color":"cyan", "nullText":"" }
  *
  * Commands:
- *   /metrics    show today / month / total summary (notify)
+ *   /pi-metrics    show today / month / total summary (notify)
  */
 
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -48,7 +48,7 @@ const STATUS_KEYS = {
 
 let store: MetricsStore | undefined;
 
-// ─── formatters (for /metrics output) ───────────────────────────────────────
+// ─── formatters (for /pi-metrics output) ────────────────────────────────────
 function fmtTok(n: number): string {
 	if (n < 1000) return String(n);
 	if (n < 10000) return `${(n / 1000).toFixed(1)}k`;
@@ -172,8 +172,8 @@ export default function (pi: ExtensionAPI): void {
 		pushStatus(ctx);
 	});
 
-	pi.registerCommand("metrics", {
-		description: "Show pi-metrics usage statistics (today / month / total)",
+	pi.registerCommand("pi-metrics", {
+		description: "pi-metrics: show today / month / total usage summary",
 		handler: async (_args, ctx) => {
 			if (!store) {
 				ctx.ui.notify("pi-metrics: no data yet", "info");

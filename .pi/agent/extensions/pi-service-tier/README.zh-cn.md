@@ -6,11 +6,11 @@
 
 ## 使用
 
-- `/service-tier` 或 `/service-tier status` — 查看当前模型能力、生效 tier 与允许列表。
-- `/service-tier <tier>` — 设置本次会话覆盖值。
-- `/service-tier off` — 本次会话不发送 `service_tier`。
-- `/service-tier on` / `reset` — 清除覆盖，回落到配置默认值。
-- `/service-tier list` — 列出当前模型允许的 tier。
+- `/pi-service-tier` 或 `/pi-service-tier status` — 查看当前模型能力、生效 tier 与允许列表。
+- `/pi-service-tier <tier>` — 设置本次会话覆盖值。
+- `/pi-service-tier off` — 本次会话不发送 `service_tier`。
+- `/pi-service-tier on` / `reset` — 清除覆盖，回落到配置默认值。
+- `/pi-service-tier list` — 列出当前模型允许的 tier。
 
 ## 配置
 
@@ -29,6 +29,6 @@
 ```
 
 - `default`：没有会话覆盖时发送的 tier。设为 null 或省略表示默认不注入。
-- `allowed`：`/service-tier <tier>` 可设置的值。设为 null 或省略表示不限制。
+- `allowed`：`/pi-service-tier <tier>` 可设置的值。设为 null 或省略表示不限制。
 
 配置文件按上述顺序逐字段覆盖。会话覆盖值仍按 `provider/modelId` 分别保存。更新扩展代码后运行 `/reload` 生效。示例见 `config.example.json`。
