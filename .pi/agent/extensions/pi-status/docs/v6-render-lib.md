@@ -13,7 +13,7 @@ pi-status  (library + data layer; NO window placement, NO ctx.ui.setFooter/setSt
         ▲ import                    ▲ import
   pi-statusline (thin footer shell)   pi-panel (new extension: sidebar now, kanban later)
   - ctx.ui.setFooter(renderLines)     - sidebar-cli/ensure-all/close-all/reload-all/pane.ts (moved)
-  - /statusline cmd (reload/focus)    - agent side: calls renderLines -> publishes `card` into store
+  - /pi-statusline cmd (reload/focus)    - agent side: calls renderLines -> publishes `card` into store
   - config: lines only (optional)     - viewer side: reads store, draws frames/layout/click/collapse
                                        - command: /pi-panel [enable|disable|reload|toggle]
                                        - config: panel layout + optional lines
@@ -96,7 +96,7 @@ Rewrite `pi-statusline` as a thin footer shell.
     `agent_start`, `agent_settled`, `thinking_level_select`, etc.).
   - Subscribe `pi-focus:change` (consumer stays same) and forward focus into renderOptions or
     a `setRenderFocus(focused)` export from pi-status/render.ts.
-  - Keep `/statusline [reload|focus]` (toggle footer on/off, reload shell config, show focus
+  - Keep `/pi-statusline [reload|focus]` (toggle footer on/off, reload shell config, show focus
     state). `reload` also calls `resetRenderConfigCache()`.
 - `SL/config.json` / `config.example.json`: only `{ "lines": [...] }` shape (examples: omit
   `lines` entirely = use pi-status defaults; or a lines-only override). Remove modules.
@@ -105,7 +105,7 @@ Rewrite `pi-statusline` as a thin footer shell.
   `sessionManager`/`model` give a deterministic line — or assert the footer's rendered output
   contains a marker from the config, e.g. `{ "source": "literal", "text": "SHELL-OK" }`);
   no `lines` → default (non-empty, matches pi-status default render for the same fake ctx);
-  `/statusline reload` clears cache and re-renders; no `pi-statusline:render` handler is
+  `/pi-statusline reload` clears cache and re-renders; no `pi-statusline:render` handler is
   registered anymore; no modules config accepted (a config with `modules` is ignored).
 
 ## F3 — `panel` (new extension `~/.pi/agent/extensions/pi-panel`: owns `PP/index.ts`, `PP/pane.ts`, `PP/sidebar.ts`, `PP/sidebar-cli.ts`, `PP/config.json`, `PP/config.example.json`, `PP/index.test.ts`, `PP/pane.test.ts`, `PP/sidebar.test.ts`, `PP/sidebar-cli.test.ts`; and REDUCES `PS/*` — see the removals)
@@ -186,7 +186,7 @@ Write/refresh the three README pairs (en + zh) to describe the v6 architecture:
   `~/.pi/agent/pi-status.json`, exported `renderLines`, built-in `state` source, store).
   Remove the old sidebar/statusline-command/tmux.sidebar docs from it.
 - pi-statusline = thin footer shell, config has only `lines` (optional; defaults come from
-  pi-status), `/statusline reload|focus|on/off`.
+  pi-status), `/pi-statusline reload|focus|on/off`.
 - pi-panel = panel extension: sidebar (all windows via ensure-all daemon; `close-all` /
   `reload-all`), click jump / collapse, `/pi-panel [enable|disable|reload|toggle]`,
   config `~/.pi/agent/pi-panel.json` with `sidebar.{enabled,width,allSessions,exitWhenEmptySeconds}`

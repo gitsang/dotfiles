@@ -18,7 +18,7 @@ Panel surfaces for Pi: the tmux sidebar (pane lifecycle, per-server `ensure-all`
    ┌──────────────────────────────────┐                 ┌────────────────────┐
    │ pi-statusline  thin footer shell │                 │ pi-panel           │
    │ ctx.ui.setFooter()               │                 │ sidebar + cards    │
-   │ /statusline                      │                 │ /pi-panel:sidebar │
+   │ /pi-statusline                   │                 │ /pi-panel:sidebar │
    └──────────────────────────────────┘                 └────────────────────┘
 pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
 ```

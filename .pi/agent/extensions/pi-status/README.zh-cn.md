@@ -18,7 +18,7 @@ Pi 状态界面背后的库 + 数据层。每个交互式 pi 进程把自身 `id
    ┌──────────────────────────────────┐                 ┌─────────────────┐
    │ pi-statusline  thin footer shell │                 │ pi-panel        │
    │ ctx.ui.setFooter()               │                 │ sidebar + cards │
-   │ /statusline                      │                 │ /pi-panel       │
+   │ /pi-statusline                   │                 │ /pi-panel       │
    └──────────────────────────────────┘                 └─────────────────┘
 pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
 ```

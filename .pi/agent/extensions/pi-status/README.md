@@ -18,7 +18,7 @@ Library + data layer for Pi status surfaces. Each interactive Pi process publish
    ┌──────────────────────────────────┐                 ┌─────────────────┐
    │ pi-statusline  thin footer shell │                 │ pi-panel        │
    │ ctx.ui.setFooter()               │                 │ sidebar + cards │
-   │ /statusline                      │                 │ /pi-panel       │
+   │ /pi-statusline                   │                 │ /pi-panel       │
    └──────────────────────────────────┘                 └─────────────────┘
 pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
 ```
@@ -60,7 +60,7 @@ The pi-status extension owns the session lifecycle side, so the footer shell and
 
 - `setRenderState(idle|gen|done)` — derived from `agent_start` / `before_provider_request` / `agent_settled` (the same state it publishes to the store record).
 - `setRenderFocus(focused)` — converted from the `pi-focus:change` event pi-focus emits.
-- timing — `agent_start → beginTurn()`, `agent_settled → finishTurn()`, `before_provider_request → noteRequestStart()`, `message_start → noteMessageStart()`, `message_update → noteMessageUpdate(event)`, `message_end → noteMessageEnd(event)`, `thinking_level_select → noteThinkingLevel()`; `resetTiming()` on `session_start` / `session_shutdown` and from `/statusline-reset`.
+- timing — `agent_start → beginTurn()`, `agent_settled → finishTurn()`, `before_provider_request → noteRequestStart()`, `message_start → noteMessageStart()`, `message_update → noteMessageUpdate(event)`, `message_end → noteMessageEnd(event)`, `thinking_level_select → noteThinkingLevel()`; `resetTiming()` on `session_start` / `session_shutdown` and from `/pi-statusline:reset`.
 - usage / context / model / cwd / session name are **not** pushed: `renderLines()` reads them from `ctx` at render time.
 
 Exported types: `ColorSpec`, `FocusConfig`, `LineConfig`, `ModuleConfig`, `RawRenderConfig`, `RenderConfig` (re-exported from `config-render.ts`), `RenderOptions`, `RenderState`, `RenderFocus`, `FooterDataLike`, `TaskTiming`; plus the loader re-exports `loadRenderConfig`, `resetRenderConfigCache` and the constant `MAX_PLAUSIBLE_TPS`.

@@ -18,7 +18,7 @@ Pi 的面板界面：tmux 侧边栏（面板生命周期、按 tmux server 唯�
    ┌──────────────────────────────────┐                 ┌────────────────────┐
    │ pi-statusline  thin footer shell │                 │ pi-panel           │
    │ ctx.ui.setFooter()               │                 │ sidebar + cards    │
-   │ /statusline                      │                 │ /pi-panel:sidebar │
+   │ /pi-statusline                   │                 │ /pi-panel:sidebar │
    └──────────────────────────────────┘                 └────────────────────┘
 pi-statusline ──import──▶ pi-status ◀──import── pi-panel   (never the reverse)
 ```
