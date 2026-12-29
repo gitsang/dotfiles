@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 // ../pi-panel/pi-web/web.tsx
 /**
@@ -29,8 +29,8 @@ const METRIC_LABELS = {
 	tpsAvg: "speed"
 };
 const SKIPPED_EXT_KEYS = /* @__PURE__ */ new Set(["pi-title"]);
-const DEFAULT_MAX_COLS = 40;
-const PX_PER_COL = 6.4;
+/** Must match the CSS column-gap of .pi-panel-line and .pi-panel-line-left/right. */
+const LINE_GAP_PX = 8;
 const CSS = `
 .pi-panel-section {
   border-top: 1px solid var(--border, #222b36);
@@ -138,6 +138,7 @@ const CSS = `
   gap: 6px;
   min-width: 0;
   min-height: 20px;
+  overflow: hidden;
 }
 .pi-panel-state-dot {
   flex: 0 0 auto;
@@ -159,7 +160,7 @@ const CSS = `
 }
 .pi-panel-agent-title {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 44px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -171,9 +172,8 @@ const CSS = `
   display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 3px;
-  max-width: 58%;
-  overflow: hidden;
+  gap: 4px;
+  overflow: visible;
 }
 .pi-panel-chip-icon {
   display: inline-flex;
@@ -183,13 +183,12 @@ const CSS = `
 .pi-panel-chip-icon svg { width: 10px; height: 10px; display: block; }
 .pi-panel-chip {
   display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+  overflow: visible;
   white-space: nowrap;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 999px;
   font-size: 10px;
   font-weight: 500;
@@ -214,7 +213,7 @@ const CSS = `
 .pi-panel-line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   flex-wrap: nowrap;
   overflow: hidden;
@@ -224,23 +223,23 @@ const CSS = `
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 2px 6px;
+  gap: 2px 8px;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 .pi-panel-line-left {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
 }
 .pi-panel-line-right {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   margin-left: auto;
   justify-content: flex-end;
-  max-width: 100%;
 }
 .pi-panel-item {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 11px;
@@ -252,20 +251,21 @@ const CSS = `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   flex: 0 0 auto;
   opacity: 0.72;
 }
 .pi-panel-item-icon svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   display: block;
 }
 .pi-panel-item.metric {
   background: color-mix(in srgb, var(--bg-active, #202a37) 65%, transparent);
   border-radius: 4px;
-  padding: 0 4px;
+  padding: 0 5px;
+  gap: 4px;
 }
 .pi-panel-item-label {
   font-size: 9.5px;
@@ -282,9 +282,15 @@ const CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  direction: rtl;
+  text-align: left;
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 10.5px;
   color: var(--text-dim, #9aa7b6) !important;
+}
+.pi-panel-item.cwd > bdi {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 .pi-panel-item.literal {
   font-size: 10px;
@@ -471,84 +477,6 @@ function itemTitle(item) {
 	if (item.source === "ext-status" && item.extKey !== void 0) return `${item.extKey}: ${item.text}`;
 	return item.text;
 }
-function isWideCodePoint(cp) {
-	return cp >= 4352 && cp <= 4447 || cp >= 11904 && cp <= 42191 || cp >= 44032 && cp <= 55203 || cp >= 63744 && cp <= 64255 || cp >= 65072 && cp <= 65103 || cp >= 65280 && cp <= 65376 || cp >= 65504 && cp <= 65510 || cp >= 127744 && cp <= 129791 || cp >= 131072 && cp <= 262141;
-}
-function textCols(text) {
-	let cols = 0;
-	for (const ch of text) {
-		const cp = ch.codePointAt(0) ?? 0;
-		if (cp >= 768 && cp <= 879) continue;
-		cols += isWideCodePoint(cp) ? 2 : 1;
-	}
-	return cols;
-}
-function itemCols(item) {
-	if (item.bar !== void 0) return 8;
-	if (item.source === "session.cwd") return 10;
-	const base = Math.min(textCols(item.text), 22);
-	if (METRIC_LABELS[item.key] !== void 0) return base + 3;
-	if (item.source === "model.id" || item.source === "thinking" || item.source === "footer.branch" || item.source === "ext-status") return base + 3;
-	return base;
-}
-function lineItemsWidth(line) {
-	if (line.full !== void 0) {
-		const items = line.full;
-		if (items.length === 0) return 0;
-		return items.reduce((sum, item) => sum + itemCols(item), 0) + (items.length - 1);
-	}
-	const left = line.left ?? [];
-	const right = line.right ?? [];
-	const leftWidth = left.reduce((sum, item) => sum + itemCols(item), 0) + Math.max(0, left.length - 1);
-	const rightWidth = right.reduce((sum, item) => sum + itemCols(item), 0) + Math.max(0, right.length - 1);
-	if (left.length > 0 && right.length > 0) return leftWidth + 1 + rightWidth;
-	return leftWidth + rightWidth;
-}
-/** Drop lowest-priority (<90) items until the line fits the measured width. */
-function fitWebLine(line, maxCols) {
-	if (lineItemsWidth(line) <= maxCols) return line;
-	const candidates = [];
-	let order = 0;
-	const collect = (items) => {
-		for (const item of items ?? []) if (item.priority < 90) candidates.push({
-			item,
-			order: order++
-		});
-		else order += 1;
-	};
-	if (line.full !== void 0) collect(line.full);
-	else {
-		collect(line.left);
-		collect(line.right);
-	}
-	candidates.sort((a, b) => a.item.priority - b.item.priority || a.order - b.order);
-	const removed = /* @__PURE__ */ new Set();
-	for (const candidate of candidates) {
-		removed.add(candidate.item);
-		const filtered = {};
-		if (line.full !== void 0) {
-			const full = line.full.filter((item) => !removed.has(item));
-			if (full.length > 0) filtered.full = full;
-		} else {
-			const left = (line.left ?? []).filter((item) => !removed.has(item));
-			const right = (line.right ?? []).filter((item) => !removed.has(item));
-			if (left.length > 0) filtered.left = left;
-			if (right.length > 0) filtered.right = right;
-		}
-		if (lineItemsWidth(filtered) <= maxCols) return filtered;
-	}
-	const filtered = {};
-	if (line.full !== void 0) {
-		const full = line.full.filter((item) => !removed.has(item));
-		if (full.length > 0) filtered.full = full;
-	} else {
-		const left = (line.left ?? []).filter((item) => !removed.has(item));
-		const right = (line.right ?? []).filter((item) => !removed.has(item));
-		if (left.length > 0) filtered.left = left;
-		if (right.length > 0) filtered.right = right;
-	}
-	return filtered;
-}
 const SVG_PROPS = {
 	viewBox: "0 0 16 16",
 	fill: "none",
@@ -667,6 +595,12 @@ function branchIcon() {
 		]
 	});
 }
+function fitItemProps(item) {
+	return {
+		"data-fit-item": "1",
+		"data-priority": item.priority
+	};
+}
 function renderItem(item, key) {
 	const color = cssColor(item.color);
 	const style = { color };
@@ -690,10 +624,21 @@ function renderItem(item, key) {
 			})
 		}, key);
 	}
+	if (item.source === "session.cwd") return /* @__PURE__ */ jsx("span", {
+		className: classNameParts.join(" "),
+		"data-source": item.source,
+		title: itemTitle(item),
+		...fitItemProps(item),
+		children: /* @__PURE__ */ jsx("bdi", {
+			dir: "ltr",
+			children: item.text
+		})
+	}, key);
 	if (item.source === "footer.branch") return /* @__PURE__ */ jsxs("span", {
 		className: "pi-panel-chip branch",
 		style: { color },
 		title: itemTitle(item),
+		...fitItemProps(item),
 		children: [/* @__PURE__ */ jsx("span", {
 			className: "pi-panel-chip-icon",
 			children: branchIcon()
@@ -706,6 +651,7 @@ function renderItem(item, key) {
 			className: classNameParts.join(" "),
 			"data-source": item.source,
 			title: `${label}: ${item.text}`,
+			...fitItemProps(item),
 			children: [icon !== null ? /* @__PURE__ */ jsx("span", {
 				className: "pi-panel-item-icon",
 				"aria-label": label,
@@ -724,20 +670,29 @@ function renderItem(item, key) {
 		"data-source": item.source,
 		title: itemTitle(item),
 		style,
+		...fitItemProps(item),
 		children: item.text
 	}, key);
 }
-function renderBadge(item, key) {
+function renderBadge(item, key, placement = "header") {
 	const color = cssColor(item.color);
 	const classes = ["pi-panel-chip"];
 	if (item.source === "model.id") classes.push("model");
 	else if (item.source === "ext-status") classes.push("ext");
 	let text = item.text;
 	if (item.source === "thinking") text = `thinking ${item.text}`;
+	const fitProps = placement === "header" ? {
+		"data-fit-badge": "1",
+		"data-priority": item.priority
+	} : {
+		"data-fit-item": "1",
+		"data-priority": item.priority
+	};
 	return /* @__PURE__ */ jsx("span", {
 		className: classes.join(" "),
 		style: { color },
 		title: itemTitle(item),
+		...fitProps,
 		children: text
 	}, key);
 }
@@ -782,33 +737,130 @@ function cardView(agent) {
 		lines
 	};
 }
-function AgentCard({ agent, now, collapsed, selected, maxCols, onToggle, onOpen }) {
+const LINE_ITEM_SELECTOR = "[data-fit-item]";
+const BADGE_SELECTOR = "[data-fit-badge]";
+function visibleWidthOf(side) {
+	let width = 0;
+	let count = 0;
+	for (const el of side.querySelectorAll(LINE_ITEM_SELECTOR)) {
+		if (el.style.display === "none") continue;
+		count += 1;
+		if (el.classList.contains("cwd")) continue;
+		width += el.getBoundingClientRect().width;
+	}
+	return {
+		width,
+		count
+	};
+}
+function sideHasVisibleItems(side) {
+	for (const el of side.querySelectorAll(LINE_ITEM_SELECTOR)) if (el.style.display !== "none") return true;
+	return false;
+}
+/**
+* Hide whole items lowest-priority-first until the rendered line fits; never
+* shrink a non-path item. The cwd item is flexible and ellipsizes from the
+* left, so it is excluded from the width budget.
+*/
+function fitLineDom(node) {
+	const items = [...node.querySelectorAll(LINE_ITEM_SELECTOR)];
+	for (const item of items) item.style.display = "";
+	const sides = [...node.querySelectorAll("[data-fit-side]")];
+	const refreshSides = () => {
+		for (const side of sides) side.style.display = sideHasVisibleItems(side) ? "" : "none";
+	};
+	refreshSides();
+	const overflow = () => {
+		refreshSides();
+		const present = sides.filter((side) => side.style.display !== "none");
+		let total = 0;
+		for (const side of present) {
+			const { width, count } = visibleWidthOf(side);
+			total += width + Math.max(0, count - 1) * LINE_GAP_PX;
+		}
+		if (present.length > 1) total += LINE_GAP_PX * (present.length - 1);
+		return total - node.clientWidth;
+	};
+	if (overflow() <= .5) return;
+	const candidates = items.filter((item) => !item.classList.contains("cwd")).sort((a, b) => Number(a.dataset.priority) - Number(b.dataset.priority));
+	for (const item of candidates) {
+		if (overflow() <= .5) break;
+		item.style.display = "none";
+	}
+	refreshSides();
+}
+function fitHeadDom(node) {
+	const badges = [...node.querySelectorAll(BADGE_SELECTOR)];
+	for (const badge of badges) badge.style.display = "";
+	let guard = 0;
+	while (node.scrollWidth > node.clientWidth + .5 && guard < badges.length) {
+		guard += 1;
+		const visible = badges.filter((badge) => badge.style.display !== "none").sort((a, b) => Number(a.dataset.priority) - Number(b.dataset.priority));
+		if (visible.length === 0) break;
+		visible[0].style.display = "none";
+	}
+}
+function CardLine({ line, renderInline }) {
+	const ref = useRef(null);
+	useLayoutEffect(() => {
+		const node = ref.current;
+		if (node) fitLineDom(node);
+	}, [line]);
+	useEffect(() => {
+		const node = ref.current;
+		if (!node) return;
+		const fit = () => fitLineDom(node);
+		fit();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(fit);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [line]);
+	if (line.full !== void 0) return /* @__PURE__ */ jsx("div", {
+		className: "pi-panel-line",
+		ref,
+		children: /* @__PURE__ */ jsx("div", {
+			className: "pi-panel-line-left",
+			"data-fit-side": "1",
+			children: line.full.map(renderInline)
+		})
+	});
+	return /* @__PURE__ */ jsxs("div", {
+		className: "pi-panel-line",
+		ref,
+		children: [line.left !== void 0 && line.left.length > 0 && /* @__PURE__ */ jsx("div", {
+			className: "pi-panel-line-left",
+			"data-fit-side": "1",
+			children: line.left.map(renderInline)
+		}), line.right !== void 0 && line.right.length > 0 && /* @__PURE__ */ jsx("div", {
+			className: "pi-panel-line-right",
+			"data-fit-side": "1",
+			children: line.right.map(renderInline)
+		})]
+	});
+}
+function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 	const view = useMemo(() => cardView(agent), [agent]);
-	const lines = useMemo(() => view.lines.map((line) => fitWebLine(line, maxCols)).filter((line) => line.full !== void 0 || line.left !== void 0 || line.right !== void 0), [view.lines, maxCols]);
+	const headRef = useRef(null);
+	useLayoutEffect(() => {
+		const node = headRef.current;
+		if (node) fitHeadDom(node);
+	}, [view]);
+	useEffect(() => {
+		const node = headRef.current;
+		if (!node) return;
+		const fit = () => fitHeadDom(node);
+		fit();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(fit);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [view]);
 	const subagents = useMemo(() => Array.isArray(agent.subagents) ? agent.subagents.slice().sort(compareSubagents) : [], [agent.subagents]);
 	const runningSubagents = subagents.filter((sub) => sub.status === "running").length;
 	const hiddenSubagents = Math.max(0, subagents.length - MAX_SUBAGENTS);
 	const shownSubagents = subagents.slice(0, MAX_SUBAGENTS);
-	const renderLine = (line, index) => {
-		const renderInline = (item, itemIndex) => itemIsBadge(item) ? renderBadge(item, `${index}-${itemIndex}`) : renderItem(item, `${index}-${itemIndex}`);
-		if (line.full !== void 0) return /* @__PURE__ */ jsx("div", {
-			className: "pi-panel-line",
-			children: /* @__PURE__ */ jsx("div", {
-				className: "pi-panel-line-left",
-				children: line.full.map(renderInline)
-			})
-		}, index);
-		return /* @__PURE__ */ jsxs("div", {
-			className: "pi-panel-line",
-			children: [line.left !== void 0 && line.left.length > 0 && /* @__PURE__ */ jsx("div", {
-				className: "pi-panel-line-left",
-				children: line.left.map(renderInline)
-			}), line.right !== void 0 && line.right.length > 0 && /* @__PURE__ */ jsx("div", {
-				className: "pi-panel-line-right",
-				children: line.right.map(renderInline)
-			})]
-		}, index);
-	};
+	const renderInline = (item, itemIndex) => itemIsBadge(item) ? renderBadge(item, `i-${itemIndex}`, "item") : renderItem(item, `i-${itemIndex}`);
 	return /* @__PURE__ */ jsxs("div", {
 		className: [
 			"pi-panel-card",
@@ -828,6 +880,7 @@ function AgentCard({ agent, now, collapsed, selected, maxCols, onToggle, onOpen 
 		children: [
 			/* @__PURE__ */ jsxs("div", {
 				className: "pi-panel-card-head",
+				ref: headRef,
 				children: [
 					/* @__PURE__ */ jsx("span", {
 						className: "pi-panel-state-dot",
@@ -839,13 +892,16 @@ function AgentCard({ agent, now, collapsed, selected, maxCols, onToggle, onOpen 
 					}),
 					view.badges.length > 0 && /* @__PURE__ */ jsx("span", {
 						className: "pi-panel-badges",
-						children: view.badges.map((item, index) => renderBadge(item, `badge-${index}`))
+						children: view.badges.map((item, index) => renderBadge(item, `badge-${index}`, "header"))
 					})
 				]
 			}),
-			lines.length > 0 && /* @__PURE__ */ jsx("div", {
+			view.lines.length > 0 && /* @__PURE__ */ jsx("div", {
 				className: "pi-panel-lines",
-				children: lines.map(renderLine)
+				children: view.lines.map((line, index) => /* @__PURE__ */ jsx(CardLine, {
+					line,
+					renderInline
+				}, index))
 			}),
 			subagents.length > 0 && /* @__PURE__ */ jsxs("div", {
 				className: "pi-panel-subagents",
@@ -915,25 +971,8 @@ function Sidebar({ plugin, host }) {
 	const [frame, setFrame] = useState(null);
 	const [scopeMode, setScopeMode] = useState("auto");
 	const [now, setNow] = useState(() => Date.now());
-	const [maxCols, setMaxCols] = useState(DEFAULT_MAX_COLS);
-	const sectionRef = useRef(null);
 	const eventsRef = useRef(plugin.events);
 	eventsRef.current = plugin.events;
-	useEffect(() => {
-		const node = sectionRef.current;
-		if (!node) return;
-		const measure = () => {
-			const widthPx = node.clientWidth;
-			if (!Number.isFinite(widthPx) || widthPx <= 0) return;
-			const next = Math.max(14, Math.floor((widthPx - 20) / PX_PER_COL));
-			setMaxCols((prev) => prev === next ? prev : next);
-		};
-		measure();
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(measure);
-		observer.observe(node);
-		return () => observer.disconnect();
-	}, []);
 	useEffect(() => {
 		let active = true;
 		setFrame(null);
@@ -1008,14 +1047,12 @@ function Sidebar({ plugin, host }) {
 			now,
 			collapsed: collapsedSet.has(agent.agentId),
 			selected,
-			maxCols,
 			onToggle: handleToggle,
 			onOpen: handleOpen
 		}, agent.agentId);
 	});
 	return /* @__PURE__ */ jsxs("div", {
 		className: "pi-panel-section",
-		ref: sectionRef,
 		children: [
 			/* @__PURE__ */ jsx("style", { children: CSS }),
 			/* @__PURE__ */ jsxs("div", {

@@ -8,7 +8,7 @@
  * Collapse clicks map to the shared `toggle` RPC; opening an agent (or one of
  * its subagents) delegates to the host session navigation.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, CSSProperties, ReactNode } from "react";
 
 interface WebCardBar {
@@ -151,8 +151,8 @@ const METRIC_LABELS: Record<string, string> = {
 	tpsAvg: "speed",
 };
 const SKIPPED_EXT_KEYS = new Set(["pi-title"]);
-const DEFAULT_MAX_COLS = 40;
-const PX_PER_COL = 6.4;
+/** Must match the CSS column-gap of .pi-panel-line and .pi-panel-line-left/right. */
+const LINE_GAP_PX = 8;
 
 const CSS = `
 .pi-panel-section {
@@ -261,6 +261,7 @@ const CSS = `
   gap: 6px;
   min-width: 0;
   min-height: 20px;
+  overflow: hidden;
 }
 .pi-panel-state-dot {
   flex: 0 0 auto;
@@ -282,7 +283,7 @@ const CSS = `
 }
 .pi-panel-agent-title {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 44px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -294,9 +295,8 @@ const CSS = `
   display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 3px;
-  max-width: 58%;
-  overflow: hidden;
+  gap: 4px;
+  overflow: visible;
 }
 .pi-panel-chip-icon {
   display: inline-flex;
@@ -306,13 +306,12 @@ const CSS = `
 .pi-panel-chip-icon svg { width: 10px; height: 10px; display: block; }
 .pi-panel-chip {
   display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+  overflow: visible;
   white-space: nowrap;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 999px;
   font-size: 10px;
   font-weight: 500;
@@ -337,7 +336,7 @@ const CSS = `
 .pi-panel-line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   flex-wrap: nowrap;
   overflow: hidden;
@@ -347,23 +346,23 @@ const CSS = `
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 2px 6px;
+  gap: 2px 8px;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 .pi-panel-line-left {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
 }
 .pi-panel-line-right {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   margin-left: auto;
   justify-content: flex-end;
-  max-width: 100%;
 }
 .pi-panel-item {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 11px;
@@ -375,20 +374,21 @@ const CSS = `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   flex: 0 0 auto;
   opacity: 0.72;
 }
 .pi-panel-item-icon svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   display: block;
 }
 .pi-panel-item.metric {
   background: color-mix(in srgb, var(--bg-active, #202a37) 65%, transparent);
   border-radius: 4px;
-  padding: 0 4px;
+  padding: 0 5px;
+  gap: 4px;
 }
 .pi-panel-item-label {
   font-size: 9.5px;
@@ -405,9 +405,15 @@ const CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  direction: rtl;
+  text-align: left;
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 10.5px;
   color: var(--text-dim, #9aa7b6) !important;
+}
+.pi-panel-item.cwd > bdi {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 .pi-panel-item.literal {
   font-size: 10px;
@@ -605,105 +611,6 @@ function itemTitle(item: WebCardItem): string {
 	return item.text;
 }
 
-function isWideCodePoint(cp: number): boolean {
-	return (
-		(cp >= 0x1100 && cp <= 0x115f) ||
-		(cp >= 0x2e80 && cp <= 0xa4cf) ||
-		(cp >= 0xac00 && cp <= 0xd7a3) ||
-		(cp >= 0xf900 && cp <= 0xfaff) ||
-		(cp >= 0xfe30 && cp <= 0xfe4f) ||
-		(cp >= 0xff00 && cp <= 0xff60) ||
-		(cp >= 0xffe0 && cp <= 0xffe6) ||
-		(cp >= 0x1f300 && cp <= 0x1faff) ||
-		(cp >= 0x20000 && cp <= 0x3fffd)
-	);
-}
-
-function textCols(text: string): number {
-	let cols = 0;
-	for (const ch of text) {
-		const cp = ch.codePointAt(0) ?? 0;
-		if (cp >= 0x300 && cp <= 0x36f) continue;
-		cols += isWideCodePoint(cp) ? 2 : 1;
-	}
-	return cols;
-}
-
-function itemCols(item: WebCardItem): number {
-	if (item.bar !== undefined) return 8;
-	if (item.source === "session.cwd") return 10;
-	const base = Math.min(textCols(item.text), 22);
-	if (METRIC_LABELS[item.key] !== undefined) return base + 3;
-	if (
-		item.source === "model.id" ||
-		item.source === "thinking" ||
-		item.source === "footer.branch" ||
-		item.source === "ext-status"
-	) {
-		return base + 3;
-	}
-	return base;
-}
-
-function lineItemsWidth(line: WebCardLine): number {
-	if (line.full !== undefined) {
-		const items = line.full;
-		if (items.length === 0) return 0;
-		return items.reduce((sum, item) => sum + itemCols(item), 0) + (items.length - 1);
-	}
-	const left = line.left ?? [];
-	const right = line.right ?? [];
-	const leftWidth = left.reduce((sum, item) => sum + itemCols(item), 0) + Math.max(0, left.length - 1);
-	const rightWidth = right.reduce((sum, item) => sum + itemCols(item), 0) + Math.max(0, right.length - 1);
-	if (left.length > 0 && right.length > 0) return leftWidth + 1 + rightWidth;
-	return leftWidth + rightWidth;
-}
-
-/** Drop lowest-priority (<90) items until the line fits the measured width. */
-function fitWebLine(line: WebCardLine, maxCols: number): WebCardLine {
-	if (lineItemsWidth(line) <= maxCols) return line;
-	const candidates: Array<{ item: WebCardItem; order: number }> = [];
-	let order = 0;
-	const collect = (items: WebCardItem[] | undefined): void => {
-		for (const item of items ?? []) {
-			if (item.priority < 90) candidates.push({ item, order: order++ });
-			else order += 1;
-		}
-	};
-	if (line.full !== undefined) collect(line.full);
-	else {
-		collect(line.left);
-		collect(line.right);
-	}
-	candidates.sort((a, b) => a.item.priority - b.item.priority || a.order - b.order);
-	const removed = new Set<WebCardItem>();
-	for (const candidate of candidates) {
-		removed.add(candidate.item);
-		const filtered: WebCardLine = {};
-		if (line.full !== undefined) {
-			const full = line.full.filter((item) => !removed.has(item));
-			if (full.length > 0) filtered.full = full;
-		} else {
-			const left = (line.left ?? []).filter((item) => !removed.has(item));
-			const right = (line.right ?? []).filter((item) => !removed.has(item));
-			if (left.length > 0) filtered.left = left;
-			if (right.length > 0) filtered.right = right;
-		}
-		if (lineItemsWidth(filtered) <= maxCols) return filtered;
-	}
-	const filtered: WebCardLine = {};
-	if (line.full !== undefined) {
-		const full = line.full.filter((item) => !removed.has(item));
-		if (full.length > 0) filtered.full = full;
-	} else {
-		const left = (line.left ?? []).filter((item) => !removed.has(item));
-		const right = (line.right ?? []).filter((item) => !removed.has(item));
-		if (left.length > 0) filtered.left = left;
-		if (right.length > 0) filtered.right = right;
-	}
-	return filtered;
-}
-
 const SVG_PROPS = {
 	viewBox: "0 0 16 16",
 	fill: "none",
@@ -798,6 +705,10 @@ function branchIcon(): ReactNode {
 	);
 }
 
+function fitItemProps(item: WebCardItem): { "data-fit-item": string; "data-priority": number } {
+	return { "data-fit-item": "1", "data-priority": item.priority };
+}
+
 function renderItem(item: WebCardItem, key: string): ReactNode {
 	const color = cssColor(item.color);
 	const style: CSSProperties = { color };
@@ -822,9 +733,28 @@ function renderItem(item: WebCardItem, key: string): ReactNode {
 			</span>
 		);
 	}
+	if (item.source === "session.cwd") {
+		return (
+			<span
+				key={key}
+				className={classNameParts.join(" ")}
+				data-source={item.source}
+				title={itemTitle(item)}
+				{...fitItemProps(item)}
+			>
+				<bdi dir="ltr">{item.text}</bdi>
+			</span>
+		);
+	}
 	if (item.source === "footer.branch") {
 		return (
-			<span key={key} className="pi-panel-chip branch" style={{ color }} title={itemTitle(item)}>
+			<span
+				key={key}
+				className="pi-panel-chip branch"
+				style={{ color }}
+				title={itemTitle(item)}
+				{...fitItemProps(item)}
+			>
 				<span className="pi-panel-chip-icon">{branchIcon()}</span>
 				{item.text}
 			</span>
@@ -839,6 +769,7 @@ function renderItem(item: WebCardItem, key: string): ReactNode {
 				className={classNameParts.join(" ")}
 				data-source={item.source}
 				title={`${label}: ${item.text}`}
+				{...fitItemProps(item)}
 			>
 				{icon !== null
 					? <span className="pi-panel-item-icon" aria-label={label}>{icon}</span>
@@ -848,25 +779,36 @@ function renderItem(item: WebCardItem, key: string): ReactNode {
 		);
 	}
 	return (
-		<span key={key} className={classNameParts.join(" ")} data-source={item.source} title={itemTitle(item)} style={style}>
+		<span
+			key={key}
+			className={classNameParts.join(" ")}
+			data-source={item.source}
+			title={itemTitle(item)}
+			style={style}
+			{...fitItemProps(item)}
+		>
 			{item.text}
 		</span>
 	);
 }
 
-function renderBadge(item: WebCardItem, key: string): ReactNode {
+function renderBadge(item: WebCardItem, key: string, placement: "header" | "item" = "header"): ReactNode {
 	const color = cssColor(item.color);
 	const classes = ["pi-panel-chip"];
 	if (item.source === "model.id") classes.push("model");
 	else if (item.source === "ext-status") classes.push("ext");
 	let text = item.text;
 	if (item.source === "thinking") text = `thinking ${item.text}`;
+	const fitProps = placement === "header"
+		? { "data-fit-badge": "1", "data-priority": item.priority }
+		: { "data-fit-item": "1", "data-priority": item.priority };
 	return (
 		<span
 			key={key}
 			className={classes.join(" ")}
 			style={{ color }}
 			title={itemTitle(item)}
+			{...fitProps}
 		>
 			{text}
 		</span>
@@ -929,22 +871,149 @@ function cardView(agent: WebAgent): CardView {
 	return { title, badges, lines };
 }
 
+const LINE_ITEM_SELECTOR = "[data-fit-item]";
+const BADGE_SELECTOR = "[data-fit-badge]";
+
+function visibleWidthOf(side: HTMLElement): { width: number; count: number } {
+	let width = 0;
+	let count = 0;
+	for (const el of side.querySelectorAll<HTMLElement>(LINE_ITEM_SELECTOR)) {
+		if (el.style.display === "none") continue;
+		count += 1;
+		if (el.classList.contains("cwd")) continue;
+		width += el.getBoundingClientRect().width;
+	}
+	return { width, count };
+}
+
+function sideHasVisibleItems(side: HTMLElement): boolean {
+	for (const el of side.querySelectorAll<HTMLElement>(LINE_ITEM_SELECTOR)) {
+		if (el.style.display !== "none") return true;
+	}
+	return false;
+}
+
+/**
+ * Hide whole items lowest-priority-first until the rendered line fits; never
+ * shrink a non-path item. The cwd item is flexible and ellipsizes from the
+ * left, so it is excluded from the width budget.
+ */
+function fitLineDom(node: HTMLElement): void {
+	const items = [...node.querySelectorAll<HTMLElement>(LINE_ITEM_SELECTOR)];
+	for (const item of items) item.style.display = "";
+	const sides = [...node.querySelectorAll<HTMLElement>("[data-fit-side]")];
+	const refreshSides = (): void => {
+		for (const side of sides) {
+			side.style.display = sideHasVisibleItems(side) ? "" : "none";
+		}
+	};
+	refreshSides();
+	const overflow = (): number => {
+		refreshSides();
+		const present = sides.filter((side) => side.style.display !== "none");
+		let total = 0;
+		for (const side of present) {
+			const { width, count } = visibleWidthOf(side);
+			total += width + Math.max(0, count - 1) * LINE_GAP_PX;
+		}
+		if (present.length > 1) total += LINE_GAP_PX * (present.length - 1);
+		return total - node.clientWidth;
+	};
+	if (overflow() <= 0.5) return;
+	const candidates = items
+		.filter((item) => !item.classList.contains("cwd"))
+		.sort((a, b) => Number(a.dataset.priority) - Number(b.dataset.priority));
+	for (const item of candidates) {
+		if (overflow() <= 0.5) break;
+		item.style.display = "none";
+	}
+	refreshSides();
+}
+
+function fitHeadDom(node: HTMLElement): void {
+	const badges = [...node.querySelectorAll<HTMLElement>(BADGE_SELECTOR)];
+	for (const badge of badges) badge.style.display = "";
+	let guard = 0;
+	while (node.scrollWidth > node.clientWidth + 0.5 && guard < badges.length) {
+		guard += 1;
+		const visible = badges
+			.filter((badge) => badge.style.display !== "none")
+			.sort((a, b) => Number(a.dataset.priority) - Number(b.dataset.priority));
+		if (visible.length === 0) break;
+		visible[0]!.style.display = "none";
+	}
+}
+
+function CardLine({ line, renderInline }: {
+	line: WebCardLine;
+	renderInline: (item: WebCardItem, itemIndex: number) => ReactNode;
+}) {
+	const ref = useRef<HTMLDivElement | null>(null);
+	useLayoutEffect(() => {
+		const node = ref.current;
+		if (node) fitLineDom(node);
+	}, [line]);
+	useEffect(() => {
+		const node = ref.current;
+		if (!node) return;
+		const fit = () => fitLineDom(node);
+		fit();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(fit);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [line]);
+	if (line.full !== undefined) {
+		return (
+			<div className="pi-panel-line" ref={ref}>
+				<div className="pi-panel-line-left" data-fit-side="1">
+					{line.full.map(renderInline)}
+				</div>
+			</div>
+		);
+	}
+	return (
+		<div className="pi-panel-line" ref={ref}>
+			{line.left !== undefined && line.left.length > 0 && (
+				<div className="pi-panel-line-left" data-fit-side="1">
+					{line.left.map(renderInline)}
+				</div>
+			)}
+			{line.right !== undefined && line.right.length > 0 && (
+				<div className="pi-panel-line-right" data-fit-side="1">
+					{line.right.map(renderInline)}
+				</div>
+			)}
+		</div>
+	);
+}
+
 interface AgentCardProps {
 	agent: WebAgent;
 	now: number;
 	collapsed: boolean;
 	selected: boolean;
-	maxCols: number;
 	onToggle: (agentId: string) => void;
 	onOpen: (agentId: string) => void;
 }
 
-function AgentCard({ agent, now, collapsed, selected, maxCols, onToggle, onOpen }: AgentCardProps) {
+function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentCardProps) {
 	const view = useMemo(() => cardView(agent), [agent]);
-	const lines = useMemo(
-		() => view.lines.map((line) => fitWebLine(line, maxCols)).filter((line) => line.full !== undefined || line.left !== undefined || line.right !== undefined),
-		[view.lines, maxCols],
-	);
+	const headRef = useRef<HTMLDivElement | null>(null);
+	useLayoutEffect(() => {
+		const node = headRef.current;
+		if (node) fitHeadDom(node);
+	}, [view]);
+	useEffect(() => {
+		const node = headRef.current;
+		if (!node) return;
+		const fit = () => fitHeadDom(node);
+		fit();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(fit);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [view]);
 	const subagents = useMemo(
 		() => (Array.isArray(agent.subagents) ? agent.subagents.slice().sort(compareSubagents) : []),
 		[agent.subagents],
@@ -953,33 +1022,8 @@ function AgentCard({ agent, now, collapsed, selected, maxCols, onToggle, onOpen 
 	const hiddenSubagents = Math.max(0, subagents.length - MAX_SUBAGENTS);
 	const shownSubagents = subagents.slice(0, MAX_SUBAGENTS);
 
-	const renderLine = (line: WebCardLine, index: number): ReactNode => {
-		const renderInline = (item: WebCardItem, itemIndex: number): ReactNode =>
-			itemIsBadge(item) ? renderBadge(item, `${index}-${itemIndex}`) : renderItem(item, `${index}-${itemIndex}`);
-		if (line.full !== undefined) {
-			return (
-				<div className="pi-panel-line" key={index}>
-					<div className="pi-panel-line-left">
-						{line.full.map(renderInline)}
-					</div>
-				</div>
-			);
-		}
-		return (
-			<div className="pi-panel-line" key={index}>
-				{line.left !== undefined && line.left.length > 0 && (
-					<div className="pi-panel-line-left">
-						{line.left.map(renderInline)}
-					</div>
-				)}
-				{line.right !== undefined && line.right.length > 0 && (
-					<div className="pi-panel-line-right">
-						{line.right.map(renderInline)}
-					</div>
-				)}
-			</div>
-		);
-	};
+	const renderInline = (item: WebCardItem, itemIndex: number): ReactNode =>
+		itemIsBadge(item) ? renderBadge(item, `i-${itemIndex}`, "item") : renderItem(item, `i-${itemIndex}`);
 
 	return (
 		<div
@@ -999,17 +1043,21 @@ function AgentCard({ agent, now, collapsed, selected, maxCols, onToggle, onOpen 
 			}}
 			title={agent.cwd !== undefined ? `${view.title}\n${agent.cwd}` : view.title}
 		>
-			<div className="pi-panel-card-head">
+			<div className="pi-panel-card-head" ref={headRef}>
 				<span className="pi-panel-state-dot" aria-hidden="true" />
 				<span className="pi-panel-agent-title">{view.title}</span>
 				{view.badges.length > 0 && (
 					<span className="pi-panel-badges">
-						{view.badges.map((item, index) => renderBadge(item, `badge-${index}`))}
+						{view.badges.map((item, index) => renderBadge(item, `badge-${index}`, "header"))}
 					</span>
 				)}
 			</div>
-			{lines.length > 0 && (
-				<div className="pi-panel-lines">{lines.map(renderLine)}</div>
+			{view.lines.length > 0 && (
+				<div className="pi-panel-lines">
+					{view.lines.map((line, index) => (
+						<CardLine key={index} line={line} renderInline={renderInline} />
+					))}
+				</div>
 			)}
 			{subagents.length > 0 && (
 				<div className="pi-panel-subagents">
@@ -1063,28 +1111,8 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	const [frame, setFrame] = useState<AgentsFrame | null>(null);
 	const [scopeMode, setScopeMode] = useState<"auto" | "all">("auto");
 	const [now, setNow] = useState<number>(() => Date.now());
-	const [maxCols, setMaxCols] = useState<number>(DEFAULT_MAX_COLS);
-	const sectionRef = useRef<HTMLDivElement | null>(null);
 	const eventsRef = useRef(plugin.events);
 	eventsRef.current = plugin.events;
-
-	// Measure the real sidebar width and translate it to approximate terminal
-	// columns so low-priority card items can be hidden before they overflow.
-	useEffect(() => {
-		const node = sectionRef.current;
-		if (!node) return;
-		const measure = () => {
-			const widthPx = node.clientWidth;
-			if (!Number.isFinite(widthPx) || widthPx <= 0) return;
-			const next = Math.max(14, Math.floor((widthPx - 20) / PX_PER_COL));
-			setMaxCols((prev) => (prev === next ? prev : next));
-		};
-		measure();
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(measure);
-		observer.observe(node);
-		return () => observer.disconnect();
-	}, []);
 
 	// One SSE subscription per scope; structured frames arrive on store or
 	// collapse-state changes (no terminal-text frame polling).
@@ -1184,7 +1212,6 @@ export function Sidebar({ plugin, host }: SlotProps) {
 					now={now}
 					collapsed={collapsedSet.has(agent.agentId)}
 					selected={selected}
-					maxCols={maxCols}
 					onToggle={handleToggle}
 					onOpen={handleOpen}
 				/>
@@ -1193,7 +1220,7 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	}
 
 	return (
-		<div className="pi-panel-section" ref={sectionRef}>
+		<div className="pi-panel-section">
 			<style>{CSS}</style>
 			<div className="pi-panel-head">
 				<span className="pi-panel-title">Pi agents</span>

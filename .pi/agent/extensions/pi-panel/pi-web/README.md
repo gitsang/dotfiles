@@ -105,9 +105,11 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   on the cwd/branch line), semantic rows from `card.web` (cwd, branch, metric
   icons for tokens/cache/cost/elapsed/speed, context progress bar), and
   click-to-open;
-- lines are measured against the actual sidebar width; items with
-  `priority < 90` are dropped lowest-priority-first until the line fits
-  (mirroring the terminal card's fit rule), and lines never wrap/overflow;
+- lines are fitted against their actual rendered width: whole non-path items
+  are hidden lowest-priority-first until the line fits, so chips never shrink
+  or clip and lines never wrap/overflow; the cwd item alone stays flexible and
+  ellipsizes from the left (`…yops/yauth-manager`), matching the terminal
+  card's `truncate: "start"`;
 - native subagent list with status dots, type, description, tokens and live
   duration (queued/running duration derived client-side from `startedAt`);
   collapse/expand calls the shared `toggle` RPC;
