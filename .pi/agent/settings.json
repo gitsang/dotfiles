@@ -12,7 +12,7 @@
     "https://github.com/cathrynlavery/diagram-design",
     "https://github.com/ayghri/i-have-adhd",
     "npm:@tintinweb/pi-tasks",
-    "npm:@tintinweb/pi-subagents",
+    "npm:pi-subagents",
     "npm:@termdraw/pi",
     "npm:@justar_96/pi-telecom"
   ],
@@ -29,7 +29,8 @@
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@tintinweb/pi-tasks\",\"scope\":\"user\"}": "0.9.1",
     "{\"source\":\"npm:@tintinweb/pi-subagents\",\"scope\":\"user\"}": "0.27.0",
-    "{\"source\":\"npm:@justar_96/pi-telecom\",\"scope\":\"user\"}": "0.12.0"
+    "{\"source\":\"npm:@justar_96/pi-telecom\",\"scope\":\"user\"}": "0.12.0",
+    "{\"source\":\"npm:pi-subagents\",\"scope\":\"user\"}": "0.45.2"
   },
   "radiusIntroShown": true
 }
