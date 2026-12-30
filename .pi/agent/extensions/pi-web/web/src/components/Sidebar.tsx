@@ -5,12 +5,16 @@ import { PluginSlot } from "../plugins/Slot.tsx";
 import { usePluginErrors } from "../plugins/runtime.tsx";
 import { resolveAgentSession, sessionNotFoundMessage } from "../plugins/session.ts";
 import type { HostPanelControls, HostSlotProps, HostViewControls } from "../plugins/types.ts";
+import { GearIcon } from "./Icons.tsx";
+import { SETTINGS_SHORTCUT_LABEL } from "../settings.ts";
 
 export interface SidebarProps {
   sessions: SessionSummary[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onToast: (text: string, kind?: ToastKind) => void;
+  /** Open the settings dialog (the one settings entry, bottom-left of the shell). */
+  onOpenSettings: () => void;
   /**
    * Force-refresh the session list (`GET /api/sessions`) and return it; used to
    * retry a `host.openSession(agentId)` that misses the cached `sessions`.
@@ -25,11 +29,11 @@ export interface SidebarProps {
 
 /**
  * The sidebar column is the plugin surface: `<aside class="sidebar">` only
- * carries the width/mobile drawer, and everything visible inside it comes from
- * the `sidebar.actions` (compact button row on top) and `sidebar.left`
+ * carries the width/mobile drawer, the host-owned footer with the settings
+ * gear, and the `sidebar.actions` (compact button row on top) + `sidebar.left`
  * (workspace) slots.
  */
-export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions, panel, view }: SidebarProps) {
+export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions, onOpenSettings, panel, view }: SidebarProps) {
   const selectedSummary = useMemo(
     () => sessions.find((session) => session.id === selectedId) ?? null,
     [sessions, selectedId],
@@ -73,6 +77,23 @@ export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSess
           ))}
         </div>
       )}
+
+      {/* Host-owned footer: the only settings entry in the shell. Sits at the
+          bottom of the sidebar column (left-bottom of the screen on desktop; at
+          the bottom of the drawer on narrow layouts, so it stays reachable
+          while a plugin main view replaces the session window). */}
+      <div className="sidebar-footer">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm sidebar-settings-btn"
+          aria-label="Settings"
+          title={`Settings (${SETTINGS_SHORTCUT_LABEL})`}
+          onClick={onOpenSettings}
+        >
+          <GearIcon size={15} />
+          <span className="sidebar-settings-label">Settings</span>
+        </button>
+      </div>
     </aside>
   );
 }

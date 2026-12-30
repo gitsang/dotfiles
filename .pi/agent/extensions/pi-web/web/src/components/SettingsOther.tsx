@@ -1,0 +1,70 @@
+import { SettingsRow } from "./SettingsRow.tsx";
+import { DEFAULT_CHAT_WIDTH, DEFAULT_SIDEBAR_WIDTH, isDefaultLayout, type LayoutPrefs } from "../layout.ts";
+import { LOCAL_STORAGE_KEYS, settingsStorage, storedPreferenceKeys } from "../settings.ts";
+import type { ConnectionState } from "../types.ts";
+
+export interface SettingsOtherProps {
+  /** Current column widths (`pi-web.layout`); also draggable on their handles. */
+  layout: LayoutPrefs;
+  /** Restore the default widths (300px sidebar / 920px chat column). */
+  onResetLayout: () => void;
+  /** Connection state of the selected session (read-only). */
+  conn: ConnectionState;
+  /** `navigator.onLine === false`: the browser reports no network at all. */
+  offline?: boolean;
+}
+
+/**
+ * Settings → Other: the remaining per-browser state. Column widths can be
+ * reset here; the storage-key list and the connection state are read-only
+ * (pi-web has no `/api/settings` route — every preference lives in this
+ * browser's `localStorage`).
+ */
+export function SettingsOther({ layout, onResetLayout, conn, offline = false }: SettingsOtherProps) {
+  const stored = storedPreferenceKeys(settingsStorage());
+  const defaultLayout = isDefaultLayout(layout);
+  return (
+    <>
+      <SettingsRow
+        title="Column widths"
+        description={`Sidebar and chat column widths — also draggable from the resizer handles in the shell. Reset restores the defaults (${DEFAULT_SIDEBAR_WIDTH}px sidebar / ${DEFAULT_CHAT_WIDTH}px chat column).`}
+        current={`Sidebar ${layout.sidebarWidth}px · Chat ${layout.chatWidth}px`}
+      >
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          disabled={defaultLayout}
+          onClick={onResetLayout}
+          title="Reset the sidebar and chat column to their default widths"
+        >
+          Reset layout
+        </button>
+      </SettingsRow>
+      <SettingsRow
+        title="Local browser storage"
+        description="Every pi-web preference is stored in this browser's localStorage — the daemon stores none of them. Change theme, shortcuts and layout in their groups above; the keys below are the ones this browser currently holds."
+        current={stored.length === 0 ? "no keys stored" : `${stored.length} of ${LOCAL_STORAGE_KEYS.length} keys stored`}
+      >
+        <ul className="settings-key-list">
+          {LOCAL_STORAGE_KEYS.map((key) => {
+            const present = stored.includes(key);
+            return (
+              <li
+                key={key}
+                className={`settings-key${present ? " stored" : ""}`}
+                title={present ? `${key} is stored in this browser` : `${key} is not stored (default)`}
+              >
+                {key}
+              </li>
+            );
+          })}
+        </ul>
+      </SettingsRow>
+      <SettingsRow
+        title="Connection"
+        description="Daemon connection state of the selected session (read-only)."
+        current={offline ? "offline" : conn}
+      />
+    </>
+  );
+}

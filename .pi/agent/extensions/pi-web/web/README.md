@@ -59,7 +59,10 @@ daemon is bound to.
   list (a miss refreshes once). A selected session that disappears from two
   consecutive polls is deselected (a 15s grace period protects freshly launched
   sessions). `source: "starting"` launch placeholders are **never auto-selected**
-  (plugin `openSession` skips them; `findSessionByAgentId` ignores them).
+  (plugin `openSession` skips them; `findSessionByAgentId` ignores them). The
+  sidebar column is a flex column: `sidebar.actions` on top, the `sidebar.left`
+  workspace filling and scrolling the middle, and the host-owned
+  `.sidebar-footer` (the Settings gear) pinned at the bottom.
 - **Plugins**: after login the page fetches `GET /api/plugins` once and
   dynamically imports each enabled + loaded web facet (`web` entry URL),
   calling its exported `activate(ctx)`. Plugins register React components into
@@ -82,10 +85,6 @@ daemon is bound to.
   (`connecting…` / `reconnecting…`), and:
   - **Start CLI** (`POST /api/cli`) and **Import** (saved sessions dialog) in
     the header controls (also on the empty state card and empty header).
-  - **Theme** (`Auto` / `Dark` / `Light`, `components/ThemeMenu.tsx`) in the
-    header controls — also rendered in the main-view chrome bar (kanban etc.) so
-    it stays reachable when a plugin replaces the session window and on touch
-    devices. Applies immediately; see **Theme** below.
   - **Close session** only when the selected session is `live` (`POST
     /api/sessions/:id/close`, no confirmation dialog). Tooltip: `Close session
     (asks the terminal pi to quit)` — the daemon sends the internal `quit`
@@ -102,7 +101,53 @@ daemon is bound to.
   There is **no Resume/New session button**: new CLIs are started with **Start
   CLI**, saved sessions resumed with **Import**. Model/thinking selectors live
   in the composer toolbar and stay enabled only for a live session; context and
-  session usage chips are not shown.
+  session usage chips are not shown. **Settings are not in the header** — the
+  header only carries session actions; every preference lives in the settings
+  page (see **Settings page** below).
+- **Settings page** (`components/SettingsDialog.tsx`): the single home of every
+  pi-web preference — nothing else in the shell opens a settings/theme/shortcut
+  menu.
+  - **Entry**: one **gear button in the sidebar footer**, pinned to the bottom
+    of the sidebar column (`components/Sidebar.tsx`, `.sidebar-footer`;
+    left-bottom of the screen on desktop, bottom of the drawer on narrow
+    layouts). It is the only settings entry: the sidebar column stays mounted
+    while a plugin main view (kanban) replaces the session window (and its
+    drawer opens from the main-view `.menu-btn` on a phone), so settings stay
+    reachable from the main view too. `Ctrl+,` (`Cmd+,`) opens the same dialog
+    from anywhere in the shell once logged in (never while another modal or a
+    `Menu` dropdown is open). The button's `title` names the shortcut.
+  - **Sections** (left-hand tab nav on desktop, horizontal tab row on phones;
+    `role="tablist"` / `role="tab"` / `role="tabpanel"`, arrow keys move
+    between tabs):
+    1. **Appearance** (`SettingsAppearance.tsx`) — **Theme** `Auto` / `Dark` /
+       `Light` as a `radiogroup` of three option buttons (`Auto` follows the OS
+       live). Picking one applies immediately (no Save button) through the same
+       `pi-web.theme` path as before; the current value reads e.g. `Auto
+       (light)`.
+    2. **Shortcuts** (`SettingsShortcuts.tsx`) — the former keyboard-shortcut
+       panel, moved verbatim in behaviour: the **TUI baseline** summary
+       (`TUI: Send … · Newline … · Stop …`) and a selector per composer action
+       (`Follow TUI (…)`, a preset, or `Unbound`) plus **Reset to TUI**. Picks
+       are the same per-browser overrides persisted in `localStorage`
+       (`pi-web.keymap`); the row shows the effective chords + source (`TUI` /
+       `TUI default` / `override`).
+    3. **Other** (`SettingsOther.tsx`) — **Column widths**: current
+       `Sidebar Npx · Chat Npx` with **Reset layout** back to the defaults
+       (300 / 920 px, through the same `commitLayout` path as the resizer and
+       `pi-web.layout`); **Local browser storage**: the five `localStorage` keys
+       (`pi-web.theme`, `pi-web.keymap`, `pi-web.layout`, `pi-web.drafts`,
+       `pi-web.folds`) marked stored/default; **Connection**: the selected
+       session's connection state, read-only.
+  - **Modal behaviour**: `role="dialog"`, `aria-modal="true"`,
+    `aria-labelledby="settings-dialog-title"`. Focus moves into the dialog on
+    open (the dialog container) and back to the button that opened it on close;
+    `Tab` / `Shift+Tab` cycle inside the dialog; `Escape` closes it (never
+    while a text field or `<select>` owns the key). Because the shell's own
+    `escapeIsFree()` checks `[aria-modal="true"]`, pressing `Escape` in the
+    settings dialog never also closes the sidebar drawer, the dock panel or a
+    main view underneath.
+  - **No server side**: there is no `/api/settings` route; every setting stays
+    in this browser's `localStorage` (see **Other** above).
 - **Start CLI dialog** (`components/StartCliDialog.tsx`): pick an absolute
   working directory (defaults to the selected session's cwd, else a guessed
   `$HOME` / most recent directory; recent directories appear as one-click
@@ -271,7 +316,7 @@ daemon is bound to.
   pi TUI keybindings (see **Keyboard shortcuts** below; with TUI defaults Enter
   sends and Shift+Enter newlines, and the send chord while busy steers with
   `deliverAs:"steer"`). A vertical toolbar sits below the input: attach
-  (paperclip) on the left, and on the right the shortcuts gear, the model picker
+  (paperclip) on the left, and on the right the model picker
   (`snapshot.models`, filled via `GET /api/sessions/:id/models` when the snapshot
   list is empty; `set_model`), the thinking picker (shows the level only —
   `high` / `low` / … — with the full name in its title; `set_thinking`), and the
@@ -301,7 +346,9 @@ daemon is bound to.
   textarea. The slash-command menu keeps `Tab` / plain `Enter` for completion
   and `Esc` to dismiss (so `Esc` only aborts a busy turn when the menu is
   closed). A chord bound to several actions resolves newline → submit →
-  interrupt. The gear button opens a small **Keyboard shortcuts** panel showing
+  interrupt. The **Settings → Shortcuts** section
+  (`components/SettingsShortcuts.tsx`, opened from the sidebar footer gear or
+  `Ctrl+,`) shows
   the effective chords plus the TUI baseline (`TUI: Submit Ctrl+Enter / Ctrl+S ·
   Newline Enter / Shift+Enter / Ctrl+J · Stop Esc`) with a selector per action
   (`Follow TUI (…)`, a preset, or `Unbound` to disable the action) and **Reset
@@ -374,14 +421,15 @@ preference. Everything is driven by CSS variables, so plugins follow along
 without their own theme code (contract for plugins: `../PIWEB_PLUGIN_SPEC.md` →
 "Theming & CSS variables").
 
-- **Entry**: the theme chip in the header controls (`Auto` / `Dark` / `Light`,
-  `components/ThemeMenu.tsx`). It is rendered in both header states (empty and
-  session) and in the main-view chrome bar (`components/MainView.tsx`), so it
-  is reachable while a plugin main view (e.g. the kanban board) replaces the
-  session window, and on touch devices where the keyboard-shortcut gear panel
-  is hidden. Picking an option takes effect immediately — no reload. The
-  options are plain `menuitem` buttons; the active one carries
-  `aria-current="true"` (the visible ✓ stays).
+- **Entry**: **Settings → Appearance** in the settings page
+  (`components/SettingsDialog.tsx`, `components/SettingsAppearance.tsx`) — the
+  three-way `Auto` / `Dark` / `Light` picker. The settings page is opened from
+  the sidebar footer gear (bottom-left; bottom of the drawer on narrow layouts)
+  or `Ctrl+,`, and stays reachable while a plugin main view (kanban) replaces
+  the session window because the sidebar column is still mounted. Picking an
+  option takes effect immediately — no reload, no Save button. The options are
+  `role="radio"` buttons inside a `role="radiogroup"` whose active one carries
+  `aria-checked="true"` (the visible ✓ stays).
 - **Storage**: `localStorage["pi-web.theme"]` = `"auto" | "dark" | "light"`.
   Default `"auto"` (also used when the key is missing, empty or holds an
   unknown value). Stored values are trimmed and lower-cased before matching
@@ -727,7 +775,8 @@ web/
   src/
     global.d.ts            global __PI_WEB_PLATFORM__ type
     main.tsx               React root; installs globalThis.__PI_WEB_PLATFORM__
-    App.tsx                auth, sessions polling, SSE lifecycle, actions, plugin host actions
+    App.tsx                auth, sessions polling, SSE lifecycle, actions, plugin host actions,
+                           settings dialog state (`settingsOpen` + `Ctrl+,`)
     api.ts                 fetch wrappers, ApiError/describeError, plugin API + SSE helpers
     types.ts               WEB_PROTOCOL.md + PROTOCOL.md + render-model types
     entries.ts             pure: raw entries / messages -> ConversationItem[], usage, titles
@@ -745,6 +794,9 @@ web/
                            math, `pi-web.layout` persistence, `--sidebar-w` / `--chat-w` CSS vars
     theme.ts               pure: Auto/Dark/Light preference (`pi-web.theme`), parse/resolve/read/
                            write/clear, apply `data-theme` + `color-scheme` (+ THEME_COLORS)
+    settings.ts            pure: settings page model — sections (Appearance/Shortcuts/Other),
+                           `Ctrl+,` detection (`isSettingsShortcut`), composer shortcut select
+                           values, browser-local storage key list + `storedPreferenceKeys`
     popover.ts             pure: keep an opened menu popover inside the viewport horizontally
                            (`fitPopoverLeft`, used by `Menu.tsx`)
     format.ts              pure: tokens/cost/bytes/duration/relative-time/args/cwd/hash/stripAnsi helpers
@@ -775,6 +827,11 @@ web/
                            no raw colours outside token blocks, every var() defined, index.html
                            bootstrap before bundle + its resolved theme/theme-color (run against
                            fake DOM), WCAG AA contrast per token pair, plugin docs
+    settings.test.ts       node:test — settings page: sections, `Ctrl+,` shortcut detection,
+                           shortcut select values, storage keys + source/CSS contract (no
+                           theme/shortcut menus in header/main view/composer, sidebar footer gear,
+                           `role="dialog"`/`aria-modal`, three groups, Esc/focus/tab handling,
+                           mobile sheet)
     popover.test.ts        node:test — popover placement: `.menu-pop` CSS contract + viewport
                            clamp math (left/right edge overflow, margin, relative offset)
     plugins/
@@ -785,12 +842,18 @@ web/
       session.ts           pure agentId/pid -> session resolution
     components/
       Login.tsx            password card
-      Sidebar.tsx          sidebar.actions slot (button row) + sidebar.left slot (workspace), plugin errors
+      Sidebar.tsx          sidebar.actions slot (button row) + sidebar.left slot (workspace), host
+                           sidebar footer with the settings gear, plugin errors
       RightPanel.tsx       right-hand dock panel shell (header + close) for the sidebar.right slot
-      MainView.tsx         main view shell (title + theme chip + Back to session) for the main slot
+      MainView.tsx         main view shell (title + Back to session) for the main slot
       LayoutResizer.tsx    draggable column divider (`role="separator"`): pointer + keyboard, reset on double-click
-      Header.tsx           state indicator, title/source badges, theme chip, Start CLI / Import / Close session
-      ThemeMenu.tsx        theme picker chip (Auto / Dark / Light) for header + main-view chrome
+      Header.tsx           state indicator, title/source badges, Start CLI / Import / Close session
+      SettingsDialog.tsx   the one settings page (modal dialog): Appearance / Shortcuts / Other tabs,
+                           Esc + focus handover + Tab trap
+      SettingsAppearance.tsx  settings group: Theme (Auto / Dark / Light radiogroup)
+      SettingsShortcuts.tsx   settings group: TUI baseline + per-action override selects, Reset to TUI
+      SettingsOther.tsx       settings group: column-width reset, localStorage keys, connection state
+      SettingsRow.tsx      one setting row: title + current value + description + control
       ChatView.tsx         conversation scroll area, auto-follow, jump-to-latest, empty/loading/starting states
       MessageItems.tsx     user/assistant/custom/compaction items, streaming message
       ToolCard.tsx         collapsible tool call card
@@ -800,10 +863,10 @@ web/
       Selectors.tsx        ModelMenu and ThinkingMenu used by the composer toolbar
       StartCliDialog.tsx   cwd dialog + recent-directory chips for POST /api/cli
       ImportDialog.tsx     import/switch dialog for GET /api/sessions/importable + POST /import + /resume-into
-      Menu.tsx             minimal dropdown (theme/model/thinking/shortcuts selectors): "right: 0"
+      Menu.tsx             minimal dropdown (model/thinking selectors): "right: 0"
                            `.menu-pop` clamped into the viewport before paint
       Toasts.tsx           error/info toasts
-      Icons.tsx            small inline SVG icons (incl. sun / moon / monitor for the theme chip)
+      Icons.tsx            small inline SVG icons (incl. gear, sun / moon / monitor for the theme options)
   dist/                    build output (npm run build) — served by the daemon
 ```
 
@@ -822,7 +885,7 @@ Dependencies: `react`, `react-dom` (UI), `marked` (Markdown), `dompurify`
 npm test                                    # node --test src/*.test.ts
 node --test src/*.test.ts
 # or one file at a time, e.g.
-node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts
+node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts src/settings.test.ts
 npm run typecheck
 npm run build
 ```
@@ -841,7 +904,12 @@ TUI-config mapping / override persistence, the per-session draft store
 (isolation, reload rehydration, capacity + length caps, storage failures),
 the layout width bounds / `pi-web.layout` round-trip / drag + keyboard math,
 the theme preference (`resolveTheme` matrix, `pi-web.theme` parse/persist/clear,
-bad values + throwing storage, `applyResolvedTheme`) and the theme stylesheet
+bad values + throwing storage, `applyResolvedTheme`), the settings page model
+(sections, `Ctrl+,` detection, shortcut select value round-trip, storage keys)
+and its source/CSS contract (no theme/shortcut menus in the header, main view
+or composer, a single sidebar-footer gear entry, `role="dialog"` +
+`aria-modal` + three groups + Esc/focus/Tab handling, phone bottom sheet), and
+the theme stylesheet
 contract (dark/light token parity, `color-scheme`, zero raw colours outside the
 token blocks, every `var()` defined, early-bootstrap placement in `index.html`
 plus its resolved `data-theme` / `color-scheme` / `theme-color` for stored,
@@ -888,8 +956,14 @@ What the client does on a phone / weak link:
   ignored so a desktop layout can never squeeze the chat), right dock as a
   full-screen sheet at ≤900px, turn rail hidden at ≤560px, modals as bottom
   sheets at ≤640px, `env(safe-area-inset-*)` padding on header/drawer/dock/
-  composer/toasts/sheets, `touch-action: manipulation`, ≥40px touch targets and
-  the keyboard-shortcuts editor hidden on `pointer: coarse`.
+  composer/toasts/sheets, `touch-action: manipulation` and ≥40px touch targets.
+- **Settings on touch**: the gear sits in the sidebar footer (bottom of the
+  drawer), so it is a ≥40px tap target reachable from the drawer; the settings
+  dialog is a full-height bottom sheet at ≤640px with the section nav as a
+  horizontal tab row (`.settings-nav { flex-direction: row }`), ≥40px option
+  buttons / selects and an internally scrolling panel. The composer shortcut
+  editor is no longer hidden on `pointer: coarse` — it lives in the settings
+  page now.
 - **Cold start**: the last selected session's `id/title/cwd/source` is kept in
   `sessionStorage` (`pi-web.lastSummary`, `src/summaryCache.ts`) and used only
   until the first `GET /api/sessions` answers — the header shows the real title
@@ -946,11 +1020,12 @@ What the client does on a phone / weak link:
   `ctx.hasPendingMessages()` at event time. Forwarding it would need either a
   new extension hook upstream or a poll-into-`state` hack, so the web shows the
   local optimistic echo ("sending…") until pi reports the message back instead.
-- **Theme**: Auto / Dark / Light (`pi-web.theme`, default Auto follows
-  `prefers-color-scheme` live), applied as `data-theme` + `color-scheme` on
-  `<html>` with an inline first-paint bootstrap in `index.html`. Dark + light
-  token palettes live in `src/styles.css`; plugins share the same variables
-  (see **Theme** above and `../PIWEB_PLUGIN_SPEC.md`). Only the host shell is
+- **Theme**: Auto / Dark / Light picked in **Settings → Appearance**
+  (`pi-web.theme`, default Auto follows `prefers-color-scheme` live), applied as
+  `data-theme` + `color-scheme` on `<html>` with an inline first-paint bootstrap
+  in `index.html`. Dark + light token palettes live in `src/styles.css`; plugins
+  share the same variables (see **Theme** above and
+  `../PIWEB_PLUGIN_SPEC.md`). Only the host shell is
   themed here: plugin surfaces that still hard-code their own colours (e.g. the
   current kanban board skin) stay as that plugin styles them until the plugin
   adopts the tokens.

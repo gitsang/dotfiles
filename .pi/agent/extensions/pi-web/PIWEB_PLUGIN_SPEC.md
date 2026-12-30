@@ -309,7 +309,10 @@ Host-declared slots in v1:
 - `sidebar.left` — the sidebar workspace (fills the column, scrolls
   internally); the plugin renders its own section and passes
   `host.selectedSession` for selection highlighting and
-  `host.openSession(agentId)` to navigate.
+  `host.openSession(agentId)` to navigate. The host pins a small footer below
+  the workspace (`.sidebar-footer`, the Settings gear): `.sidebar` is a flex
+  column, so the slot keeps filling and scrolling the height above that footer
+  — plugins need no change for it.
 - `sidebar.right` — a right-hand dock panel. Each contribution is a panel
   identified by its registration `id`; the host renders the panel chrome
   (header with `title` — or the `id` when no title was registered — and a close
@@ -330,8 +333,10 @@ Host-declared slots in v1:
 
 Future slots (reserved names, not yet rendered): `statusbar`,
 `composer.actions`, `message.renderer`, `tool.renderer`,
-`settings.section`. Registration into an undeclared slot is ignored with a
-console warning.
+`settings.section` (the settings page is a host-only modal dialog with
+Appearance / Shortcuts / Other sections — plugins cannot add sections yet, and
+the reserved `settings.section` name stays free for a later extension).
+Registration into an undeclared slot is ignored with a console warning.
 
 Component order: ascending `order` (default 100), then registration order/`id`.
 Slots render every contribution unless the host narrows them by contribution id
@@ -361,7 +366,10 @@ into every slot, including plugin-injected `<style>` and inline `style={{}}`.
 - `<meta name="theme-color">` follows `--bg`; the storage key for the user's
   preference is `pi-web.theme` (`"auto" | "dark" | "light"`, default `auto`).
   Plugins must not write that key and do not need to read it: use the CSS
-  variables (or `dataset.theme` if they must branch in JS).
+  variables (or `dataset.theme` if they must branch in JS). The user picks the
+  theme in the shell's settings page (`Settings → Appearance`, opened from the
+  sidebar footer gear or `Ctrl+,`); there is no plugin-facing theme control and
+  no `/api/settings` route — every pi-web setting is browser-local.
 
 ### Rules for plugin styles
 

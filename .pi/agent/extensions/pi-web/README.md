@@ -51,6 +51,11 @@ The web UI ships a **dark + light theme** (Auto / Dark / Light, stored per
 browser in `pi-web.theme`, applied as `data-theme` + `color-scheme` on `<html>`
 with CSS-variable token palettes; plugins share the same variables): see
 `web/README.md` → Theme and `PIWEB_PLUGIN_SPEC.md` → Theming & CSS variables.
+Every web UI preference lives in one **settings page** (`SettingsDialog`,
+opened from the sidebar footer gear or `Ctrl+,`): Appearance (theme),
+Shortcuts (composer keybindings, TUI baseline + per-browser overrides) and
+Other (column widths, local storage keys, connection state) — all browser-local
+(`localStorage`), nothing on the daemon. See `web/README.md` → Settings page.
 Browser lifecycle flowcharts (boot → snapshot → SSE events → resume → polling →
 plugin main view → mobile viewport): [`docs/FLOW.md`](./docs/FLOW.md).
 

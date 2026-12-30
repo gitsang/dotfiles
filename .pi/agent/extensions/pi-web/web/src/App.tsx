@@ -84,6 +84,7 @@ import {
   writeTheme,
   type ThemePref,
 } from "./theme.ts";
+import { isSettingsShortcut } from "./settings.ts";
 import { Login } from "./components/Login.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { RightPanel } from "./components/RightPanel.tsx";
@@ -94,6 +95,7 @@ import { ChatView } from "./components/ChatView.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { StartCliDialog } from "./components/StartCliDialog.tsx";
 import { ImportDialog } from "./components/ImportDialog.tsx";
+import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { Toasts } from "./components/Toasts.tsx";
 import type { Toast, ToastKind } from "./components/Toasts.tsx";
 import { loadPlugins, setHostActions, unloadPlugins } from "./plugins/runtime.tsx";
@@ -156,6 +158,8 @@ export default function App() {
   const [startCliInitialCwd, setStartCliInitialCwd] = useState("");
   const [startCliSuggestions, setStartCliSuggestions] = useState<string[]>([]);
   const [importOpen, setImportOpen] = useState(false);
+  /** The one settings page (sidebar footer gear / `Ctrl+,`). */
+  const [settingsOpen, setSettingsOpen] = useState(false);
   /** Contribution id of the open right-hand dock panel (`sidebar.right` slot). */
   const [rightPanelId, setRightPanelId] = useState<string | null>(null);
   /**
@@ -265,6 +269,10 @@ export default function App() {
     setLayout(next);
     persistLayout(next, layoutStorage());
   }, []);
+  /** Settings → Other: restore the default column widths (300px / 920px). */
+  const handleResetLayout = useCallback(() => {
+    commitLayout({ sidebarWidth: DEFAULT_SIDEBAR_WIDTH, chatWidth: DEFAULT_CHAT_WIDTH });
+  }, [commitLayout]);
   const mainRef = useRef<HTMLDivElement | null>(null);
   // The chat column can never take the whole main area: leave room for the
   // in-flow turn rail (`--turn-nav-w`) and the handle itself.
@@ -712,6 +720,26 @@ export default function App() {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [sidebarOpen]);
+
+  // --- settings page (the only settings entry: sidebar footer + Ctrl+,) -----
+  // The dialog owns Escape / focus / Tab (see `SettingsDialog`); while it is
+  // open the shell's Escape handlers back off because it renders
+  // `[aria-modal="true"]`.
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isSettingsShortcut(event) || event.defaultPrevented) return;
+      // Another modal (Start CLI / Import) keeps the screen; a dropdown keeps
+      // the key for itself.
+      if (document.querySelector('[aria-modal="true"], .menu-pop')) return;
+      event.preventDefault();
+      setSettingsOpen(true);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [phase]);
 
   const slotHost = useMemo<HostSlotProps>(
     () => ({
@@ -1296,6 +1324,7 @@ export default function App() {
         onSelect={selectSession}
         onToast={pushToast}
         onRefreshSessions={refreshSessions}
+        onOpenSettings={openSettings}
         panel={panelControls}
         view={viewControls}
       />
@@ -1319,8 +1348,6 @@ export default function App() {
             host={slotHost}
             onClose={() => setMainViewId(null)}
             onMenu={() => setSidebarOpen((value) => !value)}
-            theme={themePref}
-            onThemeChange={handleThemeChange}
           />
         ) : (
           <>
@@ -1334,8 +1361,6 @@ export default function App() {
               onStartCli={handleOpenStartCli}
               onImport={() => setImportOpen(true)}
               onCloseSession={() => void handleCloseSession()}
-              theme={themePref}
-              onThemeChange={handleThemeChange}
             />
             <div className="main-body" ref={mainRef}>
               <ChatView
@@ -1369,8 +1394,6 @@ export default function App() {
                     onAbort={handleAbort}
                     onToast={pushToast}
                     keymap={keymap}
-                    onSetKeybindingOverride={handleSetKeybindingOverride}
-                    onResetKeybindings={handleResetKeybindings}
                   />
                 </div>
               )}
@@ -1409,6 +1432,21 @@ export default function App() {
           onOpenSession={handleOpenImportableSession}
           onImport={handleImportSession}
           onResumeInto={handleResumeInto}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsDialog
+          onClose={closeSettings}
+          theme={themePref}
+          resolvedTheme={resolvedTheme}
+          onThemeChange={handleThemeChange}
+          keymap={keymap}
+          onSetKeybindingOverride={handleSetKeybindingOverride}
+          onResetKeybindings={handleResetKeybindings}
+          layout={layout}
+          onResetLayout={handleResetLayout}
+          conn={conn}
+          offline={!online}
         />
       )}
       <Toasts toasts={toasts} onDismiss={dismissToast} />

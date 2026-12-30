@@ -16,7 +16,6 @@ import {
   insertNewline,
   isNativeNewlineEvent,
   primaryChord,
-  type KeyAction,
   type ResolvedKeymap,
 } from "../keymap.ts";
 import { PluginSlot, useSlotHasContributions } from "../plugins/Slot.tsx";
@@ -24,7 +23,6 @@ import type { HostSlotProps } from "../plugins/types.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { PaperclipIcon, SendIcon, StopIcon, XIcon } from "./Icons.tsx";
 import { ModelMenu, ThinkingMenu } from "./Selectors.tsx";
-import { ShortcutsMenu } from "./ShortcutsMenu.tsx";
 
 const MAX_IMAGES = 4;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -56,9 +54,6 @@ export interface ComposerProps {
   onToast: (text: string, kind?: ToastKind) => void;
   /** Effective composer keybindings (TUI keybindings + per-browser overrides). */
   keymap: ResolvedKeymap;
-  /** Pick (or clear with `null`) a per-browser override for one shortcut action. */
-  onSetKeybindingOverride: (action: KeyAction, chords: string[] | null) => void;
-  onResetKeybindings: () => void;
 }
 
 /** Enter without any modifier: the slash-command menu's "confirm" key. */
@@ -103,8 +98,6 @@ export function Composer({
   onAbort,
   onToast,
   keymap,
-  onSetKeybindingOverride,
-  onResetKeybindings,
 }: ComposerProps) {
   const sessionId = conv?.sessionId ?? null;
   const [text, setText] = useState(() => (sessionId ? draftStore().get(sessionId) : ""));
@@ -403,7 +396,6 @@ export function Composer({
             </button>
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onFilesPicked} />
             <div className="composer-actions">
-              <ShortcutsMenu keymap={keymap} onSetOverride={onSetKeybindingOverride} onReset={onResetKeybindings} />
               <ModelMenu
                 model={model}
                 models={models}

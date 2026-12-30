@@ -393,8 +393,10 @@ Layout rules (`web/src/styles.css`):
 - `touch-action: manipulation` on controls (no 300 ms double-tap zoom), `html {
   -webkit-text-size-adjust: 100% }`, `body { overscroll-behavior: none }`,
   `.chat-scroll { overscroll-behavior: contain }`.
-- `@media (pointer: coarse)`: the keyboard-shortcuts editor
-  (`.shortcuts-menu`) is hidden — it is dead weight on a phone.
+- The settings page is the one host surface that does **not** hide on
+  `pointer: coarse`: its gear in the sidebar footer (bottom of the drawer) and
+  its tab / theme-option / select controls are ≥40 px, and at ≤640 px the dialog
+  becomes a full-height bottom sheet with a horizontal tab row (see §11).
 
 Composer behaviour on touch (`Composer.tsx`):
 
@@ -428,7 +430,62 @@ Feeds & toasts:
 
 ---
 
-## 11. Constant reference
+## 11. Settings page (the single settings entry)
+
+```mermaid
+flowchart TD
+    S1["sidebar footer gear<br/>(.sidebar-footer, bottom-left; bottom of the drawer ≤820 px)"] --> D0["App: setSettingsOpen(true)"]
+    S2["Ctrl+, / Cmd+, (isSettingsShortcut)"] --> G1{"phase ready?<br/>another modal or .menu-pop open?"}
+    G1 -->|no| X0["ignored"]
+    G1 -->|yes| D0
+    D0 --> D1["<SettingsDialog> modal-backdrop<br/>role=dialog aria-modal=true aria-labelledby"]
+    D1 --> F1["focus → dialog container<br/>opener remembered"]
+    D1 --> T1["tablist: Appearance / Shortcuts / Other<br/>(role=tab, arrow keys move, roving tabIndex)"]
+    T1 -->|Appearance| A1["SettingsAppearance: Theme radiogroup<br/>Auto / Dark / Light → onThemeChange<br/>data-theme + pi-web.theme immediately"]
+    T1 -->|Shortcuts| A2["SettingsShortcuts: TUI baseline +<br/>per-action select (Follow TUI / preset / Unbound)<br/>+ Reset to TUI → pi-web.keymap"]
+    T1 -->|Other| A3["SettingsOther: column widths + Reset layout<br/>(pi-web.layout), localStorage key list,<br/>read-only connection state"]
+    D1 --> E1["Escape (not from input/textarea/select)<br/>→ onClose()"]
+    E1 --> E2["focus back to the opener<br/>(gear / composer)"]
+    D1 --> E3["shell escapeIsFree() sees [aria-modal=true]<br/>→ drawer / dock / main view stay open"]
+```
+
+Rules (`web/src/App.tsx`, `web/src/settings.ts`,
+`web/src/components/SettingsDialog.tsx`, `SettingsAppearance.tsx`,
+`SettingsShortcuts.tsx`, `SettingsOther.tsx`, `SettingsRow.tsx`):
+
+- **One entry**: the host-owned sidebar footer gear (`.sidebar-footer`,
+  `margin-top: auto` so it stays at the bottom of the column even when the
+  plugin slots render nothing). The header, the main-view chrome bar and the
+  composer carry no theme/shortcut menus anymore. The sidebar column stays
+  mounted while a plugin main view replaces the session window, and on narrow
+  layouts it opens as a drawer from the main-view `.menu-btn`, so the gear is
+  reachable from the main view too. `Ctrl+,` (`Cmd+,`, `isSettingsShortcut`)
+  opens the same dialog once `phase === "ready"`, unless another modal or a
+  `.menu-pop` owns the screen.
+- **Sections** (`SETTINGS_GROUPS` in `src/settings.ts`): `appearance` →
+  `SettingsAppearance` (theme `radiogroup`, applies immediately through the
+  existing `theme.ts` path), `shortcuts` → `SettingsShortcuts` (TUI baseline +
+  per-browser overrides, `parseShortcutSelectValue` / `shortcutSelectValue`,
+  Reset to TUI), `other` → `SettingsOther` (column widths + `Reset layout`, the
+  `LOCAL_STORAGE_KEYS` list, read-only connection state). Every row uses
+  `SettingsRow` (title + current value + description + control).
+- **Storage**: all browser-local — `pi-web.theme`, `pi-web.keymap`,
+  `pi-web.layout`, `pi-web.drafts`, `pi-web.folds`; no `/api/settings` route.
+- **Modal**: `role="dialog"` + `aria-modal="true"`; focus moves into the dialog
+  on open and back to the opener on close; `Tab` / `Shift+Tab` cycle inside;
+  `Escape` closes only the dialog (guarded against text fields / selects).
+  `escapeIsFree()` in `App.tsx` already refuses while `[aria-modal="true"]` is
+  in the DOM, so the drawer / dock / main-view Escape handlers never fire
+  underneath it.
+- **Layout**: `.modal-card.settings-dialog` overrides the card padding/scroll
+  (`height: min(600px, calc(var(--app-h, 100dvh) - 32px))`, `overflow: hidden`),
+  the left tab nav (152px) and the scrolling panel sit side by side; at ≤640px
+  the dialog is a full-height bottom sheet with `.settings-nav` as a horizontal
+  tab row and ≥40px touch targets.
+
+---
+
+## 12. Constant reference
 
 | constant | value | where | meaning |
 |---|---|---|---|
@@ -451,6 +508,8 @@ Feeds & toasts:
 | `STREAM_RESUME_MAX_EVENTS` / `_BYTES` | 200 / 4 MiB | `server/src/wire.ts` | resume ring bounds |
 | `GZIP_MIN_BYTES` / `GZIP_MAX_BYTES` | 1 KiB / 8 MiB | `server/src/compress.ts` | gzip window for JSON + static assets |
 
-Storage keys: `localStorage` → `pi-web.selectedSession`, `pi-web.layout`,
-`pi-web.folds`, `pi-web.drafts`, `pi-web.keymap`; `sessionStorage` →
-`pi-web.lastSummary`.
+Storage keys: `localStorage` → `pi-web.selectedSession`, `pi-web.theme`,
+`pi-web.layout`, `pi-web.folds`, `pi-web.drafts`, `pi-web.keymap`;
+`sessionStorage` → `pi-web.lastSummary`. The preference keys (theme, keymap,
+layout, drafts, folds) are listed in the settings page (§11); there is no
+`/api/settings`.
