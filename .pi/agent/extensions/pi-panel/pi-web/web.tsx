@@ -10,6 +10,16 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, CSSProperties, ReactNode } from "react";
+import {
+	groupAgentsByProject,
+	isProjectCollapsed,
+	readTreeState,
+	subagentRowIndent,
+	toggleProjectCollapsed,
+	treeStorage,
+	writeTreeState,
+	type SidebarTreeState,
+} from "./tree.ts";
 
 interface WebCardBar {
 	percent: number | null;
@@ -244,7 +254,61 @@ const CSS = `
   padding: 4px 5px 7px;
   display: flex;
   flex-direction: column;
+  gap: 2px;
+}
+/* project -> session/agent -> subagent tree: one collapsible group per cwd */
+.pi-panel-project {
+  display: flex;
+  flex-direction: column;
   gap: 1px;
+  min-width: 0;
+}
+.pi-panel-project-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim, #9aa7b6);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+}
+.pi-panel-project-toggle:hover,
+.pi-panel-project-toggle:focus-visible {
+  color: var(--text, #e7ecf2);
+  background: var(--bg-hover, #1c2430);
+}
+.pi-panel-project-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-panel-project-count {
+  flex: 0 0 auto;
+  color: var(--text-faint, #6c7887);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.pi-panel-project-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  /* indent + guide rail: the agents of one project read as its children */
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border, #222b36);
 }
 .pi-panel-card {
   border: 1px solid transparent;
@@ -1131,6 +1195,8 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 									className={`pi-panel-sub-row status-${sub.status}`}
 									title={sub.description ?? sub.type ?? sub.id}
 									data-subagent-session={sub.sessionId}
+									// Nested subagents (depth > 1) indent one step further, like the tmux sidebar.
+									style={{ paddingLeft: `${subagentRowIndent(sub.depth)}px` }}
 									onClick={(event) => {
 										event.stopPropagation();
 										onOpen(sub.sessionId ?? agent.agentId);
@@ -1160,6 +1226,9 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	const [frame, setFrame] = useState<AgentsFrame | null>(null);
 	const [scopeMode, setScopeMode] = useState<"auto" | "all">("auto");
 	const [now, setNow] = useState<number>(() => Date.now());
+	// Project-level folds are browser-local (the subagent fold is shared with the
+	// terminal sidebar through the `toggle` RPC, so it is not duplicated here).
+	const [tree, setTree] = useState<SidebarTreeState>(() => readTreeState(treeStorage()));
 	const eventsRef = useRef(plugin.events);
 	eventsRef.current = plugin.events;
 
@@ -1229,6 +1298,12 @@ export function Sidebar({ plugin, host }: SlotProps) {
 			});
 	};
 
+	const handleProjectToggle = (key: string) => {
+		const next = toggleProjectCollapsed(tree, key);
+		setTree(next);
+		writeTreeState(next, treeStorage());
+	};
+
 	const handleOpen = (agentId: string) => {
 		host.openSession(agentId);
 	};
@@ -1251,19 +1326,46 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	} else if (frame.agents.length === 0) {
 		body = <div className="pi-panel-empty">No active agents</div>;
 	} else {
-		body = frame.agents.map((agent) => {
-			const selected =
-				selectedKeys.has(agent.agentId) || selectedKeys.has(String(agent.pid));
+		// Tree: project (collapsible, `pi-web.sidebarTree`) -> session/agent card
+		// (its subagent list keeps the shared pi-panel `toggle` RPC).
+		body = groupAgentsByProject(frame.agents).map((group) => {
+			const groupCollapsed = isProjectCollapsed(tree, group.key);
 			return (
-				<AgentCard
-					key={agent.agentId}
-					agent={agent}
-					now={now}
-					collapsed={collapsedSet.has(agent.agentId)}
-					selected={selected}
-					onToggle={handleToggle}
-					onOpen={handleOpen}
-				/>
+				<div className="pi-panel-project" key={group.key} data-project={group.key}>
+					<button
+						type="button"
+						className="pi-panel-project-toggle"
+						aria-expanded={!groupCollapsed}
+						title={group.path.length > 0 ? group.path : group.label}
+						onClick={() => handleProjectToggle(group.key)}
+					>
+						<span className={`pi-panel-chevron ${groupCollapsed ? "" : "open"}`}>▸</span>
+						<span className="pi-panel-project-name">{group.label}</span>
+						<span className="pi-panel-project-count">{group.agents.length}</span>
+						{group.running > 0 && (
+							<span className="pi-panel-sub-running">{group.running} running</span>
+						)}
+					</button>
+					{!groupCollapsed && (
+						<div className="pi-panel-project-agents">
+							{group.agents.map((agent) => {
+								const selected =
+									selectedKeys.has(agent.agentId) || selectedKeys.has(String(agent.pid));
+								return (
+									<AgentCard
+										key={agent.agentId}
+										agent={agent}
+										now={now}
+										collapsed={collapsedSet.has(agent.agentId)}
+										selected={selected}
+										onToggle={handleToggle}
+										onOpen={handleOpen}
+									/>
+								);
+							})}
+						</div>
+					)}
+				</div>
 			);
 		});
 	}

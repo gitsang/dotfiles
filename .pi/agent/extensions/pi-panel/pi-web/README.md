@@ -113,6 +113,20 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   or clip and lines never wrap/overflow; the cwd item alone stays flexible and
   ellipsizes from the left (`…yops/yauth-manager`), matching the terminal
   card's `truncate: "start"`;
+- **project → session/agent → subagent tree**: agents are grouped into
+  projects by `cwd` (falling back to `worktree.root`, else a single
+  `No project` group); `tree.ts` does the grouping (`groupAgentsByProject`,
+  which keeps the frame's own agent order both across and inside groups). Each
+  project is a collapsible header (chevron + basename label + agent count +
+  running count, full path in `title`), its cards indented behind a guide rail,
+  and each card keeps its own indented subagent list. Subagent rows indent one
+  step further per `depth` (`subagentRowIndent`, 10px per level — depth 2 is a
+  nested subagent, like the tmux sidebar's `  ` prefix). Project folds default
+  to expanded and are browser-local: `localStorage` key `pi-web.sidebarTree` as
+  `{ "collapsedProjects": ["<project path>", …] }` (capped at 200 keys, an
+  entry with nothing collapsed is removed again, corrupt values read as empty).
+  The subagent fold is **not** duplicated there — it stays on the shared
+  `toggle` RPC so the browser and the tmux sidebar keep agreeing;
 - native subagent list with status dots, type, description, tokens and live
   duration (queued/running duration derived client-side from `startedAt`);
   collapse/expand calls the shared `toggle` RPC;
@@ -133,12 +147,25 @@ node /home/sang/.pi/agent/extensions/pi-web/scripts/build-plugin-web.mjs \
 
 The helper externalizes `react`, `react/jsx-runtime`, `react-dom` and
 `react-dom/client`; `web.js` is the built ESM bundle that the manifest points
-at and must stay in the repository alongside `web.tsx`.
+at and must stay in the repository alongside `web.tsx`. `web.tsx` may import
+local modules (`./tree.ts`); Rolldown inlines them into the bundle.
+
+## Tests
+
+```bash
+cd /home/sang/.pi/agent/extensions/pi-panel/pi-web && node --test
+# or one file at a time: node --test server.test.ts / node --test tree.test.ts
+```
+
+`tree.test.ts` covers the pure tree module (project grouping / labels / order,
+project fold toggling, `pi-web.sidebarTree` parse + storage round-trip,
+subagent depth indentation); `server.test.ts` covers the server facet.
 
 ## Files
 
 - `plugin.json` — manifest (`piWeb.api: ^1`, `server: server.ts`, `web: web.js`)
 - `server.ts` — server facet (pi-status store read + sidebar-ui state + SSE/RPC)
 - `web.tsx` — browser facet source (React component + slot registration)
+- `tree.ts` — pure sidebar-tree model: project grouping + project fold state + `pi-web.sidebarTree`
 - `web.js` — built browser facet (ESM, shared React external)
 - `README.md` — this file

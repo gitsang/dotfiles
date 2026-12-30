@@ -1,6 +1,135 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
-// ../pi-panel/pi-web/web.tsx
+// tree.ts
+/**
+* Sidebar tree model for the pi-web facet: the flat agent list grouped into
+* projects (agent.cwd, falling back to its worktree root) plus the client-side
+* fold state of the project level.
+*
+* Only the project fold lives here: the subagent fold stays on the shared
+* pi-panel `toggle` RPC (`collapsed` in the frame) so the browser and the tmux
+* sidebar agree on it. Project folds are browser-only (`pi-web.sidebarTree`),
+* keyed by project path, default expanded, and capped so the entry cannot grow
+* without bound.
+*
+* Pure module (no DOM / React imports) so `node --test` can run it.
+*/
+const SIDEBAR_TREE_STORAGE_KEY = "pi-web.sidebarTree";
+/** Key of the group holding agents without a cwd / worktree root. */
+const NO_PROJECT_KEY = "<no-project>";
+const EMPTY_TREE_STATE = { collapsedProjects: [] };
+/** Project path of an agent: its cwd, else its worktree root, else "". */
+function projectPath(agent) {
+	if (typeof agent.cwd === "string" && agent.cwd.length > 0) return agent.cwd;
+	const root = agent.worktree?.root;
+	if (typeof root === "string" && root.length > 0) return root;
+	return "";
+}
+/** Last path segment of a project path ("No project" when there is none). */
+function projectLabel(path) {
+	if (typeof path !== "string" || path.length === 0) return "No project";
+	const trimmed = path.replace(/[\\/]+$/, "");
+	if (trimmed.length === 0) return path;
+	const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+	return cut >= 0 ? trimmed.slice(cut + 1) || trimmed : trimmed;
+}
+/**
+* Group agents into projects, keeping the incoming order both across groups
+* (first appearance wins) and inside them, so the frame's own recency/state
+* order is never disturbed.
+*/
+function groupAgentsByProject(agents) {
+	const groups = /* @__PURE__ */ new Map();
+	for (const agent of agents) {
+		const path = projectPath(agent);
+		const key = path.length > 0 ? path : NO_PROJECT_KEY;
+		let group = groups.get(key);
+		if (group === void 0) {
+			group = {
+				key,
+				path,
+				label: projectLabel(path),
+				agents: [],
+				running: 0,
+				subagents: 0
+			};
+			groups.set(key, group);
+		}
+		group.agents.push(agent);
+		if (agent.state === "gen") group.running += 1;
+		if (Array.isArray(agent.subagents)) group.subagents += agent.subagents.length;
+	}
+	return [...groups.values()];
+}
+function cleanCollapsed(value) {
+	if (!Array.isArray(value)) return [];
+	const seen = /* @__PURE__ */ new Set();
+	const kept = [];
+	for (const entry of value) {
+		if (typeof entry !== "string" || entry.length === 0 || seen.has(entry)) continue;
+		seen.add(entry);
+		kept.push(entry);
+	}
+	return kept.slice(Math.max(0, kept.length - 200));
+}
+/** Parse a stored `pi-web.sidebarTree` value; anything unusable reads as empty. */
+function parseTreeState(raw) {
+	if (typeof raw !== "string" || raw.trim() === "") return EMPTY_TREE_STATE;
+	let parsed;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return EMPTY_TREE_STATE;
+	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY_TREE_STATE;
+	const collapsed = cleanCollapsed(parsed.collapsedProjects);
+	return collapsed.length > 0 ? { collapsedProjects: collapsed } : EMPTY_TREE_STATE;
+}
+function isProjectCollapsed(state, key) {
+	return state.collapsedProjects.includes(key);
+}
+/** Flip one project's fold; the flipped key moves to the end (most recent). */
+function toggleProjectCollapsed(state, key) {
+	if (typeof key !== "string" || key.length === 0) return state;
+	const open = state.collapsedProjects.includes(key);
+	const rest = state.collapsedProjects.filter((entry) => entry !== key);
+	return { collapsedProjects: open ? rest : [...rest, key] };
+}
+/** Read the stored tree state (empty when storage is missing / disabled). */
+function readTreeState(storage) {
+	if (!storage) return EMPTY_TREE_STATE;
+	try {
+		return parseTreeState(storage.getItem(SIDEBAR_TREE_STORAGE_KEY));
+	} catch {
+		return EMPTY_TREE_STATE;
+	}
+}
+/** Persist the tree state; "nothing collapsed" removes the key again. */
+function writeTreeState(state, storage) {
+	if (!storage) return;
+	const collapsed = cleanCollapsed(state.collapsedProjects);
+	try {
+		if (collapsed.length === 0) storage.removeItem(SIDEBAR_TREE_STORAGE_KEY);
+		else storage.setItem(SIDEBAR_TREE_STORAGE_KEY, JSON.stringify({ collapsedProjects: collapsed }));
+	} catch {}
+}
+/** 1-based nesting level of a subagent row (pi-status publishes 1 = direct child). */
+function subagentDepth(depth) {
+	return typeof depth === "number" && Number.isFinite(depth) && depth >= 1 ? Math.trunc(depth) : 1;
+}
+/** Left padding (px) of a subagent row at a given nesting level. */
+function subagentRowIndent(depth) {
+	return 3 + (subagentDepth(depth) - 1) * 10;
+}
+/** Guarded `localStorage` accessor (`null` when storage is unavailable). */
+function treeStorage() {
+	try {
+		const candidate = globalThis.localStorage;
+		if (candidate && typeof candidate.getItem === "function") return candidate;
+	} catch {}
+	return null;
+}
+// web.tsx
 /**
 * pi-panel.sidebar — pi-web plugin browser facet (React 19, built to web.js).
 *
@@ -116,7 +245,61 @@ const CSS = `
   padding: 4px 5px 7px;
   display: flex;
   flex-direction: column;
+  gap: 2px;
+}
+/* project -> session/agent -> subagent tree: one collapsible group per cwd */
+.pi-panel-project {
+  display: flex;
+  flex-direction: column;
   gap: 1px;
+  min-width: 0;
+}
+.pi-panel-project-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim, #9aa7b6);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+}
+.pi-panel-project-toggle:hover,
+.pi-panel-project-toggle:focus-visible {
+  color: var(--text, #e7ecf2);
+  background: var(--bg-hover, #1c2430);
+}
+.pi-panel-project-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-panel-project-count {
+  flex: 0 0 auto;
+  color: var(--text-faint, #6c7887);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.pi-panel-project-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  /* indent + guide rail: the agents of one project read as its children */
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border, #222b36);
 }
 .pi-panel-card {
   border: 1px solid transparent;
@@ -965,6 +1148,7 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 						className: `pi-panel-sub-row status-${sub.status}`,
 						title: sub.description ?? sub.type ?? sub.id,
 						"data-subagent-session": sub.sessionId,
+						style: { paddingLeft: `${subagentRowIndent(sub.depth)}px` },
 						onClick: (event) => {
 							event.stopPropagation();
 							onOpen(sub.sessionId ?? agent.agentId);
@@ -1008,6 +1192,7 @@ function Sidebar({ plugin, host }) {
 	const [frame, setFrame] = useState(null);
 	const [scopeMode, setScopeMode] = useState("auto");
 	const [now, setNow] = useState(() => Date.now());
+	const [tree, setTree] = useState(() => readTreeState(treeStorage()));
 	const eventsRef = useRef(plugin.events);
 	eventsRef.current = plugin.events;
 	useEffect(() => {
@@ -1059,6 +1244,11 @@ function Sidebar({ plugin, host }) {
 			host.toast(`Toggle failed: ${describeError(error)}`, "error");
 		});
 	};
+	const handleProjectToggle = (key) => {
+		const next = toggleProjectCollapsed(tree, key);
+		setTree(next);
+		writeTreeState(next, treeStorage());
+	};
 	const handleOpen = (agentId) => {
 		host.openSession(agentId);
 	};
@@ -1077,16 +1267,50 @@ function Sidebar({ plugin, host }) {
 		className: "pi-panel-empty",
 		children: "No active agents"
 	});
-	else body = frame.agents.map((agent) => {
-		const selected = selectedKeys.has(agent.agentId) || selectedKeys.has(String(agent.pid));
-		return /* @__PURE__ */ jsx(AgentCard, {
-			agent,
-			now,
-			collapsed: collapsedSet.has(agent.agentId),
-			selected,
-			onToggle: handleToggle,
-			onOpen: handleOpen
-		}, agent.agentId);
+	else body = groupAgentsByProject(frame.agents).map((group) => {
+		const groupCollapsed = isProjectCollapsed(tree, group.key);
+		return /* @__PURE__ */ jsxs("div", {
+			className: "pi-panel-project",
+			"data-project": group.key,
+			children: [/* @__PURE__ */ jsxs("button", {
+				type: "button",
+				className: "pi-panel-project-toggle",
+				"aria-expanded": !groupCollapsed,
+				title: group.path.length > 0 ? group.path : group.label,
+				onClick: () => handleProjectToggle(group.key),
+				children: [
+					/* @__PURE__ */ jsx("span", {
+						className: `pi-panel-chevron ${groupCollapsed ? "" : "open"}`,
+						children: "▸"
+					}),
+					/* @__PURE__ */ jsx("span", {
+						className: "pi-panel-project-name",
+						children: group.label
+					}),
+					/* @__PURE__ */ jsx("span", {
+						className: "pi-panel-project-count",
+						children: group.agents.length
+					}),
+					group.running > 0 && /* @__PURE__ */ jsxs("span", {
+						className: "pi-panel-sub-running",
+						children: [group.running, " running"]
+					})
+				]
+			}), !groupCollapsed && /* @__PURE__ */ jsx("div", {
+				className: "pi-panel-project-agents",
+				children: group.agents.map((agent) => {
+					const selected = selectedKeys.has(agent.agentId) || selectedKeys.has(String(agent.pid));
+					return /* @__PURE__ */ jsx(AgentCard, {
+						agent,
+						now,
+						collapsed: collapsedSet.has(agent.agentId),
+						selected,
+						onToggle: handleToggle,
+						onOpen: handleOpen
+					}, agent.agentId);
+				})
+			})]
+		}, group.key);
 	});
 	return /* @__PURE__ */ jsxs("div", {
 		className: "pi-panel-section",
