@@ -104,7 +104,10 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   only (later lines keep their configured placement, e.g. `orchestrate` stays
   on the cwd/branch line), semantic rows from `card.web` (cwd, branch, metric
   icons for tokens/cache/cost/elapsed/speed, context progress bar), and
-  click-to-open;
+  click-to-open. A chip from the first line whose module its render config marks
+  `lead` (`WebCardItem.lead`, set by `render.modules.<name>.lead` in pi-status)
+  is hoisted as a chip BEFORE the title, mirroring the terminal footer's order,
+  so a leading segment never becomes a row of its own;
 - lines are fitted against their actual rendered width: whole non-path items
   are hidden lowest-priority-first until the line fits, so chips never shrink
   or clip and lines never wrap/overflow; the cwd item alone stays flexible and

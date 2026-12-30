@@ -468,6 +468,16 @@ function itemIsBadge(item) {
 	if (item.source === "ext-status" && (item.extKey === "service-tier" || item.extKey === "orchestrate")) return true;
 	return false;
 }
+/**
+* A chip its render-config module marks `lead` reads BEFORE the title, the way
+* the terminal footer puts the leading segment ahead of the session name. It is
+* hoisted like a badge, but into `CardView.lead` instead of `CardView.badges`
+* (which render after the title). Which module is a lead chip is pi-status's
+* decision (`render.modules.<name>.lead`), not this view's.
+*/
+function itemIsLeadBadge(item) {
+	return item.lead === true;
+}
 function itemIsSkipped(item) {
 	if (item.source === "state" || item.source === "session.name") return true;
 	if (item.source === "ext-status" && item.extKey !== void 0 && SKIPPED_EXT_KEYS.has(item.extKey)) return true;
@@ -713,6 +723,7 @@ function renderBadge(item, key, placement = "header") {
 	}, key);
 }
 function cardView(agent) {
+	const lead = [];
 	const badges = [];
 	const lines = [];
 	let titleFromCard = "";
@@ -727,6 +738,10 @@ function cardView(agent) {
 				if (!item || typeof item !== "object") continue;
 				if (item.source === "session.name" && item.text.length > 0 && titleFromCard.length === 0) titleFromCard = item.text;
 				if (itemIsSkipped(item)) continue;
+				if (lineIndex === 0 && itemIsLeadBadge(item)) {
+					lead.push(item);
+					continue;
+				}
 				if (lineIndex === 0 && itemIsBadge(item)) {
 					badges.push(item);
 					continue;
@@ -749,6 +764,7 @@ function cardView(agent) {
 	}
 	return {
 		title: agent.title && agent.title.length > 0 ? agent.title : titleFromCard.length > 0 ? titleFromCard : `Session ${agent.agentId.slice(0, 8)}`,
+		lead,
 		badges,
 		lines
 	};
@@ -901,6 +917,10 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 					/* @__PURE__ */ jsx("span", {
 						className: "pi-panel-state-dot",
 						"aria-hidden": "true"
+					}),
+					view.lead.length > 0 && /* @__PURE__ */ jsx("span", {
+						className: "pi-panel-badges",
+						children: view.lead.map((item, index) => renderBadge(item, `lead-${index}`, "header"))
 					}),
 					/* @__PURE__ */ jsx("span", {
 						className: "pi-panel-agent-title",

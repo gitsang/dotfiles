@@ -25,6 +25,7 @@ interface WebCardItem {
 	group: number;
 	priority: number;
 	extKey?: string;
+	lead?: boolean;
 	estimated?: boolean;
 	bar?: WebCardBar;
 	truncate?: "start" | "end";
@@ -604,6 +605,17 @@ function itemIsBadge(item: WebCardItem): boolean {
 	return false;
 }
 
+/**
+ * A chip its render-config module marks `lead` reads BEFORE the title, the way
+ * the terminal footer puts the leading segment ahead of the session name. It is
+ * hoisted like a badge, but into `CardView.lead` instead of `CardView.badges`
+ * (which render after the title). Which module is a lead chip is pi-status's
+ * decision (`render.modules.<name>.lead`), not this view's.
+ */
+function itemIsLeadBadge(item: WebCardItem): boolean {
+	return item.lead === true;
+}
+
 function itemIsSkipped(item: WebCardItem): boolean {
 	if (item.source === "state" || item.source === "session.name") return true;
 	if (item.source === "ext-status" && item.extKey !== undefined && SKIPPED_EXT_KEYS.has(item.extKey)) return true;
@@ -838,11 +850,14 @@ function renderBadge(item: WebCardItem, key: string, placement: "header" | "item
 
 interface CardView {
 	title: string;
+	/** header chips rendered before the title (the render config's `lead` modules) */
+	lead: WebCardItem[];
 	badges: WebCardItem[];
 	lines: WebCardLine[];
 }
 
 function cardView(agent: WebAgent): CardView {
+	const lead: WebCardItem[] = [];
 	const badges: WebCardItem[] = [];
 	const lines: WebCardLine[] = [];
 	let titleFromCard = "";
@@ -863,6 +878,13 @@ function cardView(agent: WebAgent): CardView {
 					// The configured badges stay in the header only when they come
 					// from the first line; later lines keep their own layout (e.g.
 					// `swarm` stays on the cwd/branch line where the config put it).
+					// A `lead` chip is part of the first row too: without this it
+					// would be the only survivor of line 0 (state/title/ext-status
+					// are dropped or hoisted above) and show up as a row of its own.
+					if (lineIndex === 0 && itemIsLeadBadge(item)) {
+						lead.push(item);
+						continue;
+					}
 					if (lineIndex === 0 && itemIsBadge(item)) {
 						badges.push(item);
 						continue;
@@ -889,7 +911,7 @@ function cardView(agent: WebAgent): CardView {
 		: titleFromCard.length > 0
 			? titleFromCard
 			: `Session ${agent.agentId.slice(0, 8)}`;
-	return { title, badges, lines };
+	return { title, lead, badges, lines };
 }
 
 const LINE_ITEM_SELECTOR = "[data-fit-item]";
@@ -1066,6 +1088,11 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 		>
 			<div className="pi-panel-card-head" ref={headRef}>
 				<span className="pi-panel-state-dot" aria-hidden="true" />
+				{view.lead.length > 0 && (
+					<span className="pi-panel-badges">
+						{view.lead.map((item, index) => renderBadge(item, `lead-${index}`, "header"))}
+					</span>
+				)}
 				<span className="pi-panel-agent-title">{view.title}</span>
 				{view.badges.length > 0 && (
 					<span className="pi-panel-badges">
