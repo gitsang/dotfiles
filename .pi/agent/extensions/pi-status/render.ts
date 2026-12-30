@@ -15,9 +15,11 @@
  * prefill, decode, tps, tps.avg, task.elapsed, task.elapsedTotal, task.breakdown, thinking,
  * branch, title, ext-status, state, focus, literal). `state` is the built-in
  * pi-status per-process state (setRenderState); `ext-status` reads the statuses
- * extensions publish with `setExternalStatus(key, text)`; `footer.branch` reads the
- * git branch straight from the repo's HEAD (cached, watched for changes). No
- * FooterDataProvider is involved.
+ * extensions publish with `setExternalStatus(key, text)` — an extension can also
+ * register the glyph / color / priority of its own key with
+ * `registerExtStatusSource`, so its segment needs nothing but `source` + `key` in
+ * the render config; `footer.branch` reads the git branch straight from the repo's
+ * HEAD (cached, watched for changes). No FooterDataProvider is involved.
  *
  * Timing/task state lives here as module state. Lifecycle hooks (mirroring the
  * old pi-statusline pi.on handlers 1:1):
@@ -100,7 +102,7 @@ const c = (rgb: string, s: string): string => (s === "" ? "" : `\x1b[38;2;${forc
 // kernel state therefore lives in one process-global slot.
 const KERNEL_KEY = Symbol.for("pi-status.render.kernel.v1");
 /** Bump when KernelState gains fields so a `/reload`ed newer module backfills them. */
-const KERNEL_VERSION = 2;
+const KERNEL_VERSION = 3;
 
 interface KernelState {
 	/** Shape version of the process-global kernel; see kernel(). */
@@ -131,6 +133,8 @@ interface KernelState {
 	renderListeners: Set<() => void>;
 	// extension statuses published through setExternalStatus (ext-status modules)
 	externalStatuses: Map<string, string>;
+	// presentation defaults external extensions registered for their own keys
+	extStatusSources: Map<string, ExtStatusSource>;
 	// git branch cache + watchers, keyed by the cwd the caller asked about
 	branchCache: Map<string, { branch: string | null; at: number; dir: string | null }>;
 	branchWatchers: Map<string, FSWatcher>;
@@ -160,6 +164,7 @@ function createKernelState(): KernelState {
 		renderClock: () => Date.now(),
 		renderListeners: new Set(),
 		externalStatuses: new Map(),
+		extStatusSources: new Map(),
 		branchCache: new Map(),
 		branchWatchers: new Map(),
 	};
@@ -481,6 +486,7 @@ function renderModuleWeb(
 		const color = moduleColor(mc, sc, raw);
 		const item: WebCardItem = { ...base, text, color };
 		if (mc.source === "ext-status") item.extKey = mc.key ?? "";
+		if (mc.lead === true) item.lead = true;
 		if (sc.ctxEstimated && ESTIMATED_CTX_SOURCES.has(mc.source)) item.estimated = true;
 		if (mc.truncate === "start" || mc.truncate === "end") item.truncate = mc.truncate;
 		// Deliberately no raw `value`: daemon-side dedupe (sameCard) compares
@@ -502,7 +508,7 @@ export function renderWebCard(
 	ctx: ExtensionContext,
 	opts?: RenderOptions,
 ): WebCard {
-	const cfg = loadRenderConfig(ctx);
+	const cfg = withRegisteredSources(loadRenderConfig(ctx));
 	const lines = opts?.lines ?? cfg.lines;
 	const resolved: RenderFocus = opts?.focus
 		?? (!cfg.focus.enabled || kernel().renderFocused ? "focused" : "unfocused");
@@ -800,6 +806,81 @@ export function clearExternalStatuses(): void {
 	notifyRenderInvalidation();
 }
 
+/**
+ * Presentation an extension can register for its own ext-status key: how its
+ * segment looks when the render config's module for that key only names
+ * `source: "ext-status"` + `key`. Whatever the module config spells out itself
+ * wins over the registration, so a user can still restyle any key locally.
+ */
+export interface ExtStatusSource {
+	/** Nerd Font glyph rendered before the value (never part of a web card) */
+	glyph?: string;
+	/** palette name / `"R;G;B"` / map / thresholds (default: the module's color) */
+	color?: ColorSpec;
+	/** drop priority when the line overflows (default: the module's priority) */
+	priority?: number;
+}
+
+/**
+ * ext-status key of the generic "lead" slot: the module pi-status's shipped
+ * `config.json` puts right before the title on line 0 and marks `lead: true`, so
+ * web cards hoist it into the card header. An extension that owns the leading
+ * identity of a session publishes its display text under this key and registers
+ * the segment's presentation with `registerExtStatusSource`. Nothing is
+ * published under it -> the slot renders nothing at all (no empty cell, no
+ * spacer).
+ */
+export const LEAD_STATUS_KEY = "ext-lead";
+
+/** Register the presentation the publisher of `key` asked for (merged into `ext-status` modules). */
+export function registerExtStatusSource(key: string, source: ExtStatusSource): void {
+	if (typeof key !== "string" || key.length === 0) return;
+	const next: ExtStatusSource = {};
+	if (typeof source?.glyph === "string" && source.glyph !== "") next.glyph = source.glyph;
+	if (source?.color !== undefined) next.color = source.color;
+	if (typeof source?.priority === "number" && Number.isFinite(source.priority)) next.priority = source.priority;
+	kernel().extStatusSources.set(key, next);
+	notifyRenderInvalidation();
+}
+
+/** Registered presentations, keyed by ext-status key. */
+export function getExtStatusSources(): Map<string, ExtStatusSource> {
+	return kernel().extStatusSources;
+}
+
+/** Forget every registered presentation (tests / teardown). */
+export function clearExtStatusSources(): void {
+	const k = kernel();
+	if (k.extStatusSources.size === 0) return;
+	k.extStatusSources.clear();
+	notifyRenderInvalidation();
+}
+
+// Effective modules: a registered ext-status source supplies the glyph / color /
+// priority its publisher asked for unless the render config's module sets that
+// field itself. Never mutates the cached config (a fresh object only when a
+// module actually changes).
+function withRegisteredSources(cfg: RenderConfig): RenderConfig {
+	const sources = getExtStatusSources();
+	if (sources.size === 0) return cfg;
+	let patched = false;
+	const modules: Record<string, ModuleConfig> = {};
+	for (const [name, mc] of Object.entries(cfg.modules)) {
+		const reg = mc.source === "ext-status" ? sources.get(mc.key ?? "") : undefined;
+		if (reg === undefined) {
+			modules[name] = mc;
+			continue;
+		}
+		const merged: ModuleConfig = { ...mc };
+		if (merged.glyph === undefined && reg.glyph !== undefined) merged.glyph = reg.glyph;
+		if (merged.color === undefined && reg.color !== undefined) merged.color = reg.color;
+		if (merged.priority === undefined && reg.priority !== undefined) merged.priority = reg.priority;
+		if (merged.glyph !== mc.glyph || merged.color !== mc.color || merged.priority !== mc.priority) patched = true;
+		modules[name] = merged;
+	}
+	return patched ? { ...cfg, modules } : cfg;
+}
+
 // ─── git branch (footer.branch source) ───────────────────────────────────────
 // pi used to hand the branch over inside its FooterDataProvider; we read it
 // ourselves instead: walk up to the git dir, parse HEAD, cache for a second and
@@ -1069,7 +1150,7 @@ export function renderLines(
 ): string[] {
 	const prevForceColor = forceColor;
 	try {
-		const cfg = loadRenderConfig(ctx);
+		const cfg = withRegisteredSources(loadRenderConfig(ctx));
 		const lines = opts?.lines ?? cfg.lines;
 		const resolved: RenderFocus = opts?.focus
 			?? (!cfg.focus.enabled || kernel().renderFocused ? "focused" : "unfocused");

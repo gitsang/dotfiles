@@ -53,6 +53,8 @@ export interface ModuleConfig {
 	group?: number;
 	priority?: number;   // drop priority when the line overflows (lower drops first; <90 can be dropped)
 	truncate?: "start" | "end";  // which side to ellipsis when truncated (default "end")
+	/** web cards: hoist this module's chip into the card header, before the title */
+	lead?: boolean;
 }
 
 export interface LineConfig {

@@ -33,6 +33,8 @@ export interface WebCardItem {
 	priority: number;
 	/** ext-status key for `source === "ext-status"` modules */
 	extKey?: string;
+	/** the module config marks this item `lead`: web cards hoist it before the title */
+	lead?: boolean;
 	estimated?: boolean;
 	/** structured progress bar for `source === "ctx.bar"` */
 	bar?: WebCardBar;
@@ -77,6 +79,7 @@ function isItem(value: unknown): value is WebCardItem {
 	if (typeof value.color !== "string") return false;
 	if (!isFiniteNumber(value.group) || !isFiniteNumber(value.priority)) return false;
 	if (value.extKey !== undefined && typeof value.extKey !== "string") return false;
+	if (value.lead !== undefined && typeof value.lead !== "boolean") return false;
 	if (value.estimated !== undefined && typeof value.estimated !== "boolean") return false;
 	if (value.bar !== undefined && !isBar(value.bar)) return false;
 	if (value.truncate !== undefined && value.truncate !== "start" && value.truncate !== "end") return false;

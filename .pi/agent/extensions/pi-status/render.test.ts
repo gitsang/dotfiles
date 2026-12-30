@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import type { ModuleConfig } from "./config-render.ts";
 import type { RenderOptions, RenderState } from "./render.ts";
@@ -236,6 +237,7 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 	mod.setRenderFocus(true);
 	mod.resetRenderConfigCache();
 	mod.clearExternalStatuses();
+	mod.clearExtStatusSources();
 	mod.resetGitBranchCache();
 	t.after(() => {
 		mod.setRenderFocus(true);
@@ -243,7 +245,8 @@ function createHarness(t: { after(fn: () => void): void }): Harness {
 		mod.resetTiming();
 		mod.setRenderClock(undefined);
 		mod.resetRenderConfigCache();
-		knobs.messages = [];
+		mod.clearExtStatusSources();
+			knobs.messages = [];
 		knobs.estimate = 0;
 		knobs.throwEstimate = false;
 		rmSync(root, { recursive: true, force: true });
@@ -1868,4 +1871,157 @@ test("renderWebCard omits clock-derived raw values so unchanged frames dedupe", 
 	assert.equal(first.lines[0]?.full?.[0]?.text, "0s");
 	assert.deepEqual(first, second);
 	assert.equal(JSON.stringify(first), JSON.stringify(second));
+});
+
+// ─── P. ext-status sources: registration + the generic lead slot ─────────────
+const EXTENSION_CONFIG = join(dirname(fileURLToPath(import.meta.url)), "config.json");
+
+// The Nerd Font `nf-md-robot` glyph (U+F06A9) stands in for an arbitrary
+// extension icon: one grapheme, one terminal cell (a Private Use codepoint,
+// East Asian Width = Ambiguous, which `visibleWidth` counts as 1 like every
+// other glyph in the shipped config). `"\u{F06A9}".length === 2` (surrogate
+// pair), so a code-unit count would over-measure it; `[...s]` does not.
+const TEST_GLYPH = "\u{F06A9}";
+const TEST_SEG = `${TEST_GLYPH} alpha`;
+
+test("ext-status: a registered source supplies glyph, color and priority to its module", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	h.writeRender("agent", {
+		lines: [{ left: ["lead", "title"], sepLeft: " " }],
+		// the module names nothing but the source and the key: the publisher owns
+		// the presentation
+		modules: {
+			lead: { source: "ext-status", key: "ext-lead" },
+			title: { source: "session.name", color: "yellow", priority: 30 },
+		},
+	});
+	mod.registerExtStatusSource("ext-lead", { glyph: TEST_GLYPH, color: "orange", priority: 105 });
+	assert.deepEqual(mod.getExtStatusSources().get("ext-lead"), {
+		glyph: TEST_GLYPH,
+		color: "orange",
+		priority: 105,
+	});
+	// unpublished: nothing at all — no text, no spacer, byte-identical to a line
+	// without the module
+	const ctx = makeCtx(h, { sessionName: "sess" });
+	assert.equal(render(ctx, 40)[0], render(ctx, 40, { lines: [{ left: ["title"], sepLeft: " " }] })[0]);
+	assert.equal(stripAnsi(render(ctx, 40)[0]!).trimEnd(), "sess");
+
+	// published: `<glyph> <value>` in the registered color
+	mod.setExternalStatus("ext-lead", "alpha");
+	const colored = render(ctx, 40)[0]!.trimEnd();
+	assert.equal(colored, `${fg(RGB.orange, TEST_GLYPH)} ${fg(RGB.orange, "alpha")} ${fg(RGB.yellow, "sess")}`);
+	assert.equal(stripAnsi(colored).trimEnd(), `${TEST_SEG} sess`);
+	// one grapheme / one cell for the glyph, 7 for the segment: the clipping
+	// engine measures the astral codepoint as a single column
+	assert.equal([...TEST_GLYPH].length, 1);
+	assert.equal(TEST_GLYPH.length, 2, "astral codepoint is a surrogate pair");
+	assert.equal(visibleWidth(TEST_GLYPH), 1);
+	assert.equal(visibleWidth(TEST_SEG), 7);
+	const clipped = stripAnsi(render(ctx, 6)[0]!).trimEnd();
+	assert.equal(clipped, `${TEST_GLYPH} alp…`);
+	assert.equal(visibleWidth(clipped), 6);
+
+	// clearing the status drops the segment again (no empty slot left behind)
+	mod.setExternalStatus("ext-lead", undefined);
+	assert.equal(stripAnsi(render(ctx, 40)[0]!).trimEnd(), "sess");
+});
+
+test("ext-status: a registered priority keeps the segment when the line overflows", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	const write = (titlePriority: number) => {
+		h.writeRender("agent", {
+			lines: [{ left: ["lead", "title"], sepLeft: " " }],
+			// the module omits priority: the registration decides how it drops
+			modules: {
+				lead: { source: "ext-status", key: "ext-lead" },
+				title: { source: "session.name", color: "yellow", priority: titlePriority },
+			},
+		});
+	};
+	mod.setExternalStatus("ext-lead", "alpha");
+	const ctx = makeCtx(h, { sessionName: "a long session title" });
+	// 105 (>= 90, never dropped) beats the title: at 12 columns the title goes
+	// and the segment stays, glyph included
+	write(30);
+	mod.registerExtStatusSource("ext-lead", { glyph: TEST_GLYPH, color: "orange", priority: 105 });
+	assert.equal(stripAnsi(render(ctx, 12)[0]!).trimEnd(), TEST_SEG);
+	// a droppable registered priority (40) loses to a 105 title: the segment is
+	// the one dropped, so the line is exactly what it is without the status
+	const withStatus = stripAnsi(render(ctx, 12)[0]!).trimEnd();
+	write(105);
+	mod.registerExtStatusSource("ext-lead", { glyph: TEST_GLYPH, color: "orange", priority: 40 });
+	const dropped = stripAnsi(render(ctx, 12)[0]!).trimEnd();
+	mod.setExternalStatus("ext-lead", undefined);
+	assert.equal(dropped, stripAnsi(render(ctx, 12)[0]!).trimEnd());
+	assert.ok(withStatus !== dropped, `${withStatus} vs ${dropped}`);
+});
+
+test("ext-status: the module config wins over the registration", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	h.writeRender("agent", {
+		lines: [{ full: ["lead"] }],
+		modules: {
+			lead: { source: "ext-status", key: "ext-lead", glyph: "*", color: "cyan", priority: 10 },
+		},
+	});
+	mod.registerExtStatusSource("ext-lead", { glyph: TEST_GLYPH, color: "orange", priority: 105 });
+	mod.setExternalStatus("ext-lead", "alpha");
+	assert.equal(render(makeCtx(h, {}), 40)[0]!, `${fg(RGB.cyan, "*")} ${fg(RGB.cyan, "alpha")}`);
+});
+
+test("shipped config.json puts a generic ext-status slot before the title on line 0", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	const savedExtConfig = process.env.PI_STATUS_TEST_EXT_CONFIG;
+	t.after(() => {
+		if (savedExtConfig === undefined) delete process.env.PI_STATUS_TEST_EXT_CONFIG;
+		else process.env.PI_STATUS_TEST_EXT_CONFIG = savedExtConfig;
+	});
+	// the shipped config, not the stub the harness points at
+	process.env.PI_STATUS_TEST_EXT_CONFIG = EXTENSION_CONFIG;
+	mod.resetRenderConfigCache();
+
+	const shipped = getConfigModule().loadRenderConfig(makeCtx(h, {}) as never);
+	const left = shipped.lines[0]!.left ?? [];
+	assert.ok(left.includes("extLead"), `line 0 left: ${JSON.stringify(left)}`);
+	assert.ok(left.indexOf("extLead") < left.indexOf("title"), `line 0 left: ${JSON.stringify(left)}`);
+	const lead = shipped.modules.extLead;
+	assert.equal(lead?.source, "ext-status");
+	assert.equal(lead?.key, mod.LEAD_STATUS_KEY);
+	assert.equal(lead?.lead, true, "the slot is marked lead for web cards");
+	// the slot carries no presentation of its own: whatever an extension
+	// registers for the key is what shows up
+	assert.equal(lead?.glyph, undefined);
+	assert.equal(lead?.color, undefined);
+	assert.equal(lead?.priority, undefined);
+
+	mod.registerExtStatusSource(mod.LEAD_STATUS_KEY, { glyph: TEST_GLYPH, color: "orange", priority: 105 });
+	const ctx = makeCtx(h, { sessionName: "sess" });
+	// nothing published -> line 0 shows the title and no trace of the slot
+	const plainLine0 = stripAnsi(render(ctx, 80)[0]!);
+	assert.ok(!plainLine0.includes(TEST_GLYPH), plainLine0);
+	assert.ok(plainLine0.includes("sess"), plainLine0);
+	mod.setExternalStatus(mod.LEAD_STATUS_KEY, "alpha");
+	const line0 = stripAnsi(render(ctx, 80)[0]!);
+	assert.ok(line0.includes(TEST_SEG), line0);
+	assert.ok(line0.indexOf(TEST_SEG) < line0.indexOf("sess"), line0);
+	// the glyph comes from the registration, not from the module config
+	assert.ok(!plainLine0.includes("alpha"), plainLine0);
+
+	// web card: the same segment, no Nerd Font glyph, flagged as the lead chip;
+	// and it disappears entirely when nothing is published
+	const card = mod.renderWebCard(ctx as never);
+	const item = card.lines[0]?.left?.find((entry) => entry.key === "extLead");
+	assert.equal(item?.text, "alpha");
+	assert.equal(item?.source, "ext-status");
+	assert.equal(item?.extKey, mod.LEAD_STATUS_KEY);
+	assert.equal(item?.lead, true);
+	assert.equal(mod.isWebCard(card), true, "the lead flag validates as part of the card model");
+	assert.ok(!JSON.stringify(card).includes(TEST_GLYPH));
+	const repoCard = (mod.setExternalStatus(mod.LEAD_STATUS_KEY, undefined), mod.renderWebCard(ctx as never));
+	assert.ok(!repoCard.lines.some((l) => (l.left ?? []).some((entry) => entry.key === "extLead")));
 });

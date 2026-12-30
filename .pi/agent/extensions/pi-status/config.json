@@ -15,6 +15,7 @@
         "left": [
           "piState",
           "autoTitle",
+          "extLead",
           "title"
         ],
         "sepLeft": " ",
@@ -92,6 +93,11 @@
         "key": "pi-title",
         "color": "yellow",
         "priority": 110
+      },
+      "extLead": {
+        "source": "ext-status",
+        "key": "ext-lead",
+        "lead": true
       },
       "title": {
         "source": "session.name",

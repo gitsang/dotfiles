@@ -43,7 +43,16 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 `FooterDataLike` 为 `{ getGitBranch?(): string | null; getExtensionStatuses?(): Map<string, string> | undefined }` —— 即界面拿到的 footer data 对象；传 `undefined` 也可以，只是 `footer.branch` / `ext-status` 为空。
 
-导出的类型：`ColorSpec`、`FocusConfig`、`LineConfig`、`ModuleConfig`、`RawRenderConfig`、`RenderConfig`（自 `config-render.ts` 再导出）、`RenderOptions`、`RenderState`、`RenderFocus`、`FooterDataLike`、`TaskTiming`；另外再导出加载器的 `loadRenderConfig`、`resetRenderConfigCache` 以及常量 `MAX_PLAUSIBLE_TPS`。
+导出的类型：`ColorSpec`、`FocusConfig`、`LineConfig`、`ModuleConfig`、`RawRenderConfig`、`RenderConfig`（自 `config-render.ts` 再导出）、`RenderOptions`、`RenderState`、`RenderFocus`、`FooterDataLike`、`TaskTiming`、`ExtStatusSource`；另外再导出加载器的 `loadRenderConfig`、`resetRenderConfigCache` 以及常量 `MAX_PLAUSIBLE_TPS`、`LEAD_STATUS_KEY`。
+
+### 扩展状态（ext-status）
+
+外部扩展的"往行里放东西"只有一个钩子：
+
+- `setExternalStatus(key, text | undefined)` 发布一个状态（`undefined` / `""` 清除），`getExternalStatuses()` 返回实时 `Map`，`clearExternalStatuses()` 全部清掉；`ext-status` 模块按 `key` 读它。
+- `registerExtStatusSource(key, { glyph?, color?, priority? })` 让发布这个 key 的扩展登记自己这段的展示形式，于是渲染配置里只需要写 `source: "ext-status"` + `key`；`getExtStatusSources()` 返回已登记的展示，`clearExtStatusSources()` 清空（测试/卸载）。**只在模块配置没写该字段时才用登记值** —— 模块里显式写了的一律以配置为准（用户可自行改样式）。
+
+`LEAD_STATUS_KEY = "ext-lead"` 是通用**引导位（lead slot）**的 ext-status key：随扩展发布的 `config.json` 在首行 `title` 之前放了一个 `extLead` 模块（`source: "ext-status"`、`key: "ext-lead"`、`lead: true`），自己不写 glyph/color/priority；web 卡片按 `lead` 标记把它提到标题之前（`WebCardItem.lead`）。掌握会话"身份"的扩展登记这个 key 的展示形式并把显示文本发布到它上面：没发布时该位什么都不渲染（无文本、无分隔符），没人登记时也仍会渲染裸文本。内核不知道是谁在用这个位。
 
 ### 共享内核状态
 
@@ -101,7 +110,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 行字段（全部可选）：`left`、`right`、`full`（模块名数组）、`sep`（同组项之间的分隔，默认 `" "`）、`sepLeft` / `sepRight`（左右侧各自的覆盖）、`groupSep`（不同 `group` 之间的分隔，默认 `" │ "`）。
 
-模块字段：`source`、`key`（`ext-status` 的键）、`text`（`literal` 的文本）、`glyph`、`format`、`valueMap`、`color`、`estimateColor`、`prefix`、`suffix`、`breakdown`、`breakdownColor`、`cells`（`ctx.bar` 格数）、`nullText`、`estimateMarker`、`group`、`priority`、`truncate`（`"start"` | `"end"`）。
+模块字段：`source`、`key`（`ext-status` 的键）、`text`（`literal` 的文本）、`glyph`、`format`、`valueMap`、`color`、`estimateColor`、`prefix`、`suffix`、`breakdown`、`breakdownColor`、`cells`（`ctx.bar` 格数）、`nullText`、`estimateMarker`、`group`、`priority`、`truncate`（`"start"` | `"end"`）、`lead`（web 卡片：把该模块的 chip 提到标题之前）。
 
 `valueMap` 把数据源的原始值映射成显示文本。值可以是**字符串**（固定），也可以是**字符串数组**（动画）：显示帧为 `entry[Math.floor(now / VALUE_MAP_FRAME_MS) % entry.length]`，其中 `now = renderClock()`、`VALUE_MAP_FRAME_MS = 100`，因此每次渲染结果是确定的，只要调用方在更晚的时钟重绘就会推进一帧。空数组渲染为空（该项被丢弃）；时钟非有限值时取第 0 帧。`color.map` / thresholds 仍然按原始值匹配，而不是按动画帧。只要有渲染出来的模块确实选中了数组项，`renderLines` 就会启动 100 毫秒的帧计时器，通知 `subscribeRenderInvalidation` 的订阅者（footer shell 与卡片发布者据此重绘）；当某次渲染不再用到数组项时计时器停止。辅助导出：`valueMapDisplay(entry, now)`、`isValueMapAnimationActive()`，以及来自无宿主依赖的 `pi-state-frames.ts`（帧时钟放在这里，供没有 pi 宿主模块加载器的消费者使用）的 `piStateAnimationFrames()` —— 它从 global + extension 两层配置解析 `piState` 模块 `gen` 的 valueMap 帧。示例 —— 会动的 `piState`：
 
@@ -113,7 +122,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
     "done": " " } }
 ```
 
-数据源：`session.cwd`、`session.name`、`footer.branch`、`model.id`、`thinking`、`usage.input`、`usage.output`、`usage.cacheRead`、`usage.cacheWrite`、`usage.ch`、`usage.cost`、`ctx.percent`、`ctx.tokens`、`ctx.window`、`ctx.nums`、`ctx.bar`、`ttft`、`ttft.avg`、`prefill`、`decode`、`tps`、`tps.avg`、`task.elapsed`、`task.elapsedTotal`、`task.breakdown`、`ext-status`（用 `key` 取值）、`state`、`literal`（取 `text`）、`focus`。未知数据源、不存在的模块名、以及没有 `nullText` 的 null 值都会让该项从行中消失。
+数据源：`session.cwd`、`session.name`、`footer.branch`、`model.id`、`thinking`、`usage.input`、`usage.output`、`usage.cacheRead`、`usage.cacheWrite`、`usage.ch`、`usage.cost`、`ctx.percent`、`ctx.tokens`、`ctx.window`、`ctx.nums`、`ctx.bar`、`ttft`、`ttft.avg`、`prefill`、`decode`、`tps`、`tps.avg`、`task.elapsed`、`task.elapsedTotal`、`task.breakdown`、`ext-status`（用 `key` 取值）、`state`、`literal`（取 `text`）、`focus`。`ext-status` 就是外部扩展的接入口（`setExternalStatus`）：会话级的身份段也走这里 —— 随扩展发布的 `config.json` 在首行 `title` 之前有一个 `extLead` 模块（`source: "ext-status"`、`key: "ext-lead"`、`lead: true`），自己不写 glyph/color/priority，这些全由登记 `ext-lead` 的扩展通过 `registerExtStatusSource` 提供；该 key 下没有发布值时什么都不显示。未知数据源、不存在的模块名、以及没有 `nullText` 的 null 值都会让该项从行中消失。
 
 格式化：`tok`、`pct`、`sec0`、`sec1`、`hms`、`tps1`、`dollars3`、`int`、`raw`（默认）。
 
@@ -138,7 +147,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 ]
 ```
 
-默认模块名：`cwd`、`title`、`branch`、`model`、`thinking`、`stier`（来自 `ext-status` 的 service tier）、`tokIn`、`tokOut`、`cacheR`、`cacheW`、`cacheHit`、`cost`、`elapsed`、`ctxLabel`、`ctxBar`、`ctxPct`、`ctxNums`、`ttft`、`ttftAvg`、`tps`、`tpsAvg`。内置没有 `state` 或 `focus` 模块 —— 需要放进行里就在 `render.modules` 中自行添加。
+默认模块名：`cwd`、`title`、`branch`、`model`、`thinking`、`stier`（来自 `ext-status` 的 service tier）、`tokIn`、`tokOut`、`cacheR`、`cacheW`、`cacheHit`、`cost`、`elapsed`、`ctxLabel`、`ctxBar`、`ctxPct`、`ctxNums`、`ttft`、`ttftAvg`、`tps`、`tpsAvg`。内置没有 `state`、`focus` 或 `extLead` 模块 —— 需要放进行里就在 `render.modules` 中自行添加。随扩展发布的 `config.json` 会整体替换行列表（首行是 `piState autoTitle extLead title`）并定义它用到的模块，包括上面说的 `extLead` 引导位。
 
 缓存：`loadRenderConfig(ctx)` 以各层路径加上文件的 `mtimeMs:size` 签名作为缓存键，文件未改动时返回同一个 `RenderConfig` 引用。如果编辑后文件字节数不变且落在同一个 mtime 刻度内，需要调用 `resetRenderConfigCache()`（两个界面壳的 reload 命令都会这么做）。
 

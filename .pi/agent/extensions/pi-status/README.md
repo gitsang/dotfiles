@@ -43,8 +43,8 @@ import { renderLines, renderWebCard, resetRenderConfigCache } from "../pi-status
 
 `renderWebCard(ctx, opts?) -> WebCard`
 
-- Structured, ANSI-free counterpart of `renderLines()` for browser surfaces: resolves the same render config and sources, but returns `{ version: 1, lines: [{ left?, right?, full? }] }` where each item is `{ key, source, text, color, group, priority, extKey?, estimated?, bar?, truncate? }`.
-- Drops Nerd Font glyphs and layout padding; `ctx.bar` carries `bar: { percent, cells, estimated? }` for a native progress bar, and `ext-status` items expose `extKey`.
+- Structured, ANSI-free counterpart of `renderLines()` for browser surfaces: resolves the same render config and sources, but returns `{ version: 1, lines: [{ left?, right?, full? }] }` where each item is `{ key, source, text, color, group, priority, extKey?, lead?, estimated?, bar?, truncate? }`.
+- Drops Nerd Font glyphs and layout padding; `ctx.bar` carries `bar: { percent, cells, estimated? }` for a native progress bar, `ext-status` items expose `extKey`, and items from a module marked `lead` carry `lead: true` (a browser surface hoists those into the card header, before the title).
 - pi-panel publishes this model alongside the terminal lines in the status store (`card.web`), so web plugins render native DOM without parsing ANSI or depending on terminal fonts.
 
 `FooterDataLike` is `{ getGitBranch?(): string | null; getExtensionStatuses?(): Map<string, string> | undefined }` — the footer data object the surface receives; `undefined` is fine and simply leaves `footer.branch` / `ext-status` empty.
@@ -56,9 +56,12 @@ Deprecated: the kernel no longer reads it. `footer.branch` and `ext-status` now 
 Surfaces no longer borrow pi's `FooterDataProvider` (only the extension that calls `ctx.ui.setFooter()` ever gets one). Two things live in the render kernel instead:
 
 - **Extension statuses** — `setExternalStatus(key, text | undefined)` publishes a status, `getExternalStatuses()` returns the live `Map`, `clearExternalStatuses()` drops them all. Extensions that used to call `ctx.ui.setStatus(key, text)` (`pi-orchestrate`, `pi-service-tier`, `pi-title`, `pi-metrics`) call `setExternalStatus` instead; `ext-status` modules read this map, so every surface (footer shell, sidebar card) sees the same values from one write.
+- **Status presentations** — `registerExtStatusSource(key, { glyph?, color?, priority? })` lets the extension that publishes a key register how its segment looks, so the render config only has to name `source: "ext-status"` + `key` for it. `getExtStatusSources()` returns the registered presentations, `clearExtStatusSources()` forgets them (tests / teardown). A registered field is used only where the render config's module leaves it unset — anything the module spells out itself (a user restyling the segment, say) wins.
+
+`LEAD_STATUS_KEY = "ext-lead"` is the ext-status key of the generic **lead slot**: the module the shipped `config.json` puts right before `title` on line 0 and marks `lead: true`, which is also what a web card hoists into the card header before the title (`WebCardItem.lead`). An extension that owns the leading identity of a session registers that key's presentation and publishes its display text under it; while nothing is published the slot renders nothing at all (no text, no spacer), and while nothing is registered the module still renders the bare text. Any other extension can publish or restyle the slot — the kernel knows nothing about who does.
 - **Git branch** — `readGitBranch(cwd)` walks up to the git dir, parses `HEAD` (`ref: refs/heads/<name>`, else the short sha for a detached HEAD), caches per cwd for 1 s, and watches the git dir so an external `git switch` fires `notifyRenderInvalidation()`. `resetGitBranchCache()` forgets the cache (tests / cwd changes). `footer.branch` reads it.
 
-Both are stored in the same `globalThis` kernel slot as the render state ("Shared kernel state" below), so any extension that imports `render.ts` shares them.
+Both are stored in the same `globalThis` kernel slot as the render state ("Shared kernel state" below), so any extension that imports `render.ts` shares them — including the registered status presentations.
 
 ### Who feeds the kernel (the pi-status extension itself)
 
@@ -127,7 +130,7 @@ A missing/unreadable file, malformed JSON, a non-object file or a non-object `re
 
 Line fields (all optional): `left`, `right`, `full` (module-name arrays), `sep` (item spacer, default `" "`), `sepLeft` / `sepRight` (per-side overrides), `groupSep` (spacer between different `group` values, default `" │ "`).
 
-Module fields: `source`, `key` (`ext-status` key), `text` (`literal` text), `glyph`, `format`, `valueMap`, `color`, `estimateColor`, `prefix`, `suffix`, `breakdown`, `breakdownColor`, `cells` (`ctx.bar` width), `nullText`, `estimateMarker`, `group`, `priority`, `truncate` (`"start"` | `"end"`).
+Module fields: `source`, `key` (`ext-status` key), `text` (`literal` text), `glyph`, `format`, `valueMap`, `color`, `estimateColor`, `prefix`, `suffix`, `breakdown`, `breakdownColor`, `cells` (`ctx.bar` width), `nullText`, `estimateMarker`, `group`, `priority`, `truncate` (`"start"` | `"end"`), `lead` (web cards: hoist this module's chip before the title).
 
 `valueMap` maps a raw source value to its display text. A value may be a **string** (fixed) or an **array of strings** — an animation: the displayed frame is `entry[Math.floor(now / VALUE_MAP_FRAME_MS) % entry.length]` with `now = renderClock()` and `VALUE_MAP_FRAME_MS = 100`, so it is deterministic per render and advances whenever the caller re-renders at a later clock. An empty array renders empty (item dropped); a non-finite clock uses frame 0. `color.map` / thresholds still key on the raw value, not on the frame. While an array entry is actually selected by a rendered module, `renderLines` runs a 100 ms frame ticker that calls the `subscribeRenderInvalidation` listeners (so the footer shell and the card publisher repaint); the ticker stops on the first render that no longer uses one. Helper exports: `valueMapDisplay(entry, now)`, `isValueMapAnimationActive()`, and — from the host-free `pi-state-frames.ts` that holds the frame clock so consumers without the pi host module loader can use it — `piStateAnimationFrames()`, which resolves the `piState` module's `gen` valueMap frames from the global + extension config layers. Example — an animated `piState`:
 
@@ -139,7 +142,7 @@ Module fields: `source`, `key` (`ext-status` key), `text` (`literal` text), `gly
     "done": " " } }
 ```
 
-Sources: `session.cwd`, `session.name`, `footer.branch`, `model.id`, `thinking`, `usage.input`, `usage.output`, `usage.cacheRead`, `usage.cacheWrite`, `usage.ch`, `usage.cost`, `ctx.percent`, `ctx.tokens`, `ctx.window`, `ctx.nums`, `ctx.bar`, `ttft`, `ttft.avg`, `prefill`, `decode`, `tps`, `tps.avg`, `task.elapsed`, `task.elapsedTotal`, `task.breakdown`, `ext-status` (matched with `key`), `state`, `literal` (uses `text`), `focus`. An unknown source, a missing module name or a null value without `nullText` drops that item from the line.
+Sources: `session.cwd`, `session.name`, `footer.branch`, `model.id`, `thinking`, `usage.input`, `usage.output`, `usage.cacheRead`, `usage.cacheWrite`, `usage.ch`, `usage.cost`, `ctx.percent`, `ctx.tokens`, `ctx.window`, `ctx.nums`, `ctx.bar`, `ttft`, `ttft.avg`, `prefill`, `decode`, `tps`, `tps.avg`, `task.elapsed`, `task.elapsedTotal`, `task.breakdown`, `ext-status` (matched with `key`), `state`, `literal` (uses `text`), `focus`. `ext-status` is the hook for anything an outside extension publishes (`setExternalStatus`), which is also how a session-level identity segment reaches the line: the shipped `config.json` carries an `extLead` module (`source: "ext-status"`, `key: "ext-lead"`, `lead: true`) before `title` on line 0, with no glyph/color/priority of its own — those come from whichever extension registers `ext-lead` with `registerExtStatusSource`, and nothing renders while no status is published under it. An unknown source, a missing module name or a null value without `nullText` drops that item from the line.
 
 Formats: `tok`, `pct`, `sec0`, `sec1`, `hms`, `tps1`, `dollars3`, `int`, `raw` (default).
 
@@ -164,7 +167,7 @@ Default lines (4):
 ]
 ```
 
-Default module names: `cwd`, `title`, `branch`, `model`, `thinking`, `stier` (service tier from `ext-status`), `tokIn`, `tokOut`, `cacheR`, `cacheW`, `cacheHit`, `cost`, `elapsed`, `ctxLabel`, `ctxBar`, `ctxPct`, `ctxNums`, `ttft`, `ttftAvg`, `tps`, `tpsAvg`. There is no built-in `state` or `focus` module — add one in `render.modules` if you want it on a line.
+Default module names: `cwd`, `title`, `branch`, `model`, `thinking`, `stier` (service tier from `ext-status`), `tokIn`, `tokOut`, `cacheR`, `cacheW`, `cacheHit`, `cost`, `elapsed`, `ctxLabel`, `ctxBar`, `ctxPct`, `ctxNums`, `ttft`, `ttftAvg`, `tps`, `tpsAvg`. There is no built-in `state`, `focus` or `extLead` module — add one in `render.modules` if you want it on a line. The shipped `config.json` replaces the line list (line 0 reads `piState autoTitle extLead title`) and defines the modules it names, including the `extLead` lead slot described under "Extension statuses" above.
 
 Caching: `loadRenderConfig(ctx)` caches the resolved config keyed by the layer paths plus each file's `mtimeMs:size` signature, so untouched files return the same `RenderConfig` reference. Call `resetRenderConfigCache()` (the shells do this on their reload commands) after edits that keep a file's byte size within one mtime tick.
 
