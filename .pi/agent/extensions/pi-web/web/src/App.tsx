@@ -74,6 +74,16 @@ import {
   type KeyBindings,
   type KeybindingOverrides,
 } from "./keymap.ts";
+import {
+  SYSTEM_LIGHT_QUERY,
+  THEME_COLORS,
+  applyResolvedTheme,
+  readTheme,
+  resolveTheme,
+  themeStorage,
+  writeTheme,
+  type ThemePref,
+} from "./theme.ts";
 import { Login } from "./components/Login.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { RightPanel } from "./components/RightPanel.tsx";
@@ -206,6 +216,35 @@ export default function App() {
   const handleResetKeybindings = useCallback(() => {
     persistKeybindingOverrides({});
   }, [persistKeybindingOverrides]);
+
+  // --- theme (Auto / Dark / Light, `pi-web.theme`) -------------------------
+  // `index.html` already set `data-theme` before the first paint; this keeps
+  // it in sync when the user picks a theme or the OS scheme changes live.
+  const [themePref, setThemePref] = useState<ThemePref>(() => readTheme(themeStorage()));
+  const [systemLight, setSystemLight] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(SYSTEM_LIGHT_QUERY).matches
+      : false,
+  );
+  const resolvedTheme = resolveTheme(themePref, !systemLight);
+  useLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    applyResolvedTheme(resolvedTheme, document.documentElement);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", THEME_COLORS[resolvedTheme]);
+  }, [resolvedTheme]);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(SYSTEM_LIGHT_QUERY);
+    setSystemLight(query.matches);
+    const onChange = (event: MediaQueryListEvent) => setSystemLight(event.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  const handleThemeChange = useCallback((next: ThemePref) => {
+    setThemePref(next);
+    writeTheme(next, themeStorage());
+  }, []);
 
   // --- resizable columns (sidebar + chat column, `pi-web.layout`) ---------
   const [layout, setLayout] = useState<LayoutPrefs>(() => readLayout(layoutStorage()));
@@ -1280,6 +1319,8 @@ export default function App() {
             host={slotHost}
             onClose={() => setMainViewId(null)}
             onMenu={() => setSidebarOpen((value) => !value)}
+            theme={themePref}
+            onThemeChange={handleThemeChange}
           />
         ) : (
           <>
@@ -1293,6 +1334,8 @@ export default function App() {
               onStartCli={handleOpenStartCli}
               onImport={() => setImportOpen(true)}
               onCloseSession={() => void handleCloseSession()}
+              theme={themePref}
+              onThemeChange={handleThemeChange}
             />
             <div className="main-body" ref={mainRef}>
               <ChatView

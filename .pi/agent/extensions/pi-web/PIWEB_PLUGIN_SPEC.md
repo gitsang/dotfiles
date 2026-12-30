@@ -338,6 +338,111 @@ Slots render every contribution unless the host narrows them by contribution id
 (`<PluginSlot only={id} />`, used by the dock panel and the main view);
 `selectContributions` in the slot registry implements that filter.
 
+## Theming & CSS variables
+
+pi-web ships two themes and plugins follow them without extra API: every
+colour is a host CSS custom property on `<html>` and those properties inherit
+into every slot, including plugin-injected `<style>` and inline `style={{}}`.
+
+### Root contract
+
+- `document.documentElement.dataset.theme` is always either `"light"` or
+  `"dark"` (also mirrored as the `[data-theme="light"|"dark"]` attribute
+  selector in the host stylesheet). The host sets it from the inline bootstrap
+  in `web/index.html` **before the first paint** and keeps it in sync from
+  `web/src/theme.ts` (`Auto` follows `prefers-color-scheme: light` live;
+  `Dark` / `Light` override the OS).
+- `color-scheme` is `light` or `dark` on `:root`, so native controls,
+  `<select>`, scrollbars and form widgets follow the active theme.
+- The palette blocks are `:root, :root[data-theme="dark"] { … }` (default)
+  and `:root[data-theme="light"] { … }`; **both define the same token names**,
+  so a `var(--…)` reference resolves to the active palette's value with no
+  plugin work.
+- `<meta name="theme-color">` follows `--bg`; the storage key for the user's
+  preference is `pi-web.theme` (`"auto" | "dark" | "light"`, default `auto`).
+  Plugins must not write that key and do not need to read it: use the CSS
+  variables (or `dataset.theme` if they must branch in JS).
+
+### Rules for plugin styles
+
+1. **Never hard-code colours** (hex, `rgb()`, `rgba()`, `hsl()`) in plugin
+   `web.tsx` CSS or inline styles. The host palette is the single source of
+   truth for both themes.
+2. Always write `var(--token, <dark fallback>)`, e.g.
+   `background: var(--bg-elev, #10151b); border: 1px solid var(--border, #222b36);`.
+   The fallback is only used outside the host (standalone preview); inside
+   pi-web the host value wins and flips with the theme. This is also how the
+   existing `pi-panel` sidebar and `pi-panel.kanban` facets stay theme-aware —
+   keep that pattern when extending them.
+3. If you need derived tints, use `color-mix(in srgb, var(--accent, #4cc38a) 13%, transparent)`
+   instead of baking a translucent colour.
+4. If JS must react to the theme (e.g. a canvas chart), read
+   `document.documentElement.dataset.theme` and observe it:
+   `new MutationObserver(…)` on `document.documentElement` with
+   `{ attributes: true, attributeFilter: ["data-theme"] }`. The attribute flips
+   synchronously on a theme change; no reload or event API is needed.
+5. Keep plugin-surfaced text readable in **both** themes: the host tokens meet
+   WCAG AA (text ≥ 4.5:1 on the pairing surfaces). If you mix your own colours,
+   verify contrast in both palettes instead of assuming dark.
+
+### Colour tokens (defined in both themes)
+
+| Token | Meaning |
+| --- | --- |
+| `--bg` | page / canvas background |
+| `--bg-elev` | panels, cards, sidebar, header, tool cards, modals |
+| `--bg-elev-2` | raised/subtle fills: chips, badges, buttons, user bubble, table head |
+| `--bg-popover` | floating surfaces: menus, toasts, notices, command menu |
+| `--bg-hover` | hover fill for rows / controls |
+| `--bg-active` | pressed / selected fill (active sidebar card, segment) |
+| `--bg-hover-overlay` | translucent hover on overlays (notice/toast close) |
+| `--bg-error` | error surface behind error toasts / banners / notices |
+| `--scrim` | modal / drawer backdrop dim |
+| `--scrim-strong` | dark overlay over images (remove button) |
+| `--border` | subtle borders (cards, dividers, tables) |
+| `--border-strong` | emphasized borders (inputs, popovers, buttons) |
+| `--border-hover` | border on hover of interactive controls |
+| `--text` | primary text |
+| `--text-dim` | secondary text (descriptions, labels) |
+| `--text-faint` | tertiary text (meta, timestamps, hints) — still AA ≥ 4.5:1 |
+| `--text-on-scrim` | text over `--scrim-strong` (image remove button) |
+| `--accent` | primary accent: primary buttons, active state, focus, brand |
+| `--accent-strong` | accent hover / focused borders |
+| `--accent-soft` | translucent accent fill (active pills, selections) |
+| `--accent-border` | accent-tinted border (live/info badges, active rows) |
+| `--accent-contrast` | text/icon colour on top of `--accent` |
+| `--amber` / `--amber-soft` / `--amber-border` / `--amber-text` | warning: running/busy badges, starting, notices |
+| `--red` / `--red-soft` / `--red-border` / `--red-border-strong` / `--red-text` / `--red-text-strong` | error / danger: failed tools, errors, remove actions |
+| `--blue` / `--blue-soft` | info + links |
+| `--purple` / `--purple-soft` | custom / shell message accent |
+| `--success` / `--success-soft` / `--warn` / `--warn-soft` / `--error` / `--error-soft` / `--info` / `--info-soft` | semantic aliases (`success` = live/idle/ok; `warn` → `--amber`, `error` → `--red`, `info` → `--blue`) |
+| `--code-bg` / `--code-inline-bg` | code block / inline code backgrounds |
+| `--dot-muted` | neutral status dot (offline) |
+| `--selection-bg` | `::selection` background |
+| `--scrollbar-thumb` | scrollbar thumb (webkit + `scrollbar-color`) |
+| `--glow-accent` / `--glow-info` | login screen ambient gradients |
+| `--shadow-pop` | popovers, menus, toasts, notices |
+| `--shadow-card` | large cards (login) |
+| `--shadow-drawer` / `--shadow-sheet` | mobile sidebar drawer / full-screen dock sheet |
+
+### Shared tokens (theme independent, defined on `:root`)
+
+`--mono` (monospace stack), `--sans` (UI font stack), `--radius` (10px),
+`--radius-sm` (7px), `--sidebar-w`, `--right-panel-w`, `--chat-w`,
+`--turn-nav-w`.
+
+### Notes
+
+- `web/public/sdk` is unaffected by theming (shared React platform only).
+- The host palette is validated by `web/src/themeCss.test.ts`: both theme blocks
+define the same token names, no raw colour may appear outside the token blocks
+in `web/src/styles.css`, and every checked text token meets WCAG AA in both
+themes. Plugin styles are not part of that check — keep them on the tokens.
+- Plugin UI that still hard-codes colours will stay dark in light mode; the
+  `var(--token, fallback)` pattern above is the supported (and already used)
+  path, and re-skinning a plugin (e.g. the kanban board) is that plugin's own
+  change, not a host API change.
+
 ## Host HTTP API
 
 All `/api/*` routes require the existing pi-web cookie auth (same-origin fetch

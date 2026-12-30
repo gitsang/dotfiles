@@ -82,6 +82,10 @@ daemon is bound to.
   (`connecting…` / `reconnecting…`), and:
   - **Start CLI** (`POST /api/cli`) and **Import** (saved sessions dialog) in
     the header controls (also on the empty state card and empty header).
+  - **Theme** (`Auto` / `Dark` / `Light`, `components/ThemeMenu.tsx`) in the
+    header controls — also rendered in the main-view chrome bar (kanban etc.) so
+    it stays reachable when a plugin replaces the session window and on touch
+    devices. Applies immediately; see **Theme** below.
   - **Close session** only when the selected session is `live` (`POST
     /api/sessions/:id/close`, no confirmation dialog). Tooltip: `Close session
     (asks the terminal pi to quit)` — the daemon sends the internal `quit`
@@ -362,6 +366,182 @@ toasts `This session is already running in terminal pi process <pid>. Use
   Enter sends), mouse hover/click selects. A space after the command or no
   match hides the menu. Prompts whose trimmed text starts with `/` are sent
   with `expandPromptTemplates: true`; other prompts are unchanged.
+
+## Theme
+
+pi-web ships two themes (dark + a light palette) and a three-way per-browser
+preference. Everything is driven by CSS variables, so plugins follow along
+without their own theme code (contract for plugins: `../PIWEB_PLUGIN_SPEC.md` →
+"Theming & CSS variables").
+
+- **Entry**: the theme chip in the header controls (`Auto` / `Dark` / `Light`,
+  `components/ThemeMenu.tsx`). It is rendered in both header states (empty and
+  session) and in the main-view chrome bar (`components/MainView.tsx`), so it
+  is reachable while a plugin main view (e.g. the kanban board) replaces the
+  session window, and on touch devices where the keyboard-shortcut gear panel
+  is hidden. Picking an option takes effect immediately — no reload. The
+  options are plain `menuitem` buttons; the active one carries
+  `aria-current="true"` (the visible ✓ stays).
+- **Storage**: `localStorage["pi-web.theme"]` = `"auto" | "dark" | "light"`.
+  Default `"auto"` (also used when the key is missing, empty or holds an
+  unknown value). Stored values are trimmed and lower-cased before matching
+  (`"Dark"`, `" light "` → `dark` / `light`). Pure module `src/theme.ts`:
+  `parseThemePref`, `resolveTheme(pref, systemPrefersDark)`, `readTheme`,
+  `writeTheme`, `clearTheme`, `applyResolvedTheme`, `themeStorage` — storage
+  failures are swallowed (the theme still applies for the tab).
+- **Resolution**: `Dark` / `Light` always win; `Auto` follows
+  `prefers-color-scheme: light` (query constant `SYSTEM_LIGHT_QUERY`) and
+  tracks live OS switches through a `matchMedia(...).addEventListener("change",
+  …)` listener in `App.tsx`.
+- **Applying**: `document.documentElement.dataset.theme = "light" | "dark"`,
+  `root.style.colorScheme = resolved`, and `<meta name="theme-color">` is set
+  to `--bg` (`#0b0e12` dark / `#f5f6f8` light). CSS also declares
+  `color-scheme: dark` on `:root` and `color-scheme: light` on
+  `:root[data-theme="light"]`, so native controls, `<select>` and scrollbars
+  follow the active theme.
+- **No first-paint flash**: `index.html` runs a tiny inline bootstrap **before**
+  the import map / module bundle that reads the same `pi-web.theme` key
+  (trimmed + lower-cased like `parseThemePref`) + `prefers-color-scheme`, sets
+  `data-theme` + `colorScheme` + `<meta name="theme-color">` (`#0b0e12` /
+  `#f5f6f8`, so mobile browser chrome matches before React mounts), and an
+  inline `<style>` paints the first canvas (`#0b0e12` / `#f5f6f8`, kept equal
+  to `--bg`) until the stylesheet loads. `App.tsx` takes over on mount and
+  keeps it in sync afterwards.
+- **Server**: nothing — there is no `/api/settings` route; the preference is
+  per browser, like `pi-web.layout`, `pi-web.keymap` and `pi-web.drafts`.
+
+### Token blocks
+
+`src/styles.css` has three declaration blocks:
+
+1. `:root` — theme-independent typography, radii and layout vars (`--mono`,
+   `--sans`, `--radius`, `--radius-sm`, `--sidebar-w`, `--right-panel-w`,
+   `--chat-w`, `--turn-nav-w`).
+2. `:root, :root[data-theme="dark"]` — the dark palette (default, also what a
+   page without `data-theme` gets).
+3. `:root[data-theme="light"]` — the light palette, overriding the **same**
+   token names.
+
+All other rules in `styles.css` only use `var(--…)` — no raw hex / `rgb()` /
+`rgba()` colours remain outside the token blocks (`src/themeCss.test.ts`
+enforces this, and that both blocks declare the same token set). `--selection-bg`
+(`::selection`), `--scrollbar-thumb` (`scrollbar-color` + `::-webkit-scrollbar`),
+`--bg-popover` (menus/toasts/notices), `--bg-error` (error toast/banner),
+`--code-bg` / `--code-inline-bg` (Markdown + tool output), `--scrim` /
+`--scrim-strong` (modal/drawer backdrops, image remove button),
+`--shadow-pop` / `--shadow-card` / `--shadow-drawer` / `--shadow-sheet`
+(elevation) and the `--glow-*` login backdrop gradients all have per-theme
+values, so nothing snaps back to a dark colour in light mode.
+
+The light palette uses a blue primary accent (`--accent: #1d4ed8`) instead of
+the dark theme's green; semantic "ok / live / idle" surfaces moved to
+`--success` / `--success-soft` (green `#147637` in light, alias of `--accent`
+in dark), so "ok" stays green in both themes while interactive states are blue
+in light. Alias tokens `--success`/`--success-soft`, `--warn`/`--warn-soft`,
+`--error`/`--error-soft`, `--info`/`--info-soft` mirror `--accent` / `--amber` /
+`--red` / `--blue` for plugins. Dark values are unchanged apart from
+`--text-faint` `#6c7887 → #788494` (small text now meets AA) and the shared
+`--accent-border` / `--amber-border` / `--red-border*` tokens folding the
+previous per-selector alpha values into one value per role.
+
+| Token | Dark | Light |
+| --- | --- | --- |
+| `--bg` | `#0b0e12` | `#f5f6f8` |
+| `--bg-elev` | `#10151b` | `#ffffff` |
+| `--bg-elev-2` | `#161c24` | `#eef1f5` |
+| `--bg-popover` | `#161c24` | `#ffffff` |
+| `--bg-hover` | `#1c2430` | `#e9edf2` |
+| `--bg-active` | `#202a37` | `#e1e6ed` |
+| `--bg-hover-overlay` | `rgba(255, 255, 255, 0.08)` | `rgba(15, 23, 42, 0.08)` |
+| `--bg-error` | `#1d1417` | `#fef2f2` |
+| `--scrim` | `rgba(4, 7, 10, 0.66)` | `rgba(15, 23, 42, 0.42)` |
+| `--scrim-strong` | `rgba(0, 0, 0, 0.7)` | `rgba(0, 0, 0, 0.7)` |
+| `--border` | `#222b36` | `#e3e6ea` |
+| `--border-strong` | `#313d4c` | `#c3ccd8` |
+| `--border-hover` | `#3c4a5b` | `#9aa6b6` |
+| `--text` | `#e7ecf2` | `#1c2228` |
+| `--text-dim` | `#9aa7b6` | `#414b59` |
+| `--text-faint` | `#788494` | `#5a6574` |
+| `--text-on-scrim` | `#ffffff` | `#ffffff` |
+| `--accent` | `#4cc38a` | `#1d4ed8` |
+| `--accent-strong` | `#37a874` | `#1e40af` |
+| `--accent-soft` | `rgba(76, 195, 138, 0.14)` | `rgba(29, 78, 216, 0.1)` |
+| `--accent-border` | `rgba(76, 195, 138, 0.4)` | `rgba(29, 78, 216, 0.4)` |
+| `--accent-contrast` | `#04140b` | `#ffffff` |
+| `--amber` | `#e6b450` | `#a84d08` |
+| `--amber-soft` | `rgba(230, 180, 80, 0.14)` | `rgba(168, 77, 8, 0.1)` |
+| `--amber-border` | `rgba(230, 180, 80, 0.4)` | `rgba(168, 77, 8, 0.4)` |
+| `--amber-text` | `#f0d49a` | `#92400e` |
+| `--red` | `#e5534b` | `#c81e1e` |
+| `--red-soft` | `rgba(229, 83, 75, 0.13)` | `rgba(200, 30, 30, 0.08)` |
+| `--red-border` | `rgba(229, 83, 75, 0.45)` | `rgba(200, 30, 30, 0.4)` |
+| `--red-border-strong` | `rgba(229, 83, 75, 0.55)` | `rgba(200, 30, 30, 0.6)` |
+| `--red-text` | `#f08a84` | `#b42318` |
+| `--red-text-strong` | `#ffc2bd` | `#912018` |
+| `--blue` | `#5aa9e6` | `#1d4ed8` |
+| `--blue-soft` | `rgba(90, 169, 230, 0.14)` | `rgba(29, 78, 216, 0.1)` |
+| `--purple` | `#b18cf2` | `#6d28d9` |
+| `--purple-soft` | `rgba(177, 140, 242, 0.06)` | `rgba(109, 40, 217, 0.07)` |
+| `--success` | `var(--accent)` | `#147637` |
+| `--success-soft` | `var(--accent-soft)` | `rgba(20, 118, 55, 0.1)` |
+| `--warn` / `--warn-soft` | `var(--amber)` / `var(--amber-soft)` | same |
+| `--error` / `--error-soft` | `var(--red)` / `var(--red-soft)` | same |
+| `--info` / `--info-soft` | `var(--blue)` / `var(--blue-soft)` | same |
+| `--code-bg` | `#10151b` | `#ffffff` |
+| `--code-inline-bg` | `#161c24` | `#eef1f5` |
+| `--dot-muted` | `#4b5563` | `#9aa5b4` |
+| `--selection-bg` | `rgba(76, 195, 138, 0.3)` | `rgba(29, 78, 216, 0.2)` |
+| `--scrollbar-thumb` | `#2b3644` | `#c3ccd8` |
+| `--glow-accent` | `rgba(76, 195, 138, 0.08)` | `rgba(29, 78, 216, 0.07)` |
+| `--glow-info` | `rgba(90, 169, 230, 0.07)` | `rgba(29, 78, 216, 0.05)` |
+| `--shadow-pop` | `0 14px 38px rgba(0, 0, 0, 0.5)` | `0 12px 32px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08)` |
+| `--shadow-card` | `0 24px 60px rgba(0, 0, 0, 0.45)` | `0 20px 50px rgba(15, 23, 42, 0.14)` |
+| `--shadow-drawer` | `18px 0 48px rgba(0, 0, 0, 0.5)` | `18px 0 48px rgba(15, 23, 42, 0.18)` |
+| `--shadow-sheet` | `-18px 0 48px rgba(0, 0, 0, 0.5)` | `-18px 0 48px rgba(15, 23, 42, 0.18)` |
+
+Shared (theme independent, on `:root`): `--mono`, `--sans`,
+`--radius` (10px), `--radius-sm` (7px), `--sidebar-w` (300px),
+`--right-panel-w` (420px), `--chat-w` (920px), `--turn-nav-w` (34px).
+
+### Contrast (WCAG 2.x, computed from the tokens)
+
+`src/themeCss.test.ts` recomputes every pair below and fails below 4.5:1 (AA
+for normal text). Measured ratios:
+
+| Pair | Light | Dark |
+| --- | --- | --- |
+| `--text` on `--bg` | 14.84:1 | 16.28:1 |
+| `--text` on `--bg-elev` | 16.04:1 | 15.44:1 |
+| `--text` on `--bg-elev-2` | 14.16:1 | 14.42:1 |
+| `--text-dim` on `--bg-elev` | 8.84:1 | 7.49:1 |
+| `--text-dim` on `--bg` | 8.18:1 | 7.90:1 |
+| `--text-faint` on `--bg-elev` | 5.92:1 | 4.83:1 |
+| `--text-faint` on `--bg` | 5.47:1 | 5.09:1 |
+| `--text-faint` on `--bg-elev-2` | 5.22:1 | 4.51:1 |
+| `--accent` on `--bg-elev` | 6.70:1 | 8.28:1 |
+| `--accent-contrast` on `--accent` | 6.70:1 | 8.54:1 |
+| `--blue` on `--bg-elev` | 6.70:1 | 7.21:1 |
+| `--red` on `--bg-elev` | 5.74:1 | 4.95:1 |
+| `--red-text` on `--bg-elev` | 6.57:1 | 7.57:1 |
+| `--red-text-strong` on `--bg-error` | 7.92:1 | 11.77:1 |
+| `--amber` on `--bg-elev` | 5.63:1 | 9.61:1 |
+| `--amber-text` on `--bg-elev` | 7.09:1 | 12.74:1 |
+| `--success` on `--bg-elev` | 5.71:1 | 8.28:1 |
+| `--purple` on `--bg-elev` | 7.10:1 | 6.90:1 |
+
+### Plugin theming
+
+Plugins inherit the host variables on `<html>` (including plugin-injected
+`<style>` and inline `style={{}}`). The contract is documented in
+`../PIWEB_PLUGIN_SPEC.md` → "Theming & CSS variables": never hard-code colours,
+write `var(--token, <dark fallback>)` (the existing pi-panel sidebar and kanban
+facets already do this, e.g. `var(--border, #222b36)` — with the host variables
+present they now resolve to the active theme), and read
+`document.documentElement.dataset.theme` / observe it with a `MutationObserver`
+if JS must branch on the theme. The host side of the contract is enforced by
+`themeCss.test.ts` (both palettes define every plugin-used token, and the spec
++ this README document them).
+
 ## Plugin host
 
 pi-web is a plugin host (spec: [`../PIWEB_PLUGIN_SPEC.md`](../PIWEB_PLUGIN_SPEC.md));
@@ -536,7 +716,9 @@ unit-tested without React or a bundler.
 
 ```
 web/
-  index.html               Vite entry + shared React import map (/sdk/*.js)
+  index.html               Vite entry: early theme bootstrap (pi-web.theme + prefers-color-scheme,
+                           normalised like parseThemePref; data-theme + color-scheme +
+                           meta theme-color), first-paint canvas style, shared React import map (/sdk/*.js)
   package.json             scripts: dev / gen-sdk / build / preview / typecheck / test
   tsconfig.json            strict TS, react-jsx, bundler resolution, noEmit
   vite.config.ts           React plugin, dev proxy /api -> VITE_PI_WEB_TARGET, outDir dist
@@ -561,8 +743,13 @@ web/
     importable.ts          pure: import dialog filter/sort/group-by-cwd, row status (live/foreign/idle), action state machine
     layout.ts              pure: sidebar / chat column widths — bounds, clamp, drag + keyboard
                            math, `pi-web.layout` persistence, `--sidebar-w` / `--chat-w` CSS vars
+    theme.ts               pure: Auto/Dark/Light preference (`pi-web.theme`), parse/resolve/read/
+                           write/clear, apply `data-theme` + `color-scheme` (+ THEME_COLORS)
+    popover.ts             pure: keep an opened menu popover inside the viewport horizontally
+                           (`fitPopoverLeft`, used by `Menu.tsx`)
     format.ts              pure: tokens/cost/bytes/duration/relative-time/args/cwd/hash/stripAnsi helpers
-    styles.css             dark theme (CSS variables), command menu, responsive
+    styles.css             dark + light theme tokens (CSS variables, `:root[data-theme=…]`),
+                           command menu, responsive
     entries.test.ts        node:test — entry parsing, tool pairing, dedupe, usage, titles, truncation marker
     stream.test.ts         node:test — deltas, message_end, tools, seq filter, state, reconcileSnapshot
     api.test.ts            node:test — stream URL params (`since`/`tail`) + SSE frame wiring, `getEntryFull`,
@@ -582,6 +769,14 @@ web/
                            unknown/duplicate, title, selectContributions (`only`),
                            resolveAgentSession (cached hit / refresh-then-retry / still missing,
                            `starting` placeholders skipped)
+    theme.test.ts          node:test — `pi-web.theme`: parse/resolve (Auto/Dark/Light × OS),
+                           read/write/clear, bad values, throwing storage, applyResolvedTheme
+    themeCss.test.ts       node:test — stylesheet contract: dark/light token parity, `color-scheme`,
+                           no raw colours outside token blocks, every var() defined, index.html
+                           bootstrap before bundle + its resolved theme/theme-color (run against
+                           fake DOM), WCAG AA contrast per token pair, plugin docs
+    popover.test.ts        node:test — popover placement: `.menu-pop` CSS contract + viewport
+                           clamp math (left/right edge overflow, margin, relative offset)
     plugins/
       registry.ts          pure slot registry (declared slots, `only` filter, stable snapshots, subscribe)
       types.ts             web-facet contract types (PluginWebContext, slots, panel, events, rpc)
@@ -592,9 +787,10 @@ web/
       Login.tsx            password card
       Sidebar.tsx          sidebar.actions slot (button row) + sidebar.left slot (workspace), plugin errors
       RightPanel.tsx       right-hand dock panel shell (header + close) for the sidebar.right slot
-      MainView.tsx         main view shell (title + Back to session) for the main slot
+      MainView.tsx         main view shell (title + theme chip + Back to session) for the main slot
       LayoutResizer.tsx    draggable column divider (`role="separator"`): pointer + keyboard, reset on double-click
-      Header.tsx           state indicator, title/source badges, Start CLI / Import / Close session
+      Header.tsx           state indicator, title/source badges, theme chip, Start CLI / Import / Close session
+      ThemeMenu.tsx        theme picker chip (Auto / Dark / Light) for header + main-view chrome
       ChatView.tsx         conversation scroll area, auto-follow, jump-to-latest, empty/loading/starting states
       MessageItems.tsx     user/assistant/custom/compaction items, streaming message
       ToolCard.tsx         collapsible tool call card
@@ -604,9 +800,10 @@ web/
       Selectors.tsx        ModelMenu and ThinkingMenu used by the composer toolbar
       StartCliDialog.tsx   cwd dialog + recent-directory chips for POST /api/cli
       ImportDialog.tsx     import/switch dialog for GET /api/sessions/importable + POST /import + /resume-into
-      Menu.tsx             minimal dropdown used by the model/thinking selectors
+      Menu.tsx             minimal dropdown (theme/model/thinking/shortcuts selectors): "right: 0"
+                           `.menu-pop` clamped into the viewport before paint
       Toasts.tsx           error/info toasts
-      Icons.tsx            small inline SVG icons
+      Icons.tsx            small inline SVG icons (incl. sun / moon / monitor for the theme chip)
   dist/                    build output (npm run build) — served by the daemon
 ```
 
@@ -625,7 +822,7 @@ Dependencies: `react`, `react-dom` (UI), `marked` (Markdown), `dompurify`
 npm test                                    # node --test src/*.test.ts
 node --test src/*.test.ts
 # or one file at a time, e.g.
-node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts
+node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts
 npm run typecheck
 npm run build
 ```
@@ -643,6 +840,16 @@ matching/completion, the truncation marker + on-demand full output
 TUI-config mapping / override persistence, the per-session draft store
 (isolation, reload rehydration, capacity + length caps, storage failures),
 the layout width bounds / `pi-web.layout` round-trip / drag + keyboard math,
+the theme preference (`resolveTheme` matrix, `pi-web.theme` parse/persist/clear,
+bad values + throwing storage, `applyResolvedTheme`) and the theme stylesheet
+contract (dark/light token parity, `color-scheme`, zero raw colours outside the
+token blocks, every `var()` defined, early-bootstrap placement in `index.html`
+plus its resolved `data-theme` / `color-scheme` / `theme-color` for stored,
+mixed-case, invalid and blocked-storage values, WCAG AA contrast for every text
+token pair in both themes, plugin token docs), the popover placement math
+(`fitPopoverLeft`: popovers already inside the viewport stay on the stylesheet
+placement, anchors at the left edge / wide popovers near the right edge are
+clamped to the 10px viewport margin),
 the CLI launch helpers (cwd validation/hints, directory suggestions, home
 guess, starting-placeholder rules), the import dialog helpers (filter, sort,
 cwd grouping, live/foreign/idle row status, import/switch state machine) and
@@ -702,6 +909,12 @@ What the client does on a phone / weak link:
 - **Reading**: `chat-jump-latest` ("↓ Latest") appears when the transcript is
   scrolled more than 80px away from the tail; code blocks and tables scroll in
   their own box, so the page never scrolls sideways.
+- **Menu popovers** (`src/popover.ts` + `Menu.tsx`): an opened `.menu-pop` is
+  measured before paint and, when the stylesheet's `right: 0` placement would
+  push it past a viewport edge (the left-justified header chips on the narrow
+  layout, a wide popover next to the right edge), anchored with an inline
+  `left` keeping a 10px margin instead (`right: auto`). Popovers that already
+  fit keep the plain CSS placement; a `resize` while open re-measures.
 
 ## Known limitations / notes
 
@@ -733,7 +946,14 @@ What the client does on a phone / weak link:
   `ctx.hasPendingMessages()` at event time. Forwarding it would need either a
   new extension hook upstream or a poll-into-`state` hack, so the web shows the
   local optimistic echo ("sending…") until pi reports the message back instead.
-- **Theme**: dark only (`color-scheme: dark`), system fonts, CSS variables.
+- **Theme**: Auto / Dark / Light (`pi-web.theme`, default Auto follows
+  `prefers-color-scheme` live), applied as `data-theme` + `color-scheme` on
+  `<html>` with an inline first-paint bootstrap in `index.html`. Dark + light
+  token palettes live in `src/styles.css`; plugins share the same variables
+  (see **Theme** above and `../PIWEB_PLUGIN_SPEC.md`). Only the host shell is
+  themed here: plugin surfaces that still hard-code their own colours (e.g. the
+  current kanban board skin) stay as that plugin styles them until the plugin
+  adopts the tokens.
 - **Plugins**: `main`, `sidebar.actions`, `sidebar.left`, `sidebar.right` and
   `composer.status` are rendered in v1 (the other slot names are reserved:
   `statusbar`, `composer.actions`, `message.renderer`, `tool.renderer`,

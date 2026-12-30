@@ -47,6 +47,10 @@ Daemon, web UI, plugin host: see [`server/README.md`](./server/README.md),
 [`PIWEB_PLUGIN_SPEC.md`](./PIWEB_PLUGIN_SPEC.md) (plugin manifest/facets, slots
 and shared React; `pi-panel.sidebar` in `../pi-panel/pi-web/` is the first plugin,
 `pi-panel.kanban` its `main`-slot main view).
+The web UI ships a **dark + light theme** (Auto / Dark / Light, stored per
+browser in `pi-web.theme`, applied as `data-theme` + `color-scheme` on `<html>`
+with CSS-variable token palettes; plugins share the same variables): see
+`web/README.md` → Theme and `PIWEB_PLUGIN_SPEC.md` → Theming & CSS variables.
 Browser lifecycle flowcharts (boot → snapshot → SSE events → resume → polling →
 plugin main view → mobile viewport): [`docs/FLOW.md`](./docs/FLOW.md).
 

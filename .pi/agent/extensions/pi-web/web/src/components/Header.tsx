@@ -8,6 +8,8 @@ import type {
 import { shortCwd, sourceLabel } from "../format.ts";
 import { canCloseSession, isStartingSession } from "../launch.ts";
 import { CheckIcon, MenuIcon, OfflineIcon } from "./Icons.tsx";
+import { ThemeMenu } from "./ThemeMenu.tsx";
+import type { ThemePref } from "../theme.ts";
 
 export interface HeaderProps {
   summary: SessionSummary | null;
@@ -23,6 +25,9 @@ export interface HeaderProps {
   onImport: () => void;
   /** Close the selected live session: asks the terminal pi to quit (`POST .../close`). */
   onCloseSession: () => void;
+  /** Stored theme preference (`auto` follows the OS). */
+  theme: ThemePref;
+  onThemeChange: (theme: ThemePref) => void;
 }
 
 export function Header({
@@ -35,6 +40,8 @@ export function Header({
   onStartCli,
   onImport,
   onCloseSession,
+  theme,
+  onThemeChange,
 }: HeaderProps) {
   if (!hasSelection && !conv && !summary) {
     return (
@@ -54,6 +61,7 @@ export function Header({
           <div className="header-sub">No session selected</div>
         </div>
         <div className="header-controls">
+          <ThemeMenu theme={theme} onSelect={onThemeChange} />
           <button type="button" className="btn btn-ghost btn-sm" onClick={onImport} title="Import a saved session from disk">
             Import
           </button>
@@ -122,6 +130,7 @@ export function Header({
         </div>
       </div>
       <div className="header-controls">
+        <ThemeMenu theme={theme} onSelect={onThemeChange} />
         <button type="button" className="btn btn-ghost btn-sm" onClick={onImport} title="Import a saved session from disk">
           Import
         </button>

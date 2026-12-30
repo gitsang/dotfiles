@@ -1,0 +1,515 @@
+/**
+ * Theme stylesheet contract: the light + dark token blocks must stay in sync,
+ * no raw colours may leak outside them, `index.html` must boot the theme before
+ * the bundle, and the light palette must hit WCAG AA contrast on every text
+ * token. Also guards the plugin-facing variable contract (`PIWEB_PLUGIN_SPEC.md`
+ * + `web/README.md`).
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+import { SYSTEM_LIGHT_QUERY, THEME_COLORS, THEME_STORAGE_KEY } from "./theme.ts";
+
+const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const spec = readFileSync(new URL("../../PIWEB_PLUGIN_SPEC.md", import.meta.url), "utf8");
+const webReadme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+const rootReadme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
+
+function stripComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+interface Block {
+  start: number;
+  end: number;
+  body: string;
+}
+
+function findBlock(source: string, selector: RegExp): Block {
+  const match = selector.exec(source);
+  assert.ok(match, `missing selector ${selector}`);
+  const open = source.indexOf("{", match.index + match[0].length - 1);
+  assert.ok(open >= match.index, `missing opening brace for ${selector}`);
+  let depth = 0;
+  for (let index = open; index < source.length; index += 1) {
+    const char = source[index];
+    if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return { start: match.index, end: index + 1, body: source.slice(open + 1, index) };
+      }
+    }
+  }
+  throw new Error(`unterminated block ${selector}`);
+}
+
+/** Extract `--name: value;` declarations from a CSS fragment. */
+function declarations(body: string): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const match of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+    result.set(match[1].slice(2), match[2].trim());
+  }
+  return result;
+}
+
+const cleanCss = stripComments(css);
+const darkBlock = findBlock(cleanCss, /:root,\s*\n\s*:root\[data-theme="dark"\]\s*\{/);
+const lightBlock = findBlock(cleanCss, /:root\[data-theme="light"\]\s*\{/);
+const rootBlock = findBlock(cleanCss, /^:root\s*\{/m);
+const dark = declarations(darkBlock.body);
+const light = declarations(lightBlock.body);
+const shared = declarations(rootBlock.body);
+
+/** Plugin-facing colour tokens (used by pi-panel / kanban facets, read-only). */
+const PLUGIN_COLOR_TOKENS = [
+  "bg",
+  "bg-elev",
+  "bg-elev-2",
+  "bg-hover",
+  "bg-active",
+  "border",
+  "border-strong",
+  "text",
+  "text-dim",
+  "text-faint",
+  "accent",
+  "accent-strong",
+  "accent-soft",
+  "accent-contrast",
+  "amber",
+  "amber-soft",
+  "red",
+  "red-soft",
+  "blue",
+  "purple",
+  "shadow-pop",
+];
+
+/** Plugin-facing non-colour tokens (shared `:root`, theme independent). */
+const PLUGIN_SHARED_TOKENS = ["radius", "radius-sm", "mono", "sans"];
+
+/** Every token the host palette is expected to expose in BOTH themes. */
+const THEME_TOKENS = [
+  // surfaces
+  "bg",
+  "bg-elev",
+  "bg-elev-2",
+  "bg-popover",
+  "bg-hover",
+  "bg-active",
+  "bg-hover-overlay",
+  "bg-error",
+  "scrim",
+  "scrim-strong",
+  // borders
+  "border",
+  "border-strong",
+  "border-hover",
+  // text
+  "text",
+  "text-dim",
+  "text-faint",
+  "text-on-scrim",
+  // accent
+  "accent",
+  "accent-strong",
+  "accent-soft",
+  "accent-border",
+  "accent-contrast",
+  // status
+  "amber",
+  "amber-soft",
+  "amber-border",
+  "amber-text",
+  "red",
+  "red-soft",
+  "red-border",
+  "red-border-strong",
+  "red-text",
+  "red-text-strong",
+  "blue",
+  "blue-soft",
+  "purple",
+  "purple-soft",
+  "success",
+  "success-soft",
+  "warn",
+  "warn-soft",
+  "error",
+  "error-soft",
+  "info",
+  "info-soft",
+  // code + platform chrome
+  "code-bg",
+  "code-inline-bg",
+  "dot-muted",
+  "selection-bg",
+  "scrollbar-thumb",
+  "glow-accent",
+  "glow-info",
+  // elevation
+  "shadow-pop",
+  "shadow-card",
+  "shadow-drawer",
+  "shadow-sheet",
+];
+
+test("token blocks: dark + light both set color-scheme and define the same token set", () => {
+  assert.match(darkBlock.body, /(?:^|\s)color-scheme:\s*dark;/);
+  assert.match(lightBlock.body, /(?:^|\s)color-scheme:\s*light;/);
+  assert.deepEqual([...dark.keys()].sort(), [...light.keys()].sort(), "dark/light declare different token names");
+  for (const token of THEME_TOKENS) {
+    assert.ok(dark.has(token), `dark missing --${token}`);
+    assert.ok(light.has(token), `light missing --${token}`);
+  }
+  // The palettes must actually differ (not an accidental copy of dark).
+  for (const token of ["bg", "bg-elev", "bg-elev-2", "border", "text", "text-dim", "accent"]) {
+    assert.notEqual(dark.get(token), light.get(token), `--${token} identical in both themes`);
+  }
+  // Plugin contract: every plugin-used colour token + shared token is defined.
+  for (const token of PLUGIN_COLOR_TOKENS) {
+    assert.ok(dark.has(token), `plugin token --${token} missing from dark`);
+    assert.ok(light.has(token), `plugin token --${token} missing from light`);
+  }
+  for (const token of PLUGIN_SHARED_TOKENS) {
+    assert.ok(shared.has(token), `plugin token --${token} missing from :root`);
+  }
+});
+
+test("no raw colours outside the token blocks; every var() reference is defined", () => {
+  // Blank out the three token/shared declaration blocks, then look for colours.
+  const blanked = (source: string, block: Block): string =>
+    source.slice(0, block.start) + " ".repeat(block.end - block.start) + source.slice(block.end);
+  let rest = blanked(cleanCss, darkBlock);
+  // lightBlock / rootBlock offsets shifted by the same length after blanking.
+  rest = blanked(rest, lightBlock);
+  rest = blanked(rest, rootBlock);
+  const rawColors = rest.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/g) ?? [];
+  assert.deepEqual(rawColors, [], `hard-coded colours outside the token blocks: ${rawColors.join(", ")}`);
+
+  // Every `var(--x)` used anywhere must be declared (CSS token, or written by JS).
+  const jsProvided = new Set(["--app-h"]);
+  const declared = new Set<string>([
+    ...[...dark.keys(), ...light.keys(), ...shared.keys()].map((name) => `--${name}`),
+    ...jsProvided,
+  ]);
+  const refs = new Set([...cleanCss.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((match) => match[1]));
+  const missing = [...refs].filter((name) => !declared.has(name));
+  assert.deepEqual(missing, [], `undefined CSS variables: ${missing.join(", ")}`);
+});
+
+test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, popovers, errors, scrims)", () => {
+  const has = (pattern: RegExp, label: string): void => {
+    assert.match(cleanCss, pattern, label);
+  };
+  has(/::selection\s*\{[^}]*background:\s*var\(--selection-bg\)/, "selection colour");
+  has(/\*[^{]*\{[^}]*scrollbar-color:\s*var\(--scrollbar-thumb\)\s+transparent/, "scrollbar-color");
+  has(/::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*var\(--scrollbar-thumb\)/, "webkit scrollbar thumb");
+  has(/\.markdown pre\s*\{[^}]*background:\s*var\(--code-bg\)/, "markdown code block");
+  has(/\.markdown code\s*\{[^}]*background:\s*var\(--code-inline-bg\)/, "markdown inline code");
+  has(/\.menu-pop\s*\{[^}]*background:\s*var\(--bg-popover\)/, "menu popover");
+  has(/\.toast\s*\{[^}]*background:\s*var\(--bg-popover\)/, "toast surface");
+  has(/\.toast-error\s*\{[^}]*background:\s*var\(--bg-error\)/, "error toast surface");
+  has(/\.modal-backdrop\s*\{[^}]*background:\s*var\(--scrim\)/, "modal scrim");
+  has(/\.composer-image-remove\s*\{[^}]*background:\s*var\(--scrim-strong\)/, "image remove scrim");
+  has(/\.tool-card\s*\{[^}]*background:\s*var\(--bg-elev\)/, "tool card surface");
+  has(/\.sidebar\s*\{[^}]*background:\s*var\(--bg-elev\)/, "sidebar surface");
+  has(/\.right-panel\s*\{[^}]*background:\s*var\(--bg-elev\)/, "right dock surface");
+  has(/\.turn-nav-item\.active\s*\{[^}]*background:\s*var\(--accent-soft\)/, "turn nav active");
+  has(/\.btn-primary\s*\{[^}]*background:\s*var\(--accent\)/, "primary button");
+});
+
+test("index.html: early theme bootstrap runs before the bundle and matches theme.ts", () => {
+  const moduleIndex = html.indexOf('type="module"');
+  const bootstrapIndex = html.indexOf(THEME_STORAGE_KEY);
+  assert.ok(moduleIndex > 0, "module script missing");
+  assert.ok(bootstrapIndex > 0, "theme bootstrap missing");
+  assert.ok(bootstrapIndex < moduleIndex, "theme bootstrap must run before the bundle");
+  const head = html.slice(0, moduleIndex);
+  assert.match(head, /dataset\.theme\s*=/, "bootstrap must set data-theme");
+  assert.match(head, /prefers-color-scheme:\s*light/, "bootstrap must read the OS preference");
+  assert.match(head, /localStorage\.getItem\(\s*"pi-web\.theme"\s*\)/, "bootstrap must read the storage key");
+  assert.match(head, /\.trim\(\)\s*\.toLowerCase\(\)/, "bootstrap must normalise the stored value like parseThemePref");
+  assert.match(head, /style\.colorScheme\s*=/, "bootstrap must set color-scheme");
+  assert.match(head, /meta\[name="theme-color"\]/, "bootstrap must find the theme-color meta");
+  assert.match(html, /<meta name="color-scheme" content="light dark"\s*\/?>/, "color-scheme meta");
+  assert.match(html, /<meta name="theme-color"/, "theme-color meta");
+  // First-paint canvas style covers both themes with the same colours as `--bg`.
+  const styleBlock = /<style>([\s\S]*?)<\/style>/.exec(head);
+  assert.ok(styleBlock, "first-paint <style> missing");
+  assert.ok(styleBlock[1].includes(THEME_COLORS.dark), "first-paint dark canvas must match --bg");
+  const lightStyle = /html\[data-theme="light"\]\s*\{([^}]*)\}/.exec(styleBlock[1]);
+  assert.ok(lightStyle, "first-paint light style missing");
+  assert.ok(lightStyle[1].includes(THEME_COLORS.light), "first-paint light canvas must match --bg");
+});
+
+interface BootstrapResult {
+  theme: string | undefined;
+  colorScheme: string;
+  /** `<meta name="theme-color">` content after the bootstrap ran. */
+  meta: string | undefined;
+  /** `matchMedia` queries the bootstrap asked for. */
+  queries: string[];
+}
+
+/** Run index.html's inline theme `<script>` against a minimal fake window/document. */
+function runBootstrap(options: { stored?: string | null; prefersLight: boolean; throwsStorage?: boolean }): BootstrapResult {
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+  const source = scripts.find((script) => script.includes(THEME_STORAGE_KEY));
+  assert.ok(source, "index.html theme bootstrap <script> missing");
+  const root: { dataset: Record<string, string | undefined>; style: { colorScheme: string } } = {
+    dataset: {},
+    style: { colorScheme: "" },
+  };
+  const meta = {
+    content: THEME_COLORS.dark,
+    setAttribute(name: string, value: string) {
+      if (name === "content") this.content = value;
+    },
+  };
+  const queries: string[] = [];
+  const win = {
+    localStorage: {
+      getItem: () => {
+        if (options.throwsStorage) throw new Error("storage blocked");
+        return options.stored ?? null;
+      },
+    },
+    matchMedia: (query: string) => {
+      queries.push(query);
+      return { matches: options.prefersLight };
+    },
+  };
+  const doc = {
+    documentElement: root,
+    querySelector: (selector: string) => (selector.includes('meta[name="theme-color"]') ? meta : null),
+  };
+  new Function("window", "document", source)(win, doc);
+  return { theme: root.dataset.theme, colorScheme: root.style.colorScheme, meta: meta.content, queries };
+}
+
+test("index.html bootstrap: resolves data-theme + colorScheme + theme-color before React mounts", () => {
+  const cases: {
+    label: string;
+    stored?: string | null;
+    prefersLight: boolean;
+    throwsStorage?: boolean;
+    expected: "dark" | "light";
+  }[] = [
+    { label: 'stored "light" + OS dark', stored: "light", prefersLight: false, expected: "light" },
+    { label: 'stored "dark" + OS light', stored: "dark", prefersLight: true, expected: "dark" },
+    { label: 'stored "Dark" (mixed case) + OS light', stored: "Dark", prefersLight: true, expected: "dark" },
+    { label: 'stored " LIGHT " (padded) + OS dark', stored: " LIGHT ", prefersLight: false, expected: "light" },
+    { label: 'stored "auto" + OS light', stored: "auto", prefersLight: true, expected: "light" },
+    { label: "no key + OS light (auto)", stored: null, prefersLight: true, expected: "light" },
+    { label: "no key + OS dark (auto)", stored: null, prefersLight: false, expected: "dark" },
+    { label: 'stored "BLUE" + OS light (invalid → auto)', stored: "BLUE", prefersLight: true, expected: "light" },
+    { label: 'stored "" + OS dark (auto)', stored: "", prefersLight: false, expected: "dark" },
+    { label: "storage throws + OS light (auto)", stored: "dark", prefersLight: true, throwsStorage: true, expected: "light" },
+  ];
+  for (const { label, stored, prefersLight, throwsStorage, expected } of cases) {
+    const result = runBootstrap({ stored, prefersLight, throwsStorage });
+    assert.equal(result.theme, expected, `${label}: data-theme`);
+    assert.equal(result.colorScheme, expected, `${label}: color-scheme`);
+    assert.equal(result.meta, THEME_COLORS[expected], `${label}: meta theme-color`);
+    assert.deepEqual(result.queries, [SYSTEM_LIGHT_QUERY], `${label}: OS preference query`);
+  }
+});
+
+// --- contrast -------------------------------------------------------------
+
+function hexToRgb(hex: string): [number, number, number] {
+  const value = hex.replace("#", "");
+  const full =
+    value.length === 3
+      ? value
+          .split("")
+          .map((char) => char + char)
+          .join("")
+      : value;
+  assert.match(full, /^[0-9a-f]{6}$/i, `not a 6-digit hex colour: ${hex}`);
+  return [0, 2, 4].map((offset) => parseInt(full.slice(offset, offset + 2), 16)) as [number, number, number];
+}
+
+function luminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((channel) => {
+    const value = channel / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG 2.x contrast ratio between two hex colours. */
+function contrast(foreground: string, background: string): number {
+  const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** Resolve a token to its hex value (follows `var(--other)` aliases). */
+function hexOf(tokens: Map<string, string>, name: string): string {
+  let value = tokens.get(name);
+  for (let depth = 0; depth < 6 && value; depth += 1) {
+    const alias = /^var\(\s*--([a-z0-9-]+)\s*\)$/i.exec(value.trim());
+    if (!alias) break;
+    value = tokens.get(alias[1]);
+  }
+  assert.ok(value, `--${name} has no value`);
+  assert.match(value, /^#[0-9a-fA-F]{3,6}$/, `--${name} is not a solid hex colour (${value})`);
+  return value;
+}
+
+/** [foreground token, background token] pairs that carry text / icons. */
+const TEXT_PAIRS: [string, string][] = [
+  ["text", "bg"],
+  ["text", "bg-elev"],
+  ["text", "bg-elev-2"],
+  ["text-dim", "bg"],
+  ["text-dim", "bg-elev"],
+  ["text-dim", "bg-elev-2"],
+  ["text-faint", "bg"],
+  ["text-faint", "bg-elev"],
+  ["text-faint", "bg-elev-2"],
+  ["accent", "bg-elev"],
+  ["accent", "bg"],
+  ["accent-contrast", "accent"],
+  ["accent-contrast", "accent-strong"],
+  ["blue", "bg-elev"],
+  ["blue", "bg"],
+  ["red", "bg-elev"],
+  ["red-text", "bg-elev"],
+  ["red-text", "bg-error"],
+  ["red-text-strong", "bg-error"],
+  ["amber", "bg-elev"],
+  ["amber-text", "bg-elev"],
+  ["success", "bg-elev"],
+  ["success", "bg"],
+  ["purple", "bg-elev"],
+];
+
+test("light palette: every text pair meets WCAG AA (>= 4.5:1)", () => {
+  for (const [foreground, background] of TEXT_PAIRS) {
+    const ratio = contrast(hexOf(light, foreground), hexOf(light, background));
+    assert.ok(
+      ratio >= 4.5,
+      `light --${foreground} on --${background}: ${ratio.toFixed(2)}:1 (needs >= 4.5)`,
+    );
+  }
+});
+
+test("dark palette: every text pair meets WCAG AA (>= 4.5:1)", () => {
+  for (const [foreground, background] of TEXT_PAIRS) {
+    const ratio = contrast(hexOf(dark, foreground), hexOf(dark, background));
+    assert.ok(
+      ratio >= 4.5,
+      `dark --${foreground} on --${background}: ${ratio.toFixed(2)}:1 (needs >= 4.5)`,
+    );
+  }
+});
+
+// --- tinted / soft backgrounds (badges, active pills, notices) -------------
+
+interface Rgba {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+function parseColor(value: string): Rgba {
+  const trimmed = value.trim();
+  if (trimmed.startsWith("#")) {
+    const [r, g, b] = hexToRgb(trimmed);
+    return { r, g, b, a: 1 };
+  }
+  const match = /^rgba?\(([^)]+)\)$/i.exec(trimmed);
+  assert.ok(match, `not a colour: ${value}`);
+  const parts = match[1]
+    .split(/[,\s/]+/)
+    .filter(Boolean)
+    .map(Number);
+  return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
+}
+
+function tokenColor(tokens: Map<string, string>, name: string): Rgba {
+  let value = tokens.get(name);
+  for (let depth = 0; depth < 6 && value; depth += 1) {
+    const alias = /^var\(\s*--([a-z0-9-]+)\s*\)$/i.exec(value.trim());
+    if (!alias) break;
+    value = tokens.get(alias[1]);
+  }
+  assert.ok(value, `--${name} has no value`);
+  return parseColor(value);
+}
+
+function rgbHex({ r, g, b }: Rgba): string {
+  return `#${[r, g, b].map((channel) => Math.round(channel).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Composite a (possibly translucent) layer over an opaque base colour. */
+function compositeOver(layer: Rgba, baseHex: string): string {
+  const [br, bg, bb] = hexToRgb(baseHex);
+  return rgbHex({
+    r: layer.r * layer.a + br * (1 - layer.a),
+    g: layer.g * layer.a + bg * (1 - layer.a),
+    b: layer.b * layer.a + bb * (1 - layer.a),
+    a: 1,
+  });
+}
+
+/** [foreground, tint layer, base surface]: text on a soft/tinted background. */
+const SOFT_TEXT_PAIRS: [string, string, string][] = [
+  ["accent", "accent-soft", "bg"],
+  ["accent", "accent-soft", "bg-elev"],
+  ["accent", "accent-soft", "bg-elev-2"],
+  ["success", "success-soft", "bg-elev"],
+  ["amber", "amber-soft", "bg-elev"],
+  ["amber-text", "amber-soft", "bg-elev"],
+  ["red-text", "red-soft", "bg-elev"],
+];
+
+test("light palette: text on tinted/active surfaces meets WCAG AA (>= 4.5:1)", () => {
+  for (const [foreground, soft, base] of SOFT_TEXT_PAIRS) {
+    const surface = compositeOver(tokenColor(light, soft), hexOf(light, base));
+    const ratio = contrast(hexOf(light, foreground), surface);
+    assert.ok(
+      ratio >= 4.5,
+      `light --${foreground} on --${soft} over --${base} (${surface}): ${ratio.toFixed(2)}:1`,
+    );
+  }
+  // Active/selected fills (e.g. the kanban column count uses --text-faint on --bg-active).
+  const activeRatio = contrast(hexOf(light, "text-faint"), hexOf(light, "bg-active"));
+  assert.ok(activeRatio >= 4.5, `light --text-faint on --bg-active: ${activeRatio.toFixed(2)}:1`);
+});
+
+test("dark palette: text on tinted surfaces meets WCAG AA (>= 4.5:1)", () => {
+  for (const [foreground, soft, base] of SOFT_TEXT_PAIRS) {
+    const surface = compositeOver(tokenColor(dark, soft), hexOf(dark, base));
+    const ratio = contrast(hexOf(dark, foreground), surface);
+    assert.ok(
+      ratio >= 4.5,
+      `dark --${foreground} on --${soft} over --${base} (${surface}): ${ratio.toFixed(2)}:1`,
+    );
+  }
+});
+
+test("theme colours stay in sync across theme.ts, styles.css and index.html", () => {
+  assert.equal(hexOf(dark, "bg").toLowerCase(), THEME_COLORS.dark.toLowerCase());
+  assert.equal(hexOf(light, "bg").toLowerCase(), THEME_COLORS.light.toLowerCase());
+});
+
+test("plugin theming contract is documented (PIWEB_PLUGIN_SPEC.md + web/README.md + README.md)", () => {
+  for (const doc of [spec, webReadme]) {
+    assert.match(doc, /data-theme/, "document must mention the root data-theme attribute");
+    assert.match(doc, /color-scheme/, "document must mention color-scheme");
+    for (const token of [...PLUGIN_COLOR_TOKENS, ...PLUGIN_SHARED_TOKENS]) {
+      assert.ok(doc.includes(`--${token}`), `document missing --${token}`);
+    }
+  }
+  assert.match(spec, /prefers-color-scheme|data-theme/, "spec must describe theme following");
+  assert.match(webReadme, /pi-web\.theme/, "web/README.md must document the storage key");
+  assert.match(rootReadme, /theme|Theme|主题/, "root README.md must mention theming");
+});
