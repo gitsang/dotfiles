@@ -597,6 +597,222 @@ test("archive: hides the item from the board and can be undone", () => {
 	assert.equal(visible.board.columns.flatMap((column: any) => column.items).length, 1);
 });
 
+test("delete: refuses an item that is not closed, force deletes it anyway", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const open = createItem(root, "alpha", "Still open");
+
+	const refused = call(root, "delete", { project: "alpha", number: open.number });
+	assert.equal(refused.ok, false);
+	assert.equal(refused.code, "not-archived");
+	assert.equal(refused.current.number, open.number);
+	assert.deepEqual(refused.fields, ["archived"]);
+	assert.match(refused.error, /not closed — close it first, or pass force/);
+	// nothing was written: the item is still on the board
+	const still = call(root, "item", { project: "alpha", number: open.number });
+	assert.equal(still.ok, true);
+	assert.equal(still.view.item.rev, open.rev);
+
+	// only an explicit `force: true` bypasses the guard
+	for (const force of [false, 1, "true", null]) {
+		const stillRefused = call(root, "delete", { project: "alpha", number: open.number, force });
+		assert.equal(stillRefused.code, "not-archived", `force=${String(force)}`);
+	}
+
+	const forced = call(root, "delete", { project: "alpha", number: open.number, force: true });
+	assert.equal(forced.ok, true);
+	assert.equal(forced.item.number, open.number);
+	assert.equal(forced.item.title, "Still open");
+	assert.deepEqual(forced.cleaned, []);
+	assert.equal(forced.comments, 0);
+	assert.equal(call(root, "item", { project: "alpha", number: open.number }).code, "not-found");
+});
+
+test("delete: a closed (archived) item goes without force and leaves the board", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const item = createItem(root, "alpha", "Done and closed");
+	const commented = call(root, "comment", { project: "alpha", number: item.number, body: "one" });
+	assert.equal(commented.ok, true);
+	call(root, "comment", { project: "alpha", number: item.number, body: "two" });
+	const closed = call(root, "archive", { project: "alpha", number: item.number });
+	assert.equal(closed.ok, true);
+	assert.equal(closed.item.archived, true);
+
+	// hidden from the board but still listed with includeArchived
+	assert.deepEqual(
+		call(root, "board", { project: "alpha" }).board.columns.flatMap((column: any) => column.items),
+		[],
+	);
+	const withArchived = call(root, "board", { project: "alpha", filter: { includeArchived: true } });
+	assert.equal(withArchived.board.columns.flatMap((column: any) => column.items).length, 1);
+	assert.equal(withArchived.board.columns[1].closed, undefined, "no closed count when they are shown");
+
+	const deleted = call(root, "delete", { project: "alpha", number: item.number });
+	assert.equal(deleted.ok, true);
+	assert.equal(deleted.item.archived, true);
+	assert.equal(deleted.comments, 2, "the comment count is reported");
+	assert.equal(call(root, "item", { project: "alpha", number: item.number }).code, "not-found");
+	assert.deepEqual(
+		call(root, "board", { project: "alpha", filter: { includeArchived: true } }).board.columns.flatMap(
+			(column: any) => column.items,
+		),
+		[],
+	);
+	// the number is not reused: the next item gets a fresh one
+	const next = createItem(root, "alpha", "Next");
+	assert.equal(next.number > item.number, true, `next=${next.number} deleted=${item.number}`);
+
+	const missing = call(root, "delete", { project: "alpha", number: item.number });
+	assert.equal(missing.ok, false);
+	assert.equal(missing.code, "not-found");
+});
+
+test("delete: cleans child parent links and incoming links, reporting what changed", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const target = createItem(root, "alpha", "Doomed");
+	const child = createItem(root, "alpha", "Child of doomed", { parent: target.number });
+	const linked = createItem(root, "alpha", "Links to doomed");
+	const linkedAgain = call(root, "link", {
+		project: "alpha",
+		number: linked.number,
+		item: target.number,
+		type: "blocks",
+	});
+	assert.equal(linkedAgain.ok, true);
+	const untouched = createItem(root, "alpha", "Unrelated");
+	// the child also links back to its parent: one cleaned entry carries both
+	const childLink = call(root, "link", {
+		project: "alpha",
+		number: child.number,
+		item: target.number,
+		type: "related",
+	});
+	assert.equal(childLink.ok, true);
+
+	const deleted = call(root, "delete", { project: "alpha", number: target.number, force: true });
+	assert.equal(deleted.ok, true);
+	assert.deepEqual(
+		deleted.cleaned.map((entry: any) => entry.number),
+		[child.number, linked.number],
+	);
+	const childEntry = deleted.cleaned.find((entry: any) => entry.number === child.number);
+	assert.equal(childEntry.parent, target.number);
+	assert.deepEqual(
+		childEntry.links.map((link: any) => `${link.type}:${link.item}`),
+		[`related:${target.number}`],
+	);
+	const linkedEntry = deleted.cleaned.find((entry: any) => entry.number === linked.number);
+	assert.equal(linkedEntry.parent, undefined);
+	assert.deepEqual(
+		linkedEntry.links.map((link: any) => `${link.type}:${link.item}`),
+		[`blocks:${target.number}`],
+	);
+
+	// the surviving items are readable and no longer point at the deleted number
+	const childView = call(root, "item", { project: "alpha", number: child.number });
+	assert.equal(childView.ok, true);
+	assert.equal(childView.parentItem, null);
+	assert.deepEqual(childView.view.item.links, []);
+	assert.equal(childView.view.item.rev > child.rev, true, "the cleaned item's rev was bumped");
+	assert.equal(childView.view.events.some((event: any) => event.op === "parent"), true);
+	const linkedView = call(root, "item", { project: "alpha", number: linked.number });
+	assert.deepEqual(linkedView.view.item.links, []);
+	assert.equal(linkedView.view.events.some((event: any) => event.op === "unlink"), true);
+	const untouchedView = call(root, "item", { project: "alpha", number: untouched.number });
+	assert.equal(untouchedView.view.item.rev, untouched.rev, "an unrelated item was not rewritten");
+	// the board still renders (nothing points into the void)
+	const board = call(root, "board", { project: "alpha" });
+	assert.equal(board.ok, true);
+	assert.equal(
+		board.board.columns.flatMap((column: any) => column.items).filter((item: any) => item.number === target.number)
+			.length,
+		0,
+	);
+});
+
+test("delete: expectedRev and base guard the item, its links and its comment count", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const item = createItem(root, "alpha", "Guarded");
+	call(root, "archive", { project: "alpha", number: item.number });
+	const current = call(root, "item", { project: "alpha", number: item.number }).view.item;
+
+	const staleRev = call(root, "delete", { project: "alpha", number: item.number, expectedRev: item.rev });
+	assert.equal(staleRev.ok, false);
+	assert.equal(staleRev.code, "conflict");
+	assert.equal(typeof staleRev.current?.rev, "number");
+	assert.deepEqual(staleRev.fields, ["rev"]);
+
+	const staleBase = call(root, "delete", {
+		project: "alpha",
+		number: item.number,
+		base: { archived: false, comments: 0, links: [] },
+	});
+	assert.equal(staleBase.ok, false);
+	assert.equal(staleBase.code, "conflict");
+	assert.deepEqual(staleBase.fields, ["archived"]);
+
+	// a comment moves the guarded field too, and nothing was deleted
+	const commented = call(root, "comment", {
+		project: "alpha",
+		number: item.number,
+		body: "late note",
+		expectedRev: current.rev,
+	});
+	assert.equal(commented.ok, true);
+	const staleComments = call(root, "delete", {
+		project: "alpha",
+		number: item.number,
+		base: { comments: 0 },
+	});
+	assert.equal(staleComments.code, "conflict");
+	assert.deepEqual(staleComments.fields, ["comments"]);
+	assert.equal(call(root, "item", { project: "alpha", number: item.number }).ok, true, "still there");
+
+	// the fresh rev goes through
+	const fresh = call(root, "item", { project: "alpha", number: item.number }).view.item;
+	const deleted = call(root, "delete", {
+		project: "alpha",
+		number: item.number,
+		expectedRev: fresh.rev,
+	});
+	assert.equal(deleted.ok, true);
+});
+
+test("delete: param validation and a missing item", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const item = createItem(root, "alpha", "Exists");
+
+	for (const [params, why] of [
+		[{}, "no project"],
+		[{ project: "Not A Project", number: 1 }, "bad project"],
+		[{ project: "alpha" }, "no number"],
+		[{ project: "alpha", number: "x" }, "bad number"],
+		[{ project: "alpha", number: 0 }, "zero number"],
+		[{ project: "alpha", number: 1, expectedRev: "abc" }, "bad expectedRev"],
+	] as const) {
+		const result = call(root, "delete", params);
+		assert.equal(result.ok, false, why);
+		assert.equal(result.code, "invalid", why);
+		assert.equal(typeof result.error, "string", why);
+	}
+	assert.match(
+		call(root, "delete", { project: "alpha", number: 1, expectedRev: "abc" }).error,
+		/expectedRev must be a non-negative integer/,
+	);
+
+	const missing = call(root, "delete", { project: "alpha", number: 99, force: true });
+	assert.equal(missing.ok, false);
+	assert.equal(missing.code, "not-found");
+	assert.match(missing.error, /alpha#99 not found/);
+	// an unregistered project has no items either
+	assert.equal(call(root, "delete", { project: "ghost", number: 1, force: true }).code, "not-found");
+	assert.equal(call(root, "item", { project: "alpha", number: item.number }).ok, true);
+});
+
 test("malformed params never throw (they fail as invalid or are treated as empty)", () => {
 	const root = makeRoot();
 	register(root, "alpha");
@@ -670,6 +886,7 @@ test("expectedRev: an explicit non-integer is invalid instead of being ignored",
 		["update", { project: "alpha", number: item.number, patch: { title: "Renamed" } }],
 		["move", { project: "alpha", number: item.number, status: "doing" }],
 		["archive", { project: "alpha", number: item.number }],
+		["delete", { project: "alpha", number: item.number, force: true }],
 	];
 	for (const [method, params] of requests) {
 		for (const expectedRev of ["abc", -1, 1.5, null, Number.NaN]) {

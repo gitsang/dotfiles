@@ -42,6 +42,7 @@ import {
 	avatarInitial,
 	boardItemCount,
 	childProgress,
+	closedCountOf,
 	columnDropStatus,
 	columnTone,
 	columnsFromText,
@@ -487,6 +488,18 @@ const CSS = `
 .pi-kanban-filter-chip:hover { border-color: var(--accent); }
 .pi-kanban-filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pi-kanban-filter-chip .x { color: var(--text-dim); font-size: 10px; }
+/* the Show closed toggle: a toolbar button whose pressed state is the accent
+   pill the filter chips use (host tokens only, so it follows the theme) */
+.pi-kanban-toggle[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.pi-kanban-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
 .pi-kanban-resultcount {
   font-size: 11px;
   color: var(--text-faint);
@@ -681,6 +694,27 @@ const CSS = `
 }
 .pi-kanban-col-btn:hover { background: var(--bg-hover); color: var(--text); }
 .pi-kanban-col-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* the +N closed chip: the closed items this column hides while Show closed is off */
+.pi-kanban-closed-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--bg-active);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-closed-chip:hover { border-color: var(--border-strong); color: var(--text); }
+.pi-kanban-closed-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pi-kanban-col-items {
   flex: 1 1 auto;
   min-height: 0;
@@ -721,6 +755,7 @@ const CSS = `
 /* Card                                                                */
 /* ------------------------------------------------------------------ */
 .pi-kanban-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -746,6 +781,52 @@ const CSS = `
 }
 .pi-kanban-card.dragging { opacity: 0.4; transform: rotate(1.5deg); }
 .pi-kanban-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* hover quick actions (Close/Reopen and Delete...) pinned to the card's
+   top-right corner on a pointer device (the top row keeps its right side
+   empty) and revealed on hover / focus-within. Below 820px they become the
+   card's own last row, always visible and 34px tall so a finger can hit them
+   — a card's centre therefore never lands on a button. They never steal the
+   card click or start a drag (stopPropagation). */
+.pi-kanban-card-actions {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.pi-kanban-card:hover .pi-kanban-card-actions,
+.pi-kanban-card:focus-within .pi-kanban-card-actions { opacity: 1; }
+.pi-kanban-card-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-card-btn:hover {
+  background: var(--bg-active);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.pi-kanban-card-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pi-kanban-card-btn.danger { color: var(--red-text); }
+.pi-kanban-card-btn.danger:hover {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red-text-strong);
+}
 .pi-kanban-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pi-kanban-num {
   flex: 0 0 auto;
@@ -1141,6 +1222,57 @@ button.pi-kanban-label:hover { color: var(--text); }
   font-weight: 600;
 }
 
+/* ---- delete confirmation: board modal + drawer inline ---- */
+.pi-kanban-modal-scrim { position: absolute; inset: 0; z-index: 40; background: var(--kb-scrim); }
+.pi-kanban-modal {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 45;
+  transform: translate(-50%, -50%);
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--kb-radius-col);
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: var(--shadow-sheet);
+}
+.pi-kanban-modal:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pi-kanban-modal-title { margin: 0; font-size: 14px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.pi-kanban-modal-text { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-dim); overflow-wrap: anywhere; }
+.pi-kanban-modal-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid var(--amber-border);
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  color: var(--text);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.pi-kanban-modal-warn .pi-kanban-notice-icon { color: var(--amber); }
+.pi-kanban-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--red-border);
+  border-radius: var(--radius-sm);
+  background: var(--red-soft);
+}
+.pi-kanban-confirm-title { font-size: 12.5px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.pi-kanban-confirm-text { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-dim); overflow-wrap: anywhere; }
+
 /* ---- description block (rendered markdown, edit on demand) ---- */
 .pi-kanban-desc { position: relative; max-width: 560px; min-width: 0; }
 .pi-kanban-desc-actions {
@@ -1534,6 +1666,15 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-filter-chip { height: 34px; padding: 0 10px; }
   .pi-kanban-col-btn { width: 34px; height: 34px; }
   .pi-kanban-col-actions { opacity: 1; }
+  .pi-kanban-closed-chip { height: 34px; padding: 0 8px; }
+  .pi-kanban-card-actions {
+    position: static;
+    justify-content: flex-end;
+    opacity: 1;
+  }
+  .pi-kanban-card-btn { height: 34px; padding: 0 8px; font-size: 11px; }
+  .pi-kanban-modal { width: calc(100% - 16px); max-height: calc(100% - 16px); padding: 14px; }
+  .pi-kanban-modal .pi-kanban-btn { flex: 1 1 auto; }
   .pi-kanban-search { width: 100%; flex: 1 1 100%; }
   .pi-kanban-chip-btn { height: 30px; }
   .pi-kanban-list-row .pi-kanban-btn { height: 34px; }
@@ -1555,6 +1696,7 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-editable-hint,
   .pi-kanban-desc-actions,
   .pi-kanban-rail-edit { opacity: 1; }
+  .pi-kanban-card-actions { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pi-kanban-skel { animation: none; }
@@ -1565,6 +1707,9 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-col,
   .pi-kanban-col-actions,
   .pi-kanban-col-btn,
+  .pi-kanban-closed-chip,
+  .pi-kanban-card-actions,
+  .pi-kanban-card-btn,
   .pi-kanban-detail-title,
   .pi-kanban-desc-actions,
   .pi-kanban-rail-edit,
@@ -1612,9 +1757,26 @@ interface CardProps {
 	onOpen(item: KanbanItemView): void;
 	onDragStart(event: ReactPointerEvent<HTMLDivElement>, item: KanbanItemView): void;
 	onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>, item: KanbanItemView): void;
+	/** close (or reopen, when `item.archived`) without opening the drawer */
+	onClose(item: KanbanItemView): void;
+	/** ask for the delete confirmation of this card */
+	onDelete(item: KanbanItemView): void;
 }
 
-function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, onDragStart, onKeyDown }: CardProps) {
+function Card({
+	item,
+	done,
+	selected,
+	dragging,
+	showProject,
+	meId,
+	now,
+	onOpen,
+	onDragStart,
+	onKeyDown,
+	onClose,
+	onDelete,
+}: CardProps) {
 	const due = dueState(item.dueDate, now);
 	const dueClass = due === "none" ? "" : done ? " muted" : due;
 	const assignees = item.assignees.slice(0, 3);
@@ -1624,6 +1786,13 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 	const showChipRow = labels.length > 0 || extraLabels > 0 || assignees.length > 0;
 	const showMetaRow =
 		due !== "none" || item.weight !== undefined || item.children.length > 0 || item.comments > 0;
+	const key = itemKeyOf(item.project, item.number);
+	const closed = item.archived === true;
+	// the card is a `role="button"`: a press on one of its quick actions must
+	// neither open the drawer nor start a drag
+	const stopPress = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+		event.stopPropagation();
+	};
 	return (
 		<div
 			className={`pi-kanban-card${selected ? " selected" : ""}${dragging ? " dragging" : ""}${done ? " done" : ""}`}
@@ -1638,9 +1807,9 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 		>
 			<div className="pi-kanban-card-top">
 				<span className="pi-kanban-num">{showProject ? `${item.project}#${item.number}` : `#${item.number}`}</span>
-				{item.archived === true && (
-					<span className="pi-kanban-label plain" data-tone="dim" title="archived">
-						archived
+				{closed && (
+					<span className="pi-kanban-label plain" data-tone="dim" title="closed (archived)">
+						closed
 					</span>
 				)}
 			</div>
@@ -1704,6 +1873,36 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 					)}
 				</div>
 			)}
+			<span className="pi-kanban-card-actions">
+				<button
+					type="button"
+					className="pi-kanban-card-btn"
+					title={
+						closed ? "Reopen — show it on the board again" : "Close — hide it from the board"
+					}
+					aria-label={`${closed ? "Reopen" : "Close"} ${key}: ${item.title}`}
+					onPointerDown={stopPress}
+					onClick={(event) => {
+						event.stopPropagation();
+						onClose(item);
+					}}
+				>
+					{closed ? "Reopen" : "Close"}
+				</button>
+				<button
+					type="button"
+					className="pi-kanban-card-btn danger"
+					title="Delete this item for good…"
+					aria-label={`Delete ${key}: ${item.title}`}
+					onPointerDown={stopPress}
+					onClick={(event) => {
+						event.stopPropagation();
+						onDelete(item);
+					}}
+				>
+					Delete…
+				</button>
+			</span>
 		</div>
 	);
 }
@@ -2086,6 +2285,93 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 }
 
 // ---------------------------------------------------------------------------
+// Delete confirmation (a modal over the board, used by the card's `Delete…`)
+// ---------------------------------------------------------------------------
+
+interface ConfirmDialogProps {
+	title: string;
+	text: string;
+	/** an extra warning (an item that is not closed is deleted with `force`) */
+	warning?: string | null;
+	confirmLabel: string;
+	busy: boolean;
+	/** a failed delete, rendered inline: the dialog stays open */
+	error?: string | null;
+	onCancel(): void;
+	onConfirm(): void;
+}
+
+const CONFIRM_TITLE_ID = "pi-kanban-confirm-title";
+const CONFIRM_TEXT_ID = "pi-kanban-confirm-text";
+
+/**
+ * The modal board delete confirmation. `Cancel` takes the initial focus and
+ * gets it back on close (the trigger element is focused again), Escape / the
+ * scrim / Cancel all cancel, and the danger key is the only way through. The
+ * panel's window Escape handler closes this dialog before it closes a drawer.
+ */
+function ConfirmDialog({
+	title,
+	text,
+	warning,
+	confirmLabel,
+	busy,
+	error,
+	onCancel,
+	onConfirm,
+}: ConfirmDialogProps) {
+	const cancelRef = useRef<HTMLButtonElement | null>(null);
+	useEffect(() => {
+		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		cancelRef.current?.focus();
+		return () => {
+			if (previous !== null && previous.isConnected) previous.focus();
+		};
+	}, []);
+	return (
+		<>
+			<div className="pi-kanban-modal-scrim" aria-hidden="true" onClick={onCancel} />
+			<div
+				className="pi-kanban-modal"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby={CONFIRM_TITLE_ID}
+				aria-describedby={CONFIRM_TEXT_ID}
+				tabIndex={-1}
+			>
+				<h3 className="pi-kanban-modal-title" id={CONFIRM_TITLE_ID}>
+					{title}
+				</h3>
+				<p className="pi-kanban-modal-text" id={CONFIRM_TEXT_ID}>
+					{text}
+				</p>
+				{warning !== null && warning !== undefined && (
+					<div className="pi-kanban-modal-warn" role="alert">
+						<span className="pi-kanban-notice-icon">
+							<WarnIcon />
+						</span>
+						<span className="pi-kanban-grow">{warning}</span>
+					</div>
+				)}
+				{error !== null && error !== undefined && (
+					<div className="pi-kanban-hint" role="alert">
+						{error}
+					</div>
+				)}
+				<div className="pi-kanban-row end">
+					<button type="button" className="pi-kanban-btn" ref={cancelRef} onClick={onCancel}>
+						Cancel
+					</button>
+					<button type="button" className="pi-kanban-btn danger" disabled={busy} onClick={onConfirm}>
+						{busy ? "Deleting…" : confirmLabel}
+					</button>
+				</div>
+			</div>
+		</>
+	);
+}
+
+// ---------------------------------------------------------------------------
 // Markdown (the small GFM subset parsed by ui.ts, rendered as React elements)
 // ---------------------------------------------------------------------------
 
@@ -2231,6 +2517,8 @@ interface DrawerActions {
 	link(type: string, item: number): void;
 	unlink(type: string, item: number): void;
 	setArchived(archived: boolean): void;
+	/** delete the item for good; the failure to render, or null when it is gone */
+	remove(): Promise<RpcFailure | null>;
 	claim(): void;
 	release(): void;
 	reload(): void;
@@ -2248,6 +2536,8 @@ interface ItemDrawerProps {
 	actions: DrawerActions;
 	/** reports the draft state so the scrim does not discard unsaved edits */
 	onDirtyChange?(dirty: boolean): void;
+	/** reports the open delete confirmation so Escape cancels it, not the drawer */
+	onConfirmChange?(open: boolean): void;
 }
 
 /** the fields the detail drawer edits inline (display state → one editor) */
@@ -2269,6 +2559,7 @@ function ItemDrawer({
 	now,
 	actions,
 	onDirtyChange,
+	onConfirmChange,
 }: ItemDrawerProps) {
 	const item = data.view.item;
 	// the drawer is a modal dialog: focus moves into it on open, so Escape
@@ -2291,6 +2582,11 @@ function ItemDrawer({
 	const [popSel, setPopSel] = useState<string[]>([]);
 	const [popQuery, setPopQuery] = useState("");
 	const [adding, setAdding] = useState<"child" | "link" | null>(null);
+	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [deleteError, setDeleteError] = useState<string | null>(null);
+	const [deleting, setDeleting] = useState(false);
+	const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+	const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
 	const [railOpen, setRailOpen] = useState(false);
 	const [wide, setWide] = useState(() =>
 		drawerRailOpen(typeof window === "undefined" ? 1440 : window.innerWidth),
@@ -2302,12 +2598,32 @@ function ItemDrawer({
 	const [commentDraft, setCommentDraft] = useState("");
 	const [formError, setFormError] = useState<string | null>(null);
 	// anything the user has open or half-typed counts as a draft: the scrim must
-	// not throw it away
-	const dirty = formDirty(base, form) || edit !== null || pop !== null || adding !== null;
+	// not throw it away. An open delete confirmation is part of it, so a stray
+	// scrim click can not close the drawer half-way through the question.
+	const dirty =
+		formDirty(base, form) || edit !== null || pop !== null || adding !== null || confirmDelete;
 	useEffect(() => {
 		onDirtyChange?.(dirty);
 	}, [dirty, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+	// the delete question owns Escape while it is open (the panel's window
+	// handler yields to it): Escape cancels the question, not the drawer
+	useEffect(() => {
+		onConfirmChange?.(confirmDelete);
+	}, [confirmDelete, onConfirmChange]);
+	useEffect(() => () => onConfirmChange?.(false), [onConfirmChange]);
+	useEffect(() => {
+		if (!confirmDelete) return;
+		const onKeyDown = (event: KeyboardEvent): void => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			setDeleteError(null);
+			setConfirmDelete(false);
+			deleteTriggerRef.current?.focus();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [confirmDelete]);
 
 	// the rail is a permanent column on wide screens, a collapsible block below 820px
 	useEffect(() => {
@@ -2482,6 +2798,26 @@ function ItemDrawer({
 		if (body.length === 0) return;
 		setCommentDraft("");
 		actions.addComment(body);
+	};
+
+	const openDeleteConfirm = (): void => {
+		setDeleteError(null);
+		// the confirmation is rendered with its Cancel focused (autoFocus)
+		setConfirmDelete(true);
+	};
+
+	const cancelDeleteConfirm = (): void => {
+		setDeleteError(null);
+		setConfirmDelete(false);
+		deleteTriggerRef.current?.focus();
+	};
+
+	const deleteNow = async (): Promise<void> => {
+		setDeleting(true);
+		const failure = await actions.remove();
+		setDeleting(false);
+		if (failure === null) return; // the panel closed the drawer and refetched the board
+		setDeleteError(failure.error);
 	};
 
 	const renderPop = (field: DrawerPop): ReactNode => {
@@ -2721,17 +3057,72 @@ function ItemDrawer({
 							</button>
 						)}
 						<span className="pi-kanban-grow" />
-						{item.archived === true && <span className="pi-kanban-archived">archived</span>}
+						{item.archived === true && (
+							<span className="pi-kanban-archived" title="closed (archived)">
+								closed
+							</span>
+						)}
+						<button
+							type="button"
+							className="pi-kanban-btn ghost"
+							disabled={busy}
+							title={
+								item.archived === true
+									? "Reopen this item (unarchive it)"
+									: "Close this item (hide it from the board)"
+							}
+							onClick={() => actions.setArchived(item.archived !== true)}
+						>
+							{item.archived === true ? "Reopen" : "Close"}
+						</button>
 						<button
 							type="button"
 							className="pi-kanban-btn ghost danger"
-							disabled={busy}
-							title={item.archived === true ? "Restore this item" : "Archive this item"}
-							onClick={() => actions.setArchived(item.archived !== true)}
+							ref={deleteTriggerRef}
+							disabled={busy || deleting}
+							title="Delete this item for good…"
+							onClick={openDeleteConfirm}
 						>
-							{item.archived === true ? "Restore" : "Archive"}
+							Delete…
 						</button>
 					</div>
+
+					{confirmDelete && (
+						<div className="pi-kanban-confirm" role="alert">
+							<span className="pi-kanban-confirm-title">
+								Delete #{item.number} “{item.title}” for good?
+							</span>
+							<p className="pi-kanban-confirm-text">
+								The item and its comments are deleted, and every child, link and reference to it
+								is cleaned up. This can not be undone.
+							</p>
+							{item.archived !== true && (
+								<p className="pi-kanban-hint">
+									Not closed yet — deleting it anyway sends force.
+								</p>
+							)}
+							{deleteError !== null && <p className="pi-kanban-hint">{deleteError}</p>}
+							<div className="pi-kanban-row end">
+								<button
+									type="button"
+									className="pi-kanban-btn"
+									autoFocus
+									ref={cancelDeleteRef}
+									onClick={cancelDeleteConfirm}
+								>
+									Cancel
+								</button>
+								<button
+									type="button"
+									className="pi-kanban-btn danger"
+									disabled={busy || deleting}
+									onClick={() => void deleteNow()}
+								>
+									{deleting ? "Deleting…" : item.archived === true ? "Delete item" : "Delete anyway"}
+								</button>
+							</div>
+						</div>
+					)}
 
 					<div className="pi-kanban-desc">
 						{edit === "description" ? (
@@ -3475,11 +3866,21 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const [q, setQ] = useState("");
 	const [assigneeFilter, setAssigneeFilter] = useState("");
 	const [labelFilter, setLabelFilter] = useState("");
+	// closed (archived) items are hidden by default; this toolbar toggle asks the
+	// board for them (`filter.includeArchived`) and re-opens the stream. It is NOT
+	// a BoardFilter: it is not part of the query text, not counted as one of the
+	// three filters and `Clear` leaves it alone.
+	const [showClosed, setShowClosed] = useState(false);
 	const [payload, setPayload] = useState<BoardPayload | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [detail, setDetail] = useState<DetailTarget>(null);
+	// the card `Delete…` asks through a modal; the drawer asks inline
+	const [cardDelete, setCardDelete] = useState<KanbanItemView | null>(null);
+	const [cardDeleteError, setCardDeleteError] = useState<string | null>(null);
+	// an open delete confirmation inside the drawer owns Escape (not the drawer)
+	const [confirmInDrawer, setConfirmInDrawer] = useState(false);
 	// the open drawer reports whether it holds unsaved edits: clicking the scrim
 	// must not silently throw them away
 	const [draftDirty, setDraftDirty] = useState(false);
@@ -3499,6 +3900,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const lastDragEndRef = useRef(0);
 	const payloadRef = useRef<BoardPayload | null>(null);
 	const detailRef = useRef<DetailTarget>(null);
+	/** `project#number` of a delete that is in flight: a pushed frame reloading it
+	 * must close the drawer without a second "is gone" toast. */
+	const deletingRef = useRef<string | null>(null);
 	const hostRef = useRef(host);
 	hostRef.current = host;
 	payloadRef.current = payload;
@@ -3524,10 +3928,15 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				const raw: unknown = await plugin.rpc.call<unknown>(method, params);
 				if (!isRecord(raw)) return { ok: false, code: "bad-response", error: "empty response" };
 				if (raw.ok !== true) {
+					// a `conflict` carries the on-disk item (`current`) and the fields that
+					// moved: the delete confirmation uses it to refresh its snapshot so a
+					// retry is not stuck on the rev that just failed
+					const current = isRecord(raw.current) ? (raw.current as unknown as KanbanItemView) : undefined;
 					return {
 						ok: false,
 						code: typeof raw.code === "string" ? raw.code : "rpc-failed",
 						error: typeof raw.error === "string" ? raw.error : `${method} failed`,
+						...(current === undefined ? {} : { current }),
 						...(typeof raw.items === "number" ? { items: raw.items } : {}),
 					};
 				}
@@ -3548,9 +3957,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		if (q.length > 0) filter.q = q;
 		if (assigneeFilter.length > 0) filter.assignee = assigneeFilter;
 		if (labelFilter.length > 0) filter.label = labelFilter;
+		if (showClosed) filter.includeArchived = true;
 		if (Object.keys(filter).length > 0) params.filter = filter;
 		return params;
-	}, [selected, q, assigneeFilter, labelFilter]);
+	}, [selected, q, assigneeFilter, labelFilter, showClosed]);
 
 	const fetchBoard = useCallback(
 		async (generation: number): Promise<void> => {
@@ -3581,6 +3991,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		if (q.length > 0) query.q = q;
 		if (assigneeFilter.length > 0) query.assignee = assigneeFilter;
 		if (labelFilter.length > 0) query.label = labelFilter;
+		if (showClosed) query.includeArchived = "1";
 
 		const connection = plugin.events.open("board", query);
 		const off = connection.on("board", (data: unknown) => {
@@ -3596,7 +4007,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			off();
 			connection.close();
 		};
-	}, [selected, q, assigneeFilter, labelFilter, plugin, fetchBoard]);
+	}, [selected, q, assigneeFilter, labelFilter, showClosed, plugin, fetchBoard]);
 
 	// --- polling fallback: only when the stream has gone quiet ------------
 
@@ -3615,6 +4026,24 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		async (target: { project: string; number: number }, keepDraft: boolean): Promise<void> => {
 			const reply = await call("item", { project: target.project, number: target.number });
 			if (reply.ok !== true) {
+				// the item was deleted (here or somewhere else): the drawer must not keep
+				// showing stale data — close it and say what happened
+				if (reply.code === "not-found") {
+					const key = itemKeyOf(target.project, target.number);
+					const current = detailRef.current;
+					if (
+						current !== null &&
+						current.kind === "item" &&
+						current.project === target.project &&
+						current.number === target.number
+					) {
+						setDetail(null);
+						if (deletingRef.current !== key) {
+							hostRef.current.toast(`${key} is gone — it was deleted`, "info");
+						}
+					}
+					return;
+				}
 				setItemError(reply.error);
 				return;
 			}
@@ -3714,6 +4143,50 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			await run("move", params, { conflictReload: true });
 		},
 		[run],
+	);
+
+	/**
+	 * Delete an item for good through the `delete` RPC. A closed item goes as it
+	 * is; anything else sends `force: true` (the confirmations say so first).
+	 * Returns the failure to render inline, or null when the item is gone — then
+	 * the board is refetched and a drawer showing that item closes.
+	 */
+	const performDelete = useCallback(
+		async (item: KanbanItemView): Promise<RpcFailure | null> => {
+			const key = itemKeyOf(item.project, item.number);
+			const params: Record<string, unknown> = {
+				project: item.project,
+				number: item.number,
+				expectedRev: item.rev,
+			};
+			if (item.archived !== true) params.force = true;
+			deletingRef.current = key;
+			setBusy(true);
+			const reply = await call("delete", params);
+			setBusy(false);
+			if (reply.ok !== true) {
+				deletingRef.current = null;
+				reportFailure("delete", reply, { conflictReload: true });
+				return reply;
+			}
+			const current = detailRef.current;
+			if (
+				current !== null &&
+				current.kind === "item" &&
+				current.project === item.project &&
+				current.number === item.number
+			) {
+				setDetail(null);
+			}
+			setCardDelete(null);
+			setCardDeleteError(null);
+			setNotice(null);
+			void fetchBoard(genRef.current);
+			hostRef.current.toast(`Deleted ${key}`, "success");
+			deletingRef.current = null;
+			return null;
+		},
+		[call, fetchBoard, reportFailure],
 	);
 
 	// --- drag -------------------------------------------------------------
@@ -3896,6 +4369,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				link: () => {},
 				unlink: () => {},
 				setArchived: () => {},
+				remove: async () => null,
 				claim: () => {},
 				release: () => {},
 				reload: () => {},
@@ -3953,6 +4427,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					if (reply !== null && archived) setDetail(null);
 				});
 			},
+			remove: () => performDelete(item),
 			claim: () => {
 				void run("claim", { ...target, expectedRev: item.rev }, { conflictReload: true });
 			},
@@ -3964,7 +4439,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				void fetchBoard(genRef.current);
 			},
 		};
-	}, [base, fetchBoard, form, itemData, loadItem, openItem, performMove, run]);
+	}, [base, fetchBoard, form, itemData, loadItem, openItem, performDelete, performMove, run]);
 
 	// --- escape closes the drawer ----------------------------------------
 	//
@@ -3977,10 +4452,22 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	// focused element are checked, because an editor that unmounts itself while
 	// handling Escape (the inline title / weight editors do) drops focus to
 	// <body> before this window listener runs.
+	//
+	// Priority: an open delete question wins over the drawer. The card's modal
+	// (role=dialog aria-modal) is closed first; a confirmation inside the drawer
+	// cancels itself (the drawer reports it through `confirmInDrawer`, and its own
+	// listener cancels the question) — Escape never closes a drawer that is asking.
 	useEffect(() => {
-		if (detail === null) return;
+		if (detail === null && cardDelete === null) return;
 		const onKeyDown = (event: KeyboardEvent): void => {
 			if (event.key !== "Escape") return;
+			if (cardDelete !== null) {
+				event.preventDefault();
+				setCardDelete(null);
+				setCardDeleteError(null);
+				return;
+			}
+			if (confirmInDrawer) return;
 			const inField = (node: unknown): boolean =>
 				node instanceof HTMLElement &&
 				(node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.tagName === "SELECT");
@@ -3989,7 +4476,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [detail]);
+	}, [detail, cardDelete, confirmInDrawer]);
 
 	// --- render -----------------------------------------------------------
 
@@ -4064,6 +4551,34 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				</EmptyState>
 			);
 		}
+		if (kind === "all-closed") {
+			const closed = closedCountOf(view.board);
+			return (
+				<EmptyState
+					icon={<ColumnsIcon size={32} />}
+					title={`All ${closed} item${closed === 1 ? "" : "s"} ${closed === 1 ? "is" : "are"} closed`}
+					action={
+						<>
+							<button
+								type="button"
+								className="pi-kanban-btn primary"
+								onClick={() => setShowClosed(true)}
+							>
+								Show closed
+							</button>
+							<button type="button" className="pi-kanban-btn" onClick={() => openNewItem("")}>
+								+ New
+							</button>
+						</>
+					}
+				>
+					<p>
+						Closed items are hidden by default. Show them to reopen one, or keep them as the record of
+						what was done.
+					</p>
+				</EmptyState>
+			);
+		}
 		if (kind === "no-matches") {
 			const parts: string[] = [];
 			if (q.length > 0) parts.push(`\u201c${q}\u201d`);
@@ -4088,9 +4603,16 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				icon={<ColumnsIcon size={32} />}
 				title="No items yet"
 				action={
-					<button type="button" className="pi-kanban-btn primary" onClick={() => openNewItem("")}>
-						+ New
-					</button>
+					<>
+						<button type="button" className="pi-kanban-btn primary" onClick={() => openNewItem("")}>
+							+ New
+						</button>
+						{!showClosed && (
+							<button type="button" className="pi-kanban-btn" onClick={() => setShowClosed(true)}>
+								Show closed
+							</button>
+						)}
+					</>
 				}
 			>
 				<p>
@@ -4162,7 +4684,22 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								now={now}
 								onOpen={(target) => openFromBoard(target.project, target.number)}
 								onDragStart={beginDrag}
+								onClose={(target) => {
+									void run("archive", {
+										project: target.project,
+										number: target.number,
+										archived: target.archived !== true,
+										expectedRev: target.rev,
+									});
+								}}
+								onDelete={(target) => {
+									setCardDeleteError(null);
+									setCardDelete(target);
+								}}
 								onKeyDown={(event, target) => {
+									// only the card itself: a key press on one of its quick actions
+									// belongs to that button, never to "open the item"
+									if (event.target !== event.currentTarget) return;
 									const key = event.key;
 									if (key === "Enter" || key === " ") {
 										event.preventDefault();
@@ -4199,6 +4736,17 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								<span className="pi-kanban-col-count" title={`${column.items.length} item(s)`}>
 									{column.items.length}
 								</span>
+								{column.closed !== undefined && column.closed > 0 && !showClosed && (
+									<button
+										type="button"
+										className="pi-kanban-closed-chip"
+										title={`${column.closed} closed item${column.closed === 1 ? "" : "s"} hidden — show them`}
+										aria-label={`Show ${column.closed} closed item${column.closed === 1 ? "" : "s"} in ${column.name}`}
+										onClick={() => setShowClosed(true)}
+									>
+										+{column.closed} closed
+									</button>
+								)}
 								<span className="pi-kanban-col-actions">
 									<button
 										type="button"
@@ -4356,6 +4904,15 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						Clear
 					</button>
 				)}
+				<button
+					type="button"
+					className="pi-kanban-btn pi-kanban-toggle"
+					aria-pressed={showClosed}
+					title={showClosed ? "Hide closed items" : "Show closed items"}
+					onClick={() => setShowClosed((open) => !open)}
+				>
+					Show closed
+				</button>
 				<span className="pi-kanban-grow" />
 				{payload !== null && (
 					<span className="pi-kanban-resultcount" title={`${activeFilters} active filter(s)`}>
@@ -4536,6 +5093,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						now={now}
 						actions={drawerActions}
 						onDirtyChange={setDraftDirty}
+						onConfirmChange={setConfirmInDrawer}
 					/>
 				) : (
 					<div
@@ -4604,6 +5162,47 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					</div>
 				)
 			)}
+
+			{cardDelete !== null &&
+				(() => {
+					const key = itemKeyOf(cardDelete.project, cardDelete.number);
+					const closed = cardDelete.archived === true;
+					return (
+						<ConfirmDialog
+							title={`Delete ${key} for good?`}
+							text={`“${cardDelete.title}” and its comments are deleted, and every child, link and reference to it is cleaned up. This can not be undone.`}
+							warning={
+								closed
+									? null
+									: "This item is not closed — Delete anyway removes it with force."
+							}
+							confirmLabel={closed ? "Delete item" : "Delete anyway"}
+							busy={busy}
+							error={cardDeleteError}
+							onCancel={() => {
+								setCardDelete(null);
+								setCardDeleteError(null);
+							}}
+							onConfirm={() => {
+								void performDelete(cardDelete).then((failure) => {
+									if (failure === null) return;
+									// the confirmation holds a snapshot of the card: when the item moved on
+									// under it (another tab, an agent, the CLI) the confirm fails with
+									// `conflict` and would keep failing on the same stale rev. Take the
+									// item the store reported (current rev, closed flag, title) so the
+									// next press goes through, or close the dialog when there is
+									// nothing left to confirm (`not-found`).
+									if (failure.code === "conflict") {
+										setCardDelete(failure.current ?? null);
+									} else if (failure.code === "not-found") {
+										setCardDelete(null);
+									}
+									setCardDeleteError(failure.code === "not-found" ? null : failure.error);
+								});
+							}}
+						/>
+					);
+				})()}
 
 			{drag !== null && drag.active && (
 				<div className="pi-kanban-ghost" style={{ left: drag.x, top: drag.y } as CSSProperties}>

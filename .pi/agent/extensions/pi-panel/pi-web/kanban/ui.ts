@@ -103,6 +103,11 @@ export interface BoardColumnView {
 	canonical: string;
 	done: boolean;
 	items: KanbanItemView[];
+	/**
+	 * items of this column hidden because they are closed (archived), counted
+	 * among those that match every other filter; omitted (or 0) when none are
+	 */
+	closed?: number;
 }
 
 export interface BrokenItemRecord {
@@ -792,8 +797,18 @@ export function boardItemCount(board: Pick<BoardView, "columns">): number {
 	return board.columns.reduce((total, column) => total + column.items.length, 0);
 }
 
+/**
+ * Items hidden because they are closed (archived), counted across the columns
+ * the payload carries. The project view keeps every declared column, so this
+ * is the real number there; the global overview drops empty columns, so a
+ * board whose items are *all* closed reports 0 here.
+ */
+export function closedCountOf(board: Pick<BoardView, "columns">): number {
+	return board.columns.reduce((total, column) => total + (column.closed ?? 0), 0);
+}
+
 /** What the board body must show instead of columns (null = render the columns). */
-export type EmptyKind = "no-projects" | "unknown-project" | "no-matches" | "no-items";
+export type EmptyKind = "no-projects" | "unknown-project" | "no-matches" | "all-closed" | "no-items";
 
 /**
  * Which empty state a board payload calls for.
@@ -805,6 +820,11 @@ export type EmptyKind = "no-projects" | "unknown-project" | "no-matches" | "no-i
  * "no items yet" but after "no projects" / "unknown project". A project board
  * with declared columns and no items at all keeps rendering its (empty)
  * columns, so the column `+` buttons stay reachable.
+ *
+ * `all-closed` comes before "no items yet": when every item that would show is
+ * just closed, "No items yet" would be a lie — the payload counts them
+ * (`columns[].closed`, computed among the items matching the other filters), so
+ * the board can say so and offer to show them.
  */
 export function emptyStateOf(payload: BoardPayload, filters: BoardFilters = EMPTY_FILTERS): EmptyKind | null {
 	const columns = payload.board.columns;
@@ -813,6 +833,7 @@ export function emptyStateOf(payload: BoardPayload, filters: BoardFilters = EMPT
 		payload.project !== null && !payload.projects.some((project) => project.id === payload.project);
 	if (unknownProject) return "unknown-project";
 	if (payload.projects.length === 0 && columns.length === 0) return "no-projects";
+	if (closedCountOf(payload.board) > 0) return "all-closed";
 	if (hasActiveFilters(filters)) return "no-matches";
 	if (columns.length === 0) return "no-items";
 	return null;

@@ -22,6 +22,7 @@ import {
 	avatarInitial,
 	boardItemCount,
 	childProgress,
+	closedCountOf,
 	columnDropStatus,
 	dropLineIndex,
 	columnTone,
@@ -614,6 +615,13 @@ test("every kanban drawer is a modal dialog (so the host Escape closes only the 
 		assert.match(tag, /role="dialog"/, tag);
 		assert.match(tag, /aria-modal="true"/, tag);
 	}
+	// the delete confirmation over the board is a modal dialog too (one of them)
+	const modals = source.match(/<div[^>]*className="pi-kanban-modal"[^>]*>/g) ?? [];
+	assert.equal(modals.length, 1, `expected 1 board modal, saw ${modals.length}`);
+	assert.match(modals[0], /role="dialog"/);
+	assert.match(modals[0], /aria-modal="true"/);
+	assert.match(modals[0], /aria-labelledby=/);
+	assert.match(source, /role="alert"/, "the inline drawer confirmation is announced");
 	// the bundle built from web.tsx carries the same markers
 	const bundle = readFileSync(join(import.meta.dirname, "web.js"), "utf8");
 	assert.match(bundle, /aria-modal/);
@@ -725,8 +733,8 @@ test("activeFilterCount / hasActiveFilters count the three toolbar filters", () 
 	assert.equal(hasActiveFilters({ q: "", assignee: "human:me", label: "ux" }), true);
 });
 
-function boardColumn(id: string, canonical: string, done: boolean, items: KanbanItemView[] = []) {
-	return { id, name: id, canonical, done, items };
+function boardColumn(id: string, canonical: string, done: boolean, items: KanbanItemView[] = [], closed?: number) {
+	return { id, name: id, canonical, done, items, ...(closed === undefined ? {} : { closed }) };
 }
 
 function boardPayload(options: {
@@ -765,6 +773,58 @@ test("boardItemCount adds up the cards of every column", () => {
 		}),
 		3,
 	);
+});
+
+test("closedCountOf adds up the closed items every column hides", () => {
+	assert.equal(closedCountOf({ columns: [] }), 0);
+	assert.equal(
+		closedCountOf({
+			columns: [
+				boardColumn("todo", "todo", false, [], 2),
+				boardColumn("done", "done", true, [], 1),
+				boardColumn("idea", "idea", false),
+			],
+		}),
+		3,
+	);
+});
+
+test("emptyStateOf: a board whose items are all closed says so instead of 'No items yet'", () => {
+	// the project view keeps its declared columns, so the closed counts are there
+	const closedProject = boardPayload({
+		scope: "project",
+		project: "alpha",
+		projects: ["alpha"],
+		columns: [
+			boardColumn("doing", "doing", false, [], 0),
+			boardColumn("done", "done", true, [], 2),
+		],
+	});
+	assert.equal(emptyStateOf(closedProject), "all-closed");
+	// …and it wins over "no matches": the count is already filtered
+	assert.equal(emptyStateOf(closedProject, { q: "zzz", assignee: "", label: "" }), "all-closed");
+	// a column with visible cards is never an empty state
+	const withCard = boardPayload({
+		scope: "project",
+		project: "alpha",
+		projects: ["alpha"],
+		columns: [
+			boardColumn("doing", "doing", false, [item({ number: 1 })], 0),
+			boardColumn("done", "done", true, [], 2),
+		],
+	});
+	assert.equal(emptyStateOf(withCard), null);
+	// no closed items anywhere keeps the old answers intact
+	const plain = boardPayload({
+		scope: "project",
+		project: "alpha",
+		projects: ["alpha"],
+		columns: [boardColumn("doing", "doing", false, [], 0)],
+	});
+	assert.equal(emptyStateOf(plain), null);
+	// the global overview drops empty columns, so it has no closed count to read:
+	// a closed-out global board is still "no-items" (the empty state offers Show closed)
+	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"] })), "no-items");
 });
 
 test("emptyStateOf: both payload shapes (project keeps empty columns, global drops them)", () => {
@@ -1382,6 +1442,67 @@ test("the detail drawer is an article + property rail, not a form (v2 contract)"
 	assert.equal((drawer.match(/<input/g) ?? []).length, 9, "only the inline editors (title, filter, weight, start, due, parent, child, link)");
 });
 
+test("close/delete: Show closed is a toolbar toggle, the chip/actions/modal have their own rules", () => {
+	const tsx = readSource("web.tsx");
+	const bundle = readSource("web.js");
+	const css = extractCss();
+	// `showClosed` is its own state: not a BoardFilter, not in the query text and
+	// not counted by activeFilterCount / Clear
+	assert.deepEqual(Object.keys(EMPTY_FILTERS), ["q", "assignee", "label"]);
+	assert.ok(tsx.includes("const [showClosed, setShowClosed] = useState(false)"), "showClosed is its own state");
+	assert.ok(tsx.includes("aria-pressed={showClosed}"), "the toggle is a pressed-state button");
+	assert.ok(tsx.includes("filter.includeArchived = true"), "the board RPC asks for closed items");
+	assert.ok(tsx.includes('query.includeArchived = "1"'), "and so does the SSE stream");
+	assert.ok(bundle.includes("includeArchived"));
+	// the pressed state is the accent pill, and every new rule uses host tokens
+	for (const selector of [
+		'.pi-kanban-toggle[aria-pressed="true"]',
+		".pi-kanban-closed-chip",
+		".pi-kanban-card-actions",
+		".pi-kanban-card-btn",
+		".pi-kanban-card-btn.danger",
+		".pi-kanban-modal",
+		".pi-kanban-modal-scrim",
+		".pi-kanban-modal-warn",
+		".pi-kanban-confirm",
+	]) {
+		assert.ok(css.includes(selector), `CSS lost ${selector}`);
+	}
+	// the quick actions hide on hover devices, stay visible on touch and ≤ 820px
+	assert.match(css, /\.pi-kanban-card-actions \{[^}]*opacity: 0;/);
+	assert.match(css, /\.pi-kanban-card:hover \.pi-kanban-card-actions,\s*\n\.pi-kanban-card:focus-within \.pi-kanban-card-actions \{ opacity: 1; \}/);
+	const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
+	assert.match(narrow, /\.pi-kanban-card-actions \{ opacity: 1; \}/);
+	assert.match(narrow, /\.pi-kanban-card-btn \{ height: 34px; padding: 0 8px; font-size: 11px; \}/);
+	assert.match(narrow, /\.pi-kanban-closed-chip \{ height: 34px; padding: 0 8px; \}/);
+	const hoverNone = css.slice(css.indexOf("@media (hover: none)"));
+	assert.match(hoverNone, /\.pi-kanban-card-actions \{ opacity: 1; \}/);
+	// reduced motion covers the new transitions
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+	for (const selector of [".pi-kanban-closed-chip", ".pi-kanban-card-actions", ".pi-kanban-card-btn"]) {
+		assert.ok(reduced.includes(selector), `reduced motion ignores ${selector}`);
+	}
+	// a closed item reads "closed" in the UI (the store/wire still says archived)
+	assert.equal(tsx.includes('title="closed (archived)"'), true);
+	// the card quick actions never open the drawer or start a drag
+	assert.ok(tsx.includes("onPointerDown={stopPress}"), "the card actions swallow pointerdown");
+	assert.ok(tsx.includes("event.stopPropagation();"), "and the click");
+	assert.ok(tsx.includes("if (event.target !== event.currentTarget) return;"), "the card keydown ignores its buttons");
+	// loadItem closes the drawer when the item is gone
+	assert.ok(tsx.includes('reply.code === "not-found"'), "a deleted item closes the drawer");
+	// a `conflict` on the card's delete does not loop on a stale rev: the RPC
+	// failure keeps the store's `current` item and the modal takes it over (or
+	// closes when there is nothing left to confirm)
+	assert.ok(tsx.includes("...(current === undefined ? {} : { current })"), "the RPC failure forwards `current`");
+	assert.ok(
+		tsx.includes("const current = isRecord(raw.current) ? (raw.current as unknown as KanbanItemView) : undefined;"),
+		"call() reads the on-disk item a conflict reports",
+	);
+	assert.match(tsx, /if \(failure\.code === "conflict"\) \{\s*\n\s*setCardDelete\(failure\.current \?\? null\);/, "the delete modal refreshes its snapshot on conflict");
+	assert.match(tsx, /\} else if \(failure\.code === "not-found"\) \{\s*\n\s*setCardDelete\(null\);/, "and closes when the item is gone");
+	assert.ok(bundle.includes("failure.code === \"conflict\""), "the bundle carries the conflict refresh");
+});
+
 test("the redesign keeps every interaction and the bundle is rebuilt from web.tsx", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
@@ -1391,7 +1512,7 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 		"data-kanban-column", "data-kanban-card", "data-kanban-detail", "data-kanban-new",
 		"data-kanban-project", "data-kanban-detail-loading",
 		"All projects", "New project", "Anyone", "Any label", "+ New", "Retry",
-		"Claim", "Release", "Archive", "Restore",
+		"Claim", "Release", "Close this item", "Reopen this item",
 		"Assignees", "Labels", "Fields", "Description", "Children", "Links", "Comments", "History",
 		"pi-kanban-label-pool", "expectedRev", "project_delete", "project_create", "project_update",
 		"onPointerDown", "resolveDropTarget", "planMove", "dropLineIndex", "pointermove",
@@ -1400,6 +1521,14 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 		"pi-kanban-resultcount", "pi-kanban-scrim", "pi-kanban-skel", "pi-kanban-details",
 		"pi-kanban-status-select", "pi-kanban-empty-icon", "pi-kanban-col-actions",
 		"pi-kanban-avatars", "pi-kanban-avatar", "pi-kanban-progress", "data-kanban-loading",
+		// close / delete: the toggle, the +N closed chip, the card actions and the
+		// two delete confirmations (board modal + drawer inline)
+		"Show closed", "Hide closed items", "Delete…", "pi-kanban-toggle",
+		"pi-kanban-closed-chip", "pi-kanban-card-actions", "pi-kanban-card-btn",
+		"pi-kanban-modal", "pi-kanban-modal-scrim", "pi-kanban-modal-title",
+		"pi-kanban-modal-text", "pi-kanban-modal-warn",
+		"pi-kanban-confirm", "pi-kanban-confirm-title", "pi-kanban-confirm-text",
+		"includeArchived", "closed (archived)", "Delete anyway",
 	];
 	for (const marker of markers) {
 		assert.ok(tsx.includes(marker), `web.tsx lost ${marker}`);

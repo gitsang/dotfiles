@@ -31,6 +31,7 @@
  *   unlink   { project, number, type?, item, … }                 -> { item }
  *   parent   { project, number, parent: number|null, … }         -> { item }
  *   archive  { project, number, archived?, … }                   -> { item }
+ *   delete   { project, number, force?, base?, expectedRev? }    -> { item, cleaned, comments }
  */
 import {
 	PROJECT_ID_PATTERN,
@@ -60,6 +61,7 @@ import {
 	boardColumns,
 	claimItem,
 	createItem,
+	deleteItem,
 	linkItems,
 	listItems,
 	moveItem,
@@ -69,6 +71,7 @@ import {
 	updateItem,
 	type ArchiveOptions,
 	type CreateItemInput,
+	type DeleteItemOptions,
 	type ItemPatch,
 	type MutationOptions,
 } from "../../kanban/store.ts";
@@ -111,6 +114,7 @@ export const KANBAN_RPC_METHODS = [
 	"unlink",
 	"parent",
 	"archive",
+	"delete",
 ] as const;
 
 const FILTER_QUERY_MAX_CHARS = 200;
@@ -532,6 +536,32 @@ function archiveHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): Rp
 	return result.ok ? { ok: true, item: result.item } : failureOf(result.error);
 }
 
+/**
+ * Delete an item for good. The store refuses an item that is not closed
+ * (`not-archived`, carrying `current`) unless `force: true` is passed, and
+ * answers `conflict` for a stale `expectedRev`/`base` (the guard covers the
+ * item itself, its links and its comment count). Other items that pointed at
+ * it are cleaned and reported in `cleaned` (their rev is bumped).
+ */
+function deleteHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
+	const project = projectIdOf(input);
+	if (!project) return badInput("project must be a project id");
+	const number = positiveInt(input.number);
+	if (number === undefined) return badInput("number must be a positive integer");
+	const concurrency = concurrencyOf(input);
+	if (concurrency === null) return badInput(EXPECTED_REV_ERROR);
+	// only an explicit `true` forces the delete: anything else keeps the guard
+	const options: DeleteItemOptions = {
+		force: input.force === true,
+		actor: actorOf(deps),
+		...concurrency,
+	};
+	const result = deleteItem(deps.root, project, number, options);
+	return result.ok
+		? { ok: true, item: result.item, cleaned: result.cleaned, comments: result.comments }
+		: failureOf(result.error);
+}
+
 // ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
@@ -573,6 +603,8 @@ export function handleKanbanRpc(method: string, params: unknown, deps: KanbanRpc
 				return parentHandler(input, deps);
 			case "archive":
 				return archiveHandler(input, deps);
+			case "delete":
+				return deleteHandler(input, deps);
 			default:
 				return { ok: false, code: "unknown-method", error: `unknown method: ${method}` };
 		}
