@@ -44,6 +44,9 @@ import {
 	childProgress,
 	closedCountOf,
 	columnDropStatus,
+	columnIndexFromScroll,
+	columnPositionLabel,
+	columnScrollLeft,
 	columnTone,
 	columnsFromText,
 	dropLineIndex,
@@ -59,6 +62,7 @@ import {
 	isoDateTime,
 	itemKeyOf,
 	labelTone,
+	moveTargets,
 	normalizeQuery,
 	parseMarkdown,
 	patchFromForm,
@@ -84,6 +88,7 @@ import {
 	type KanbanProject,
 	type MdBlock,
 	type MdInline,
+	type MoveTarget,
 	type ProjectFormValues,
 	type RpcFailure,
 } from "./ui.ts";
@@ -162,6 +167,12 @@ const STALE_CHECK_MS = 8_000;
 const DRAG_THRESHOLD_PX = 6;
 const AUTOSCROLL_EDGE_PX = 28;
 const AUTOSCROLL_STEP_PX = 14;
+/** how long a finger has to rest on a card before the move sheet opens */
+const LONG_PRESS_MS = 450;
+/** …and how far it may wander first (a swipe must scroll the board, not open a sheet) */
+const LONG_PRESS_SLOP_PX = 8;
+/** the media query that switches the board to its mobile layout */
+const MOBILE_QUERY = "(max-width: 820px)";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -297,6 +308,26 @@ function PencilIcon({ size = 11 }: { size?: number }) {
 	);
 }
 
+/** the funnel of the mobile filters button */
+function FilterIcon({ size = 12 }: { size?: number }) {
+	return (
+		<Glyph size={size}>
+			<path d="M3.5 5h17l-6.5 8v6l-4-2v-4z" />
+		</Glyph>
+	);
+}
+
+/** the card's `⋮` — opens the move sheet on a touch screen */
+function MoreIcon({ size = 15 }: { size?: number }) {
+	return (
+		<Glyph size={size}>
+			<circle cx="12" cy="5.5" r="1.2" />
+			<circle cx="12" cy="12" r="1.2" />
+			<circle cx="12" cy="18.5" r="1.2" />
+		</Glyph>
+	);
+}
+
 // ---------------------------------------------------------------------------
 // CSS (scoped to .pi-kanban-*, host CSS variables with fallbacks)
 // ---------------------------------------------------------------------------
@@ -382,7 +413,6 @@ const CSS = `
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
-.pi-kanban-bar.sub { padding: 6px 12px 8px; }
 .pi-kanban-grow { flex: 1 1 auto; min-width: 0; }
 .pi-kanban-project,
 .pi-kanban-select,
@@ -1595,6 +1625,182 @@ button.pi-kanban-label:hover { color: var(--text); }
 .pi-kanban-rail-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ------------------------------------------------------------------ */
+/* Mobile board: column strip, bottom sheets, card "⋮", one-row toolbar */
+/* ------------------------------------------------------------------ */
+/* Everything here is the desktop default (hidden / inert). The ≤820 block
+   below turns it on, so a wide board renders exactly as it did before. */
+
+/* visually hidden, still announced (column position, a11y labels) */
+.pi-kanban-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* forces the toolbar's second row on a wide board; hidden once the mobile
+   single-row toolbar takes over. A 3px tall break + the bar's 6px row gap = the
+   15px the separate second toolbar used to add (6 padding-top + 8 padding-bottom
+   + its 1px border), so the wide board keeps its exact chrome height */
+.pi-kanban-bar-break { flex: 0 0 100%; height: 3px; }
+
+/* the filters group: row 2 of the wide toolbar, the sheet body on a phone */
+.pi-kanban-filters {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* card row wrapper (holds the card + its mobile "⋮" button, so the button is
+   never nested inside the card's role="button" box) */
+.pi-kanban-card-row { position: relative; min-width: 0; }
+.pi-kanban-card-more {
+  display: none;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-card-more:active { background: var(--bg-hover); color: var(--text); }
+.pi-kanban-card-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* column tab strip + filter/tools trigger: mobile only */
+.pi-kanban-cols-nav { display: none; }
+.pi-kanban-filterbtn { display: none; }
+.pi-kanban-filterbtn-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* bottom sheets (filters / move): scrim, grip, head, rows, footer */
+.pi-kanban-sheet-scrim { position: fixed; inset: 0; z-index: 30; background: var(--kb-scrim); }
+.pi-kanban-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 31;
+  display: flex;
+  flex-direction: column;
+  max-height: 82dvh;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--border);
+  border-radius: 16px 16px 0 0;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+  animation: pi-kanban-sheet-in 0.16s ease-out;
+}
+@keyframes pi-kanban-sheet-in {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.pi-kanban-sheet-grip { width: 36px; height: 4px; margin: 8px auto 2px; border-radius: 999px; background: var(--border-strong); }
+.pi-kanban-sheet-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.pi-kanban-sheet-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-kanban-sheet-sub { flex: 1 1 auto; min-width: 0; font-size: 11.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-kanban-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 10px 14px;
+}
+.pi-kanban-sheet-label {
+  padding: 8px 4px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+.pi-kanban-sheet-sep { height: 1px; margin: 6px 0; background: var(--border); }
+.pi-kanban-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.pi-kanban-sheet-row:disabled { opacity: 0.6; cursor: default; }
+.pi-kanban-sheet-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pi-kanban-sheet-row[aria-current="true"] { border-color: var(--accent-border); background: var(--accent-soft); font-weight: 600; }
+.pi-kanban-sheet-row .pi-kanban-col-count { margin-left: auto; }
+.pi-kanban-sheet-row .check { margin-left: auto; color: var(--accent); font-size: 13px; }
+.pi-kanban-sheet-row.danger { border-color: var(--red-border); color: var(--red-text); }
+.pi-kanban-sheet-row.danger:active { background: var(--red-soft); }
+.pi-kanban-sheet-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* ------------------------------------------------------------------ */
 /* Responsive                                                          */
 /* ------------------------------------------------------------------ */
 @media (max-width: 1200px) {
@@ -1642,7 +1848,8 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-rail-summary::before { content: "\\25B8"; font-size: 9px; }
   .pi-kanban-rail-summary[aria-expanded="true"]::before { content: "\\25BE"; }
   .pi-kanban-rail-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 14px 14px; }
-  .pi-kanban-rail-edit { opacity: 1; }
+  /* a finger has to hit the pencil of a rail group too (20px on a pointer device) */
+  .pi-kanban-rail-edit { opacity: 1; width: 44px; height: 44px; }
   .pi-kanban-textarea,
   .pi-kanban-desc-textarea,
   .pi-kanban-pop-filter,
@@ -1651,46 +1858,232 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-pop-filter,
   .pi-kanban-inline-input { height: 40px; }
   .pi-kanban-title-input { height: 40px; }
-  .pi-kanban-btn.ghost { height: 34px; }
+  .pi-kanban-btn.ghost { height: 40px; }
   .pi-kanban-desc-actions { opacity: 1; }
   .pi-kanban-input,
   .pi-kanban-textarea,
   .pi-kanban-select,
   .pi-kanban-project,
-  .pi-kanban-btn { height: 40px; }
+  .pi-kanban-btn { height: 44px; }
   .pi-kanban-input,
   .pi-kanban-textarea { font-size: 16px; }
   .pi-kanban-textarea { height: auto; }
   .pi-kanban-btn { padding: 0 13px; }
   .pi-kanban-btn.icon { width: 40px; padding: 0; }
   .pi-kanban-filter-chip { height: 34px; padding: 0 10px; }
-  .pi-kanban-col-btn { width: 34px; height: 34px; }
+  .pi-kanban-col-btn { width: 40px; height: 40px; }
   .pi-kanban-col-actions { opacity: 1; }
-  .pi-kanban-closed-chip { height: 34px; padding: 0 8px; }
+  .pi-kanban-closed-chip { height: 40px; padding: 0 10px; }
   .pi-kanban-card-actions {
     position: static;
     justify-content: flex-end;
     opacity: 1;
   }
-  .pi-kanban-card-btn { height: 34px; padding: 0 8px; font-size: 11px; }
+  .pi-kanban-card-btn { height: 40px; padding: 0 10px; font-size: 12px; }
   .pi-kanban-modal { width: calc(100% - 16px); max-height: calc(100% - 16px); padding: 14px; }
   .pi-kanban-modal .pi-kanban-btn { flex: 1 1 auto; }
-  .pi-kanban-search { width: 100%; flex: 1 1 100%; }
-  .pi-kanban-chip-btn { height: 30px; }
-  .pi-kanban-list-row .pi-kanban-btn { height: 34px; }
+  .pi-kanban-chip-btn { height: 38px; }
+  .pi-kanban-list-row .pi-kanban-btn { height: 40px; }
   .pi-kanban-drawer-body { padding: 12px; }
+
+  /* ---------------- mobile board (≤820px) ---------------- */
+  .pi-kanban { -webkit-tap-highlight-color: transparent; }
+
+  /* 1. one-row toolbar: project · search · + New · filters · live dot */
+  .pi-kanban-bar { flex-wrap: nowrap; gap: 6px; padding: 6px 10px; overflow: hidden; }
+  .pi-kanban-bar-break { display: none; }
+  .pi-kanban-bar [data-kb-wide-only] { display: none; }
+  .pi-kanban-project { order: 1; flex: 3 1 0; min-width: 0; }
+  .pi-kanban-search { order: 2; flex: 4 1 0; min-width: 0; width: auto; }
+  .pi-kanban-bar > .pi-kanban-btn.primary { order: 3; flex: 0 0 auto; }
+  .pi-kanban-filterbtn { order: 4; display: inline-flex; flex: 0 0 auto; gap: 4px; }
+  .pi-kanban-bar > .pi-kanban-live { order: 5; flex: 0 0 auto; }
+  /* the desktop spacer only exists to push the right-hand buttons apart */
+  .pi-kanban-bar > .pi-kanban-grow { display: none; }
+  /* the filters group is the very same DOM as the wide toolbar's row 2; on a
+     phone it only shows as a bottom sheet, so the two selects are never copied */
+  .pi-kanban-filters { display: none; }
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 31;
+    max-height: 82dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 10px 0;
+    border-top: 1px solid var(--border);
+    border-radius: 16px 16px 0 0;
+    background: var(--bg-elev);
+    box-shadow: var(--shadow-pop);
+    animation: pi-kanban-sheet-in 0.16s ease-out;
+  }
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-sheet-foot {
+    /* the sheet scrolls; Clear filters / Done stay reachable at its foot */
+    position: sticky;
+    bottom: 0;
+    margin: 0 -10px;
+    padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px));
+    background: var(--bg-elev);
+  }
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-grow,
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-toggle { display: none; }
+  /* inside the sheet the toolbar's own controls keep their real size instead of
+     stretching across the column */
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-filter-chip,
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-btn,
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-resultcount { align-self: flex-start; }
+
+  /* 2. column tab strip: jump to a column, follow a swipe */
+  .pi-kanban-cols-nav {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+    height: 45px;
+    padding: 0 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    scrollbar-width: none;
+  }
+  .pi-kanban-cols-nav::-webkit-scrollbar { display: none; }
+  .pi-kanban-cols-tab {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--text-dim);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: color 0.12s ease, border-color 0.12s ease;
+  }
+  .pi-kanban-cols-tab[aria-current="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .pi-kanban-cols-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  /* 3. board: one column per swipe, no visible scrollbar */
+  .pi-kanban-board {
+    padding: 10px 8px 12px;
+    gap: 8px;
+    scroll-snap-type: x proximity;
+    scroll-padding-left: 8px;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .pi-kanban-board::-webkit-scrollbar { display: none; }
+  .pi-kanban-col { scroll-snap-align: start; scroll-snap-stop: always; }
+
+  /* 4. cards: thumb sized; the "⋮" button opens the move sheet */
+  .pi-kanban-card { min-height: 64px; padding: 11px 12px; gap: 6px; touch-action: pan-x pan-y; }
+  .pi-kanban-card-top,
+  .pi-kanban-card-title { padding-right: 34px; }
+  .pi-kanban-card-title { font-size: 14.5px; line-height: 1.4; -webkit-line-clamp: 3; }
+  .pi-kanban-num { font-size: 11.5px; }
+  .pi-kanban-metarow { font-size: 11.5px; gap: 9px; }
+  .pi-kanban-label { height: 20px; font-size: 11px; max-width: 46vw; }
+  .pi-kanban-card-row .pi-kanban-card-more { display: inline-flex; }
+  .pi-kanban-col-head { padding: 4px 6px 4px 10px; min-height: 48px; }
+  .pi-kanban-col-name { font-size: 13px; }
+  .pi-kanban-col-items { gap: 8px; }
+
+  /* 5. detail drawer: a real full-screen sheet + a fixed bottom action bar
+        (the bar is the existing ".pi-kanban-detail-meta" row — no DOM copy) */
+  .pi-kanban-drawer {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    height: 100dvh;
+    width: 100%;
+    border-left: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  html.keyboard-open .pi-kanban-drawer { height: var(--app-h); }
+  .pi-kanban-drawer-body.pi-kanban-detail-body {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+  .pi-kanban-detail-meta {
+    flex-wrap: nowrap;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 41;
+    margin: 0;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: var(--bg-elev);
+    border-top: 1px solid var(--border);
+  }
+  html.keyboard-open .pi-kanban-detail-meta { bottom: calc(100dvh - var(--app-h)); }
+  .pi-kanban-detail-meta .pi-kanban-btn.ghost {
+    flex: 0 0 auto;
+    height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elev-2);
+  }
+  .pi-kanban-detail-meta .pi-kanban-btn.ghost.danger { border-color: var(--red-border); background: transparent; }
+  .pi-kanban-detail-meta .pi-kanban-status-select { height: 44px; padding: 0 30px 0 26px; font-size: 13.5px; flex: 1 1 auto; min-width: 0; }
+  .pi-kanban-detail-meta .pi-kanban-status { flex: 1 1 auto; min-width: 0; }
+  .pi-kanban-detail-meta > .pi-kanban-grow { display: none; }
+
+  /* 6. reading comfort */
+  .pi-kanban-detail-title { font-size: 19px; line-height: 1.25; }
+  .pi-kanban-md .pi-kanban-md-p,
+  .pi-kanban-md .pi-kanban-md-li,
+  .pi-kanban-md .pi-kanban-md-quote { font-size: 15.5px; line-height: 1.65; }
+  .pi-kanban-comment-body { font-size: 15px; line-height: 1.6; }
+  .pi-kanban-comment-actor { font-size: 13px; }
+  .pi-kanban-comment-head { font-size: 11.5px; }
+  .pi-kanban-section-title { font-size: 11px; }
+  .pi-kanban-rail-rows { grid-template-columns: 64px minmax(0, 1fr); }
+  .pi-kanban-rail-key { font-size: 12.5px; }
+  .pi-kanban-editable { min-height: 40px; font-size: 13.5px; }
+  .pi-kanban-rail-summary { min-height: 44px; }
+  .pi-kanban-md .pi-kanban-md-code { font-size: 13px; line-height: 1.55; }
+  /* the composer textarea loses to ".pi-kanban-composer .pi-kanban-textarea"
+     unless the selector is repeated here (iOS zoom guard: 16px, never 12.5) */
+  .pi-kanban-composer .pi-kanban-textarea { font-size: 16px; min-height: 88px; }
+
+  /* 7. everything tappable loses the 300ms delay and the tap highlight */
+  .pi-kanban-btn,
+  .pi-kanban-input,
+  .pi-kanban-select,
+  .pi-kanban-project,
+  .pi-kanban-chip-btn,
+  .pi-kanban-filter-chip { touch-action: manipulation; }
 }
 @media (max-width: 640px) {
   .pi-kanban { --kb-col-w: min(82vw, 320px); }
-  .pi-kanban-board { padding: 10px 8px; gap: 8px; scroll-snap-type: x proximity; }
+  .pi-kanban-board { padding: 10px 8px; gap: 8px; scroll-snap-type: x mandatory; }
   .pi-kanban-col { scroll-snap-align: start; }
-  .pi-kanban-bar { padding: 8px 8px; }
-  .pi-kanban-bar.sub { padding: 6px 8px 8px; }
+  .pi-kanban-bar { padding: 6px 8px; }
+  .pi-kanban-cols-nav { padding: 0 6px; }
+  .pi-kanban-card { padding: 10px; }
   /* the connection state shrinks to its dot; the state word lives in the
      container's aria-label/title so it stays readable on a narrow screen */
   .pi-kanban-live > span { display: none; }
   .pi-kanban-drawer { width: 100%; border-left: 0; }
-  .pi-kanban-article { padding: 14px 12px 24px; }
+  .pi-kanban-article { padding: 14px 12px 20px; }
+  .pi-kanban-detail-meta { padding-left: 8px; padding-right: 8px; }
 }
 @media (hover: none) {
   .pi-kanban-editable-hint,
@@ -1715,6 +2108,11 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-rail-edit,
   .pi-kanban-editable,
   .pi-kanban-editable-hint { transition: none; }
+  .pi-kanban-sheet { animation: none; }
+  .pi-kanban-cols-tab,
+  .pi-kanban-sheet-row,
+  .pi-kanban-card-more,
+  .pi-kanban-filterbtn { transition: none; }
 }
 `;
 
@@ -3414,6 +3812,13 @@ function ItemDrawer({
 								value={commentDraft}
 								aria-label="Comment"
 								placeholder="Write a comment… (Ctrl+Enter)"
+								enterKeyHint="enter"
+								onFocus={(event) => {
+									// the mobile keyboard + the fixed bottom bar both eat into the
+									// thread: bring the composer back into view once the sheet settles
+									const node = event.currentTarget;
+									window.setTimeout(() => node.scrollIntoView({ block: "center", behavior: "smooth" }), 260);
+								}}
 								onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setCommentDraft(event.target.value)}
 								onKeyDown={(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
 									if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
@@ -3859,6 +4264,52 @@ function BoardSkeleton() {
 	);
 }
 
+/**
+ * Swallow the one `click` a touch gesture still emits when the finger lifts
+ * over whatever now sits at that point — the move sheet's rows are mounted
+ * under a resting finger, and the lift would otherwise "click" one of them and
+ * silently move (or delete) the item.
+ *
+ * The guard is armed on release and disarms itself on the first click, after
+ * 600ms, or — the important part — as soon as a NEW touch starts, so a real tap
+ * right after the sheet opens is never eaten. It listens in the capture phase,
+ * before React's root handler can see the event.
+ */
+function swallowLiftClick(): void {
+	let timer = 0;
+	function disarm(): void {
+		window.removeEventListener("click", swallow, true);
+		window.removeEventListener("pointerdown", disarm, true);
+		window.removeEventListener("touchstart", disarm, true);
+		if (timer !== 0) window.clearTimeout(timer);
+		timer = 0;
+	}
+	function swallow(event: MouseEvent): void {
+		event.preventDefault();
+		event.stopPropagation();
+		disarm();
+	}
+	timer = window.setTimeout(disarm, 600);
+	window.addEventListener("click", swallow, true);
+	window.addEventListener("pointerdown", disarm, true);
+	window.addEventListener("touchstart", disarm, true);
+}
+
+/** A CSS media query as a boolean (the mobile board layout is the only user). */
+function useMediaQuery(query: string): boolean {
+	const [matches, setMatches] = useState<boolean>(() =>
+		typeof window === "undefined" ? false : window.matchMedia(query).matches,
+	);
+	useEffect(() => {
+		const list = window.matchMedia(query);
+		const sync = (): void => setMatches(list.matches);
+		sync();
+		list.addEventListener("change", sync);
+		return () => list.removeEventListener("change", sync);
+	}, [query]);
+	return matches;
+}
+
 function KanbanPanel({ plugin, host }: SlotProps) {
 	// "" = All projects (the default view); otherwise the selected project id.
 	const [selected, setSelected] = useState<string>("");
@@ -3892,8 +4343,28 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const [base, setBase] = useState<ItemFormValues | null>(null);
 	const [drag, setDrag] = useState<DragState | null>(null);
 	const [now, setNow] = useState(() => Date.now());
+	// --- mobile board (≤820px) --------------------------------------------
+	const mobile = useMediaQuery(MOBILE_QUERY);
+	/** the column the column strip highlights (follows a swipe, set by a tab tap) */
+	const [activeColumn, setActiveColumn] = useState(0);
+	/** the move sheet: which item it is asking about */
+	const [sheet, setSheet] = useState<{ project: string; number: number } | null>(null);
+	/** the filters sheet (the toolbar's row 2 shown as a bottom sheet) */
+	const [filtersOpen, setFiltersOpen] = useState(false);
 
 	const boardRef = useRef<HTMLDivElement | null>(null);
+	const sheetRef = useRef<HTMLDivElement | null>(null);
+	const navRef = useRef<HTMLDivElement | null>(null);
+	const filtersRef = useRef<HTMLDivElement | null>(null);
+	const filterBtnRef = useRef<HTMLButtonElement | null>(null);
+	/** rAF handle of the board's scroll handler (one state update per frame) */
+	const scrollFrameRef = useRef(0);
+	/** the `⋮` button that opened the move sheet: focus goes back there on close */
+	const sheetTriggerRef = useRef<HTMLElement | null>(null);
+	/** cancel handle of the running long-press (a touch drag replacement) */
+	const pressCancelRef = useRef<(() => void) | null>(null);
+	/** timestamp of the last long press: the click it still emits must be swallowed */
+	const longPressAtRef = useRef(0);
 	const genRef = useRef(0);
 	const lastPushRef = useRef(0);
 	const dragRef = useRef<DragState | null>(null);
@@ -4132,7 +4603,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	);
 
 	const performMove = useCallback(
-		async (item: KanbanItemView, plan: { status: string; order?: number }): Promise<void> => {
+		async (item: KanbanItemView, plan: { status: string; order?: number }): Promise<boolean> => {
 			const params: Record<string, unknown> = {
 				project: item.project,
 				number: item.number,
@@ -4140,7 +4611,8 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				expectedRev: item.rev,
 			};
 			if (plan.order !== undefined) params.order = plan.order;
-			await run("move", params, { conflictReload: true });
+			const reply = await run("move", params, { conflictReload: true });
+			return reply !== null;
 		},
 		[run],
 	);
@@ -4271,26 +4743,100 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		};
 	}, [dragEffectActive, performMove]);
 
-	const beginDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>, item: KanbanItemView): void => {
-		if (event.button !== 0) return;
-		if (dragRef.current !== null) return;
-		const next: DragState = {
-			key: itemKeyOf(item.project, item.number),
-			project: item.project,
-			number: item.number,
-			title: item.title,
-			status: item.status,
-			order: item.order,
-			startX: event.clientX,
-			startY: event.clientY,
-			x: event.clientX,
-			y: event.clientY,
-			active: false,
-			target: null,
-		};
-		dragRef.current = next;
-		setDrag(next);
-	}, []);
+	/**
+	 * A finger has no drag: the browser cancels `pointermove` on a touch
+	 * pointer (and the board needs the horizontal pan for its own swipe), so a
+	 * press that rests on a card for 450ms and is then released opens the move
+	 * sheet. Desktop/pen drag is untouched.
+	 *
+	 * The sheet opens on the RELEASE, never on a timer while the finger is still
+	 * down: a row mounted under a resting finger would receive the click the
+	 * browser emits when that finger lifts (measured: it moved the item two
+	 * columns over and closed the sheet). The 450ms timer only arms the press;
+	 * `pointerup` opens it, and the lift's own click is swallowed.
+	 */
+	const startLongPress = useCallback(
+		(event: ReactPointerEvent<HTMLDivElement>, item: KanbanItemView): void => {
+			pressCancelRef.current?.();
+			const startX = event.clientX;
+			const startY = event.clientY;
+			let timer = 0;
+			/** the press has been held long enough: it opens on release now */
+			let armed = false;
+			const abort = (): void => {
+				if (timer !== 0) window.clearTimeout(timer);
+				timer = 0;
+				armed = false;
+				window.removeEventListener("pointerup", onUp);
+				window.removeEventListener("pointercancel", onCancel);
+				window.removeEventListener("pointermove", slop);
+				pressCancelRef.current = null;
+			};
+			const slop = (move: PointerEvent): void => {
+				if (
+					Math.abs(move.clientX - startX) > LONG_PRESS_SLOP_PX ||
+					Math.abs(move.clientY - startY) > LONG_PRESS_SLOP_PX
+				) {
+					abort();
+				}
+			};
+			const open = (): void => {
+				abort();
+				longPressAtRef.current = Date.now();
+				// the click this lift still emits must not land on a sheet row
+				swallowLiftClick();
+				if (typeof navigator.vibrate === "function") navigator.vibrate(8);
+				sheetTriggerRef.current = null;
+				setSheet({ project: item.project, number: item.number });
+			};
+			function onUp(): void {
+				if (armed) open();
+				else abort();
+			}
+			function onCancel(): void {
+				abort();
+			}
+			pressCancelRef.current = abort;
+			window.addEventListener("pointerup", onUp);
+			window.addEventListener("pointercancel", onCancel);
+			window.addEventListener("pointermove", slop);
+			timer = window.setTimeout(() => {
+				timer = 0;
+				armed = true;
+				if (typeof navigator.vibrate === "function") navigator.vibrate(8);
+			}, LONG_PRESS_MS);
+		},
+		[],
+	);
+
+	const beginDrag = useCallback(
+		(event: ReactPointerEvent<HTMLDivElement>, item: KanbanItemView): void => {
+			if (event.button !== 0) return;
+			// a touch screen gets the move sheet, never the pointer drag
+			if (event.pointerType === "touch") {
+				startLongPress(event, item);
+				return;
+			}
+			if (dragRef.current !== null) return;
+			const next: DragState = {
+				key: itemKeyOf(item.project, item.number),
+				project: item.project,
+				number: item.number,
+				title: item.title,
+				status: item.status,
+				order: item.order,
+				startX: event.clientX,
+				startY: event.clientY,
+				x: event.clientX,
+				y: event.clientY,
+				active: false,
+				target: null,
+			};
+			dragRef.current = next;
+			setDrag(next);
+		},
+		[startLongPress],
+	);
 
 	// --- keyboard: h / l move the focused card between columns ------------
 
@@ -4343,9 +4889,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		setDetail({ kind: "item", project, number });
 	}, []);
 
-	/** A click right after a drag is the tail of that drag, not an open request. */
+	/** A click right after a drag — or right after the long press that opened the
+	 * move sheet — is the tail of that gesture, not an open request. */
 	const openFromBoard = useCallback((project: string, number: number): void => {
 		if (Date.now() - lastDragEndRef.current < 400) return;
+		if (Date.now() - longPressAtRef.current < 600) return;
 		setDetail({ kind: "item", project, number });
 	}, []);
 
@@ -4501,6 +5049,146 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		setLabelFilter("");
 	};
 
+	// --- mobile board: column strip, swipe sync, sheets ------------------
+
+	const closeFilters = useCallback((): void => {
+		setFiltersOpen(false);
+		filterBtnRef.current?.focus();
+	}, []);
+
+	/** scroll the board to a column and highlight its tab (the tab strip's click) */
+	const jumpToColumn = useCallback((index: number): void => {
+		const board = boardRef.current;
+		const count = payloadRef.current?.board.columns.length ?? 0;
+		if (board === null || count <= 0) return;
+		const target = Math.max(0, Math.min(count - 1, index));
+		setActiveColumn(target);
+		const reduced =
+			typeof window.matchMedia === "function" &&
+			window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		board.scrollTo({
+			left: columnScrollLeft({ index: target, viewportWidth: window.innerWidth, columnCount: count }),
+			behavior: reduced ? "auto" : "smooth",
+		});
+	}, []);
+
+	/** a swipe moves the board: follow it with the column strip (rAF throttled) */
+	const onBoardScroll = useCallback((): void => {
+		if (scrollFrameRef.current !== 0) return;
+		scrollFrameRef.current = window.requestAnimationFrame(() => {
+			scrollFrameRef.current = 0;
+			const board = boardRef.current;
+			const count = payloadRef.current?.board.columns.length ?? 0;
+			if (board === null || count <= 0) return;
+			const index = columnIndexFromScroll({
+				scrollLeft: board.scrollLeft,
+				viewportWidth: window.innerWidth,
+				columnCount: count,
+			});
+			setActiveColumn((current) => (current === index ? current : index));
+		});
+	}, []);
+
+	/** move an item from the sheet: the same `move` RPC as a drag, then toast + follow */
+	const moveFromSheet = useCallback(
+		async (item: KanbanItemView, target: MoveTarget, targetIndex: number): Promise<void> => {
+			if (target.status === null || target.current) return;
+			const key = itemKeyOf(item.project, item.number);
+			const moved = await performMove(item, { status: target.status });
+			if (!moved) return;
+			// the card leaves its column: the `⋮` that opened the sheet is about to be
+			// unmounted, so do not hand focus back to it
+			sheetTriggerRef.current = null;
+			setSheet(null);
+			hostRef.current.toast(`${key} → ${target.name}`, "success");
+			jumpToColumn(targetIndex);
+			// the card left the column it was in, so the `⋮` that opened the sheet
+			// is gone: hand focus to the tab of the column the card just landed in
+			// instead of dropping it on <body>
+			window.requestAnimationFrame(() => {
+				const tabs = navRef.current?.querySelectorAll<HTMLElement>(".pi-kanban-cols-tab");
+				if (tabs === undefined || tabs.length === 0) return;
+				const tab = tabs[Math.max(0, Math.min(tabs.length - 1, targetIndex))];
+				if (document.activeElement === document.body || document.activeElement === null) {
+					tab?.focus({ preventScroll: true });
+				}
+			});
+		},
+		[jumpToColumn, performMove],
+	);
+
+	// the move sheet takes focus, owns Escape (capture: the drawer under it stays
+	// open) and gives focus back to the `⋮` that opened it
+	useEffect(() => {
+		if (sheet === null) return;
+		sheetRef.current?.focus();
+		const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopPropagation();
+			setSheet(null);
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			const trigger = sheetTriggerRef.current;
+			sheetTriggerRef.current = null;
+			// preventScroll: returning focus must not drag the board back to the
+			// column the card just left (the sheet's own move scrolled elsewhere)
+			trigger?.focus({ preventScroll: true });
+		};
+	}, [sheet]);
+
+	// the filters sheet does the same for its own Escape
+	useEffect(() => {
+		if (!filtersOpen) return;
+		filtersRef.current?.focus();
+		const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopPropagation();
+			setFiltersOpen(false);
+			filterBtnRef.current?.focus();
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [filtersOpen]);
+
+	// a sheet whose item disappeared (deleted elsewhere) must not linger
+	useEffect(() => {
+		if (sheet === null || payload === null) return;
+		if (findItemInBoard(payload.board, sheet.project, sheet.number) === null) setSheet(null);
+	}, [payload, sheet]);
+
+	// the sheets are mobile furniture: leaving the mobile layout closes them
+	useEffect(() => {
+		if (mobile) return;
+		setFiltersOpen(false);
+		setSheet(null);
+	}, [mobile]);
+
+	// keep the highlighted tab of the column strip in view (6 columns scroll)
+	useEffect(() => {
+		if (!mobile) return;
+		const nav = navRef.current;
+		if (nav === null) return;
+		const tab = nav.querySelector<HTMLElement>('.pi-kanban-cols-tab[aria-current="true"]');
+		if (tab === null) return;
+		const left = tab.offsetLeft;
+		const right = left + tab.offsetWidth;
+		if (left < nav.scrollLeft) nav.scrollLeft = left;
+		else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth;
+	}, [activeColumn, mobile]);
+
+	// a running long press (and a pending scroll frame) must not outlive the panel
+	useEffect(
+		() => () => {
+			pressCancelRef.current?.();
+			if (scrollFrameRef.current !== 0) window.cancelAnimationFrame(scrollFrameRef.current);
+		},
+		[],
+	);
+
 	/** open the new-item drawer, optionally with a column preselected (column `+`) */
 	const openNewItem = (column: string): void => {
 		setNewItemColumn(column);
@@ -4636,9 +5324,38 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		const dragState = drag !== null && drag.active ? drag : null;
 		const empty = emptyStateOf(view, filters);
 		if (empty !== null) return renderEmpty(view, empty);
+		const cols = view.board.columns;
+		const activeName = cols[activeColumn]?.name ?? "";
 		return (
-			<div className="pi-kanban-board" ref={boardRef}>
-				{view.board.columns.map((column: BoardColumnView) => {
+			<>
+				{mobile && (
+					<div className="pi-kanban-cols-nav" role="group" aria-label="Board columns" ref={navRef}>
+						{cols.map((column: BoardColumnView, index: number) => (
+							<button
+								type="button"
+								key={column.id}
+								className="pi-kanban-cols-tab"
+								aria-current={index === activeColumn ? "true" : undefined}
+								onClick={() => jumpToColumn(index)}
+							>
+								<i
+									className="pi-kanban-col-dot"
+									data-tone={columnTone(column)}
+									aria-hidden="true"
+								/>
+								{column.name}
+								<span className="pi-kanban-col-count">{column.items.length}</span>
+							</button>
+						))}
+					</div>
+				)}
+				{mobile && (
+					<span className="pi-kanban-sr" aria-live="polite">
+						{columnPositionLabel(activeColumn, cols.length, activeName)}
+					</span>
+				)}
+				<div className="pi-kanban-board" ref={boardRef} onScroll={mobile ? onBoardScroll : undefined}>
+					{cols.map((column: BoardColumnView, columnIndex: number) => {
 					const isTarget =
 						dragState !== null && dragState.target !== null && dragState.target.column === column.id;
 					const visible =
@@ -4669,9 +5386,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							cardNodes.push(<div className="pi-kanban-drop" key={`drop-${column.id}`} />);
 						}
 						cardNodes.push(
-							<Card
-								key={item.id}
-								item={item}
+							<div className="pi-kanban-card-row" key={item.id}>
+								<Card
+									key={item.id}
+									item={item}
 								done={column.done}
 								selected={
 									detail?.kind === "item" &&
@@ -4716,7 +5434,23 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 										moveByColumn(target, 1);
 									}
 								}}
-							/>,
+							/>
+								{/* the card's `⋮` is a SIBLING of the card (never a button
+								    inside a role="button" box) and only shows ≤820px */}
+								<button
+									type="button"
+									className="pi-kanban-card-more"
+									aria-haspopup="dialog"
+									aria-label={`Actions for ${key}`}
+									title="Move or edit"
+									onClick={(event) => {
+										sheetTriggerRef.current = event.currentTarget;
+										setSheet({ project: item.project, number: item.number });
+									}}
+								>
+									<MoreIcon />
+								</button>
+							</div>,
 						);
 					}
 					if (dropBefore === column.items.length) {
@@ -4727,6 +5461,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							key={column.id}
 							className={`pi-kanban-col${isTarget ? " drop" : ""}${column.done ? " done" : ""}`}
 							data-kanban-column={column.id}
+							data-active={mobile && columnIndex === activeColumn ? "true" : undefined}
 						>
 							<div className="pi-kanban-col-head">
 								<i className="pi-kanban-col-dot" data-tone={columnTone(column)} aria-hidden="true" />
@@ -4769,12 +5504,18 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					);
 				})}
 			</div>
+			</>
 		);
 	};
 
 	return (
-		<div className="pi-kanban">
+		<div
+			className="pi-kanban"
+			data-kanban-layout={mobile ? "mobile" : "wide"}
+			data-kanban-filters={filtersOpen ? "open" : undefined}
+		>
 			<style>{CSS}</style>
+			{filtersOpen && <div className="pi-kanban-sheet-scrim" onClick={closeFilters} />}
 			<div className="pi-kanban-bar">
 				<select
 					className="pi-kanban-select pi-kanban-project"
@@ -4796,6 +5537,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				<button
 					type="button"
 					className="pi-kanban-btn"
+					data-kb-wide-only
 					title="Create a new project"
 					onClick={() => setDetail({ kind: "project-new" })}
 				>
@@ -4805,6 +5547,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					<button
 						type="button"
 						className="pi-kanban-btn icon"
+						data-kb-wide-only
 						title="Project settings"
 						aria-label="Project settings"
 						onClick={() => setDetail({ kind: "project", project: payload.project as string })}
@@ -4833,14 +5576,16 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				<button
 					type="button"
 					className="pi-kanban-btn icon"
+					data-kb-wide-only
 					title="Refresh"
 					aria-label="Refresh"
 					onClick={() => void fetchBoard(genRef.current)}
 				>
 					⟳
 				</button>
-			</div>
-			<div className="pi-kanban-bar sub">
+				{/* a wide board wraps here: search + the filters group form row 2.
+				    A phone drops the break and orders the same children into one row. */}
+				<span className="pi-kanban-bar-break" aria-hidden="true" />
 				<input
 					className="pi-kanban-input pi-kanban-search"
 					type="search"
@@ -4849,6 +5594,53 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					value={search}
 					onChange={(event: ChangeEvent<HTMLInputElement>) => setSearch(event.target.value)}
 				/>
+				<button
+					type="button"
+					className="pi-kanban-btn icon pi-kanban-filterbtn"
+					ref={filterBtnRef}
+					aria-haspopup="dialog"
+					aria-expanded={filtersOpen}
+					aria-controls="pi-kanban-filters"
+					title="Filters and board tools"
+					aria-label="Filters and board tools"
+					onClick={() => setFiltersOpen((open) => !open)}
+				>
+					<FilterIcon />
+					{activeFilters > 0 && (
+						<span className="pi-kanban-filterbtn-badge">{activeFilters}</span>
+					)}
+				</button>
+				<div
+					className="pi-kanban-filters"
+					id="pi-kanban-filters"
+					ref={filtersRef}
+					role={filtersOpen ? "dialog" : undefined}
+					aria-modal={filtersOpen ? true : undefined}
+					aria-labelledby={filtersOpen ? "pi-kanban-filters-title" : undefined}
+					tabIndex={filtersOpen ? -1 : undefined}
+					data-kanban-sheet={filtersOpen ? "filters" : undefined}
+				>
+					{filtersOpen && (
+						<>
+							<div className="pi-kanban-sheet-grip" aria-hidden="true" />
+							<div className="pi-kanban-sheet-head">
+								<span className="pi-kanban-sheet-title" id="pi-kanban-filters-title">
+									Filters
+								</span>
+								<span className="pi-kanban-sheet-sub">{liveLabel}</span>
+								<button
+									type="button"
+									className="pi-kanban-btn icon"
+									title="Close (Esc)"
+									aria-label="Close"
+									onClick={closeFilters}
+								>
+									✕
+								</button>
+							</div>
+						</>
+					)}
+				{filtersOpen && <span className="pi-kanban-sheet-label">Assignee</span>}
 				<select
 					className="pi-kanban-select"
 					title="Filter by assignee"
@@ -4863,6 +5655,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						</option>
 					))}
 				</select>
+				{filtersOpen && <span className="pi-kanban-sheet-label">Label</span>}
 				<select
 					className="pi-kanban-select"
 					title="Filter by label"
@@ -4920,6 +5713,71 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						{payload.board.columns.length} column{payload.board.columns.length === 1 ? "" : "s"}
 					</span>
 				)}
+				{/* the sheet half of the same container: only on a phone, and only
+				    while open — the wide toolbar renders none of it */}
+				{filtersOpen && (
+					<>
+						<div className="pi-kanban-sheet-sep" />
+						<button
+							type="button"
+							className="pi-kanban-sheet-row"
+							data-kanban-sheet-row="show-closed"
+							aria-pressed={showClosed}
+							onClick={() => setShowClosed((open) => !open)}
+						>
+							{showClosed ? "Hide closed items" : "Show closed items"}
+							<span className="check" aria-hidden="true">
+								{showClosed ? "✓" : ""}
+							</span>
+						</button>
+						<button
+							type="button"
+							className="pi-kanban-sheet-row"
+							data-kanban-sheet-row="new-project"
+							onClick={() => {
+								setFiltersOpen(false);
+								setDetail({ kind: "project-new" });
+							}}
+						>
+							New project
+						</button>
+						{payload?.project != null && (
+							<button
+								type="button"
+								className="pi-kanban-sheet-row"
+								data-kanban-sheet-row="project-settings"
+								onClick={() => {
+									const project = payload?.project;
+									if (project == null) return;
+									setFiltersOpen(false);
+									setDetail({ kind: "project", project });
+								}}
+							>
+								Project settings
+							</button>
+						)}
+						<button
+							type="button"
+							className="pi-kanban-sheet-row"
+							data-kanban-sheet-row="refresh"
+							onClick={() => void fetchBoard(genRef.current)}
+						>
+							Refresh board
+						</button>
+						<div className="pi-kanban-sheet-foot">
+							{activeFilters > 0 && (
+								<button type="button" className="pi-kanban-btn" onClick={clearFilters}>
+									Clear filters
+								</button>
+							)}
+							<span className="pi-kanban-grow" />
+							<button type="button" className="pi-kanban-btn primary" onClick={closeFilters}>
+								Done
+							</button>
+						</div>
+					</>
+				)}
+			</div>
 			</div>
 
 			{notice !== null && (
@@ -5162,6 +6020,133 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					</div>
 				)
 			)}
+
+			{payload !== null &&
+				sheet !== null &&
+				(() => {
+					const item = findItemInBoard(payload.board, sheet.project, sheet.number);
+					if (item === null) return null;
+					const key = itemKeyOf(item.project, item.number);
+					const project = payload.projects.find((entry) => entry.id === item.project);
+					const columns = payload.board.columns;
+					const targets = moveTargets({
+						itemStatus: item.status,
+						columns,
+						projectColumns: projectColumns(project),
+					});
+					const closed = item.archived === true;
+					return (
+						<>
+							<div className="pi-kanban-sheet-scrim" onClick={() => setSheet(null)} />
+							<div
+								className="pi-kanban-sheet"
+								data-kanban-sheet="move"
+								role="dialog"
+								aria-modal="true"
+								aria-label={`Move ${key}`}
+								tabIndex={-1}
+								ref={sheetRef}
+							>
+								<div className="pi-kanban-sheet-grip" aria-hidden="true" />
+								<div className="pi-kanban-sheet-head">
+									<span className="pi-kanban-sheet-title">
+										{key} · {item.title}
+									</span>
+									<button
+										type="button"
+										className="pi-kanban-btn icon"
+										title="Close (Esc)"
+										aria-label="Close"
+										onClick={() => setSheet(null)}
+									>
+										✕
+									</button>
+								</div>
+								<div className="pi-kanban-sheet-body">
+									<span className="pi-kanban-sheet-label">Move to</span>
+									{targets.map((target) => {
+										const column = columns.find((entry) => entry.id === target.id);
+										return (
+											<button
+												type="button"
+												key={target.id}
+												className="pi-kanban-sheet-row"
+												data-kanban-sheet-row="column"
+												data-kanban-sheet-column={target.id}
+												aria-current={target.current ? "true" : undefined}
+												disabled={target.current || target.status === null}
+												onClick={() =>
+													void moveFromSheet(
+														item,
+														target,
+														columns.findIndex((entry) => entry.id === target.id),
+													)
+												}
+											>
+												<i
+													className="pi-kanban-col-dot"
+													data-tone={columnTone(column ?? { id: target.id })}
+													aria-hidden="true"
+												/>
+												{target.name}
+												<span className="pi-kanban-col-count">
+													{column?.items.length ?? 0}
+												</span>
+												{target.current && (
+													<span className="check" aria-hidden="true">
+														✓
+													</span>
+												)}
+											</button>
+										);
+									})}
+									<div className="pi-kanban-sheet-sep" />
+									<button
+										type="button"
+										className="pi-kanban-sheet-row"
+										data-kanban-sheet-row="open"
+										onClick={() => {
+											setSheet(null);
+											openItem(item.project, item.number);
+										}}
+									>
+										Open details
+									</button>
+									<button
+										type="button"
+										className="pi-kanban-sheet-row"
+										data-kanban-sheet-row="archive"
+										onClick={() => {
+											setSheet(null);
+											void run("archive", {
+												project: item.project,
+												number: item.number,
+												archived: !closed,
+												expectedRev: item.rev,
+											});
+										}}
+									>
+										{closed ? "Reopen" : "Close"}
+									</button>
+									<button
+										type="button"
+										className="pi-kanban-sheet-row danger"
+										data-kanban-sheet-row="delete"
+										onClick={() => {
+											// the modal takes focus itself: do not hand it back to the `⋮`
+											sheetTriggerRef.current = null;
+											setSheet(null);
+											setCardDeleteError(null);
+											setCardDelete(item);
+										}}
+									>
+										Delete…
+									</button>
+								</div>
+							</div>
+						</>
+					);
+				})()}
 
 			{cardDelete !== null &&
 				(() => {

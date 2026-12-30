@@ -164,20 +164,24 @@ The view is only mounted while it is open, so a closed board costs nothing.
 
 Layout:
 
-- **toolbar row 1** — project select (`All projects` — the default view — plus
-  every registered project), `New project`, `⚙` project settings (only while a
-  project is selected), a live connection dot (`live` / `reconnecting` /
-  `offline`, derived from the last pushed frame — no extra timer), `+ New` and
-  `⟳`;
-- **toolbar row 2** — search (title + description, 250 ms debounce, capped at
-  200 chars), assignee filter, label filter (pools come from the server
-  payload), a removable chip per active filter, `Clear` when anything is
-  filtered, a `Show closed` toggle (`aria-pressed`: sends
-  `filter.includeArchived` to the board RPC and `includeArchived=1` to the
-  stream, so the board refetches and the stream re-opens) and a
-  `N items · M columns` result count. `Show closed` is its own state, not a
-  `BoardFilter`: it is not part of the query text, not counted by
-  `activeFilterCount` and `Clear` leaves it alone;
+- **toolbar** — one `.pi-kanban-bar` holding the wide board's two rows (a
+  `.pi-kanban-bar-break` span forces the wrap at 821 px and above; a phone drops
+  it and re-orders the same children into one row):
+  - *row 1* — project select (`All projects` — the default view — plus every
+    registered project), `New project`, `⚙` project settings (only while a
+    project is selected), a live connection dot (`live` / `reconnecting` /
+    `offline`, derived from the last pushed frame — no extra timer), `+ New` and
+    `⟳` (the three tools carry `data-kb-wide-only`: they live in the filters
+    sheet on a phone);
+  - *row 2* (`.pi-kanban-filters`, the same DOM the mobile filters sheet shows)
+    — search (title + description, 250 ms debounce, capped at 200 chars),
+    assignee filter, label filter (pools come from the server payload), a
+    removable chip per active filter, `Clear` when anything is filtered, a
+    `Show closed` toggle (`aria-pressed`: sends `filter.includeArchived` to the
+    board RPC and `includeArchived=1` to the stream, so the board refetches and
+    the stream re-opens) and a `N items · M columns` result count.
+    `Show closed` is its own state, not a `BoardFilter`: it is not part of the
+    query text, not counted by `activeFilterCount` and `Clear` leaves it alone;
 - **board** — one column per board column (`doing`/`todo`/`planning`/`idea`/
   `done`, or the project's own `columns`), cards sorted by `order`. The board
   scrolls horizontally while each column scrolls vertically, columns are equal
@@ -198,11 +202,13 @@ Layout:
   count, comment count. On hover (and `focus-within`) the card also shows its
   **quick actions** — `Close` / `Reopen` (whichever the item is) and a red
   `Delete…` — pinned to the card's top-right corner; below 820 px and on touch
-  they become the card's own last row, always visible and 34 px tall, so a
+  they become the card's own last row, always visible and 40 px tall, so a
   card's centre never lands on a button. They never open the drawer and never
   start a drag (`stopPropagation` on pointerdown/click), carry an `aria-label`
   with the item key and title, and send `archive { expectedRev }` or open the
-  delete confirmation;
+  delete confirmation. Each card sits in a `.pi-kanban-card-row` next to its
+  mobile-only `⋮` (`.pi-kanban-card-more`, a sibling — never a button inside the
+  card's `role="button"` box) that opens the move sheet;
 - **detail drawer (v2: article + property rail)** — a right-hand overlay over a
   scrim (880 px, 780 px ≤ 1100 px, full width ≤ 820 px) laid out like a GitLab
   issue page: the head is only the `#number · project` crumb, `Reload` and
@@ -296,11 +302,117 @@ Layout:
   was opened from, a popover closes itself and stops the event) and the
   `Close`/`Cancel` buttons still work. Escape priority: the delete modal first,
   then an open confirmation inside the drawer (it cancels itself), and only
-  then the drawer. Clicking the scrim also closes the
+  then the drawer. The two mobile bottom sheets (move / filters) own Escape in
+  the **capture** phase and stop it, so they close without closing a drawer
+  under them. Clicking the scrim also closes the
   drawer — except while the open drawer holds unsaved edits (an open inline
   editor or popover, a new item's title/description, a project form, an open
   delete confirmation), where the
   click is ignored so a draft is never dropped silently (`onDirtyChange`).
+
+### Mobile board (≤ 820 px, 390×844 portrait)
+
+The 820 px breakpoint is the host's `MOBILE_LAYOUT_QUERY`, the drawer's rail
+breakpoint and `MOBILE_LAYOUT_BREAKPOINT_PX` in `ui.ts` — one number, three
+surfaces. Below it the board switches to `data-kanban-layout="mobile"`; a wide
+board keeps `wide` and is unchanged (the wide toolbar is still 92 px = 47 + 45),
+and every mobile-only node is `display: none` above the breakpoint:
+
+- **one-row toolbar** — project select · search · `+ New` · filters · live dot
+  (57 px instead of 157 px). `New project`, `⚙` and `⟳` (`data-kb-wide-only`),
+  the filter selects, the chips, `Clear` and the result count move into the
+  **filters sheet**: `.pi-kanban-filterbtn` (funnel + `activeFilterCount` badge)
+  sets `data-kanban-filters="open"` on `.pi-kanban`, and the very same
+  `.pi-kanban-filters` container becomes a bottom sheet (`role="dialog"
+  aria-modal="true"`, `aria-labelledby`, `tabIndex={-1}` + focus, Escape in the
+  capture phase, backdrop click, `Done` / `Clear filters`). The two `<select>`s
+  are rendered **once** — the sheet never copies them — plus labels, a `Show
+  closed items` row and `New project` / `Project settings` / `Refresh board`
+  rows. The trigger carries `aria-haspopup="dialog" aria-expanded
+  aria-controls` and takes focus back on close;
+- **column strip** — `.pi-kanban-cols-nav` (`role="group"`, `aria-label="Board
+  columns"`) lists every column as a 44 px tab: tone dot + name + count. The
+  current tab is `aria-current="true"` (accent underline) and the current column
+  gets `data-active="true"`; tapping a tab scrolls the board to it
+  (`columnScrollLeft`), a swipe scrolls it back (`columnIndexFromScroll` on a
+  rAF-throttled `scroll` listener), and the position is announced through a
+  visually hidden `aria-live="polite"` span (`columnPositionLabel`, e.g.
+  `Todo — column 2 of 6`). The strip keeps the active tab in view when it
+  scrolls;
+- **one column per swipe** — ≤ 820 px the board gets `scroll-snap-type: x
+  proximity` + `scroll-padding-left: 8px` + `overscroll-behavior-x: contain`; ≤
+  640 px it hardens to `x mandatory`, and every column is `scroll-snap-stop:
+  always` so a flick never skips one. The column width is unchanged
+  (`min(82vw, 320px)` on a phone, 240 px at 641–820) and the 54 px peek of the
+  next column is the only "there is more" hint — the scrollbars are hidden;
+- **cards** — `min-height: 64px`, padding 11/12, title 14.5/1.4 (3 lines), meta
+  11.5 px, labels 20 px, column `+` 40×40, and `touch-action: pan-x pan-y` so
+  iOS keeps the horizontal pan;
+- **no touch drag: the move sheet** — a `pointerType === "touch"` press never
+  starts the pointer drag (the browser cancels it anyway and the board needs the
+  pan). Instead `⋮` on the card — or resting a finger on it for 450 ms
+  (`LONG_PRESS_MS`, 8 px slop, a short `navigator.vibrate`) and **lifting it** —
+  opens `[data-kanban-sheet="move"]`: a bottom sheet (`role="dialog"
+  aria-modal="true"`, `aria-label="Move <key>"`) listing the columns from
+  `moveTargets()` (current column `aria-current="true"` + disabled + ✓, the
+  `unknown` bucket skipped, a column with no matching status disabled), then
+  `Open details`, `Close` / `Reopen` and a red `Delete…`. One tap sends the same
+  `move` RPC as a drop (`expectedRev`), toasts `#9 → Done`, closes the sheet and
+  scrolls to the target column; `Delete…` hands over to the board's confirm
+  modal. **The sheet opens on the release, never on the timer while the finger
+  is still down**: a row mounted under a resting finger receives the click the
+  browser synthesizes when that finger lifts (measured: it moved the item two
+  columns over and closed the sheet). The 450 ms timer only arms the press,
+  `pointerup` opens it, and the lift's own click is swallowed by a one-shot
+  **capture-phase** guard (`swallowLiftClick`) that disarms on the first click,
+  after 600 ms, or — the important part — on the next `pointerdown`/`touchstart`,
+  so a real tap on a row right after the sheet opens is never eaten. Focus: the
+  sheet takes it, Escape closes **only** the sheet (capture phase, so a drawer
+  underneath stays) and focus goes back to the `⋮` with `preventScroll`
+  (returning it must not drag the board back to the old column). After a move it
+  **tries to** hand focus to the target column's tab (the `⋮` is leaving with
+  the card); when that cannot happen focus falls back to the page. Known
+  limitation: the handover is only made while `document.activeElement ===
+  document.body` in the rAF tick after the move, so it lands in roughly 3 of 4
+  runs (measured ≈ 71%) — a miss leaves focus on the page rather than on a
+  detached node, and the strip and the toolbar stay keyboard operable.
+  A sheet whose item disappears (deleted elsewhere) closes itself. Desktop and
+  pen drag are untouched;
+- **detail drawer = full-screen sheet + fixed bottom action bar** — pure CSS on
+  the v2 structure: `.pi-kanban-drawer` becomes `position: fixed; inset` with
+  `height: 100dvh` (and `var(--app-h)` while `html.keyboard-open`), so it covers
+  the host's `Back to session` header, and `padding-top:
+  env(safe-area-inset-top)`. The existing `.pi-kanban-detail-meta` row becomes
+  the fixed bottom bar (`position: fixed; bottom: 0`, `z-index: 41`, same
+  `--app-h` lift) — **no DOM is copied**: the status chip, Claim/Release,
+  `closed` chip, `Close`/`Reopen` and `Delete…` are all 44 px and always in
+  reach, and `.pi-kanban-drawer-body.pi-kanban-detail-body` gets a 96 px +
+  safe-area `padding-bottom` / `scroll-padding-bottom` so the last block and the
+  composer clear it. New item and project forms inherit the fixed drawer;
+- **reading comfort** — title 19 px, description 15.5/1.65, comments 15/1.6,
+  comment author 13 px, code 13/1.55, `PROPERTIES` summary 44 px, the rail
+group pencils (`.pi-kanban-rail-edit`, 20 px on a pointer device) 44×44, inline
+  editors 40 px. The composer textarea is 16 px (`min-height: 88px`, `enterKeyHint`,
+  scrolls itself into view on focus) — it used to lose to
+  `.pi-kanban-composer .pi-kanban-textarea { font-size: 12.5px }`, which made
+  iOS Safari zoom on focus;
+- **no 300 ms delay / no tap highlight** — `.pi-kanban {
+  -webkit-tap-highlight-color: transparent }` and `touch-action: manipulation`
+  on every control, `overscroll-behavior: contain` on the board and the sheets.
+  At 390×844 `document.scrollWidth === innerWidth` in every state (board, both
+  sheets, drawer, delete modal).
+
+New classes: `.pi-kanban-sr`, `.pi-kanban-bar-break`, `.pi-kanban-filters`,
+`.pi-kanban-cols-nav`, `.pi-kanban-cols-tab`, `.pi-kanban-filterbtn`,
+`.pi-kanban-filterbtn-badge`, `.pi-kanban-card-row`, `.pi-kanban-card-more`,
+`.pi-kanban-sheet*` (`-scrim`, `-grip`, `-head`, `-title`, `-sub`, `-body`,
+`-label`, `-sep`, `-row`, `-foot`). New data attributes: `data-kanban-layout`,
+`data-kanban-filters`, `data-kb-wide-only`, `data-kanban-sheet`,
+`data-kanban-sheet-row`, `data-kanban-sheet-column`, `data-active`.
+
+Pure helpers in `ui.ts`: `MOBILE_LAYOUT_BREAKPOINT_PX`, `isMobileLayout`,
+`boardGapPx`, `columnIndexFromScroll`, `columnScrollLeft`,
+`columnPositionLabel`, `moveTargets` (`MoveTarget`).
 
 Theme:
 
@@ -310,7 +422,10 @@ Theme:
   `--shadow-sheet`, `--mono`, `--sans`, `--radius-sm`), so the board follows
   `<html data-theme>` (Auto / Dark / Light in the pi-web chrome) with no JS of
   its own; `ui.test.ts` fails on any literal colour outside the `--kb-*` block
-  and on a `var(--x, fallback)` that would shadow the theme;
+  and on a `var(--x, fallback)` that would shadow the theme. The only variable
+  the mobile rules read beyond that list is the host's `--app-h`, and only
+  under `html.keyboard-open` (the host sets both together), which is why it is
+  in `HOST_TOKENS` with no fallback;
 - the layer order is **canvas `--bg` → column → card**, one 1px border and a
   very low shadow per layer. The light theme's elev tokens go the other way, so
   `:root[data-theme="light"] .pi-kanban` swaps the two (`--kb-col-bg: var(--bg-elev-2)`,
@@ -340,7 +455,10 @@ Interactions:
 
 - **drag & drop** (pointer events, no DnD dependency): pointerdown on a card,
   ≥6 px movement starts the drag (a click without movement opens the drawer; a
-  click right after a drag is swallowed). While dragging, the source card stays
+  click right after a drag is swallowed). A **touch** pointer never drags: it
+  goes to the 450 ms long-press / move sheet described above, so a phone can
+  move a card at all and the board keeps its horizontal pan. While dragging, the
+  source card stays
   in place dimmed, the pointer picks the column by horizontal band and the
   insertion index by the cards' vertical midpoints (the dragged card excluded),
   the target column gets a ring + a drop line at the insertion slot (column
@@ -403,7 +521,7 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   built `web.js`) is a `role="dialog" aria-modal="true"` modal; a style
   contract (host variables only, no literal colour outside the `--kb-*` block,
   a dot rule per tone, both themes' layer flip, the 1200/900/820/640 breakpoints,
-  40 px touch targets, reduced motion); a v2 drawer contract (no
+  44 px touch targets, reduced motion); a v2 drawer contract (no
   `dangerouslySetInnerHTML` in `web.tsx` or `web.js`, the 232 px rail column
   matching its hairline gradient, the 880/780/100 % detail widths on both the
   drawer and its loading skeleton, the rail never being a scroll container, and
@@ -411,14 +529,26 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   is its own state and not a `BoardFilter`, the board RPC sends
   `filter.includeArchived` and the stream `includeArchived=1`, the pressed
   toggle / closed chip / card action / modal / inline-confirm rules exist, the
-  card actions are hover-revealed, always visible at ≤ 820 px and 34 px tall,
+  card actions are hover-revealed, always visible at ≤ 820 px and 40 px tall,
   reduced motion covers their transitions, the card keydown ignores its
   buttons, `loadItem` handles `not-found`); the delete modal is checked to be a
-  `role="dialog" aria-modal="true"` dialog as well; and a `web.tsx`/`web.js`
+  `role="dialog" aria-modal="true"` dialog as well; a **mobile board contract**
+  (`isMobileLayout`/`boardGapPx` at the 820/640 edges, `columnIndexFromScroll`
+  ↔ `columnScrollLeft` round-trip one column per swipe, `columnPositionLabel`,
+  `moveTargets` for the project and global views incl. the `unknown` bucket and
+  a column with no canonical match, and the source/CSS rules for the one-row
+  toolbar, the column strip, `scroll-snap-stop: always`, the `x mandatory` phone
+  snap, the 64 px cards, the full-screen drawer with its fixed `detail-meta`
+  bar, the 16 px composer, the 15.5/1.65 body text, the `--app-h` keyboard lift,
+  the 44 px rail-group pencil, the sheet keyframes/reduced motion, and that the
+  two filter selects are rendered once and no button was nested inside the card),
+  plus a dedicated **long-press contract** test (the 450 ms timer only arms the
+  press, `pointerup` opens the sheet, the capture click guard and its `disarm`,
+  the slop/`pointercancel` cancels, and the focus handoff after a move); and a `web.tsx`/`web.js`
   marker list that keeps every interaction (project select, filters,
   Claim/Release, Close/Reopen, children, links, comments, history, drag, tail,
-  Show closed, Delete…) and the new class names in both the source and the built
-  bundle;
+  Show closed, Delete…, the column strip, the sheets and the card `⋮`) and the
+  new class names in both the source and the built bundle;
 - `rpc.test.ts` — every RPC method against a throwaway kanban root: board views
   (project/global/filters/pools, no cwd lookup), project CRUD
   (create/update/delete incl. duplicate id, force + trash, broken item files),
@@ -440,6 +570,17 @@ Note: `node --test *.test.ts` at the `pi-panel` root only collects that
 directory's files, so these suites run from this directory (or
 `node --test pi-web/kanban/*.test.ts` from `pi-panel`).
 
+Mobile verification (headless Chromium against the isolated 7794 daemon in
+`/tmp/kanban-ui-harness`): `node kanban-smoke.mjs` also runs a 390×844 portrait
+slice per theme — the real one-row toolbar height, the column strip
+(`aria-current` follows a tap and a swipe), `x mandatory` + `scroll-snap-stop:
+always`, card size and `⋮`, the touch press opening the move sheet, a `move` RPC
+round-trip, the filters sheet (badge / Clear / Escape / backdrop), the
+full-screen drawer with its pinned bottom bar, the composer at 16 px, the
+`Close`/`Reopen`/`Delete…` path, zero horizontal overflow in every state, and a
+≥ 4.5:1 contrast sample in both themes. Screenshots land in
+`/tmp/kanban-mobile-shots-v2/`.
+
 ## Files
 
 - `plugin.json` — manifest (`piWeb.api: ^1`, `server: server.ts`, `web: web.js`)
@@ -449,7 +590,9 @@ directory's files, so these suites run from this directory (or
 - `web.tsx` — browser facet source (launcher button + board main view + drawer)
 - `ui.ts` — pure browser-safe model shared by `web.tsx` and the tests (order
   math, form diffs, plus the redesign's tone buckets, column-width breakpoints,
-  filter/empty-state helpers and avatar initials)
+  filter/empty-state helpers, avatar initials and the mobile board's layout
+  helpers: `isMobileLayout`, `boardGapPx`, `columnIndexFromScroll`,
+  `columnScrollLeft`, `columnPositionLabel`, `moveTargets`)
 - `web.js` — built browser facet (ESM, shared React external)
 - `*.test.ts` — `node:test` suites for the above
 - `README.md` — this file

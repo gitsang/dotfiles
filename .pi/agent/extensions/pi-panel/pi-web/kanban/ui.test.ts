@@ -14,16 +14,21 @@ import {
 	DEFAULT_COLUMNS,
 	EMPTY_FILTERS,
 	LABEL_TONES,
+	MOBILE_LAYOUT_BREAKPOINT_PX,
 	ORDER_STEP,
 	KANBAN_PANEL_ID,
 	POLL_QUERY_MAX_CHARS,
 	PROJECT_ID_PATTERN,
 	activeFilterCount,
 	avatarInitial,
+	boardGapPx,
 	boardItemCount,
 	childProgress,
 	closedCountOf,
 	columnDropStatus,
+	columnIndexFromScroll,
+	columnPositionLabel,
+	columnScrollLeft,
 	dropLineIndex,
 	columnTone,
 	columnWidthCss,
@@ -44,9 +49,11 @@ import {
 	hasActiveFilters,
 	hash32,
 	insertionOrder,
+	isMobileLayout,
 	isoDateTime,
 	isoDay,
 	labelTone,
+	moveTargets,
 	normalizeQuery,
 	parseMarkdown,
 	parseMarkdownInline,
@@ -1207,6 +1214,10 @@ function contrastRatio(a: string, b: string): number {
 const HOST_TOKENS = new Set([
 	"--accent", "--accent-border", "--accent-contrast", "--accent-soft", "--accent-strong",
 	"--amber", "--amber-border", "--amber-soft",
+	/* the host sets this one only while a mobile keyboard is open (it and
+	   `html.keyboard-open` come and go together), so the plugin reads it with
+	   no fallback in two rules that only exist under that class */
+	"--app-h",
 	"--bg", "--bg-active", "--bg-elev", "--bg-elev-2", "--bg-hover", "--bg-popover",
 	"--blue", "--border", "--border-strong",
 	"--mono", "--purple", "--radius-sm",
@@ -1352,12 +1363,16 @@ test("plugin CSS carries the breakpoints, the touch targets and reduced motion",
 	assert.match(css, new RegExp(`--kb-col-w: ${COLUMN_WIDTH_PX.mid}px`));
 	assert.match(css, new RegExp(`--kb-col-w: ${COLUMN_WIDTH_PX.narrow}px`));
 	assert.match(css, /--kb-col-w: min\(82vw, 320px\)/);
+	// 641–820px parks one column per swipe gently; a phone snaps hard (one column
+	// per flick) and a column may never be skipped
 	assert.match(css, /scroll-snap-type: x proximity/);
-	// ≥40px touch targets below 820px (inputs/buttons/column `+`)
+	assert.match(css, /scroll-snap-type: x mandatory/);
+	assert.match(css, /scroll-snap-stop: always/);
+	// ≥44px touch targets below 820px (inputs/buttons/selects/column tabs)
 	const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
 	assert.ok(narrow.length > 0, "the 820px media query is missing");
-	assert.match(narrow, /height: 40px/);
-	assert.match(narrow, /\.pi-kanban-col-btn \{ width: 34px; height: 34px; \}/);
+	assert.match(narrow, /height: 44px/);
+	assert.match(narrow, /\.pi-kanban-col-btn \{ width: 40px; height: 40px; \}/);
 	assert.match(narrow, /\.pi-kanban-col-actions \{ opacity: 1; \}/);
 	assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
@@ -1473,8 +1488,8 @@ test("close/delete: Show closed is a toolbar toggle, the chip/actions/modal have
 	assert.match(css, /\.pi-kanban-card:hover \.pi-kanban-card-actions,\s*\n\.pi-kanban-card:focus-within \.pi-kanban-card-actions \{ opacity: 1; \}/);
 	const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
 	assert.match(narrow, /\.pi-kanban-card-actions \{ opacity: 1; \}/);
-	assert.match(narrow, /\.pi-kanban-card-btn \{ height: 34px; padding: 0 8px; font-size: 11px; \}/);
-	assert.match(narrow, /\.pi-kanban-closed-chip \{ height: 34px; padding: 0 8px; \}/);
+	assert.match(narrow, /\.pi-kanban-card-btn \{ height: 40px; padding: 0 10px; font-size: 12px; \}/);
+	assert.match(narrow, /\.pi-kanban-closed-chip \{ height: 40px; padding: 0 10px; \}/);
 	const hoverNone = css.slice(css.indexOf("@media (hover: none)"));
 	assert.match(hoverNone, /\.pi-kanban-card-actions \{ opacity: 1; \}/);
 	// reduced motion covers the new transitions
@@ -1529,6 +1544,17 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 		"pi-kanban-modal-text", "pi-kanban-modal-warn",
 		"pi-kanban-confirm", "pi-kanban-confirm-title", "pi-kanban-confirm-text",
 		"includeArchived", "closed (archived)", "Delete anyway",
+		// the mobile board: one-row toolbar, column strip, bottom sheets, card `⋮`
+		"pi-kanban-sr", "pi-kanban-bar-break", "pi-kanban-filters",
+		"pi-kanban-cols-nav", "pi-kanban-cols-tab", "pi-kanban-filterbtn",
+		"pi-kanban-filterbtn-badge", "pi-kanban-card-row", "pi-kanban-card-more",
+		"pi-kanban-sheet", "pi-kanban-sheet-scrim", "pi-kanban-sheet-grip",
+		"pi-kanban-sheet-head", "pi-kanban-sheet-title", "pi-kanban-sheet-sub",
+		"pi-kanban-sheet-body", "pi-kanban-sheet-label", "pi-kanban-sheet-sep",
+		"pi-kanban-sheet-row", "pi-kanban-sheet-foot",
+		"data-kanban-sheet", "data-kanban-layout", "data-kanban-filters",
+		"data-kb-wide-only", "data-kanban-sheet-row", "data-kanban-sheet-column",
+		"Move to", "Filters", "Filters and board tools", "Refresh board",
 	];
 	for (const marker of markers) {
 		assert.ok(tsx.includes(marker), `web.tsx lost ${marker}`);
@@ -1538,4 +1564,215 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 	assert.equal(tsx.includes("pi-kanban-card-meta"), false);
 	assert.equal(tsx.includes("flex: 0 0 208px"), false);
 	assert.equal(bundle.includes("pi-kanban-card-meta"), false);
+});
+
+// ---------------------------------------------------------------------------
+// Mobile board (≤820px): pure layout helpers + source contracts
+// ---------------------------------------------------------------------------
+
+test("isMobileLayout / boardGapPx follow the 820 breakpoint", () => {
+	assert.equal(MOBILE_LAYOUT_BREAKPOINT_PX, 820);
+	// the same breakpoint the drawer rail collapses at (`drawerRailOpen`)
+	assert.equal(drawerRailOpen(MOBILE_LAYOUT_BREAKPOINT_PX), false);
+	assert.equal(drawerRailOpen(MOBILE_LAYOUT_BREAKPOINT_PX + 1), true);
+	assert.equal(isMobileLayout(1440), false);
+	assert.equal(isMobileLayout(821), false);
+	assert.equal(isMobileLayout(820), true);
+	assert.equal(isMobileLayout(390), true);
+	assert.equal(isMobileLayout(Number.NaN), false);
+	assert.equal(isMobileLayout(0), false);
+	assert.equal(boardGapPx(820), 10);
+	assert.equal(boardGapPx(641), 10);
+	assert.equal(boardGapPx(640), 8);
+	assert.equal(boardGapPx(390), 8);
+	assert.equal(boardGapPx(Number.NaN), 10);
+});
+
+test("columnIndexFromScroll / columnScrollLeft round-trip one column per swipe", () => {
+	const w = 390; // column 320 + gap 8 → one step is 328px
+	assert.equal(columnIndexFromScroll({ scrollLeft: 8, viewportWidth: w, columnCount: 6 }), 0);
+	assert.equal(columnIndexFromScroll({ scrollLeft: 336, viewportWidth: w, columnCount: 6 }), 1);
+	assert.equal(columnIndexFromScroll({ scrollLeft: 664, viewportWidth: w, columnCount: 6 }), 2);
+	assert.equal(columnIndexFromScroll({ scrollLeft: 991, viewportWidth: w, columnCount: 6 }), 3);
+	assert.equal(columnIndexFromScroll({ scrollLeft: 99999, viewportWidth: w, columnCount: 6 }), 5);
+	assert.equal(columnIndexFromScroll({ scrollLeft: -40, viewportWidth: w, columnCount: 6 }), 0);
+	assert.equal(columnIndexFromScroll({ scrollLeft: 100, viewportWidth: 390, columnCount: 0 }), 0);
+	assert.equal(columnScrollLeft({ index: 2, viewportWidth: w, columnCount: 6 }), 656);
+	assert.equal(columnScrollLeft({ index: 9, viewportWidth: w, columnCount: 6 }), 1640);
+	assert.equal(columnScrollLeft({ index: -3, viewportWidth: w, columnCount: 6 }), 0);
+	assert.equal(columnScrollLeft({ index: 1, viewportWidth: w, columnCount: 0 }), 0);
+	// 800px: columns are 240px + a 10px gap, so one step is 250px
+	assert.equal(columnScrollLeft({ index: 1, viewportWidth: 800, columnCount: 6 }), 250);
+	// the two helpers agree: scrolling to a column reads back as that column
+	for (let index = 0; index < 6; index += 1) {
+		const scrollLeft = columnScrollLeft({ index, viewportWidth: w, columnCount: 6 });
+		assert.equal(columnIndexFromScroll({ scrollLeft, viewportWidth: w, columnCount: 6 }), index);
+	}
+});
+
+test("columnPositionLabel names the column and its position", () => {
+	assert.equal(columnPositionLabel(0, 6, "Doing"), "Doing — column 1 of 6");
+	assert.equal(columnPositionLabel(5, 6), "column 6 of 6");
+	assert.equal(columnPositionLabel(2, 3, "  Review  "), "Review — column 3 of 3");
+	assert.equal(columnPositionLabel(0, 0), "");
+	assert.equal(columnPositionLabel(9, 2), "column 2 of 2");
+});
+
+test("moveTargets lists the board columns, skipping the unknown bucket", () => {
+	const project = [
+		{ id: "doing", name: "Doing", canonical: "doing", done: false },
+		{ id: "shipped", name: "Shipped", canonical: "done", done: true },
+	];
+	// project view: a column is addressed by its own id
+	const pv = moveTargets({ itemStatus: "doing", columns: project, projectColumns: project });
+	assert.deepEqual(
+		pv.map((t) => [t.id, t.current, t.status]),
+		[
+			["doing", true, "doing"],
+			["shipped", false, "shipped"],
+		],
+	);
+	// global view: canonical columns resolve through the item's own project
+	const gv = moveTargets({
+		itemStatus: "doing",
+		columns: [
+			{ id: "doing", name: "Doing", done: false },
+			{ id: "done", name: "Done", done: true },
+			{ id: "unknown", name: "Unknown", done: false },
+		],
+		projectColumns: project,
+	});
+	assert.deepEqual(
+		gv.map((t) => [t.id, t.current, t.status]),
+		[
+			["doing", true, "doing"],
+			["done", false, "shipped"],
+		],
+	);
+	assert.equal(gv.some((t) => t.id === "unknown"), false);
+	// a column with no canonical match is listed but can not be moved to
+	const stale = moveTargets({
+		itemStatus: "todo",
+		columns: [{ id: "ghost", name: "Ghost", done: false }],
+		projectColumns: project,
+	});
+	assert.deepEqual(
+		stale.map((t) => [t.id, t.current, t.status]),
+		[["ghost", false, null]],
+	);
+	// the done flag travels with the row (the dot of a done column reads dim)
+	assert.equal(pv[1].done, true);
+});
+
+test("the mobile board contract: one row toolbar, snap, tab strip, full-screen drawer, bottom bar", () => {
+	const css = extractCss();
+	const mobile = css.slice(css.indexOf("@media (max-width: 820px)"));
+	// 1. a single toolbar row: wide-only buttons (New project / ⚙ / ⟳) drop out
+	assert.match(mobile, /\.pi-kanban-bar \{ flex-wrap: nowrap;/);
+	assert.match(mobile, /\.pi-kanban-bar-break \{ display: none; \}/);
+	assert.match(mobile, /\.pi-kanban-bar \[data-kb-wide-only\] \{ display: none; \}/);
+	assert.match(mobile, /\.pi-kanban-project \{ order: 1;/);
+	assert.match(mobile, /\.pi-kanban-search \{ order: 2;/);
+	assert.match(mobile, /\.pi-kanban-filterbtn \{ order: 4;/);
+	// 2. the column strip + the board's one-column-per-swipe snap
+	assert.match(mobile, /\.pi-kanban-cols-nav \{[\s\S]*?height: 45px;/);
+	assert.match(mobile, /\.pi-kanban-cols-tab \{[\s\S]*?min-height: 44px;/);
+	assert.match(mobile, /\.pi-kanban-col \{ scroll-snap-align: start; scroll-snap-stop: always; \}/);
+	// a phone snaps hard, a tablet gently (the proximity rule stays in the 820 block)
+	const phone = css.slice(css.indexOf("@media (max-width: 640px)"));
+	assert.match(phone, /scroll-snap-type: x mandatory/);
+	// 3. thumb-sized cards + the `⋮` that opens the move sheet
+	assert.match(mobile, /\.pi-kanban-card \{ min-height: 64px; padding: 11px 12px; /);
+	assert.match(mobile, /\.pi-kanban-card-row \.pi-kanban-card-more \{ display: inline-flex; \}/);
+	// 4. the detail drawer is a full-screen sheet over the host header
+	assert.match(mobile, /\.pi-kanban-drawer \{[\s\S]*?position: fixed;[\s\S]*?height: 100dvh;/);
+	assert.match(mobile, /\.pi-kanban-detail-meta \{[\s\S]*?position: fixed;[\s\S]*?bottom: 0;/);
+	assert.match(mobile, /padding-bottom: calc\(96px \+ env\(safe-area-inset-bottom, 0px\)\);/);
+	// 5. the iOS zoom guard: the composer must win over `.pi-kanban-composer …`
+	assert.match(mobile, /\.pi-kanban-composer \.pi-kanban-textarea \{ font-size: 16px;/);
+	// 6. reading comfort
+	assert.match(mobile, /\.pi-kanban-md \.pi-kanban-md-p[\s\S]*?font-size: 15\.5px; line-height: 1\.65; \}/);
+	assert.match(mobile, /\.pi-kanban-comment-body \{ font-size: 15px; line-height: 1\.6; \}/);
+	// the rail group pencil is a real touch target as well (20px on a pointer device)
+	assert.match(mobile, /\.pi-kanban-rail-edit \{ opacity: 1; width: 44px; height: 44px; \}/);
+	// 7. the keyboard (`--app-h`) shrinks the sheet and lifts the bottom bar
+	assert.match(css, /html\.keyboard-open \.pi-kanban-drawer \{ height: var\(--app-h\); \}/);
+	assert.match(css, /html\.keyboard-open \.pi-kanban-detail-meta \{ bottom: calc\(100dvh - var\(--app-h\)\); \}/);
+	// 8. the sheets animate in, and reduced motion turns that off
+	assert.match(css, /@keyframes pi-kanban-sheet-in/);
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+	assert.match(reduced, /\.pi-kanban-sheet \{ animation: none; \}/);
+	for (const selector of [".pi-kanban-cols-tab", ".pi-kanban-sheet-row", ".pi-kanban-card-more", ".pi-kanban-filterbtn"]) {
+		assert.ok(reduced.includes(selector), `reduced motion ignores ${selector}`);
+	}
+	// 9. the wide board keeps its second row and gains no snap
+	assert.match(css, /\.pi-kanban-bar-break \{ flex: 0 0 100%; height: 3px; \}/);
+	const wide = css.slice(0, css.indexOf("@media (max-width: 820px)"));
+	assert.equal(/scroll-snap-type/.test(wide), false, "the wide board never snaps");
+	// 10. no new plugin-local token
+	assert.equal(css.includes("--kb-sheet"), false);
+});
+
+test("the mobile board markup keeps one source of truth for the filters", () => {
+	const tsx = readSource("web.tsx");
+	// the two filter selects are rendered once — the sheet is the same DOM
+	assert.equal(tsx.split('aria-label="Filter by assignee"').length - 1, 1);
+	assert.equal(tsx.split('aria-label="Filter by label"').length - 1, 1);
+	// `⋮` is a sibling of the card (never a button inside a role="button" box)
+	const card = tsx.slice(tsx.indexOf("function Card("), tsx.indexOf("// New item form"));
+	assert.equal(card.includes("pi-kanban-card-more"), false);
+	assert.ok(tsx.includes('className="pi-kanban-card-row"'), "the card sits in a row wrapper");
+	assert.ok(tsx.includes('className="pi-kanban-card-more"'), "with the `⋮` beside it");
+	// a touch pointer never starts the pointer drag; a long press opens the sheet
+	assert.ok(tsx.includes('if (event.pointerType === "touch")'), "touch is split off before the drag");
+	assert.ok(tsx.includes("LONG_PRESS_MS"), "a 450ms press opens the move sheet");
+	assert.ok(tsx.includes("longPressAtRef"), "and the click it still emits is swallowed");
+	assert.match(tsx, /if \(Date\.now\(\) - longPressAtRef\.current < 600\) return;/);
+	// the sheets are modal dialogs, the column strip is a labelled group
+	assert.ok(tsx.includes('role={filtersOpen ? "dialog" : undefined}'), "the filters sheet is a dialog");
+	assert.ok(tsx.includes('className="pi-kanban-cols-nav" role="group" aria-label="Board columns"'));
+	assert.ok(tsx.includes('className="pi-kanban-card-more"\n\t\t\t\t\t\t\t\t\taria-haspopup="dialog"'));
+	assert.ok(tsx.includes("aria-live=\"polite\""), "the column position is announced");
+	// Escape belongs to the sheet, not to the drawer underneath: capture phase
+	assert.ok(tsx.includes("window.addEventListener(\"keydown\", onKeyDown, true)"), "a capturing Escape handler");
+	// the drawer never grew a 5th copy and no sheet borrows the drawer class
+	assert.equal((tsx.match(/<div[^>]*className="pi-kanban-drawer"[^>]*>/g) ?? []).length, 4);
+	assert.equal(tsx.includes("pi-kanban-drawer pi-kanban-sheet"), false);
+	// no new text field snuck into the sheets (drawer counts stay 9 / 2)
+	const drawer = tsx.slice(tsx.indexOf("function ItemDrawer("), tsx.indexOf("// Drag helpers"));
+	assert.equal((drawer.match(/<textarea/g) ?? []).length, 2, "only the description editor + comment composer");
+	assert.equal((drawer.match(/<input/g) ?? []).length, 9, "no new input in the drawer");
+});
+
+test("a touch long press opens the move sheet on RELEASE, never under the resting finger", () => {
+	const tsx = readSource("web.tsx");
+	const longPress = tsx.slice(tsx.indexOf("const startLongPress"), tsx.indexOf("const beginDrag"));
+	assert.ok(longPress.length > 0, "startLongPress was not found");
+	// the 450ms timer only ARMS the press. Mounting the sheet while the finger is
+	// still down is exactly how the lift's synthesized click landed on a sheet row
+	// and silently moved the item two columns over.
+	const timerBlock = longPress.slice(longPress.indexOf("window.setTimeout("), longPress.indexOf("LONG_PRESS_MS);"));
+	assert.ok(timerBlock.includes("armed = true"), "the timer arms the long press");
+	assert.equal(timerBlock.includes("setSheet("), false, "the press timer must not open the sheet while the finger is down");
+	// …the RELEASE opens it, and the lift's own click is eaten
+	assert.match(longPress, /function onUp\(\): void \{\s*\n\s*if \(armed\) open\(\);/, "pointerup opens the sheet");
+	assert.match(longPress, /const open = \(\): void => \{[\s\S]*?swallowLiftClick\(\);[\s\S]*?setSheet\(/, "opening arms the click guard");
+	// wandering past the slop, or a pointercancel, still cancels the press
+	assert.match(longPress, /LONG_PRESS_SLOP_PX/);
+	assert.match(longPress, /window\.addEventListener\("pointercancel", onCancel\)/);
+	// the guard listens in the CAPTURE phase (before React's root handler), and a
+	// NEW touch disarms it so a real tap right after the sheet opens is never lost
+	assert.match(tsx, /function swallowLiftClick\(\): void \{/);
+	assert.match(tsx, /window\.addEventListener\("click", swallow, true\)/);
+	assert.match(tsx, /window\.addEventListener\("pointerdown", disarm, true\)/);
+	assert.match(tsx, /window\.addEventListener\("touchstart", disarm, true\)/);
+	assert.match(tsx, /window\.setTimeout\(disarm, 600\)/);
+	const guard = tsx.slice(tsx.indexOf("function swallowLiftClick()"), tsx.indexOf("function useMediaQuery("));
+	assert.match(guard, /event\.preventDefault\(\);/, "the swallowed click does nothing");
+	assert.match(guard, /event\.stopPropagation\(\);/, "and never reaches the sheet row");
+	// after a move the card left its column: focus goes to the tab, not to a
+	// detached `⋮` (and never back to a `⋮` that is about to vanish)
+	const moveFromSheet = tsx.slice(tsx.indexOf("const moveFromSheet"), tsx.indexOf("// the move sheet takes focus"));
+	assert.match(moveFromSheet, /sheetTriggerRef\.current = null;/);
+	assert.match(moveFromSheet, /pi-kanban-cols-tab/);
 });

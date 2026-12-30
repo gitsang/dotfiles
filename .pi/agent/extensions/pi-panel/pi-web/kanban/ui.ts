@@ -1266,3 +1266,113 @@ export function safeUrl(raw: string): string | null {
 	}
 	return cleaned;
 }
+
+// ---------------------------------------------------------------------------
+// Mobile board layout (≤820px): column strip, swipe snapping, move sheet
+// ---------------------------------------------------------------------------
+
+/**
+ * Viewport breakpoint of the mobile board layout. The same 820px the host uses
+ * for `MOBILE_LAYOUT_QUERY` and that `DRAWER_RAIL_BREAKPOINT_PX` collapses the
+ * property rail at: one breakpoint, so the three surfaces never drift apart.
+ */
+export const MOBILE_LAYOUT_BREAKPOINT_PX = 820;
+
+/** Is the mobile board layout in effect at `viewportWidth` (mirrors `@media (max-width: 820px)`)? NaN → false. */
+export function isMobileLayout(viewportWidth: number): boolean {
+	return Number.isFinite(viewportWidth) && viewportWidth > 0 && viewportWidth <= MOBILE_LAYOUT_BREAKPOINT_PX;
+}
+
+/** Column gap of the board (8px on a phone, 10px above 640px) — mirrors `.pi-kanban-board { gap }`. */
+export function boardGapPx(viewportWidth: number): number {
+	const width = Number.isFinite(viewportWidth) ? viewportWidth : BOARD_BREAKPOINTS.wide;
+	return width <= BOARD_BREAKPOINTS.narrow ? 8 : 10;
+}
+
+/** How far one column step travels horizontally at `viewportWidth` (column + gap). */
+function columnStepPx(viewportWidth: number): number {
+	return columnWidthPx(viewportWidth) + boardGapPx(viewportWidth);
+}
+
+/** Clamp `value` into `[low, high]` (both inclusive); a non-finite value lands on `low`. */
+function clampIndex(value: number, low: number, high: number): number {
+	if (!Number.isFinite(value)) return low;
+	return Math.min(high, Math.max(low, value));
+}
+
+/**
+ * Which column the board is parked on for a given `scrollLeft` (rounded to the
+ * nearest column, clamped to the board). Used by the column tab strip to follow
+ * a swipe: 390px wide → a step is 320 + 8 = 328px, so scrollLeft 336 is column 1.
+ */
+export function columnIndexFromScroll(args: {
+	scrollLeft: number;
+	viewportWidth: number;
+	columnCount: number;
+}): number {
+	const count = Math.floor(args.columnCount);
+	if (!Number.isFinite(count) || count <= 0) return 0;
+	const step = columnStepPx(args.viewportWidth);
+	if (!(step > 0)) return 0;
+	return Math.round(clampIndex(args.scrollLeft / step, 0, count - 1));
+}
+
+/** The `scrollLeft` that parks the board on column `index` (= index × one column step). */
+export function columnScrollLeft(args: {
+	index: number;
+	viewportWidth: number;
+	columnCount: number;
+}): number {
+	const count = Math.floor(args.columnCount);
+	if (!Number.isFinite(count) || count <= 0) return 0;
+	const step = columnStepPx(args.viewportWidth);
+	if (!(step > 0)) return 0;
+	return clampIndex(args.index, 0, count - 1) * step;
+}
+
+/** The aria-live text for the column strip: `Doing — column 1 of 6`. */
+export function columnPositionLabel(index: number, columnCount: number, name?: string): string {
+	const count = Math.floor(columnCount);
+	if (!Number.isFinite(count) || count <= 0) return "";
+	const position = Math.round(clampIndex(index, 0, count - 1)) + 1;
+	const trimmed = (name ?? "").trim();
+	return `${trimmed.length > 0 ? `${trimmed} — ` : ""}column ${position} of ${count}`;
+}
+
+/** One row of the move sheet: a board column the item can be moved into. */
+export interface MoveTarget {
+	/** board column id (the row's key, and what `jumpToColumn` scrolls to) */
+	id: string;
+	name: string;
+	done: boolean;
+	/** the item already sits in this column (row gets `aria-current` + disabled) */
+	current: boolean;
+	/** the status the `move` RPC takes for this column; null = not a valid target */
+	status: string | null;
+}
+
+/**
+ * The columns the move sheet lists: board column order, the `unknown` bucket
+ * skipped, each resolved to the status the `move` RPC expects (the project view
+ * addresses a column by its id, the global view by its canonical group — the
+ * same resolution `columnDropStatus` does for a drag).
+ */
+export function moveTargets(args: {
+	itemStatus: string;
+	columns: readonly { id: string; name: string; done: boolean }[];
+	projectColumns: readonly ColumnDef[];
+}): MoveTarget[] {
+	const targets: MoveTarget[] = [];
+	for (const column of args.columns) {
+		if (column.id === "unknown") continue;
+		const status = columnDropStatus(args.projectColumns, column.id);
+		targets.push({
+			id: column.id,
+			name: column.name,
+			done: column.done,
+			current: status !== null && status === args.itemStatus,
+			status,
+		});
+	}
+	return targets;
+}
