@@ -17,7 +17,8 @@ import { createServer, type IncomingMessage, type Server as HttpServer, type Ser
 import { extname, join, resolve, sep } from "node:path";
 import { formatError, type LoggerLike } from "./log.ts";
 import type { AuthManager } from "./auth.ts";
-import { isAllowedHostHeader, isAllowedOrigin } from "./paths.ts";
+import { isAllowedHostHeader, isAllowedOrigin, resolveAgentDir } from "./paths.ts";
+import { loadKeybindingsFile } from "./config.ts";
 import { RegistryError, parseSince, type SessionRegistry } from "./sessions.ts";
 import type { PluginManager, PluginRequest, PluginStreamClient } from "./plugins.ts";
 import {
@@ -37,6 +38,8 @@ export interface HttpServerOptions {
 	webDir: string;
 	version: string;
 	log: LoggerLike;
+	/** Agent config dir (`PI_CODING_AGENT_DIR` / `~/.pi/agent`); read for `/api/keybindings`. */
+	agentDir?: string;
 	heartbeatMs?: number;
 	startedAt?: number;
 	now?: () => number;
@@ -485,6 +488,15 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 		// Everything else requires auth.
 		if (!options.auth.isAuthenticated({ cookie: req.headers.cookie, authorization: req.headers.authorization })) {
 			throw new HttpError(401, "unauthorized");
+		}
+
+		// `GET /api/keybindings` → the user's TUI keybinding file (read-only), so the
+		// browser can follow the same chords the terminal does.
+		if (pathname === "/api/keybindings") {
+			if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "method_not_allowed");
+			const loaded = loadKeybindingsFile(options.agentDir ?? resolveAgentDir());
+			sendJson(res, 200, { exists: loaded.exists, actions: loaded.actions });
+			return;
 		}
 
 		const segments = pathname

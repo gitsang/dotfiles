@@ -9,11 +9,22 @@ import type {
   UiCommand,
 } from "../types.ts";
 import { completeSlashCommand, matchSlashCommands, normalizeCommandName } from "../commands.ts";
+import { draftStore, sendCompletion } from "../drafts.ts";
+import {
+  actionForEvent,
+  formatChords,
+  insertNewline,
+  isNativeNewlineEvent,
+  primaryChord,
+  type KeyAction,
+  type ResolvedKeymap,
+} from "../keymap.ts";
 import { PluginSlot, useSlotHasContributions } from "../plugins/Slot.tsx";
 import type { HostSlotProps } from "../plugins/types.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { PaperclipIcon, SendIcon, StopIcon, XIcon } from "./Icons.tsx";
 import { ModelMenu, ThinkingMenu } from "./Selectors.tsx";
+import { ShortcutsMenu } from "./ShortcutsMenu.tsx";
 
 const MAX_IMAGES = 4;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -43,6 +54,16 @@ export interface ComposerProps {
   /** Called on focus/keystroke so a history session can be prewarmed. */
   onWake: () => void;
   onToast: (text: string, kind?: ToastKind) => void;
+  /** Effective composer keybindings (TUI keybindings + per-browser overrides). */
+  keymap: ResolvedKeymap;
+  /** Pick (or clear with `null`) a per-browser override for one shortcut action. */
+  onSetKeybindingOverride: (action: KeyAction, chords: string[] | null) => void;
+  onResetKeybindings: () => void;
+}
+
+/** Enter without any modifier: the slash-command menu's "confirm" key. */
+function isPlainEnter(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
+  return event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
 }
 
 function readFileAsBase64(file: File): Promise<{ mimeType: string; data: string }> {
@@ -81,15 +102,23 @@ export function Composer({
   onAbort,
   onWake,
   onToast,
+  keymap,
+  onSetKeybindingOverride,
+  onResetKeybindings,
 }: ComposerProps) {
-  const [text, setText] = useState("");
+  const sessionId = conv?.sessionId ?? null;
+  const [text, setText] = useState(() => (sessionId ? draftStore().get(sessionId) : ""));
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [sending, setSending] = useState(false);
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuDismissed, setMenuDismissed] = useState(false);
+  const [draftSession, setDraftSession] = useState<string | null>(sessionId);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const imageSeq = useRef(0);
+  // Latest selected session, readable after an awaited send resolves.
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
 
   const state = conv?.state ?? null;
   const source = conv?.source ?? null;
@@ -119,17 +148,25 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [text]);
 
-  // Reset the draft when switching sessions.
-  useEffect(() => {
-    setText("");
+  // Per-session drafts: switching sessions (or reloading) restores what the
+  // user was typing for that session (saved on every edit). Derived during
+  // render so the previous session's text never flashes in the new one.
+  if (draftSession !== sessionId) {
+    setDraftSession(sessionId);
+    setText(sessionId ? draftStore().get(sessionId) : "");
     setImages([]);
     setSending(false);
     setMenuIndex(0);
     setMenuDismissed(false);
-  }, [conv?.sessionId]);
+  }
+
+  const updateText = (value: string) => {
+    setText(value);
+    if (sessionId) draftStore().set(sessionId, value);
+  };
 
   const complete = (command: UiCommand) => {
-    setText(completeSlashCommand(text, command.name));
+    updateText(completeSlashCommand(text, command.name));
     setMenuIndex(0);
     window.requestAnimationFrame(() => {
       const el = textRef.current;
@@ -147,6 +184,9 @@ export function Composer({
   const send = async (deliverAs?: DeliverAs) => {
     if (!ready || sending) return;
     if (!text.trim() && images.length === 0) return;
+    // The send is bound to the session it was started from: switching sessions
+    // while it is in flight must not clear the new session's input or draft.
+    const startedSessionId = sessionId;
     setSending(true);
     try {
       const ok = await onSend(
@@ -154,12 +194,15 @@ export function Composer({
         deliverAs,
         images.map((image) => ({ mimeType: image.mimeType, data: image.data })),
       );
-      if (ok) {
+      const target = sendCompletion(startedSessionId, sessionIdRef.current, ok);
+      if (target.clearDraftFor) draftStore().remove(target.clearDraftFor);
+      if (target.clearInput) {
         setText("");
         setImages([]);
       }
     } finally {
-      setSending(false);
+      // A session switch already reset `sending`; only our own session owns it.
+      if (sessionIdRef.current === startedSessionId) setSending(false);
     }
   };
 
@@ -182,14 +225,40 @@ export function Composer({
         setMenuDismissed(true);
         return;
       }
-      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+      if (event.key === "Tab" || isPlainEnter(event)) {
         event.preventDefault();
         const command = slash.items[activeIndex];
         if (command) complete(command);
         return;
       }
     }
-    if (event.key !== "Enter" || event.shiftKey) return;
+    const action = actionForEvent(keymap, event);
+    if (action === "newline") {
+      // Plain Enter / Shift+Enter already insert a newline in a textarea; other
+      // newline chords (ctrl+j, alt+enter, ...) need us to insert it.
+      if (isNativeNewlineEvent(event)) return;
+      event.preventDefault();
+      const element = event.currentTarget;
+      const next = insertNewline(text, element.selectionStart, element.selectionEnd);
+      updateText(next.text);
+      window.requestAnimationFrame(() => {
+        const node = textRef.current;
+        if (!node) return;
+        try {
+          node.setSelectionRange(next.caret, next.caret);
+        } catch {
+          // ignore
+        }
+      });
+      return;
+    }
+    if (action === "interrupt") {
+      if (!busy) return;
+      event.preventDefault();
+      onAbort();
+      return;
+    }
+    if (action !== "submit") return;
     event.preventDefault();
     if (busy) void send("steer");
     else void send(undefined);
@@ -225,6 +294,11 @@ export function Composer({
 
   const canSend = ready && !sending && (text.trim().length > 0 || images.length > 0);
   const sendingLabel = history ? "Waking…" : "Sending…";
+  const submitHint = keymap.submit.length > 0 ? primaryChord(keymap.submit) : "Send button";
+  const newlineHint = formatChords(keymap.newline);
+  const stopTitle =
+    keymap.interrupt.length > 0 ? `Stop the agent (${primaryChord(keymap.interrupt)})` : "Stop the agent (abort)";
+  const sendTitle = keymap.submit.length > 0 ? `Send (${primaryChord(keymap.submit)})` : "Send";
   const placeholder = !conv
     ? "Connecting to session…"
     : history
@@ -232,17 +306,17 @@ export function Composer({
       : !ready
         ? "Session is offline"
         : busy
-          ? "Steer the running turn (Enter)…"
+          ? `Steer the running turn (${submitHint})…`
           : "Send a message…";
   const hint = !conv
     ? "Waiting for the session snapshot…"
     : history
-      ? "History session · sending a message wakes it automatically · Enter to send · Shift+Enter for newline"
+      ? `History session · sending a message wakes it automatically · ${submitHint} to send · ${newlineHint} for newline`
       : !ready
         ? "Session is offline"
         : busy
-          ? "Enter steers the running turn — queued, it only runs once the current turn ends · Shift+Enter for newline"
-          : "Enter to send · Shift+Enter for newline";
+          ? `${submitHint} steers the running turn — queued, it only runs once the current turn ends · ${newlineHint} for newline`
+          : `${submitHint} to send · ${newlineHint} for newline`;
   const hasStatusSlot = useSlotHasContributions("composer.status");
   const statusHost = useMemo<HostSlotProps>(
     () => ({
@@ -304,7 +378,7 @@ export function Composer({
             rows={1}
             value={text}
             onChange={(event) => {
-              setText(event.target.value);
+              updateText(event.target.value);
               if (history) onWake();
             }}
             onFocus={() => {
@@ -331,6 +405,7 @@ export function Composer({
             </button>
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onFilesPicked} />
             <div className="composer-actions">
+              <ShortcutsMenu keymap={keymap} onSetOverride={onSetKeybindingOverride} onReset={onResetKeybindings} />
               <ModelMenu
                 model={model}
                 models={models}
@@ -340,26 +415,25 @@ export function Composer({
               />
               <ThinkingMenu level={thinkingLevel} disabled={!interactive} onSelect={onSetThinking} />
               {busy ? (
-                <button type="button" className="btn btn-danger-ghost" onClick={onAbort} title="Stop the agent (abort)">
-                  <StopIcon size={12} /> Stop
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost btn-icon"
+                  onClick={onAbort}
+                  title={stopTitle}
+                  aria-label={stopTitle}
+                >
+                  <StopIcon size={12} />
                 </button>
               ) : (
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-primary btn-icon"
                   disabled={!canSend}
                   onClick={() => void send(undefined)}
-                  title="Send (Enter)"
+                  title={sending ? sendingLabel : sendTitle}
+                  aria-label={sending ? sendingLabel : "Send"}
                 >
-                  {sending ? (
-                    <>
-                      <span className="spinner spinner-xs" /> {sendingLabel}
-                    </>
-                  ) : (
-                    <>
-                      <SendIcon size={14} /> Send
-                    </>
-                  )}
+                  {sending ? <span className="spinner spinner-xs" aria-hidden="true" /> : <SendIcon size={14} />}
                 </button>
               )}
             </div>

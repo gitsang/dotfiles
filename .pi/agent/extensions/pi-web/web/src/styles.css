@@ -27,6 +27,13 @@
   --radius: 10px;
   --radius-sm: 7px;
   --sidebar-w: 300px;
+  /* Chat column max width (transcript + composer + extension surfaces). Set by
+     the resizers in App.tsx (`pi-web.layout`); defaults match the static 920px
+     column the shell had before it became resizable. */
+  --chat-w: 920px;
+  /* Right-hand turn rail: in flow next to the chat column, so the composer
+     gutter and the chat-column resizer compensate for it. */
+  --turn-nav-w: 34px;
   --shadow-pop: 0 14px 38px rgba(0, 0, 0, 0.5);
 }
 
@@ -220,6 +227,17 @@ a {
 .btn-sm {
   padding: 5px 10px;
   font-size: 12px;
+}
+
+/* Icon-only action buttons (send / stop): square, label kept for a11y only. */
+.btn-icon {
+  padding: 7px 9px;
+  min-width: 32px;
+}
+
+.btn-icon.btn-sm {
+  padding: 5px 7px;
+  min-width: 26px;
 }
 
 .icon-btn {
@@ -585,6 +603,90 @@ a {
   background: var(--bg);
 }
 
+/* Chat column + composer dock + the chat-column resizer share one positioned
+   box, so the resizer can sit on the column's right edge without covering the
+   header (which stays outside, in `.main-area`). */
+.main-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ------------------------------------------------------------------ */
+/* Resizable column handles (sidebar + chat column)                    */
+/* ------------------------------------------------------------------ */
+
+.layout-resizer {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
+  width: 9px;
+  min-width: 0;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: transparent;
+  outline: none;
+}
+
+/* Hairline that only shows on hover / focus / drag. */
+.layout-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.layout-resizer:hover::before,
+.layout-resizer:focus-visible::before,
+.layout-resizer.dragging::before {
+  opacity: 1;
+}
+
+.layout-resizer:focus-visible {
+  background: var(--accent-soft);
+  border-radius: 3px;
+}
+
+/* Straddles the sidebar's right border without taking layout space. */
+.layout-resizer-sidebar {
+  margin: 0 -5px 0 -4px;
+}
+
+/* Centered chat column: the handle rides on the column's right edge. */
+.layout-resizer-chat {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  margin-left: -4px;
+  left: min(
+    calc((100% - var(--turn-nav-w)) / 2 + var(--chat-w) / 2),
+    calc(100% - var(--turn-nav-w))
+  );
+}
+
+.layout-resizer-chat::before {
+  top: 8px;
+  bottom: 8px;
+}
+
+/* While a drag is in flight the cursor must not flicker over other content. */
+body.layout-resizing {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .main-header {
   display: flex;
   align-items: center;
@@ -752,11 +854,12 @@ a {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
 }
 
 .chat-scroll {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -765,7 +868,7 @@ a {
 }
 
 .chat-inner {
-  max-width: 920px;
+  max-width: var(--chat-w);
   margin: 0 auto;
   padding: 20px 20px 28px;
   display: flex;
@@ -1489,6 +1592,9 @@ a {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
+  /* Keeps the composer column centered on the chat column (which is centered
+     in `.chat-view` minus the in-flow turn rail). */
+  padding-right: var(--turn-nav-w);
   border-top: 1px solid var(--border);
   background: var(--bg-elev);
 }
@@ -1500,7 +1606,7 @@ a {
 }
 
 .composer-inner {
-  max-width: 920px;
+  max-width: var(--chat-w);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -1584,7 +1690,7 @@ a {
 }
 
 .surface-inner {
-  max-width: 920px;
+  max-width: var(--chat-w);
   margin: 0 auto;
   padding: 0 20px;
 }
@@ -1703,7 +1809,7 @@ a {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 920px;
+  max-width: var(--chat-w);
   margin: 0 auto;
   padding: 0 14px 8px;
   pointer-events: none;
@@ -1883,6 +1989,79 @@ a {
   color: var(--text-faint);
   font-size: 11px;
   padding: 0 2px;
+}
+
+/* Keyboard shortcuts panel (composer gear menu). */
+.shortcuts-menu .menu-trigger {
+  height: 32px;
+  padding: 3px 7px;
+}
+
+.shortcuts-menu .menu-trigger-label {
+  display: inline-flex;
+  align-items: center;
+}
+
+.shortcuts-menu .menu-pop {
+  min-width: 280px;
+}
+
+.shortcuts-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px 6px;
+}
+
+.shortcuts-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.shortcuts-sub,
+.shortcuts-note {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-faint);
+}
+
+.shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+}
+
+.shortcuts-label {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.shortcuts-select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 190px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.shortcuts-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 6px 2px;
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+}
+
+.shortcuts-foot .btn {
+  align-self: flex-end;
 }
 
 /* Composer status slot: pi-statusline (or another plugin) owns the line below
@@ -2232,5 +2411,290 @@ a {
   .stream-cursor,
   .thinking-live .thinking-label::after {
     animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Turn folding (process groups) + right-hand turn navigation          */
+/* ------------------------------------------------------------------ */
+
+/* One conversation turn: opening user message, collapsible process, answer. */
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.turn-process {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* `本轮过程 · N 步 · tools · duration` — the one-click whole-turn fold. */
+.turn-process-head {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 10px 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    background 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.turn-process-head:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.turn-process-head:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.turn-process-label {
+  color: var(--text-dim);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.turn-process.collapsed .turn-process-label {
+  color: var(--text);
+}
+
+.turn-process-meta {
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.turn-process-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin-left: 2px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+}
+
+/* Thinking summary row: first-line preview + size next to `Thinking`. */
+.thinking-block summary {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.thinking-preview {
+  color: var(--text-dim);
+  font-weight: 400;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.thinking-meta {
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* Custom / shell message fold toggle in the message head. */
+.msg-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.msg-fold-btn:hover {
+  color: var(--text);
+}
+
+.msg-fold-btn:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.msg-fold-preview {
+  color: var(--text-dim);
+  font-weight: 400;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.msg-fold-meta {
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.msg-custom .msg-body-collapsed {
+  display: none;
+}
+
+/* Right-hand turn rail (in flow: never covers the transcript). */
+.turn-nav {
+  flex: 0 0 auto;
+  align-self: stretch;
+  width: var(--turn-nav-w);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 12px 3px 12px 2px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.turn-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.turn-nav-item {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    background 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.turn-nav-item:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.turn-nav-item:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.turn-nav-item.active {
+  color: var(--accent);
+  border-color: rgba(76, 195, 138, 0.45);
+  background: var(--accent-soft);
+}
+
+.turn-nav-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-nav-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--red);
+}
+
+.turn-nav-item.has-error:not(.active) {
+  color: #f08a84;
+}
+
+/* Narrow screens: compress the rail into thin ticks, then hide it entirely. */
+@media (max-width: 900px) {
+  :root {
+    /* Narrow viewports ignore the stored layout: both columns fall back to
+       their defaults and the resizers are hidden (a drawer sidebar + a
+       full-width chat column), so a wide saved layout can never squeeze the
+       chat on a phone. `!important` beats the inline values App.tsx writes. */
+    --sidebar-w: 300px !important;
+    --chat-w: 920px !important;
+    --turn-nav-w: 14px;
+  }
+
+  .layout-resizer {
+    display: none;
+  }
+
+  .turn-nav {
+    width: 14px;
+    gap: 3px;
+    padding: 12px 3px;
+  }
+
+  .turn-nav-item {
+    min-width: 8px;
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    border-radius: 3px;
+    background: var(--border-strong);
+    border-color: transparent;
+  }
+
+  .turn-nav-item:hover {
+    background: var(--text-faint);
+  }
+
+  .turn-nav-item.active {
+    background: var(--accent);
+    border-color: transparent;
+  }
+
+  .turn-nav-num,
+  .turn-nav-dot {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  :root {
+    /* The rail is gone, so nothing has to be reserved for it. */
+    --turn-nav-w: 0px;
+  }
+
+  .turn-nav {
+    display: none;
   }
 }

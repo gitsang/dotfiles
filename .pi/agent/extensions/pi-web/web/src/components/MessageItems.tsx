@@ -8,22 +8,63 @@ import type {
   UserItem,
 } from "../types.ts";
 import { ApiError, describeError, getEntryFull } from "../api.ts";
-import { formatBytes, formatClock, formatCost, formatTokens } from "../format.ts";
+import { formatBytes, formatClock, formatCost, formatTokens, hashString } from "../format.ts";
 import { fullOutputCache, fullOutputKey, loadFullToolOutput } from "../fulloutput.ts";
+import { customFoldKey, thinkingFoldKey } from "../collapse.ts";
+import { firstLinePreview, isFoldableCustomText, summarizeThinking, textSizeLabel } from "../turns.ts";
 import { Markdown } from "./Markdown.tsx";
 import { ToolCard } from "./ToolCard.tsx";
 import { ImageGrid } from "./ImageGrid.tsx";
+import { ChevronIcon } from "./Icons.tsx";
+import { useFoldValue } from "./useFold.ts";
 
-function ThinkingBlock({ thinking, redacted, live }: { thinking: string; redacted?: boolean; live?: boolean }) {
+/**
+ * Thinking block: collapsed by default into a one-line summary (first line +
+ * size). The expand/collapse choice of a landed message is remembered per
+ * session + item in the fold store; the streaming block keeps local state.
+ * `<details>`/`<summary>` gives native keyboard support and exposes the
+ * expanded state to assistive tech.
+ */
+function ThinkingBlock({
+  thinking,
+  redacted,
+  live,
+  sessionId,
+  itemId,
+  index,
+}: {
+  thinking: string;
+  redacted?: boolean;
+  live?: boolean;
+  /** Present on landed messages: binds the open state to the fold store. */
+  sessionId?: string;
+  itemId?: string;
+  index?: number;
+}) {
+  const foldKey = sessionId && itemId !== undefined && index !== undefined ? thinkingFoldKey(itemId, index) : "";
+  const [storedOpen, setStoredOpen] = useFoldValue(sessionId ?? "", foldKey, false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const controlled = Boolean(foldKey);
+  const open = controlled ? storedOpen : localOpen;
+  const { preview, meta } = summarizeThinking(thinking, redacted === true);
+  const toggle = () => (controlled ? setStoredOpen(!storedOpen) : setLocalOpen(!localOpen));
   return (
-    <details className={`thinking-block${live ? " thinking-live" : ""}`}>
-      <summary>
+    <details className={`thinking-block${live ? " thinking-live" : ""}`} open={open}>
+      <summary
+        onClick={(event) => {
+          // Controlled `<details>`: toggle ourselves so the state can be remembered.
+          event.preventDefault();
+          toggle();
+        }}
+      >
         <span className="thinking-label">
           Thinking{live ? "…" : ""}
           {redacted ? " (redacted)" : ""}
         </span>
+        {!open && preview && <span className="thinking-preview">{preview}</span>}
+        {!open && meta && <span className="thinking-meta">{meta}</span>}
       </summary>
-      <div className="thinking-text">{thinking || (redacted ? "Reasoning redacted by the provider." : "")}</div>
+      {open && <div className="thinking-text">{thinking || (redacted ? "Reasoning redacted by the provider." : "")}</div>}
     </details>
   );
 }
@@ -45,7 +86,7 @@ function UserMessage({ item }: { item: UserItem }) {
   );
 }
 
-function AssistantMessage({ item }: { item: AssistantItem }) {
+function AssistantMessage({ item, sessionId }: { item: AssistantItem; sessionId: string }) {
   const hasError = Boolean(item.errorMessage);
   if (item.blocks.length === 0 && !hasError) return null;
   return (
@@ -62,7 +103,14 @@ function AssistantMessage({ item }: { item: AssistantItem }) {
       <div className="bubble assistant-bubble">
         {item.blocks.map((block, index) =>
           block.type === "thinking" ? (
-            <ThinkingBlock key={index} thinking={block.thinking} redacted={block.redacted} />
+            <ThinkingBlock
+              key={index}
+              thinking={block.thinking}
+              redacted={block.redacted}
+              sessionId={sessionId}
+              itemId={item.id}
+              index={index}
+            />
           ) : block.text.trim() ? (
             <Markdown key={index} text={block.text} />
           ) : null,
@@ -84,9 +132,18 @@ function AssistantMessage({ item }: { item: AssistantItem }) {
  * (`item.truncated`, 方案 A) a hint with the kept/total size is shown above the
  * kept prefix, and clicking it loads the full text once through
  * `GET /api/sessions/:id/entries/:entryRef/full` (same path as `ToolCard`).
+ *
+ * Multi-line / long bodies can be folded from the message head (default open,
+ * remembered per session + item in the fold store).
  */
 function CustomMessage({ item, sessionId }: { item: CustomItem; sessionId: string }) {
   const isShell = item.customType === "bash";
+  const roleLabel = isShell ? "Shell" : item.customType;
+  const foldable = isFoldableCustomText(item.text);
+  const [open, setOpen] = useFoldValue(sessionId, customFoldKey(item.id), true);
+  const bodyId = `custom-body-${hashString(item.id)}`;
+  const preview = firstLinePreview(item.text, 72);
+  const sizeLabel = textSizeLabel(item.text);
   const truncation = item.truncated;
   const entryRef = truncation?.entryRef ?? "";
   const cacheKey = entryRef ? fullOutputKey(sessionId, entryRef) : "";
@@ -121,10 +178,30 @@ function CustomMessage({ item, sessionId }: { item: CustomItem; sessionId: strin
   return (
     <article className="msg msg-custom" data-item-id={item.id}>
       <div className="msg-head">
-        <span className="msg-role">{isShell ? "Shell" : item.customType}</span>
+        {foldable ? (
+          <button
+            type="button"
+            className="msg-fold-btn"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            title={open ? "Collapse message" : "Expand message"}
+            onClick={() => setOpen(!open)}
+          >
+            <ChevronIcon open={open} size={12} />
+            <span className="msg-role">{roleLabel}</span>
+            {!open && preview && <span className="msg-fold-preview">{preview}</span>}
+            {!open && sizeLabel && <span className="msg-fold-meta">{sizeLabel}</span>}
+          </button>
+        ) : (
+          <span className="msg-role">{roleLabel}</span>
+        )}
         {item.timestamp !== null && <span className="msg-time">{formatClock(item.timestamp)}</span>}
       </div>
-      <div className="bubble custom-bubble">
+      <div
+        className={`bubble custom-bubble${foldable && !open ? " msg-body-collapsed" : ""}`}
+        id={bodyId}
+        aria-hidden={foldable && !open ? true : undefined}
+      >
         {showTruncatedHint && truncation && (
           <div className="tool-truncated">
             <span className="tool-truncated-note">
@@ -197,7 +274,7 @@ export const ConversationItemView = memo(function ConversationItemView({
     case "user":
       return <UserMessage item={item} />;
     case "assistant":
-      return <AssistantMessage item={item} />;
+      return <AssistantMessage item={item} sessionId={sessionId} />;
     case "tool":
       return <ToolCard item={item as ToolItem} sessionId={sessionId} />;
     case "custom":

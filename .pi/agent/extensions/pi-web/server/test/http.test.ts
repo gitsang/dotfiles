@@ -2151,3 +2151,60 @@ test("entry text cap applies to live extension snapshots and history-backed full
 		await fix.cleanup();
 	}
 });
+
+// ---------------------------------------------------------------------------
+// TUI keybindings (`GET /api/keybindings`)
+// ---------------------------------------------------------------------------
+
+test("GET /api/keybindings: serves the user's TUI keybindings.json read-only", async () => {
+	const fix = await startFix();
+	try {
+		// Missing file: exists:false, no actions (the web falls back to TUI defaults).
+		const none = await fix.api("/api/keybindings");
+		assert.equal(none.status, 200);
+		assert.deepEqual(none.json, { exists: false, actions: {} });
+
+		// Auth + method guards.
+		const unauth = await httpJson(`${fix.url}/api/keybindings`);
+		assert.equal(unauth.status, 401);
+		const post = await fix.api("/api/keybindings", { method: "POST", body: {} });
+		assert.equal(post.status, 405);
+		assert.equal(post.json.error, "method_not_allowed");
+
+		// The real file shape: `$schema`, single-string chords, lists, empty list (= disabled).
+		writeFileSync(
+			join(fix.env.agentDir, "keybindings.json"),
+			JSON.stringify({
+				$schema: "https://pi.dev/schemas/keybindings.schema.json",
+				"tui.input.newLine": ["enter", "shift+enter", "ctrl+j"],
+				"tui.input.submit": ["ctrl+enter", "ctrl+s"],
+				"app.model.cycleForward": "alt+m",
+				"tui.altScreen.pageUp": [],
+				"app.interrupt": "escape",
+			}),
+		);
+		const loaded = await fix.api("/api/keybindings");
+		assert.equal(loaded.status, 200);
+		assert.equal(loaded.json.exists, true);
+		assert.deepEqual(loaded.json.actions, {
+			"tui.input.newLine": ["enter", "shift+enter", "ctrl+j"],
+			"tui.input.submit": ["ctrl+enter", "ctrl+s"],
+			"app.model.cycleForward": ["alt+m"],
+			"tui.altScreen.pageUp": [],
+			"app.interrupt": ["escape"],
+		});
+
+		// Broken JSON: exists:true but no actions (never a 500).
+		writeFileSync(join(fix.env.agentDir, "keybindings.json"), "{oops");
+		const broken = await fix.api("/api/keybindings");
+		assert.equal(broken.status, 200);
+		assert.deepEqual(broken.json, { exists: true, actions: {} });
+
+		// Non-object JSON: same graceful answer.
+		writeFileSync(join(fix.env.agentDir, "keybindings.json"), '["ctrl+enter"]');
+		const weird = await fix.api("/api/keybindings");
+		assert.deepEqual(weird.json, { exists: true, actions: {} });
+	} finally {
+		await fix.cleanup();
+	}
+});

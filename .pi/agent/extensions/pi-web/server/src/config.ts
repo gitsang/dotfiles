@@ -245,3 +245,54 @@ export function removePidFile(dataDir: string, pid: number): void {
 export function warnConfig(warnings: string[], log?: LoggerLike): void {
 	for (const warning of warnings) log?.warn?.(warning);
 }
+
+// ---------------------------------------------------------------------------
+// TUI keybindings (`<agentDir>/keybindings.json`, docs/keybindings.md)
+// ---------------------------------------------------------------------------
+
+export const KEYBINDINGS_FILE = "keybindings.json";
+
+export interface KeybindingsFile {
+	path: string;
+	exists: boolean;
+	/** `action id -> normalized chord list` (an empty list disables the action). */
+	actions: Record<string, string[]>;
+}
+
+export function keybindingsFilePath(agentDir: string): string {
+	return join(agentDir, KEYBINDINGS_FILE);
+}
+
+/**
+ * Read the user's pi TUI keybinding file for the web client (read-only pass-through):
+ * `{ "<action id>": "chord" }` or `{ "<action id>": ["chord", ...] }`. Missing or
+ * invalid files answer with `exists: false` / no actions — the frontend then uses
+ * the documented TUI defaults.
+ */
+export function loadKeybindingsFile(agentDir: string): KeybindingsFile {
+	const path = keybindingsFilePath(agentDir);
+	let raw: string;
+	try {
+		raw = readFileSync(path, "utf8");
+	} catch {
+		return { path, exists: false, actions: {} };
+	}
+	const actions: Record<string, string[]> = {};
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return { path, exists: true, actions };
+	}
+	if (!isRecord(parsed)) return { path, exists: true, actions };
+	for (const [key, value] of Object.entries(parsed)) {
+		if (key.startsWith("$")) continue;
+		if (typeof value === "string") {
+			const chord = value.trim();
+			if (chord) actions[key] = [chord];
+		} else if (Array.isArray(value)) {
+			actions[key] = value.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter(Boolean);
+		}
+	}
+	return { path, exists: true, actions };
+}

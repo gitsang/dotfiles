@@ -162,6 +162,18 @@ export async function logout(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// TUI keybindings
+// ---------------------------------------------------------------------------
+
+/** `GET /api/keybindings` -> `{ exists, actions }` from `<agent-dir>/keybindings.json`. */
+export async function getKeybindings(): Promise<{ exists: boolean; actions: Record<string, unknown> }> {
+  const payload = await request<{ exists?: unknown; actions?: unknown }>("/api/keybindings");
+  const exists = isRecord(payload) && payload.exists === true;
+  const actions = isRecord(payload) && isRecord(payload.actions) ? (payload.actions as Record<string, unknown>) : {};
+  return { exists, actions };
+}
+
+// ---------------------------------------------------------------------------
 // Sessions
 // ---------------------------------------------------------------------------
 

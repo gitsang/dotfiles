@@ -1,0 +1,397 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  ACTIVE_TURN_OFFSET,
+  CUSTOM_FOLD_MIN_CHARS,
+  NAV_TEXT_MAX,
+  buildTurns,
+  firstLinePreview,
+  formatToolSummary,
+  isAnswerItem,
+  isFoldableCustomText,
+  itemSteps,
+  pickActiveTurnKey,
+  splitTurnItems,
+  summarizeThinking,
+  summarizeTurnTools,
+  textSizeLabel,
+  turnDurationMs,
+  turnNavEntries,
+  turnProcessLabel,
+  turnProcessMeta,
+  type TurnAnchor,
+} from "./turns.ts";
+import type {
+  AssistantBlock,
+  AssistantItem,
+  CompactionItem,
+  ConversationItem,
+  CustomItem,
+  ToolItem,
+  UserItem,
+} from "./types.ts";
+
+function user(id: string, text: string, timestamp: number | null = null): UserItem {
+  return { kind: "user", id, timestamp, text, images: [] };
+}
+
+function assistant(id: string, blocks: AssistantBlock[], extra: Partial<AssistantItem> = {}): AssistantItem {
+  return {
+    kind: "assistant",
+    id,
+    timestamp: null,
+    blocks,
+    model: null,
+    usage: null,
+    stopReason: null,
+    errorMessage: null,
+    ...extra,
+  };
+}
+
+function tool(id: string, name: string, extra: Partial<ToolItem> = {}): ToolItem {
+  return { kind: "tool", id: `tool:${id}`, toolCallId: id, toolName: name, args: {}, status: "ok", ...extra };
+}
+
+function custom(id: string, text: string, customType: string = "telecom-message"): CustomItem {
+  return { kind: "custom", id, timestamp: null, customType, text, images: [] };
+}
+
+function compaction(id: string): CompactionItem {
+  return { kind: "compaction", id, timestamp: null, summary: "summary", tokensBefore: 1000 };
+}
+
+test("buildTurns: multi-turn grouping, consecutive assistant items and trailing unfinished turn", () => {
+  const items: ConversationItem[] = [
+    user("u1", "first question"),
+    assistant("a1", [{ type: "thinking", thinking: "hmm" }]),
+    assistant("a2", [{ type: "text", text: "Let me check." }]),
+    tool("c1", "read"),
+    user("u2", "second question"),
+    assistant("a3", [{ type: "text", text: "Second answer." }]),
+    user("u3", "third question"), // unfinished turn: no assistant items yet
+  ];
+  const turns = buildTurns(items);
+  assert.equal(turns.length, 3);
+  assert.deepEqual(
+    turns.map((turn) => turn.user?.id),
+    ["u1", "u2", "u3"],
+  );
+  assert.deepEqual(
+    turns.map((turn) => turn.key),
+    ["turn:u1", "turn:u2", "turn:u3"],
+  );
+  assert.deepEqual(
+    turns.map((turn) => turn.index),
+    [0, 1, 2],
+  );
+  // Both consecutive assistant items + the tool card belong to the first turn.
+  assert.deepEqual(
+    turns[0].items.map((item) => item.id),
+    ["a1", "a2", "tool:c1"],
+  );
+  assert.equal(turns[1].items.length, 1);
+  assert.equal(turns[2].items.length, 0, "trailing turn with only a user message is kept");
+  assert.equal(turns[2].steps, 0);
+});
+
+test("buildTurns: items before the first user message form one leading turn", () => {
+  const items: ConversationItem[] = [
+    custom("c-early", "extension notice"),
+    compaction("cmp1"),
+    user("u1", "hello"),
+    assistant("a1", [{ type: "text", text: "hi" }]),
+  ];
+  const turns = buildTurns(items);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].key, "turn:lead");
+  assert.equal(turns[0].user, null);
+  assert.deepEqual(
+    turns[0].items.map((item) => item.id),
+    ["c-early", "cmp1"],
+  );
+  assert.equal(turns[0].steps, 2);
+  assert.equal(turns[1].user?.id, "u1");
+});
+
+test("buildTurns: custom / shell / compaction items stay in their own turn", () => {
+  const items: ConversationItem[] = [
+    user("u1", "run it"),
+    assistant("a1", [{ type: "text", text: "Running." }]),
+    tool("c1", "bash"),
+    custom("c1", "$ ls\nfile.txt", "bash"),
+    custom("c2", "telecom message from other", "telecom-message"),
+    user("u2", "next"),
+    assistant("a2", [{ type: "text", text: "ok" }]),
+  ];
+  const turns = buildTurns(items);
+  assert.equal(turns.length, 2);
+  assert.deepEqual(
+    turns[0].items.map((item) => item.id),
+    ["a1", "tool:c1", "c1", "c2"],
+  );
+  assert.deepEqual(
+    turns[1].items.map((item) => item.id),
+    ["a2"],
+  );
+});
+
+test("buildTurns: invisible assistant stubs are skipped", () => {
+  const items: ConversationItem[] = [
+    user("u1", "q"),
+    assistant("empty", []),
+    assistant("real", [{ type: "text", text: "answer" }]),
+  ];
+  const turns = buildTurns(items);
+  assert.equal(turns.length, 1);
+  assert.deepEqual(
+    turns[0].items.map((item) => item.id),
+    ["real"],
+  );
+  // A stub with no blocks and no error renders nothing, so it must not count as a step either.
+  assert.equal(itemSteps(assistant("blank", [{ type: "text", text: "   " }])), 0);
+  assert.deepEqual(buildTurns([]), []);
+  assert.deepEqual(buildTurns([assistant("lonely", [])]), []);
+});
+
+test("splitTurnItems / isAnswerItem: final answer stays visible, process folds", () => {
+  const items: ConversationItem[] = [
+    assistant("a1", [{ type: "thinking", thinking: "plan" }, { type: "text", text: "Checking first." }]),
+    tool("c1", "read"),
+    custom("cm1", "notice"),
+    assistant("a2", [{ type: "thinking", thinking: "done thinking" }, { type: "text", text: "Final answer." }]),
+  ];
+  const { process, answer } = splitTurnItems(items);
+  assert.deepEqual(
+    process.map((item) => item.id),
+    ["a1", "tool:c1", "cm1"],
+  );
+  // The last assistant text (and anything after it) is the answer.
+  assert.deepEqual(
+    answer.map((item) => item.id),
+    ["a2"],
+  );
+  assert.equal(isAnswerItem(assistant("x", [{ type: "thinking", thinking: "t" }])), false);
+  assert.equal(isAnswerItem(assistant("y", [{ type: "text", text: "text" }])), true);
+  assert.equal(isAnswerItem(assistant("z", [], { errorMessage: "boom" })), true);
+  assert.equal(isAnswerItem(tool("c1", "read")), false);
+  assert.equal(isAnswerItem(custom("cm1", "notice")), false);
+});
+
+test("splitTurnItems: no answer => everything is process; trailing items after the answer stay visible", () => {
+  const toolsOnly: ConversationItem[] = [tool("c1", "read"), custom("cm1", "notice")];
+  const first = splitTurnItems(toolsOnly);
+  assert.deepEqual(
+    first.process.map((item) => item.id),
+    ["tool:c1", "cm1"],
+  );
+  assert.deepEqual(first.answer, []);
+
+  const withTail: ConversationItem[] = [
+    tool("c1", "read"),
+    assistant("a1", [{ type: "text", text: "Answer." }]),
+    custom("cm2", "late notice"),
+  ];
+  const second = splitTurnItems(withTail);
+  assert.deepEqual(
+    second.process.map((item) => item.id),
+    ["tool:c1"],
+  );
+  assert.deepEqual(
+    second.answer.map((item) => item.id),
+    ["a1", "cm2"],
+  );
+});
+
+test("itemSteps: thinking blocks, text, errors, tools, custom and compaction each count once", () => {
+  assert.equal(itemSteps(assistant("a", [{ type: "thinking", thinking: "t1" }, { type: "thinking", thinking: "t2" }])), 2);
+  assert.equal(itemSteps(assistant("b", [{ type: "thinking", thinking: "t" }, { type: "text", text: "hi" }])), 2);
+  assert.equal(itemSteps(assistant("c", [{ type: "text", text: "   " }])), 0);
+  assert.equal(itemSteps(assistant("d", [], { errorMessage: "failed" })), 1);
+  assert.equal(itemSteps(tool("c1", "bash")), 1);
+  assert.equal(itemSteps(custom("cm", "notice")), 1);
+  assert.equal(itemSteps(compaction("cmp")), 1);
+  assert.equal(itemSteps(user("u", "q")), 0);
+});
+
+test("buildTurns: step count, tool summary, duration and error flag of a process", () => {
+  const items: ConversationItem[] = [
+    user("u1", "do it", 1_000),
+    assistant("a1", [{ type: "thinking", thinking: "plan" }], { timestamp: 1_200 }),
+    tool("c1", "bash", { status: "error", isError: true, timestamp: 1_300, endedAt: 2_100, durationMs: 800 }),
+    tool("c2", "bash", { timestamp: 2_200 }),
+    tool("c3", "read", { timestamp: 2_300 }),
+    assistant("a2", [{ type: "text", text: "Done." }], { timestamp: 3_400 }),
+  ];
+  const [turn] = buildTurns(items);
+  assert.equal(turn.process.length, 4);
+  assert.equal(turn.answer.length, 1);
+  // 1 thinking + 3 tool cards; the answer text is not part of the process.
+  assert.equal(turn.steps, 4);
+  assert.deepEqual(turn.tools, [
+    { name: "bash", count: 2 },
+    { name: "read", count: 1 },
+  ]);
+  assert.equal(turn.durationMs, 2_400);
+  assert.equal(turn.hasError, true);
+  assert.equal(turnProcessLabel(turn), "本轮过程 · 4 步");
+  assert.equal(turnProcessMeta(turn), "bash ×2, read · 2.4s");
+});
+
+test("turnDurationMs: tool duration spans, missing timestamps and single-point turns", () => {
+  const start = 10_000;
+  const withTools: ConversationItem[] = [
+    assistant("a1", [{ type: "thinking", thinking: "t" }], { timestamp: start + 100 }),
+    tool("c1", "bash", { startedAt: start + 200, durationMs: 1_500, endedAt: start + 1_700 }),
+  ];
+  assert.equal(turnDurationMs(user("u1", "q", start), withTools), 1_700);
+  assert.equal(turnDurationMs(null, withTools), 1_600);
+  // No timestamps at all / only one distinct timestamp: unknown duration.
+  assert.equal(turnDurationMs(user("u1", "q"), []), null);
+  assert.equal(turnDurationMs(user("u1", "q", 5_000), []), null);
+  assert.equal(turnDurationMs(user("u1", "q", 5_000), [assistant("a", [{ type: "text", text: "x" }], { timestamp: 5_000 })]), null);
+});
+
+test("formatToolSummary: counts, overflow and empty tools", () => {
+  assert.equal(formatToolSummary([]), "");
+  assert.equal(formatToolSummary([{ name: "read", count: 1 }]), "read");
+  assert.equal(formatToolSummary([{ name: "bash", count: 2 }, { name: "read", count: 1 }]), "bash ×2, read");
+  assert.equal(
+    formatToolSummary([
+      { name: "bash", count: 2 },
+      { name: "read", count: 1 },
+      { name: "edit", count: 1 },
+      { name: "grep", count: 1 },
+    ]),
+    "bash ×2, read, edit +1",
+  );
+  assert.equal(formatToolSummary([{ name: "a", count: 1 }, { name: "b", count: 1 }], 1), "a +1");
+  assert.equal(formatToolSummary([{ name: "a", count: 1 }], 0), "a");
+});
+
+test("summarizeTurnTools: counts by name, most used first, alphabetical tie-break", () => {
+  const items: ConversationItem[] = [
+    tool("c1", "read"),
+    tool("c2", "bash"),
+    tool("c3", "bash"),
+    tool("c4", "edit"),
+    tool("c5", ""),
+    assistant("a1", [{ type: "text", text: "x" }]),
+  ];
+  assert.deepEqual(summarizeTurnTools(items), [
+    { name: "bash", count: 2 },
+    { name: "edit", count: 1 },
+    { name: "read", count: 1 },
+    { name: "tool", count: 1 },
+  ]);
+  assert.deepEqual(summarizeTurnTools([assistant("a1", [])]), []);
+});
+
+test("turnProcessMeta: tools only, duration only, both, neither", () => {
+  const base = buildTurns([user("u1", "q", 1_000), assistant("a1", [{ type: "thinking", thinking: "t" }], { timestamp: 2_500 })])[0];
+  assert.equal(turnProcessMeta(base), "1.5s");
+  const onlyThinking = buildTurns([user("u1", "q"), assistant("a1", [{ type: "thinking", thinking: "t" }])])[0];
+  assert.equal(turnProcessMeta(onlyThinking), "");
+  assert.equal(turnProcessLabel(onlyThinking), "本轮过程 · 1 步");
+});
+
+test("previews: firstLinePreview, textSizeLabel, isFoldableCustomText, summarizeThinking", () => {
+  assert.equal(firstLinePreview("", 80), "");
+  assert.equal(firstLinePreview("\n\n   \n"), "");
+  assert.equal(firstLinePreview("\n  hello   world  \nsecond line", 80), "hello world");
+  assert.equal(firstLinePreview("abcdefghij", 5), "abcd…");
+  assert.equal(firstLinePreview("single line", 80), "single line");
+
+  assert.equal(textSizeLabel(""), "");
+  assert.equal(textSizeLabel("one line"), "8 chars");
+  assert.equal(textSizeLabel("a\nb\nc"), "3 lines");
+
+  assert.equal(isFoldableCustomText(""), false);
+  assert.equal(isFoldableCustomText("short notice"), false);
+  assert.equal(isFoldableCustomText("$ ls\nfile.txt"), true, "shell output is multi-line");
+  assert.equal(isFoldableCustomText("x".repeat(CUSTOM_FOLD_MIN_CHARS)), false);
+  assert.equal(isFoldableCustomText("x".repeat(CUSTOM_FOLD_MIN_CHARS + 1)), true);
+
+  assert.deepEqual(summarizeThinking("first line\nsecond"), { preview: "first line", meta: "2 lines" });
+  assert.deepEqual(summarizeThinking("just one line here"), {
+    preview: "just one line here",
+    meta: `${"just one line here".length} chars`,
+  });
+  assert.deepEqual(summarizeThinking("secret", true), { preview: "", meta: "" });
+});
+
+test("turnNavEntries: numbering, truncated user preview, tooltip summary and error flag", () => {
+  const longText = "Please refactor the whole module and ".repeat(4);
+  const turns = buildTurns([
+    user("u1", longText, 1_000),
+    tool("c1", "bash", { status: "error", isError: true, timestamp: 1_500 }),
+    assistant("a1", [{ type: "text", text: "Done." }], { timestamp: 2_000 }),
+    user("u2", "second"),
+  ]);
+  const entries = turnNavEntries(turns);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].number, 1);
+  assert.equal(entries[0].key, "turn:u1");
+  assert.equal(entries[0].text.length, NAV_TEXT_MAX);
+  assert.ok(entries[0].text.endsWith("…"));
+  assert.equal(entries[0].steps, 1);
+  assert.equal(entries[0].tools, "bash");
+  assert.equal(entries[0].durationMs, 1_000);
+  assert.equal(entries[0].hasError, true);
+  assert.equal(entries[0].title, `#1 · ${entries[0].text} · 1 步 · bash · 1s · error`);
+
+  assert.equal(entries[1].number, 2);
+  assert.equal(entries[1].text, "second");
+  assert.equal(entries[1].steps, 0);
+  assert.equal(entries[1].title, "#2 · second");
+  assert.equal(entries[1].hasError, false);
+});
+
+test("turnNavEntries: leading turn (no user message) has no text preview", () => {
+  const entries = turnNavEntries(buildTurns([custom("cm", "early notice"), user("u1", "hello")]));
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].number, 1);
+  assert.equal(entries[0].text, "");
+  assert.equal(entries[0].title, "#1 · 1 步");
+  assert.equal(entries[1].text, "hello");
+});
+
+test("pickActiveTurnKey: first anchor, middle anchors, gaps and bottom stickiness", () => {
+  const anchors: TurnAnchor[] = [
+    { key: "t1", top: 0 },
+    { key: "t2", top: 600 },
+    { key: "t3", top: 1_200 },
+  ];
+  const view = (scrollTop: number, viewportHeight = 500, scrollHeight = 2_000) => ({
+    scrollTop,
+    viewportHeight,
+    scrollHeight,
+  });
+
+  assert.equal(pickActiveTurnKey([], view(0)), null);
+  // Above the first anchor (e.g. negative overscroll): the first turn wins.
+  assert.equal(pickActiveTurnKey(anchors, view(0)), "t1");
+  // Scrolled to the top: t1 is still the current one.
+  assert.equal(pickActiveTurnKey(anchors, view(10)), "t1");
+  // t2's head is within the offset of the viewport top.
+  assert.equal(pickActiveTurnKey(anchors, view(600 - ACTIVE_TURN_OFFSET)), "t2");
+  assert.equal(pickActiveTurnKey(anchors, view(600 - ACTIVE_TURN_OFFSET - 1)), "t1");
+  // Deep inside t2's long body the previous turn stays active until t3 arrives.
+  assert.equal(pickActiveTurnKey(anchors, view(1_000)), "t2");
+  // A custom offset shifts the threshold: at scrollTop 400 the default 64px
+  // offset still picks t1, while an offset of 200 reaches t2 (top 600).
+  assert.equal(pickActiveTurnKey(anchors, view(400)), "t1");
+  assert.equal(pickActiveTurnKey(anchors, view(400), 200), "t2");
+  // Stuck to the bottom of a scrollable transcript: the newest turn is active.
+  assert.equal(pickActiveTurnKey(anchors, view(1_500)), "t3");
+  // Bottom detection tolerates sub-pixel rounding (>= scrollHeight - 4).
+  assert.equal(pickActiveTurnKey(anchors, view(1_497)), "t3");
+  assert.equal(pickActiveTurnKey(anchors, view(1_490)), "t3");
+  // A transcript that fits the viewport is not "stuck to bottom": the
+  // top-of-viewport rule applies, so clicking an older chip stays highlighted.
+  assert.equal(pickActiveTurnKey(anchors, view(0, 900, 700)), "t1");
+  assert.equal(pickActiveTurnKey(anchors, view(0, 700, 700)), "t1");
+  // An empty scrollHeight (not laid out yet) is not treated as bottom either.
+  assert.equal(pickActiveTurnKey(anchors, view(0, 0, 0)), "t1");
+});

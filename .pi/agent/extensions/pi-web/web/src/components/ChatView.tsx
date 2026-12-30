@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import type { ConnectionState, ConversationState } from "../types.ts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ConnectionState, ConversationItem, ConversationState } from "../types.ts";
 import { streamDraftText } from "../stream.ts";
+import { buildTurns, pickActiveTurnKey, turnNavEntries, type TurnAnchor } from "../turns.ts";
 import { ConversationItemView, StreamingMessage, isVisibleItem } from "./MessageItems.tsx";
+import { TurnNav } from "./TurnNav.tsx";
+import { TurnProcess } from "./TurnProcess.tsx";
 import { PlusIcon } from "./Icons.tsx";
 
 export interface ChatViewProps {
@@ -37,6 +40,31 @@ function findItemOffset(container: HTMLElement, itemId: string): number | null {
   return null;
 }
 
+const NO_ITEMS: ConversationItem[] = [];
+
+/** Content-relative tops of every rendered turn anchor, in DOM (visual) order. */
+function collectTurnAnchors(container: HTMLElement): TurnAnchor[] {
+  const containerTop = container.getBoundingClientRect().top;
+  const anchors: TurnAnchor[] = [];
+  for (const node of container.querySelectorAll<HTMLElement>("[data-turn-key]")) {
+    const key = node.dataset.turnKey;
+    if (!key) continue;
+    anchors.push({ key, top: node.getBoundingClientRect().top - containerTop + container.scrollTop });
+  }
+  return anchors;
+}
+
+function findTurnAnchor(container: HTMLElement, key: string): HTMLElement | null {
+  for (const node of container.querySelectorAll<HTMLElement>("[data-turn-key]")) {
+    if (node.dataset.turnKey === key) return node;
+  }
+  return null;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export function ChatView({
   conv,
   selected,
@@ -58,10 +86,18 @@ export function ChatView({
   const streamText = stream?.text ?? "";
   const streamThinking = stream?.thinking ?? "";
   const hasStreamContent = streamText.length > 0 || streamThinking.length > 0;
-  const visibleItems = useMemo(() => (conv ? conv.items.filter(isVisibleItem) : []), [conv]);
+  // Memoised on `items` (not `conv`): streaming deltas replace the state object
+  // but keep the item array, so turns are only rebuilt when items really change.
+  const items = conv?.items ?? NO_ITEMS;
+  const visibleItems = useMemo(() => items.filter(isVisibleItem), [items]);
+  const turns = useMemo(() => buildTurns(visibleItems), [visibleItems]);
+  const navEntries = useMemo(() => turnNavEntries(turns), [turns]);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const activeRafRef = useRef(0);
   const firstId = visibleItems[0]?.id ?? "";
   const lastId = visibleItems.length > 0 ? visibleItems[visibleItems.length - 1].id : "";
   const visibleCount = visibleItems.length;
+  const hasConv = conv !== null;
 
   // Pre-paint layout work: restore scroll after prepends, follow the tail when
   // stuck to the bottom, and refresh the stored scroll metrics.
@@ -118,15 +154,76 @@ export function ChatView({
     };
   }, [conv, selected, firstId, lastId, visibleCount, hasMoreOlder, loadingOlder, olderError]);
 
+  // --- right-hand turn navigation -----------------------------------------
+  // Active turn tracking is rAF-throttled: scroll events are frequent, so the
+  // measurement + state update runs at most once per frame and only re-renders
+  // when the active turn actually changes.
+  const refreshActiveTurn = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const anchors = collectTurnAnchors(el);
+    const next = pickActiveTurnKey(anchors, {
+      scrollTop: el.scrollTop,
+      viewportHeight: el.clientHeight,
+      scrollHeight: el.scrollHeight,
+    });
+    setActiveKey((prev) => (prev === next ? prev : next));
+  }, []);
+
+  const scheduleActiveTurn = useCallback(() => {
+    if (activeRafRef.current) return;
+    activeRafRef.current = requestAnimationFrame(() => {
+      activeRafRef.current = 0;
+      refreshActiveTurn();
+    });
+  }, [refreshActiveTurn]);
+
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    scheduleActiveTurn();
     if (restoringRef.current) return;
     if (el.scrollTop <= 100 && hasMoreOlder && !loadingOlder && !olderError) {
       onLoadOlder();
     }
-  }, [hasMoreOlder, loadingOlder, olderError, onLoadOlder]);
+  }, [hasMoreOlder, loadingOlder, olderError, onLoadOlder, scheduleActiveTurn]);
+
+  useEffect(
+    () => () => {
+      if (activeRafRef.current) {
+        cancelAnimationFrame(activeRafRef.current);
+        activeRafRef.current = 0;
+      }
+    },
+    [],
+  );
+
+  // Re-measure when the turn list, the session or the viewport changes.
+  useEffect(() => {
+    if (!selected || !hasConv) {
+      setActiveKey(null);
+      return;
+    }
+    scheduleActiveTurn();
+  }, [selected, hasConv, conv?.sessionId, turns, scheduleActiveTurn]);
+
+  useEffect(() => {
+    if (!selected || !hasConv) return;
+    window.addEventListener("resize", scheduleActiveTurn);
+    return () => window.removeEventListener("resize", scheduleActiveTurn);
+  }, [selected, hasConv, scheduleActiveTurn]);
+
+  const jumpToTurn = useCallback((key: string) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const node = findTurnAnchor(el, key);
+    if (!node) return;
+    const containerTop = el.getBoundingClientRect().top;
+    const top = node.getBoundingClientRect().top - containerTop + el.scrollTop - 12;
+    setActiveKey(key);
+    el.scrollTo({ top: Math.max(0, top), behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  }, []);
 
   // Fill short conversations: keep requesting older pages until the viewport
   // has enough content or the server reports no more history.
@@ -233,8 +330,14 @@ export function ChatView({
               </button>
             </div>
           )}
-          {visibleItems.map((item) => (
-            <ConversationItemView key={item.id} item={item} sessionId={conv.sessionId} />
+          {turns.map((turn) => (
+            <section className="turn" key={turn.key} data-turn-key={turn.key} data-turn-index={turn.index}>
+              {turn.user && <ConversationItemView item={turn.user} sessionId={conv.sessionId} />}
+              <TurnProcess turn={turn} sessionId={conv.sessionId} />
+              {turn.answer.map((item) => (
+                <ConversationItemView key={item.id} item={item} sessionId={conv.sessionId} />
+              ))}
+            </section>
           ))}
           {hasStreamContent && !compaction && <StreamingMessage text={streamText} thinking={streamThinking} />}
           {compaction && compactionLabel ? (
@@ -260,6 +363,7 @@ export function ChatView({
           )}
         </div>
       </div>
+      <TurnNav entries={navEntries} activeKey={activeKey} onJump={jumpToTurn} />
     </div>
   );
 }

@@ -285,6 +285,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 			webDir,
 			version: VERSION,
 			log,
+			agentDir,
 			startedAt: now(),
 			now,
 			...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),

@@ -69,6 +69,12 @@ Base URL: `http://<hostname>:<port>`. Errors: `{ "ok": false, "error": "code", "
 ### Health
 
 - `GET /api/health` (no auth) → `{ ok: true, name: "pi-web", version: "0.1.0", pid, uptimeSec, port }`
+- `GET /api/keybindings` → `{ exists: boolean, actions: { [actionId]: string[] } }`: the user's pi TUI
+  keybinding file (`<agent dir>/keybindings.json`, `docs/keybindings.md`) read-only, so the web
+  composer can follow the same chords (`tui.input.submit`, `tui.input.newLine`, `app.interrupt`, …).
+  String values are normalized to a one-element list, `$schema` and non-string/non-array values are
+  dropped; a missing file answers `{ exists: false, actions: {} }`, invalid JSON
+  `{ exists: true, actions: {} }` (never a 500). Normal auth applies.
 
 ### Sessions
 

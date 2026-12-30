@@ -136,6 +136,7 @@ Errors: `{ok:false, error:"code", message?}`. Status codes: 400/401/403/404/
 | method + path | notes |
 |---|---|
 | `GET /api/health` | no auth: `{ok,name:"pi-web",version,pid,uptimeSec,port}` |
+| `GET /api/keybindings` | `{exists, actions:{actionId:[chord]}}` from `<agentDir>/keybindings.json` (the pi TUI keybinding file, read-only; string values become one-element lists, `$schema` dropped); missing → `exists:false`, invalid JSON → `exists:true, actions:{}` |
 | `POST /api/auth` | login |
 | `GET /api/auth/status` | no auth |
 | `POST /api/logout` | clear cookie |

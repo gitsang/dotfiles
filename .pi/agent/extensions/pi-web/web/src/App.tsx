@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api.ts";
 import { ApiError, describeError } from "./api.ts";
 import type {
@@ -25,8 +25,35 @@ import {
 } from "./stream.ts";
 import { conversationCache } from "./cache.ts";
 import { isSlashPrompt, mergeSlashCommands, parseSlashCommand, resolveBuiltinAction } from "./commands.ts";
+import { draftStore } from "./drafts.ts";
+import {
+  CHAT_BOUNDS,
+  CHAT_COLUMN_GUTTER,
+  DEFAULT_CHAT_WIDTH,
+  DEFAULT_SIDEBAR_WIDTH,
+  MAX_CHAT_WIDTH,
+  SIDEBAR_BOUNDS,
+  applyLayoutVariables,
+  normalizeLayout,
+  persistLayout,
+  readLayout,
+  layoutStorage,
+  type LayoutPrefs,
+} from "./layout.ts";
+import {
+  KEYMAP_STORAGE_KEY,
+  applyOverride,
+  parseOverrides,
+  readTuiBindings,
+  resolveKeymap,
+  serializeOverrides,
+  type KeyAction,
+  type KeyBindings,
+  type KeybindingOverrides,
+} from "./keymap.ts";
 import { Login } from "./components/Login.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
+import { LayoutResizer } from "./components/LayoutResizer.tsx";
 import { Header } from "./components/Header.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { Composer } from "./components/Composer.tsx";
@@ -79,6 +106,70 @@ export default function App() {
 
   // --- slash commands -----------------------------------------------------
   const [commands, setCommands] = useState<UiCommand[]>([]);
+
+  // --- composer keybindings (TUI keybindings.json + per-browser overrides) --
+  const [tuiKeybindings, setTuiKeybindings] = useState<Partial<KeyBindings> | null>(null);
+  const [keybindingOverrides, setKeybindingOverrides] = useState<KeybindingOverrides>(() => {
+    try {
+      return parseOverrides(window.localStorage.getItem(KEYMAP_STORAGE_KEY));
+    } catch {
+      return {};
+    }
+  });
+  const keybindingOverridesRef = useRef(keybindingOverrides);
+  keybindingOverridesRef.current = keybindingOverrides;
+  const keymap = useMemo(
+    () => resolveKeymap(tuiKeybindings, keybindingOverrides),
+    [tuiKeybindings, keybindingOverrides],
+  );
+  const persistKeybindingOverrides = useCallback((next: KeybindingOverrides) => {
+    keybindingOverridesRef.current = next;
+    setKeybindingOverrides(next);
+    try {
+      const raw = serializeOverrides(next);
+      if (raw === "{}") window.localStorage.removeItem(KEYMAP_STORAGE_KEY);
+      else window.localStorage.setItem(KEYMAP_STORAGE_KEY, raw);
+    } catch {
+      // localStorage unavailable: the override still applies for this tab.
+    }
+  }, []);
+  const handleSetKeybindingOverride = useCallback(
+    (action: KeyAction, chords: string[] | null) => {
+      persistKeybindingOverrides(applyOverride(keybindingOverridesRef.current, tuiKeybindings, action, chords));
+    },
+    [persistKeybindingOverrides, tuiKeybindings],
+  );
+  const handleResetKeybindings = useCallback(() => {
+    persistKeybindingOverrides({});
+  }, [persistKeybindingOverrides]);
+
+  // --- resizable columns (sidebar + chat column, `pi-web.layout`) ---------
+  const [layout, setLayout] = useState<LayoutPrefs>(() => readLayout(layoutStorage()));
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const layoutTarget = useMemo(
+    () => (typeof document === "undefined" ? null : document.documentElement.style),
+    [],
+  );
+  // Written straight onto `:root` (not a React `style` prop) so a re-render
+  // during a drag cannot snap the live preview back to the committed width.
+  useLayoutEffect(() => {
+    applyLayoutVariables(layout, layoutTarget);
+  }, [layout, layoutTarget]);
+  const commitLayout = useCallback((patch: Partial<LayoutPrefs>) => {
+    const next = normalizeLayout({ ...layoutRef.current, ...patch });
+    layoutRef.current = next;
+    setLayout(next);
+    persistLayout(next, layoutStorage());
+  }, []);
+  const mainRef = useRef<HTMLDivElement | null>(null);
+  // The chat column can never take the whole main area: leave room for the
+  // in-flow turn rail (`--turn-nav-w`) and the handle itself.
+  const chatAvailableMax = useCallback(() => {
+    const node = mainRef.current;
+    if (!node) return MAX_CHAT_WIDTH;
+    return node.clientWidth - CHAT_COLUMN_GUTTER;
+  }, []);
 
   const selectedRef = useRef<string | null>(selectedId);
   selectedRef.current = selectedId;
@@ -234,6 +325,7 @@ export default function App() {
       if (missing >= 2) {
         missing = 0;
         conversationCache.delete(current);
+        draftStore().remove(current);
         setSelectedId(null);
         setConv(null);
         setConn("idle");
@@ -303,6 +395,25 @@ export default function App() {
   useEffect(() => {
     if (phase !== "ready") return;
     void loadPlugins();
+  }, [phase]);
+
+  // TUI keybindings (`<agent-dir>/keybindings.json`, served by the daemon) so
+  // the composer follows the same chords the terminal does; a miss or an old
+  // daemon without the endpoint falls back to the documented TUI defaults.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    let cancelled = false;
+    api
+      .getKeybindings()
+      .then((result) => {
+        if (!cancelled) setTuiKeybindings(readTuiBindings(result.actions));
+      })
+      .catch(() => {
+        if (!cancelled) setTuiKeybindings({});
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [phase]);
 
   // --- slash commands for the selected session ----------------------------
@@ -764,6 +875,16 @@ export default function App() {
         onToast={pushToast}
         onRefreshSessions={refreshSessions}
       />
+      <LayoutResizer
+        kind="sidebar"
+        label="Resize sidebar"
+        width={layout.sidebarWidth}
+        bounds={SIDEBAR_BOUNDS}
+        cssVar="--sidebar-w"
+        target={layoutTarget}
+        onCommit={(value) => commitLayout({ sidebarWidth: value })}
+        onReset={() => commitLayout({ sidebarWidth: DEFAULT_SIDEBAR_WIDTH })}
+      />
       {sidebarOpen && (
         <div className="sidebar-backdrop" role="presentation" onClick={() => setSidebarOpen(false)} />
       )}
@@ -776,37 +897,54 @@ export default function App() {
           onMenu={() => setSidebarOpen((value) => !value)}
           onStopDaemon={() => void handleStopDaemon()}
         />
-        <ChatView
-          conv={conv}
-          selected={hasSelection}
-          conn={conn}
-          hasSessions={sessions.length > 0}
-          onNewSession={() => setNewSessionOpen(true)}
-          hasMoreOlder={conv && conv.sessionId === selectedId ? conv.hasMoreOlder : false}
-          loadingOlder={olderLoading}
-          olderError={olderError}
-          onLoadOlder={handleLoadOlder}
-        />
-        {hasSelection && (
-          <div className="composer-dock">
-            <Composer
-              conv={conv}
-              commands={commands}
-              slotHost={composerSlotHost}
-              model={selectorsModel}
-              thinkingLevel={selectorsThinkingLevel}
-              models={selectorsModels}
-              interactive={selectorsInteractive}
-              onSetModel={(provider, modelId) => void handleSetModel(provider, modelId)}
-              onSetThinking={(level) => void handleSetThinking(level)}
-              onRefreshModels={handleRefreshModels}
-              onSend={handleSend}
-              onAbort={handleAbort}
-              onWake={handleWake}
-              onToast={pushToast}
-            />
-          </div>
-        )}
+        <div className="main-body" ref={mainRef}>
+          <ChatView
+            conv={conv}
+            selected={hasSelection}
+            conn={conn}
+            hasSessions={sessions.length > 0}
+            onNewSession={() => setNewSessionOpen(true)}
+            hasMoreOlder={conv && conv.sessionId === selectedId ? conv.hasMoreOlder : false}
+            loadingOlder={olderLoading}
+            olderError={olderError}
+            onLoadOlder={handleLoadOlder}
+          />
+          {hasSelection && (
+            <div className="composer-dock">
+              <Composer
+                conv={conv}
+                commands={commands}
+                slotHost={composerSlotHost}
+                model={selectorsModel}
+                thinkingLevel={selectorsThinkingLevel}
+                models={selectorsModels}
+                interactive={selectorsInteractive}
+                onSetModel={(provider, modelId) => void handleSetModel(provider, modelId)}
+                onSetThinking={(level) => void handleSetThinking(level)}
+                onRefreshModels={handleRefreshModels}
+                onSend={handleSend}
+                onAbort={handleAbort}
+                onWake={handleWake}
+                onToast={pushToast}
+                keymap={keymap}
+                onSetKeybindingOverride={handleSetKeybindingOverride}
+                onResetKeybindings={handleResetKeybindings}
+              />
+            </div>
+          )}
+          <LayoutResizer
+            kind="chat"
+            label="Resize chat column"
+            width={layout.chatWidth}
+            bounds={CHAT_BOUNDS}
+            availableMax={chatAvailableMax}
+            scale={2}
+            cssVar="--chat-w"
+            target={layoutTarget}
+            onCommit={(value) => commitLayout({ chatWidth: value })}
+            onReset={() => commitLayout({ chatWidth: DEFAULT_CHAT_WIDTH })}
+          />
+        </div>
       </main>
 
       {newSessionOpen && (

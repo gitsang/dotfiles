@@ -88,6 +88,45 @@ daemon is bound to.
   attachments (`data:` thumbnails). System messages and metadata entries
   (`model_change`, `thinking_level_change`, `label`, `custom`, `usage`, …) are
   not rendered. Assistant stubs without text/tools are hidden.
+- **Turn folding**: `src/turns.ts` groups the visible items into turns — one
+  user message plus every following assistant/thinking/tool/custom/compaction
+  item up to the next user message (items before the first user message form a
+  leading `turn:lead` turn; the unfinished trailing turn is kept; invisible
+  assistant stubs are skipped). Inside a turn the trailing answer (the last
+  assistant item with visible text or an error, plus anything after it) stays
+  visible, and everything before it is the collapsible **process**. Each turn
+  renders a fold header — `本轮过程 · N 步` plus tool overview and duration
+  (`bash ×2, read · 12.4s`) — that folds the whole process in one click
+  (`aria-expanded` button; default **expanded**, so a running tool card or an
+  error is never hidden). Steps are counting units: one per thinking block, one
+  per tool card, one per custom/shell/compaction item, one per assistant
+  text/error. Individual items fold too: `Thinking` blocks collapse to a
+  one-line summary (first line + `N lines`/`N chars`) and are collapsed by
+  default; tool cards keep their existing behaviour; custom/shell messages with
+  a multi-line or >200-char body get a fold toggle in the message head
+  (default open, first-line preview + size when folded); compaction dividers
+  stay `<details>`. Open/collapsed choices live in the render layer only —
+  `src/collapse.ts` (`FoldStore`, `localStorage` key `pi-web.folds` as
+  `{ [sessionId]: { [foldKey]: boolean } }`, values are "open" semantics,
+  capped at 12 sessions × 200 keys; keys are `turn:<turnKey>`
+  (`turnFoldKey`, so the stored key is `turn:turn:<userItemId>` or
+  `turn:turn:lead` — the turn's own key already starts with `turn:`),
+  `thinking:<itemId>:<index>`, `custom:<itemId>`) — never inside
+  `ConversationState`, so snapshots/reconcile cannot reset them and a fold
+  click cannot invalidate item identity or the scroll logic.
+- **Turn navigation**: `components/TurnNav.tsx` renders a narrow rail on the
+  right of the transcript (in flow — it never covers messages): one chip per
+  turn with the turn number and a red dot when a tool failed; `title`/
+  `aria-label` carry `#n · <first user line, 60 chars> · N 步 · tools ·
+  duration · error`. Each turn renders `<section data-turn-key="…">` as its
+  stable anchor. Clicking a chip scrolls it to the top of the transcript
+  (`scrollTo` smooth, `auto` with `prefers-reduced-motion`); the active chip
+  follows scrolling — `ChatView` measures the anchors in a `requestAnimationFrame`
+  -throttled scroll handler and only re-renders when the active turn changes
+  (`pickActiveTurnKey`: last anchor at/above `scrollTop + 64`, the newest turn
+  when stuck to the bottom). `ArrowUp`/`ArrowDown`/`Home`/`End` move between
+  turns from the keyboard, and the rail keeps the active chip in view when it
+  overflows. Below 900px it shrinks to 8px ticks, below 560px it is hidden.
 - **Truncated entry text (方案 A)**: the daemon caps one entry's text at 32 KiB
   and marks the entry (`truncated: true`, `originalBytes`, `keptBytes`,
   `entryRef`). `src/entries.ts` carries that marker onto the item it renders as —
@@ -140,19 +179,88 @@ daemon is bound to.
   snapshot's compaction entry appears as a divider when compaction finishes.
   `ctx.ui` events are not bridged (removed surface/dialog event types are
   ignored).
-- **Composer**: auto-resizing textarea; Enter sends, Shift+Enter newline
-  (Enter while busy steers with `deliverAs:"steer"`). A vertical toolbar sits
-  below the input: attach (paperclip) on the left, and on the right the model
-  picker (`snapshot.models`, filled via `GET /api/sessions/:id/models` when the
-  snapshot list is empty; `set_model`), thinking picker (`off`…`max`;
-  `set_thinking`), and **Send** (`prompt` without `deliverAs`) or **Stop**
-  (`abort`) while busy. Selectors stay enabled for wakeable history sessions.
-  Optional image attachments (paperclip, up to 4 images ≤5MB each, base64 +
-  mimeType in `images`).
+- **Resizable columns**: the sidebar column and the chat column (transcript
+  **and** composer/extension surfaces, which share `--chat-w`) are draggable:
+  `components/LayoutResizer.tsx` renders a `role="separator"` handle between
+  the sidebar and the main area, plus a second one on the chat column's right
+  edge. Pointer events cover mouse, touch and pen (`setPointerCapture`, so a
+  fast drag keeps tracking outside the handle); the live width is written
+  straight onto `:root` as `--sidebar-w` / `--chat-w` (rAF-throttled) and only
+  committed to React state + `localStorage` on pointer-up, so a streaming
+  re-render cannot snap the preview back and the drag costs no re-renders.
+  Bounds come from `src/layout.ts`: sidebar `200–560px` (default `300`), chat
+  column `320px` up to `min(1600, main area − 40px)` (default `920`, the old
+  static column). The chat column is centered, so its handle scales 2× — the
+  handle always stays under the pointer. Double-click resets a column to its
+  default; a focused handle also takes `ArrowLeft`/`ArrowRight` (16px step,
+  32px for the chat column), `Home`/`End`, with `aria-valuenow/min/max` kept in
+  sync. Preferences live in `localStorage` under `pi-web.layout`
+  (`{ sidebarWidth, chatWidth }`, clamped on read and write; the defaults are
+  stored as an absent key). Below 900px both handles are hidden and the stored
+  values are ignored (`--sidebar-w: 300px`, `--chat-w: 920px` with
+  `!important`, plus the existing drawer sidebar below 820px and the compressed
+  turn rail), so a wide saved layout can never squeeze a phone viewport.
+  `--turn-nav-w` (34px, 14px below 900px, 0 below 560px) reserves the in-flow
+  turn rail so the composer stays centered on the chat column and the chat
+  handle rides exactly on the column edge.
+- **Composer**: auto-resizing textarea; the send/newline/stop chords follow the
+  pi TUI keybindings (see **Keyboard shortcuts** below; with TUI defaults Enter
+  sends and Shift+Enter newlines, and the send chord while busy steers with
+  `deliverAs:"steer"`). A vertical toolbar sits below the input: attach
+  (paperclip) on the left, and on the right the shortcuts gear, the model picker
+  (`snapshot.models`, filled via `GET /api/sessions/:id/models` when the snapshot
+  list is empty; `set_model`), the thinking picker (shows the level only —
+  `high` / `low` / … — with the full name in its title; `set_thinking`), and the
+  **Send** (`prompt` without `deliverAs`) or **Stop** (`abort`) button. Send/Stop
+  are icon-only buttons (spinner while sending; `aria-label` + `title` carry the
+  text and the bound chord). Selectors stay enabled for wakeable history
+  sessions. Optional image attachments (paperclip, up to 4 images ≤5MB each,
+  base64 + mimeType in `images`).
   Command errors surface as toasts. Sending is disabled while the request is
-  in flight; the button shows a spinner with `Waking…` (history session) or
-  `Sending…`, and the draft is only cleared once the command succeeded
+  in flight (`aria-label`/`title` read `Waking…` for a history session or
+  `Sending…`), and the draft is only cleared once the command succeeded
   (failures keep it and show a toast).
+- **Keyboard shortcuts (TUI-aligned)**: on login the app fetches
+  `GET /api/keybindings` — the daemon reads the user's pi TUI keybinding file
+  (`<agent-dir>/keybindings.json`, docs/keybindings.md) read-only and returns
+  `{ exists, actions }` — and maps `tui.input.submit`, `tui.input.newLine` and
+  `app.interrupt` onto the composer (`src/keymap.ts`). The TUI defaults
+  (`enter` submit, `shift+enter` / `ctrl+j` newline, `escape` interrupt) apply
+  when the file is missing or the daemon predates the endpoint. Chords are
+  parsed with pi's syntax (`ctrl`, `shift`, `alt`, `super`; `enter`/`return`,
+  `esc`, `f1`-`f12`, arrows, …) and matched on normalized keydown events
+  (`Ctrl+Enter` vs `Enter` vs `Shift+Enter` vs `Cmd+Enter`). A newline chord
+  that the browser does not insert natively (`ctrl+j`, `alt+enter`) is inserted
+  at the caret by the composer; a plain Enter / Shift+Enter is left to the
+  textarea. The slash-command menu keeps `Tab` / plain `Enter` for completion
+  and `Esc` to dismiss (so `Esc` only aborts a busy turn when the menu is
+  closed). A chord bound to several actions resolves newline → submit →
+  interrupt. The gear button opens a small **Keyboard shortcuts** panel showing
+  the effective chords plus the TUI baseline (`TUI: Submit Ctrl+Enter / Ctrl+S ·
+  Newline Enter / Shift+Enter / Ctrl+J · Stop Esc`) with a selector per action
+  (`Follow TUI (…)`, a preset, or `Unbound` to disable the action) and **Reset
+  to TUI**; picks are a per-browser
+  override persisted in `localStorage` (`pi-web.keymap`) and never touch the TUI
+  config. Because newline is resolved before submit, picking a Send chord that
+  is currently bound to Newline (e.g. `Shift+Enter`) drops that chord from the
+  newline binding instead of silently doing nothing. The hints under the
+  composer and the Send/Stop tooltips show the
+  effective chords.
+- **Drafts per session**: the composer text is kept per `sessionId` in
+  `src/drafts.ts` (`DraftStore`, mirrored to `localStorage` under `pi-web.drafts`
+  as `{ [sessionId]: text }`), so switching sessions restores what was being
+  typed for that session, and a reload/reconnect keeps it too. Text is saved on
+  every edit (empty text removes the entry); a successful send clears the
+  session's draft (a failed send keeps it); the draft is restored during render
+  when the session changes (no flash of the previous session's text) and
+  cleared when the selected session has disappeared from the session list.
+  A send is bound to the session it was started from: if it resolves after the
+  user switched sessions, the visible input and every session's draft are left
+  untouched (`sendCompletion` in `src/drafts.ts`), so a slow send can never wipe
+  the new session's typing.
+  Capacity: `MAX_DRAFTS = 50` sessions (least recently updated evicted first),
+  `MAX_DRAFT_LENGTH = 100k` characters per draft; storage failures fall back to
+  the in-memory map.
 - **Optimistic echo (R1)**: because the conversation is 100% SSE-driven, a sent
   message is echoed locally right away (`appendLocalUserMessage` in `stream.ts`)
   as a `pending` `UserItem` (`sending…` next to `You`), so it is visible even
@@ -321,6 +429,8 @@ web/
     cache.ts               module-level LRU of per-session ConversationState
     fulloutput.ts          on-demand full tool output: bounded LRU + single-flight loader
     commands.ts            pure: slash-command matching / completion / isSlashPrompt
+    layout.ts              pure: sidebar / chat column widths — bounds, clamp, drag + keyboard
+                           math, `pi-web.layout` persistence, `--sidebar-w` / `--chat-w` CSS vars
     format.ts              pure: tokens/cost/bytes/duration/relative-time/args/cwd/hash/stripAnsi helpers
     styles.css             dark theme (CSS variables), command menu, responsive
     entries.test.ts        node:test — entry parsing, tool pairing, dedupe, usage, titles, truncation marker
@@ -329,6 +439,7 @@ web/
     fulloutput.test.ts     node:test — full-output cache, request de-duplication, entry text extraction
     cache.test.ts          node:test — per-session conversation LRU
     commands.test.ts       node:test — slash-command matching, completion, prompt detection
+    layout.test.ts         node:test — width clamps, `pi-web.layout` parse/persist, drag + keyboard math
     format.test.ts         node:test — formatting + stripAnsi helpers
     plugins.test.ts        node:test — slot registry: register/order/dispose/unknown/duplicate,
                            resolveAgentSession (cached hit / refresh-then-retry / still missing)
@@ -341,6 +452,7 @@ web/
     components/
       Login.tsx            password card
       Sidebar.tsx          brand, new session, filter, grouped session list, PluginSlot, plugin errors
+      LayoutResizer.tsx    draggable column divider (`role="separator"`): pointer + keyboard, reset on double-click
       Header.tsx           state indicator, title/source badges, Stop daemon
       ChatView.tsx         conversation scroll area, auto-follow, empty/loading/offline states
       MessageItems.tsx     user/assistant/custom/compaction items, streaming message
@@ -365,7 +477,7 @@ Dependencies: `react`, `react-dom` (UI), `marked` (Markdown), `dompurify`
 
 ```bash
 npm test                                    # node --test src/*.test.ts
-node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts
+node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts
 npm run typecheck
 npm run build
 ```
@@ -379,7 +491,11 @@ cache LRU, `stripAnsi`, slash-command
 matching/completion, the truncation marker + on-demand full output
 (cache, request de-duplication, text extraction, tool and
 `bashExecution`/custom items), local-echo ordering on a busy session
-(steer: assistant before the user message) and the plugin slot registry
+(steer: assistant before the user message), composer keybinding parsing /
+TUI-config mapping / override persistence, the per-session draft store
+(isolation, reload rehydration, capacity + length caps, storage failures),
+the layout width bounds / `pi-web.layout` round-trip / drag + keyboard math and
+the plugin slot registry
 (register/order/dispose/undeclared slot/duplicate id/stable snapshots).
 
 ## Known limitations / notes

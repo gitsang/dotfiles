@@ -80,7 +80,7 @@ export function ThinkingMenu({ level, disabled, onSelect }: ThinkingMenuProps) {
   return (
     <Menu
       className="thinking-menu"
-      label={`thinking: ${level ?? "–"}`}
+      label={level ?? "–"}
       title={`Thinking level: ${level ?? "unknown"}`}
       disabled={disabled}
     >
