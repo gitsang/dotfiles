@@ -1726,6 +1726,15 @@ body.layout-resizing {
   font-weight: 600;
 }
 
+/* Server-side truncation flag, visible on the collapsed tool head. */
+.tool-truncated-chip {
+  color: var(--amber-text);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .tool-preview {
   padding: 0 10px 8px 34px;
   color: var(--text-dim);
@@ -3313,11 +3322,12 @@ button.cwd-suggestion.active {
   min-width: 0;
 }
 
-/* `本轮过程 · N 步 · tools · duration` — the one-click whole-turn fold. */
+/* `已折叠 N 步，点击展开 · 3 工具 · 1 命令 · duration` — the whole-turn fold. */
 .turn-process-head {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 7px;
   max-width: 100%;
   min-width: 0;
@@ -3342,6 +3352,14 @@ button.cwd-suggestion.active {
   border-color: var(--border-strong);
 }
 
+/* The hover surface (--bg-hover) is lighter than --bg-elev, so the meta counters
+   and the collapse hint step up to --text-dim to stay above WCAG AA while the
+   head is hovered (--text-faint would drop to 4.11:1 in the dark palette). */
+.turn-process-head:hover .turn-process-meta,
+.turn-process-head:hover .turn-process-hint {
+  color: var(--text-dim);
+}
+
 .turn-process-head:focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;
@@ -3351,10 +3369,24 @@ button.cwd-suggestion.active {
   color: var(--text-dim);
   font-weight: 500;
   white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+/* The fold looks tappable in the transcript: a collapsed group gets a stronger edge. */
+.turn-process.collapsed .turn-process-head {
+  border-color: var(--border-strong);
 }
 
 .turn-process.collapsed .turn-process-label {
   color: var(--text);
+}
+
+/* `，点击展开` — dropped on narrow screens; the full sentence stays in `aria-label`. */
+.turn-process-hint {
+  color: var(--text-faint);
+  font-size: 11px;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .turn-process-meta {
@@ -3364,6 +3396,24 @@ button.cwd-suggestion.active {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Running turn: spinner + `运行中 · <step>` prefix in the head. */
+.turn-process-spinner {
+  width: 11px;
+  height: 11px;
+  border-width: 1.5px;
+}
+
+/* Errored turn: the folded head still flags the failure (red edge + ` · error`). */
+.turn-process.has-error .turn-process-head {
+  border-color: var(--red-border);
+}
+
+.turn-process.has-error .turn-process-meta {
+  color: var(--red-text);
 }
 
 .turn-process-body {
@@ -3374,6 +3424,22 @@ button.cwd-suggestion.active {
   margin-left: 2px;
   padding-left: 12px;
   border-left: 2px solid var(--border);
+}
+
+/* A folded body keeps its element (so `aria-controls` always resolves) but
+   drops out of layout and the a11y tree. `.turn-process-body` and `.tool-body`
+   are flex containers, which would otherwise override the UA `[hidden]` rule. */
+.turn-process-body[hidden],
+.tool-body[hidden] {
+  display: none;
+}
+
+/* Phones: `已折叠 N 步` + meta has to fit 390px, so the trailing sentence is
+   dropped from the head (it stays in `aria-label` / `title`). */
+@media (max-width: 480px) {
+  .turn-process-hint {
+    display: none;
+  }
 }
 
 /* Thinking summary row: first-line preview + size next to `Thinking`. */

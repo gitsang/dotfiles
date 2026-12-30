@@ -133,17 +133,20 @@ function AssistantMessage({ item, sessionId }: { item: AssistantItem; sessionId:
  * kept prefix, and clicking it loads the full text once through
  * `GET /api/sessions/:id/entries/:entryRef/full` (same path as `ToolCard`).
  *
- * Multi-line / long bodies can be folded from the message head (default open,
- * remembered per session + item in the fold store).
+ * Multi-line / long bodies are folded by default into a `<Role> preview · N lines`
+ * head (remembered per session + item in the fold store). The body is only
+ * rendered while open, so a long folded custom message costs no Markdown work
+ * (the loaded-full-text state stays in this component and survives a fold).
  */
 function CustomMessage({ item, sessionId }: { item: CustomItem; sessionId: string }) {
   const isShell = item.customType === "bash";
   const roleLabel = isShell ? "Shell" : item.customType;
   const foldable = isFoldableCustomText(item.text);
-  const [open, setOpen] = useFoldValue(sessionId, customFoldKey(item.id), true);
+  const [open, setOpen] = useFoldValue(sessionId, customFoldKey(item.id), false);
   const bodyId = `custom-body-${hashString(item.id)}`;
   const preview = firstLinePreview(item.text, 72);
   const sizeLabel = textSizeLabel(item.text);
+  const metaLabel = item.truncated && sizeLabel ? `${sizeLabel} · truncated` : sizeLabel;
   const truncation = item.truncated;
   const entryRef = truncation?.entryRef ?? "";
   const cacheKey = entryRef ? fullOutputKey(sessionId, entryRef) : "";
@@ -184,13 +187,14 @@ function CustomMessage({ item, sessionId }: { item: CustomItem; sessionId: strin
             className="msg-fold-btn"
             aria-expanded={open}
             aria-controls={bodyId}
+            aria-label={`${roleLabel}${preview ? ` ${preview}` : ""} · ${open ? "点击折叠" : "点击展开"}`}
             title={open ? "Collapse message" : "Expand message"}
             onClick={() => setOpen(!open)}
           >
             <ChevronIcon open={open} size={12} />
             <span className="msg-role">{roleLabel}</span>
             {!open && preview && <span className="msg-fold-preview">{preview}</span>}
-            {!open && sizeLabel && <span className="msg-fold-meta">{sizeLabel}</span>}
+            {!open && metaLabel && <span className="msg-fold-meta">{metaLabel}</span>}
           </button>
         ) : (
           <span className="msg-role">{roleLabel}</span>
@@ -202,7 +206,7 @@ function CustomMessage({ item, sessionId }: { item: CustomItem; sessionId: strin
         id={bodyId}
         aria-hidden={foldable && !open ? true : undefined}
       >
-        {showTruncatedHint && truncation && (
+        {(!foldable || open) && showTruncatedHint && truncation && (
           <div className="tool-truncated">
             <span className="tool-truncated-note">
               output truncated — {formatBytes(truncation.originalBytes)} total, {formatBytes(truncation.keptBytes)} kept
@@ -230,8 +234,8 @@ function CustomMessage({ item, sessionId }: { item: CustomItem; sessionId: strin
             )}
           </div>
         )}
-        {isShell ? <pre className="plain-pre">{text}</pre> : <Markdown text={text} />}
-        <ImageGrid images={item.images} />
+        {(!foldable || open) && (isShell ? <pre className="plain-pre">{text}</pre> : <Markdown text={text} />)}
+        {(!foldable || open) && <ImageGrid images={item.images} />}
       </div>
     </article>
   );

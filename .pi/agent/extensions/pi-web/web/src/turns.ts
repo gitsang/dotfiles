@@ -53,6 +53,12 @@ export const CUSTOM_FOLD_MIN_CHARS = 200;
 /** Width of the user-message preview inside turn-navigation tooltips. */
 export const NAV_TEXT_MAX = 60;
 
+/** Tool names counted as shell commands in the turn fold header. */
+export const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(["bash", "shell", "sh", "zsh"]);
+
+/** Tail sentence of a collapsed fold header (hidden on narrow screens, kept in `aria-label`). */
+export const TURN_FOLD_HINT = "，点击展开";
+
 /** Distance from the viewport top still counted as "at" a turn (message head + padding). */
 export const ACTIVE_TURN_OFFSET = 64;
 
@@ -203,6 +209,117 @@ export function turnProcessMeta(turn: Turn): string {
   if (tools) parts.push(tools);
   if (turn.durationMs !== null) parts.push(formatDuration(turn.durationMs));
   return parts.join(" · ");
+}
+
+export interface TurnFoldCounts {
+  /** Tool cards inside the turn's process. */
+  tools: number;
+  /** Shell commands: shell-like tool cards plus `bashExecution` custom messages. */
+  commands: number;
+}
+
+/**
+ * Tool / command counts of a turn's process, mirroring the `steps` scope
+ * (the always-visible answer tail is never counted).
+ */
+export function turnFoldCounts(turn: Turn): TurnFoldCounts {
+  let tools = 0;
+  let commands = 0;
+  for (const item of turn.process) {
+    if (item.kind === "tool") {
+      tools += 1;
+      if (SHELL_TOOL_NAMES.has(item.toolName)) commands += 1;
+    } else if (item.kind === "custom" && item.customType === "bash") {
+      commands += 1;
+    }
+  }
+  return { tools, commands };
+}
+
+/**
+ * Main fold header label: `本轮过程 · 5 步` when open, `已折叠 5 步` when folded,
+ * and plain `本轮过程` when the process carries no steps at all.
+ */
+export function turnFoldLabel(turn: Turn, open: boolean): string {
+  if (turn.steps <= 0) return "本轮过程";
+  return open ? `本轮过程 · ${turn.steps} 步` : `已折叠 ${turn.steps} 步`;
+}
+
+/**
+ * Fold header meta: `3 工具 · 1 命令 · 12.4s`. A running turn is prefixed with
+ * `运行中 · <step>` and an errored turn is suffixed with `error`; a process with
+ * nothing to count yields `""`.
+ */
+export function turnFoldMeta(turn: Turn, running: boolean = false): string {
+  const parts: string[] = [];
+  if (running) {
+    const step = runningStepName(turn);
+    parts.push(step ? `运行中 · ${step}` : "运行中");
+  }
+  const counts = turnFoldCounts(turn);
+  if (counts.tools > 0) parts.push(`${counts.tools} 工具`);
+  if (counts.commands > 0) parts.push(`${counts.commands} 命令`);
+  if (turn.durationMs !== null) parts.push(formatDuration(turn.durationMs));
+  const meta = parts.join(" · ");
+  if (!turn.hasError) return meta;
+  return meta ? `${meta} · error` : "error";
+}
+
+/**
+ * Full fold header sentence for `aria-label`: `已折叠 5 步，点击展开 · bash ×2, read · 2.4s`
+ * (open: `本轮过程 · 5 步，点击折叠 · …`), optionally prefixed with the running step
+ * and suffixed with `error`.
+ */
+export function turnFoldAria(turn: Turn, open: boolean, running: boolean = false): string {
+  const head = `${turnFoldLabel(turn, open)}，${open ? "点击折叠" : "点击展开"}`;
+  const parts: string[] = [];
+  let step = "";
+  if (running) {
+    step = runningStepName(turn);
+    parts.push(step ? `运行中 · ${step}` : "运行中");
+  }
+  // The tool overview usually opens with the step already announced (`运行中 · bash`);
+  // drop every mention of it so the accessible name does not read it out twice —
+  // plain (`bash`, `bash, read`) as well as counted (`bash ×3, read`) forms.
+  const segments = turnProcessMeta(turn)
+    .split(" · ")
+    .map((segment) =>
+      step
+        ? segment
+            .split(", ")
+            .filter((name) => name !== step && !name.startsWith(`${step} ×`))
+            .join(", ")
+        : segment,
+    )
+    .filter((segment) => segment.length > 0);
+  const summary = segments.join(" · ");
+  if (summary) parts.push(summary);
+  if (turn.hasError) parts.push("error");
+  const meta = parts.join(" · ");
+  return meta ? `${head} · ${meta}` : head;
+}
+
+/**
+ * True while the turn is still doing work: any of its tool cards is
+ * `running`/`pending`, or it is the newest turn of a busy session. Used as the
+ * fold default so a running turn reads open and folds itself once it finishes.
+ */
+export function isTurnRunning(turn: Turn, isLast: boolean, busy: boolean): boolean {
+  for (const item of turn.items) {
+    if (item.kind === "tool" && (item.status === "running" || item.status === "pending")) return true;
+  }
+  return isLast && busy;
+}
+
+/** Name of the step currently running (`running` wins over `pending`), or `""`. */
+export function runningStepName(turn: Turn): string {
+  let pending = "";
+  for (const item of turn.items) {
+    if (item.kind !== "tool") continue;
+    if (item.status === "running") return item.toolName || "";
+    if (item.status === "pending" && !pending) pending = item.toolName || "";
+  }
+  return pending;
 }
 
 /** First non-empty line of `text`, whitespace collapsed and truncated ("" when blank). */

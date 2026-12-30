@@ -10,7 +10,13 @@
  * without bound.
  *
  * A stored value is always "open" semantics: `true` = expanded, `false` =
- * collapsed. When a key is unset each call site picks its own default.
+ * collapsed. When a key is unset each call site picks its own default, and a
+ * default is never persisted — only an explicit user click writes to storage.
+ * That also means changing a default never needs a migration: every stored
+ * value already is the user's own choice (a legacy `true` = "the user opened
+ * this once" stays open, a legacy `false` = "the user closed this" matches the
+ * new collapsed default). Key prefixes are stable for the same reason
+ * (`turn:turn:<userItemId>` keeps its doubled prefix).
  *
  * Pure module (no DOM / React imports) so `node --test` can run this file.
  */
@@ -21,7 +27,7 @@ export const FOLD_STORAGE_KEY = "pi-web.folds";
 /** Max sessions remembered (least recently changed are evicted first). */
 export const MAX_FOLD_SESSIONS = 12;
 /** Max fold keys remembered per session (least recently changed are evicted first). */
-export const MAX_FOLDS_PER_SESSION = 200;
+export const MAX_FOLDS_PER_SESSION = 400;
 
 /** Fold key of a whole turn's process group. */
 export function turnFoldKey(turnKey: string): string {
@@ -36,6 +42,11 @@ export function thinkingFoldKey(itemId: string, index: number): string {
 /** Fold key of a custom / shell message body. */
 export function customFoldKey(itemId: string): string {
   return `custom:${itemId}`;
+}
+
+/** Fold key of one tool card (its args + output body). */
+export function toolFoldKey(itemId: string): string {
+  return `tool:${itemId}`;
 }
 
 export class FoldStore {

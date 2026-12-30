@@ -10,13 +10,19 @@ import {
   formatToolSummary,
   isAnswerItem,
   isFoldableCustomText,
+  isTurnRunning,
   itemSteps,
   pickActiveTurnKey,
+  runningStepName,
   splitTurnItems,
   summarizeThinking,
   summarizeTurnTools,
   textSizeLabel,
   turnDurationMs,
+  turnFoldAria,
+  turnFoldCounts,
+  turnFoldLabel,
+  turnFoldMeta,
   turnNavEntries,
   turnProcessLabel,
   turnProcessMeta,
@@ -394,4 +400,202 @@ test("pickActiveTurnKey: first anchor, middle anchors, gaps and bottom stickines
   assert.equal(pickActiveTurnKey(anchors, view(0, 700, 700)), "t1");
   // An empty scrollHeight (not laid out yet) is not treated as bottom either.
   assert.equal(pickActiveTurnKey(anchors, view(0, 0, 0)), "t1");
+});
+
+test("turnFoldLabel: open, closed and a step-less process", () => {
+  const turn = buildTurns([
+    user("u1", "q"),
+    tool("c1", "bash"),
+    assistant("a1", [{ type: "text", text: "Done." }]),
+  ])[0];
+  assert.equal(turn.steps, 1);
+  assert.equal(turnFoldLabel(turn, true), "本轮过程 · 1 步");
+  assert.equal(turnFoldLabel(turn, false), "已折叠 1 步");
+  // The old label stays untouched (turn-nav tooltip + meta contract).
+  assert.equal(turnProcessLabel(turn), "本轮过程 · 1 步");
+
+  // A process without steps (whitespace-only commentary) has no count to show.
+  const blank = buildTurns([user("u2", "q"), assistant("a2", [{ type: "text", text: "   " }])])[0];
+  assert.equal(blank.process.length, 1, "the blank commentary is still a (foldable) process item");
+  assert.equal(blank.steps, 0);
+  assert.equal(turnFoldLabel(blank, true), "本轮过程");
+  assert.equal(turnFoldLabel(blank, false), "本轮过程");
+});
+
+test("turnFoldCounts: tools and shell commands of the process only", () => {
+  const turn = buildTurns([
+    user("u1", "q"),
+    assistant("a1", [{ type: "thinking", thinking: "plan" }]),
+    tool("c1", "bash"),
+    tool("c2", "bash"),
+    tool("c3", "read"),
+    custom("cm1", "$ ls\nfile.txt", "bash"),
+    custom("cm2", "telecom notice", "telecom-message"),
+    compaction("cmp1"),
+    assistant("a2", [{ type: "text", text: "Done." }]),
+    tool("c4", "bash"), // after the final answer: answer tail, never counted
+  ])[0];
+  assert.equal(turn.answer.length, 2);
+  assert.deepEqual(turnFoldCounts(turn), { tools: 3, commands: 3 });
+
+  // thinking only / shell aliases / no process at all.
+  const thinkingOnly = buildTurns([user("u2", "q"), assistant("a3", [{ type: "thinking", thinking: "t" }])])[0];
+  assert.deepEqual(turnFoldCounts(thinkingOnly), { tools: 0, commands: 0 });
+  const shellAliases = buildTurns([
+    user("u3", "q"),
+    tool("s1", "sh"),
+    tool("s2", "zsh"),
+    tool("s3", "shell"),
+    tool("s4", "grep"),
+    assistant("a4", [{ type: "text", text: "ok" }]),
+  ])[0];
+  assert.deepEqual(turnFoldCounts(shellAliases), { tools: 4, commands: 3 });
+});
+
+test("turnFoldMeta: counts, duration, running prefix and error suffix", () => {
+  const timed = buildTurns([
+    user("u1", "q", 1_000),
+    assistant("a1", [{ type: "thinking", thinking: "plan" }], { timestamp: 1_200 }),
+    tool("c1", "bash", { timestamp: 1_300 }),
+    tool("c2", "bash", { timestamp: 1_500 }),
+    tool("c3", "read", { timestamp: 1_700 }),
+    custom("cm1", "$ ls\nfile.txt", "bash"),
+    assistant("a2", [{ type: "text", text: "Done." }], { timestamp: 3_400 }),
+  ])[0];
+  assert.equal(turnFoldMeta(timed), "3 工具 · 3 命令 · 2.4s");
+
+  // Thinking only: the duration alone.
+  const thinkingOnly = buildTurns([
+    user("u2", "q", 1_000),
+    assistant("a3", [{ type: "thinking", thinking: "t" }], { timestamp: 2_500 }),
+  ])[0];
+  assert.equal(turnFoldMeta(thinkingOnly), "1.5s");
+  // Nothing countable and no timestamps at all: empty (no empty separator).
+  const bare = buildTurns([user("u3", "q"), assistant("a4", [{ type: "thinking", thinking: "t" }])])[0];
+  assert.equal(turnFoldMeta(bare), "");
+  assert.equal(turnFoldMeta(bare, true), "运行中");
+
+  // Running: `运行中 · <step>` prefix.
+  const running = buildTurns([user("u4", "q"), tool("c4", "bash", { status: "running" })])[0];
+  assert.equal(turnFoldMeta(running, true), "运行中 · bash · 1 工具 · 1 命令");
+  assert.equal(turnFoldMeta(running), "1 工具 · 1 命令");
+
+  // Error: ` · error` suffix (or `error` alone when there is nothing else).
+  const failed = buildTurns([
+    user("u5", "q"),
+    tool("c5", "bash", { status: "error", isError: true }),
+    assistant("a5", [{ type: "text", text: "It failed." }]),
+  ])[0];
+  assert.equal(turnFoldMeta(failed), "1 工具 · 1 命令 · error");
+  const failedRunning = buildTurns([
+    user("u6", "q"),
+    tool("c6", "read", { status: "error", isError: true }),
+    tool("c7", "bash", { status: "running" }),
+  ])[0];
+  assert.equal(turnFoldMeta(failedRunning, true), "运行中 · bash · 2 工具 · 1 命令 · error");
+});
+
+test("turnFoldAria: full sentence with the action hint and the tool summary", () => {
+  const turn = buildTurns([
+    user("u1", "q", 1_000),
+    assistant("a1", [{ type: "thinking", thinking: "plan" }], { timestamp: 1_100 }),
+    tool("c1", "bash", { timestamp: 1_200 }),
+    tool("c2", "bash", { timestamp: 1_300 }),
+    tool("c3", "read", { timestamp: 1_400 }),
+    assistant("a2", [{ type: "text", text: "Done." }], { timestamp: 3_400 }),
+  ])[0];
+  assert.equal(turn.steps, 4);
+  assert.equal(turnFoldAria(turn, false), "已折叠 4 步，点击展开 · bash ×2, read · 2.4s");
+  assert.equal(turnFoldAria(turn, true), "本轮过程 · 4 步，点击折叠 · bash ×2, read · 2.4s");
+
+  // Running prefix without a step name, error suffix.
+  const running = buildTurns([
+    user("u2", "q", 1_000),
+    assistant("a3", [{ type: "thinking", thinking: "t" }], { timestamp: 2_500 }),
+  ])[0];
+  assert.equal(turnFoldAria(running, false, true), "已折叠 1 步，点击展开 · 运行中 · 1.5s");
+  const failed = buildTurns([
+    user("u3", "q"),
+    tool("c4", "bash", { status: "error", isError: true }),
+    assistant("a4", [{ type: "text", text: "It failed." }]),
+  ])[0];
+  assert.equal(turnFoldAria(failed, false), "已折叠 1 步，点击展开 · bash · error");
+
+  // While running, the tool overview does not repeat the announced step name.
+  const runningBash = buildTurns([
+    user("u5", "q", 1_000),
+    tool("c5", "bash", { status: "running", timestamp: 1_000 }),
+    tool("c6", "read", { timestamp: 1_200 }),
+    assistant("a6", [{ type: "text", text: "Done." }], { timestamp: 3_400 }),
+  ])[0];
+  assert.equal(runningBash.steps, 2);
+  assert.equal(turnFoldAria(runningBash, true, true), "本轮过程 · 2 步，点击折叠 · 运行中 · bash · read · 2.4s");
+
+  // ... and neither does the COUNTED form (`bash ×3, read`) of a step that already
+  // ran twice in this turn.
+  const countedBash = buildTurns([
+    user("u7", "q", 1_000),
+    tool("c7", "bash", { timestamp: 1_000 }),
+    tool("c8", "bash", { timestamp: 1_100 }),
+    tool("c9", "bash", { status: "running", timestamp: 1_200 }),
+    tool("c10", "read", { timestamp: 1_300 }),
+    assistant("a7", [{ type: "text", text: "Done." }], { timestamp: 3_400 }),
+  ])[0];
+  assert.equal(countedBash.steps, 4);
+  assert.deepEqual(countedBash.tools, [
+    { name: "bash", count: 3 },
+    { name: "read", count: 1 },
+  ]);
+  assert.equal(turnProcessMeta(countedBash), "bash ×3, read · 2.4s");
+  assert.equal(turnFoldAria(countedBash, true, true), "本轮过程 · 4 步，点击折叠 · 运行中 · bash · read · 2.4s");
+  assert.equal(turnFoldAria(countedBash, false, true), "已折叠 4 步，点击展开 · 运行中 · bash · read · 2.4s");
+  // When the announced step is the turn's only tool, the overview disappears
+  // entirely instead of leaving an empty separator behind.
+  const onlyBash = buildTurns([
+    user("u8", "q", 1_000),
+    tool("c11", "bash", { timestamp: 1_000 }),
+    tool("c12", "bash", { status: "running", timestamp: 1_200 }),
+    assistant("a8", [{ type: "text", text: "Done." }], { timestamp: 3_400 }),
+  ])[0];
+  assert.equal(turnProcessMeta(onlyBash), "bash ×2 · 2.4s");
+  assert.equal(turnFoldAria(onlyBash, true, true), "本轮过程 · 2 步，点击折叠 · 运行中 · bash · 2.4s");
+
+  // Nothing to summarize: just the head sentence.
+  const bare = buildTurns([user("u4", "q"), assistant("a5", [{ type: "thinking", thinking: "t" }])])[0];
+  assert.equal(turnFoldAria(bare, false), "已折叠 1 步，点击展开");
+});
+
+test("isTurnRunning: a live tool of the turn, else only the newest turn of a busy session", () => {
+  const idleTurn = buildTurns([user("u1", "q"), tool("c1", "read")])[0];
+  const runningTurn = buildTurns([user("u2", "q"), tool("c2", "bash", { status: "running" })])[0];
+  const pendingTurn = buildTurns([user("u3", "q"), tool("c3", "bash", { status: "pending" })])[0];
+  const answerTailRunning = buildTurns([
+    user("u4", "q"),
+    assistant("a1", [{ type: "text", text: "Let me look." }]),
+    tool("c4", "bash", { status: "running" }),
+  ])[0];
+
+  assert.equal(answerTailRunning.process.length, 0, "the running tool sits in the answer tail");
+  assert.equal(isTurnRunning(idleTurn, false, false), false);
+  assert.equal(isTurnRunning(idleTurn, false, true), false, "an older idle turn stays finished while a later one runs");
+  assert.equal(isTurnRunning(idleTurn, true, false), false);
+  assert.equal(isTurnRunning(idleTurn, true, true), true, "the newest turn of a busy session is still running");
+  assert.equal(isTurnRunning(runningTurn, false, false), true, "a lingering live tool keeps its turn running");
+  assert.equal(isTurnRunning(runningTurn, false, true), true);
+  assert.equal(isTurnRunning(pendingTurn, false, false), true);
+  assert.equal(isTurnRunning(answerTailRunning, false, false), true);
+  assert.equal(isTurnRunning(buildTurns([user("u5", "q")])[0], true, false), false);
+});
+
+test("runningStepName: first running tool wins, pending as fallback, empty when idle", () => {
+  assert.equal(runningStepName(buildTurns([user("u1", "q"), tool("c1", "bash", { status: "running" })])[0]), "bash");
+  assert.equal(runningStepName(buildTurns([user("u2", "q"), tool("c2", "read", { status: "pending" })])[0]), "read");
+  const both = buildTurns([
+    user("u3", "q"),
+    tool("c3", "read", { status: "pending" }),
+    tool("c4", "bash", { status: "running" }),
+  ])[0];
+  assert.equal(runningStepName(both), "bash", "running wins over an earlier pending tool");
+  assert.equal(runningStepName(buildTurns([user("u4", "q"), tool("c5", "bash")])[0]), "");
+  assert.equal(runningStepName(buildTurns([user("u5", "q")])[0]), "");
 });

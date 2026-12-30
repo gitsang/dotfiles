@@ -468,8 +468,20 @@ Scroll & reading:
 - Code blocks and tables scroll inside their own box
   (`.markdown pre`/`table { overflow-x: auto; max-width: 100% }`), so the page
   never scrolls horizontally.
-- Tool cards are collapsed by default (expanded only on error), long output is
-  capped by 方案 A (32 KiB) and loaded in full on demand.
+- Everything a turn produces is folded by default: the turn's process group
+  (`已折叠 N 步，点击展开 · 3 工具 · 1 命令 · 12.4s`), its tool cards (an error
+  card still opens by default) and long custom/shell bodies; the user message,
+  the final answer and the streaming draft always stay visible. The exception is
+  a turn that is still running (`isTurnRunning`: any `pending`/`running` tool
+  card of the turn, else the newest turn of a `busy` session) — it falls back to
+  expanded and folds itself when the turn finishes, and a manual click pins the
+  choice (`pi-web.folds`, absolute "open" values, no migration needed).
+- Long output is capped by 方案 A (32 KiB) and loaded in full on demand; folding
+  never fetches, and a capped entry shows a `truncated` marker on its folded
+  head. A fold click re-measures the follow state (`ChatView` subscribes to
+  `useFoldVersion()`; it never writes `scrollTop`), so expanding an old turn
+  above the tail drops `stickRef` before the next streaming delta yanks the view
+  down (`overflow-anchor` stays `none` for the manual prepend compensation).
 
 Feeds & toasts:
 
@@ -548,6 +560,8 @@ Rules (`web/src/App.tsx`, `web/src/settings.ts`,
 | `MODELS_FETCH_GRACE_MS` | 5000 | `web/src/App.tsx` | `get_models` de-dupe window |
 | `CONVERSATION_CACHE_MAX_ENTRIES` | 6 | `web/src/cache.ts` | per-tab LRU of `ConversationState` |
 | `STICK_THRESHOLD_PX` | 80 | `web/src/components/ChatView.tsx` | "following the tail" distance |
+| `CUSTOM_FOLD_MIN_CHARS` | 200 | `web/src/turns.ts` | long (or multi-line) custom/shell body gets a fold toggle |
+| `MAX_FOLD_SESSIONS` / `MAX_FOLDS_PER_SESSION` | 12 / 400 | `web/src/collapse.ts` | `pi-web.folds` caps (turn + thinking + custom + tool keys, LRU by last change) |
 | `KEYBOARD_MIN_INSET_PX` | 120 | `web/src/viewport.ts` | min inset treated as a soft keyboard |
 | `MOBILE_LAYOUT_QUERY` | `(max-width: 820px)` | `web/src/viewport.ts` + `styles.css` | mobile shell breakpoint |
 | `DEFAULT_HEARTBEAT_MS` | 15000 | `server/src/wire.ts` | SSE `ping` interval |

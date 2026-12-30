@@ -513,3 +513,31 @@ test("plugin theming contract is documented (PIWEB_PLUGIN_SPEC.md + web/README.m
   assert.match(webReadme, /pi-web\.theme/, "web/README.md must document the storage key");
   assert.match(rootReadme, /theme|Theme|主题/, "root README.md must mention theming");
 });
+
+test("fold affordances: hint, running spinner, error edge and the truncation chip stay on tokens", () => {
+  const has = (pattern: RegExp, label: string): void => {
+    assert.match(cleanCss, pattern, label);
+  };
+  // The fold head keeps the classes the theme smoke matrix samples.
+  has(/\.turn-process-label\s*\{[^}]*color:\s*var\(--text-dim\)/, "fold label colour");
+  has(/\.turn-process-meta\s*\{[^}]*color:\s*var\(--text-faint\)/, "fold meta colour");
+  has(/\.turn-process\.collapsed\s+\.turn-process-label\s*\{[^}]*color:\s*var\(--text\)/, "collapsed fold label colour");
+  // New fold affordances, all on declared tokens.
+  has(/\.turn-process-hint\s*\{[^}]*color:\s*var\(--text-faint\)/, "fold hint");
+  has(/\.turn-process\.collapsed\s+\.turn-process-head\s*\{[^}]*border-color:\s*var\(--border-strong\)/, "collapsed fold edge");
+  // Both the counters and the `，点击展开` hint step up to --text-dim on hover
+  // (--text-faint on --bg-hover is only 4.11:1 in the dark palette).
+  has(
+    /\.turn-process-head:hover\s+\.turn-process-meta,\s*\n\s*\.turn-process-head:hover\s+\.turn-process-hint\s*\{[^}]*color:\s*var\(--text-dim\)/,
+    "hovered fold meta + hint contrast",
+  );
+  has(/\.turn-process-spinner\s*\{[^}]*width:\s*11px/, "running spinner sizing");
+  has(/\.turn-process\.has-error\s+\.turn-process-head\s*\{[^}]*border-color:\s*var\(--red-border\)/, "errored fold edge");
+  has(/\.turn-process\.has-error\s+\.turn-process-meta\s*\{[^}]*color:\s*var\(--red-text\)/, "errored fold meta");
+  has(/\.tool-truncated-chip\s*\{[^}]*color:\s*var\(--amber-text\)/, "truncated chip");
+  // Folded bodies stay in the DOM for `aria-controls` but must not render.
+  has(/\.turn-process-body\[hidden\],\s*\.tool-body\[hidden\]\s*\{[^}]*display:\s*none/, "folded bodies hidden");
+  // The trailing hint sentence is dropped below 480px (it stays in aria-label).
+  const phoneBlock = findBlock(cleanCss, /@media\s*\(max-width:\s*480px\)\s*\{/);
+  assert.match(phoneBlock.body, /\.turn-process-hint\s*\{[^}]*display:\s*none/, "fold hint hidden on phones");
+});

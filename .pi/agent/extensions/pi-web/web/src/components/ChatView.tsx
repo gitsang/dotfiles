@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionState, ConversationItem, ConversationState } from "../types.ts";
 import { streamDraftText } from "../stream.ts";
-import { buildTurns, pickActiveTurnKey, turnNavEntries, type TurnAnchor } from "../turns.ts";
+import { buildTurns, isTurnRunning, pickActiveTurnKey, turnNavEntries, type TurnAnchor } from "../turns.ts";
 import { ConversationItemView, StreamingMessage, isVisibleItem } from "./MessageItems.tsx";
 import { TurnNav } from "./TurnNav.tsx";
 import { TurnProcess } from "./TurnProcess.tsx";
 import { ArrowDownIcon, PlusIcon } from "./Icons.tsx";
+import { useFoldVersion } from "./useFold.ts";
 
 export interface ChatViewProps {
   conv: ConversationState | null;
@@ -108,6 +109,9 @@ export function ChatView({
   const lastId = visibleItems.length > 0 ? visibleItems[visibleItems.length - 1].id : "";
   const visibleCount = visibleItems.length;
   const hasConv = conv !== null;
+  // Any fold click can change the content height without touching `conv`.
+  const foldVersion = useFoldVersion();
+  const lastTurnIndex = turns.length - 1;
 
   // Pre-paint layout work: restore scroll after prepends, follow the tail when
   // stuck to the bottom, and refresh the stored scroll metrics.
@@ -212,6 +216,20 @@ export function ChatView({
     },
     [],
   );
+
+  // A fold toggle changes the content height without a `conv` change. Re-measure
+  // the follow state (never `scrollTop`: the fold header must not move out from
+  // under the pointer) so expanding an old turn above the tail drops `stickRef`
+  // before the next streaming delta would yank the view back down.
+  useLayoutEffect(() => {
+    if (!selected || !conv) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
+    stickRef.current = nearBottom;
+    setAtBottom((prev) => (prev === nearBottom ? prev : nearBottom));
+    scheduleActiveTurn();
+  }, [foldVersion, scheduleActiveTurn]);
 
   // Re-measure when the turn list, the session or the viewport changes.
   useEffect(() => {
@@ -368,10 +386,14 @@ export function ChatView({
               </button>
             </div>
           )}
-          {turns.map((turn) => (
+          {turns.map((turn, index) => (
             <section className="turn" key={turn.key} data-turn-key={turn.key} data-turn-index={turn.index}>
               {turn.user && <ConversationItemView item={turn.user} sessionId={conv.sessionId} />}
-              <TurnProcess turn={turn} sessionId={conv.sessionId} />
+              <TurnProcess
+                turn={turn}
+                sessionId={conv.sessionId}
+                running={isTurnRunning(turn, index === lastTurnIndex, conv.state === "busy")}
+              />
               {turn.answer.map((item) => (
                 <ConversationItemView key={item.id} item={item} sessionId={conv.sessionId} />
               ))}

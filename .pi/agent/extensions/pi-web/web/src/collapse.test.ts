@@ -10,6 +10,7 @@ import {
   foldStore,
   setFoldStore,
   thinkingFoldKey,
+  toolFoldKey,
   turnFoldKey,
 } from "./collapse.ts";
 import type { StorageLike } from "./drafts.ts";
@@ -186,8 +187,48 @@ test("fold store: shared instance + key builders", () => {
   assert.equal(turnFoldKey("turn:user:1:abc"), "turn:turn:user:1:abc");
   assert.equal(thinkingFoldKey("assistant:1:abc", 2), "thinking:assistant:1:abc:2");
   assert.equal(customFoldKey("custom-entry:e7"), "custom:custom-entry:e7");
+  assert.equal(toolFoldKey("tool:tc1"), "tool:tool:tc1");
 
   // The fold store shares the storage shape of the draft store's interface.
   const storage: StorageLike = new MemoryStorage();
   assert.doesNotThrow(() => new FoldStore({ storage }).set("s", "k", true));
+});
+
+test("fold store: legacy values keep their absolute open meaning and defaults are never persisted", () => {
+  // A pre-existing record written when turns defaulted to expanded: `true` was
+  // an explicit user expand, `false` an explicit collapse. Both stay correct
+  // once the default flips, so no migration/version bump is needed.
+  const storage = new MemoryStorage();
+  storage.setItem(
+    FOLD_STORAGE_KEY,
+    JSON.stringify({
+      s1: {
+        "turn:turn:user:1:abc": true,
+        "turn:turn:user:2:def": false,
+        "custom:custom-entry:e7": true,
+      },
+    }),
+  );
+  const store = new FoldStore({ storage });
+  assert.equal(store.get("s1", turnFoldKey("turn:user:1:abc")), true);
+  assert.equal(store.get("s1", turnFoldKey("turn:user:2:def")), false);
+  assert.equal(store.get("s1", customFoldKey("custom-entry:e7")), true);
+  // Keys that were never clicked (thinking, tool) stay unset: the caller's
+  // default applies and nothing is written until the user toggles.
+  assert.equal(store.get("s1", toolFoldKey("tool:tc1")), undefined);
+  assert.equal(store.get("s1", thinkingFoldKey("assistant:1:abc", 0)), undefined);
+  assert.deepEqual(JSON.parse(storage.getItem(FOLD_STORAGE_KEY) ?? "{}"), {
+    s1: {
+      "turn:turn:user:1:abc": true,
+      "turn:turn:user:2:def": false,
+      "custom:custom-entry:e7": true,
+    },
+  });
+
+  // Writing one tool fold only adds that key (four key kinds fit the raised cap).
+  store.set("s1", toolFoldKey("tool:tc1"), true);
+  const persisted = JSON.parse(storage.getItem(FOLD_STORAGE_KEY) ?? "{}");
+  assert.deepEqual(persisted.s1["tool:tool:tc1"], true);
+  assert.equal(Object.keys(persisted.s1).length, 4);
+  assert.ok(MAX_FOLDS_PER_SESSION >= 400, "turn + thinking + custom + tool keys share the per-session budget");
 });

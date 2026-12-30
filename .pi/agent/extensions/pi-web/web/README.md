@@ -204,25 +204,49 @@ daemon is bound to.
   assistant stubs are skipped). Inside a turn the trailing answer (the last
   assistant item with visible text or an error, plus anything after it) stays
   visible, and everything before it is the collapsible **process**. Each turn
-  renders a fold header — `本轮过程 · N 步` plus tool overview and duration
-  (`bash ×2, read · 12.4s`) — that folds the whole process in one click
-  (`aria-expanded` button; default **expanded**, so a running tool card or an
-  error is never hidden). Steps are counting units: one per thinking block, one
-  per tool card, one per custom/shell/compaction item, one per assistant
-  text/error. Individual items fold too: `Thinking` blocks collapse to a
+  with a non-empty process renders exactly one fold header: `已折叠 N 步` plus
+  the `，点击展开` hint while folded (the hint is hidden below 480px and kept in
+  `aria-label`), `本轮过程 · N 步` while open, and the counted meta
+  `3 工具 · 1 命令 · 12.4s` (`turnFoldLabel` / `turnFoldMeta` / `turnFoldAria`
+  / `turnFoldCounts` / `isTurnRunning` / `runningStepName`; a running turn is
+  prefixed `运行中 · <step>`, an errored turn suffixed ` · error`, and a process
+  without steps is just `本轮过程`). The head is a native
+  `<button aria-expanded aria-controls aria-label>` (Enter/Space toggle it) and
+  its body unmounts while folded, so a folded turn costs no DOM.
+  Steps are counting units: one per thinking block, one per tool card, one per
+  custom/shell/compaction item, one per assistant text/error. **Default:
+  collapsed.** The one exception is a turn that is still running —
+  `isTurnRunning(turn, isLast, busy)`: any `pending`/`running` tool card of the
+  turn, else the newest turn of a `busy` session — whose fallback is expanded so
+  live work is never hidden; it folds itself as soon as the turn finishes (the
+  wrapper is `aria-busy`, and a manually folded running turn keeps its spinner +
+  `运行中 · <step>` prefix). An explicit click always wins over that default. A
+  turn with an empty process (plain question + answer) renders no fold header at
+  all, and the user message, the final answer and the streaming draft stay
+  visible regardless. Individual items fold too: `Thinking` blocks collapse to a
   one-line summary (first line + `N lines`/`N chars`) and are collapsed by
-  default; tool cards keep their existing behaviour; custom/shell messages with
-  a multi-line or >200-char body get a fold toggle in the message head
-  (default open, first-line preview + size when folded); compaction dividers
-  stay `<details>`. Open/collapsed choices live in the render layer only —
-  `src/collapse.ts` (`FoldStore`, `localStorage` key `pi-web.folds` as
+  default; tool cards are collapsed by default and **remembered**
+  (`tool:<itemId>`, an error card still opens by default, a capped result shows
+  a `truncated` chip on its head); custom/shell messages with a multi-line or
+  >200-char body get a fold toggle in the message head (default collapsed,
+  first-line preview + size when folded, `· truncated` appended when the daemon
+  capped the text, and the body is not rendered at all while folded); compaction
+  dividers stay `<details>`. Open/collapsed choices live in the render layer
+  only — `src/collapse.ts` (`FoldStore`, `localStorage` key `pi-web.folds` as
   `{ [sessionId]: { [foldKey]: boolean } }`, values are "open" semantics,
-  capped at 12 sessions × 200 keys; keys are `turn:<turnKey>`
+  capped at 12 sessions × 400 keys; keys are `turn:<turnKey>`
   (`turnFoldKey`, so the stored key is `turn:turn:<userItemId>` or
   `turn:turn:lead` — the turn's own key already starts with `turn:`),
-  `thinking:<itemId>:<index>`, `custom:<itemId>`) — never inside
-  `ConversationState`, so snapshots/reconcile cannot reset them and a fold
-  click cannot invalidate item identity or the scroll logic.
+  `thinking:<itemId>:<index>`, `custom:<itemId>`, `tool:<itemId>`
+  (`toolFoldKey`)) — never inside `ConversationState`, so snapshots/reconcile
+  cannot reset them and a fold click cannot invalidate item identity or the
+  scroll logic. Only an explicit click is persisted and defaults never touch
+  storage, which is also why changing a default needs no migration: every
+  stored value already is the user's own choice (a legacy `true` stays open, a
+  legacy `false` matches the new collapsed default). `ChatView` subscribes to
+  `useFoldVersion()` and re-measures the follow state (never `scrollTop`) after a
+  fold click, so expanding an old turn above the tail drops the "stick to
+  bottom" flag before the next streaming delta arrives.
 - **Turn navigation**: `components/TurnNav.tsx` renders a narrow rail on the
   right of the transcript (in flow — it never covers messages): one chip per
   turn with the turn number and a red dot when a tool failed; `title`/
@@ -248,7 +272,12 @@ daemon is bound to.
   renders a collapsed hint —
   `output truncated — 1.7 MB total, 32 KB kept` plus a **Click to load full
   output** button (`Loading full output…` while in flight, `Retry loading full
-  output` + the error text on failure). Clicking calls
+  output` + the error text on failure). Folding/unfolding a turn, a tool card or
+  a custom message never fetches (`/full` is strictly on demand, one request per
+  entry); the folded head of a capped entry carries a `truncated` marker
+  (`tool-truncated-chip` on the tool head, `· truncated` next to the
+  line/char count on a custom head) so the capped state is visible before
+  expanding. Clicking calls
   `GET /api/sessions/:id/entries/:entryRef/full` (`api.getEntryFull`), extracts
   the tool result / shell text from the returned entry, and renders it in place of
   the capped text (the custom card shows the hint above the kept prefix, the tool
