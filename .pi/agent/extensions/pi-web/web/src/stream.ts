@@ -62,10 +62,10 @@ export function conversationFromSnapshot(snapshot: SessionSnapshot): Conversatio
   return {
     sessionId: typeof snapshot.id === "string" ? snapshot.id : "",
     seq: typeof snapshot.seq === "number" && Number.isFinite(snapshot.seq) ? snapshot.seq : 0,
-    source: snapshot.source ?? "history",
+    source: snapshot.source === "starting" ? "starting" : "live",
     owner: snapshot.owner ?? null,
     live: snapshot.live === true,
-    state: snapshot.state ?? "offline",
+    state: snapshot.state === "busy" ? "busy" : "idle",
     compaction: normalizeCompaction(snapshot.compaction),
     title: typeof snapshot.title === "string" ? snapshot.title : "",
     cwd: typeof snapshot.cwd === "string" ? snapshot.cwd : "",
@@ -411,14 +411,14 @@ function applyDelta(state: ConversationState, event: Record<string, unknown>, se
 
 function applyStateEvent(state: ConversationState, event: Record<string, unknown>, seq: number): ConversationState {
   const next: ConversationState = { ...state, seq };
-  if (event.state === "busy" || event.state === "idle" || event.state === "offline") next.state = event.state;
+  if (event.state === "busy" || event.state === "idle") next.state = event.state;
   if ("compaction" in event) next.compaction = normalizeCompaction(event.compaction);
   if ("model" in event) next.model = (event.model as ModelRef | null) ?? null;
   if ("thinkingLevel" in event) next.thinkingLevel = typeof event.thinkingLevel === "string" ? event.thinkingLevel : null;
   if ("contextUsage" in event) next.contextUsage = (event.contextUsage as ConversationState["contextUsage"]) ?? null;
   if (typeof event.title === "string" && event.title) next.title = event.title;
   if ("sessionFile" in event) next.sessionFile = typeof event.sessionFile === "string" ? event.sessionFile : null;
-  if (next.state === "idle" || next.state === "offline") next.streaming = null;
+  if (next.state === "idle") next.streaming = null;
   return next;
 }
 
@@ -645,15 +645,15 @@ export function applyEvent(state: ConversationState, envelope: EventEnvelope, no
   }
 }
 
-/** Apply an SSE `session` frame (SessionSummary) when a session closes/stops. */
+/** Apply an SSE `session` frame (SessionSummary) to a live conversation. */
 export function applySessionSummary(state: ConversationState, summary: SessionSummary): ConversationState {
   if (!isRecord(summary)) return state;
   const summaryId = typeof summary.id === "string" ? summary.id : "";
   if (summaryId && state.sessionId && summaryId !== state.sessionId) return state;
   const next: ConversationState = { ...state };
-  if (summary.state === "busy" || summary.state === "idle" || summary.state === "offline") next.state = summary.state;
+  if (summary.state === "busy" || summary.state === "idle") next.state = summary.state;
   if ("compaction" in summary) next.compaction = normalizeCompaction(summary.compaction);
-  if (summary.source === "live" || summary.source === "daemon" || summary.source === "history") next.source = summary.source;
+  if (summary.source === "live" || summary.source === "starting") next.source = summary.source;
   if ("owner" in summary) next.owner = summary.owner ?? null;
   if (typeof summary.live === "boolean") next.live = summary.live;
   if (typeof summary.title === "string" && summary.title) next.title = summary.title;
@@ -662,10 +662,7 @@ export function applySessionSummary(state: ConversationState, summary: SessionSu
   if ("model" in summary) next.model = summary.model ?? null;
   if ("thinkingLevel" in summary) next.thinkingLevel = summary.thinkingLevel ?? null;
   if ("contextUsage" in summary) next.contextUsage = summary.contextUsage ?? null;
-  if (next.state === "offline") {
-    next.streaming = null;
-    next.compaction = null;
-  }
+  if (next.state === "idle") next.streaming = null;
   return next;
 }
 

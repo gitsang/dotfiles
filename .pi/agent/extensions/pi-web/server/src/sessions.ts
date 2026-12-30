@@ -1,24 +1,51 @@
 /**
- * Session registry: merges live extension sessions (`source:"live"`),
- * daemon-owned rpc children (`source:"daemon"`) and on-disk history
- * (`source:"history"`) into the WEB_PROTOCOL.md `SessionSummary` /
- * `SessionSnapshot` shapes, assigns monotonic per-session `seq` numbers and
- * fans events out to SSE subscribers.
+ * Live session registry: one record per pi CLI process whose pi-web extension is
+ * connected to the daemon's UDS (`source:"live"`), shaped into the
+ * WEB_PROTOCOL.md `SessionSummary` / `SessionSnapshot` shapes, with monotonic
+ * per-session `seq` numbers and SSE fan-out.
+ *
+ * A session that is not connected to this daemon is simply absent from the
+ * registry: there is no daemon-owned rpc child and no on-disk history browsing
+ * (see WEB_PROTOCOL.md, "CLI Live only").
+ *
+ * The registry also owns the tmux CLI launcher flow: `startCli` / `importSession`
+ * open a window in the shared tmux session `pi-web`, show a `source:"starting"`
+ * placeholder while waiting for that pi's extension `hello` (matched by
+ * `hello.launchToken`), and `resumeInto` switches a live CLI to another session
+ * file through the `switch_session` command + `hello.handoff`.
  */
 
-import { stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
 import { formatError, type LoggerLike } from "./log.ts";
 import { HistoryIndex, type SessionIndexEntry } from "./history.ts";
 import { buildEntriesPage, findEntryByRef, jsonByteSize, normalizeSnapshotTail, sliceTailWindow, summarizeUsage } from "./entries.ts";
-import { RpcSession, type EntriesReason, type RpcExitInfo, type RpcSessionOptions } from "./rpc-session.ts";
 import type { ExtensionConnection, ExtensionEvent, ExtensionHello, ExtensionSnapshot } from "./extension-server.ts";
-import { homeDirectory } from "./paths.ts";
 import { findForeignLiveSession, type ForeignLiveSession } from "./session-presence.ts";
 import {
-	AUTO_RESUME_TIMEOUT_MS,
+	DEFAULT_LAUNCH_TIMEOUT_MS,
+	DEFAULT_WINDOW_ALIVE_TIMEOUT_MS,
+	CliLaunchError,
+	TmuxCliLauncher,
+	cliLaunchEnv,
+	pollLaunch,
+	type CliLaunchHandle,
+	type CliLauncher,
+} from "./cli-launcher.ts";
+import {
+	checkCliCwd,
+	homeDirectory,
+	isPathInside,
+	realPathOrResolved,
+	resolveCliCwdRoots,
+	resolvePiBin,
+	resolveSocketPath,
+	type CliCwdRoots,
+} from "./paths.ts";
+import {
 	COMPACT_COMMAND_TIMEOUT_MS,
 	DEFAULT_COMMAND_TIMEOUT_MS,
-	DEFAULT_IDLE_TIMEOUT_MS,
 	MAX_ENTRY_FULL_BYTES,
 	MODELS_COMMAND_TIMEOUT_MS,
 	PROMPT_COMMAND_TIMEOUT_MS,
@@ -57,51 +84,27 @@ export type RegistryErrorCode =
 	| "entry_not_found"
 	| "entry_too_large"
 	| "not_live"
-	| "already_live"
-	| "not_daemon_owned"
 	| "quit_failed"
+	| "cursor_stale"
 	| "invalid_cwd"
-	| "spawn_failed"
-	| "cursor_stale";
+	| "cwd_not_allowed"
+	| "tmux_unavailable"
+	| "launch_failed"
+	| "launch_timeout"
+	| "window_died"
+	| "already_live"
+	| "switch_failed";
 
 export class RegistryError extends Error {
 	readonly code: RegistryErrorCode;
-	/** Set with `already_live` when another pi process holds the session. */
-	readonly pid?: number;
-	constructor(code: RegistryErrorCode, message?: string, pid?: number) {
+	/** Structured extras merged into the HTTP error body (e.g. `{ pid }` for `already_live`). */
+	readonly data: Record<string, unknown>;
+	constructor(code: RegistryErrorCode, message?: string, data: Record<string, unknown> = {}) {
 		super(message ?? code);
 		this.name = "RegistryError";
 		this.code = code;
-		if (pid !== undefined) this.pid = pid;
+		this.data = data;
 	}
-}
-
-/** Structural interface for daemon-owned sessions (RpcSession in production, stubs in tests). */
-export interface DaemonSessionLike {
-	id: string;
-	readonly cwd: string;
-	sessionFile: string | null;
-	pid: number | null;
-	createdAt: string;
-	updatedAt: string;
-	state: "idle" | "busy";
-	compaction?: CompactionInfo | null;
-	model: ModelRef | null;
-	thinkingLevel: string | null;
-	contextUsage: ContextUsage | null;
-	sessionName: string | null;
-	entries: unknown[];
-	leafId: string | null;
-	branchEntries: unknown[];
-	models: ModelRef[];
-	messageCount: number;
-	onEvent: ((event: WireEvent) => void) | null;
-	onEntries: ((entries: unknown[], leafId: string | null, reason: EntriesReason) => void) | null;
-	onSessionIdChange: ((oldId: string, newId: string) => void) | null;
-	onExit: ((info: RpcExitInfo) => void) | null;
-	sendCommand(command: string, fields: Record<string, unknown>): Promise<CommandResult>;
-	stop(): Promise<void>;
-	start(): Promise<void>;
 }
 
 export interface CommandTimeouts {
@@ -112,30 +115,35 @@ export interface CommandTimeouts {
 }
 
 export interface SessionRegistryOptions {
+	/**
+	 * On-disk session index. Only used to enrich a live record (title preview,
+	 * message count, createdAt) from its session file until the extension's first
+	 * snapshot arrives.
+	 */
 	history: HistoryIndex;
 	log: LoggerLike;
 	now?: () => number;
 	env?: NodeJS.ProcessEnv;
-	piBin?: string;
-	defaultCwd?: string;
 	commandTimeouts?: CommandTimeouts;
-	/**
-	 * Max wait for an auto-resume spawn before the command gives up waiting and
-	 * reports `{ok:true, data:{disposition:"pending"}}` (default 15s). The spawn
-	 * keeps running in the background and the command is forwarded when it lands.
-	 */
-	resumeTimeoutMs?: number;
-	/** Idle auto-stop timeout for daemon-owned sessions (default env PI_WEB_IDLE_TIMEOUT_MS or 600000; 0 disables). */
-	idleTimeoutMs?: number;
 	/** Max wait for a live extension to disconnect after `quit` (default 5000ms). */
 	liveQuitTimeoutMs?: number;
-	/** Test hook: replace the RPC session implementation. */
-	createRpc?: (options: RpcSessionOptions) => DaemonSessionLike;
 	/**
 	 * Test hook: replace the "session is live in another pi process" probe. The
-	 * second argument holds pids owned by this daemon (rpc children) to ignore.
+	 * second argument holds pids to ignore (e.g. a freshly started CLI process).
 	 */
 	findForeignLive?: (id: string, excludePids: ReadonlySet<number>) => ForeignLiveSession | null;
+	/** tmux CLI launcher; default = a `TmuxCliLauncher` for this daemon's socket and `resolvePiBin(env)`. */
+	cliLauncher?: CliLauncher;
+	/** Daemon socket path exported as `PI_WEB_SOCKET` into launched CLIs (default `resolveSocketPath(env)`). */
+	socketPath?: string;
+	/** Max wait for a freshly launched pi's extension `hello` (default 15000ms). */
+	launchTimeoutMs?: number;
+	/** How long a new tmux window must survive before waiting for `hello` (default 1000ms). */
+	windowAliveTimeoutMs?: number;
+	/** Max wait for the `switch_session` handoff (default 15000ms). */
+	switchTimeoutMs?: number;
+	/** Directories a launched CLI may start in (default `resolveCliCwdRoots(env)`). */
+	cwdRoots?: CliCwdRoots;
 }
 
 /** Options shared by the snapshot-producing HTTP entry points (`?tail=`). */
@@ -165,7 +173,6 @@ interface ResumeBuffer {
 }
 
 interface SessionRecord {
-	kind: "extension" | "daemon";
 	id: string;
 	cwd: string;
 	sessionFile: string | null;
@@ -184,59 +191,95 @@ interface SessionRecord {
 	updatedAt: string;
 	models: ModelRef[];
 	streaming: StreamingDraft | null;
-	error: string | null;
-	/** Commands currently in flight on this record (idle auto-stop guard). */
-	inFlight: number;
 	conn?: ExtensionConnection;
-	rpc?: DaemonSessionLike;
 	syntheticSeq: number;
 }
 
-/** Commands on a history session that transparently resume it first (WEB_PROTOCOL.md P1). */
-const AUTO_RESUME_COMMANDS = new Set(["prompt", "set_model", "set_thinking", "compact", "new_session", "reload", "set_session_name"]);
-
 /** How long a live terminal pi gets to disconnect after being asked to `quit`. */
 const DEFAULT_LIVE_QUIT_TIMEOUT_MS = 5_000;
+/** How long the `switch_session` handoff may take before `switch_failed`. */
+const DEFAULT_SWITCH_TIMEOUT_MS = 15_000;
+/** Default page size for `GET /api/sessions/importable?limit=`. */
+export const DEFAULT_IMPORTABLE_LIMIT = 50;
+/** Hard cap for `GET /api/sessions/importable?limit=`. */
+export const MAX_IMPORTABLE_LIMIT = 200;
 
-/** Result of an auto-resume command whose session is live in a terminal pi. */
-function liveElsewhereResult(pid: number): CommandResult {
-	return { ok: false, error: "live_elsewhere", pid, message: `live in pi process ${pid}` };
+/** One row of `GET /api/sessions/importable` (metadata only, never message content). */
+export interface ImportableSession {
+	id: string;
+	sessionFile: string;
+	cwd: string;
+	title: string;
+	messageCount: number;
+	createdAt: string;
+	updatedAt: string;
+	size: number;
+	/** Live in this daemon right now. */
+	live: boolean;
+	/** pid of the live session when it is connected to this daemon. */
+	pid?: number;
+	/** Another pi process holds this session (pi-status / pi-telecom presence). */
+	foreign?: { pid: number };
 }
 
-class ResumeTimeoutError extends Error {
-	constructor() {
-		super("resume timeout");
-		this.name = "ResumeTimeoutError";
-	}
+/** Result of `importSession` / `resumeInto`: `already` = nothing had to be started/switched. */
+export interface LaunchSessionResult {
+	already: boolean;
+	session: SessionSummary;
 }
 
-function resolveIdleTimeoutMs(options: SessionRegistryOptions): number {
-	const given = options.idleTimeoutMs;
-	if (typeof given === "number" && Number.isFinite(given)) return Math.max(0, Math.trunc(given));
-	const raw = (options.env ?? process.env).PI_WEB_IDLE_TIMEOUT_MS;
-	if (typeof raw === "string" && raw.trim().length > 0) {
-		const parsed = Number(raw);
-		if (Number.isFinite(parsed) && parsed >= 0) return Math.trunc(parsed);
-	}
-	return DEFAULT_IDLE_TIMEOUT_MS;
+/**
+ * A launch the registry is waiting for: the `starting` placeholder shown in
+ * `GET /api/sessions` until the launched pi's extension `hello` (matched by
+ * `hello.launchToken`, else by session file) arrives.
+ */
+interface StartingLaunch {
+	launchToken: string;
+	label: string;
+	cwd: string;
+	startedAt: string;
+	/** tmux window target, known once the launcher returned. */
+	target: string | null;
+	sessionFile: string | null;
+	/** Session id this launch is expected to resume (import only). */
+	expectedId: string | null;
+	title: string | null;
+	helloId: string | null;
+	settle: ((outcome: { ok: true; id: string } | { ok: false; error: "launch_timeout" }) => void) | null;
+	/**
+	 * The whole launch (spawn → window alive → hello). A second import for the
+	 * same session awaits this instead of spawning a second pi on the same file.
+	 */
+	done: Promise<string> | null;
 }
 
 export class SessionRegistry {
-	private readonly options: SessionRegistryOptions;
 	private readonly log: LoggerLike;
 	private readonly now: () => number;
 	private readonly history: HistoryIndex;
 	private readonly env: NodeJS.ProcessEnv;
-	private readonly piBin: string;
 	private readonly timeouts: Required<CommandTimeouts>;
-	private readonly resumeTimeoutMs: number;
-	private readonly idleTimeoutMs: number;
 	private readonly liveQuitTimeoutMs: number;
-	private readonly createRpc: (options: RpcSessionOptions) => DaemonSessionLike;
 	private readonly foreignLiveProbe: (id: string, excludePids: ReadonlySet<number>) => ForeignLiveSession | null;
+	private readonly cliLauncher: CliLauncher;
+	private readonly socketPath: string;
+	private readonly launchTimeoutMs: number;
+	private readonly windowAliveTimeoutMs: number;
+	private readonly switchTimeoutMs: number;
+	private readonly cwdRoots: CliCwdRoots;
 	private readonly live = new Map<string, SessionRecord>();
-	private readonly daemon = new Map<string, SessionRecord>();
-	private readonly daemonByRpc = new Map<DaemonSessionLike, SessionRecord>();
+	/** In-flight CLI launches, keyed by launch token (shown as `source: "starting"`). */
+	private readonly starting = new Map<string, StartingLaunch>();
+	/** Waiters for `hello.handoff.previousSessionId` → new session id (`resumeInto`). */
+	private readonly handoffWaiters = new Map<string, Set<(newId: string) => void>>();
+	/** In-flight `resumeInto` switches, keyed by the target session id (one waiter per target). */
+	private readonly resumeInflight = new Map<string, { id: string; promise: Promise<SessionSummary> }>();
+	/**
+	 * The same in-flight switches, keyed by the **session id** being switched to: two
+	 * live targets must never run `switch_session` on the same session file at once
+	 * (both pi processes would open it; the registry can only keep one of them).
+	 */
+	private readonly resumeByIdInflight = new Map<string, { target: string; promise: Promise<SessionSummary> }>();
 	private readonly subscribers = new Map<string, Set<StreamSubscriber>>();
 	private readonly seqById = new Map<string, number>();
 	/** Per-session ring of recent `{seq, event}` frames for `?since=` SSE resume. */
@@ -247,44 +290,44 @@ export class SessionRegistry {
 	 * the session id like `seqById`, so a session restart cannot re-open the gap.
 	 */
 	private readonly resumeBarriers = new Map<string, number>();
-	private readonly resumeInFlight = new Map<string, Promise<{ id: string }>>();
-	private readonly idleTimers = new Map<SessionRecord, ReturnType<typeof setTimeout>>();
-	private readonly idleStopping = new Set<SessionRecord>();
 	private cmdSeq = 0;
 
 	constructor(options: SessionRegistryOptions) {
-		this.options = options;
 		this.log = options.log;
 		this.now = options.now ?? Date.now;
 		this.history = options.history;
 		this.env = options.env ?? process.env;
-		this.piBin = options.piBin ?? "pi";
 		this.timeouts = {
 			defaultMs: options.commandTimeouts?.defaultMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
 			compactMs: options.commandTimeouts?.compactMs ?? COMPACT_COMMAND_TIMEOUT_MS,
 			modelsMs: options.commandTimeouts?.modelsMs ?? MODELS_COMMAND_TIMEOUT_MS,
 			promptMs: options.commandTimeouts?.promptMs ?? PROMPT_COMMAND_TIMEOUT_MS,
 		};
-		this.resumeTimeoutMs = options.resumeTimeoutMs ?? AUTO_RESUME_TIMEOUT_MS;
-		this.idleTimeoutMs = resolveIdleTimeoutMs(options);
 		this.liveQuitTimeoutMs = options.liveQuitTimeoutMs ?? DEFAULT_LIVE_QUIT_TIMEOUT_MS;
-		this.createRpc = options.createRpc ?? ((rpcOptions) => new RpcSession(rpcOptions));
 		this.foreignLiveProbe =
 			options.findForeignLive ?? ((id, excludePids) => findForeignLiveSession(id, { env: this.env, excludePids }));
+		this.socketPath = options.socketPath ?? resolveSocketPath(this.env);
+		this.launchTimeoutMs = options.launchTimeoutMs ?? DEFAULT_LAUNCH_TIMEOUT_MS;
+		this.windowAliveTimeoutMs = options.windowAliveTimeoutMs ?? DEFAULT_WINDOW_ALIVE_TIMEOUT_MS;
+		this.switchTimeoutMs = options.switchTimeoutMs ?? DEFAULT_SWITCH_TIMEOUT_MS;
+		this.cwdRoots = options.cwdRoots ?? resolveCliCwdRoots(this.env);
+		this.cliLauncher =
+			options.cliLauncher ??
+			new TmuxCliLauncher({
+				socketPath: this.socketPath,
+				piBin: resolvePiBin(this.env),
+				log: this.log,
+			});
 	}
 
 	/**
 	 * Is this session live in another pi process (a terminal pi whose extension is
-	 * momentarily disconnected)? Daemon-owned rpc children publish the same
-	 * liveness records, so their pids are excluded (pass an in-flight child's pid
-	 * via `extraPids`).
+	 * momentarily disconnected)? The registry itself is live-only, so the CLI
+	 * launcher / import routes use this to refuse starting a second pi on a
+	 * session file that is already open elsewhere.
 	 */
-	private findForeignLive(id: string, extraPids: Array<number | null> = []): ForeignLiveSession | null {
+	findForeignLive(id: string, extraPids: Array<number | null> = []): ForeignLiveSession | null {
 		const excludePids = new Set<number>();
-		for (const record of this.daemon.values()) {
-			const pid = record.rpc?.pid;
-			if (typeof pid === "number" && pid > 0) excludePids.add(pid);
-		}
 		for (const pid of extraPids) {
 			if (typeof pid === "number" && pid > 0) excludePids.add(pid);
 		}
@@ -312,87 +355,16 @@ export class SessionRegistry {
 			this.subscribers.set(id, set);
 		}
 		set.add(subscriber);
-		this.touchIdleById(id);
 		return () => {
 			const current = this.subscribers.get(id);
 			if (!current) return;
 			current.delete(subscriber);
 			if (current.size === 0) this.subscribers.delete(id);
-			this.touchIdleById(id);
 		};
 	}
 
 	subscriberCount(id: string): number {
 		return this.subscribers.get(id)?.size ?? 0;
-	}
-
-	// -----------------------------------------------------------------------
-	// Idle auto-stop (daemon-owned sessions only)
-	// -----------------------------------------------------------------------
-
-	private clearIdleTimer(record: SessionRecord): void {
-		const timer = this.idleTimers.get(record);
-		if (timer) {
-			clearTimeout(timer);
-			this.idleTimers.delete(record);
-		}
-	}
-
-	private touchIdleById(id: string): void {
-		const record = this.daemon.get(id);
-		if (record) this.touchIdle(record);
-	}
-
-	/**
-	 * (Re)arms the idle auto-stop timer for a daemon-owned record. Ineligible
-	 * records (busy, command in flight, SSE subscribers, stopping) keep no timer.
-	 */
-	private touchIdle(record: SessionRecord): void {
-		this.clearIdleTimer(record);
-		if (record.kind !== "daemon" || !record.rpc) return;
-		if (this.idleTimeoutMs <= 0) return;
-		if (this.idleStopping.has(record)) return;
-		if (this.daemonByRpc.get(record.rpc) === undefined) return;
-		if (record.state !== "idle") return;
-		if (record.inFlight > 0) return;
-		if (this.subscriberCount(record.id) > 0) return;
-		const timer = setTimeout(() => {
-			this.idleTimers.delete(record);
-			this.handleIdleTimeout(record);
-		}, this.idleTimeoutMs);
-		timer.unref?.();
-		this.idleTimers.set(record, timer);
-	}
-
-	private idleEligible(record: SessionRecord): boolean {
-		if (record.kind !== "daemon" || !record.rpc) return false;
-		if (this.idleStopping.has(record)) return false;
-		if (this.daemonByRpc.get(record.rpc) === undefined) return false;
-		if (record.state !== "idle") return false;
-		if (record.inFlight > 0) return false;
-		if (this.subscriberCount(record.id) > 0) return false;
-		return true;
-	}
-
-	private handleIdleTimeout(record: SessionRecord): void {
-		if (!this.idleEligible(record)) return;
-		const rpc = record.rpc;
-		if (!rpc) return;
-		this.idleStopping.add(record);
-		this.log.info("auto-stopping idle daemon session", record.id);
-		void rpc
-			.stop()
-			.then(() => {
-				this.idleStopping.delete(record);
-				if (this.daemonByRpc.get(rpc) !== undefined) {
-					this.handleDaemonExit(rpc, { code: null, signal: null, expected: true });
-				}
-			})
-			.catch((error) => {
-				this.idleStopping.delete(record);
-				this.log.warn("idle auto-stop failed", `${record.id}: ${formatError(error)}`);
-				this.touchIdle(record);
-			});
 	}
 
 	private broadcast(id: string, event: string | null, data: unknown, sseId?: number): void {
@@ -420,12 +392,12 @@ export class SessionRegistry {
 
 	/**
 	 * Records that the authoritative branch was (re)established without advancing
-	 * `seq`: structural snapshots (extension hello/tree/compact/request, daemon
-	 * entries refresh, spawn, offline) all broadcast a fresh snapshot at the
-	 * current seq. A reconnecting client whose watermark is at or below that seq
-	 * cannot prove its cached structure is current (compaction shrinks the branch,
-	 * a tree switch rewrites it), so the resume ring is dropped and a barrier is
-	 * recorded: `resumeEvents()` then falls back to a full snapshot.
+	 * `seq`: structural snapshots (extension hello/tree/compact/request) all
+	 * broadcast a fresh snapshot at the current seq. A reconnecting client whose
+	 * watermark is at or below that seq cannot prove its cached structure is
+	 * current (compaction shrinks the branch, a tree switch rewrites it), so the
+	 * resume ring is dropped and a barrier is recorded: `resumeEvents()` then falls
+	 * back to a full snapshot.
 	 */
 	private noteStructureRefresh(id: string): void {
 		this.resumeBuffers.delete(id);
@@ -483,9 +455,8 @@ export class SessionRegistry {
 		const from = Math.trunc(since);
 		const current = this.currentSeq(id);
 		if (from > current) return null;
-		// Only live/daemon sessions keep an authoritative event ring: a history
-		// session's snapshot is (re)read from disk, so it is always re-sent.
-		if (!this.live.has(id) && !this.daemon.has(id)) return null;
+		// Only a connected session keeps an authoritative event ring.
+		if (!this.live.has(id)) return null;
 		// A structural snapshot refresh at or after this watermark means the cached
 		// branch may be stale (compaction/branch switch) even though no event advanced
 		// `seq` → the client must take a fresh snapshot.
@@ -520,15 +491,16 @@ export class SessionRegistry {
 			createdAt: record.createdAt,
 			updatedAt: record.updatedAt,
 			messageCount: record.messageCount,
-			source: record.kind === "extension" ? "live" : "daemon",
+			source: "live",
 			live: true,
 			state: record.state,
 			compaction: record.compaction,
-			owner: record.kind === "extension" ? "cli" : "daemon",
+			owner: "cli",
 			model: record.model,
 			thinkingLevel: record.thinkingLevel,
 			contextUsage: record.contextUsage,
-			error: record.error ?? null,
+			// a live record carries no error: an unexpected exit cannot be observed any more
+			error: null,
 		};
 		if (record.pid !== null) summary.pid = record.pid;
 		return summary;
@@ -537,7 +509,7 @@ export class SessionRegistry {
 	private recordSnapshot(record: SessionRecord, options: SnapshotOptions = {}): SessionSnapshot {
 		return {
 			id: record.id,
-			source: record.kind === "extension" ? "live" : "daemon",
+			source: "live",
 			state: record.state,
 			compaction: record.compaction,
 			model: record.model,
@@ -547,133 +519,12 @@ export class SessionRegistry {
 			cwd: record.cwd,
 			sessionFile: record.sessionFile,
 			live: true,
-			owner: record.kind === "extension" ? "cli" : "daemon",
+			owner: "cli",
 			seq: this.currentSeq(record.id),
 			...snapshotEntryFields(record.entries, options.tail),
 			streaming: record.streaming ? { ...record.streaming } : null,
 			models: [...record.models],
 		};
-	}
-
-	private historySummary(entry: SessionIndexEntry): SessionSummary {
-		return {
-			id: entry.id,
-			sessionFile: entry.sessionFile,
-			cwd: entry.cwd,
-			title: entry.title,
-			project: projectName(entry.cwd) || "session",
-			createdAt: entry.createdAt,
-			updatedAt: entry.updatedAt,
-			messageCount: entry.messageCount,
-			source: "history",
-			live: false,
-			state: "offline",
-			compaction: null,
-			owner: null,
-			model: entry.model,
-			thinkingLevel: entry.thinkingLevel,
-			contextUsage: null,
-			error: null,
-		};
-	}
-
-	private historySnapshot(entry: SessionIndexEntry, entries: unknown[], options: SnapshotOptions = {}): SessionSnapshot {
-		return {
-			id: entry.id,
-			source: "history",
-			state: "offline",
-			compaction: null,
-			model: entry.model,
-			thinkingLevel: entry.thinkingLevel,
-			contextUsage: null,
-			title: entry.title,
-			cwd: entry.cwd,
-			sessionFile: entry.sessionFile,
-			live: false,
-			owner: null,
-			seq: this.currentSeq(entry.id),
-			...snapshotEntryFields(entries, options.tail),
-			streaming: null,
-			models: [],
-		};
-	}
-
-	/** Offline snapshot built synchronously from a closing record. */
-	private offlineSnapshotSync(id: string, record: SessionRecord | null): SessionSnapshot {
-		const nowIso = new Date(this.now()).toISOString();
-		if (!record) {
-			return {
-				id,
-				source: "history",
-				state: "offline",
-				compaction: null,
-				model: null,
-				thinkingLevel: null,
-				contextUsage: null,
-				title: "session",
-				cwd: "",
-				sessionFile: null,
-				live: false,
-				owner: null,
-				seq: this.currentSeq(id),
-				...snapshotEntryFields([]),
-				streaming: null,
-				models: [],
-			};
-		}
-		return {
-			id,
-			source: "history",
-			state: "offline",
-			compaction: null,
-			model: record.model,
-			thinkingLevel: record.thinkingLevel,
-			contextUsage: null,
-			title: this.displayTitle(record),
-			cwd: record.cwd,
-			sessionFile: record.sessionFile,
-			live: false,
-			owner: null,
-			seq: this.currentSeq(id),
-			...snapshotEntryFields(record.entries),
-			streaming: null,
-			models: [],
-		};
-	}
-
-	/** Builds an offline summary synchronously from a closed record or cached history. */
-	private offlineSummarySync(id: string, record: SessionRecord | null): SessionSummary | null {
-		const idx = this.history.peek(id) ?? (record?.sessionFile ? this.history.peekByFile(record.sessionFile) : null);
-		if (idx) {
-			const summary = this.historySummary(idx);
-			if (record?.error) summary.error = record.error;
-			return summary;
-		}
-		if (!record) return null;
-		const base = this.recordSummary(record);
-		return {
-			...base,
-			source: "history",
-			live: false,
-			state: "offline",
-			compaction: null,
-			owner: null,
-			contextUsage: null,
-			error: record.error ?? null,
-		};
-	}
-
-	private refreshHistorySummaryAsync(id: string): void {
-		void (async () => {
-			try {
-				const idx = await this.history.getById(id);
-				if (!idx) return;
-				if (this.live.has(id) || this.daemon.has(id)) return;
-				this.emitSessionUpdate(id, this.historySummary(idx));
-			} catch (error) {
-				this.log.debug("history summary refresh failed", formatError(error));
-			}
-		})();
 	}
 
 	// -----------------------------------------------------------------------
@@ -683,14 +534,11 @@ export class SessionRegistry {
 	handleHello(conn: ExtensionConnection, hello: ExtensionHello): void {
 		const id = hello.session.sessionId;
 		const nowIso = new Date(this.now()).toISOString();
-		if (hello.handoff && hello.handoff.previousSessionId && hello.handoff.previousSessionId !== id) {
-			this.handleHandoff(hello.handoff.previousSessionId, id, hello.handoff.reason);
-		}
-		// A terminal pi reconnected for a session the daemon was running (e.g. it
-		// reconnected while an auto-resume was spawning): the human process wins,
-		// the daemon child is stopped so the id is never live + daemon at once.
-		const daemonRecord = this.daemon.get(id);
-		if (daemonRecord) this.stopDaemonForLiveSession(daemonRecord);
+		const previousId =
+			hello.handoff && hello.handoff.previousSessionId && hello.handoff.previousSessionId !== id
+				? hello.handoff.previousSessionId
+				: null;
+		if (previousId) this.handleHandoff(previousId, id, hello.handoff?.reason ?? "new");
 		const existing = this.live.get(id);
 		if (existing && existing.conn && existing.conn !== conn) {
 			try {
@@ -701,7 +549,6 @@ export class SessionRegistry {
 		}
 		const hist = this.history.peek(id) ?? (hello.session.sessionFile ? this.history.peekByFile(hello.session.sessionFile) : null);
 		const record: SessionRecord = {
-			kind: "extension",
 			id,
 			cwd: hello.session.cwd,
 			sessionFile: hello.session.sessionFile,
@@ -720,8 +567,6 @@ export class SessionRegistry {
 			updatedAt: nowIso,
 			models: existing?.models ?? [],
 			streaming: null,
-			error: null,
-			inFlight: 0,
 			conn,
 			syntheticSeq: existing?.syntheticSeq ?? 0,
 		};
@@ -730,6 +575,8 @@ export class SessionRegistry {
 		this.emitSessionUpdate(id, this.recordSummary(record));
 		void this.fetchModelsForExtension(record);
 		if (!hist) void this.hydrateFromHistory(record);
+		if (previousId) this.resolveHandoffs(previousId, id);
+		this.settleStarting(hello, id);
 	}
 
 	private async hydrateFromHistory(record: SessionRecord): Promise<void> {
@@ -758,31 +605,8 @@ export class SessionRegistry {
 		}
 	}
 
-	/**
-	 * Stops a daemon-owned rpc child because the same session just became `live`
-	 * in a terminal pi: `expected` exit, record dropped, child process stopped.
-	 */
-	private stopDaemonForLiveSession(record: SessionRecord): void {
-		const rpc = record.rpc;
-		this.log.warn(
-			"session is live in a terminal pi; stopping the daemon-owned child",
-			`${record.id}${rpc?.pid ? ` (pid ${rpc.pid})` : ""}`,
-		);
-		if (!rpc) {
-			if (this.daemon.get(record.id) === record) this.daemon.delete(record.id);
-			return;
-		}
-		// Detach + drop the record first (handleDaemonExit) so the child's own exit
-		// event cannot re-enter this cleanup, then stop it.
-		this.handleDaemonExit(rpc, { code: null, signal: null, expected: true });
-		void rpc.stop().catch((error) => {
-			this.log.debug("daemon rpc stop failed after live hello", formatError(error));
-		});
-	}
-
 	private handleHandoff(previousId: string, newId: string, reason: string): void {
 		const prev = this.live.get(previousId);
-		let offline: SessionSummary | null = null;
 		if (prev) {
 			this.live.delete(previousId);
 			const prevConn = prev.conn;
@@ -792,16 +616,11 @@ export class SessionRegistry {
 			} catch {
 				// ignore
 			}
-			offline = this.offlineSummarySync(previousId, prev);
-		} else {
-			offline = this.offlineSummarySync(previousId, null);
 		}
 		this.log.info("session handoff", `${previousId} → ${newId} (${reason})`);
-		if (offline) this.emitSessionUpdate(previousId, offline);
 		this.broadcast(previousId, "handoff", { previousSessionId: previousId, sessionId: newId, reason });
 		this.closeSubscribers(previousId);
 		this.dropResumeBuffer(previousId);
-		if (!offline) this.refreshHistorySummaryAsync(previousId);
 	}
 
 	handleSnapshot(conn: ExtensionConnection, snapshot: ExtensionSnapshot): void {
@@ -840,10 +659,9 @@ export class SessionRegistry {
 		this.live.delete(id);
 		record.conn = undefined;
 		this.log.info("extension session disconnected", id);
-		const offline = this.offlineSummarySync(id, record);
-		this.emitSessionUpdate(id, offline);
+		// Subscribers stay attached (a pi that reloads reconnects with the same
+		// session id); the ring is dropped so the next bootstrap is a snapshot.
 		this.dropResumeBuffer(id);
-		this.refreshHistorySummaryAsync(id);
 	}
 
 	private processWireEvent(record: SessionRecord, raw: Record<string, unknown>): void {
@@ -853,7 +671,6 @@ export class SessionRegistry {
 		if (normalized.type === "state" || normalized.type === "message_end") {
 			this.emitSessionUpdate(record.id, this.recordSummary(record));
 		}
-		if (record.kind === "daemon") this.touchIdle(record);
 	}
 
 	/** Validates/normalizes one wire event and updates the record's cached state. */
@@ -981,299 +798,19 @@ export class SessionRegistry {
 	}
 
 	// -----------------------------------------------------------------------
-	// Daemon-owned rpc sessions
+	// Closing a live session
 	// -----------------------------------------------------------------------
 
-	private defaultCwd(): string {
-		return this.options.defaultCwd ?? homeDirectory(this.env);
-	}
-
-	private attachDaemon(rpc: DaemonSessionLike): SessionRecord {
-		const nowIso = new Date(this.now()).toISOString();
-		const record: SessionRecord = {
-			kind: "daemon",
-			id: rpc.id || "pending",
-			cwd: rpc.cwd,
-			sessionFile: rpc.sessionFile,
-			pid: rpc.pid,
-			titleName: rpc.sessionName,
-			titlePreview: null,
-			state: rpc.state,
-			compaction: rpc.compaction ?? null,
-			model: rpc.model,
-			thinkingLevel: rpc.thinkingLevel,
-			contextUsage: rpc.contextUsage,
-			entries: rpc.branchEntries.slice(),
-			leafId: rpc.leafId,
-			messageCount: rpc.messageCount,
-			createdAt: rpc.createdAt || nowIso,
-			updatedAt: rpc.updatedAt || nowIso,
-			models: rpc.models.slice(),
-			streaming: null,
-			error: null,
-			inFlight: 0,
-			rpc,
-			syntheticSeq: 0,
-		};
-		record.titlePreview = firstUserPreview(record.entries);
-		record.messageCount = record.entries.length > 0 ? countMessages(record.entries) : rpc.messageCount;
-		rpc.onEvent = (event) => this.handleDaemonEvent(rpc, event);
-		rpc.onEntries = (entries, leafId, reason) => this.handleDaemonEntries(rpc, entries, leafId, reason);
-		rpc.onSessionIdChange = (oldId, newId) => this.rekeyDaemon(rpc, oldId, newId);
-		rpc.onExit = (info) => this.handleDaemonExit(rpc, info);
-		this.daemonByRpc.set(rpc, record);
-		return record;
-	}
-
-	private detachDaemonHooks(rpc: DaemonSessionLike): void {
-		rpc.onEvent = null;
-		rpc.onEntries = null;
-		rpc.onSessionIdChange = null;
-		rpc.onExit = null;
-		this.daemonByRpc.delete(rpc);
-	}
-
-	private syncDaemon(record: SessionRecord): void {
-		const rpc = record.rpc;
-		if (!rpc) return;
-		record.cwd = rpc.cwd;
-		record.sessionFile = rpc.sessionFile;
-		record.pid = rpc.pid;
-		if (rpc.createdAt) record.createdAt = rpc.createdAt;
-		if (rpc.updatedAt) record.updatedAt = rpc.updatedAt;
-		record.titleName = rpc.sessionName;
-		record.state = rpc.state;
-		record.compaction = rpc.compaction ?? null;
-		record.model = rpc.model;
-		record.thinkingLevel = rpc.thinkingLevel;
-		record.contextUsage = rpc.contextUsage;
-		record.models = rpc.models.slice();
-		record.messageCount = record.entries.length > 0 ? countMessages(record.entries) : rpc.messageCount;
-	}
-
-	private handleDaemonEvent(rpc: DaemonSessionLike, event: WireEvent): void {
-		const record = this.daemonByRpc.get(rpc);
-		if (!record) return;
-		this.processWireEvent(record, event);
-	}
-
-	private handleDaemonEntries(rpc: DaemonSessionLike, entries: unknown[], leafId: string | null, reason: EntriesReason): void {
-		const record = this.daemonByRpc.get(rpc);
-		if (!record) return;
-		record.entries = entries.slice();
-		record.leafId = leafId;
-		record.messageCount = countMessages(record.entries);
-		record.titlePreview = firstUserPreview(record.entries);
-		record.updatedAt = new Date(this.now()).toISOString();
-		if (reason === "snapshot") {
-			this.emitSnapshotUpdate(record.id, this.recordSnapshot(record));
-			this.emitSessionUpdate(record.id, this.recordSummary(record));
-		} else if (reason === "init") {
-			// Initial entries are part of the first snapshot fetched by clients.
-		}
-		this.touchIdle(record);
-	}
-
-	private rekeyDaemon(rpc: DaemonSessionLike, oldId: string, newId: string): void {
-		const record = this.daemonByRpc.get(rpc);
-		if (!record) return;
-		const oldOffline = this.offlineSummarySync(oldId, record);
-		if (this.daemon.get(oldId) === record) this.daemon.delete(oldId);
-		const nowIso = new Date(this.now()).toISOString();
-		record.id = newId;
-		record.entries = [];
-		record.leafId = null;
-		record.messageCount = 0;
-		record.titlePreview = null;
-		record.streaming = null;
-		record.syntheticSeq = 0;
-		record.createdAt = nowIso;
-		record.updatedAt = nowIso;
-		// Mirror metadata from the rpc child without pulling its stale entries back in
-		// (a fresh `get_entries` snapshot follows via onEntries).
-		record.cwd = rpc.cwd;
-		record.sessionFile = rpc.sessionFile;
-		record.pid = rpc.pid;
-		record.titleName = rpc.sessionName;
-		record.state = rpc.state;
-		record.compaction = rpc.compaction ?? null;
-		record.model = rpc.model;
-		record.thinkingLevel = rpc.thinkingLevel;
-		record.contextUsage = rpc.contextUsage;
-		record.models = rpc.models.slice();
-		record.messageCount = 0;
-		this.daemon.set(newId, record);
-		this.log.info("daemon session replaced", `${oldId} → ${newId}`);
-		this.emitSessionUpdate(oldId, oldOffline);
-		this.closeSubscribers(oldId);
-		this.dropResumeBuffer(oldId);
-		// A new session id is a new history candidate; the old one keeps its file.
-		if (!oldOffline) this.refreshHistorySummaryAsync(oldId);
-		this.emitSessionUpdate(newId, this.recordSummary(record));
-		this.touchIdle(record);
-	}
-
-	private handleDaemonExit(rpc: DaemonSessionLike, info: RpcExitInfo): void {
-		const record = this.daemonByRpc.get(rpc);
-		if (!record) return;
-		this.clearIdleTimer(record);
-		this.idleStopping.delete(record);
-		this.detachDaemonHooks(rpc);
-		const id = record.id;
-		if (this.daemon.get(id) === record) this.daemon.delete(id);
-		// Capture final state from the rpc before building the offline summary.
-		if (rpc.sessionFile) record.sessionFile = rpc.sessionFile;
-		if (rpc.pid !== null) record.pid = rpc.pid;
-		record.error = info.error ?? (info.expected ? null : `pi rpc exited (code ${info.code ?? "null"})`);
-		this.log.info("daemon session exited", `${id} (code ${info.code ?? "null"}, signal ${info.signal ?? "none"}${info.expected ? ", expected" : ""})`);
-		const offline = this.offlineSummarySync(id, record);
-		this.emitSessionUpdate(id, offline);
-		// Tell attached subscribers about the offline snapshot before closing.
-		if (this.subscriberCount(id) > 0) this.emitSnapshotUpdate(id, this.offlineSnapshotSync(id, record));
-		this.closeSubscribers(id);
-		this.dropResumeBuffer(id);
-		this.refreshHistorySummaryAsync(id);
-	}
-
-	private async spawnDaemon(options: { cwd: string; sessionFile: string | null }): Promise<{ id: string }> {
-		const rpcFactory = this.createRpc;
-		const rpc = rpcFactory({
-			cwd: options.cwd,
-			sessionFile: options.sessionFile,
-			piBin: this.piBin,
-			env: this.env,
-			log: this.log,
-			now: this.now,
-		});
-		const record = this.attachDaemon(rpc);
-		try {
-			await rpc.start();
-		} catch (error) {
-			this.detachDaemonHooks(rpc);
-			try {
-				await rpc.stop();
-			} catch {
-				// ignore
-			}
-			throw new RegistryError("spawn_failed", formatError(error));
-		}
-		if (!rpc.id) {
-			this.detachDaemonHooks(rpc);
-			try {
-				await rpc.stop();
-			} catch {
-				// ignore
-			}
-			throw new RegistryError("spawn_failed", "pi did not report a session id");
-		}
-		// The session may have become live while the rpc child was starting (a
-		// terminal pi resumed it, or its extension reconnected): registering the
-		// child now would put the same id in `live` and `daemon` at once, leaving a
-		// second pi on the session file that the user can never stop from the web UI.
-		const liveRecord = this.live.get(rpc.id);
-		const foreign = liveRecord ? null : this.findForeignLive(rpc.id, [rpc.pid]);
-		if (liveRecord || foreign) {
-			const conflictPid = liveRecord?.pid ?? foreign?.pid ?? null;
-			this.log.warn(
-				"session became live elsewhere while spawning; stopping the rpc child",
-				`${rpc.id} (${liveRecord ? `live pid ${conflictPid ?? "?"}` : `pid ${conflictPid} via ${foreign?.source}`})`,
-			);
-			this.detachDaemonHooks(rpc);
-			try {
-				await rpc.stop();
-			} catch (error) {
-				this.log.debug("failed to stop conflicting rpc child", formatError(error));
-			}
-			throw new RegistryError("already_live", conflictPid !== null ? `live in pi process ${conflictPid}` : undefined, conflictPid ?? undefined);
-		}
-		const previous = this.daemon.get(rpc.id);
-		if (previous && previous !== record && previous.rpc) {
-			// Same session id already owned: stop the old child first.
-			this.log.warn("replacing existing daemon session", rpc.id);
-			this.handleDaemonExit(previous.rpc, { code: null, signal: null, expected: true });
-		}
-		record.id = rpc.id;
-		this.syncDaemon(record);
-		this.daemon.set(record.id, record);
-		// Subscribers attached to the pre-spawn id (e.g. SSE on a history session that
-		// was auto-resumed) get the live snapshot + summary immediately.
-		this.emitSnapshotUpdate(record.id, this.recordSnapshot(record));
-		this.emitSessionUpdate(record.id, this.recordSummary(record));
-		this.touchIdle(record);
-		return { id: record.id };
-	}
-
-	async newSession(cwdInput?: string | null): Promise<{ id: string }> {
-		let cwd: string;
-		if (typeof cwdInput === "string" && cwdInput.length > 0) {
-			cwd = cwdInput;
-			try {
-				const st = await stat(cwd);
-				if (!st.isDirectory()) throw new RegistryError("invalid_cwd", `not a directory: ${cwd}`);
-			} catch (error) {
-				if (error instanceof RegistryError) throw error;
-				throw new RegistryError("invalid_cwd", `cwd does not exist: ${cwd}`);
-			}
-		} else {
-			cwd = this.defaultCwd();
-		}
-		return this.spawnDaemon({ cwd, sessionFile: null });
-	}
-
-	async resumeSession(id: string): Promise<{ id: string }> {
-		if (this.live.has(id) || this.daemon.has(id)) throw new RegistryError("already_live");
-		// Live in a terminal pi (its extension may be between reconnects): never spawn a
-		// second `pi --mode rpc --session <file>` on the same session.
-		const foreign = this.findForeignLive(id);
-		if (foreign) {
-			this.log.info("refusing to resume a session live in another pi process", `${id} (pid ${foreign.pid}, ${foreign.source})`);
-			throw new RegistryError("already_live", `live in pi process ${foreign.pid}`, foreign.pid);
-		}
-		const idx = await this.history.getById(id);
-		if (!idx) throw new RegistryError("not_found");
-		try {
-			const st = await stat(idx.sessionFile);
-			if (!st.isFile()) throw new RegistryError("not_found");
-		} catch (error) {
-			if (error instanceof RegistryError) throw error;
-			throw new RegistryError("not_found");
-		}
-		let cwd = idx.cwd || this.defaultCwd();
-		try {
-			const st = await stat(cwd);
-			if (!st.isDirectory()) cwd = this.defaultCwd();
-		} catch {
-			cwd = this.defaultCwd();
-		}
-		return this.spawnDaemon({ cwd, sessionFile: idx.sessionFile });
-	}
-
 	/**
-	 * `POST /api/sessions/:id/stop` — closes a session on either side:
-	 *
-	 * - `live`: asks the terminal pi to quit (`quit` internal command →
-	 *   `ctx.shutdown()`) and waits for its extension connection to close.
-	 * - `daemon`: stops the rpc child gracefully (stdin EOF → SIGTERM → SIGKILL).
+	 * Closes a live session by asking its terminal pi to quit (`quit` internal
+	 * command → `ctx.shutdown()`). The record is removed by `handleExtensionClose`
+	 * when the socket actually closes; a pi that does not disconnect within
+	 * `liveQuitTimeoutMs` is reported as `quit_failed`.
 	 */
-	async stopSession(id: string): Promise<{ closed: "live" | "daemon" }> {
+	async stopSession(id: string): Promise<{ closed: "live" }> {
 		const live = this.live.get(id);
-		if (live) return this.closeLiveSession(live);
-		const record = this.daemon.get(id);
-		if (!record) {
-			const idx = await this.history.getById(id);
-			if (idx) throw new RegistryError("not_daemon_owned");
-			throw new RegistryError("not_found");
-		}
-		const rpc = record.rpc;
-		if (!rpc) throw new RegistryError("not_daemon_owned");
-		this.clearIdleTimer(record);
-		this.idleStopping.add(record);
-		await rpc.stop();
-		this.idleStopping.delete(record);
-		if (this.daemonByRpc.get(rpc) !== undefined) {
-			this.handleDaemonExit(rpc, { code: null, signal: null, expected: true });
-		}
-		return { closed: "daemon" };
+		if (!live) throw new RegistryError("not_found");
+		return this.closeLiveSession(live);
 	}
 
 	/**
@@ -1326,148 +863,502 @@ export class SessionRegistry {
 	}
 
 	// -----------------------------------------------------------------------
-	// Auto-resume (history → daemon) / prewarm
+	// CLI launcher (tmux) + import (CLI Live only)
 	// -----------------------------------------------------------------------
 
-	/** Single-flight resume: concurrent callers share one spawn. */
-	private resumeOnce(id: string): Promise<{ id: string }> {
-		const existing = this.resumeInFlight.get(id);
-		if (existing) return existing;
-		if (this.live.has(id) || this.daemon.has(id)) return Promise.resolve({ id });
-		let promise: Promise<{ id: string }>;
-		promise = this.resumeSession(id).finally(() => {
-			if (this.resumeInFlight.get(id) === promise) this.resumeInFlight.delete(id);
-		});
-		this.resumeInFlight.set(id, promise);
-		return promise;
+	/** `POST /api/sessions/:id/close`: asks a live terminal pi to quit (`ctx.shutdown()`). */
+	async closeSession(id: string): Promise<{ closed: "live" }> {
+		return this.stopSession(id);
+	}
+
+	/** `POST /api/cli { cwd }`: starts a new pi CLI/TUI window in `cwd` inside tmux session `pi-web`. */
+	async startCli(fields: { cwd?: unknown } = {}): Promise<SessionSummary> {
+		const cwd = this.resolveLaunchCwd(typeof fields.cwd === "string" ? fields.cwd : "");
+		const id = await this.launchCliWindow({ cwd, sessionFile: null, expectedId: null, title: null });
+		const summary = await this.getSummary(id);
+		if (!summary) throw new RegistryError("launch_failed", "the launched pi connected but is already gone");
+		return summary;
 	}
 
 	/**
-	 * Waits (bounded by resumeTimeoutMs) for a history session to become
-	 * daemon-owned. Shared single-flight spawn; never throws for spawn failures.
-	 * `pending: true` means the spawn outlived the wait but is still running in
-	 * the background (the caller must not treat it as a failure).
+	 * `POST /api/sessions/import { id }`: resumes an on-disk session file in a new
+	 * tmux CLI window (`pi --session <file>`). A session already connected to this
+	 * daemon is returned as-is (`already: true`); a session held by another pi
+	 * process is refused with `already_live` (+ its pid). A second import arriving
+	 * while the first one is still launching (concurrent double-click) coalesces
+	 * onto that launch: exactly one pi is spawned and the later caller gets
+	 * `already: true` with the same session.
 	 */
-	private async ensureDaemon(id: string): Promise<{ ok: true; id: string; pending?: boolean } | { ok: false; result: CommandResult }> {
-		if (this.daemon.has(id)) return { ok: true, id };
-		if (this.live.has(id)) return { ok: true, id };
-		// Live in a terminal pi whose extension is momentarily disconnected: do not
-		// spawn a second pi on the same session file.
+	async importSession(fields: { id?: unknown } = {}): Promise<LaunchSessionResult> {
+		const id = typeof fields.id === "string" ? fields.id.trim() : "";
+		if (!isSafeSessionId(id)) throw new RegistryError("not_found", "unknown session id");
+		const live = this.live.get(id);
+		if (live) return { already: true, session: this.recordSummary(live) };
 		const foreign = this.findForeignLive(id);
 		if (foreign) {
-			this.log.info("not auto-resuming a session live in another pi process", `${id} (pid ${foreign.pid}, ${foreign.source})`);
-			return { ok: false, result: liveElsewhereResult(foreign.pid) };
+			throw new RegistryError("already_live", `session ${id} is already live in pi pid ${foreign.pid}`, { pid: foreign.pid });
 		}
-		let timer: ReturnType<typeof setTimeout> | null = null;
-		try {
-			const timeout = new Promise<never>((_, reject) => {
-				timer = setTimeout(() => reject(new ResumeTimeoutError()), this.resumeTimeoutMs);
-				timer.unref?.();
-			});
-			const resumed = await Promise.race([this.resumeOnce(id), timeout]);
-			if (this.daemon.has(resumed.id)) return { ok: true, id: resumed.id };
-			if (this.live.has(resumed.id)) return { ok: true, id: resumed.id };
-			return { ok: false, result: { ok: false, error: "spawn_failed" } };
-		} catch (error) {
-			// The spawn itself is still running (`resumeOnce` is single-flight): report
-			// the session as accepted-but-pending instead of a failure the user would
-			// retry (which would deliver the message twice).
-			if (error instanceof ResumeTimeoutError) return { ok: true, id, pending: true };
-			if (error instanceof RegistryError) {
-				if (error.code === "not_found") throw error;
-				if (error.code === "already_live") {
-					if (this.daemon.has(id)) return { ok: true, id };
-					if (this.live.has(id)) return { ok: true, id };
-					const raced = this.findForeignLive(id);
-					if (raced) return { ok: false, result: liveElsewhereResult(raced.pid) };
-					return { ok: false, result: { ok: false, error: "spawn_failed" } };
-				}
-				return { ok: false, result: { ok: false, error: "spawn_failed" } };
+		const entry = await this.history.getById(id);
+		if (!entry) throw new RegistryError("not_found", `no session file for ${id}`);
+		const sessionFile = this.checkSessionFile(entry.sessionFile);
+		// Re-check after the async history lookup: another request may have made
+		// this session live (or started launching it) while we awaited the index.
+		const liveNow = this.live.get(id);
+		if (liveNow) return { already: true, session: this.recordSummary(liveNow) };
+		const inflight = this.findStartingForTarget({ id, sessionFile });
+		if (inflight?.done) {
+			const sessionId = await inflight.done;
+			const summary = await this.getSummary(sessionId);
+			if (!summary) throw new RegistryError("launch_failed", "the imported pi connected but is already gone");
+			return { already: true, session: summary };
+		}
+		const cwd = this.resolveImportCwd(entry.cwd);
+		const sessionId = await this.launchCliWindow({ cwd, sessionFile, expectedId: id, title: entry.title });
+		const summary = await this.getSummary(sessionId);
+		if (!summary) throw new RegistryError("launch_failed", "the imported pi connected but is already gone");
+		return { already: false, session: summary };
+	}
+
+	/**
+	 * `POST /api/sessions/:id/resume-into { target }`: switches the live CLI
+	 * `target` to session `id` through the `switch_session` extension command
+	 * (`ctx.switchSession(file)` in the terminal pi). The switch ends in a
+	 * `hello.handoff` that moves the live record to the new session id.
+	 * Exactly one handoff waiter is registered per target: a second call for the
+	 * same target while a switch is in flight joins that switch instead of
+	 * registering another waiter (a call asking for a different session is
+	 * refused with `switch_failed`).
+	 * The same holds for the session id: while another live target is switching to
+	 * `id`, the call waits for that switch and then takes the normal path — by
+	 * then `id` is live, so the caller gets `already_live` (exactly like a request
+	 * that arrived after the switch finished). One session file is never opened by
+	 * two pi processes.
+	 */
+	async resumeInto(fields: { id?: unknown; target?: unknown } = {}): Promise<LaunchSessionResult> {
+		const id = typeof fields.id === "string" ? fields.id.trim() : "";
+		const target = typeof fields.target === "string" ? fields.target.trim() : "";
+		if (!isSafeSessionId(id)) throw new RegistryError("not_found", "unknown session id");
+		// Another live target is already switching to this session file: wait for it
+		// to settle before looking at our own target, so only one `switch_session`
+		// is ever sent for `id` (a same-target duplicate skips the wait and joins
+		// through `resumeInflight` below).
+		const switching = this.resumeByIdInflight.get(id);
+		if (switching && switching.target !== target) {
+			// A failed switch leaves the id free: fall through and try our own.
+			await switching.promise.then(
+				() => undefined,
+				() => undefined,
+			);
+		}
+		const targetRecord = target.length > 0 ? this.live.get(target) : undefined;
+		if (!targetRecord) throw new RegistryError("not_live", `session ${target || "(none)"} is not live`);
+		if (!targetRecord.conn || targetRecord.conn.closed) throw new RegistryError("not_live", `session ${target} is not connected`);
+		if (target === id) return { already: true, session: this.recordSummary(targetRecord) };
+		const otherLive = this.live.get(id);
+		if (otherLive) {
+			const pid = otherLive.pid ?? null;
+			throw new RegistryError("already_live", `session ${id} is already live${pid ? ` in pi pid ${pid}` : ""}`, pid ? { pid } : {});
+		}
+		const foreign = this.findForeignLive(id);
+		if (foreign) {
+			throw new RegistryError("already_live", `session ${id} is already live in pi pid ${foreign.pid}`, { pid: foreign.pid });
+		}
+		const entry = await this.history.getById(id);
+		if (!entry) throw new RegistryError("not_found", `no session file for ${id}`);
+		const file = this.checkSessionFile(entry.sessionFile);
+
+		const inflight = this.resumeInflight.get(target);
+		if (inflight) {
+			if (inflight.id !== id) {
+				throw new RegistryError("switch_failed", `session ${target} is already switching to ${inflight.id}`);
 			}
-			this.log.warn("auto-resume failed", `${id}: ${formatError(error)}`);
-			return { ok: false, result: { ok: false, error: "spawn_failed" } };
+			return { already: true, session: await inflight.promise };
+		}
+		const promise = this.switchInto(target, targetRecord, file);
+		this.resumeInflight.set(target, { id, promise });
+		this.resumeByIdInflight.set(id, { target, promise });
+		try {
+			return { already: false, session: await promise };
 		} finally {
-			if (timer) clearTimeout(timer);
+			if (this.resumeInflight.get(target)?.promise === promise) this.resumeInflight.delete(target);
+			if (this.resumeByIdInflight.get(id)?.promise === promise) this.resumeByIdInflight.delete(id);
 		}
 	}
 
 	/**
-	 * `POST /api/sessions/:id/prewarm`: starts the auto-resume in the background
-	 * (single-flight, idempotent) and returns immediately. `null` = unknown session.
-	 * A session already live — including one live in a terminal pi whose extension is
-	 * between reconnects — answers `"live"` and never spawns.
+	 * The `switch_session` command + handoff wait for one live target. Callers go
+	 * through `resumeInto`, which guarantees this runs once per target at a time.
 	 */
-	async prewarm(id: string): Promise<"starting" | "live" | null> {
-		if (this.live.has(id) || this.daemon.has(id)) return "live";
-		const idx = await this.history.getById(id);
-		if (!idx) return null;
-		const foreign = this.findForeignLive(id);
-		if (foreign) {
-			this.log.info("prewarm skipped: session live in another pi process", `${id} (pid ${foreign.pid}, ${foreign.source})`);
-			return "live";
+	private async switchInto(target: string, targetRecord: SessionRecord, file: string): Promise<SessionSummary> {
+		// Start waiting BEFORE sending: a fast switch must not be missed.
+		const handoff = this.waitForHandoff(target, this.switchTimeoutMs);
+		let result: CommandResult;
+		try {
+			result = await this.extensionCommand(targetRecord, "switch_session", { file });
+		} catch (error) {
+			handoff.cancel();
+			throw error;
 		}
-		if (!this.resumeInFlight.has(id)) {
-			void this.resumeOnce(id).catch((error) => {
-				this.log.warn("prewarm resume failed", `${id}: ${formatError(error)}`);
-			});
+		if (!result.ok) {
+			handoff.cancel();
+			const message = commandResultMessage(result);
+			if (result.error === "not_live" || result.error === "not_connected") {
+				throw new RegistryError("not_live", `session ${target} is not connected`);
+			}
+			if (result.error === "not_found") {
+				throw new RegistryError("not_found", message ?? `session file is not available in the terminal pi: ${file}`);
+			}
+			throw new RegistryError("switch_failed", message ?? `switch failed: ${result.error ?? "error"}`);
 		}
-		return "starting";
+		const newId = await handoff.promise;
+		if (!newId) {
+			throw new RegistryError("switch_failed", `the pi process did not switch sessions within ${this.switchTimeoutMs}ms`);
+		}
+		const summary = await this.getSummary(newId);
+		if (!summary) throw new RegistryError("switch_failed", "the switched session is already gone");
+		return summary;
+	}
+
+	/** `GET /api/sessions/importable?q=&limit=`: on-disk session metadata, `updatedAt` desc. */
+	async listImportable(options: { q?: string | null; limit?: string | number | null } = {}): Promise<ImportableSession[]> {
+		const all = await this.history.list();
+		const q = typeof options.q === "string" ? options.q.trim().toLowerCase() : "";
+		const limit = parseImportableLimit(options.limit);
+		const filtered = q.length === 0 ? all.slice() : all.filter((entry) => importableMatches(entry, q));
+		filtered.sort(compareImportable);
+		const out: ImportableSession[] = [];
+		for (const entry of filtered) {
+			if (out.length >= limit) break;
+			out.push(this.importableRow(entry));
+		}
+		return out;
+	}
+
+	private importableRow(entry: SessionIndexEntry): ImportableSession {
+		const live = this.live.get(entry.id);
+		const row: ImportableSession = {
+			id: entry.id,
+			sessionFile: entry.sessionFile,
+			cwd: entry.cwd,
+			title: entry.title,
+			messageCount: entry.messageCount,
+			createdAt: entry.createdAt,
+			updatedAt: entry.updatedAt,
+			size: entry.size,
+			live: live !== undefined,
+		};
+		if (live) {
+			if (typeof live.pid === "number") row.pid = live.pid;
+		} else {
+			const foreign = this.findForeignLive(entry.id);
+			if (foreign) row.foreign = { pid: foreign.pid };
+		}
+		return row;
+	}
+
+	/** cwd policy for `POST /api/cli` (structured `invalid_cwd` / `cwd_not_allowed`). */
+	private resolveLaunchCwd(raw: unknown): string {
+		const check = checkCliCwd(raw, { roots: this.cwdRoots, env: this.env });
+		if (!check.ok) throw new RegistryError(check.code, check.message);
+		return check.cwd;
+	}
+
+	/**
+	 * Implicit cwd of an import: the session header's cwd when it exists and is
+	 * allowed, `$HOME` when it is empty/gone, and `cwd_not_allowed` when it exists
+	 * outside the allowed roots (never a silent fallback for a policy refusal).
+	 */
+	private resolveImportCwd(recordedCwd: string): string {
+		const home = homeDirectory(this.env);
+		const candidate = typeof recordedCwd === "string" ? recordedCwd.trim() : "";
+		if (candidate.length === 0) return this.resolveLaunchCwd(home);
+		const check = checkCliCwd(candidate, { roots: this.cwdRoots, env: this.env });
+		if (check.ok) return check.cwd;
+		if (check.code === "cwd_not_allowed") throw new RegistryError("cwd_not_allowed", check.message);
+		return this.resolveLaunchCwd(home);
+	}
+
+	/** The session file must be a readable file inside the sessions root (realpath). */
+	private checkSessionFile(file: string): string {
+		let real: string;
+		try {
+			if (!statSync(file).isFile()) throw new Error("not a file");
+			real = realpathSync(file);
+		} catch {
+			throw new RegistryError("not_found", `session file is not readable: ${file}`);
+		}
+		const root = realPathOrResolved(this.history.sessionRoot);
+		if (!isPathInside(root, real)) throw new RegistryError("not_found", `session file is outside the sessions root: ${file}`);
+		return real;
+	}
+
+	/**
+	 * Launches one tmux CLI window and waits for its extension `hello`: first the
+	 * window has to survive `windowAliveTimeoutMs` (`window_died`), then the hello
+	 * has to arrive within `launchTimeoutMs` (`launch_timeout`, window killed).
+	 * The `starting` placeholder lives for the whole wait, and its `done` promise
+	 * lets a duplicate import join this launch instead of spawning a second pi.
+	 */
+	private launchCliWindow(plan: {
+		cwd: string;
+		sessionFile: string | null;
+		expectedId: string | null;
+		title: string | null;
+	}): Promise<string> {
+		const launchToken = randomBytes(12).toString("hex");
+		const label = `cli-${launchToken.slice(0, 8)}`;
+		const starting: StartingLaunch = {
+			launchToken,
+			label,
+			cwd: plan.cwd,
+			startedAt: new Date(this.now()).toISOString(),
+			target: null,
+			sessionFile: plan.sessionFile,
+			expectedId: plan.expectedId,
+			title: plan.title,
+			helloId: null,
+			settle: null,
+			done: null,
+		};
+		this.starting.set(launchToken, starting);
+		const done = this.runLaunchWindow(starting, label);
+		starting.done = done;
+		return done;
+	}
+
+	private async runLaunchWindow(starting: StartingLaunch, label: string): Promise<string> {
+		const launchToken = starting.launchToken;
+		try {
+			let handle: CliLaunchHandle;
+			try {
+				handle = this.cliLauncher.launch({
+					label,
+					cwd: starting.cwd,
+					env: cliLaunchEnv({ socketPath: this.socketPath, launchToken }),
+					sessionFile: starting.sessionFile,
+					name: null,
+				});
+			} catch (error) {
+				if (error instanceof CliLaunchError) {
+					throw new RegistryError(
+						error.code === "tmux_unavailable" ? "tmux_unavailable" : "launch_failed",
+						error.message,
+					);
+				}
+				throw new RegistryError("launch_failed", formatError(error));
+			}
+			starting.target = handle.target;
+			const alive = await pollLaunch(handle, { launcher: this.cliLauncher, timeoutMs: this.windowAliveTimeoutMs });
+			if (!alive) {
+				throw new RegistryError("window_died", `${label}: the tmux window exited before the pi CLI connected`);
+			}
+			const outcome = await this.waitForLaunchHello(starting);
+			if (!outcome.ok) {
+				try {
+					this.cliLauncher.killWindow(handle.target);
+				} catch (error) {
+					this.log.debug("failed to kill timed-out CLI window", formatError(error));
+				}
+				throw new RegistryError(
+					"launch_timeout",
+					`the pi CLI in ${handle.target} did not connect within ${this.launchTimeoutMs}ms`,
+				);
+			}
+			return outcome.id;
+		} finally {
+			this.starting.delete(launchToken);
+		}
+	}
+
+	private waitForLaunchHello(
+		starting: StartingLaunch,
+	): Promise<{ ok: true; id: string } | { ok: false; error: "launch_timeout" }> {
+		if (starting.helloId) return Promise.resolve({ ok: true, id: starting.helloId });
+		return new Promise((resolve) => {
+			const timer = setTimeout(() => {
+				starting.settle = null;
+				resolve({ ok: false, error: "launch_timeout" });
+			}, this.launchTimeoutMs);
+			timer.unref?.();
+			starting.settle = (outcome) => {
+				clearTimeout(timer);
+				starting.settle = null;
+				resolve(outcome);
+			};
+		});
+	}
+
+	/**
+	 * Resolves the pending launch placeholder a `hello` belongs to (token first,
+	 * then session file).
+	 *
+	 * The session-file fallback matches another pi (typically an older extension
+	 * that sends no `launchToken`) opening the very file we are launching: our own
+	 * tmux window is then a duplicate, so it is killed (best effort) and the
+	 * fallback is logged. The launch still settles, because the session the caller
+	 * asked for IS live — just in that other process.
+	 */
+	private settleStarting(hello: ExtensionHello, sessionId: string): void {
+		const match = this.findStartingForHello(hello);
+		if (!match) return;
+		const starting = match.starting;
+		starting.helloId = sessionId;
+		if (match.matchedBy === "session-file") {
+			this.log.warn(
+				"launch settled by session file (no launch token)",
+				`${starting.label}: killing the duplicate window${starting.target ? ` ${starting.target}` : ""}`,
+			);
+			if (starting.target) {
+				try {
+					this.cliLauncher.killWindow(starting.target);
+				} catch (error) {
+					this.log.debug("failed to kill duplicate launch window", formatError(error));
+				}
+			}
+		} else if (starting.target) {
+			try {
+				this.cliLauncher.tagWindow(starting.target, { launchToken: starting.launchToken, sessionId });
+			} catch (error) {
+				this.log.debug("failed to tag launched window", formatError(error));
+			}
+		}
+		try {
+			starting.settle?.({ ok: true, id: sessionId });
+		} catch (error) {
+			this.log.debug("failed to settle launch wait", formatError(error));
+		}
+	}
+
+	private findStartingForHello(hello: ExtensionHello): { starting: StartingLaunch; matchedBy: "token" | "session-file" } | null {
+		const token = typeof hello.launchToken === "string" ? hello.launchToken.trim() : "";
+		if (token.length > 0) {
+			const byToken = this.starting.get(token);
+			if (byToken) return { starting: byToken, matchedBy: "token" };
+		}
+		const file = hello.session.sessionFile;
+		if (file) {
+			const wanted = resolvePath(file);
+			for (const starting of this.starting.values()) {
+				if (starting.sessionFile && resolvePath(starting.sessionFile) === wanted) {
+					return { starting, matchedBy: "session-file" };
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * An in-flight launch already importing this session (`importSession`
+	 * coalescing): matched by expected session id or by resolved session file.
+	 */
+	private findStartingForTarget(target: { id: string; sessionFile: string }): StartingLaunch | null {
+		const wantedFile = resolvePath(target.sessionFile);
+		for (const starting of this.starting.values()) {
+			if (starting.expectedId === target.id) return starting;
+			if (starting.sessionFile && resolvePath(starting.sessionFile) === wantedFile) return starting;
+		}
+		return null;
+	}
+
+	private waitForHandoff(previousId: string, timeoutMs: number): { promise: Promise<string | null>; cancel(): void } {
+		let settle: ((newId: string | null) => void) | null = null;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const resolver = (newId: string) => settle?.(newId);
+		let set = this.handoffWaiters.get(previousId);
+		if (!set) {
+			set = new Set();
+			this.handoffWaiters.set(previousId, set);
+		}
+		set.add(resolver);
+		const cleanup = () => {
+			const current = this.handoffWaiters.get(previousId);
+			if (current) {
+				current.delete(resolver);
+				if (current.size === 0) this.handoffWaiters.delete(previousId);
+			}
+			if (timer !== null) {
+				clearTimeout(timer);
+				timer = null;
+			}
+			settle = null;
+		};
+		const promise = new Promise<string | null>((resolve) => {
+			settle = (newId) => {
+				cleanup();
+				resolve(newId);
+			};
+			timer = setTimeout(() => {
+				cleanup();
+				resolve(null);
+			}, timeoutMs);
+			timer.unref?.();
+		});
+		return {
+			promise,
+			cancel: () => {
+				const pending = settle;
+				cleanup();
+				pending?.(null);
+			},
+		};
+	}
+
+	private resolveHandoffs(previousId: string, newId: string): void {
+		const waiters = this.handoffWaiters.get(previousId);
+		if (!waiters) return;
+		this.handoffWaiters.delete(previousId);
+		for (const notify of [...waiters]) {
+			try {
+				notify(newId);
+			} catch (error) {
+				this.log.debug("handoff waiter failed", formatError(error));
+			}
+		}
 	}
 
 	// -----------------------------------------------------------------------
-	// HTTP-facing queries
+	// HTTP-facing queries (live sessions only; unknown → null)
 	// -----------------------------------------------------------------------
+
+	private startingSummary(starting: StartingLaunch): SessionSummary {
+		return {
+			id: starting.expectedId ?? starting.label,
+			sessionFile: starting.sessionFile,
+			cwd: starting.cwd,
+			title: starting.title ?? (projectName(starting.cwd) || "session"),
+			project: projectName(starting.cwd) || "session",
+			createdAt: starting.startedAt,
+			updatedAt: starting.startedAt,
+			messageCount: 0,
+			source: "starting",
+			live: false,
+			state: "idle",
+			compaction: null,
+			owner: "cli",
+			model: null,
+			thinkingLevel: null,
+			contextUsage: null,
+			launchToken: starting.launchToken,
+			error: null,
+		};
+	}
 
 	async listSessions(): Promise<SessionSummary[]> {
-		const historyList = await this.history.list();
-		const result = new Map<string, SessionSummary>();
-		for (const entry of historyList) result.set(entry.id, this.historySummary(entry));
-		const liveFiles = new Set<string>();
-		for (const record of this.daemon.values()) {
-			this.syncDaemon(record);
-			result.set(record.id, this.recordSummary(record));
-			if (record.sessionFile) liveFiles.add(record.sessionFile);
-		}
-		for (const record of this.live.values()) {
-			result.set(record.id, this.recordSummary(record));
-			if (record.sessionFile) liveFiles.add(record.sessionFile);
-		}
-		if (liveFiles.size > 0) {
-			for (const [id, summary] of [...result]) {
-				if (summary.source === "history" && summary.sessionFile && liveFiles.has(summary.sessionFile)) {
-					result.delete(id);
-				}
-			}
-		}
-		return [...result.values()].sort(compareSummaries);
+		const live = [...this.live.values()].map((record) => this.recordSummary(record));
+		const starting = [...this.starting.values()].map((entry) => this.startingSummary(entry));
+		return [...live, ...starting].sort(compareSummaries);
 	}
 
 	async getSession(id: string, options: SnapshotOptions = {}): Promise<{ session: SessionSummary; snapshot: SessionSnapshot } | null> {
 		const live = this.live.get(id);
-		if (live) return { session: this.recordSummary(live), snapshot: this.recordSnapshot(live, options) };
-		const daemon = this.daemon.get(id);
-		if (daemon) {
-			this.syncDaemon(daemon);
-			return { session: this.recordSummary(daemon), snapshot: this.recordSnapshot(daemon, options) };
-		}
-		const idx = await this.history.getById(id);
-		if (!idx) return null;
-		const entries = await this.readHistoryBranch(idx);
-		return { session: this.historySummary(idx), snapshot: this.historySnapshot(idx, entries, options) };
+		if (!live) return null;
+		return { session: this.recordSummary(live), snapshot: this.recordSnapshot(live, options) };
 	}
 
 	/** Summary only (no snapshot): used by the SSE resume path. `null` = unknown session. */
 	async getSummary(id: string): Promise<SessionSummary | null> {
 		const live = this.live.get(id);
-		if (live) return this.recordSummary(live);
-		const daemon = this.daemon.get(id);
-		if (daemon) {
-			this.syncDaemon(daemon);
-			return this.recordSummary(daemon);
-		}
-		const idx = await this.history.getById(id);
-		if (!idx) return null;
-		return this.historySummary(idx);
+		return live ? this.recordSummary(live) : null;
 	}
 
 	/**
@@ -1496,39 +1387,20 @@ export class SessionRegistry {
 
 	async getSnapshotForStream(id: string, options: SnapshotOptions = {}): Promise<SessionSnapshot | null> {
 		const live = this.live.get(id);
-		if (live) return this.recordSnapshot(live, options);
-		const daemon = this.daemon.get(id);
-		if (daemon) {
-			this.syncDaemon(daemon);
-			return this.recordSnapshot(daemon, options);
-		}
-		const idx = await this.history.getById(id);
-		if (!idx) return null;
-		const entries = await this.readHistoryBranch(idx);
-		return this.historySnapshot(idx, entries, options);
-	}
-
-	private async readHistoryBranch(idx: SessionIndexEntry): Promise<unknown[]> {
-		try {
-			const detail = await this.history.readBranch(idx.sessionFile);
-			return detail.entries;
-		} catch (error) {
-			this.log.warn("failed to read session branch", `${idx.sessionFile}: ${formatError(error)}`);
-			return [];
-		}
+		if (!live) return null;
+		return this.recordSnapshot(live, options);
 	}
 
 	/**
-	 * `GET /api/sessions/:id/entries`: one page of the active branch for live,
-	 * daemon or history sessions. Read-only: does not bump `seq`, emit SSE,
-	 * wake history/auto-resume or touch idle timers. Unknown session → null;
+	 * `GET /api/sessions/:id/entries`: one page of the active branch of a live
+	 * session. Read-only: does not bump `seq` or emit SSE. Unknown session → null;
 	 * unresolvable cursor → RegistryError("cursor_stale").
 	 */
 	async entriesPage(
 		id: string,
 		options: { before?: string | null; limit?: string | number | null } = {},
 	): Promise<SessionEntriesPage | null> {
-		const entries = await this.branchEntries(id);
+		const entries = this.branchEntries(id);
 		if (!entries) return null;
 		return this.buildEntriesPageFor(id, entries, options);
 	}
@@ -1541,7 +1413,7 @@ export class SessionRegistry {
 	 * serialized size above MAX_ENTRY_FULL_BYTES → RegistryError("entry_too_large").
 	 */
 	async entryFull(id: string, entryRef: string): Promise<SessionEntryFull | null> {
-		const entries = await this.branchEntries(id);
+		const entries = this.branchEntries(id);
 		if (!entries) return null;
 		const found = findEntryByRef(entries, entryRef);
 		if (!found) throw new RegistryError("entry_not_found");
@@ -1552,21 +1424,10 @@ export class SessionRegistry {
 		return { sessionId: id, entryRef, entry: found.entry, entryBytes };
 	}
 
-	/**
-	 * Active-branch entries of the session in its current source (live extension,
-	 * daemon-owned child, or history file). `null` = unknown session. Read-only.
-	 */
-	private async branchEntries(id: string): Promise<unknown[] | null> {
+	/** Active-branch entries of a live session. `null` = unknown session. Read-only. */
+	private branchEntries(id: string): unknown[] | null {
 		const live = this.live.get(id);
-		if (live) return live.entries;
-		const daemon = this.daemon.get(id);
-		if (daemon) {
-			this.syncDaemon(daemon);
-			return daemon.entries;
-		}
-		const idx = await this.history.getById(id);
-		if (!idx) return null;
-		return this.readHistoryBranch(idx);
+		return live ? live.entries : null;
 	}
 
 	private buildEntriesPageFor(
@@ -1581,109 +1442,28 @@ export class SessionRegistry {
 
 	async modelsFor(id: string): Promise<{ models: ModelRef[] } | null> {
 		const live = this.live.get(id);
-		if (live) {
-			if (live.models.length === 0) await this.extensionCommand(live, "get_models", {});
-			return { models: [...live.models] };
-		}
-		const daemon = this.daemon.get(id);
-		if (daemon && daemon.rpc) {
-			if (daemon.rpc.models.length === 0) await this.daemonCommand(daemon, "get_models", {});
-			this.syncDaemon(daemon);
-			return { models: [...daemon.models] };
-		}
-		const idx = await this.history.getById(id);
-		if (!idx) return null;
-		return { models: [] };
+		if (!live) return null;
+		if (live.models.length === 0) await this.extensionCommand(live, "get_models", {});
+		return { models: [...live.models] };
 	}
 
 	/** `GET /api/sessions/:id/commands`: `null` = unknown session. */
 	async commandsFor(id: string): Promise<{ commands: CommandInfo[] } | null> {
 		const live = this.live.get(id);
-		if (live) {
-			const result = await this.extensionCommand(live, "get_commands", {});
-			return { commands: result.ok && isRecord(result.data) ? sanitizeCommands(result.data.commands) : [] };
-		}
-		const daemon = this.daemon.get(id);
-		if (daemon && daemon.rpc) {
-			const result = await this.daemonCommand(daemon, "get_commands", {});
-			return { commands: result.ok && isRecord(result.data) ? sanitizeCommands(result.data.commands) : [] };
-		}
-		const idx = await this.history.getById(id);
-		if (!idx) return null;
-		return { commands: [] };
+		if (!live) return null;
+		const result = await this.extensionCommand(live, "get_commands", {});
+		return { commands: result.ok && isRecord(result.data) ? sanitizeCommands(result.data.commands) : [] };
 	}
 
 	// -----------------------------------------------------------------------
 	// Commands
 	// -----------------------------------------------------------------------
 
-	/** Routes one command to a daemon-owned rpc child, guarding idle auto-stop. */
-	private async daemonCommand(record: SessionRecord, command: string, fields: Record<string, unknown>): Promise<CommandResult> {
-		const rpc = record.rpc;
-		if (!rpc) return { ok: false, error: "not_connected" };
-		record.inFlight += 1;
-		this.touchIdle(record);
-		try {
-			this.syncDaemon(record);
-			const result = await rpc.sendCommand(command, fields);
-			if (this.daemon.get(record.id) === record) this.syncDaemon(record);
-			return result;
-		} finally {
-			record.inFlight = Math.max(0, record.inFlight - 1);
-			if (this.daemon.get(record.id) === record) this.touchIdle(record);
-		}
-	}
-
 	async command(id: string, command: string, fields: Record<string, unknown>): Promise<CommandResult> {
 		if (typeof command !== "string" || command.length === 0) return { ok: false, error: "invalid_request" };
 		const live = this.live.get(id);
-		if (live) return this.extensionCommand(live, command, fields);
-		const daemon = this.daemon.get(id);
-		if (daemon && daemon.rpc) return this.daemonCommand(daemon, command, fields);
-		const idx = await this.history.getById(id);
-		if (!idx) throw new RegistryError("not_found");
-		if (command === "get_models") return { ok: true, data: { models: [] } };
-		if (command === "get_commands") return { ok: true, data: { commands: [] } };
-		if (command === "get_snapshot") return { ok: true };
-		if (AUTO_RESUME_COMMANDS.has(command)) {
-			const resumed = await this.ensureDaemon(id);
-			if (!resumed.ok) return resumed.result;
-			if (resumed.pending) {
-				// The resumed pi has not answered yet: forward the command as soon as it
-				// does (single-flight resume, one spawn) so the message is not lost.
-				void this.forwardAfterResume(id, command, fields);
-				return { ok: true, data: { disposition: "pending" } };
-			}
-			const target = this.daemon.get(resumed.id);
-			if (target && target.rpc) return this.daemonCommand(target, command, fields);
-			const extension = this.live.get(resumed.id);
-			if (extension) return this.extensionCommand(extension, command, fields);
-			return { ok: false, error: "spawn_failed" };
-		}
-		throw new RegistryError("not_live");
-	}
-
-	/**
-	 * Forwards a command whose auto-resume outlived `resumeTimeoutMs`. The caller
-	 * already answered `disposition:"pending"`; this is best effort and only logs.
-	 */
-	private async forwardAfterResume(id: string, command: string, fields: Record<string, unknown>): Promise<void> {
-		try {
-			const resumed = await this.resumeOnce(id);
-			const target = this.daemon.get(resumed.id);
-			if (target && target.rpc) {
-				await this.daemonCommand(target, command, fields);
-				return;
-			}
-			const extension = this.live.get(resumed.id);
-			if (extension) {
-				await this.extensionCommand(extension, command, fields);
-				return;
-			}
-			this.log.warn("pending command dropped", `${id}: session not available after resume`);
-		} catch (error) {
-			this.log.warn("pending command failed", `${id}: ${formatError(error)}`);
-		}
+		if (!live) throw new RegistryError("not_found");
+		return this.extensionCommand(live, command, fields);
 	}
 
 	private async extensionCommand(record: SessionRecord, command: string, fields: Record<string, unknown>): Promise<CommandResult> {
@@ -1718,6 +1498,11 @@ export class SessionRegistry {
 			case "quit":
 			case "ping":
 				break;
+			case "switch_session": {
+				if (typeof fields.file !== "string" || fields.file.trim().length === 0) return { ok: false, error: "invalid_request" };
+				payload.file = fields.file.trim();
+				break;
+			}
 			case "set_model": {
 				if (typeof fields.provider !== "string" || fields.provider.length === 0 || typeof fields.modelId !== "string" || fields.modelId.length === 0) {
 					return { ok: false, error: "invalid_request" };
@@ -1763,6 +1548,17 @@ export class SessionRegistry {
 		if (command === "get_commands" && result.ok && isRecord(result.data)) {
 			return { ok: true, data: { commands: sanitizeCommands(result.data.commands) } };
 		}
+		// A successful switch tears the terminal pi's connection down before it can
+		// be acked (`session_shutdown` closes the socket, then the new session
+		// reconnects with `hello.handoff`), so a lost ack means "dispatched, wait for
+		// the handoff" — not a failure.
+		if (command === "switch_session") {
+			if (result.ok) return { ok: true, data: isRecord(result.data) ? result.data : { disposition: "switching" } };
+			if (result.error === "disconnected" || result.error === "timeout") {
+				return { ok: true, data: { disposition: "switching" } };
+			}
+			if (result.error === "not_connected") return { ok: false, error: "not_live" };
+		}
 		return result;
 	}
 
@@ -1771,20 +1567,12 @@ export class SessionRegistry {
 	// -----------------------------------------------------------------------
 
 	async shutdown(): Promise<void> {
-		for (const record of [...this.idleTimers.keys()]) this.clearIdleTimer(record);
-		const rpcs = [...this.daemon.values()].map((record) => record.rpc).filter((rpc): rpc is DaemonSessionLike => rpc !== undefined);
-		await Promise.all(
-			rpcs.map(async (rpc) => {
-				try {
-					await rpc.stop();
-				} catch (error) {
-					this.log.debug("rpc stop failed during shutdown", formatError(error));
-				}
-			}),
-		);
 		for (const id of [...this.subscribers.keys()]) this.closeSubscribers(id);
 		this.resumeBuffers.clear();
 		this.resumeBarriers.clear();
+		this.starting.clear();
+		this.handoffWaiters.clear();
+		this.resumeInflight.clear();
 	}
 }
 
@@ -1833,4 +1621,42 @@ function lastEntryId(entries: unknown[]): string | null {
 		if (isRecord(entry) && typeof entry.id === "string" && entry.id.length > 0) return entry.id;
 	}
 	return null;
+}
+
+/** Session ids are UUID-ish file identifiers: never a path. */
+function isSafeSessionId(id: string): boolean {
+	if (id.length === 0 || id.length > 200) return false;
+	if (id === "." || id === "..") return false;
+	return !id.includes("/") && !id.includes("\\") && !id.includes("\0");
+}
+
+/** `data.message` of an error `CommandResult` (the extension's human-readable detail). */
+function commandResultMessage(result: CommandResult): string | null {
+	if (isRecord(result.data) && typeof result.data.message === "string" && result.data.message.length > 0) {
+		return result.data.message;
+	}
+	return null;
+}
+
+function parseImportableLimit(raw: string | number | null | undefined): number {
+	let value: number;
+	if (typeof raw === "number") value = raw;
+	else if (typeof raw === "string" && raw.trim().length > 0) value = Number(raw.trim());
+	else return DEFAULT_IMPORTABLE_LIMIT;
+	if (!Number.isFinite(value) || value <= 0) return DEFAULT_IMPORTABLE_LIMIT;
+	return Math.min(MAX_IMPORTABLE_LIMIT, Math.trunc(value));
+}
+
+function importableMatches(entry: SessionIndexEntry, q: string): boolean {
+	const haystack = [entry.id, entry.title, entry.name ?? "", entry.preview ?? "", entry.cwd, entry.sessionFile];
+	return haystack.some((value) => value.toLowerCase().includes(q));
+}
+
+function compareImportable(a: SessionIndexEntry, b: SessionIndexEntry): number {
+	const at = Date.parse(a.updatedAt);
+	const bt = Date.parse(b.updatedAt);
+	const aTime = Number.isNaN(at) ? 0 : at;
+	const bTime = Number.isNaN(bt) ? 0 : bt;
+	if (aTime !== bTime) return bTime - aTime;
+	return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }

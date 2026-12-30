@@ -3,6 +3,7 @@
  * `agentId` to a session by session id or pid (`String(pid)` / `Number(agentId)`).
  */
 import type { SessionSummary } from "../types.ts";
+import { isSelectableSession } from "../launch.ts";
 
 export function findSessionByAgentId(
   sessions: readonly SessionSummary[],
@@ -11,6 +12,8 @@ export function findSessionByAgentId(
   const wanted = typeof agentId === "string" ? agentId : String(agentId);
   const numeric = wanted.trim().length > 0 ? Number(wanted) : Number.NaN;
   for (const session of sessions) {
+    // `starting` launch placeholders are not attachable yet (no stream yet).
+    if (!isSelectableSession(session)) continue;
     if (session.id === wanted) return session;
     const pid = session.pid;
     if (pid !== undefined && pid !== null) {
@@ -52,7 +55,7 @@ export async function resolveAgentSession(
   return findSessionByAgentId(fresh, agentId);
 }
 
-/** Actionable toast copy for an `agentId` that still resolves to no session. */
+/** Actionable toast copy for an `agentId` that still resolves to no live session. */
 export function sessionNotFoundMessage(agentId: string): string {
-  return `No session for agent ${agentId} in this pi-web instance — the session may have no messages yet, or belongs to another pi-web daemon.`;
+  return `No session for agent ${agentId} in this pi-web instance — it may still be starting, or belongs to another pi-web daemon.`;
 }

@@ -35,6 +35,9 @@ interface FakePi {
 	commandsResult: unknown;
 	commandsError: Error | null;
 	getCommandsCalls: number;
+	/** Test hook: dispatch `/command args` through `registerCommand` handlers on sendUserMessage. */
+	autoDispatchCommands: boolean;
+	commandCtx: FakeCtx | null;
 	getCommands(): unknown;
 	on(event: string, handler: Handler): () => void;
 	registerCommand(name: string, def: any): void;
@@ -62,6 +65,8 @@ function createFakePi(): FakePi {
 		commandsResult: [],
 		commandsError: null,
 		getCommandsCalls: 0,
+		autoDispatchCommands: false,
+		commandCtx: null,
 		getCommands() {
 			pi.getCommandsCalls += 1;
 			if (pi.commandsError) throw pi.commandsError;
@@ -78,6 +83,15 @@ function createFakePi(): FakePi {
 		},
 		sendUserMessage(content, options) {
 			pi.userMessages.push({ content, options: options ?? {} });
+			if (!pi.autoDispatchCommands || !pi.commandCtx) return;
+			if (options?.expandPromptTemplates !== true) return;
+			if (typeof content !== "string" || !content.startsWith("/")) return;
+			const space = content.indexOf(" ");
+			const name = space === -1 ? content.slice(1) : content.slice(1, space);
+			const args = space === -1 ? "" : content.slice(space + 1);
+			const def = commands.get(name);
+			if (!def) return;
+			void Promise.resolve(def.handler(args, pi.commandCtx)).catch(() => {});
 		},
 		async setModel(model) {
 			pi.setModelCalls.push(model);
@@ -185,6 +199,9 @@ interface FakeCtx {
 	newSessionCalls: number;
 	reloadCalls: number;
 	shutdownCalls: number;
+	switchSessionCalls: string[];
+	/** What `ctx.switchSession(file)` does (default: `{ cancelled: false }`). */
+	switchSessionBehavior: (file: string) => Promise<{ cancelled: boolean }>;
 	isIdle(): boolean;
 	abort(): void;
 	compact(options: any): void;
@@ -192,6 +209,7 @@ interface FakeCtx {
 	newSession(): Promise<{ cancelled: boolean }>;
 	reload(): Promise<void>;
 	shutdown(): void;
+	switchSession(file: string): Promise<{ cancelled: boolean }>;
 	fakeUi: FakeUi;
 }
 
@@ -307,6 +325,8 @@ function createFakeCtx(overrides: Partial<FakeCtx> = {}): FakeCtx {
 		newSessionCalls: 0,
 		reloadCalls: 0,
 		shutdownCalls: 0,
+		switchSessionCalls: [],
+		switchSessionBehavior: async () => ({ cancelled: false }),
 		isIdle: () => ctx.idle,
 		abort() {
 			ctx.abortCalls += 1;
@@ -325,6 +345,10 @@ function createFakeCtx(overrides: Partial<FakeCtx> = {}): FakeCtx {
 		},
 		shutdown() {
 			ctx.shutdownCalls += 1;
+		},
+		async switchSession(file: string) {
+			ctx.switchSessionCalls.push(file);
+			return ctx.switchSessionBehavior(file);
 		},
 		fakeUi: {
 			calls,
@@ -1101,4 +1125,78 @@ test("get_commands maps pi.getCommands() and reports failures", async (t) => {
 		ok: false,
 		error: "session_mismatch",
 	});
+});
+
+test("hello echoes PI_WEB_LAUNCH_TOKEN when the daemon launched this pi (CLI launcher)", async (t) => {
+	const previous = process.env.PI_WEB_LAUNCH_TOKEN;
+	process.env.PI_WEB_LAUNCH_TOKEN = "  launch-token-42  ";
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_WEB_LAUNCH_TOKEN;
+		else process.env.PI_WEB_LAUNCH_TOKEN = previous;
+	});
+	const { daemon } = await startHarness(t);
+	await daemon.waitForConnection(1);
+	const hello = await daemon.waitForFrameType("hello");
+	assert.equal(hello.launchToken, "launch-token-42");
+});
+
+test("switch_session: dispatches the hidden command, calls ctx.switchSession(file) and reports structured errors", async (t) => {
+	const dir = tempDir(t, "pi-web-switch-");
+	const sessionFile = join(dir, "target.jsonl");
+	writeFileSync(sessionFile, `${JSON.stringify({ type: "session", version: 3, id: "target", timestamp: "2025-01-01T00:00:00.000Z", cwd: "/work" })}\n`);
+
+	const { daemon, pi, ctx } = await startHarness(t);
+	await daemon.waitForConnection(1);
+	await daemon.waitForFrameType("snapshot");
+	// let the fake pi's sendUserMessage run the registered hidden command handler
+	pi.autoDispatchCommands = true;
+	pi.commandCtx = ctx;
+
+	// happy path: the handler runs ctx.switchSession(file) and the bridge acks `switching`
+	const ok = await sendCommand(daemon, { type: "switch_session", id: "sw-ok", sessionId: "sess-index-1", file: ` ${sessionFile} ` });
+	assert.deepEqual(ok, {
+		type: "result",
+		id: "sw-ok",
+		command: "switch_session",
+		ok: true,
+		data: { disposition: "switching" },
+	});
+	assert.deepEqual(ctx.switchSessionCalls, [sessionFile], "the trimmed file path reaches ctx.switchSession");
+	assert.equal(pi.userMessages.at(-1)?.content, `/pi-web-internal-switch-session ${sessionFile}`);
+	assert.deepEqual(pi.userMessages.at(-1)?.options, { expandPromptTemplates: true });
+	assert.equal(pi.commands.has("pi-web-internal-switch-session"), true, "the hidden command is registered");
+
+	// the file does not exist → not_found with a message
+	const missing = await sendCommand(daemon, {
+		type: "switch_session",
+		id: "sw-missing",
+		sessionId: "sess-index-1",
+		file: join(dir, "nope.jsonl"),
+	});
+	assert.equal(missing.ok, false);
+	assert.equal(missing.error, "not_found");
+	assert.match(String((missing.data as Record<string, unknown> | undefined)?.message), /session file not found/);
+	assert.equal(ctx.switchSessionCalls.length, 1, "a missing file never reaches ctx.switchSession");
+
+	// ctx.switchSession throws (busy / broken session) → switch_failed with the message
+	ctx.switchSessionBehavior = async () => {
+		throw new Error("ctx is busy");
+	};
+	const threw = await sendCommand(daemon, { type: "switch_session", id: "sw-threw", sessionId: "sess-index-1", file: sessionFile });
+	assert.equal(threw.ok, false);
+	assert.equal(threw.error, "switch_failed");
+	assert.match(String((threw.data as Record<string, unknown> | undefined)?.message), /ctx is busy/);
+	assert.match(ctx.notices.at(-1)?.message ?? "", /pi-web: switch session failed: ctx is busy/);
+
+	// a vetoed switch (`{ cancelled: true }`) is reported as cancelled
+	ctx.switchSessionBehavior = async () => ({ cancelled: true });
+	const cancelled = await sendCommand(daemon, { type: "switch_session", id: "sw-cancelled", sessionId: "sess-index-1", file: sessionFile });
+	assert.equal(cancelled.ok, false);
+	assert.equal(cancelled.error, "cancelled");
+
+	// the hidden command itself rejects a missing argument
+	ctx.switchSessionBehavior = async () => ({ cancelled: false });
+	await pi.runCommand("pi-web-internal-switch-session", "   ", ctx);
+	assert.equal(ctx.switchSessionCalls.length, 3, "only the two real files reached ctx.switchSession");
+	assert.match(ctx.notices.at(-1)?.message ?? "", /missing session file/);
 });

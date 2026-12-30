@@ -1,15 +1,20 @@
 /**
  * pi-web wire + view types.
  *
- * Wire shapes mirror WEB_PROTOCOL.md (daemon <-> browser) and PROTOCOL.md
- * (extension events on the wire, normalized by the daemon for live and
- * daemon-owned rpc sessions). Keep this file in sync with those documents.
+ * Wire shapes mirror WEB_PROTOCOL.md (daemon <-> browser, CLI Live only) and
+ * PROTOCOL.md (extension events on the wire). Keep this file in sync with
+ * those documents.
  */
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
-export type SessionSource = "live" | "daemon" | "history";
+/**
+ * `live` = a pi CLI/TUI process bridged through the pi-web extension;
+ * `starting` = a launch placeholder while a fresh/imported tmux CLI window
+ * connects (no stream, no commands, `GET /api/sessions/:id` 404s).
+ */
+export type SessionSource = "live" | "starting";
 export type SessionState = "busy" | "idle" | "offline";
 export type SessionOwner = "cli" | "daemon" | null;
 export type DeliverAs = "steer" | "followUp";
@@ -59,7 +64,34 @@ export interface SessionSummary {
   thinkingLevel: string | null;
   contextUsage: ContextUsage | null;
   pid?: number;
+  /** Only on `source: "starting"` placeholders: token the daemon waits for in `hello.launchToken`. */
+  launchToken?: string;
   error?: string | null;
+}
+
+/** Metadata row of `GET /api/sessions/importable` (never message content). */
+export interface ImportableSession {
+  id: string;
+  sessionFile: string;
+  cwd: string;
+  title: string;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+  size: number;
+  /** Connected to this daemon right now. */
+  live: boolean;
+  /** The live pi process when `live` is true. */
+  pid?: number;
+  /** Another pi process holds this session (pi-status / pi-telecom presence). */
+  foreign?: { pid: number };
+}
+
+/** Result of `POST /api/sessions/import` / `POST /api/sessions/:id/resume-into`. */
+export interface LaunchSessionResult {
+  /** Nothing had to be launched/switched: the session was already live. */
+  already: boolean;
+  session: SessionSummary;
 }
 
 export interface StreamingSnapshot {

@@ -8,7 +8,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, mkdirSync, accessSync, constants as fsConstants } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { connect as netConnect, createServer as netCreateServer } from "node:net";
+import { createServer as netCreateServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -773,7 +773,7 @@ async function cmdDoctor(parsed: ParsedArgs, env: NodeJS.ProcessEnv): Promise<nu
 	const piBin = resolvePiBin(env);
 	const piResolved = findExecutableInPath(piBin, env);
 	if (piResolved) pass("pi binary", piResolved);
-	else warn("pi binary", `not found (${piBin}); daemon-owned rpc sessions (new/resume) need it — set PI_WEB_PI_BIN or add pi to PATH`);
+	else warn("pi binary", `not found (${piBin}); set PI_WEB_PI_BIN or add pi to PATH`);
 
 	// port / running daemon
 	const conn = effectiveConnection(parsed, env);

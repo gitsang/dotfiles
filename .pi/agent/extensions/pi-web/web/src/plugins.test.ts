@@ -1,5 +1,6 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   DECLARED_SLOTS,
@@ -13,6 +14,16 @@ import {
   subscribe,
 } from "./plugins/registry.ts";
 import { resolveAgentSession, sessionNotFoundMessage } from "./plugins/session.ts";
+import {
+  MAIN_VIEW_BACK_CLASS,
+  MAIN_VIEW_BACK_LABEL,
+  MAIN_VIEW_BODY_CLASS,
+  MAIN_VIEW_CLASS,
+  MAIN_VIEW_HEADER_CLASS,
+  MAIN_VIEW_TITLE_CLASS,
+  resolveActiveMainView,
+  toggleMainViewId,
+} from "./plugins/mainView.ts";
 import type { SessionSummary } from "./types.ts";
 
 function summary(id: string, pid?: number): SessionSummary {
@@ -57,13 +68,124 @@ beforeEach(() => {
   reset();
 });
 
-test("declared slots: sidebar.actions, sidebar.left, sidebar.right, composer.status", () => {
-  assert.deepEqual([...DECLARED_SLOTS], ["sidebar.actions", "sidebar.left", "sidebar.right", "composer.status"]);
-  for (const slot of ["sidebar.actions", "sidebar.left", "sidebar.right", "composer.status"]) {
+test("declared slots: main, sidebar.actions, sidebar.left, sidebar.right, composer.status", () => {
+  assert.deepEqual(
+    [...DECLARED_SLOTS],
+    ["main", "sidebar.actions", "sidebar.left", "sidebar.right", "composer.status"],
+  );
+  for (const slot of ["main", "sidebar.actions", "sidebar.left", "sidebar.right", "composer.status"]) {
     assert.equal(isDeclaredSlot(slot), true, slot);
   }
   assert.equal(isDeclaredSlot("unknown.slot"), false);
   assert.equal(isDeclaredSlot("statusbar"), false);
+});
+
+test("main slot: contributions register, toggle open/closed and switch between plugins", () => {
+  // two plugins contribute a main view each
+  const disposeBoard = register("main", { id: "pi-panel.kanban", order: 50, title: "Kanban" }, A);
+  const disposeOther = register("main", { id: "other.view", order: 50, title: "Other" }, B);
+  const snapshot = getSnapshot("main");
+  assert.deepEqual(
+    snapshot.map((entry) => entry.id),
+    ["other.view", "pi-panel.kanban"],
+  );
+  // the host renders exactly one main view at a time (`only`)
+  assert.deepEqual(
+    selectContributions(snapshot, "pi-panel.kanban").map((entry) => entry.id),
+    ["pi-panel.kanban"],
+  );
+  assert.deepEqual(selectContributions(snapshot, "missing"), []);
+
+  // activation: nothing requested → the session window is shown
+  assert.equal(resolveActiveMainView(null, snapshot), null);
+  assert.equal(resolveActiveMainView("pi-panel.kanban", snapshot), "pi-panel.kanban");
+  // a plugin that is not (or no longer) registered never takes over the window
+  assert.equal(resolveActiveMainView("gone.view", snapshot), null);
+
+  // host.view.toggle(id): open, then close on the second click
+  const opened = toggleMainViewId(resolveActiveMainView(null, snapshot), "pi-panel.kanban");
+  assert.equal(opened, "pi-panel.kanban");
+  assert.equal(toggleMainViewId(opened, "pi-panel.kanban"), null);
+  // ... and it switches straight to the other plugin's view
+  assert.equal(toggleMainViewId(opened, "other.view"), "other.view");
+
+  // disposing a contribution drops its takeover immediately
+  disposeBoard();
+  assert.equal(resolveActiveMainView("pi-panel.kanban", getSnapshot("main")), null);
+  disposeOther();
+  assert.equal(resolveActiveMainView("other.view", getSnapshot("main")), null);
+});
+
+test("main view chrome: class names and full-width layout contract with the stylesheet", () => {
+  assert.equal(MAIN_VIEW_CLASS, "main-view");
+  assert.equal(MAIN_VIEW_HEADER_CLASS, "main-view-header");
+  assert.equal(MAIN_VIEW_TITLE_CLASS, "main-view-title");
+  assert.equal(MAIN_VIEW_BODY_CLASS, "main-view-body");
+  assert.equal(MAIN_VIEW_BACK_CLASS, "main-view-back");
+  assert.equal(MAIN_VIEW_BACK_LABEL, "Back to session");
+
+  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  // the takeover fills the main area (no dock column math, no chat resizer)
+  assert.match(css, /\.main-view \{[^}]*width: 100%;/);
+  assert.match(css, /\.main-view \{[^}]*flex: 1 1 auto;/);
+  for (const cls of [MAIN_VIEW_HEADER_CLASS, MAIN_VIEW_TITLE_CLASS, MAIN_VIEW_BODY_CLASS, MAIN_VIEW_BACK_CLASS]) {
+    assert.match(css, new RegExp(`\\.${cls} \\{`), cls);
+  }
+  // narrow screens (≤820px) keep the same full-bleed chrome, just tighter padding
+  const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
+  assert.match(narrow, /\.main-view-header \{[^}]*padding: 8px 10px;/);
+  // the takeover replaces the shell header AND the composer: its chrome bar takes
+  // the same top inset as `.main-header` and its body the home-bar inset
+  const safeArea = css.slice(css.indexOf("Safe-area insets"));
+  assert.match(safeArea, /\.main-header \{\s*padding-top: calc\(8px \+ env\(safe-area-inset-top, 0px\)\);/);
+  assert.match(safeArea, /\.main-view-header \{\s*padding-top: calc\(8px \+ env\(safe-area-inset-top, 0px\)\);/);
+  assert.match(safeArea, /\.main-view-body \{\s*padding-bottom: env\(safe-area-inset-bottom, 0px\);/);
+});
+
+test("main view a11y: focus moves into the takeover and back to the opener (source contract)", () => {
+  // This package has no DOM test runner, so the focus handover is pinned on the
+  // source: `MainView` focuses the host-owned Back button on mount (unless the
+  // contribution already focused something inside) and labels it, and `App`
+  // remembers the launcher button to hand focus back to when the main view closes.
+  const mainView = readFileSync(new URL("./components/MainView.tsx", import.meta.url), "utf8");
+  assert.match(mainView, /aria-label=\{MAIN_VIEW_BACK_LABEL\}/);
+  assert.match(mainView, /backRef\.current\?\.focus\(\)/);
+  assert.match(mainView, /root\.contains\(active\)\) return;/);
+
+  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+  assert.match(app, /rememberMainViewOpener\(\)/);
+  assert.match(app, /mainViewOpenerRef\.current = null;/);
+  assert.match(app, /if \(active !== null && active !== document\.body\) return;/);
+});
+
+test("401 reset: App.tsx drops the main-view request and the dock panel with the session state", () => {
+  // No DOM runner here either: the regression is pinned on the source. `401 →
+  // login` unloads the plugins, so the ids resolve to `null` right away — but
+  // the plugins register again after the next login, and a stale id would pop
+  // the previous main view / dock panel back open without anyone clicking it.
+  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+  const start = app.indexOf("api.setUnauthorizedHandler(");
+  const end = app.indexOf("api.setUnauthorizedHandler(null)", start);
+  assert.ok(start >= 0 && end > start, "the unauthorized handler is registered and cleared in one effect");
+  const handler = app.slice(start, end);
+  assert.match(handler, /unloadPlugins\(\)/);
+  assert.match(handler, /setSessions\(\[\]\)/);
+  assert.match(handler, /setMainViewId\(null\)/);
+  assert.match(handler, /setRightPanelId\(null\)/);
+});
+
+test("useSlotSnapshot/selectContributions: `main` narrows to one id, the rest keep every contribution", () => {
+  register("main", { id: "a" }, A);
+  register("main", { id: "b" }, B);
+  const snapshot = getSnapshot("main");
+  assert.equal(snapshot.length, 2);
+  // `only` filter is the same helper the dock uses; an unregistered id shows nothing
+  assert.equal(selectContributions(snapshot, "a").length, 1);
+  assert.equal(selectContributions(snapshot, undefined).length, 2);
+  // the same id in a DIFFERENT slot is a separate contribution
+  register("sidebar.right", { id: "a" }, C);
+  assert.equal(selectContributions(getSnapshot("sidebar.right"), "a").length, 1);
+  assert.equal(selectContributions(getSnapshot("main"), "a")[0].component, A);
 });
 
 test("contributions can register into the new sidebar.actions and sidebar.right slots", () => {
@@ -253,5 +375,23 @@ test("sessionNotFoundMessage names the agent and stays actionable", () => {
   const message = sessionNotFoundMessage("sess-9");
   assert.match(message, /sess-9/);
   assert.match(message, /pi-web/);
-  assert.match(message, /no messages yet/i);
+  assert.match(message, /starting|another pi-web daemon/i);
+});
+
+test("resolveAgentSession ignores `starting` launch placeholders (not attachable yet)", async () => {
+  const placeholder: SessionSummary = {
+    ...summary("sess-importing", 555),
+    source: "starting",
+    live: false,
+    launchToken: "tok-1",
+  };
+  const live = summary("sess-live", 777);
+  // The placeholder id resolves to nothing even though it is in the list.
+  assert.equal(await resolveAgentSession([placeholder], "sess-importing"), null);
+  assert.equal(await resolveAgentSession([placeholder], "555"), null);
+  // Once the real live summary arrives (same imported session id), it opens.
+  const hit = await resolveAgentSession([placeholder], "sess-importing", async () => [live]);
+  assert.equal(hit, null, "placeholder id does not match the live session id");
+  const liveHit = await resolveAgentSession([placeholder], "sess-live", async () => [live]);
+  assert.equal(liveHit?.id, "sess-live");
 });

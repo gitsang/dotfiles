@@ -27,13 +27,11 @@ import { acquireLock, fileExists, isSocketAccepting, removeStaleSocket, type Loc
 import { PluginManager } from "./plugins.ts";
 import {
 	displayUrl,
-	homeDirectory,
 	resolveAgentDir,
 	resolveDataDir,
 	resolveEffectiveHost,
 	resolveEffectivePort,
 	resolveLockPath,
-	resolvePiBin,
 	resolveSocketPath,
 	resolveSessionsRoot,
 	resolveWebDir,
@@ -41,6 +39,7 @@ import {
 } from "./paths.ts";
 import { HistoryIndex } from "./history.ts";
 import { SessionRegistry, type CommandTimeouts } from "./sessions.ts";
+import type { CliLauncher } from "./cli-launcher.ts";
 import { VERSION, SERVER_NAME } from "./wire.ts";
 
 export class AlreadyRunningError extends Error {
@@ -70,20 +69,23 @@ export interface DaemonOptions {
 	/** Test hooks. */
 	heartbeatMs?: number;
 	commandTimeouts?: CommandTimeouts;
-	idleTimeoutMs?: number;
-	resumeTimeoutMs?: number;
 	/** Max wait for a live terminal pi to disconnect after `quit` (tests). */
 	liveQuitTimeoutMs?: number;
-	piBin?: string | null;
+	/** Test hook: replace the tmux CLI launcher used by `/api/cli` and `/api/sessions/import`. */
+	cliLauncher?: CliLauncher;
+	/** Max wait for a launched pi's extension `hello` (default 15000ms). */
+	launchTimeoutMs?: number;
+	/** How long a fresh tmux window must survive before waiting for `hello` (default 1000ms). */
+	windowAliveTimeoutMs?: number;
+	/** Max wait for a `switch_session` handoff (default 15000ms). */
+	switchTimeoutMs?: number;
 	now?: () => number;
 	/** Set false to skip scanning/loading pi-web plugins (tests). */
 	startPlugins?: boolean;
 	/** Explicit plugin roots (each subdirectory holds plugin.json); overrides discovery. */
 	pluginRoots?: string[];
-	/** Max age of the shared `/api/sessions` history scan (ms); 0 disables the throttle (default 1000). */
+	/** Max age of the shared history index list scan (ms); 0 disables the throttle (default 1000). */
 	historyListCacheMs?: number;
-	/** Warm the history index in the background at startup (default true; tests pass false). */
-	historyPrewarm?: boolean;
 }
 
 export interface RunningDaemon {
@@ -118,7 +120,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 	const agentDir = resolveAgentDir(env);
 	const sessionsRoot = resolveSessionsRoot(env);
 	const webDir = resolveWebDir({ env, ...(options.webDir ? { webDir: options.webDir } : {}) });
-	const piBin = options.piBin ?? resolvePiBin(env);
 	const logFile = options.fileLog ? logFilePath(dataDir) : null;
 
 	ensurePrivateDir(dataDir);
@@ -224,24 +225,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 	const history = new HistoryIndex(sessionsRoot, {
 		...(options.historyListCacheMs !== undefined ? { listCacheMs: options.historyListCacheMs } : {}),
 	});
-	// Background warm-up: the first `/api/sessions` poll would otherwise pay the
-	// full cold scan (large sessions roots take seconds) on the browser's request.
-	if (options.historyPrewarm !== false) {
-		void history.list().catch((error) => {
-			log.debug("history prewarm failed", formatError(error));
-		});
-	}
 	const registry = new SessionRegistry({
 		history,
 		log,
 		now,
 		env,
-		piBin,
-		defaultCwd: homeDirectory(env),
+		socketPath,
 		...(options.commandTimeouts ? { commandTimeouts: options.commandTimeouts } : {}),
-		...(options.idleTimeoutMs !== undefined ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
-		...(options.resumeTimeoutMs !== undefined ? { resumeTimeoutMs: options.resumeTimeoutMs } : {}),
 		...(options.liveQuitTimeoutMs !== undefined ? { liveQuitTimeoutMs: options.liveQuitTimeoutMs } : {}),
+		...(options.cliLauncher ? { cliLauncher: options.cliLauncher } : {}),
+		...(options.launchTimeoutMs !== undefined ? { launchTimeoutMs: options.launchTimeoutMs } : {}),
+		...(options.windowAliveTimeoutMs !== undefined ? { windowAliveTimeoutMs: options.windowAliveTimeoutMs } : {}),
+		...(options.switchTimeoutMs !== undefined ? { switchTimeoutMs: options.switchTimeoutMs } : {}),
 	});
 
 	const extensionServer = new ExtensionServer({

@@ -5,14 +5,17 @@ import { buildTurns, pickActiveTurnKey, turnNavEntries, type TurnAnchor } from "
 import { ConversationItemView, StreamingMessage, isVisibleItem } from "./MessageItems.tsx";
 import { TurnNav } from "./TurnNav.tsx";
 import { TurnProcess } from "./TurnProcess.tsx";
-import { PlusIcon } from "./Icons.tsx";
+import { ArrowDownIcon, PlusIcon } from "./Icons.tsx";
 
 export interface ChatViewProps {
   conv: ConversationState | null;
   selected: boolean;
+  /** Selected session is still a `starting` launch placeholder (no stream yet). */
+  starting?: boolean;
   conn: ConnectionState;
   hasSessions: boolean;
-  onNewSession: () => void;
+  onStartCli: () => void;
+  onImport: () => void;
   hasMoreOlder: boolean;
   loadingOlder: boolean;
   olderError: string | null;
@@ -42,6 +45,9 @@ function findItemOffset(container: HTMLElement, itemId: string): number | null {
 
 const NO_ITEMS: ConversationItem[] = [];
 
+/** Distance (px) from the bottom that still counts as "following the tail". */
+const STICK_THRESHOLD_PX = 80;
+
 /** Content-relative tops of every rendered turn anchor, in DOM (visual) order. */
 function collectTurnAnchors(container: HTMLElement): TurnAnchor[] {
   const containerTop = container.getBoundingClientRect().top;
@@ -68,9 +74,11 @@ function prefersReducedMotion(): boolean {
 export function ChatView({
   conv,
   selected,
+  starting = false,
   conn,
   hasSessions,
-  onNewSession,
+  onStartCli,
+  onImport,
   hasMoreOlder,
   loadingOlder,
   olderError,
@@ -94,6 +102,8 @@ export function ChatView({
   const navEntries = useMemo(() => turnNavEntries(turns), [turns]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const activeRafRef = useRef(0);
+  /** Mirrors `stickRef` as state so the "jump to latest" button can render. */
+  const [atBottom, setAtBottom] = useState(true);
   const firstId = visibleItems[0]?.id ?? "";
   const lastId = visibleItems.length > 0 ? visibleItems[visibleItems.length - 1].id : "";
   const visibleCount = visibleItems.length;
@@ -104,6 +114,7 @@ export function ChatView({
   useLayoutEffect(() => {
     if (!selected || !conv) {
       prevMetricsRef.current = null;
+      setAtBottom(true);
       return;
     }
     const el = scrollRef.current;
@@ -116,7 +127,6 @@ export function ChatView({
       restoringRef.current = false;
       autoLoadKeyRef.current = "";
     }
-
     const isPrepend =
       !sessionChanged &&
       prev !== null &&
@@ -152,6 +162,8 @@ export function ChatView({
       count: visibleCount,
       scrollHeight: el.scrollHeight,
     };
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
+    setAtBottom((prev) => (prev === nearBottom ? prev : nearBottom));
   }, [conv, selected, firstId, lastId, visibleCount, hasMoreOlder, loadingOlder, olderError]);
 
   // --- right-hand turn navigation -----------------------------------------
@@ -181,7 +193,9 @@ export function ChatView({
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
+    stickRef.current = nearBottom;
+    setAtBottom((prev) => (prev === nearBottom ? prev : nearBottom));
     scheduleActiveTurn();
     if (restoringRef.current) return;
     if (el.scrollTop <= 100 && hasMoreOlder && !loadingOlder && !olderError) {
@@ -225,6 +239,15 @@ export function ChatView({
     el.scrollTo({ top: Math.max(0, top), behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }, []);
 
+  /** Back to the tail and follow it again (the transcript was scrolled up). */
+  const jumpToLatest = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickRef.current = true;
+    setAtBottom(true);
+    el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  }, []);
+
   // Fill short conversations: keep requesting older pages until the viewport
   // has enough content or the server reports no more history.
   useEffect(() => {
@@ -251,17 +274,20 @@ export function ChatView({
             <h2 className="empty-title">{hasSessions ? "No session selected" : "No sessions yet"}</h2>
             <p className="empty-text">
               {hasSessions
-                ? "Pick a session from the sidebar to follow its conversation and control it from here."
-                : "Start a pi session in a terminal (with the pi-web extension enabled) or start a daemon-owned session below."}
+                ? "Pick a live session to follow its conversation and control it from here."
+                : "Start a pi CLI session in tmux, or import an existing session from disk."}
             </p>
             <div className="empty-actions">
-              <button type="button" className="btn btn-primary" onClick={onNewSession}>
-                <PlusIcon size={15} /> New session
+              <button type="button" className="btn btn-primary" onClick={onStartCli}>
+                <PlusIcon size={15} /> Start CLI
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={onImport}>
+                Import session
               </button>
             </div>
             <p className="empty-hint">
-              Terminal sessions show up here automatically once the pi-web daemon is running; older sessions on disk
-              appear as history and wake up automatically when you send them a message.
+              pi-web follows pi CLI/TUI processes that load the pi-web extension and connect to this daemon. Sessions
+              show up here while they are live; saved sessions can be imported from disk.
             </p>
           </div>
         </div>
@@ -270,6 +296,19 @@ export function ChatView({
   }
 
   if (!conv) {
+    if (starting) {
+      return (
+        <div className="chat-view">
+          <div className="chat-empty">
+            <div className="empty-card empty-loading">
+              <span className="spinner spinner-lg" />
+              <h2 className="empty-title">Starting pi CLI…</h2>
+              <p className="empty-text">Waiting for the new pi process to connect to the pi-web daemon.</p>
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="chat-view">
         <div className="chat-empty">
@@ -287,7 +326,6 @@ export function ChatView({
     );
   }
 
-  const history = conv.source === "history" || conv.state === "offline";
   const showNoMessages =
     visibleItems.length === 0 &&
     !hasStreamContent &&
@@ -355,14 +393,22 @@ export function ChatView({
             )
           )}
           {showNoMessages && (
-            <div className="chat-blank-hint">
-              {history
-                ? "History session — send a prompt below and it wakes up automatically."
-                : "No messages yet — send a prompt below to get started."}
-            </div>
+            <div className="chat-blank-hint">No messages yet — send a prompt below to get started.</div>
           )}
         </div>
       </div>
+      {!atBottom && visibleItems.length > 0 && (
+        <button
+          type="button"
+          className="chat-jump-latest"
+          onClick={jumpToLatest}
+          title="Jump to the latest message"
+          aria-label="Jump to the latest message"
+        >
+          <ArrowDownIcon size={15} />
+          <span className="chat-jump-latest-label">Latest</span>
+        </button>
+      )}
       <TurnNav entries={navEntries} activeKey={activeKey} onJump={jumpToTurn} />
     </div>
   );

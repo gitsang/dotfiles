@@ -44,6 +44,12 @@ export interface ExtensionHello {
 		contextUsage: { tokens: number | null; window: number; percent: number | null } | null;
 	};
 	handoff?: { previousSessionId: string; reason: string };
+	/**
+	 * Echo of `PI_WEB_LAUNCH_TOKEN` when this pi was started by the daemon's CLI
+	 * launcher: lets the registry correlate the `hello` with the launch it is
+	 * waiting for.
+	 */
+	launchToken?: string;
 }
 
 export interface ExtensionSnapshot {
@@ -293,6 +299,9 @@ function normalizeHello(raw: Record<string, unknown>): ExtensionHello | null {
 			};
 		}
 	}
+	if (typeof raw.launchToken === "string" && raw.launchToken.length > 0) {
+		hello.launchToken = raw.launchToken;
+	}
 	return hello;
 }
 
@@ -474,7 +483,9 @@ export class ExtensionServer {
 				const ok = parsed.ok === true;
 				const result: CommandResult = { ok };
 				if (!ok) result.error = typeof parsed.error === "string" && parsed.error.length > 0 ? parsed.error : "error";
-				if (ok && parsed.data !== undefined) result.data = parsed.data;
+				// `data` is kept on error results too (e.g. `{ message }` detail for
+				// `switch_session` / `not_found` failures).
+				if (parsed.data !== undefined) result.data = parsed.data;
 				if (!conn.resolveResult(resultId, result)) {
 					this.log.debug("ignoring result for unknown command id", resultId);
 				}

@@ -21,7 +21,7 @@ import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { formatError, type LoggerLike } from "./log.ts";
-import { resolveAgentDir, resolveDataDir, resolveInstalledPluginsDir } from "./paths.ts";
+import { resolveAgentDir, resolveDataDir } from "./paths.ts";
 import { isRecord } from "./wire.ts";
 
 export const PLUGIN_API_MAJOR = 1;

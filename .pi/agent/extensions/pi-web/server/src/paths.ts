@@ -6,8 +6,8 @@
  */
 
 import { homedir, tmpdir } from "node:os";
-import { lstatSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_HOSTNAME, DEFAULT_PORT } from "./wire.ts";
 
@@ -144,10 +144,105 @@ export function resolveWebDir(options: WebDirOptions = {}): string {
 	return defaultWebDir(options.metaUrl);
 }
 
-/** pi binary used for daemon-owned `pi --mode rpc` children. `PI_WEB_PI_BIN` overrides `pi`. */
+/**
+ * pi binary the daemon launches pi CLI sessions with (`pi-web` CLI Live only) and
+ * that `pi-web doctor` verifies. `PI_WEB_PI_BIN` overrides `pi`.
+ */
 export function resolvePiBin(env: NodeJS.ProcessEnv = process.env): string {
 	const explicit = env.PI_WEB_PI_BIN?.trim();
 	return explicit || "pi";
+}
+
+// ---------------------------------------------------------------------------
+// CLI launcher cwd policy (`POST /api/cli`, `POST /api/sessions/import`)
+// ---------------------------------------------------------------------------
+
+export const CLI_CWD_ROOTS_ENV_VAR = "PI_WEB_CLI_CWD_ROOTS";
+/** Special root value that lifts the restriction (any existing directory). */
+export const CLI_CWD_ROOTS_ANY = "any";
+
+/** `"any"` = unrestricted, else the list of absolute directories a CLI may start in. */
+export type CliCwdRoots = string[] | "any";
+
+/**
+ * Directories `POST /api/cli` (and the implicit cwd of an import) may point at:
+ * `PI_WEB_CLI_CWD_ROOTS` (`path.delimiter`-separated absolute paths; the special
+ * value `any` lifts the restriction), else `[homedir()]`. Relative entries are
+ * ignored; an empty/invalid list falls back to the home directory.
+ */
+export function resolveCliCwdRoots(env: NodeJS.ProcessEnv = process.env): CliCwdRoots {
+	const raw = env[CLI_CWD_ROOTS_ENV_VAR]?.trim();
+	if (!raw) return [resolve(homeDirectory(env))];
+	const parts = raw
+		.split(delimiter)
+		.map((part) => part.trim())
+		.filter((part) => part.length > 0);
+	if (parts.some((part) => part.toLowerCase() === CLI_CWD_ROOTS_ANY)) return CLI_CWD_ROOTS_ANY;
+	const roots = parts.filter((part) => part.startsWith("/")).map((part) => resolve(part));
+	if (roots.length === 0) return [resolve(homeDirectory(env))];
+	return roots;
+}
+
+export type CwdCheck =
+	| { ok: true; cwd: string }
+	| { ok: false; code: "invalid_cwd" | "cwd_not_allowed"; message: string };
+
+/** True when `path` is `root` itself or inside it (both resolved, no symlink expansion). */
+export function isPathInside(root: string, path: string): boolean {
+	const r = resolve(root);
+	const p = resolve(path);
+	if (p === r) return true;
+	const prefix = r.endsWith(sep) ? r : `${r}${sep}`;
+	return p.startsWith(prefix);
+}
+
+/** `realpath` when the path exists, else the resolved path as given. */
+export function realPathOrResolved(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+}
+
+/**
+ * cwd policy for a launched CLI session: an existing, absolute directory whose
+ * realpath is inside one of the allowed roots (`resolveCliCwdRoots`). Errors carry
+ * a structured code: `invalid_cwd` (empty/relative/missing/not a directory) or
+ * `cwd_not_allowed` (outside every allowed root).
+ */
+export function checkCliCwd(cwd: unknown, options: { env?: NodeJS.ProcessEnv; roots?: CliCwdRoots } = {}): CwdCheck {
+	const env = options.env ?? process.env;
+	const roots = options.roots ?? resolveCliCwdRoots(env);
+	if (typeof cwd !== "string" || cwd.trim().length === 0) {
+		return { ok: false, code: "invalid_cwd", message: "cwd must be a non-empty absolute directory path" };
+	}
+	const raw = cwd.trim();
+	// NUL, CR and LF never reach the launcher: tmux argv / window labels reject
+	// them, so a directory name carrying a newline is refused here as
+	// `invalid_cwd` (400) instead of turning into a `launch_failed` (500).
+	if (!raw.startsWith("/") || /[\0\r\n]/.test(raw)) {
+		return { ok: false, code: "invalid_cwd", message: `cwd must be an absolute path: ${raw}` };
+	}
+	let resolved: string;
+	try {
+		if (!statSync(raw).isDirectory()) {
+			return { ok: false, code: "invalid_cwd", message: `cwd is not a directory: ${raw}` };
+		}
+		resolved = realpathSync(raw);
+	} catch {
+		return { ok: false, code: "invalid_cwd", message: `cwd does not exist: ${raw}` };
+	}
+	if (roots === CLI_CWD_ROOTS_ANY) return { ok: true, cwd: resolved };
+	const allowed = roots.map((root) => realPathOrResolved(root));
+	if (!allowed.some((root) => isPathInside(root, resolved))) {
+		return {
+			ok: false,
+			code: "cwd_not_allowed",
+			message: `cwd is outside the allowed roots (${allowed.join(", ")}): ${resolved}`,
+		};
+	}
+	return { ok: true, cwd: resolved };
 }
 
 export function parsePort(value: unknown): number | null {

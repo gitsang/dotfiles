@@ -25,6 +25,10 @@ Design rules:
   2. `config.socket`
   3. `$XDG_RUNTIME_DIR/pi-web/agent.sock` if `XDG_RUNTIME_DIR` is set and absolute
   4. else `/tmp/pi-web-<uid>/agent.sock`
+  The daemon's tmux CLI launcher (`WEB_PROTOCOL.md`, "CLI Live only") always exports
+  `PI_WEB_SOCKET=<its own socket>` and `PI_WEB_LAUNCH_TOKEN=<random token>` into the pi it
+  starts, so a launched pi connects back to exactly that daemon. Both are ordinary
+  environment variables; nothing else is needed.
 - The **daemon** creates the directory (0700) and socket (0600). The extension only
   connects.
 - Retry backoff: 500 ms initial, ×2, cap 5000 ms; reset on successful connect.
@@ -46,7 +50,9 @@ Optional file `~/.pi/agent/pi-web.json`:
 - `socket` (default `null`): explicit socket path override.
 - Unknown fields (including legacy `uiPrompt`) are ignored.
 - Invalid/missing file = defaults; warnings are logged, never fatal.
-- `PI_WEB_DISABLE=1` forces `enabled: false` (used by the daemon for RPC children).
+- `PI_WEB_DISABLE=1` forces `enabled: false` for every pi process started with it. pi-web is
+  **CLI Live only**: every session is a pi CLI/TUI that loads this extension and connects to
+  the daemon's UDS (started by the user in a terminal, or by the daemon's tmux CLI launcher).
 
 ## Handshake
 
@@ -74,13 +80,22 @@ Immediately after connecting the extension sends `hello`, then a `snapshot`.
     "compaction": { "reason": "manual | threshold | overflow" } | null,
     "contextUsage": { "tokens": 0, "window": 0, "percent": 0 }
   },
-  "handoff": { "previousSessionId": "uuid", "reason": "new | resume | fork | reload" }
+  "handoff": { "previousSessionId": "uuid", "reason": "new | resume | fork | reload" },
+  "launchToken": "32-hex-chars"
 }
 ```
 
 `handoff` is optional and only present in the first `hello` of a session that
 replaced another session in the same process. If `proto` is unsupported the daemon
 replies with `result { ok:false, error:"unsupported_proto" }` and closes.
+
+`launchToken` is optional: it is the value of the `PI_WEB_LAUNCH_TOKEN` env var, present
+when the daemon launched this pi (tmux CLI launcher, `POST /api/cli` /
+`POST /api/sessions/import`). The daemon matches it against the launch it is waiting for
+(its `starting` placeholder) and tags the tmux window with the resolved session id. A
+session switch inside the same process keeps echoing the same process env value; the
+daemon has already consumed the token by then, so later `hello`s simply carry it
+unmatched. Unknown `launchToken` values are ignored (the hello registers normally).
 
 ### `snapshot` (extension → daemon)
 
@@ -145,7 +160,8 @@ Unknown command type → `result ok:false, error:"unknown_command"`.
 | `set_session_name` | `name` | Trims, `pi.setSessionName(name)`, reply `ok:true` then emit `state`; errors `"invalid_request"` / `"set_name_failed"`. |
 | `new_session` | — | Dispatches hidden `/pi-web-internal-new`; result `ok:true, data:{ disposition:"dispatched_unconfirmed" }`. |
 | `reload` | — | Dispatches hidden `/pi-web-internal-reload`; result `ok:true, data:{ disposition:"dispatched_unconfirmed" }`. |
-| `quit` | — | Dispatches hidden `/pi-web-internal-quit`, whose handler calls `ctx.shutdown()` (pi exits normally and its socket closes). Result `ok:true, data:{ disposition:"dispatched_unconfirmed" }`. Sent by the daemon for `POST /api/sessions/:id/stop` on a live session. |
+| `quit` | — | Dispatches hidden `/pi-web-internal-quit`, whose handler calls `ctx.shutdown()` (pi exits normally and its socket closes). Result `ok:true, data:{ disposition:"dispatched_unconfirmed" }`. Sent by the daemon's `stopSession()` / `closeSession()` (`POST /api/sessions/:id/close`). |
+| `switch_session` | `file` | Switches the terminal pi to another session file: the hidden `/pi-web-internal-switch-session <file>` command runs `await ctx.switchSession(file)` in a command context. Result `ok:true, data:{ disposition:"switching" }` — the switch itself arrives as `hello.handoff` (`previousSessionId` = the old session, `reason:"resume"`) from the replacement session, because `ctx.switchSession` tears the current connection down first (so a lost ack also means "switching"). Errors: `invalid_request` (empty/invalid `file`), `not_found` (file missing, checked before the switch), `cancelled` (an extension vetoed the switch), `switch_failed` (`ctx.switchSession` threw / unsupported host) — error results carry `data: { message }` with the terminal pi's detail. |
 | `ping` | — | `data:{ pong: true }`. |
 
 Command replies:
@@ -153,7 +169,11 @@ Command replies:
 ```json
 { "type": "result", "id": "...", "command": "prompt", "ok": true, "data": { } }
 { "type": "result", "id": "...", "command": "prompt", "ok": false, "error": "busy" }
+{ "type": "result", "id": "...", "command": "switch_session", "ok": false, "error": "switch_failed", "data": { "message": "ctx is busy" } }
 ```
+
+`data` may be present on an error result (`{ message }` is the only field v1 defines); both
+sides ignore unknown fields.
 
 ## Handoff across session replacement (`/new`, `/resume`, `/fork`, `/reload`)
 
@@ -178,7 +198,8 @@ Command replies:
   `snapshot` (`reason:"compact"`) and `state` (manual compaction ends `idle`).
 - `session_tree`: re-emit `snapshot` (`reason:"tree"`).
 - Commands `/pi-web [status|reconnect|logs [n]]` and hidden
-  `/pi-web-internal-new`, `/pi-web-internal-reload`, `/pi-web-internal-quit`.
+  `/pi-web-internal-new`, `/pi-web-internal-reload`, `/pi-web-internal-quit`,
+  `/pi-web-internal-switch-session <file>`.
 - Footer status via `ctx.ui.setStatus("pi-web", ...)`: `web ●` connected,
   `web ○` retrying, cleared when disabled/stopped.
 
@@ -186,6 +207,8 @@ Command replies:
 
 - No `ctx.ui` dialog/surface bridging (terminal-only).
 - No tool-approval policy for remote-origin turns.
-- No `/tree`, `/fork`, session deletion, or switching sessions from the extension.
+- No `/tree`, `/fork` or session deletion from the extension protocol (switching to another
+  existing session file is supported via `switch_session` → `ctx.switchSession(file)`).
 - No remote TCP/WS/TLS transport.
-- No writing/importing session files.
+- The extension never writes/imports session files: `switch_session` only asks pi to open a
+  file the daemon already validated, and pi itself remains the only writer.

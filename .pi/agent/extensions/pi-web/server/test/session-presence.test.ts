@@ -85,7 +85,7 @@ test("session presence: dead pids never count", () => {
 	assert.equal(hit, null);
 });
 
-test("session presence: our own pid and daemon-owned rpc children are excluded", () => {
+test("session presence: our own pid and explicitly excluded pids are excluded", () => {
 	const fs = fakeFs({
 		[`${STATUS_DIR}/${FOREIGN_PID}.json`]: statusRecord(FOREIGN_PID, SESSION),
 		[`${TELECOM_DIR}/${SESSION}.json`]: presenceRecord(SESSION, FOREIGN_PID),
@@ -98,7 +98,7 @@ test("session presence: our own pid and daemon-owned rpc children are excluded",
 	};
 	// own pid
 	assert.equal(findForeignLiveSession(SESSION, { ...base, selfPid: FOREIGN_PID }), null);
-	// a daemon-owned rpc child reading the same session file
+	// a pi process the daemon started itself reading the same session file
 	assert.equal(findForeignLiveSession(SESSION, { ...base, selfPid: 1, excludePids: [FOREIGN_PID] }), null);
 	// ...but another pid is still foreign
 	assert.deepEqual(findForeignLiveSession(SESSION, { ...base, selfPid: 1, excludePids: [OTHER_PID], }), {

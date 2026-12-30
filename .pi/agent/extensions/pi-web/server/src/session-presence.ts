@@ -8,12 +8,12 @@
  *
  * A record only counts while its pid is alive. This lets the daemon answer
  * "that session is already running in a terminal pi" even while the pi-web
- * extension is between reconnects (the window where the session is in neither
- * the live registry nor the daemon), so auto-resume / prewarm never spawn a
- * second `pi --mode rpc --session <file>` for it.
+ * extension is between reconnects (the window where the session is absent from
+ * the live registry), so the CLI launcher / import routes never start a second
+ * pi process on the same session file.
  *
- * The daemon's own rpc children publish the same records for the sessions they
- * read, so their pids (and the daemon's own pid) must be excluded by the caller.
+ * The reading process's own pid (and any pid the caller passes in `excludePids`,
+ * e.g. a pi process the daemon just started) must be excluded by the caller.
  */
 
 import { readFileSync, readdirSync } from "node:fs";
@@ -34,7 +34,7 @@ export interface ForeignLiveOptions {
 	env?: NodeJS.ProcessEnv;
 	/** pid of the reading process; excluded (default: `process.pid`). */
 	selfPid?: number;
-	/** Further pids owned by this daemon (rpc children); excluded. */
+	/** Further pids to ignore (e.g. a pi process the daemon just started); excluded. */
 	excludePids?: Iterable<number | null | undefined>;
 	statusDir?: string;
 	telecomDir?: string;

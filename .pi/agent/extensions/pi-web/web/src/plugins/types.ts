@@ -57,7 +57,7 @@ export interface ComposerHostContext {
   /** Host composer hint; plugins may show it while no statusline data exists. */
   hint: string;
   sessionId: string | null;
-  source: "live" | "daemon" | "history" | null;
+  source: "live" | "starting" | null;
   state: "busy" | "idle" | "offline" | null;
 }
 
@@ -72,6 +72,13 @@ export interface HostSlotProps {
    * (or anywhere else) use `host.panel.toggle(id)` to open/close it.
    */
   panel: HostPanelControls;
+  /**
+   * Main view controls. A `main` contribution is rendered **instead of the
+   * session window** (header + chat + composer) while its own id is the active
+   * main view; plugins use `host.view.toggle(id)` from their launcher button
+   * (typically in `sidebar.actions`) to enter/leave it.
+   */
+  view: HostViewControls;
   /** Present when rendering the `composer.status` slot. */
   composer?: ComposerHostContext;
 }
@@ -89,6 +96,24 @@ export interface HostPanelControls {
   /** Close whichever panel is open. */
   close(): void;
   /** Open `id`, or close it when it is already the open panel. */
+  toggle(id: string): void;
+}
+
+/**
+ * Host-owned main view state (`<div class="main-view">`). While a main view is
+ * active the host replaces the whole session window (header, chat, composer)
+ * with the plugin's `main` contribution plus a host chrome bar (title + a
+ * "Back to session" button). Selecting a session, pressing `Escape` or calling
+ * `close()` returns to the session window.
+ */
+export interface HostViewControls {
+  /** Contribution id of the active main view, or `null` while the session window is shown. */
+  readonly id: string | null;
+  /** Show the main view for contribution id `id` (replaces any other main view). */
+  open(id: string): void;
+  /** Return to the session window. */
+  close(): void;
+  /** Open `id`, or return to the session window when it is already the active main view. */
   toggle(id: string): void;
 }
 

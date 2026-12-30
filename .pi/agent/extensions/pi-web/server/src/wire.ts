@@ -25,10 +25,6 @@ export const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 export const PROMPT_COMMAND_TIMEOUT_MS = 120_000;
 export const COMPACT_COMMAND_TIMEOUT_MS = 600_000;
 export const MODELS_COMMAND_TIMEOUT_MS = 10_000;
-/** Auto-resume on interaction: max wait for a spawned rpc child to become ready. */
-export const AUTO_RESUME_TIMEOUT_MS = 15_000;
-/** Daemon-owned sessions idle this long (no command, no SSE subscriber) are auto-stopped; 0 disables. */
-export const DEFAULT_IDLE_TIMEOUT_MS = 600_000;
 
 /** Default page size for `GET /api/sessions/:id/entries?limit=` (tail pages included). */
 export const DEFAULT_ENTRY_PAGE_SIZE = 80;
@@ -102,7 +98,7 @@ export interface CommandInfo {
 	source: string;
 }
 
-export type SessionSource = "live" | "daemon" | "history";
+export type SessionSource = "live" | "starting";
 export type SessionState = "busy" | "idle" | "offline";
 export type SessionOwner = "cli" | "daemon" | null;
 
@@ -124,6 +120,8 @@ export interface SessionSummary {
 	thinkingLevel: string | null;
 	contextUsage: ContextUsage | null;
 	pid?: number;
+	/** Only on `source: "starting"` placeholders: the launch token the daemon is waiting for. */
+	launchToken?: string;
 	error?: string | null;
 }
 
@@ -225,10 +223,6 @@ export interface WireEvent {
 export interface CommandResult {
 	ok: boolean;
 	error?: string;
-	/** Optional human-readable detail for an error code (e.g. which pid holds the session). */
-	message?: string;
-	/** Set with `error:"live_elsewhere"`: the pi process that has the session live. */
-	pid?: number;
 	data?: unknown;
 }
 
@@ -239,8 +233,10 @@ export interface CommandResult {
  * - `pending`: the wait for that acknowledgement timed out (pi was still in
  *   prompt preflight, or the daemon was still spawning the session), but the
  *   command reached pi and will be delivered — clients must NOT retry it.
+ * - `switching`: `switch_session` was handed to the terminal pi; the actual
+ *   switch arrives later as `hello.handoff` (new session id).
  */
-export type CommandDisposition = "dispatched_unconfirmed" | "pending";
+export type CommandDisposition = "dispatched_unconfirmed" | "pending" | "switching";
 
 export interface StreamSubscriber {
 	/** Named SSE `event` channel for live session events (`{seq, event}` payload). */

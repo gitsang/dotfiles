@@ -1,12 +1,61 @@
 # pi-web web protocol v1 (daemon ↔ browser / CLI / plugins)
 
-Status: draft, v1. Companion to `PROTOCOL.md` (extension ↔ daemon).
+Status: draft, v1 — **CLI Live only** (daemon + tmux CLI launcher + React frontend synced).
+Companion to `PROTOCOL.md` (extension ↔ daemon).
 
 - **Extension ↔ daemon**: `PROTOCOL.md` (NDJSON over `$RUNTIME/pi-web/agent.sock`).
 - **Daemon ↔ browser**: HTTP + SSE on the configured hostname (default `0.0.0.0`) and port (this file).
 - **Plugins (extensions)**: local plugin manifests + server/web facets (see `PIWEB_PLUGIN_SPEC.md`).
 
 All names are `pi-web` (no `pi-webui` / `pi-web-control` / `pi-web-ui`).
+
+## CLI Live only
+
+pi-web is a **web host + live-session registry**: every session is a `pi` CLI/TUI process that
+loads the pi-web extension and connects to the daemon's UDS (`$RUNTIME/pi-web/agent.sock`).
+Nothing is kept for compatibility — the daemon-side rpc mode and on-disk history browsing were
+**deleted**:
+
+- **daemon-owned `pi --mode rpc` sessions**: `POST /api/sessions/new`,
+  `POST /api/sessions/:id/resume`, `POST /api/sessions/:id/prewarm`,
+  `POST /api/sessions/:id/stop`, idle auto-stop (`PI_WEB_IDLE_TIMEOUT_MS`), auto-resume on
+  interaction, `source: "daemon"`, `owner: "daemon"`, `live_elsewhere`,
+  `not_daemon_owned`, `spawn_failed`. `server/src/rpc-session.ts` and
+  `server/test/rpc-session.test.ts` are deleted.
+- **on-disk history browsing**: `source: "history"` rows, offline summaries
+  (`state: "offline"` entries produced by the registry) and history snapshots/entries.
+  `HistoryIndex` stays: a live record is enriched from its session file until the extension's
+  first snapshot, and the import routes below list on-disk sessions with `HistoryIndex.list()`.
+
+What the daemon does:
+
+- HTTP + SSE, the extension UDS hub, the plugin host, `/api/health`, auth, the single-instance
+  lock, entry pagination/truncation and the SSE resume ring;
+- **starts pi CLI sessions in tmux** (`POST /api/cli`, `POST /api/sessions/import`),
+  **switches a live CLI to another session** (`POST /api/sessions/:id/resume-into`) and
+  **closes a live session through the extension** (`POST /api/sessions/:id/close`);
+- **lists on-disk sessions** for the import dialog (`GET /api/sessions/importable`).
+
+`tmux` is **required** for the launcher: there is no rpc fallback and no Windows fallback. When
+the `tmux` binary cannot be run the routes answer `503 { ok:false, error:"tmux_unavailable" }`.
+
+The React frontend (`web/`) uses the routes below and no longer calls the removed routes
+(`/api/sessions/new`, `/resume`, `/prewarm`, `/stop`): **Start CLI** → `POST /api/cli`,
+**Import** → `GET /api/sessions/importable` + `POST /api/sessions/import`, **Switch
+session** (resume into a live CLI) → `POST /api/sessions/:id/resume-into`, **Close
+session** → `POST /api/sessions/:id/close`. Those four removed routes are not implemented at
+all: `/api/sessions/new` falls through to the `/api/sessions/:id` routes (so `POST` → `405
+{ ok:false, error:"method_not_allowed" }`), and `…/:id/resume|prewarm|stop` hit the unknown
+action fallback → `404 { ok:false, error:"not_found" }` (see `http.test.ts`).
+
+`GET /api/sessions` lists the live + starting sessions only. The web client polls it on a
+6s timer (`SESSION_POLL_MS`), but a tick is skipped while fewer than `STREAM_OPEN_POLL_MS`
+(20s) have passed since the last poll **and** the selected session's SSE stream is open —
+the stream already pushes `session`/`snapshot`/`event` frames, so the list poll is only a
+safety net there. In practice that means one poll per 6s tick without a stream (or with no
+session selected), and roughly every 24s while a stream is open (the first 6s tick that
+falls outside the 20s window). `source:"starting"` placeholders are shown as
+`starting`/“Starting pi CLI…” and are never auto-selected or streamed.
 
 ## Paths and configuration
 
@@ -34,9 +83,18 @@ Env overrides (highest precedence for the CLI/daemon):
 - `PI_WEB_PORT` — HTTP port (over `server.json`, over default 7717)
 - `PI_WEB_HOST` / `PI_WEB_HOSTNAME` — bind hostname (default `0.0.0.0`)
 - `PI_WEB_PASSWORD` — password override for this run (no hash needed; takes precedence over `server.json`; intended for tests/dev)
-- `PI_WEB_DATA_DIR`, `PI_WEB_SOCKET` (socket path, must match extension), `PI_WEB_SESSION_DIR` (explicit pi sessions root), `PI_WEB_WEB_DIR` (static frontend dir), `PI_WEB_PI_BIN` (override the `pi` binary path; tests/dev), `PI_WEB_DISABLE` (consumed by the extension, not the daemon), `PI_WEB_PLUGINS_DIRS` (colon-separated extra plugin roots)
+- `PI_WEB_DATA_DIR`, `PI_WEB_SOCKET` (socket path, must match extension), `PI_WEB_SESSION_DIR` (explicit pi sessions root), `PI_WEB_WEB_DIR` (static frontend dir), `PI_WEB_PI_BIN` (the `pi` binary the CLI launcher starts; default `pi`; tests/dev override), `PI_WEB_DISABLE` (consumed by the extension, not the daemon), `PI_WEB_PLUGINS_DIRS` (colon-separated extra plugin roots)
+- `PI_WEB_CLI_CWD_ROOTS` — directories `POST /api/cli` (and the implicit cwd of an import) may
+  point at: `path.delimiter`-separated absolute paths, or the special value `any` to lift the
+  restriction. Default `[$HOME]`. Relative entries are ignored; an empty/invalid list falls back
+  to `$HOME`. See *CLI launcher (`tmux`)*.
 
-Pi sessions root for history scanning:
+Env vars the daemon **exports into every CLI it launches** (not read by the daemon):
+`PI_WEB_SOCKET=<its own socket path>` (so the launched pi's extension connects to this daemon)
+and `PI_WEB_LAUNCH_TOKEN=<random token>` (echoed by the extension in `hello.launchToken` so the
+launch can be correlated).
+
+Pi sessions root (session files are read for live-session metadata and for the import list):
 
 1. `PI_WEB_SESSION_DIR`
 2. else `PI_CODING_AGENT_SESSION_DIR`
@@ -66,6 +124,17 @@ Session files are `**/<timestamp>_<uuid>.jsonl` (`docs/session-format.md`, v3 tr
 
 Base URL: `http://<hostname>:<port>`. Errors: `{ "ok": false, "error": "code", "message"?: "..." }` with 4xx/5xx.
 
+Compression: non-streaming responses (JSON API payloads and static / plugin asset files) are sent
+with `Content-Encoding: gzip` when the request's `Accept-Encoding`
+allows gzip and the uncompressed body is between 1 KiB and 8 MiB (`server/src/compress.ts`;
+text-ish content types only). SSE streams (`text/event-stream`) are never compressed — a gzip
+stream buffers and would delay or break the incremental frames. Clients that send no
+`Accept-Encoding` (or `gzip;q=0`) get identity encoding, so this is transparent to existing
+clients. **Both** branches carry `Vary: Accept-Encoding` for any response that was negotiable
+(every JSON payload; static/plugin files with a compressible content type) — also when the
+outcome is identity because the body was below 1 KiB, above 8 MiB or `gzip` was refused — so a
+shared cache never serves an identity body to a gzip-capable client (or the reverse).
+
 ### Health
 
 - `GET /api/health` (no auth) → `{ ok: true, name: "pi-web", version: "0.1.0", pid, uptimeSec, port }`
@@ -90,46 +159,44 @@ SessionSummary:
   createdAt: string,               // ISO
   updatedAt: string,               // ISO
   messageCount: number,
-  source: "live" | "daemon" | "history",
-  live: boolean,                   // process/extension attached right now
+  source: "live" | "starting",     // "starting" = a launch in flight (placeholder)
+  live: boolean,                   // extension attached right now (false for starting)
   state: "busy" | "idle" | "offline",
   compaction: { reason: "manual" | "threshold" | "overflow" } | null,
-  owner: "cli" | "daemon" | null,  // live extension in a CLI session vs daemon-owned rpc child
+  owner: "cli" | "daemon" | null,  // always "cli" for a live session
   model: { provider: string, id: string } | null,
   thinkingLevel: string | null,
   contextUsage: { tokens: number | null, window: number, percent: number | null } | null,
-  pid?: number,                    // extension pi process or daemon rpc child
+  pid?: number,                    // the pi CLI process behind the extension
+  launchToken?: string,            // only on `source:"starting"` placeholders
   error?: string | null
 }
 ```
 
 - `source`:
-  - `"live"` — currently bridged from a pi CLI/TUI process via the `pi-web` extension (`owner: "cli"`).
-  - `"daemon"` — owned by the daemon (`pi --mode rpc` child, `owner: "daemon"`).
-  - `"history"` — only on disk (`live: false`, `state: "offline"`, `owner: null`).
-- Dedup by session id: live/daemon wins over history; a session with a live connection is never
-  shown twice. A session is never `live` and `daemon` at the same time: when a terminal pi
-  (re)connects for a session the daemon was running, the daemon logs a warning, stops its rpc
-  child (the human process wins) and keeps only the `live` record.
+  - `"live"` — a pi CLI/TUI process bridged through the `pi-web` extension (`owner: "cli"`).
+  - `"starting"` — a **launch placeholder**: a tmux CLI window was just created by
+    `POST /api/cli` / `POST /api/sessions/import` and the daemon is waiting for that pi's
+    extension `hello` (matched by `hello.launchToken`, else by session file). While it lasts it
+    is listed with `live:false`, `state:"idle"`, `launchToken` (and `cwd`, `project`, `title`,
+    `id` = the imported session id, or the window label `cli-<token8>` for a fresh CLI). It is
+    **replaced** by the live summary when the hello arrives, and removed on `launch_timeout`,
+    `window_died` or any launch failure. `GET /api/sessions/:id` never serves a placeholder
+    (`404`), so a client must not treat it as a session id.
+  - the daemon-owned rpc child (`"daemon"`) and disk-only (`"history"`) sources were removed (see
+    *CLI Live only*). `state: "offline"` is no longer produced by the server: a session that
+    disconnects is simply gone (unknown id → 404).
 - `GET /api/sessions` → `{ sessions: SessionSummary[] }` (sorted: busy first, then updatedAt desc).
-- `POST /api/sessions/new` `{ cwd?: string }` → spawns a daemon-owned `pi --mode rpc` session in
-  `cwd` (default: `$HOME`); `201 { id }`.
-- `POST /api/sessions/:id/resume` → for a `history` session: daemon spawns
-  `pi --mode rpc --session <abs sessionFile>` with env `PI_WEB_DISABLE=1` and cwd = session cwd;
-  becomes `source: "daemon"`; `200 { ok: true }`. If already live (any owner) → `409 { ok:false, error:"already_live" }`.
-  A session **live in another pi process** (a terminal pi whose pi-web extension is between
-  reconnects) is also refused: `409 { ok:false, error:"already_live", pid, message:"live in pi process <pid>" }`
-  and **no** `pi --mode rpc` child is spawned. If session file missing → `404 { error:"not_found" }`.
-- `POST /api/sessions/:id/stop` → closes the session and answers
-  `200 { ok:true, closed:"live" | "daemon" }`:
-  - `live`: asks the terminal pi to quit through the internal `quit` command
-    (`ctx.shutdown()` on the pi side) and waits for its extension socket to close
-    (default 5s). The daemon does not fake success: a pi that does not acknowledge
-    or does not disconnect in time → `500 { ok:false, error:"quit_failed", message }`
-    and the session stays `live`.
-  - `daemon`: stops the rpc child gracefully (close stdin, SIGTERM after 3s, SIGKILL
-    after 5s); the session becomes `history`.
-  - `history` → `409 { ok:false, error:"not_daemon_owned" }`; unknown → `404 { error:"not_found" }`.
+  **Live + starting only** — a session file on disk is not listed (use
+  `GET /api/sessions/importable`).
+- ~~`POST /api/sessions/new`~~, ~~`POST /api/sessions/:id/resume`~~,
+  ~~`POST /api/sessions/:id/prewarm`~~, ~~`POST /api/sessions/:id/stop`~~ — **removed** (CLI Live
+  only). No handler exists for them any more: `/api/sessions/new` is parsed as a session id, so
+  `POST` answers `405 { ok:false, error:"method_not_allowed" }` and `GET` answers
+  `404 { ok:false, error:"not_found" }`; the other three are unknown actions under
+  `/api/sessions/:id/*` → `404 { ok:false, error:"not_found" }` (same for `GET`).
+  Starting/importing/closing a CLI session is done by the routes in *CLI launcher (`tmux`)*
+  below.
 - `GET /api/sessions/:id?tail=<n>` → `{ session: SessionSummary, snapshot: SessionSnapshot }`; `404` unknown.
   The snapshot's `entries` is the tail window of the active branch (see Entry pagination below);
   `?tail=<n>` selects that window (default **10**, clamped to `1..80`). Older entries come from
@@ -137,19 +204,19 @@ SessionSummary:
 - `GET /api/sessions/:id/entries?before=<cursor>&limit=<n>` → `SessionEntriesPage`; see Entry pagination below.
 - `GET /api/sessions/:id/entries/:entryRef/full` → `SessionEntryFull`
   (`{ sessionId, entryRef, entry, entryBytes }`): the FULL, untruncated entry behind a truncation
-  marker's `entryRef` (the raw entry `id` is accepted too), for live/daemon/history sessions
-  alike and read-only (no byte budget, no `seq` bump, no SSE frame, no auto-resume).
+  marker's `entryRef` (the raw entry `id` is accepted too), for live sessions and read-only
+  (no byte budget, no `seq` bump, no SSE frame).
   Unknown session → `404 { ok:false, error:"not_found" }`; unknown ref →
   `404 { ok:false, error:"entry_not_found" }`; an entry above `MAX_ENTRY_FULL_BYTES = 16 MiB` →
   `413 { ok:false, error:"entry_too_large" }`. See Entry text cap below.
 - `DELETE /api/sessions/:id` — optional v1 (delete file via trash/rm only for non-live); may be omitted.
 
-SessionSnapshot (same shape for live, daemon and history):
+SessionSnapshot (live sessions only):
 
 ```ts
 {
   id: string,
-  source: "live" | "daemon" | "history",
+  source: "live",
   state: "busy" | "idle" | "offline",
   compaction: { reason: "manual" | "threshold" | "overflow" } | null,
   model: { provider: string, id: string } | null,
@@ -188,7 +255,7 @@ interface UsageSummary {
 
 The additive snapshot fields above are optional in TypeScript for backward compatibility with
 older daemons, but every server-built snapshot (`GET /api/sessions/:id`, SSE `snapshot` frames,
-and all snapshots broadcast on state/entries changes, spawn or exit) emits `entriesTruncated`,
+and all snapshots broadcast on state/compaction/branch changes) emits `entriesTruncated`,
 `entriesBefore`, `entriesStart`, `entryCount` and `usage`.
 
 Snapshot trimming: `entries` is the tail window of the active branch (root → leaf order):
@@ -196,7 +263,7 @@ Snapshot trimming: `entries` is the tail window of the active branch (root → l
 - **`tail`** (query `?tail=<n>`) selects how many of the newest entries the window may carry.
   Default `DEFAULT_SNAPSHOT_TAIL_ENTRIES = 10` when absent, invalid or `<= 0`; clamped to
   `1..MAX_SNAPSHOT_TAIL_ENTRIES = 80`. The full branch is returned when it is shorter than the
-  window. Snapshots **broadcast** over SSE (state/entries changes, spawn, exit) always use the
+  window. Snapshots **broadcast** over SSE (state/compaction/branch changes) always use the
   default tail of 10 — clients keep older loaded items locally (see the web client's
   `reconcileSnapshot`).
 - **Byte budget** (`DEFAULT_ENTRY_RESPONSE_MAX_BYTES = 1 MiB`): applied AFTER the per-entry text
@@ -208,8 +275,9 @@ Snapshot trimming: `entries` is the tail window of the active branch (root → l
   Entry text is never rewritten silently: the only per-entry cut is the 32 KiB cap of
   [Entry text cap (方案 A)](#entry-text-cap-方案-a), which always marks the entry.
 
-The server retains the full active branch for live/daemon sessions in memory and for history
-sessions via the history branch reader, so older entries can always be paged in.
+The server retains the full active branch of every live session in memory, so older entries can
+always be paged in. (There is no history branch reader any more: an unknown or disconnected
+session answers `404`.)
 
 > **Default change (backward compatibility note).** The snapshot tail default was
 > `DEFAULT_ENTRY_PAGE_SIZE = 80` in earlier revisions and is now `10`, and the byte budget was
@@ -221,7 +289,7 @@ sessions via the history branch reader, so older entries can always be paged in.
 
 #### Entry pagination (`GET /api/sessions/:id/entries`)
 
-Fetches older pages of the active branch for `history`, `live` and `daemon` sessions uniformly
+Fetches older pages of the active branch of a live session
 (authenticated like the other session routes).
 
 - Query: `before=<cursor>` (optional), `limit=<n>` (optional).
@@ -254,8 +322,7 @@ interface SessionEntriesPage {
   If a cursor cannot be resolved on the current branch → `409 { ok: false, error: "cursor_stale" }`.
   Cursors are not `seq` values and are not invalidated by new messages appended at the leaf.
 - Unknown session → `404 { ok: false, error: "not_found" }`.
-- Page requests are read-only: they do NOT increment `seq`, emit SSE frames, wake/resume a
-  history session, or touch/reset daemon idle timers.
+- Page requests are read-only: they do NOT increment `seq` or emit SSE frames.
 
 #### Entry text cap (方案 A)
 
@@ -292,8 +359,8 @@ Every snapshot and every entry page is shaped in two steps, in this order:
    `before`/`hasMore`/`startIndex` (pages) keep describing the window actually returned. At least
    one entry is always returned.
 
-Only the responses are capped: the daemon's registry keeps the full entries in memory and
-history sessions re-read them from disk, so nothing is lost server-side.
+Only the responses are capped: the daemon's registry keeps the full entries of every live
+session in memory, so nothing is lost server-side.
 
 **Full entry on demand.** `GET /api/sessions/:id/entries/:entryRef/full` returns
 `SessionEntryFull` for a marker's `entryRef` (the raw entry `id` is accepted too):
@@ -307,9 +374,9 @@ interface SessionEntryFull {
 }
 ```
 
-- Same live/daemon/history lookup as the other session routes, cookie auth, `GET` only.
-- Read-only: no `seq` increment, no SSE frame, no history auto-resume, no idle-timer change,
-  and **no** byte budget (the whole entry is returned).
+- Same live-session lookup as the other session routes, cookie auth, `GET` only.
+- Read-only: no `seq` increment, no SSE frame, and **no** byte budget (the whole entry is
+  returned).
 - Errors: unknown session → `404 { ok:false, error:"not_found" }`; unknown `entryRef` →
   `404 { ok:false, error:"entry_not_found" }`; an entry larger than
   `MAX_ENTRY_FULL_BYTES = 16 MiB` → `413 { ok:false, error:"entry_too_large" }` (the daemon
@@ -334,14 +401,13 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
   daemon keeps a bounded per-session ring of the last `STREAM_RESUME_MAX_EVENTS = 200`
   `{seq, event}` frames (also capped at `STREAM_RESUME_MAX_BYTES = 4 MiB`; oldest frames are
   dropped first) and serves resume **only** when
-  - the session is currently live or daemon-owned (a `history` session's snapshot is re-read from
-    disk, so it is always re-sent), and
+  - the session is currently live (connected to this daemon), and
   - `since` is a non-negative integer `<= current seq`, and
   - `since` is **above the session's structure barrier**: every broadcast `snapshot` that
-    (re)establishes the branch (extension `hello`/`tree`/`compact`/`request`, daemon entries
-    refresh, spawn, offline) is recorded as a barrier at the `seq` current at that moment, even
-    though it does not advance `seq`. A watermark at or below it cannot prove the cached branch
-    is still current (compaction shrinks the branch, a tree switch rewrites it), so such a
+    (re)establishes the branch (extension `hello`/`tree`/`compact`/`request`) is recorded as a
+    barrier at the `seq` current at that moment, even though it does not advance `seq`. A
+    watermark at or below it cannot prove the cached branch is still current (compaction
+    shrinks the branch, a tree switch rewrites it), so such a
     reconnect gets a fresh snapshot. Event watermarks after the barrier resume normally; and
   - either `since === current seq` (nothing missed) or the ring still holds `since + 1`.
 
@@ -357,23 +423,25 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
   carries the capped, marked entry (see Entry text cap).
 
   Otherwise (malformed/absent `since`, `since` ahead of the server, `since` at or below the last
-  structure barrier, ring overflow, session went offline) the daemon falls back to the fresh
-  snapshot described above — resume is an optimization, never a correctness requirement.
-- `snapshot` control events broadcast when a session changes (state/entries refresh, spawn,
-  exit) use the default tail (10) and the byte budget; they are also what records the structure
+  structure barrier, ring overflow, unknown session) the daemon falls back to the fresh
+  snapshot described above (unknown session → `404`) — resume is an optimization, never a
+  correctness requirement.
+- `snapshot` control events broadcast when a session changes (state/compaction/branch changes)
+  use the default tail (10) and the byte budget; they are also what records the structure
   barrier described above.
 - Then live events, each as a **named SSE event `event`** with `id: <seq>` and
   `data: { "seq": number, "event": <ExtensionEvent> }`:
   - `<ExtensionEvent>` uses the **exact extension protocol event shapes** from `PROTOCOL.md`
-    (`message_delta`, `message_end`, `tool_start`, `tool_update`, `tool_end`, `state`) — both
-    for live extension sessions and for daemon-owned rpc sessions (`sessionId` is the session id).
+    (`message_delta`, `message_end`, `tool_start`, `tool_update`, `tool_end`, `state`)
+    (`sessionId` is the session id).
     `ctx.ui` events are not bridged: removed surface/dialog event types are ignored.
   - Clients ignore events whose `seq <= snapshot.seq` (already reflected in the snapshot).
-  - `event: session` + `data: SessionSummary` when the session closes/errors/stops (state offline).
+  - `event: session` + `data: SessionSummary` on state/message_end updates.
   - `event: ping` + `data: {}` heartbeat every 15s (also acceptable: SSE comment `: ping`).
 - Server keeps SSE connections per session; closing one client never affects the session.
-  If the daemon-owned rpc child exits, send `event: session` with the updated summary (`source:"history"`,
-  `state:"offline"`, `live:false`) and keep the stream open (or close; client reconnects and gets history snapshot).
+  When a pi's extension disconnects, its live record is dropped (no offline summary is emitted)
+  and the stream is left open: a pi that reloads reconnects with the same session id and keeps
+  streaming (`resume` degrades to a fresh snapshot because the ring is dropped).
 - Missing session → 404 JSON before opening the stream.
 
 ### Session commands
@@ -386,10 +454,13 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
     `new_session`, `reload`, `get_snapshot`, `get_models`, `get_commands`,
     `set_session_name { name }`, `ping`. `compact` acks immediately with
     `{ disposition: "dispatched_unconfirmed" }`; completion arrives as a `snapshot` event.
-  - `quit` (internal, sent by `POST /api/sessions/:id/stop` on a `live` session): dispatches
+  - `quit` (internal, sent by the registry's `stopSession()` / `closeSession()`, i.e.
+    `POST /api/sessions/:id/close`): dispatches
     the hidden `/pi-web-internal-quit` command, whose handler calls `ctx.shutdown()` in the
     terminal pi; the extension acks `{ disposition: "dispatched_unconfirmed" }` and its socket
-    closes.
+    closes. A pi that does not acknowledge or does not disconnect within 5s fails with
+    `quit_failed` (`500`) and the session stays live; a socket that closes while the ack is in
+    flight counts as closed.
   - `prompt` waits longer than the other commands: 120s, because pi only acks it
     after its prompt preflight succeeds (auto-compaction check + `before_agent_start`
     extensions). A prompt timeout is **not** a failure — the message is already
@@ -397,52 +468,139 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
     (clients must not retry; the message arrives later as session events).
   - Live (`owner:"cli"`) sessions: daemon forwards as an extension command (own id) and maps the
     extension `result` to the HTTP response (timeout: prompt 120s, abort/ping 30s, set_model/set_thinking/
-    get_models/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`, except
-    `prompt` → `{ok:true, data:{disposition:"pending"}}`).
-  - Daemon-owned rpc sessions: daemon translates to pi `--mode rpc` commands / events; same result shape.
-  - **Auto-resume on interaction (P1)**: for a `history` session, commands
-    `prompt`, `set_model`, `set_thinking`, `compact`, `new_session`, `reload`, `set_session_name` first
-    transparently resume the session (spawn `pi --mode rpc --session <file>` with
-    `PI_WEB_DISABLE=1`, wait up to 15s until ready; concurrent commands share one
-    in-flight resume) and then execute on the new daemon-owned session; the HTTP
-    response is the command result (`spawn_failed` on failure). A resume that outlives
-    the 15s wait is not a failure either: the spawn keeps running in the background,
-    the command answers `{ ok:true, data:{ disposition:"pending" } }` and is forwarded to
-    the session as soon as it is ready (a second attempt would run the prompt twice).
-    The client does not call `/resume` explicitly.
-    A session that is **live in another pi process** is never resumed: the daemon reads the local
-    `pi-status` store (`$XDG_RUNTIME_DIR/pi-status/<pid>.json`) and `pi-telecom` presence records
-    (`$XDG_RUNTIME_DIR/pi-telecom/presence/<sessionId>.json`), counting only records whose pid is
-    alive (its own pid and its rpc children excluded). Such a session answers
-    `{ ok:false, error:"live_elsewhere", pid, message:"live in pi process <pid>" }` instead of
-    spawning a second `pi --mode rpc --session <file>` on the same session file; the same check
-    makes `POST /api/sessions/:id/resume` answer `409 { ok:false, error:"already_live", pid,
-    message:"live in pi process <pid>" }` and makes `prewarm` a no-op. If the session becomes live
-    while the resume child is still starting, the child is stopped again and the attempt fails
-    with `already_live` (no `daemon` record is registered).
-    `get_snapshot` / `get_models` on history still serve read-only without resuming
-    (`models: []`); `get_commands` on history → `{ commands: [] }`; `abort` / `ping`
-    on history → `{ ok:false, error:"not_live" }` (ping may return ok with pong).
-    Other endpoints unchanged.
-  - Live (`owner:"cli"`) sessions: daemon forwards as an extension command (own id) and maps the
-    extension `result` to the HTTP response (timeout: prompt 120s, abort/ping 30s, set_model/set_thinking/
     get_models/get_commands/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`,
     except `prompt` → `{ok:true, data:{disposition:"pending"}}`).
-  - Daemon-owned rpc sessions: daemon translates to pi `--mode rpc` commands / events; same result shape.
-- `POST /api/sessions/:id/prewarm` (P1): for a `history` session, start the same
-  auto-resume in the background (single-flight, idempotent) and return immediately:
-  `202 { ok:true, disposition:"starting", starting:true }`. A session that is already live —
-  `live`, `daemon`, or live in a terminal pi process (`pi-status` / `pi-telecom` records with an
-  alive pid) — answers `200 { ok:true, disposition:"live" }` and spawns nothing.
-  Unknown session → 404. Failures are logged; the next command retries/resumes.
-  Used by the UI when the composer gets focus/input so a later send is instant.
+  - Unknown or non-live session → `404 { ok:false, error:"not_found" }`.
+  - ~~Daemon-owned rpc sessions~~ and **auto-resume on interaction (P1)** were **removed** (CLI
+    Live only): a command is never forwarded to a session the daemon does not have a live
+    extension connection for, and nothing is spawned on demand by the command route. The
+    `live_elsewhere` / `spawn_failed` answers no longer exist; the `pi-status` / `pi-telecom`
+    presence probe (`session-presence.ts`, `SessionRegistry.findForeignLive`) is used by the CLI
+    launcher / import / resume-into routes, which refuse to start a second pi on a session file
+    that is already open elsewhere (`409 already_live` + the other pi's `pid`).
+  - `switch_session { file }` is accepted on this route too (same semantics as the internal
+    command below; `POST /api/sessions/:id/resume-into` is the validated entry point).
+- ~~`POST /api/sessions/:id/prewarm`~~ — **removed** (CLI Live only).
 - `GET /api/sessions/:id/commands` → `{ commands: [{ name, description?, source }] }`:
-  live extension → `get_commands`; daemon rpc → RPC `get_commands`; history → `[]`.
+  live extension → `get_commands`; unknown / non-live session → `404`.
 - `GET /api/sessions/:id/models` → `{ models: [{provider, id}] }` (shorthand: `get_models`).
-- **Idle auto-stop (P1)**: a daemon-owned session that is `idle`, has no command in
-  flight and no SSE subscribers for `PI_WEB_IDLE_TIMEOUT_MS` (default 600000 ms,
-  `0` disables) is stopped automatically (child stdin EOF → SIGTERM → SIGKILL) and
-  returns to `history`. Timers are reset by commands, events and SSE subscribe/unsubscribe.
+- ~~**Idle auto-stop (P1)**~~ — **removed** (CLI Live only): pi processes are never stopped by
+  the daemon on a timer, and `PI_WEB_IDLE_TIMEOUT_MS` / `DEFAULT_IDLE_TIMEOUT_MS` are gone.
+
+### CLI launcher (`tmux`)
+
+Every CLI session the daemon starts lives in the **shared tmux session `pi-web`**: one window per
+session, `new-session -d -s pi-web -n <label> …` when that tmux session does not exist yet and
+`new-window -t pi-web: -n <label> …` otherwise. The argv is built as a plain argument vector
+(never a shell): `-e K=V` env pairs always come **before** the pi command argv and the window
+target uses the trailing-colon form `-t pi-web:`; the window label (`cli-<8 hex>`) is restricted
+to `[A-Za-z0-9._-]{1,40}`. The daemon exports `PI_WEB_SOCKET=<its socket>` and
+`PI_WEB_LAUNCH_TOKEN=<token>` so the launched pi connects back to this daemon and its `hello`
+carries `launchToken` (see `PROTOCOL.md`). `pi <…> [--session <file>] [--name <name>]` is
+`PI_WEB_PI_BIN` (default `pi`).
+
+All five routes are authenticated like the rest of `/api/sessions`, are **JSON POST** (except the
+importable list) and answer `{ ok:false, error:"code", message?, … }` on failure.
+
+| method + path | body | success |
+|---|---|---|
+| `GET /api/sessions/importable?q=&limit=` | — | `200 { ok:true, sessions: ImportableSession[] }` |
+| `POST /api/sessions/import` | `{ id }` | `200 { ok:true, already:boolean, session: SessionSummary }` |
+| `POST /api/cli` | `{ cwd }` | `200 { ok:true, session: SessionSummary }` |
+| `POST /api/sessions/:id/close` | — | `200 { ok:true, closed:"live" }` |
+| `POST /api/sessions/:id/resume-into` | `{ target }` | `200 { ok:true, already:boolean, session: SessionSummary }` |
+
+**`GET /api/sessions/importable`** — metadata of on-disk sessions for the import dialog (never
+message content: no `entries`/`preview`). Sorted by `updatedAt` desc; `q` is a case-insensitive
+substring filter over id/title/name/preview/cwd/session file; `limit` defaults to **50** and
+clamps to `1..200`.
+
+```ts
+interface ImportableSession {
+  id: string,
+  sessionFile: string,     // abs path inside the sessions root
+  cwd: string,
+  title: string,           // name / first user message preview / basename
+  messageCount: number,
+  createdAt: string,
+  updatedAt: string,
+  size: number,            // session file bytes
+  live: boolean,           // connected to THIS daemon right now
+  pid?: number,            // the live pi process (when live)
+  foreign?: { pid: number } // another pi process holds it (pi-status / pi-telecom presence)
+}
+```
+
+**`POST /api/sessions/import { id }`** — resumes that session file in a new tmux CLI window
+(`pi --session <file>` — a fresh pi process, **not** a `switch_session` handoff), cwd = the
+session header's `cwd`. Returns the live `SessionSummary`
+after the launched pi's `hello` arrives (matched by `launchToken`, else by session file). While
+the launch is in flight the session appears in `GET /api/sessions` as `source:"starting"`.
+Idempotent: a session already live in this daemon answers `200 { ok:true, already:true, session }`
+without spawning anything. A **concurrent** duplicate import (the same session requested again
+while its launch is still in flight) coalesces onto that launch: exactly one tmux window/pi is
+spawned, the first caller gets `already:false` and the later one `already:true` with the same
+session. A session held by another pi process → `409 already_live` with the
+other `pid`. The coalesced waiters share that one launch, so they get the **same** error code
+when it fails (`window_died`, `launch_timeout`, `launch_failed`, …) — no waiter starts a second
+launch.
+
+`hello` correlation is by `launchToken` first. The session-file fallback only matches a pi that
+sends **no** token (an older extension), i.e. a different pi process opening the file we were
+launching: the launch still settles (that session is live), but our duplicate tmux window is
+killed (`kill-window`, best effort) and the fallback is logged as a warning.
+
+**`POST /api/cli { cwd }`** — starts a **new** pi CLI window in `cwd` (in `pi-web` tmux). Returns
+the live summary after its hello. Waits up to ~15s (`launch_timeout`, then the window is killed);
+a window that exits within the first second → `window_died`.
+
+**`POST /api/sessions/:id/close`** — asks the live terminal pi to quit through the internal
+`quit` command (`ctx.shutdown()`); **never** SIGTERM/kill. The pi exits normally and its tmux
+window closes with it. Success answers `200 { ok:true, closed:"live" }`. A pi that does not
+acknowledge or does not disconnect within 5s → `500 quit_failed` (the session stays live). No
+second confirmation and no fallback `kill-window`: closing a CLI whose window is already dead
+simply finds no live session (`404 not_found`).
+
+**`POST /api/sessions/:id/resume-into { target }`** — switches the live CLI `target` to session
+`id`: the daemon sends the internal `switch_session { file }` command (`ctx.switchSession(file)`
+in the terminal pi) and waits for the resulting `hello.handoff`, which moves the live record to
+`id` (`{ ok:true, already:false, session }` = the new live summary). `id === target` answers
+`already:true`. Refused when `id` is already live somewhere else (`409 already_live`).
+`switch_session` teardown closes the old socket before it acks, so a lost ack still counts as
+"switching"; the switch is confirmed by the handoff, and a missing handoff →
+`500 switch_failed`. One switch per target at a time: a second call for the same `id` while the
+first is in flight joins it (`already:true`, no second command, no second handoff waiter); a
+call asking for a **different** session on that target → `500 switch_failed`
+(`session <target> is already switching to <id>`). One switch per **session file** at a time as
+well: while a live target is switching to `id`, a call asking for the same `id` on a
+**different** target waits for that switch to settle and then takes the normal path — `id` is
+live by then, so it answers `409 already_live` with the winner's `pid`. `switch_session` is
+sent once and two pi processes never open the same session file; if the in-flight switch
+fails, the waiting caller makes its own attempt.
+
+**cwd policy.** `POST /api/cli` (and the implicit cwd of an import) must be an existing,
+absolute directory whose `realpath` is inside one of the **allowed roots**:
+`PI_WEB_CLI_CWD_ROOTS` (`path.delimiter`-separated absolute paths, or the literal `any` to lift
+the restriction), default `[$HOME]`. An import uses the header `cwd` when it exists and is
+allowed, `$HOME` when it is empty/vanished, and fails with `cwd_not_allowed` when it exists
+outside the roots (never a silent fallback for a policy refusal).
+
+**Error codes** (HTTP status in parentheses):
+
+| code | status | when |
+|---|---|---|
+| `invalid_request` | 400 | body missing/wrong type (`cwd`, `id`, `target` not a non-empty string) |
+| `invalid_cwd` | 400 | `cwd` empty, relative, missing, not a directory (or contains NUL/CR/LF) |
+| `cwd_not_allowed` | 403 | `cwd` (or the import's recorded cwd) is outside every allowed root |
+| `not_found` | 404 | unknown session id / no session file / file outside the sessions root |
+| `not_live` | 409 | `resume-into` target is not a live session (or has no connection) |
+| `already_live` | 409 | the session is live in this daemon or in another pi process; body carries `pid` when known |
+| `quit_failed` | 500 | the terminal pi did not ack `quit` or did not disconnect in 5s |
+| `window_died` | 500 | the new tmux window exited before the pi CLI connected |
+| `launch_failed` | 500 | tmux refused the command |
+| `switch_failed` | 500 | `switch_session` was refused/failed (the extension's `message` is passed through) or no handoff arrived in time |
+| `tmux_unavailable` | 503 | `tmux` cannot be executed (missing binary / ENOENT) — no rpc fallback |
+| `launch_timeout` | 504 | the launched pi's extension `hello` did not arrive within ~15s |
 
 ### Events on the wire (daemon → browser) — same as extension events
 
@@ -450,12 +608,10 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
 - `state`: `{ sessionId, state, compaction, model, thinkingLevel, contextUsage, title, sessionFile }`
   (`compaction` non-null while compacting; `state` is `busy`, reason is
   `manual | threshold | overflow`). `snapshot`/`session` summaries carry the
-  same `compaction` field; history/offline sessions have `compaction: null`.
+  same `compaction` field.
   Live extension: `session_before_compact` → state with compaction;
   `session_compact`/`session_compact_failed` → snapshot (compaction entry) +
-  state clearing compaction. RPC: `compaction_start`/`compaction_end` records
-  are normalized into the same state events (and `compaction_end` triggers an
-  entries snapshot).
+  state clearing compaction.
 - `message_delta`: `{ sessionId, messageTs, contentIndex, kind: "text"|"thinking", delta }`
 - `message_end`: `{ sessionId, message }` (AgentMessage)
 - `tool_start`: `{ sessionId, toolCallId, toolName, args }`
@@ -465,12 +621,8 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
 - `ctx.ui` dialogs/surfaces are not bridged (no `ui_prompt`, `notice`, `status`,
   `widget`, `header`, `footer`, `window_title`, `editor_text` events).
 
-Daemon-owned rpc sessions: translate pi `--mode rpc` stdout JSONL per
-`docs/rpc.md`, `docs/json.md`, `docs/rpc-commands.md`, `docs/rpc-extension-ui.md` into the
-above shapes (assistant stream deltas → `message_delta`, `message_end` → `message_end`,
-tool events → `tool_*`, `agent_start`/`agent_settled` + model/thinking changes +
-`compaction_start`/`compaction_end` → `state`; RPC `extension_ui_request`
-records are ignored — `ctx.ui` is not bridged).
+~~Daemon-owned rpc sessions~~ (`pi --mode rpc` stdout JSONL translation): **removed** (CLI Live
+only). Every event on the wire now comes from a live extension connection.
 
 ## Plugins
 
@@ -484,7 +636,8 @@ plugins. Plugins are discovered from:
 Each plugin is a directory with a plain JSON `plugin.json` manifest and optional
 `server.ts|js` (trusted Node facet loaded by the daemon) and `web.tsx` → built
 `web.js` (browser ES module using the host's shared React via an import map).
-The full manifest schema, server/web `ctx` APIs, slots (`sidebar.actions`,
+The full manifest schema, server/web `ctx` APIs, slots (`main` — a plugin main
+view that replaces the session window — plus `sidebar.actions`,
 `sidebar.left`, `sidebar.right`, `composer.status` in v1), shared React rules,
 lifecycle, versioning and trust model are specified in
 [`PIWEB_PLUGIN_SPEC.md`](PIWEB_PLUGIN_SPEC.md).
@@ -510,33 +663,33 @@ The old `panels/` descriptor + `pi-panel/sidebar@1` NDJSON frame protocol and it
   and remove on start/stop; handle NDJSON per `PROTOCOL.md` (hello proto check → optional
   `result{ok:false,error:"unsupported_proto"}` and close; snapshot/events/results; commands carry
   ids; `session_mismatch` from extension handled; superseding connection for same sessionId
-  replaces old; on close mark offline/history).
-- **Session registry**:
+  replaces old; on close drop the live record).
+- **Session registry** (`server/src/sessions.ts`, live only):
   - `live` map from extension connections (metadata from hello, snapshot from snapshot message,
-    state/events updates).
-  - `daemon` sessions: spawn `pi --mode rpc` children with env `PI_WEB_DISABLE=1` (extension off
-    in those children; daemon speaks RPC JSONL itself). Resume uses `--session <abs file>`, new
-    uses cwd. Capture stdout JSONL events and normalize to wire events; stdin commands for
-    prompt/steer/follow_up/abort/set_model/set_thinking/compact/get_state/get_messages/
-    get_available_models; ignore `extension_ui_request` (no ctx.ui bridge). On exit mark
-    offline/history.
-  - `history` index: scan pi sessions root with stat-based cache (size+mtime), parse session
-    header (id/cwd/timestamp), count messages, title from session name entry (see
-    `session-format.md` — `SessionInfoEntry`/info entries) or first user message preview;
-    lazily parse full entries/branch on `GET /api/sessions/:id` or `/entries`; a small LRU
-    branch cache keyed by `(sessionFile, size, mtimeMs)` (max 8, invalidated by stat) avoids
-    re-reading the whole JSONL for successive page requests. `HistoryIndex.list()` shares one
+    state/events updates). A session that is not connected is simply absent.
+  - ~~`daemon` sessions~~ (spawned `pi --mode rpc` children, idle auto-stop, auto-resume,
+    prewarm, `new`/`resume`/`stop` routes) and `server/src/rpc-session.ts` — **removed** (CLI
+    Live only). `DaemonOptions` no longer has `idleTimeoutMs`, `resumeTimeoutMs`, `piBin` or
+    `historyPrewarm`.
+  - `history` index (`HistoryIndex`, `server/src/history.ts`) stays: a live record is enriched
+    from its session file (title preview, message count, `createdAt`) until the extension's
+    first snapshot, and the import list uses `HistoryIndex.list()`. The index scans the
+    pi sessions root with a stat-based cache (size+mtime), parses the session header
+    (id/cwd/timestamp), counts messages and derives the title from the session name entry (see
+    `session-format.md`) or the first user message preview; `HistoryIndex.list()` shares one
     in-flight scan between concurrent callers and reuses its result for ~1s
-    (`DEFAULT_LIST_CACHE_MS`, `listCacheMs: 0` disables), so polling browsers do not each trigger
-    a full rescan; the daemon also warms the index once in the background at startup
-    (`historyPrewarm: false` skips it). Full `record.entries` stays in memory for live/daemon
-    sessions (snapshots slice a tail window at emission time only).
+    (`DEFAULT_LIST_CACHE_MS`, `listCacheMs: 0` disables). The daemon no longer warms the index at
+    startup and no longer lists history sessions. Full `record.entries` stays in memory for
+    every live session (snapshots slice a tail window at emission time only).
   - Per-session `seq` counter (starts at 1; snapshot.seq = current; every emitted event ++), plus a
     bounded per-session ring buffer of recent `{seq, event}` frames (`STREAM_RESUME_MAX_EVENTS =
     200`, `STREAM_RESUME_MAX_BYTES = 4 MiB`) backing `?since=` / `Last-Event-ID` resume, and a
     per-session structure barrier (`seq` of the last broadcast snapshot) that forces reconnects
     with an older watermark to take a fresh snapshot. The ring is dropped on every structural
-    refresh and when the session goes offline/handoff/rekey.
+    refresh, on handoff and when the extension disconnects.
+  - `findForeignLive(id, excludePids?)` probes the `pi-status` / `pi-telecom` presence records
+    (`server/src/session-presence.ts`); it backs `already_live` on the launcher/import/resume
+    routes and the `foreign` flags of `GET /api/sessions/importable`.
   - Coalesce/throttle `tool_update` frames only if needed; do not drop `message_delta`.
 - **Plugin host**: discover plugin manifests (see `PIWEB_PLUGIN_SPEC.md`), validate `piWeb.api`
   compatibility, dynamically import each server facet (`activate(ctx)`), isolate failures, keep
@@ -547,8 +700,8 @@ The old `panels/` descriptor + `pi-panel/sidebar@1` NDJSON frame protocol and it
   `path.resolve(import.meta.dirname, "../../web/dist")` relative to `server/src`). SPA fallback
   to `index.html` for non-`/api` GETs; `Cache-Control: no-cache` for index.html, immutable for
   hashed assets. If dist is missing, return a friendly 503 page/message telling how to build.
-- **Shutdown**: SIGINT/SIGTERM → stop accepting, close SSE/UDS sockets and dispose plugins, stop daemon-owned
-  rpc children (stdin EOF + SIGTERM), remove socket/lock/pid files.
+- **Shutdown**: SIGINT/SIGTERM → stop accepting, close SSE/UDS sockets and dispose plugins,
+  remove socket/lock/pid files.
 - **Logging**: timestamped lines to stdout/stderr + dataDir `pi-web.log` when daemonized; ring of
   recent logs for `pi-web logs`; never log passwords/cookies/tokens. Redact secrets? optional v1.
 
@@ -594,9 +747,21 @@ Testability: CLI must honour `PI_WEB_DATA_DIR`, `PI_WEB_SOCKET`, `PI_WEB_PORT` a
 React + TypeScript + Vite, no pi-web-ui library. Layout: login → app shell with
 left sidebar (plugin slots `sidebar.actions` button row + `sidebar.left` workspace),
 main chat area, and an optional right-hand dock panel (plugin slot
-`sidebar.right`, opened by a plugin through `host.panel`).
+`sidebar.right`, opened by a plugin through `host.panel`). The main area shows either
+the session window (header + chat view + composer) or — while a plugin's **main
+view** is active (slot `main`, opened through `host.view.toggle(id)`) — that
+plugin's panel in place of the whole session window; see `PIWEB_PLUGIN_SPEC.md`.
+The header owns
+**Start CLI** (`POST /api/cli`), **Import** (`GET /api/sessions/importable` →
+`POST /api/sessions/import` / `POST /api/sessions/:id/resume-into`) and **Close
+session** (`POST /api/sessions/:id/close`, live sessions only).
 Plugin web facets are dynamically imported from `/api/plugins/:name/web/...` and register
 React components into host slots; bare `react` / `react/jsx-runtime` / `react-dom` /
 `react-dom/client` resolve through the document import map to the host's shared React
 platform (`/sdk/*.js`). Use only the HTTP/SSE API above (cookie auth, EventSource).
-Details are in `PIWEB_PLUGIN_SPEC.md` and `web/README.md`.
+Slots (including `main`) are registered by the web facet at activation time —
+`plugin.json` has no slot field, so `GET /api/plugins` carries no slot
+information. Details are in `PIWEB_PLUGIN_SPEC.md` and `web/README.md`; the
+end-to-end client
+lifecycle (boot → snapshot → SSE events → resume → polling → plugin main view →
+mobile viewport) is charted in `docs/FLOW.md`.

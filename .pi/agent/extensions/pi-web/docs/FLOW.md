@@ -1,0 +1,456 @@
+# pi-web client lifecycle & mobile flow
+
+How a browser (phone or desktop) boots the pi-web frontend, stays in sync with
+the daemon, and behaves on a flaky mobile link. **Everything here is derived
+from the current code** — file/function names, routes, SSE event names and every
+time constant match the implementation:
+
+- frontend: `web/src/{App.tsx,stream.ts,api.ts,lifecycle.ts,viewport.ts,summaryCache.ts,cache.ts,entries.ts}`
+- daemon: `server/src/{http.ts,sessions.ts,entries.ts,wire.ts,compress.ts}`
+- wire contract: [`../WEB_PROTOCOL.md`](../WEB_PROTOCOL.md)
+
+Superseded/short notes also live in [`../web/README.md`](../web/README.md)
+("Mobile & client lifecycle" section).
+
+---
+
+## 1. Cold start → first message on screen
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser (App.tsx)
+    participant L as localStorage / sessionStorage
+    participant D as pi-web daemon (http.ts)
+    participant R as SessionRegistry (sessions.ts)
+    participant E as pi CLI + extension
+
+    B->>D: GET / (static web/dist/index.html, SPA fallback)
+    Note over B: main.tsx sets globalThis.__PI_WEB_PLATFORM__<br/>createRoot(rootEl).render(App)
+    B->>L: read pi-web.selectedSession, pi-web.layout, pi-web.keymap
+    B->>B: readSummaryCache(sessionStorage 'pi-web.lastSummary')
+    Note over B: layout effect writes --sidebar-w / --chat-w on :root
+    B->>B: viewport effect (--app-h, html.keyboard-open)
+    B->>D: GET /api/auth/status (auth:false)
+    alt authenticated
+        D-->>B: { authenticated:true, passwordRequired }
+        Note over B: phase = "ready"
+    else not authenticated
+        D-->>B: { authenticated:false }
+        Note over B: phase = "login" → Login card → POST /api/auth
+    end
+    par sessions poll effect (phase="ready")
+        B->>D: GET /api/sessions  (forced, force=true)
+        D->>R: listSessions() — in-memory live + starting summaries, no disk I/O
+        R-->>D: SessionSummary[]
+        D-->>B: { sessions:[…] }
+        B->>B: setSessions, setSessionsLoaded(true)
+    and keybindings
+        B->>D: GET /api/keybindings
+        D-->>B: { exists, actions }  (keybindings.json)
+        B->>B: resolveKeymap(tui, overrides)
+    and plugins
+        B->>D: GET /api/plugins
+        D-->>B: PluginInfo[]  → import(web) → activate(ctx)
+    end
+    B->>B: selectedId from localStorage → selectedSummary = sessions.find(id) ?? cachedSummary(until sessionsLoaded)
+    B->>L: conversationCache.get(selectedId)  (in-memory LRU, 6 entries)
+    B->>D: GET /api/sessions/:id/stream?since=cachedSeq
+    D->>R: streamBootstrap(id, { tail, since })
+    alt since covered by the resume ring (no barrier)
+        R-->>D: { mode:"resume", session, seq, events[] }
+        D-->>B: event:session → event:resume → event:event × count
+    else snapshot path (first visit, ring overflow, barrier, no since)
+        R-->>D: { mode:"snapshot", session, snapshot }
+        D-->>B: event:snapshot → event:session
+    end
+    Note over D,B: then ping heartbeats every 15 s (DEFAULT_HEARTBEAT_MS)
+    B->>B: onSnapshot → reconcileSnapshot(prev, snapshot) → setConn("open")
+    B->>D: GET /api/sessions/:id/commands  (on selection, live only)
+    B->>D: GET /api/sessions/:id/models    (ensureModels: snapshot.models empty → 5 s grace dedupe)
+    D->>E: get_models command (cached in the record once known)
+    Note over B: render: Header + ChatView (turns) + Composer + plugin slots
+```
+
+Notes:
+
+- `GET /api/sessions` returns **in-memory** data only (`listSessions()` maps
+  live records + `starting` launch placeholders and sorts them); no files are
+  read or stat'ed per poll.
+- `readSummaryCache` (`pi-web.lastSummary`, `sessionStorage`) only supplies the
+  header title/cwd **until** the first session list answers (`sessionsLoaded`);
+  it never overrides live state.
+- The stream URL always carries `?since=<cached seq>` when a cached conversation
+  exists (see `openSessionStream`), so a reload resumes instead of re-downloading
+  history.
+- Non-streaming responses are gzip-compressed when negotiated
+  (`server/src/compress.ts`, `GZIP_MIN_BYTES = 1024`, `GZIP_MAX_BYTES = 8 MiB`);
+  SSE is never compressed.
+
+---
+
+## 2. Live stream: which frame does what
+
+```mermaid
+flowchart TD
+    A["EventSource /api/sessions/:id/stream"] --> B{"frame"}
+    B -->|snapshot| C["onSnapshot: invalidateOlderPage,<br/>reconcileSnapshot(prev, snapshot),<br/>setConn open, models empty → ensureModels"]
+    B -->|resume| D["onResume: setConn open"]
+    B -->|session| E["onSession: applySessionSummary(conv)<br/>+ patch sessions list entry"]
+    B -->|handoff| F["onHandoff: refreshSessions + selectSession(newId)"]
+    B -->|event| G["applyEvent(conv, envelope)"]
+    B -->|ping| H["heartbeat only, ignored"]
+    B -->|onerror| I["setConn reconnecting;<br/>EventSource auto-retries the same URL"]
+    G --> J{"event.type"}
+    J -->|message_delta| K["applyDelta: append to streaming.segments<br/>by contentIndex, kind text/thinking"]
+    J -->|message_end| L["applyMessageEndEvent: messageToItems,<br/>pending echo replaced in place / upsert,<br/>assistant → clear streaming"]
+    J -->|tool_start| M["applyToolStart: ToolItem running,<br/>inserted before pending echoes"]
+    J -->|tool_update| N["applyToolUpdate: partial truncated to 4000 chars"]
+    J -->|tool_end| O["applyToolEnd: status ok/error + durationMs"]
+    J -->|state| P["applyStateEvent: state, compaction, model, thinkingLevel,<br/>contextUsage, title, sessionFile; idle clears streaming"]
+    J -->|any unknown type| Q["ignored, seq advances"]
+```
+
+`applyEvent` drops frames with `seq <= state.seq` (already in the snapshot).
+Snapshot vs replay are therefore idempotent and safe to re-apply after a
+reconnect.
+
+---
+
+## 3. SSE disconnect & reconnect (resume barrier + ring)
+
+```mermaid
+flowchart TD
+    A["EventSource error"] --> B["conn = reconnecting<br/>Header badge: reconnecting… or offline"]
+    B --> C{"browser auto-retry<br/>same URL, same since= / Last-Event-ID"}
+    C --> D["daemon: handleSessionStream"]
+    D --> E["since = ?since= or Last-Event-ID header"]
+    E --> F{"registry.resumeEvents(id, since)"}
+    F -->|"live AND since ≤ currentSeq<br/>AND ring head == since+1<br/>AND ring tail == currentSeq<br/>AND no barrier ≥ since"| G["mode resume:<br/>session + resume + event × count"]
+    F -->|"otherwise: not live, ring overflow,<br/>gap, structural barrier, since ahead"| H["mode snapshot:<br/>snapshot tail=10, ≤ 1 MiB, 32 KiB text cap<br/>+ session"]
+    G --> I["onResume: conn = open, replay applied<br/>frames with seq ≤ state.seq ignored"]
+    H --> J["onSnapshot: reconcileSnapshot<br/>keeps older loaded pages when the tail overlaps"]
+    K["structural refresh:<br/>hello / tree / compact / request snapshot"] --> L["noteStructureRefresh:<br/>drop ring + barrier = currentSeq"]
+    L --> F
+    M["extension disconnect"] --> N["dropResumeBuffer"]
+    N --> F
+```
+
+Ring bounds: `STREAM_RESUME_MAX_EVENTS = 200`, `STREAM_RESUME_MAX_BYTES = 4 MiB`
+(`wire.ts`). Barrier: a structural snapshot that does not advance `seq`
+(compaction / tree switch / hello) drops the ring and records
+`resumeBarriers[id] = currentSeq`, so a client whose watermark is at or below it
+must take a fresh snapshot instead of replaying.
+
+Client-side forced reconnects (`App.tsx`, `streamEpoch`):
+
+| trigger | action |
+|---|---|
+| `visibilitychange` → visible after ≥ `VISIBILITY_RECONNECT_MS` (20 s) hidden | forced `GET /api/sessions` + reopen stream (`since` = cached seq) |
+| `online` | `setOnline(true)` + forced list refresh + reopen stream |
+| `offline` | `setOnline(false)` → Header shows `offline` (no toast) |
+| `pageshow` with `event.persisted` (bfcache restore) | forced list refresh + reopen stream |
+| `focus` / `visibilitychange` → visible (short trip) | forced list refresh only |
+
+Reopening uses `conversationCache.get(selectedId).seq` as `since`, so a healthy
+daemon answers `resume` and only the missed frames are sent; a session whose
+ring no longer covers it gets a snapshot, which `reconcileSnapshot` merges.
+
+---
+
+## 4. Session list polling & visibility
+
+```mermaid
+flowchart TD
+    A["interval tick: SESSION_POLL_MS = 6000 ms"] --> B{"force?"}
+    B -->|no| C{"visibilityState === visible"}
+    C -->|hidden| Z["skip — no request"]
+    C -->|visible| D["intervalMs = sessionPollIntervalMs({ streamOpen: conn === 'open' })<br/>→ 20000 while open, else 6000"]
+    D --> E{"shouldSkipPoll(now - lastPollAt &lt; intervalMs)"}
+    E -->|yes| Z
+    E -->|no| F["lastPollAt = now → GET /api/sessions"]
+    B -->|"yes: mount, focus, visibilitychange, online, pageshow.persisted"| F
+    F --> G{"list contains selectedId"}
+    G -->|yes| H["missing = 0"]
+    G -->|no| I{"recent selection &lt; RECENT_SELECTION_GRACE_MS (15000)"}
+    I -->|yes| H
+    I -->|no| J["missing += 1; at missing ≥ 2:<br/>conversationCache.delete, draftStore.remove,<br/>clear selection + conv + conn idle"]
+```
+
+- While the selected session's stream is open, the poll runs at most every
+  20 s (`STREAM_OPEN_POLL_MS`); the SSE `session` frames already keep the list,
+  title and state current.
+- `starting` placeholders make `conn = "connecting"`, so the faster 6 s cadence
+  stays in effect until the launched CLI connects.
+
+---
+
+## 5. Session switch
+
+```mermaid
+flowchart TD
+    A["user picks a session id in the sidebar slot"] --> B["selectSession(id)"]
+    B --> C["setSidebarOpen(false) — drawer closes on mobile"]
+    C --> D{"selectedRef.current === id"}
+    D -->|yes| Z["no-op"]
+    D -->|no| E["setConv(conversationCache.get(id))<br/>setConn('connecting')<br/>setSelectedId(id)"]
+    E --> F["cleanup old stream effect: source.close()"]
+    F --> G["invalidateOlderPage: token++, clear loading/error"]
+    G --> H["new stream effect: dropPendingLocalMessages(cached)<br/>openSessionStream(since = cached.seq)"]
+    H --> I["commands: GET /api/sessions/:id/commands<br/>models: ensureModels when live and empty"]
+    I --> J["ChatView: sessionChanged → stick to bottom,<br/>recompute turns + turn nav"]
+```
+
+A cached conversation renders in the same frame (no blank pane, no spinner);
+only an uncached session shows "Loading session…" until its `snapshot` frame.
+
+---
+
+## 6. Older pages, 方案 A truncation, full entry
+
+```mermaid
+flowchart TD
+    A["snapshot: entriesTruncated=true, entriesBefore=cursor"] --> B["hasMoreOlder / olderCursor in ConversationState"]
+    B --> C{"trigger"}
+    C -->|scrollTop ≤ 100| D["handleLoadOlder()"]
+    C -->|"scrollHeight ≤ clientHeight + 100<br/>and hasMoreOlder"| D
+    C -->|"click 'Load older messages'"| D
+    D --> E["GET /api/sessions/:id/entries?before=cursor<br/>page size 80 (max 200), 1 MiB budget"]
+    E --> F{"response"}
+    F -->|ok| G["applyOlderPage: prependOlderItems merges by id,<br/>advance olderCursor / hasMoreOlder,<br/>ChatView restores the scroll anchor"]
+    F -->|409 cursor_stale| H["olderStale = true → error banner + Retry"]
+    H --> I["retry: GET /api/sessions/:id → conversationFromSnapshot<br/>only when snapshot.seq ≥ prev.seq"]
+    F -->|401| J["unauthorized handler → login"]
+    F -->|other| K["olderError banner + Retry"]
+```
+
+方案 A (server, `entries.ts`): any text field above `MAX_ENTRY_TEXT_BYTES`
+(32 KiB) is cut and the entry gets
+`truncated:true, originalBytes, keptBytes, entryRef`. The client renders a
+"output truncated — N total, M kept" hint with **Click to load full output**,
+which calls `GET /api/sessions/:id/entries/:entryRef/full`
+(`MAX_ENTRY_FULL_BYTES = 16 MiB`, else `413 entry_too_large`;
+`404 entry_not_found` when the ref left the active branch) through
+`loadFullToolOutput` (single flight + `FULL_OUTPUT_CACHE_MAX_ENTRIES = 16`).
+Snapshots and entries pages share the same 1 MiB budget
+(`DEFAULT_ENTRY_RESPONSE_MAX_BYTES`), dropping from the **old** end and keeping
+`entriesBefore`/`entriesTruncated` so the client can page further back.
+
+---
+
+## 7. Sending a prompt (optimistic echo, pending disposition)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as User (Composer.tsx)
+    participant A as App.handleSend
+    participant D as daemon /api/sessions/:id/command
+    participant E as pi CLI extension
+    U->>U: onKeyDown → actionForEvent(keymap, event)
+    alt action = submit
+        U->>A: onSend(text, busy ? 'steer' : undefined, images)
+    else action = interrupt and session busy
+        U->>D: POST command {command:'abort'}
+    end
+    A->>A: parseSlashCommand + resolveBuiltinAction
+    alt builtin (/new, /model, /compact, …)
+        A->>D: POST command {command, …}
+        D->>E: forward command → result
+    else prompt / slash prompt
+        A->>A: echoId = localUserMessageId(text, now)<br/>appendLocalUserMessage(pending:true)
+        A->>D: POST command {command:'prompt', text, deliverAs?, images?, expandPromptTemplates?}
+        D->>E: prompt (PROMPT_COMMAND_TIMEOUT_MS 120 s)
+        alt acked
+            E-->>D: result ok data.disposition=dispatched_unconfirmed
+            D-->>A: { ok:true, data:{ disposition } }
+            Note over A: draft cleared by Composer.sendCompletion
+        else timeout while pi is busy in preflight
+            D-->>A: { ok:true, data:{ disposition:'pending' } }
+            A->>A: info toast "Sent — … will be delivered" (no failure, no retry)
+        else error
+            D-->>A: error (busy / not_live / invalid_request …)
+            A->>A: removeLocalUserMessage(echoId) + error toast
+        end
+    end
+    D-->>A: SSE event: message_end (role user)
+    A->>A: applyMessageEndEvent: pending echo replaced IN PLACE by the real item
+```
+
+Ordering invariant: server items are always inserted **before** pending echoes
+(`serverItemInsertIndex`), so a steered message stays behind the in-flight
+assistant message in pi's branch order.
+
+---
+
+## 8. Import / Start CLI / Close / Resume-into
+
+```mermaid
+flowchart TD
+    subgraph SG1["Start CLI"]
+        S1["Header / empty-card 'Start CLI'"] --> S2["handleOpenStartCli:<br/>suggestions from selected cwd + live cwds + home guess<br/>+ listImportable(limit 50)"]
+        S2 --> S3["StartCliDialog: validateCwdInput()"]
+        S3 --> S4["POST /api/cli { cwd }"]
+        S4 --> S5["daemon: tmux window in session 'pi-web'<br/>launch placeholder source = starting"]
+        S5 --> S6["wait for extension hello with launchToken<br/>DEFAULT_LAUNCH_TIMEOUT_MS 15 s"]
+        S6 --> S7["selectSession(new id), refreshSessions, toast"]
+    end
+    subgraph SG2["Import"]
+        I1["'Import' button"] --> I2["ImportDialog:<br/>GET /api/sessions/importable?q&amp;limit<br/>(250 ms debounce, limit 200)"]
+        I2 --> I3{"row action"}
+        I3 -->|"live row: Open"| I4["selectSession(row.id)"]
+        I3 -->|"Import"| I5["POST /api/sessions/import { id }<br/>→ new tmux CLI window running<br/>`pi --session &lt;file&gt;` (a fresh pi process;<br/>no handoff — that belongs to resume-into)"]
+        I3 -->|"Switch session"| I6["POST /api/sessions/:id/resume-into { target }<br/>→ hidden /pi-web-internal-switch-session"]
+        I5 --> I7["refreshSessions + selectSession(result.session.id) + toast"]
+        I6 --> I7
+    end
+    subgraph SG3["Close session (the only session action)"]
+        C1["Header 'Close session'<br/>(live sessions only; hidden for 'starting')"] --> C2["POST /api/sessions/:id/close<br/>→ quit command → ctx.shutdown()"]
+        C2 --> C3["toast 'Asked the terminal pi to quit' + refreshSessions"]
+        C4["There is no Disconnect / 'stop watching' action:<br/>a session is live or starting, and switching<br/>sessions is plain navigation (pick another one in<br/>the sidebar; the selection clears itself after two<br/>polls once a session is gone)"]
+    end
+```
+
+---
+
+## 9. Plugin main view (`main` slot) replaces the session window
+
+```mermaid
+flowchart TD
+    P1["plugin web facet activate(ctx)"] --> P2["ctx.slots.register('main', {id, title}, Component)<br/>+ a launcher in 'sidebar.actions'"]
+    L1["launcher button: host.view.toggle(id)"] --> D1{"activeMainViewId?"}
+    D1 -->|"null"| W1["session window:<br/>Header + ChatView + Composer"]
+    D1 -->|"contribution id"| W2["<div class='main-view' data-main-view=id><br/>.main-view-header (menu / title / Back to session)<br/>.main-view-body > PluginSlot main only=id"]
+    W2 --> B1["Back to session → setMainViewId(null)"]
+    W2 --> B2["Escape (not from a text field / dropdown / modal)"]
+    W2 --> B3["selectSession() → setMainViewId(null)"]
+    W2 --> B4["launcher toggle(id) again"]
+    B1 --> W1
+    B2 --> W1
+    B3 --> W1
+    B4 --> W1
+    R1["resolveActiveMainView(requested, contributions)<br/>requested id with NO live contribution → null<br/>(plugin unloaded / typo) → session window stays"] --> W1
+```
+
+Rules (`web/src/App.tsx`, `web/src/plugins/mainView.ts`,
+`web/src/components/MainView.tsx`):
+
+- The main view **replaces the whole session window**: the shell `Header`, the
+  `ChatView` and the composer dock are not rendered, so the plugin's panel owns
+  `.main-area` at full width (no dock column math, no chat resizer).
+- `host.view = { id, open(id), close(), toggle(id) }` is passed to every slot
+  contribution (like `host.panel`); `host.view.id` is the **resolved** id, so a
+  launcher can show an open state it can actually leave.
+- While a main view is active the host renders its chrome: `.main-view-header`
+  (mobile `.menu-btn`, `h1.main-view-title` = the `title` registered with the
+  contribution or its id, `Back to session`) and `.main-view-body` with
+  `<PluginSlot name="main" only={id} />`.
+- Opening a main view closes the narrow-layout sidebar drawer (the launcher
+  lives in it); `selectSession()` (sidebar click / `host.openSession`) closes
+  the main view; the state is not persisted.
+- A main view whose plugin goes away (unloaded, activation error) falls back to
+  the session window on the next render; a contribution that throws stays
+  inside its own error boundary.
+- CSS: `.main-view` is `flex: 1 1 auto; width: 100%` inside `.main-area`; at
+  ≤820px only the header padding shrinks (`.main-view-header`), the layout
+  stays full width — nothing about the dock (`--right-panel-w`) applies.
+
+---
+
+## 10. Mobile & soft keyboard
+
+```mermaid
+flowchart TD
+    A["visualViewport resize/scroll, window resize,<br/>orientationchange, matchMedia 820px change"] --> B["computeViewportAdjustment:<br/>layoutHeight = window.innerHeight<br/>visualHeight = visualViewport.height<br/>mobileLayout = max-width 820px"]
+    B --> C{"mobile AND layout - visual ≥ 120 px<br/>(KEYBOARD_MIN_INSET_PX)"}
+    C -->|no| D["remove --app-h, remove html.keyboard-open<br/>shell keeps 100dvh"]
+    C -->|yes| E["root.style --app-h = round(visualHeight)<br/>html.keyboard-open"]
+    E --> F[".app-shell height: var(--app-h)<br/>composer stays above the keyboard<br/>.composer-hint hidden"]
+```
+
+Layout rules (`web/src/styles.css`):
+
+- `@media (max-width: 900px)`: the layout resizer is hidden and
+  `--sidebar-w`/`--chat-w`/`--turn-nav-w` fall back to their defaults
+  (`!important`, so a wide stored layout can never squeeze the chat on a phone);
+  the turn rail is compressed into ticks and the right dock (`sidebar.right`)
+  becomes a full-screen sheet instead of squeezing the chat column.
+- `@media (max-width: 820px)`: sidebar becomes a fixed drawer
+  (`transform: translateX(-102%)`, opened by the header menu button, closed by
+  the backdrop tap, a selection or `Escape`).
+- `@media (max-width: 560px)`: the turn rail is hidden entirely
+  (`--turn-nav-w: 0`).
+- `@media (max-width: 640px)`: modals (Start CLI / Import) become bottom sheets
+  (`align-items: flex-end`, full width, `max-height: calc(var(--app-h, 100dvh) - 12px)`),
+  the import list fills the remaining height and scrolls.
+- Touch targets: `.icon-btn` 40×40, `.btn` min-height 40, `.composer-attach`
+  44×44, `.composer-send` min-width 48, `.chat-jump-latest` 44×44, `.tool-head`
+  min-height 40, `.menu-item` min-height 40.
+- `font-size: 16px` for `.composer-input`, `.text-input`, `.menu-filter` on the
+  narrow layout — iOS zooms the page in when a smaller field is focused.
+- Safe areas: `env(safe-area-inset-*)` on the header, drawer, dock panel,
+  composer, toasts and modal sheets (`viewport-fit=cover` in `index.html`).
+- `touch-action: manipulation` on controls (no 300 ms double-tap zoom), `html {
+  -webkit-text-size-adjust: 100% }`, `body { overscroll-behavior: none }`,
+  `.chat-scroll { overscroll-behavior: contain }`.
+- `@media (pointer: coarse)`: the keyboard-shortcuts editor
+  (`.shortcuts-menu`) is hidden — it is dead weight on a phone.
+
+Composer behaviour on touch (`Composer.tsx`):
+
+- The TUI keybindings in `~/.pi/agent/keybindings.json` bind `enter` to
+  `tui.input.newLine` and `ctrl+enter`/`ctrl+s` to `tui.input.submit`, so the
+  soft keyboard's return key inserts a newline. The **Send** button is the
+  primary action: it is ≥48×44 px on the narrow layout.
+- `onMouseDown={event => event.preventDefault()}` keeps focus in the textarea, so
+  tapping Send does not dismiss the keyboard.
+- While a send is in flight the textarea is `readOnly` (not `disabled`): a
+  disabled field loses focus and dismisses the keyboard on every send.
+
+Scroll & reading:
+
+- `chat-jump-latest` ("↓ Latest", 40 px desktop / 44 px touch) appears when the
+  transcript is scrolled more than `STICK_THRESHOLD_PX = 80` px away from the
+  tail, and returns to the tail (`stickRef` back to true).
+- Code blocks and tables scroll inside their own box
+  (`.markdown pre`/`table { overflow-x: auto; max-width: 100% }`), so the page
+  never scrolls horizontally.
+- Tool cards are collapsed by default (expanded only on error), long output is
+  capped by 方案 A (32 KiB) and loaded in full on demand.
+
+Feeds & toasts:
+
+- `pushToast` collapses identical `kind + text` toasts within
+  `TOAST_DEDUPE_MS = 4000` ms (a burst of failed requests on a weak link shows
+  one notification, at most 5 stacked).
+- The Header shows `offline` while `navigator.onLine === false` (no toast
+  spam); `online` triggers the refresh + stream reopen described in §3.
+
+---
+
+## 11. Constant reference
+
+| constant | value | where | meaning |
+|---|---|---|---|
+| `SESSION_POLL_MS` | 6000 | `web/src/lifecycle.ts` | `/api/sessions` tick (and min interval when no stream is open) |
+| `STREAM_OPEN_POLL_MS` | 20000 | `web/src/lifecycle.ts` | min poll interval while the session stream is open |
+| `VISIBILITY_RECONNECT_MS` | 20000 | `web/src/lifecycle.ts` | hidden this long → reopen the stream on resume |
+| `TOAST_DEDUPE_MS` | 4000 | `web/src/lifecycle.ts` | identical-toast suppression window |
+| `RECENT_SELECTION_GRACE_MS` | 15000 | `web/src/App.tsx` | grace for a just-launched session to appear in the list |
+| `MODELS_FETCH_GRACE_MS` | 5000 | `web/src/App.tsx` | `get_models` de-dupe window |
+| `CONVERSATION_CACHE_MAX_ENTRIES` | 6 | `web/src/cache.ts` | per-tab LRU of `ConversationState` |
+| `STICK_THRESHOLD_PX` | 80 | `web/src/components/ChatView.tsx` | "following the tail" distance |
+| `KEYBOARD_MIN_INSET_PX` | 120 | `web/src/viewport.ts` | min inset treated as a soft keyboard |
+| `MOBILE_LAYOUT_QUERY` | `(max-width: 820px)` | `web/src/viewport.ts` + `styles.css` | mobile shell breakpoint |
+| `DEFAULT_HEARTBEAT_MS` | 15000 | `server/src/wire.ts` | SSE `ping` interval |
+| `DEFAULT_SNAPSHOT_TAIL_ENTRIES` / `MAX_` | 10 / 80 | `server/src/wire.ts` | `snapshot` tail window |
+| `DEFAULT_ENTRY_PAGE_SIZE` / `MAX_` | 80 / 200 | `server/src/wire.ts` | `entries` page size |
+| `DEFAULT_ENTRY_RESPONSE_MAX_BYTES` | 1 MiB | `server/src/wire.ts` | snapshot/page byte budget |
+| `MAX_ENTRY_TEXT_BYTES` | 32 KiB | `server/src/wire.ts` | 方案 A per-entry text cap |
+| `MAX_ENTRY_FULL_BYTES` | 16 MiB | `server/src/wire.ts` | `/entries/:ref/full` cap |
+| `STREAM_RESUME_MAX_EVENTS` / `_BYTES` | 200 / 4 MiB | `server/src/wire.ts` | resume ring bounds |
+| `GZIP_MIN_BYTES` / `GZIP_MAX_BYTES` | 1 KiB / 8 MiB | `server/src/compress.ts` | gzip window for JSON + static assets |
+
+Storage keys: `localStorage` → `pi-web.selectedSession`, `pi-web.layout`,
+`pi-web.folds`, `pi-web.drafts`, `pi-web.keymap`; `sessionStorage` →
+`pi-web.lastSummary`.

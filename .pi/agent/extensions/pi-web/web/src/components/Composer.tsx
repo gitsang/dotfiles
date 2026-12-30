@@ -37,22 +37,22 @@ interface AttachedImage extends PromptImage {
 
 export interface ComposerProps {
   conv: ConversationState | null;
-  /** Slash commands for the selected session (`[]` for history). */
+  /** True while the selected session is still a `starting` launch placeholder. */
+  starting?: boolean;
+  /** Slash commands for the selected live session. */
   commands: UiCommand[];
   /** Host actions + selected session for plugin slots rendered inside the composer. */
   slotHost: HostSlotProps;
   model: ModelRef | null;
   thinkingLevel: string | null;
   models: ModelRef[];
-  /** Model/thinking selectors are usable for live and wakeable history sessions. */
+  /** Model/thinking selectors are usable for a live session. */
   interactive: boolean;
   onSetModel: (provider: string, modelId: string) => void;
   onSetThinking: (level: ThinkingLevel) => void;
   onRefreshModels: () => void;
   onSend: (text: string, deliverAs: DeliverAs | undefined, images: PromptImage[]) => Promise<boolean>;
   onAbort: () => void;
-  /** Called on focus/keystroke so a history session can be prewarmed. */
-  onWake: () => void;
   onToast: (text: string, kind?: ToastKind) => void;
   /** Effective composer keybindings (TUI keybindings + per-browser overrides). */
   keymap: ResolvedKeymap;
@@ -89,6 +89,7 @@ function readFileAsBase64(file: File): Promise<{ mimeType: string; data: string 
 
 export function Composer({
   conv,
+  starting = false,
   commands,
   slotHost,
   model,
@@ -100,7 +101,6 @@ export function Composer({
   onRefreshModels,
   onSend,
   onAbort,
-  onWake,
   onToast,
   keymap,
   onSetKeybindingOverride,
@@ -123,11 +123,9 @@ export function Composer({
   const state = conv?.state ?? null;
   const source = conv?.source ?? null;
   const busy = state === "busy";
-  const offline = state === "offline";
-  // History sessions are wakeable: the daemon auto-resumes them on the first
-  // command (prompt / set_model / set_thinking / ...). No explicit Resume click.
-  const history = source === "history";
-  const ready = conv !== null && (!offline || history);
+  // Only a live session accepts commands; a `starting` launch placeholder has
+  // no stream/extension connection yet.
+  const ready = conv !== null && !starting && source !== "starting";
 
   const slash = useMemo(() => matchSlashCommands(text, commands), [text, commands]);
   const menuOpen = ready && slash.active && !menuDismissed && slash.items.length > 0;
@@ -293,27 +291,27 @@ export function Composer({
   };
 
   const canSend = ready && !sending && (text.trim().length > 0 || images.length > 0);
-  const sendingLabel = history ? "Waking…" : "Sending…";
+  const sendingLabel = "Sending…";
   const submitHint = keymap.submit.length > 0 ? primaryChord(keymap.submit) : "Send button";
   const newlineHint = formatChords(keymap.newline);
   const stopTitle =
     keymap.interrupt.length > 0 ? `Stop the agent (${primaryChord(keymap.interrupt)})` : "Stop the agent (abort)";
   const sendTitle = keymap.submit.length > 0 ? `Send (${primaryChord(keymap.submit)})` : "Send";
-  const placeholder = !conv
-    ? "Connecting to session…"
-    : history
-      ? "Send a message to wake this session…"
+  const placeholder = starting
+    ? "Starting pi CLI…"
+    : !conv
+      ? "Connecting to session…"
       : !ready
-        ? "Session is offline"
+        ? "Session is not live"
         : busy
           ? `Steer the running turn (${submitHint})…`
           : "Send a message…";
-  const hint = !conv
-    ? "Waiting for the session snapshot…"
-    : history
-      ? `History session · sending a message wakes it automatically · ${submitHint} to send · ${newlineHint} for newline`
+  const hint = starting
+    ? "Starting pi CLI… — sending is disabled until the new process connects to pi-web"
+    : !conv
+      ? "Waiting for the session snapshot…"
       : !ready
-        ? "Session is offline"
+        ? "Session is not live"
         : busy
           ? `${submitHint} steers the running turn — queued, it only runs once the current turn ends · ${newlineHint} for newline`
           : `${submitHint} to send · ${newlineHint} for newline`;
@@ -325,7 +323,7 @@ export function Composer({
         hint,
         sessionId: conv?.sessionId ?? null,
         source,
-        state: conv ? (conv.state === "busy" ? "busy" : conv.state === "offline" ? "offline" : "idle") : null,
+        state: conv ? (conv.state === "busy" ? "busy" : "idle") : null,
       },
     }),
     [slotHost, hint, conv?.sessionId, source, conv?.state],
@@ -379,10 +377,6 @@ export function Composer({
             value={text}
             onChange={(event) => {
               updateText(event.target.value);
-              if (history) onWake();
-            }}
-            onFocus={() => {
-              if (history) onWake();
             }}
             onKeyDown={onKeyDown}
             placeholder={placeholder}
@@ -390,7 +384,11 @@ export function Composer({
             aria-autocomplete="list"
             aria-expanded={menuOpen}
             aria-controls={menuOpen ? COMMAND_MENU_ID : undefined}
-            disabled={!ready || sending}
+            // Only a session that cannot take input disables the field. While a
+            // send is in flight `readOnly` is used instead: `disabled` would drop
+            // focus and dismiss the soft keyboard on a phone after every send.
+            disabled={!ready}
+            readOnly={sending}
           />
           <div className="composer-toolbar">
             <button
@@ -427,9 +425,13 @@ export function Composer({
               ) : (
                 <button
                   type="button"
-                  className="btn btn-primary btn-icon"
+                  className="btn btn-primary btn-icon composer-send"
                   disabled={!canSend}
                   onClick={() => void send(undefined)}
+                  // Keep focus (and the soft keyboard) in the textarea: the send
+                  // button is the primary action on touch, where Enter is bound
+                  // to newline by the user's TUI keymap.
+                  onMouseDown={(event) => event.preventDefault()}
                   title={sending ? sendingLabel : sendTitle}
                   aria-label={sending ? sendingLabel : "Send"}
                 >

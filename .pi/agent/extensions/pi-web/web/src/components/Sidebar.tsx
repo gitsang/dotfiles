@@ -4,7 +4,7 @@ import type { ToastKind } from "./Toasts.tsx";
 import { PluginSlot } from "../plugins/Slot.tsx";
 import { usePluginErrors } from "../plugins/runtime.tsx";
 import { resolveAgentSession, sessionNotFoundMessage } from "../plugins/session.ts";
-import type { HostPanelControls, HostSlotProps } from "../plugins/types.ts";
+import type { HostPanelControls, HostSlotProps, HostViewControls } from "../plugins/types.ts";
 
 export interface SidebarProps {
   sessions: SessionSummary[];
@@ -19,6 +19,8 @@ export interface SidebarProps {
   onRefreshSessions?: () => Promise<SessionSummary[] | null>;
   /** Right-hand dock panel controls, passed through to slot contributions. */
   panel: HostPanelControls;
+  /** Main view controls (replaces the session window), passed through too. */
+  view: HostViewControls;
 }
 
 /**
@@ -27,7 +29,7 @@ export interface SidebarProps {
  * the `sidebar.actions` (compact button row on top) and `sidebar.left`
  * (workspace) slots.
  */
-export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions, panel }: SidebarProps) {
+export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions, panel, view }: SidebarProps) {
   const selectedSummary = useMemo(
     () => sessions.find((session) => session.id === selectedId) ?? null,
     [sessions, selectedId],
@@ -51,8 +53,9 @@ export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSess
       openSession,
       toast: onToast,
       panel,
+      view,
     }),
-    [selectedSummary, openSession, onToast, panel],
+    [selectedSummary, openSession, onToast, panel, view],
   );
   const pluginErrors = usePluginErrors();
 

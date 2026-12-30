@@ -6,11 +6,14 @@ import type {
   ConversationState,
   DeliverAs,
   ImageContent,
+  ImportableSession,
   PromptImage,
   SessionSummary,
   ThinkingLevel,
   UiCommand,
 } from "./types.ts";
+import { guessHomeDir, isSelectableSession, uniqueCwds, type ActionResult } from "./launch.ts";
+import { IMPORTABLE_DIALOG_LIMIT } from "./importable.ts";
 import {
   appendLocalUserMessage,
   applyEvent,
@@ -26,6 +29,26 @@ import {
 import { conversationCache } from "./cache.ts";
 import { isSlashPrompt, mergeSlashCommands, parseSlashCommand, resolveBuiltinAction } from "./commands.ts";
 import { draftStore } from "./drafts.ts";
+import {
+  SESSION_POLL_MS,
+  TOAST_DEDUPE_MS,
+  isDuplicateToast,
+  sessionPollIntervalMs,
+  shouldReconnectAfterHidden,
+  shouldSkipPoll,
+} from "./lifecycle.ts";
+import {
+  APP_HEIGHT_VAR,
+  KEYBOARD_OPEN_CLASS,
+  MOBILE_LAYOUT_QUERY,
+  computeViewportAdjustment,
+} from "./viewport.ts";
+import {
+  cachedSummaryToSummary,
+  readSummaryCache,
+  summaryCacheStorage,
+  writeSummaryCache,
+} from "./summaryCache.ts";
 import {
   CHAT_BOUNDS,
   CHAT_COLUMN_GUTTER,
@@ -54,21 +77,24 @@ import {
 import { Login } from "./components/Login.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { RightPanel } from "./components/RightPanel.tsx";
+import { MainView } from "./components/MainView.tsx";
 import { LayoutResizer } from "./components/LayoutResizer.tsx";
 import { Header } from "./components/Header.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { Composer } from "./components/Composer.tsx";
-import { NewSessionDialog } from "./components/NewSessionDialog.tsx";
+import { StartCliDialog } from "./components/StartCliDialog.tsx";
+import { ImportDialog } from "./components/ImportDialog.tsx";
 import { Toasts } from "./components/Toasts.tsx";
 import type { Toast, ToastKind } from "./components/Toasts.tsx";
 import { loadPlugins, setHostActions, unloadPlugins } from "./plugins/runtime.tsx";
 import { resolveAgentSession, sessionNotFoundMessage } from "./plugins/session.ts";
-import type { HostPanelControls, HostSlotProps } from "./plugins/types.ts";
+import { useSlotSnapshot } from "./plugins/Slot.tsx";
+import { resolveActiveMainView, toggleMainViewId } from "./plugins/mainView.ts";
+import type { HostPanelControls, HostSlotProps, HostViewControls } from "./plugins/types.ts";
 
 type AuthPhase = "loading" | "login" | "ready";
 
 const SELECTED_KEY = "pi-web.selectedSession";
-const SESSION_POLL_MS = 6000;
 const RECENT_SELECTION_GRACE_MS = 15000;
 /** Window in which a second `getSessionModels` call for the same session is skipped. */
 const MODELS_FETCH_GRACE_MS = 5000;
@@ -82,6 +108,19 @@ function readStoredSelection(): string | null {
   }
 }
 
+/**
+ * Whether a document-level `Escape` press is free to close a shell overlay
+ * (drawer / dock): never inside a text field (the composer uses Esc to
+ * interrupt), never while a dropdown or a modal dialog is open — those own the
+ * focus and must not have the shell close underneath them.
+ */
+function escapeIsFree(event: KeyboardEvent): boolean {
+  if (event.key !== "Escape" || event.defaultPrevented) return false;
+  const target = event.target as HTMLElement | null;
+  if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return false;
+  return !document.querySelector('.menu-pop, [aria-modal="true"]');
+}
+
 export default function App() {
   // --- auth ---------------------------------------------------------------
   const [phase, setPhase] = useState<AuthPhase>("loading");
@@ -91,11 +130,31 @@ export default function App() {
 
   // --- sessions + selection ----------------------------------------------
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  /** True once the first `GET /api/sessions` answered (gates the cached summary). */
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(readStoredSelection);
+  /** False between an `offline` event and the next `online` (shown as a header badge). */
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  /**
+   * Bumped to force the selected session's SSE stream to reopen with the
+   * cached `seq`: on `online`, on a bfcache restore (`pageshow.persisted`) and
+   * after the tab spent long enough hidden that the socket is presumed dead.
+   */
+  const [streamEpoch, setStreamEpoch] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [startCliOpen, setStartCliOpen] = useState(false);
+  const [startCliInitialCwd, setStartCliInitialCwd] = useState("");
+  const [startCliSuggestions, setStartCliSuggestions] = useState<string[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
   /** Contribution id of the open right-hand dock panel (`sidebar.right` slot). */
   const [rightPanelId, setRightPanelId] = useState<string | null>(null);
+  /**
+   * Contribution id requested as the active main view (`main` slot), or `null`
+   * while the session window is shown. Resolved against the live contributions
+   * below, so an unloaded plugin falls back to the session window. Not
+   * persisted: a main view is a per-tab takeover, like the right-hand dock.
+   */
+  const [mainViewId, setMainViewId] = useState<string | null>(null);
 
   // --- live conversation --------------------------------------------------
   const [conv, setConv] = useState<ConversationState | null>(null);
@@ -106,6 +165,8 @@ export default function App() {
   // --- toasts -------------------------------------------------------------
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
+  /** Last-shown time per `kind:text` key so identical toasts collapse. */
+  const toastSeenRef = useRef(new Map<string, number>());
 
   // --- slash commands -----------------------------------------------------
   const [commands, setCommands] = useState<UiCommand[]>([]);
@@ -178,21 +239,41 @@ export default function App() {
   selectedRef.current = selectedId;
   const convRef = useRef<ConversationState | null>(conv);
   convRef.current = conv;
+  const connRef = useRef<ConnectionState>(conn);
+  connRef.current = conn;
   const recentSelectionRef = useRef<{ id: string; at: number } | null>(null);
-  const prewarmedRef = useRef<string | null>(null);
   const modelsFetchRef = useRef<{ id: string; at: number } | null>(null);
   const olderTokenRef = useRef(0);
   const olderLoadingRef = useRef(false);
   const olderStaleRef = useRef(false);
 
-  const selectedSummary = selectedId ? (sessions.find((session) => session.id === selectedId) ?? null) : null;
+  // Last-selected summary from the previous page load (`sessionStorage`): only
+  // used until the first session list arrives, so a cold start on a slow link
+  // shows the session's title/cwd immediately instead of "Untitled session".
+  const summaryStorage = useMemo(() => summaryCacheStorage(), []);
+  const cachedSelection = useMemo(() => readSummaryCache(summaryStorage), [summaryStorage]);
+  const selectedSummary = selectedId
+    ? (sessions.find((session) => session.id === selectedId) ??
+      (!sessionsLoaded && cachedSelection && cachedSelection.id === selectedId
+        ? cachedSummaryToSummary(cachedSelection)
+        : null))
+    : null;
+  const selectedStarting = selectedSummary?.source === "starting";
   const convSource = conv && conv.sessionId === selectedId ? conv.source : null;
+  const liveSessions = useMemo(() => sessions.filter((session) => session.source === "live"), [sessions]);
 
   const pushToast = useCallback((text: string, kind: ToastKind = "error") => {
+    // Identical text within TOAST_DEDUPE_MS is one notification: a burst of
+    // failing requests (weak network) must not stack five copies of it.
+    const key = `${kind}\u0000${text}`;
+    const now = Date.now();
+    if (isDuplicateToast(toastSeenRef.current.get(key), now, TOAST_DEDUPE_MS)) return;
+    toastSeenRef.current.set(key, now);
     const id = ++toastSeq.current;
     setToasts((prev) => [...prev.slice(-4), { id, kind, text }]);
     window.setTimeout(
       () => {
+        if (toastSeenRef.current.get(key) === now) toastSeenRef.current.delete(key);
         setToasts((prev) => prev.filter((toast) => toast.id !== id));
       },
       kind === "error" ? 6500 : 3500,
@@ -242,9 +323,15 @@ export default function App() {
       conversationCache.clear();
       setPhase((prev) => (prev === "ready" ? "login" : prev));
       setSessions([]);
+      setSessionsLoaded(false);
       setConv(null);
       setConn("idle");
       setCommands([]);
+      // The plugin chrome goes with the plugins that contributed it: after the
+      // next login the plugins register again, and a stale id would pop the
+      // previous main view / dock panel back open without anyone clicking it.
+      setMainViewId(null);
+      setRightPanelId(null);
       invalidateOlderPage();
     });
     return () => api.setUnauthorizedHandler(null);
@@ -267,6 +354,66 @@ export default function App() {
       // localStorage unavailable: ignore.
     }
   }, [selectedId]);
+
+  // Remember the selected session's display fields for the next cold start.
+  // Keyed on primitives so the 6s list poll does not rewrite the same value.
+  const cachedTitle = selectedSummary?.title ?? "";
+  const cachedCwd = selectedSummary?.cwd ?? "";
+  const cachedSource = selectedSummary?.source ?? "";
+  useEffect(() => {
+    if (!sessionsLoaded) return;
+    if (!selectedId) {
+      writeSummaryCache(summaryStorage, null);
+      return;
+    }
+    // A selection that is not in the live list (closed / gone) is not cached:
+    // the missing-session handling clears the selection and the cache after it.
+    if (!selectedSummary) return;
+    writeSummaryCache(summaryStorage, {
+      id: selectedId,
+      title: cachedTitle,
+      cwd: cachedCwd,
+      source: cachedSource === "starting" ? "starting" : "live",
+    });
+  }, [sessionsLoaded, summaryStorage, selectedId, selectedSummary, cachedTitle, cachedCwd, cachedSource]);
+
+  // --- mobile viewport (soft keyboard) ------------------------------------
+  // On the mobile layout the shell follows `visualViewport.height` while the
+  // soft keyboard is open (`--app-h` + `html.keyboard-open`), so the composer
+  // stays visible above the keyboard instead of being covered by it.
+  useEffect(() => {
+    const viewport = typeof window === "undefined" ? null : window.visualViewport;
+    const media =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia(MOBILE_LAYOUT_QUERY)
+        : null;
+    const root = document.documentElement;
+    const apply = () => {
+      const adjustment = computeViewportAdjustment({
+        layoutHeight: window.innerHeight,
+        visualHeight: viewport?.height ?? null,
+        mobileLayout: media ? media.matches : window.innerWidth <= 820,
+      });
+      if (adjustment.appHeight !== null) root.style.setProperty(APP_HEIGHT_VAR, `${adjustment.appHeight}px`);
+      else root.style.removeProperty(APP_HEIGHT_VAR);
+      root.classList.toggle(KEYBOARD_OPEN_CLASS, adjustment.keyboardOpen);
+    };
+    apply();
+    viewport?.addEventListener("resize", apply);
+    viewport?.addEventListener("scroll", apply);
+    window.addEventListener("resize", apply);
+    window.addEventListener("orientationchange", apply);
+    media?.addEventListener?.("change", apply);
+    return () => {
+      viewport?.removeEventListener("resize", apply);
+      viewport?.removeEventListener("scroll", apply);
+      window.removeEventListener("resize", apply);
+      window.removeEventListener("orientationchange", apply);
+      media?.removeEventListener?.("change", apply);
+      root.style.removeProperty(APP_HEIGHT_VAR);
+      root.classList.remove(KEYBOARD_OPEN_CLASS);
+    };
+  }, []);
 
   // Reflect the active session in the document title.
   const fallbackTitle = (conv && conv.sessionId === selectedId ? conv.title : "") || selectedSummary?.title || "";
@@ -306,12 +453,21 @@ export default function App() {
     if (phase !== "ready") return;
     let disposed = false;
     let missing = 0;
+    let lastPollAt = 0;
+    let hiddenAt: number | null = null;
     const load = async (force: boolean = false) => {
       // Polling is paused while the tab is hidden; `focus`/`visibilitychange`
       // refresh immediately when the user comes back.
       if (!force && document.visibilityState !== "visible") return;
+      // While the selected session's stream is open the list poll is only a
+      // safety net: skip ticks until its (longer) interval elapsed.
+      const now = Date.now();
+      const intervalMs = sessionPollIntervalMs({ streamOpen: connRef.current === "open" });
+      if (!force && shouldSkipPoll({ now, lastPollAt, intervalMs })) return;
+      lastPollAt = now;
       const list = await refreshSessions();
       if (disposed || !list) return;
+      setSessionsLoaded(true);
       const current = selectedRef.current;
       if (!current) {
         missing = 0;
@@ -321,7 +477,7 @@ export default function App() {
         missing = 0;
         return;
       }
-      // A freshly created session may take a poll or two to register.
+      // A freshly launched session may take a poll or two to register.
       const recent = recentSelectionRef.current;
       if (recent && recent.id === current && Date.now() - recent.at < RECENT_SELECTION_GRACE_MS) return;
       missing += 1;
@@ -338,21 +494,55 @@ export default function App() {
     const timer = window.setInterval(() => void load(), SESSION_POLL_MS);
     const onFocus = () => void load(true);
     const onVisibility = () => {
-      if (document.visibilityState === "visible") void load(true);
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+      hiddenAt = null;
+      void load(true);
+      // Phones kill idle sockets while the tab is in the background without
+      // telling the page: after a long trip away reopen the stream (it resumes
+      // from the cached `seq`, or takes a fresh snapshot when the daemon's ring
+      // no longer covers it).
+      if (shouldReconnectAfterHidden(away)) setStreamEpoch((epoch) => epoch + 1);
+    };
+    // `online`: the network is back — refresh the list and reopen the stream
+    // (a dead socket would otherwise only fail on the browser's own retry).
+    const onOnline = () => {
+      setOnline(true);
+      void load(true);
+      setStreamEpoch((epoch) => epoch + 1);
+    };
+    const onOffline = () => setOnline(false);
+    // bfcache restore: effects do not re-run, the socket is gone.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      void load(true);
+      setStreamEpoch((epoch) => epoch + 1);
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       disposed = true;
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, [phase, refreshSessions]);
 
   const selectSession = useCallback(
     (id: string | null) => {
       setSidebarOpen(false);
+      // Picking a session always comes back to the session window: the main view
+      // is a takeover of that window, not a place to read a conversation.
+      setMainViewId(null);
       if (selectedRef.current === id) return;
       // A cached conversation renders immediately; the stream then resumes from
       // its `seq` instead of downloading the whole history again.
@@ -396,39 +586,103 @@ export default function App() {
     }),
     [rightPanelId],
   );
+
+  // --- main view (`main` slot): replaces the session window ----------------
+  // The requested id only takes over while a plugin actually contributes it
+  // (`resolveActiveMainView`); otherwise the session window stays.
+  const mainViewContributions = useSlotSnapshot("main");
+  const activeMainViewId = resolveActiveMainView(mainViewId, mainViewContributions);
+  /**
+   * The button that opened the main view. It is part of the session window
+   * (unmounted while a main view is active), so focus is handed back to it when
+   * the session window returns instead of falling to `<body>`.
+   */
+  const mainViewOpenerRef = useRef<HTMLElement | null>(null);
+  const rememberMainViewOpener = useCallback(() => {
+    const opener = document.activeElement;
+    mainViewOpenerRef.current = opener instanceof HTMLElement && opener !== document.body ? opener : null;
+  }, []);
+  const viewControls = useMemo<HostViewControls>(
+    () => ({
+      id: activeMainViewId,
+      open: (id: string) => {
+        // A main view takes over the whole window: the narrow-layout drawer must
+        // not stay on top of it (the button that opened it lives in there).
+        setSidebarOpen(false);
+        rememberMainViewOpener();
+        setMainViewId(id);
+      },
+      close: () => setMainViewId(null),
+      toggle: (id: string) => {
+        // `activeMainViewId` is the resolved id, so `!== id` means "this click opens it".
+        if (activeMainViewId !== id) rememberMainViewOpener();
+        setSidebarOpen(false);
+        setMainViewId((current) => toggleMainViewId(current, id));
+      },
+    }),
+    [activeMainViewId, rememberMainViewOpener],
+  );
+  // Back in the session window: give focus back to the button that opened the
+  // main view (skipped when it is gone or off-screen, e.g. the narrow-layout
+  // drawer that was closed on open).
+  useEffect(() => {
+    if (activeMainViewId !== null) return;
+    const opener = mainViewOpenerRef.current;
+    mainViewOpenerRef.current = null;
+    if (!opener || !opener.isConnected) return;
+    // Only when focus really fell out of the page (the main view owned it). A
+    // click on a session item keeps its own focus and must not be stolen.
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const rect = opener.getBoundingClientRect();
+    if (rect.width === 0 || rect.right <= 0 || rect.left >= window.innerWidth) return;
+    opener.focus();
+  }, [activeMainViewId]);
+  // Escape leaves the main view (same rules as the dock: never from a text
+  // field, never while a dropdown or modal owns that key).
+  useEffect(() => {
+    if (activeMainViewId === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!escapeIsFree(event)) return;
+      setMainViewId(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [activeMainViewId]);
   // Escape closes the dock, but only when nothing else owns the key: never from
   // a text field (the composer uses Esc to interrupt), never while a dropdown
   // or a modal is open. Modals/dropdowns close on the same key press.
   useEffect(() => {
     if (rightPanelId === null) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target as HTMLElement | null;
-      if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
-      if (document.querySelector('.menu-pop, [aria-modal="true"]')) return;
+      if (!escapeIsFree(event)) return;
       setRightPanelId(null);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [rightPanelId]);
 
-  const composerSlotHost = useMemo<HostSlotProps>(
+  // Same for the sidebar drawer (narrow layouts: the backdrop tap is the touch
+  // equivalent, Escape covers an external keyboard).
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!escapeIsFree(event)) return;
+      setSidebarOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [sidebarOpen]);
+
+  const slotHost = useMemo<HostSlotProps>(
     () => ({
       selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
       openSession: openSessionForAgent,
       toast: pushToast,
       panel: panelControls,
+      view: viewControls,
     }),
-    [selectedSummary, openSessionForAgent, pushToast, panelControls],
-  );
-  const rightPanelSlotHost = useMemo<HostSlotProps>(
-    () => ({
-      selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
-      openSession: openSessionForAgent,
-      toast: pushToast,
-      panel: panelControls,
-    }),
-    [selectedSummary, openSessionForAgent, pushToast, panelControls],
+    [selectedSummary, openSessionForAgent, pushToast, panelControls, viewControls],
   );
 
   useEffect(() => {
@@ -456,12 +710,10 @@ export default function App() {
   }, [phase]);
 
   // --- slash commands for the selected session ----------------------------
-  // Fetched on selection, and re-fetched when the session's source changes
-  // (history -> daemon/live after auto-resume, or back to history on idle
-  // auto-stop) so freshly loaded extension commands appear. History -> [].
-  const commandRefreshKey = `${convSource ?? ""}|${selectedSummary?.source ?? ""}|${selectedSummary?.live ? "1" : "0"}`;
+  // Fetched on selection and again once the session is live (a `starting`
+  // placeholder has no commands yet).
   useEffect(() => {
-    if (phase !== "ready" || !selectedId) {
+    if (phase !== "ready" || !selectedId || selectedStarting) {
       setCommands([]);
       return;
     }
@@ -477,17 +729,10 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [phase, selectedId, commandRefreshKey]);
+  }, [phase, selectedId, selectedStarting, convSource]);
 
-  // Prewarm is armed once per selection/source transition: the first composer
-  // focus/keystroke on a history session starts the daemon's auto-resume in
-  // the background (fire-and-forget; selection alone never spawns a process).
-  useEffect(() => {
-    prewarmedRef.current = null;
-  }, [selectedId, commandRefreshKey]);
-
-  // Single deduped `get_models` request per session: both the source flip below
-  // and snapshots with an empty model list funnel through it.
+  // Single deduped `get_models` request per session: snapshots with an empty
+  // model list and the live-source transition funnel through it.
   const ensureModels = useCallback((id: string) => {
     const current = convRef.current;
     if (current && current.sessionId === id && current.models.length > 0) return;
@@ -507,39 +752,21 @@ export default function App() {
       });
   }, []);
 
-  // A history session that just became live/daemon may not have delivered a
-  // fresh snapshot with models yet (only a `session` summary / `state` event):
-  // fill the model picker once the source flips.
+  // Fill the model picker once the selected session is live (a resumed stream
+  // may deliver only a `session` summary / events, no fresh snapshot).
   useEffect(() => {
-    if (phase !== "ready" || !selectedId || !convSource || convSource === "history") return;
+    if (phase !== "ready" || !selectedId || selectedStarting || convSource !== "live") return;
     ensureModels(selectedId);
-  }, [phase, selectedId, convSource, ensureModels]);
-
-  const handleWake = useCallback(() => {
-    const id = selectedRef.current;
-    if (!id) return;
-    if (prewarmedRef.current === id) return;
-    const current = convRef.current;
-    const source = current && current.sessionId === id ? current.source : null;
-    if (source !== "history") return;
-    prewarmedRef.current = id;
-    void api
-      .prewarmSession(id)
-      .then((result) => {
-        // Already live — e.g. the same session is open in a terminal pi: nothing was
-        // spawned, so just refresh so the live session shows up once bridged.
-        if (result.disposition === "live") void refreshSessions();
-      })
-      .catch(() => {
-        // Best effort; the next command (or another focus) resumes again.
-      });
-  }, [refreshSessions]);
+  }, [phase, selectedId, selectedStarting, convSource, ensureModels]);
 
   // --- session SSE stream --------------------------------------------------
   useEffect(() => {
-    if (phase !== "ready" || !selectedId) {
+    // A `starting` launch placeholder cannot be streamed yet (the session route
+    // 404s until the launched pi's extension `hello` arrives); wait for the
+    // next poll to turn it into a live summary.
+    if (phase !== "ready" || !selectedId || selectedStarting) {
       setConv(null);
-      setConn("idle");
+      setConn(selectedStarting ? "connecting" : "idle");
       return;
     }
     let disposed = false;
@@ -547,6 +774,9 @@ export default function App() {
     // uncached ones start empty and get the daemon's snapshot. Pending local
     // echoes belong to the moment of sending, so they are dropped here (session
     // switch / reconnect): the snapshot or replay then carries the real message.
+    // `streamEpoch` is bumped to force this reopen (online / pageshow / long
+    // hidden); the daemon then replays from the cached `seq` (`resume`) or sends
+    // a fresh snapshot when its ring no longer covers it.
     const cached = conversationCache.get(selectedId);
     setConv(cached ? dropPendingLocalMessages(cached) : cached);
     setConn("connecting");
@@ -564,7 +794,7 @@ export default function App() {
           setConv((prev) => reconcileSnapshot(prev && prev.sessionId === selectedId ? prev : null, snapshot));
           setConn("open");
           // Snapshots may carry an empty model list; fill it through get_models.
-          if ((snapshot.models?.length ?? 0) === 0 && snapshot.source !== "history") ensureModels(selectedId);
+          if ((snapshot.models?.length ?? 0) === 0) ensureModels(selectedId);
         },
         onResume: () => {
           if (disposed) return;
@@ -600,7 +830,7 @@ export default function App() {
       disposed = true;
       source.close();
     };
-  }, [phase, selectedId, refreshSessions, selectSession, invalidateOlderPage, ensureModels]);
+  }, [phase, selectedId, selectedStarting, refreshSessions, selectSession, invalidateOlderPage, ensureModels, streamEpoch]);
 
   // --- older entries pagination -------------------------------------------
   const handleLoadOlder = useCallback(async () => {
@@ -688,46 +918,38 @@ export default function App() {
     async (provider: string, modelId: string) => {
       const id = selectedRef.current;
       if (!id) return;
-      const wasHistory = convRef.current?.sessionId === id && convRef.current?.source === "history";
       try {
         await api.setSessionModel(id, provider, modelId);
         setConv((prev) => (prev && prev.sessionId === id ? { ...prev, model: { provider, id: modelId } } : prev));
-        if (wasHistory) void refreshSessions();
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return;
         pushToast(describeError(error, "Model change failed"));
       }
     },
-    [pushToast, refreshSessions],
+    [pushToast],
   );
 
   const handleSetThinking = useCallback(
     async (level: ThinkingLevel) => {
       const id = selectedRef.current;
       if (!id) return;
-      const wasHistory = convRef.current?.sessionId === id && convRef.current?.source === "history";
       try {
         await api.setSessionThinking(id, level);
         setConv((prev) => (prev && prev.sessionId === id ? { ...prev, thinkingLevel: level } : prev));
-        if (wasHistory) void refreshSessions();
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return;
         pushToast(describeError(error, "Thinking level change failed"));
       }
     },
-    [pushToast, refreshSessions],
+    [pushToast],
   );
 
   const handleCloseSession = useCallback(async () => {
     const id = selectedRef.current;
     if (!id) return;
     try {
-      const { closed } = await api.stopSession(id);
-      if (closed === "live") {
-        pushToast("Asked the terminal pi to quit", "info");
-      } else {
-        pushToast("Stopped the daemon-owned session", "info");
-      }
+      await api.closeSession(id);
+      pushToast("Asked the terminal pi to quit", "info");
       void refreshSessions();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return;
@@ -735,29 +957,114 @@ export default function App() {
     }
   }, [pushToast, refreshSessions]);
 
-  /** Client-side only: drop the selection and its stream; no pi process is touched. */
-  const handleDisconnect = useCallback(() => {
-    selectSession(null);
-  }, [selectSession]);
-
-  const handleCreateSession = useCallback(
-    async (cwd: string): Promise<boolean> => {
+  /** `POST /api/cli { cwd }`: start a fresh pi CLI/TUI window in tmux session `pi-web`. */
+  const handleStartCli = useCallback(
+    async (cwd: string): Promise<ActionResult> => {
       try {
-        const { id } = await api.createSession(cwd || undefined);
-        recentSelectionRef.current = { id, at: Date.now() };
-        selectSession(id);
-        setNewSessionOpen(false);
-        pushToast("Started a new daemon session", "info");
-        void refreshSessions();
-        return true;
-      } catch (error) {
-        if (!(error instanceof ApiError && error.status === 401)) {
-          pushToast(describeError(error, "Could not start a session"));
+        const session = await api.startCli(cwd);
+        if (!isSelectableSession(session)) {
+          return { ok: false, error: "The pi CLI connected without a live session yet — check the session list." };
         }
-        return false;
+        recentSelectionRef.current = { id: session.id, at: Date.now() };
+        await refreshSessions();
+        selectSession(session.id);
+        setStartCliOpen(false);
+        pushToast("Started a pi CLI session", "info");
+        return { ok: true };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          return { ok: false, error: describeError(error) };
+        }
+        return { ok: false, error: describeError(error, "Could not start the pi CLI") };
       }
     },
     [pushToast, refreshSessions, selectSession],
+  );
+
+  /** Opens the Start CLI dialog with recent live/selected directories as suggestions. */
+  const handleOpenStartCli = useCallback(() => {
+    const known = uniqueCwds([
+      selectedSummary?.cwd ?? "",
+      ...sessions.filter((session) => session.source === "live").map((session) => session.cwd),
+    ]);
+    const home = guessHomeDir(known);
+    setStartCliSuggestions(uniqueCwds([...(home ? [home] : []), ...known]));
+    setStartCliInitialCwd(selectedSummary?.cwd || home || known[0] || "");
+    setStartCliOpen(true);
+    // Enrich the suggestions with recent on-disk session directories (best effort).
+    void api
+      .listImportable({ limit: 50 })
+      .then((rows) => {
+        const more = rows.map((row) => row.cwd);
+        const guessed = home ?? guessHomeDir([...known, ...more]);
+        setStartCliSuggestions((prev) => uniqueCwds([...(guessed ? [guessed] : []), ...prev, ...more]));
+      })
+      .catch(() => {
+        // Suggestions are optional; the path field still accepts any directory.
+      });
+  }, [selectedSummary, sessions]);
+
+  const loadImportable = useCallback(
+    (q: string) => api.listImportable({ q: q.trim() || undefined, limit: IMPORTABLE_DIALOG_LIMIT }),
+    [],
+  );
+
+  /** `POST /api/sessions/import { id }`: resume an on-disk session in a new tmux CLI window. */
+  const handleImportSession = useCallback(
+    async (row: ImportableSession): Promise<ActionResult> => {
+      try {
+        const result = await api.importSession(row.id);
+        if (!isSelectableSession(result.session)) {
+          return { ok: false, error: "The imported pi CLI did not report a live session yet — refresh the list." };
+        }
+        recentSelectionRef.current = { id: result.session.id, at: Date.now() };
+        await refreshSessions();
+        selectSession(result.session.id);
+        setImportOpen(false);
+        pushToast(result.already ? "Session is already live" : "Imported session in a new pi CLI window", "info");
+        return { ok: true };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          return { ok: false, error: describeError(error) };
+        }
+        return { ok: false, error: describeError(error, "Could not import the session") };
+      }
+    },
+    [pushToast, refreshSessions, selectSession],
+  );
+
+  /** `POST /api/sessions/:id/resume-into { target }`: switch a live CLI to the imported session. */
+  const handleResumeInto = useCallback(
+    async (row: ImportableSession, target: SessionSummary): Promise<ActionResult> => {
+      try {
+        const result = await api.resumeInto(row.id, target.id);
+        if (!isSelectableSession(result.session)) {
+          return { ok: false, error: "The switched pi CLI did not report a live session yet — refresh the list." };
+        }
+        recentSelectionRef.current = { id: result.session.id, at: Date.now() };
+        await refreshSessions();
+        selectSession(result.session.id);
+        setImportOpen(false);
+        pushToast(result.already ? "Session is already live" : "Switched the live pi CLI to that session", "info");
+        return { ok: true };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          return { ok: false, error: describeError(error) };
+        }
+        return { ok: false, error: describeError(error, "Could not switch session") };
+      }
+    },
+    [pushToast, refreshSessions, selectSession],
+  );
+
+  /** Opens a session directly from the import dialog (a row flagged `live`). */
+  const handleOpenImportableSession = useCallback(
+    (id: string) => {
+      selectSession(id);
+      setImportOpen(false);
+      void refreshSessions();
+    },
+    [selectSession, refreshSessions],
   );
 
   /**
@@ -790,7 +1097,6 @@ export default function App() {
     async (text: string, deliverAs: DeliverAs | undefined, images: PromptImage[]): Promise<boolean> => {
       const id = selectedRef.current;
       if (!id) return false;
-      const wasHistory = convRef.current?.sessionId === id && convRef.current?.source === "history";
 
       // Built-in pi slash commands need the terminal UI in pi; the web maps the
       // ones a browser can execute onto daemon commands (and explains the rest).
@@ -844,7 +1150,6 @@ export default function App() {
             }
             await api.setSessionModel(id, provider, modelId);
             setConv((prev) => (prev && prev.sessionId === id ? { ...prev, model: { provider: provider!, id: modelId! } } : prev));
-            if (wasHistory) void refreshSessions();
             return true;
           }
           // builtin.kind === "command"
@@ -856,7 +1161,6 @@ export default function App() {
           }
           if (builtin.command === "set_session_name") void refreshSessions();
           if (builtin.command === "compact") pushToast("Compaction started", "info");
-          if (wasHistory) void refreshSessions();
           return true;
         } catch (error) {
           if (!(error instanceof ApiError && error.status === 401)) {
@@ -891,13 +1195,11 @@ export default function App() {
           expandPromptTemplates,
         });
         // `pending` means pi accepted the message but did not ack in time (slow
-        // prompt preflight / still-starting session): it WILL be delivered, so the
-        // draft stays cleared and no "Send failed" is shown (a retry would send it
-        // twice).
+        // prompt preflight): it WILL be delivered, so the draft stays cleared and
+        // no "Send failed" is shown (a retry would send it twice).
         if (api.promptDisposition(result) === "pending") {
-          pushToast("Sent — the agent is still starting or busy; your message will be delivered as soon as it is ready", "info");
+          pushToast("Sent — the agent is still busy; your message will be delivered as soon as it is ready", "info");
         }
-        if (wasHistory) void refreshSessions();
         return true;
       } catch (error) {
         if (echoId) setConv((prev) => (prev && prev.sessionId === id ? removeLocalUserMessage(prev, echoId) : prev));
@@ -941,13 +1243,11 @@ export default function App() {
   }
 
   const hasSelection = Boolean(selectedId);
-  const sessionState = conv?.state ?? selectedSummary?.state ?? "offline";
-  const sessionSource = conv?.source ?? selectedSummary?.source ?? "history";
   const selectorsModel = conv?.model ?? selectedSummary?.model ?? null;
   const selectorsThinkingLevel = conv?.thinkingLevel ?? selectedSummary?.thinkingLevel ?? null;
   const selectorsModels = conv?.models ?? [];
-  // Same rule the header used: live/idle sessions plus wakeable history ones.
-  const selectorsInteractive = conv !== null && (sessionState !== "offline" || sessionSource === "history");
+  // Selectors only make sense for a live, streamed session.
+  const selectorsInteractive = conv !== null && conv.source === "live" && !selectedStarting;
 
   return (
     <div className={`app-shell${sidebarOpen ? " sidebar-open" : ""}`}>
@@ -958,6 +1258,7 @@ export default function App() {
         onToast={pushToast}
         onRefreshSessions={refreshSessions}
         panel={panelControls}
+        view={viewControls}
       />
       <LayoutResizer
         kind="sidebar"
@@ -973,69 +1274,99 @@ export default function App() {
         <div className="sidebar-backdrop" role="presentation" onClick={() => setSidebarOpen(false)} />
       )}
       <main className="main-area">
-        <Header
-          summary={selectedSummary}
-          conv={conv}
-          conn={conn}
-          hasSelection={hasSelection}
-          onMenu={() => setSidebarOpen((value) => !value)}
-          onCloseSession={() => void handleCloseSession()}
-          onDisconnect={handleDisconnect}
-        />
-        <div className="main-body" ref={mainRef}>
-          <ChatView
-            conv={conv}
-            selected={hasSelection}
-            conn={conn}
-            hasSessions={sessions.length > 0}
-            onNewSession={() => setNewSessionOpen(true)}
-            hasMoreOlder={conv && conv.sessionId === selectedId ? conv.hasMoreOlder : false}
-            loadingOlder={olderLoading}
-            olderError={olderError}
-            onLoadOlder={handleLoadOlder}
+        {activeMainViewId !== null ? (
+          <MainView
+            viewId={activeMainViewId}
+            host={slotHost}
+            onClose={() => setMainViewId(null)}
+            onMenu={() => setSidebarOpen((value) => !value)}
           />
-          {hasSelection && (
-            <div className="composer-dock">
-              <Composer
+        ) : (
+          <>
+            <Header
+              summary={selectedSummary}
+              conv={conv}
+              conn={conn}
+              offline={!online}
+              hasSelection={hasSelection}
+              onMenu={() => setSidebarOpen((value) => !value)}
+              onStartCli={handleOpenStartCli}
+              onImport={() => setImportOpen(true)}
+              onCloseSession={() => void handleCloseSession()}
+            />
+            <div className="main-body" ref={mainRef}>
+              <ChatView
                 conv={conv}
-                commands={commands}
-                slotHost={composerSlotHost}
-                model={selectorsModel}
-                thinkingLevel={selectorsThinkingLevel}
-                models={selectorsModels}
-                interactive={selectorsInteractive}
-                onSetModel={(provider, modelId) => void handleSetModel(provider, modelId)}
-                onSetThinking={(level) => void handleSetThinking(level)}
-                onRefreshModels={handleRefreshModels}
-                onSend={handleSend}
-                onAbort={handleAbort}
-                onWake={handleWake}
-                onToast={pushToast}
-                keymap={keymap}
-                onSetKeybindingOverride={handleSetKeybindingOverride}
-                onResetKeybindings={handleResetKeybindings}
+                selected={hasSelection}
+                starting={selectedStarting}
+                conn={conn}
+                hasSessions={sessions.length > 0}
+                onStartCli={handleOpenStartCli}
+                onImport={() => setImportOpen(true)}
+                hasMoreOlder={conv && conv.sessionId === selectedId ? conv.hasMoreOlder : false}
+                loadingOlder={olderLoading}
+                olderError={olderError}
+                onLoadOlder={handleLoadOlder}
+              />
+              {hasSelection && (
+                <div className="composer-dock">
+                  <Composer
+                    conv={conv}
+                    starting={selectedStarting}
+                    commands={commands}
+                    slotHost={slotHost}
+                    model={selectorsModel}
+                    thinkingLevel={selectorsThinkingLevel}
+                    models={selectorsModels}
+                    interactive={selectorsInteractive}
+                    onSetModel={(provider, modelId) => void handleSetModel(provider, modelId)}
+                    onSetThinking={(level) => void handleSetThinking(level)}
+                    onRefreshModels={handleRefreshModels}
+                    onSend={handleSend}
+                    onAbort={handleAbort}
+                    onToast={pushToast}
+                    keymap={keymap}
+                    onSetKeybindingOverride={handleSetKeybindingOverride}
+                    onResetKeybindings={handleResetKeybindings}
+                  />
+                </div>
+              )}
+              <LayoutResizer
+                kind="chat"
+                label="Resize chat column"
+                width={layout.chatWidth}
+                bounds={CHAT_BOUNDS}
+                availableMax={chatAvailableMax}
+                scale={2}
+                cssVar="--chat-w"
+                target={layoutTarget}
+                onCommit={(value) => commitLayout({ chatWidth: value })}
+                onReset={() => commitLayout({ chatWidth: DEFAULT_CHAT_WIDTH })}
               />
             </div>
-          )}
-          <LayoutResizer
-            kind="chat"
-            label="Resize chat column"
-            width={layout.chatWidth}
-            bounds={CHAT_BOUNDS}
-            availableMax={chatAvailableMax}
-            scale={2}
-            cssVar="--chat-w"
-            target={layoutTarget}
-            onCommit={(value) => commitLayout({ chatWidth: value })}
-            onReset={() => commitLayout({ chatWidth: DEFAULT_CHAT_WIDTH })}
-          />
-        </div>
+          </>
+        )}
       </main>
 
-      <RightPanel panelId={rightPanelId} host={rightPanelSlotHost} onClose={() => setRightPanelId(null)} />
+      <RightPanel panelId={rightPanelId} host={slotHost} onClose={() => setRightPanelId(null)} />
 
-      {newSessionOpen && (
-        <NewSessionDialog onCancel={() => setNewSessionOpen(false)} onCreate={handleCreateSession} />
+      {startCliOpen && (
+        <StartCliDialog
+          initialCwd={startCliInitialCwd}
+          suggestions={startCliSuggestions}
+          onCancel={() => setStartCliOpen(false)}
+          onStart={handleStartCli}
+        />
+      )}
+      {importOpen && (
+        <ImportDialog
+          liveSessions={liveSessions}
+          onClose={() => setImportOpen(false)}
+          loadImportable={loadImportable}
+          onOpenSession={handleOpenImportableSession}
+          onImport={handleImportSession}
+          onResumeInto={handleResumeInto}
+        />
       )}
       <Toasts toasts={toasts} onDismiss={dismissToast} />
     </div>

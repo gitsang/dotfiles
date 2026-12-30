@@ -6,21 +6,36 @@ import type {
   SessionSummary,
 } from "../types.ts";
 import { shortCwd, sourceLabel } from "../format.ts";
+import { canCloseSession, isStartingSession } from "../launch.ts";
 import { CheckIcon, MenuIcon, OfflineIcon } from "./Icons.tsx";
 
 export interface HeaderProps {
   summary: SessionSummary | null;
   conv: ConversationState | null;
   conn: ConnectionState;
+  /** `navigator.onLine === false`: the browser reports no network at all. */
+  offline?: boolean;
   hasSelection: boolean;
   onMenu: () => void;
-  /** Close the selected session: asks a terminal pi to quit, stops a daemon child. */
+  /** Open the Start CLI dialog (`POST /api/cli`). */
+  onStartCli: () => void;
+  /** Open the Import session dialog (`GET /api/sessions/importable`). */
+  onImport: () => void;
+  /** Close the selected live session: asks the terminal pi to quit (`POST .../close`). */
   onCloseSession: () => void;
-  /** Client-side only: drop the selection and its subscriptions (no process touched). */
-  onDisconnect: () => void;
 }
 
-export function Header({ summary, conv, conn, hasSelection, onMenu, onCloseSession, onDisconnect }: HeaderProps) {
+export function Header({
+  summary,
+  conv,
+  conn,
+  offline = false,
+  hasSelection,
+  onMenu,
+  onStartCli,
+  onImport,
+  onCloseSession,
+}: HeaderProps) {
   if (!hasSelection && !conv && !summary) {
     return (
       <header className="main-header main-header-empty">
@@ -30,23 +45,34 @@ export function Header({ summary, conv, conn, hasSelection, onMenu, onCloseSessi
         <div className="header-info">
           <div className="header-title-row">
             <h1 className="header-title">pi-web</h1>
+            {offline && (
+              <span className="badge conn-warn" title="No network connection — reconnecting when it returns">
+                offline
+              </span>
+            )}
           </div>
           <div className="header-sub">No session selected</div>
+        </div>
+        <div className="header-controls">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onImport} title="Import a saved session from disk">
+            Import
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={onStartCli} title="Start a new pi CLI in tmux">
+            Start CLI
+          </button>
         </div>
       </header>
     );
   }
 
-  const state: SessionState = conv?.state ?? summary?.state ?? "offline";
+  const state: SessionState = conv?.state ?? summary?.state ?? "idle";
   const compaction = conv?.compaction ?? summary?.compaction ?? null;
-  const source: SessionSource = conv?.source ?? summary?.source ?? "history";
+  const source: SessionSource = conv?.source ?? summary?.source ?? "live";
+  const starting = isStartingSession(summary) || source === "starting";
   const title = conv?.title || summary?.title || "Untitled session";
   const cwd = conv?.cwd || summary?.cwd || "";
-  // History sessions are woken transparently by the first command (prompt /
-  // set_model / set_thinking / ...): no explicit Resume button.
-  const history = source === "history";
-  const stateLabel = compaction ? "compacting" : state;
-  const busyVisual = state === "busy" || Boolean(compaction);
+  const stateLabel = compaction ? "compacting" : starting ? "starting" : state;
+  const busyVisual = state === "busy" || Boolean(compaction) || starting;
 
   return (
     <header className="main-header">
@@ -54,7 +80,7 @@ export function Header({ summary, conv, conn, hasSelection, onMenu, onCloseSessi
         className={`state-indicator state-${stateLabel}`}
         role="img"
         aria-label={`Session state: ${stateLabel}`}
-        title={`Session state: ${stateLabel}`}
+        title={starting ? "Session state: starting (waiting for the pi CLI to connect)" : `Session state: ${stateLabel}`}
       >
         {busyVisual ? (
           <span className="spinner spinner-xs" aria-hidden="true" />
@@ -74,11 +100,21 @@ export function Header({ summary, conv, conn, hasSelection, onMenu, onCloseSessi
           </h1>
           <span
             className={`badge source-${source}`}
-            title={history ? "History session — send a message to wake it automatically" : undefined}
+            title={
+              starting
+                ? "Launching a pi CLI window (tmux session pi-web) — waiting for it to connect"
+                : "Live pi CLI session bridged through the pi-web extension"
+            }
           >
             {sourceLabel(source)}
           </span>
-          {conn === "reconnecting" && <span className="badge conn-warn">reconnecting…</span>}
+          {offline ? (
+            <span className="badge conn-warn" title="No network connection — reconnecting when it returns">
+              offline
+            </span>
+          ) : (
+            conn === "reconnecting" && <span className="badge conn-warn">reconnecting…</span>
+          )}
           {conn === "connecting" && <span className="badge conn-warn">connecting…</span>}
         </div>
         <div className="header-sub" title={cwd}>
@@ -86,28 +122,20 @@ export function Header({ summary, conv, conn, hasSelection, onMenu, onCloseSessi
         </div>
       </div>
       <div className="header-controls">
-        {(source === "live" || source === "daemon") && (
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onImport} title="Import a saved session from disk">
+          Import
+        </button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onStartCli} title="Start a new pi CLI in tmux">
+          Start CLI
+        </button>
+        {canCloseSession(summary ?? (conv ? { source: conv.source } : null)) && (
           <button
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={onCloseSession}
-            title={
-              source === "live"
-                ? "Close session (asks the terminal pi to quit)"
-                : "Close session (stops the daemon-owned pi process)"
-            }
+            title="Close session (asks the terminal pi to quit)"
           >
             Close session
-          </button>
-        )}
-        {hasSelection && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={onDisconnect}
-            title="Disconnect (stop watching this session; the pi process keeps running)"
-          >
-            Disconnect
           </button>
         )}
       </div>

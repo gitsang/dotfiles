@@ -4,12 +4,13 @@
  * The extension is a telemetry + control client of the pi-web daemon over a
  * local Unix domain socket (NDJSON, protocol v1, see PROTOCOL.md):
  *
- *   session_start -> load ~/.pi/agent/pi-web.json, connect (hello + snapshot),
+ *   session_start -> load ~/.pi/agent/pi-web.json, connect (hello + snapshot,
+ *                    hello echoes PI_WEB_LAUNCH_TOKEN as launchToken),
  *                    footer status `web ●/○`
  *   live events   -> message_delta / message_end / tool_* / state
  *   commands      -> prompt, abort, set_model, set_thinking, compact,
  *                    get_snapshot, get_models, get_commands, new_session, reload,
- *                    quit, set_session_name, ping
+ *                    quit, switch_session, set_session_name, ping
  *   shutdown      -> record session handoff, close socket, clear footer status
  *
  * It never writes session files, never creates the socket directory, and never
@@ -18,13 +19,15 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { hostname } from "node:os";
-import { SessionBridge, type BridgeHost, type SessionMeta, type SetModelOutcome } from "./bridge.ts";
+import { SessionBridge, type BridgeHost, type SessionMeta, type SetModelOutcome, type SwitchSessionOutcome } from "./bridge.ts";
 import { registerPiWebCommands } from "./commands.ts";
 import { loadConfig } from "./config.ts";
 import { Connection, type ConnectionStatus } from "./connection.ts";
 import { storeHandoff, takeHandoff } from "./handoff.ts";
 import { formatError, RingLogger } from "./log.ts";
 import {
+	LAUNCH_TOKEN_ENV_VAR,
+	SWITCH_SESSION_INTERNAL_COMMAND,
 	isHandoffReason,
 	isRecord,
 	isSlashCommandSource,
@@ -43,6 +46,8 @@ const FOOTER_KEY = "pi-web";
 const FOOTER_CONNECTED = "web ●";
 const FOOTER_RETRYING = "web ○";
 const LOG_CAPACITY = 200;
+/** How long a daemon-issued `switch_session` waits for its command handler's outcome. */
+const SWITCH_SESSION_TIMEOUT_MS = 10_000;
 
 type RuntimeConnectionState = ConnectionStatus | "disabled" | "not-started";
 
@@ -184,6 +189,17 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		footer: undefined,
 	};
 
+	/** In-flight daemon-dispatched session switch; resolved by the switch command handler. */
+	let pendingSwitch: { resolve: (outcome: SwitchSessionOutcome) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+
+	function reportSwitchOutcome(outcome: SwitchSessionOutcome): void {
+		const waiter = pendingSwitch;
+		pendingSwitch = null;
+		if (!waiter) return;
+		clearTimeout(waiter.timer);
+		waiter.resolve(outcome);
+	}
+
 	function setFooter(text: string | undefined): void {
 		if (state.footer === text) return;
 		const target = state.ctx;
@@ -240,6 +256,7 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 				return { ok: false, message: `pi-web: reconnect failed: ${formatError(error)}` };
 			}
 		},
+		reportSwitchOutcome,
 	});
 
 	pi.on("session_start", async (event, ctx) => {
@@ -280,6 +297,7 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		if (handoff) logger.info(`handoff from ${handoff.previousSessionId} (${handoff.reason})`);
 
 		let connection: Connection | null = null;
+		const launchToken = process.env[LAUNCH_TOKEN_ENV_VAR]?.trim() || null;
 
 		const host: BridgeHost = {
 			sessionId,
@@ -287,6 +305,7 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 			host: hostname(),
 			pid: process.pid,
 			mode: typeof ctx.mode === "string" ? ctx.mode : "unknown",
+			launchToken,
 			getMeta: () => readSessionMeta(pi, state.ctx, logger, state.compaction, state.forceIdle),
 			getBranch: () => readBranch(state.ctx, logger),
 			getLeafId: () => readLeafId(state.ctx, logger),
@@ -372,6 +391,23 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 					return false;
 				}
 			},
+			switchSession: (file: string) =>
+				new Promise<SwitchSessionOutcome>((resolve) => {
+					if (pendingSwitch) {
+						reportSwitchOutcome({ ok: false, error: "switch_failed", message: "another session switch is already in progress" });
+					}
+					const timer = setTimeout(() => {
+						if (pendingSwitch?.timer === timer) pendingSwitch = null;
+						resolve({ ok: false, error: "timeout", message: "the internal switch command was not handled in time" });
+					}, SWITCH_SESSION_TIMEOUT_MS);
+					timer.unref?.();
+					pendingSwitch = { resolve, timer };
+					try {
+						pi.sendUserMessage(`/${SWITCH_SESSION_INTERNAL_COMMAND} ${file}`, { expandPromptTemplates: true });
+					} catch (error) {
+						reportSwitchOutcome({ ok: false, error: "send_failed", message: formatError(error) });
+					}
+				}),
 		};
 
 		state.bridge = new SessionBridge({

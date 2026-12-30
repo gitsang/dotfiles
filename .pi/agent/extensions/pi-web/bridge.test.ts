@@ -9,6 +9,7 @@ import {
 	type BridgeTransport,
 	type SessionMeta,
 	type SetModelOutcome,
+	type SwitchSessionOutcome,
 } from "./bridge.ts";
 import type {
 	CommandInfo,
@@ -37,6 +38,11 @@ interface FakeHostState {
 	compactImpl: (customInstructions?: string) => boolean;
 	sendUserMessageError: Error | null;
 	getMetaError: Error | null;
+	launchToken: string | null;
+	switchSessionCalls: string[];
+	switchSessionImpl: (file: string) => Promise<SwitchSessionOutcome>;
+	/** Drop the host's `switchSession` hook entirely (older/minimal host). */
+	withoutSwitchSession: boolean;
 }
 
 function baseMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
@@ -73,6 +79,10 @@ function createFakeHost(overrides: Partial<FakeHostState> = {}): { host: BridgeH
 		compactImpl: () => true,
 		sendUserMessageError: null,
 		getMetaError: null,
+		launchToken: null,
+		switchSessionCalls: [],
+		switchSessionImpl: async () => ({ ok: true }),
+		withoutSwitchSession: false,
 		...overrides,
 	};
 	const host: BridgeHost = {
@@ -81,6 +91,7 @@ function createFakeHost(overrides: Partial<FakeHostState> = {}): { host: BridgeH
 		host: "test-host",
 		pid: 4321,
 		mode: "tui",
+		launchToken: state.launchToken,
 		getMeta: () => {
 			if (state.getMetaError) throw state.getMetaError;
 			return state.meta;
@@ -118,7 +129,14 @@ function createFakeHost(overrides: Partial<FakeHostState> = {}): { host: BridgeH
 			state.compactCalls.push(customInstructions);
 			return state.compactImpl(customInstructions);
 		},
+		...{
+			switchSession: (file: string) => {
+				state.switchSessionCalls.push(file);
+				return state.switchSessionImpl(file);
+			},
+		},
 	};
+	if (state.withoutSwitchSession) delete (host as { switchSession?: unknown }).switchSession;
 	return { host, state };
 }
 
@@ -821,4 +839,88 @@ test("get_commands returns pi.getCommands() mapped entries and reports failures"
 	await bridge.handleMessage({ type: "get_commands", id: "c3", sessionId: "other-session" });
 	assert.equal(lastResult(frames).error, "session_mismatch");
 	assert.equal(state.listCommandsCalls, before);
+});
+
+test("hello echoes PI_WEB_LAUNCH_TOKEN as launchToken (only when set)", () => {
+	const noToken = createFakeHost();
+	const a = createTransport();
+	new SessionBridge({ host: noToken.host, transport: a.transport }).handleConnect();
+	assert.equal("launchToken" in (a.frames[0] as Record<string, unknown>), false);
+
+	const launched = createFakeHost({ launchToken: "  tok-abc  " });
+	const b = createTransport();
+	new SessionBridge({ host: launched.host, transport: b.transport }).handleConnect();
+	assert.equal((b.frames[0] as Record<string, unknown>).launchToken, "tok-abc");
+
+	const empty = createFakeHost({ launchToken: "   " });
+	const c = createTransport();
+	new SessionBridge({ host: empty.host, transport: c.transport }).handleConnect();
+	assert.equal("launchToken" in (c.frames[0] as Record<string, unknown>), false);
+});
+
+test("switch_session: acked with disposition switching; handler failures are structured errors", async () => {
+	const { host, state } = createFakeHost();
+	const { transport, frames } = createTransport();
+	const bridge = new SessionBridge({ host, transport });
+
+	await bridge.handleMessage({ type: "switch_session", id: "s1", sessionId: "sess-1", file: "  /sessions/target.jsonl  " });
+	assert.deepEqual(state.switchSessionCalls, ["/sessions/target.jsonl"], "the file argument is trimmed before the switch");
+	assert.deepEqual(lastResult(frames), {
+		type: "result",
+		id: "s1",
+		command: "switch_session",
+		ok: true,
+		data: { disposition: "switching" },
+	});
+
+	// missing/invalid file argument
+	await bridge.handleMessage({ type: "switch_session", id: "s2", sessionId: "sess-1" });
+	assert.deepEqual(lastResult(frames), { type: "result", id: "s2", command: "switch_session", ok: false, error: "invalid_request" });
+	await bridge.handleMessage({ type: "switch_session", id: "s3", sessionId: "sess-1", file: "   " });
+	assert.deepEqual(lastResult(frames), { type: "result", id: "s3", command: "switch_session", ok: false, error: "invalid_request" });
+	await bridge.handleMessage({ type: "switch_session", id: "s4", sessionId: "sess-1", file: "/a\nb" });
+	assert.deepEqual(lastResult(frames), { type: "result", id: "s4", command: "switch_session", ok: false, error: "invalid_request" });
+
+	// the terminal pi refused the switch (busy / vetoed / ctx.switchSession threw)
+	state.switchSessionImpl = async () => ({ ok: false, error: "switch_failed", message: "boom: ctx is busy" });
+	await bridge.handleMessage({ type: "switch_session", id: "s5", sessionId: "sess-1", file: "/sessions/other.jsonl" });
+	assert.deepEqual(lastResult(frames), {
+		type: "result",
+		id: "s5",
+		command: "switch_session",
+		ok: false,
+		error: "switch_failed",
+		data: { message: "boom: ctx is busy" },
+	});
+
+	// a throwing host hook is reported, never thrown into the connection
+	state.switchSessionImpl = async () => {
+		throw new Error("host exploded");
+	};
+	await bridge.handleMessage({ type: "switch_session", id: "s6", sessionId: "sess-1", file: "/sessions/other.jsonl" });
+	assert.deepEqual(lastResult(frames), {
+		type: "result",
+		id: "s6",
+		command: "switch_session",
+		ok: false,
+		error: "switch_failed",
+		data: { message: "host exploded" },
+	});
+
+	// a host without the outcome hook still dispatches the hidden command
+	const minimal = createFakeHost({ withoutSwitchSession: true });
+	const minimalFrames = createTransport();
+	const minimalBridge = new SessionBridge({ host: minimal.host, transport: minimalFrames.transport });
+	await minimalBridge.handleMessage({ type: "switch_session", id: "s7", sessionId: "sess-1", file: "/sessions/other.jsonl" });
+	assert.deepEqual(minimal.state.userMessages.at(-1), {
+		content: "/pi-web-internal-switch-session /sessions/other.jsonl",
+		options: { expandPromptTemplates: true },
+	});
+	assert.deepEqual(lastResult(minimalFrames.frames), {
+		type: "result",
+		id: "s7",
+		command: "switch_session",
+		ok: true,
+		data: { disposition: "dispatched_unconfirmed" },
+	});
 });

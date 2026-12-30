@@ -1,23 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
-import { join } from "node:path";
 import { HistoryIndex } from "../src/history.ts";
 import { decodeEntryCursor } from "../src/entries.ts";
 import { NOOP_LOGGER } from "../src/log.ts";
-import {
-	RegistryError,
-	SessionRegistry,
-	type DaemonSessionLike,
-	type SessionRegistryOptions,
-} from "../src/sessions.ts";
+import { RegistryError, SessionRegistry, type SessionRegistryOptions } from "../src/sessions.ts";
 import type { ExtensionConnection, ExtensionHello } from "../src/extension-server.ts";
-import type { RpcSessionOptions } from "../src/rpc-session.ts";
-import type { CommandResult, ContextUsage, ModelRef, StreamSubscriber, WireEvent } from "../src/wire.ts";
+import type { CommandResult, StreamSubscriber } from "../src/wire.ts";
 import { DEFAULT_COMMAND_TIMEOUT_MS, DEFAULT_SNAPSHOT_TAIL_ENTRIES, MAX_ENTRY_FULL_BYTES, MAX_SNAPSHOT_TAIL_ENTRIES } from "../src/wire.ts";
 import { PROMPT_COMMAND_TIMEOUT_MS } from "../src/wire.ts";
 import { STREAM_RESUME_MAX_BYTES, STREAM_RESUME_MAX_EVENTS } from "../src/wire.ts";
-import { makeTempDir, messageEntry, removeDir, waitFor, waitForAsync, waitForValue, writeSessionFile } from "./helpers.ts";
+import { mkdirSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { CliLaunchError, LAUNCH_TOKEN_ENV_VAR, type CliLaunchHandle, type CliLaunchRequest, type CliLauncher } from "../src/cli-launcher.ts";
+import { SOCKET_PATH_ENV_VAR } from "../src/paths.ts";
+import { makeTempDir, messageEntry, removeDir, waitForAsync, waitForValue, writeSessionFile } from "./helpers.ts";
 
 interface Recorded {
 	event: string | null;
@@ -49,6 +45,8 @@ interface FakeConnOptions {
 }
 
 function fakeConn(options: FakeConnOptions = {}): ExtensionConnection & {
+	/** Test-side write access to the (readonly on the wire type) connection state. */
+	closed: boolean;
 	destroyed: boolean;
 	requests: Record<string, unknown>[];
 	timeouts: number[];
@@ -81,6 +79,7 @@ function fakeConn(options: FakeConnOptions = {}): ExtensionConnection & {
 		},
 	};
 	return conn as unknown as ExtensionConnection & {
+		closed: boolean;
 		destroyed: boolean;
 		requests: Record<string, unknown>[];
 		timeouts: number[];
@@ -145,7 +144,6 @@ function makeRegistry(options: Partial<SessionRegistryOptions> & { sessionsDir?:
 		history,
 		log: NOOP_LOGGER,
 		now: () => nowRef.now,
-		defaultCwd: "/work/default",
 		commandTimeouts: { defaultMs: 500, compactMs: 800, modelsMs: 300 },
 		...options,
 	});
@@ -162,92 +160,11 @@ function makeRegistry(options: Partial<SessionRegistryOptions> & { sessionsDir?:
 	};
 }
 
-/** Structural fake for daemon-owned RPC sessions. */
-class FakeDaemonSession implements DaemonSessionLike {
-	id = "daemon-1";
-	cwd = "/work/daemon";
-	sessionFile: string | null = null;
-	pid: number | null = 5150;
-	createdAt = new Date(1_750_000_000_000).toISOString();
-	updatedAt = new Date(1_750_000_000_000).toISOString();
-	state: "idle" | "busy" = "idle";
-	compaction: { reason: "manual" | "threshold" | "overflow" } | null = null;
-	model: ModelRef | null = { provider: "fake", id: "fake-model" };
-	thinkingLevel: string | null = "medium";
-	contextUsage: ContextUsage | null = { tokens: 5, window: 100, percent: 5 };
-	sessionName: string | null = null;
-	entries: unknown[] = [];
-	leafId: string | null = null;
-	branchEntries: unknown[] = [];
-	models: ModelRef[] = [{ provider: "fake", id: "fake-model" }];
-	messageCount = 0;
-	onEvent: ((event: WireEvent) => void) | null = null;
-	onEntries: ((entries: unknown[], leafId: string | null, reason: "init" | "refresh" | "snapshot") => void) | null = null;
-	onSessionIdChange: ((oldId: string, newId: string) => void) | null = null;
-	onExit: ((info: { code: number | null; signal: string | null; error?: string; expected: boolean }) => void) | null = null;
-	commands: Array<{ command: string; fields: Record<string, unknown> }> = [];
-	started = false;
-	stopped = false;
-	startError: Error | null = null;
-
-	constructor(id = "daemon-1") {
-		this.id = id;
-	}
-
-	async start(): Promise<void> {
-		if (this.startError) throw this.startError;
-		this.started = true;
-	}
-
-	async sendCommand(command: string, fields: Record<string, unknown>): Promise<CommandResult> {
-		this.commands.push({ command, fields });
-		if (command === "get_models") return { ok: true, data: { models: this.models } };
-		if (command === "get_commands") return { ok: true, data: { commands: [{ name: "fake-cmd", description: "Fake", source: "extension", sourceInfo: { path: "/x" } }] } };
-		if (command === "get_snapshot") return { ok: true };
-		if (command === "prompt") return { ok: true, data: { disposition: "dispatched_unconfirmed" } };
-		return { ok: true };
-	}
-
-	async stop(): Promise<void> {
-		this.stopped = true;
-		if (this.onExit) {
-			const exit = this.onExit;
-			this.onExit = null;
-			exit({ code: 0, signal: null, expected: true });
-		}
-	}
-}
-
-/** Builds a `createRpc` hook that mirrors pi: resuming a file keeps its session id. */
-function fakeDaemonFactory(
-	daemons: FakeDaemonSession[],
-	options: { startDelayMs?: number; startError?: Error; sessionFileDelayMs?: number } = {},
-): (rpcOptions: RpcSessionOptions) => DaemonSessionLike {
-	return (rpcOptions) => {
-		const fromFile = rpcOptions.sessionFile
-			? rpcOptions.sessionFile.split("/").pop()!.replace(/\.jsonl$/, "").split("_").pop()
-			: null;
-		const session = new FakeDaemonSession(fromFile || `daemon-${daemons.length + 1}`);
-		session.cwd = rpcOptions.cwd;
-		session.sessionFile = rpcOptions.sessionFile ?? null;
-		if (options.startError) session.startError = options.startError;
-		const delay = options.startDelayMs ?? 0;
-		if (delay > 0) {
-			const originalStart = session.start.bind(session);
-			session.start = async () => {
-				await new Promise((resolveDelay) => setTimeout(resolveDelay, delay));
-				await originalStart();
-			};
-		}
-		daemons.push(session);
-		return session;
-	};
-}
-
-test("merges live, daemon and history with dedup and sorting", async () => {
+test("lists live sessions sorted with busy first; everything else is unknown", async () => {
 	const sessionsDir = makeTempDir("pi-web-registry-");
 	const ctx = makeRegistry({ sessionsDir });
 	try {
+		// a session file on disk is NOT a registry session any more (live only)
 		writeSessionFile(sessionsDir, {
 			id: "hist-1",
 			cwd: "/work/alpha",
@@ -258,32 +175,23 @@ test("merges live, daemon and history with dedup and sorting", async () => {
 			id: "live-1",
 			cwd: "/work/alpha",
 			createdAt: "2025-01-01T00:00:00.000Z",
-			entries: [messageEntry("u1", null, "user", "stale on disk", "2025-01-01T00:00:10.000Z")],
-		});
-		writeSessionFile(sessionsDir, {
-			id: "live-2",
-			cwd: "/work/beta",
-			createdAt: "2025-01-01T00:00:00.000Z",
 			entries: [messageEntry("u1", null, "user", "disk only", "2025-01-01T00:00:10.000Z")],
 		});
+		assert.deepEqual(await ctx.registry.listSessions(), []);
 
-		// live extension session (same id as a history file → live wins)
+		// live extension session: its session file fills in metadata until the first snapshot
 		const conn = fakeConn({ sessionId: "live-1" });
 		ctx.registry.handleHello(conn as any, hello("live-1", { state: "idle", cwd: "/work/alpha" }));
+		await waitForAsync(async () => (await ctx.registry.listSessions())[0]?.messageCount === 1);
+		const hydrated = (await ctx.registry.listSessions())[0];
+		assert.equal(hydrated.id, "live-1");
+		assert.equal(hydrated.createdAt, "2025-01-01T00:00:00.000Z");
+		assert.equal(hydrated.title, "disk only");
+
 		ctx.registry.handleSnapshot(conn as any, snapshot("live-1", { state: "idle" }));
-
-		// daemon session
-		const daemon = new FakeDaemonSession("daemon-1");
-		daemon.sessionFile = "/tmp/daemon-1.jsonl";
-		daemon.updatedAt = new Date(1_760_000_000_000).toISOString();
-		const factory = { create: () => daemon };
-		const ctx2 = makeRegistry({ sessionsDir, createRpc: () => factory.create() });
-		// reuse the same registry? create a fresh registry for daemon flow instead.
-
 		const list = await ctx.registry.listSessions();
-		const ids = list.map((s) => s.id);
-		assert.deepEqual(ids, ["live-1", "hist-1", "live-2"]);
-		const liveSummary = list.find((s) => s.id === "live-1")!;
+		assert.deepEqual(list.map((s) => s.id), ["live-1"]);
+		const liveSummary = list[0];
 		assert.equal(liveSummary.source, "live");
 		assert.equal(liveSummary.owner, "cli");
 		assert.equal(liveSummary.live, true);
@@ -292,35 +200,39 @@ test("merges live, daemon and history with dedup and sorting", async () => {
 		assert.equal(liveSummary.messageCount, 1);
 		assert.equal(liveSummary.pid, 4242);
 		assert.deepEqual(liveSummary.model, { provider: "anthropic", id: "claude-x" });
-		assert.equal(list.find((s) => s.id === "live-2")?.source, "history");
-		assert.equal(list.find((s) => s.id === "hist-1")?.source, "history");
-		assert.equal(list.find((s) => s.id === "hist-1")?.owner, null);
-		assert.equal(list.find((s) => s.id === "hist-1")?.live, false);
-
-		// daemon session via newSession + sorting (busy first)
-		const created = await ctx2.registry.newSession("/tmp");
-		assert.equal(created.id, "daemon-1");
-		const list2 = await ctx2.registry.listSessions();
-		const daemonSummary = list2.find((s) => s.id === "daemon-1")!;
-		assert.equal(daemonSummary.source, "daemon");
-		assert.equal(daemonSummary.owner, "daemon");
-		assert.equal(daemonSummary.pid, 5150);
-		assert.equal(daemonSummary.sessionFile, "/tmp/daemon-1.jsonl");
 
 		// busy session sorts first
 		const connBusy = fakeConn({ sessionId: "live-busy" });
-		ctx2.registry.handleHello(connBusy as any, hello("live-busy", { state: "busy" }));
-		const list3 = await ctx2.registry.listSessions();
-		assert.equal(list3[0].id, "live-busy");
+		ctx.registry.handleHello(connBusy as any, hello("live-busy", { state: "busy" }));
+		const list3 = await ctx.registry.listSessions();
+		assert.deepEqual(list3.map((s) => s.id), ["live-busy", "live-1"]);
 		assert.equal(list3[0].state, "busy");
-		ctx2.cleanup();
-		void join;
+
+		// non-live ids are unknown on every query
+		for (const id of ["hist-1", "nope"]) {
+			assert.equal(await ctx.registry.getSession(id), null, `getSession ${id}`);
+			assert.equal(await ctx.registry.getSummary(id), null, `getSummary ${id}`);
+			assert.equal(await ctx.registry.getSnapshotForStream(id), null, `getSnapshotForStream ${id}`);
+			assert.equal(await ctx.registry.entriesPage(id), null, `entriesPage ${id}`);
+			assert.equal(await ctx.registry.entryFull(id, "x"), null, `entryFull ${id}`);
+			assert.equal(await ctx.registry.modelsFor(id), null, `modelsFor ${id}`);
+			assert.equal(await ctx.registry.commandsFor(id), null, `commandsFor ${id}`);
+			assert.equal(await ctx.registry.streamBootstrap(id), null, `streamBootstrap ${id}`);
+			await assert.rejects(
+				() => ctx.registry.command(id, "prompt", { text: "hi" }),
+				(error: unknown) => error instanceof RegistryError && error.code === "not_found",
+			);
+			await assert.rejects(
+				() => ctx.registry.stopSession(id),
+				(error: unknown) => error instanceof RegistryError && error.code === "not_found",
+			);
+		}
 	} finally {
 		ctx.cleanup();
 	}
 });
 
-test("live session: compaction state is tracked from state/snapshot and cleared on end/offline", async () => {
+test("live session: compaction state is tracked from state/snapshot and cleared on state", async () => {
 	const ctx = makeRegistry();
 	const id = "sess-compact";
 	const sub = new RecordingSubscriber();
@@ -368,11 +280,11 @@ test("live session: compaction state is tracked from state/snapshot and cleared 
 	detail = await ctx.registry.getSession(id);
 	assert.deepEqual(detail?.snapshot.compaction, { reason: "threshold" });
 
-	// disconnect clears compaction in the offline summary event
+	// disconnect drops the live record: the session is unknown (no offline row)
 	ctx.registry.handleExtensionClose(conn as any);
-	const offline = sub.named("session").slice(-1)[0].data;
-	assert.equal(offline.state, "offline");
-	assert.equal(offline.compaction, null);
+	assert.equal(await ctx.registry.getSession(id), null);
+	const lastSession = sub.named("session").slice(-1)[0].data;
+	assert.equal(lastSession.live, true, "no offline summary is emitted on disconnect");
 	ctx.cleanup();
 });
 
@@ -474,33 +386,22 @@ test("live session: snapshot/summary/seq/streaming/events/ui prompts", async () 
 	ctx.registry.handleExtensionEvent(otherConn as any, { type: "message_delta", sessionId: id, messageTs: null, contentIndex: 0, kind: "text", delta: "stale" });
 	assert.equal(sub.live().length, liveBeforeRemoved);
 
-	// disconnect → offline/history summary; stream stays open
+	// disconnect → the live record is gone; the stream stays open for a reconnect
+	const sessionsBefore = sub.named("session").length;
 	ctx.registry.handleExtensionClose(conn as any);
-	const offline = sub.named("session").slice(-1)[0].data;
-	assert.equal(offline.source, "history");
-	assert.equal(offline.live, false);
-	assert.equal(offline.state, "offline");
-	assert.equal(offline.owner, null);
+	assert.equal(sub.named("session").length, sessionsBefore, "no offline summary on disconnect");
 	assert.equal(sub.closed, false);
-	const gone = await ctx.registry.getSession(id);
-	assert.equal(gone, null); // no file on disk → unknown after disconnect
+	assert.equal(await ctx.registry.getSession(id), null);
 	// stale close from a non-owning connection is ignored
 	ctx.registry.handleExtensionClose(otherConn as any);
 	ctx.cleanup();
 });
 
-test("handoff moves old session to history and notifies old subscribers", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const ctx = makeRegistry({ sessionsDir });
+test("handoff drops the old live session and notifies its subscribers", async () => {
+	const ctx = makeRegistry();
 	try {
 		const oldId = "old-session";
 		const newId = "new-session";
-		writeSessionFile(sessionsDir, {
-			id: oldId,
-			cwd: "/work/proj",
-			entries: [messageEntry("u1", null, "user", "old stuff")],
-		});
-		await ctx.history.scan();
 		const oldSub = new RecordingSubscriber();
 		ctx.registry.addSubscriber(oldId, oldSub);
 		const oldConn = fakeConn({ sessionId: oldId });
@@ -516,17 +417,12 @@ test("handoff moves old session to history and notifies old subscribers", async 
 		const handoffEvents = oldSub.named("handoff");
 		assert.equal(handoffEvents.length, 1);
 		assert.deepEqual(handoffEvents[0].data, { previousSessionId: oldId, sessionId: newId, reason: "new" });
-		const sessionEvents = oldSub.named("session");
-		const lastSession = sessionEvents[sessionEvents.length - 1].data;
-		assert.equal(lastSession.id, oldId);
-		assert.equal(lastSession.source, "history");
-		assert.equal(lastSession.live, false);
-		assert.equal(lastSession.state, "offline");
 
+		// only the new session is live; the old id is unknown
 		const list = await ctx.registry.listSessions();
-		assert.deepEqual(list.map((s) => s.id).sort(), [newId, oldId].sort());
-		assert.equal(list.find((s) => s.id === newId)?.source, "live");
-		assert.equal(list.find((s) => s.id === oldId)?.source, "history");
+		assert.deepEqual(list.map((s) => s.id), [newId]);
+		assert.equal(list[0].source, "live");
+		assert.equal(await ctx.registry.getSession(oldId), null);
 		// old connection's late close is ignored
 		ctx.registry.handleExtensionClose(oldConn as any);
 		assert.equal((await ctx.registry.getSession(newId))?.session.live, true);
@@ -546,7 +442,7 @@ test("replacement connection for the same session id supersedes the old one", as
 		assert.equal(first.destroyed, true);
 		const detail = await ctx.registry.getSession("same-id");
 		assert.equal(detail?.session.live, true);
-		// closing the old connection must not mark the session offline
+		// closing the old connection must not drop the live record
 		ctx.registry.handleExtensionClose(first as any);
 		assert.equal((await ctx.registry.getSession("same-id"))?.session.live, true);
 		// new connection works
@@ -640,378 +536,6 @@ test("prompt timeouts report `pending` (not an error) and wait the longer prompt
 	}
 });
 
-test("history commands: read-only ones work without resume, auto-resume commands spawn and run, others not_live", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons) });
-	try {
-		const histFile = writeSessionFile(sessionsDir, {
-			id: "hist-cmd",
-			cwd: "/w/p",
-			entries: [messageEntry("u1", null, "user", "hello")],
-		});
-		const snap = await ctx.registry.command("hist-cmd", "get_snapshot", {});
-		assert.deepEqual(snap, { ok: true });
-		const models = await ctx.registry.command("hist-cmd", "get_models", {});
-		assert.deepEqual(models, { ok: true, data: { models: [] } });
-		const commands = await ctx.registry.command("hist-cmd", "get_commands", {});
-		assert.deepEqual(commands, { ok: true, data: { commands: [] } });
-		assert.deepEqual(await ctx.registry.commandsFor("hist-cmd"), { commands: [] });
-		// history + read-only commands never spawn a child
-		assert.equal(daemons.length, 0);
-
-		for (const cmd of ["abort", "ping", "ui_prompt_result"]) {
-			await assert.rejects(
-				() => ctx.registry.command("hist-cmd", cmd, {}),
-				(error: unknown) => error instanceof RegistryError && error.code === "not_live",
-				`expected not_live for ${cmd}`,
-			);
-		}
-		await assert.rejects(
-			() => ctx.registry.command("missing", "ping", {}),
-			(error: unknown) => error instanceof RegistryError && error.code === "not_found",
-		);
-		assert.equal(daemons.length, 0);
-
-		// prompt transparently resumes the history session, then runs on the child
-		const promptResult = await ctx.registry.command("hist-cmd", "prompt", { text: "hello again" });
-		assert.deepEqual(promptResult, { ok: true, data: { disposition: "dispatched_unconfirmed" } });
-		assert.equal(daemons.length, 1);
-		assert.equal(daemons[0].sessionFile, histFile);
-		assert.deepEqual(daemons[0].commands.at(-1), { command: "prompt", fields: { text: "hello again" } });
-		const detail = await ctx.registry.getSession("hist-cmd");
-		assert.equal(detail?.session.source, "daemon");
-		assert.equal("ui" in (detail?.snapshot ?? {}), false);
-
-		// a second command now routes to the live child without spawning again
-		await ctx.registry.command("hist-cmd", "set_thinking", { level: "high" });
-		assert.equal(daemons.length, 1);
-
-		// unknown session and history read-only helpers
-		assert.equal(await ctx.registry.modelsFor("nope"), null);
-		assert.equal(await ctx.registry.commandsFor("nope"), null);
-	} finally {
-		await ctx.registry.shutdown();
-		ctx.cleanup();
-	}
-});
-
-test("auto-resume: single-flight spawn, subscriber update, each auto-resume command", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons, { startDelayMs: 40 }) });
-	try {
-		const histFile = writeSessionFile(sessionsDir, {
-			id: "hist-auto",
-			cwd: "/w/auto",
-			entries: [messageEntry("u1", null, "user", "resume me")],
-		});
-		await ctx.history.scan();
-		const sub = new RecordingSubscriber();
-		ctx.registry.addSubscriber("hist-auto", sub);
-
-		// concurrent commands share one in-flight resume
-		const [promptResult, thinkingResult] = await Promise.all([
-			ctx.registry.command("hist-auto", "prompt", { text: "concurrent" }),
-			ctx.registry.command("hist-auto", "set_thinking", { level: "low" }),
-		]);
-		assert.equal(promptResult.ok, true);
-		assert.equal(thinkingResult.ok, true);
-		assert.equal(daemons.length, 1);
-		assert.equal(daemons[0].sessionFile, histFile);
-		const names = daemons[0].commands.map((c) => c.command);
-		assert.ok(names.includes("prompt"));
-		assert.ok(names.includes("set_thinking"));
-		// subscribers on the history id saw the session become live
-		assert.ok(sub.named("session").some((e) => e.data.source === "daemon" && e.data.live === true));
-		assert.ok(sub.named("snapshot").some((e) => e.data.source === "daemon"));
-
-		// every auto-resume command spawns (fresh history session each time)
-		const autoCommands: Array<[string, Record<string, unknown>]> = [
-			["set_model", { provider: "p", modelId: "m" }],
-			["compact", {}],
-			["new_session", {}],
-			["reload", {}],
-			["set_session_name", { name: "Auto name" }],
-		];
-		for (const [index, [cmd, fields]] of autoCommands.entries()) {
-			const id = `hist-cmd-${index}`;
-			writeSessionFile(sessionsDir, { id, cwd: "/w/auto", entries: [messageEntry("u1", null, "user", "x")] });
-			await ctx.history.scan();
-			const before: number = daemons.length;
-			const result = await ctx.registry.command(id, cmd, fields);
-			assert.equal(result.ok, true, `expected ok for ${cmd}`);
-			assert.equal(daemons.length, before + 1, `expected a spawn for ${cmd}`);
-			assert.equal(daemons.at(-1)!.commands.at(-1)?.command, cmd);
-		}
-	} finally {
-		await ctx.registry.shutdown();
-		ctx.cleanup();
-	}
-});
-
-test("auto-resume failures: spawn_failed, slow resume stays pending and forwards, next command retries", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const failing: FakeDaemonSession[] = [];
-	const failCtx = makeRegistry({
-		sessionsDir,
-		createRpc: fakeDaemonFactory(failing, { startError: new Error("ENOENT pi") }),
-	});
-	const slow: FakeDaemonSession[] = [];
-	const slowCtx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(slow, { startDelayMs: 120 }), resumeTimeoutMs: 30 });
-	try {
-		writeSessionFile(sessionsDir, { id: "hist-fail", cwd: "/w/fail", entries: [messageEntry("u1", null, "user", "x")] });
-		await failCtx.history.scan();
-		const failed = await failCtx.registry.command("hist-fail", "prompt", { text: "hi" });
-		assert.deepEqual(failed, { ok: false, error: "spawn_failed" });
-		assert.equal(failing.length, 1);
-		// the in-flight entry was cleared: the next command retries with a fresh spawn
-		const retried = await failCtx.registry.command("hist-fail", "prompt", { text: "hi" });
-		assert.deepEqual(retried, { ok: false, error: "spawn_failed" });
-		assert.equal(failing.length, 2);
-
-		// a resume slower than resumeTimeoutMs is not a failure: the spawn keeps running
-		// in the background, the command is reported pending and forwarded when it lands
-		const timedOut = await slowCtx.registry.command("hist-fail", "prompt", { text: "hi" });
-		assert.deepEqual(timedOut, { ok: true, data: { disposition: "pending" } });
-		assert.equal(slow.length, 1);
-		// the background resume still completes and the session becomes daemon-owned
-		await waitForValue(() => (slowCtx.registry as any).daemon.get("hist-fail"));
-		// ...and the pending prompt was forwarded to it (no second spawn, no lost message)
-		await waitFor(() => slow[0].commands.some((c) => c.command === "prompt" && c.fields.text === "hi"));
-		assert.equal(slow.length, 1);
-		const detail = await slowCtx.registry.getSession("hist-fail");
-		assert.equal(detail?.session.source, "daemon");
-		// subsequent command routes to the resumed child without another spawn
-		const after = await slowCtx.registry.command("hist-fail", "prompt", { text: "after" });
-		assert.equal(after.ok, true);
-		assert.equal(slow.length, 1);
-	} finally {
-		await failCtx.registry.shutdown();
-		await slowCtx.registry.shutdown();
-		failCtx.cleanup();
-	}
-});
-
-test("prewarm: starts background resume, idempotent, live/unknown/failure handling", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons, { startDelayMs: 60 }) });
-	const failing: FakeDaemonSession[] = [];
-	const failCtx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(failing, { startError: new Error("no pi") }) });
-	try {
-		writeSessionFile(sessionsDir, { id: "hist-warm", cwd: "/w/warm", entries: [messageEntry("u1", null, "user", "x")] });
-		writeSessionFile(sessionsDir, { id: "hist-warm-fail", cwd: "/w/warm", entries: [messageEntry("u1", null, "user", "x")] });
-		await ctx.history.scan();
-		await failCtx.history.scan();
-
-		assert.equal(await ctx.registry.prewarm("nope"), null);
-		// idempotent while in flight → a single spawn
-		assert.equal(await ctx.registry.prewarm("hist-warm"), "starting");
-		assert.equal(await ctx.registry.prewarm("hist-warm"), "starting");
-		await waitForValue(() => (ctx.registry as any).daemon.get("hist-warm"));
-		assert.equal(daemons.length, 1);
-		// now live → "live" (no second spawn)
-		assert.equal(await ctx.registry.prewarm("hist-warm"), "live");
-		// a follow-up command uses the prewarmed child
-		const result = await ctx.registry.command("hist-warm", "prompt", { text: "warm" });
-		assert.equal(result.ok, true);
-		assert.equal(daemons.length, 1);
-
-		// prewarm failure is logged, not thrown; next call retries
-		assert.equal(await failCtx.registry.prewarm("hist-warm-fail"), "starting");
-		await waitFor(() => failing.length === 1 && failing[0].startError !== null && !(failCtx.registry as any).resumeInFlight.has("hist-warm-fail"));
-		assert.equal((failCtx.registry as any).daemon.has("hist-warm-fail"), false);
-		assert.equal(await failCtx.registry.prewarm("hist-warm-fail"), "starting");
-		await waitFor(() => failing.length === 2);
-		assert.equal((await failCtx.registry.command("hist-warm-fail", "prompt", { text: "x" })).error, "spawn_failed");
-	} finally {
-		await ctx.registry.shutdown();
-		await failCtx.registry.shutdown();
-		ctx.cleanup();
-	}
-});
-
-test("daemon sessions: new/resume/stop, events, entries, rekey, exit", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({
-		sessionsDir,
-		createRpc: (rpcOptions) => {
-			// Emulate pi: resuming a session file keeps the header's session id.
-			const fromFile = rpcOptions.sessionFile
-				? rpcOptions.sessionFile.split("/").pop()!.replace(/\.jsonl$/, "").split("_").pop()
-				: null;
-			const d = new FakeDaemonSession(fromFile || `daemon-${daemons.length + 1}`);
-			d.cwd = rpcOptions.cwd;
-			d.sessionFile = rpcOptions.sessionFile ?? null;
-			daemons.push(d);
-			return d;
-		},
-	});
-	try {
-		// invalid cwd rejected
-		await assert.rejects(
-			() => ctx.registry.newSession("/definitely/not/a/dir"),
-			(error: unknown) => error instanceof RegistryError && error.code === "invalid_cwd",
-		);
-
-		const created = await ctx.registry.newSession("/tmp");
-		const d1 = daemons[0];
-		assert.equal(created.id, "daemon-1");
-		assert.equal(d1.started, true);
-		const sub = new RecordingSubscriber();
-		ctx.registry.addSubscriber("daemon-1", sub);
-
-		let detail = await ctx.registry.getSession("daemon-1");
-		assert.equal(detail?.session.source, "daemon");
-		assert.equal(detail?.session.owner, "daemon");
-		assert.equal(detail?.snapshot.source, "daemon");
-		assert.equal(detail?.snapshot.seq, 1);
-
-		// normalized events from the rpc child flow through applyWireEvent
-		d1.state = "busy";
-		d1.onEvent?.({ type: "state", sessionId: "daemon-1", state: "busy", model: d1.model, thinkingLevel: "medium", contextUsage: d1.contextUsage, title: null, sessionFile: d1.sessionFile });
-		d1.onEvent?.({ type: "message_delta", sessionId: "daemon-1", messageTs: 5, contentIndex: 0, kind: "text", delta: "hi" });
-		d1.onEvent?.({ type: "message_end", sessionId: "daemon-1", message: { role: "user", content: "prompt" } });
-		const events = sub.live();
-		assert.equal(events.length, 3);
-		assert.deepEqual(events.map((e) => e.id), [2, 3, 4]);
-		detail = await ctx.registry.getSession("daemon-1");
-		assert.equal(detail?.session.state, "busy");
-		assert.equal(detail?.snapshot.entries.length, 1);
-		assert.equal(detail?.snapshot.entries[0] && (detail?.snapshot.entries[0] as any).message.role, "user");
-
-		// authoritative entries refresh replaces synthetic entries
-		d1.branchEntries = [messageEntry("real-1", null, "user", "authoritative")];
-		d1.leafId = "real-1";
-		d1.entries = d1.branchEntries;
-		d1.onEntries?.(d1.branchEntries, "real-1", "snapshot");
-		detail = await ctx.registry.getSession("daemon-1");
-		assert.equal(detail?.snapshot.entries.length, 1);
-		assert.equal((detail?.snapshot.entries[0] as any).id, "real-1");
-		assert.equal(detail?.session.title, "authoritative");
-		assert.ok(sub.named("snapshot").length >= 1);
-
-		// command routing to daemon
-		const cmdResult = await ctx.registry.command("daemon-1", "prompt", { text: "hello" });
-		assert.equal(cmdResult.ok, true);
-		assert.deepEqual(d1.commands.at(-1), { command: "prompt", fields: { text: "hello" } });
-		const models = await ctx.registry.modelsFor("daemon-1");
-		assert.deepEqual(models, { models: [{ provider: "fake", id: "fake-model" }] });
-
-		// session id change (new_session) rekeys and closes old subscribers
-		const oldOfflineSub = sub;
-		d1.id = "daemon-renamed";
-		d1.sessionName = "Fresh";
-		d1.onSessionIdChange?.("daemon-1", "daemon-renamed");
-		assert.equal(oldOfflineSub.closed, true);
-		const oldSessionEvents = oldOfflineSub.named("session");
-		assert.equal(oldSessionEvents.at(-1)?.data.state, "offline");
-		detail = await ctx.registry.getSession("daemon-renamed");
-		assert.equal(detail?.session.source, "daemon");
-		assert.equal(detail?.snapshot.entries.length, 0);
-		d1.onEntries?.([], null, "snapshot");
-
-		// chained new session then stop
-		d1.id = "daemon-2";
-		d1.onSessionIdChange?.("daemon-renamed", "daemon-2");
-		const sub2 = new RecordingSubscriber();
-		ctx.registry.addSubscriber("daemon-2", sub2);
-		await ctx.registry.stopSession("daemon-2");
-		assert.equal(d1.stopped, true);
-		assert.equal(d1.onEvent, null);
-		assert.equal(sub2.closed, true);
-		const finalSession = sub2.named("session").at(-1)?.data;
-		assert.equal(finalSession.state, "offline");
-		assert.equal(finalSession.source, "history");
-		assert.equal(finalSession.live, false);
-		await assert.rejects(
-			() => ctx.registry.stopSession("daemon-2"),
-			(error: unknown) => error instanceof RegistryError && error.code === "not_found",
-		);
-
-		// resume errors
-		await assert.rejects(
-			() => ctx.registry.resumeSession("does-not-exist"),
-			(error: unknown) => error instanceof RegistryError && error.code === "not_found",
-		);
-
-		// resume a history session
-		const histFile = writeSessionFile(sessionsDir, {
-			id: "hist-resume",
-			cwd: "/tmp",
-			entries: [messageEntry("u1", null, "user", "resume me")],
-		});
-		await ctx.history.scan();
-		// already live check
-		const liveConn = fakeConn({ sessionId: "live-x" });
-		ctx.registry.handleHello(liveConn as any, hello("live-x"));
-		await assert.rejects(
-			() => ctx.registry.resumeSession("live-x"),
-			(error: unknown) => error instanceof RegistryError && error.code === "already_live",
-		);
-		const resumed = await ctx.registry.resumeSession("hist-resume");
-		assert.equal(resumed.id, "hist-resume");
-		const d3 = daemons.at(-1)!;
-		assert.equal(d3.cwd, "/tmp");
-		assert.equal(d3.sessionFile, histFile);
-		const resumedDetail = await ctx.registry.getSession("hist-resume");
-		assert.equal(resumedDetail?.session.source, "daemon");
-
-		// stop a live extension session: `quit` goes to the extension and the socket
-		// closing is what completes the stop
-		const quitFrames: Record<string, unknown>[] = [];
-		const closingConn = fakeConn({
-			sessionId: "live-quit",
-			onRequest: (command) => {
-				quitFrames.push(command);
-				if (command.type === "quit") {
-					// pi shuts down on the internal quit command → its socket closes
-					setTimeout(() => ctx.registry.handleExtensionClose(closingConn as any), 5);
-				}
-				return { ok: true, data: { disposition: "dispatched_unconfirmed" } };
-			},
-		});
-		ctx.registry.handleHello(closingConn as any, hello("live-quit"));
-		assert.deepEqual(await ctx.registry.stopSession("live-quit"), { closed: "live" });
-		assert.equal(quitFrames.at(-1)?.type, "quit");
-		assert.equal(await ctx.registry.getSession("live-quit"), null);
-		// stop history → not_daemon_owned
-		writeSessionFile(sessionsDir, { id: "hist-other", cwd: "/tmp", entries: [] });
-		await ctx.history.scan();
-		await assert.rejects(
-			() => ctx.registry.stopSession("hist-other"),
-			(error: unknown) => error instanceof RegistryError && error.code === "not_daemon_owned",
-		);
-
-		// unexpected exit marks the session offline and closes the stream
-		const sub3 = new RecordingSubscriber();
-		ctx.registry.addSubscriber("hist-resume", sub3);
-		d3.onExit?.({ code: 1, signal: null, error: "pi rpc exited (code 1)", expected: false });
-		assert.equal(sub3.closed, true);
-		const exitSession = sub3.named("session").at(-1)?.data;
-		assert.equal(exitSession.state, "offline");
-		assert.equal(exitSession.error, "pi rpc exited (code 1)");
-
-		// spawn failure surfaces as spawn_failed
-		const failing = makeRegistry({
-			sessionsDir,
-			createRpc: () => {
-				const d = new FakeDaemonSession("never");
-				d.startError = new Error("ENOENT pi");
-				return d;
-			},
-		});
-		await assert.rejects(
-			() => failing.registry.newSession("/tmp"),
-			(error: unknown) => error instanceof RegistryError && error.code === "spawn_failed",
-		);
-	} finally {
-		ctx.cleanup();
-	}
-});
-
 test("sequence numbers stay monotonic across reconnects", async () => {
 	const ctx = makeRegistry();
 	try {
@@ -1033,94 +557,8 @@ test("sequence numbers stay monotonic across reconnects", async () => {
 	}
 });
 
-test("idle auto-stop: stops idle daemon sessions, activity/subscribers reset, 0 disables, env override", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const emptyFile = writeSessionFile(sessionsDir, {
-		id: "daemon-1",
-		cwd: "/tmp",
-		entries: [messageEntry("u1", null, "user", "idle")],
-	});
-	assert.ok(emptyFile.length > 0);
-
-	// a) small timeout via options → idle child stopped, back to history
-	const daemons1: FakeDaemonSession[] = [];
-	const ctx1 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons1), idleTimeoutMs: 70 });
-	try {
-		await ctx1.history.scan();
-		const created = await ctx1.registry.newSession("/tmp");
-		assert.equal(created.id, "daemon-1");
-		await waitFor(() => daemons1[0].stopped, 2000);
-		await waitForAsync(async () => (await ctx1.registry.getSession("daemon-1"))?.session.source === "history", 2000);
-		const detail = await ctx1.registry.getSession("daemon-1");
-		assert.equal(detail?.session.source, "history");
-		assert.equal("ui" in (detail?.snapshot ?? {}), false);
-	} finally {
-		await ctx1.registry.shutdown();
-	}
-
-	// b) activity (commands) resets the timer
-	const daemons2: FakeDaemonSession[] = [];
-	const ctx2 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons2), idleTimeoutMs: 400 });
-	try {
-		const created = await ctx2.registry.newSession("/tmp");
-		await delay(200);
-		await ctx2.registry.command(created.id, "ping", {});
-		await delay(250);
-		assert.equal(daemons2[0].stopped, false, "command must have reset the idle timer");
-		await waitFor(() => daemons2[0].stopped, 2000);
-	} finally {
-		await ctx2.registry.shutdown();
-	}
-
-	// c) an SSE subscriber keeps the session alive; unsubscribe arms the timer
-	const daemons3: FakeDaemonSession[] = [];
-	const ctx3 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons3), idleTimeoutMs: 80 });
-	try {
-		const created = await ctx3.registry.newSession("/tmp");
-		const unsubscribe = ctx3.registry.addSubscriber(created.id, new RecordingSubscriber());
-		await delay(220);
-		assert.equal(daemons3[0].stopped, false, "subscribers must pause idle auto-stop");
-		unsubscribe();
-		await waitFor(() => daemons3[0].stopped, 2000);
-	} finally {
-		await ctx3.registry.shutdown();
-	}
-
-	// d) busy state (or a command in flight) pauses the timer
-	const daemons4: FakeDaemonSession[] = [];
-	const ctx4 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons4), idleTimeoutMs: 70 });
-	try {
-		const created = await ctx4.registry.newSession("/tmp");
-		daemons4[0].onEvent?.({ type: "state", sessionId: created.id, state: "busy", model: null, thinkingLevel: null, contextUsage: null, title: null, sessionFile: null });
-		await delay(200);
-		assert.equal(daemons4[0].stopped, false, "busy sessions must not be auto-stopped");
-		daemons4[0].onEvent?.({ type: "state", sessionId: created.id, state: "idle", model: null, thinkingLevel: null, contextUsage: null, title: null, sessionFile: null });
-		await waitFor(() => daemons4[0].stopped, 2000);
-	} finally {
-		await ctx4.registry.shutdown();
-	}
-
-	// e) env PI_WEB_IDLE_TIMEOUT_MS=0 disables; a small env value works without the option
-	const daemons5: FakeDaemonSession[] = [];
-	const ctx5 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons5), env: { PI_WEB_IDLE_TIMEOUT_MS: "0" } });
-	const daemons6: FakeDaemonSession[] = [];
-	const ctx6 = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons6), env: { PI_WEB_IDLE_TIMEOUT_MS: "60" } });
-	try {
-		await ctx5.registry.newSession("/tmp");
-		await ctx6.registry.newSession("/tmp");
-		await waitFor(() => daemons6[0].stopped, 2000);
-		assert.equal(daemons5[0].stopped, false, "PI_WEB_IDLE_TIMEOUT_MS=0 must disable auto-stop");
-	} finally {
-		await ctx5.registry.shutdown();
-		await ctx6.registry.shutdown();
-		removeDir(sessionsDir);
-	}
-});
-
-test("daemon commands endpoint helpers: commandsFor maps extension/rpc get_commands", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons) });
+test("commandsFor maps the live extension get_commands list", async () => {
+	const ctx = makeRegistry();
 	try {
 		// live extension: sanitized to name/description/source
 		const conn = fakeConn({
@@ -1155,23 +593,16 @@ test("daemon commands endpoint helpers: commandsFor maps extension/rpc get_comma
 		});
 		assert.equal((conn as any).requests.at(-1).type, "get_commands");
 
-		// daemon rpc: routed through rpc.sendCommand("get_commands")
-		const created = await ctx.registry.newSession("/tmp");
-		assert.deepEqual(await ctx.registry.commandsFor(created.id), {
-			commands: [{ name: "fake-cmd", description: "Fake", source: "extension" }],
-		});
-		assert.equal(daemons[0].commands.at(-1)?.command, "get_commands");
-
 		// unknown session → null; extension error → empty list
 		assert.equal(await ctx.registry.commandsFor("nope"), null);
 		const failing = fakeConn({ sessionId: "cmd-list-fail", onRequest: () => ({ ok: false, error: "list_commands_failed" }) });
 		ctx.registry.handleHello(failing as any, hello("cmd-list-fail"));
 		assert.deepEqual(await ctx.registry.commandsFor("cmd-list-fail"), { commands: [] });
 	} finally {
-		await ctx.registry.shutdown();
 		ctx.cleanup();
 	}
 });
+
 
 // ---------------------------------------------------------------------------
 // On-demand session entry pagination (server side)
@@ -1187,28 +618,22 @@ function numberedBranch(count: number, prefix = "e"): Record<string, unknown>[] 
 	return entries;
 }
 
-test("entries: history snapshot, full usage, backward paging and read-only page reads", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	let rpcCalls = 0;
-	const ctx = makeRegistry({
-		sessionsDir,
-		createRpc: (rpcOptions) => {
-			rpcCalls += 1;
-			return fakeDaemonFactory([], {})(rpcOptions);
-		},
-	});
+test("entries: live snapshot, full usage, backward paging and read-only page reads", async () => {
+	const ctx = makeRegistry();
 	try {
 		const count = 130;
+		const id = "live-paging";
 		const entries = numberedBranch(count);
-		writeSessionFile(sessionsDir, { id: "hist-big", cwd: "/w/big", entries });
-
 		const sub = new RecordingSubscriber();
-		ctx.registry.addSubscriber("hist-big", sub);
+		ctx.registry.addSubscriber(id, sub);
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { entries, leafId: "e129" }));
 
-		const detail = await ctx.registry.getSession("hist-big");
+		const detail = await ctx.registry.getSession(id);
 		assert.ok(detail);
 		const snap = detail!.snapshot;
-		assert.equal(snap.source, "history");
+		assert.equal(snap.source, "live");
 		assert.equal(snap.seq, 1);
 		assert.equal(snap.entryCount, count);
 		// default snapshot tail window is the last 10 entries
@@ -1222,20 +647,20 @@ test("entries: history snapshot, full usage, backward paging and read-only page 
 
 		// `tail` widens the snapshot window and clamps to MAX_SNAPSHOT_TAIL_ENTRIES (80);
 		// invalid values fall back to the default of 10
-		const wide = await ctx.registry.getSession("hist-big", { tail: "80" });
+		const wide = await ctx.registry.getSession(id, { tail: "80" });
 		assert.equal(wide!.snapshot.entries.length, 80);
 		assert.equal(wide!.snapshot.entriesStart, 50);
 		assert.equal((wide!.snapshot.entries[0] as any).id, "e50");
-		assert.equal((await ctx.registry.getSession("hist-big", { tail: 500 }))!.snapshot.entries.length, 80);
+		assert.equal((await ctx.registry.getSession(id, { tail: 500 }))!.snapshot.entries.length, 80);
 		assert.equal(
-			(await ctx.registry.getSession("hist-big", { tail: "abc" }))!.snapshot.entries.length,
+			(await ctx.registry.getSession(id, { tail: "abc" }))!.snapshot.entries.length,
 			DEFAULT_SNAPSHOT_TAIL_ENTRIES,
 		);
 
 		// the `/entries` tail page keeps its own default of 80 entries (unchanged)
-		const tail = await ctx.registry.entriesPage("hist-big");
+		const tail = await ctx.registry.entriesPage(id);
 		assert.ok(tail);
-		assert.equal(tail!.sessionId, "hist-big");
+		assert.equal(tail!.sessionId, id);
 		assert.deepEqual(tail!.entries.map((e: any) => e.id), wide!.snapshot.entries.map((e: any) => e.id));
 		assert.equal(tail!.startIndex, 50);
 		assert.equal(tail!.entryCount, count);
@@ -1243,7 +668,7 @@ test("entries: history snapshot, full usage, backward paging and read-only page 
 		assert.equal(tail!.before, wide!.snapshot.entriesBefore);
 
 		// the snapshot's own (shorter) cursor still pages back from its window
-		const fromSnapshot = await ctx.registry.entriesPage("hist-big", { before: snap.entriesBefore, limit: "30" });
+		const fromSnapshot = await ctx.registry.entriesPage(id, { before: snap.entriesBefore, limit: "30" });
 		assert.equal(fromSnapshot!.startIndex, 90);
 		assert.deepEqual(fromSnapshot!.entries.map((e: any) => e.id), entries.slice(90, 120).map((e) => e.id));
 
@@ -1253,7 +678,7 @@ test("entries: history snapshot, full usage, backward paging and read-only page 
 		const lengths: number[] = [];
 		let before: string | null = tail!.before;
 		while (before) {
-			const page = await ctx.registry.entriesPage("hist-big", { before, limit: "30" });
+			const page = await ctx.registry.entriesPage(id, { before, limit: "30" });
 			assert.ok(page);
 			starts.push(page!.startIndex);
 			lengths.push(page!.entries.length);
@@ -1269,71 +694,75 @@ test("entries: history snapshot, full usage, backward paging and read-only page 
 		assert.deepEqual(lengths, [30, 20]);
 		assert.deepEqual(collected, entries.slice(0, 50).map((e) => e.id));
 
-		// read-only: no seq bump, no SSE broadcast, no auto-resume/rpc spawn
-		assert.equal(ctx.registry.currentSeq("hist-big"), 1);
-		assert.equal(sub.events.length, 0);
-		assert.equal(rpcCalls, 0);
+		// read-only: page reads bump no seq and emit no SSE frame
+		const eventsBefore = sub.events.length;
+		await ctx.registry.entriesPage(id, { limit: "30" });
+		assert.equal(ctx.registry.currentSeq(id), 1);
+		assert.equal(sub.events.length, eventsBefore);
 	} finally {
 		ctx.cleanup();
 	}
 });
 
 test("entries: stale cursors (malformed, missing id, branch changed), limit clamp, unknown session", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const ctx = makeRegistry({ sessionsDir });
+	const ctx = makeRegistry();
 	try {
 		assert.equal(await ctx.registry.entriesPage("does-not-exist"), null);
 
-		// branch change: cursor pointing at a leaf that is no longer on the active branch
+		// branch change: a cursor pointing at a leaf that is no longer on the active branch
+		const id = "sess-branch";
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
 		const entries = [
 			messageEntry("a1", null, "user", "one"),
 			messageEntry("a2", "a1", "assistant", "two"),
 			messageEntry("b1", "a1", "user", "sibling"),
 		];
-		writeSessionFile(sessionsDir, { id: "hist-branch", cwd: "/w/branch", entries });
-		const tail = await ctx.registry.entriesPage("hist-branch", { limit: "1" });
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { entries, leafId: "b1" }));
+		const tail = await ctx.registry.entriesPage(id, { limit: "1" });
 		assert.ok(tail);
 		assert.deepEqual(tail!.entries.map((e: any) => e.id), ["b1"]);
-		assert.equal(tail!.startIndex, 1);
+		assert.equal(tail!.startIndex, 2);
 		assert.deepEqual(decodeEntryCursor(tail!.before!), { id: "b1" });
 		const b1Cursor = tail!.before!;
 
 		await assert.rejects(
-			() => ctx.registry.entriesPage("hist-branch", { before: "not-a-cursor" }),
+			() => ctx.registry.entriesPage(id, { before: "not-a-cursor" }),
 			(error: unknown) => error instanceof RegistryError && error.code === "cursor_stale",
 		);
-		// before the branch change, the b1 cursor resolves to the leaf at index 1
-		const beforeLeaf = await ctx.registry.entriesPage("hist-branch", { before: b1Cursor, limit: "2" });
-		assert.deepEqual(beforeLeaf!.entries.map((e: any) => e.id), ["a1"]);
+		// the b1 cursor resolves to the two entries before it
+		const beforeLeaf = await ctx.registry.entriesPage(id, { before: b1Cursor, limit: "2" });
+		assert.deepEqual(beforeLeaf!.entries.map((e: any) => e.id), ["a1", "a2"]);
 		assert.equal(beforeLeaf!.startIndex, 0);
 		assert.equal(beforeLeaf!.hasMore, false);
 		assert.equal(beforeLeaf!.before, null);
 
-		// append a new leaf branching off a1 → active branch is a1,c1 and the old b1 cursor is stale
-		writeSessionFile(sessionsDir, {
-			id: "hist-branch",
-			cwd: "/w/branch",
-			entries: [...entries, messageEntry("c1", "a1", "user", "new leaf")],
-		});
+		// a branch switch (refresh snapshot without b1) makes the old cursor stale
+		ctx.registry.handleSnapshot(
+			conn as any,
+			snapshot(id, { entries: [messageEntry("a1", null, "user", "one"), messageEntry("c1", "a1", "user", "new leaf")], leafId: "c1" }),
+		);
 		await assert.rejects(
-			() => ctx.registry.entriesPage("hist-branch", { before: b1Cursor, limit: "2" }),
+			() => ctx.registry.entriesPage(id, { before: b1Cursor, limit: "2" }),
 			(error: unknown) => error instanceof RegistryError && error.code === "cursor_stale",
 		);
-		const fresh = await ctx.registry.entriesPage("hist-branch", { limit: "5" });
+		const fresh = await ctx.registry.entriesPage(id, { limit: "5" });
 		assert.deepEqual(fresh!.entries.map((e: any) => e.id), ["a1", "c1"]);
 
 		// limit normalization/clamp
-		const bigEntries = numberedBranch(230, "b");
-		writeSessionFile(sessionsDir, { id: "hist-clamp", cwd: "/w/clamp", entries: bigEntries });
-		const clamped = await ctx.registry.entriesPage("hist-clamp", { limit: "999" });
+		const clampId = "sess-clamp";
+		const clampConn = fakeConn({ sessionId: clampId });
+		ctx.registry.handleHello(clampConn as any, hello(clampId));
+		ctx.registry.handleSnapshot(clampConn as any, snapshot(clampId, { entries: numberedBranch(230, "b") }));
+		const clamped = await ctx.registry.entriesPage(clampId, { limit: "999" });
 		assert.equal(clamped!.entries.length, 200);
 		assert.equal(clamped!.startIndex, 30);
 		assert.equal(clamped!.hasMore, true);
-		const zero = await ctx.registry.entriesPage("hist-clamp", { limit: "0" });
+		const zero = await ctx.registry.entriesPage(clampId, { limit: "0" });
 		assert.equal(zero!.entries.length, 80);
-		const invalid = await ctx.registry.entriesPage("hist-clamp", { limit: "abc" });
+		const invalid = await ctx.registry.entriesPage(clampId, { limit: "abc" });
 		assert.equal(invalid!.entries.length, 80);
-		const small = await ctx.registry.entriesPage("hist-clamp", { limit: "2" });
+		const small = await ctx.registry.entriesPage(clampId, { limit: "2" });
 		assert.equal(small!.entries.length, 2);
 		assert.equal(small!.startIndex, 228);
 	} finally {
@@ -1341,29 +770,31 @@ test("entries: stale cursors (malformed, missing id, branch changed), limit clam
 	}
 });
 
-test("entries: legacy no-id history branch pages with index cursors", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const ctx = makeRegistry({ sessionsDir });
+test("entries: legacy no-id branch pages with index cursors", async () => {
+	const ctx = makeRegistry();
 	try {
+		const id = "sess-legacy";
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
 		const entries = Array.from({ length: 5 }, (_, index) => ({
 			type: "message",
 			timestamp: `2025-01-02T03:05:0${index}.000Z`,
 			message: { role: "user", content: `legacy ${index}` },
 		}));
-		writeSessionFile(sessionsDir, { id: "hist-legacy", cwd: "/w/legacy", entries });
-		const tail = await ctx.registry.entriesPage("hist-legacy", { limit: "2" });
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { entries }));
+		const tail = await ctx.registry.entriesPage(id, { limit: "2" });
 		assert.equal(tail!.startIndex, 3);
 		assert.equal(tail!.hasMore, true);
 		assert.deepEqual(decodeEntryCursor(tail!.before!), { i: 3 });
 		assert.deepEqual(tail!.entries.map((e: any) => e.message.content), ["legacy 3", "legacy 4"]);
 
-		const middle = await ctx.registry.entriesPage("hist-legacy", { before: tail!.before, limit: "2" });
+		const middle = await ctx.registry.entriesPage(id, { before: tail!.before, limit: "2" });
 		assert.equal(middle!.startIndex, 1);
 		assert.equal(middle!.hasMore, true);
 		assert.deepEqual(decodeEntryCursor(middle!.before!), { i: 1 });
 		assert.deepEqual(middle!.entries.map((e: any) => e.message.content), ["legacy 1", "legacy 2"]);
 
-		const root = await ctx.registry.entriesPage("hist-legacy", { before: middle!.before, limit: "2" });
+		const root = await ctx.registry.entriesPage(id, { before: middle!.before, limit: "2" });
 		assert.equal(root!.startIndex, 0);
 		assert.equal(root!.hasMore, false);
 		assert.equal(root!.before, null);
@@ -1435,123 +866,6 @@ test("entries: live snapshots/broadcasts are tail-trimmed while the full branch 
 	}
 });
 
-test("entries: daemon records slice uniformly and snapshot broadcasts are trimmed", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons), idleTimeoutMs: 0 });
-	try {
-		const created = await ctx.registry.newSession(sessionsDir);
-		const daemon = daemons[0];
-		const entries = numberedBranch(85, "d");
-		const sub = new RecordingSubscriber();
-		ctx.registry.addSubscriber(daemon.id, sub);
-		daemon.branchEntries = entries;
-		daemon.onEntries?.(entries, "d84", "snapshot");
-
-		const detail = await ctx.registry.getSession(created.id);
-		assert.ok(detail);
-		const snap = detail!.snapshot;
-		assert.equal(snap.source, "daemon");
-		assert.equal(snap.entryCount, 85);
-		assert.equal(snap.entriesStart, 75);
-		assert.equal(snap.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
-		assert.equal(snap.entriesTruncated, true);
-		assert.equal((snap.entries[0] as any).id, "d75");
-		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "d75" });
-
-		const broadcasts = sub.named("snapshot");
-		assert.ok(broadcasts.length >= 1);
-		const last = broadcasts[broadcasts.length - 1].data;
-		assert.equal(last.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
-		assert.equal(last.entriesStart, 75);
-		assert.equal(last.entriesTruncated, true);
-		assert.equal(last.entryCount, 85);
-		assert.equal(last.entriesBefore, snap.entriesBefore);
-
-		const older = await ctx.registry.entriesPage(created.id, { before: snap.entriesBefore, limit: "75" });
-		assert.ok(older);
-		assert.equal(older!.entries.length, 75);
-		assert.equal((older!.entries[0] as any).id, "d0");
-		assert.equal((older!.entries[74] as any).id, "d74");
-		assert.equal(older!.startIndex, 0);
-		assert.equal(older!.hasMore, false);
-		assert.equal(older!.before, null);
-		assert.equal(ctx.registry.currentSeq(created.id), 1);
-
-		// exit broadcast (offline snapshot) is tail-trimmed too
-		await ctx.registry.stopSession(created.id);
-		const afterExit = sub.named("snapshot");
-		const exitSnap = afterExit[afterExit.length - 1].data;
-		assert.equal(exitSnap.source, "history");
-		assert.equal(exitSnap.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
-		assert.equal(exitSnap.entriesStart, 75);
-		assert.equal(exitSnap.entriesTruncated, true);
-		assert.equal(exitSnap.entryCount, 85);
-		assert.equal(exitSnap.entriesBefore, snap.entriesBefore);
-	} finally {
-		ctx.cleanup();
-	}
-});
-
-test("entries: spawn snapshot broadcast is tail-trimmed", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const entries = numberedBranch(85, "s");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({
-		sessionsDir,
-		createRpc: (rpcOptions) => {
-			const session = fakeDaemonFactory(daemons, {})(rpcOptions);
-			const originalStart = session.start.bind(session);
-			session.start = async () => {
-				session.branchEntries = entries;
-				session.leafId = "s84";
-				session.onEntries?.(entries, "s84", "init");
-				await originalStart();
-			};
-			return session;
-		},
-	});
-	try {
-		const sub = new RecordingSubscriber();
-		ctx.registry.addSubscriber("daemon-1", sub);
-		const created = await ctx.registry.newSession(sessionsDir);
-		assert.equal(created.id, "daemon-1");
-		const snaps = sub.named("snapshot");
-		assert.ok(snaps.length >= 1);
-		const first = snaps[0].data;
-		assert.equal(first.source, "daemon");
-		assert.equal(first.entryCount, 85);
-		assert.equal(first.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
-		assert.equal(first.entriesStart, 75);
-		assert.equal(first.entriesTruncated, true);
-		assert.deepEqual(decodeEntryCursor(first.entriesBefore), { id: "s75" });
-	} finally {
-		ctx.cleanup();
-	}
-});
-
-test("entries: page reads do not reset daemon idle auto-stop", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons), idleTimeoutMs: 80 });
-	try {
-		const created = await ctx.registry.newSession(sessionsDir);
-		const daemon = daemons[0];
-		daemon.branchEntries = [messageEntry("d0", null, "user", "only")];
-		daemon.onEntries?.(daemon.branchEntries, "d0", "init");
-		const started = Date.now();
-		while (!daemon.stopped && Date.now() - started < 1000) {
-			const page = await ctx.registry.entriesPage(created.id, { limit: "1" });
-			if (!page) break;
-			await delay(20);
-		}
-		assert.equal(daemon.stopped, true);
-		assert.ok(Date.now() - started < 800);
-	} finally {
-		ctx.cleanup();
-	}
-});
-
 test("stream bootstrap: ?since resumes from the ring buffer, otherwise a trimmed snapshot", async () => {
 	const sessionsDir = makeTempDir("pi-web-registry-");
 	const ctx = makeRegistry({ sessionsDir });
@@ -1615,14 +929,6 @@ test("stream bootstrap: ?since resumes from the ring buffer, otherwise a trimmed
 			assert.equal(fallback!.mode, "snapshot", `expected snapshot for since=${JSON.stringify(since)}`);
 		}
 
-		// history sessions keep no authoritative ring: always a fresh snapshot,
-		// even when `since` equals the current seq
-		writeSessionFile(sessionsDir, { id: "resume-history", cwd: "/w/hist", entries: numberedBranch(14, "h") });
-		const historySnap = await ctx.registry.streamBootstrap("resume-history", { since: 1 });
-		assert.equal(historySnap!.mode, "snapshot");
-		if (historySnap!.mode !== "snapshot") return;
-		assert.equal(historySnap!.snapshot.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
-		assert.equal(historySnap!.snapshot.entriesStart, 4);
 		// unknown session → null (HTTP 404)
 		assert.equal(await ctx.registry.streamBootstrap("does-not-exist", { since: 1 }), null);
 
@@ -1816,192 +1122,49 @@ test("entry text cap (方案 A): snapshots/pages are truncated, entryFull return
 			(error: unknown) => error instanceof RegistryError && error.code === "entry_too_large",
 		);
 
-		// history sessions go through the same construction
-		const dir = makeTempDir("pi-web-registry-trunc-");
+		// a second live session goes through the same construction
+		const other = makeRegistry();
 		try {
-			writeSessionFile(dir, { id: "hist-trunc", cwd: "/work/t", entries: [smallEntry, bigEntry] });
-			const hist = makeRegistry({ sessionsDir: dir });
-			try {
-				const histDetail = await hist.registry.getSession("hist-trunc");
-				const histEntry = (histDetail!.snapshot.entries as any[])[1];
-				assert.equal(histEntry.truncated, true);
-				assert.equal(histEntry.originalBytes, Buffer.byteLength(huge, "utf8"));
-				const histFull = await hist.registry.entryFull("hist-trunc", histEntry.entryRef);
-				assert.equal((histFull!.entry as any).message.content, huge);
-				// reading pages/full entries stays read-only (no seq bump, no resume)
-				assert.equal(hist.registry.currentSeq("hist-trunc"), 1);
-			} finally {
-				hist.cleanup();
-			}
+			const otherConn = fakeConn({ sessionId: "live-trunc-2" });
+			other.registry.handleHello(otherConn as any, hello("live-trunc-2"));
+			other.registry.handleSnapshot(otherConn as any, snapshot("live-trunc-2", { entries: [smallEntry, bigEntry], leafId: "tool-1" }));
+			const otherDetail = await other.registry.getSession("live-trunc-2");
+			const otherEntry = (otherDetail!.snapshot.entries as any[])[1];
+			assert.equal(otherEntry.truncated, true);
+			assert.equal(otherEntry.originalBytes, Buffer.byteLength(huge, "utf8"));
+			const otherFull = await other.registry.entryFull("live-trunc-2", otherEntry.entryRef);
+			assert.equal((otherFull!.entry as any).message.content, huge);
+			// reading pages/full entries stays read-only (no seq bump)
+			assert.equal(other.registry.currentSeq("live-trunc-2"), 1);
 		} finally {
-			removeDir(dir);
+			other.cleanup();
 		}
 	} finally {
 		ctx.cleanup();
 	}
 });
 
-test("foreign-live session: prewarm/resume/command never spawn a second pi on the same session", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	writeSessionFile(sessionsDir, { id: "hist-quiet", cwd: "/work/q", entries: [messageEntry("u1", null, "user", "quiet")] });
-	const daemons: FakeDaemonSession[] = [];
+test("findForeignLive probes other pi processes and excludes the pids it is given", async () => {
 	const probeCalls: Array<{ id: string; excludePids: number[] }> = [];
-	let foreignPid: number | null = 9001;
 	const ctx = makeRegistry({
-		sessionsDir,
-		createRpc: fakeDaemonFactory(daemons),
 		findForeignLive: (id, excludePids) => {
 			probeCalls.push({ id, excludePids: [...excludePids] });
-			return foreignPid !== null && id === "hist-quiet" ? { pid: foreignPid, source: "status" } : null;
+			return id === "live-elsewhere" ? { pid: 9001, source: "status" } : null;
 		},
 	});
 	try {
-		// a daemon-owned child exists (its rpc pid must be excluded from the probe)
-		const created = await ctx.registry.newSession("/tmp");
-		const daemonPid = daemons[0].pid!;
-
-		// prewarm: no spawn, answered as already live
-		assert.equal(await ctx.registry.prewarm("hist-quiet"), "live");
-		assert.equal(daemons.length, 1, "prewarm must not spawn for a foreign-live session");
-		assert.ok(probeCalls.at(-1)?.excludePids.includes(daemonPid), "daemon rpc children must be excluded");
-
-		// explicit resume → already_live with the foreign pid in the message
-		await assert.rejects(
-			() => ctx.registry.resumeSession("hist-quiet"),
-			(error: unknown) => error instanceof RegistryError && error.code === "already_live" && error.message === "live in pi process 9001",
-		);
-
-		// auto-resume commands → live_elsewhere + pid, no spawn, nothing pending
-		const prompt = await ctx.registry.command("hist-quiet", "prompt", { text: "hello" });
-		assert.deepEqual(prompt, { ok: false, error: "live_elsewhere", pid: 9001, message: "live in pi process 9001" });
-		const renamed = await ctx.registry.command("hist-quiet", "set_session_name", { name: "x" });
-		assert.equal(renamed.ok, false);
-		assert.equal(renamed.error, "live_elsewhere");
-		await delay(50);
-		assert.equal(daemons.length, 1, "no daemon child may be spawned for a foreign-live session");
-		// the session is still served read-only from history
-		assert.equal((await ctx.registry.getSession("hist-quiet"))?.session.source, "history");
-		assert.ok(created.id.length > 0);
-
-		// once the foreign process is gone the auto-resume works again
-		foreignPid = null;
-		const resumed = await ctx.registry.command("hist-quiet", "prompt", { text: "now resume" });
-		assert.equal(resumed.ok, true);
-		assert.equal(daemons.length, 2, "the session resumes normally after the foreign pi exited");
+		assert.deepEqual(ctx.registry.findForeignLive("live-elsewhere"), { pid: 9001, source: "status" });
+		assert.deepEqual(probeCalls.at(-1), { id: "live-elsewhere", excludePids: [] });
+		assert.equal(ctx.registry.findForeignLive("live-nowhere"), null);
+		// pids of processes this daemon started itself are passed through as exclusions
+		ctx.registry.findForeignLive("live-elsewhere", [4242, null, 0]);
+		assert.deepEqual(probeCalls.at(-1), { id: "live-elsewhere", excludePids: [4242] });
 	} finally {
-		await ctx.registry.shutdown();
 		ctx.cleanup();
 	}
 });
 
-test("spawn race: the session becomes live while the rpc child starts → child stopped, already_live, no daemon record", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	writeSessionFile(sessionsDir, { id: "hist-race-live", cwd: "/tmp", entries: [messageEntry("u1", null, "user", "race")] });
-	writeSessionFile(sessionsDir, { id: "hist-race-foreign", cwd: "/tmp", entries: [messageEntry("u1", null, "user", "race")] });
-	const daemons: FakeDaemonSession[] = [];
-	let registryRef: SessionRegistry | null = null;
-	let foreignAfterStart: number | null = null;
-	const conns: Array<ReturnType<typeof fakeConn>> = [];
-
-	const ctx = makeRegistry({
-		sessionsDir,
-		createRpc: (rpcOptions) => {
-			const fromFile = rpcOptions.sessionFile
-				? rpcOptions.sessionFile.split("/").pop()!.replace(/\.jsonl$/, "").split("_").pop()
-				: null;
-			const d = new FakeDaemonSession(fromFile || `daemon-${daemons.length + 1}`);
-			d.cwd = rpcOptions.cwd;
-			d.sessionFile = rpcOptions.sessionFile ?? null;
-			const originalStart = d.start.bind(d);
-			d.start = async () => {
-				await originalStart();
-				if (d.id === "hist-race-live") {
-					// the terminal pi's extension reconnects to the socket mid-spawn
-					const conn = fakeConn({ sessionId: d.id });
-					conns.push(conn);
-					registryRef!.handleHello(conn as any, hello(d.id, { pid: 31337 }));
-				} else if (d.id === "hist-race-foreign") {
-					// a terminal pi holds the session but its extension is still offline
-					foreignAfterStart = 31337;
-				}
-			};
-			daemons.push(d);
-			return d;
-		},
-		findForeignLive: (id, excludePids) => {
-			// our own freshly spawned rpc child publishes the same records: never foreign
-			const own = daemons.at(-1)?.pid;
-			if (own !== undefined && own === foreignAfterStart) return null;
-			if (foreignAfterStart !== null && id === "hist-race-foreign" && !excludePids.has(foreignAfterStart)) {
-				return { pid: foreignAfterStart, source: "status" };
-			}
-			return null;
-		},
-	});
-	registryRef = ctx.registry;
-	try {
-		await ctx.history.scan();
-
-		// (a) live hello arrived during rpc.start()
-		await assert.rejects(
-			() => ctx.registry.resumeSession("hist-race-live"),
-			(error: unknown) => error instanceof RegistryError && error.code === "already_live" && error.message === "live in pi process 31337",
-		);
-		assert.equal(daemons[0].stopped, true, "the conflicting rpc child must be stopped");
-		const liveDetail = await ctx.registry.getSession("hist-race-live");
-		assert.equal(liveDetail?.session.source, "live");
-
-		// (b) a foreign pi process holds the session (detected via the liveness records)
-		await assert.rejects(
-			() => ctx.registry.resumeSession("hist-race-foreign"),
-			(error: unknown) => error instanceof RegistryError && error.code === "already_live" && error.message === "live in pi process 31337",
-		);
-		assert.equal(daemons[1].stopped, true, "the conflicting rpc child must be stopped");
-		const foreignDetail = await ctx.registry.getSession("hist-race-foreign");
-		assert.equal(foreignDetail?.session.source, "history", "no daemon record may be registered");
-		assert.equal(foreignDetail?.session.live, false);
-	} finally {
-		await ctx.registry.shutdown();
-		ctx.cleanup();
-	}
-});
-
-test("a terminal pi reconnecting wins over the daemon-owned child (handleHello stops the rpc)", async () => {
-	const sessionsDir = makeTempDir("pi-web-registry-");
-	const daemons: FakeDaemonSession[] = [];
-	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons) });
-	try {
-		const created = await ctx.registry.newSession("/tmp");
-		const d1 = daemons[0];
-		assert.equal(d1.started, true);
-		const sub = new RecordingSubscriber();
-		ctx.registry.addSubscriber(created.id, sub);
-
-		// the human's terminal pi reconnects for the same session
-		const conn = fakeConn({ sessionId: created.id });
-		ctx.registry.handleHello(conn as any, hello(created.id, { pid: 8080 }));
-		assert.equal(d1.stopped, true, "daemon rpc child must be stopped");
-		assert.equal(d1.onEvent, null, "hooks detached");
-		const detail = await ctx.registry.getSession(created.id);
-		assert.equal(detail?.session.source, "live");
-		assert.equal(detail?.session.owner, "cli");
-		assert.equal(detail?.session.pid, 8080);
-		assert.deepEqual(detail?.snapshot.entries, [], "the fresh live record starts empty (snapshot follows)");
-
-		// the daemon record is gone: once the live connection closes the session is history, not daemon
-		ctx.registry.handleExtensionClose(conn as any);
-		assert.equal(await ctx.registry.getSession(created.id), null);
-		// an unexpected exit of the old child must not resurrect or re-notify it
-		const updates = sub.named("session");
-		sub.close?.();
-		assert.ok(updates.length > 0);
-	} finally {
-		await ctx.registry.shutdown();
-		ctx.cleanup();
-	}
-});
-
-test("live /stop: quit failure and a pi that never disconnects are reported, never faked", async () => {
+test("stopSession/closeSession: quit failure and a pi that never disconnects are reported, never faked", async () => {
 	const sessionsDir = makeTempDir("pi-web-registry-");
 	const ctx = makeRegistry({ sessionsDir, liveQuitTimeoutMs: 60 });
 	try {
@@ -2027,7 +1190,7 @@ test("live /stop: quit failure and a pi that never disconnects are reported, nev
 	}
 });
 
-test("live /stop: a socket that closes before the quit ack is read counts as closed", async () => {
+test("stopSession/closeSession: a socket that closes before the quit ack is read counts as closed", async () => {
 	const sessionsDir = makeTempDir("pi-web-registry-");
 	const ctx = makeRegistry({ sessionsDir, liveQuitTimeoutMs: 200 });
 	try {
@@ -2064,6 +1227,836 @@ test("live /stop: a socket that closes before the quit ack is read counts as clo
 		assert.deepEqual(await ctx.registry.stopSession("live-orphaned"), { closed: "live" });
 	} finally {
 		await ctx.registry.shutdown();
+		ctx.cleanup();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// CLI launcher (tmux) + import + switch_session (CLI Live only)
+// ---------------------------------------------------------------------------
+
+interface FakeLauncherOptions {
+	/** Called from `launch()` before it returns (schedule the fake pi's hello here). */
+	onLaunch?: (request: CliLaunchRequest, handle: CliLaunchHandle) => void;
+	launchError?: CliLaunchError;
+	/** false → the window is gone on the first liveness poll (`window_died`). */
+	staysAlive?: boolean;
+}
+
+function fakeLauncher(options: FakeLauncherOptions = {}): CliLauncher & {
+	launches: CliLaunchRequest[];
+	killed: string[];
+	tags: Array<{ target: string; launchToken: string; sessionId?: string | null }>;
+	aliveChecks: number;
+} {
+	const launcher = {
+		launches: [] as CliLaunchRequest[],
+		killed: [] as string[],
+		tags: [] as Array<{ target: string; launchToken: string; sessionId?: string | null }>,
+		aliveChecks: 0,
+		launch(request: CliLaunchRequest): CliLaunchHandle {
+			launcher.launches.push(request);
+			if (options.launchError) throw options.launchError;
+			const handle: CliLaunchHandle = {
+				target: `pi-web:${request.label}`,
+				label: request.label,
+				windowId: `@${launcher.launches.length}`,
+				mode: launcher.launches.length === 1 ? "new-session" : "new-window",
+			};
+			options.onLaunch?.(request, handle);
+			return handle;
+		},
+		windowAlive(_target: string): boolean {
+			launcher.aliveChecks += 1;
+			return options.staysAlive !== false;
+		},
+		killWindow(target: string): boolean {
+			launcher.killed.push(target);
+			return true;
+		},
+		tagWindow(target: string, tags: { launchToken: string; sessionId?: string | null }): void {
+			launcher.tags.push({ target, ...tags });
+		},
+		listWindows() {
+			return [];
+		},
+	};
+	return launcher;
+}
+
+function launchEnv(request: CliLaunchRequest): { token: string; socket: string | undefined } {
+	const env = request.env ?? {};
+	return { token: env[LAUNCH_TOKEN_ENV_VAR] ?? "", socket: env[SOCKET_PATH_ENV_VAR] };
+}
+
+/** A launcher+registry pair where `onLaunch` can reach the registry (set after creation). */
+function launchFixture(
+	options: FakeLauncherOptions & Partial<SessionRegistryOptions> & { root?: string } = {},
+): ReturnType<typeof makeRegistry> & { launcher: ReturnType<typeof fakeLauncher>; root: string } {
+	const root = options.root ?? makeTempDir("pi-web-launch-");
+	const home = join(root, "home");
+	mkdirSync(home, { recursive: true });
+	const launcher = fakeLauncher(options);
+	const ctx = makeRegistry({
+		env: { HOME: home, PATH: "" },
+		socketPath: "/run/pi-web/agent.sock",
+		cliLauncher: launcher,
+		launchTimeoutMs: 400,
+		windowAliveTimeoutMs: 20,
+		switchTimeoutMs: 400,
+		...options,
+	});
+	return { ...ctx, launcher, root };
+}
+
+test("startCli: launches a tmux window, shows a starting placeholder, then the live session", async () => {
+	const fixture = launchFixture();
+	const { registry, launcher, root } = fixture;
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		const conn = fakeConn({ sessionId: "cli-sess" });
+		let token = "";
+		launcher.launch = (request: CliLaunchRequest) => {
+			launcher.launches.push(request);
+			token = launchEnv(request).token;
+			const handle: CliLaunchHandle = { target: `pi-web:${request.label}`, label: request.label, windowId: "@1", mode: "new-session" };
+			// the launched pi connects a bit later, echoing the launch token in its hello
+			setTimeout(() => {
+				registry.handleHello(conn as any, { ...hello("cli-sess", { cwd: request.cwd }), launchToken: token });
+				registry.handleSnapshot(conn as any, snapshot("cli-sess"));
+			}, 20);
+			return handle;
+		};
+
+		const pending = registry.startCli({ cwd: project });
+		// while the launch is in flight the placeholder is listed as `starting`
+		await waitForAsync(async () => (await registry.listSessions()).some((s) => s.source === "starting"));
+		const starting = (await registry.listSessions()).find((s) => s.source === "starting");
+		assert.ok(starting);
+		assert.equal(starting.source, "starting");
+		assert.equal(starting.live, false);
+		assert.equal(starting.cwd, realpathSync(project));
+		assert.equal(starting.launchToken, token);
+		assert.equal(starting.id, `cli-${token.slice(0, 8)}`);
+
+		const summary = await pending;
+		assert.equal(summary.id, "cli-sess");
+		assert.equal(summary.source, "live");
+		assert.equal(summary.live, true);
+
+		// argv/env: the daemon socket + the launch token go into the window
+		assert.equal(launcher.launches.length, 1);
+		assert.equal(launchEnv(launcher.launches[0]).token.length, 24);
+		assert.equal(launchEnv(launcher.launches[0]).socket, "/run/pi-web/agent.sock");
+		assert.equal(launcher.launches[0].cwd, realpathSync(project));
+		assert.equal(launcher.launches[0].sessionFile, null);
+		assert.equal(launcher.launches[0].label, `cli-${launchEnv(launcher.launches[0]).token.slice(0, 8)}`);
+		// window tagged after the hello matched (best effort)
+		assert.deepEqual(launcher.tags, [{ target: `pi-web:${launcher.launches[0].label}`, launchToken: token, sessionId: "cli-sess" }]);
+		// the placeholder is gone, only the live session remains
+		const after = await registry.listSessions();
+		assert.deepEqual(after.map((s) => [s.id, s.source]), [["cli-sess", "live"]]);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("startCli: window_died / launch_timeout / tmux_unavailable leave no placeholder behind", async () => {
+	const dead = launchFixture({ staysAlive: false });
+	try {
+		const project = join(dead.root, "home");
+		await assert.rejects(
+			() => dead.registry.startCli({ cwd: project }),
+			(error: unknown) => error instanceof RegistryError && error.code === "window_died",
+		);
+		assert.deepEqual(await dead.registry.listSessions(), [], "no starting placeholder survives a dead window");
+		assert.deepEqual(dead.launcher.killed, [], "a window that is already gone is not killed again");
+	} finally {
+		removeDir(dead.root);
+	}
+
+	// the pi never connects → launch_timeout + the window is killed
+	const silent = launchFixture();
+	try {
+		const project = join(silent.root, "home");
+		await assert.rejects(
+			() => silent.registry.startCli({ cwd: project }),
+			(error: unknown) => error instanceof RegistryError && error.code === "launch_timeout" && /did not connect within 400ms/.test(error.message),
+		);
+		assert.equal(silent.launcher.killed.length, 1);
+		assert.match(silent.launcher.killed[0], /^pi-web:cli-/);
+		assert.deepEqual(await silent.registry.listSessions(), []);
+	} finally {
+		removeDir(silent.root);
+	}
+
+	// tmux is not installed at all
+	const noTmux = launchFixture({ launchError: new CliLaunchError("tmux_unavailable", "spawnSync tmux ENOENT") });
+	try {
+		const project = join(noTmux.root, "home");
+		await assert.rejects(
+			() => noTmux.registry.startCli({ cwd: project }),
+			(error: unknown) => error instanceof RegistryError && error.code === "tmux_unavailable",
+		);
+		assert.deepEqual(await noTmux.registry.listSessions(), []);
+	} finally {
+		removeDir(noTmux.root);
+	}
+});
+
+test("startCli: cwd policy — missing/relative cwd is invalid_cwd, outside the roots is cwd_not_allowed", async () => {
+	const fixture = launchFixture();
+	try {
+		const home = join(fixture.root, "home");
+		const outside = join(fixture.root, "outside");
+		mkdirSync(outside, { recursive: true });
+
+		await assert.rejects(
+			() => fixture.registry.startCli({ cwd: "home/proj" }),
+			(error: unknown) => error instanceof RegistryError && error.code === "invalid_cwd" && /absolute path/.test(error.message),
+		);
+		await assert.rejects(
+			() => fixture.registry.startCli({ cwd: join(home, "nope") }),
+			(error: unknown) => error instanceof RegistryError && error.code === "invalid_cwd",
+		);
+		await assert.rejects(
+			() => fixture.registry.startCli({ cwd: undefined }),
+			(error: unknown) => error instanceof RegistryError && error.code === "invalid_cwd",
+		);
+		assert.equal(fixture.launcher.launches.length, 0);
+
+		const denied = await fixture.registry.startCli({ cwd: outside }).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		assert.ok(denied instanceof RegistryError);
+		assert.equal(denied.code, "cwd_not_allowed");
+		assert.match(denied.message, /outside the allowed roots/);
+		assert.equal(fixture.launcher.launches.length, 0, "a disallowed cwd never reaches tmux");
+	} finally {
+		removeDir(fixture.root);
+	}
+});
+
+test("importSession: resumes an on-disk session with --session, idempotent when live, refuses foreign/already live", async () => {
+	const fixture = launchFixture();
+	const { registry, launcher, root } = fixture;
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		const file = writeSessionFile(fixture.dir, {
+			id: "hist-1",
+			cwd: project,
+			createdAt: "2025-01-02T03:04:05.000Z",
+			entries: [messageEntry("u1", null, "user", "history one", "2025-01-02T03:05:00.000Z")],
+		});
+
+		let conn: ReturnType<typeof fakeConn>;
+		launcher.launch = (request: CliLaunchRequest) => {
+			launcher.launches.push(request);
+			const handle: CliLaunchHandle = { target: `pi-web:${request.label}`, label: request.label, windowId: "@1", mode: "new-session" };
+			setTimeout(() => {
+				conn = fakeConn({ sessionId: "hist-1" });
+				// token + session file both point at the pending launch
+				registry.handleHello(conn as any, {
+					...hello("hist-1", { cwd: request.cwd, sessionFile: realpathSync(file) }),
+					launchToken: launchEnv(request).token,
+				});
+			}, 15);
+			return handle;
+		};
+
+		const result = await registry.importSession({ id: "hist-1" });
+		assert.equal(result.already, false);
+		assert.equal(result.session.id, "hist-1");
+		assert.equal(result.session.source, "live");
+		// `pi --session <file>` and the header cwd (realpath) are handed to the launcher
+		assert.equal(launcher.launches.length, 1);
+		assert.equal(launcher.launches[0].sessionFile, realpathSync(file));
+		assert.equal(launcher.launches[0].cwd, realpathSync(project));
+		assert.equal(launcher.launches[0].name, null);
+
+		// already live in THIS daemon → the live summary, no second launch (idempotent)
+		const again = await registry.importSession({ id: "hist-1" });
+		assert.equal(again.already, true);
+		assert.equal(again.session.id, "hist-1");
+		assert.equal(launcher.launches.length, 1);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("importSession: a concurrent duplicate import coalesces onto the in-flight launch (one pi spawned)", async () => {
+	const fixture = launchFixture();
+	const { registry, launcher, root } = fixture;
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		const file = writeSessionFile(fixture.dir, {
+			id: "hist-dup",
+			cwd: project,
+			entries: [messageEntry("u1", null, "user", "import me once")],
+		});
+
+		launcher.launch = (request: CliLaunchRequest) => {
+			launcher.launches.push(request);
+			const handle: CliLaunchHandle = { target: `pi-web:${request.label}`, label: request.label, windowId: "@1", mode: "new-session" };
+			setTimeout(() => {
+				const conn = fakeConn({ sessionId: "hist-dup" });
+				registry.handleHello(conn as any, {
+					...hello("hist-dup", { cwd: request.cwd, sessionFile: realpathSync(file) }),
+					launchToken: launchEnv(request).token,
+				});
+			}, 30);
+			return handle;
+		};
+
+		// two concurrent requests for the same session (double click / two tabs)
+		const [first, second] = await Promise.all([
+			registry.importSession({ id: "hist-dup" }),
+			registry.importSession({ id: "hist-dup" }),
+		]);
+		assert.equal(launcher.launches.length, 1, "exactly one tmux window is spawned");
+		assert.equal(first.session.id, "hist-dup");
+		assert.equal(second.session.id, "hist-dup");
+		// the later caller learns nothing had to be started for it
+		assert.deepEqual([first.already, second.already].sort(), [false, true]);
+		assert.deepEqual((await registry.listSessions()).map((s) => [s.id, s.source]), [["hist-dup", "live"]]);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("importSession: a coalesced waiter gets the same error code when the shared launch fails", async () => {
+	const fixture = launchFixture();
+	const { registry, launcher, root } = fixture;
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		writeSessionFile(fixture.dir, {
+			id: "hist-doomed",
+			cwd: project,
+			entries: [messageEntry("u1", null, "user", "never connects")],
+		});
+		// the launched pi never sends its hello → the shared launch times out
+
+		const both = await Promise.all([
+			registry.importSession({ id: "hist-doomed" }).then(
+				() => null,
+				(error: unknown) => error,
+			),
+			registry.importSession({ id: "hist-doomed" }).then(
+				() => null,
+				(error: unknown) => error,
+			),
+		]);
+		assert.equal(launcher.launches.length, 1, "the waiter must not start a second launch");
+		for (const error of both) {
+			assert.ok(error instanceof RegistryError);
+			assert.equal(error.code, "launch_timeout");
+		}
+		// the timed-out window is killed once, and nothing is left behind
+		assert.equal(launcher.killed.length, 1);
+		assert.deepEqual(await registry.listSessions(), []);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("importSession: a hello without a launch token (session-file fallback) settles and kills our duplicate window", async () => {
+	const warnings: string[] = [];
+	const fixture = launchFixture({
+		log: {
+			debug: () => {},
+			info: () => {},
+			warn: (message: string) => warnings.push(message),
+			error: () => {},
+		},
+	});
+	const { registry, launcher, root } = fixture;
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		const file = writeSessionFile(fixture.dir, {
+			id: "hist-fallback",
+			cwd: project,
+			entries: [messageEntry("u1", null, "user", "opened elsewhere")],
+		});
+
+		launcher.launch = (request: CliLaunchRequest) => {
+			launcher.launches.push(request);
+			const handle: CliLaunchHandle = { target: `pi-web:${request.label}`, label: request.label, windowId: "@1", mode: "new-session" };
+			// another pi (an older extension that sends no launchToken) opens the same
+			// session file: only the session-file fallback matches our placeholder.
+			setTimeout(() => {
+				const conn = fakeConn({ sessionId: "hist-fallback" });
+				registry.handleHello(conn as any, hello("hist-fallback", { cwd: request.cwd, sessionFile: realpathSync(file) }));
+			}, 15);
+			return handle;
+		};
+
+		const result = await registry.importSession({ id: "hist-fallback" });
+		assert.equal(result.session.id, "hist-fallback");
+		assert.equal(result.session.source, "live");
+		assert.equal(launcher.launches.length, 1);
+		// the window we launched is a duplicate of the pi that connected → killed
+		assert.deepEqual(launcher.killed, [`pi-web:${launcher.launches[0].label}`]);
+		// and the fallback is logged, not silent
+		assert.ok(
+			warnings.some((message) => /settled by session file/.test(message)),
+			`expected a session-file fallback warning, got ${JSON.stringify(warnings)}`,
+		);
+		// no window tags were written for a window we killed
+		assert.deepEqual(launcher.tags, []);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("importSession: unknown id, foreign live and out-of-root files are refused before spawning", async () => {
+	const fixture = launchFixture();
+	try {
+		const home = join(fixture.root, "home");
+		await assert.rejects(
+			() => fixture.registry.importSession({ id: "nope" }),
+			(error: unknown) => error instanceof RegistryError && error.code === "not_found",
+		);
+		// path-ish ids never reach the index
+		await assert.rejects(
+			() => fixture.registry.importSession({ id: "../etc/passwd" }),
+			(error: unknown) => error instanceof RegistryError && error.code === "not_found",
+		);
+		assert.equal(fixture.launcher.launches.length, 0);
+
+		// another pi process holds the session (pi-status / pi-telecom presence probe)
+		writeSessionFile(fixture.dir, {
+			id: "hist-foreign",
+			cwd: home,
+			entries: [messageEntry("u1", null, "user", "held elsewhere")],
+		});
+		const busy = launchFixture({ findForeignLive: (id) => (id === "hist-foreign" ? { pid: 9091, source: "status" } : null) });
+		try {
+			const error = await busy.registry.importSession({ id: "hist-foreign" }).then(
+				() => null,
+				(err: unknown) => err,
+			);
+			assert.ok(error instanceof RegistryError);
+			assert.equal(error.code, "already_live");
+			assert.equal(error.data.pid, 9091);
+			assert.equal(busy.launcher.launches.length, 0, "a foreign-live session is never spawned");
+		} finally {
+			removeDir(busy.root);
+		}
+	} finally {
+		removeDir(fixture.root);
+	}
+});
+
+test("importSession: recorded cwd missing falls back to $HOME, outside the roots is cwd_not_allowed", async () => {
+	const fixture = launchFixture();
+	const { registry, launcher, root, dir } = fixture;
+	try {
+		const home = join(root, "home");
+		writeSessionFile(dir, {
+			id: "hist-gone",
+			cwd: join(home, "deleted-dir"),
+			entries: [messageEntry("u1", null, "user", "gone cwd")],
+		});
+		const outside = join(root, "outside");
+		mkdirSync(outside, { recursive: true });
+		writeSessionFile(dir, {
+			id: "hist-outside",
+			cwd: outside,
+			entries: [messageEntry("u1", null, "user", "outside cwd")],
+		});
+
+		launcher.launch = (request: CliLaunchRequest) => {
+			launcher.launches.push(request);
+			const handle: CliLaunchHandle = { target: `pi-web:${request.label}`, label: request.label, windowId: "@1", mode: "new-session" };
+			setTimeout(() => {
+				const conn = fakeConn({ sessionId: "hist-gone" });
+				registry.handleHello(conn as any, { ...hello("hist-gone", { cwd: request.cwd }), launchToken: launchEnv(request).token });
+			}, 10);
+			return handle;
+		};
+		const result = await registry.importSession({ id: "hist-gone" });
+		assert.equal(result.session.id, "hist-gone");
+		assert.equal(launcher.launches[0].cwd, realpathSync(home), "a vanished cwd falls back to $HOME");
+
+		const denied = await registry.importSession({ id: "hist-outside" }).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		assert.ok(denied instanceof RegistryError);
+		assert.equal(denied.code, "cwd_not_allowed");
+		assert.equal(launcher.launches.length, 1);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("resumeInto: switches a live CLI to another session file via switch_session + hello.handoff", async () => {
+	const fixture = launchFixture();
+	const { registry, root, dir } = fixture;
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		const file = writeSessionFile(dir, {
+			id: "hist-target",
+			cwd: project,
+			entries: [messageEntry("u1", null, "user", "switch me")],
+		});
+
+		let nextConn!: ReturnType<typeof fakeConn>;
+		const conn = fakeConn({
+			sessionId: "cli-live",
+			onRequest: (command) => {
+				if (command.type !== "switch_session") return { ok: true, data: { pong: true } };
+				// ctx.switchSession: the old connection closes, the new session says hello with handoff
+				setTimeout(() => {
+					registry.handleExtensionClose(conn as any);
+					nextConn = fakeConn({ sessionId: "hist-target" });
+					registry.handleHello(
+						nextConn as any,
+						hello("hist-target", { cwd: realpathSync(project) }, { previousSessionId: "cli-live", reason: "resume" }),
+					);
+				}, 10);
+				// the old socket is torn down before the ack is written
+				return { ok: false, error: "disconnected" };
+			},
+		});
+		registry.handleHello(conn as any, hello("cli-live", { cwd: realpathSync(project) }));
+
+		const result = await registry.resumeInto({ id: "hist-target", target: "cli-live" });
+		assert.equal(result.already, false);
+		assert.equal(result.session.id, "hist-target");
+		assert.equal(result.session.source, "live");
+		// the extension got exactly one switch_session with the resolved session file
+		const switchCalls = conn.requests.filter((request) => request.type === "switch_session");
+		assert.equal(switchCalls.length, 1);
+		assert.equal(switchCalls[0].file, realpathSync(file));
+		assert.equal(switchCalls[0].sessionId, "cli-live");
+		// the live record moved to the new id
+		assert.deepEqual((await registry.listSessions()).map((s) => s.id), ["hist-target"]);
+		assert.equal(await registry.getSession("cli-live"), null);
+
+		// switching the live session into itself is a no-op
+		const same = await registry.resumeInto({ id: "hist-target", target: "hist-target" });
+		assert.equal(same.already, true);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("resumeInto: a concurrent duplicate call for the same target joins the in-flight switch (one waiter, one command)", async () => {
+	const fixture = launchFixture();
+	const { registry, root, dir } = fixture;
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		writeSessionFile(dir, {
+			id: "hist-join",
+			cwd: project,
+			entries: [messageEntry("u1", null, "user", "switch once")],
+		});
+		writeSessionFile(dir, {
+			id: "hist-other",
+			cwd: project,
+			entries: [messageEntry("u1", null, "user", "another")],
+		});
+
+		let nextConn!: ReturnType<typeof fakeConn>;
+		const conn = fakeConn({
+			sessionId: "cli-join",
+			onRequest: (command) => {
+				if (command.type !== "switch_session") return { ok: true, data: { pong: true } };
+				// the switch takes a while: the second caller arrives in the meantime
+				setTimeout(() => {
+					registry.handleExtensionClose(conn as any);
+					nextConn = fakeConn({ sessionId: "hist-join" });
+					registry.handleHello(
+						nextConn as any,
+						hello("hist-join", { cwd: realpathSync(project) }, { previousSessionId: "cli-join", reason: "resume" }),
+					);
+				}, 150);
+				return { ok: true, data: { disposition: "dispatched_unconfirmed" } };
+			},
+		});
+		registry.handleHello(conn as any, hello("cli-join", { cwd: realpathSync(project) }));
+
+		const first = registry.resumeInto({ id: "hist-join", target: "cli-join" });
+		// wait until the switch is really in flight (the command reached the pi)
+		await waitForValue(
+			() => conn.requests.find((request) => request.type === "switch_session"),
+			2000,
+			"switch_session command",
+		);
+		const second = registry.resumeInto({ id: "hist-join", target: "cli-join" });
+		// a different session on a target that is already switching is refused
+		const conflicting = registry.resumeInto({ id: "hist-other", target: "cli-join" }).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		const [a, b] = await Promise.all([first, second]);
+
+		assert.equal(a.session.id, "hist-join");
+		assert.equal(b.session.id, "hist-join");
+		assert.deepEqual([a.already, b.already].sort(), [false, true]);
+		// one switch_session, one handoff waiter
+		assert.equal(conn.requests.filter((request) => request.type === "switch_session").length, 1);
+
+		const conflict = await conflicting;
+		assert.ok(conflict instanceof RegistryError);
+		assert.equal(conflict.code, "switch_failed");
+		assert.match(conflict.message, /already switching to hist-join/);
+
+		// after the switch finished the target is free again: a new switch really sends a
+		// new command (no leaked in-flight state / handoff waiter)
+		const restarted = await registry.resumeInto({ id: "hist-other", target: "hist-join" }).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		assert.ok(restarted instanceof RegistryError);
+		assert.equal(restarted.code, "switch_failed");
+		assert.match(restarted.message, /did not switch sessions/);
+		assert.equal(nextConn.requests.filter((request) => request.type === "switch_session").length, 1);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("resumeInto: two live targets asking for the same session send ONE switch_session (the loser waits, then already_live)", async () => {
+	const fixture = launchFixture();
+	const { registry, root, dir } = fixture;
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		writeSessionFile(dir, {
+			id: "hist-race",
+			cwd: project,
+			entries: [messageEntry("u1", null, "user", "one file, two targets")],
+		});
+
+		let nextConn!: ReturnType<typeof fakeConn>;
+		const connA = fakeConn({
+			sessionId: "cli-a",
+			onRequest: (command) => {
+				if (command.type !== "switch_session") return { ok: true, data: { pong: true } };
+				// the switch takes a while: the second target arrives in the meantime
+				setTimeout(() => {
+					registry.handleExtensionClose(connA as any);
+					nextConn = fakeConn({ sessionId: "hist-race" });
+					registry.handleHello(
+						nextConn as any,
+						hello("hist-race", { cwd: realpathSync(project) }, { previousSessionId: "cli-a", reason: "resume" }),
+					);
+				}, 150);
+				return { ok: true, data: { disposition: "dispatched_unconfirmed" } };
+			},
+		});
+		// the second target would happily run the same switch: it must never be asked to
+		const connB = fakeConn({ sessionId: "cli-b" });
+		registry.handleHello(connA as any, hello("cli-a", { cwd: realpathSync(project) }));
+		registry.handleHello(connB as any, hello("cli-b", { cwd: realpathSync(project) }));
+
+		const winner = registry.resumeInto({ id: "hist-race", target: "cli-a" });
+		await waitForValue(
+			() => connA.requests.find((request) => request.type === "switch_session"),
+			2000,
+			"switch_session command",
+		);
+		// different target, same session file: waits for the in-flight switch
+		const loser = registry.resumeInto({ id: "hist-race", target: "cli-b" }).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		const [first, second] = await Promise.all([winner, loser]);
+
+		assert.equal(first.session.id, "hist-race");
+		assert.equal(first.already, false);
+		// the second target did not open the same session file a second time
+		assert.equal(connA.requests.filter((request) => request.type === "switch_session").length, 1);
+		assert.equal(connB.requests.filter((request) => request.type === "switch_session").length, 0);
+		// ... instead it fails exactly like a call that arrived after the switch:
+		// the session is live now (`already_live`, with the pid of the winner)
+		assert.ok(second instanceof RegistryError);
+		assert.equal(second.code, "already_live");
+		assert.match(second.message, /already live in pi pid 4242/);
+		assert.deepEqual(second.data, { pid: 4242 });
+		// only the winner's record moved: cli-a is gone, cli-b untouched, one hist-race
+		assert.deepEqual((await registry.listSessions()).map((s) => s.id).sort(), ["cli-b", "hist-race"]);
+		assert.equal(nextConn.requests.filter((request) => request.type === "switch_session").length, 0);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("resumeInto: structured errors for unknown/non-live targets, unknown files, refused switches and timeouts", async () => {
+	const fixture = launchFixture();
+	const { registry, root, dir } = fixture;
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		writeSessionFile(dir, { id: "hist-a", cwd: project, entries: [messageEntry("u1", null, "user", "a")] });
+
+		// target not live
+		await assert.rejects(
+			() => registry.resumeInto({ id: "hist-a", target: "nope" }),
+			(error: unknown) => error instanceof RegistryError && error.code === "not_live",
+		);
+		await assert.rejects(
+			() => registry.resumeInto({ id: "hist-a", target: "" }),
+			(error: unknown) => error instanceof RegistryError && error.code === "not_live",
+		);
+
+		const refusing = fakeConn({
+			sessionId: "cli-refuse",
+			onRequest: (command) =>
+				command.type === "switch_session"
+					? { ok: false, error: "cancelled", data: { message: "the session switch was cancelled" } }
+					: { ok: true, data: { pong: true } },
+		});
+		registry.handleHello(refusing as any, hello("cli-refuse", { cwd: realpathSync(project) }));
+
+		// the extension refused the switch (busy / vetoed / ctx.switchSession threw)
+		const refused = await registry.resumeInto({ id: "hist-a", target: "cli-refuse" }).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		assert.ok(refused instanceof RegistryError);
+		assert.equal(refused.code, "switch_failed");
+		assert.match(refused.message, /cancelled/);
+
+		// unknown session id
+		await assert.rejects(
+			() => registry.resumeInto({ id: "hist-missing", target: "cli-refuse" }),
+			(error: unknown) => error instanceof RegistryError && error.code === "not_found",
+		);
+
+		// the extension acks but never sends the handoff → switch_failed after the timeout
+		const silent = fakeConn({ sessionId: "cli-silent" });
+		registry.handleHello(silent as any, hello("cli-silent", { cwd: realpathSync(project) }));
+		const timedOut = await registry.resumeInto({ id: "hist-a", target: "cli-silent" }).then(
+			() => null,
+			(error: unknown) => error,
+		);
+		assert.ok(timedOut instanceof RegistryError);
+		assert.equal(timedOut.code, "switch_failed");
+		assert.match(timedOut.message, /did not switch sessions within 400ms/);
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("closeSession: asks the live pi to quit (ctx.shutdown) and keeps the stop error semantics", async () => {
+	const ctx = makeRegistry({ liveQuitTimeoutMs: 60 });
+	try {
+		const conn = fakeConn({
+			sessionId: "live-close",
+			onRequest: (command) => {
+				if (command.type !== "quit") return { ok: true, data: { pong: true } };
+				ctx.registry.handleExtensionClose(conn as any);
+				return { ok: true, data: { disposition: "dispatched_unconfirmed" } };
+			},
+		});
+		ctx.registry.handleHello(conn as any, hello("live-close"));
+		assert.deepEqual(await ctx.registry.closeSession("live-close"), { closed: "live" });
+		assert.equal(await ctx.registry.getSession("live-close"), null);
+		await assert.rejects(
+			() => ctx.registry.closeSession("live-close"),
+			(error: unknown) => error instanceof RegistryError && error.code === "not_found",
+		);
+
+		// quit refused by the extension → quit_failed, the session stays live
+		const stubborn = fakeConn({
+			sessionId: "live-stubborn",
+			onRequest: (command) => (command.type === "quit" ? { ok: false, error: "unknown_command" } : { ok: true }),
+		});
+		ctx.registry.handleHello(stubborn as any, hello("live-stubborn"));
+		await assert.rejects(
+			() => ctx.registry.closeSession("live-stubborn"),
+			(error: unknown) => error instanceof RegistryError && error.code === "quit_failed",
+		);
+		assert.equal((await ctx.registry.getSession("live-stubborn"))?.session.source, "live");
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("listImportable: metadata rows sorted by updatedAt, filtered by q, capped by limit, live/foreign flagged", async () => {
+	const ctx = makeRegistry({ findForeignLive: (id) => (id === "hist-foreign" ? { pid: 5150, source: "telecom" } : null) });
+	try {
+		writeSessionFile(ctx.dir, {
+			id: "hist-old",
+			cwd: "/work/alpha",
+			createdAt: "2025-01-01T00:00:00.000Z",
+			entries: [messageEntry("u1", null, "user", "old session", "2025-01-01T00:00:10.000Z")],
+		});
+		writeSessionFile(ctx.dir, {
+			id: "hist-new",
+			cwd: "/work/beta",
+			createdAt: "2025-02-01T00:00:00.000Z",
+			entries: [messageEntry("u1", null, "user", "newest session", "2025-02-01T00:00:10.000Z")],
+		});
+		writeSessionFile(ctx.dir, {
+			id: "hist-foreign",
+			cwd: "/work/gamma",
+			createdAt: "2025-01-15T00:00:00.000Z",
+			entries: [messageEntry("u1", null, "user", "foreign session", "2025-01-15T00:00:10.000Z")],
+		});
+		writeSessionFile(ctx.dir, {
+			id: "hist-live",
+			cwd: "/work/delta",
+			createdAt: "2025-01-20T00:00:00.000Z",
+			entries: [messageEntry("u1", null, "user", "live session", "2025-01-20T00:00:10.000Z")],
+		});
+		const conn = fakeConn({ sessionId: "hist-live" });
+		ctx.registry.handleHello(conn as any, hello("hist-live", { cwd: "/work/delta", pid: 777 }));
+
+		const all = await ctx.registry.listImportable();
+		assert.deepEqual(
+			all.map((row) => row.id),
+			["hist-new", "hist-live", "hist-foreign", "hist-old"],
+		);
+		const row = all.find((entry) => entry.id === "hist-new");
+		assert.ok(row);
+		assert.equal(row.cwd, "/work/beta");
+		assert.equal(row.live, false);
+		assert.equal(row.foreign, undefined);
+		assert.equal(row.messageCount, 1);
+		assert.ok(row.size > 0);
+		assert.ok(row.sessionFile.endsWith("hist-new.jsonl"));
+		// metadata only — no entry/message payloads in the listing
+		assert.equal("entries" in row, false);
+		assert.equal("preview" in row, false);
+		assert.equal("branch" in row, false);
+
+		const live = all.find((entry) => entry.id === "hist-live");
+		assert.equal(live?.live, true);
+		assert.equal(live?.pid, 777);
+		assert.equal(live?.foreign, undefined);
+		const foreign = all.find((entry) => entry.id === "hist-foreign");
+		assert.equal(foreign?.live, false);
+		assert.deepEqual(foreign?.foreign, { pid: 5150 });
+
+		// q filters id/title/cwd
+		const filtered = await ctx.registry.listImportable({ q: "BETA" });
+		assert.deepEqual(filtered.map((entry) => entry.id), ["hist-new"]);
+		assert.deepEqual((await ctx.registry.listImportable({ q: "old session" })).map((entry) => entry.id), ["hist-old"]);
+		// limit
+		assert.deepEqual((await ctx.registry.listImportable({ limit: 2 })).map((entry) => entry.id), ["hist-new", "hist-live"]);
+		assert.equal((await ctx.registry.listImportable({ limit: "0" })).length, 4, "an invalid limit falls back to the default");
+	} finally {
 		ctx.cleanup();
 	}
 });

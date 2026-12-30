@@ -160,7 +160,8 @@ interface PluginWebContext {
     /**
      * Register a React component into a host-declared slot; returns a disposer.
      * `title` is optional chrome text for host-rendered parts of a slot (the
-     * right-hand dock panel header); the host falls back to `id`.
+     * right-hand dock panel header and the `main` view header); the host falls
+     * back to `id`.
      */
     register(
       slot: string,
@@ -226,7 +227,7 @@ interface ComposerHostContext {
   /** Host composer hint; plugins may fall back to it while they have no data. */
   hint: string;
   sessionId: string | null;
-  source: "live" | "daemon" | "history" | null;
+  source: "live" | "starting" | null;
   state: "busy" | "idle" | "offline" | null;
 }
 
@@ -236,6 +237,8 @@ interface HostSlotProps {
   toast(text: string, kind?: "error" | "info" | "success"): void;
   /** Right-hand dock panel controls (see `sidebar.right` below). */
   panel: HostPanelControls;
+  /** Main view controls (see `main` below). */
+  view: HostViewControls;
   /** Present when rendering the `composer.status` slot. */
   composer?: ComposerHostContext;
 }
@@ -248,10 +251,56 @@ interface HostPanelControls {
   /** Open `id`, or close it when it is already open. */
   toggle(id: string): void;
 }
+
+interface HostViewControls {
+  /** Contribution id of the active main view, or `null` while the session window is shown. */
+  readonly id: string | null;
+  /** Show the main view for contribution id `id` (replaces any other main view). */
+  open(id: string): void;
+  /** Return to the session window. */
+  close(): void;
+  /** Open `id`, or return to the session window when it is already the active main view. */
+  toggle(id: string): void;
+}
 ```
+
+Nothing about slots is declared in `plugin.json`: a contribution exists only
+when the web facet calls `ctx.slots.register(...)` after activation, so a
+plugin that only has a server facet contributes nothing to the page and no
+manifest change is needed to contribute to a new slot.
 
 Host-declared slots in v1:
 
+- `main` — a **main view**: while active, the contribution **replaces the whole
+  session window** (the shell header, the chat view and the composer are not
+  rendered at all), instead of docking beside it. Each contribution is a view
+  identified by its registration `id`; the host renders its own chrome —
+  `<div class="main-view" data-main-view="<id>">` with a header (title from
+  the registration `title`, or the `id`, a `Back to session` button and, on
+  narrow layouts, the sidebar menu button) and the contribution as the body at
+  the full width of the main area (narrow layouts get the same full width; the
+  dock width and the chat-column resizer do not apply). The host keeps the
+  state (`host.view = { id, open(id), close(), toggle(id) }`, available in
+  every slot): a plugin contributes a launcher (typically a button in
+  `sidebar.actions`) that calls `host.view.toggle("your.plugin")` and renders
+  its board/panel as the `main` contribution with **the same id**, so
+  `host.view.id === "your.plugin"` tells the launcher it is open
+  (`aria-pressed`). Returning to the session window: the `Back to session`
+  button, `toggle(id)` again, `Escape` (same guards as the dock: never inside a
+  text field, never while a dropdown or modal dialog is open) or **selecting a
+  session** (`host.openSession` / a sidebar click closes the main view). A
+  request for an id that no plugin currently contributes renders the session
+  window instead of an empty takeover, and `host.view.id` reports the resolved
+  id (`null`). Opening a main view also closes the narrow-layout sidebar
+  drawer. On open the host moves focus to the `Back to session` button (a
+  contribution that already focused something inside its own view — an
+  autofocused input — keeps it) and gives it back to the launcher when the
+  session window returns, so focus never stays on `<body>`; on narrow layouts
+  the takeover carries the same safe-area insets as the shell it replaces. The
+  active main view is **not persisted**: like the dock it is a
+  per-tab state. `main` ids should be plugin-namespaced (e.g.
+  `your.plugin`) because ids share one namespace per slot, and a second
+  registration with the same id is ignored.
 - `sidebar.actions` — a compact, non-scrolling button row at the top of the
   sidebar, above the workspace. Intended for small launchers/toggles (for
   example a button that calls `host.panel.toggle("your.plugin")` to open your
@@ -280,14 +329,14 @@ Host-declared slots in v1:
   contributions the host renders the hint directly.
 
 Future slots (reserved names, not yet rendered): `statusbar`,
-`composer.actions`, `main` (keyed pages), `message.renderer`, `tool.renderer`,
+`composer.actions`, `message.renderer`, `tool.renderer`,
 `settings.section`. Registration into an undeclared slot is ignored with a
 console warning.
 
 Component order: ascending `order` (default 100), then registration order/`id`.
 Slots render every contribution unless the host narrows them by contribution id
-(`<PluginSlot only={id} />`, used by the dock panel); `selectContributions` in
-the slot registry implements that filter.
+(`<PluginSlot only={id} />`, used by the dock panel and the main view);
+`selectContributions` in the slot registry implements that filter.
 
 ## Host HTTP API
 

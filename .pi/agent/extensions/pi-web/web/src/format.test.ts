@@ -143,9 +143,9 @@ test("formatModelRef and sourceLabel", () => {
   assert.equal(formatModelRef({ provider: "", id: "claude" }), "claude");
   assert.equal(formatModelRef({ provider: "openai", id: "" }), "openai");
   assert.equal(sourceLabel("live"), "live");
-  assert.equal(sourceLabel("daemon"), "daemon");
-  assert.equal(sourceLabel("history"), "history");
+  assert.equal(sourceLabel("starting"), "starting");
   assert.equal(sourceLabel(null), "unknown");
+  assert.equal(sourceLabel(undefined), "unknown");
 });
 
 test("isRecord and hashString", () => {

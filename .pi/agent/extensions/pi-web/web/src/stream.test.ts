@@ -28,7 +28,7 @@ import type {
 function makeSnapshot(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot {
   return {
     id: "sess-1",
-    source: "daemon",
+    source: "live",
     state: "idle",
     model: { provider: "anthropic", id: "claude-sonnet-4-5" },
     thinkingLevel: "medium",
@@ -37,7 +37,7 @@ function makeSnapshot(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot
     cwd: "/repo",
     sessionFile: "/tmp/sess-1.jsonl",
     live: true,
-    owner: "daemon",
+    owner: "cli",
     seq: 5,
     entries: [],
     streaming: null,
@@ -84,7 +84,7 @@ test("conversationFromSnapshot builds state, items, usage and streaming draft", 
   assert.equal(state.sessionId, "sess-1");
   assert.equal(state.seq, 5);
   assert.equal(state.state, "idle");
-  assert.equal(state.source, "daemon");
+  assert.equal(state.source, "live");
   assert.equal(state.title, "Test session");
   assert.equal(state.cwd, "/repo");
   assert.deepEqual(state.model, { provider: "anthropic", id: "claude-sonnet-4-5" });
@@ -336,7 +336,7 @@ test("state event: explicit null model/thinking clears values, empty title is ig
   assert.equal(state.title, "Test session");
 });
 
-test("applySessionSummary: offline clears streaming; other session ids ignored", () => {
+test("applySessionSummary: idle clears streaming; starting/source updates; other session ids ignored", () => {
   let state = baseState({
     state: "busy",
     streaming: { messageTs: 1, text: "work", thinking: "" },
@@ -350,20 +350,26 @@ test("applySessionSummary: offline clears streaming; other session ids ignored",
     createdAt: "2024-12-03T14:00:00.000Z",
     updatedAt: "2024-12-03T14:01:00.000Z",
     messageCount: 3,
-    source: "history",
-    live: false,
-    state: "offline",
-    owner: null,
+    source: "live",
+    live: true,
+    state: "idle",
+    owner: "cli",
     model: null,
     thinkingLevel: null,
     contextUsage: null,
   };
   state = applySessionSummary(state, summary);
-  assert.equal(state.state, "offline");
-  assert.equal(state.source, "history");
-  assert.equal(state.live, false);
-  assert.equal(state.owner, null);
+  assert.equal(state.state, "idle");
+  assert.equal(state.source, "live");
+  assert.equal(state.live, true);
+  assert.equal(state.owner, "cli");
   assert.equal(state.streaming, null);
+
+  // A `starting` placeholder summary updates the source (CLI Live only allows
+  // live | starting) and never invents an offline row.
+  state = applySessionSummary(state, { ...summary, source: "starting", live: false });
+  assert.equal(state.source, "starting");
+  assert.equal(state.live, false);
 
   const other = { ...summary, id: "sess-other", state: "busy" as const, title: "Other" };
   const unchanged = applySessionSummary(state, other);
@@ -406,8 +412,8 @@ test("compaction state comes from snapshot/state events/session summaries", () =
   };
   state = applySessionSummary(state, summary);
   assert.deepEqual(state.compaction, { reason: "manual" });
-  state = applySessionSummary(state, { ...summary, source: "history", live: false, state: "offline", compaction: null });
-  assert.equal(state.state, "offline");
+  state = applySessionSummary(state, { ...summary, source: "starting", live: false, state: "idle", compaction: null });
+  assert.equal(state.state, "idle");
   assert.equal(state.compaction, null);
 });
 

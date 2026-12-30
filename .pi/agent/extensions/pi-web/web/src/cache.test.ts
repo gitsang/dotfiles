@@ -8,7 +8,7 @@ import type { ConversationState, SessionSnapshot } from "./types.ts";
 function stateFor(sessionId: string, seq = 1): ConversationState {
   const snapshot: SessionSnapshot = {
     id: sessionId,
-    source: "daemon",
+    source: "live",
     state: "idle",
     model: null,
     thinkingLevel: null,
@@ -17,7 +17,7 @@ function stateFor(sessionId: string, seq = 1): ConversationState {
     cwd: "/repo",
     sessionFile: null,
     live: true,
-    owner: "daemon",
+    owner: "cli",
     seq,
     entries: [],
     streaming: null,

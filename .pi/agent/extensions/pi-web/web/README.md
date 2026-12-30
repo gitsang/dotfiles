@@ -4,11 +4,13 @@ React + TypeScript + Vite UI for **pi-web** — a lightweight local web UI for t
 [pi](https://github.com/earendil-works/pi) coding agent.
 
 The frontend talks **only** to the pi-web daemon over HTTP + SSE, strictly
-following [`../WEB_PROTOCOL.md`](../WEB_PROTOCOL.md) (daemon ↔ browser) and the
-event shapes of [`../PROTOCOL.md`](../PROTOCOL.md) (extension ↔ daemon; the
-daemon normalizes CLI and rpc sessions to the same events). It is plain React +
-TypeScript + Vite with no external UI kit; the runtime dependencies are just
-`react`, `react-dom`, `marked` and `dompurify`.
+following [`../WEB_PROTOCOL.md`](../WEB_PROTOCOL.md) (daemon ↔ browser, **CLI
+Live only**) and the event shapes of [`../PROTOCOL.md`](../PROTOCOL.md)
+(extension ↔ daemon). Every session is a pi CLI/TUI process bridged through
+the pi-web extension; there is no daemon-owned rpc session, no history browsing
+and no prewarm. It is plain React + TypeScript + Vite with no external UI kit;
+the runtime dependencies are just `react`, `react-dom`, `marked` and
+`dompurify`.
 
 ## Quick start
 
@@ -48,44 +50,92 @@ daemon is bound to.
   sets the `pi_web` cookie. Wrong password shows an inline error. Any later
   authenticated API call returning `401` sends the app back to the login card.
   Logout (`POST /api/logout`) is in the sidebar header.
-- **Sidebar**: sessions from `GET /api/sessions` (polled every 6s while the tab is
+- **Session list source**: `GET /api/sessions` (polled every 6s while the tab is
   visible, paused when hidden + refreshed on focus/visibility change and after
-  actions), grouped by `project` (collapsible group headers), client-side
-  filter, and per-row status dot (`busy` pulsing / `idle` green / `offline`
-  grey), source badge (`live` / `daemon` / `history`) and relative
-  `updatedAt`. **New session** opens a small dialog (optional cwd) →
-  `POST /api/sessions/new`.
+  actions). The daemon's list is **live + starting only** (tiny payload — no
+  on-disk scan); the sidebar column itself is the plugin surface
+  (`sidebar.actions` button row + `sidebar.left` workspace, e.g. the pi-panel
+  agents tree), and selecting a session resolves `agentId` against the cached
+  list (a miss refreshes once). A selected session that disappears from two
+  consecutive polls is deselected (a 15s grace period protects freshly launched
+  sessions). `source: "starting"` launch placeholders are **never auto-selected**
+  (plugin `openSession` skips them; `findSessionByAgentId` ignores them).
 - **Plugins**: after login the page fetches `GET /api/plugins` once and
   dynamically imports each enabled + loaded web facet (`web` entry URL),
   calling its exported `activate(ctx)`. Plugins register React components into
   host-declared slots with `ctx.slots.register(slot, {id, order?, title?},
-  component)`; v1 renders `sidebar.actions` (compact button row on top of the
+  component)`; v1 renders `main` (a **main view** that replaces the whole
+  session window — header, chat and composer — open on demand via
+  `host.view`), `sidebar.actions` (compact button row on top of the
   sidebar), `sidebar.left` (the sidebar workspace), `sidebar.right` (a
   right-hand dock panel, open on demand via `host.panel`) and
   `composer.status` (line below the composer). Slot components receive
   `{ plugin, host }`: `plugin` is the plugin's own client API (`name`,
   `version`, `title`, `rpc.call`, `events.open`, `host`) and `host` is
-  `{ selectedSession, openSession, toast, panel }`, plus `composer: { hint,
+  `{ selectedSession, openSession, toast, panel, view }`, plus `composer: { hint,
   sessionId, source, state }` in the `composer.status` slot. Each contribution
   has its own error boundary; load/activation failures are logged and shown as
   a small non-blocking note under the slot. See **Plugin host** below.
 - **Header**: icon-only session state indicator at the far left (spinner
-  while busy/compacting, check when idle, offline icon otherwise), title, short
-  cwd, source badge (`live` / `daemon` / `history`), connection state
+  while busy/compacting/**starting**, check when idle, offline icon otherwise),
+  title, short cwd, source badge (`live` / `starting`), connection state
   (`connecting…` / `reconnecting…`), and:
-  - **Close session** when `source === "live"` or `source === "daemon"`
-    (`POST /api/sessions/:id/stop`, no confirmation dialog). For a `live`
-    session the tooltip reads `Close session (asks the terminal pi to quit)`:
-    the daemon sends the internal `quit` command and the pi process exits
-    (`ctx.shutdown()`); for a `daemon` session it stops the rpc child. Success
-    shows `Asked the terminal pi to quit` / `Stopped the daemon-owned session`;
-    a pi that does not disconnect in time surfaces `quit_failed` as an error
-    toast (never a fake success).
-  - **Disconnect** (any selected session): client-side only — clears the
-    selection and closes its SSE stream, no pi process is touched.
-  There is **no Resume button**: history sessions are woken transparently by the
-  first command (see below). Model/thinking selectors live in the composer
-  toolbar; context and session usage chips are not shown.
+  - **Start CLI** (`POST /api/cli`) and **Import** (saved sessions dialog) in
+    the header controls (also on the empty state card and empty header).
+  - **Close session** only when the selected session is `live` (`POST
+    /api/sessions/:id/close`, no confirmation dialog). Tooltip: `Close session
+    (asks the terminal pi to quit)` — the daemon sends the internal `quit`
+    command (`ctx.shutdown()`), the pi exits and its tmux window closes.
+    Success shows `Asked the terminal pi to quit`; a pi that does not disconnect
+    in time surfaces `quit_failed` as an error toast (never a fake success).
+    A `starting` placeholder shows no Close button (it is not attachable yet).
+  - There is **no Disconnect button / no "stop watching" state**: under CLI Live
+    only a session is either `live` or `starting`, and the only session action is
+    **Close session** (which really closes the terminal pi — nothing is
+    "detached" client-side). To look at another session, pick it in the sidebar; if
+    the selected session disappears (closed elsewhere, two polls), the selection is
+    cleared automatically and the empty state is shown.
+  There is **no Resume/New session button**: new CLIs are started with **Start
+  CLI**, saved sessions resumed with **Import**. Model/thinking selectors live
+  in the composer toolbar and stay enabled only for a live session; context and
+  session usage chips are not shown.
+- **Start CLI dialog** (`components/StartCliDialog.tsx`): pick an absolute
+  working directory (defaults to the selected session's cwd, else a guessed
+  `$HOME` / most recent directory; recent directories appear as one-click
+  chips; the field is client-validated — empty, `~`, relative paths and control
+  chars are rejected with hints) → `POST /api/cli { cwd }`. The button shows
+  `Starting…` while the daemon launches the tmux window and waits for the new
+  pi's `hello` (up to ~15s). Errors are shown inline from the server code:
+  `tmux_unavailable` → “tmux is required (session pi-web)…”, `cwd_not_allowed`
+  (with the allowed roots in the server message), `invalid_cwd`,
+  `launch_timeout`, `window_died`, `launch_failed`. On success the new live
+  session is selected and the list refreshed. See `src/launch.ts`.
+- **Import session dialog** (`components/ImportDialog.tsx`): opened from
+  **Import**; loads `GET /api/sessions/importable?q=&limit=200` (debounced
+  250ms search; metadata only — title, id, `messageCount`, size, relative
+  `updatedAt`, cwd — **no message preview**, a preview column can be added on
+  top of the rows later). Rows are grouped by `cwd` (newest group first, newest
+  row first) and show a status chip: `live (pid N)` for a session connected to
+  this daemon (**Open** opens it directly), `running (pid N)` for a session held
+  by another pi process (`foreign`), nothing for a disk-only session. Per row
+  **Import** → `POST /api/sessions/import { id }` (resumes the session file in a
+  new tmux CLI window; button shows `Starting…`; on success the live session is
+  selected). Clicking a non-live row selects it and reveals the **Resume into a
+  live CLI** footer: pick a live CLI target (only `live` sessions are offered)
+  → **Switch session** → `POST /api/sessions/:id/resume-into { target }`
+  (`switch_session` + `hello.handoff`; the switched-to session is selected).
+  Failures are shown inline (e.g. `already_live` + `pid` → “already running in a
+  terminal pi process (pid N)…”), and the list is refreshed so the row flags
+  catch up. Pure filter/sort/group/row-status/action-state helpers live in
+  `src/importable.ts`.
+- **Starting placeholders (`source: "starting"`)**: while a launch is in flight
+  the daemon lists a placeholder (`live:false`, `launchToken`, no stream: `GET
+  /api/sessions/:id` 404s). If selected (e.g. the imported session id), the
+  header badge reads `starting` with a spinner, the chat pane shows
+  `Starting pi CLI…`, the composer is disabled (`Starting pi CLI…`), slash
+  commands/streams are not opened, and no Close button is shown; once the live
+  summary appears the normal snapshot/stream attaches, and a failed launch
+  removes the placeholder (selection clears after two polls).
 - **Conversation**: built from `snapshot.entries` (raw pi session branch
   entries) and live events — user/assistant messages, collapsible
   `Thinking` blocks (collapsed by default), Markdown text (rendered with
@@ -162,8 +212,8 @@ daemon is bound to.
   (`web/src/cache.ts`), so switching back renders instantly and reconnects with
   `?since=<seq>` (server replays missed events with `session` + `resume` + `event`
   frames instead of a snapshot whenever its ring buffer covers `seq` and no
-  structural snapshot refresh — compaction/branch switch/spawn/offline — happened
-  at or after that watermark).
+  structural snapshot refresh — compaction/branch switch) happened at or after
+  that watermark).
   `snapshot` is merged into the cached state by `reconcileSnapshot` (older loaded
   items kept, tail upserted by item id; a cached item whose id matches and whose
   content is unchanged is reused as-is so `React.memo` stays effective, and
@@ -176,7 +226,7 @@ daemon is bound to.
   dropped and rebuilt when continuity cannot be proven (branch switch/compaction,
   `entryCount` shrink, older `seq`); `event` envelopes with
   `seq <= snapshot.seq` are ignored; `session` updates the summary/state
-  (offline clears streaming + pending prompts); `ping` is a no-op.
+  (idle clears streaming; `source` is `live` or `starting`); `ping` is a no-op.
   `message_delta` accumulates text/thinking per `contentIndex`/`messageTs`
   (seeded from `snapshot.streaming` if present); `message_end` replaces the
   streaming draft (matching/newer assistant timestamp) and reconciles with
@@ -223,12 +273,14 @@ daemon is bound to.
   `high` / `low` / … — with the full name in its title; `set_thinking`), and the
   **Send** (`prompt` without `deliverAs`) or **Stop** (`abort`) button. Send/Stop
   are icon-only buttons (spinner while sending; `aria-label` + `title` carry the
-  text and the bound chord). Selectors stay enabled for wakeable history
-  sessions. Optional image attachments (paperclip, up to 4 images ≤5MB each,
+  text and the bound chord). Selectors are enabled only for a live session.
+  Optional image attachments (paperclip, up to 4 images ≤5MB each,
   base64 + mimeType in `images`).
-  Command errors surface as toasts. Sending is disabled while the request is
-  in flight (`aria-label`/`title` read `Waking…` for a history session or
-  `Sending…`), and the draft is only cleared once the command succeeded
+  Command errors surface as toasts. While the request is in flight the send
+  button is disabled (`aria-label`/`title` read `Sending…`) and the textarea is
+  `readOnly` (so the soft keyboard stays open on a phone; `readOnly`, not
+  `disabled`), and sending is unavailable while the selected session is a
+  `starting` placeholder. The draft is only cleared once the command succeeded
   (failures keep it and show a toast).
 - **Keyboard shortcuts (TUI-aligned)**: on login the app fetches
   `GET /api/keybindings` — the daemon reads the user's pi TUI keybinding file
@@ -284,35 +336,23 @@ daemon is bound to.
   `entryCount` and the pagination cursor are never touched by an echo. Slash
   prompts (`/…`) are not echoed (pi may add no user entry for them).
 - **`disposition:"pending"` (R2)**: a `prompt` that the daemon accepted but could
-  not have acknowledged in time (pi still in prompt preflight, or the session
-  still spawning) answers `{ok:true, data:{disposition:"pending"}}` instead of
-  an error. `api.promptDisposition()` detects it: the UI shows an info toast
-  (`Sent — the agent is still starting or busy…`), keeps the local echo, clears
-  the draft and never offers a retry (which would deliver the message twice).
-- **History sessions / auto-resume (P1)**: no Resume click. For
-  `source === "history"` the composer stays enabled, the source badge shows
-  `history` and the hint under the composer reads `History session · sending a
-  message wakes it automatically`. The first composer focus or keystroke calls
-  `POST /api/sessions/:id/prewarm` once per selection (fire-and-forget, errors
-  swallowed; selecting a session alone never spawns a child). Sending calls
-  `promptSession` directly — the daemon transparently resumes the session
-  before executing (`set_model` / `set_thinking` work the same way). When the
-  daemon emits a snapshot/`session` summary with `source: "daemon"`, the badge,
-  `Close session` button, model list and slash commands update on the same SSE
-  stream. When `prewarm` answers `disposition: "live"` (the session is already
-  live — e.g. open in a terminal pi) nothing is spawned and the session list is
-  refreshed so the live session is shown. The prominent Resume banners/notes in
-  header/chat/composer are gone.
-- **Session live elsewhere**: when a send/command fails with `live_elsewhere`
-  (auto-resume refused because the session is live in a terminal pi process) or
-  `already_live`, the UI toasts `This session is already running in terminal pi
-  process <pid>. Use Close session to quit it there.`, refreshes the session
-  list and re-attaches, so the session appears as `live` as soon as its
-  extension reconnects.
-- **Slash commands (P1)**: on selection (and again whenever the session's
-  source changes, e.g. history → daemon after auto-resume, so freshly loaded
-  extension commands appear) the UI fetches
-  `GET /api/sessions/:id/commands` (history → `[]`). When the composer text
+  not have acknowledged in time (slow pi prompt preflight) answers
+  `{ok:true, data:{disposition:"pending"}}` instead of an error.
+  `api.promptDisposition()` detects it: the UI shows an info toast (`Sent — the
+  agent is still busy…`), keeps the local echo, clears the draft and never
+  offers a retry (which would deliver the message twice).
+- **Session live elsewhere**: when a send/command fails with `already_live` (the
+  session is live in another terminal pi process; the daemon no longer emits the
+  legacy `live_elsewhere` code, which `reportLiveElsewhere` still accepts
+  defensively), the UI
+toasts `This session is already running in terminal pi process <pid>. Use
+  Close session to quit it there.`, refreshes the session list and re-attaches,
+  so the session appears as `live` as soon as its extension reconnects. The
+  import dialog uses the same `already_live` + `pid` hint inline.
+- **Slash commands (P1)**: on selection (and again once the session is live,
+  so freshly loaded extension commands appear) the UI fetches
+  `GET /api/sessions/:id/commands` (`starting` placeholders skip the request;
+  unknown/non-live → 404 → `[]`). When the composer text
   starts with `/` and the first token has no whitespace yet, a suggestion menu
   opens above the input (`matchSlashCommands` in `commands.ts`): prefix match
   on command names (case-insensitive, includes `skill:` names), each row shows
@@ -348,24 +388,26 @@ facets. The browser loads only the web facet.
   into an undeclared slot (or with a duplicate id) is ignored with a console
   warning.
 - **Slots** (`src/plugins/registry.ts` + `src/plugins/Slot.tsx`): declared
-  slots in v1 = `sidebar.actions`, `sidebar.left`, `sidebar.right` and
+  slots in v1 = `main`, `sidebar.actions`, `sidebar.left`, `sidebar.right` and
   `composer.status`. Contributions sort by ascending `order` (default 100)
   then `id`; snapshots are cached and exposed via `useSyncExternalStore`.
   `<PluginSlot name="..." host={...} only?={...} />` wraps each contribution in
   a React error boundary and passes `{ plugin: { name, version, title, rpc,
   events, host }, host }`; `only` narrows the slot to one contribution id
   (`selectContributions` in the registry) and is what the right-hand dock
-  panel uses to show a single panel. A slot with no (matching) contributions
+  panel and the main view use to show a single contribution. A slot with no
+  (matching) contributions
   renders nothing at all, so an unused slot takes no space.
   `host` is `{ selectedSession: { id, pid? } | null, openSession(agentId),
-  toast(text, kind?), panel }`; `openSession` resolves `agentId` against sessions by
+  toast(text, kind?), panel, view }`; `openSession` resolves `agentId` against sessions by
   `id === agentId` or `String(pid) === agentId` / `Number(agentId) === pid`.
   A miss on the cached list forces one refresh of `GET /api/sessions` and
   retries (the browser list lags behind the plugin's own view: 6 s poll,
   paused while the tab is hidden); only if the retry misses too does it toast
-  `No session for agent … in this pi-web instance — the session may have no
-  messages yet, or belongs to another pi-web daemon.` (error level, so it
-  stays long enough to read). Sidebar card clicks go through the same path.
+  `No session for agent … in this pi-web instance — it may still be starting,
+  or belongs to another pi-web daemon.` (error level, so it stays long enough
+  to read). `starting` launch placeholders are skipped by the lookup (not
+  attachable yet). Sidebar card clicks go through the same path.
   `composer.status` is rendered inside the composer card: when at least one
   contribution is registered, the slot replaces the default
   `<div class="composer-hint">` and receives `host.composer = { hint,
@@ -395,6 +437,40 @@ facets. The browser loads only the web facet.
   `aria-modal` dialog is open. Width is `clamp(320px, --right-panel-w, 60vw)`
   (default `--right-panel-w: 420px`); at ≤900px the panel becomes a fixed
   full-screen sheet instead of squeezing the chat column.
+- **Main view** (`src/components/MainView.tsx`, `src/plugins/mainView.ts`):
+  the `main` slot is the **session-window takeover** — a plugin renders its
+  panel in place of `<Header>` + `<ChatView>` + `<Composer>` instead of docking
+  next to them. `App.tsx` keeps `mainViewId: string | null` (`null` = the
+  session window) and exposes `host.view = { id, open(id), close(),
+  toggle(id) }` to every slot contribution (the kanban launcher in
+  `sidebar.actions` calls `host.view.toggle("pi-panel.kanban")`). The id is
+  resolved with `resolveActiveMainView(requested, contributions)`: a request
+  for an id no plugin contributes (unloaded plugin, typo) falls back to the
+  session window instead of an empty takeover, and `host.view.id` reports the
+  resolved id so launcher buttons never show an open state they cannot leave.
+  While a view is active the host renders its own chrome —
+  `<div class="main-view" data-main-view="<id>">` with
+  `.main-view-header` (mobile `.menu-btn`, `h1.main-view-title` = the
+  contribution's `title` or id, and a `Back to session` button) plus
+  `.main-view-body` holding `<PluginSlot name="main" only={...} />` at the full
+  width of `.main-area` (the chat resizer and the dock column math do not
+  apply). Returning to the session window: the `Back to session` button, the
+  launcher's `toggle(id)` again, `Escape` (same guards as the dock), or
+  **selecting a session** (`selectSession` closes the main view). Opening a
+  main view also closes the narrow-layout sidebar drawer, because the launcher
+  lives in it. The state is not persisted: a main view is a per-tab takeover
+  like the right-hand dock, and the 401/logout reset (`setUnauthorizedHandler`)
+  clears `mainViewId` and `rightPanelId` with the rest of the session state so a
+  re-login does not pop the previous takeover/dock back open when the plugins
+  register again. The launcher button is unmounted with the session window, so
+  `MainView` moves focus to the host-owned `Back to session` button on
+  mount (a contribution that already focused something inside keeps it) and
+  `App.tsx` hands focus back to the remembered launcher when the session window
+  returns. On narrow layouts the takeover carries the same safe-area insets as
+  the shell it replaces (`.main-view-header` top, `.main-view-body` bottom).
+  Nothing is rendered (and the session window stays)
+  when the contribution is missing, and a contribution that throws is caught
+  by its own error boundary inside `.main-view-body`.
 - **Shared React platform**: `src/main.tsx` sets
   `globalThis.__PI_WEB_PLATFORM__ = { React, ReactDOM, ReactDOMClient,
   jsxRuntime }` from namespace imports of `react`, `react-dom`,
@@ -436,8 +512,10 @@ facets. The browser loads only the web facet.
 |---|---|
 | cookie auth: `GET /api/auth/status`, `POST /api/auth`, `POST /api/logout`, 401 handling | `src/api.ts`, `src/components/Login.tsx`, `src/App.tsx` |
 | `SessionSummary` / `SessionSnapshot` / `UiCommand` / events types | `src/types.ts` |
-| `GET /api/sessions` (poll 6s while visible), `POST /api/sessions/new`, `POST .../stop`, `POST .../resume` (kept in `api.ts`, unused by the UI) | `src/api.ts`, `src/App.tsx`, `src/components/Header.tsx`, `NewSessionDialog.tsx` |
-| `POST /api/sessions/:id/prewarm` (composer focus/keystroke) | `src/api.ts` (`prewarmSession`), `src/App.tsx` (`handleWake`), `src/components/Composer.tsx` |
+| `GET /api/sessions` (live + starting only; poll 6s, 20s while the stream is open, paused while hidden) | `src/api.ts` (`listSessions`), `src/App.tsx`, `src/lifecycle.ts`, `src/plugins/session.ts` |
+| `POST /api/cli { cwd }` (Start CLI dialog) | `src/api.ts` (`startCli`), `src/components/StartCliDialog.tsx`, `src/launch.ts`, `src/App.tsx` |
+| `GET /api/sessions/importable?q=&limit=` + `POST /api/sessions/import { id }` + `POST /api/sessions/:id/resume-into { target }` (Import dialog) | `src/api.ts`, `src/importable.ts`, `src/components/ImportDialog.tsx`, `src/App.tsx` |
+| `POST /api/sessions/:id/close` (Header Close session) | `src/api.ts` (`closeSession`), `src/App.tsx`, `src/components/Header.tsx` |
 | `GET /api/sessions/:id/commands` + slash menu / `expandPromptTemplates` | `src/api.ts` (`getSessionCommands`), `src/commands.ts`, `src/App.tsx`, `src/components/Composer.tsx` |
 | `GET /api/sessions/:id/stream` (snapshot → events → session → ping) | `src/api.ts` (`openSessionStream`), `src/App.tsx` effect |
 | `POST /api/sessions/:id/command` (`prompt`/`abort`/`set_model`/`set_thinking`/`compact`/`set_session_name`/`get_models`) | `src/api.ts`, `src/App.tsx`, `Header.tsx`, `Composer.tsx` |
@@ -473,23 +551,37 @@ web/
     entries.ts             pure: raw entries / messages -> ConversationItem[], usage, titles
     stream.ts              pure: snapshot + events reducer, reconcileSnapshot, models
     cache.ts               module-level LRU of per-session ConversationState
+    lifecycle.ts           pure: poll interval (6s / 20s with an open stream), visibility
+                           reconnect threshold, toast dedupe window
+    viewport.ts            pure: soft-keyboard / visualViewport math (`--app-h`, `keyboard-open`)
+    summaryCache.ts        last-selected summary in sessionStorage (cold-start header)
     fulloutput.ts          on-demand full tool output: bounded LRU + single-flight loader
     commands.ts            pure: slash-command matching / completion / isSlashPrompt
+    launch.ts              pure: Start CLI cwd validation/suggestions/home guess, starting-placeholder rules
+    importable.ts          pure: import dialog filter/sort/group-by-cwd, row status (live/foreign/idle), action state machine
     layout.ts              pure: sidebar / chat column widths — bounds, clamp, drag + keyboard
                            math, `pi-web.layout` persistence, `--sidebar-w` / `--chat-w` CSS vars
     format.ts              pure: tokens/cost/bytes/duration/relative-time/args/cwd/hash/stripAnsi helpers
     styles.css             dark theme (CSS variables), command menu, responsive
     entries.test.ts        node:test — entry parsing, tool pairing, dedupe, usage, titles, truncation marker
     stream.test.ts         node:test — deltas, message_end, tools, seq filter, state, reconcileSnapshot
-    api.test.ts            node:test — stream URL params (`since`/`tail`) + SSE frame wiring, `getEntryFull`
+    api.test.ts            node:test — stream URL params (`since`/`tail`) + SSE frame wiring, `getEntryFull`,
+                           `/api/cli` · `/sessions/importable` · `/import` · `/resume-into` · `/close` wiring,
+                           error hints (`tmux_unavailable`, `cwd_not_allowed`, `launch_timeout`, `already_live`+pid…)
     fulloutput.test.ts     node:test — full-output cache, request de-duplication, entry text extraction
     cache.test.ts          node:test — per-session conversation LRU
+    lifecycle.test.ts      node:test — poll interval gating, visibility reconnect, toast dedupe
+    viewport.test.ts       node:test — keyboard/visualViewport adjustment thresholds
+    summaryCache.test.ts   node:test — `pi-web.lastSummary` parse/persist/clear + placeholder summary
     commands.test.ts       node:test — slash-command matching, completion, prompt detection
     layout.test.ts         node:test — width clamps, `pi-web.layout` parse/persist, drag + keyboard math
     format.test.ts         node:test — formatting + stripAnsi helpers
+    launch.test.ts         node:test — cwd validation/suggestions, home guess, starting placeholder rules
+    importable.test.ts     node:test — import filter/sort/group, row status, import/switch state machine
     plugins.test.ts        node:test — slot registry: declared slots, register/order/dispose/
                            unknown/duplicate, title, selectContributions (`only`),
-                           resolveAgentSession (cached hit / refresh-then-retry / still missing)
+                           resolveAgentSession (cached hit / refresh-then-retry / still missing,
+                           `starting` placeholders skipped)
     plugins/
       registry.ts          pure slot registry (declared slots, `only` filter, stable snapshots, subscribe)
       types.ts             web-facet contract types (PluginWebContext, slots, panel, events, rpc)
@@ -500,21 +592,27 @@ web/
       Login.tsx            password card
       Sidebar.tsx          sidebar.actions slot (button row) + sidebar.left slot (workspace), plugin errors
       RightPanel.tsx       right-hand dock panel shell (header + close) for the sidebar.right slot
+      MainView.tsx         main view shell (title + Back to session) for the main slot
       LayoutResizer.tsx    draggable column divider (`role="separator"`): pointer + keyboard, reset on double-click
-      Header.tsx           state indicator, title/source badges, Close session / Disconnect
-      ChatView.tsx         conversation scroll area, auto-follow, empty/loading/offline states
+      Header.tsx           state indicator, title/source badges, Start CLI / Import / Close session
+      ChatView.tsx         conversation scroll area, auto-follow, jump-to-latest, empty/loading/starting states
       MessageItems.tsx     user/assistant/custom/compaction items, streaming message
       ToolCard.tsx         collapsible tool call card
       Markdown.tsx         marked + DOMPurify (+ link hardening)
       ImageGrid.tsx        base64 image thumbnails
       Composer.tsx         textarea, slash-command menu, vertical toolbar (attach, model, thinking, Send/Stop), image attachments
       Selectors.tsx        ModelMenu and ThinkingMenu used by the composer toolbar
-      NewSessionDialog.tsx cwd dialog for POST /api/sessions/new
+      StartCliDialog.tsx   cwd dialog + recent-directory chips for POST /api/cli
+      ImportDialog.tsx     import/switch dialog for GET /api/sessions/importable + POST /import + /resume-into
       Menu.tsx             minimal dropdown used by the model/thinking selectors
       Toasts.tsx           error/info toasts
       Icons.tsx            small inline SVG icons
   dist/                    build output (npm run build) — served by the daemon
 ```
+
+Flowcharts for the whole client lifecycle (boot, snapshot, SSE events /
+reconnect, polling, session switch, pagination, optimistic echo, launch/import
+flows, mobile viewport): [`../docs/FLOW.md`](../docs/FLOW.md).
 
 Dependencies: `react`, `react-dom` (UI), `marked` (Markdown), `dompurify`
 (sanitizing rendered Markdown). Dev: `vite`, `@vitejs/plugin-react`,
@@ -525,7 +623,9 @@ Dependencies: `react`, `react-dom` (UI), `marked` (Markdown), `dompurify`
 
 ```bash
 npm test                                    # node --test src/*.test.ts
-node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts
+node --test src/*.test.ts
+# or one file at a time, e.g.
+node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts
 npm run typecheck
 npm run build
 ```
@@ -542,10 +642,66 @@ matching/completion, the truncation marker + on-demand full output
 (steer: assistant before the user message), composer keybinding parsing /
 TUI-config mapping / override persistence, the per-session draft store
 (isolation, reload rehydration, capacity + length caps, storage failures),
-the layout width bounds / `pi-web.layout` round-trip / drag + keyboard math and
+the layout width bounds / `pi-web.layout` round-trip / drag + keyboard math,
+the CLI launch helpers (cwd validation/hints, directory suggestions, home
+guess, starting-placeholder rules), the import dialog helpers (filter, sort,
+cwd grouping, live/foreign/idle row status, import/switch state machine) and
 the plugin slot registry
 (declared slots/register/order/dispose/undeclared slot/duplicate id/stable
-snapshots/title/`selectContributions` for the `only` filter).
+snapshots/title/`selectContributions` for the `only` filter), and (mobile &
+lifecycle) the poll-interval gating (`6s` / `20s` with an open stream, forced
+loads bypassing it), the hidden-tab reconnect threshold, the toast dedupe
+window, the soft-keyboard viewport math (`--app-h` / `keyboard-open`
+thresholds) and the `pi-web.lastSummary` sessionStorage cache.
+
+## Mobile & client lifecycle
+
+The full flowcharts (mermaid: boot/snapshot, SSE events, disconnect + resume
+barrier, polling, session switch, pagination + 方案 A, optimistic echo,
+launch/import flows, soft keyboard) live in
+[`../docs/FLOW.md`](../docs/FLOW.md), derived from the current code.
+
+What the client does on a phone / weak link:
+
+- **Soft keyboard** (`src/viewport.ts` + `App.tsx`): on the narrow layout
+  (`max-width: 820px`) the shell height follows `window.visualViewport.height`
+  while the keyboard is open (`--app-h` on `:root`, plus `html.keyboard-open`),
+  so the composer stays above the keyboard instead of being covered by it. An
+  inset below `KEYBOARD_MIN_INSET_PX` (120px) is treated as browser chrome, not
+  a keyboard. Desktop / wide windows keep the CSS `100dvh` height untouched.
+- **Composer on touch** (`Composer.tsx`): the TUI keymap binds `enter` to
+  newline and `ctrl+enter`/`ctrl+s` to submit, so on a soft keyboard the Send
+  button is the primary action (≥48×44 px). `onMouseDown.preventDefault()`
+  keeps focus in the textarea, and the field is `readOnly` (not `disabled`)
+  while a send is in flight — `disabled` dropped focus and dismissed the
+  keyboard after every send. Inputs are 16px on the narrow layout so iOS does
+  not zoom the page in on focus.
+- **Layout** (`styles.css`): sidebar drawer at ≤820px (backdrop tap, selection
+  or `Escape` closes it; the layout resizer is hidden and the stored widths are
+  ignored so a desktop layout can never squeeze the chat), right dock as a
+  full-screen sheet at ≤900px, turn rail hidden at ≤560px, modals as bottom
+  sheets at ≤640px, `env(safe-area-inset-*)` padding on header/drawer/dock/
+  composer/toasts/sheets, `touch-action: manipulation`, ≥40px touch targets and
+  the keyboard-shortcuts editor hidden on `pointer: coarse`.
+- **Cold start**: the last selected session's `id/title/cwd/source` is kept in
+  `sessionStorage` (`pi-web.lastSummary`, `src/summaryCache.ts`) and used only
+  until the first `GET /api/sessions` answers — the header shows the real title
+  instead of "Untitled session" on a slow link.
+- **Polling** (`src/lifecycle.ts`): the 6s `/api/sessions` ticker is skipped
+  while the selected session's stream is open until `STREAM_OPEN_POLL_MS`
+  (20s) elapsed; hidden tabs never poll (`visibilitychange` forces a refresh on
+  return).
+- **Resume**: `focus`, `visibilitychange`, `online` and `pageshow.persisted`
+  force a list refresh; `online`, a hidden trip of ≥ `VISIBILITY_RECONNECT_MS`
+  (20s) and a bfcache restore also reopen the SSE stream from the cached `seq`
+  (`streamEpoch`), which the daemon answers with `resume` + the missed frames,
+  or a fresh snapshot when its ring no longer covers it. `offline` shows an
+  `offline` header badge instead of toasts.
+- **Toasts**: identical `kind + text` within `TOAST_DEDUPE_MS` (4s) collapse to
+  one notification.
+- **Reading**: `chat-jump-latest` ("↓ Latest") appears when the transcript is
+  scrolled more than 80px away from the tail; code blocks and tables scroll in
+  their own box, so the page never scrolls sideways.
 
 ## Known limitations / notes
 
@@ -556,21 +712,34 @@ snapshots/title/`selectContributions` for the `only` filter).
   `DELETE /api/sessions/:id` is optional v1; `/tree` and `/fork` are
   non-goals in PROTOCOL.md). `/compact [instructions]` works via the composer
   slash command; there is no dedicated compact button.
-- **History model picker**: `get_models` on a history session returns `[]`
-  (read-only, no resume), so the composer's model menu is empty until the
-  session has been woken (prompt / set_thinking / prewarm). Thinking level
-  still changes directly (auto-resume).
+- **Start CLI cwd default**: no API exposes the daemon's `$HOME`, so the dialog
+  defaults to the selected session's cwd, else a guessed home from known
+  `cwd` prefixes (`/home/<user>`, `/Users/<user>`, `/root`), else the most
+  recent directory; the field and recent-directory chips remain editable.
+- **Import dialog has no message preview**: `GET /api/sessions/importable`
+  carries metadata only (no entries/preview); rows show title, id, relative
+  updated time, `messageCount`, size and cwd. A preview column can be added on
+  top of the row shape later without an API change to the rest of the dialog.
 - **No `ctx.ui` bridging**: extension dialogs and TUI surfaces (widgets,
   notices, header/footer, window title, editor text injection) are not shown in
   the web UI; they remain terminal-only. The one mirrored surface is the
   statusline: the pi-statusline plugin renders the footer as the
   `composer.status` slot from its own published snapshot (see
   `../../pi-statusline/pi-web/README.md`), falling back to the composer hint.
+- **No `queue_update` / pending-queue indicator**: pi emits a `queue_update`
+  event (`steering` / `followUp` texts) on its JSON/RPC event stream, but it is
+  **not** part of the extension event union (`ExtensionEvent`) an extension can
+  subscribe to, and the only related API is the boolean
+  `ctx.hasPendingMessages()` at event time. Forwarding it would need either a
+  new extension hook upstream or a poll-into-`state` hack, so the web shows the
+  local optimistic echo ("sending…") until pi reports the message back instead.
 - **Theme**: dark only (`color-scheme: dark`), system fonts, CSS variables.
-- **Plugins**: `sidebar.actions`, `sidebar.left`, `sidebar.right` and
+- **Plugins**: `main`, `sidebar.actions`, `sidebar.left`, `sidebar.right` and
   `composer.status` are rendered in v1 (the other slot names are reserved:
-  `statusbar`, `composer.actions`, `main`, `message.renderer`, `tool.renderer`,
-  `settings.section`). The right-hand dock panel has a fixed default width
+  `statusbar`, `composer.actions`, `message.renderer`, `tool.renderer`,
+  `settings.section`). The `main` slot is a full takeover of the session
+  window (no dock width, no chat resizer; full width on every viewport). The
+  right-hand dock panel has a fixed default width
   (`--right-panel-w: 420px`, `clamp(320px, var(--right-panel-w), 60vw)`, full
   screen at ≤900px); it is not user-draggable. Plugin loading happens once per login; enabling,
   disabling or changing plugin code needs a daemon restart and browser
@@ -584,18 +753,29 @@ snapshots/title/`selectContributions` for the `only` filter).
   one `<pre>` (no virtual scrolling of a multi-MB output), cached per tab for
   up to 16 entries. A capped `bashExecution` card shows the same hint above its
   kept prefix and loads its full text through the same path, and a live
-  `message_end` frame is not capped (the next snapshot/page carries the capped
-  entry, whose marker survives the merge).
+  `message_end` frame is **not** text-capped: measured on 21k local assistant
+  messages the payload is 1.6 KB median / 8.7 KB p90 / 43 KB p99 / 1 MB max, and
+  capping it would need an `entryRef` for the synthetic live entry plus a
+  merge with the already-streamed delta text (the next snapshot/page carries the
+  capped entry, whose marker survives the merge). Non-streaming JSON and static
+  assets are gzip-compressed instead (`server/src/compress.ts`), which is where
+  the MiB-sized payloads live.
 - **Session `title`** in the snapshot is used as-is; `deriveTitle(entries,
   fallback)` in `entries.ts` is available if the daemon ever sends an empty
   title and the UI needs a client-side fallback.
 - **Usage totals** in the conversation state are computed from assistant messages (plus
   `usage`/`compaction`/`branch_summary` entries and tool-result usage in
   snapshots); live updates add each new assistant `message_end` once.
-- **Reconnect**: EventSource auto-reconnect relies on the daemon sending a
-  fresh `snapshot` first on every connect (per WEB_PROTOCOL.md). If the
+- **Reconnect**: EventSource auto-reconnect retries the same URL (same
+  `since=` / `Last-Event-ID`); the daemon answers with `resume` + replayed
+  frames when its ring covers the watermark and no structural barrier sits at or
+  after it, otherwise with a fresh `snapshot` (`reconcileSnapshot` keeps older
+  loaded pages). `online`, a long hidden trip and a bfcache restore force a
+  reconnect from the cached `seq` (`streamEpoch` in `App.tsx`). If the
   selected session disappears, selection is cleared after two consecutive
-  polls (a 15s grace period protects freshly created sessions).
+  polls (a 15s grace period protects freshly launched sessions). `starting`
+  placeholders are never auto-selected; a selected placeholder waits for its
+  live summary (or clears once the failed launch removes it).
 
 ### Notes for the daemon implementer
 
@@ -603,7 +783,8 @@ snapshots/title/`selectContributions` for the `only` filter).
   (`{seq, event}` with PROTOCOL.md event shapes; `seq > snapshot.seq`),
   `event: session` (SessionSummary) and `event: ping` (`{}`).
 - `snapshot.id` must equal the session id; `snapshot.models` may be `[]` (the
-  UI then calls `GET /api/sessions/:id/models` when `source !== "history"`).
+  UI then calls `GET /api/sessions/:id/models`; `source` is `live` only for
+  streamed sessions — `starting` placeholders are never streamed).
 - Command responses: HTTP 200 `{ok:true, data?}` / `{ok:false, error}`, or any
   4xx/5xx JSON `{ok:false, error, message?}` — both are surfaced as toasts with
   friendly hints for `not_live`, `already_live`, `busy`, `timeout`,
@@ -612,16 +793,19 @@ snapshots/title/`selectContributions` for the `only` filter).
   and `deliverAs: "steer"` only for Enter while busy, and
   `expandPromptTemplates: true` only when the trimmed prompt starts with `/`.
 - `GET /api/sessions/:id/commands` must return `{ commands: [{ name,
-  description?, source }] }` (names without leading `/`; `[]` for history).
-  The UI re-fetches it when the session source changes, so it relies on an
-  `event: session` summary (or fresh snapshot) when a history session becomes
-  `daemon`/`live` (and when it auto-stops back to `history`).
-- `POST /api/sessions/:id/prewarm` is called on first composer focus/keystroke
-  for history sessions (bodyless; 202/200 both fine, errors ignored).
-- Prompt / `set_model` / `set_thinking` on a `history` session are expected to
-  auto-resume server-side; the UI now sends them directly with no prior
-  `/resume` call and keeps the SSE stream on the same session id (the daemon
-  should push the new snapshot/events on the open stream).
+  description?, source }] }` (names without leading `/`; unknown/non-live → 404,
+  which the UI treats as `[]`). The UI fetches it on selection and again once
+  the session is live.
+- The UI no longer calls the removed routes (`/api/sessions/new`, `/resume`,
+  `/prewarm`, `/stop`). Launching/importing/closing goes through `POST /api/cli
+  { cwd }` → `{ ok:true, session }`, `POST /api/sessions/import { id }` and
+  `POST /api/sessions/:id/resume-into { target }` → `{ ok:true, already,
+  session }`, `POST /api/sessions/:id/close` → `{ ok:true, closed:"live" }`, and
+  `GET /api/sessions/importable?q=&limit=` → `{ ok:true, sessions }`. Errors
+  carry `{ ok:false, error, message?, pid? }`; the UI maps `tmux_unavailable`,
+  `cwd_not_allowed`, `invalid_cwd`, `launch_timeout`, `window_died`,
+  `already_live` (+ `pid`), `switch_failed` and `quit_failed` to inline/toast
+  hints.
 - Plugin host API expected: `GET /api/plugins` returns `{ plugins: [{ name,
   version, title, description?, icon?, enabled, loaded, error?, web?,
   hasServer, hasWeb }] }`; the `web` URL is dynamically imported by the

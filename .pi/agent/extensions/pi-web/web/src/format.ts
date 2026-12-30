@@ -201,7 +201,6 @@ export function formatModelRef(model: Pick<ModelRef, "provider" | "id"> | null |
 
 export function sourceLabel(source: SessionSource | null | undefined): string {
   if (source === "live") return "live";
-  if (source === "daemon") return "daemon";
-  if (source === "history") return "history";
+  if (source === "starting") return "starting";
   return "unknown";
 }

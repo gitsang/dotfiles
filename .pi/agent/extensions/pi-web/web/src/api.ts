@@ -18,6 +18,8 @@ import type {
   SessionEntryFull,
   SessionSnapshot,
   SessionSummary,
+  ImportableSession,
+  LaunchSessionResult,
   ThinkingLevel,
   UiCommand,
 } from "./types.ts";
@@ -49,9 +51,9 @@ const ERROR_HINTS: Record<string, string> = {
   unauthorized: "Session expired — please sign in again",
   not_live: "Session is not live",
   already_live: "Session is already running in a terminal pi process",
+  // Legacy code the daemon no longer emits (kept as a defensive hint only).
   live_elsewhere: "Session is already running in a terminal pi process",
   quit_failed: "Could not close the terminal pi session",
-  not_daemon_owned: "Session is not owned by the daemon",
   not_found: "Not found",
   busy: "Session is busy",
   timeout: "Command timed out",
@@ -59,20 +61,32 @@ const ERROR_HINTS: Record<string, string> = {
   unknown_command: "Command not supported by this session",
   no_auth: "Model has no credentials available",
   list_models_failed: "Could not list models",
-  spawn_failed: "Could not wake the session (spawn failed)",
   compact_failed: "Compaction failed",
   session_mismatch: "Session changed on the pi side — refresh",
   cursor_stale: "Conversation history changed on the server — retry to refresh",
   entry_not_found: "That output is no longer on the server's active branch",
   entry_too_large: "That output is too large to load in one piece",
+  invalid_cwd: "Working directory must be an existing absolute directory",
+  cwd_not_allowed: "Working directory is outside the allowed roots (PI_WEB_CLI_CWD_ROOTS, default $HOME)",
+  tmux_unavailable: "tmux is required (session pi-web) — start tmux and retry",
+  launch_failed: "Could not start the tmux window",
+  launch_timeout: "The pi CLI did not connect in time — check the pi-web tmux session",
+  window_died: "The new pi CLI window exited before it connected",
+  switch_failed: "Could not switch the terminal pi to that session",
 };
 
 export function describeError(error: unknown, prefix?: string): string {
   let message: string;
   if (error instanceof ApiError) {
     const hint = ERROR_HINTS[error.code];
-    message = hint ?? (error.message && error.message !== error.code ? error.message : error.code);
-    if (hint && error.message && error.message !== error.code && error.message !== hint) message = `${hint} (${error.message})`;
+    const detail = error.message && error.message !== error.code ? error.message : "";
+    if (hint) {
+      const detailMentionsPid = error.pid !== undefined && detail.includes(String(error.pid));
+      const pidTag = error.pid !== undefined && !detailMentionsPid ? ` (pid ${error.pid})` : "";
+      message = `${hint}${pidTag}${detail ? ` — ${detail}` : ""}`;
+    } else {
+      message = detail || error.code;
+    }
   } else if (error instanceof Error) {
     message = error.message;
   } else {
@@ -216,35 +230,79 @@ export function getEntryFull(sessionId: string, entryRef: string, signal?: Abort
   return request<SessionEntryFull>(path, { signal });
 }
 
-export async function createSession(cwd?: string): Promise<{ id: string }> {
-  const payload = await request<{ id?: unknown }>("/api/sessions/new", {
+export async function startCli(cwd: string): Promise<SessionSummary> {
+  const payload = await request<{ session?: unknown }>("/api/cli", { method: "POST", body: { cwd } });
+  if (!isRecord(payload) || !isRecord(payload.session) || typeof payload.session.id !== "string") {
+    throw new ApiError(500, "bad_response", "missing session in /api/cli response");
+  }
+  return payload.session as unknown as SessionSummary;
+}
+
+function parseLaunchResult(payload: unknown): LaunchSessionResult {
+  if (!isRecord(payload) || !isRecord(payload.session) || typeof payload.session.id !== "string") {
+    throw new ApiError(500, "bad_response", "missing session in launch response");
+  }
+  return { already: payload.already === true, session: payload.session as unknown as SessionSummary };
+}
+
+/** `GET /api/sessions/importable?q=&limit=` -> on-disk session metadata (never message content). */
+export async function listImportable(
+  options: { q?: string | null; limit?: number | null; signal?: AbortSignal } = {},
+): Promise<ImportableSession[]> {
+  const params = new URLSearchParams();
+  const q = typeof options.q === "string" ? options.q.trim() : "";
+  if (q.length > 0) params.set("q", q);
+  if (typeof options.limit === "number" && Number.isFinite(options.limit) && options.limit > 0) {
+    params.set("limit", String(Math.trunc(options.limit)));
+  }
+  const query = params.toString();
+  const payload = await request<{ sessions?: unknown }>(
+    `/api/sessions/importable${query ? `?${query}` : ""}`,
+    options.signal ? { signal: options.signal } : {},
+  );
+  if (!isRecord(payload) || !Array.isArray(payload.sessions)) return [];
+  const rows: ImportableSession[] = [];
+  for (const entry of payload.sessions) {
+    if (!isRecord(entry) || typeof entry.id !== "string" || entry.id.length === 0) continue;
+    const row: ImportableSession = {
+      id: entry.id,
+      sessionFile: typeof entry.sessionFile === "string" ? entry.sessionFile : "",
+      cwd: typeof entry.cwd === "string" ? entry.cwd : "",
+      title: typeof entry.title === "string" ? entry.title : "",
+      messageCount: typeof entry.messageCount === "number" && Number.isFinite(entry.messageCount) ? entry.messageCount : 0,
+      createdAt: typeof entry.createdAt === "string" ? entry.createdAt : "",
+      updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
+      size: typeof entry.size === "number" && Number.isFinite(entry.size) ? entry.size : 0,
+      live: entry.live === true,
+    };
+    if (typeof entry.pid === "number" && Number.isFinite(entry.pid)) row.pid = entry.pid;
+    if (isRecord(entry.foreign) && typeof entry.foreign.pid === "number" && Number.isFinite(entry.foreign.pid)) {
+      row.foreign = { pid: entry.foreign.pid };
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** `POST /api/sessions/import { id }` -> resume that session in a new tmux CLI window. */
+export async function importSession(id: string): Promise<LaunchSessionResult> {
+  const payload = await request<unknown>("/api/sessions/import", { method: "POST", body: { id } });
+  return parseLaunchResult(payload);
+}
+
+/** `POST /api/sessions/:id/close` -> ask the live terminal pi to quit (`ctx.shutdown()`). */
+export async function closeSession(id: string): Promise<{ closed: "live" }> {
+  await request<unknown>(`/api/sessions/${encodeURIComponent(id)}/close`, { method: "POST" });
+  return { closed: "live" };
+}
+
+/** `POST /api/sessions/:id/resume-into { target }` -> switch the live CLI `target` to session `id`. */
+export async function resumeInto(id: string, target: string): Promise<LaunchSessionResult> {
+  const payload = await request<unknown>(`/api/sessions/${encodeURIComponent(id)}/resume-into`, {
     method: "POST",
-    body: cwd ? { cwd } : {},
+    body: { target },
   });
-  const id = isRecord(payload) && typeof payload.id === "string" ? payload.id : "";
-  if (!id) throw new ApiError(500, "bad_response", "missing session id");
-  return { id };
-}
-
-export async function resumeSession(id: string): Promise<void> {
-  await request(`/api/sessions/${encodeURIComponent(id)}/resume`, { method: "POST" });
-}
-
-export async function stopSession(id: string): Promise<{ closed: "live" | "daemon" }> {
-  const payload = await request<{ closed?: unknown }>(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: "POST" });
-  const closed = isRecord(payload) && (payload.closed === "live" || payload.closed === "daemon") ? payload.closed : "daemon";
-  return { closed };
-}
-
-/**
- * Start the daemon's transparent auto-resume in the background for a history
- * session (single-flight, idempotent). Live/daemon sessions (including one live
- * in a terminal pi) answer 200 `{ ok:true, disposition:"live" }` and never
- * spawn. Best-effort: callers swallow errors.
- */
-export async function prewarmSession(id: string): Promise<{ disposition: "live" | "starting" }> {
-  const payload = await request<{ disposition?: unknown }>(`/api/sessions/${encodeURIComponent(id)}/prewarm`, { method: "POST" });
-  return { disposition: isRecord(payload) && payload.disposition === "live" ? "live" : "starting" };
+  return parseLaunchResult(payload);
 }
 
 // ---------------------------------------------------------------------------
@@ -315,7 +373,7 @@ export function setSessionThinking(sessionId: string, level: ThinkingLevel | str
 }
 
 
-/** `GET /api/sessions/:id/commands` -> the session's slash commands (history -> []). */
+/** `GET /api/sessions/:id/commands` -> the live session's slash commands (unknown/non-live → 404). */
 export async function getSessionCommands(sessionId: string): Promise<UiCommand[]> {
   const payload = await request<{ commands?: unknown }>(`/api/sessions/${encodeURIComponent(sessionId)}/commands`);
   if (!isRecord(payload) || !Array.isArray(payload.commands)) return [];

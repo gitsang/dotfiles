@@ -122,7 +122,7 @@ export interface SendCompletion {
 }
 
 /**
- * A send can take seconds (history sessions spawn/wake pi first), and the user
+ * A send can take seconds (pi prompt preflight, busy session), and the user
  * may switch sessions in the meantime. Only a send that succeeded *and* whose
  * session is still selected may clear the visible input and that session's
  * draft; once the user switched away, the current input box and every other

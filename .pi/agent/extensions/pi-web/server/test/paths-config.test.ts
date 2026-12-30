@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	checkCliCwd,
 	connectHostname,
+	isPathInside,
+	realPathOrResolved,
+	resolveCliCwdRoots,
 	displayUrl,
 	defaultWebDir,
 	isAllowedHostHeader,
@@ -295,4 +299,108 @@ test("service unit and plist builders", () => {
 	assert.equal(launchAgentPath("/Users/me"), "/Users/me/Library/LaunchAgents/com.pi-web.plist");
 	void mkdirSync;
 	void waitFor;
+});
+
+// ---------------------------------------------------------------------------
+// CLI launcher cwd policy (`PI_WEB_CLI_CWD_ROOTS` / checkCliCwd)
+// ---------------------------------------------------------------------------
+
+test("resolveCliCwdRoots: defaults to $HOME, honors PI_WEB_CLI_CWD_ROOTS and the `any` escape hatch", () => {
+	assert.deepEqual(resolveCliCwdRoots({ HOME: "/home/me" }), ["/home/me"]);
+	assert.deepEqual(resolveCliCwdRoots({ HOME: "/home/me", PI_WEB_CLI_CWD_ROOTS: "" }), ["/home/me"]);
+	assert.deepEqual(resolveCliCwdRoots({ HOME: "/home/me", PI_WEB_CLI_CWD_ROOTS: "   " }), ["/home/me"]);
+	// delimiter-separated absolute roots (relative entries are ignored)
+	assert.deepEqual(resolveCliCwdRoots({ HOME: "/home/me", PI_WEB_CLI_CWD_ROOTS: "/work:/srv/projects" }), ["/work", "/srv/projects"]);
+	assert.deepEqual(resolveCliCwdRoots({ HOME: "/home/me", PI_WEB_CLI_CWD_ROOTS: "relative:/work" }), ["/work"]);
+	// `any` lifts the restriction (alone or next to real roots)
+	assert.equal(resolveCliCwdRoots({ HOME: "/home/me", PI_WEB_CLI_CWD_ROOTS: "any" }), "any");
+	assert.equal(resolveCliCwdRoots({ HOME: "/home/me", PI_WEB_CLI_CWD_ROOTS: "/work:ANY" }), "any");
+	// nothing usable → home fallback (never "unrestricted")
+	assert.deepEqual(resolveCliCwdRoots({ HOME: "/home/me", PI_WEB_CLI_CWD_ROOTS: "relative/only" }), ["/home/me"]);
+});
+
+test("checkCliCwd: existing directory inside an allowed root, structured errors otherwise", () => {
+	const root = makeTempDir("pi-web-cwd-");
+	try {
+		const home = join(root, "home");
+		const inside = join(home, "proj");
+		const outside = join(root, "outside");
+		const file = join(home, "note.txt");
+		mkdirSync(inside, { recursive: true });
+		mkdirSync(outside, { recursive: true });
+		writeFileSync(file, "x");
+		const env = { HOME: home };
+
+		assert.deepEqual(checkCliCwd(inside, { env }), { ok: true, cwd: realpathSync(inside) });
+		// the root itself is allowed
+		assert.deepEqual(checkCliCwd(home, { env }), { ok: true, cwd: realpathSync(home) });
+
+		const bad = checkCliCwd("", { env });
+		assert.equal(bad.ok, false);
+		if (!bad.ok) assert.equal(bad.code, "invalid_cwd");
+		const relative = checkCliCwd("home/proj", { env });
+		assert.equal(relative.ok, false);
+		if (!relative.ok) assert.equal(relative.code, "invalid_cwd");
+		const missing = checkCliCwd(join(home, "nope"), { env });
+		assert.equal(missing.ok, false);
+		if (!missing.ok) assert.equal(missing.code, "invalid_cwd");
+		const notDir = checkCliCwd(file, { env });
+		assert.equal(notDir.ok, false);
+		if (!notDir.ok) assert.equal(notDir.code, "invalid_cwd");
+		const notString = checkCliCwd(undefined, { env });
+		assert.equal(notString.ok, false);
+		if (!notString.ok) assert.equal(notString.code, "invalid_cwd");
+
+		const denied = checkCliCwd(outside, { env });
+		assert.equal(denied.ok, false);
+		if (!denied.ok) {
+			assert.equal(denied.code, "cwd_not_allowed");
+			assert.match(denied.message, /outside the allowed roots/);
+		}
+
+		// configuring the roots opens the directory up
+		assert.deepEqual(checkCliCwd(outside, { env: { ...env, PI_WEB_CLI_CWD_ROOTS: root } }), {
+			ok: true,
+			cwd: realpathSync(outside),
+		});
+		// `any` opens everything that exists
+		assert.deepEqual(checkCliCwd(outside, { env: { ...env, PI_WEB_CLI_CWD_ROOTS: "any" } }), {
+			ok: true,
+			cwd: realpathSync(outside),
+		});
+		// `any` still refuses a directory that does not exist
+		const anyMissing = checkCliCwd(join(root, "gone"), { env: { ...env, PI_WEB_CLI_CWD_ROOTS: "any" } });
+		assert.equal(anyMissing.ok, false);
+		if (!anyMissing.ok) assert.equal(anyMissing.code, "invalid_cwd");
+
+		// a symlink pointing outside the root is judged by its realpath
+		const link = join(home, "escape");
+		symlinkSync(outside, link);
+		const escaped = checkCliCwd(link, { env });
+		assert.equal(escaped.ok, false);
+		if (!escaped.ok) assert.equal(escaped.code, "cwd_not_allowed");
+
+		// a directory name carrying CR/LF is refused here (400 invalid_cwd), not
+		// later by the tmux argv builder (500 launch_failed)
+		const newlineDir = join(home, "line1\nline2");
+		mkdirSync(newlineDir, { recursive: true });
+		const newline = checkCliCwd(newlineDir, { env });
+		assert.equal(newline.ok, false);
+		if (!newline.ok) assert.equal(newline.code, "invalid_cwd");
+		const cr = checkCliCwd(join(home, "a\rb"), { env });
+		assert.equal(cr.ok, false);
+		if (!cr.ok) assert.equal(cr.code, "invalid_cwd");
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("isPathInside compares resolved boundaries, not string prefixes", () => {
+	assert.equal(isPathInside("/home/me", "/home/me"), true);
+	assert.equal(isPathInside("/home/me", "/home/me/proj"), true);
+	assert.equal(isPathInside("/home/me", "/home/me-other/proj"), false);
+	assert.equal(isPathInside("/", "/anything"), true);
+	assert.equal(isPathInside("/home/me/", "/home/me/proj"), true);
+	assert.equal(isPathInside("/home/me/proj", "/home/me"), false);
+	assert.equal(realPathOrResolved("/definitely/not/./here/x/../y"), "/definitely/not/here/y");
 });

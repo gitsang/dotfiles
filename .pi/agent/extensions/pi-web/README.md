@@ -15,9 +15,13 @@ The binding contract is [`PROTOCOL.md`](./PROTOCOL.md) (v1).
   tool start/update/end, and state changes.
 - Executes daemon commands against the pi session: `prompt`, `abort`,
   `set_model`, `set_thinking`, `compact`, `get_snapshot`, `get_models`,
-  `get_commands`, `set_session_name`, `new_session`, `reload`, `quit`, `ping`.
+  `get_commands`, `set_session_name`, `new_session`, `reload`, `quit`,
+  `switch_session`, `ping`.
 - On `session_shutdown`: records a handoff for session replacement
   (`new|resume|fork|reload`), closes the socket and clears the footer status.
+- When the daemon launched this pi (tmux CLI launcher), `hello` echoes the
+  `PI_WEB_LAUNCH_TOKEN` env value so the daemon can correlate the connection with
+  the launch it is waiting for.
 - **Does not wrap or bridge `ctx.ui`** (no dialogs, no surface mirroring).
   Other extensions' TUI dialogs/widgets/statusline stay terminal-only.
 - Never writes session files, never creates the socket directory, and never
@@ -41,7 +45,10 @@ The binding contract is [`PROTOCOL.md`](./PROTOCOL.md) (v1).
 Daemon, web UI, plugin host: see [`server/README.md`](./server/README.md),
 [`web/README.md`](./web/README.md), [`WEB_PROTOCOL.md`](./WEB_PROTOCOL.md) and
 [`PIWEB_PLUGIN_SPEC.md`](./PIWEB_PLUGIN_SPEC.md) (plugin manifest/facets, slots
-and shared React; `pi-panel.sidebar` in `../pi-panel/pi-web/` is the first plugin).
+and shared React; `pi-panel.sidebar` in `../pi-panel/pi-web/` is the first plugin,
+`pi-panel.kanban` its `main`-slot main view).
+Browser lifecycle flowcharts (boot → snapshot → SSE events → resume → polling →
+plugin main view → mobile viewport): [`docs/FLOW.md`](./docs/FLOW.md).
 
 ## Configuration
 
@@ -76,9 +83,10 @@ only connects.
 
 | variable | effect |
 |---|---|
-| `PI_WEB_SOCKET` | highest-priority socket path override |
+| `PI_WEB_SOCKET` | highest-priority socket path override (the daemon's tmux CLI launcher always exports it, so a launched pi connects to that daemon) |
+| `PI_WEB_LAUNCH_TOKEN` | set by the daemon's tmux CLI launcher; echoed in `hello.launchToken` (never set by hand) |
 | `PI_CODING_AGENT_DIR` | relocates the agent dir used for `pi-web.json` |
-| `PI_WEB_DISABLE` | `1` forces the extension disabled (used by the daemon for RPC-owned pi children) |
+| `PI_WEB_DISABLE` | `1` forces the extension disabled |
 | `XDG_RUNTIME_DIR` | used for the default socket path when absolute |
 
 ## Footer status
@@ -104,11 +112,15 @@ model, thinking level, context usage, title and session file.
   `unsupported_proto` stop.
 - `/pi-web logs [n]` — last `n` ring-log lines (default 50, capped at 200).
 - Hidden internal commands (dispatched by the daemon's `new_session` / `reload` /
-  `quit` commands through `pi.sendUserMessage("/pi-web-internal-…", { expandPromptTemplates: true })`):
+  `quit` / `switch_session` commands through
+  `pi.sendUserMessage("/pi-web-internal-…", { expandPromptTemplates: true })`):
   - `/pi-web-internal-new` → `await ctx.newSession()`
   - `/pi-web-internal-reload` → `await ctx.reload()`
-  - `/pi-web-internal-quit` → `ctx.shutdown()` (used by `POST /api/sessions/:id/stop`
-    to close a session that is live in a terminal pi)
+  - `/pi-web-internal-quit` → `ctx.shutdown()` (used by `POST /api/sessions/:id/close`)
+  - `/pi-web-internal-switch-session <file>` → `await ctx.switchSession(file)` (used by
+    `POST /api/sessions/:id/resume-into`; the file is checked to exist first and the
+    command handler's outcome is reported back so `switch_session` can answer with a
+    structured error, e.g. `not_found`, `cancelled`, `switch_failed`)
 
 ## Command semantics
 
@@ -117,7 +129,11 @@ model, thinking level, context usage, title and session file.
   the result is `ok:false, error:"session_mismatch"`. Unknown command types →
   `"unknown_command"`.
 - `prompt`, `new_session`, `reload`, `quit`, `compact` ack immediately with
-  `{ disposition: "dispatched_unconfirmed" }`. `compact` starts
+  `{ disposition: "dispatched_unconfirmed" }`. `switch_session` acks
+  `{ disposition: "switching" }` and the switch itself arrives as
+  `hello.handoff` from the replacement session; a refused/failed switch answers
+  `ok:false` with `error` (`invalid_request`, `not_found`, `cancelled`,
+  `switch_failed`) and `data: { message }`. `compact` starts
   `ctx.compact(...)` and does not wait for completion. `session_before_compact`
   emits a `state` with `state:"busy"` and `compaction:{reason}`;
   `session_compact` / `session_compact_failed` clear it and emit a `snapshot`
@@ -131,7 +147,7 @@ model, thinking level, context usage, title and session file.
   to 8 KiB (`{ truncated: true, preview }`).
 - Error codes beyond those in PROTOCOL.md: `invalid_request`, `invalid_level`,
   `send_failed`, `set_model_failed`, `set_thinking_failed`, `set_name_failed`,
-  `compact_failed`, `internal_error`.
+  `compact_failed`, `cancelled`, `switch_failed`, `unsupported`, `internal_error`.
 
 ### Daemon implementer checklist
 
@@ -152,7 +168,9 @@ model, thinking level, context usage, title and session file.
 - `ctx.ui` is not bridged: extension dialogs, notices, widgets, footers/headers,
   window titles and editor text stay terminal-only.
 - No tool-approval policy for remote-origin turns.
-- No `/tree`, `/fork`, session deletion from the extension protocol.
+- No `/tree`, `/fork`, or session deletion from the extension protocol (switching to
+  another session file is supported through `switch_session`, which calls
+  `ctx.switchSession(file)`).
 - No remote TCP/WS/TLS transport (daemon handles auth/exposure).
 - No writing/importing session files.
 - Only one daemon connection per extension instance; one session id per live

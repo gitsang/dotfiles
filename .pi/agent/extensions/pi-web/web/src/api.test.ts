@@ -1,7 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { ApiError, getEntryFull, openSessionStream, prewarmSession, promptDisposition, resumeSession, sendCommand, stopSession } from "./api.ts";
+import {
+  ApiError,
+  closeSession,
+  describeError,
+  getEntryFull,
+  getSessionCommands,
+  importSession,
+  listImportable,
+  openSessionStream,
+  promptDisposition,
+  resumeInto,
+  sendCommand,
+  startCli,
+} from "./api.ts";
 
 /** Minimal EventSource stand-in: records URLs and lets the test dispatch frames. */
 class FakeEventSource {
@@ -130,32 +143,218 @@ test("promptDisposition: `pending` (slow preflight / slow resume) is distinguish
   assert.equal(promptDisposition(undefined), null);
 });
 
-test("stopSession / prewarmSession: close target and live prewarm are surfaced", async () => {
+function summary(id: string) {
+  return {
+    id,
+    sessionFile: `/tmp/${id}.jsonl`,
+    cwd: "/repo",
+    title: id,
+    project: "repo",
+    createdAt: "2024-12-03T14:00:00.000Z",
+    updatedAt: "2024-12-03T14:01:00.000Z",
+    messageCount: 2,
+    source: "live",
+    live: true,
+    state: "idle",
+    owner: "cli",
+    model: null,
+    thinkingLevel: null,
+    contextUsage: null,
+  };
+}
+
+test("closeSession: POST /api/sessions/:id/close asks the live terminal pi to quit", async () => {
   const previous = (globalThis as { fetch?: unknown }).fetch;
-  const calls: string[] = [];
-  let nextBody: unknown = { ok: true, closed: "live" };
-  (globalThis as { fetch?: unknown }).fetch = async (url: string) => {
-    calls.push(String(url));
-    return new Response(JSON.stringify(nextBody), { status: 200 });
+  const calls: Array<{ url: string; method: string }> = [];
+  (globalThis as { fetch?: unknown }).fetch = async (url: string, init?: RequestInit) => {
+    calls.push({ url: String(url), method: String(init?.method ?? "GET") });
+    return new Response(JSON.stringify({ ok: true, closed: "live" }), { status: 200 });
   };
   try {
-    // live session: the daemon asked the terminal pi to quit
-    assert.deepEqual(await stopSession("sess/1"), { closed: "live" });
-    assert.equal(calls.at(-1), "/api/sessions/sess%2F1/stop");
-    // daemon-owned session: the rpc child was stopped
-    nextBody = { ok: true, closed: "daemon" };
-    assert.deepEqual(await stopSession("sess-2"), { closed: "daemon" });
-    // prewarm on a session already live (here: in a terminal pi) spawns nothing
-    nextBody = { ok: true, disposition: "live" };
-    assert.deepEqual(await prewarmSession("sess-3"), { disposition: "live" });
-    nextBody = { ok: true, disposition: "starting", starting: true };
-    assert.deepEqual(await prewarmSession("sess-4"), { disposition: "starting" });
+    assert.deepEqual(await closeSession("sess/1"), { closed: "live" });
+    assert.deepEqual(calls, [{ url: "/api/sessions/sess%2F1/close", method: "POST" }]);
   } finally {
     (globalThis as { fetch?: unknown }).fetch = previous;
   }
 });
 
-test("sendCommand: live_elsewhere reports the terminal pi pid", async () => {
+test("startCli: POST /api/cli { cwd } returns the live session and surfaces launch errors", async () => {
+  const previous = (globalThis as { fetch?: unknown }).fetch;
+  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  let nextStatus = 200;
+  let nextBody: unknown = { ok: true, session: summary("sess-new") };
+  (globalThis as { fetch?: unknown }).fetch = async (url: string, init?: RequestInit) => {
+    calls.push({ url: String(url), method: String(init?.method ?? "GET"), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    return new Response(JSON.stringify(nextBody), { status: nextStatus });
+  };
+  try {
+    const session = await startCli("/repo");
+    assert.equal(session.id, "sess-new");
+    assert.equal(session.source, "live");
+    assert.deepEqual(calls[0], { url: "/api/cli", method: "POST", body: { cwd: "/repo" } });
+
+    nextStatus = 503;
+    nextBody = { ok: false, error: "tmux_unavailable", message: "spawnSync tmux ENOENT" };
+    await assert.rejects(
+      () => startCli("/repo"),
+      (error: unknown) => error instanceof ApiError && error.status === 503 && error.code === "tmux_unavailable",
+    );
+    assert.match(describeError(new ApiError(503, "tmux_unavailable")), /tmux is required \(session pi-web\)/);
+
+    nextStatus = 403;
+    nextBody = { ok: false, error: "cwd_not_allowed", message: "cwd is outside the allowed roots (/home/me): /etc" };
+    await assert.rejects(
+      () => startCli("/etc"),
+      (error: unknown) => error instanceof ApiError && error.status === 403 && error.code === "cwd_not_allowed",
+    );
+    const cwdHint = describeError(new ApiError(403, "cwd_not_allowed", "/home/me"));
+    assert.match(cwdHint, /allowed roots/i);
+
+    nextStatus = 504;
+    nextBody = { ok: false, error: "launch_timeout" };
+    await assert.rejects(
+      () => startCli("/repo"),
+      (error: unknown) => error instanceof ApiError && error.status === 504 && error.code === "launch_timeout",
+    );
+    assert.match(describeError(new ApiError(504, "launch_timeout")), /did not connect in time/i);
+
+    nextStatus = 500;
+    nextBody = { ok: false, error: "window_died" };
+    await assert.rejects(
+      () => startCli("/repo"),
+      (error: unknown) => error instanceof ApiError && error.status === 500 && error.code === "window_died",
+    );
+    assert.match(describeError(new ApiError(500, "window_died")), /exited before it connected/i);
+    assert.match(describeError(new ApiError(500, "switch_failed")), /switch/i);
+    assert.match(describeError(new ApiError(500, "quit_failed")), /close the terminal pi/i);
+  } finally {
+    (globalThis as { fetch?: unknown }).fetch = previous;
+  }
+});
+
+test("listImportable: GET /api/sessions/importable?q=&limit= parses metadata rows", async () => {
+  const previous = (globalThis as { fetch?: unknown }).fetch;
+  const calls: string[] = [];
+  let nextBody: unknown = {
+    ok: true,
+    sessions: [
+      {
+        id: "sess-1",
+        sessionFile: "/sessions/a.jsonl",
+        cwd: "/repo",
+        title: "A",
+        messageCount: 4,
+        createdAt: "2024-12-03T14:00:00.000Z",
+        updatedAt: "2024-12-03T14:01:00.000Z",
+        size: 2048,
+        live: false,
+      },
+      {
+        id: "sess-2",
+        sessionFile: "/sessions/b.jsonl",
+        cwd: "/repo",
+        title: "B",
+        messageCount: 1,
+        createdAt: "2024-12-03T14:00:00.000Z",
+        updatedAt: "2024-12-03T14:02:00.000Z",
+        size: 100,
+        live: true,
+        pid: 77,
+      },
+      {
+        id: "sess-3",
+        sessionFile: "/sessions/c.jsonl",
+        cwd: "/other",
+        title: "C",
+        messageCount: 0,
+        createdAt: "2024-12-03T14:00:00.000Z",
+        updatedAt: "2024-12-03T14:03:00.000Z",
+        size: 10,
+        live: false,
+        foreign: { pid: 88 },
+      },
+      { bogus: true },
+    ],
+  };
+  (globalThis as { fetch?: unknown }).fetch = async (url: string) => {
+    calls.push(String(url));
+    return new Response(JSON.stringify(nextBody), { status: 200 });
+  };
+  try {
+    const rows = await listImportable({ q: "  repo ", limit: 200 });
+    assert.equal(calls[0], "/api/sessions/importable?q=repo&limit=200");
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0].live, false);
+    assert.equal(rows[1].pid, 77);
+    assert.deepEqual(rows[2].foreign, { pid: 88 });
+
+    // no q/limit → plain path; non-array payloads read as []
+    await listImportable({});
+    assert.equal(calls[1], "/api/sessions/importable");
+    nextBody = { ok: true };
+    assert.deepEqual(await listImportable(), []);
+  } finally {
+    (globalThis as { fetch?: unknown }).fetch = previous;
+  }
+});
+
+test("importSession / resumeInto: POST bodies, already flag and already_live pid", async () => {
+  const previous = (globalThis as { fetch?: unknown }).fetch;
+  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  let nextStatus = 200;
+  let nextBody: unknown = { ok: true, already: false, session: summary("sess-1") };
+  (globalThis as { fetch?: unknown }).fetch = async (url: string, init?: RequestInit) => {
+    calls.push({ url: String(url), method: String(init?.method ?? "GET"), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    return new Response(JSON.stringify(nextBody), { status: nextStatus });
+  };
+  try {
+    const imported = await importSession("sess/1");
+    assert.equal(imported.already, false);
+    assert.equal(imported.session.id, "sess-1");
+    assert.deepEqual(calls[0], { url: "/api/sessions/import", method: "POST", body: { id: "sess/1" } });
+
+    nextBody = { ok: true, already: true, session: summary("sess-1") };
+    assert.equal((await importSession("sess-1")).already, true);
+
+    nextStatus = 200;
+    nextBody = { ok: true, already: false, session: summary("sess-2") };
+    const switched = await resumeInto("sess/2", "sess-live");
+    assert.equal(switched.session.id, "sess-2");
+    assert.deepEqual(calls[2], { url: "/api/sessions/sess%2F2/resume-into", method: "POST", body: { target: "sess-live" } });
+
+    // 409 already_live carries the other terminal pi pid
+    nextStatus = 409;
+    nextBody = { ok: false, error: "already_live", pid: 4242, message: "session sess-3 is already live in pi pid 4242" };
+    await assert.rejects(
+      () => importSession("sess-3"),
+      (error: unknown) =>
+        error instanceof ApiError && error.status === 409 && error.code === "already_live" && error.pid === 4242,
+    );
+    const described = describeError(new ApiError(409, "already_live", "session sess-3 is already live in pi pid 4242", 4242));
+    assert.match(described, /already running in a terminal pi process/i);
+    assert.match(described, /4242/);
+    // pid-only errors still surface the pid
+    assert.match(describeError(new ApiError(409, "already_live", undefined, 99)), /\(pid 99\)/);
+  } finally {
+    (globalThis as { fetch?: unknown }).fetch = previous;
+  }
+});
+
+test("getSessionCommands: non-live session 404 is an ApiError", async () => {
+  const previous = (globalThis as { fetch?: unknown }).fetch;
+  (globalThis as { fetch?: unknown }).fetch = async () =>
+    new Response(JSON.stringify({ ok: false, error: "not_found" }), { status: 404 });
+  try {
+    await assert.rejects(
+      () => getSessionCommands("sess-gone"),
+      (error: unknown) => error instanceof ApiError && error.status === 404 && error.code === "not_found",
+    );
+  } finally {
+    (globalThis as { fetch?: unknown }).fetch = previous;
+  }
+});
+
+test("sendCommand: a command error body carrying pid/message is surfaced on the ApiError", async () => {
   const previous = (globalThis as { fetch?: unknown }).fetch;
   (globalThis as { fetch?: unknown }).fetch = async () =>
     new Response(JSON.stringify({ ok: false, error: "live_elsewhere", pid: 4242, message: "live in pi process 4242" }), {
@@ -175,28 +374,3 @@ test("sendCommand: live_elsewhere reports the terminal pi pid", async () => {
   }
 });
 
-test("resumeSession: a 409 already_live payload carries the terminal pi pid", async () => {
-  const previous = (globalThis as { fetch?: unknown }).fetch;
-  const calls: string[] = [];
-  (globalThis as { fetch?: unknown }).fetch = async (url: string) => {
-    calls.push(String(url));
-    return new Response(
-      JSON.stringify({ ok: false, error: "already_live", pid: 4242, message: "live in pi process 4242" }),
-      { status: 409 },
-    );
-  };
-  try {
-    await assert.rejects(
-      () => resumeSession("sess/1"),
-      (error: unknown) =>
-        error instanceof ApiError &&
-        error.status === 409 &&
-        error.code === "already_live" &&
-        error.pid === 4242 &&
-        error.message === "live in pi process 4242",
-    );
-    assert.equal(calls[0], "/api/sessions/sess%2F1/resume");
-  } finally {
-    (globalThis as { fetch?: unknown }).fetch = previous;
-  }
-});

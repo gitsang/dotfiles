@@ -3,7 +3,7 @@
  * registered into a host-declared slot, sorted by `order` then `id`, each
  * wrapped in its own React error boundary so one broken plugin component cannot
  * break the page. `only` narrows the slot to one contribution id (the
- * right-hand dock panel renders a single panel at a time).
+ * right-hand dock panel and the main view each render one at a time).
  */
 import { Component, useSyncExternalStore } from "react";
 import type { ComponentType, ErrorInfo, ReactNode } from "react";
@@ -17,30 +17,39 @@ export interface PluginSlotPropsHost {
   host: HostSlotProps;
   /**
    * Render only the contribution whose id matches (used by the right-hand dock
-   * panel, which shows one panel at a time). Omitted = render every
-   * contribution in the slot.
+   * panel and the main view, which each show one contribution at a time).
+   * Omitted = render every contribution in the slot.
    */
   only?: string;
 }
 
-/** True once any plugin has registered a contribution into `slot`. */
-export function useSlotHasContributions(name: string): boolean {
-  const contributions = useSyncExternalStore(
+/**
+ * Live snapshot of the contributions currently registered in `slot` (re-renders
+ * when they change; empty array while none are registered).
+ */
+export function useSlotSnapshot(name: string): readonly SlotContribution[] {
+  return useSyncExternalStore(
     subscribe,
     () => getSnapshot(name),
     () => getSnapshot(name),
   );
-  return contributions.length > 0;
+}
+
+/** True once any plugin has registered a contribution into `slot`. */
+export function useSlotHasContributions(name: string): boolean {
+  return useSlotSnapshot(name).length > 0;
 }
 
 /**
  * The contribution `only` (or the first contribution when `only` is omitted)
- * currently registered in `slot`, or `undefined`. Uses the same subscriptions
- * as `<PluginSlot>` so the host can render panel chrome only for a live
- * contribution.
+ * currently registered in `slot`, or `undefined`. `only === null` means "no
+ * contribution at all" (nothing is open), so `useSlotContribution(slot, id)`
+ * can be called with a nullable id without falling back to the slot's first
+ * contribution. Uses the same subscriptions as `<PluginSlot>` so the host can
+ * render chrome only for a live contribution.
  */
-export function useSlotContribution(name: string, only?: string): SlotContribution | undefined {
-  const read = () => selectContributions(getSnapshot(name), only)[0];
+export function useSlotContribution(name: string, only?: string | null): SlotContribution | undefined {
+  const read = () => (only === null ? undefined : selectContributions(getSnapshot(name), only)[0]);
   return useSyncExternalStore(subscribe, read, read);
 }
 

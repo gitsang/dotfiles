@@ -19,6 +19,7 @@ export const DEFAULT_RECONNECT_BASE_MS = 500;
 export const DEFAULT_RECONNECT_MAX_MS = 5000;
 
 export const SOCKET_ENV_VAR = "PI_WEB_SOCKET";
+export const LAUNCH_TOKEN_ENV_VAR = "PI_WEB_LAUNCH_TOKEN";
 export const XDG_RUNTIME_DIR_ENV_VAR = "XDG_RUNTIME_DIR";
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -104,6 +105,8 @@ export interface HelloMessage {
 	client: { name: string; version: string };
 	session: SessionDescriptor;
 	handoff?: HandoffPayload;
+	/** Echo of `PI_WEB_LAUNCH_TOKEN` when the daemon launched this pi (correlates the launch). */
+	launchToken?: string;
 }
 
 export interface SnapshotMessage {
@@ -260,11 +263,20 @@ export interface ReloadCommand {
 	sessionId?: string;
 }
 
-/** Ask the terminal pi to quit (`ctx.shutdown()`); used by `POST /api/sessions/:id/stop`. */
+/** Ask the terminal pi to quit (`ctx.shutdown()`); used by `POST /api/sessions/:id/close`. */
 export interface QuitCommand {
 	type: "quit";
 	id: string;
 	sessionId?: string;
+}
+
+/** Switch the terminal pi to another session file (`ctx.switchSession(file)`). */
+export interface SwitchSessionCommand {
+	type: "switch_session";
+	id: string;
+	sessionId?: string;
+	/** Absolute path of the session file to switch to. */
+	file: string;
 }
 
 export interface GetModelsCommand {
@@ -305,12 +317,14 @@ export type DaemonCommand =
 	| NewSessionCommand
 	| ReloadCommand
 	| QuitCommand
+	| SwitchSessionCommand
 	| PingCommand;
 
 /** Hidden internal commands dispatched through `pi.sendUserMessage(..., { expandPromptTemplates: true })`. */
 export const NEW_SESSION_INTERNAL_COMMAND = "pi-web-internal-new";
 export const RELOAD_INTERNAL_COMMAND = "pi-web-internal-reload";
 export const QUIT_INTERNAL_COMMAND = "pi-web-internal-quit";
+export const SWITCH_SESSION_INTERNAL_COMMAND = "pi-web-internal-switch-session";
 
 // ---------------------------------------------------------------------------
 // Runtime guards

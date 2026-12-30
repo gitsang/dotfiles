@@ -12,13 +12,15 @@
  */
 
 import { createReadStream, statSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
+import { gzip, gzipSync } from "node:zlib";
 import { formatError, type LoggerLike } from "./log.ts";
 import type { AuthManager } from "./auth.ts";
 import { isAllowedHostHeader, isAllowedOrigin, resolveAgentDir } from "./paths.ts";
 import { loadKeybindingsFile } from "./config.ts";
+import { isCompressibleContentType, shouldGzip } from "./compress.ts";
 import { RegistryError, parseSince, type SessionRegistry } from "./sessions.ts";
 import type { PluginManager, PluginRequest, PluginStreamClient } from "./plugins.ts";
 import {
@@ -98,13 +100,32 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 		return;
 	}
 	const payload = `${JSON.stringify(body)}\n`;
+	const raw = Buffer.from(payload, "utf8");
+	const contentType = "application/json; charset=utf-8";
+	// Snapshots / entries pages reach ~1 MiB of JSON; gzip them when the client
+	// negotiates it (never for SSE — `beginSse` writes its own headers).
+	const compress = shouldGzip({ acceptEncoding: requestAcceptEncoding(res), contentType, size: raw.length });
+	const encoded = compress ? gzipSync(raw) : raw;
 	res.writeHead(status, {
-		"Content-Type": "application/json; charset=utf-8",
-		"Content-Length": Buffer.byteLength(payload),
+		"Content-Type": contentType,
+		"Content-Length": encoded.length,
 		"Cache-Control": "no-store",
 		"X-Content-Type-Options": "nosniff",
+		// Both branches (gzip and identity) carry `Vary`, so a shared cache never
+		// serves an identity body to a client that negotiated gzip (or vice versa).
+		Vary: "Accept-Encoding",
+		...(compress ? { "Content-Encoding": "gzip" } : {}),
 	});
-	res.end(payload);
+	res.end(encoded);
+}
+
+/** `Accept-Encoding` of the request behind `res` (`ServerResponse.req` since Node 15). */
+function requestAcceptEncoding(res: ServerResponse): string | string[] | undefined {
+	try {
+		return res.req?.headers?.["accept-encoding"];
+	} catch {
+		return undefined;
+	}
 }
 
 function sendText(res: ServerResponse, status: number, text: string, contentType = "text/plain; charset=utf-8"): void {
@@ -409,7 +430,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 					ok: false,
 					error: mapped.code,
 					...(mapped.message ? { message: mapped.message } : {}),
-					...(mapped.pid !== undefined ? { pid: mapped.pid } : {}),
+					...(mapped.data ? mapped.data : {}),
 				});
 			} else {
 				try {
@@ -516,6 +537,17 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 				}
 			});
 
+		// POST /api/cli → start a new pi CLI/TUI window in `cwd` (tmux session `pi-web`).
+		if (segments[0] === "cli") {
+			if (segments.length !== 1) throw new HttpError(404, "not_found");
+			if (method !== "POST") throw new HttpError(405, "method_not_allowed");
+			const body = await readJsonBody(req);
+			if (typeof body.cwd !== "string") throw new HttpError(400, "invalid_request", "cwd must be a string");
+			const session = await options.registry.startCli({ cwd: body.cwd });
+			sendJson(res, 200, { ok: true, session });
+			return;
+		}
+
 		// /api/sessions ...
 		if (segments[0] === "sessions") {
 			if (segments.length === 1) {
@@ -524,18 +556,28 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 				sendJson(res, 200, { sessions });
 				return;
 			}
-			if (segments.length === 2 && segments[1] === "new") {
-				if (method !== "POST") throw new HttpError(405, "method_not_allowed");
-				const body = await readJsonBody(req);
-				if (body.cwd !== undefined && (typeof body.cwd !== "string" || body.cwd.trim().length === 0)) {
-					throw new HttpError(400, "invalid_request", "cwd must be a non-empty string");
-				}
-				const cwd = typeof body.cwd === "string" ? body.cwd : null;
-				const created = await options.registry.newSession(cwd);
-				sendJson(res, 201, { ok: true, id: created.id });
+			const id = segments[1];
+			// `GET /api/sessions/importable` — on-disk session metadata for the import dialog.
+			if (segments.length === 2 && id === "importable") {
+				if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "method_not_allowed");
+				const sessions = await options.registry.listImportable({
+					q: url.searchParams.get("q"),
+					limit: url.searchParams.get("limit"),
+				});
+				sendJson(res, 200, { ok: true, sessions });
 				return;
 			}
-			const id = segments[1];
+			// `POST /api/sessions/import { id }` — resume an on-disk session in a new CLI window.
+			if (segments.length === 2 && id === "import") {
+				if (method !== "POST") throw new HttpError(405, "method_not_allowed");
+				const body = await readJsonBody(req);
+				if (typeof body.id !== "string" || body.id.trim().length === 0) {
+					throw new HttpError(400, "invalid_request", "id must be a non-empty string");
+				}
+				const result = await options.registry.importSession({ id: body.id });
+				sendJson(res, 200, { ok: true, already: result.already, session: result.session });
+				return;
+			}
 			if (segments.length === 2) {
 				if (method !== "GET") throw new HttpError(405, "method_not_allowed");
 				const detail = await options.registry.getSession(id, { tail: url.searchParams.get("tail") });
@@ -545,30 +587,20 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 			}
 			if (segments.length === 3) {
 				const action = segments[2];
-				if (action === "resume") {
+				if (action === "close") {
 					if (method !== "POST") throw new HttpError(405, "method_not_allowed");
-					await readJsonBody(req);
-					const resumed = await options.registry.resumeSession(id);
-					sendJson(res, 200, { ok: true, id: resumed.id });
+					const result = await options.registry.closeSession(id);
+					sendJson(res, 200, { ok: true, closed: result.closed });
 					return;
 				}
-				if (action === "prewarm") {
+				if (action === "resume-into") {
 					if (method !== "POST") throw new HttpError(405, "method_not_allowed");
-					await readJsonBody(req);
-					const state = await options.registry.prewarm(id);
-					if (!state) throw new HttpError(404, "not_found");
-					if (state === "starting") {
-						sendJson(res, 202, { ok: true, disposition: "starting", starting: true });
-						return;
+					const body = await readJsonBody(req);
+					if (typeof body.target !== "string" || body.target.trim().length === 0) {
+						throw new HttpError(400, "invalid_request", "target must be a non-empty string");
 					}
-					sendJson(res, 200, { ok: true, disposition: "live" });
-					return;
-				}
-				if (action === "stop") {
-					if (method !== "POST") throw new HttpError(405, "method_not_allowed");
-					await readJsonBody(req);
-					const stopped = await options.registry.stopSession(id);
-					sendJson(res, 200, { ok: true, closed: stopped.closed });
+					const result = await options.registry.resumeInto({ id, target: body.target });
+					sendJson(res, 200, { ok: true, already: result.already, session: result.session });
 					return;
 				}
 				if (action === "command") {
@@ -866,9 +898,41 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 		cacheControl: string,
 	): Promise<void> {
 		const contentType = MIME_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream";
+		// Static + plugin assets: gzip when negotiated and the file is worth it
+		// (the prebuilt bundle is ~438 KB raw / ~137 KB gzipped).
+		const compress = shouldGzip({
+			acceptEncoding: req.headers["accept-encoding"],
+			contentType,
+			size,
+		});
+		// `Vary: Accept-Encoding` belongs on the identity branch too (a compressible
+		// type was negotiated, even when the outcome was "no gzip"): a shared cache
+		// must not hand the uncompressed body to a gzip-capable client.
+		const vary: Record<string, string> = isCompressibleContentType(contentType) ? { Vary: "Accept-Encoding" } : {};
+		if (compress) {
+			try {
+				const raw = await readFile(file);
+				const body = await new Promise<Buffer>((resolvePromise, rejectPromise) => {
+					gzip(raw, (error, result) => (error ? rejectPromise(error) : resolvePromise(result)));
+				});
+				res.writeHead(200, {
+					"Content-Type": contentType,
+					"Content-Length": body.length,
+					"Content-Encoding": "gzip",
+					...vary,
+					"Cache-Control": cacheControl,
+					"X-Content-Type-Options": "nosniff",
+				});
+				res.end(method === "HEAD" ? undefined : body);
+				return;
+			} catch {
+				// Fall through to the uncompressed stream below.
+			}
+		}
 		res.writeHead(200, {
 			"Content-Type": contentType,
 			"Content-Length": size,
+			...vary,
 			"Cache-Control": cacheControl,
 			"X-Content-Type-Options": "nosniff",
 		});
@@ -956,37 +1020,41 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 	};
 }
 
-function mapError(error: unknown): { status: number; code: string; message?: string; pid?: number } {
+function mapError(error: unknown): { status: number; code: string; message?: string; data?: Record<string, unknown> } {
 	if (error instanceof HttpError) {
 		return { status: error.status, code: error.code, ...(error.message && error.message !== error.code ? { message: error.message } : {}) };
 	}
 	if (error instanceof RegistryError) {
-		// `already_live` carries the pid of the pi process holding the session:
-		// both in `message` ("live in pi process <pid>") and as `pid`, matching the
-		// `/command` `live_elsewhere` payload.
-		const pid = error.pid !== undefined ? { pid: error.pid } : {};
+		const message = error.message && error.message !== error.code ? error.message : undefined;
+		const data = Object.keys(error.data).length > 0 ? error.data : undefined;
 		switch (error.code) {
 			case "not_found":
 			case "entry_not_found":
-				return { status: 404, code: error.code };
+				return { status: 404, code: error.code, ...(message ? { message } : {}) };
 			case "entry_too_large":
 				return { status: 413, code: error.code, message: error.message };
 			case "not_live":
-			case "already_live":
-			case "not_daemon_owned":
 			case "cursor_stale":
+			case "already_live":
 				return {
 					status: 409,
 					code: error.code,
-					...(error.message && error.message !== error.code ? { message: error.message } : {}),
-					...pid,
+					...(message ? { message } : {}),
+					...(data ? { data } : {}),
 				};
-			case "quit_failed":
-				return { status: 500, code: error.code, message: error.message };
 			case "invalid_cwd":
-				return { status: 400, code: "invalid_cwd", message: error.message };
-			case "spawn_failed":
-				return { status: 500, code: "spawn_failed", message: error.message };
+				return { status: 400, code: error.code, ...(message ? { message } : {}) };
+			case "cwd_not_allowed":
+				return { status: 403, code: error.code, ...(message ? { message } : {}) };
+			case "tmux_unavailable":
+				return { status: 503, code: error.code, ...(message ? { message } : {}) };
+			case "launch_timeout":
+				return { status: 504, code: error.code, ...(message ? { message } : {}) };
+			case "quit_failed":
+			case "launch_failed":
+			case "window_died":
+			case "switch_failed":
+				return { status: 500, code: error.code, message: error.message };
 			default:
 				return { status: 500, code: error.code };
 		}

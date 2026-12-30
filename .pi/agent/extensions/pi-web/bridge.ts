@@ -17,6 +17,7 @@ import {
 	NEW_SESSION_INTERNAL_COMMAND,
 	QUIT_INTERNAL_COMMAND,
 	RELOAD_INTERNAL_COMMAND,
+	SWITCH_SESSION_INTERNAL_COMMAND,
 	type CommandInfo,
 	type CompactionInfo,
 	type ContextUsageInfo,
@@ -46,6 +47,15 @@ export const MAX_TOOL_UPDATE_PREVIEW_CHARS = 8 * 1024;
 
 export type SetModelOutcome = "ok" | "not_found" | "no_auth" | "error";
 
+/** Result of asking the terminal pi to switch to another session file. */
+export interface SwitchSessionOutcome {
+	ok: boolean;
+	/** Error code (`invalid_request`, `not_found`, `cancelled`, `switch_failed`, ...). */
+	error?: string;
+	/** Human-readable detail (e.g. the exception `ctx.switchSession` threw). */
+	message?: string;
+}
+
 export interface SessionMeta {
 	sessionFile: string | null;
 	title: string | null;
@@ -73,6 +83,8 @@ export interface BridgeHost {
 	readonly host: string;
 	readonly pid: number;
 	readonly mode: string;
+	/** Echo of `PI_WEB_LAUNCH_TOKEN` when the daemon launched this pi (else null/absent). */
+	readonly launchToken?: string | null;
 	getMeta(): SessionMeta;
 	getBranch(): unknown[];
 	getLeafId(): string | null;
@@ -88,7 +100,15 @@ export interface BridgeHost {
 	listCommands(): CommandInfo[];
 	/** Starts compaction asynchronously (`ctx.compact`); false when it cannot start. */
 	compact(customInstructions?: string): boolean;
+	/**
+	 * Switches the terminal pi to another session file through the hidden
+	 * `/pi-web-internal-switch-session` command (`ctx.switchSession(file)` in a
+	 * command context) and resolves with that handler's outcome. Optional so a
+	 * minimal host can omit it — the bridge then only dispatches the command.
+	 */
+	switchSession?(file: string): Promise<SwitchSessionOutcome>;
 }
+
 
 export interface BridgeTransport {
 	send(message: unknown): boolean;
@@ -469,6 +489,10 @@ export class SessionBridge {
 				this.dispatchInternalCommand(id, command, generation, QUIT_INTERNAL_COMMAND);
 				return;
 			}
+			case "switch_session": {
+				await this.handleSwitchSession(raw, id, command, generation);
+				return;
+			}
 			default: {
 				this.reply(generation, id, command, { ok: false, error: "unknown_command" });
 				return;
@@ -588,14 +612,56 @@ export class SessionBridge {
 		this.reply(generation, id, command, { ok: true, data: { disposition: "dispatched_unconfirmed" } });
 	}
 
+	private async handleSwitchSession(
+		raw: Record<string, unknown>,
+		id: string,
+		command: string,
+		generation: number,
+	): Promise<void> {
+		if (typeof raw.file !== "string" || raw.file.trim().length === 0) {
+			this.reply(generation, id, command, { ok: false, error: "invalid_request" });
+			return;
+		}
+		const file = raw.file.trim();
+		if (file.length === 0 || /[\0\r\n]/.test(file)) {
+			this.reply(generation, id, command, { ok: false, error: "invalid_request" });
+			return;
+		}
+		const switchSession = this.host.switchSession;
+		if (!switchSession) {
+			// Host without the outcome hook: dispatch the internal command only.
+			this.dispatchInternalCommand(id, command, generation, SWITCH_SESSION_INTERNAL_COMMAND, file);
+			return;
+		}
+		let outcome: SwitchSessionOutcome;
+		try {
+			outcome = await switchSession.call(this.host, file);
+		} catch (error) {
+			this.logger?.warn?.("switch session failed", formatError(error));
+			outcome = { ok: false, error: "switch_failed", message: formatError(error) };
+		}
+		if (!this.isCurrent(generation)) return;
+		if (outcome.ok) {
+			this.reply(generation, id, command, { ok: true, data: { disposition: "switching" } });
+			return;
+		}
+		this.reply(generation, id, command, {
+			ok: false,
+			error: outcome.error && outcome.error.length > 0 ? outcome.error : "switch_failed",
+			...(outcome.message ? { data: { message: outcome.message } } : {}),
+		});
+	}
+
 	private dispatchInternalCommand(
 		id: string,
 		command: string,
 		generation: number,
 		internalCommand: string,
+		args?: string,
 	): void {
+		const text = args && args.length > 0 ? `/${internalCommand} ${args}` : `/${internalCommand}`;
 		try {
-			this.host.sendUserMessage(`/${internalCommand}`, { expandPromptTemplates: true });
+			this.host.sendUserMessage(text, { expandPromptTemplates: true });
 		} catch (error) {
 			this.logger?.warn?.(`${command} dispatch failed`, formatError(error));
 			this.reply(generation, id, command, { ok: false, error: "send_failed" });
@@ -635,6 +701,8 @@ export class SessionBridge {
 		if (this.handoff) {
 			message.handoff = { previousSessionId: this.handoff.previousSessionId, reason: this.handoff.reason };
 		}
+		const launchToken = typeof this.host.launchToken === "string" ? this.host.launchToken.trim() : "";
+		if (launchToken.length > 0) message.launchToken = launchToken;
 		const sent = this.send(message);
 		if (sent && this.handoff) this.handoff = undefined;
 	}
@@ -680,7 +748,7 @@ export class SessionBridge {
 		if (!this.active) return;
 		const message: ResultMessage = { type: "result", id, command, ok: outcome.ok };
 		if (!outcome.ok) message.error = outcome.error ?? "error";
-		else if (outcome.data !== undefined) message.data = outcome.data;
+		if (outcome.data !== undefined) message.data = outcome.data;
 		this.send(message);
 	}
 

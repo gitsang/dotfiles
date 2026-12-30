@@ -9,7 +9,13 @@
  * that slot changes, as required by `useSyncExternalStore`.
  */
 
-export const DECLARED_SLOTS = ["sidebar.actions", "sidebar.left", "sidebar.right", "composer.status"] as const;
+/**
+ * Host-declared slots. `main` is the main view: a contribution rendered
+ * **instead of the session window** (header + chat + composer) while its id is
+ * the active main view (`host.view`). The sidebar.* slots and `composer.status`
+ * dock around the session window and never replace it.
+ */
+export const DECLARED_SLOTS = ["main", "sidebar.actions", "sidebar.left", "sidebar.right", "composer.status"] as const;
 export type DeclaredSlot = (typeof DECLARED_SLOTS)[number];
 
 export const DEFAULT_SLOT_ORDER = 100;
@@ -130,8 +136,9 @@ export function getSnapshot(slot: string): readonly SlotContribution[] {
 
 /**
  * Contributions `<PluginSlot>` renders for a slot: every one of them, or only
- * the contribution whose id matches `only` (the right-hand panel renders one
- * panel at a time). Pure so it can be unit tested without React.
+ * the contribution whose id matches `only` (the right-hand panel and the main
+ * view each render one contribution at a time). Pure so it can be unit tested
+ * without React.
  */
 export function selectContributions(
   snapshot: readonly SlotContribution[],
