@@ -2262,6 +2262,56 @@ body.layout-resizing {
   background: var(--bg-hover-overlay);
 }
 
+/* Pending queue strip: steer/follow-up messages pi has queued but not delivered
+   yet (extension-side mirror, WEB_PROTOCOL.md "Pending queue"). */
+.composer-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 108px;
+  overflow-y: auto;
+}
+
+.composer-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.composer-queue-tag {
+  flex: 0 0 auto;
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.composer-queue-tag.tag-steer {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.composer-queue-tag.tag-follow-up {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+
+.composer-queue-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .composer-images {
   display: flex;
   flex-wrap: wrap;

@@ -238,7 +238,11 @@ daemon is bound to.
   overflows. Below 900px it shrinks to 8px ticks, below 560px it is hidden.
 - **Truncated entry text (方案 A)**: the daemon caps one entry's text at 32 KiB
   and marks the entry (`truncated: true`, `originalBytes`, `keptBytes`,
-  `entryRef`). `src/entries.ts` carries that marker onto the item it renders as —
+  `entryRef`). The same cap applies to a **live `message_end`** frame: the marker
+  sits on the event next to `message`, `applyMessageEndEvent` passes it into
+  `messageToItems(message, entryTruncation(event))`, so a live capped card shows
+  the hint immediately (no need to wait for the next snapshot). `src/entries.ts`
+  carries that marker onto the item it renders as —
   the tool card (`ToolItem.truncated`, capped `toolResult`) and the shell / custom
   card (`CustomItem.truncated`, capped `bashExecution.output`); a capped entry
   renders a collapsed hint —
@@ -280,8 +284,12 @@ daemon is bound to.
   (seeded from `snapshot.streaming` if present); `message_end` replaces the
   streaming draft (matching/newer assistant timestamp) and reconciles with
   entries by message id (role + timestamp + content hash), attaches
-  `toolResult`s to tool cards and appends new live messages; `tool_start` /
-  `tool_update` / `tool_end` drive the in-flight tool card; `state` updates
+  `toolResult`s to tool cards and appends new live messages, and carries the
+  server's truncation marker (`truncated`/`originalBytes`/`keptBytes`/
+  `entryRef`) onto the tool / custom card; `tool_start` /
+  `tool_update` / `tool_end` drive the in-flight tool card; `queue` replaces
+  `ConversationState.queue` (the whole pending queue, rendered as the composer's
+  queue strip: `steer 1`, `steer 2`, `follow-up 1`, …); `state` updates
   header fields, `compaction` (`manual` → “Compacting context…”, otherwise
   “Auto-compacting…”) and clears streaming on idle. While compacting, the chat
   shows a spinner status row and the header badge reads `compacting`; the
@@ -325,6 +333,12 @@ daemon is bound to.
   text and the bound chord). Selectors are enabled only for a live session.
   Optional image attachments (paperclip, up to 4 images ≤5MB each,
   base64 + mimeType in `images`).
+  **Pending queue strip**: while pi has messages queued (`conv.queue`, the
+  extension-side mirror of pi's steer/follow-up queue — see
+  `../WEB_PROTOCOL.md` “Pending queue”), a strip between the attachments and the
+  input lists them (`steer 1`, `steer 2`, `follow-up 1`, …, single line ellipsis,
+  full text in the title) and disappears as soon as the queue drains. It is
+  display only: there is no cancel action (the daemon has no `clear_queue`).
   Command errors surface as toasts. While the request is in flight the send
   button is disabled (`aria-label`/`title` read `Sending…`) and the textarea is
   `readOnly` (so the soft keyboard stays open on a phone; `readOnly`, not
@@ -753,6 +767,7 @@ facets. The browser loads only the web facet.
 | raw `entries` (docs/session-format.md, message-types.md) → render model | `src/entries.ts` |
 | snapshot + events → conversation state reducer | `src/stream.ts` |
 | truncation marker → full entry text on demand (cache + single flight) | `src/entries.ts` (`entryTruncation`), `src/api.ts` (`getEntryFull`), `src/fulloutput.ts`, `ToolCard.tsx`, `MessageItems.tsx` (`CustomMessage`) |
+| pending queue mirror (`snapshot.queue` / `queue` event) → composer strip | `src/queue.ts` (`normalizeQueue`, `queueRows`), `src/stream.ts` (`conversationFromSnapshot`, `applyQueueEvent`), `src/components/Composer.tsx` |
 | tokens/cost/time/args/cwd/bytes formatting | `src/format.ts` |
 
 Event flow in the reducer: `conversationFromSnapshot(snapshot)` builds initial
@@ -803,7 +818,8 @@ web/
     styles.css             dark + light theme tokens (CSS variables, `:root[data-theme=…]`),
                            command menu, responsive
     entries.test.ts        node:test — entry parsing, tool pairing, dedupe, usage, titles, truncation marker
-    stream.test.ts         node:test — deltas, message_end, tools, seq filter, state, reconcileSnapshot
+    stream.test.ts         node:test — deltas, message_end, tools, seq filter, state, queue, reconcileSnapshot
+    queue.test.ts          node:test — pending-queue normalization + composer strip rows
     api.test.ts            node:test — stream URL params (`since`/`tail`) + SSE frame wiring, `getEntryFull`,
                            `/api/cli` · `/sessions/importable` · `/import` · `/resume-into` · `/close` wiring,
                            error hints (`tmux_unavailable`, `cwd_not_allowed`, `launch_timeout`, `already_live`+pid…)
@@ -885,7 +901,7 @@ Dependencies: `react`, `react-dom` (UI), `marked` (Markdown), `dompurify`
 npm test                                    # node --test src/*.test.ts
 node --test src/*.test.ts
 # or one file at a time, e.g.
-node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts src/settings.test.ts
+node --test src/entries.test.ts src/stream.test.ts src/queue.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts src/settings.test.ts
 npm run typecheck
 npm run build
 ```
@@ -893,7 +909,9 @@ npm run build
 The `*.test.ts` files import only pure `.ts` modules (no JSX, no React,
 no DOM) and run directly under Node 26's native TypeScript type stripping and
 under `tsc --noEmit` (`allowImportingTsExtensions`, `erasableSyntaxOnly`).
-Coverage includes deltas, `message_end` reconciliation, `reconcileSnapshot`,
+Coverage includes deltas, `message_end` reconciliation (including the live
+truncation marker), `reconcileSnapshot`, the pending-queue mirror
+(`snapshot.queue` + `queue` events + composer rows),
 tool lifecycle, seq filtering, state + compaction updates, the conversation
 cache LRU, `stripAnsi`, slash-command
 matching/completion, the truncation marker + on-demand full output
@@ -1013,13 +1031,21 @@ What the client does on a phone / weak link:
   statusline: the pi-statusline plugin renders the footer as the
   `composer.status` slot from its own published snapshot (see
   `../../pi-statusline/pi-web/README.md`), falling back to the composer hint.
-- **No `queue_update` / pending-queue indicator**: pi emits a `queue_update`
-  event (`steering` / `followUp` texts) on its JSON/RPC event stream, but it is
-  **not** part of the extension event union (`ExtensionEvent`) an extension can
-  subscribe to, and the only related API is the boolean
-  `ctx.hasPendingMessages()` at event time. Forwarding it would need either a
-  new extension hook upstream or a poll-into-`state` hack, so the web shows the
-  local optimistic echo ("sending…") until pi reports the message back instead.
+- **The pending queue is a mirror, not `queue_update`**: pi 1.12.0 does not
+  expose its queue to extensions — `queue_update` is an `AgentSession` session
+  event (JSON/RPC only, **not** in the extension event union) and
+  `ExtensionContext` has only the boolean `hasPendingMessages()`. The pi-web
+  extension therefore mirrors the queue itself (enqueue on `input` carrying a
+  `streamingBehavior`, dequeue on the delivered user `message_start`, negative
+  sync from `hasPendingMessages()` after a 2s grace window, reset on
+  `session_start`) and emits `{ steering, followUp }` in pi's own `queue_update`
+  shape as a `queue` wire event plus `snapshot.queue` (see
+  `../WEB_PROTOCOL.md` “Pending queue”) — rendered as the composer's queue
+  strip. It is display only and approximate: counts are inferred (pi never tells
+  an extension *what* or *how many* are queued), a template/skill text that
+  expands differently is cleared only by the `hasPendingMessages()` correction,
+  input typed during compaction shows up once pi actually accepts it, and with
+  no pi event at all a stale row can linger until the next event.
 - **Theme**: Auto / Dark / Light picked in **Settings → Appearance**
   (`pi-web.theme`, default Auto follows `prefers-color-scheme` live), applied as
   `data-theme` + `color-scheme` on `<html>` with an inline first-paint bootstrap
@@ -1047,12 +1073,13 @@ What the client does on a phone / weak link:
 - **Full output**: the full entry is loaded only on click and rendered in
   one `<pre>` (no virtual scrolling of a multi-MB output), cached per tab for
   up to 16 entries. A capped `bashExecution` card shows the same hint above its
-  kept prefix and loads its full text through the same path, and a live
-  `message_end` frame is **not** text-capped: measured on 21k local assistant
-  messages the payload is 1.6 KB median / 8.7 KB p90 / 43 KB p99 / 1 MB max, and
-  capping it would need an `entryRef` for the synthetic live entry plus a
-  merge with the already-streamed delta text (the next snapshot/page carries the
-  capped entry, whose marker survives the merge). Non-streaming JSON and static
+  kept prefix and loads its full text through the same path. Live
+  `message_end` frames are capped by the same server rule (方案 A: only
+  `toolResult`/`bashExecution` text, never assistant text), so a huge tool
+  result arrives on the stream as ≤ ~32 KiB plus the marker; assistant text is
+  still sent in full because the client accumulated it from `message_delta`
+  (measured on 21k local assistant messages: 1.6 KB median / 8.7 KB p90 /
+  43 KB p99 / 1 MB max). Non-streaming JSON and static
   assets are gzip-compressed instead (`server/src/compress.ts`), which is where
   the MiB-sized payloads live.
 - **Session `title`** in the snapshot is used as-is; `deriveTitle(entries,

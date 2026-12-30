@@ -28,6 +28,8 @@ import {
 	type MessageEndMessage,
 	type ModelRef,
 	type PromptImage,
+	type QueueMessage,
+	type QueueState,
 	type ResultMessage,
 	type SendUserMessageOptions,
 	type SessionDescriptor,
@@ -148,6 +150,18 @@ export function boundToolPartial(
 	return { truncated: true, preview: serialized.slice(0, maxChars) } satisfies BoundToolPartial;
 }
 
+/** Deep equality of two pending-queue mirrors (used to dedupe `setQueue`). */
+function sameQueue(a: QueueState, b: QueueState): boolean {
+	if (a.steering.length !== b.steering.length || a.followUp.length !== b.followUp.length) return false;
+	for (let index = 0; index < a.steering.length; index += 1) {
+		if (a.steering[index] !== b.steering[index]) return false;
+	}
+	for (let index = 0; index < a.followUp.length; index += 1) {
+		if (a.followUp[index] !== b.followUp[index]) return false;
+	}
+	return true;
+}
+
 export class SessionBridge {
 	readonly sessionId: string;
 	private readonly host: BridgeHost;
@@ -159,6 +173,8 @@ export class SessionBridge {
 	private active = true;
 	private generation = 0;
 	private readonly toolStarts = new Map<string, number>();
+	/** Pending-queue mirror last sent to the daemon (see `setQueue`). */
+	private queue: QueueState = { steering: [], followUp: [] };
 
 	constructor(options: SessionBridgeOptions) {
 		this.host = options.host;
@@ -199,6 +215,7 @@ export class SessionBridge {
 		this.active = false;
 		this.generation += 1;
 		this.toolStarts.clear();
+		this.queue = { steering: [], followUp: [] };
 	}
 
 	// -----------------------------------------------------------------------
@@ -235,6 +252,7 @@ export class SessionBridge {
 				contextUsage: meta.contextUsage,
 				title: meta.title,
 				sessionFile: meta.sessionFile,
+				queue: { steering: [...this.queue.steering], followUp: [...this.queue.followUp] },
 			};
 			this.send(message);
 		} catch (error) {
@@ -279,6 +297,27 @@ export class SessionBridge {
 	emitMessageEnd(message: unknown): void {
 		if (!this.active) return;
 		const frame: MessageEndMessage = { type: "message_end", sessionId: this.sessionId, message };
+		this.send(frame);
+	}
+
+	/**
+	 * Publishes the pending steer/follow-up mirror (whole queue). Sent only when
+	 * the value actually changed, so repeated syncs are free and idempotent.
+	 */
+	setQueue(steering: string[], followUp: string[]): void {
+		if (!this.active) return;
+		const next: QueueState = {
+			steering: (Array.isArray(steering) ? steering : []).filter((item): item is string => typeof item === "string"),
+			followUp: (Array.isArray(followUp) ? followUp : []).filter((item): item is string => typeof item === "string"),
+		};
+		if (sameQueue(this.queue, next)) return;
+		this.queue = next;
+		const frame: QueueMessage = {
+			type: "queue",
+			sessionId: this.sessionId,
+			steering: [...next.steering],
+			followUp: [...next.followUp],
+		};
 		this.send(frame);
 	}
 

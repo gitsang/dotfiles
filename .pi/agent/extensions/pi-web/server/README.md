@@ -225,11 +225,37 @@ Snapshots carry only the newest `tail` (default 10) entries of the active branch
   `details`, and `bashExecution` `output`. Ids, timestamps, tool names/arguments and every other
   structural field stay untouched, and entries below the cap are returned unchanged (no extra
   fields). Only the response is capped: the registry keeps the full entry for every live session.
+  **Live `message_end` frames get the same cut**: the record keeps the full entry (that is what
+  `/entries` and `/full` read), the SSE frame carries the capped `message` plus `truncated`,
+  `originalBytes`, `keptBytes`, `entryRef` as sibling fields (absent when nothing was capped).
+  The synthetic entry `w<n>` has an id, so its `entryRef` equals the one the following
+  snapshot/page uses for the same entry. A capped live frame is ≤ ~32 KiB of text, which also
+  keeps huge tool results out of the resume ring.
 - **Full entry on demand**: `GET /api/sessions/:id/entries/:entryRef/full` returns
   `{sessionId, entryRef, entry, entryBytes}` with the untruncated entry (live sessions only,
   read-only, no byte budget). Unknown ref → `404 entry_not_found`; an entry above
-  `MAX_ENTRY_FULL_BYTES = 16 MiB` → `413 entry_too_large`. Live `message_end` SSE frames are
-  forwarded as-is; the next snapshot/page carries the capped, marked entry.
+  `MAX_ENTRY_FULL_BYTES = 16 MiB` → `413 entry_too_large`. The registry keeps a bounded fallback
+  (32 entries / 8 MiB) of those capped live entries whose full size fits `MAX_ENTRY_FULL_BYTES`
+  (a bigger entry could not be served by `/full` anyway), so `/full` still resolves when a
+  structural snapshot replaced `record.entries` before the browser expanded the entry.
+
+### Pending queue mirror (`queue`, `snapshot.queue`)
+
+While a turn runs, pi queues `steer` / `followUp` messages. pi 1.12.0 does not expose its
+queue to extensions (`queue_update` is an `AgentSession` session event, not an extension event;
+`ctx.hasPendingMessages()` is a boolean), so the extension mirrors it and the daemon forwards
+that mirror in pi's own `{ steering, followUp }` shape:
+
+- `queue` live event: `{ type: "queue", sessionId, steering: string[], followUp: string[] }` —
+  the WHOLE queue; validated (`sanitizeQueue`: string items only, max 20 items, 512 chars each),
+  cached in `record.queue`, assigned `seq` and broadcast like any other live event. A payload
+  with neither list is ignored (no `seq` bump).
+- `snapshot.queue`: every server-built snapshot carries the current mirror
+  (`{ steering: [], followUp: [] }` when idle). An extension snapshot replaces it
+  (`snapshot.queue ?? empty`), so an older extension that sends no queue degrades to empty —
+  never a phantom queue.
+- Disconnect drops the record (and the queue with it); reconnect rebuilds it from the `hello`
+  snapshot. The mirror is display only: there is no `clear_queue` command.
 
 ### SSE wire shape (session stream)
 
@@ -286,7 +312,11 @@ Notes for the frontend:
 - `message_end` also appends a synthetic entry (`id: "w<n>"`, `parentId` =
   current leaf) to the cached snapshot so new/reconnecting clients see the
   latest messages before the next extension snapshot; the next authoritative
-  `snapshot` replaces it.
+  `snapshot` replaces it (the bounded full-entry fallback still serves `/full`
+  for a capped entry's `entryRef`).
+- `queue` events update the pending-queue mirror (`snapshot.queue`), and the
+  `q`-whitelist (`KNOWN_EVENT_TYPES`) accepts `queue` alongside `state`,
+  `message_delta`, `message_end` and `tool_*`.
 - On disconnect the live record is dropped (the stream stays open so a pi that reloads
   reconnects with the same session id; the resume ring is dropped so the next bootstrap is a
   snapshot).

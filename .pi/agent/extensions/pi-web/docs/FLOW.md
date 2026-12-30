@@ -103,11 +103,12 @@ flowchart TD
     B -->|onerror| I["setConn reconnecting;<br/>EventSource auto-retries the same URL"]
     G --> J{"event.type"}
     J -->|message_delta| K["applyDelta: append to streaming.segments<br/>by contentIndex, kind text/thinking"]
-    J -->|message_end| L["applyMessageEndEvent: messageToItems,<br/>pending echo replaced in place / upsert,<br/>assistant → clear streaming"]
+    J -->|message_end| L["applyMessageEndEvent: messageToItems(message, entryTruncation(event)),<br/>pending echo replaced in place / upsert,<br/>capped text → ToolItem/CustomItem.truncated,<br/>assistant → clear streaming"]
     J -->|tool_start| M["applyToolStart: ToolItem running,<br/>inserted before pending echoes"]
     J -->|tool_update| N["applyToolUpdate: partial truncated to 4000 chars"]
     J -->|tool_end| O["applyToolEnd: status ok/error + durationMs"]
     J -->|state| P["applyStateEvent: state, compaction, model, thinkingLevel,<br/>contextUsage, title, sessionFile; idle clears streaming"]
+    J -->|queue| R["applyQueueEvent: queue = normalizeQueue(event)<br/>(WHOLE queue) → Composer queue strip"]
     J -->|any unknown type| Q["ignored, seq advances"]
 ```
 
@@ -235,6 +236,56 @@ which calls `GET /api/sessions/:id/entries/:entryRef/full`
 Snapshots and entries pages share the same 1 MiB budget
 (`DEFAULT_ENTRY_RESPONSE_MAX_BYTES`), dropping from the **old** end and keeping
 `entriesBefore`/`entriesTruncated` so the client can page further back.
+
+A **live `message_end`** goes through the same cut: the daemon keeps the full
+entry in its record (that is what `/entries` and `/full` read) and forwards the
+capped message, with `truncated`/`originalBytes`/`keptBytes`/`entryRef` as
+sibling fields of `message` on the event. Untruncated frames carry no marker
+fields at all; assistant text is never cut. The synthetic live entry `w<N>` has
+an id, so its `entryRef` is IDENTICAL to the one the following snapshot/page
+uses for the same entry, and `applyMessageEndEvent` passes the marker into
+`messageToItems` — the live card expands through `/full` without waiting for a
+snapshot. A capped live frame is ≤ ~32 KiB, so huge tool results no longer fill
+the resume ring (`STREAM_RESUME_MAX_BYTES`). The daemon also keeps a bounded
+(32 entries / 8 MiB) copy of every capped live entry, so `/full` still resolves
+if a structural snapshot replaces the live entries before the user expands it.
+
+---
+
+## 6b. Pending queue (steer / follow-up mirror)
+
+```mermaid
+sequenceDiagram
+    participant U as User (terminal or web)
+    participant P as pi (AgentSession)
+    participant E as pi-web extension
+    participant D as daemon
+    participant W as Browser
+
+    U->>P: prompt while a turn is running
+    P->>E: input { text, images?, streamingBehavior: steer | followUp }
+    E->>E: pendingQueue.push (idle sends have no streamingBehavior → not queued)
+    E-->>P: { action: 'continue' } (input is never modified)
+    E->>D: queue { steering, followUp } (whole queue, changed only)
+    D->>W: SSE event { seq, event: queue }
+    W->>W: applyQueueEvent → Composer queue strip (steer 1, follow-up 1, ...)
+    P->>E: message_start { role: user } (the queued message is delivered)
+    E->>E: removeDelivered(text) — steering first, then follow-up
+    E->>D: queue { steering, followUp } (drained entry gone)
+    P->>E: message_update / message_end / tool_* / turn_start / turn_end / agent_end …
+    E->>E: sync: mirror non-empty AND ≥ QUEUE_GRACE_MS since newest enqueue
+    alt ctx.hasPendingMessages() === false
+        E->>E: clear() — covers Esc / clearQueue, abort, expanded template text
+        E->>D: queue { steering: [], followUp: [] }
+    end
+```
+
+Reconnect: the `hello` snapshot carries `queue`, so a browser that reloads (or
+a daemon that restarts) rebuilds the strip from the snapshot; replay of a
+missed `queue` frame comes from the resume ring, and a structural snapshot
+refresh overwrites the mirror with the extension's current value. pi 1.12.0
+exposes no extension-level `queue_update`, so the queue is a display-only
+mirror (WEB_PROTOCOL.md "Pending queue", PROTOCOL.md "Pending queue").
 
 ---
 
@@ -503,8 +554,10 @@ Rules (`web/src/App.tsx`, `web/src/settings.ts`,
 | `DEFAULT_SNAPSHOT_TAIL_ENTRIES` / `MAX_` | 10 / 80 | `server/src/wire.ts` | `snapshot` tail window |
 | `DEFAULT_ENTRY_PAGE_SIZE` / `MAX_` | 80 / 200 | `server/src/wire.ts` | `entries` page size |
 | `DEFAULT_ENTRY_RESPONSE_MAX_BYTES` | 1 MiB | `server/src/wire.ts` | snapshot/page byte budget |
-| `MAX_ENTRY_TEXT_BYTES` | 32 KiB | `server/src/wire.ts` | 方案 A per-entry text cap |
+| `MAX_ENTRY_TEXT_BYTES` | 32 KiB | `server/src/wire.ts` | 方案 A per-entry text cap (snapshots, pages and live `message_end`) |
 | `MAX_ENTRY_FULL_BYTES` | 16 MiB | `server/src/wire.ts` | `/entries/:ref/full` cap |
+| `MAX_QUEUE_ITEMS` / `MAX_QUEUE_ITEM_CHARS` | 20 / 512 | `server/src/wire.ts` (extension: `MAX_QUEUE_ITEM_CHARS`) | pending-queue mirror bounds |
+| `QUEUE_GRACE_MS` | 2000 | `queue.ts` | grace window before `hasPendingMessages()` may clear the queue mirror |
 | `STREAM_RESUME_MAX_EVENTS` / `_BYTES` | 200 / 4 MiB | `server/src/wire.ts` | resume ring bounds |
 | `GZIP_MIN_BYTES` / `GZIP_MAX_BYTES` | 1 KiB / 8 MiB | `server/src/compress.ts` | gzip window for JSON + static assets |
 

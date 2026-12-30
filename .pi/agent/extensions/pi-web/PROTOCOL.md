@@ -112,13 +112,17 @@ unmatched. Unknown `launchToken` values are ignored (the hello registers normall
   "thinkingLevel": "high",
   "contextUsage": { "tokens": 0, "window": 0, "percent": 0 },
   "title": "name or null",
-  "sessionFile": "/abs/path or null"
+  "sessionFile": "/abs/path or null",
+  "queue": { "steering": ["steer text"], "followUp": ["follow-up text"] }
 }
 ```
 
 - `entries` is the raw active branch from `ctx.sessionManager.getBranch()`.
 - Sent right after `hello`, and again after `session_tree` / compaction
   (`session_compact`, `session_compact_failed`) with the matching `reason`.
+- `queue` (optional) is the pending steer/follow-up mirror at snapshot time — the WHOLE queue,
+  oldest first (see *Pending queue* below). An extension that does not mirror the queue omits the
+  field; the daemon then treats the queue as empty.
 - `compaction` is non-null while a compaction is in progress (state is `busy`);
   `session_before_compact` sets it, `session_compact`/`session_compact_failed`
   clear it. Manual compaction ends `idle`; auto-compaction inside an agent run
@@ -137,7 +141,39 @@ All events carry `sessionId`.
 | `tool_update` | `toolCallId`, `toolName`, `partial: unknown` | `tool_execution_update` (bounded to 8 KiB) |
 | `tool_end` | `toolCallId`, `toolName`, `isError: boolean`, `durationMs?: number` | `tool_execution_end` |
 | `state` | `state`, `compaction`, `model`, `thinkingLevel`, `contextUsage`, `title`, `sessionFile` | agent/model/thinking/title/compaction changes and initial sync |
+| `queue` | `steering: string[]`, `followUp: string[]` | pending queue changed (WHOLE queue, oldest first) |
 | `result` | `id`, `command`, `ok: boolean`, `error?: string`, `data?: unknown` | reply to every daemon command |
+
+### Pending queue
+
+pi 1.12.0 does **not** expose its queue to extensions: `queue_update` is an `AgentSession`
+session event (`{ steering, followUp }`, forwarded in RPC mode) and is not in the extension event
+union; `ExtensionContext` only offers `hasPendingMessages(): boolean`. The extension therefore
+mirrors the queue itself and emits `queue` in the same `{ steering, followUp }` shape:
+
+- **enqueue** — `pi.on("input")`: recorded only when `event.streamingBehavior` is `steer` or
+  `followUp` (an idle send goes straight through and is never queued). Image-only input shows as
+  `[N images]`. The handler always returns `{ action: "continue" }`; it never transforms or
+  swallows input.
+- **dequeue** — `pi.on("message_start")` of a `user` message removes the earliest matching entry
+  (steering first, then follow-up, matched by text — pi's own order).
+- **negative correction** — every other handler (`message_update`, `message_end`, `tool_*`,
+  `message_start`, `turn_start`, `turn_end`, `agent_start`, `agent_end`, `agent_settled`,
+  `session_compact`) calls a cheap `sync`: when the mirror is non-empty, at least
+  `QUEUE_GRACE_MS = 2000 ms` has passed since the newest enqueue, and
+  `ctx.hasPendingMessages()` is `false`, the mirror is cleared. This covers `clearQueue()` (Esc /
+  dequeue emits no extension event), an aborted turn, expanded template text that no longer
+  matches, and input swallowed by another extension. Old hosts without the probe fail open
+  (nothing is cleared).
+- **publish** — `bridge.setQueue(steering, followUp)` sends a `queue` frame only when the value
+  changed, and `snapshot` always carries the current mirror; a reconnected daemon therefore gets
+  the queue from the `hello` snapshot. `stop()` drops the mirror.
+- Each item is cut to `MAX_QUEUE_ITEM_CHARS = 512` characters; the wire is display-only.
+
+Limits (by construction, not bugs to fix in the daemon): the probe is a boolean, so item counts
+are inferred; template/skill expansion makes dequeue matching miss and only the probe clears it;
+interactive pi buffers input during compaction before it reaches a prompt; no source tag; with no
+pi event at all a stale entry can survive until the next event.
 
 ## Commands (daemon → extension)
 

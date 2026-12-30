@@ -349,12 +349,18 @@ function processMessage(
   }
 }
 
-/** Convert a single live `message_end` message into render items. */
-export function messageToItems(message: unknown): ConversationItem[] {
+/**
+ * Convert a single live `message_end` message into render items.
+ *
+ * `truncation` is the server's cap marker of that frame (方案 A applies to live
+ * `message_end` frames exactly like to snapshot/page entries, so a huge
+ * `toolResult`/`bashExecution` text arrives capped and marked).
+ */
+export function messageToItems(message: unknown, truncation?: ToolTruncation): ConversationItem[] {
   if (!isRecord(message)) return [];
   const items: ConversationItem[] = [];
   const toolIndex = new Map<string, number>();
-  processMessage(items, toolIndex, message);
+  processMessage(items, toolIndex, message, truncation);
   return items;
 }
 
@@ -467,9 +473,10 @@ export function mergeConversationItem(existing: ConversationItem, incoming: Conv
     };
   }
   if (existing.kind === "custom" && incoming.kind === "custom") {
-    // A live `message_end` carries the UNtruncated text and no marker, while the
-    // snapshot/page entry it replaces was capped: keep the marker (and with it the
-    // “load full output” path) unless the incoming item is the capped one.
+    // Live `message_end` frames carry the same marker as snapshot entries (both are
+    // capped by the same server rule), so a capped live item simply replaces the
+    // capped snapshot item. Keep the old marker when an incoming item lacks one
+    // (e.g. a cached/older frame): the “load full output” path must not vanish.
     return {
       ...existing,
       ...incoming,

@@ -73,6 +73,15 @@ export const MAX_HTTP_BODY_BYTES = 64 * 1024 * 1024;
 /** Bound for `tool_update.partial` (same rule as the extension bridge). */
 export const MAX_TOOL_UPDATE_PREVIEW_CHARS = 8 * 1024;
 
+/**
+ * Pending-queue mirror (steer/follow-up messages pi has queued but not delivered
+ * yet). The extension cannot subscribe to pi's own `queue_update` (session event
+ * only, not exposed to extensions), so it mirrors the queue and emits it in the
+ * same `{steering, followUp}` shape; display-only, hence bounded.
+ */
+export const MAX_QUEUE_ITEMS = 20;
+export const MAX_QUEUE_ITEM_CHARS = 512;
+
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export const COMPACTION_REASONS = ["manual", "threshold", "overflow"] as const;
 export type CompactionReason = (typeof COMPACTION_REASONS)[number];
@@ -125,6 +134,12 @@ export interface SessionSummary {
 	error?: string | null;
 }
 
+/** Pending messages queued in pi, newest last (same shape as pi's `queue_update`). */
+export interface SessionQueue {
+	steering: string[];
+	followUp: string[];
+}
+
 export interface StreamingDraft {
 	messageTs: number | null;
 	text: string;
@@ -167,6 +182,8 @@ export interface SessionSnapshot {
 	entryCount?: number;
 	/** Authoritative usage totals over the FULL active branch. */
 	usage?: UsageSummary | null;
+	/** Pending steer/follow-up messages (extension-side mirror, display only). */
+	queue?: SessionQueue;
 	streaming: StreamingDraft | null;
 	models: ModelRef[];
 }
@@ -322,6 +339,36 @@ export function sanitizeCommands(value: unknown): CommandInfo[] {
 		out.push(command);
 	}
 	return out;
+}
+
+/** An empty pending queue (the value used when a snapshot carries none). */
+export function emptyQueue(): SessionQueue {
+	return { steering: [], followUp: [] };
+}
+
+/**
+ * Normalizes a pending queue: a missing/malformed value becomes the empty queue
+ * (so a snapshot from an older extension never produces a phantom queue), each
+ * list is capped at `maxItems` and each item at `maxChars` characters.
+ */
+export function sanitizeQueue(
+	value: unknown,
+	options: { maxItems?: number; maxChars?: number } = {},
+): SessionQueue {
+	const maxItems = options.maxItems ?? MAX_QUEUE_ITEMS;
+	const maxChars = options.maxChars ?? MAX_QUEUE_ITEM_CHARS;
+	const list = (raw: unknown): string[] => {
+		if (!Array.isArray(raw)) return [];
+		const out: string[] = [];
+		for (const item of raw) {
+			if (typeof item !== "string") continue;
+			out.push(item.length > maxChars ? item.slice(0, maxChars) : item);
+			if (out.length >= maxItems) break;
+		}
+		return out;
+	};
+	if (!isRecord(value)) return emptyQueue();
+	return { steering: list(value.steering), followUp: list(value.followUp) };
 }
 
 export function boundToolPartial(partial: unknown, maxChars: number = MAX_TOOL_UPDATE_PREVIEW_CHARS): unknown {

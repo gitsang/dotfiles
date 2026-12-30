@@ -2246,3 +2246,84 @@ test("gzip: JSON + static assets are compressed when negotiated, SSE never is", 
 		await fix.cleanup();
 	}
 });
+
+test("live message_end is capped on the SSE wire and queue frames reach the browser", async () => {
+	const fix = await startFix();
+	try {
+		const ext = await openExtension(fix, { models: [{ provider: "anthropic", id: "claude-x" }] });
+		try {
+			ext.send(extensionHello("live-wire"));
+			ext.send(extensionSnapshot("live-wire", { queue: { steering: ["already queued"], followUp: [] } }));
+			await ext.waitForFrame((f) => f.type === "get_models");
+
+			// the snapshot exposes the queue mirror
+			const detail = await fix.api("/api/sessions/live-wire");
+			assert.equal(detail.status, 200);
+			assert.deepEqual(detail.json.snapshot.queue, { steering: ["already queued"], followUp: [] });
+
+			const sse = await SseClient.open(`${fix.url}/api/sessions/live-wire/stream`, { headers: { Cookie: fix.cookie } });
+			try {
+				const snapshotFrame = await sse.waitForEvent("snapshot");
+				assert.deepEqual(snapshotFrame.json.queue, { steering: ["already queued"], followUp: [] });
+
+				// a huge live toolResult arrives capped + marked, exactly like a snapshot entry
+				const huge = `live tool output ${"z".repeat(60 * 1024)}`;
+				ext.send({
+					type: "message_end",
+					sessionId: "live-wire",
+					message: { role: "toolResult", toolCallId: "c9", toolName: "bash", content: huge, timestamp: 3 },
+				});
+				const endFrame = await sse.waitFor(
+					(entry) => entry.event === "event" && entry.json?.event?.type === "message_end",
+				);
+				const event = endFrame.json.event;
+				assert.equal(event.truncated, true);
+				assert.equal(event.originalBytes, Buffer.byteLength(huge, "utf8"));
+				assert.equal(event.keptBytes, 32 * 1024);
+				assert.equal(typeof event.entryRef, "string");
+				assert.equal(typeof event.message.content, "string");
+				assert.equal(event.message.content.length, 32 * 1024);
+				assert.ok(huge.startsWith(event.message.content));
+
+				// the browser expands it through the full-entry endpoint → the untruncated text
+				const full = await fix.api(`/api/sessions/live-wire/entries/${encodeURIComponent(event.entryRef)}/full`);
+				assert.equal(full.status, 200);
+				assert.equal(full.json.entry.message.content, huge);
+				assert.equal(full.json.entryRef, event.entryRef);
+
+				// queue frames are broadcast to the browser
+				ext.send({ type: "queue", sessionId: "live-wire", steering: ["steer one", "steer two"], followUp: ["later"] });
+				const queueFrame = await sse.waitFor((entry) => entry.event === "event" && entry.json?.event?.type === "queue");
+				assert.deepEqual(queueFrame.json.event, {
+					type: "queue",
+					sessionId: "live-wire",
+					steering: ["steer one", "steer two"],
+					followUp: ["later"],
+				});
+				assert.equal(queueFrame.json.seq, endFrame.json.seq + 1);
+				// …and the snapshot endpoint reflects the same mirror
+				const afterQueue = await fix.api("/api/sessions/live-wire");
+				assert.deepEqual(afterQueue.json.snapshot.queue, {
+					steering: ["steer one", "steer two"],
+					followUp: ["later"],
+				});
+
+				// draining the queue is broadcast too (empty lists = nothing pending)
+				ext.send({ type: "queue", sessionId: "live-wire", steering: [], followUp: [] });
+				const drained = await sse.waitFor(
+					(entry) =>
+						entry.event === "event" &&
+						entry.json?.event?.type === "queue" &&
+						entry.json.event.steering.length === 0,
+				);
+				assert.deepEqual(drained.json.event.followUp, []);
+			} finally {
+				sse.close();
+			}
+		} finally {
+			ext.close();
+		}
+	} finally {
+		await fix.cleanup();
+	}
+});

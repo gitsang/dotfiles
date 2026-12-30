@@ -316,3 +316,64 @@ test("listen replaces nothing and close removes the socket", async () => {
 	removeDir(dir);
 });
 
+
+test("queue: the `queue` event passes the whitelist and snapshot.queue is normalized", async () => {
+	const h = await startHarness();
+	try {
+		const client = await connectExtensionClient(h.socketPath);
+		client.send(helloFrame("sess-q"));
+		await waitFor(() => h.hellos.length === 1);
+
+		// snapshot with a queue mirror: lists kept, junk dropped
+		client.send({
+			type: "snapshot",
+			sessionId: "sess-q",
+			reason: "hello",
+			entries: [],
+			leafId: null,
+			state: "busy",
+			compaction: null,
+			model: null,
+			thinkingLevel: null,
+			contextUsage: null,
+			title: null,
+			sessionFile: null,
+			queue: { steering: ["steer one", 42], followUp: ["later"] },
+		});
+		await waitFor(() => h.snapshots.length === 1);
+		assert.deepEqual(h.snapshots[0].snapshot.queue, { steering: ["steer one"], followUp: ["later"] });
+
+		// a snapshot without a queue (older extension) leaves the field absent
+		client.send({
+			type: "snapshot",
+			sessionId: "sess-q",
+			reason: "request",
+			entries: [],
+			leafId: null,
+			state: "idle",
+			compaction: null,
+			model: null,
+			thinkingLevel: null,
+			contextUsage: null,
+			title: null,
+			sessionFile: null,
+		});
+		await waitFor(() => h.snapshots.length === 2);
+		assert.equal("queue" in h.snapshots[1].snapshot, false);
+
+		// the `queue` live event is no longer dropped as an unknown type
+		client.send({ type: "queue", sessionId: "sess-q", steering: ["steer one"], followUp: [] });
+		client.send({ type: "queue", sessionId: "sess-q", steering: Array.from({ length: 25 }, (_, i) => `s${i}`), followUp: [] });
+		await waitFor(() => h.events.length === 2);
+		assert.equal(h.events[0].event.type, "queue");
+		assert.deepEqual((h.events[0].event as any).steering, ["steer one"]);
+		assert.equal((h.events[0].event as any).sessionId, "sess-q");
+		// event payloads are forwarded as-is (the registry normalizes them again)
+		assert.equal(((h.events[1].event as any).steering as string[]).length, 25);
+
+		client.close();
+		await h.server.close();
+	} finally {
+		await h.cleanup();
+	}
+});

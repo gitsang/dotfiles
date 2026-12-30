@@ -9,6 +9,7 @@
 import {
   addUsage,
   entriesToItems,
+  entryTruncation,
   mergeConversationItem,
   messageToItems,
   messageUsageSummary,
@@ -16,6 +17,7 @@ import {
   toolItemId,
 } from "./entries.ts";
 import { hashString, isRecord, truncate } from "./format.ts";
+import { normalizeQueue } from "./queue.ts";
 import type {
   CompactionInfo,
   ConversationItem,
@@ -76,6 +78,7 @@ export function conversationFromSnapshot(snapshot: SessionSnapshot): Conversatio
     models: Array.isArray(snapshot.models) ? snapshot.models : [],
     items: entriesToItems(entries, entriesStart),
     streaming,
+    queue: normalizeQueue(snapshot.queue),
     usage: snapshot.usage ?? summarizeUsage(entries),
     hasMoreOlder: snapshot.entriesTruncated === true,
     olderCursor: typeof snapshot.entriesBefore === "string" && snapshot.entriesBefore ? snapshot.entriesBefore : null,
@@ -422,10 +425,16 @@ function applyStateEvent(state: ConversationState, event: Record<string, unknown
   return next;
 }
 
+function applyQueueEvent(state: ConversationState, event: Record<string, unknown>, seq: number): ConversationState {
+  // The event always carries the WHOLE queue (same contract as pi's queue_update).
+  return { ...state, seq, queue: normalizeQueue(event) };
+}
+
 function applyMessageEndEvent(state: ConversationState, event: Record<string, unknown>, seq: number): ConversationState {
   const message = event.message;
   if (!isRecord(message)) return { ...state, seq };
-  const incoming = messageToItems(message);
+  // 方案 A also caps live frames: the marker sits on the event next to `message`.
+  const incoming = messageToItems(message, entryTruncation(event));
   let items = state.items;
   let usage = state.usage;
   if (incoming.length > 0) {
@@ -639,6 +648,8 @@ export function applyEvent(state: ConversationState, envelope: EventEnvelope, no
       return applyToolUpdate(state, rawEvent, seq);
     case "tool_end":
       return applyToolEnd(state, rawEvent, seq, now);
+    case "queue":
+      return applyQueueEvent(state, rawEvent, seq);
     default:
       // Unknown event types are ignored (forward compatibility), seq advances.
       return seq === state.seq ? state : { ...state, seq };

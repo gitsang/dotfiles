@@ -20,7 +20,16 @@ import { realpathSync, statSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { formatError, type LoggerLike } from "./log.ts";
 import { HistoryIndex, type SessionIndexEntry } from "./history.ts";
-import { buildEntriesPage, findEntryByRef, jsonByteSize, normalizeSnapshotTail, sliceTailWindow, summarizeUsage } from "./entries.ts";
+import {
+	buildEntriesPage,
+	encodeEntryCursor,
+	findEntryByRef,
+	jsonByteSize,
+	normalizeSnapshotTail,
+	sliceTailWindow,
+	summarizeUsage,
+	truncateEntryText,
+} from "./entries.ts";
 import type { ExtensionConnection, ExtensionEvent, ExtensionHello, ExtensionSnapshot } from "./extension-server.ts";
 import { findForeignLiveSession, type ForeignLiveSession } from "./session-presence.ts";
 import {
@@ -53,6 +62,7 @@ import {
 	STREAM_RESUME_MAX_EVENTS,
 	boundToolPartial,
 	countMessages,
+	emptyQueue,
 	extractMessageText,
 	firstUserPreview,
 	isDeliverAs,
@@ -64,6 +74,7 @@ import {
 	sanitizeContextUsage,
 	sanitizeModel,
 	sanitizeModels,
+	sanitizeQueue,
 	type CommandInfo,
 	type CommandResult,
 	type CompactionInfo,
@@ -72,6 +83,7 @@ import {
 	type SequencedWireEvent,
 	type SessionEntriesPage,
 	type SessionEntryFull,
+	type SessionQueue,
 	type SessionSnapshot,
 	type SessionSummary,
 	type StreamingDraft,
@@ -191,6 +203,8 @@ interface SessionRecord {
 	updatedAt: string;
 	models: ModelRef[];
 	streaming: StreamingDraft | null;
+	/** Pending steer/follow-up mirror from the extension (display only). */
+	queue: SessionQueue;
 	conn?: ExtensionConnection;
 	syntheticSeq: number;
 }
@@ -203,6 +217,10 @@ const DEFAULT_SWITCH_TIMEOUT_MS = 15_000;
 export const DEFAULT_IMPORTABLE_LIMIT = 50;
 /** Hard cap for `GET /api/sessions/importable?limit=`. */
 export const MAX_IMPORTABLE_LIMIT = 200;
+
+/** Bounds of the live-truncated full-entry fallback used by `entryFull`. */
+const MAX_FULL_FALLBACK_ENTRIES = 32;
+const MAX_FULL_FALLBACK_BYTES = 8 * 1024 * 1024;
 
 /** One row of `GET /api/sessions/importable` (metadata only, never message content). */
 export interface ImportableSession {
@@ -290,6 +308,15 @@ export class SessionRegistry {
 	 * the session id like `seqById`, so a session restart cannot re-open the gap.
 	 */
 	private readonly resumeBarriers = new Map<string, number>();
+	/**
+	 * Bounded (32 entries / 8 MiB) copies of entries that were capped on a LIVE
+	 * `message_end`. `entryFull` falls back to these when a structural snapshot
+	 * replaced `record.entries` before the browser expanded the entry (the
+	 * synthetic `w<N>` entry is gone by then, but its `entryRef` is still live in
+	 * the browser's tool card).
+	 */
+	private readonly fullFallbacks = new Map<string, { entry: unknown; bytes: number }>();
+	private fullFallbackBytes = 0;
 	private cmdSeq = 0;
 
 	constructor(options: SessionRegistryOptions) {
@@ -523,6 +550,7 @@ export class SessionRegistry {
 			seq: this.currentSeq(record.id),
 			...snapshotEntryFields(record.entries, options.tail),
 			streaming: record.streaming ? { ...record.streaming } : null,
+			queue: { steering: [...record.queue.steering], followUp: [...record.queue.followUp] },
 			models: [...record.models],
 		};
 	}
@@ -567,6 +595,7 @@ export class SessionRegistry {
 			updatedAt: nowIso,
 			models: existing?.models ?? [],
 			streaming: null,
+			queue: existing?.queue ?? emptyQueue(),
 			conn,
 			syntheticSeq: existing?.syntheticSeq ?? 0,
 		};
@@ -618,6 +647,7 @@ export class SessionRegistry {
 			}
 		}
 		this.log.info("session handoff", `${previousId} → ${newId} (${reason})`);
+		this.dropFullFallbacks(previousId);
 		this.broadcast(previousId, "handoff", { previousSessionId: previousId, sessionId: newId, reason });
 		this.closeSubscribers(previousId);
 		this.dropResumeBuffer(previousId);
@@ -639,6 +669,7 @@ export class SessionRegistry {
 		record.contextUsage = snapshot.contextUsage;
 		record.titleName = snapshot.title;
 		if (snapshot.sessionFile) record.sessionFile = snapshot.sessionFile;
+		record.queue = sanitizeQueue(snapshot.queue);
 		record.streaming = null;
 		record.updatedAt = nowIso;
 		this.emitSnapshotUpdate(record.id, this.recordSnapshot(record));
@@ -658,6 +689,7 @@ export class SessionRegistry {
 		if (!record || record.conn !== conn) return;
 		this.live.delete(id);
 		record.conn = undefined;
+		this.dropFullFallbacks(id);
 		this.log.info("extension session disconnected", id);
 		// Subscribers stay attached (a pi that reloads reconnects with the same
 		// session id); the ring is dropped so the next bootstrap is a snapshot.
@@ -736,7 +768,26 @@ export class SessionRegistry {
 					if (preview.length > 0) record.titlePreview = preview;
 				}
 				record.updatedAt = nowIso;
-				return { type: "message_end", sessionId, message };
+				// 方案 A on the wire only: `record.entries` keeps the full text (that is what
+				// `/entries` and `/entries/:entryRef/full` read), while the live SSE frame is
+				// capped exactly like a snapshot/page entry and carries the same marker.
+				const shaped = truncateEntryText(entry, encodeEntryCursor(entry, record.entries.length - 1));
+				const event: WireEvent = { type: "message_end", sessionId, message };
+				if (isRecord(shaped) && shaped.truncated === true) {
+					event.message = shaped.message;
+					event.truncated = true;
+					event.originalBytes = shaped.originalBytes;
+					event.keptBytes = shaped.keptBytes;
+					event.entryRef = shaped.entryRef;
+					if (typeof shaped.entryRef === "string") this.rememberFullFallback(sessionId, shaped.entryRef, entry);
+				}
+				return event;
+			}
+			case "queue": {
+				if (!Array.isArray(raw.steering) && !Array.isArray(raw.followUp)) return null;
+				record.queue = sanitizeQueue(raw);
+				record.updatedAt = nowIso;
+				return { type: "queue", sessionId, steering: [...record.queue.steering], followUp: [...record.queue.followUp] };
 			}
 			case "tool_start": {
 				record.updatedAt = nowIso;
@@ -1416,12 +1467,52 @@ export class SessionRegistry {
 		const entries = this.branchEntries(id);
 		if (!entries) return null;
 		const found = findEntryByRef(entries, entryRef);
-		if (!found) throw new RegistryError("entry_not_found");
-		const entryBytes = jsonByteSize(found.entry);
+		let entry: unknown;
+		if (found) {
+			entry = found.entry;
+		} else {
+			// A live-truncated synthetic entry disappears when a structural snapshot
+			// replaces `record.entries`; the bounded fallback keeps `/full` working.
+			const fallback = this.fullFallbacks.get(`${id}\u0000${entryRef}`);
+			if (!fallback) throw new RegistryError("entry_not_found");
+			entry = fallback.entry;
+		}
+		const entryBytes = jsonByteSize(entry);
 		if (entryBytes > MAX_ENTRY_FULL_BYTES) {
 			throw new RegistryError("entry_too_large", `entry is ${entryBytes} bytes (limit ${MAX_ENTRY_FULL_BYTES})`);
 		}
-		return { sessionId: id, entryRef, entry: found.entry, entryBytes };
+		return { sessionId: id, entryRef, entry, entryBytes };
+	}
+
+	/** Stores one live-truncated full entry (bounded LRU: 32 entries / 8 MiB). */
+	private rememberFullFallback(sessionId: string, entryRef: string, entry: unknown): void {
+		const bytes = jsonByteSize(entry);
+		if (bytes > MAX_ENTRY_FULL_BYTES) return;
+		const key = `${sessionId}\u0000${entryRef}`;
+		const previous = this.fullFallbacks.get(key);
+		if (previous) {
+			this.fullFallbacks.delete(key);
+			this.fullFallbackBytes -= previous.bytes;
+		}
+		this.fullFallbacks.set(key, { entry, bytes });
+		this.fullFallbackBytes += bytes;
+		while (this.fullFallbacks.size > MAX_FULL_FALLBACK_ENTRIES || this.fullFallbackBytes > MAX_FULL_FALLBACK_BYTES) {
+			const oldest = this.fullFallbacks.keys().next().value;
+			if (oldest === undefined) break;
+			const dropped = this.fullFallbacks.get(oldest);
+			this.fullFallbacks.delete(oldest);
+			if (dropped) this.fullFallbackBytes -= dropped.bytes;
+		}
+	}
+
+	/** Drops the full-entry fallbacks of one session (disconnect / handoff). */
+	private dropFullFallbacks(sessionId: string): void {
+		const prefix = `${sessionId}\u0000`;
+		for (const [key, value] of [...this.fullFallbacks]) {
+			if (!key.startsWith(prefix)) continue;
+			this.fullFallbacks.delete(key);
+			this.fullFallbackBytes -= value.bytes;
+		}
 	}
 
 	/** Active-branch entries of a live session. `null` = unknown session. Read-only. */
@@ -1573,6 +1664,8 @@ export class SessionRegistry {
 		this.starting.clear();
 		this.handoffWaiters.clear();
 		this.resumeInflight.clear();
+		this.fullFallbacks.clear();
+		this.fullFallbackBytes = 0;
 	}
 }
 

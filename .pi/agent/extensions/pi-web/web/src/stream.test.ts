@@ -1385,3 +1385,149 @@ test("local echo: failed sends remove the echo again, session switches drop all 
   // idempotent and free of allocations when there is nothing to drop
   assert.equal(dropPendingLocalMessages(dropped), dropped);
 });
+
+// ---------------------------------------------------------------------------
+// Live `message_end` truncation marker (方案 A) + pending queue mirror
+// ---------------------------------------------------------------------------
+
+test("applyEvent(message_end): a capped live toolResult carries the marker, an assistant message does not", () => {
+  // no toolCall in the history: the toolResult becomes an orphan card
+  const state = baseState();
+  const liveTruncated = applyEvent(
+    state,
+    envelope(6, {
+      type: "message_end",
+      message: {
+        role: "toolResult",
+        toolCallId: "call_7",
+        toolName: "bash",
+        content: "live prefix",
+        isError: false,
+        timestamp: 2000,
+      },
+      truncated: true,
+      originalBytes: 120_000,
+      keptBytes: 32_768,
+      entryRef: "ref-live-7",
+    }),
+  );
+  const card = liveTruncated.items.find((item) => item.kind === "tool") as ToolItem;
+  assert.equal(card.resultText, "live prefix");
+  assert.equal(card.status, "ok");
+  assert.deepEqual(card.truncated, { originalBytes: 120_000, keptBytes: 32_768, entryRef: "ref-live-7" });
+
+  // the same message WITHOUT a marker produces a card with no truncated field
+  const plain = applyEvent(
+    state,
+    envelope(6, {
+      type: "message_end",
+      message: { role: "toolResult", toolCallId: "call_8", toolName: "bash", content: "small", timestamp: 2000 },
+    }),
+  );
+  const plainCard = plain.items.find((item) => item.kind === "tool") as ToolItem;
+  assert.equal("truncated" in plainCard, false);
+
+  // assistant text is never capped: no marker, no truncated field
+  const assistant = applyEvent(
+    state,
+    envelope(6, {
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "a".repeat(50_000) }], timestamp: 2000 },
+    }),
+  );
+  const assistantItem = assistant.items.find((item) => item.kind === "assistant") as AssistantItem;
+  assert.equal("truncated" in assistantItem, false);
+  assert.equal(assistantItem.blocks[0].type, "text");
+  assert.equal(assistantItem.blocks[0].type === "text" ? assistantItem.blocks[0].text.length : 0, 50_000);
+
+  // a capped bashExecution (custom card) carries the marker too
+  const bash = applyEvent(
+    state,
+    envelope(6, {
+      type: "message_end",
+      message: { role: "bashExecution", command: "cat big", output: "bash prefix", timestamp: 3000 },
+      truncated: true,
+      originalBytes: 90_000,
+      keptBytes: 32_768,
+      entryRef: "ref-bash",
+    }),
+  );
+  const custom = bash.items.find((item) => item.kind === "custom");
+  assert.equal(custom?.kind === "custom" ? custom.truncated?.entryRef : null, "ref-bash");
+});
+
+test("applyEvent(message_end): a capped live tool result merges into its snapshot-capped card (reconcile keeps the marker)", () => {
+  const truncatedEntry = {
+    ...messageEntry("e-trunc", {
+      role: "toolResult",
+      toolCallId: "call_9",
+      toolName: "bash",
+      content: "prefix of a huge output",
+      isError: false,
+      timestamp: 2000,
+    }),
+    truncated: true,
+    originalBytes: 1_800_000,
+    keptBytes: 32_768,
+    entryRef: "ref-trunc",
+  };
+  const cached = baseState({ entries: [truncatedEntry], entryCount: 1 });
+  assert.equal((cached.items[0] as ToolItem).truncated?.entryRef, "ref-trunc");
+
+  // the live frame repeats the same (capped) message with the same marker
+  const live = applyEvent(
+    cached,
+    envelope(6, {
+      type: "message_end",
+      message: truncatedEntry.message,
+      truncated: true,
+      originalBytes: 1_800_000,
+      keptBytes: 32_768,
+      entryRef: "ref-trunc",
+    }),
+  );
+  const cards = live.items.filter((item) => item.kind === "tool") as ToolItem[];
+  assert.equal(cards.length, 1, "no duplicate card for a capped live frame");
+  assert.equal(cards[0].truncated?.entryRef, "ref-trunc");
+  assert.equal(cards[0].resultText, "prefix of a huge output");
+
+  // reconciling a later snapshot keeps exactly one capped card
+  const next = reconcileSnapshot(live, makeSnapshot({ entries: [truncatedEntry], entryCount: 1, seq: 7 }));
+  const nextCards = next.items.filter((item) => item.kind === "tool") as ToolItem[];
+  assert.equal(nextCards.length, 1);
+  assert.deepEqual(nextCards[0].truncated, { originalBytes: 1_800_000, keptBytes: 32_768, entryRef: "ref-trunc" });
+});
+
+test("conversationFromSnapshot reads the queue mirror (absent → empty, never a phantom)", () => {
+  assert.deepEqual(baseState().queue, { steering: [], followUp: [] });
+  const fromWire = baseState({ queue: { steering: ["steer one", "steer two"], followUp: ["later"] } });
+  assert.deepEqual(fromWire.queue, { steering: ["steer one", "steer two"], followUp: ["later"] });
+  // malformed payloads degrade to the empty queue
+  const malformed = baseState({ queue: { steering: ["ok", 7] as unknown as string[], followUp: "nope" as unknown as string[] } });
+  assert.deepEqual(malformed.queue, { steering: ["ok"], followUp: [] });
+});
+
+test("applyEvent(queue): replaces the whole queue, ignores stale seq and keeps the reducer state", () => {
+  const state = baseState({ seq: 5, queue: { steering: ["a"], followUp: [] } });
+
+  const next = applyEvent(state, envelope(6, { type: "queue", steering: ["a", "b"], followUp: ["c"] }));
+  assert.deepEqual(next.queue, { steering: ["a", "b"], followUp: ["c"] });
+  assert.equal(next.seq, 6);
+  assert.equal(next.items, state.items, "a queue frame never touches the items");
+
+  // draining the queue is an ordinary replacement
+  const drained = applyEvent(next, envelope(7, { type: "queue", steering: [], followUp: [] }));
+  assert.deepEqual(drained.queue, { steering: [], followUp: [] });
+
+  // a stale envelope (<= seq) is dropped entirely
+  const stale = applyEvent(drained, envelope(7, { type: "queue", steering: ["ghost"], followUp: [] }));
+  assert.equal(stale, drained);
+
+  // malformed values degrade to the empty queue instead of crashing
+  const malformed = applyEvent(drained, envelope(8, { type: "queue", steering: null }));
+  assert.deepEqual(malformed.queue, { steering: [], followUp: [] });
+
+  // a snapshot with a queue overrides the cached one on reconnect
+  const reconnected = reconcileSnapshot(drained, makeSnapshot({ seq: 9, queue: { steering: ["after reconnect"], followUp: [] } }));
+  assert.deepEqual(reconnected.queue, { steering: ["after reconnect"], followUp: [] });
+});

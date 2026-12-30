@@ -108,6 +108,19 @@ export interface UiCommand {
   source: string;
 }
 
+/**
+ * Pending steer/follow-up messages pi has queued but not delivered yet.
+ *
+ * Shape identical to pi's own `queue_update` event (`{steering, followUp}`,
+ * whole queue, oldest first). pi does not expose `queue_update` to extensions,
+ * so the pi-web extension mirrors the queue and emits these in the same shape:
+ * display-only, best effort (see WEB_PROTOCOL.md "Pending queue").
+ */
+export interface SessionQueue {
+  steering: string[];
+  followUp: string[];
+}
+
 export interface SessionSnapshot {
   id: string;
   source: SessionSource;
@@ -133,6 +146,8 @@ export interface SessionSnapshot {
   entryCount?: number;
   /** Authoritative full-session usage; falls back to tail-only summarization when absent. */
   usage?: UsageSummary | null;
+  /** Pending queue mirror (absent on snapshots from an older extension -> empty). */
+  queue?: SessionQueue;
   streaming: StreamingSnapshot | null;
   models: ModelRef[];
 }
@@ -210,6 +225,15 @@ export interface MessageEndEvent {
   type: "message_end";
   sessionId?: string;
   message: unknown;
+  /**
+   * Truncation marker (方案 A): present only when the server capped this
+   * message's text, in which case `message` is only a prefix and the full entry
+   * lives at `GET /api/sessions/:id/entries/:entryRef/full`.
+   */
+  truncated?: true;
+  originalBytes?: number;
+  keptBytes?: number;
+  entryRef?: string;
 }
 
 export interface ToolStartEvent {
@@ -237,13 +261,22 @@ export interface ToolEndEvent {
   durationMs?: number;
 }
 
+/** Whole pending queue after a change (replaces the previous queue). */
+export interface QueueEvent {
+  type: "queue";
+  sessionId?: string;
+  steering: string[];
+  followUp: string[];
+}
+
 export type SessionEvent =
   | StateEvent
   | MessageDeltaEvent
   | MessageEndEvent
   | ToolStartEvent
   | ToolUpdateEvent
-  | ToolEndEvent;
+  | ToolEndEvent
+  | QueueEvent;
 
 export interface EventEnvelope {
   seq: number;
@@ -443,6 +476,8 @@ export interface ConversationState {
   models: ModelRef[];
   items: ConversationItem[];
   streaming: StreamDraft | null;
+  /** Pending steer/follow-up messages pi has queued (mirror, display only). */
+  queue: SessionQueue;
   usage: UsageSummary;
   hasMoreOlder: boolean;
   olderCursor: string | null;

@@ -2060,3 +2060,201 @@ test("listImportable: metadata rows sorted by updatedAt, filtered by q, capped b
 		ctx.cleanup();
 	}
 });
+
+test("live message_end: a huge toolResult is capped on the wire, the record keeps the full text", async () => {
+	const ctx = makeRegistry();
+	try {
+		const id = "sess-live-trunc";
+		const sub = new RecordingSubscriber();
+		ctx.registry.addSubscriber(id, sub);
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
+		ctx.registry.handleSnapshot(conn as any, snapshot(id));
+		const seqBefore = ctx.registry.currentSeq(id);
+		const eventCountBefore = sub.live().length;
+
+		const huge = `giant tool output ${"g".repeat(80 * 1024)}`;
+		const toolMessage = { role: "toolResult", toolCallId: "c1", toolName: "bash", content: huge, timestamp: 7 };
+		ctx.registry.handleExtensionEvent(conn as any, { type: "message_end", sessionId: id, message: toolMessage });
+
+		// exactly one new event, carrying the capped message + the 方案 A marker as siblings
+		assert.equal(ctx.registry.currentSeq(id), seqBefore + 1);
+		const live = sub.live().slice(eventCountBefore);
+		assert.equal(live.length, 1);
+		const frame = live[0].data as { seq: number; event: Record<string, unknown> };
+		assert.equal(frame.seq, seqBefore + 1);
+		const event = frame.event;
+		assert.equal(event.type, "message_end");
+		assert.equal(event.sessionId, id);
+		assert.equal(event.truncated, true);
+		assert.equal(event.originalBytes, Buffer.byteLength(huge, "utf8"));
+		assert.equal(event.keptBytes, 32 * 1024);
+		assert.equal(typeof event.entryRef, "string");
+		const wireMessage = event.message as Record<string, unknown>;
+		assert.equal(wireMessage.role, "toolResult");
+		assert.equal(wireMessage.toolCallId, "c1");
+		assert.equal(typeof wireMessage.content, "string");
+		assert.equal((wireMessage.content as string).length, 32 * 1024);
+		assert.ok(huge.startsWith(wireMessage.content as string), "the wire message is a prefix of the full text");
+		// the frame itself is bounded (the whole point: the resume ring is not flooded)
+		assert.ok(Buffer.byteLength(JSON.stringify(frame), "utf8") < 40 * 1024);
+
+		// the snapshot carries the same synthetic entry with the SAME entryRef
+		const detail = await ctx.registry.getSession(id, { tail: 10 });
+		const snapEntries = detail!.snapshot.entries as any[];
+		const snapEntry = snapEntries[snapEntries.length - 1];
+		assert.equal(snapEntry.truncated, true);
+		assert.equal(snapEntry.entryRef, event.entryRef);
+		assert.equal(snapEntry.originalBytes, event.originalBytes);
+		assert.equal(snapEntry.keptBytes, event.keptBytes);
+		assert.equal(snapEntry.message.content, wireMessage.content);
+
+		// /full returns the untruncated entry; the read stays read-only
+		const seqAtRead = ctx.registry.currentSeq(id);
+		const full = await ctx.registry.entryFull(id, event.entryRef as string);
+		assert.equal((full!.entry as any).message.content, huge);
+		assert.equal(ctx.registry.currentSeq(id), seqAtRead);
+
+		// a message below the cap keeps the old wire shape: no marker fields at all
+		const smallMessage = { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 8 };
+		ctx.registry.handleExtensionEvent(conn as any, { type: "message_end", sessionId: id, message: smallMessage });
+		const smallEvent = (sub.live().at(-1)!.data as { event: Record<string, unknown> }).event;
+		assert.deepEqual(smallEvent, { type: "message_end", sessionId: id, message: smallMessage });
+		assert.equal("truncated" in smallEvent, false);
+		assert.equal("entryRef" in smallEvent, false);
+		assert.equal("originalBytes" in smallEvent, false);
+		assert.equal("keptBytes" in smallEvent, false);
+
+		// a long assistant message is NOT capped (方案 A only cuts toolResult/bashExecution)
+		const longAssistant = { role: "assistant", content: [{ type: "text", text: "a".repeat(60 * 1024) }], timestamp: 9 };
+		ctx.registry.handleExtensionEvent(conn as any, { type: "message_end", sessionId: id, message: longAssistant });
+		const assistantEvent = (sub.live().at(-1)!.data as { event: Record<string, unknown> }).event;
+		assert.deepEqual(assistantEvent, { type: "message_end", sessionId: id, message: longAssistant });
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("live message_end: resume replays the capped frame, and /full survives a structural snapshot", async () => {
+	const ctx = makeRegistry();
+	try {
+		const id = "sess-live-resume";
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
+		ctx.registry.handleSnapshot(conn as any, snapshot(id));
+		// one event past the structural-snapshot barrier (a client whose watermark is
+		// at the barrier itself always falls back to a snapshot)
+		ctx.registry.handleExtensionEvent(conn as any, { type: "tool_end", sessionId: id, toolCallId: "t0", toolName: "read", isError: false });
+		const seqBefore = ctx.registry.currentSeq(id);
+
+		const huge = `bash output ${"b".repeat(70 * 1024)}`;
+		ctx.registry.handleExtensionEvent(conn as any, {
+			type: "message_end",
+			sessionId: id,
+			message: { role: "bashExecution", command: "cat big", output: huge, timestamp: 11 },
+		});
+
+		// a reconnecting client gets the SAME capped frame from the resume ring
+		const resumed = await ctx.registry.streamBootstrap(id, { since: seqBefore });
+		assert.equal(resumed!.mode, "resume");
+		const replayed = (resumed as { events: { seq: number; event: Record<string, unknown> }[] }).events;
+		assert.equal(replayed.length, 1);
+		assert.equal(replayed[0].event.truncated, true);
+		assert.equal(replayed[0].event.keptBytes, 32 * 1024);
+		assert.ok(huge.startsWith((replayed[0].event.message as { output: string }).output));
+		const entryRef = replayed[0].event.entryRef as string;
+
+		// a structural snapshot replaces the live entries: the synthetic w<N> entry is gone…
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { reason: "tree", entries: [messageEntry("u1", null, "user", "rebased")] }));
+		assert.equal((await ctx.registry.getSession(id))!.snapshot.entries.some((entry: any) => entry.truncated === true), false);
+		// …but the bounded fallback still serves the full entry for the live entryRef
+		const full = await ctx.registry.entryFull(id, entryRef);
+		assert.equal((full!.entry as any).message.output, huge);
+
+		// an unknown ref is still an error, and a disconnect drops the fallback
+		await assert.rejects(
+			() => ctx.registry.entryFull(id, "w999"),
+			(error: unknown) => error instanceof RegistryError && error.code === "entry_not_found",
+		);
+		ctx.registry.handleExtensionClose(conn as any);
+		const reopened = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(reopened as any, hello(id));
+		await assert.rejects(
+			() => ctx.registry.entryFull(id, entryRef),
+			(error: unknown) => error instanceof RegistryError && error.code === "entry_not_found",
+		);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("queue wire event: seq, SSE frame, snapshot, snapshot overwrite and malformed payloads", async () => {
+	const ctx = makeRegistry();
+	try {
+		const id = "sess-queue";
+		const sub = new RecordingSubscriber();
+		ctx.registry.addSubscriber(id, sub);
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
+		ctx.registry.handleSnapshot(conn as any, snapshot(id));
+		const seqBefore = ctx.registry.currentSeq(id);
+
+		// a fresh session snapshot carries an empty queue (never a phantom)
+		assert.deepEqual((await ctx.registry.getSession(id))!.snapshot.queue, { steering: [], followUp: [] });
+
+		ctx.registry.handleExtensionEvent(conn as any, {
+			type: "queue",
+			sessionId: id,
+			steering: ["steer one", "steer two"],
+			followUp: ["after the turn"],
+		});
+		assert.equal(ctx.registry.currentSeq(id), seqBefore + 1);
+		const frame = sub.live().at(-1)!.data as { seq: number; event: Record<string, unknown> };
+		assert.equal(frame.seq, seqBefore + 1);
+		assert.deepEqual(frame.event, {
+			type: "queue",
+			sessionId: id,
+			steering: ["steer one", "steer two"],
+			followUp: ["after the turn"],
+		});
+		assert.deepEqual((await ctx.registry.getSession(id))!.snapshot.queue, {
+			steering: ["steer one", "steer two"],
+			followUp: ["after the turn"],
+		});
+		// the summary stays queue-free (queue lives in snapshots + events only)
+		assert.equal("queue" in (await ctx.registry.getSummary(id))!, false);
+
+		// over-long items are capped, non-strings dropped, list length bounded
+		const long = "q".repeat(600);
+		ctx.registry.handleExtensionEvent(conn as any, {
+			type: "queue",
+			sessionId: id,
+			steering: [long, 42, ...Array.from({ length: 25 }, (_, index) => `s${index}`)],
+			followUp: "not a list",
+		});
+		const capped = (await ctx.registry.getSession(id))!.snapshot.queue!;
+		assert.equal(capped.steering.length, 20);
+		assert.equal(capped.steering[0].length, 512);
+		assert.equal(capped.steering.includes("42" as unknown as string), false);
+		assert.deepEqual(capped.followUp, []);
+
+		// an event with no steering/followUp list at all is ignored (no seq, no frame)
+		const seqAtMalformed = ctx.registry.currentSeq(id);
+		const liveAtMalformed = sub.live().length;
+		ctx.registry.handleExtensionEvent(conn as any, { type: "queue", sessionId: id });
+		ctx.registry.handleExtensionEvent(conn as any, { type: "queue", sessionId: id, steering: "nope", followUp: 5 });
+		ctx.registry.handleExtensionEvent(conn as any, { type: "queue_update", sessionId: id, steering: ["x"], followUp: [] });
+		assert.equal(ctx.registry.currentSeq(id), seqAtMalformed);
+		assert.equal(sub.live().length, liveAtMalformed);
+		assert.deepEqual((await ctx.registry.getSession(id))!.snapshot.queue!.steering[1], "s0");
+
+		// an extension snapshot (hello/tree/compact/request) overwrites the mirror
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { reason: "compact", queue: { steering: ["from snapshot"], followUp: [] } }));
+		assert.deepEqual((await ctx.registry.getSession(id))!.snapshot.queue, { steering: ["from snapshot"], followUp: [] });
+		// …and a snapshot without a queue field (older extension) degrades to the empty queue
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { reason: "request" }));
+		assert.deepEqual((await ctx.registry.getSession(id))!.snapshot.queue, { steering: [], followUp: [] });
+	} finally {
+		ctx.cleanup();
+	}
+});

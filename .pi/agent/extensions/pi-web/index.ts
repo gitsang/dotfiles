@@ -25,6 +25,7 @@ import { loadConfig } from "./config.ts";
 import { Connection, type ConnectionStatus } from "./connection.ts";
 import { storeHandoff, takeHandoff } from "./handoff.ts";
 import { formatError, RingLogger } from "./log.ts";
+import { PendingQueueTracker, QUEUE_GRACE_MS, queuedMessageText } from "./queue.ts";
 import {
 	LAUNCH_TOKEN_ENV_VAR,
 	SWITCH_SESSION_INTERNAL_COMMAND,
@@ -192,6 +193,39 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 	/** In-flight daemon-dispatched session switch; resolved by the switch command handler. */
 	let pendingSwitch: { resolve: (outcome: SwitchSessionOutcome) => void; timer: ReturnType<typeof setTimeout> } | null = null;
 
+	/**
+	 * Pending steer/follow-up mirror (pi does not expose `queue_update` to
+	 * extensions; see `queue.ts`). Reset on `session_start`.
+	 */
+	const pendingQueue = new PendingQueueTracker();
+
+	/** Publishes the queue mirror when it changed (the bridge dedupes the frame). */
+	function publishQueue(): void {
+		if (!state.bridge) return;
+		const snapshot = pendingQueue.snapshot();
+		state.bridge.setQueue(snapshot.steering, snapshot.followUp);
+	}
+
+	/**
+	 * Negative correction of the mirror: pi only tells extensions whether anything
+	 * is pending (`ctx.hasPendingMessages()`, a boolean), never what. After the
+	 * grace window since the newest enqueue, an empty pi queue clears the mirror:
+	 * that covers `clearQueue()` (Esc / dequeue, which emits no extension event),
+	 * an aborted turn, a template/skill text that expanded differently, and input
+	 * swallowed by another extension. Old hosts without the probe fail open.
+	 */
+	function syncQueue(ctx: ExtensionContext | null): void {
+		try {
+			if (!state.bridge || pendingQueue.size === 0) return;
+			if (Date.now() - pendingQueue.newestAt < QUEUE_GRACE_MS) return;
+			const hasPending = typeof ctx?.hasPendingMessages === "function" ? ctx.hasPendingMessages() : null;
+			if (hasPending === false) pendingQueue.clear();
+			publishQueue();
+		} catch (error) {
+			logger.warn("queue sync failed", formatError(error));
+		}
+	}
+
 	function reportSwitchOutcome(outcome: SwitchSessionOutcome): void {
 		const waiter = pendingSwitch;
 		pendingSwitch = null;
@@ -268,6 +302,7 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		state.sessionId = null;
 		state.socketPath = null;
 		state.lastError = null;
+		pendingQueue.clear();
 
 		const loaded = loadConfig({ env: process.env });
 		state.configPath = loaded.path;
@@ -438,6 +473,7 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 			logger,
 			onOpen: () => {
 				state.bridge?.handleConnect();
+				publishQueue();
 			},
 			onMessage: (message) => {
 				const bridge = state.bridge;
@@ -512,18 +548,65 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		state.bridge?.emitState();
 	});
 
+	pi.on("input", (event, ctx) => {
+		state.ctx = ctx;
+		try {
+			// Only input that pi queues carries a `streamingBehavior`; an idle send
+			// goes straight through and never enters the queue.
+			const behavior = event.streamingBehavior;
+			if (behavior === "steer" || behavior === "followUp") {
+				const images = Array.isArray(event.images) ? event.images.length : 0;
+				if (pendingQueue.push(behavior, event.text, images, Date.now())) publishQueue();
+			}
+		} catch (error) {
+			logger.warn("failed to record queued input", formatError(error));
+		}
+		return { action: "continue" };
+	});
+
+	pi.on("message_start", (event, ctx) => {
+		state.ctx = ctx;
+		try {
+			const message = event.message as unknown;
+			if (isRecord(message) && message.role === "user") {
+				if (pendingQueue.removeDelivered(queuedMessageText(message))) publishQueue();
+			}
+		} catch (error) {
+			logger.warn("failed to dequeue delivered message", formatError(error));
+		}
+		syncQueue(ctx);
+	});
+
+	pi.on("turn_start", async (_event, ctx) => {
+		state.ctx = ctx;
+		syncQueue(ctx);
+	});
+
+	pi.on("turn_end", async (_event, ctx) => {
+		state.ctx = ctx;
+		syncQueue(ctx);
+	});
+
+	pi.on("agent_end", async (_event, ctx) => {
+		state.ctx = ctx;
+		syncQueue(ctx);
+	});
+
 	pi.on("agent_start", async (_event, ctx) => {
 		state.ctx = ctx;
 		state.bridge?.emitState();
+		syncQueue(ctx);
 	});
 
 	pi.on("agent_settled", async (_event, ctx) => {
 		state.ctx = ctx;
 		state.bridge?.emitState();
+		syncQueue(ctx);
 	});
 
 	pi.on("message_update", async (event, ctx) => {
 		state.ctx = ctx;
+		syncQueue(ctx);
 		const streamEvent = event.assistantMessageEvent;
 		if (!streamEvent) return;
 		if (streamEvent.type !== "text_delta" && streamEvent.type !== "thinking_delta") return;
@@ -538,16 +621,19 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 	pi.on("message_end", async (event, ctx) => {
 		state.ctx = ctx;
 		state.bridge?.emitMessageEnd(event.message);
+		syncQueue(ctx);
 	});
 
 	pi.on("tool_execution_start", async (event, ctx) => {
 		state.ctx = ctx;
 		state.bridge?.emitToolStart(event.toolCallId, event.toolName, event.args);
+		syncQueue(ctx);
 	});
 
 	pi.on("tool_execution_update", async (event, ctx) => {
 		state.ctx = ctx;
 		state.bridge?.emitToolUpdate(event.toolCallId, event.toolName, event.partialResult);
+		syncQueue(ctx);
 	});
 
 	pi.on("tool_execution_end", async (event, ctx) => {
@@ -558,6 +644,7 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 			event.isError === true,
 			typeof event.durationMs === "number" ? event.durationMs : undefined,
 		);
+		syncQueue(ctx);
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
@@ -583,6 +670,7 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 		state.bridge?.emitSnapshot("compact");
 		state.bridge?.emitState();
 		state.forceIdle = false;
+		syncQueue(ctx);
 	});
 
 	pi.on("session_compact_failed", async (event, ctx) => {

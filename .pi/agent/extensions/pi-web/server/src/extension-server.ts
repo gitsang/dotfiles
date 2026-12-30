@@ -22,7 +22,9 @@ import {
 	sanitizeCompaction,
 	sanitizeContextUsage,
 	sanitizeModel,
+	sanitizeQueue,
 	type CommandResult,
+	type SessionQueue,
 } from "./wire.ts";
 
 export interface ExtensionHello {
@@ -64,6 +66,8 @@ export interface ExtensionSnapshot {
 	contextUsage: { tokens: number | null; window: number; percent: number | null } | null;
 	title: string | null;
 	sessionFile: string | null;
+	/** Pending steer/follow-up mirror (absent on older extensions → treated as empty). */
+	queue?: SessionQueue;
 }
 
 export type ExtensionEvent = Record<string, unknown> & { type: string; sessionId: string };
@@ -320,6 +324,7 @@ function normalizeSnapshot(raw: Record<string, unknown>): ExtensionSnapshot | nu
 		contextUsage: sanitizeContextUsage(raw.contextUsage),
 		title: typeof raw.title === "string" && raw.title.trim().length > 0 ? raw.title.trim() : null,
 		sessionFile: typeof raw.sessionFile === "string" && raw.sessionFile.length > 0 ? raw.sessionFile : null,
+		...(isRecord(raw.queue) ? { queue: sanitizeQueue(raw.queue) } : {}),
 	};
 }
 
@@ -330,6 +335,7 @@ const KNOWN_EVENT_TYPES = new Set([
 	"tool_start",
 	"tool_update",
 	"tool_end",
+	"queue",
 ]);
 
 export class ExtensionServer {

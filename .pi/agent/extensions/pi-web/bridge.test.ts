@@ -215,6 +215,7 @@ test("hello + snapshot + state on connect, handoff only on first hello", () => {
 		contextUsage: { tokens: 1200, window: 200000, percent: 0.6 },
 		title: "Fix the bug",
 		sessionFile: "/work/.pi/sessions/sess-1.jsonl",
+		queue: { steering: [], followUp: [] },
 	});
 
 	const stateFrame = frames[2] as Record<string, unknown>;
@@ -923,4 +924,58 @@ test("switch_session: acked with disposition switching; handler failures are str
 		ok: true,
 		data: { disposition: "dispatched_unconfirmed" },
 	});
+});
+
+test("setQueue sends the whole queue only when it changes", () => {
+	const { host } = createFakeHost();
+	const { transport, frames } = createTransport();
+	const bridge = new SessionBridge({ host, transport });
+
+	bridge.setQueue(["steer one"], ["later"]);
+	assert.deepEqual(frames, [
+		{ type: "queue", sessionId: "sess-1", steering: ["steer one"], followUp: ["later"] },
+	]);
+
+	// Identical value: no duplicate frame (sync runs on every pi event).
+	bridge.setQueue(["steer one"], ["later"]);
+	assert.equal(frames.length, 1);
+
+	bridge.setQueue(["steer one", "steer two"], ["later"]);
+	assert.equal(frames.length, 2);
+	assert.deepEqual(frames[1].steering, ["steer one", "steer two"]);
+
+	// Clearing the queue is a change too.
+	bridge.setQueue([], []);
+	assert.equal(frames.length, 3);
+	assert.deepEqual(frames[2], { type: "queue", sessionId: "sess-1", steering: [], followUp: [] });
+	bridge.setQueue([], []);
+	assert.equal(frames.length, 3);
+
+	// Malformed input is normalized instead of forwarded as-is.
+	bridge.setQueue(["ok", 7 as unknown as string], null as unknown as string[]);
+	assert.deepEqual(frames.at(-1)?.steering, ["ok"]);
+	assert.deepEqual(frames.at(-1)?.followUp, []);
+
+	// The frame owns its arrays (mutating the input afterwards cannot change it).
+	const steering = ["a"];
+	bridge.setQueue(steering, []);
+	steering.push("b");
+	assert.deepEqual(frames.at(-1)?.steering, ["a"]);
+});
+
+test("emitSnapshot carries the queue mirror; stop() drops it and stops all frames", () => {
+	const { host } = createFakeHost();
+	const { transport, frames } = createTransport();
+	const bridge = new SessionBridge({ host, transport });
+
+	bridge.setQueue(["queued"], []);
+	bridge.emitSnapshot("request");
+	const snapshot = frames.at(-1) as Record<string, unknown>;
+	assert.deepEqual(snapshot.queue, { steering: ["queued"], followUp: [] });
+
+	bridge.stop();
+	const afterStop = frames.length;
+	bridge.setQueue(["late"], []);
+	bridge.emitSnapshot("request");
+	assert.equal(frames.length, afterStop, "a stopped bridge sends nothing");
 });

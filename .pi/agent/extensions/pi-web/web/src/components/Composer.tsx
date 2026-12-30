@@ -20,6 +20,7 @@ import {
 } from "../keymap.ts";
 import { PluginSlot, useSlotHasContributions } from "../plugins/Slot.tsx";
 import type { HostSlotProps } from "../plugins/types.ts";
+import { queueRows } from "../queue.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { PaperclipIcon, SendIcon, StopIcon, XIcon } from "./Icons.tsx";
 import { ModelMenu, ThinkingMenu } from "./Selectors.tsx";
@@ -309,6 +310,8 @@ export function Composer({
           ? `${submitHint} steers the running turn — queued, it only runs once the current turn ends · ${newlineHint} for newline`
           : `${submitHint} to send · ${newlineHint} for newline`;
   const hasStatusSlot = useSlotHasContributions("composer.status");
+  // Pending steer/follow-up messages pi has queued (display-only mirror).
+  const queued = useMemo(() => queueRows(conv?.queue), [conv?.queue]);
   const statusHost = useMemo<HostSlotProps>(
     () => ({
       ...slotHost,
@@ -338,6 +341,20 @@ export function Composer({
                 >
                   <XIcon size={11} />
                 </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {queued.length > 0 && (
+          <div className="composer-queue" role="status" aria-label="Queued messages">
+            {queued.map((row) => (
+              <div className={`composer-queue-row queue-${row.mode}`} key={`${row.mode}-${row.position}`}>
+                <span className={`composer-queue-tag tag-${row.mode}`}>
+                  {row.mode} {row.position}
+                </span>
+                <span className="composer-queue-text" title={row.text}>
+                  {row.text}
+                </span>
               </div>
             ))}
           </div>

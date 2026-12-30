@@ -234,6 +234,7 @@ SessionSnapshot (live sessions only):
   entriesStart?: number,             // absolute active-branch index of entries[0]
   entryCount?: number,               // total active-branch entry count
   usage?: UsageSummary | null,       // authoritative usage totals over the FULL active branch (not just the tail)
+  queue?: { steering: string[], followUp: string[] }, // pending steer/follow-up mirror (display only; see Pending queue); always emitted by this daemon
   streaming: { messageTs: number | null, text: string, thinking: string } | null,
   models: { provider: string, id: string }[]    // available models for the picker (may be empty)
 }
@@ -362,6 +363,32 @@ Every snapshot and every entry page is shaped in two steps, in this order:
 Only the responses are capped: the daemon's registry keeps the full entries of every live
 session in memory, so nothing is lost server-side.
 
+**Live `message_end` frames use the same cap.** The cap is not limited to snapshot/page
+windows: when the extension reports a live `message_end` whose message would be capped
+(`toolResult` `content`/`details`, `bashExecution` `output`), the daemon stores the FULL entry
+in its record (that is what `/entries` and `/entries/:entryRef/full` serve) and forwards the
+**capped** message on the SSE frame, with the same marker as sibling fields of `message`:
+
+```ts
+{
+  type: "message_end", sessionId, message,
+  truncated: true, originalBytes, keptBytes,
+  entryRef // same construction as a snapshot entry → identical ref for the same entry
+}
+```
+
+The marker fields are **absent** (the frame keeps its exact previous shape) whenever nothing was
+capped — which is always the case for `assistant`/`user`/`custom` messages: 方案 A only cuts
+tool-result and bash-execution text, never assistant text (assistant text is accumulated
+client-side from `message_delta` and would otherwise lose its tail). The capped entry gets the
+next synthetic entry id `w<N>`, so its `entryRef` is computed from that id and matches the ref
+the following snapshot/page uses for the same entry. One side effect: a capped live frame is
+bounded to ~32 KiB of text, so huge tool results no longer flood the SSE stream or the resume
+ring (`STREAM_RESUME_MAX_BYTES`). The daemon keeps a bounded (32 entries / 8 MiB) fallback copy
+of the capped live entries whose full size fits `MAX_ENTRY_FULL_BYTES` (a bigger entry could
+not be served by `/full` anyway — it would be a `413`), so `/full` still resolves if a
+structural snapshot replaces the live entries before the browser expands them.
+
 **Full entry on demand.** `GET /api/sessions/:id/entries/:entryRef/full` returns
 `SessionEntryFull` for a marker's `entryRef` (the raw entry `id` is accepted too):
 
@@ -382,9 +409,62 @@ interface SessionEntryFull {
   `MAX_ENTRY_FULL_BYTES = 16 MiB` → `413 { ok:false, error:"entry_too_large" }` (the daemon
   refuses instead of buffering an unbounded response).
 
-Live `message_end` SSE frames are forwarded as-is (they are incremental events, not entry
-windows), so a huge tool result still arrives once in full on the stream; the following
-snapshot/page read carries the capped, marked entry, which is where the UI picks up the marker.
+Live `message_end` SSE frames carry the capped text plus the 方案 A marker (see *Entry text
+cap* above): a huge tool result arrives as a ~32 KiB prefix with `truncated`/`originalBytes`/
+`keptBytes`/`entryRef` next to `message`, so the UI shows the same collapsed hint and loads the
+rest through `GET /api/sessions/:id/entries/:entryRef/full`. Frames that were not capped carry
+no marker fields at all.
+
+#### Pending queue (steer / follow-up mirror)
+
+While a turn is running, pi queues messages the user sends: `steer` (delivered into the current
+turn) and `followUp` (delivered once the turn ends). pi-web shows that queue above the composer,
+as a **mirror** of pi's queue in pi's own `queue_update` shape:
+
+```ts
+{ steering: string[], followUp: string[] }   // the WHOLE queue, oldest first
+```
+
+How it reaches the browser:
+
+- `snapshot.queue` — present on every server-built snapshot (`GET /api/sessions/:id`, SSE
+  `snapshot` frames); `{ steering: [], followUp: [] }` when nothing is queued. A snapshot from an
+  older extension carries no queue → the daemon treats it as empty (never a phantom).
+- `event: event` with `{ seq, event: { type: "queue", sessionId, steering, followUp } }` — sent
+  whenever the queue changes (idempotent: unchanged queues emit nothing). It goes through the
+  ordinary `seq` / resume ring, so reconnect replay and the structure barrier apply unchanged; a
+  dropped ring frame falls back to the snapshot's `queue`.
+- Each list is bounded (max 20 items, each cut to 512 characters). Queue text is **display
+  only**: never send it back, never treat it as the authoritative message.
+
+**pi 1.12.0 does not expose its queue to extensions.** `queue_update` is an `AgentSession`
+session event (it reaches `session.subscribe` listeners and RPC mode), it is not in the extension
+event union, and `ExtensionContext` only offers `hasPendingMessages(): boolean`. pi-web
+therefore mirrors the queue extension-side and emits it in the same `{ steering, followUp }`
+shape (PROTOCOL.md "Pending queue"): it records an `input` event that carries a
+`streamingBehavior`, dequeues on the delivered user `message_start`, and clears the mirror when
+`hasPendingMessages()` reports an empty queue after a short grace window.
+
+Known limits of the mirror (do not read it as an exact count):
+
+- pi tells extensions only *whether* something is pending, never what or how many, so items can
+  only be inferred; a template/skill text that expands differently cannot be dequeued by text and
+  lingers until the `hasPendingMessages()` correction clears it.
+- Interactive pi collects input during compaction in its own buffer before it reaches a session
+  prompt, so such messages appear in the mirror only once pi actually accepts them.
+- Another extension that swallows an input (`action: "handled"`) still gets recorded first; the
+  negative correction clears it on the next event.
+- There is no source tag (terminal / web / image): the mirror keeps pi's shape.
+- The 20-item display cap: the extension mirror does not limit how many messages it tracks,
+  while the daemon keeps only the oldest 20 items per list (`MAX_QUEUE_ITEMS`), so a longer
+  queue is silently cut in the strip. The strip is one `role="status"` region, so it is
+  announced as a polite whole-strip update rather than per item.
+- With no pi event at all for a long time, a stale entry can survive until the next event.
+- `Esc` / dequeue in the terminal (`clearQueue()`) emits no extension event; the mirror drains on
+  the next event that follows the grace window.
+
+Read-only: pi-web never sends `clear_queue` (the daemon has no such command) and offers no
+"cancel queued message" action.
 
 ### Session stream (SSE)
 
@@ -418,9 +498,8 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
   3. the missed frames, in `seq` order, as normal named events: `id: <seq>` +
      `event: event` + `data: { seq, event }`.
 
-  Live `message_end` frames are forwarded as-is (they are incremental events, not entry windows),
-  so a huge tool result still arrives once on the stream; the following snapshot/entries read
-  carries the capped, marked entry (see Entry text cap).
+  Live `message_end` frames carry the 方案 A marker when their text was capped (see *Entry text
+  cap*); the replayed frames are byte-identical to the ones the ring dropped them into.
 
   Otherwise (malformed/absent `since`, `since` ahead of the server, `since` at or below the last
   structure barrier, ring overflow, unknown session) the daemon falls back to the fresh
@@ -432,7 +511,7 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
 - Then live events, each as a **named SSE event `event`** with `id: <seq>` and
   `data: { "seq": number, "event": <ExtensionEvent> }`:
   - `<ExtensionEvent>` uses the **exact extension protocol event shapes** from `PROTOCOL.md`
-    (`message_delta`, `message_end`, `tool_start`, `tool_update`, `tool_end`, `state`)
+    (`message_delta`, `message_end`, `tool_start`, `tool_update`, `tool_end`, `state`, `queue`)
     (`sessionId` is the session id).
     `ctx.ui` events are not bridged: removed surface/dialog event types are ignored.
   - Clients ignore events whose `seq <= snapshot.seq` (already reflected in the snapshot).
@@ -613,7 +692,12 @@ outside the roots (never a silent fallback for a policy refusal).
   `session_compact`/`session_compact_failed` → snapshot (compaction entry) +
   state clearing compaction.
 - `message_delta`: `{ sessionId, messageTs, contentIndex, kind: "text"|"thinking", delta }`
-- `message_end`: `{ sessionId, message }` (AgentMessage)
+- `message_end`: `{ sessionId, message }` (AgentMessage) — when the daemon capped the message
+  text (方案 A), the frame also carries `truncated: true`, `originalBytes`, `keptBytes` and
+  `entryRef` next to `message` (see *Entry text cap*). `message` is then the capped copy: its
+  `role`/`timestamp`/`usage`/`content` shape is unchanged, text fields are just prefixes.
+- `queue`: `{ sessionId, steering: string[], followUp: string[] }` — the WHOLE pending queue
+  (oldest first), same shape as pi's own `queue_update`. See *Pending queue*.
 - `tool_start`: `{ sessionId, toolCallId, toolName, args }`
 - `tool_update`: `{ sessionId, toolCallId, toolName, partial }`
 - `tool_end`: `{ sessionId, toolCallId, toolName, isError, durationMs? }`

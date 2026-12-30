@@ -122,6 +122,8 @@ export interface SnapshotMessage {
 	contextUsage: ContextUsageInfo | null;
 	title: string | null;
 	sessionFile: string | null;
+	/** Pending steer/follow-up mirror at snapshot time (whole queue). */
+	queue?: QueueState;
 }
 
 export interface StateMessage {
@@ -149,6 +151,24 @@ export interface MessageEndMessage {
 	type: "message_end";
 	sessionId: string;
 	message: unknown;
+}
+
+/**
+ * Pending steer/follow-up queue, WHOLE queue, oldest first — identical shape to
+ * pi's own `queue_update` event (`{steering, followUp}`). pi does not expose
+ * `queue_update` to extensions, so the extension mirrors the queue (see
+ * `queue.ts` and PROTOCOL.md "Pending queue").
+ */
+export interface QueueState {
+	steering: string[];
+	followUp: string[];
+}
+
+export interface QueueMessage {
+	type: "queue";
+	sessionId: string;
+	steering: string[];
+	followUp: string[];
 }
 
 export interface ToolStartMessage {
@@ -201,6 +221,7 @@ export type ExtensionToDaemonMessage =
 	| ToolStartMessage
 	| ToolUpdateMessage
 	| ToolEndMessage
+	| QueueMessage
 	| ResultMessage;
 
 // ---------------------------------------------------------------------------
@@ -349,6 +370,9 @@ export function isDeliverAs(value: unknown): value is DeliverAs {
 export function isSlashCommandSource(value: unknown): value is SlashCommandSource {
 	return value === "extension" || value === "prompt" || value === "skill";
 }
+
+/** Max characters of ONE queued message kept for display (the wire is display-only). */
+export const MAX_QUEUE_ITEM_CHARS = 512;
 
 // ---------------------------------------------------------------------------
 // Socket path resolution

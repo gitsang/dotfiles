@@ -6,6 +6,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import extension from "./index.ts";
 import { HANDOFF_SYMBOL } from "./handoff.ts";
+import { QUEUE_GRACE_MS } from "./queue.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createFakeDaemon, framesOn, waitFor, type FakeDaemon } from "./testing.ts";
 
@@ -210,6 +211,9 @@ interface FakeCtx {
 	reload(): Promise<void>;
 	shutdown(): void;
 	switchSession(file: string): Promise<{ cancelled: boolean }>;
+	/** pi's `ctx.hasPendingMessages()`: true while any steer/follow-up message is queued. */
+	pendingMessages: boolean;
+	hasPendingMessages: () => boolean;
 	fakeUi: FakeUi;
 }
 
@@ -350,6 +354,8 @@ function createFakeCtx(overrides: Partial<FakeCtx> = {}): FakeCtx {
 			ctx.switchSessionCalls.push(file);
 			return ctx.switchSessionBehavior(file);
 		},
+		pendingMessages: false,
+		hasPendingMessages: () => ctx.pendingMessages,
 		fakeUi: {
 			calls,
 			originalConfirm,
@@ -1199,4 +1205,171 @@ test("switch_session: dispatches the hidden command, calls ctx.switchSession(fil
 	await pi.runCommand("pi-web-internal-switch-session", "   ", ctx);
 	assert.equal(ctx.switchSessionCalls.length, 3, "only the two real files reached ctx.switchSession");
 	assert.match(ctx.notices.at(-1)?.message ?? "", /missing session file/);
+});
+
+// ---------------------------------------------------------------------------
+// Pending-queue mirror (pi exposes no `queue_update` to extensions)
+// ---------------------------------------------------------------------------
+
+function queueFrames(daemon: FakeDaemon, connectionIndex = 0): Record<string, unknown>[] {
+	return framesOn(daemon, connectionIndex).filter((frame) => frame.type === "queue");
+}
+
+test("queued input (steer/followUp) is mirrored as a `queue` frame; idle input is never queued", async (t) => {
+	const { daemon, pi, ctx } = await startHarness(t);
+	await daemon.waitForConnection(1);
+	await daemon.waitForFrameType("snapshot");
+
+	// The `input` handler must never change how pi delivers the message.
+	const handlers = pi.handlers.get("input") ?? [];
+	assert.equal(handlers.length, 1, "exactly one input handler is registered");
+	const idleResult = await handlers[0]({ type: "input", text: "straight through", source: "interactive" }, ctx);
+	assert.deepEqual(idleResult, { action: "continue" });
+	assert.equal(queueFrames(daemon).length, 0, "an idle send (no streamingBehavior) is not queued");
+
+	await pi.emit("input", { type: "input", text: "first steer", source: "interactive", streamingBehavior: "steer" }, ctx);
+	const first = await daemon.waitForRecorded((frame) => frame.type === "queue");
+	assert.deepEqual(first, {
+		type: "queue",
+		sessionId: "sess-index-1",
+		steering: ["first steer"],
+		followUp: [],
+	});
+
+	await pi.emit("input", { type: "input", text: "later", source: "rpc", streamingBehavior: "followUp" }, ctx);
+	await waitFor(() => queueFrames(daemon).length === 2);
+	assert.deepEqual(queueFrames(daemon).at(-1), {
+		type: "queue",
+		sessionId: "sess-index-1",
+		steering: ["first steer"],
+		followUp: ["later"],
+	});
+
+	// Image-only input has no text: the mirror shows a placeholder instead.
+	await pi.emit(
+		"input",
+		{ type: "input", text: "", images: [{ type: "image", data: "AA", mimeType: "image/png" }], source: "interactive", streamingBehavior: "steer" },
+		ctx,
+	);
+	await waitFor(() => queueFrames(daemon).length === 3);
+	assert.deepEqual(queueFrames(daemon).at(-1), {
+		type: "queue",
+		sessionId: "sess-index-1",
+		steering: ["first steer", "[1 image]"],
+		followUp: ["later"],
+	});
+
+	// An idle send right after all that changes nothing.
+	const continueResult = await handlers[0]({ type: "input", text: "another direct send", source: "interactive" }, ctx);
+	assert.deepEqual(continueResult, { action: "continue" });
+	await delay(20);
+	assert.equal(queueFrames(daemon).length, 3);
+});
+
+test("message_start of a user message dequeues it (steering first, then follow-up)", async (t) => {
+	const { daemon, pi, ctx } = await startHarness(t);
+	await daemon.waitForConnection(1);
+	await daemon.waitForFrameType("snapshot");
+	// pi still reports pending work: the dequeue must come from message_start, not from the probe.
+	ctx.pendingMessages = true;
+
+	await pi.emit("input", { type: "input", text: "steer one", source: "interactive", streamingBehavior: "steer" }, ctx);
+	await pi.emit("input", { type: "input", text: "steer two", source: "interactive", streamingBehavior: "steer" }, ctx);
+	await pi.emit("input", { type: "input", text: "after the turn", source: "interactive", streamingBehavior: "followUp" }, ctx);
+	await waitFor(() => queueFrames(daemon).length === 3);
+
+	// The assistant message that was streaming ends: no queue change.
+	await pi.emit("message_start", { type: "message_start", message: { role: "assistant", content: [] } }, ctx);
+	await delay(20);
+	assert.equal(queueFrames(daemon).length, 3);
+
+	// "steer one" is delivered → it leaves the queue (earliest steering match).
+	await pi.emit("message_start", { type: "message_start", message: { role: "user", content: "steer one" } }, ctx);
+	await waitFor(() => queueFrames(daemon).length === 4);
+	assert.deepEqual(queueFrames(daemon).at(-1), {
+		type: "queue",
+		sessionId: "sess-index-1",
+		steering: ["steer two"],
+		followUp: ["after the turn"],
+	});
+
+	// The follow-up message is delivered (content as blocks, as pi stores text+images).
+	await pi.emit(
+		"message_start",
+		{ type: "message_start", message: { role: "user", content: [{ type: "text", text: "after the turn" }] } },
+		ctx,
+	);
+	await waitFor(() => queueFrames(daemon).length === 5);
+	assert.deepEqual(queueFrames(daemon).at(-1), {
+		type: "queue",
+		sessionId: "sess-index-1",
+		steering: ["steer two"],
+		followUp: [],
+	});
+});
+
+test("hasPendingMessages() === false clears the mirror once the grace window has passed", async (t) => {
+	const { daemon, pi, ctx } = await startHarness(t);
+	await daemon.waitForConnection(1);
+	await daemon.waitForFrameType("snapshot");
+	ctx.pendingMessages = true;
+
+	await pi.emit("input", { type: "input", text: "ghost", source: "interactive", streamingBehavior: "steer" }, ctx);
+	await waitFor(() => queueFrames(daemon).length === 1);
+
+	// Inside the grace window an empty probe must NOT clear: pi has not queued it yet.
+	ctx.pendingMessages = false;
+	await pi.emit("turn_end", { type: "turn_end" }, ctx);
+	await delay(20);
+	assert.equal(queueFrames(daemon).length, 1, "the grace window protects a freshly recorded enqueue");
+
+	// After the grace window the probe wins: the mirror clears (Esc / clearQueue).
+	await delay(QUEUE_GRACE_MS + 50);
+	await pi.emit("turn_end", { type: "turn_end" }, ctx);
+	await waitFor(() => queueFrames(daemon).length === 2);
+	assert.deepEqual(queueFrames(daemon).at(-1), {
+		type: "queue",
+		sessionId: "sess-index-1",
+		steering: [],
+		followUp: [],
+	});
+});
+
+test("snapshot frames carry the queue mirror and reconnect restores it", async (t) => {
+	const { daemon, pi, ctx } = await startHarness(t);
+	const connection = await daemon.waitForConnection(1);
+	await daemon.waitForFrameType("snapshot");
+	ctx.pendingMessages = true;
+
+	await pi.emit("input", { type: "input", text: "steer me", source: "interactive", streamingBehavior: "steer" }, ctx);
+	await waitFor(() => queueFrames(daemon).length === 1);
+
+	// get_snapshot → a fresh snapshot carrying the mirror.
+	await sendCommand(daemon, { type: "get_snapshot", id: "snap-1", sessionId: "sess-index-1" });
+	const snapshot = await daemon.waitForRecorded(
+		(frame) => frame.type === "snapshot" && frame.reason === "request",
+	);
+	assert.deepEqual(snapshot.queue, { steering: ["steer me"], followUp: [] });
+
+	// Reconnect: the hello snapshot repeats the queue (the socket dropped, pi did not).
+	daemon.closeConnection(connection.index);
+	const second = await daemon.waitForConnection(2);
+	await waitFor(() => framesOn(daemon, second.index).some((frame) => frame.type === "snapshot"));
+	const reconnected = framesOn(daemon, second.index).find((frame) => frame.type === "snapshot");
+	assert.deepEqual(reconnected?.queue, { steering: ["steer me"], followUp: [] });
+});
+
+test("session_start resets the queue mirror", async (t) => {
+	const { daemon, pi, ctx } = await startHarness(t);
+	await daemon.waitForConnection(1);
+	await daemon.waitForFrameType("snapshot");
+
+	await pi.emit("input", { type: "input", text: "old session steer", source: "interactive", streamingBehavior: "steer" }, ctx);
+	await waitFor(() => queueFrames(daemon).length === 1);
+
+	await pi.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+	const second = await daemon.waitForConnection(2);
+	await waitFor(() => framesOn(daemon, second.index).some((frame) => frame.type === "snapshot"));
+	const snapshot = framesOn(daemon, second.index).find((frame) => frame.type === "snapshot");
+	assert.deepEqual(snapshot?.queue, { steering: [], followUp: [] });
 });

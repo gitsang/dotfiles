@@ -600,3 +600,63 @@ test("mergeConversationItem keeps the truncation marker across merges", () => {
     entryRef: "ref-9",
   });
 });
+
+test("messageToItems(message, truncation): a capped live toolResult carries the marker, others never do", () => {
+  const marker = { originalBytes: 120_000, keptBytes: 32_768, entryRef: "ref-live" };
+
+  // orphan toolResult (no toolCall in history) with a marker
+  const capped = messageToItems(
+    { role: "toolResult", toolCallId: "call_9", toolName: "bash", content: "live prefix", isError: false, timestamp: 9000 },
+    marker,
+  );
+  assert.equal(capped.length, 1);
+  const card = capped[0] as ToolItem;
+  assert.equal(card.resultText, "live prefix");
+  assert.equal(card.status, "ok");
+  assert.deepEqual(card.truncated, marker);
+
+  // without a marker the item has no `truncated` field at all
+  const plain = messageToItems(
+    { role: "toolResult", toolCallId: "call_9", toolName: "bash", content: "live prefix", isError: false, timestamp: 9000 },
+  );
+  assert.equal("truncated" in (plain[0] as ToolItem), false);
+
+  // bashExecution (custom card) takes the marker too
+  const bash = messageToItems({ role: "bashExecution", command: "cat big", output: "bash prefix", timestamp: 9100 }, marker);
+  const custom = bash[0] as CustomItem;
+  assert.equal(custom.customType, "bash");
+  assert.equal(custom.truncated?.entryRef, "ref-live");
+  assert.match(custom.text, /\$ cat big\nbash prefix/);
+  const plainBash = messageToItems({ role: "bashExecution", command: "ls", output: "ok", timestamp: 9100 });
+  assert.equal("truncated" in (plainBash[0] as CustomItem), false);
+
+  // assistant / user / custom are not affected by a marker (方案 A never caps them)
+  const assistant = messageToItems({ role: "assistant", content: [{ type: "text", text: "hi" }], timestamp: 9200 }, marker);
+  const assistantItem = assistant[0] as AssistantItem;
+  assert.equal("truncated" in assistantItem, false);
+  const user = messageToItems({ role: "user", content: "hello", timestamp: 9300 }, marker);
+  assert.equal("truncated" in (user[0] as UserItem), false);
+  const customNote = messageToItems({ role: "custom", customType: "note", content: "note text", timestamp: 9400 }, marker);
+  assert.equal("truncated" in (customNote[0] as CustomItem), false);
+});
+
+test("mergeConversationItem: a capped live item replaces the capped snapshot item; an unmarked live item keeps the old marker", () => {
+  const marker = { originalBytes: 1_800_000, keptBytes: 32_768, entryRef: "ref-trunc" };
+  const snapshotItem = messageToItems(
+    { role: "bashExecution", command: "cat big", output: "prefix", timestamp: 9100 },
+    marker,
+  )[0] as CustomItem;
+
+  // live frame with the same marker: one item, marker intact
+  const liveCapped = messageToItems(
+    { role: "bashExecution", command: "cat big", output: "prefix", timestamp: 9100 },
+    marker,
+  )[0] as CustomItem;
+  const mergedCapped = mergeConversationItem(snapshotItem, liveCapped);
+  assert.deepEqual(mergedCapped.kind === "custom" ? mergedCapped.truncated : null, marker);
+
+  // live frame without a marker (an older/host-side frame): the marker survives
+  const liveUnmarked = messageToItems({ role: "bashExecution", command: "cat big", output: "prefix", timestamp: 9100 })[0] as CustomItem;
+  const mergedUnmarked = mergeConversationItem(snapshotItem, liveUnmarked);
+  assert.deepEqual(mergedUnmarked.kind === "custom" ? mergedUnmarked.truncated : null, marker);
+});

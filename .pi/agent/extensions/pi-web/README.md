@@ -12,7 +12,8 @@ The binding contract is [`PROTOCOL.md`](./PROTOCOL.md) (v1).
   domain socket, and sends `hello` followed by a full `snapshot` (the active
   session branch from `ctx.sessionManager.getBranch()`).
 - Streams live session events: assistant text/thinking deltas, `message_end`,
-  tool start/update/end, and state changes.
+  tool start/update/end, state changes and the pending `queue` mirror
+  (steer / follow-up messages pi has queued but not delivered yet).
 - Executes daemon commands against the pi session: `prompt`, `abort`,
   `set_model`, `set_thinking`, `compact`, `get_snapshot`, `get_models`,
   `get_commands`, `set_session_name`, `new_session`, `reload`, `quit`,
@@ -154,6 +155,17 @@ model, thinking level, context usage, title and session file.
 - `message_delta` carries `messageTs` and `contentIndex`; `message_end` is sent
   for every message role and is authoritative. `tool_update.partial` is bounded
   to 8 KiB (`{ truncated: true, preview }`).
+- `queue` carries `{ steering, followUp }` — the WHOLE pending queue in pi's own
+  `queue_update` shape. pi 1.12.0 does not expose `queue_update` to extensions
+  (session event only) and `ctx.hasPendingMessages()` is just a boolean, so the
+  extension mirrors the queue itself: `input` with a `streamingBehavior`
+  enqueues, a delivered user `message_start` dequeues (by text, steering first),
+  and an empty `hasPendingMessages()` after `QUEUE_GRACE_MS = 2000 ms` clears it.
+  `snapshot` carries the same value as `queue`. The mirror is display only
+  (no `clear_queue`) and best effort — see PROTOCOL.md “Pending queue”.
+- Live `message_end` frames are capped by the same 方案 A rule as snapshots
+  (this extension sends the full message; the daemon caps it on the wire and
+  keeps the full entry for `/full`).
 - Error codes beyond those in PROTOCOL.md: `invalid_request`, `invalid_level`,
   `send_failed`, `set_model_failed`, `set_thinking_failed`, `set_name_failed`,
   `compact_failed`, `cancelled`, `switch_failed`, `unsupported`, `internal_error`.
