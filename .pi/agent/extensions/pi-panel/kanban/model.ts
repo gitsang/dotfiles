@@ -94,8 +94,9 @@ export interface KanbanProject {
 	id: string;
 	name: string;
 	description?: string;
+	/** repositories of this logical project — informational only (never used to attribute items) */
 	repos: RepoRef[];
-	/** absolute directories owned by this project (longest prefix wins) */
+	/** local directories belonging to this project — informational only */
 	paths: string[];
 	columns: ColumnDef[];
 	/** candidate label pool offered by the UI */

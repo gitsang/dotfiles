@@ -26,7 +26,7 @@ import {
 	boardPaths,
 	withBoardLock,
 } from "./io.ts";
-import { ensureProject } from "./projects.ts";
+import { createProject } from "./projects.ts";
 import {
 	addComment,
 	archiveItem,
@@ -723,7 +723,7 @@ test("broken item files are reported and skipped, never fatal", () => {
 
 test("meta.json missing: columns and nextNumber are rebuilt from the registry and the files", () => {
 	const root = makeRoot();
-	const result = ensureProject(
+	const result = createProject(
 		{
 			id: "custom",
 			name: "Custom Board",

@@ -2,11 +2,14 @@
  * pi-panel.kanban — pi-web plugin browser facet (React 19, built to web.js).
  *
  * Registers two contributions:
- *   `sidebar.actions` → a compact `Kanban` launcher button (toggles the dock
- *                       panel through `host.panel.toggle("pi-panel.kanban")`);
- *   `sidebar.right`   → the board panel itself (id `pi-panel.kanban`, so the
- *                       host renders its header + close button and the button
- *                       above opens exactly this panel).
+ *   `sidebar.actions` → a compact `Kanban` launcher button (toggles the main
+ *                       view through `host.view.toggle("pi-panel.kanban")`);
+ *   `main`            → the board as a pi-web **main view**: while active it
+ *                       replaces the whole session window (host header + chat
+ *                       + composer) instead of docking in a sidebar. Id
+ *                       `pi-panel.kanban`, so the host renders its own chrome
+ *                       (title + `Back to session`) and the button above opens
+ *                       exactly this view.
  *
  * Data comes from the plugin's own server facet: `board` / `item` RPCs plus the
  * `board` SSE stream, which pushes a fresh payload whenever a watched board (or
@@ -14,6 +17,10 @@
  * shows up without a reload. Edits go through the RPCs and are applied to the
  * local state from the response; a `conflict` is reported and the drawer
  * reloads the item.
+ *
+ * Projects are LOGICAL projects a human maintains (create / edit / delete):
+ * the panel opens on `All projects` (the aggregated board) and a project is
+ * chosen explicitly from the selector — nothing is inferred from a session cwd.
  *
  * Only `react` and this directory's `./ui.ts` are imported (the host provides
  * React through its import map; the build helper externalizes it).
@@ -29,7 +36,10 @@ import type {
 } from "react";
 import {
 	KANBAN_PANEL_ID,
+	PROJECTS_COLUMNS_HINT,
+	PROJECTS_TEXT_HINT,
 	columnDropStatus,
+	columnsFromText,
 	dueState,
 	eventSummary,
 	findItemInBoard,
@@ -40,7 +50,12 @@ import {
 	patchFromForm,
 	planMove,
 	projectColumns,
+	projectFormDirty,
+	projectFormFromProject,
+	projectIdPreview,
+	projectPatchFromForm,
 	validateForm,
+	validateProjectForm,
 	type BoardColumnView,
 	type BoardPayload,
 	type ColumnDef,
@@ -48,6 +63,7 @@ import {
 	type ItemPayload,
 	type KanbanItemView,
 	type KanbanProject,
+	type ProjectFormValues,
 	type RpcFailure,
 } from "./ui.ts";
 
@@ -76,11 +92,21 @@ interface HostPanelControls {
 	toggle(id: string): void;
 }
 
+/** Host main-view controls (`main` slot): replaces the session window while active. */
+interface HostViewControls {
+	readonly id: string | null;
+	open(id: string): void;
+	close(): void;
+	toggle(id: string): void;
+}
+
 interface SlotHostProps {
 	selectedSession: { id: string; pid?: number | null } | null;
 	openSession(agentId: string): void;
 	toast(text: string, kind?: "error" | "info" | "success"): void;
 	panel: HostPanelControls;
+	/** Main view controls (optional: older hosts only pass `panel`). */
+	view?: HostViewControls;
 }
 
 interface SlotProps {
@@ -195,41 +221,6 @@ function ChildIcon() {
 			<path d="M6 4v10a4 4 0 0 0 4 4h8M15 15l3 3-3 3" />
 		</Glyph>
 	);
-}
-
-// ---------------------------------------------------------------------------
-// Session cwd lookup (which project "This project" means)
-// ---------------------------------------------------------------------------
-
-const sessionCwdCache = new Map<string, string | null>();
-
-/**
- * The cwd of the session the page has selected. The host's slot props only
- * carry `{ id, pid }`, so the facet reads the same-origin session list once per
- * session (the kanban server facet has no way to know what the browser shows).
- */
-async function resolveSessionCwd(sessionId: string | null): Promise<string | null> {
-	if (!sessionId) return null;
-	if (sessionCwdCache.has(sessionId)) return sessionCwdCache.get(sessionId) ?? null;
-	try {
-		const response = await fetch("/api/sessions", {
-			headers: { accept: "application/json" },
-			credentials: "same-origin",
-		});
-		if (!response.ok) return null;
-		const payload: unknown = await response.json();
-		const sessions = isRecord(payload) && Array.isArray(payload.sessions) ? payload.sessions : [];
-		let cwd: string | null = null;
-		for (const entry of sessions) {
-			if (!isRecord(entry) || entry.id !== sessionId) continue;
-			if (typeof entry.cwd === "string" && entry.cwd.length > 0) cwd = entry.cwd;
-			break;
-		}
-		sessionCwdCache.set(sessionId, cwd);
-		return cwd;
-	} catch {
-		return null;
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -644,7 +635,7 @@ const CSS = `
 // ---------------------------------------------------------------------------
 
 function KanbanActionButton({ host }: SlotProps) {
-	const open = host.panel?.id === KANBAN_PANEL_ID;
+	const open = host.view?.id === KANBAN_PANEL_ID;
 	return (
 		<>
 			<style>{CSS}</style>
@@ -653,7 +644,7 @@ function KanbanActionButton({ host }: SlotProps) {
 				className={`pi-kanban-action${open ? " open" : ""}`}
 				title="Kanban board"
 				aria-pressed={open}
-				onClick={() => host.panel?.toggle(KANBAN_PANEL_ID)}
+				onClick={() => host.view?.toggle(KANBAN_PANEL_ID)}
 			>
 				<ColumnsIcon />
 				<span>Kanban</span>
@@ -787,7 +778,13 @@ function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }: NewI
 	};
 
 	return (
-		<div className="pi-kanban-drawer" data-kanban-new="">
+		<div
+			className="pi-kanban-drawer"
+			data-kanban-new=""
+			role="dialog"
+			aria-modal="true"
+			tabIndex={-1}
+		>
 			<div className="pi-kanban-drawer-head">
 				<span className="pi-kanban-drawer-title">New item</span>
 				<button type="button" className="pi-kanban-btn" onClick={onCancel} title="Cancel (Esc)">
@@ -797,8 +794,7 @@ function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }: NewI
 			<div className="pi-kanban-drawer-body">
 				{payload.projects.length === 0 ? (
 					<div className="pi-kanban-muted">
-						No project is registered yet. Run <code>/pi-panel:kanban new …</code> in a session
-						first.
+						No project yet — create one first, then add an item to it.
 					</div>
 				) : (
 					<>
@@ -877,6 +873,201 @@ function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }: NewI
 }
 
 // ---------------------------------------------------------------------------
+// Project dialog (new / settings)
+// ---------------------------------------------------------------------------
+
+interface ProjectDialogProps {
+	mode: "new" | "edit";
+	project: KanbanProject | null;
+	busy: boolean;
+	onClose(): void;
+	onSave(values: ProjectFormValues, base: ProjectFormValues): void;
+	/** delete the project; returns the failure to render, or null when it is gone */
+	onDelete?(force: boolean): Promise<RpcFailure | null>;
+}
+
+function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete }: ProjectDialogProps) {
+	const base = useMemo(() => projectFormFromProject(project), [project]);
+	const [values, setValues] = useState<ProjectFormValues>(base);
+	const [error, setError] = useState<string | null>(null);
+	const [confirm, setConfirm] = useState<{ items: number; message: string } | null>(null);
+	const [deleting, setDeleting] = useState(false);
+
+	// the project arrives with the payload: fill the form when it lands
+	useEffect(() => {
+		setValues(base);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [base.id, base.name, base.description, base.repos, base.paths, base.columns]);
+
+	const set = (field: keyof ProjectFormValues, value: string): void => {
+		setValues((current) => ({ ...current, [field]: value }));
+	};
+
+	const save = (): void => {
+		const problem = validateProjectForm(values, { isNew: mode === "new" });
+		if (problem !== null) {
+			setError(problem);
+			return;
+		}
+		setError(null);
+		onSave(values, base);
+	};
+
+	const remove = async (): Promise<void> => {
+		if (!onDelete) return;
+		setDeleting(true);
+		const failure = await onDelete(false);
+		setDeleting(false);
+		if (failure === null) return;
+		if (failure.code === "conflict") {
+			setConfirm({ items: typeof failure.items === "number" ? failure.items : 0, message: failure.error });
+			return;
+		}
+		setError(failure.error);
+	};
+
+	const removeAnyway = async (): Promise<void> => {
+		if (!onDelete) return;
+		setDeleting(true);
+		const failure = await onDelete(true);
+		setDeleting(false);
+		if (failure !== null) setError(failure.error);
+	};
+
+	return (
+		<div
+			className="pi-kanban-drawer"
+			data-kanban-project={mode}
+			role="dialog"
+			aria-modal="true"
+			tabIndex={-1}
+		>
+			<div className="pi-kanban-drawer-head">
+				<span className="pi-kanban-drawer-title">
+					{mode === "new" ? "New project" : `Project ${project?.id ?? ""}`}
+				</span>
+				<button type="button" className="pi-kanban-btn" onClick={onClose} title="Cancel (Esc)">
+					Cancel
+				</button>
+			</div>
+			<div className="pi-kanban-drawer-body">
+				<label className="pi-kanban-field">
+					<span>Name</span>
+					<input
+						className="pi-kanban-input"
+						value={values.name}
+						autoFocus
+						placeholder="e.g. yvault"
+						onChange={(event: ChangeEvent<HTMLInputElement>) => set("name", event.target.value)}
+					/>
+				</label>
+				{mode === "new" && (
+					<label className="pi-kanban-field">
+						<span>Id</span>
+						<input
+							className="pi-kanban-input"
+							value={values.id}
+							placeholder="optional slug (default: from the name)"
+							onChange={(event: ChangeEvent<HTMLInputElement>) => set("id", event.target.value)}
+						/>
+						{projectIdPreview(values.id) !== "" && (
+							<span className="pi-kanban-muted">
+								{projectIdPreview(values.id) === values.id.trim()
+									? `saved as ${projectIdPreview(values.id)}`
+									: `will be saved as ${projectIdPreview(values.id)} (ids are lowercase slugs)`}
+							</span>
+						)}
+					</label>
+				)}
+				<label className="pi-kanban-section">
+					<span className="pi-kanban-section-title">Description</span>
+					<textarea
+						className="pi-kanban-input pi-kanban-textarea"
+						value={values.description}
+						placeholder="Optional — what this project is about"
+						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("description", event.target.value)}
+					/>
+				</label>
+				<label className="pi-kanban-section">
+					<span className="pi-kanban-section-title">Repositories ({PROJECTS_TEXT_HINT})</span>
+					<textarea
+						className="pi-kanban-input pi-kanban-textarea"
+						value={values.repos}
+						placeholder="git@github.com:org/repo.git\n/home/me/src/repo"
+						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("repos", event.target.value)}
+					/>
+					<span className="pi-kanban-muted">
+						Informational only — shown here and handed to agents as context; it never decides
+						which project an item belongs to.
+					</span>
+				</label>
+				<label className="pi-kanban-section">
+					<span className="pi-kanban-section-title">Local paths ({PROJECTS_TEXT_HINT})</span>
+					<textarea
+						className="pi-kanban-input pi-kanban-textarea"
+						value={values.paths}
+						placeholder="/home/me/src/repo"
+						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("paths", event.target.value)}
+					/>
+				</label>
+				<label className="pi-kanban-section">
+					<span className="pi-kanban-section-title">Columns</span>
+					<textarea
+						className="pi-kanban-input pi-kanban-textarea"
+						value={values.columns}
+						placeholder="doing | Doing | doing | open"
+						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("columns", event.target.value)}
+					/>
+					<span className="pi-kanban-muted">
+						{PROJECTS_COLUMNS_HINT}; an empty list keeps the five defaults.
+					</span>
+				</label>
+				{error !== null && <div className="pi-kanban-hint">{error}</div>}
+				{confirm !== null && (
+					<div className="pi-kanban-notice" role="alert">
+						<span className="pi-kanban-grow">{confirm.message}</span>
+						<button
+							type="button"
+							className="pi-kanban-btn danger"
+							disabled={deleting}
+							onClick={() => void removeAnyway()}
+						>
+							Delete project ({confirm.items} item{confirm.items === 1 ? "" : "s"})
+						</button>
+						<button type="button" className="pi-kanban-btn" onClick={() => setConfirm(null)}>
+							Cancel
+						</button>
+					</div>
+				)}
+				<div className="pi-kanban-row">
+					<button
+						type="button"
+						className="pi-kanban-btn primary"
+						disabled={busy}
+						onClick={save}
+					>
+						{busy ? "Saving…" : mode === "new" ? "Create project" : "Save changes"}
+					</button>
+					{mode === "edit" && onDelete !== undefined && (
+						<button
+							type="button"
+							className="pi-kanban-btn danger"
+							disabled={deleting || busy}
+							onClick={() => void remove()}
+						>
+							Delete project
+						</button>
+					)}
+					{projectFormDirty(base, values) && mode === "edit" && (
+						<span className="pi-kanban-muted">unsaved changes</span>
+					)}
+				</div>
+			</div>
+		</div>
+	);
+}
+
+// ---------------------------------------------------------------------------
 // Item drawer
 // ---------------------------------------------------------------------------
 
@@ -913,6 +1104,12 @@ interface ItemDrawerProps {
 
 function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: ItemDrawerProps) {
 	const item = data.view.item;
+	// the drawer is a modal dialog: focus moves into it on open, so Escape
+	// belongs to the drawer (and not to the host's "leave the main view").
+	const rootRef = useRef<HTMLDivElement | null>(null);
+	useEffect(() => {
+		rootRef.current?.focus();
+	}, []);
 	const [assigneeDraft, setAssigneeDraft] = useState("");
 	const [labelDraft, setLabelDraft] = useState("");
 	const [parentDraft, setParentDraft] = useState("");
@@ -980,7 +1177,14 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 	};
 
 	return (
-		<div className="pi-kanban-drawer" data-kanban-detail={item.id}>
+		<div
+			ref={rootRef}
+			className="pi-kanban-drawer"
+			data-kanban-detail={item.id}
+			role="dialog"
+			aria-modal="true"
+			tabIndex={-1}
+		>
 			<div className="pi-kanban-drawer-head">
 				<span className="pi-kanban-num">#{item.number}</span>
 				<span className="pi-kanban-drawer-title" title={item.title}>
@@ -1483,7 +1687,7 @@ function resolveDropTarget(
 }
 
 // ---------------------------------------------------------------------------
-// The board panel (`sidebar.right`)
+// The board main view (`main` slot)
 // ---------------------------------------------------------------------------
 
 interface DragState {
@@ -1504,13 +1708,13 @@ interface DragState {
 type DetailTarget =
 	| { kind: "item"; project: string; number: number }
 	| { kind: "new" }
+	| { kind: "project-new" }
+	| { kind: "project"; project: string }
 	| null;
 
 function KanbanPanel({ plugin, host }: SlotProps) {
-	const [cwd, setCwd] = useState<string | null>(null);
-	const [cwdReady, setCwdReady] = useState(false);
-	const [scope, setScope] = useState<"project" | "all">("project");
-	const [projectSel, setProjectSel] = useState<string>("");
+	// "" = All projects (the default view); otherwise the selected project id.
+	const [selected, setSelected] = useState<string>("");
 	const [search, setSearch] = useState("");
 	const [q, setQ] = useState("");
 	const [assigneeFilter, setAssigneeFilter] = useState("");
@@ -1539,23 +1743,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	payloadRef.current = payload;
 	detailRef.current = detail;
 
-	// --- session cwd -------------------------------------------------------
-
-	const selectedSessionId = host.selectedSession?.id ?? null;
-	useEffect(() => {
-		let cancelled = false;
-		setCwdReady(false);
-		void (async () => {
-			const resolved = await resolveSessionCwd(selectedSessionId);
-			if (cancelled) return;
-			setCwd(resolved);
-			setCwdReady(true);
-		})();
-		return () => {
-			cancelled = true;
-		};
-	}, [selectedSessionId]);
-
 	// --- debounced search + a 30s clock for relative times ------------------
 
 	useEffect(() => {
@@ -1580,6 +1767,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						ok: false,
 						code: typeof raw.code === "string" ? raw.code : "rpc-failed",
 						error: typeof raw.error === "string" ? raw.error : `${method} failed`,
+						...(typeof raw.items === "number" ? { items: raw.items } : {}),
 					};
 				}
 				return raw as RpcReply;
@@ -1591,16 +1779,17 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	);
 
 	const boardParams = useMemo(() => {
-		const params: Record<string, unknown> = { scope };
-		if (cwd !== null) params.cwd = cwd;
-		if (scope === "project" && projectSel.length > 0) params.project = projectSel;
+		const params: Record<string, unknown> = {
+			scope: selected.length > 0 ? "project" : "all",
+		};
+		if (selected.length > 0) params.project = selected;
 		const filter: Record<string, unknown> = {};
 		if (q.length > 0) filter.q = q;
 		if (assigneeFilter.length > 0) filter.assignee = assigneeFilter;
 		if (labelFilter.length > 0) filter.label = labelFilter;
 		if (Object.keys(filter).length > 0) params.filter = filter;
 		return params;
-	}, [scope, cwd, projectSel, q, assigneeFilter, labelFilter]);
+	}, [selected, q, assigneeFilter, labelFilter]);
 
 	const fetchBoard = useCallback(
 		async (generation: number): Promise<void> => {
@@ -1625,11 +1814,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	// --- stream subscription (re-opened whenever the view changes) ---------
 
 	useEffect(() => {
-		if (!cwdReady) return;
 		const generation = ++genRef.current;
-		const query: Record<string, string> = { scope };
-		if (cwd !== null) query.cwd = cwd;
-		if (scope === "project" && projectSel.length > 0) query.project = projectSel;
+		const query: Record<string, string> = { scope: selected.length > 0 ? "project" : "all" };
+		if (selected.length > 0) query.project = selected;
 		if (q.length > 0) query.q = q;
 		if (assigneeFilter.length > 0) query.assignee = assigneeFilter;
 		if (labelFilter.length > 0) query.label = labelFilter;
@@ -1648,7 +1835,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			off();
 			connection.close();
 		};
-	}, [cwdReady, cwd, scope, projectSel, q, assigneeFilter, labelFilter, plugin, fetchBoard]);
+	}, [selected, q, assigneeFilter, labelFilter, plugin, fetchBoard]);
 
 	// --- polling fallback: only when the stream has gone quiet ------------
 
@@ -2016,7 +2203,13 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	}, [base, fetchBoard, form, itemData, loadItem, openItem, performMove, run]);
 
 	// --- escape closes the drawer ----------------------------------------
-
+	//
+	// The drawer is `role="dialog" aria-modal="true"`, so the host's Escape
+	// (`escapeIsFree` yields to `[aria-modal="true"]`) does NOT leave the kanban
+	// main view while a drawer is open — this handler owns that key press and
+	// closes only the drawer. Escape inside a text field is left alone (the
+	// drawer keeps the edit; Cancel/Close still work), the same rule the host
+	// applies to its inputs.
 	useEffect(() => {
 		if (detail === null) return;
 		const onKeyDown = (event: KeyboardEvent): void => {
@@ -2038,29 +2231,61 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const renderBoard = (view: BoardPayload): ReactNode => {
 		const dragState = drag !== null && drag.active ? drag : null;
 		if (view.board.columns.length === 0) {
+			const unknownProject =
+				view.project !== null && !view.projects.some((project) => project.id === view.project);
 			return (
 				<div className="pi-kanban-empty">
-					<h3>{view.projects.length === 0 ? "No kanban project yet" : "No items yet"}</h3>
+					<h3>
+						{view.projects.length === 0
+							? "Create your first project"
+							: unknownProject
+								? `Unknown project \u201c${view.project}\u201d`
+								: "No items yet"}
+					</h3>
 					{view.projects.length === 0 ? (
 						<>
 							<div>
-								Projects are registered from a session: run <code>/pi-panel:kanban new "title"</code>{" "}
-								in the session whose directory belongs to the project.
+								A project is a logical project you name yourself (it may span several repos).
+								Press <b>New project</b> to create one.
 							</div>
 							<div className="pi-kanban-muted">
-								{view.current.cwd !== null
-									? `This session is at ${view.current.cwd}; it was not registered automatically.`
-									: "Open a session and press the Kanban button again, or register a project from the CLI."}
+								Agents can create one too: <code>/pi-panel:kanban project new &lt;name&gt;</code> or the
+								<code>project_new</code> tool action.
+							</div>
+							<div className="pi-kanban-row">
+								<button
+									type="button"
+									className="pi-kanban-btn primary"
+									onClick={() => setDetail({ kind: "project-new" })}
+								>
+									New project
+								</button>
+							</div>
+						</>
+					) : unknownProject ? (
+						<>
+							<div>
+								No kanban project <code>{view.project}</code> is registered any more.
+							</div>
+							<div className="pi-kanban-row">
+								<button type="button" className="pi-kanban-btn" onClick={() => setSelected("")}>
+									Show all projects
+								</button>
 							</div>
 						</>
 					) : (
 						<>
 							<div>
-								Press <b>New</b> to add the first item to{" "}
-								<code>{view.project ?? view.projects[0]?.id ?? "this project"}</code>.
+								Press <b>New</b> to add the first item
+								{view.project !== null ? (
+									<>
+										{' '}to <code>{view.project}</code>
+									</>
+								) : null}
+								.
 							</div>
 							<div className="pi-kanban-muted">
-								Agents can add one too: <code>/pi-panel:kanban new "title"</code>.
+								Agents can add one too: <code>/pi-panel:kanban new --project &lt;id&gt; "title"</code>.
 							</div>
 						</>
 					)}
@@ -2146,44 +2371,40 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		<div className="pi-kanban">
 			<style>{CSS}</style>
 			<div className="pi-kanban-bar">
-				<div className="pi-kanban-seg" role="group" aria-label="Board scope">
+				<select
+					className="pi-kanban-select"
+					title="Board view"
+					aria-label="Board view"
+					value={selected}
+					onChange={(event: ChangeEvent<HTMLSelectElement>) => setSelected(event.target.value)}
+				>
+					<option value="">All projects</option>
+					{projects.map((project: KanbanProject) => (
+						<option key={project.id} value={project.id}>
+							{project.name}
+						</option>
+					))}
+					{selected.length > 0 && !projects.some((project) => project.id === selected) && (
+						<option value={selected}>{selected} (unknown)</option>
+					)}
+				</select>
+				<button
+					type="button"
+					className="pi-kanban-btn"
+					title="Create a new project"
+					onClick={() => setDetail({ kind: "project-new" })}
+				>
+					New project
+				</button>
+				{payload?.project != null && (
 					<button
 						type="button"
-						className={scope === "project" ? "on" : ""}
-						title="Show the board of the current project"
-						onClick={() => setScope("project")}
+						className="pi-kanban-btn"
+						title="Project settings"
+						onClick={() => setDetail({ kind: "project", project: payload.project as string })}
 					>
-						This project
+						⚙
 					</button>
-					<button
-						type="button"
-						className={scope === "all" ? "on" : ""}
-						title="Show every registered project, grouped by column"
-						onClick={() => setScope("all")}
-					>
-						All projects
-					</button>
-				</div>
-				{scope === "project" && (
-					<select
-						className="pi-kanban-select"
-						title="Project"
-						value={payload?.project ?? ""}
-						onChange={(event: ChangeEvent<HTMLSelectElement>) => setProjectSel(event.target.value)}
-					>
-						{payload !== null && payload.project === null && <option value="">No project</option>}
-						{projects.map((project: KanbanProject) => (
-							<option key={project.id} value={project.id}>
-								{project.name}
-								{payload?.current.projectId === project.id ? " (this session)" : ""}
-							</option>
-						))}
-						{payload !== null &&
-							payload.project !== null &&
-							!projects.some((project: KanbanProject) => project.id === payload.project) && (
-								<option value={payload.project}>{payload.project} (unregistered)</option>
-							)}
-					</select>
 				)}
 				<span className="pi-kanban-grow" />
 				<button
@@ -2278,7 +2499,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					payload={payload}
 					busy={busy}
 					defaultProject={
-						payload.project ?? payload.current.projectId ?? payload.projects[0]?.id ?? ""
+						(payload.project ?? "").length > 0
+							? (payload.project as string)
+							: payload.projects.length === 1
+								? payload.projects[0].id
+								: ""
 					}
 					onCancel={() => setDetail(null)}
 					onCreate={(input) => {
@@ -2299,6 +2524,64 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				/>
 			)}
 
+			{detail !== null && detail.kind === "project-new" && (
+				<ProjectDialog
+					mode="new"
+					project={null}
+					busy={busy}
+					onClose={() => setDetail(null)}
+					onSave={(values) => {
+						const params: Record<string, unknown> = { name: values.name.trim() };
+						if (values.id.trim().length > 0) params.id = values.id.trim();
+						if (values.description.trim().length > 0) params.description = values.description.trim();
+						if (values.repos.trim().length > 0) params.repos = values.repos.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
+						if (values.paths.trim().length > 0) params.paths = values.paths.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
+						if (values.columns.trim().length > 0) params.columns = columnsFromText(values.columns);
+						void run("project_create", params).then((reply) => {
+							if (reply === null) return;
+							const created = (reply as { project?: { id?: string } }).project;
+							setDetail(null);
+							if (typeof created?.id === "string") setSelected(created.id);
+							void fetchBoard(genRef.current);
+						});
+					}}
+				/>
+			)}
+
+			{detail !== null && detail.kind === "project" && (
+				<ProjectDialog
+					key={detail.project}
+					mode="edit"
+					project={projects.find((entry) => entry.id === detail.project) ?? null}
+					busy={busy}
+					onClose={() => setDetail(null)}
+					onSave={(values, baseValues) => {
+						// the project's current repo list lets an untouched repo line keep the
+						// path/branch the textarea does not show
+						const currentRepos = projects.find((entry) => entry.id === detail.project)?.repos ?? [];
+						const patch = projectPatchFromForm(baseValues, values, currentRepos);
+						if (Object.keys(patch).length === 0) {
+							setDetail(null);
+							return;
+						}
+						void run("project_update", { project: detail.project, patch }).then((reply) => {
+							if (reply !== null) setDetail(null);
+						});
+					}}
+					onDelete={(force) =>
+						call("project_delete", { project: detail.project, force }).then((reply) => {
+							if (reply.ok === true) {
+								setDetail(null);
+								setSelected("");
+								void fetchBoard(genRef.current);
+								return null;
+							}
+							return reply;
+						})
+					}
+				/>
+			)}
+
 			{detail !== null && detail.kind === "item" && (
 				itemData !== null && form !== null && base !== null ? (
 					<ItemDrawer
@@ -2313,7 +2596,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						actions={drawerActions}
 					/>
 				) : (
-					<div className="pi-kanban-drawer">
+					<div className="pi-kanban-drawer" role="dialog" aria-modal="true" tabIndex={-1}>
 						<div className="pi-kanban-drawer-head">
 							<span className="pi-kanban-drawer-title">
 								#{detail.number} {itemError ?? "loading…"}
@@ -2368,13 +2651,14 @@ export async function activate(ctx: PluginWebContext): Promise<() => void> {
 		{ id: `${KANBAN_PANEL_ID}.action`, order: 50, title: "Kanban" },
 		KanbanActionButton,
 	);
-	const disposePanel = ctx.slots.register(
-		"sidebar.right",
+	// The board is a MAIN VIEW: activating it replaces the session window.
+	const disposeView = ctx.slots.register(
+		"main",
 		{ id: KANBAN_PANEL_ID, order: 50, title: "Kanban" },
 		KanbanPanel,
 	);
 	return () => {
-		if (typeof disposePanel === "function") disposePanel();
+		if (typeof disposeView === "function") disposeView();
 		if (typeof disposeAction === "function") disposeAction();
 	};
 }

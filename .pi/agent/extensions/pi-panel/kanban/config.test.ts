@@ -10,7 +10,6 @@ import {
 	loadKanbanConfig,
 	mergeKanbanConfig,
 	normalizeRawKanbanConfig,
-	readProjectKanbanHint,
 	resolveKanbanConfig,
 } from "./config.ts";
 import { KANBAN_DIR_ENV, resolveKanbanDir } from "./io.ts";
@@ -55,13 +54,11 @@ function writeJson(path: string, value: unknown): void {
 	writeFileSync(path, JSON.stringify(value, null, 2));
 }
 
-test("KANBAN_CONFIG_DEFAULTS enables kanban, auto-registration and the default directory", () => {
+test("KANBAN_CONFIG_DEFAULTS enables kanban and the default directory", () => {
 	assert.equal(KANBAN_CONFIG_DEFAULTS.enabled, true);
-	assert.equal(KANBAN_CONFIG_DEFAULTS.autoRegisterProjects, true);
 	assert.equal(KANBAN_CONFIG_DEFAULTS.directory, "");
 	const resolved = resolveKanbanConfig({});
 	assert.equal(resolved.enabled, true);
-	assert.equal(resolved.autoRegisterProjects, true);
 	assert.equal(resolved.directory, resolveKanbanDir());
 });
 
@@ -78,24 +75,20 @@ test("resolveKanbanConfig honours an explicit directory and falls back on garbag
 	for (const bad of [null, undefined, "x", 42, [], { kanban: "x" }, { kanban: 7 }, { kanban: [] }]) {
 		const resolved = resolveKanbanConfig(bad as never);
 		assert.equal(resolved.enabled, true);
-		assert.equal(resolved.autoRegisterProjects, true);
 		assert.equal(resolved.directory, resolveKanbanDir());
 	}
 	const garbage = resolveKanbanConfig({
 		kanban: {
 			enabled: "yes",
-			autoRegisterProjects: 1,
 			directory: 42,
 			unknownField: true,
 		},
 	});
 	assert.equal(garbage.enabled, true);
-	assert.equal(garbage.autoRegisterProjects, true);
 	assert.equal(garbage.directory, resolveKanbanDir());
 
-	const off = resolveKanbanConfig({ kanban: { enabled: false, autoRegisterProjects: false } });
+	const off = resolveKanbanConfig({ kanban: { enabled: false } });
 	assert.equal(off.enabled, false);
-	assert.equal(off.autoRegisterProjects, false);
 });
 
 test("normalizeRawKanbanConfig keeps only the recognised keys", () => {
@@ -112,13 +105,8 @@ test("normalizeRawKanbanConfig keeps only the recognised keys", () => {
 			extra: "dropped",
 			width: 3,
 		}),
-		{
-			enabled: false,
-			directory: "/data/kanban",
-			autoRegisterProjects: false,
-			id: "My Board",
-			name: "My Board",
-		},
+		{ enabled: false, directory: "/data/kanban" },
+		"the retired autoRegisterProjects / id / name keys are ignored",
 	);
 	assert.deepEqual(normalizeRawKanbanConfig({ enabled: "no", directory: 42 }), undefined);
 });
@@ -146,26 +134,23 @@ test("loadKanbanConfig merges the four layers: defaults < agent < extension < tr
 		kanban: { directory: "/from-extension" },
 	});
 	writeJson(join(projectDir, ".pi", "pi-panel.json"), {
-		kanban: { autoRegisterProjects: false, id: "my-board", name: "My Board" },
+		kanban: { enabled: true, directory: "/from-project" },
 	});
 
 	// without trust the project layer is ignored
 	const untrusted = loadKanbanConfig({ cwd: projectDir, agentDir, extensionDir });
 	assert.equal(untrusted.enabled, false);
 	assert.equal(untrusted.directory, resolve("/from-extension"));
-	assert.equal(untrusted.autoRegisterProjects, true);
 
 	const trusted = loadKanbanConfig({ cwd: projectDir, isProjectTrusted: true, agentDir, extensionDir });
-	assert.equal(trusted.enabled, false, "the agent layer still applies");
-	assert.equal(trusted.directory, resolve("/from-extension"), "the extension layer overrides the agent one");
-	assert.equal(trusted.autoRegisterProjects, false, "the trusted project layer overrides the default");
+	assert.equal(trusted.enabled, true, "the trusted project layer overrides the agent one");
+	assert.equal(trusted.directory, resolve("/from-project"), "the trusted project layer overrides the extension one");
 
 	// a missing or broken file is simply skipped
 	const empty = join(root, "empty");
 	mkdirSync(empty, { recursive: true });
 	const defaults = loadKanbanConfig({ cwd: empty, agentDir: empty, extensionDir: empty });
 	assert.equal(defaults.enabled, true);
-	assert.equal(defaults.autoRegisterProjects, true);
 	assert.equal(defaults.directory, resolveKanbanDir());
 
 	const broken = join(root, "broken");
@@ -196,39 +181,14 @@ test("kanbanConfigFiles lists the layers lowest priority first", () => {
 	);
 });
 
-test("readProjectKanbanHint reads only id and name, slugging the id", () => {
-	const root = makeDir();
-	assert.equal(readProjectKanbanHint(root), undefined);
-
-	const projectDir = join(root, "p1");
-	writeJson(join(projectDir, ".pi", "pi-panel.json"), {
-		kanban: { id: "My Board", name: "My Board", enabled: false },
-	});
-	assert.deepEqual(readProjectKanbanHint(projectDir), { id: "my-board", name: "My Board" });
-
-	const nameOnly = join(root, "p2");
-	writeJson(join(nameOnly, ".pi", "pi-panel.json"), { kanban: { name: "Only Name" } });
-	assert.deepEqual(readProjectKanbanHint(nameOnly), { name: "Only Name" });
-
-	const noHint = join(root, "p3");
-	writeJson(join(noHint, ".pi", "pi-panel.json"), { enabled: true, sidebar: { width: 40 } });
-	assert.equal(readProjectKanbanHint(noHint), undefined);
-
-	const broken = join(root, "p4");
-	mkdirSync(join(broken, ".pi"), { recursive: true });
-	writeFileSync(join(broken, ".pi", "pi-panel.json"), "not json at all");
-	assert.equal(readProjectKanbanHint(broken), undefined);
-});
-
 test("the shipped extension config documents the kanban defaults", () => {
 	const config = JSON.parse(readFileSync(join(EXTENSION_DIR, "config.json"), "utf8"));
-	assert.deepEqual(config.kanban, { enabled: true, directory: "", autoRegisterProjects: true });
+	assert.deepEqual(config.kanban, { enabled: true, directory: "" });
 	const example = JSON.parse(readFileSync(join(EXTENSION_DIR, "config.example.json"), "utf8"));
-	assert.deepEqual(example.kanban, { enabled: true, directory: "", autoRegisterProjects: true });
+	assert.deepEqual(example.kanban, { enabled: true, directory: "" });
 	assert.match(String(example._comment), /kanban/);
 	// the shipped file resolves to the same defaults the resolver reports
 	const resolved = loadKanbanConfig({ agentDir: join(EXTENSION_DIR, "..", "nonexistent-agent") });
 	assert.equal(resolved.enabled, true);
-	assert.equal(resolved.autoRegisterProjects, true);
 	assert.equal(resolved.directory, resolveKanbanDir());
 });

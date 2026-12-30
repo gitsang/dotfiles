@@ -5,21 +5,28 @@
  *   open [project]          the kanban TUI in a tmux popup (board text when
  *                           there is no tmux or no TUI)
  *   board [project|--all]   the board as a compact table (column counts + titles)
- *   new <title…>            create an item (human actor, `$USER`)
+ *   new --project <id> <title…>  create an item (human actor, `$USER`)
  *   claim <id>              become an assignee
  *   release <id>            give the item up
  *   done <id>               move the item to the board's done column
  *   move <id> <status>      move the item to another column
  *   comment <id> <text…>    append a comment
- *   projects                the registered projects and which one owns this cwd
+ *   projects                list the registered projects (id, name, repos, …)
+ *   project new <name> [--id <id>] [--desc <text>] [--repo <url|path>]… [--path <dir>]…
+ *   project update <id> [--name <n>] [--desc <text>] [--repo …]… [--path …]…
+ *   project delete <id> [--force]   (a non-empty board needs --force and is moved to boards/.trash/)
  *   sync                    local-only repair (no remote sync in v1)
+ *
+ * A kanban project is a logical project a human maintains: there is no cwd →
+ * project fallback, so `new` (and an item id given as a bare number) names its
+ * project explicitly.
  *
  * Flags (`--project`/`-p`, `--all`, `--limit`) are read ONLY in the leading
  * segment right after the subcommand: the first non-flag word starts the free
  * text (a title or comment body keeps everything, `--all` included), and `--`
  * ends the flag segment explicitly (`new --project p -- a --all title`).
  *
- * `<id>` is `"<project>#<number>"` or a bare number (the session's project).
+ * `<id>` is `"<project>#<number>"` or a bare number (which needs `--project`).
  * Reads (`board`/`projects`/`sync`/the `open` fallback) reuse the tool's own
  * renderers so the model and the human see the same text; every write uses the
  * human actor (`resolveActor({}, "human")` → `human:$USER`), never the agent's
@@ -27,7 +34,8 @@
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveKanbanDir } from "./kanban/io.ts";
-import { humanActor, itemKey } from "./kanban/model.ts";
+import { humanActor, itemKey, nonEmptyString } from "./kanban/model.ts";
+import { createProject, deleteProject, listProjects, updateProject } from "./kanban/projects.ts";
 import {
 	addComment,
 	boardColumns,
@@ -40,7 +48,7 @@ import { openKanbanPopup } from "./kanban-popup.ts";
 import {
 	executeKanbanTool,
 	resolveItemTarget,
-	resolveSessionProject,
+	resolveProjectRef,
 	sessionKanbanConfig,
 	type KanbanToolParams,
 	type KanbanToolResult,
@@ -57,6 +65,7 @@ export const KANBAN_SUBCOMMANDS = [
 	"move",
 	"comment",
 	"projects",
+	"project",
 	"sync",
 ] as const;
 export type KanbanSubcommand = (typeof KANBAN_SUBCOMMANDS)[number];
@@ -173,17 +182,25 @@ function boardTextFor(ctx: ExtensionContext, args: ParsedArgs): string {
 function openCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	const config = sessionKanbanConfig(ctx);
 	const root = resolveKanbanDir(config.directory);
-	const resolved = resolveSessionProject({
-		dir: root,
-		cwd: ctx.cwd,
-		autoRegister: config.autoRegisterProjects,
-		project: args.project ?? args.words[0],
-	});
-	if (!resolved.ok) {
-		notice(ctx, `kanban: ${resolved.error.message}`, "warning");
-		return;
+	const projects = listProjects(root);
+	const named = args.project ?? args.words[0];
+	if (named !== undefined) {
+		const resolved = resolveProjectRef({ dir: root, project: named });
+		if (!resolved.ok) {
+			notice(ctx, `kanban: ${resolved.error.message}`, "warning");
+			return;
+		}
 	}
-	const boardText = (): string => boardTextFor(ctx, { words: [], all: false, project: resolved.project.id });
+	// an explicit project wins; the only project is the default; several projects
+	// open the global board (the CLI resolves the same rule for a bare `tui`)
+	const target = named ?? (projects.length === 1 ? projects[0].id : undefined);
+	const boardText = (): string =>
+		boardTextFor(ctx, {
+			words: [],
+			text: "",
+			all: false,
+			...(target !== undefined ? { project: target } : {}),
+		});
 	if (!isTui(ctx)) {
 		notice(
 			ctx,
@@ -194,7 +211,7 @@ function openCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	}
 	openKanbanPopup(ctx, {
 		storeDir: root,
-		project: resolved.project.id,
+		...(target !== undefined ? { project: target } : {}),
 		fallbackText: boardText,
 	});
 }
@@ -215,17 +232,28 @@ function taskParams(args: ParsedArgs, base: Partial<KanbanToolParams>): Partial<
 function newCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	const title = args.text.trim();
 	if (title.length === 0) {
-		notice(ctx, "kanban: new needs a title — /pi-panel:kanban new <title…> [--project <id>]", "warning");
+		notice(
+			ctx,
+			"kanban: new needs a title — /pi-panel:kanban new --project <id> <title…>",
+			"warning",
+		);
 		return;
 	}
 	const config = sessionKanbanConfig(ctx);
 	const root = resolveKanbanDir(config.directory);
-	const resolved = resolveSessionProject({
-		dir: root,
-		cwd: ctx.cwd,
-		autoRegister: config.autoRegisterProjects,
-		project: args.project,
-	});
+	const explicit = nonEmptyString(args.project);
+	if (explicit === undefined) {
+		const projects = listProjects(root);
+		notice(
+			ctx,
+			projects.length > 0
+				? `kanban: new needs --project <id> — projects: ${projects.map((project) => project.id).join(", ")}`
+				: "kanban: new needs --project <id> — no projects yet: /pi-panel:kanban project new <name>",
+			"warning",
+		);
+		return;
+	}
+	const resolved = resolveProjectRef({ dir: root, project: explicit });
 	if (!resolved.ok) {
 		notice(ctx, `kanban: ${resolved.error.message}`, "warning");
 		return;
@@ -368,6 +396,199 @@ function projectsCommand(ctx: ExtensionContext): void {
 	notifyToolResult(ctx, runTool(ctx, { action: "projects" }));
 }
 
+interface ProjectArgs {
+	action: string;
+	words: string[];
+	name?: string;
+	id?: string;
+	description?: string;
+	descSet: boolean;
+	repos: string[];
+	paths: string[];
+	force: boolean;
+	error?: string;
+}
+
+/**
+ * Flags of `/pi-panel:kanban project …`: `--id`, `--name`, `--desc`,
+ * `--repo`/`--path` (repeatable), `--force`; `--` ends the flag segment.
+ */
+function parseProjectArgs(rest: string): ProjectArgs {
+	const tokens = wordTokens(rest.trim());
+	const out: ProjectArgs = { action: "", words: [], repos: [], paths: [], force: false, descSet: false };
+	let freeText = false;
+	let index = 0;
+	/** The value of a flag at `index`; `null` when it is missing (sets `error`). */
+	const value = (flag: string): string | null => {
+		const next = tokens[index + 1];
+		if (next === undefined) {
+			out.error = `${flag} needs a value`;
+			return null;
+		}
+		index += 1;
+		return next.value;
+	};
+	for (; index < tokens.length; index += 1) {
+		const token = tokens[index].value;
+		if (!freeText) {
+			if (token === "--") {
+				freeText = true;
+				continue;
+			}
+			if (token === "--force") {
+				out.force = true;
+				continue;
+			}
+			if (token === "--id" || token === "--name" || token === "--desc" || token === "--description") {
+				const read = value(token);
+				if (read === null) return out;
+				if (token === "--id") out.id = read;
+				else if (token === "--name") out.name = read;
+				else {
+					out.description = read;
+					out.descSet = true;
+				}
+				continue;
+			}
+			if (token === "--repo" || token === "--path") {
+				const read = value(token);
+				if (read === null) return out;
+				if (token === "--repo") out.repos.push(read);
+				else out.paths.push(read);
+				continue;
+			}
+			if (token.startsWith("--id=")) {
+				out.id = token.slice("--id=".length);
+				continue;
+			}
+			if (token.startsWith("--name=")) {
+				out.name = token.slice("--name=".length);
+				continue;
+			}
+			if (token.startsWith("--desc=") || token.startsWith("--description=")) {
+				out.description = token.slice(token.indexOf("=") + 1);
+				out.descSet = true;
+				continue;
+			}
+			if (token.startsWith("--repo=")) {
+				out.repos.push(token.slice("--repo=".length));
+				continue;
+			}
+			if (token.startsWith("--path=")) {
+				out.paths.push(token.slice("--path=".length));
+				continue;
+			}
+			if (token.startsWith("-")) {
+				out.error = `unknown option: ${token}`;
+				return out;
+			}
+		}
+		if (out.action.length === 0) out.action = token.toLowerCase();
+		else out.words.push(token);
+	}
+	return out;
+}
+
+const PROJECT_USAGE =
+	"usage: /pi-panel:kanban project [list|new <name> [--id <id>] [--desc <text>] [--repo <url|path>]… [--path <dir>]…|update <id> [--name <n>] [--desc <text>] [--repo …]… [--path …]…|delete <id> [--force]]";
+
+/** `project list|new|update|delete …` — the human side of project CRUD. */
+function projectCommand(args: ProjectArgs, ctx: ExtensionContext): void {
+	if (args.error !== undefined) {
+		notice(ctx, `kanban: ${args.error}\n${PROJECT_USAGE}`, "warning");
+		return;
+	}
+	const config = sessionKanbanConfig(ctx);
+	const root = resolveKanbanDir(config.directory);
+	switch (args.action) {
+		case "":
+		case "list": {
+			projectsCommand(ctx);
+			return;
+		}
+		case "new": {
+			const name = (args.name ?? args.words.join(" ")).trim();
+			if (name.length === 0) {
+				notice(ctx, `kanban: project new needs a name\n${PROJECT_USAGE}`, "warning");
+				return;
+			}
+			const created = createProject(
+				{
+					name,
+					...(nonEmptyString(args.id) !== undefined ? { id: args.id } : {}),
+					...(args.descSet ? { description: args.description ?? "" } : {}),
+					...(args.repos.length > 0 ? { repos: args.repos } : {}),
+					...(args.paths.length > 0 ? { paths: args.paths } : {}),
+				},
+				root,
+			);
+			if (!created.ok) {
+				notice(ctx, `kanban: ${created.error.message}`, "warning");
+				return;
+			}
+			const project = created.project;
+			notice(
+				ctx,
+				`kanban: project ${project.id} created (${project.name}) — add items with /pi-panel:kanban new --project ${project.id} <title>`,
+				"info",
+			);
+			return;
+		}
+		case "update": {
+			const id = args.words[0] ?? nonEmptyString(args.id);
+			if (id === undefined) {
+				notice(ctx, `kanban: project update needs a project id\n${PROJECT_USAGE}`, "warning");
+				return;
+			}
+			const patch: Parameters<typeof updateProject>[1] = {};
+			if (args.name !== undefined) patch.name = args.name;
+			if (args.descSet) patch.description = args.description ?? "";
+			if (args.repos.length > 0) patch.repos = args.repos;
+			if (args.paths.length > 0) patch.paths = args.paths;
+			if (Object.keys(patch).length === 0) {
+				notice(
+					ctx,
+					"kanban: project update needs at least one of --name, --desc, --repo, --path",
+					"warning",
+				);
+				return;
+			}
+			const updated = updateProject(id, patch, root);
+			if (!updated.ok) {
+				notice(ctx, `kanban: ${updated.error.message}`, "warning");
+				return;
+			}
+			notice(ctx, `kanban: project ${updated.project.id} updated (${updated.project.name})`, "info");
+			return;
+		}
+		case "delete": {
+			const id = args.words[0];
+			if (id === undefined) {
+				notice(ctx, `kanban: project delete needs a project id\n${PROJECT_USAGE}`, "warning");
+				return;
+			}
+			const deleted = deleteProject(id, { force: args.force }, root);
+			if (!deleted.ok) {
+				notice(ctx, `kanban: ${deleted.error.message}`, "warning");
+				return;
+			}
+			notice(
+				ctx,
+				`kanban: project ${id} deleted (${deleted.items} item${deleted.items === 1 ? "" : "s"}${deleted.trashed !== null ? `, board moved to ${deleted.trashed}` : ""})`,
+				"info",
+			);
+			return;
+		}
+		default: {
+			notice(
+				ctx,
+				`kanban: unknown project action "${args.action}"\n${PROJECT_USAGE}`,
+				"warning",
+			);
+		}
+	}
+}
+
 function syncCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	notifyToolResult(ctx, runTool(ctx, taskParams(args, { action: "sync" })));
 }
@@ -409,6 +630,9 @@ export function runKanbanCommand(sub: string, rest: string, ctx: ExtensionContex
 			return;
 		case "projects":
 			projectsCommand(ctx);
+			return;
+		case "project":
+			projectCommand(parseProjectArgs(rest ?? ""), ctx);
 			return;
 		case "sync":
 			syncCommand(args, ctx);

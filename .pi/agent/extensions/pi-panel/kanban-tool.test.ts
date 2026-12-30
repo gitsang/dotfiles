@@ -162,6 +162,12 @@ function text(result: { content: Array<{ text: string }> }): string {
 	return result.content[0]?.text ?? "";
 }
 
+/** Register a project through the tool (the only way a project comes to exist). */
+function useProject(ctx: FakeCtx, id = "project", name = id): void {
+	const created = run(ctx, { action: "project_new", name, id });
+	assert.equal(created.isError, undefined, text(created));
+}
+
 function errorOf(result: { details: Record<string, unknown> }): {
 	code: string;
 	message: string;
@@ -268,11 +274,20 @@ test("actor resolution: callsign → session name → agent:<session8>", (t) => 
 	assert.equal(tool!.sessionActor(unnamed as never).id, "agent:abcdef12");
 });
 
-test("the first use registers the project for the session cwd and the tool attributes writes to the actor", (t) => {
+test("a project is created explicitly, `new` needs `project` and writes are attributed to the actor", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness, { sessionId: "sess-0001" });
 
-	const created = run(ctx, { action: "new", title: "First item" });
+	// nothing is registered for the session cwd: an item never inherits a project
+	const refused = run(ctx, { action: "new", title: "First item" });
+	assert.equal(refused.isError, true);
+	assert.equal(errorOf(refused).code, "invalid_request");
+	assert.match(errorOf(refused).message, /^project is required$/);
+	assert.deepEqual((refused.details.error as Record<string, unknown>).projects, []);
+	assert.match(String((refused.details.error as Record<string, unknown>).hint ?? ""), /project_new/);
+
+	useProject(ctx, "project", "Project");
+	const created = run(ctx, { action: "new", project: "project", title: "First item" });
 	assert.equal(created.isError, undefined, text(created));
 	assert.equal(created.details.ok, true);
 	const item = created.details.item as Record<string, unknown>;
@@ -280,19 +295,19 @@ test("the first use registers the project for the session cwd and the tool attri
 	assert.equal(item.status, "todo", "default column");
 	assert.match(text(created), /^created project#1 in todo: First item/);
 
+	// the projects action lists the registry — no cwd line and no "current" project
 	const projects = run(ctx, { action: "projects" });
 	assert.equal(projects.details.ok, true);
-	assert.match(text(projects), /cwd .* → project/);
-	assert.equal((projects.details.current as { id: string }).id, "project");
+	assert.match(text(projects), /kanban projects \(1\)/);
+	assert.match(text(projects), /project: Project — 1 item/);
+	assert.equal((text(projects).match(/cwd /g) ?? []).length, 0);
+	assert.equal((projects.details as { current?: unknown }).current, undefined);
 
-	// the same root from a different project dir does not shadow the first one
-	const other = makeDir("pi-kanban-other-");
-	const second = run(makeCtx({ ...harness, cwd: other }, { sessionId: "sess-0002" }), {
-		action: "new",
-		title: "Second",
-	});
+	// a second project is a project of its own
+	useProject(ctx, "other", "Other");
+	const second = run(ctx, { action: "new", project: "other", title: "Second" });
 	assert.equal(second.details.ok, true);
-	assert.equal((second.details.item as { project: string }).project !== "project", true);
+	assert.equal((second.details.item as { project: string }).project, "other");
 });
 
 // ---------------------------------------------------------------------------
@@ -302,20 +317,22 @@ test("the first use registers the project for the session cwd and the tool attri
 test("new validates its input and accepts the optional fields", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
+	useProject(ctx);
 
 	const missing = run(ctx, { action: "new" });
 	assert.equal(missing.isError, true);
 	assert.equal(errorOf(missing).code, "invalid_request");
 	assert.match(errorOf(missing).message, /title/);
 
-	const badStatus = run(ctx, { action: "new", title: "x", status: "nope" });
+	const badStatus = run(ctx, { action: "new", project: "project", title: "x", status: "nope" });
 	assert.equal(errorOf(badStatus).code, "invalid_request");
 	assert.match(errorOf(badStatus).message, /unknown status "nope".*columns: doing/);
 
-	const first = run(ctx, { action: "new", title: "Parent", status: "todo" });
+	const first = run(ctx, { action: "new", project: "project", title: "Parent", status: "todo" });
 	const parent = (first.details.item as { number: number }).number;
 	const second = run(ctx, {
 		action: "new",
+		project: "project",
 		title: "Child",
 		description: "body",
 		labels: ["kanban", "p3"],
@@ -334,17 +351,18 @@ test("new validates its input and accepts the optional fields", (t) => {
 	assert.equal(item.parent, parent);
 	assert.deepEqual(item.links, [{ type: "blocks", item: parent }]);
 
-	const badParent = run(ctx, { action: "new", title: "x", parent: "99" });
+	const badParent = run(ctx, { action: "new", project: "project", title: "x", parent: "99" });
 	assert.equal(errorOf(badParent).code, "not_found");
 
-	const badLinks = run(ctx, { action: "new", title: "y", links: [{ item: 0 }] });
+	const badLinks = run(ctx, { action: "new", project: "project", title: "y", links: [{ item: 0 }] });
 	assert.equal(errorOf(badLinks).code, "invalid_request");
 });
 
 test("show returns the item with its description, comments and events", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "Tracked", description: "line one\nline two" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Tracked", description: "line one\nline two" });
 	run(ctx, { action: "comment", id: "project#1", message: "first note" });
 
 	const shown = run(ctx, { action: "show", id: "project#1" });
@@ -370,9 +388,10 @@ test("show returns the item with its description, comments and events", (t) => {
 test("board and list render columns, hide archived items and honour scope and limit", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "One", status: "doing" });
-	run(ctx, { action: "new", title: "Two", status: "todo" });
-	run(ctx, { action: "new", title: "Three", status: "todo" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "One", status: "doing" });
+	run(ctx, { action: "new", project: "project", title: "Two", status: "todo" });
+	run(ctx, { action: "new", project: "project", title: "Three", status: "todo" });
 	run(ctx, { action: "archive", id: "project#3" });
 
 	const board = run(ctx, { action: "board" });
@@ -404,18 +423,25 @@ test("board and list render columns, hide archived items and honour scope and li
 	assert.match(text(crossed), /0 items/);
 
 	const otherDir = makeDir("pi-kanban-all-");
-	run(makeCtx({ ...harness, cwd: otherDir }), { action: "new", title: "Elsewhere" });
+	const elsewhereCtx = makeCtx({ ...harness, cwd: otherDir });
+	useProject(elsewhereCtx, "elsewhere", "Elsewhere");
+	run(elsewhereCtx, { action: "new", project: "elsewhere", title: "Elsewhere" });
 	const all = run(ctx, { action: "board", scope: "all" });
 	assert.match(text(all), /^kanban all projects: 3 items/);
 	assert.match(text(all), /Elsewhere/);
 	const allList = run(ctx, { action: "list", scope: "all" });
 	assert.equal((allList.details.items as unknown[]).length, 3);
+	// with two projects registered, a board without `project` is the global overview
+	const automatic = run(ctx, { action: "board" });
+	assert.match(text(automatic), /^kanban all projects: 3 items/);
+	assert.equal(automatic.details.scope, "all");
 });
 
 test("events reports the board log, newest N, project and global", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "Logged" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Logged" });
 	run(ctx, { action: "move", id: "project#1", status: "done" });
 	run(ctx, { action: "comment", id: "project#1", message: "hi" });
 
@@ -438,7 +464,8 @@ test("events reports the board log, newest N, project and global", (t) => {
 test("update patches fields and refuses a stale expectedRev with the current item", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "Editable" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Editable" });
 
 	const empty = run(ctx, { action: "update", id: "project#1" });
 	assert.equal(errorOf(empty).code, "invalid_request");
@@ -478,7 +505,8 @@ test("update patches fields and refuses a stale expectedRev with the current ite
 test("move changes the column, validates it and stamps closedAt in a done column", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "Movable" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Movable" });
 
 	const missing = run(ctx, { action: "move", id: "project#1" });
 	assert.equal(errorOf(missing).code, "invalid_request");
@@ -508,7 +536,8 @@ test("move changes the column, validates it and stamps closedAt in a done column
 test("an explicit expectedRev that is not a non-negative integer is invalid_request and writes nothing", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "Guarded" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Guarded" });
 
 	const actions = [
 		{ action: "update", id: "project#1", title: "Renamed" },
@@ -547,7 +576,8 @@ test("claim and release add and drop this session's actor as an assignee", (t) =
 	const harness = makeHarness(t);
 	process.env.PI_TELECOM_CALLSIGN = "pi-extension-1";
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "Shared" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Shared" });
 
 	const claimed = run(ctx, { action: "claim", id: "project#1" });
 	assert.equal(claimed.isError, undefined, text(claimed));
@@ -570,7 +600,8 @@ test("claim and release add and drop this session's actor as an assignee", (t) =
 test("comment appends a comment and rejects an empty one", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "Discussed" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Discussed" });
 
 	const empty = run(ctx, { action: "comment", id: "project#1", message: "   " });
 	assert.equal(errorOf(empty).code, "invalid_request");
@@ -590,8 +621,9 @@ test("comment appends a comment and rejects an empty one", (t) => {
 test("link and unlink relate items and validate the target", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "A" });
-	run(ctx, { action: "new", title: "B" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "A" });
+	run(ctx, { action: "new", project: "project", title: "B" });
 
 	const linked = run(ctx, { action: "link", id: "project#1", links: [{ item: 2 }] });
 	assert.equal(linked.isError, undefined, text(linked));
@@ -620,9 +652,10 @@ test("link and unlink relate items and validate the target", (t) => {
 test("parent sets, clears and refuses a cycle", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "A" });
-	run(ctx, { action: "new", title: "B" });
-	run(ctx, { action: "new", title: "C" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "A" });
+	run(ctx, { action: "new", project: "project", title: "B" });
+	run(ctx, { action: "new", project: "project", title: "C" });
 
 	const set = run(ctx, { action: "parent", id: "project#2", parent: "project#1" });
 	assert.equal(set.isError, undefined, text(set));
@@ -653,7 +686,8 @@ test("parent sets, clears and refuses a cycle", (t) => {
 test("archive hides an item and archived:false restores it", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "Archivable" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Archivable" });
 
 	const archived = run(ctx, { action: "archive", id: "project#1" });
 	assert.equal(archived.isError, undefined, text(archived));
@@ -673,14 +707,16 @@ test("archive hides an item and archived:false restores it", (t) => {
 // projects / sync / config
 // ---------------------------------------------------------------------------
 
-test("sync is local-only, registers the project and repairs derived fields", (t) => {
+test("sync is local-only and repairs derived fields", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
-	run(ctx, { action: "new", title: "Synced" });
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Synced" });
 
 	const synced = run(ctx, { action: "sync" });
 	assert.equal(synced.isError, undefined, text(synced));
 	assert.match(text(synced), /^kanban sync: local only in v1/);
+	assert.doesNotMatch(text(synced), /registered/);
 	assert.equal(synced.details.remote, false);
 	assert.equal(synced.details.project, "project");
 	assert.deepEqual(synced.details.repaired, {});
@@ -688,6 +724,131 @@ test("sync is local-only, registers the project and repairs derived fields", (t)
 	const all = run(ctx, { action: "sync", scope: "all" });
 	assert.equal(all.details.scope, "all");
 	assert.match(text(all), /all projects/);
+});
+
+test("project_new / project_update / project_delete manage the registry explicitly", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	const path = join(harness.root, "repo");
+	mkdirSync(path, { recursive: true });
+
+	const missingName = run(ctx, { action: "project_new" });
+	assert.equal(errorOf(missingName).code, "invalid_request");
+	assert.match(errorOf(missingName).message, /needs `name`/);
+
+	const created = run(ctx, {
+		action: "project_new",
+		name: "Yvault",
+		id: "yvault",
+		description: "the yvault family",
+		repos: ["git@github.com:org/yvault-factory.git", "https://github.com/org/yvault-cd"],
+		paths: [path],
+	});
+	assert.equal(created.isError, undefined, text(created));
+	assert.match(text(created), /^created kanban project yvault: Yvault/);
+	const createdDetails = created.details.project as {
+		id: string;
+		repos: Array<{ remote?: string; path?: string }>;
+		paths: string[];
+		columns: string[];
+	};
+	assert.equal(createdDetails.id, "yvault");
+	assert.equal(createdDetails.repos.length, 2);
+	assert.equal(createdDetails.paths.length, 1);
+	assert.deepEqual(createdDetails.columns, ["doing", "todo", "planning", "idea", "done"]);
+
+	const duplicate = run(ctx, { action: "project_new", name: "Other", id: "yvault" });
+	assert.equal(errorOf(duplicate).code, "conflict");
+	assert.match(errorOf(duplicate).message, /already exists/);
+
+	// the listing carries id, name, repos, paths and columns
+	const listed = run(ctx, { action: "projects" });
+	assert.match(text(listed), /yvault: Yvault — 0 items/);
+	assert.match(text(listed), /repo: git@github\.com:org\/yvault-factory\.git/);
+	assert.match(text(listed), /paths: /);
+
+	const noFields = run(ctx, { action: "project_update", project: "yvault" });
+	assert.equal(errorOf(noFields).code, "invalid_request");
+	assert.match(errorOf(noFields).message, /at least one of/);
+
+	const updated = run(ctx, {
+		action: "project_update",
+		project: "yvault",
+		name: "Yvault family",
+		description: "",
+		repos: ["https://github.com/org/yvault-apps"],
+		paths: [],
+	});
+	assert.equal(updated.isError, undefined, text(updated));
+	const updatedProject = updated.details.project as {
+		name: string;
+		description?: string;
+		repos: unknown[];
+		paths: unknown[];
+	};
+	assert.equal(updatedProject.name, "Yvault family");
+	assert.equal(updatedProject.description, undefined, "an empty description clears it");
+	assert.equal(updatedProject.repos.length, 1);
+	assert.deepEqual(updatedProject.paths, []);
+
+	const unknown = run(ctx, { action: "project_update", project: "nope", name: "x" });
+	assert.equal(errorOf(unknown).code, "not_found");
+
+	// deleting a project with items needs force and moves the board to the trash
+	run(ctx, { action: "new", project: "yvault", title: "Kept in the trash" });
+	const refused = run(ctx, { action: "project_delete", project: "yvault" });
+	assert.equal(errorOf(refused).code, "conflict");
+	assert.match(errorOf(refused).message, /1 item — pass force/);
+	assert.match(text(run(ctx, { action: "projects" })), /yvault: Yvault family — 1 item/);
+
+	const deleted = run(ctx, { action: "project_delete", project: "yvault", force: true });
+	assert.equal(deleted.isError, undefined, text(deleted));
+	assert.match(text(deleted), /^deleted kanban project yvault \(1 item, board moved to boards\/\.trash\/yvault-/);
+	assert.equal(deleted.details.items, 1);
+	assert.match(text(run(ctx, { action: "projects" })), /kanban projects \(0\)/);
+});
+
+test("board without a project: the only project when there is one, else the global overview", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+
+	const empty = run(ctx, { action: "board" });
+	assert.equal(empty.isError, undefined, text(empty));
+	assert.equal(empty.details.scope, "all");
+	assert.match(text(empty), /^kanban all projects: 0 items/);
+
+	useProject(ctx, "only", "Only");
+	run(ctx, { action: "new", project: "only", title: "Single" });
+	const single = run(ctx, { action: "board" });
+	assert.equal(single.details.scope, "project");
+	assert.equal(single.details.project, "only");
+	assert.match(text(single), /^kanban only: 1 item/);
+
+	useProject(ctx, "second", "Second");
+	const both = run(ctx, { action: "board" });
+	assert.equal(both.details.scope, "all");
+	assert.match(text(both), /^kanban all projects: 1 item/);
+
+	const explicit = run(ctx, { action: "board", project: "second" });
+	assert.equal(explicit.details.project, "second");
+	const unknown = run(ctx, { action: "board", project: "nope" });
+	assert.equal(errorOf(unknown).code, "not_found");
+	assert.match(errorOf(unknown).message, /no kanban project "nope" \(available: only, second\)/);
+});
+
+test("a bare item number needs `project`: there is no cwd fallback", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Numbered" });
+
+	const bare = run(ctx, { action: "show", id: "1" });
+	assert.equal(errorOf(bare).code, "invalid_request");
+	assert.match(errorOf(bare).message, /project is required/);
+
+	const withProject = run(ctx, { action: "show", id: "1", project: "project" });
+	assert.equal(withProject.isError, undefined, text(withProject));
+	assert.match(text(withProject), /^project#1/);
 });
 
 test("kanban.enabled false turns every action into an invalid_request", (t) => {
@@ -723,10 +884,11 @@ test("an unknown action and a throwing action both come back structured", (t) =>
 test("execute routes through the tool spec and unknown ids never throw", async (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
+	useProject(ctx);
 	const spec = tool!.KANBAN_TOOL_SPEC;
 	const result = (await spec.execute(
 		"call-1",
-		{ action: "new", title: "Via spec" } as never,
+		{ action: "new", project: "project", title: "Via spec" } as never,
 		undefined,
 		undefined,
 		ctx as never,
@@ -758,9 +920,11 @@ test("sessionKanbanConfig honours kanban.directory from a trusted project config
 	const config = tool!.sessionKanbanConfig(ctx as never);
 	assert.equal(config.directory, custom);
 	assert.equal(config.enabled, true);
-	const created = run(ctx, { action: "new", title: "In custom root" });
-	assert.equal(created.isError, undefined, text(created));
+	const customProject = run(ctx, { action: "project_new", name: "In custom root", id: "custom-root" });
+	assert.equal(customProject.isError, undefined, text(customProject));
 	assert.equal(existsSync(join(custom, "projects.json")), true);
+	const created = run(ctx, { action: "new", project: "custom-root", title: "In custom root" });
+	assert.equal(created.isError, undefined, text(created));
 	// and the PI_KANBAN_DIR root stayed untouched
 	assert.equal(existsSync(join(harness.kanbanDir, "projects.json")), false);
 });

@@ -1,6 +1,6 @@
 /**
  * kanban-cli.test.ts — the CLI surface around the TUI: argv parsing, actor
- * resolution, view resolution (--project / --all / cwd owner), the effect →
+ * resolution, view resolution (--project / --all / the only project), the effect →
  * store writes with real conflict handling (real store on a temp dir), the
  * `board` / `rebuild` / non-TTY behaviour, and the interactive loop driven
  * headlessly through fake TTY streams (enter/leave alternate screen, raw mode,
@@ -25,7 +25,7 @@ import {
 	type TuiIo,
 } from "./kanban-cli.ts";
 import { popupCommand } from "./kanban-popup.ts";
-import { ensureProject } from "./kanban/projects.ts";
+import { createProject } from "./kanban/projects.ts";
 import { boardView } from "./kanban/query.ts";
 import {
 	claimItem,
@@ -73,14 +73,14 @@ interface Seeded {
 	cwd: string;
 }
 
-/** A temp store with one project (`demo`) owning `cwd` and three items. */
+/** A temp store with one project (`demo`) and three items. */
 function seedStore(): Seeded {
 	const base = makeRoot();
 	const root = join(base, "kanban");
 	const cwd = join(base, "work");
 	mkdirSync(cwd, { recursive: true });
-	const ensured = ensureProject({ id: "demo", name: "Demo", paths: [cwd] }, root);
-	assert.equal(ensured.ok, true);
+	const created = createProject({ id: "demo", name: "Demo", paths: [cwd] }, root);
+	assert.equal(created.ok, true);
 	createItem(root, "demo", { title: "Alpha task", status: "doing", labels: ["ui"] }, { actor: ACTOR.id });
 	createItem(root, "demo", { title: "Beta task", status: "todo", assignees: [AGENT.id] }, { actor: ACTOR.id });
 	createItem(root, "demo", { title: "Gamma task", status: "idea" }, { actor: ACTOR.id });
@@ -188,25 +188,40 @@ test("cliActor: explicit actor wins, then PI_TELECOM_CALLSIGN, else human:$USER"
 	assert.equal(cliActor("   ", { USER: "sang" }).id, "human:sang");
 });
 
-test("resolveCliView: explicit project, unknown project, --all, cwd owner and the global fallback", () => {
-	const { root, cwd } = seedStore();
-	assert.deepEqual(resolveCliView({ store: root, cwd, project: "demo", all: false }).view, {
+test("resolveCliView: explicit project, unknown project, --all, the only project and the global fallback", () => {
+	const { root } = seedStore();
+	assert.deepEqual(resolveCliView({ store: root, project: "demo", all: false }).view, {
 		all: false,
 		project: "demo",
 	});
-	const unknown = resolveCliView({ store: root, cwd, project: "nope", all: false });
+	const unknown = resolveCliView({ store: root, project: "nope", all: false });
 	assert.equal(unknown.unknownProject, true);
 	assert.match(unknown.note ?? "", /unknown kanban project "nope"/);
-	assert.deepEqual(resolveCliView({ store: root, cwd, project: "demo", all: true }).view, { all: true });
-	const owned = resolveCliView({ store: root, cwd, all: false });
-	assert.deepEqual(owned.view, { all: false, project: "demo" });
-	assert.equal(owned.note, undefined);
-	const elsewhere = resolveCliView({ store: root, cwd: makeRoot(), all: false });
-	assert.deepEqual(elsewhere.view, { all: true });
-	assert.match(elsewhere.note ?? "", /no project for/);
-	const empty = resolveCliView({ store: join(makeRoot(), "empty"), cwd, all: false });
+	// an explicit --project wins over --all (the tool/RPC/web precedence)
+	assert.deepEqual(resolveCliView({ store: root, project: "demo", all: true }).view, {
+		all: false,
+		project: "demo",
+	});
+	// --all still means the global board when no project is named explicitly
+	assert.deepEqual(resolveCliView({ store: root, all: true }).view, { all: true });
+	// a blank --project is not an explicit choice
+	assert.deepEqual(resolveCliView({ store: root, project: "   ", all: true }).view, { all: true });
+
+	// exactly one project: it is the default view (no cwd is consulted)
+	const only = resolveCliView({ store: root, all: false });
+	assert.deepEqual(only.view, { all: false, project: "demo" });
+	assert.equal(only.note, undefined);
+
+	// a second project makes the default the global board, with a note
+	createProject({ id: "beta", name: "Beta" }, root);
+	const global = resolveCliView({ store: root, all: false });
+	assert.deepEqual(global.view, { all: true });
+	assert.match(global.note ?? "", /no project selected — showing all projects/);
+
+	// an empty store suggests creating one
+	const empty = resolveCliView({ store: join(makeRoot(), "empty"), all: false });
 	assert.deepEqual(empty.view, { all: true });
-	assert.match(empty.note ?? "", /no kanban project registered/);
+	assert.match(empty.note ?? "", /No projects — create one: \/pi-panel:kanban project new/);
 });
 
 // ---------------------------------------------------------------------------
@@ -358,15 +373,13 @@ function fakeMainStreams(input?: Partial<TuiIo>) {
 		stderr: { write: (chunk: string) => err.push(chunk) },
 		stdin: { isTTY: false, ...(input ?? {}) } as TuiIo,
 		env: { USER: "sang" } as NodeJS.ProcessEnv,
-		cwd: "/tmp",
 	};
 	return { streams, out: () => out.join(""), err: () => err.join("") };
 }
 
-test("main board: prints the plain-text board of --project, --all and the cwd owner", async () => {
-	const { root, cwd } = seedStore();
+test("main board: prints the plain-text board of --project, --all and the only project", async () => {
+	const { root } = seedStore();
 	const project = fakeMainStreams();
-	project.streams.cwd = cwd;
 	assert.equal(await main(["board", "--store", root, "--project", "demo"], project.streams), 0);
 	const text = project.out();
 	assert.ok(text.includes("kanban Demo: 3 items"), text);
@@ -374,13 +387,19 @@ test("main board: prints the plain-text board of --project, --all and the cwd ow
 	assert.ok(text.includes("demo#1  Alpha task  #ui"));
 	assert.ok(text.includes("todo (1):"));
 
-	const owned = fakeMainStreams();
-	owned.streams.cwd = cwd;
-	assert.equal(await main(["board", "--store", root], owned.streams), 0);
-	assert.ok(owned.out().includes("kanban Demo: 3 items"));
+	// no --project: the only registered project is used
+	const only = fakeMainStreams();
+	assert.equal(await main(["board", "--store", root], only.streams), 0);
+	assert.ok(only.out().includes("kanban Demo: 3 items"));
+
+	// with a second project the default becomes the global board
+	createProject({ id: "beta", name: "Beta" }, root);
+	const both = fakeMainStreams();
+	assert.equal(await main(["board", "--store", root], both.streams), 0);
+	assert.ok(both.out().includes("kanban all projects: 3 items"));
+	assert.match(both.err(), /no project selected/);
 
 	const all = fakeMainStreams();
-	all.streams.cwd = makeRoot();
 	assert.equal(await main(["board", "--store", root, "--all"], all.streams), 0);
 	assert.ok(all.out().includes("kanban all projects: 3 items"));
 });
@@ -388,7 +407,6 @@ test("main board: prints the plain-text board of --project, --all and the cwd ow
 test("main board: an unknown --project exits EXIT_USAGE with a message", async () => {
 	const { root, cwd } = seedStore();
 	const streams = fakeMainStreams();
-	streams.streams.cwd = cwd;
 	assert.equal(await main(["board", "--store", root, "--project", "nope"], streams.streams), EXIT_USAGE);
 	assert.match(streams.err(), /unknown kanban project "nope"/);
 	assert.equal(streams.out(), "");
@@ -400,7 +418,6 @@ test("main rebuild: repairs the board and reports it", async () => {
 	const item = getItem(root, "demo", 1);
 	assert.ok(item);
 	const streams = fakeMainStreams();
-	streams.streams.cwd = cwd;
 	assert.equal(await main(["rebuild", "--store", root, "--project", "demo"], streams.streams), 0);
 	assert.match(streams.out(), /kanban: demo rebuilt \(\d+ item\(s\) repaired\)/);
 });
@@ -418,7 +435,6 @@ test("main usage: an unknown command prints the usage on stderr and exits EXIT_U
 test("main tui: refuses a non-TTY session instead of hanging", async () => {
 	const { root, cwd } = seedStore();
 	const streams = fakeMainStreams();
-	streams.streams.cwd = cwd;
 	const code = await main(["tui", "--store", root, "--project", "demo"], streams.streams);
 	assert.equal(code, EXIT_USAGE);
 	assert.match(streams.out(), /needs an interactive terminal/);
@@ -533,7 +549,6 @@ test("runKanbanTui: paints a frame, claims via `a`, reloads on watch, quits with
 	const output = new FakeOutput(120, 40);
 	const run = runKanbanTui({
 		root,
-		cwd,
 		project: "demo",
 		all: false,
 		actor: AGENT,
@@ -568,7 +583,6 @@ test("runKanbanTui: 80x24 renders without overflowing and Ctrl-C also exits clea
 	const output = new FakeOutput(80, 24);
 	const run = runKanbanTui({
 		root,
-		cwd,
 		project: "demo",
 		all: false,
 		actor: AGENT,
@@ -591,7 +605,6 @@ test("runKanbanTui: the detail overlay is read-only and closes with Esc", async 
 	const output = new FakeOutput(100, 30);
 	const run = runKanbanTui({
 		root,
-		cwd,
 		project: "demo",
 		all: false,
 		actor: AGENT,
@@ -614,7 +627,6 @@ test("runKanbanTui: a write that conflicts reports one line and keeps running", 
 	const output = new FakeOutput(120, 40);
 	const run = runKanbanTui({
 		root,
-		cwd,
 		project: "demo",
 		all: false,
 		actor: AGENT,
@@ -643,7 +655,6 @@ test("runKanbanTui: an unknown --project exits EXIT_USAGE before entering the sc
 	const output = new FakeOutput(100, 30);
 	const code = await runKanbanTui({
 		root,
-		cwd,
 		project: "nope",
 		all: false,
 		actor: AGENT,
@@ -656,11 +667,12 @@ test("runKanbanTui: an unknown --project exits EXIT_USAGE before entering the sc
 
 test("runKanbanTui: the global view opens and can switch to a project with p + Enter", async () => {
 	const { root } = seedStore();
+	// two projects: with no --project the TUI starts on the global board
+	createProject({ id: "beta", name: "Beta" }, root);
 	const input = new FakeInput();
 	const output = new FakeOutput(120, 40);
 	const run = runKanbanTui({
 		root,
-		cwd: makeRoot(),
 		all: false,
 		actor: AGENT,
 		streams: { input, output },
@@ -672,6 +684,22 @@ test("runKanbanTui: the global view opens and can switch to a project with p + E
 	await input.send("j");
 	await input.send("\r");
 	await waitFor("project view", () => output.plain().includes("project · "));
+	await input.send("q");
+	assert.equal(await run, 0);
+});
+
+test("runKanbanTui: an empty store opens the global board and hints how to create a project", async () => {
+	const root = join(makeRoot(), "empty");
+	const input = new FakeInput();
+	const output = new FakeOutput(120, 40);
+	const run = runKanbanTui({
+		root,
+		all: false,
+		actor: AGENT,
+		streams: { input, output },
+	});
+	await waitFor("empty frame", () => output.plain().includes("No projects yet"));
+	assert.ok(output.plain().includes("/kanban project new <name>"), output.plain());
 	await input.send("q");
 	assert.equal(await run, 0);
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -16,21 +17,20 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import {
 	canonicalDir,
-	ensureProject,
-	findCheckout,
-	isWithin,
-	matchProjectForCwd,
+	countProjectItems,
+	createProject,
+	deleteProject,
+	findProject,
+	listProjects,
 	normalizeRemoteUrl,
-	readProjects,
 	readProjectsFile,
-	readRepoRemote,
 	resolveColumns,
-	resolveProjectForCwd,
-	unregisterProject,
+	updateProject,
 	writeProjectsFile,
 } from "./projects.ts";
 import { defaultColumns, type KanbanProject } from "./model.ts";
-import { projectsLockPath, projectsFilePath, resolveKanbanDir } from "./io.ts";
+import { boardPaths, projectsFilePath, projectsLockPath, resolveKanbanDir, sleepSync } from "./io.ts";
+import { readBoardItems } from "./store.ts";
 
 const tempDirs: string[] = [];
 
@@ -50,31 +50,6 @@ after(() => {
 	}
 });
 
-function fakeGitRepo(dir: string, remote?: string): void {
-	mkdirSync(join(dir, ".git"), { recursive: true });
-	if (remote !== undefined) {
-		writeFileSync(
-			join(dir, ".git", "config"),
-			[
-				"[core]",
-				"\trepositoryformatversion = 0",
-				'[remote "origin"]',
-				`\turl = ${remote}`,
-				"\tfetch = +refs/heads/*:refs/remotes/origin/*",
-				"",
-			].join("\n"),
-		);
-	}
-}
-
-function fakeWorktree(worktreeDir: string, mainRepo: string, name = "wt"): void {
-	const gitDir = join(mainRepo, ".git", "worktrees", name);
-	mkdirSync(gitDir, { recursive: true });
-	writeFileSync(join(gitDir, "commondir"), "../..\n");
-	mkdirSync(worktreeDir, { recursive: true });
-	writeFileSync(join(worktreeDir, ".git"), `gitdir: ${gitDir}\n`);
-}
-
 function project(id: string, overrides: Partial<KanbanProject> = {}): KanbanProject {
 	return {
 		id,
@@ -87,6 +62,18 @@ function project(id: string, overrides: Partial<KanbanProject> = {}): KanbanProj
 		updatedAt: 1,
 		...overrides,
 	};
+}
+
+/** A board with one item file, so delete has something to protect. */
+function seedBoard(root: string, id: string, items = 1): void {
+	const paths = boardPaths(root, id);
+	mkdirSync(paths.itemsDir, { recursive: true });
+	for (let number = 1; number <= items; number += 1) {
+		writeFileSync(
+			join(paths.itemsDir, `${number}.json`),
+			JSON.stringify({ title: `item ${number}`, status: "todo", order: number * 1048576 }),
+		);
+	}
 }
 
 test("normalizeRemoteUrl folds every spelling of one repository together", () => {
@@ -108,64 +95,15 @@ test("normalizeRemoteUrl folds every spelling of one repository together", () =>
 	assert.equal(normalizeRemoteUrl("   "), "");
 });
 
-test("isWithin and canonicalDir compare real paths, not spellings", () => {
+test("canonicalDir resolves symlinks and keeps a missing path normalised", () => {
 	const root = makeDir();
-	const nested = join(root, "a", "b");
-	mkdirSync(nested, { recursive: true });
-	assert.equal(isWithin(nested, root), true);
-	assert.equal(isWithin(root, root), true);
-	assert.equal(isWithin(root, nested), false);
-	assert.equal(isWithin(`${root}bc`, root), false);
-	assert.equal(isWithin("/a/bc", "/a/b"), false);
-	assert.equal(canonicalDir(join(root, "a", "..", "a", "b")), canonicalDir(nested));
-	// a path that does not exist yet keeps its normalised form
+	const real = join(root, "real");
+	const link = join(root, "link");
+	mkdirSync(join(real, "sub"), { recursive: true });
+	symlinkSync(real, link);
+	assert.equal(canonicalDir(join(link, "sub")), canonicalDir(join(real, "sub")));
+	assert.equal(canonicalDir(join(root, "a", "..", "a")), canonicalDir(join(root, "a")));
 	assert.equal(canonicalDir(join(root, "missing", "file")), join(canonicalDir(root), "missing", "file"));
-});
-
-test("findCheckout walks up to the git root and resolves the repository of a worktree", () => {
-	const root = makeDir();
-	const repo = join(root, "repo");
-	const deep = join(repo, "src", "lib");
-	mkdirSync(deep, { recursive: true });
-	fakeGitRepo(repo);
-	assert.deepEqual(findCheckout(deep), {
-		checkout: canonicalDir(repo),
-		repo: canonicalDir(join(repo, ".git")),
-	});
-	assert.equal(findCheckout(root), null, "outside git there is no checkout");
-
-	const worktree = join(root, "repo-wt");
-	fakeWorktree(worktree, repo, "feature");
-	const checkout = findCheckout(join(worktree));
-	assert.ok(checkout);
-	assert.equal(checkout?.checkout, canonicalDir(worktree));
-	assert.equal(checkout?.repo, canonicalDir(join(repo, ".git")), "a worktree shares its repo's common dir");
-});
-
-test("readRepoRemote parses origin, falls back to the first remote and reads worktrees", () => {
-	const root = makeDir();
-	const repo = join(root, "repo");
-	mkdirSync(repo, { recursive: true });
-	writeFileSync(
-		join(repo, ".gitconfig.tmp"),
-		"",
-	);
-	rmSync(join(repo, ".gitconfig.tmp"), { force: true });
-	fakeGitRepo(repo, "git@github.com:Owner/Repo.git");
-	assert.equal(readRepoRemote(repo), "git@github.com:Owner/Repo.git");
-
-	const noOrigin = join(root, "no-origin");
-	mkdirSync(join(noOrigin, ".git"), { recursive: true });
-	writeFileSync(
-		join(noOrigin, ".git", "config"),
-		['[remote "upstream"]', "\turl = https://example.com/team/app.git", ""].join("\n"),
-	);
-	assert.equal(readRepoRemote(noOrigin), "https://example.com/team/app.git");
-
-	const worktree = join(root, "repo-wt");
-	fakeWorktree(worktree, repo, "wt2");
-	assert.equal(readRepoRemote(worktree), "git@github.com:Owner/Repo.git", "worktree reads the common config");
-	assert.equal(readRepoRemote(root), undefined, "no .git, no remote");
 });
 
 test("resolveColumns: declared columns, else the five defaults", () => {
@@ -191,280 +129,512 @@ test("resolveColumns: declared columns, else the five defaults", () => {
 	);
 });
 
-test("matchProjectForCwd: longest registered path prefix wins", () => {
-	const root = makeDir();
-	const broad = join(root, "work");
-	const narrow = join(root, "work", "pi");
-	const deep = join(narrow, "extensions", "pi-panel");
-	mkdirSync(deep, { recursive: true });
-	const projects = [
-		project("broad", { paths: [canonicalDir(broad)] }),
-		project("narrow", { paths: [canonicalDir(narrow)] }),
-	];
-	const match = matchProjectForCwd(deep, projects);
-	assert.equal(match?.project.id, "narrow");
-	assert.equal(match?.via, "path");
-	assert.equal(match?.matched, canonicalDir(narrow));
-
-	// order in the registry does not matter: the longer prefix wins either way
-	assert.equal(matchProjectForCwd(deep, [...projects].reverse())?.project.id, "narrow");
-
-	// a sibling whose name merely starts with the same prefix is not inside it
-	const sibling = join(root, "work", "pi-other");
-	mkdirSync(sibling, { recursive: true });
-	assert.equal(matchProjectForCwd(sibling, [projects[1]])?.project.id, undefined);
-	assert.equal(matchProjectForCwd(sibling, projects)?.project.id, "broad");
-
-	// no registry entry at all
-	assert.equal(matchProjectForCwd(deep, []), undefined);
-	assert.equal(matchProjectForCwd(root, projects), undefined);
-});
-
-test("matchProjectForCwd resolves a symlinked cwd to the registered real path", () => {
-	const root = makeDir();
-	const real = join(root, "real");
-	const link = join(root, "link");
-	mkdirSync(join(real, "sub"), { recursive: true });
-	symlinkSync(real, link);
-	const projects = [project("real", { paths: [canonicalDir(real)] })];
-	const match = matchProjectForCwd(join(link, "sub"), projects);
-	assert.equal(match?.project.id, "real");
-	assert.equal(match?.via, "path");
-});
-
-test("matchProjectForCwd falls back to repos[].path, including linked worktrees", () => {
-	const root = makeDir();
-	const repo = join(root, "repo");
-	const worktree = join(root, "repo-feature");
-	mkdirSync(join(repo, "src"), { recursive: true });
-	fakeGitRepo(repo);
-	fakeWorktree(worktree, repo, "feature");
-	const projects = [project("repo-proj", { repos: [{ path: canonicalDir(repo) }] })];
-
-	const inMain = matchProjectForCwd(join(repo, "src"), projects);
-	assert.equal(inMain?.project.id, "repo-proj");
-	assert.equal(inMain?.via, "repo-path");
-
-	const inWorktree = matchProjectForCwd(join(worktree), projects);
-	assert.equal(inWorktree?.project.id, "repo-proj", "a worktree belongs to its repository");
-	assert.equal(inWorktree?.via, "repo-path");
-
-	const outside = join(root, "elsewhere");
-	mkdirSync(outside, { recursive: true });
-	assert.equal(matchProjectForCwd(outside, projects), undefined);
-});
-
-test("matchProjectForCwd falls back to a normalised remote url", () => {
-	const root = makeDir();
-	const repo = join(root, "checkout");
-	mkdirSync(repo, { recursive: true });
-	fakeGitRepo(repo, "git@github.com:Owner/Repo.git");
-	const projects = [
-		project("scp", { repos: [{ remote: "https://github.com/owner/repo" }] }),
-		project("ssh", { repos: [{ remote: "ssh://git@github.com:22/owner/repo.git" }] }),
-	];
-	// the real config gives the same answer as an injected runner
-	const real = matchProjectForCwd(repo, [projects[0]]);
-	assert.equal(real?.project.id, "scp");
-	assert.equal(real?.via, "remote");
-	assert.equal(real?.matched, "github.com/owner/repo");
-
-	const injected = matchProjectForCwd(repo, [projects[1]], {
-		readRemote: () => "git@github.com:owner/repo",
-	});
-	assert.equal(injected?.project.id, "ssh");
-	assert.equal(injected?.via, "remote");
-
-	// a different repository does not match
-	const other = matchProjectForCwd(repo, [project("nope", { repos: [{ remote: "github.com/other/thing" }] })], {
-		readRemote: () => "git@github.com:owner/repo",
-	});
-	assert.equal(other, undefined);
-
-	// no remote at all → no match
-	assert.equal(
-		matchProjectForCwd(repo, [projects[0]], { readRemote: () => undefined }),
-		undefined,
-	);
-});
-
-test("resolveProjectForCwd reads the registry by default and accepts an injected one", () => {
-	const root = makeDir();
-	const workspace = join(root, "workspace");
-	const nested = join(workspace, "app");
-	mkdirSync(nested, { recursive: true });
-	const store = join(root, "kanban");
-	const registered = ensureProject({ name: "Workspace", paths: [workspace] }, store);
-	assert.equal(registered.ok, true);
-
-	const fromDisk = resolveProjectForCwd(nested, { dir: store });
-	assert.equal(fromDisk?.id, "workspace");
-	assert.equal(resolveProjectForCwd(root, { dir: store }), undefined);
-
-	const injected = [project("injected", { paths: [canonicalDir(nested)] })];
-	assert.equal(resolveProjectForCwd(nested, { projects: injected })?.id, "injected");
-});
-
-test("ensureProject registers once, then merges without churn", () => {
+test("createProject registers a project with name, id, repos, paths, columns and labels", () => {
 	const root = makeDir();
 	const store = join(root, "kanban");
 	const workspace = join(root, "workspace");
 	mkdirSync(workspace, { recursive: true });
 
-	const first = ensureProject(
+	const created = createProject(
 		{
-			name: "Pi Panel",
-			paths: [workspace],
-			repos: ["https://github.com/owner/repo.git", { remote: "https://github.com/owner/repo" }],
+			name: "Yvault",
+			description: "the yvault family",
+			repos: ["https://github.com/owner/repo.git", { remote: "https://github.com/owner/repo" }, workspace],
+			paths: [workspace, workspace],
 			labels: ["bug", "bug", "feat"],
 			now: 1000,
 		},
 		store,
 	);
-	assert.equal(first.ok, true);
-	assert.ok(first.ok);
-	assert.equal(first.created, true);
-	assert.equal(first.project.id, "pi-panel");
-	assert.equal(first.project.name, "Pi Panel");
-	assert.deepEqual(first.project.paths, [canonicalDir(workspace)]);
-	// both spellings normalise to one remote, so the two entries collapse into one
-	assert.deepEqual(first.project.repos, [{ remote: "https://github.com/owner/repo" }]);
-	assert.deepEqual(first.project.labels, ["bug", "feat"]);
-	assert.deepEqual(first.project.columns, defaultColumns());
-	assert.equal(first.project.createdAt, 1000);
+	assert.equal(created.ok, true);
+	assert.ok(created.ok);
+	assert.equal(created.project.id, "yvault");
+	assert.equal(created.project.name, "Yvault");
+	assert.equal(created.project.description, "the yvault family");
+	// both spellings of one remote collapse; a plain path becomes a repo path
+	assert.deepEqual(created.project.repos, [
+		{ remote: "https://github.com/owner/repo" },
+		{ path: canonicalDir(workspace) },
+	]);
+	assert.deepEqual(created.project.paths, [canonicalDir(workspace)]);
+	assert.deepEqual(created.project.labels, ["bug", "feat"]);
+	assert.deepEqual(created.project.columns, defaultColumns());
+	assert.equal(created.project.createdAt, 1000);
+	assert.equal(created.project.updatedAt, 1000);
 
 	// the registry file is a v1 projects.json with the project inside
 	assert.equal(existsSync(projectsFilePath(store)), true);
 	const raw = JSON.parse(readFileSync(projectsFilePath(store), "utf8"));
 	assert.equal(raw.v, 1);
 	assert.equal(raw.projects.length, 1);
-	assert.equal(raw.projects[0].id, "pi-panel");
+	assert.equal(raw.projects[0].id, "yvault");
 
-	// same call again: no write, no timestamp churn, created false
-	const before = readFileSync(projectsFilePath(store), "utf8");
-	const again = ensureProject({ name: "Pi Panel", paths: [workspace], now: 2000 }, store);
-	assert.equal(again.ok, true);
-	assert.ok(again.ok);
-	assert.equal(again.created, false);
-	assert.equal(again.project.updatedAt, 1000);
-	assert.equal(readFileSync(projectsFilePath(store), "utf8"), before);
+	assert.deepEqual(
+		listProjects(store).map((entry) => entry.id),
+		["yvault"],
+	);
+	assert.equal(findProject(store, "yvault")?.name, "Yvault");
+	assert.equal(findProject(store, "nope"), undefined);
+});
 
-	// a new path/label/column merges in and bumps updatedAt
-	const extra = join(root, "workspace-2");
-	mkdirSync(extra, { recursive: true });
-	const merged = ensureProject(
+test("createProject requires a name and keeps an explicit id unique", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+
+	const nameless = createProject({ name: "   " }, store);
+	assert.equal(nameless.ok, false);
+	assert.equal(nameless.ok === false && nameless.error.code, "invalid");
+	assert.deepEqual(listProjects(store), []);
+
+	const explicit = createProject({ name: "Yvault", id: "YV", now: 10 }, store);
+	assert.equal(explicit.ok === true && explicit.project.id, "yv");
+
+	const duplicate = createProject({ name: "Other", id: "yv" }, store);
+	assert.equal(duplicate.ok, false);
+	assert.equal(duplicate.ok === false && duplicate.error.code, "conflict");
+	assert.match(duplicate.ok === false ? duplicate.error.message : "", /already exists/);
+	assert.equal(listProjects(store).length, 1);
+
+	// a name-derived id never collides: it gets a -2 suffix instead
+	const second = createProject({ name: "Yvault" }, store);
+	assert.equal(second.ok === true && second.project.id, "yvault");
+	const third = createProject({ name: "Yvault" }, store);
+	assert.equal(third.ok === true && third.project.id, "yvault-2");
+	assert.equal(listProjects(store).length, 3);
+});
+
+test("createProject stores custom columns and falls back to the defaults", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	const custom = createProject(
 		{
-			name: "Pi Panel",
-			paths: [workspace, extra],
-			labels: ["ui"],
+			name: "Custom",
 			columns: [
 				{ id: "backlog", name: "Backlog", canonical: "todo", done: false },
+				{ id: "shipped", name: "Shipped", canonical: "done", done: true },
+			],
+		},
+		store,
+	);
+	assert.equal(custom.ok, true);
+	assert.deepEqual(
+		listProjects(store)[0].columns.map((column) => column.id),
+		["backlog", "shipped"],
+	);
+	assert.deepEqual(resolveColumns(listProjects(store)[0]).map((column) => column.canonical), [
+		"todo",
+		"done",
+	]);
+
+	const defaults = createProject({ name: "Defaults", columns: [{ id: "" } as never] }, store);
+	assert.equal(defaults.ok, true);
+	assert.deepEqual(findProject(store, "defaults")?.columns, defaultColumns());
+});
+
+test("updateProject patches only the fields it is given, without churn", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	const other = join(root, "other");
+	mkdirSync(other, { recursive: true });
+	createProject(
+		{ name: "Yvault", id: "yvault", description: "old", paths: [root], labels: ["a"], now: 1000 },
+		store,
+	);
+
+	const renamed = updateProject("yvault", { name: "Yvault family", now: 2000 }, store);
+	assert.equal(renamed.ok, true);
+	assert.ok(renamed.ok);
+	assert.equal(renamed.project.name, "Yvault family");
+	assert.equal(renamed.project.description, "old", "an absent field is left alone");
+	assert.equal(renamed.project.updatedAt, 2000);
+
+	// repos/paths/labels/columns replace their list wholesale
+	const replaced = updateProject(
+		"yvault",
+		{
+			repos: ["git@github.com:owner/app.git"],
+			paths: [other],
+			labels: ["x", "x", "y"],
+			columns: [
+				{ id: "todo", name: "Todo", canonical: "todo", done: false },
 				{ id: "shipped", name: "Shipped", canonical: "done", done: true },
 			],
 			now: 3000,
 		},
 		store,
 	);
-	assert.equal(merged.ok, true);
-	assert.ok(merged.ok);
-	assert.equal(merged.created, false);
-	assert.deepEqual(merged.project.paths, [canonicalDir(workspace), canonicalDir(extra)]);
-	assert.deepEqual(merged.project.labels, ["bug", "feat", "ui"]);
-	assert.deepEqual(
-		merged.project.columns.map((column) => column.id),
-		["backlog", "shipped"],
+	assert.equal(replaced.ok, true);
+	assert.ok(replaced.ok);
+	assert.deepEqual(replaced.project.repos, [{ remote: "git@github.com:owner/app.git" }]);
+	assert.deepEqual(replaced.project.paths, [canonicalDir(other)]);
+	assert.deepEqual(replaced.project.labels, ["x", "y"]);
+	assert.deepEqual(resolveColumns(replaced.project).map((column) => column.id), ["todo", "shipped"]);
+	assert.equal(replaced.project.description, "old");
+
+	// clearing the description with null or ""
+	const cleared = updateProject("yvault", { description: null, now: 4000 }, store);
+	assert.equal(cleared.ok === true && cleared.project.description, undefined);
+	updateProject("yvault", { description: "back" }, store);
+	const clearedAgain = updateProject("yvault", { description: "" }, store);
+	assert.equal(clearedAgain.ok === true && clearedAgain.project.description, undefined);
+
+	// an empty column list resets to the five defaults
+	const reset = updateProject("yvault", { columns: [], now: 5000 }, store);
+	assert.deepEqual(reset.ok === true && reset.project.columns, defaultColumns());
+
+	// a no-op patch neither bumps updatedAt nor rewrites the file
+	const before = readFileSync(projectsFilePath(store), "utf8");
+	const noop = updateProject("yvault", { name: "Yvault family", now: 9999 }, store);
+	assert.equal(noop.ok === true && noop.project.updatedAt, 5000);
+	assert.equal(readFileSync(projectsFilePath(store), "utf8"), before);
+});
+
+test("updateProject refuses an unknown project and an empty name", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	createProject({ name: "Yvault", id: "yvault" }, store);
+
+	const missing = updateProject("nope", { name: "x" }, store);
+	assert.equal(missing.ok, false);
+	assert.equal(missing.ok === false && missing.error.code, "not-found");
+
+	const blank = updateProject("yvault", { name: "  " }, store);
+	assert.equal(blank.ok, false);
+	assert.equal(blank.ok === false && blank.error.code, "invalid");
+
+	const noId = updateProject("", { name: "x" }, store);
+	assert.equal(noId.ok === false && noId.error.code, "invalid");
+});
+
+test("deleteProject: not found, empty board deleted, non-empty board needs force and goes to the trash", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+
+	const missing = deleteProject("nope", {}, store);
+	assert.equal(missing.ok, false);
+	assert.equal(missing.ok === false && missing.error.code, "not-found");
+
+	// a project with no board directory at all: just the entry goes
+	createProject({ name: "Empty", id: "empty" }, store);
+	const removed = deleteProject("empty", {}, store);
+	assert.equal(removed.ok, true);
+	assert.ok(removed.ok);
+	assert.equal(removed.items, 0);
+	assert.equal(removed.trashed, null);
+	assert.deepEqual(listProjects(store), []);
+	assert.equal(existsSync(boardPaths(store, "empty").boardDir), false);
+
+	// a board without items is deleted outright
+	createProject({ name: "DirOnly", id: "dironly" }, store);
+	mkdirSync(boardPaths(store, "dironly").commentsDir, { recursive: true });
+	const dirOnly = deleteProject("dironly", {}, store);
+	assert.equal(dirOnly.ok, true);
+	assert.equal(dirOnly.ok === true && dirOnly.trashed, null);
+	assert.equal(existsSync(boardPaths(store, "dironly").boardDir), false);
+
+	// a board with items is refused without force — nothing is touched
+	createProject({ name: "Busy", id: "busy" }, store);
+	seedBoard(store, "busy", 2);
+	assert.equal(countProjectItems(store, "busy"), 2);
+	const refused = deleteProject("busy", {}, store);
+	assert.equal(refused.ok, false);
+	assert.equal(refused.ok === false && refused.error.code, "conflict");
+	assert.match(refused.ok === false ? refused.error.message : "", /2 items.*force/);
+	assert.equal(findProject(store, "busy")?.id, "busy", "the registry entry survives a refused delete");
+	assert.equal(existsSync(join(boardPaths(store, "busy").itemsDir, "1.json")), true);
+
+	// with force the board moves to boards/.trash/<id>-<ts>
+	const forced = deleteProject("busy", { force: true, now: 7777 }, store);
+	assert.equal(forced.ok, true);
+	assert.ok(forced.ok);
+	assert.equal(forced.items, 2);
+	assert.equal(forced.trashed, "boards/.trash/busy-7777");
+	assert.equal(findProject(store, "busy"), undefined);
+	assert.equal(existsSync(boardPaths(store, "busy").boardDir), false);
+	assert.equal(existsSync(join(store, "boards", ".trash", "busy-7777", "items", "1.json")), true);
+	assert.equal(existsSync(join(store, "boards", ".trash", "busy-7777", "items", "2.json")), true);
+});
+
+test("deleteProject counts broken item files too (they are data as well)", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	createProject({ name: "Broken", id: "broken" }, store);
+	const paths = boardPaths(store, "broken");
+	mkdirSync(paths.itemsDir, { recursive: true });
+	writeFileSync(join(paths.itemsDir, "1.json"), "{ not json");
+	writeFileSync(join(paths.itemsDir, "notes.txt"), "not an item");
+
+	assert.equal(countProjectItems(store, "broken"), 1);
+	const refused = deleteProject("broken", {}, store);
+	assert.equal(refused.ok === false && refused.error.code, "conflict");
+	assert.equal(refused.ok === false && refused.error.message.includes("1 item —"), true);
+});
+
+/** A lock file owned by nobody: fresh mtime, so it is never treated as stale. */
+function holdLock(lockFile: string): string {
+	const fd = openSync(lockFile, "wx", 0o600);
+	try {
+		writeSync(fd, "999999\n");
+	} finally {
+		closeSync(fd);
+	}
+	return lockFile;
+}
+
+test("deleteProject force twice with the same clock puts both boards in the trash under unique names", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	const trash = join(store, "boards", ".trash");
+
+	createProject({ name: "P", id: "p" }, store);
+	seedBoard(store, "p", 1);
+	const first = deleteProject("p", { force: true, now: 5000 }, store);
+	assert.equal(first.ok === true && first.trashed, "boards/.trash/p-5000");
+
+	// the id is free again — a re-created project may be deleted in the same millisecond
+	createProject({ name: "P again", id: "p" }, store);
+	seedBoard(store, "p", 1);
+	const second = deleteProject("p", { force: true, now: 5000 }, store);
+	assert.equal(second.ok, true);
+	assert.equal(second.ok === true && second.trashed, "boards/.trash/p-5000-2");
+
+	// neither board (nor its item) was dropped
+	assert.equal(existsSync(join(trash, "p-5000", "items", "1.json")), true);
+	assert.equal(existsSync(join(trash, "p-5000-2", "items", "1.json")), true);
+	assert.equal(existsSync(boardPaths(store, "p").boardDir), false);
+	assert.equal(findProject(store, "p"), undefined);
+});
+
+test("deleteProject fails with lock — board, items and registry entry intact — while the board lock is held", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	createProject({ name: "Busy", id: "busy" }, store);
+	seedBoard(store, "busy", 1);
+	const paths = boardPaths(store, "busy");
+	const held = holdLock(paths.lockFile);
+
+	const started = Date.now();
+	const blocked = deleteProject("busy", { force: true, now: 1234 }, store);
+	assert.equal(blocked.ok, false);
+	assert.equal(blocked.ok === false && blocked.error.code, "lock");
+	assert.ok(Date.now() - started >= 50, "the board lock is retried before giving up");
+	// nothing was moved, dropped or unregistered
+	assert.equal(findProject(store, "busy")?.id, "busy");
+	assert.equal(countProjectItems(store, "busy"), 1);
+	assert.equal(existsSync(join(paths.itemsDir, "1.json")), true);
+	assert.equal(existsSync(join(store, "boards", ".trash")), false);
+
+	rmSync(held, { force: true });
+	const forced = deleteProject("busy", { force: true, now: 1234 }, store);
+	assert.equal(forced.ok === true && forced.trashed, "boards/.trash/busy-1234");
+});
+
+test("deleteProject does not rmSync an empty board while the board lock is held", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	createProject({ name: "Quiet", id: "quiet" }, store);
+	mkdirSync(boardPaths(store, "quiet").commentsDir, { recursive: true });
+	const held = holdLock(boardPaths(store, "quiet").lockFile);
+
+	const blocked = deleteProject("quiet", {}, store);
+	assert.equal(blocked.ok === false && blocked.error.code, "lock");
+	assert.equal(findProject(store, "quiet")?.id, "quiet");
+	assert.equal(existsSync(boardPaths(store, "quiet").boardDir), true);
+
+	rmSync(held, { force: true });
+	const removed = deleteProject("quiet", {}, store);
+	assert.equal(removed.ok === true && removed.trashed, null);
+	assert.equal(existsSync(boardPaths(store, "quiet").boardDir), false);
+});
+
+test("a board that can not be moved to the trash fails the delete instead of being rmSync'ed", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	createProject({ name: "P", id: "p" }, store);
+	seedBoard(store, "p", 1);
+	// `boards/.trash` is a regular file, so the move can not happen at all
+	const blocker = join(store, "boards", ".trash");
+	writeFileSync(blocker, "in the way");
+
+	const failed = deleteProject("p", { force: true, now: 9000 }, store);
+	assert.equal(failed.ok, false);
+	assert.equal(failed.ok === false && failed.error.code, "io");
+	assert.match(failed.ok === false ? failed.error.message : "", /still at boards\/p/);
+	assert.equal(existsSync(join(boardPaths(store, "p").itemsDir, "1.json")), true);
+	assert.equal(findProject(store, "p")?.id, "p");
+
+	rmSync(blocker, { force: true });
+	const moved = deleteProject("p", { force: true, now: 9000 }, store);
+	assert.equal(moved.ok === true && moved.trashed, "boards/.trash/p-9000");
+});
+
+test("deleteProject counts inside the board lock: an item written under the lock is never dropped", async () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	createProject({ name: "Race", id: "race" }, store);
+	const paths = boardPaths(store, "race");
+	mkdirSync(paths.boardDir, { recursive: true });
+
+	// A concurrent writer takes the board lock FIRST and only then creates its
+	// item: the count/decision has to happen on the other side of that lock, or
+	// the delete would `rmSync` the board (and the new item) as "empty".
+	const script = `
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { join } from "node:path";
+const boardDir = ${JSON.stringify(paths.boardDir)};
+const lock = join(boardDir, ".lock");
+const tick = new Int32Array(new SharedArrayBuffer(4));
+const fd = openSync(lock, "wx", 0o600);
+writeSync(fd, String(process.pid) + "\\n");
+closeSync(fd);
+Atomics.wait(tick, 0, 0, 40);
+mkdirSync(join(boardDir, "items"), { recursive: true });
+writeFileSync(join(boardDir, "items", "1.json"), JSON.stringify({ title: "in flight", status: "todo", order: 1048576 }));
+Atomics.wait(tick, 0, 0, 60);
+if (readFileSync(lock, "utf8").trim() === String(process.pid)) rmSync(lock, { force: true });
+`;
+	let spawnError: Error | null = null;
+	const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+	let stderr = "";
+	child.stderr.on("data", (chunk) => {
+		stderr += String(chunk);
+	});
+	const exited = new Promise<void>((resolveP, rejectP) => {
+		child.on("error", (error) => {
+			spawnError = error;
+			rejectP(error);
+		});
+		child.on("exit", (code) => (code === 0 ? resolveP() : rejectP(new Error(`child exited ${code}: ${stderr}`))));
+	});
+	// wait (synchronously) until the writer owns the board lock
+	const deadline = Date.now() + 5000;
+	while (!existsSync(paths.lockFile)) {
+		if (Date.now() > deadline) throw new Error(`writer never took the board lock: ${stderr}`);
+		sleepSync(2);
+	}
+
+	const refused = deleteProject("race", {}, store);
+	await exited;
+	assert.equal(spawnError, null);
+	assert.equal(refused.ok, false, JSON.stringify(refused));
+	assert.equal(refused.ok === false && refused.error.code, "conflict");
+	assert.match(refused.ok === false ? refused.error.message : "", /1 item/);
+	// the item the writer created is still there and the project is still registered
+	assert.equal(existsSync(join(paths.itemsDir, "1.json")), true);
+	assert.equal(findProject(store, "race")?.id, "race");
+});
+
+test("project name and description fold onto one line (the projects listing is one line per project)", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	const created = createProject(
+		{ name: "  Multi\nline\t name  ", id: "multi", description: " first line\n\nsecond\tline " },
+		store,
 	);
-	assert.equal(merged.project.updatedAt, 3000);
-	assert.equal(readProjects(store).length, 1);
+	assert.equal(created.ok, true);
+	assert.equal(created.ok === true && created.project.name, "Multi line name");
+	assert.equal(created.ok === true && created.project.description, "first line second line");
 
-	// an id hint picks the existing project by id, and a known path still finds it
-	const byHint = ensureProject({ id: "pi-panel", description: "the panel", now: 4000 }, store);
-	assert.ok(byHint.ok);
-	assert.equal(byHint.ok === true && byHint.project.id, "pi-panel");
-	const byPath = ensureProject({ id: "other-name", paths: [extra], now: 5000 }, store);
-	assert.ok(byPath.ok);
-	assert.equal(byPath.ok === true && byPath.project.id, "pi-panel", "the path matched the registered project");
+	const updated = updateProject(
+		"multi",
+		{ name: "Still\r\none line", description: "a\nb" },
+		store,
+	);
+	assert.equal(updated.ok === true && updated.project.name, "Still one line");
+	assert.equal(updated.ok === true && updated.project.description, "a b");
 });
 
-test("ensureProject gives colliding names distinct slugs", () => {
+test("a paths/repos entry that carries a newline is dropped instead of breaking the one-line listing", () => {
 	const root = makeDir();
 	const store = join(root, "kanban");
-	const a = join(root, "a");
-	const b = join(root, "b");
-	mkdirSync(a, { recursive: true });
-	mkdirSync(b, { recursive: true });
-	const first = ensureProject({ name: "Demo", paths: [a] }, store);
-	const second = ensureProject({ name: "Demo", paths: [b] }, store);
-	assert.ok(first.ok && second.ok);
-	assert.equal(first.ok === true && first.project.id, "demo");
-	assert.equal(second.ok === true && second.project.id, "demo-2");
-	assert.equal(second.ok === true && second.created, true);
-	assert.equal(readProjects(store).length, 2);
+	const created = createProject(
+		{
+			name: "Lines",
+			id: "lines",
+			paths: ["/tmp/a\n/tmp/b", "/tmp/ok"],
+			repos: ["git@github.com:org/a.git\nbranch", { remote: "git@github.com:org/b.git", branch: "ma\nin" }, "/tmp/c\nrm -rf /"],
+		},
+		store,
+	);
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	assert.deepEqual(created.project.paths, ["/tmp/ok"]);
+	assert.deepEqual(created.project.repos, [{ remote: "git@github.com:org/b.git" }]);
+	// the same rule holds for an update patch
+	const updated = updateProject("lines", { paths: ["/tmp/x\r\n/tmp/y"], repos: ["/tmp/d\n/tmp/e"] }, store);
+	assert.equal(updated.ok, true);
+	assert.equal(updated.ok === true && updated.project.paths.length, 0);
+	assert.equal(updated.ok === true && updated.project.repos.length, 0);
 });
 
-test("ensureProject derives an id from the hint, the name, or the first path", () => {
+test("an orphan board directory is kept and re-attached when its id is registered again", () => {
 	const root = makeDir();
 	const store = join(root, "kanban");
-	const dir = join(root, "My Cool App");
-	mkdirSync(dir, { recursive: true });
+	// a board with items but no registry entry (e.g. an old registry removed by hand)
+	seedBoard(store, "orphan", 2);
+	assert.equal(findProject(store, "orphan"), undefined);
 
-	const fromHint = ensureProject({ id: "Custom ID", name: "Whatever", paths: [] }, store);
-	assert.equal(fromHint.ok === true && fromHint.project.id, "custom-id");
-	const fromPath = ensureProject({ paths: [dir] }, store);
-	assert.equal(fromPath.ok === true && fromPath.project.id, "my-cool-app");
-	const fromNothing = ensureProject({}, store);
-	assert.equal(fromNothing.ok === true && fromNothing.project.id, "project");
+	const restored = createProject({ name: "Orphan", id: "orphan" }, store);
+	assert.equal(restored.ok, true);
+	assert.equal(restored.ok === true && restored.project.id, "orphan");
+	assert.equal(countProjectItems(store, "orphan"), 2);
+	const { items, broken } = readBoardItems(store, "orphan");
+	assert.deepEqual(broken, []);
+	assert.deepEqual(
+		items.map((item) => item.title),
+		["item 1", "item 2"],
+	);
 });
 
-test("readProjects tolerates a corrupt registry and unregisterProject removes an entry", () => {
+test("listProjects tolerates a corrupt registry and writeProjectsFile normalises", () => {
 	const root = makeDir();
 	const store = join(root, "kanban");
 	mkdirSync(store, { recursive: true });
 	writeFileSync(projectsFilePath(store), "{ definitely not json");
-	assert.deepEqual(readProjects(store), []);
+	assert.deepEqual(listProjects(store), []);
 	assert.deepEqual(readProjectsFile(store), { v: 1, projects: [] });
 
-	const ensured = ensureProject({ name: "Recovered", paths: [root] }, store);
-	assert.equal(ensured.ok, true);
-	assert.equal(readProjects(store).length, 1);
+	createProject({ name: "Recovered", id: "recovered" }, store);
+	assert.equal(listProjects(store).length, 1);
 
-	const removed = unregisterProject("recovered", store);
-	assert.equal(removed.ok, true);
-	assert.deepEqual(removed.ok === true && removed.removed, true);
-	assert.deepEqual(readProjects(store), []);
-	const again = unregisterProject("recovered", store);
-	assert.deepEqual(again.ok === true && again.removed, false);
-});
-
-test("writeProjectsFile normalises whatever it is given", () => {
-	const root = makeDir();
-	const store = join(root, "kanban");
 	writeProjectsFile(store, {
 		v: 1,
-		projects: [
-			project("demo", { paths: ["/x"], extra: "dropped" } as Partial<KanbanProject>),
-		],
+		projects: [project("demo", { paths: ["/x"], extra: "dropped" } as Partial<KanbanProject>)],
 	});
 	const onDisk = JSON.parse(readFileSync(projectsFilePath(store), "utf8"));
 	assert.equal(onDisk.v, 1);
 	assert.deepEqual(onDisk.projects[0].paths, ["/x"]);
 	assert.equal("extra" in onDisk.projects[0], false);
-	assert.deepEqual(readProjects(store).map((entry) => entry.id), ["demo"]);
+	assert.deepEqual(
+		listProjects(store).map((entry) => entry.id),
+		["demo"],
+	);
 });
 
-test("ensureProject reports a structured lock failure instead of throwing", () => {
+test("the registry reports a structured lock failure instead of throwing", () => {
 	const root = makeDir();
 	const store = join(root, "kanban");
 	mkdirSync(store, { recursive: true });
 	const fd = openSync(projectsLockPath(store), "wx", 0o600);
 	writeSync(fd, "999999\n");
 	closeSync(fd);
-	const blocked = ensureProject({ name: "Blocked", paths: [root] }, store);
+	const blocked = createProject({ name: "Blocked" }, store);
 	assert.equal(blocked.ok, false);
 	assert.equal(blocked.ok === false && blocked.error.code, "lock");
 	assert.equal(existsSync(projectsFilePath(store)), false);
 	rmSync(projectsLockPath(store), { force: true });
-	assert.equal(ensureProject({ name: "Blocked", paths: [root] }, store).ok, true);
+	assert.equal(createProject({ name: "Blocked" }, store).ok, true);
+	// updates and deletes fail the same way while the lock is held
+	createProject({ name: "Second", id: "second" }, store);
+	const fd2 = openSync(projectsLockPath(store), "wx", 0o600);
+	writeSync(fd2, "999999\n");
+	closeSync(fd2);
+	assert.equal(updateProject("second", { name: "x" }, store).ok, false);
+	assert.equal(deleteProject("second", { force: true }, store).ok, false);
+	rmSync(projectsLockPath(store), { force: true });
+	assert.equal(findProject(store, "second")?.id, "second");
 });
 
 test("resolveKanbanDir is the registry default when no dir is passed", () => {
@@ -473,9 +643,10 @@ test("resolveKanbanDir is the registry default when no dir is passed", () => {
 	process.env.PI_KANBAN_DIR = root;
 	try {
 		assert.equal(resolveKanbanDir(), root);
-		const ensured = ensureProject({ name: "Env Root", paths: [root] });
-		assert.equal(ensured.ok, true);
+		const created = createProject({ name: "Env Root" });
+		assert.equal(created.ok, true);
 		assert.equal(existsSync(join(root, "projects.json")), true);
+		assert.equal(listProjects()[0]?.id, "env-root");
 	} finally {
 		if (saved === undefined) delete process.env.PI_KANBAN_DIR;
 		else process.env.PI_KANBAN_DIR = saved;

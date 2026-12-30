@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { ensureProject } from "../../kanban/projects.ts";
+import { createProject } from "../../kanban/projects.ts";
 import { createItem, updateItem } from "../../kanban/store.ts";
 import { boardPaths } from "../../kanban/io.ts";
 import { activate, paramsFromQuery, resolveKanbanDeps, watchedProjectsOf } from "./server.ts";
@@ -119,7 +119,7 @@ test("resolveKanbanDeps picks the kanban root and the human actor", () => {
 		process.env.USER = "sang";
 		const deps = resolveKanbanDeps();
 		assert.equal(deps.root, root);
-		assert.equal(deps.autoRegisterProjects, true);
+		assert.equal("autoRegisterProjects" in deps, false, "auto-registration is gone");
 		assert.equal(deps.actor?.id, "human:sang");
 		assert.equal(deps.actor?.kind, "human");
 	} finally {
@@ -133,13 +133,16 @@ test("resolveKanbanDeps picks the kanban root and the human actor", () => {
 });
 
 test("paramsFromQuery flattens the stream query into board params", () => {
-	assert.deepEqual(paramsFromQuery({}), { scope: "project" });
-	assert.deepEqual(paramsFromQuery({ scope: "all" }), { scope: "all" });
+	// the default view is the global overview; `scope=project` narrows to one board
+	assert.deepEqual(paramsFromQuery({}), { scope: "all" });
+	assert.deepEqual(paramsFromQuery({ scope: "project", project: "alpha" }), {
+		scope: "project",
+		project: "alpha",
+	});
 	assert.deepEqual(
 		paramsFromQuery({
 			scope: "project",
 			project: "alpha",
-			cwd: "/work/repo",
 			q: "fix",
 			assignee: "agent:bob",
 			label: "bug",
@@ -149,11 +152,15 @@ test("paramsFromQuery flattens the stream query into board params", () => {
 		{
 			scope: "project",
 			project: "alpha",
-			cwd: "/work/repo",
 			filter: { q: "fix", assignee: "agent:bob", label: "bug", status: "todo", includeArchived: true },
 		},
 	);
-	assert.deepEqual(paramsFromQuery({ scope: "weird", includeArchived: "0" }), { scope: "project" });
+	assert.deepEqual(paramsFromQuery({ scope: "weird", includeArchived: "0" }), { scope: "all" });
+	assert.deepEqual(
+		paramsFromQuery({ cwd: "/work/repo" }),
+		{ scope: "all" },
+		"a cwd is not a project selector any more",
+	);
 });
 
 test("watchedProjectsOf follows the payload: one board in project scope, every board globally", () => {
@@ -178,7 +185,7 @@ test("activate registers every RPC method plus the board stream and disposes the
 		assert.equal(host.streams.has("board"), true);
 		assert.equal(host.rpc.size, KANBAN_RPC_METHODS.length);
 
-		ensureProject({ id: "alpha", name: "Alpha" }, root);
+		createProject({ id: "alpha", name: "Alpha" }, root);
 		createItem(root, "alpha", { title: "Via store" });
 		const board = host.rpc.get("board")?.({ project: "alpha" }) as any;
 		assert.equal(board.ok, true);
@@ -198,7 +205,7 @@ test("activate registers every RPC method plus the board stream and disposes the
 test("board stream: initial frame, push on change, deduped when nothing changed", async () => {
 	const root = makeRoot();
 	useTempKanbanRoot(root);
-	ensureProject({ id: "alpha", name: "Alpha" }, root);
+	createProject({ id: "alpha", name: "Alpha" }, root);
 	const first = createItem(root, "alpha", { title: "Watch me" }, { actor: "human:test" });
 	assert.equal(first.ok, true);
 
@@ -256,8 +263,8 @@ test("board stream: initial frame, push on change, deduped when nothing changed"
 test("board stream: a client that connects for the global view hears about every board", async () => {
 	const root = makeRoot();
 	useTempKanbanRoot(root);
-	ensureProject({ id: "alpha", name: "Alpha" }, root);
-	ensureProject({ id: "beta", name: "Beta" }, root);
+	createProject({ id: "alpha", name: "Alpha" }, root);
+	createProject({ id: "beta", name: "Beta" }, root);
 	createItem(root, "alpha", { title: "Alpha item" }, { actor: "human:test" });
 
 	const host = makeHost();

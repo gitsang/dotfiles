@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { boardPaths } from "./io.ts";
-import { ensureProject } from "./projects.ts";
+import { createProject } from "./projects.ts";
 import {
 	addComment,
 	archiveItem,
@@ -128,7 +128,7 @@ test("boardView reports broken item files but still renders the rest", () => {
 
 test("boardView filters by assignee, label, status (raw or canonical), text and archive state", () => {
 	const root = makeRoot();
-	ensureProject(
+	createProject(
 		{
 			id: "demo",
 			name: "Demo",
@@ -196,8 +196,8 @@ test("boardView filters by assignee, label, status (raw or canonical), text and 
 
 test("global overview groups by canonical column, appends project columns, and orders ties", () => {
 	const root = makeRoot();
-	ensureProject({ id: "alpha", name: "Alpha", columns: undefined }, root);
-	ensureProject(
+	createProject({ id: "alpha", name: "Alpha", columns: undefined }, root);
+	createProject(
 		{
 			id: "beta",
 			name: "Beta",
@@ -322,7 +322,7 @@ test("itemView carries children, link summaries, comments and the events tail", 
 
 test("boardStats counts items per canonical column and reports archives and broken files", () => {
 	const root = makeRoot();
-	ensureProject(
+	createProject(
 		{
 			id: "one",
 			name: "One",
@@ -333,7 +333,7 @@ test("boardStats counts items per canonical column and reports archives and brok
 		},
 		root,
 	);
-	ensureProject({ id: "two", name: "Two" }, root);
+	createProject({ id: "two", name: "Two" }, root);
 	const a = create(root, "one", "a", { status: "doing" });
 	create(root, "one", "b", { status: "shipping" });
 	create(root, "one", "c", { status: "nowhere" });

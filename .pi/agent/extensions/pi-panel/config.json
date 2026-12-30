@@ -10,7 +10,6 @@
   },
   "kanban": {
     "enabled": true,
-    "directory": "",
-    "autoRegisterProjects": true
+    "directory": ""
   }
 }

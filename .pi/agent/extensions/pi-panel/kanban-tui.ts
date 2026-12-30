@@ -1165,7 +1165,7 @@ export function renderBoardText(board: TuiBoard, opts: { label?: string; limit?:
 	const lines: string[] = [
 		`kanban ${label}: ${total} item${total === 1 ? "" : "s"}${counts.length > 0 ? ` (${counts.join(", ")})` : ""}`,
 	];
-	if (board.columns.length === 0) lines.push("  (no columns — is a project registered?)");
+	if (board.columns.length === 0) lines.push("  (no columns — create or pick a project?)");
 	for (const column of board.columns) {
 		lines.push(`${column.id} (${column.items.length}):`);
 		const shown = limit > 0 ? column.items.slice(0, limit) : column.items;
@@ -1283,7 +1283,7 @@ export function helpLines(): string[] {
 		"",
 		" Esc never quits: it cancels an input, closes a layer or clears the filter.",
 		" Long text (title, description, labels, dates, links) is read-only here:",
-		"   edit in the web panel, or run /pi-panel:kanban new <title> to create.",
+		"   edit in the web panel, or run /pi-panel:kanban new --project <id> <title>.",
 		" Move / claim / comment write to the store with optimistic rev checks;",
 		"   a conflict shows one line and reloads the item.",
 		"",
@@ -1384,11 +1384,17 @@ function renderBoardFrame(state: TuiState, ctx: TuiRenderContext, color: boolean
 	const lines: string[] = [styleHeader(titleBarText(state, ctx), width, color)];
 
 	if (board.columns.length === 0) {
-		const empty = [
-			"",
-			" no kanban board here — press p to pick a project,",
-			" or create an item: /pi-panel:kanban new <title> (web panel also works).",
-		];
+		const empty = ctx.projects.length === 0
+			? [
+					"",
+					" No projects yet — create one with:",
+					"   /kanban project new <name>   (the web panel works too)",
+				]
+			: [
+					"",
+					" no kanban board here — press p to pick a project,",
+					" or create an item: /kanban new --project <id> <title>",
+				];
 		while (lines.length < height - 1) lines.push(padToWidth(empty[lines.length - 1] ?? "", width));
 		lines.push(clipToWidth(hintFor(state, width), width));
 		return lines.slice(0, height);

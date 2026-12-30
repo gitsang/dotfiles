@@ -7,10 +7,10 @@
  *   <extension dir>/config.json
  *   <cwd>/.pi/pi-panel.json        (trusted projects only)
  *
- * The block is `kanban: { enabled?, directory?, autoRegisterProjects? }`; a
- * project-level file may additionally carry `kanban.id` / `kanban.name`, which
- * is a HINT for auto-registration only — the project registry itself is always
- * the global `projects.json` under the kanban root, never a project file.
+ * The block is `kanban: { enabled?, directory? }`. The project registry itself
+ * is always the global `projects.json` under the kanban root: projects are
+ * created explicitly (tool / command / web panel), never derived from a
+ * directory, a git checkout or a project-level config file.
  *
  * This module is standalone so pi-panel/index.ts does not have to change (and
  * so nothing here imports the pi host): P3 wires it in with
@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_DIR_ENV, resolveKanbanDir } from "./io.ts";
-import { isPlainObject, nonEmptyString, slugifyProjectId } from "./model.ts";
+import { isPlainObject, nonEmptyString } from "./model.ts";
 
 /** The pi-panel extension directory (one level above `kanban/`). */
 export const EXTENSION_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -34,25 +34,17 @@ export interface RawKanbanConfig {
 	enabled?: boolean;
 	/** kanban root; empty/absent = `resolveKanbanDir()` (`~/.pi/agent/kanban`) */
 	directory?: string;
-	/** register a project on first use when no registry entry owns the cwd */
-	autoRegisterProjects?: boolean;
-	/** project-level HINT only: the id this directory wants to register under */
-	id?: string;
-	/** project-level HINT only: the display name to register under */
-	name?: string;
 }
 
 export interface ResolvedKanbanConfig {
 	enabled: boolean;
 	/** absolute storage root (never empty) */
 	directory: string;
-	autoRegisterProjects: boolean;
 }
 
 export const KANBAN_CONFIG_DEFAULTS: ResolvedKanbanConfig = {
 	enabled: true,
 	directory: "",
-	autoRegisterProjects: true,
 };
 
 function isStringRecord(value: unknown): value is Record<string, unknown> {
@@ -65,9 +57,6 @@ export function normalizeRawKanbanConfig(value: unknown): RawKanbanConfig | unde
 	const out: RawKanbanConfig = {};
 	if (typeof value.enabled === "boolean") out.enabled = value.enabled;
 	if (typeof value.directory === "string") out.directory = value.directory;
-	if (typeof value.autoRegisterProjects === "boolean") out.autoRegisterProjects = value.autoRegisterProjects;
-	if (typeof value.id === "string" && value.id.trim().length > 0) out.id = value.id.trim();
-	if (typeof value.name === "string" && value.name.trim().length > 0) out.name = value.name.trim();
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -97,7 +86,6 @@ export function resolveKanbanConfig(
 	return {
 		enabled: block?.enabled ?? KANBAN_CONFIG_DEFAULTS.enabled,
 		directory,
-		autoRegisterProjects: block?.autoRegisterProjects ?? KANBAN_CONFIG_DEFAULTS.autoRegisterProjects,
 	};
 }
 
@@ -142,26 +130,4 @@ export function loadKanbanConfig(opts: LoadKanbanConfigOptions = {}): ResolvedKa
 		raw = mergeKanbanConfig(raw, normalizeRawKanbanConfig(parsed.kanban));
 	}
 	return resolveKanbanConfig({ kanban: raw });
-}
-
-export interface ProjectKanbanHint {
-	/** project id this directory wants to register under (a slug) */
-	id?: string;
-	/** display name to register under */
-	name?: string;
-}
-
-/**
- * The kanban HINT a project's own `.pi/pi-panel.json` declares, if any. Purely
- * advisory: it is passed to `ensureProject`, never read as a registry entry.
- */
-export function readProjectKanbanHint(cwd: string): ProjectKanbanHint | undefined {
-	const parsed = tryReadJson(join(cwd, PROJECT_CONFIG_RELATIVE));
-	if (!isPlainObject(parsed)) return undefined;
-	const block = normalizeRawKanbanConfig(parsed.kanban);
-	if (!block) return undefined;
-	const hint: ProjectKanbanHint = {};
-	if (block.id) hint.id = slugifyProjectId(block.id);
-	if (block.name) hint.name = block.name;
-	return Object.keys(hint).length > 0 ? hint : undefined;
 }

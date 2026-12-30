@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
-import { ORDER_STEP as MODEL_ORDER_STEP, defaultColumns } from "../../kanban/model.ts";
+import {
+	ORDER_STEP as MODEL_ORDER_STEP,
+	defaultColumns,
+	slugifyProjectId as modelSlugifyProjectId,
+} from "../../kanban/model.ts";
 import {
 	DEFAULT_COLUMNS,
 	ORDER_STEP,
 	KANBAN_PANEL_ID,
+	PROJECT_ID_PATTERN,
 	columnDropStatus,
+	columnsFromText,
+	columnsToText,
 	compareOrder,
 	dueState,
 	eventSummary,
@@ -16,13 +25,24 @@ import {
 	insertionOrder,
 	isoDay,
 	patchFromForm,
+	pathsFromText,
+	pathsToText,
 	planMove,
 	projectColumns,
+	projectFormDirty,
+	projectFormFromProject,
+	projectIdPreview,
+	projectPatchFromForm,
+	reposFromText,
+	reposToText,
 	sortByOrder,
 	validateForm,
+	validateProjectForm,
 	type BoardView,
 	type ItemFormValues,
 	type KanbanItemView,
+	type KanbanProject,
+	type ProjectFormValues,
 } from "./ui.ts";
 
 // ---------------------------------------------------------------------------
@@ -77,7 +97,7 @@ test("ORDER_STEP and DEFAULT_COLUMNS mirror kanban/model.ts", () => {
 	assert.deepEqual(DEFAULT_COLUMNS, defaultColumns());
 });
 
-test("panel id is the plugin name (the dock panel and its launcher must agree)", () => {
+test("panel id is the plugin name (the main view and its launcher must agree)", () => {
 	assert.equal(KANBAN_PANEL_ID, "pi-panel.kanban");
 });
 
@@ -350,4 +370,188 @@ test("eventSummary renders one compact line per change", () => {
 	);
 	assert.equal(eventSummary({ op: "update", patch: {} }), "update");
 	assert.equal(eventSummary({ op: "update", patch: { title: ["a", "b"], order: [1, 2] } }), "update · title: a → b, order: 1 → 2");
+});
+
+// ---------------------------------------------------------------------------
+// Project form <-> patch
+// ---------------------------------------------------------------------------
+
+function project(overrides: Partial<KanbanProject> = {}): KanbanProject {
+	return {
+		id: "yvault",
+		name: "Yvault",
+		description: "the yvault family",
+		repos: [
+			{ remote: "git@github.com:org/yvault-factory.git" },
+			{ path: "/home/me/src/yvault-cd" },
+		],
+		paths: ["/home/me/src/yvault-apps"],
+		columns: [
+			{ id: "doing", name: "Doing", canonical: "doing", done: false },
+			{ id: "shipped", name: "Shipped", canonical: "done", done: true },
+		],
+		labels: [],
+		createdAt: 1,
+		updatedAt: 1,
+		...overrides,
+	};
+}
+
+test("PROJECT_ID_PATTERN accepts lowercase slugs only", () => {
+	assert.equal(PROJECT_ID_PATTERN.test("yvault"), true);
+	assert.equal(PROJECT_ID_PATTERN.test("yvault-factory-2"), true);
+	assert.equal(PROJECT_ID_PATTERN.test("Yvault"), false);
+	assert.equal(PROJECT_ID_PATTERN.test("-yvault"), false);
+	assert.equal(PROJECT_ID_PATTERN.test("a".repeat(49)), false);
+});
+
+test("project form text fields round-trip repos, paths and columns", () => {
+	assert.equal(
+		reposToText([{ remote: "git@github.com:org/a.git" }, { path: "/src/b" }, { branch: "x" }]),
+		"git@github.com:org/a.git\n/src/b",
+	);
+	assert.deepEqual(reposFromText("  git@github.com:org/a.git \n\n/src/b\n/src/b "), [
+		"git@github.com:org/a.git",
+		"/src/b",
+	]);
+	assert.equal(pathsToText(["/a", "/b"]), "/a\n/b");
+	assert.deepEqual(pathsFromText("/a\n\n /b "), ["/a", "/b"]);
+
+	const text = columnsToText(project().columns);
+	assert.equal(text, "doing | Doing | doing | open\nshipped | Shipped | done | done");
+	assert.deepEqual(columnsFromText(text), project().columns);
+	// short forms: name/canonical default to the id, `done` defaults to canonical === "done"
+	assert.deepEqual(columnsFromText("backlog\nshipped | Shipped\nblocked | Blocked | done | yes"), [
+		{ id: "backlog", name: "backlog", canonical: "backlog", done: false },
+		{ id: "shipped", name: "Shipped", canonical: "shipped", done: false },
+		{ id: "blocked", name: "Blocked", canonical: "done", done: true },
+	]);
+	// blank lines and duplicate ids are dropped
+	assert.deepEqual(columnsFromText("  \ntodo | Todo\ntodo | Again"), [
+		{ id: "todo", name: "Todo", canonical: "todo", done: false },
+	]);
+	assert.deepEqual(columnsFromText("   "), []);
+});
+
+test("projectFormFromProject fills every field and projectPatchFromForm only sends what changed", () => {
+	const base = projectFormFromProject(project());
+	assert.equal(base.id, "yvault");
+	assert.equal(base.name, "Yvault");
+	assert.equal(base.description, "the yvault family");
+	assert.equal(base.repos, "git@github.com:org/yvault-factory.git\n/home/me/src/yvault-cd");
+	assert.equal(base.paths, "/home/me/src/yvault-apps");
+	assert.equal(base.columns, "doing | Doing | doing | open\nshipped | Shipped | done | done");
+	assert.equal(projectFormDirty(base, { ...base }), false);
+	assert.deepEqual(projectPatchFromForm(base, { ...base }), {});
+
+	// whitespace-only edits are not changes
+	assert.deepEqual(projectPatchFromForm(base, { ...base, name: "  Yvault ", repos: `${base.repos}\n` }), {});
+
+	const renamed = projectPatchFromForm(base, { ...base, name: "Yvault family" });
+	assert.deepEqual(renamed, { name: "Yvault family" });
+
+	const cleared = projectPatchFromForm(base, { ...base, description: "   " });
+	assert.deepEqual(cleared, { description: null });
+
+	const lists = projectPatchFromForm(base, {
+		...base,
+		repos: "https://github.com/org/yvault-apps",
+		paths: "",
+		columns: "backlog | Backlog",
+	});
+	assert.deepEqual(lists, {
+		repos: ["https://github.com/org/yvault-apps"],
+		paths: [],
+		columns: [{ id: "backlog", name: "Backlog", canonical: "backlog", done: false }],
+	});
+
+	// a new project starts from an empty form
+	const fresh = projectFormFromProject(null);
+	assert.deepEqual(fresh, { id: "", name: "", description: "", repos: "", paths: "", columns: "" });
+	assert.equal(projectFormDirty(fresh, { ...fresh, name: "Fresh" }), true);
+});
+
+test("validateProjectForm requires a name and accepts any id (the store slugifies it)", () => {
+	const values: ProjectFormValues = {
+		id: "",
+		name: "Yvault",
+		description: "",
+		repos: "",
+		paths: "",
+		columns: "",
+	};
+	assert.equal(validateProjectForm(values, { isNew: true }), null);
+	assert.equal(validateProjectForm({ ...values, name: "  " }, { isNew: true }), "name is required");
+	// an explicit id is slugified by the store (same as the tool, the CLI and the
+	// RPC) — the dialog only shows what it will be saved as
+	assert.equal(validateProjectForm({ ...values, id: "Not A Slug" }, { isNew: true }), null);
+	assert.equal(validateProjectForm({ ...values, id: "Not A Slug" }, { isNew: false }), null);
+	assert.equal(projectIdPreview("  My Project  "), "my-project");
+	assert.equal(projectIdPreview("yvault"), "yvault");
+	assert.equal(projectIdPreview("   "), "");
+});
+
+test("projectIdPreview mirrors slugifyProjectId in kanban/model.ts", () => {
+	const cross: Array<[string, string]> = [
+		["My Project", "my-project"],
+		["  Some ID  ", "some-id"],
+		["../evil/../path", "evil-path"],
+		["我的项目", "project"],
+		["x".repeat(200), "x".repeat(48)],
+		["a".repeat(47) + "-b", "a".repeat(47)],
+	];
+	for (const [input, expected] of cross) {
+		assert.equal(projectIdPreview(input), expected, input);
+		assert.equal(projectIdPreview(input), modelSlugifyProjectId(input), input);
+		assert.equal(PROJECT_ID_PATTERN.test(projectIdPreview(input)), true, input);
+	}
+});
+
+test("projectPatchFromForm keeps the repos fields the textarea does not show", () => {
+	const repos = [
+		{ remote: "git@github.com:org/a.git", path: "/home/me/src/a", branch: "main" },
+		{ path: "/home/me/src/b" },
+	];
+	const base = projectFormFromProject(
+		project({ repos } as Partial<KanbanProject>),
+	) as ProjectFormValues;
+	assert.equal(base.repos, "git@github.com:org/a.git\n/home/me/src/b");
+
+	// opening and cancelling (or saving an unrelated field) never touches repos
+	assert.deepEqual(projectPatchFromForm(base, { ...base }, repos), {});
+	assert.deepEqual(
+		projectPatchFromForm(base, { ...base, name: "Renamed" }, repos),
+		{ name: "Renamed" },
+	);
+
+	// adding a line keeps the untouched line's path/branch
+	const added = projectPatchFromForm(base, { ...base, repos: `${base.repos}\n/tmp/c` }, repos);
+	assert.deepEqual(added.repos, [
+		{ remote: "git@github.com:org/a.git", path: "/home/me/src/a", branch: "main" },
+		{ path: "/home/me/src/b" },
+		"/tmp/c",
+	]);
+
+	// an edited line is sent as plain text (the store normalises it)
+	const edited = projectPatchFromForm(
+		base,
+		{ ...base, repos: "https://github.com/org/other\n/home/me/src/b" },
+		repos,
+	);
+	assert.deepEqual(edited.repos, ["https://github.com/org/other", { path: "/home/me/src/b" }]);
+});
+
+test("every kanban drawer is a modal dialog (so the host Escape closes only the drawer)", () => {
+	// the host's `escapeIsFree` only yields to `[aria-modal="true"]`, `.menu-pop`
+	// and text fields: without it Escape would leave the whole kanban main view
+	const source = readFileSync(join(import.meta.dirname, "web.tsx"), "utf8");
+	const drawers = source.match(/<div[^>]*className="pi-kanban-drawer"[^>]*>/g) ?? [];
+	assert.equal(drawers.length, 4, `expected 4 drawers, saw ${drawers.length}`);
+	for (const tag of drawers) {
+		assert.match(tag, /role="dialog"/, tag);
+		assert.match(tag, /aria-modal="true"/, tag);
+	}
+	// the bundle built from web.tsx carries the same markers
+	const bundle = readFileSync(join(import.meta.dirname, "web.js"), "utf8");
+	assert.match(bundle, /aria-modal/);
 });

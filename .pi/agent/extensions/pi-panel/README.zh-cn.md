@@ -39,7 +39,7 @@ tmux server
      └─ node watch --renderer daemon  (无法编译画家时使用)
 ```
 
-文件：`index.ts`（扩展本体：配置、卡片发布者、面板表 + `/pi-panel:sidebar`）、`pane.ts`（`TmuxSidebar`：分离执行的 tmux 命令）、`sidebar.ts`（`renderSidebarLines` + `renderSidebarLogicalFrame`：卡片布局 + 点击命中区）、`sidebar-cli.ts`（独立 CLI：`watch` 查看器、`ensure`/`ensure-all`/`close-all`/`reload-all`、`daemon` 与 `status`）、`sidebar-daemon.ts`（渲染器守护进程）、`sidebar-viewer.ts`（node 守护进程客户端，即 `watch --renderer daemon`）、`sidebar-protocol.ts`（线协议、socket/锁路径、守护进程锁）、`sidebar-state.ts`（`sidebar-ui.json` 共享折叠状态）、`sidebar-paint.ts`（`paintDiff`）、`sidebar-input.ts`（鼠标解析 + 点击跳转）、`sidebar-painter.go`（Go 轻量查看器）。测试：`sidebar.test.ts`、`sidebar-cli.test.ts`、`sidebar-cli-daemon.test.ts`、`sidebar-daemon.test.ts`、`sidebar-viewer.test.ts`、`sidebar-state.test.ts`、`index.test.ts`、`pane.test.ts`。
+文件：`index.ts`（扩展本体：配置、卡片发布者、面板表 + `/pi-panel:sidebar`）、`pane.ts`（`TmuxSidebar`：分离执行的 tmux 命令）、`sidebar.ts`（`renderSidebarLines` + `renderSidebarLogicalFrame`：卡片布局 + 点击命中区）、`lead.ts`（两个侧边栏共享的通用 `lead` 卡片标记判定）、`sidebar-cli.ts`（独立 CLI：`watch` 查看器、`ensure`/`ensure-all`/`close-all`/`reload-all`、`daemon` 与 `status`）、`sidebar-daemon.ts`（渲染器守护进程）、`sidebar-viewer.ts`（node 守护进程客户端，即 `watch --renderer daemon`）、`sidebar-protocol.ts`（线协议、socket/锁路径、守护进程锁）、`sidebar-state.ts`（`sidebar-ui.json` 共享折叠状态）、`sidebar-paint.ts`（`paintDiff`）、`sidebar-input.ts`（鼠标解析 + 点击跳转）、`sidebar-painter.go`（Go 轻量查看器）。测试：`sidebar.test.ts`、`lead.test.ts`、`sidebar-cli.test.ts`、`sidebar-cli-daemon.test.ts`、`sidebar-daemon.test.ts`、`sidebar-viewer.test.ts`、`sidebar-state.test.ts`、`index.test.ts`、`pane.test.ts`。
 
 ## 卡片发布者
 
@@ -96,7 +96,6 @@ agent 这一侧把自己的 footer 行渲染成 pi-status 记录里的 `card: { 
 ```
 Pi agents · 2 · 1 running
 
-▌ pi-status
 ╭──────────────────────────────────────╮
 │   ~/src/app   main                   │
 │   claude-opus  high  priority        │
@@ -105,7 +104,6 @@ Pi agents · 2 · 1 running
 │ ⠧ worker login · 12.4k tok · 50s     │
 │   ✓ explore scan · 3.1k tok · 45s    │
 ╰──────────────────────────────────────╯
-▌ pi-panel
 ╭──────────────────────────────────────╮
 │ statusline pending…                  │
 ╰──────────────────────────────────────╯
@@ -113,12 +111,13 @@ Pi agents · 2 · 1 running
 
 - 存储为空时整个渲染就是 `Pi agents · 0`、一个空行、`no active agents`。
 - 表头：`Pi agents · <N>`，只要有可见记录处于 `gen` 状态就加上 ` · <G> running`，随后一个空行。
-- 项目块：记录按项目名 `parseProjectName(worktree.root ?? cwd ?? "")`（为空时是 `?`）分组，块按项目名升序排列，标题为 `▌ <project>`。块内的 agent 先按标签升序（worktree 分支，否则 worktree 名称，否则 `cwd` 的项目名，否则 `-`），再按状态优先级 `gen` < `done` < `idle`，再按 `updatedAt` 降序，最后按 `pid` 升序。
+- lead（bot）分组：若某条记录的结构化卡片模型（`record.card.web`，由本扩展用 `renderWebCard()` 发布）里有被 pi-status 渲染配置标为 `lead` 的条目（通用 lead 槽位 —— pi-bot 就往这里发布 bot 名），则这些记录被单独提到最上面一个分组，分组标题是暗淡的 `Bots` 一行，普通 session 排在它下面。两个分组各自保持原有的排序规则，中间用一行宽度为 `W` 的暗淡分隔线（`─` × `W`，不是点击区）隔开。标记是按通用机制读取的（`lead.ts` —— 不硬编码任何 bot 名、图标或 ext-status key），所以只有终端行、没有 `card.web` 的旧记录永远不会命中；没有任何 lead 记录、或没有普通记录时，既不画标题也不画分隔线（不留空标题、不留多余分隔线）。
+- 平铺列表，不按路径分组：没有任何目录或项目标题 —— 每条记录就是列表里的一张卡片，按最近完成回合倒序（`lastDoneAt`，否则 `updatedAt`；没有 `lastDoneAt` 的 `gen` 记录排在最后），平手时按状态优先级 `gen` < `done` < `idle`，再按 `pid` 升序。同一个 `cwd` 下的 session 不会被归到一起，pi-web 侧栏渲染的就是同样的顺序与同样的 `Bots` 分组（见 `pi-web/README.md`）。
 - 卡片边框：每个 agent 是一张宽度为 `W` 的卡片 —— 渲染宽度取 `--cols N`，否则取 tmux `#{pane_width}`，否则 80，最小 12 列（`--cols` 最大 500）。边框行是宽度 `W` 的 `╭─╮`（顶）、`├─┤`（分隔）、`╰─╯`（底）；内容行是 `│ ` + 适配到 `W-4` 可见列的内容 + ` │`。适配是 ANSI 感知的，保留 SGR 序列，溢出时以 `…` 截断并用空格补齐，使边框对齐。
 - 卡片内容是 `record.card.lines`（由本扩展发布的卡片行）；颜色模式下保留 ANSI，关闭颜色时去掉。`card` 缺失或为空时卡片只显示一行暗淡的占位文本 `statusline pending…` —— 不会合成任何其他内容。
 - 子代理区（仅当 `record.subagents` 非空）：一行分隔边框、一行可折叠标题内容 `Subagents · <N>`（有 `R` 个子代理处于 `queued`/`running` 时加 ` · <R> running`）并在右侧对齐一个 `▾`（展开）或 `▸`（折叠）标记，然后是各行，最后是卡片底边框。各行先按 `startedAt` 升序再按 `id` 升序排序，行首直接是状态字符（不再有 `- ` 前缀），渲染为 `"  ".repeat(min(depth, 3) - 1) + "<glyph> <type> <description>[ · <tokens> tok] · <duration>"`，所以剩下的缩进只有嵌套缩进；状态字符为 running `●`（会动，见下）、queued `○`、completed `✓`、steered `»`、aborted/stopped `■`、error/failed `✗`，其他为 `·`；description 会压缩空白（为空时退回 `type`）；`running`/`queued` 行显示 `now - startedAt`，已结束行显示 `durationMs`（`45s` / `2m` / `1h30m`）；token 显示为 `950` / `12.3k` / `1.2M`。最多 8 行（`maxSubagents`），被隐藏时再追加一行 `  … +<k> more`。
 - `running` 子代理的状态字符是动画的：它取自 pi-status `piState` 模块的 `valueMap` 数组项（随扩展发布的 `piState.valueMap.gen` 即一组盲文字符帧，每帧 100 毫秒），按 `frames[Math.floor(now / 100) % frames.length]` 从渲染器自己的时钟 `now`（即 `options.now`）取帧，存储记录本身保持静止。帧由侧边栏直接读取 pi-status 的配置层（先 `~/.pi/agent/pi-status.json`，再 `pi-status/config.json`；侧边栏不知道 agent 的 cwd，所以不读项目层）；没有配置数组项（或只有一帧）时该行仍使用静态 `●`。只有 `running` 行会动 —— `queued`、`completed`、`steered`、`aborted`、`stopped`、`error`、`failed` 以及未知状态 `·` 都保持不变，颜色也不会变；`Subagents · N · R running` 与 `Pi agents · N · R running` 两个表头同样不做动画。
-- 卡片之间直接紧贴排列，不加空行（项目块之间也不加）；最后一张卡片之后没有多余空行。
+- 卡片之间直接紧贴排列，不加空行；最后一张卡片之后没有多余空行。
 - 视口（viewport）：给出 `rows` 时（`--rows N`，或 `watch` 循环里面板的 `#{pane_height}`；`0`/省略 = 不限），渲染被裁剪为 `scrollOffset .. scrollOffset + rows - 1` 这段行，命中区的行号也换算为视口内的行号；`scrollOffset` 被夹在 `0 .. max(0, totalRows - rows)` 内。`renderSidebarLines` 会返回 `totalRows`、`scrollOffset`、`maxScrollOffset` 和 `animating`（当**可见**行里有由帧时钟驱动的行时为真，即已绘制的 `running` 子代理行且 `piState` 数组至少 2 帧 —— 被折叠的区域、被 `maxSubagents` 隐藏的行、被视口裁掉的行都不算）。滚动偏移为 0 时列表顶部始终可见，内容溢出不再把上面的行挤出屏幕。守护进程模式下，守护进程渲染完整逻辑帧（`renderSidebarLogicalFrame`，不传 `rows`/`scrollOffset`），每个查看器自己裁剪可见区域并维护自己的滚动偏移；`animating` 按全部逻辑行计算，所以只要任一查看器有动画行，守护进程就保持 100 毫秒帧节。
 - 高亮卡片：所有 `tmux.paneId` 等于侧边栏面板自身所在 tmux 窗口的**活动面板**的 agent 都会高亮：其卡片每一行都带灰色背景 `\x1b[48;2;54;58;79m`，并在每个内层 `\x1b[0m` 之后重新施加、行尾复位；其边框行使用蓝色而非 comment 灰。这只在颜色模式下发生 —— `color: false` 时渲染返回纯文本、不含任何 SGR 字节（卡片里的 ANSI 也一并去掉），也不会做活动面板查询。没有 `tmux` 位置或位于其他面板的记录永远不会高亮 —— 包括同一窗口里位于其他面板的 agent；共享活动面板的多个 agent 全部高亮；下一次重绘时高亮会跟随面板焦点切换。本地模式下，高亮面板是 `hostPaneId`，在数据刷新（interval tick、存储变化、resize）时用 `tmux display-message -p -t <window> '#{pane_id}'` 重新探测，最快每 `HOST_PANE_PROBE_MS`（500 毫秒）一次，侧边栏所在窗口没有任何 agent 记录或颜色关闭时完全跳过，滚动或折叠的重绘不会重新探测；窗口来自启动时解析一次的 `tmux display-message -p -t "$TMUX_PANE" '#{window_id}'`。守护进程模式下，守护进程渲染一份逻辑帧，每张卡片的行都带 `focused` 变体；每个查看器用 `agents` + `activePaneByWindow[window]`（来自守护进程唯一的 `list-panes -a` 查询）找出所有 `paneId` 等于活动面板的焦点 agent，并在本地将这些 agent 的行替换为 `row.focused`。
 - 返回的每一行可见宽度都不超过 `W`，且永不换行。
@@ -184,6 +183,7 @@ Usage:
 ```
 ~/.pi/agent/kanban/
   projects.json                                项目注册表（id、name、paths/repos、columns、labels）
+  boards/.trash/<id>-<ts>[-N]/                被删项目里还有 item 的 board（名字被占用时加 `-2`、`-3`… 后缀）
   boards/<projectId>/meta.json                 {v, columns, labels, nextNumber}
   boards/<projectId>/items/<number>.json       一条一个文件（tmp + rename 原子写）
   boards/<projectId>/comments/<number>.jsonl   一行一条评论，追加写
@@ -193,10 +193,10 @@ Usage:
 
 入口：
 
-- `/pi-panel:kanban`（以及顶层别名 `/kanban`）：`open`（tmux popup TUI）、`board [project|--all]`（纯文本）、`new <title…>`、`claim <id>`、`release <id>`、`done <id>`、`move <id> <status>`、`comment <id> <text…>`、`projects`、`sync`。`<id>` 为 `<project>#<number>` 或当前会话项目里的裸数字；写入使用人类 actor（`human:$USER`）。flag（`--project`/`-p`、`--all`、`--limit`）只在子命令后的前置参数段解析：遇到第一个非 flag 词即停止并当作自由文本，`--` 显式结束 flag 段（`new --project p -- a title --all`），因此标题或评论正文里的 `--all` / `--project x` 会原样保留。
-- `kanban` 工具（面向模型）：`board`、`list`、`show`、`new`、`update`、`move`、`claim`、`release`、`comment`、`link`、`unlink`、`parent`、`archive`、`projects`、`events`、`sync`。每次调用都从注册表或会话 cwd 解析项目（首次使用自动注册），写入 actor 依次取 `PI_TELECOM_CALLSIGN` → 会话名 → `agent:<id8>`。
+- `/pi-panel:kanban`（以及顶层别名 `/kanban`）：`open [project]`（tmux popup TUI）、`board [project|--all]`（纯文本）、`new --project <id> <title…>`、`claim <id>`、`release <id>`、`done <id>`、`move <id> <status>`、`comment <id> <text…>`、`projects`（列出注册表）、`project [list|new <name> [--id <id>] [--desc <text>] [--repo <url|path>]… [--path <dir>]…|update <id> [--name <n>] [--desc <text>] [--repo …]… [--path …]…|delete <id> [--force]]`、`sync`。`<id>` 为 `<project>#<number>`，裸数字必须配 `--project`；写入使用人类 actor（`human:$USER`）。flag（`--project`/`-p`、`--all`、`--limit`）只在子命令后的前置参数段解析：遇到第一个非 flag 词即停止并当作自由文本，`--` 显式结束 flag 段（`new --project p -- a title --all`），因此标题或评论正文里的 `--all` / `--project x` 会原样保留。显式 `--project` 优先于 `--all`（与工具、RPC、web 面板一致）。
+- `kanban` 工具（面向模型）：`board`、`list`、`show`、`new`、`update`、`move`、`claim`、`release`、`comment`、`link`、`unlink`、`parent`、`archive`、`projects`、`project_new`、`project_update`、`project_delete`、`events`、`sync`。项目一律显式指名（`project`）；`board`/`list`/`events`/`sync` 不传时，若恰有一个项目就用它，否则用所有项目的全局总览。写入 actor 依次取 `PI_TELECOM_CALLSIGN` → 会话名 → `agent:<id8>`。
 - tmux popup 简版 TUI：`kanban-cli.ts tui --store <dir> [--project <id> | --all]`，由 `kanban-popup.ts` 用 `tmux display-popup -E -B -w 90% -h 90%` 打开。它只读看板，并且只做移动 / 认领 / 评论 —— 长文编辑回 web 面板。
-- web 面板：`pi-web/` 通过 HTTP/SSE 提供同一份存储的看板。
+- web 面板：`pi-web/kanban/` 通过 HTTP/SSE 提供同一份存储的看板；看板是 pi-web 的**主视图**（main view）—— 点 web 侧栏的 `Kanban` 按钮后它直接替掉会话窗口（顶部 Header + 聊天区 + 输入框），`Back to session` / `Esc` / 选中某个会话都会回到会话窗口。面板里的每个抽屉（条目详情、新建条目、新建/设置项目）都是 `role="dialog" aria-modal="true"` 的对话框，打开时把焦点拿进抽屉；因此抽屉打开时 `Esc` 只关抽屉（宿主 Escape 会给 `[aria-modal="true"]` 让路，不会退出整个看板视图）。
 - `kanban-cli.ts board [--project ID | --all]` 输出纯文本看板（脚本 / 非 TTY）；`kanban-cli.ts rebuild` 跑 `rebuildDerived`（participants、评论计数）。
 
 ### popup 简版 TUI
@@ -219,7 +219,11 @@ Usage:
 
 写操作走 store 并带 `expectedRev`：冲突时给一行提示并重载该 item，不崩。`watchBoard`（30 ms 去抖，重载节流 100 ms）让看板在别的 agent 或 web 面板编辑时保持实时；重绘按行 diff（`paintTuiFrame`，绝不使用 `\x1b[2J`）。TUI 不占用 `Ctrl-b` / `Ctrl-s` / `Ctrl-z` / `Home` / `End` / `Ctrl-Shift-方向键`（tmux 绑定），单独的 `Esc` 会在 30 ms 后冲刷，因此 `escape-time` 非 0 也能用。它需要 TTY：非 TTY 会打印提示并以 2 退出（请用 `kanban-cli.ts board`）。
 
-自定义列 / 项目：`~/.pi/agent/kanban/projects.json` 里每个项目声明自己的 `columns`（`{id, name, canonical, done}` —— 默认五列 doing/todo/planning/idea/done，`canonical` 把项目私有列归到全局列，例如 `shipping → done`）、`labels` 候选池，以及拥有 cwd 的 `paths`/`repos`（`resolveProjectForCwd`：最长注册路径 → git checkout/仓库 → 归一化后的 remote url）。项目自己的 `.pi/pi-panel.json` 只能作为自动注册的提示（`kanban.id` / `kanban.name`），注册表永远是全局 `projects.json`。
+项目是**用户自己维护的逻辑项目**：一个项目可以跨多个仓库（例如 `yvault-factory`、`yvault-factory-apps`、`yvault-cd` 同属 `yvault` 这一个项目），并且不再有任何自动登记 —— 已去掉 cwd → 项目（realpath 最长前缀 / git 仓库 / remote 归一化）与 `ensureProject` 自动注册。`~/.pi/agent/kanban/projects.json` 里每个项目声明 `name`、可选 `description`、`columns`（`{id, name, canonical, done}` —— 默认五列 doing/todo/planning/idea/done，`canonical` 把项目私有列归到全局列，例如 `shipping → done`）、`labels` 候选池，以及 `repos`/`paths`。`repos`/`paths` 仅作信息（展示给用户、给 agent 当上下文参考），**不参与 item 归属**：`item.project` 永远显式传入，`create`/`new` 不传项目直接报 `invalid_request: project is required`。
+
+项目 CRUD 全部显式：`project_new`/`project_update`/`project_delete` 工具动作、`/pi-panel:kanban project …` 子命令、web 面板的项目选择器（`All projects` + 各项目、`New project`、`⚙` 项目设置）。`kanban.deleteProject(id, { force })`：项目里还有 item 时拒绝（`conflict` 并带上 item 数）；带 `force: true` 时把整个 board 移到 `boards/.trash/<id>-<时间戳>`（不悄悄丢数据）；没有 item 的空 board 直接删除。这个移走动作**绝不降级成递归删除**：item 计数与判定都在看板锁（`boards/<id>/.lock`）内完成（并发写条目既不会在计数之后溜进来被当成「空板」删掉，也不会被误判）；目标 trash 名已被占用时换 `-2`、`-3`… 后缀（`boards/.trash/<id>-<ts>-2`）；确实移不走时（看板锁被占用 → `lock`；rename 失败，如权限或 `.trash` 不是目录 → `io`）返回结构化错误并说明看板仍在原地，看板、item 和注册表条目都不动。注册表条目只在目录已经删掉/移走之后才移除，所以删除失败也不会丢项目。注册表的 `columns` 就是 board 的列（meta.json 只缓存 labels/nextNumber），所以在项目设置里改列会立刻作用到已有的 board。项目的 `name`/`description` 会被折成一行（连续空白折成一个空格），`paths`/`repos` 里带换行/CR/Tab 的条目会被丢掉，因为 `projects` 是一行一个项目；显式 id 在各入口行为一致 —— 工具、CLI、RPC、web 对话框都会把它 slug 化（`My Project` → `my-project`），对话框会显示将要保存的 slug。web 对话框的 repos 文本框每行只展示 `remote ?? path`，保存时未被编辑的那一行会保留它的 `path`/`branch`，因此编辑项目不会丢掉文本框里看不到的字段。
+
+`boards/<projectId>/` 目录若没有对应的注册表条目（手工改坏/丢失注册表的遗留），不会出现在任何列表里 —— 注册表是项目的唯一来源 —— 但数据仍留在磁盘上；用同一个 id 重新登记（`/pi-panel:kanban project new <name> --id <id>`、`project_new { name, id }`、`project_create { name, id }`）就会把那个 board 连 item 一起接回来。
 
 ## 配置（`~/.pi/agent/pi-panel.json`）
 
@@ -245,8 +249,7 @@ Usage:
   },
   "kanban": {
     "enabled": true,
-    "directory": "",
-    "autoRegisterProjects": true
+    "directory": ""
   }
 }
 ```
@@ -259,7 +262,6 @@ Usage:
 - `sidebar.exitWhenEmptySeconds` —— 整数并夹到 ≥ 0；面板/守护进程在没有活跃记录这么多秒后退出，`0` 表示永不退出（默认 600）。
 - `kanban.enabled` —— 看板界面（工具、命令、popup）的总开关；为 false 时每个 kanban 命令都回答 `kanban: disabled`。
 - `kanban.directory` —— 看板存储根的绝对路径；留空用 `resolveKanbanDir()`（`~/.pi/agent/kanban`，`PI_KANBAN_DIR` 可覆盖）。
-- `kanban.autoRegisterProjects` —— 没有注册表条目拥有会话 cwd 时，首次使用自动注册项目（项目自己的 `.pi/pi-panel.json` 只能提示 `kanban.id` / `kanban.name`）。注册表本身永远是看板根下的全局 `projects.json`。
 - `sidebar.renderer` —— `"daemon"`（默认）通过按 store 唯一的渲染器守护进程 + 轻量画家面板渲染；`"local"` 保留旧的每面板 `watch` 渲染器。只有精确的字符串 `"local"` 才会退出守护进程模式；缺失或其他任何值都用 `"daemon"`。两种模式下折叠状态都通过 `<store>/sidebar-ui.json` 共享；滚动位置与高亮行仍是每窗口独立的。
 
 布尔字段（`enabled`、`sidebar.enabled`、`sidebar.allSessions`）只接受真正的 `true`/`false`，其他值退回默认值。非数值的 `width` / `exitWhenEmptySeconds` 也退回默认值。`sidebar.renderer` 除非恰好是 `"local"`，否则都退回 `"daemon"`。带注释的模板见 `config.example.json`。

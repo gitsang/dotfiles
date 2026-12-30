@@ -11,8 +11,9 @@
  * `id` syntax, nothing else.
  *
  * Every action resolves its kanban root from the same config layers as the
- * rest of pi-panel (`loadKanbanConfig`), its project from the registry or the
- * session cwd (auto-registering on first use), and its actor from
+ * rest of pi-panel (`loadKanbanConfig`), its project from the REGISTRY by
+ * explicit id (there is no cwd → project fallback: a kanban project is a
+ * logical project a human registered), and its actor from
  * `resolveActor` (PI_TELECOM_CALLSIGN → session name → `agent:<session8>`).
  * A failure is structured — `{ ok: false, error: { code, message, … } }` with
  * code `not_found` / `conflict` (carrying the on-disk item and a retry hint) /
@@ -21,8 +22,7 @@
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { JsonValue } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
-import { basename } from "node:path";
-import { loadKanbanConfig, readProjectKanbanHint, type ResolvedKanbanConfig } from "./kanban/config.ts";
+import { loadKanbanConfig, type ResolvedKanbanConfig } from "./kanban/config.ts";
 import { resolveKanbanDir } from "./kanban/io.ts";
 import {
 	fail,
@@ -43,11 +43,11 @@ import {
 	type StoreResult,
 } from "./kanban/model.ts";
 import {
-	ensureProject,
-	findCheckout,
-	readProjects,
-	readRepoRemote,
-	resolveProjectForCwd,
+	createProject,
+	deleteProject,
+	listProjects,
+	resolveColumns,
+	updateProject,
 } from "./kanban/projects.ts";
 import {
 	boardView,
@@ -94,6 +94,9 @@ export const KANBAN_TOOL_ACTIONS = [
 	"parent",
 	"archive",
 	"projects",
+	"project_new",
+	"project_update",
+	"project_delete",
 	"events",
 	"sync",
 ] as const;
@@ -115,22 +118,52 @@ export const kanbanToolParameters = Type.Object({
 	action: stringEnum(KANBAN_TOOL_ACTIONS, "What to do."),
 	project: Type.Optional(
 		Type.String({
-			description: "project id (default: the project registered for this session's cwd)",
+			description:
+				'project id (see projects). Required by new, project_update and project_delete; board/list/events/sync fall back to the only project, else all projects.',
 		}),
 	),
-	id: Type.Optional(Type.String({ description: `${ID_DESCRIPTION}.` })),
+	id: Type.Optional(
+		Type.String({
+			description: `${ID_DESCRIPTION}; project_new: the new project's id (slug; default: derived from the name).`,
+		}),
+	),
+	name: Type.Optional(
+		Type.String({ description: "project_new (required) / project_update: the project's display name." }),
+	),
+	repos: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				'project_new / project_update: replace the project\'s repository list (remote urls or local paths; informational, never used to attribute items).',
+		}),
+	),
+	paths: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				'project_new / project_update: replace the project\'s local directory list (informational only).',
+		}),
+	),
+	force: Type.Optional(
+		Type.Boolean({
+			description:
+				'project_delete: delete even when the board still holds items (its board moves to boards/.trash/).',
+		}),
+	),
 	status: Type.Optional(
 		Type.String({ description: "new/update/move: column id of the board (see board)." }),
 	),
 	title: Type.Optional(Type.String({ description: "new (required): the item's title; update: renames it." })),
-	description: Type.Optional(Type.String({ description: "new/update: the item's markdown body." })),
+	description: Type.Optional(
+		Type.String({ description: "new/update: the item's markdown body; project_new/project_update: the project's description." }),
+	),
 	message: Type.Optional(Type.String({ description: "comment: the comment text." })),
 	assignees: Type.Optional(
 		Type.Array(Type.String(), {
 			description: 'new/update: replace the assignee list with these actor ids ("agent:<name>", "human:<name>").',
 		}),
 	),
-	labels: Type.Optional(Type.Array(Type.String(), { description: "new/update: replace the label list." })),
+	labels: Type.Optional(
+		Type.Array(Type.String(), { description: "new/update: replace the item's label list; project_*: the project's label pool." }),
+	),
 	weight: Type.Optional(Type.Number({ description: "new/update: a finite weight for ordering." })),
 	startDate: Type.Optional(Type.String({ description: "new/update: start day (YYYY-MM-DD)." })),
 	dueDate: Type.Optional(Type.String({ description: "new/update: due day (YYYY-MM-DD)." })),
@@ -263,56 +296,37 @@ export function sessionActor(ctx: ExtensionContext): KanbanActor {
 	return resolveActor({ sessionName: sessionName ?? null, sessionId: sessionId ?? null });
 }
 
-export interface SessionProjectOptions {
+export interface ProjectRefOptions {
 	/** kanban root (default `resolveKanbanDir()`) */
 	dir?: string;
-	cwd: string;
-	autoRegister?: boolean;
-	/** explicit project id; it must already be registered */
+	/** the project id the caller named */
 	project?: string;
 }
 
 /**
- * The project a tool call or command works on: an explicit id (must exist), the
- * registered owner of `cwd`, or — when `autoRegister` allows it — a project
- * registered for `cwd` right now (its `.pi/pi-panel.json` kanban hint, the git
- * checkout + remote, and the directory itself).
+ * The project a call names, resolved from the registry by explicit id. There is
+ * no cwd → project fallback: a kanban project is a logical project a human
+ * registered (`project_new`, `/pi-panel:kanban project new`, the web panel), so
+ * every caller names it.
  */
-export function resolveSessionProject(
-	opts: SessionProjectOptions,
-): StoreResult<{ project: KanbanProject; created: boolean }> {
+export function resolveProjectRef(opts: ProjectRefOptions): StoreResult<{ project: KanbanProject }> {
 	const root = resolveKanbanDir(opts.dir);
 	const explicit = nonEmptyString(opts.project);
-	if (explicit) {
-		const found = readProjects(root).find((project) => project.id === explicit);
-		if (!found) {
-			return fail("not-found", `no kanban project "${explicit}" (use the projects action to list them)`);
-		}
-		return ok({ project: found, created: false });
+	const projects = listProjects(root);
+	if (!explicit) {
+		return fail("invalid", "project is required (see the projects action for the available ids)");
 	}
-	const matched = resolveProjectForCwd(opts.cwd, { dir: root });
-	if (matched) return ok({ project: matched, created: false });
-	if (opts.autoRegister === false) {
+	const found = projects.find((project) => project.id === explicit);
+	if (!found) {
+		const available = projects.map((project) => project.id).join(", ");
 		return fail(
 			"not-found",
-			`no kanban project is registered for ${opts.cwd} (kanban.autoRegisterProjects is off)`,
+			available.length > 0
+				? `no kanban project "${explicit}" (available: ${available})`
+				: `no kanban project "${explicit}" — create one with project_new`,
 		);
 	}
-	const hint = readProjectKanbanHint(opts.cwd);
-	const checkout = findCheckout(opts.cwd);
-	const remote = checkout ? readRepoRemote(checkout.checkout) : undefined;
-	const repos = checkout
-		? [{ path: checkout.checkout, ...(remote !== undefined ? { remote } : {}) }]
-		: [];
-	return ensureProject(
-		{
-			...(hint?.id !== undefined ? { id: hint.id } : {}),
-			name: hint?.name ?? basename(opts.cwd) ?? "project",
-			paths: [opts.cwd],
-			repos,
-		},
-		root,
-	);
+	return ok({ project: found });
 }
 
 /** `"<project>#<number>"`, `"#<number>"` or `"<number>"` (+ the project it belongs to). */
@@ -346,8 +360,8 @@ export interface ItemTarget {
 
 /**
  * Resolve an item reference to its board: a full `<project>#<number>` key names
- * its own project, a bare number uses `opts.project` or the project registered
- * for the session cwd (auto-registering it on first use). The item must exist.
+ * its own project, a bare number needs `opts.project` (no cwd fallback). The
+ * item must exist.
  */
 export function resolveItemTarget(
 	ctx: ExtensionContext,
@@ -368,12 +382,7 @@ export function resolveItemTarget(
 		if (!item) return fail("not-found", `item ${itemKey(parsed.project, parsed.number)} not found`);
 		return ok({ target: { root, project: parsed.project, number: parsed.number, item, actor } });
 	}
-	const resolved = resolveSessionProject({
-		dir: root,
-		cwd: ctx.cwd,
-		autoRegister: config.autoRegisterProjects,
-		project: opts.project,
-	});
+	const resolved = resolveProjectRef({ dir: root, project: opts.project });
 	if (!resolved.ok) return resolved;
 	const project = resolved.project.id;
 	const parsed = parseItemRef(raw, project);
@@ -417,14 +426,41 @@ function resolveProjectFor(
 ): StoreResult<{ root: string; project: string; config: ResolvedKanbanConfig }> {
 	const config = sessionKanbanConfig(ctx);
 	const root = resolveKanbanDir(config.directory);
-	const resolved = resolveSessionProject({
-		dir: root,
-		cwd: ctx.cwd,
-		autoRegister: config.autoRegisterProjects,
-		project: params.project,
-	});
+	const resolved = resolveProjectRef({ dir: root, project: params.project });
 	if (!resolved.ok) return resolved;
 	return ok({ root, project: resolved.project.id, config: { ...config, directory: root } });
+}
+
+export interface ViewTarget {
+	/** true: the global overview over every registered project */
+	all: boolean;
+	project?: string;
+}
+
+/**
+ * Which board a read looks at: an explicit `project` (it must be registered),
+ * `scope: "all"`, or — with neither — the only registered project when there is
+ * exactly one, otherwise the global overview over all projects.
+ */
+function resolveView(
+	ctx: ExtensionContext,
+	params: { project?: string; scope?: "project" | "all" },
+): StoreResult<{ root: string; config: ResolvedKanbanConfig; target: ViewTarget }> {
+	const config = sessionKanbanConfig(ctx);
+	const root = resolveKanbanDir(config.directory);
+	const resolvedConfig: ResolvedKanbanConfig = { ...config, directory: root };
+	const explicit = nonEmptyString(params.project);
+	if (explicit) {
+		const resolved = resolveProjectRef({ dir: root, project: explicit });
+		if (!resolved.ok) return resolved;
+		return ok({ root, config: resolvedConfig, target: { all: false, project: resolved.project.id } });
+	}
+	if (params.scope === "all") return ok({ root, config: resolvedConfig, target: { all: true } });
+	const projects = listProjects(root);
+	if (projects.length === 1) {
+		return ok({ root, config: resolvedConfig, target: { all: false, project: projects[0].id } });
+	}
+	return ok({ root, config: resolvedConfig, target: { all: true } });
 }
 
 function clampLimit(value: unknown, fallback: number): number {
@@ -519,7 +555,7 @@ export function renderBoardText(view: BoardView, opts: { limit?: number; title?:
 	const lines: string[] = [
 		`kanban ${label}: ${total} item${total === 1 ? "" : "s"}${counts.length > 0 ? ` (${counts.join(", ")})` : ""}`,
 	];
-	if (view.columns.length === 0) lines.push("  (no columns — is a project registered?)");
+	if (view.columns.length === 0) lines.push("  (no columns — is the project registered?)");
 	for (const column of view.columns) {
 		lines.push(`${column.id} (${column.items.length}):`);
 		const shown = limit > 0 ? column.items.slice(0, limit) : column.items;
@@ -542,8 +578,6 @@ function formatTime(ts: number): string {
 // ---------------------------------------------------------------------------
 
 function boardAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
-	const config = sessionKanbanConfig(ctx);
-	const root = resolveKanbanDir(config.directory);
 	const filter: BoardFilter = {};
 	if (params.includeArchived === true) filter.includeArchived = true;
 	if (params.status !== undefined) {
@@ -552,7 +586,10 @@ function boardAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToo
 		filter.status = status;
 	}
 	const limit = clampLimit(params.limit, 20);
-	if (params.scope === "all" && nonEmptyString(params.project) === undefined) {
+	const resolved = resolveView(ctx, params);
+	if (!resolved.ok) return toolFailFromStore(resolved);
+	const { root, target } = resolved;
+	if (target.all) {
 		const view = boardView({ dir: root, all: true, filter });
 		return toolOk(renderBoardText(view, { limit, title: "all projects" }), {
 			scope: "all",
@@ -568,12 +605,11 @@ function boardAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToo
 			broken: view.broken,
 		});
 	}
-	const resolved = resolveProjectFor(ctx, params);
-	if (!resolved.ok) return toolFailFromStore(resolved);
-	const view = boardView({ dir: root, project: resolved.project, filter });
-	return toolOk(renderBoardText(view, { limit, title: resolved.project }), {
+	const project = target.project as string;
+	const view = boardView({ dir: root, project, filter });
+	return toolOk(renderBoardText(view, { limit, title: project }), {
 		scope: "project",
-		project: resolved.project,
+		project,
 		directory: root,
 		columns: view.columns.map((column) => ({
 			id: column.id,
@@ -588,8 +624,6 @@ function boardAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToo
 }
 
 function listAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
-	const config = sessionKanbanConfig(ctx);
-	const root = resolveKanbanDir(config.directory);
 	const filter: BoardFilter = {};
 	if (params.includeArchived === true) filter.includeArchived = true;
 	if (params.status !== undefined) {
@@ -598,17 +632,12 @@ function listAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTool
 		filter.status = status;
 	}
 	const limit = clampLimit(params.limit, 50);
-	let scope: "project" | "all";
-	let project: string | undefined;
-	if (params.scope === "all" && nonEmptyString(params.project) === undefined) {
-		scope = "all";
-	} else {
-		const resolved = resolveProjectFor(ctx, params);
-		if (!resolved.ok) return toolFailFromStore(resolved);
-		scope = "project";
-		project = resolved.project;
-	}
-	const view = scope === "all"
+	const resolved = resolveView(ctx, params);
+	if (!resolved.ok) return toolFailFromStore(resolved);
+	const { root, target } = resolved;
+	const scope: "project" | "all" = target.all ? "all" : "project";
+	const project = target.project;
+	const view = target.all
 		? boardView({ dir: root, all: true, filter })
 		: boardView({ dir: root, project: project as string, filter });
 	const all: KanbanItemView[] = [];
@@ -686,6 +715,21 @@ function showAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTool
 function newAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
 	const title = nonEmptyString(params.title);
 	if (title === undefined) return toolFail("invalid_request", "new needs `title`");
+	const config = sessionKanbanConfig(ctx);
+	const root0 = resolveKanbanDir(config.directory);
+	const explicit = nonEmptyString(params.project);
+	if (explicit === undefined) {
+		// A kanban project is a logical project a human registered: an item never
+		// inherits one from the session's cwd.
+		const available = listProjects(root0).map((project) => project.id);
+		return toolFail("invalid_request", "project is required", {
+			hint:
+				available.length > 0
+					? `pass project (${available.join(", ")})`
+					: "create one first: project_new { name }",
+			projects: available,
+		});
+	}
 	const resolved = resolveProjectFor(ctx, params);
 	if (!resolved.ok) return toolFailFromStore(resolved);
 	const { root, project } = resolved;
@@ -970,54 +1014,144 @@ function archiveAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanT
 	);
 }
 
+/** One project as the tool reports it (text line + structured details). */
+function projectSummary(root: string, project: KanbanProject): Record<string, unknown> {
+	const columns = resolveColumns(project).map((column) => column.id);
+	const { items, broken } = readBoardItems(root, project.id);
+	return {
+		id: project.id,
+		name: project.name,
+		...(project.description ? { description: project.description } : {}),
+		columns,
+		paths: [...project.paths],
+		repos: project.repos.map((repo) => ({ ...repo })),
+		labels: [...project.labels],
+		items: items.length,
+		broken: broken.length,
+		createdAt: project.createdAt,
+		updatedAt: project.updatedAt,
+	};
+}
+
 function projectsAction(_params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
 	const config = sessionKanbanConfig(ctx);
 	const root = resolveKanbanDir(config.directory);
-	const projects = readProjects(root);
-	const current = resolveProjectForCwd(ctx.cwd, { dir: root });
+	const projects = listProjects(root);
 	const lines: string[] = [`kanban projects (${projects.length}) in ${root}`];
-	if (current) lines.push(`cwd ${ctx.cwd} → ${current.id}`);
-	else lines.push(`cwd ${ctx.cwd} → (no project registered)`);
+	if (projects.length === 0) lines.push("  (none yet — create one: project_new { name })");
 	for (const project of projects) {
-		const marker = current?.id === project.id ? "*" : " ";
-		const columns = boardColumns(root, project.id).map((column) => column.id);
+		const columns = resolveColumns(project).map((column) => column.id);
 		const { items, broken } = readBoardItems(root, project.id);
-		lines.push(`${marker} ${project.id}: ${project.name} — ${items.length} item${items.length === 1 ? "" : "s"}${broken.length > 0 ? `, ${broken.length} broken` : ""}`);
+		lines.push(
+			`${project.id}: ${project.name} — ${items.length} item${items.length === 1 ? "" : "s"}${broken.length > 0 ? `, ${broken.length} broken` : ""}`,
+		);
+		if (project.description) lines.push(`    about: ${project.description}`);
 		lines.push(`    columns: ${columns.join(", ")}`);
 		if (project.paths.length > 0) lines.push(`    paths: ${project.paths.join(", ")}`);
 		for (const repo of project.repos) {
-			lines.push(`    repo: ${repo.path ?? "-"}${repo.remote ? ` (${repo.remote})` : ""}`);
+			lines.push(
+				`    repo: ${repo.remote ?? "-"}${repo.path ? ` (${repo.path})` : ""}${repo.branch ? ` [${repo.branch}]` : ""}`,
+			);
 		}
 	}
 	return toolOk(lines.join("\n"), {
 		directory: root,
-		...(current ? { current: { id: current.id } } : {}),
-		projects: projects.map((project) => ({
-			id: project.id,
-			name: project.name,
-			...(project.description ? { description: project.description } : {}),
-			columns: boardColumns(root, project.id).map((column) => column.id),
-			paths: [...project.paths],
-			repos: project.repos.map((repo) => ({ ...repo })),
-			labels: [...project.labels],
-		})),
+		projects: projects.map((project) => projectSummary(root, project)),
 	});
 }
 
-function eventsAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+/** Project CRUD results: `conflict` here is a duplicate id or a non-empty board. */
+function toolFailFromProjectStore(failure: Fail): KanbanToolResult {
+	const error = failure.error;
+	switch (error.code) {
+		case "not-found":
+			return toolFail("not_found", error.message);
+		case "conflict":
+			return toolFail("conflict", error.message);
+		case "invalid":
+		case "cycle":
+			return toolFail("invalid_request", error.message);
+		default:
+			return toolFail("unavailable", error.message);
+	}
+}
+
+function projectNewAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
 	const config = sessionKanbanConfig(ctx);
 	const root = resolveKanbanDir(config.directory);
-	const limit = clampLimit(params.limit, 20);
-	const all = params.scope === "all" && nonEmptyString(params.project) === undefined;
-	let project: string | undefined;
-	if (!all) {
-		const resolved = resolveProjectFor(ctx, params);
-		if (!resolved.ok) return toolFailFromStore(resolved);
-		project = resolved.project;
+	const name = nonEmptyString(params.name);
+	if (name === undefined) {
+		return toolFail("invalid_request", "project_new needs `name`", {
+			hint: "project_new { name, id?, description?, repos?, paths? }",
+		});
 	}
+	const created = createProject(
+		{
+			name,
+			...(nonEmptyString(params.id) !== undefined ? { id: params.id } : {}),
+			...(typeof params.description === "string" ? { description: params.description } : {}),
+			...(params.repos !== undefined ? { repos: params.repos } : {}),
+			...(params.paths !== undefined ? { paths: params.paths } : {}),
+			...(params.labels !== undefined ? { labels: params.labels } : {}),
+		},
+		root,
+	);
+	if (!created.ok) return toolFailFromProjectStore(created);
+	const project = created.project;
+	return toolOk(`created kanban project ${project.id}: ${project.name}`, {
+		project: projectSummary(root, project),
+	});
+}
+
+function projectUpdateAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+	const config = sessionKanbanConfig(ctx);
+	const root = resolveKanbanDir(config.directory);
+	const target = nonEmptyString(params.project);
+	if (target === undefined) return toolFail("invalid_request", "project_update needs `project`");
+	const patch: Record<string, unknown> = {};
+	if (params.name !== undefined) patch.name = params.name;
+	if (params.description !== undefined) patch.description = params.description;
+	if (params.repos !== undefined) patch.repos = params.repos;
+	if (params.paths !== undefined) patch.paths = params.paths;
+	if (params.labels !== undefined) patch.labels = params.labels;
+	if (Object.keys(patch).length === 0) {
+		return toolFail(
+			"invalid_request",
+			"project_update needs at least one of name, description, repos, paths, labels",
+		);
+	}
+	const updated = updateProject(target, patch, root);
+	if (!updated.ok) return toolFailFromProjectStore(updated);
+	const project = updated.project;
+	return toolOk(`updated kanban project ${project.id}: ${project.name}`, {
+		project: projectSummary(root, project),
+	});
+}
+
+function projectDeleteAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+	const config = sessionKanbanConfig(ctx);
+	const root = resolveKanbanDir(config.directory);
+	const target = nonEmptyString(params.project);
+	if (target === undefined) return toolFail("invalid_request", "project_delete needs `project`");
+	const deleted = deleteProject(target, { force: params.force === true }, root);
+	if (!deleted.ok) return toolFailFromProjectStore(deleted);
+	const { project, items, trashed } = deleted;
+	return toolOk(
+		`deleted kanban project ${project.id} (${items} item${items === 1 ? "" : "s"}${trashed !== null ? `, board moved to ${trashed}` : ""})`,
+		{ project: { id: project.id, name: project.name }, items, trashed },
+	);
+}
+
+function eventsAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+	const limit = clampLimit(params.limit, 20);
+	const resolved = resolveView(ctx, params);
+	if (!resolved.ok) return toolFailFromStore(resolved);
+	const { root, target } = resolved;
+	const all = target.all;
+	const project = target.project;
 	const entries: Array<ReturnType<typeof listEvents>[number] & { project: string }> = [];
 	if (all) {
-		for (const candidate of readProjects(root)) {
+		for (const candidate of listProjects(root)) {
 			for (const event of listEvents(root, candidate.id)) entries.push({ ...event, project: candidate.id });
 		}
 		entries.sort((a, b) => a.ts - b.ts);
@@ -1041,41 +1175,31 @@ function eventsAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTo
 }
 
 function syncAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
-	const config = sessionKanbanConfig(ctx);
-	const root = resolveKanbanDir(config.directory);
-	const all = params.scope === "all" && nonEmptyString(params.project) === undefined;
+	const resolved = resolveView(ctx, params);
+	if (!resolved.ok) return toolFailFromStore(resolved);
+	const { root, target } = resolved;
+	const all = target.all;
 	const repaired: Record<string, number[]> = {};
-	let project: string | undefined;
-	let created = false;
 	if (all) {
-		for (const candidate of readProjects(root)) {
+		for (const candidate of listProjects(root)) {
 			const result = rebuildDerived(root, candidate.id);
 			if (!result.ok) return toolFailFromStore(result);
 			if (result.repaired.length > 0) repaired[candidate.id] = result.repaired;
 		}
 	} else {
-		const resolved = resolveSessionProject({
-			dir: root,
-			cwd: ctx.cwd,
-			autoRegister: config.autoRegisterProjects,
-			project: params.project,
-		});
-		if (!resolved.ok) return toolFailFromStore(resolved);
-		project = resolved.project.id;
-		created = resolved.created;
+		const project = target.project as string;
 		const result = rebuildDerived(root, project);
 		if (!result.ok) return toolFailFromStore(result);
 		if (result.repaired.length > 0) repaired[project] = result.repaired;
 	}
 	const repairedCount = Object.values(repaired).reduce((sum, list) => sum + list.length, 0);
 	const lines = [
-		`kanban sync: local only in v1 (no remote sync) — ${all ? "all projects" : project}${created ? " (registered for this cwd)" : ""}`,
+		`kanban sync: local only in v1 (no remote sync) — ${all ? "all projects" : target.project}`,
 		`derived fields rebuilt: ${repairedCount} item${repairedCount === 1 ? "" : "s"} changed`,
 	];
 	return toolOk(lines.join("\n"), {
 		scope: all ? "all" : "project",
-		...(project !== undefined ? { project } : {}),
-		...(created ? { created: true } : {}),
+		...(target.project !== undefined ? { project: target.project } : {}),
 		repaired,
 		remote: false,
 	});
@@ -1099,6 +1223,9 @@ const ACTION_HANDLERS: Record<
 	parent: parentAction,
 	archive: archiveAction,
 	projects: projectsAction,
+	project_new: projectNewAction,
+	project_update: projectUpdateAction,
+	project_delete: projectDeleteAction,
 	events: eventsAction,
 	sync: syncAction,
 };
@@ -1140,10 +1267,12 @@ export const KANBAN_TOOL_SPEC: ToolDefinition<typeof kanbanToolParameters, Kanba
 	label: "Kanban",
 	description: [
 		"Work on the shared kanban boards (~/.pi/agent/kanban): one board per registered project, items with an id \"<project>#<number>\".",
-		"board: the board (or every project with scope all) as columns with counts and titles. list: a flat item list. show: one item with its description, comments and events.",
-		"new: create an item (title; status/description/labels/assignees/parent/links optional). update: patch fields. move: change column (status). claim: become an assignee; release: give it up.",
+		"A project is a logical project a human registered (it may span several repos) — name it explicitly, never rely on a cwd.",
+		"board: the board (or every project with scope all) as columns with counts and titles; without `project` it shows the only project, else every project. list: a flat item list. show: one item with its description, comments and events.",
+		"new: create an item in `project` (required; title; status/description/labels/assignees/parent/links optional). update: patch fields. move: change column (status). claim: become an assignee; release: give it up.",
 		"comment: append a comment (message). link/unlink: relate items ({ type, item }). parent: set or clear the parent. archive: archive or restore (archived).",
-		"projects: the registered projects and which one owns this cwd. events: what changed on the board. sync: local-only repair (no remote in v1).",
+		"projects: list the registered projects (id, name, repos, paths, columns, item counts). project_new: create one (name; id/description/repos/paths optional). project_update: patch name/description/repos/paths/labels. project_delete: delete a project (force moves a non-empty board to boards/.trash/).",
+		"events: what changed on the board. sync: local-only repair (no remote in v1).",
 		"Concurrency: pass `expectedRev` (the rev you read) or `base` to get a `conflict` instead of overwriting a peer's change; on conflict re-read with show and retry.",
 	].join("\n"),
 	promptSnippet: "Kanban boards: board/list/show, new/update/move, claim/release, comment, link, parent, archive",

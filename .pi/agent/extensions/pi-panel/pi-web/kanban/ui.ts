@@ -15,7 +15,7 @@
  * keeps the two in sync.
  */
 
-/** Contribution id of the `sidebar.right` dock panel; `sidebar.actions` toggles it. */
+/** Contribution id of the `main` view (replaces the session window); `sidebar.actions` toggles it. */
 export const KANBAN_PANEL_ID = "pi-panel.kanban";
 /** Must match `ORDER_STEP` in `kanban/model.ts`. */
 export const ORDER_STEP = 1048576;
@@ -119,7 +119,7 @@ export interface BoardView {
 export interface BoardPayload {
 	seq?: number;
 	scope: "project" | "all";
-	/** the board being shown (null for the global view or when none exists) */
+	/** the board being shown (null for the global overview or when none exists) */
 	project: string | null;
 	board: BoardView;
 	projects: KanbanProject[];
@@ -129,7 +129,6 @@ export interface BoardPayload {
 	assignees: string[];
 	/** the actor web mutations are recorded as (`human:$USER`) */
 	actor: KanbanActor;
-	current: { cwd: string | null; projectId: string | null };
 }
 
 export interface KanbanComment {
@@ -172,6 +171,8 @@ export interface RpcFailure {
 	error: string;
 	current?: KanbanItemView;
 	fields?: string[];
+	/** project_delete refused by a non-empty board: how many items it holds */
+	items?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -298,10 +299,205 @@ export function itemKeyOf(project: string, number: number): string {
 	return `${project}#${number}`;
 }
 
+/**
+ * Project id format: a lowercase slug — mirrors `PROJECT_ID_PATTERN` in
+ * `kanban/model.ts`.
+ */
+export const PROJECT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
+
+/**
+ * Must match `slugifyProjectId` in `kanban/model.ts` (that module imports
+ * `node:os`, so the browser bundle can not import it): the store slugifies an
+ * explicit project id, so the dialog can show what will actually be saved.
+ */
+export function slugifyProjectId(value: string): string {
+	const slug = value
+		.toLowerCase()
+		.normalize("NFKD")
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 48)
+		.replace(/-+$/g, "");
+	return slug.length > 0 ? slug : "project";
+}
+
 /** The columns a project's board resolves to (falls back to the five defaults). */
 export function projectColumns(project: KanbanProject | undefined | null): ColumnDef[] {
 	const columns = project?.columns ?? [];
 	return columns.length > 0 ? columns : [...DEFAULT_COLUMNS];
+}
+
+// ---------------------------------------------------------------------------
+// Project form <-> RPC patch
+// ---------------------------------------------------------------------------
+
+/** Editable fields of the project dialog (strings so the inputs stay controlled). */
+export interface ProjectFormValues {
+	/** the explicit id of a NEW project (ignored when editing) */
+	id: string;
+	name: string;
+	description: string;
+	/** one repository (remote url or local path) per line */
+	repos: string;
+	/** one local directory per line */
+	paths: string;
+	/** one column per line: `id | Name | canonical | done` */
+	columns: string;
+}
+
+export const PROJECTS_TEXT_HINT = "one per line";
+export const PROJECTS_COLUMNS_HINT = "id | Name | canonical | done — one column per line";
+
+function textLines(text: string): string[] {
+	const out: string[] = [];
+	const seen = new Set<string>();
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (line.length === 0 || seen.has(line)) continue;
+		seen.add(line);
+		out.push(line);
+	}
+	return out;
+}
+
+export function reposToText(repos: readonly { remote?: string; path?: string; branch?: string }[]): string {
+	return repos
+		.map((repo) => repo.remote ?? repo.path ?? "")
+		.filter((value) => value.length > 0)
+		.join("\n");
+}
+
+/**
+ * One repo per line. The textarea only shows `remote ?? path`, so when the
+ * original list is given, a line that still matches it keeps its whole
+ * `{ remote, path, branch }` object: editing one entry never drops the fields
+ * the dialog does not display. A new or edited line stays plain text (the store
+ * normalises it).
+ */
+export function reposFromText(
+	text: string,
+	base?: readonly { remote?: string; path?: string; branch?: string }[],
+): (string | { remote?: string; path?: string; branch?: string })[] {
+	const byLine = new Map<string, { remote?: string; path?: string; branch?: string }>();
+	for (const repo of base ?? []) {
+		const line = (repo.remote ?? repo.path ?? "").trim();
+		if (line.length > 0 && !byLine.has(line)) byLine.set(line, repo);
+	}
+	return textLines(text).map((line) => byLine.get(line) ?? line);
+}
+
+export function pathsToText(paths: readonly string[]): string {
+	return paths.join("\n");
+}
+
+export function pathsFromText(text: string): string[] {
+	return textLines(text);
+}
+
+export function columnsToText(columns: readonly ColumnDef[]): string {
+	return columns
+		.map((column) => [column.id, column.name, column.canonical, column.done ? "done" : "open"].join(" | "))
+		.join("\n");
+}
+
+/**
+ * Parse `id | Name | canonical | done` lines (name/canonical default to the id,
+ * `done` defaults to `canonical === "done"`); blank lines and duplicate ids are
+ * dropped, and an empty list means "the defaults".
+ */
+export function columnsFromText(text: string): ColumnDef[] {
+	const out: ColumnDef[] = [];
+	const seen = new Set<string>();
+	for (const line of text.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (trimmed.length === 0) continue;
+		const parts = trimmed.split("|").map((part) => part.trim());
+		const id = parts[0] ?? "";
+		if (id.length === 0 || seen.has(id)) continue;
+		seen.add(id);
+		const name = parts[1] !== undefined && parts[1].length > 0 ? parts[1] : id;
+		const canonical = parts[2] !== undefined && parts[2].length > 0 ? parts[2] : id;
+		const flag = (parts[3] ?? "").toLowerCase();
+		const done =
+			flag.length === 0
+				? canonical === "done"
+				: flag === "done" || flag === "true" || flag === "yes" || flag === "1" || flag === "x";
+		out.push({ id, name, canonical, done });
+	}
+	return out;
+}
+
+export function projectFormFromProject(project: KanbanProject | null | undefined): ProjectFormValues {
+	return {
+		id: project?.id ?? "",
+		name: project?.name ?? "",
+		description: project?.description ?? "",
+		repos: reposToText(project?.repos ?? []),
+		paths: pathsToText(project?.paths ?? []),
+		columns: columnsToText(project?.columns ?? []),
+	};
+}
+
+/** The `project_update` patch fields the dialog owns. */
+export interface ProjectPatch {
+	name?: string;
+	description?: string | null;
+	repos?: Array<string | { remote?: string; path?: string; branch?: string }>;
+	paths?: string[];
+	columns?: ColumnDef[];
+}
+
+/**
+ * Only the fields that actually differ — a save never stomps a concurrent edit.
+ * `baseRepos` is the project's current `repos` list: it lets an untouched repo
+ * line keep the `path`/`branch` the textarea does not show.
+ */
+export function projectPatchFromForm(
+	base: ProjectFormValues,
+	values: ProjectFormValues,
+	baseRepos?: readonly { remote?: string; path?: string; branch?: string }[],
+): ProjectPatch {
+	const patch: ProjectPatch = {};
+	if (values.name.trim() !== base.name.trim()) patch.name = values.name.trim();
+	if (values.description.trim() !== base.description.trim()) {
+		const text = values.description.trim();
+		patch.description = text.length > 0 ? text : null;
+	}
+	const repoLines = reposFromText(values.repos);
+	if (JSON.stringify(repoLines) !== JSON.stringify(reposFromText(base.repos))) {
+		patch.repos = reposFromText(values.repos, baseRepos);
+	}
+	const paths = pathsFromText(values.paths);
+	if (JSON.stringify(paths) !== JSON.stringify(pathsFromText(base.paths))) patch.paths = paths;
+	const columns = columnsFromText(values.columns);
+	if (JSON.stringify(columns) !== JSON.stringify(columnsFromText(base.columns))) {
+		patch.columns = columns;
+	}
+	return patch;
+}
+
+export function projectFormDirty(base: ProjectFormValues, values: ProjectFormValues): boolean {
+	return Object.keys(projectPatchFromForm(base, values)).length > 0;
+}
+
+/**
+ * Inline validation before the project form is sent (null = valid). The id is
+ * NOT restricted to a slug: the store slugifies whatever it is given
+ * (`"My Project"` → `my-project`), exactly like the tool, the CLI and the RPC —
+ * the dialog shows the slug the id will be saved under (`projectslugPreview`).
+ */
+export function validateProjectForm(values: ProjectFormValues, opts: { isNew: boolean }): string | null {
+	if (values.name.trim().length === 0) return "name is required";
+	// No id check: the store slugifies every explicit id, and an existing project
+	// keeps its own (`opts.isNew` only says whether the id field is shown).
+	void opts.isNew;
+	return null;
+}
+
+/** The id a new project's explicit id will be stored under (`""` = none typed). */
+export function projectIdPreview(id: string): string {
+	const trimmed = id.trim();
+	return trimmed.length === 0 ? "" : slugifyProjectId(trimmed);
 }
 
 // ---------------------------------------------------------------------------

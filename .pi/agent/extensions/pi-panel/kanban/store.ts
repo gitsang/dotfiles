@@ -86,7 +86,7 @@ import {
 	type Participant,
 	type StoreResult,
 } from "./model.ts";
-import { findProject, readProjects, resolveColumns } from "./projects.ts";
+import { findProject, listProjects, resolveColumns } from "./projects.ts";
 
 /** How a mutation identifies itself; the actor falls back to env resolution. */
 export interface MutationOptions {
@@ -252,6 +252,10 @@ function loadBoardContext(root: string, projectId: string, paths: BoardPaths): B
 		labels,
 		nextNumber: read.ok ? 1 : maxItemNumber(paths) + 1,
 	});
+	// A registered project declares its columns in the registry (the project
+	// settings own them); meta.json only caches labels/nextNumber for it. An
+	// unregistered board keeps whatever columns its meta.json has.
+	if (project) meta.columns = columns;
 	return {
 		root,
 		projectId,
@@ -275,7 +279,11 @@ export function readBoardMeta(root: string, projectId: string): BoardMeta {
 	return loadBoardContext(dir, projectId, paths).meta;
 }
 
-/** The columns a board resolves to right now (meta.json wins over the registry). */
+/**
+ * The columns a board resolves to right now: the registry owns a registered
+ * project's columns (`meta.json` only caches labels/nextNumber), and an
+ * unregistered board falls back to whatever its `meta.json` has.
+ */
 export function boardColumns(root: string, projectId: string): ColumnDef[] {
 	return readBoardMeta(root, projectId).columns;
 }
@@ -1256,7 +1264,7 @@ export function initStore(dir?: string): KanbanStore {
 	return {
 		dir: root,
 		openBoard: (projectId) => openBoard(root, projectId),
-		projects: () => readProjects(root),
+		projects: () => listProjects(root),
 		close: () => {},
 	};
 }

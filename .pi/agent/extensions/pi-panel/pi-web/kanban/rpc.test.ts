@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { humanActor } from "../../kanban/model.ts";
-import { ensureProject, readProjects } from "../../kanban/projects.ts";
+import { createProject, listProjects } from "../../kanban/projects.ts";
 import { handleKanbanRpc, KANBAN_RPC_METHODS, parseFilter, type KanbanRpcDeps } from "./rpc.ts";
 
 const tempDirs: string[] = [];
@@ -27,7 +27,7 @@ after(() => {
 });
 
 function deps(root: string, extra: Partial<KanbanRpcDeps> = {}): KanbanRpcDeps {
-	return { root, actor: ACTOR, autoRegisterProjects: false, ...extra };
+	return { root, actor: ACTOR, ...extra };
 }
 
 function call(root: string, method: string, params: unknown, extra: Partial<KanbanRpcDeps> = {}): any {
@@ -35,8 +35,8 @@ function call(root: string, method: string, params: unknown, extra: Partial<Kanb
 }
 
 function register(root: string, id: string, paths: string[] = []): void {
-	const result = ensureProject({ id, name: id, paths }, root);
-	assert.equal(result.ok, true, `ensureProject failed: ${JSON.stringify(result)}`);
+	const result = createProject({ id, name: id, paths }, root);
+	assert.equal(result.ok, true, `createProject failed: ${JSON.stringify(result)}`);
 }
 
 function createItem(root: string, project: string, title: string, extra: Record<string, unknown> = {}): any {
@@ -81,16 +81,23 @@ test("board: project scope returns the board's columns, pools, projects and acto
 	assert.deepEqual(payload.labels, ["web"]);
 	assert.deepEqual(payload.assignees, ["agent:bob"]);
 	assert.equal(payload.projects.length, 1);
-	assert.deepEqual(payload.current, { cwd: null, projectId: null });
+	assert.equal("current" in payload, false, "no cwd-derived current project any more");
 });
 
-test("board: no project registered yet yields an empty board, not a failure", () => {
+test("board: no project registered yet yields an empty global board, not a failure", () => {
 	const root = makeRoot();
-	const payload = call(root, "board", { scope: "project" });
+	const payload = call(root, "board", {});
 	assert.equal(payload.ok, true);
+	assert.equal(payload.scope, "all");
 	assert.equal(payload.project, null);
 	assert.deepEqual(payload.board.columns, []);
 	assert.deepEqual(payload.projects, []);
+
+	// an explicit `scope: "project"` without a project is still empty, not invented
+	const asked = call(root, "board", { scope: "project" });
+	assert.equal(asked.ok, true);
+	assert.equal(asked.project, null);
+	assert.deepEqual(asked.board.columns, []);
 });
 
 test("board: global scope groups every registered project by canonical column", () => {
@@ -143,90 +150,132 @@ test("parseFilter drops junk and caps the search text", () => {
 	assert.equal((long.q as string).length, 200);
 });
 
-test("projects: cwd resolves to its registered project; unknown cwd auto-registers only when allowed", () => {
+test("projects: lists the registry; there is no cwd lookup and no auto-registration", () => {
 	const root = makeRoot();
 	const repo = join(root, "repo");
 	const inner = join(repo, "packages", "app");
 	mkdirSync(inner, { recursive: true });
 	register(root, "repo", [repo]);
 
-	const matched = call(root, "projects", { cwd: inner });
-	assert.equal(matched.ok, true);
-	assert.equal(matched.current.projectId, "repo");
-	assert.equal(matched.current.cwd, inner);
-	assert.equal(matched.created, false);
+	const listed = call(root, "projects", {});
+	assert.equal(listed.ok, true);
+	assert.deepEqual(listed.projects.map((project: any) => project.id), ["repo"]);
+	assert.equal("current" in listed, false);
+	assert.equal("created" in listed, false);
 
+	// a cwd in the request is ignored — nothing is matched, nothing is registered
+	const withCwd = call(root, "projects", { cwd: inner });
+	assert.deepEqual(withCwd.projects.map((project: any) => project.id), ["repo"]);
 	const other = join(root, "other");
 	mkdirSync(other, { recursive: true });
-	const noAuto = call(root, "projects", { cwd: other });
-	assert.equal(noAuto.current.projectId, null);
-	assert.equal(readProjects(root).some((project) => project.id === "other"), false);
-
-	const withAuto = call(root, "projects", { cwd: other }, { autoRegisterProjects: true });
-	assert.equal(withAuto.current.projectId, "other");
-	assert.equal(withAuto.created, true);
-	assert.equal(readProjects(root).some((project) => project.id === "other"), true);
-
-	// a relative cwd is ignored, never resolved against the daemon's own cwd
-	const relative = call(root, "projects", { cwd: "repo/packages" });
-	assert.equal(relative.current.cwd, null);
-	assert.equal(relative.current.projectId, null);
-});
-
-test("projects: auto-registration records the git repository, so another checkout of it matches", () => {
-	const root = makeRoot();
-	const repo = join(root, "main-repo");
-	mkdirSync(join(repo, ".git"), { recursive: true });
-	const worktree = join(root, "linked-worktree");
-	const gitDir = join(repo, ".git", "worktrees", "wt");
-	mkdirSync(gitDir, { recursive: true });
-	writeFileSync(join(gitDir, "commondir"), "../..\n");
-	mkdirSync(worktree, { recursive: true });
-	writeFileSync(join(worktree, ".git"), `gitdir: ${gitDir}\n`);
-
-	const registered = call(root, "projects", { cwd: repo }, { autoRegisterProjects: true });
-	assert.equal(registered.ok, true);
-	assert.equal(registered.created, true);
-	const project = readProjects(root).find((entry) => entry.id === registered.current.projectId);
-	assert.equal(project?.repos.length, 1);
-	assert.equal(project?.repos[0].path, repo);
-
-	// a linked worktree of the same repository resolves without registering again
-	const matched = call(root, "projects", { cwd: worktree }, { autoRegisterProjects: true });
-	assert.equal(matched.current.projectId, registered.current.projectId);
-	assert.equal(matched.created, false);
-	assert.equal(readProjects(root).length, 1);
-});
-
-test("projects: a project-level .pi/pi-panel.json hints the registered id and name", () => {
-	const root = makeRoot();
-	const projectDir = join(root, "hinted");
-	mkdirSync(join(projectDir, ".pi"), { recursive: true });
-	writeFileSync(
-		join(projectDir, ".pi", "pi-panel.json"),
-		JSON.stringify({ kanban: { id: "Custom Id", name: "Custom Name" } }),
+	call(root, "board", { cwd: other });
+	assert.deepEqual(
+		listProjects(root).map((project) => project.id),
+		["repo"],
 	);
-	const registered = call(root, "projects", { cwd: projectDir }, { autoRegisterProjects: true });
-	assert.equal(registered.current.projectId, "custom-id");
-	assert.equal(registered.projects[0].name, "Custom Name");
 });
 
-test("board: cwd selects the cwd's project when no project is named", () => {
+test("project_create / project_update / project_delete manage the registry", () => {
 	const root = makeRoot();
-	const repo = join(root, "repo");
-	mkdirSync(repo, { recursive: true });
+	const path = join(root, "checkout");
+	mkdirSync(path, { recursive: true });
+
+	const nameless = call(root, "project_create", { name: "  " });
+	assert.equal(nameless.ok, false);
+	assert.equal(nameless.code, "invalid");
+
+	const created = call(root, "project_create", {
+		name: "Yvault",
+		id: "yvault",
+		description: "the yvault family",
+		repos: ["git@github.com:org/yvault-factory.git", "https://github.com/org/yvault-cd"],
+		paths: [path],
+		columns: [
+			{ id: "todo", name: "Todo", canonical: "todo", done: false },
+			{ id: "shipped", name: "Shipped", canonical: "done", done: true },
+		],
+	});
+	assert.equal(created.ok, true);
+	assert.equal(created.project.id, "yvault");
+	assert.equal(created.project.repos.length, 2);
+	assert.deepEqual(created.project.paths, [path]);
+	assert.deepEqual(created.project.columns.map((column: any) => column.id), ["todo", "shipped"]);
+
+	const duplicate = call(root, "project_create", { name: "Other", id: "yvault" });
+	assert.equal(duplicate.ok, false);
+	assert.equal(duplicate.code, "conflict");
+
+	const badId = call(root, "project_update", { project: "Not A Project", patch: { name: "x" } });
+	assert.equal(badId.ok, false);
+	assert.equal(badId.code, "invalid");
+	const emptyPatch = call(root, "project_update", { project: "yvault", patch: {} });
+	assert.equal(emptyPatch.ok, false);
+	assert.equal(emptyPatch.code, "invalid");
+
+	const updated = call(root, "project_update", {
+		project: "yvault",
+		patch: { name: "Yvault family", description: null, repos: [], paths: [], columns: [] },
+	});
+	assert.equal(updated.ok, true);
+	assert.equal(updated.project.name, "Yvault family");
+	assert.equal(updated.project.description, undefined);
+	assert.deepEqual(updated.project.repos, []);
+	assert.deepEqual(updated.project.paths, []);
+	assert.deepEqual(
+		updated.project.columns.map((column: any) => column.id),
+		["doing", "todo", "planning", "idea", "done"],
+		"an empty column list resets to the five defaults",
+	);
+
+	// the project's columns are the board's columns
+	const item = createItem(root, "yvault", "On the custom board");
+	const moved = call(root, "move", { project: "yvault", number: item.number, status: "doing" });
+	assert.equal(moved.ok, true);
+
+	const missing = call(root, "project_update", { project: "nope", patch: { name: "x" } });
+	assert.equal(missing.ok, false);
+	assert.equal(missing.code, "not-found");
+
+	// a non-empty board needs force; the board is moved to boards/.trash/
+	const refused = call(root, "project_delete", { project: "yvault" });
+	assert.equal(refused.ok, false);
+	assert.equal(refused.code, "conflict");
+	assert.equal(refused.items, 1);
+	assert.match(refused.error, /1 item — pass force/);
+	assert.equal(listProjects(root).some((project) => project.id === "yvault"), true);
+	assert.equal(call(root, "item", { project: "yvault", number: item.number }).ok, true);
+
+	const deleted = call(root, "project_delete", { project: "yvault", force: true });
+	assert.equal(deleted.ok, true);
+	assert.equal(deleted.items, 1);
+	assert.match(deleted.trashed, /^boards\/\.trash\/yvault-/);
+	assert.deepEqual(listProjects(root), []);
+	const gone = call(root, "board", { project: "yvault" });
+	assert.equal(gone.ok, true);
+	assert.deepEqual(gone.board.columns, [], "a deleted project gets no invented columns");
+	assert.equal(call(root, "item", { project: "yvault", number: item.number }).ok, false);
+});
+
+test("board: an explicit project selects that board, no project means the global overview", () => {
+	const root = makeRoot();
 	register(root, "first");
-	register(root, "repo", [repo]);
+	register(root, "repo");
 	createItem(root, "repo", "In the repo project");
 
-	const payload = call(root, "board", { cwd: repo });
+	const payload = call(root, "board", { project: "repo" });
+	assert.equal(payload.scope, "project");
 	assert.equal(payload.project, "repo");
-	assert.equal(payload.current.projectId, "repo");
 	const items = payload.board.columns.flatMap((column: any) => column.items);
 	assert.deepEqual(
 		items.map((item: any) => item.title),
 		["In the repo project"],
 	);
+
+	const global = call(root, "board", {});
+	assert.equal(global.scope, "all");
+	assert.equal(global.project, null);
+	assert.equal(global.board.all, true);
+	assert.equal(global.board.columns.flatMap((column: any) => column.items).length, 1);
 });
 
 test("item: returns the view with children, parent summary, columns and events", () => {
@@ -560,12 +609,12 @@ test("malformed params never throw (they fail as invalid or are treated as empty
 	}
 	// the store allows an unregistered board (a CLI may have written it first);
 	// the RPC never invents a registry entry: board answers with empty columns and
-	// create refuses the project unless the caller explicitly asks to auto-register
+	// create refuses the project (no autoRegister escape hatch any more)
 	const unregistered = handleKanbanRpc("create", { project: "other", title: "x" }, deps(root));
 	assert.equal(unregistered.ok, false);
 	assert.equal(unregistered.code, "not-found");
 	assert.match(unregistered.error, /no kanban project "other"/);
-	assert.equal(readProjects(root).some((project) => project.id === "other"), false);
+	assert.equal(listProjects(root).some((project) => project.id === "other"), false);
 	const board = handleKanbanRpc("board", { project: "other" }, deps(root));
 	assert.equal(board.ok, true);
 	assert.deepEqual(board.board.columns, [], "an unknown project gets no invented default columns");
@@ -576,11 +625,8 @@ test("malformed params never throw (they fail as invalid or are treated as empty
 		{ project: "other", title: "registered by hand", autoRegister: true },
 		deps(root),
 	);
-	assert.equal(registered.ok, true);
-	assert.equal(readProjects(root).some((project) => project.id === "other"), true);
-	const boardAfter = handleKanbanRpc("board", { project: "other" }, deps(root));
-	assert.equal(boardAfter.ok, true);
-	assert.equal(boardAfter.board.columns.flatMap((column: any) => column.items).length, 1);
+	assert.equal(registered.ok, false, "autoRegister is not an escape hatch any more");
+	assert.equal(listProjects(root).some((project) => project.id === "other"), false);
 });
 
 test("move: the target status must be a column of the project's board", () => {
@@ -597,7 +643,7 @@ test("move: the target status must be a column of the project's board", () => {
 	assert.equal(unchanged.view.item.rev, item.rev);
 
 	// a project's own columns are what counts, not the five defaults
-	const custom = ensureProject(
+	const custom = createProject(
 		{
 			id: "beta",
 			name: "Beta",

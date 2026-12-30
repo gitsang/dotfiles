@@ -1,8 +1,9 @@
 # pi-panel.kanban — pi-web plugin
 
 Second `pi-web` plugin shipped inside the pi-panel extension (the first is
-`../` = `pi-panel.sidebar`). It puts a kanban board into the pi-web page's
-right-hand dock panel and reads/writes the same kanban store the CLI and the
+`../` = `pi-panel.sidebar`). It puts a kanban board into the pi-web page as a
+**main view** — replacing the session window (header + chat + composer) while it
+is open — and reads/writes the same kanban store the CLI and the
 agent tools use (`pi-panel/kanban/*`, storage root `~/.pi/agent/kanban`). No new
 daemon, socket or dependency.
 
@@ -34,8 +35,9 @@ Runs in the pi-web daemon process and opens the kanban store directly (same
 files, same locks as the CLI). The storage root comes from the same config
 layers as pi-panel's kanban config — `kanban.directory` in
 `~/.pi/agent/pi-panel.json` merged with the extension's `config.json`,
-defaulting to `resolveKanbanDir()` (`~/.pi/agent/kanban`) — plus
-`kanban.autoRegisterProjects`.
+defaulting to `resolveKanbanDir()` (`~/.pi/agent/kanban`). There is no
+auto-registration and no cwd → project lookup: a project is a logical project a
+human maintains, and the panel creates/edits/deletes it explicitly.
 
 `rpc.ts` holds the handlers as pure `(method, params, deps) → result` functions
 so tests can drive every method without a daemon. Nothing throws: every reply
@@ -44,10 +46,13 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
 
 | method | params | reply |
 |---|---|---|
-| `board` | `{ scope?: "project"\|"all", project?, cwd?, filter?: { q?, assignee?, label?, status?, includeArchived? } }` | `{ scope, project, board (BoardView), projects, labels, assignees, filter, actor, current: { cwd, projectId } }` |
-| `projects` | `{ cwd? }` | `{ projects, current: { cwd, projectId }, created, actor }` |
+| `board` | `{ scope?: "project"\|"all", project?, filter?: { q?, assignee?, label?, status?, includeArchived? } }` | `{ scope, project, board (BoardView), projects, labels, assignees, filter, actor }` |
+| `projects` | `{}` | `{ projects, actor }` |
+| `project_create` | `{ name, id?, description?, repos?, paths?, columns?, labels? }` | `{ project }` |
+| `project_update` | `{ project, patch: { name?, description?, repos?, paths?, columns?, labels? } }` | `{ project }` |
+| `project_delete` | `{ project, force? }` | `{ project, items, trashed }` |
 | `item` | `{ project, number }` | `{ view (itemView: children/links/comments/events tail), childItems, parentItem, columns, actor }` |
-| `create` | `{ project, title, description?, status?, order?, assignees?, labels?, weight?, startDate?, dueDate?, parent?, autoRegister? }` | `{ item }` |
+| `create` | `{ project, title, description?, status?, order?, assignees?, labels?, weight?, startDate?, dueDate?, parent? }` | `{ item }` |
 | `update` | `{ project, number, patch, base?, expectedRev? }` | `{ item }` |
 | `move` | `{ project, number, status, order?, base?, expectedRev? }` | `{ item }` |
 | `claim` / `release` | `{ project, number, base?, expectedRev? }` | `{ item }` |
@@ -60,16 +65,27 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
 - **Actor**: the browser talks to a local daemon as the local user, so every
   mutation is recorded as `human:$USER` (`humanActor()`); an `actor` param is
   not accepted. Agent writes arrive through the store itself (CLI/tools).
-- **cwd → project**: an absolute `cwd` is matched against the registry
-  (`resolveProjectForCwd`, longest path prefix → repo path → git remote). With
-  `autoRegisterProjects` an unregistered cwd is registered on first use
-  (`ensureProject`, a project-level `.pi/pi-panel.json` `kanban.id`/`name` only
-  hints the id/name). A relative `cwd` is ignored.
-- **Project registry**: an explicit `project` that is not registered is
-  answered with an empty board (`columns: []`) by `board`, and `create`
-  refuses it (`code: "not-found"`) unless the request passes
-  `autoRegister: true` (then the project is registered on the fly). The RPC
-  never invents a registry entry on its own.
+- **Views**: an explicit `project` is a project view; without one the RPC
+  answers the global overview (`scope: "all"`) unless the caller asks for
+  `scope: "project"` with no project (an empty board). A `cwd` in the request
+  is ignored — nothing is derived from a directory or a git repository.
+- **Project registry**: projects are maintained explicitly. `project_create`
+  needs a `name` and keeps an explicit `id` unique (`conflict`); an explicit id
+  is slugified (`My Project` → `my-project`, the same rule the tool, the CLI and
+  the web dialog use) and `name`/`description` are folded onto one line;
+  `project_update` replaces only the fields in its `patch` (`description: null`
+  clears it, `columns: []` resets to the five defaults);
+  `project_delete` refuses a board that still holds items (`conflict` with
+  `items`) unless `force: true`, in which case the board is moved to
+  `boards/.trash/<id>-<ts>` (`trashed`) — nothing is dropped silently. That
+  move never degrades into a recursive delete: the item count and the decision
+  are taken under the board lock, a taken trash name gets a `-2`, `-3`, …
+  suffix, and a board that can not be moved fails the call (`lock` / `io`, the
+  message says the board is still at `boards/<id>`) with the board, its items
+  and its registry entry untouched. A
+  project id that is not registered is answered with an empty board
+  (`columns: []`) by `board`, and `create` refuses it (`code: "not-found"`).
+  The RPC never invents a registry entry on its own.
 - **Status validation**: `move` requires `status` to be one of the project's
   own columns (`boardColumns`), otherwise `{ ok: false, code: "invalid", error }`
   listing the available columns.
@@ -80,9 +96,10 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
 
 ### SSE stream `board`
 
-`GET /api/plugins/pi-panel.kanban/events/board?scope=project|all&project=&cwd=&q=&assignee=&label=&status=&includeArchived=1`
+`GET /api/plugins/pi-panel.kanban/events/board?scope=project|all&project=&q=&assignee=&label=&status=&includeArchived=1`
 
-Query params are the `board` RPC params flattened. The stream sends
+Query params are the `board` RPC params flattened; `scope` defaults to `all`
+(the global overview), `scope=project&project=<id>` narrows to one board. The stream sends
 `event: board` with `{ seq, …boardPayload }`:
 
 - one frame right after the client connects;
@@ -105,27 +122,33 @@ Browser ES module with React 19 externalized (same import map as
 `pi-panel.sidebar`). `activate(ctx)` registers two contributions:
 
 - `sidebar.actions` → `pi-panel.kanban.action` (order 50, title `Kanban`): a
-  compact `Kanban` button that calls `host.panel.toggle("pi-panel.kanban")` and
-  highlights (`aria-pressed`) while the panel is open;
-- `sidebar.right` → `pi-panel.kanban` (order 50, title `Kanban`): the board
-  panel itself. Its id matches the toggle, so the host renders the dock header
-  + close button around it.
+  compact `Kanban` button that calls `host.view.toggle("pi-panel.kanban")` and
+  highlights (`aria-pressed`) while the board is the active main view;
+- `main` → `pi-panel.kanban` (order 50, title `Kanban`): the board itself as a
+  pi-web **main view**. While it is active it replaces the whole session window
+  (shell header + chat + composer) and fills the main area at full width; the
+  host renders its own chrome above it (title `Kanban` + a `Back to session`
+  button, `Escape` also returns to the session, as does picking a session).
+  Its id matches the toggle, so the button above opens exactly this view.
 
-The panel is only mounted while the dock is open, so a closed board costs
-nothing.
+The board used to live in the `sidebar.right` dock; it is a main view now (not
+both — the dock registration is gone), so the board gets the whole window.
+
+The view is only mounted while it is open, so a closed board costs nothing.
 
 Layout:
 
-- **toolbar row 1** — `This project` / `All projects` segmented switch, project
-  select (the session's project is marked `(this session)`), `+ New`, `⟳`;
+- **toolbar row 1** — project select (`All projects` — the default view — plus
+  every registered project), `New project`, `⚙` project settings (only while a
+  project is selected), `+ New`, `⟳`;
 - **toolbar row 2** — search (title + description, 250 ms debounce), assignee
   filter, label filter (pools come from the server payload);
 - **board** — one column per board column (`doing`/`todo`/`planning`/`idea`/
   `done`, or the project's own `columns`), header with name + count, cards
   sorted by `order`. Columns are 208 px wide and the board scrolls horizontally,
-  so it never breaks the layout — at ≤900 px the host turns the dock into a
-  full-screen sheet (a 380 px viewport still scrolls the board, page overflow
-  stays 0);
+  so it never breaks the layout — the main view is full width on every
+  viewport (`width: 100%` of `.main-area`), so a 390 px phone still scrolls the
+  board inside itself and page overflow stays 0;
 - **card** — `#number` (or `project#number` in the global view), title,
   assignees, labels, weight, due date (red when overdue, amber today/within two
   days, muted in a done column), child count, comment count;
@@ -137,9 +160,29 @@ Layout:
   (`eventSummary` of the last events), `rev`/timestamps footer, `Reload`;
 - **new item** — `+ New` opens the same drawer with project, column, title and
   description;
-- **empty states** — no project registered ("run `/pi-panel:kanban new "title"`
-  from a session"), no items yet, board error banner with `Retry`, and a line
-  when item files could not be parsed.
+- **project dialog** — `New project` (name, optional id, description, repos one
+  per line, local paths one per line, columns as `id | Name | canonical | done`
+  lines) and `⚙` settings for the selected project. The id accepts any text and
+  shows the slug it will be saved under (`my-project`), like the tool/CLI/RPC;
+  the repos textarea shows `remote ?? path` per line but an untouched line
+  keeps the `path`/`branch` it does not display, so editing a project never
+  drops them. `Delete project` on a
+  project that still holds items first answers `conflict` with the item count:
+  the dialog shows `Delete project (N items)`, which sends `force: true` and
+  moves the board to `boards/.trash/`;
+- **empty states** — no projects yet ("Create your first project", with a
+  `New project` button), no items yet, a deleted/unknown selected project,
+  board error banner with `Retry`, and a line when item files could not be
+  parsed. A `boards/<id>/` directory with no registry entry is never listed —
+  the registry is the only source of projects — but its data stays on disk;
+  registering the same id again (`project_create { name, id }`,
+  `/pi-panel:kanban project new <name> --id <id>`) re-attaches that board with
+  its items.
+- **dialogs own Escape** — every drawer (detail, new item, project new/settings)
+  is `role="dialog" aria-modal="true"` and takes focus on open, so the host's
+  Escape (`escapeIsFree` yields to `[aria-modal="true"]`) closes only the
+  drawer instead of leaving the kanban main view; Escape inside a text field is
+  left alone and Cancel/Close still work.
 
 Interactions:
 
@@ -185,19 +228,27 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
 - `ui.test.ts` — the browser-safe pure model (`ui.ts`): order/insertion math,
   drop plans (`planMove`) for the project and global views, `columnDropStatus`,
   due-date state, relative time, `formFromItem`/`patchFromForm`/`validateForm`,
-  `eventSummary`, plus guards that `ORDER_STEP` and `DEFAULT_COLUMNS` still
-  match `kanban/model.ts`;
+  `eventSummary`, the project form helpers (`PROJECT_ID_PATTERN`,
+  `reposToText`/`reposFromText`, `pathsToText`/`pathsFromText`,
+  `columnsToText`/`columnsFromText`, `projectFormFromProject`,
+  `projectPatchFromForm` (incl. keeping the repos fields the textarea does not
+  show), `validateProjectForm`, `projectIdPreview`), plus guards that
+  `ORDER_STEP`, `DEFAULT_COLUMNS` and `slugifyProjectId` still match
+  `kanban/model.ts`, and a source check that every drawer in `web.tsx` (and the
+  built `web.js`) is a `role="dialog" aria-modal="true"` modal;
 - `rpc.test.ts` — every RPC method against a throwaway kanban root: board views
-  (project/global/filters/pools), cwd → project + auto-registration, item view
-  (children/parent/links/comments/events), create validation, update/move
-  conflicts with `current` + `fields`, clear-with-null, claim/release,
-  comment, link/unlink, parent (incl. cycle), archive/restore, and malformed
-  params;
+  (project/global/filters/pools, no cwd lookup), project CRUD
+  (create/update/delete incl. duplicate id, force + trash, broken item files),
+  item view (children/parent/links/comments/events), create validation,
+  update/move conflicts with `current` + `fields`, clear-with-null,
+  claim/release, comment, link/unlink, parent (incl. cycle), archive/restore,
+  and malformed params;
 - `server.test.ts` — `activate` registers/disposes every method + the stream,
-  `paramsFromQuery`, `watchedProjectsOf`, the SSE stream (initial frame, push on
-  an external write, dedup on a no-op write, cleanup on close, global scope
-  following every board) and `watchset.ts` (board/registry watching, re-arming a
-  board that appears later, close).
+  `resolveKanbanDeps`, `paramsFromQuery` (global default),
+  `watchedProjectsOf`, the SSE stream (initial frame, push on an external write,
+  dedup on a no-op write, cleanup on close, global scope following every board)
+  and `watchset.ts` (board/registry watching, re-arming a board that appears
+  later, close).
 
 Note: `node --test *.test.ts` at the `pi-panel` root only collects that
 directory's files, so these suites run from this directory (or
@@ -209,7 +260,7 @@ directory's files, so these suites run from this directory (or
 - `server.ts` — server facet: RPC registration + `board` SSE stream
 - `rpc.ts` — the RPC handlers over `kanban/{store,query,projects,config}`
 - `watchset.ts` — watcher set for one stream subscriber (root, boards, boards/*)
-- `web.tsx` — browser facet source (launcher button + board panel + drawer)
+- `web.tsx` — browser facet source (launcher button + board main view + drawer)
 - `ui.ts` — pure browser-safe model shared by `web.tsx` and the tests
 - `web.js` — built browser facet (ESM, shared React external)
 - `*.test.ts` — `node:test` suites for the above

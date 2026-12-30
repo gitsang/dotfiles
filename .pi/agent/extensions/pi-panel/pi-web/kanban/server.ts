@@ -9,10 +9,11 @@
  * defaulting to `resolveKanbanDir()` (`~/.pi/agent/kanban`).
  *
  * Registers:
- *   RPC    `board` `projects` `item` `create` `update` `move` `claim` `release`
- *          `comment` `link` `unlink` `parent` `archive` — handled by `rpc.ts`;
- *          every response is structured (`{ ok: true, … }` / `{ ok: false, code, error }`).
- *   Stream `board`  ?scope=project|all&project=&cwd=&q=&assignee=&label=… —
+ *   RPC    `board` `projects` `project_create` `project_update` `project_delete`
+ *          `item` `create` `update` `move` `claim` `release` `comment` `link`
+ *          `unlink` `parent` `archive` — handled by `rpc.ts`; every response is
+ *          structured (`{ ok: true, … }` / `{ ok: false, code, error }`).
+ *   Stream `board`  ?scope=project|all&project=&q=&assignee=&label=… —
  *          `event: board` with the same payload the `board` RPC returns, pushed
  *          whenever a watched board or the project registry changes (content
  *          deduped per connection; no change, no frame).
@@ -77,15 +78,14 @@ const WAKE_DEBOUNCE_MS = 15;
 // ---------------------------------------------------------------------------
 
 /**
- * Kanban root + auto-registration flag from pi-panel's `kanban` config block
- * (global `~/.pi/agent/pi-panel.json` then the extension's `config.json`; the
- * daemon has no project cwd, so the project layer is not consulted).
+ * Kanban root + actor from pi-panel's `kanban` config block (global
+ * `~/.pi/agent/pi-panel.json` then the extension's `config.json`; the daemon
+ * has no project cwd, so the project layer is not consulted).
  */
 export function resolveKanbanDeps(): KanbanRpcDeps {
 	const config = loadKanbanConfig({ isProjectTrusted: false });
 	return {
 		root: config.directory,
-		autoRegisterProjects: config.autoRegisterProjects,
 		actor: humanActor(),
 	};
 }
@@ -96,9 +96,8 @@ export function resolveKanbanDeps(): KanbanRpcDeps {
 
 /** Flatten an SSE query into the `board` RPC params (the same shape the RPC takes). */
 export function paramsFromQuery(query: Record<string, string | undefined>): Record<string, unknown> {
-	const params: Record<string, unknown> = { scope: query.scope === "all" ? "all" : "project" };
+	const params: Record<string, unknown> = { scope: query.scope === "project" ? "project" : "all" };
 	if (query.project) params.project = query.project;
-	if (query.cwd) params.cwd = query.cwd;
 	const filter: Record<string, unknown> = {};
 	if (query.q) filter.q = query.q;
 	if (query.assignee) filter.assignee = query.assignee;

@@ -5,7 +5,11 @@
  *
  *   tui      --store DIR [--project ID | --all] [--actor REF]   interactive TUI
  *   board    --store DIR [--project ID | --all] [--limit N]     plain-text board
- *   rebuild  --store DIR [--project ID]                         rebuildDerived
+ *   rebuild  --store DIR [--project ID | --all]                 rebuildDerived
+ *
+ * The view is chosen explicitly: `--project` (must be registered) or `--all`;
+ * with neither, the only registered project is used when there is exactly one,
+ * otherwise the global board over every project. A cwd never selects a project.
  *
  * The TUI is deliberately a *simple* surface: read the board, and move /
  * claim / release / comment. Everything long-form (titles, descriptions,
@@ -17,7 +21,7 @@
  * one-line conflict recovery) and the row-diff repaint throttle. It imports
  * no pi host module, so `node kanban-cli.ts` runs outside pi (the popup does).
  */
-import { readProjects, resolveProjectForCwd } from "./kanban/projects.ts";
+import { listProjects } from "./kanban/projects.ts";
 import { resolveKanbanDir } from "./kanban/io.ts";
 import { agentActor, humanActor, nonNegativeInt, type KanbanActor } from "./kanban/model.ts";
 import { pathToFileURL } from "node:url";
@@ -62,11 +66,11 @@ export const KANBAN_CLI_USAGE = `usage: kanban-cli.ts <command> [options]
            interactive board (tmux popup); needs a TTY
   board    [--store DIR] [--project ID | --all] [--limit N]
            print the board as plain text
-  rebuild  [--store DIR] [--project ID]
+  rebuild  [--store DIR] [--project ID | --all]
            rebuild derived fields (participants, comment counts)
 
   --store DIR   kanban root (default ~/.pi/agent/kanban, or PI_KANBAN_DIR)
-  --project ID  one board; omitted = the project owning the cwd (else global)
+  --project ID  one board; omitted = the only project, else all projects
   --all         every registered project in one global board
   --actor REF   actor for writes ("agent:<callsign>", "human:<user>");
                 default PI_TELECOM_CALLSIGN, else human:$USER
@@ -195,7 +199,6 @@ export interface CliView {
 
 export interface ResolveViewInput {
 	store: string;
-	cwd: string;
 	project?: string;
 	all: boolean;
 }
@@ -209,14 +212,22 @@ export interface ResolveViewResult {
 }
 
 /**
- * Which board the CLI opens: an explicit `--project` (must be registered),
- * `--all` (global), else the project owning `cwd` (`resolveProjectForCwd`),
- * else the global board with a note.
+ * Which board the CLI opens: an explicit `--project` (must be registered) wins
+ * over `--all` — the same precedence the tool, the RPC and the web panel use —
+ * then `--all` (global), else the only registered project, else the global board
+ * with a note. A cwd is never consulted — a kanban project is a logical project
+ * a human created.
+ */
+/**
+ * Which board the CLI opens: an explicit `--project` (must be registered) wins
+ * over `--all` — the same precedence the tool, the RPC and the web panel use —
+ * then `--all` (global), else the only registered project, else the global board
+ * with a note. A cwd is never consulted — a kanban project is a logical project
+ * a human created.
  */
 export function resolveCliView(input: ResolveViewInput): ResolveViewResult {
-	const projects = readProjects(input.store);
+	const projects = listProjects(input.store);
 	const explicit = input.project?.trim();
-	if (input.all) return { view: { all: true } };
 	if (explicit !== undefined && explicit.length > 0) {
 		if (!projects.some((project) => project.id === explicit)) {
 			return {
@@ -227,12 +238,11 @@ export function resolveCliView(input: ResolveViewInput): ResolveViewResult {
 		}
 		return { view: { all: false, project: explicit } };
 	}
-	const matched = resolveProjectForCwd(input.cwd, { dir: input.store, projects });
-	if (matched) return { view: { all: false, project: matched.id } };
+	if (input.all) return { view: { all: true } };	if (projects.length === 1) return { view: { all: false, project: projects[0].id } };
 	if (projects.length === 0) {
-		return { view: { all: true }, note: "no kanban project registered yet" };
+		return { view: { all: true }, note: "No projects — create one: /pi-panel:kanban project new <name>" };
 	}
-	return { view: { all: true }, note: `no project for ${input.cwd} — showing all projects` };
+	return { view: { all: true }, note: "no project selected — showing all projects" };
 }
 
 // ---------------------------------------------------------------------------
@@ -322,7 +332,6 @@ export interface TuiStreams {
 
 export interface RunTuiOptions {
 	root: string;
-	cwd: string;
 	project?: string;
 	all: boolean;
 	actor: KanbanActor;
@@ -385,8 +394,7 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 	const root = resolveKanbanDir(options.root);
 	const resolved = resolveCliView({
 		store: root,
-		cwd: options.cwd,
-		project: options.project,
+		...(options.project !== undefined ? { project: options.project } : {}),
 		all: options.all,
 	});
 	if (options.project !== undefined && options.project.trim().length > 0 && resolved.unknownProject === true) {
@@ -423,7 +431,7 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 	};
 
 	const projectRefs = (): TuiProjectRef[] =>
-		readProjects(root).map((project) => ({ id: project.id, name: project.name }));
+		listProjects(root).map((project) => ({ id: project.id, name: project.name }));
 
 	const draw = (): void => {
 		if (stopped) return;
@@ -490,7 +498,7 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 		const onChange = (): void => scheduleReload("watch");
 		watchers.push(watchBoard(root, onChange, { debounceMs: WATCH_DEBOUNCE_MS }));
 		if (view.all) {
-			for (const project of readProjects(root)) {
+			for (const project of listProjects(root)) {
 				watchers.push(watchBoardProject(root, project.id, onChange, { debounceMs: WATCH_DEBOUNCE_MS }));
 			}
 		} else if (view.project !== undefined) {
@@ -640,7 +648,6 @@ export interface CliMainStreams {
 	stderr: { write(chunk: string): unknown };
 	stdin: TuiIo;
 	env: NodeJS.ProcessEnv;
-	cwd: string;
 }
 
 function defaultStreams(): CliMainStreams {
@@ -649,7 +656,6 @@ function defaultStreams(): CliMainStreams {
 		stderr: process.stderr,
 		stdin: process.stdin,
 		env: process.env,
-		cwd: process.cwd(),
 	};
 }
 
@@ -666,7 +672,6 @@ export async function main(argv: readonly string[], streams: CliMainStreams = de
 	const root = resolveKanbanDir(args.store ?? streams.env.PI_KANBAN_DIR);
 	const resolved = resolveCliView({
 		store: root,
-		cwd: streams.cwd,
 		...(args.project !== undefined ? { project: args.project } : {}),
 		all: args.all,
 	});
@@ -683,7 +688,7 @@ export async function main(argv: readonly string[], streams: CliMainStreams = de
 		);
 		const board: TuiBoard = tuiBoardFromView(view);
 		const label = resolved.view.all ? "all projects" : (resolved.view.project ?? "board");
-		const projects = readProjects(root).map((project) => ({ id: project.id, name: project.name }));
+		const projects = listProjects(root).map((project) => ({ id: project.id, name: project.name }));
 		const name = resolved.view.all
 			? label
 			: (projects.find((project) => project.id === resolved.view.project)?.name ?? label);
@@ -695,7 +700,7 @@ export async function main(argv: readonly string[], streams: CliMainStreams = de
 	}
 
 	if (args.command === "rebuild") {
-		const projects = readProjects(root);
+		const projects = listProjects(root);
 		const targets = resolved.view.all
 			? projects.map((project) => project.id)
 			: [resolved.view.project ?? ""];
@@ -717,7 +722,6 @@ export async function main(argv: readonly string[], streams: CliMainStreams = de
 
 	return await runKanbanTui({
 		root,
-		cwd: streams.cwd,
 		...(args.project !== undefined ? { project: args.project } : {}),
 		all: args.all,
 		actor: cliActor(args.actor, streams.env),

@@ -1543,14 +1543,17 @@ test("the kanban tool and both kanban commands are registered at load, outside t
 	assert.ok(panel, "pi-panel:kanban registered");
 	assert.equal(
 		panel.description,
-		"pi-panel:kanban: [open|board|new|claim|release|done|move|comment|projects|sync]",
+		"pi-panel:kanban: [open|board|new|claim|release|done|move|comment|projects|project|sync]",
 	);
-	assert.equal(mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS), "usage: /pi-panel:kanban [open|board|new|claim|release|done|move|comment|projects|sync]");
+	assert.equal(mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS), "usage: /pi-panel:kanban [open|board|new|claim|release|done|move|comment|projects|project|sync]");
 	const completions = panel.getArgumentCompletions;
 	assert.ok(completions, "pi-panel:kanban declares completions");
 	assert.deepEqual(completions(""), [...mod.KANBAN_SUBCOMMANDS].map((word: string) => ({ value: word, label: word })));
 	assert.deepEqual(completions("cl"), [{ value: "claim", label: "claim" }]);
-	assert.deepEqual(completions("PRO"), [{ value: "projects", label: "projects" }]);
+	assert.deepEqual(completions("PROJECT"), [
+		{ value: "projects", label: "projects" },
+		{ value: "project", label: "project" },
+	]);
 	assert.equal(completions("zz"), null);
 
 	// the sidebar panel keeps its own completions and its byte-stable usage line
@@ -1651,7 +1654,16 @@ test("kanban board/new/claim/release/comment/done/move write as the human actor"
 	const kanban = pi.getCommand("pi-panel:kanban");
 	assert.ok(kanban, "pi-panel:kanban registered");
 
+	// a project is registered explicitly; an item never inherits one from the cwd
 	await kanban.handler("new First task", ctx);
+	assert.equal(last()?.level, "warning");
+	assert.match(last()?.message ?? "", /new needs --project <id>/);
+
+	await kanban.handler("project new Project --id project", ctx);
+	assert.match(last()?.message ?? "", /^kanban: project project created \(Project\)/);
+	assert.equal(last()?.level, "info");
+
+	await kanban.handler("new --project project First task", ctx);
 	assert.match(last()?.message ?? "", /^kanban: created project#1 \(todo\): First task$/);
 	assert.equal(last()?.level, "info");
 
@@ -1710,7 +1722,8 @@ test("kanban board prints the column table and the alias runs the same handler",
 	const alias = pi.getCommand("kanban");
 	assert.ok(kanban && alias);
 
-	await kanban.handler("new Alpha", ctx);
+	await kanban.handler("project new Project --id project", ctx);
+	await kanban.handler("new --project project Alpha", ctx);
 	await alias?.handler("new --project project -- Beta", ctx);
 
 	notifications.length = 0;
@@ -1725,7 +1738,8 @@ test("kanban board prints the column table and the alias runs the same handler",
 
 	await kanban.handler("projects", ctx);
 	assert.match(last()?.message ?? "", /^kanban projects \(1\) in /);
-	assert.match(last()?.message ?? "", /cwd .* → project/);
+	assert.match(last()?.message ?? "", /project: Project — 2 items/);
+	assert.equal((last()?.message ?? "").includes("cwd "), false, "no cwd attribution any more");
 
 	await kanban.handler("sync", ctx);
 	assert.match(last()?.message ?? "", /^kanban sync: local only in v1 \(no remote sync\) — project/);
@@ -1743,8 +1757,10 @@ test("kanban command parses flags only in the leading segment and keeps the body
 	const kanban = pi.getCommand("pi-panel:kanban");
 	assert.ok(kanban);
 
+	await kanban.handler("project new Project --id project", ctx);
+
 	// `--all` inside a quoted title is text, never a flag
-	await kanban.handler('new "title with --all inside"', ctx);
+	await kanban.handler('new --project project "title with --all inside"', ctx);
 	assert.equal(last()?.message, 'kanban: created project#1 (todo): "title with --all inside"');
 
 	// flags before the body still work, with or without `--`
@@ -1760,8 +1776,24 @@ test("kanban command parses flags only in the leading segment and keeps the body
 	assert.match(comments, /"body":"please check --all the entries and --project foo too"/);
 
 	// `--` ends the flag segment, so a leading `--all` is a title
-	await kanban.handler("new -- --all title", ctx);
+	await kanban.handler("new --project project -- --all title", ctx);
 	assert.equal(last()?.message, "kanban: created project#4 (todo): --all title");
+
+	// project CRUD through the slash command
+	await kanban.handler("project new Yvault family --id yvault --repo git@github.com:org/yvault.git --path /tmp/yvault", ctx);
+	assert.match(last()?.message ?? "", /^kanban: project yvault created \(Yvault family\)/);
+	await kanban.handler("projects", ctx);
+	assert.match(last()?.message ?? "", /yvault: Yvault family — 0 items/);
+	assert.match(last()?.message ?? "", /repo: git@github\.com:org\/yvault\.git/);
+	assert.match(last()?.message ?? "", /paths: \/tmp\/yvault/);
+	await kanban.handler("project update yvault --name Yvault --desc the yvault family", ctx);
+	assert.equal(last()?.message, "kanban: project yvault updated (Yvault)");
+	await kanban.handler("project delete yvault", ctx);
+	assert.equal(last()?.message, "kanban: project yvault deleted (0 items)");
+	await kanban.handler("project delete nope", ctx);
+	assert.match(last()?.message ?? "", /no kanban project "nope"/);
+	await kanban.handler("project", ctx);
+	assert.match(last()?.message ?? "", /^kanban projects \(1\) in /);
 });
 
 test("kanban open falls back to the board text outside the TUI and without tmux", { skip: noHooks }, async (t) => {
@@ -1775,7 +1807,8 @@ test("kanban open falls back to the board text outside the TUI and without tmux"
 
 	// TUI, no tmux: the popup launcher falls back to the board text
 	const tui = createFakeCtx({ cwd, sessionId: "sess-kanban-open" });
-	await kanban.handler("new In the board", tui.ctx);
+	await kanban.handler("project new Project --id project", tui.ctx);
+	await kanban.handler("new --project project In the board", tui.ctx);
 	tui.notifications.length = 0;
 	await kanban.handler("open", tui.ctx);
 	assert.equal(tui.notifications.length, 1);
@@ -1800,7 +1833,7 @@ test("kanban open falls back to the board text outside the TUI and without tmux"
 	// an unknown project is a readable warning
 	await kanban.handler("open nope", tui.ctx);
 	assert.deepEqual(tui.notifications[tui.notifications.length - 1], {
-		message: 'kanban: no kanban project "nope" (use the projects action to list them)',
+		message: 'kanban: no kanban project "nope" (available: project)',
 		level: "warning",
 	});
 	assert.equal(existsSync(join(root, "boards", "project", "items", "1.json")), true);
@@ -1814,7 +1847,8 @@ test("kanban open in the TUI runs tmux display-popup with the kanban CLI argv", 
 	const pi = createFakePi();
 	getExtension()(pi);
 	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-popup" });
-	await pi.runNamedCommand("pi-panel:kanban", "new Popup me", ctx);
+	await pi.runNamedCommand("pi-panel:kanban", "project new Project --id project", ctx);
+	await pi.runNamedCommand("pi-panel:kanban", "new --project project Popup me", ctx);
 	tmux.clear();
 	notifications.length = 0;
 

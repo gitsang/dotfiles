@@ -12,12 +12,16 @@
  * NOT accepted — the browser talks to a local daemon as the local user.
  *
  * Methods (all take a JSON object):
- *   board    { scope?, project?, cwd?, filter? }   -> board payload
- *   projects { cwd? }                              -> { projects, current }
+ *   board    { scope?, project?, filter? }         -> board payload
+ *   projects {}                                    -> { projects, actor }
+ *   project_create { name, id?, description?, repos?, paths?, columns?, labels? }
+ *                                                  -> { project }
+ *   project_update { project, patch }              -> { project }
+ *   project_delete { project, force? }             -> { project, items, trashed }
  *   item     { project, number }                   -> { view, childItems, parentItem, columns }
  *   create   { project, title, description?, status?, order?, assignees?, labels?,
- *              weight?, startDate?, dueDate?, parent?, autoRegister? } -> { item }
- *              (an unregistered project is refused unless autoRegister is true)
+ *              weight?, startDate?, dueDate?, parent? } -> { item }
+ *              (the project must be registered: items never inherit one from a cwd)
  *   update   { project, number, patch, base?, expectedRev? }     -> { item }
  *   move     { project, number, status, order?, base?, expectedRev? } -> { item }
  *              (status must be a column of the project's board)
@@ -28,7 +32,6 @@
  *   parent   { project, number, parent: number|null, … }         -> { item }
  *   archive  { project, number, archived?, … }                   -> { item }
  */
-import { basename, isAbsolute } from "node:path";
 import {
 	PROJECT_ID_PATTERN,
 	errorMessage,
@@ -43,14 +46,7 @@ import {
 	type KanbanProject,
 	type StoreFailure,
 } from "../../kanban/model.ts";
-import { readProjectKanbanHint } from "../../kanban/config.ts";
-import {
-	ensureProject,
-	findCheckout,
-	readProjects,
-	readRepoRemote,
-	resolveProjectForCwd,
-} from "../../kanban/projects.ts";
+import { countProjectItems, createProject, deleteProject, listProjects, updateProject } from "../../kanban/projects.ts";
 import {
 	boardView,
 	itemView,
@@ -85,6 +81,8 @@ export interface RpcFailure {
 	current?: KanbanItem;
 	/** fields whose value no longer matches `base` */
 	fields?: string[];
+	/** project_delete refused by a non-empty board: how many items it holds */
+	items?: number;
 }
 
 export type RpcResult<T extends object = Record<string, unknown>> = ({ ok: true } & T) | RpcFailure;
@@ -94,13 +92,14 @@ export interface KanbanRpcDeps {
 	root: string;
 	/** actor recorded for web mutations (default: `humanActor()` = `human:$USER`) */
 	actor?: KanbanActor;
-	/** register an unknown cwd as a project on first use (config `autoRegisterProjects`) */
-	autoRegisterProjects?: boolean;
 }
 
 export const KANBAN_RPC_METHODS = [
 	"board",
 	"projects",
+	"project_create",
+	"project_update",
+	"project_delete",
 	"item",
 	"create",
 	"update",
@@ -170,13 +169,6 @@ function projectIdOf(input: Record<string, unknown>): string | null {
 	return raw;
 }
 
-/** An absolute cwd from the request; anything else is ignored. */
-function cwdOf(input: Record<string, unknown>): string | null {
-	const raw = nonEmptyString(input.cwd);
-	if (!raw || !isAbsolute(raw)) return null;
-	return raw;
-}
-
 export function parseFilter(raw: unknown): BoardFilter {
 	if (!isPlainObject(raw)) return {};
 	const filter: BoardFilter = {};
@@ -192,39 +184,6 @@ export function parseFilter(raw: unknown): BoardFilter {
 	}
 	if (raw.includeArchived === true) filter.includeArchived = true;
 	return filter;
-}
-
-interface ProjectContext {
-	cwd: string | null;
-	project: KanbanProject | null;
-	created: boolean;
-}
-
-/**
- * Which registered project a cwd belongs to; with `autoRegisterProjects` an
- * unregistered cwd is registered on first use — the same registration the
- * session CLI performs (a project-level `.pi/pi-panel.json` `kanban.id` /
- * `kanban.name` only HINTS the id/name, and a git checkout also records its
- * repository so other checkouts of the same repo match later).
- */
-function projectContextOf(input: Record<string, unknown>, deps: KanbanRpcDeps): ProjectContext {
-	const cwd = cwdOf(input);
-	if (!cwd) return { cwd: null, project: null, created: false };
-	const matched = resolveProjectForCwd(cwd, { dir: deps.root, projects: readProjects(deps.root) });
-	if (matched) return { cwd, project: matched, created: false };
-	if (deps.autoRegisterProjects !== true) return { cwd, project: null, created: false };
-	const hint = readProjectKanbanHint(cwd);
-	const checkout = findCheckout(cwd);
-	const remote = checkout ? readRepoRemote(checkout.checkout) : undefined;
-	const repos = checkout
-		? [{ path: checkout.checkout, ...(remote !== undefined ? { remote } : {}) }]
-		: [];
-	const result = ensureProject(
-		{ id: hint?.id, name: hint?.name ?? basename(cwd), paths: [cwd], repos },
-		deps.root,
-	);
-	if (!result.ok) return { cwd, project: null, created: false };
-	return { cwd, project: result.project, created: result.created };
 }
 
 // ---------------------------------------------------------------------------
@@ -258,30 +217,23 @@ function poolsOf(
 // ---------------------------------------------------------------------------
 
 function boardHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
-	const scope: "project" | "all" = input.scope === "all" ? "all" : "project";
 	const filter = parseFilter(input.filter);
-	const context = projectContextOf(input, deps);
-	const projects = readProjects(deps.root);
+	const projects = listProjects(deps.root);
 	const explicit = projectIdOf(input);
-	let project: string | null = null;
-	let known = true;
-	if (scope === "project") {
-		if (explicit !== null) {
-			// an unknown explicit project gets an empty board, never invented default columns
-			project = explicit;
-			known = projects.some((entry) => entry.id === explicit);
-		} else {
-			project = context.project?.id ?? projects[0]?.id ?? null;
-		}
-	}
+	// an explicit project is a project view; otherwise only `scope: "project"` asks
+	// for a project view (which then has no project yet) — everything else is the
+	// global overview over all projects.
+	const scope: "project" | "all" =
+		explicit !== null ? "project" : input.scope === "project" ? "project" : "all";
+	const project = scope === "project" ? explicit : null;
+	const known = project !== null && projects.some((entry) => entry.id === project);
 	const board: BoardView =
 		scope === "all"
 			? boardView({ dir: deps.root, all: true, filter, projects })
 			: project !== null && known
 				? boardView({ dir: deps.root, project, filter, projects })
 				: { all: false, ...(project !== null ? { project } : {}), columns: [], broken: [] };
-	const scopedProjects =
-		scope === "all" ? projects.map((entry) => entry.id) : project && known ? [project] : [];
+	const scopedProjects = scope === "all" ? projects.map((entry) => entry.id) : project && known ? [project] : [];
 	const pools = poolsOf(deps.root, projects, scopedProjects, filter);
 	return {
 		ok: true,
@@ -293,19 +245,65 @@ function boardHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcR
 		assignees: pools.assignees,
 		filter,
 		actor: actorOf(deps),
-		current: { cwd: context.cwd, projectId: context.project?.id ?? null },
 	};
 }
 
-function projectsHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
-	const context = projectContextOf(input, deps);
+function projectsHandler(_input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
 	return {
 		ok: true,
-		projects: readProjects(deps.root),
-		current: { cwd: context.cwd, projectId: context.project?.id ?? null },
-		created: context.created,
+		projects: listProjects(deps.root),
 		actor: actorOf(deps),
 	};
+}
+
+/** The project fields a `project_update` patch may carry. */
+const PROJECT_PATCH_FIELDS = ["name", "description", "repos", "paths", "columns", "labels"] as const;
+
+function projectCreateHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
+	const name = nonEmptyString(input.name);
+	if (!name) return badInput("name is required");
+	const result = createProject(
+		{
+			name,
+			...(nonEmptyString(input.id) !== undefined ? { id: input.id as string } : {}),
+			...(typeof input.description === "string" ? { description: input.description } : {}),
+			...(Array.isArray(input.repos) ? { repos: input.repos as readonly string[] } : {}),
+			...(Array.isArray(input.paths) ? { paths: input.paths as readonly string[] } : {}),
+			...(Array.isArray(input.columns) ? { columns: input.columns as never } : {}),
+			...(Array.isArray(input.labels) ? { labels: input.labels as readonly string[] } : {}),
+		},
+		deps.root,
+	);
+	return result.ok ? { ok: true, project: result.project } : failureOf(result.error);
+}
+
+function projectUpdateHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
+	const project = projectIdOf(input);
+	if (!project) return badInput("project must be a project id");
+	if (!isPlainObject(input.patch)) return badInput("patch must carry at least one project field");
+	const patch: Record<string, unknown> = {};
+	for (const field of PROJECT_PATCH_FIELDS) {
+		if (Object.hasOwn(input.patch, field) && input.patch[field] !== undefined) {
+			patch[field] = input.patch[field];
+		}
+	}
+	if (Object.keys(patch).length === 0) {
+		return badInput("patch must carry at least one of name, description, repos, paths, columns, labels");
+	}
+	const result = updateProject(project, patch, deps.root);
+	return result.ok ? { ok: true, project: result.project } : failureOf(result.error);
+}
+
+function projectDeleteHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
+	const project = projectIdOf(input);
+	if (!project) return badInput("project must be a project id");
+	const result = deleteProject(project, { force: input.force === true }, deps.root);
+	if (result.ok) {
+		return { ok: true, project: result.project, items: result.items, trashed: result.trashed };
+	}
+	const failure = failureOf(result.error);
+	if (result.error.code === "conflict") failure.items = countProjectItems(deps.root, project);
+	return failure;
 }
 
 function itemHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
@@ -342,18 +340,13 @@ function createHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): Rpc
 	if (!project) return badInput("project must be a project id");
 	const title = typeof input.title === "string" ? input.title.trim() : "";
 	if (title.length === 0) return badInput("title is required");
-	// The store is loose enough to write an unregistered board; the web RPC is not:
-	// an unknown project is refused unless the caller explicitly opts in.
-	if (!readProjects(deps.root).some((entry) => entry.id === project)) {
-		if (input.autoRegister !== true) {
-			return {
-				ok: false,
-				code: "not-found",
-				error: `no kanban project "${project}" (pass autoRegister:true to register it)`,
-			};
-		}
-		const registered = ensureProject({ id: project, name: project, paths: [] }, deps.root);
-		if (!registered.ok) return failureOf(registered.error);
+	// The store is loose enough to write an unregistered board; the web RPC is not.
+	if (!listProjects(deps.root).some((entry) => entry.id === project)) {
+		return {
+			ok: false,
+			code: "not-found",
+			error: `no kanban project "${project}" (create it with project_create first)`,
+		};
 	}
 	const create: CreateItemInput = { title };
 	if (typeof input.description === "string") create.description = input.description;
@@ -552,6 +545,12 @@ export function handleKanbanRpc(method: string, params: unknown, deps: KanbanRpc
 				return boardHandler(input, deps);
 			case "projects":
 				return projectsHandler(input, deps);
+			case "project_create":
+				return projectCreateHandler(input, deps);
+			case "project_update":
+				return projectUpdateHandler(input, deps);
+			case "project_delete":
+				return projectDeleteHandler(input, deps);
 			case "item":
 				return itemHandler(input, deps);
 			case "create":

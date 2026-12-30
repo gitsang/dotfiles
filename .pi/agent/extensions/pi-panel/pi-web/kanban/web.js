@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Fragment as Fragment$1, jsx, jsxs } from "react/jsx-runtime";
-// ui.ts
+// ../pi-panel/pi-web/kanban/ui.ts
 /**
 * pi-panel.kanban — browser-safe pure model for the web facet.
 *
@@ -17,7 +17,7 @@ import { Fragment as Fragment$1, jsx, jsxs } from "react/jsx-runtime";
 * imports `node:os`, so the browser bundle can not import it); `ui.test.ts`
 * keeps the two in sync.
 */
-/** Contribution id of the `sidebar.right` dock panel; `sidebar.actions` toggles it. */
+/** Contribution id of the `main` view (replaces the session window); `sidebar.actions` toggles it. */
 const KANBAN_PANEL_ID = "pi-panel.kanban";
 /** Must match `ORDER_STEP` in `kanban/model.ts`. */
 const ORDER_STEP = 1048576;
@@ -141,10 +141,141 @@ function findItemInBoard(board, project, number) {
 function itemKeyOf(project, number) {
 	return `${project}#${number}`;
 }
+/**
+* Must match `slugifyProjectId` in `kanban/model.ts` (that module imports
+* `node:os`, so the browser bundle can not import it): the store slugifies an
+* explicit project id, so the dialog can show what will actually be saved.
+*/
+function slugifyProjectId(value) {
+	const slug = value.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "");
+	return slug.length > 0 ? slug : "project";
+}
 /** The columns a project's board resolves to (falls back to the five defaults). */
 function projectColumns(project) {
 	const columns = project?.columns ?? [];
 	return columns.length > 0 ? columns : [...DEFAULT_COLUMNS];
+}
+const PROJECTS_TEXT_HINT = "one per line";
+const PROJECTS_COLUMNS_HINT = "id | Name | canonical | done — one column per line";
+function textLines(text) {
+	const out = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (line.length === 0 || seen.has(line)) continue;
+		seen.add(line);
+		out.push(line);
+	}
+	return out;
+}
+function reposToText(repos) {
+	return repos.map((repo) => repo.remote ?? repo.path ?? "").filter((value) => value.length > 0).join("\n");
+}
+/**
+* One repo per line. The textarea only shows `remote ?? path`, so when the
+* original list is given, a line that still matches it keeps its whole
+* `{ remote, path, branch }` object: editing one entry never drops the fields
+* the dialog does not display. A new or edited line stays plain text (the store
+* normalises it).
+*/
+function reposFromText(text, base) {
+	const byLine = /* @__PURE__ */ new Map();
+	for (const repo of base ?? []) {
+		const line = (repo.remote ?? repo.path ?? "").trim();
+		if (line.length > 0 && !byLine.has(line)) byLine.set(line, repo);
+	}
+	return textLines(text).map((line) => byLine.get(line) ?? line);
+}
+function pathsToText(paths) {
+	return paths.join("\n");
+}
+function pathsFromText(text) {
+	return textLines(text);
+}
+function columnsToText(columns) {
+	return columns.map((column) => [
+		column.id,
+		column.name,
+		column.canonical,
+		column.done ? "done" : "open"
+	].join(" | ")).join("\n");
+}
+/**
+* Parse `id | Name | canonical | done` lines (name/canonical default to the id,
+* `done` defaults to `canonical === "done"`); blank lines and duplicate ids are
+* dropped, and an empty list means "the defaults".
+*/
+function columnsFromText(text) {
+	const out = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const line of text.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (trimmed.length === 0) continue;
+		const parts = trimmed.split("|").map((part) => part.trim());
+		const id = parts[0] ?? "";
+		if (id.length === 0 || seen.has(id)) continue;
+		seen.add(id);
+		const name = parts[1] !== void 0 && parts[1].length > 0 ? parts[1] : id;
+		const canonical = parts[2] !== void 0 && parts[2].length > 0 ? parts[2] : id;
+		const flag = (parts[3] ?? "").toLowerCase();
+		const done = flag.length === 0 ? canonical === "done" : flag === "done" || flag === "true" || flag === "yes" || flag === "1" || flag === "x";
+		out.push({
+			id,
+			name,
+			canonical,
+			done
+		});
+	}
+	return out;
+}
+function projectFormFromProject(project) {
+	return {
+		id: project?.id ?? "",
+		name: project?.name ?? "",
+		description: project?.description ?? "",
+		repos: reposToText(project?.repos ?? []),
+		paths: pathsToText(project?.paths ?? []),
+		columns: columnsToText(project?.columns ?? [])
+	};
+}
+/**
+* Only the fields that actually differ — a save never stomps a concurrent edit.
+* `baseRepos` is the project's current `repos` list: it lets an untouched repo
+* line keep the `path`/`branch` the textarea does not show.
+*/
+function projectPatchFromForm(base, values, baseRepos) {
+	const patch = {};
+	if (values.name.trim() !== base.name.trim()) patch.name = values.name.trim();
+	if (values.description.trim() !== base.description.trim()) {
+		const text = values.description.trim();
+		patch.description = text.length > 0 ? text : null;
+	}
+	const repoLines = reposFromText(values.repos);
+	if (JSON.stringify(repoLines) !== JSON.stringify(reposFromText(base.repos))) patch.repos = reposFromText(values.repos, baseRepos);
+	const paths = pathsFromText(values.paths);
+	if (JSON.stringify(paths) !== JSON.stringify(pathsFromText(base.paths))) patch.paths = paths;
+	const columns = columnsFromText(values.columns);
+	if (JSON.stringify(columns) !== JSON.stringify(columnsFromText(base.columns))) patch.columns = columns;
+	return patch;
+}
+function projectFormDirty(base, values) {
+	return Object.keys(projectPatchFromForm(base, values)).length > 0;
+}
+/**
+* Inline validation before the project form is sent (null = valid). The id is
+* NOT restricted to a slug: the store slugifies whatever it is given
+* (`"My Project"` → `my-project`), exactly like the tool, the CLI and the RPC —
+* the dialog shows the slug the id will be saved under (`projectslugPreview`).
+*/
+function validateProjectForm(values, opts) {
+	if (values.name.trim().length === 0) return "name is required";
+	opts.isNew;
+	return null;
+}
+/** The id a new project's explicit id will be stored under (`""` = none typed). */
+function projectIdPreview(id) {
+	const trimmed = id.trim();
+	return trimmed.length === 0 ? "" : slugifyProjectId(trimmed);
 }
 /** Local calendar day of a timestamp as `YYYY-MM-DD`. */
 function isoDay(ts) {
@@ -239,16 +370,19 @@ function eventSummary(event) {
 	});
 	return `${event.op} · ${parts.join(", ")}`;
 }
-// web.tsx
+// ../pi-panel/pi-web/kanban/web.tsx
 /**
 * pi-panel.kanban — pi-web plugin browser facet (React 19, built to web.js).
 *
 * Registers two contributions:
-*   `sidebar.actions` → a compact `Kanban` launcher button (toggles the dock
-*                       panel through `host.panel.toggle("pi-panel.kanban")`);
-*   `sidebar.right`   → the board panel itself (id `pi-panel.kanban`, so the
-*                       host renders its header + close button and the button
-*                       above opens exactly this panel).
+*   `sidebar.actions` → a compact `Kanban` launcher button (toggles the main
+*                       view through `host.view.toggle("pi-panel.kanban")`);
+*   `main`            → the board as a pi-web **main view**: while active it
+*                       replaces the whole session window (host header + chat
+*                       + composer) instead of docking in a sidebar. Id
+*                       `pi-panel.kanban`, so the host renders its own chrome
+*                       (title + `Back to session`) and the button above opens
+*                       exactly this view.
 *
 * Data comes from the plugin's own server facet: `board` / `item` RPCs plus the
 * `board` SSE stream, which pushes a fresh payload whenever a watched board (or
@@ -256,6 +390,10 @@ function eventSummary(event) {
 * shows up without a reload. Edits go through the RPCs and are applied to the
 * local state from the response; a `conflict` is reported and the drawer
 * reloads the item.
+*
+* Projects are LOGICAL projects a human maintains (create / edit / delete):
+* the panel opens on `All projects` (the aggregated board) and a project is
+* chosen explicitly from the selector — nothing is inferred from a session cwd.
 *
 * Only `react` and this directory's `./ui.ts` are imported (the host provides
 * React through its import map; the build helper externalizes it).
@@ -322,35 +460,6 @@ function CommentIcon() {
 }
 function ChildIcon() {
 	return /* @__PURE__ */ jsx(Glyph, { children: /* @__PURE__ */ jsx("path", { d: "M6 4v10a4 4 0 0 0 4 4h8M15 15l3 3-3 3" }) });
-}
-const sessionCwdCache = /* @__PURE__ */ new Map();
-/**
-* The cwd of the session the page has selected. The host's slot props only
-* carry `{ id, pid }`, so the facet reads the same-origin session list once per
-* session (the kanban server facet has no way to know what the browser shows).
-*/
-async function resolveSessionCwd(sessionId) {
-	if (!sessionId) return null;
-	if (sessionCwdCache.has(sessionId)) return sessionCwdCache.get(sessionId) ?? null;
-	try {
-		const response = await fetch("/api/sessions", {
-			headers: { accept: "application/json" },
-			credentials: "same-origin"
-		});
-		if (!response.ok) return null;
-		const payload = await response.json();
-		const sessions = isRecord(payload) && Array.isArray(payload.sessions) ? payload.sessions : [];
-		let cwd = null;
-		for (const entry of sessions) {
-			if (!isRecord(entry) || entry.id !== sessionId) continue;
-			if (typeof entry.cwd === "string" && entry.cwd.length > 0) cwd = entry.cwd;
-			break;
-		}
-		sessionCwdCache.set(sessionId, cwd);
-		return cwd;
-	} catch {
-		return null;
-	}
 }
 const CSS = `
 .pi-kanban-action {
@@ -755,13 +864,13 @@ const CSS = `
 .pi-kanban-hint { font-size: 10.5px; color: var(--amber, #e6b450); }
 `;
 function KanbanActionButton({ host }) {
-	const open = host.panel?.id === KANBAN_PANEL_ID;
+	const open = host.view?.id === KANBAN_PANEL_ID;
 	return /* @__PURE__ */ jsxs(Fragment$1, { children: [/* @__PURE__ */ jsx("style", { children: CSS }), /* @__PURE__ */ jsxs("button", {
 		type: "button",
 		className: `pi-kanban-action${open ? " open" : ""}`,
 		title: "Kanban board",
 		"aria-pressed": open,
-		onClick: () => host.panel?.toggle(KANBAN_PANEL_ID),
+		onClick: () => host.view?.toggle(KANBAN_PANEL_ID),
 		children: [/* @__PURE__ */ jsx(ColumnsIcon, {}), /* @__PURE__ */ jsx("span", { children: "Kanban" })]
 	})] });
 }
@@ -864,6 +973,9 @@ function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }) {
 	return /* @__PURE__ */ jsxs("div", {
 		className: "pi-kanban-drawer",
 		"data-kanban-new": "",
+		role: "dialog",
+		"aria-modal": "true",
+		tabIndex: -1,
 		children: [/* @__PURE__ */ jsxs("div", {
 			className: "pi-kanban-drawer-head",
 			children: [/* @__PURE__ */ jsx("span", {
@@ -878,13 +990,9 @@ function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }) {
 			})]
 		}), /* @__PURE__ */ jsx("div", {
 			className: "pi-kanban-drawer-body",
-			children: payload.projects.length === 0 ? /* @__PURE__ */ jsxs("div", {
+			children: payload.projects.length === 0 ? /* @__PURE__ */ jsx("div", {
 				className: "pi-kanban-muted",
-				children: [
-					"No project is registered yet. Run ",
-					/* @__PURE__ */ jsx("code", { children: "/pi-panel:kanban new …" }),
-					" in a session first."
-				]
+				children: "No project yet — create one first, then add an item to it."
 			}) : /* @__PURE__ */ jsxs(Fragment$1, { children: [
 				/* @__PURE__ */ jsxs("label", {
 					className: "pi-kanban-field",
@@ -969,8 +1077,242 @@ function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }) {
 		})]
 	});
 }
+function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete }) {
+	const base = useMemo(() => projectFormFromProject(project), [project]);
+	const [values, setValues] = useState(base);
+	const [error, setError] = useState(null);
+	const [confirm, setConfirm] = useState(null);
+	const [deleting, setDeleting] = useState(false);
+	useEffect(() => {
+		setValues(base);
+	}, [
+		base.id,
+		base.name,
+		base.description,
+		base.repos,
+		base.paths,
+		base.columns
+	]);
+	const set = (field, value) => {
+		setValues((current) => ({
+			...current,
+			[field]: value
+		}));
+	};
+	const save = () => {
+		const problem = validateProjectForm(values, { isNew: mode === "new" });
+		if (problem !== null) {
+			setError(problem);
+			return;
+		}
+		setError(null);
+		onSave(values, base);
+	};
+	const remove = async () => {
+		if (!onDelete) return;
+		setDeleting(true);
+		const failure = await onDelete(false);
+		setDeleting(false);
+		if (failure === null) return;
+		if (failure.code === "conflict") {
+			setConfirm({
+				items: typeof failure.items === "number" ? failure.items : 0,
+				message: failure.error
+			});
+			return;
+		}
+		setError(failure.error);
+	};
+	const removeAnyway = async () => {
+		if (!onDelete) return;
+		setDeleting(true);
+		const failure = await onDelete(true);
+		setDeleting(false);
+		if (failure !== null) setError(failure.error);
+	};
+	return /* @__PURE__ */ jsxs("div", {
+		className: "pi-kanban-drawer",
+		"data-kanban-project": mode,
+		role: "dialog",
+		"aria-modal": "true",
+		tabIndex: -1,
+		children: [/* @__PURE__ */ jsxs("div", {
+			className: "pi-kanban-drawer-head",
+			children: [/* @__PURE__ */ jsx("span", {
+				className: "pi-kanban-drawer-title",
+				children: mode === "new" ? "New project" : `Project ${project?.id ?? ""}`
+			}), /* @__PURE__ */ jsx("button", {
+				type: "button",
+				className: "pi-kanban-btn",
+				onClick: onClose,
+				title: "Cancel (Esc)",
+				children: "Cancel"
+			})]
+		}), /* @__PURE__ */ jsxs("div", {
+			className: "pi-kanban-drawer-body",
+			children: [
+				/* @__PURE__ */ jsxs("label", {
+					className: "pi-kanban-field",
+					children: [/* @__PURE__ */ jsx("span", { children: "Name" }), /* @__PURE__ */ jsx("input", {
+						className: "pi-kanban-input",
+						value: values.name,
+						autoFocus: true,
+						placeholder: "e.g. yvault",
+						onChange: (event) => set("name", event.target.value)
+					})]
+				}),
+				mode === "new" && /* @__PURE__ */ jsxs("label", {
+					className: "pi-kanban-field",
+					children: [
+						/* @__PURE__ */ jsx("span", { children: "Id" }),
+						/* @__PURE__ */ jsx("input", {
+							className: "pi-kanban-input",
+							value: values.id,
+							placeholder: "optional slug (default: from the name)",
+							onChange: (event) => set("id", event.target.value)
+						}),
+						projectIdPreview(values.id) !== "" && /* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-muted",
+							children: projectIdPreview(values.id) === values.id.trim() ? `saved as ${projectIdPreview(values.id)}` : `will be saved as ${projectIdPreview(values.id)} (ids are lowercase slugs)`
+						})
+					]
+				}),
+				/* @__PURE__ */ jsxs("label", {
+					className: "pi-kanban-section",
+					children: [/* @__PURE__ */ jsx("span", {
+						className: "pi-kanban-section-title",
+						children: "Description"
+					}), /* @__PURE__ */ jsx("textarea", {
+						className: "pi-kanban-input pi-kanban-textarea",
+						value: values.description,
+						placeholder: "Optional — what this project is about",
+						onChange: (event) => set("description", event.target.value)
+					})]
+				}),
+				/* @__PURE__ */ jsxs("label", {
+					className: "pi-kanban-section",
+					children: [
+						/* @__PURE__ */ jsxs("span", {
+							className: "pi-kanban-section-title",
+							children: [
+								"Repositories (",
+								PROJECTS_TEXT_HINT,
+								")"
+							]
+						}),
+						/* @__PURE__ */ jsx("textarea", {
+							className: "pi-kanban-input pi-kanban-textarea",
+							value: values.repos,
+							placeholder: "git@github.com:org/repo.git\\n/home/me/src/repo",
+							onChange: (event) => set("repos", event.target.value)
+						}),
+						/* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-muted",
+							children: "Informational only — shown here and handed to agents as context; it never decides which project an item belongs to."
+						})
+					]
+				}),
+				/* @__PURE__ */ jsxs("label", {
+					className: "pi-kanban-section",
+					children: [/* @__PURE__ */ jsxs("span", {
+						className: "pi-kanban-section-title",
+						children: [
+							"Local paths (",
+							PROJECTS_TEXT_HINT,
+							")"
+						]
+					}), /* @__PURE__ */ jsx("textarea", {
+						className: "pi-kanban-input pi-kanban-textarea",
+						value: values.paths,
+						placeholder: "/home/me/src/repo",
+						onChange: (event) => set("paths", event.target.value)
+					})]
+				}),
+				/* @__PURE__ */ jsxs("label", {
+					className: "pi-kanban-section",
+					children: [
+						/* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-section-title",
+							children: "Columns"
+						}),
+						/* @__PURE__ */ jsx("textarea", {
+							className: "pi-kanban-input pi-kanban-textarea",
+							value: values.columns,
+							placeholder: "doing | Doing | doing | open",
+							onChange: (event) => set("columns", event.target.value)
+						}),
+						/* @__PURE__ */ jsxs("span", {
+							className: "pi-kanban-muted",
+							children: [PROJECTS_COLUMNS_HINT, "; an empty list keeps the five defaults."]
+						})
+					]
+				}),
+				error !== null && /* @__PURE__ */ jsx("div", {
+					className: "pi-kanban-hint",
+					children: error
+				}),
+				confirm !== null && /* @__PURE__ */ jsxs("div", {
+					className: "pi-kanban-notice",
+					role: "alert",
+					children: [
+						/* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-grow",
+							children: confirm.message
+						}),
+						/* @__PURE__ */ jsxs("button", {
+							type: "button",
+							className: "pi-kanban-btn danger",
+							disabled: deleting,
+							onClick: () => void removeAnyway(),
+							children: [
+								"Delete project (",
+								confirm.items,
+								" item",
+								confirm.items === 1 ? "" : "s",
+								")"
+							]
+						}),
+						/* @__PURE__ */ jsx("button", {
+							type: "button",
+							className: "pi-kanban-btn",
+							onClick: () => setConfirm(null),
+							children: "Cancel"
+						})
+					]
+				}),
+				/* @__PURE__ */ jsxs("div", {
+					className: "pi-kanban-row",
+					children: [
+						/* @__PURE__ */ jsx("button", {
+							type: "button",
+							className: "pi-kanban-btn primary",
+							disabled: busy,
+							onClick: save,
+							children: busy ? "Saving…" : mode === "new" ? "Create project" : "Save changes"
+						}),
+						mode === "edit" && onDelete !== void 0 && /* @__PURE__ */ jsx("button", {
+							type: "button",
+							className: "pi-kanban-btn danger",
+							disabled: deleting || busy,
+							onClick: () => void remove(),
+							children: "Delete project"
+						}),
+						projectFormDirty(base, values) && mode === "edit" && /* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-muted",
+							children: "unsaved changes"
+						})
+					]
+				})
+			]
+		})]
+	});
+}
 function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }) {
 	const item = data.view.item;
+	const rootRef = useRef(null);
+	useEffect(() => {
+		rootRef.current?.focus();
+	}, []);
 	const [assigneeDraft, setAssigneeDraft] = useState("");
 	const [labelDraft, setLabelDraft] = useState("");
 	const [parentDraft, setParentDraft] = useState("");
@@ -1031,8 +1373,12 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }) {
 		actions.addComment(body);
 	};
 	return /* @__PURE__ */ jsxs("div", {
+		ref: rootRef,
 		className: "pi-kanban-drawer",
 		"data-kanban-detail": item.id,
+		role: "dialog",
+		"aria-modal": "true",
+		tabIndex: -1,
 		children: [/* @__PURE__ */ jsxs("div", {
 			className: "pi-kanban-drawer-head",
 			children: [
@@ -1632,10 +1978,7 @@ function resolveDropTarget(board, x, y, draggedKey) {
 	};
 }
 function KanbanPanel({ plugin, host }) {
-	const [cwd, setCwd] = useState(null);
-	const [cwdReady, setCwdReady] = useState(false);
-	const [scope, setScope] = useState("project");
-	const [projectSel, setProjectSel] = useState("");
+	const [selected, setSelected] = useState("");
 	const [search, setSearch] = useState("");
 	const [q, setQ] = useState("");
 	const [assigneeFilter, setAssigneeFilter] = useState("");
@@ -1662,20 +2005,6 @@ function KanbanPanel({ plugin, host }) {
 	hostRef.current = host;
 	payloadRef.current = payload;
 	detailRef.current = detail;
-	const selectedSessionId = host.selectedSession?.id ?? null;
-	useEffect(() => {
-		let cancelled = false;
-		setCwdReady(false);
-		(async () => {
-			const resolved = await resolveSessionCwd(selectedSessionId);
-			if (cancelled) return;
-			setCwd(resolved);
-			setCwdReady(true);
-		})();
-		return () => {
-			cancelled = true;
-		};
-	}, [selectedSessionId]);
 	useEffect(() => {
 		const timer = setTimeout(() => setQ(search.trim().slice(0, POLL_QUERY_MAX_CHARS)), SEARCH_DEBOUNCE_MS);
 		return () => clearTimeout(timer);
@@ -1695,7 +2024,8 @@ function KanbanPanel({ plugin, host }) {
 			if (raw.ok !== true) return {
 				ok: false,
 				code: typeof raw.code === "string" ? raw.code : "rpc-failed",
-				error: typeof raw.error === "string" ? raw.error : `${method} failed`
+				error: typeof raw.error === "string" ? raw.error : `${method} failed`,
+				...typeof raw.items === "number" ? { items: raw.items } : {}
 			};
 			return raw;
 		} catch (thrown) {
@@ -1707,9 +2037,8 @@ function KanbanPanel({ plugin, host }) {
 		}
 	}, [plugin]);
 	const boardParams = useMemo(() => {
-		const params = { scope };
-		if (cwd !== null) params.cwd = cwd;
-		if (scope === "project" && projectSel.length > 0) params.project = projectSel;
+		const params = { scope: selected.length > 0 ? "project" : "all" };
+		if (selected.length > 0) params.project = selected;
 		const filter = {};
 		if (q.length > 0) filter.q = q;
 		if (assigneeFilter.length > 0) filter.assignee = assigneeFilter;
@@ -1717,9 +2046,7 @@ function KanbanPanel({ plugin, host }) {
 		if (Object.keys(filter).length > 0) params.filter = filter;
 		return params;
 	}, [
-		scope,
-		cwd,
-		projectSel,
+		selected,
 		q,
 		assigneeFilter,
 		labelFilter
@@ -1741,11 +2068,9 @@ function KanbanPanel({ plugin, host }) {
 		lastPushRef.current = Date.now();
 	}, [call, boardParams]);
 	useEffect(() => {
-		if (!cwdReady) return;
 		const generation = ++genRef.current;
-		const query = { scope };
-		if (cwd !== null) query.cwd = cwd;
-		if (scope === "project" && projectSel.length > 0) query.project = projectSel;
+		const query = { scope: selected.length > 0 ? "project" : "all" };
+		if (selected.length > 0) query.project = selected;
 		if (q.length > 0) query.q = q;
 		if (assigneeFilter.length > 0) query.assignee = assigneeFilter;
 		if (labelFilter.length > 0) query.label = labelFilter;
@@ -1764,10 +2089,7 @@ function KanbanPanel({ plugin, host }) {
 			connection.close();
 		};
 	}, [
-		cwdReady,
-		cwd,
-		scope,
-		projectSel,
+		selected,
 		q,
 		assigneeFilter,
 		labelFilter,
@@ -2184,32 +2506,67 @@ function KanbanPanel({ plugin, host }) {
 	const projects = payload?.projects ?? [];
 	const renderBoard = (view) => {
 		const dragState = drag !== null && drag.active ? drag : null;
-		if (view.board.columns.length === 0) return /* @__PURE__ */ jsxs("div", {
-			className: "pi-kanban-empty",
-			children: [/* @__PURE__ */ jsx("h3", { children: view.projects.length === 0 ? "No kanban project yet" : "No items yet" }), view.projects.length === 0 ? /* @__PURE__ */ jsxs(Fragment$1, { children: [/* @__PURE__ */ jsxs("div", { children: [
-				"Projects are registered from a session: run ",
-				/* @__PURE__ */ jsx("code", { children: "/pi-panel:kanban new \"title\"" }),
-				" ",
-				"in the session whose directory belongs to the project."
-			] }), /* @__PURE__ */ jsx("div", {
-				className: "pi-kanban-muted",
-				children: view.current.cwd !== null ? `This session is at ${view.current.cwd}; it was not registered automatically.` : "Open a session and press the Kanban button again, or register a project from the CLI."
-			})] }) : /* @__PURE__ */ jsxs(Fragment$1, { children: [/* @__PURE__ */ jsxs("div", { children: [
-				"Press ",
-				/* @__PURE__ */ jsx("b", { children: "New" }),
-				" to add the first item to",
-				" ",
-				/* @__PURE__ */ jsx("code", { children: view.project ?? view.projects[0]?.id ?? "this project" }),
-				"."
-			] }), /* @__PURE__ */ jsxs("div", {
-				className: "pi-kanban-muted",
-				children: [
-					"Agents can add one too: ",
-					/* @__PURE__ */ jsx("code", { children: "/pi-panel:kanban new \"title\"" }),
+		if (view.board.columns.length === 0) {
+			const unknownProject = view.project !== null && !view.projects.some((project) => project.id === view.project);
+			return /* @__PURE__ */ jsxs("div", {
+				className: "pi-kanban-empty",
+				children: [/* @__PURE__ */ jsx("h3", { children: view.projects.length === 0 ? "Create your first project" : unknownProject ? `Unknown project \u201c${view.project}\u201d` : "No items yet" }), view.projects.length === 0 ? /* @__PURE__ */ jsxs(Fragment$1, { children: [
+					/* @__PURE__ */ jsxs("div", { children: [
+						"A project is a logical project you name yourself (it may span several repos). Press ",
+						/* @__PURE__ */ jsx("b", { children: "New project" }),
+						" to create one."
+					] }),
+					/* @__PURE__ */ jsxs("div", {
+						className: "pi-kanban-muted",
+						children: [
+							"Agents can create one too: ",
+							/* @__PURE__ */ jsx("code", { children: "/pi-panel:kanban project new <name>" }),
+							" or the",
+							/* @__PURE__ */ jsx("code", { children: "project_new" }),
+							" tool action."
+						]
+					}),
+					/* @__PURE__ */ jsx("div", {
+						className: "pi-kanban-row",
+						children: /* @__PURE__ */ jsx("button", {
+							type: "button",
+							className: "pi-kanban-btn primary",
+							onClick: () => setDetail({ kind: "project-new" }),
+							children: "New project"
+						})
+					})
+				] }) : unknownProject ? /* @__PURE__ */ jsxs(Fragment$1, { children: [/* @__PURE__ */ jsxs("div", { children: [
+					"No kanban project ",
+					/* @__PURE__ */ jsx("code", { children: view.project }),
+					" is registered any more."
+				] }), /* @__PURE__ */ jsx("div", {
+					className: "pi-kanban-row",
+					children: /* @__PURE__ */ jsx("button", {
+						type: "button",
+						className: "pi-kanban-btn",
+						onClick: () => setSelected(""),
+						children: "Show all projects"
+					})
+				})] }) : /* @__PURE__ */ jsxs(Fragment$1, { children: [/* @__PURE__ */ jsxs("div", { children: [
+					"Press ",
+					/* @__PURE__ */ jsx("b", { children: "New" }),
+					" to add the first item",
+					view.project !== null ? /* @__PURE__ */ jsxs(Fragment$1, { children: [
+						" ",
+						"to ",
+						/* @__PURE__ */ jsx("code", { children: view.project })
+					] }) : null,
 					"."
-				]
-			})] })]
-		});
+				] }), /* @__PURE__ */ jsxs("div", {
+					className: "pi-kanban-muted",
+					children: [
+						"Agents can add one too: ",
+						/* @__PURE__ */ jsx("code", { children: "/pi-panel:kanban new --project <id> \"title\"" }),
+						"."
+					]
+				})] })]
+			});
+		}
 		return /* @__PURE__ */ jsx("div", {
 			className: "pi-kanban-board",
 			ref: boardRef,
@@ -2279,43 +2636,43 @@ function KanbanPanel({ plugin, host }) {
 			/* @__PURE__ */ jsxs("div", {
 				className: "pi-kanban-bar",
 				children: [
-					/* @__PURE__ */ jsxs("div", {
-						className: "pi-kanban-seg",
-						role: "group",
-						"aria-label": "Board scope",
-						children: [/* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: scope === "project" ? "on" : "",
-							title: "Show the board of the current project",
-							onClick: () => setScope("project"),
-							children: "This project"
-						}), /* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: scope === "all" ? "on" : "",
-							title: "Show every registered project, grouped by column",
-							onClick: () => setScope("all"),
-							children: "All projects"
-						})]
-					}),
-					scope === "project" && /* @__PURE__ */ jsxs("select", {
+					/* @__PURE__ */ jsxs("select", {
 						className: "pi-kanban-select",
-						title: "Project",
-						value: payload?.project ?? "",
-						onChange: (event) => setProjectSel(event.target.value),
+						title: "Board view",
+						"aria-label": "Board view",
+						value: selected,
+						onChange: (event) => setSelected(event.target.value),
 						children: [
-							payload !== null && payload.project === null && /* @__PURE__ */ jsx("option", {
+							/* @__PURE__ */ jsx("option", {
 								value: "",
-								children: "No project"
+								children: "All projects"
 							}),
-							projects.map((project) => /* @__PURE__ */ jsxs("option", {
+							projects.map((project) => /* @__PURE__ */ jsx("option", {
 								value: project.id,
-								children: [project.name, payload?.current.projectId === project.id ? " (this session)" : ""]
+								children: project.name
 							}, project.id)),
-							payload !== null && payload.project !== null && !projects.some((project) => project.id === payload.project) && /* @__PURE__ */ jsxs("option", {
-								value: payload.project,
-								children: [payload.project, " (unregistered)"]
+							selected.length > 0 && !projects.some((project) => project.id === selected) && /* @__PURE__ */ jsxs("option", {
+								value: selected,
+								children: [selected, " (unknown)"]
 							})
 						]
+					}),
+					/* @__PURE__ */ jsx("button", {
+						type: "button",
+						className: "pi-kanban-btn",
+						title: "Create a new project",
+						onClick: () => setDetail({ kind: "project-new" }),
+						children: "New project"
+					}),
+					payload?.project != null && /* @__PURE__ */ jsx("button", {
+						type: "button",
+						className: "pi-kanban-btn",
+						title: "Project settings",
+						onClick: () => setDetail({
+							kind: "project",
+							project: payload.project
+						}),
+						children: "⚙"
 					}),
 					/* @__PURE__ */ jsx("span", { className: "pi-kanban-grow" }),
 					/* @__PURE__ */ jsx("button", {
@@ -2410,7 +2767,7 @@ function KanbanPanel({ plugin, host }) {
 			detail !== null && detail.kind === "new" && payload !== null && /* @__PURE__ */ jsx(NewItemForm, {
 				payload,
 				busy,
-				defaultProject: payload.project ?? payload.current.projectId ?? payload.projects[0]?.id ?? "",
+				defaultProject: (payload.project ?? "").length > 0 ? payload.project : payload.projects.length === 1 ? payload.projects[0].id : "",
 				onCancel: () => setDetail(null),
 				onCreate: (input) => {
 					run("create", {
@@ -2426,6 +2783,58 @@ function KanbanPanel({ plugin, host }) {
 					});
 				}
 			}),
+			detail !== null && detail.kind === "project-new" && /* @__PURE__ */ jsx(ProjectDialog, {
+				mode: "new",
+				project: null,
+				busy,
+				onClose: () => setDetail(null),
+				onSave: (values) => {
+					const params = { name: values.name.trim() };
+					if (values.id.trim().length > 0) params.id = values.id.trim();
+					if (values.description.trim().length > 0) params.description = values.description.trim();
+					if (values.repos.trim().length > 0) params.repos = values.repos.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
+					if (values.paths.trim().length > 0) params.paths = values.paths.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
+					if (values.columns.trim().length > 0) params.columns = columnsFromText(values.columns);
+					run("project_create", params).then((reply) => {
+						if (reply === null) return;
+						const created = reply.project;
+						setDetail(null);
+						if (typeof created?.id === "string") setSelected(created.id);
+						fetchBoard(genRef.current);
+					});
+				}
+			}),
+			detail !== null && detail.kind === "project" && /* @__PURE__ */ jsx(ProjectDialog, {
+				mode: "edit",
+				project: projects.find((entry) => entry.id === detail.project) ?? null,
+				busy,
+				onClose: () => setDetail(null),
+				onSave: (values, baseValues) => {
+					const patch = projectPatchFromForm(baseValues, values, projects.find((entry) => entry.id === detail.project)?.repos ?? []);
+					if (Object.keys(patch).length === 0) {
+						setDetail(null);
+						return;
+					}
+					run("project_update", {
+						project: detail.project,
+						patch
+					}).then((reply) => {
+						if (reply !== null) setDetail(null);
+					});
+				},
+				onDelete: (force) => call("project_delete", {
+					project: detail.project,
+					force
+				}).then((reply) => {
+					if (reply.ok === true) {
+						setDetail(null);
+						setSelected("");
+						fetchBoard(genRef.current);
+						return null;
+					}
+					return reply;
+				})
+			}, detail.project),
 			detail !== null && detail.kind === "item" && (itemData !== null && form !== null && base !== null ? /* @__PURE__ */ jsx(ItemDrawer, {
 				data: itemData,
 				form,
@@ -2437,6 +2846,9 @@ function KanbanPanel({ plugin, host }) {
 				actions: drawerActions
 			}, `${detailKey}:${itemData.view.item.number}`) : /* @__PURE__ */ jsxs("div", {
 				className: "pi-kanban-drawer",
+				role: "dialog",
+				"aria-modal": "true",
+				tabIndex: -1,
 				children: [/* @__PURE__ */ jsxs("div", {
 					className: "pi-kanban-drawer-head",
 					children: [/* @__PURE__ */ jsxs("span", {
@@ -2499,13 +2911,13 @@ async function activate(ctx) {
 		order: 50,
 		title: "Kanban"
 	}, KanbanActionButton);
-	const disposePanel = ctx.slots.register("sidebar.right", {
+	const disposeView = ctx.slots.register("main", {
 		id: KANBAN_PANEL_ID,
 		order: 50,
 		title: "Kanban"
 	}, KanbanPanel);
 	return () => {
-		if (typeof disposePanel === "function") disposePanel();
+		if (typeof disposeView === "function") disposeView();
 		if (typeof disposeAction === "function") disposeAction();
 	};
 }

@@ -32,7 +32,7 @@ import {
 	type KanbanItem,
 	type KanbanProject,
 } from "./model.ts";
-import { readProjects } from "./projects.ts";
+import { listProjects } from "./projects.ts";
 import {
 	boardColumns,
 	getItem,
@@ -265,7 +265,7 @@ interface GlobalGroup {
 }
 
 function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
-	const projects = opts.projects ?? readProjects(root);
+	const projects = opts.projects ?? listProjects(root);
 	const groups = new Map<string, GlobalGroup>();
 	const discovery: string[] = [];
 	const register = (id: string, name: string, canonical: string, done: boolean): GlobalGroup => {
@@ -402,7 +402,7 @@ function stubProject(id: string): KanbanProject {
 /** Counts per board / canonical column for one project or the whole store. */
 export function boardStats(opts: { dir?: string; project?: string } = {}): BoardStats {
 	const root = resolveKanbanDir(opts.dir);
-	const registered = readProjects(root);
+	const registered = listProjects(root);
 	const projects = opts.project
 		? [registered.find((project) => project.id === opts.project) ?? stubProject(opts.project)]
 		: registered;
