@@ -1,5 +1,6 @@
 /**
- * pi-bot/bots.ts — scan and parse bot declarations under ~/.pi/bots/<name>/BOT.md.
+ * pi-bot/bots.ts — scan and parse bot declarations under ~/.pi/bots/<name>/BOT.md,
+ * and decide the telecom callsign a session started in a bot's own directory takes.
  *
  * Conventions:
  *   ~/.pi/bots/<name>/BOT.md     YAML-ish frontmatter (--- delimited) + body = instructions
@@ -16,10 +17,12 @@
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 
 /** Bot dir names flow into tmux session names and shell command strings: keep them safe. */
 export const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+/** Prefix of a bot's pi session name (`pi-bot:<name>`). */
+export const BOT_SESSION_PREFIX = "pi-bot:";
 
 /**
  * pi-telecom callsigns: `/^[a-z0-9][a-z0-9_-]{0,31}$/` (pi-telecom src/callsign.ts).
@@ -205,4 +208,234 @@ export function botForCwd(cwd: string, root: string = BOTS_ROOT): string | undef
 	if (abs === base || !abs.startsWith(base + "/")) return undefined;
 	const first = abs.slice(base.length + 1).split("/")[0];
 	return NAME_RE.test(first) ? first : undefined;
+}
+
+/**
+ * The telecom callsign a session started in a bot's own directory takes: a `pi`
+ * started by hand in `<root>/<name>` is that bot, the same one the tmux launcher
+ * names through `PI_TELECOM_CALLSIGN` (the launcher exports it; a human typing
+ * `pi` there does not).
+ *
+ * Only the bot's OWN directory counts — `<root>/<name>`, a DIRECT child of the
+ * bots root — and only when the directory name is a callsign exactly as
+ * pi-telecom spells one (`CALLSIGN_PATTERN`, lowercase, at most 32 chars): a
+ * directory nested deeper, the root itself, `/tmp`, and a name like `Admin` or
+ * `a b` name no bot. Pure (no filesystem access), so a test can hand it any root.
+ */
+export function callsignForBotDir(cwd: string, root: string = BOTS_ROOT): string | undefined {
+	// `resolve` reads an empty path as this process's own directory: no path, no bot.
+	if (cwd.trim() === "") return undefined;
+	const base = resolve(root);
+	const abs = resolve(cwd);
+	if (abs === base || !abs.startsWith(base + "/")) return undefined;
+	const name = abs.slice(base.length + 1);
+	if (name.includes("/")) return undefined; // nested inside the bot dir: not the bot's own directory
+	return telecomCallsign(name) === name ? name : undefined;
+}
+
+/** What pi-bot may do about the telecom callsign of the session it just adopted. */
+export type CallsignNudge =
+	| { action: "set"; callsign: string }
+	| { action: "skip"; why: "child" | "no-bot-dir" | "env" | "chosen" | "already" };
+
+export interface CallsignNudgeInput {
+	/** the session's cwd */
+	cwd?: string | null;
+	/** bots root (tests pass a temp dir) */
+	root?: string;
+	/** `PI_TELECOM_CALLSIGN`: the launcher's knob, which stays the highest word */
+	env?: string | null;
+	/** the callsign pi-telecom remembers for THIS session (its `telecom-callsign` entry) */
+	remembered?: { callsign: string; chosen: boolean } | null;
+	/** this session is a subagent child (its pi header names a parent session) */
+	child?: boolean;
+}
+
+/**
+ * Should this session rename its telecom callsign to the bot's name?
+ *
+ * Everything that can only be answered at run time is left to pi-telecom: whether
+ * the word is free is its own answer to `/telecom name <bot>` ("… is taken in
+ * this project"), which refuses instead of stealing. Precedence, highest first:
+ *
+ *   - a subagent child is named after its parent (pi-telecom family), never after a bot;
+ *   - only a bot's own directory names a bot (`callsignForBotDir`);
+ *   - `PI_TELECOM_CALLSIGN` (the tmux launcher, a human, CI) wins, never overridden;
+ *   - a word its human gave this session (`/telecom name` → `chosen`) is kept;
+ *   - a session whose callsign already is the bot's name has nothing to do.
+ */
+export function planCallsignNudge(input: CallsignNudgeInput): CallsignNudge {
+	if (input.child) return { action: "skip", why: "child" };
+	const callsign = callsignForBotDir(input.cwd ?? "", input.root);
+	if (!callsign) return { action: "skip", why: "no-bot-dir" };
+	if ((input.env ?? "").trim() !== "") return { action: "skip", why: "env" };
+	const remembered = input.remembered;
+	if (remembered?.chosen) return { action: "skip", why: "chosen" };
+	if (remembered?.callsign === callsign) return { action: "skip", why: "already" };
+	return { action: "set", callsign };
+}
+
+/* ─── which bot does this session belong to ─────────────────────────────────── */
+
+export interface BotIdentityProbe {
+	/** session cwd (pi-bot auto-adopts on it, pi-telecom derives the callsign from it) */
+	cwd?: string | null;
+	/** this session's id, matched against the claims in `state.json` */
+	sessionId?: string | null;
+	/** this session's pi session name */
+	sessionName?: string | null;
+	/** env to read `PI_TELECOM_CALLSIGN` from (defaults to `process.env`) */
+	env?: Record<string, string | undefined>;
+	/** bots root (defaults to `<home>/.pi/bots`) — test seam */
+	root?: string;
+}
+
+/**
+ * Absolute path used when no home directory can be resolved: it can never
+ * exist, so every probe fails closed instead of reading `.pi/bots` relative to
+ * this process's cwd (which would match an unrelated `./.pi/bots` tree).
+ */
+const NO_HOME_BOTS_ROOT = join(sep, "nonexistent-pi-bots-home", ".pi", "bots");
+
+function homeDirectory(): string {
+	// process.env first: os.homedir() caches the passwd entry under some runtimes.
+	const fromEnv = (process.env.HOME ?? "").trim() || (process.env.USERPROFILE ?? "").trim();
+	if (fromEnv !== "") return fromEnv;
+	try {
+		return homedir().trim();
+	} catch {
+		return "";
+	}
+}
+
+/** `~/.pi/bots`, resolved at call time so a changed HOME (tests) is honored. */
+export function defaultBotsRoot(): string {
+	const home = homeDirectory();
+	// An empty or relative HOME would make the root relative to process.cwd().
+	return home !== "" && isAbsolute(home) ? join(home, ".pi", "bots") : NO_HOME_BOTS_ROOT;
+}
+
+/** True when `<root>/<name>` is a declared bot: a safe name with a BOT.md. */
+export function isBotDir(root: string, name: string): boolean {
+	return NAME_RE.test(name) && existsSync(join(root, name, "BOT.md"));
+}
+
+function readClaimSessionId(root: string, name: string): string | undefined {
+	try {
+		const parsed = JSON.parse(readFileSync(join(root, name, "state.json"), "utf8"));
+		const id = (parsed as { claim?: { sessionId?: unknown } } | null)?.claim?.sessionId;
+		return typeof id === "string" && id.length > 0 ? id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The bot dir matching `name`: exact first, then case-insensitively — telecom
+ * lowercases callsigns while a bot dir may keep its case (`Pi-Extension`).
+ */
+function matchBotDir(root: string, name: string): string | undefined {
+	if (isBotDir(root, name)) return name;
+	let names: string[];
+	try {
+		names = readdirSync(root).sort();
+	} catch {
+		return undefined;
+	}
+	const lower = name.toLowerCase();
+	for (const candidate of names) {
+		if (candidate.toLowerCase() === lower && isBotDir(root, candidate)) return candidate;
+	}
+	return undefined;
+}
+
+/** The bot named by `PI_TELECOM_CALLSIGN`, when that name is a declared bot. */
+export function botNameFromEnv(
+	env: Record<string, string | undefined> | undefined,
+	root: string,
+): string | undefined {
+	const raw = env?.PI_TELECOM_CALLSIGN;
+	if (typeof raw !== "string") return undefined;
+	const value = raw.trim();
+	if (value === "") return undefined;
+	return matchBotDir(root, value);
+}
+
+/** The bot whose state.json claim names this session (the adoption record). */
+export function botNameFromClaim(
+	sessionId: string | null | undefined,
+	root: string,
+): string | undefined {
+	const id = typeof sessionId === "string" ? sessionId.trim() : "";
+	if (id === "") return undefined;
+	let names: string[];
+	try {
+		// isBotDir (BOT.md present) like the other probes: a directory without a
+		// BOT.md (e.g. a half-removed bot dir keeping only its state.json) is not a
+		// bot and must not label the session with that name.
+		names = readdirSync(root).filter((name) => isBotDir(root, name)).sort();
+	} catch {
+		return undefined;
+	}
+	for (const name of names) {
+		if (readClaimSessionId(root, name) === id) return name;
+	}
+	return undefined;
+}
+
+/**
+ * The bot whose directory contains `cwd` (`<root>/<name>[/...]`), else undefined.
+ * Unlike `botForCwd` (which only spells the path) a BOT.md must be there.
+ */
+export function botNameFromCwd(cwd: string | null | undefined, root: string): string | undefined {
+	if (typeof cwd !== "string" || cwd.trim() === "") return undefined;
+	const base = resolve(root);
+	const dir = resolve(cwd);
+	if (dir === base || !dir.startsWith(base + sep)) return undefined;
+	const name = dir.slice(base.length + 1).split(sep)[0] ?? "";
+	return isBotDir(base, name) ? name : undefined;
+}
+
+/** The bot named by a `pi-bot:<name>` session name, when it is a declared bot. */
+export function botNameFromSessionName(
+	sessionName: string | null | undefined,
+	root: string,
+): string | undefined {
+	if (typeof sessionName !== "string") return undefined;
+	const value = sessionName.trim();
+	if (!value.startsWith(BOT_SESSION_PREFIX)) return undefined;
+	return matchBotDir(root, value.slice(BOT_SESSION_PREFIX.length));
+}
+
+/**
+ * The bot this session belongs to, or undefined for a non-bot session.
+ *
+ * Nothing here asks pi: the identity is read from the same signals the rest of
+ * pi-bot uses, strongest first:
+ *
+ *   1. `PI_TELECOM_CALLSIGN` env — the tmux launcher exports the bot name. Only
+ *      counts when `<root>/<name>` is a declared bot: a bare callsign (an
+ *      auto-picked NATO word, or an env leaked into a shell started from a bot
+ *      window) is not a bot identity.
+ *   2. the claim record — `<root>/<name>/state.json` with `claim.sessionId`
+ *      equal to this session's id: written by `/pi-bot <name>` adoption in any
+ *      cwd, and by the auto-adopt of a tmux-launched bot.
+ *   3. cwd inside `<root>/<name>` (direct child or nested) — a `pi` started by
+ *      hand in the bot dir is that bot; it auto-adopts and names the session's
+ *      telecom callsign after the bot (`callsignForBotDir`).
+ *   4. session name `pi-bot:<name>` — set by adopt and by the launcher's
+ *      `--name pi-bot:<name>`. Only a fallback: pi-title overwrites the session
+ *      name when it auto-titles.
+ *
+ * No signal -> undefined: a plain `pi` in a repo belongs to no bot and its
+ * status segment is dropped from the line entirely.
+ */
+export function resolveBotName(probe: BotIdentityProbe = {}): string | undefined {
+	const root = probe.root ?? defaultBotsRoot();
+	return (
+		botNameFromEnv(probe.env ?? process.env, root) ??
+		botNameFromClaim(probe.sessionId, root) ??
+		botNameFromCwd(probe.cwd, root) ??
+		botNameFromSessionName(probe.sessionName, root)
+	);
 }

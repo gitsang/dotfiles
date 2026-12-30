@@ -17,7 +17,10 @@
  *      releases.
  *   2. Auto-adopt on session_start when cwd is inside ~/.pi/bots/<name>/ (this is
  *      how tmux-launched bot sessions claim themselves). On resume/reload the
- *      adoption is restored when this session's id still holds a claim.
+ *      adoption is restored when this session's id still holds a claim. A `pi`
+ *      started by hand in a bot's OWN directory (`~/.pi/bots/<name>`) also takes
+ *      that bot's name as its telecom callsign — see `renameTelecomCallsign` and
+ *      the `resources_discover` handler.
  *   3. Persona injection: while adopted, every `before_agent_start` re-reads
  *      BOT.md + MEMORY.md fresh from disk and writes the `pi-bot` system prompt
  *      section (pi diffs sections → one small patch per change).
@@ -30,6 +33,10 @@
  *      implemented here — dispatch is done with the pi-telecom tool
  *      (`telecom({ action: "send", to: "pi-bot:<name>", message: "…" })`), the
  *      bot's pi session name (its telecom callsign is the bare `<name>`).
+ *   6. Statusline segment: the bot this session belongs to is published to
+ *      pi-status as an ext-status (see status.ts) — `󰚩 <name>` before the title
+ *      on line 0, omitted entirely for a session that belongs to no bot.
+ *      pi-status knows nothing about bots; it renders the generic lead slot.
  */
 
 import {
@@ -38,19 +45,24 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+import { registerExtStatusSource, setExternalStatus } from "../pi-status/render.ts";
 import {
 	BOTS_ROOT,
+	BOT_SESSION_PREFIX,
 	botForCwd,
 	findBot,
 	listBots,
 	parseFrontmatter,
+	planCallsignNudge,
 	readBotFile,
 	type BotEntry,
+	type BotIdentityProbe,
 	telecomCallsign,
 } from "./bots.ts";
 import { acquireClaim, inspectClaim, releaseClaim } from "./claim.ts";
 import { botArgumentCompletions } from "./completions.ts";
 import { botLines, claimInfo } from "./listing.ts";
+import { BOT_STATUS_KEY, publishBotStatus, registerBotStatus } from "./status.ts";
 import { launchBot, tmuxTarget } from "./tmux.ts";
 
 const SECTION_KEY = "pi-bot";
@@ -59,12 +71,40 @@ const ENTRY_TYPE = "pi-bot";
  * Prefix of a bot's pi session name: the session name is `pi-bot:<name>`.
  * Distinct from the telecom callsign, which is the bare `<name>`.
  */
-const NAME_PREFIX = "pi-bot:";
+const NAME_PREFIX = BOT_SESSION_PREFIX;
 /** keep the injected section small */
 const CLIP_CAP = 6000;
+/**
+ * pi-telecom's own session entry for the callsign this session last had
+ * (`CALLSIGN_ENTRY` in its src/runtime.ts, written by `persistCallsign`). READ
+ * ONLY: pi-bot never writes it — the callsign is changed through pi-telecom's
+ * own `/telecom name`, the extension's command. Read so a word its human gave the
+ * session (`chosen`) is kept, the way pi-telecom keeps it across a resume.
+ */
+const TELECOM_CALLSIGN_ENTRY = "telecom-callsign";
 
 /** The bot adopted by THIS session (extension instances are rebound per session). */
 let adopted: { name: string; dir: string } | null = null;
+/** The callsign rename this startup owes, dispatched once pi-telecom has connected. */
+let pendingCallsign: string | undefined;
+
+/** The pi-status kernel calls the status segment needs (see status.ts). */
+const statusSink = { registerSource: registerExtStatusSource, setStatus: setExternalStatus };
+
+/** Everything `resolveBotName` needs about this session, read defensively. */
+function botProbe(ctx: ExtensionContext, sessionName?: string | null): BotIdentityProbe {
+	let cwd = typeof ctx?.cwd === "string" ? ctx.cwd : "";
+	let sessionId: string | undefined;
+	let name: string | null | undefined = sessionName;
+	try {
+		if (cwd === "") cwd = ctx?.sessionManager?.getCwd?.() ?? "";
+		sessionId = ctx?.sessionManager?.getSessionId?.() ?? undefined;
+		if (name === undefined) name = ctx?.sessionManager?.getSessionName?.() ?? undefined;
+	} catch {
+		/* a broken session manager names no bot */
+	}
+	return { cwd, sessionId, sessionName: name ?? undefined, env: process.env };
+}
 
 /* ─── ctx helpers ───────────────────────────────────────────────────────────── */
 
@@ -83,6 +123,40 @@ function notify(ctx: ExtensionContext, text: string, level: "info" | "warning" |
 		ctx.ui?.notify?.(text, level);
 	} catch {
 		/* UI-less mode */
+	}
+}
+
+/**
+ * The callsign pi-telecom remembers for this session, and whether its human gave
+ * it that word (`chosen`): read from this session's own entries, as pi-telecom
+ * reads them. Undefined when this session never had one.
+ */
+function rememberedTelecomCallsign(ctx: ExtensionContext, sessionId: string): { callsign: string; chosen: boolean } | undefined {
+	try {
+		const manager = ctx.sessionManager as unknown as { getBranch?: () => unknown };
+		const branch = manager.getBranch?.();
+		if (!Array.isArray(branch)) return undefined;
+		let found: { callsign: string; chosen: boolean } | undefined;
+		for (const raw of branch) {
+			const entry = raw as { type?: unknown; customType?: unknown; data?: unknown } | undefined;
+			if (entry?.type !== "custom" || entry.customType !== TELECOM_CALLSIGN_ENTRY) continue;
+			const data = (entry.data ?? {}) as { callsign?: unknown; session?: unknown; chosen?: unknown };
+			if (typeof data.callsign !== "string" || data.callsign === "") continue;
+			found = { callsign: data.callsign, chosen: data.session === sessionId && data.chosen === true };
+		}
+		return found;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Is this session a subagent child? Its pi session header names the parent session. */
+function isChildSession(ctx: ExtensionContext): boolean {
+	try {
+		const header = (ctx.sessionManager as { getHeader?: () => { parentSession?: unknown } | undefined } | undefined)?.getHeader?.();
+		return typeof header?.parentSession === "string" && header.parentSession !== "";
+	} catch {
+		return false;
 	}
 }
 
@@ -135,6 +209,7 @@ function adoptBot(pi: ExtensionAPI, ctx: ExtensionContext, name: string): boolea
 		/* best-effort */
 	}
 	notify(ctx, `pi-bot: adopted "${meta.name}"${meta.description ? ` — ${meta.description}` : ""}`, "info");
+	publishBotStatus(statusSink, botProbe(ctx));
 	return true;
 }
 
@@ -149,10 +224,13 @@ function adoptBot(pi: ExtensionAPI, ctx: ExtensionContext, name: string): boolea
  * callsign was left unchanged. Never fails the adopt; skipped when the name can
  * not be a callsign.
  *
- * Only for the human `/pi-bot <name>` path, not `session_start` auto-adopt:
- * extensions load before pi-telecom, so at `session_start` telecom has not
- * connected yet and the command would just warn. Tmux-launched sessions get
- * their callsign from `PI_TELECOM_CALLSIGN` instead (see tmux.ts).
+ * Two callers: the human `/pi-bot <name>` command, where pi-telecom is already
+ * connected, and the startup nudge of a `pi` started in a bot's own directory,
+ * whose dispatch waits for `resources_discover` (see the handler below) because
+ * pi-telecom has not connected yet when this extension's `session_start` runs.
+ * A word a live peer in this project holds, or telecom turned off in this
+ * session, is pi-telecom's own answer to the command (a warning, no rename):
+ * nothing here takes a callsign away from anyone, retries, or throws.
  */
 function renameTelecomCallsign(pi: ExtensionAPI, ctx: ExtensionContext, name: string): void {
 	const callsign = telecomCallsign(name);
@@ -170,6 +248,23 @@ function renameTelecomCallsign(pi: ExtensionAPI, ctx: ExtensionContext, name: st
 	} catch {
 		/* best-effort: the adopt succeeded; the callsign is cosmetic */
 	}
+}
+
+/**
+ * The callsign rename this session's bot directory asks for, or undefined.
+ * Decided from what is known at `session_start`: the cwd (own bot directory),
+ * `PI_TELECOM_CALLSIGN` (the tmux launcher's word wins), the callsign this
+ * session already had and whether its human chose it, and whether this session is
+ * a subagent child. See `planCallsignNudge`.
+ */
+function plannedCallsignNudge(ctx: ExtensionContext): string | undefined {
+	const plan = planCallsignNudge({
+		cwd: ctx.cwd,
+		env: process.env.PI_TELECOM_CALLSIGN,
+		remembered: rememberedTelecomCallsign(ctx, sessionIdOf(ctx)),
+		child: isChildSession(ctx),
+	});
+	return plan.action === "set" ? plan.callsign : undefined;
 }
 
 /** Release the adopted bot's claim (never steals a live other session's claim). */
@@ -190,6 +285,7 @@ function releaseBot(pi: ExtensionAPI, ctx: ExtensionContext, reason?: string): b
 		/* best-effort */
 	}
 	notify(ctx, released ? `pi-bot: released "${name}"` : `pi-bot: released "${name}" (claim was already gone)`, "info");
+	publishBotStatus(statusSink, botProbe(ctx));
 	return true;
 }
 
@@ -253,6 +349,10 @@ function listLines(sessionId: string): string[] {
 
 export default function (pi: ExtensionAPI): void {
 	adopted = null;
+	pendingCallsign = undefined;
+
+	// How the statusline segment looks; the text follows this session's identity.
+	registerBotStatus(statusSink);
 
 	// Persona injection for the adopted bot + cleanup when released.
 	pi.on("before_agent_start", (event) => {
@@ -279,24 +379,56 @@ export default function (pi: ExtensionAPI): void {
 	pi.on("session_start", (_event, ctx) => {
 		const cwdBot = ctx.cwd ? botForCwd(ctx.cwd) : undefined;
 		if (cwdBot) {
-			adoptBot(pi, ctx, cwdBot);
-			return;
-		}
-		const sessionId = sessionIdOf(ctx);
-		for (const entry of listBots()) {
-			if (!entry.bot) continue;
-			if (inspectClaim(entry.bot.name, sessionId).kind === "mine") {
-				adopted = { name: entry.bot.name, dir: entry.bot.dir };
-				notify(ctx, `pi-bot: re-adopted "${entry.bot.name}" (claim still ours)`, "info");
-				break;
+			// Claim first, callsign second: only the bot's own session takes its name.
+			pendingCallsign = adoptBot(pi, ctx, cwdBot) ? plannedCallsignNudge(ctx) : undefined;
+		} else {
+			pendingCallsign = undefined;
+			const sessionId = sessionIdOf(ctx);
+			for (const entry of listBots()) {
+				if (!entry.bot) continue;
+				if (inspectClaim(entry.bot.name, sessionId).kind === "mine") {
+					adopted = { name: entry.bot.name, dir: entry.bot.dir };
+					notify(ctx, `pi-bot: re-adopted "${entry.bot.name}" (claim still ours)`, "info");
+					break;
+				}
 			}
 		}
+		// Statusline: re-read the identity once the adoption (if any) is in, so a
+		// session that belongs to no bot clears the segment.
+		publishBotStatus(statusSink, botProbe(ctx));
+	});
+
+	// The session name is the weakest identity signal (see resolveBotName), so a
+	// rename can turn a bot segment into plain text or back — re-publish either way.
+	pi.on("session_info_changed", (event, ctx) => {
+		publishBotStatus(statusSink, botProbe(ctx, event.name ?? null));
+	});
+
+	/**
+	 * The callsign rename this startup owes, dispatched once pi-telecom is up.
+	 *
+	 * `session_start` reaches extensions in load order, and pi-bot in
+	 * `~/.pi/agent/extensions/` loads before the npm packages: pi-telecom has not
+	 * connected when this extension's `session_start` runs (`/telecom name` would
+	 * only answer "telecom is not connected"), and its handlers are awaited one by
+	 * one, so waiting inside `session_start` cannot reach its connect either. Pi
+	 * emits `resources_discover` right after the whole `session_start` round
+	 * (`bindExtensions` in pi's core/agent-session.js), so by then every extension
+	 * has connected. Same command dispatch as `/pi-bot <name>` — see
+	 * `renameTelecomCallsign`.
+	 */
+	pi.on("resources_discover", (_event, ctx) => {
+		const callsign = pendingCallsign;
+		pendingCallsign = undefined;
+		if (callsign) renameTelecomCallsign(pi, ctx, callsign);
 	});
 
 	// Release the claim when the session goes away (extension instances rebind per session).
 	pi.on("session_shutdown", (event, ctx) => {
-		if (!adopted) return;
-		releaseBot(pi, ctx, typeof event?.reason === "string" ? event.reason : undefined);
+		if (adopted) releaseBot(pi, ctx, typeof event?.reason === "string" ? event.reason : undefined);
+		// No session renders this process's segment any more: drop it so a stale
+		// identity can never outlive the session it described.
+		statusSink.setStatus(BOT_STATUS_KEY, undefined);
 	});
 
 	/* ─── /pi-bot ─────────────────────────────────────────────────────────────── */

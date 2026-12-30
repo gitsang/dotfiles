@@ -1,6 +1,7 @@
 /**
- * pi-bot/bots.test.ts — unit tests for frontmatter parsing, claim logic,
- * bot listing/finding and the tmux helpers.
+ * pi-bot/bots.test.ts — unit tests for frontmatter parsing, claim logic, bot
+ * listing/finding, which bot a session belongs to, the statusline segment and
+ * the tmux helpers.
  *
  * Run with: node --experimental-vm-modules --test bots.test.ts
  * (node ≥ 23.6 strips TS types natively; --experimental-vm-modules keeps the
@@ -11,24 +12,42 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import test from "node:test";
 import {
 	BOTS_ROOT,
 	botForCwd,
 	botMatches,
+	botNameFromClaim,
+	botNameFromCwd,
+	botNameFromEnv,
+	botNameFromSessionName,
+	callsignForBotDir,
+	defaultBotsRoot,
 	findBot,
 	findBotsByKeyword,
 	listBots,
 	loadBot,
 	parseFrontmatter,
+	planCallsignNudge,
+	resolveBotName,
 	telecomCallsign,
 	type BotEntry,
 } from "./bots.ts";
+import {
+	BOT_STATUS_COLOR,
+	BOT_STATUS_GLYPH,
+	BOT_STATUS_KEY,
+	BOT_STATUS_PRIORITY,
+	publishBotStatus,
+	registerBotStatus,
+	type BotStatusSink,
+} from "./status.ts";
+import { fileURLToPath } from "node:url";
 import { botArgumentCompletions } from "./completions.ts";
 import { botLines } from "./listing.ts";
 import { acquireClaim, inspectClaim, pidAlive, readState, releaseClaim, statePath, writeState } from "./claim.ts";
-import { TMUX_SESSION, hasWindow, launchArgs, launchBot, stopBot, tmuxTarget } from "./tmux.ts";
+import { TMUX_SESSION, hasWindow, launchArgs, launchBot, listPanesArgs, parsePanes, pollWindowLiveness, runningInPanes, stopBot, tmuxTarget } from "./tmux.ts";
 
 /** A fresh temp bots root: <tmp>/bots/<name>/BOT.md */
 function makeRoot(t: test.TestContext, bots: Record<string, string>): string {
@@ -184,6 +203,80 @@ test("telecomCallsign: bare and upper-case bot names become lowercase callsigns;
 	assert.equal(telecomCallsign(""), undefined);
 });
 
+/* ─── the callsign a bot's own directory hands a session ─────────────────────── */
+
+// `pi` started by hand in ~/.pi/bots/<name> is that bot: its OWN dir names it, a
+// dir nested in it, the bots root itself and unrelated paths do not.
+test("callsignForBotDir: a bot's own dir → the bot; nested / root / elsewhere → undefined", (t) => {
+	const root = makeRoot(t, { admin: "---\ndescription: d\n---\nbody" });
+	assert.equal(callsignForBotDir(join(root, "admin"), root), "admin");
+	assert.equal(callsignForBotDir(`${join(root, "admin")}/`, root), "admin"); // trailing slash
+	assert.equal(callsignForBotDir(join(root, "admin", "sub"), root), undefined); // nested: not the bot's own dir
+	assert.equal(callsignForBotDir(root, root), undefined);
+	assert.equal(callsignForBotDir("/tmp", root), undefined);
+	assert.equal(callsignForBotDir("", root), undefined);
+	// against the real bots root
+	assert.equal(callsignForBotDir(join(BOTS_ROOT, "admin")), "admin");
+	assert.equal(callsignForBotDir(join(BOTS_ROOT, "admin", "deep")), undefined);
+	assert.equal(callsignForBotDir(BOTS_ROOT), undefined);
+	assert.equal(callsignForBotDir("/tmp"), undefined);
+});
+
+// The directory name must BE a callsign as pi-telecom spells it (CALLSIGN_PATTERN,
+// lowercase): `Admin` is not `admin`, and a space is no name at all.
+test("callsignForBotDir: only names pi-telecom spells as callsigns (lowercase, ≤32, no spaces/dots)", (t) => {
+	const root = makeRoot(t, {});
+	assert.equal(callsignForBotDir(join(root, "Admin"), root), undefined);
+	assert.equal(callsignForBotDir(join(root, "a b"), root), undefined);
+	assert.equal(callsignForBotDir(join(root, ".hidden"), root), undefined);
+	assert.equal(callsignForBotDir(join(root, "code-review"), root), "code-review");
+	assert.equal(callsignForBotDir(join(root, "9lives"), root), "9lives");
+	assert.equal(callsignForBotDir(join(root, "a".repeat(32)), root), "a".repeat(32));
+	assert.equal(callsignForBotDir(join(root, "a".repeat(33)), root), undefined);
+});
+
+test("planCallsignNudge: a session in a bot's own dir renames to the bot, unless it already is", (t) => {
+	const root = makeRoot(t, { admin: "---\ndescription: d\n---\nbody" });
+	const cwd = join(root, "admin");
+	assert.deepEqual(planCallsignNudge({ cwd, root }), { action: "set", callsign: "admin" });
+	// a resumed session holding another (auto) word still takes the bot's name
+	assert.deepEqual(planCallsignNudge({ cwd, root, remembered: { callsign: "alpha", chosen: false } }), {
+		action: "set",
+		callsign: "admin",
+	});
+	// already the bot's name: nothing to do
+	assert.deepEqual(planCallsignNudge({ cwd, root, remembered: { callsign: "admin", chosen: false } }), {
+		action: "skip",
+		why: "already",
+	});
+});
+
+// PI_TELECOM_CALLSIGN (the tmux launcher) and a word the human chose stay; a
+// subagent child is named after its parent by pi-telecom, and only the bot's own
+// dir counts. A word a live peer holds is pi-telecom's own answer to
+// `/telecom name` ("… is taken in this project") — never decided — or tested — here.
+test("planCallsignNudge: never over env, a chosen word, a child, or outside the bot's own dir", (t) => {
+	const root = makeRoot(t, { admin: "---\ndescription: d\n---\nbody" });
+	const cwd = join(root, "admin");
+	// PI_TELECOM_CALLSIGN wins, whatever it says; a blank one is no word at all
+	assert.deepEqual(planCallsignNudge({ cwd, root, env: "admin" }), { action: "skip", why: "env" });
+	assert.deepEqual(planCallsignNudge({ cwd, root, env: "zulu" }), { action: "skip", why: "env" });
+	assert.deepEqual(planCallsignNudge({ cwd, root, env: "  " }), { action: "set", callsign: "admin" });
+	// a word its human gave the session (`/telecom name`) is kept
+	assert.deepEqual(planCallsignNudge({ cwd, root, remembered: { callsign: "zulu", chosen: true } }), {
+		action: "skip",
+		why: "chosen",
+	});
+	// a subagent child is its parent's, not a bot
+	assert.deepEqual(planCallsignNudge({ cwd, root, child: true }), { action: "skip", why: "child" });
+	// only the bot's own directory names a bot
+	assert.deepEqual(planCallsignNudge({ cwd: join(root, "admin", "sub"), root }), { action: "skip", why: "no-bot-dir" });
+	assert.deepEqual(planCallsignNudge({ cwd: root, root }), { action: "skip", why: "no-bot-dir" });
+	assert.deepEqual(planCallsignNudge({ cwd: "/tmp", root }), { action: "skip", why: "no-bot-dir" });
+	assert.deepEqual(planCallsignNudge({ cwd: undefined, root }), { action: "skip", why: "no-bot-dir" });
+	assert.deepEqual(planCallsignNudge({ cwd: join(root, "Admin"), root }), { action: "skip", why: "no-bot-dir" });
+});
+
 /* ─── claim logic ───────────────────────────────────────────────────────────── */
 
 test("claim: acquire on free bot, refresh by same session, live-other refused, stale takeover", (t) => {
@@ -257,29 +350,126 @@ test("tmux: shared session pi-bot + per-bot window target, name validation and a
 	assert.equal(hasWindow("bad name; rm -rf"), false); // invalid names are refused, never passed to tmux
 });
 
-// The window command runs `PI_TELECOM_CALLSIGN=<bot> pi --name pi-bot:<bot>`:
-// the pi session name carries the `pi-bot:` prefix (as before) and telecom gets
-// the bare bot name as a fixed callsign.
-// tmux joins the argv with spaces for the window's shell, so the env assignment
-// rides as a prefix element — safe because the callsign is pattern-checked.
-test("launchArgs: env-assignment prefix + pi-bot:<bot> --name, per session state; invalid callsigns skip the env", () => {
+// `hasWindow` reads a `tmux list-panes -s` dump of the WHOLE shared session:
+// without `-s`, `list-panes -t <session>` lists only the current window's panes,
+// so every bot in a non-active window looked dead and `launchBot` spawned a
+// second window for a bot that was already running.
+test("listPanesArgs: `-s` (every window of the session) + window-name/pane_dead format", () => {
+	const args = listPanesArgs();
+	assert.deepEqual(args, ["list-panes", "-s", "-t", "pi-bot", "-F", "#{window_name}\t#{pane_dead}"]);
+	assert.ok(args.includes("-s"), "-s is what makes all windows visible");
+	assert.equal(args.includes("-t"), true);
+	assert.equal(args[args.indexOf("-t") + 1], TMUX_SESSION);
+});
+
+// The dump has one `<window name>\t<pane dead>` row per pane, across all windows
+// and all panes of a window (pi-panel adds a sidebar pane); a window counts as
+// running when AT LEAST ONE of its panes is alive.
+test("runningInPanes / parsePanes: any window, any live pane; dead-only windows are not running", () => {
+	// two bots, the active window is the LAST one (the regression: alpha used to look dead)
+	const dump = ["alpha\t0", "beta\t0"].join("\n");
+	assert.deepEqual(parsePanes(dump), [
+		{ window: "alpha", dead: false },
+		{ window: "beta", dead: false },
+	]);
+	assert.equal(runningInPanes(dump, "alpha"), true); // the first window is not the active one
+	assert.equal(runningInPanes(dump, "beta"), true);
+	assert.equal(runningInPanes(dump, "gamma"), false); // no such window
+
+	// a window with a dead pane only (remain-on-exit) is not a running bot
+	assert.equal(runningInPanes("alpha\t1\nbeta\t0", "alpha"), false);
+	// pi + pi-panel sidebar: one pane died, the other still runs → running
+	assert.equal(runningInPanes("alpha\t1\nalpha\t0\nbeta\t0", "alpha"), true);
+	assert.equal(runningInPanes("alpha\t1\nalpha\t1\nbeta\t0", "alpha"), false);
+	// window names are matched exactly, never by prefix/substring
+	assert.equal(runningInPanes("alpha2\t0\nbeta\t0", "alpha"), false);
+
+	// empty / malformed dumps are not running (no tmux session, odd output, CRLF)
+	assert.deepEqual(parsePanes(""), []);
+	assert.equal(runningInPanes("", "alpha"), false);
+	assert.equal(runningInPanes("alpha\n", "alpha"), false); // no tab → skipped
+	assert.equal(runningInPanes("alpha\t0\r\n", "alpha"), true);
+});
+
+// The window command runs `<pi> --name pi-bot:<bot>` with PI_TELECOM_CALLSIGN=<bot>
+// in its env: tmux execs the command argv directly (no shell), so the env rides
+// through tmux's own `-e NAME=value` option, BEFORE the command argv. A
+// `VAR=value` argv element would make tmux look for a program of that name.
+test("launchArgs: `-e PI_TELECOM_CALLSIGN=<bot>` before the command argv + pi-bot:<bot> --name; invalid callsigns skip `-e`", () => {
 	const dir = "/bots/admin";
 	const envOf = (args: string[]) => args.filter((a) => a.startsWith("PI_TELECOM_CALLSIGN="));
+	const piBin = "/bin/pi";
 
-	const fresh = launchArgs("admin", dir, "/bin/pi", false);
-	assert.deepEqual(fresh, ["new-session", "-d", "-s", "pi-bot", "-n", "admin", "-c", dir, "PI_TELECOM_CALLSIGN=admin", "/bin/pi", "--name", "pi-bot:admin"]);
-	const withSession = launchArgs("admin", dir, "/bin/pi", true);
-	assert.deepEqual(withSession, ["new-window", "-t", "pi-bot", "-n", "admin", "-c", dir, "PI_TELECOM_CALLSIGN=admin", "/bin/pi", "--name", "pi-bot:admin"]);
-	// env value stays within telecom-safe characters (no shell metacharacters)
-	assert.match(envOf(fresh)[0], /^PI_TELECOM_CALLSIGN=[a-z0-9][a-z0-9_-]{0,31}$/);
-	assert.match(envOf(withSession)[0], /^PI_TELECOM_CALLSIGN=[a-z0-9][a-z0-9_-]{0,31}$/);
+	const fresh = launchArgs("admin", dir, piBin, false);
+	assert.deepEqual(fresh, [
+		"new-session", "-d", "-s", "pi-bot", "-n", "admin", "-c", dir,
+		"-e", "PI_TELECOM_CALLSIGN=admin", piBin, "--name", "pi-bot:admin",
+	]);
+	// `-t pi-bot:` (trailing colon): a bot named `pi-bot` would otherwise be read
+	// as a window target in its own session ("index 0 in use").
+	const withSession = launchArgs("admin", dir, piBin, true);
+	assert.deepEqual(withSession, [
+		"new-window", "-t", "pi-bot:", "-n", "admin", "-c", dir,
+		"-e", "PI_TELECOM_CALLSIGN=admin", piBin, "--name", "pi-bot:admin",
+	]);
+	// the env goes through `-e` (never as a bare argv element) and is the last thing before the command
+	for (const args of [fresh, withSession]) {
+		assert.ok(args.indexOf("-e") < args.indexOf(piBin), "-e must precede the command argv");
+		assert.equal(args[args.indexOf("-e") + 1], `PI_TELECOM_CALLSIGN=admin`);
+		// env value stays within telecom-safe characters (no shell metacharacters)
+		assert.match(envOf(args)[0], /^PI_TELECOM_CALLSIGN=[a-z0-9][a-z0-9_-]{0,31}$/);
+		// the env assignment is never an argv element of its own
+		assert.equal(args.filter((a) => a.includes("=")).length, 1);
+	}
 
-	// a name that can not be a callsign (33 chars) still launches, without the env
+	// a name that can not be a callsign (33 chars) still launches, without `-e`
 	const long = "a".repeat(33);
-	const noCallsign = launchArgs(long, "/bots/x", "/bin/pi", false);
-	assert.deepEqual(noCallsign.slice(0, 8), ["new-session", "-d", "-s", "pi-bot", "-n", long, "-c", "/bots/x"]);
-	assert.deepEqual(noCallsign.slice(8), ["/bin/pi", "--name", `pi-bot:${long}`]);
+	const noCallsign = launchArgs(long, "/bots/x", piBin, false);
+	assert.deepEqual(noCallsign, ["new-session", "-d", "-s", "pi-bot", "-n", long, "-c", "/bots/x", piBin, "--name", `pi-bot:${long}`]);
 	assert.deepEqual(envOf(noCallsign), []);
+	assert.equal(noCallsign.includes("-e"), false);
+	assert.equal(launchArgs(long, "/bots/x", piBin, true).includes("-e"), false);
+});
+
+// `launchBot` does not trust tmux's exit 0: it watches the new window and reports
+// a window that exited immediately as a failure. The watch is a plain poll loop.
+test("pollWindowLiveness: true only when the window survives the whole window; false at once when it is gone", () => {
+	// survives every check
+	let checks = 0;
+	assert.equal(
+		pollWindowLiveness(() => {
+			checks++;
+			return true;
+		}, 60, 20),
+		true,
+	);
+	assert.ok(checks >= 2, `expected repeated checks, got ${checks}`);
+
+	// the window is gone on the 2nd check: fails right away (and says so)
+	let alive = 1; // first check alive, then gone
+	let probes = 0;
+	assert.equal(
+		pollWindowLiveness(() => {
+			probes++;
+			return alive-- > 0;
+		}, 5_000, 10),
+		false,
+	);
+	assert.equal(probes, 2); // no waiting out the 5s timeout
+
+	// already gone on the first check
+	assert.equal(pollWindowLiveness(() => false, 5_000, 10), false);
+
+	// a zero timeout still checks once
+	let once = 0;
+	assert.equal(
+		pollWindowLiveness(() => {
+			once++;
+			return true;
+		}, 0, 10),
+		true,
+	);
+	assert.equal(once, 1);
 });
 
 test("tmux: launchBot refuses invalid names and missing bot dirs without spawning", () => {
@@ -364,4 +554,317 @@ test("botArgumentCompletions: skips unreadable bots, filters by value prefix, nu
 	assert.equal(botArgumentCompletions("zz", entries), null);
 	// `pi-bot:<name>` (tolerated by the handler) is not offered as a completion
 	assert.equal(botArgumentCompletions("pi-bot:", entries), null);
+});
+
+/* ─── which bot does this session belong to ─────────────────────────────────── */
+
+// A throwaway bots root: <root>/<name>/BOT.md (+ optional state.json claim).
+interface IdentityFixture {
+	root: string;
+	repo: string;
+	addBot(name: string, claimSessionId?: string): string;
+}
+
+function identityFixture(t: { after(fn: () => void): void }): IdentityFixture {
+	const base = mkdtempSync(join(tmpdir(), "pi-bot-identity-"));
+	const root = join(base, "bots");
+	const repo = join(base, "work");
+	mkdirSync(root, { recursive: true });
+	mkdirSync(repo, { recursive: true });
+	t.after(() => rmSync(base, { recursive: true, force: true }));
+	return {
+		root,
+		repo,
+		addBot(name, claimSessionId) {
+			const dir = join(root, name);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "BOT.md"), `---\nname: ${name}\n---\n\nbot ${name}\n`, "utf8");
+			if (claimSessionId !== undefined) {
+				writeFileSync(
+					join(dir, "state.json"),
+					JSON.stringify({ claim: { sessionId: claimSessionId, tmuxSession: `pi-bot:${name}` } }),
+					"utf8",
+				);
+			}
+			return dir;
+		},
+	};
+}
+
+test("defaultBotsRoot follows HOME", (t) => {
+	const saved = process.env.HOME;
+	t.after(() => {
+		if (saved === undefined) delete process.env.HOME;
+		else process.env.HOME = saved;
+	});
+	process.env.HOME = "/tmp/some-home";
+	assert.equal(defaultBotsRoot(), "/tmp/some-home/.pi/bots");
+});
+
+test("defaultBotsRoot never falls back to a cwd-relative .pi/bots", (t) => {
+	const savedHome = process.env.HOME;
+	const savedUserProfile = process.env.USERPROFILE;
+	const savedCwd = process.cwd();
+	t.after(() => {
+		process.chdir(savedCwd);
+		if (savedHome === undefined) delete process.env.HOME;
+		else process.env.HOME = savedHome;
+		if (savedUserProfile === undefined) delete process.env.USERPROFILE;
+		else process.env.USERPROFILE = savedUserProfile;
+	});
+	const f = identityFixture(t);
+	// A decoy bots tree in the process cwd: `<cwd>/.pi/bots/decoy`.
+	const decoyDir = join(f.repo, ".pi", "bots", "decoy");
+	mkdirSync(decoyDir, { recursive: true });
+	writeFileSync(join(decoyDir, "BOT.md"), "---\nname: decoy\n---\n", "utf8");
+	process.chdir(f.repo);
+	process.env.HOME = "";
+	process.env.USERPROFILE = "";
+
+	const root = defaultBotsRoot();
+	assert.ok(isAbsolute(root), `root must be absolute, got ${root}`);
+	// Some runtimes resolve a real home for an empty HOME (bun does), so the root
+	// may exist — but it is never the cwd-relative `.pi/bots` decoy.
+	assert.notEqual(root, join(".pi", "bots"));
+	// the decoy must never be probed through the default root
+	assert.equal(botNameFromEnv({ PI_TELECOM_CALLSIGN: "decoy" }, root), undefined);
+	assert.equal(
+		resolveBotName({
+			env: { PI_TELECOM_CALLSIGN: "decoy" },
+			sessionId: "sess-decoy",
+			cwd: decoyDir,
+			sessionName: "pi-bot:decoy",
+		}),
+		undefined,
+	);
+});
+
+test("env callsign names the bot only when it is a declared bot", (t) => {
+	const f = identityFixture(t);
+	f.addBot("admin");
+	f.addBot("Pi-Extension");
+	assert.equal(botNameFromEnv({ PI_TELECOM_CALLSIGN: "admin" }, f.root), "admin");
+	// telecom lowercases callsigns; the bot dir may keep its case
+	assert.equal(botNameFromEnv({ PI_TELECOM_CALLSIGN: "pi-extension" }, f.root), "Pi-Extension");
+	// an auto-picked NATO callsign or a leaked env names no bot
+	assert.equal(botNameFromEnv({ PI_TELECOM_CALLSIGN: "charlie" }, f.root), undefined);
+	assert.equal(botNameFromEnv({ PI_TELECOM_CALLSIGN: "" }, f.root), undefined);
+	assert.equal(botNameFromEnv({}, f.root), undefined);
+	assert.equal(botNameFromEnv(undefined, f.root), undefined);
+});
+
+test("state.json claim names the bot of this session id only", (t) => {
+	const f = identityFixture(t);
+	f.addBot("admin", "sess-admin");
+	f.addBot("pi-extension", "sess-ext");
+	f.addBot("idle-bot");
+	assert.equal(botNameFromClaim("sess-ext", f.root), "pi-extension");
+	assert.equal(botNameFromClaim("sess-admin", f.root), "admin");
+	assert.equal(botNameFromClaim("someone-else", f.root), undefined);
+	assert.equal(botNameFromClaim("", f.root), undefined);
+	assert.equal(botNameFromClaim(undefined, f.root), undefined);
+	// missing root, broken state.json
+	assert.equal(botNameFromClaim("sess-ext", join(f.root, "nope")), undefined);
+	mkdirSync(join(f.root, "broken"), { recursive: true });
+	writeFileSync(join(f.root, "broken", "BOT.md"), "x", "utf8");
+	writeFileSync(join(f.root, "broken", "state.json"), "{not json", "utf8");
+	assert.equal(botNameFromClaim("sess-ext", f.root), "pi-extension");
+});
+
+test("a state.json claim only names a bot whose BOT.md is still there", (t) => {
+	const f = identityFixture(t);
+	f.addBot("admin", "sess-admin");
+	// half-removed bot dir: only the stale claim is left behind
+	const gone = join(f.root, "gone");
+	mkdirSync(gone, { recursive: true });
+	writeFileSync(
+		join(gone, "state.json"),
+		JSON.stringify({ claim: { sessionId: "sess-gone", tmuxSession: "pi-bot:gone" } }),
+		"utf8",
+	);
+	assert.equal(botNameFromClaim("sess-gone", f.root), undefined);
+	assert.equal(botNameFromClaim("sess-admin", f.root), "admin");
+	assert.equal(
+		resolveBotName({ env: {}, sessionId: "sess-gone", cwd: f.repo, sessionName: "sess", root: f.root }),
+		undefined,
+	);
+});
+
+test("cwd inside ~/.pi/bots/<name> names that bot, a repo names none", (t) => {
+	const f = identityFixture(t);
+	const adminDir = f.addBot("admin");
+	assert.equal(botNameFromCwd(adminDir, f.root), "admin");
+	assert.equal(botNameFromCwd(join(adminDir, "sessions", "x"), f.root), "admin");
+	// the bots root itself, an undeclared dir, and a plain repo
+	assert.equal(botNameFromCwd(f.root, f.root), undefined);
+	assert.equal(botNameFromCwd(f.repo, f.root), undefined);
+	mkdirSync(join(f.root, "not-a-bot"), { recursive: true });
+	assert.equal(botNameFromCwd(join(f.root, "not-a-bot"), f.root), undefined);
+	assert.equal(botNameFromCwd("", f.root), undefined);
+	assert.equal(botNameFromCwd(undefined, f.root), undefined);
+	// a path that merely shares the root prefix is not inside it
+	assert.equal(botNameFromCwd(`${f.root}-other/admin`, f.root), undefined);
+});
+
+test("session name pi-bot:<name> is a fallback for declared bots only", (t) => {
+	const f = identityFixture(t);
+	f.addBot("admin");
+	assert.equal(botNameFromSessionName("pi-bot:admin", f.root), "admin");
+	assert.equal(botNameFromSessionName("pi-bot:ghost", f.root), undefined);
+	assert.equal(botNameFromSessionName("an auto title", f.root), undefined);
+	assert.equal(botNameFromSessionName("", f.root), undefined);
+	assert.equal(botNameFromSessionName(null, f.root), undefined);
+});
+
+test("resolveBotName prefers env > claim > cwd > session name", (t) => {
+	const f = identityFixture(t);
+	const adminDir = f.addBot("admin", "sess-1");
+	const extDir = f.addBot("pi-extension", "sess-2");
+	f.addBot("third");
+	const cwd = extDir;
+
+	assert.equal(
+		resolveBotName({ env: { PI_TELECOM_CALLSIGN: "third" }, sessionId: "sess-1", cwd, sessionName: "pi-bot:admin", root: f.root }),
+		"third",
+	);
+	assert.equal(
+		resolveBotName({ env: {}, sessionId: "sess-1", cwd, sessionName: "pi-bot:third", root: f.root }),
+		"admin",
+	);
+	assert.equal(
+		resolveBotName({ env: {}, sessionId: "unknown", cwd, sessionName: "pi-bot:admin", root: f.root }),
+		"pi-extension",
+	);
+	assert.equal(
+		resolveBotName({ env: {}, sessionId: "unknown", cwd: f.repo, sessionName: "pi-bot:admin", root: f.root }),
+		"admin",
+	);
+	// non-bot session: a plain repo with no env, no claim, no bot cwd, plain name
+	assert.equal(
+		resolveBotName({ env: {}, sessionId: "unknown", cwd: f.repo, sessionName: "fix pi-status", root: f.root }),
+		undefined,
+	);
+	assert.ok(adminDir !== f.repo);
+});
+
+test("resolveBotName defaults to ~/.pi/bots and process.env", (t) => {
+	const f = identityFixture(t);
+	const savedHome = process.env.HOME;
+	const savedCallsign = process.env.PI_TELECOM_CALLSIGN;
+	t.after(() => {
+		if (savedHome === undefined) delete process.env.HOME;
+		else process.env.HOME = savedHome;
+		if (savedCallsign === undefined) delete process.env.PI_TELECOM_CALLSIGN;
+		else process.env.PI_TELECOM_CALLSIGN = savedCallsign;
+	});
+	process.env.HOME = join(f.root, "..", "home");
+	mkdirSync(join(process.env.HOME, ".pi", "bots", "admin"), { recursive: true });
+	writeFileSync(join(process.env.HOME, ".pi", "bots", "admin", "BOT.md"), "x", "utf8");
+	delete process.env.PI_TELECOM_CALLSIGN;
+	assert.equal(resolveBotName({ cwd: f.repo }), undefined);
+	assert.equal(resolveBotName({ cwd: join(process.env.HOME, ".pi", "bots", "admin") }), "admin");
+	process.env.PI_TELECOM_CALLSIGN = "admin";
+	assert.equal(resolveBotName({ cwd: f.repo }), "admin");
+});
+
+/* ─── statusline segment (published through pi-status's ext-status) ─────────── */
+
+// pi-tui's `visibleWidth` for these codepoints: every glyph involved is
+// single-width, so the cell count is the codepoint count. (The astral glyph is
+// a surrogate pair in UTF-16 — `"...".length` would over-measure it, `[...s]`
+// does not; pi-status's own render tests measure it with the real kernel.)
+const visibleWidth = (s: string): number => [...s].length;
+
+function recordingSink(): { sink: BotStatusSink; registered: Array<[string, unknown]>; statuses: Array<[string, string | undefined]> } {
+	const registered: Array<[string, unknown]> = [];
+	const statuses: Array<[string, string | undefined]> = [];
+	return {
+		registered,
+		statuses,
+		sink: {
+			registerSource: (key, source) => registered.push([key, source]),
+			setStatus: (key, text) => statuses.push([key, text]),
+		},
+	};
+}
+
+test("status: registration carries the glyph, color and priority of the segment", () => {
+	const rec = recordingSink();
+	registerBotStatus(rec.sink);
+	assert.deepEqual(rec.registered, [
+		[BOT_STATUS_KEY, { glyph: BOT_STATUS_GLYPH, color: BOT_STATUS_COLOR, priority: BOT_STATUS_PRIORITY }],
+	]);
+	assert.equal(BOT_STATUS_KEY, "ext-lead");
+	assert.equal(BOT_STATUS_COLOR, "orange");
+	// >= 90: the render kernel never drops such a segment (the title yields)
+	assert.equal(BOT_STATUS_PRIORITY, 105);
+	assert.ok(BOT_STATUS_PRIORITY >= 90);
+
+	// The glyph is nf-md-robot (U+F06A9): one codepoint, one grapheme, one
+	// terminal cell, and no emoji variation/ZWJ sequence.
+	const glyph = BOT_STATUS_GLYPH;
+	assert.equal(glyph.codePointAt(0), 0xf06a9);
+	assert.equal(glyph.length, 2, "astral codepoint is a surrogate pair");
+	assert.equal([...glyph].length, 1);
+	assert.equal(visibleWidth(glyph), 1, "one terminal cell");
+	assert.ok(!/\p{Extended_Pictographic}/u.test(glyph), "not an emoji");
+	assert.ok(!/\uFE0F|\u200D/u.test(glyph), "no variation selector or ZWJ");
+	// glyph + space + a 5-char name = 7 cells, measured cell-by-cell
+	assert.equal(visibleWidth(`${glyph} admin`), 7);
+	assert.equal(visibleWidth(`${glyph} admin`), visibleWidth(glyph) + 1 + visibleWidth("admin"));
+});
+
+test("status: the bot name is published bare (glyph stays presentation-only), non-bot clears", (t) => {
+	const f = identityFixture(t);
+	const adminDir = f.addBot("admin", "sess-admin");
+	const rec = recordingSink();
+	const probe = (extra: Partial<Parameters<typeof resolveBotName>[0]>) =>
+		publishBotStatus(rec.sink, { env: {}, sessionId: "nobody", cwd: f.repo, sessionName: "sess", root: f.root, ...extra });
+
+	// a plain repo session belongs to no bot -> nothing published (segment gone)
+	assert.equal(probe({}), undefined);
+	// identity sources, strongest first (same precedence as resolveBotName)
+	assert.equal(probe({ cwd: adminDir }), "admin");
+	assert.equal(probe({ sessionId: "sess-admin" }), "admin");
+	assert.equal(probe({ sessionName: "pi-bot:admin" }), "admin");
+	assert.equal(probe({ env: { PI_TELECOM_CALLSIGN: "admin" } }), "admin");
+	assert.equal(probe({ env: { PI_TELECOM_CALLSIGN: "charlie" } }), undefined);
+
+	// Everything went to the same key, in order, with the bare name — the glyph
+	// never travels in the text, so it cannot leak into a web card.
+	assert.deepEqual(rec.statuses, [
+		[BOT_STATUS_KEY, undefined],
+		[BOT_STATUS_KEY, "admin"],
+		[BOT_STATUS_KEY, "admin"],
+		[BOT_STATUS_KEY, "admin"],
+		[BOT_STATUS_KEY, "admin"],
+		[BOT_STATUS_KEY, undefined],
+	]);
+	for (const [, text] of rec.statuses) {
+		if (text === undefined) continue;
+		assert.ok(!text.includes(BOT_STATUS_GLYPH), text);
+		assert.equal(visibleWidth(`${BOT_STATUS_GLYPH} ${text}`), 7);
+	}
+});
+
+test("status: pi-status's shipped config carries the generic lead slot pi-bot publishes to", () => {
+	// The one cross-extension contract: pi-bot publishes under BOT_STATUS_KEY,
+	// pi-status's config.json decides where that key lands. pi-status itself must
+	// know nothing about bots — the slot names no glyph, color or priority, and
+	// pi-bot's registration is what supplies them.
+	const here = dirname(fileURLToPath(import.meta.url));
+	const shipped = JSON.parse(readFileSync(join(here, "..", "pi-status", "config.json"), "utf8"));
+	const render = shipped.render;
+	const left = render.lines[0].left as string[];
+	const at = left.findIndex((name) => render.modules[name]?.key === BOT_STATUS_KEY);
+	assert.ok(at >= 0, `line 0 left: ${JSON.stringify(left)}`);
+	assert.ok(at < left.indexOf("title"), `line 0 left: ${JSON.stringify(left)}`);
+	const module = render.modules[left[at]!];
+	assert.equal(module.source, "ext-status");
+	assert.equal(module.lead, true, "hoisted into the web card header, before the title");
+	assert.equal(module.glyph, undefined, "presentation belongs to pi-bot, not pi-status");
+	assert.equal(module.color, undefined);
+	assert.equal(module.priority, undefined);
+	// no bot wording anywhere in pi-status's configuration
+	assert.ok(!/\bbots?\b|pi-bot|callsign/i.test(JSON.stringify(shipped)), "pi-status config must not mention bots");
 });
