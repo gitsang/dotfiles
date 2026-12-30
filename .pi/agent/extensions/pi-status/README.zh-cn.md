@@ -80,7 +80,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 ### 状态 / 焦点 / 时钟访问器
 
-- `setRenderState(state)` / `getRenderState()` —— 渲染内核的模块级状态（`"idle"` | `"gen"` | `"done"`，默认 `"idle"`），内置 `state` 源读取它。非法值被忽略；真正变化时才发失效通知。pi-status 在每次 `setState` 时都把本进程状态镜像进去（激活、`agent_start`/`before_provider_request` → `gen`、`agent_settled` → `done`、focus-in 时 `done` → `idle`、`/pi-status state <s>`），并在停用时重置为 `idle`，因此 footer 与侧边栏卡片看到的 state 与存储记录一致。RPC 会话（没有 TUI footer，也不激活 store）会直接从 `session_start`/`agent_start`/`agent_settled`/`session_shutdown` 镜像相同的状态转换，供 pi-web 状态栏发布器使用；print/headless 子会话从不改动内核状态。
+- `setRenderState(state)` / `getRenderState()` —— 渲染内核的模块级状态（`"idle"` | `"gen"` | `"done"`，默认 `"idle"`），内置 `state` 源读取它。非法值被忽略；真正变化时才发失效通知。pi-status 在每次 `setState` 时都把本进程状态镜像进去（激活、`agent_start`/`before_provider_request` → `gen`、`agent_settled` → `done`、focus-in 时 `done` → `idle`、`/pi-status state <s>`），并在停用时重置为 `idle`，因此 footer 与侧边栏卡片看到的 state 与存储记录一致。**子代理忙态：** 当本会话还有子代理在运行（pi-subagents 异步 run 状态文件中 `state` 为 `queued`/`running` 且 `sessionId` 等于本会话文件）时，镜像出去的值固定为 `gen`，所以主会话在等待/空闲时 `piState` 图标仍保持转圈；最后一批子代理结束后自动回到主会话状态。发布到 store 的记录**不受影响**（仍是主会话状态）。RPC 会话（没有 TUI footer，也不激活 store）会直接从 `session_start`/`agent_start`/`agent_settled`/`session_shutdown` 镜像相同的状态转换，供 pi-web 状态栏发布器使用；print/headless 子会话从不改动内核状态。
 - `setRenderFocus(focused)` / `isRenderFocused()` —— 默认焦点解析使用的焦点状态（默认 `true`；非布尔值忽略；变化时发失效通知）。
 - `subscribeRenderInvalidation(listener)` —— 当状态、焦点、计时或任务耗时真正变化时回调；返回取消订阅函数。
 - `setRenderClock(now | undefined)` —— 测试钩子，用于注入时钟（默认 `Date.now`）。
@@ -187,7 +187,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - 不带参数或 `reload` —— 重读配置、重新激活并重新采集会话上下文；提示 `pi-status: config reloaded`。非 TUI 下警告 `pi-status: reload requires the TUI`。
 - `on` / `off` —— 在运行时激活/反激活本扩展并翻转运行时 `enabled` 开关；提示 `pi-status: enabled` / `pi-status: disabled`。非 TUI 下警告 `pi-status: command requires the TUI`。
 - `state idle|gen|done` —— 强制设置本进程发布的记录状态（`pi-status: state -> <s>`）；当前未激活时会先激活。取值非法时警告 `usage: /pi-status state idle|gen|done`。非 TUI 下警告 `pi-status: command requires the TUI`。
-- `status` —— 用一条 info 通知输出 `active`、`mode`、`process`、`session`、`state`、`cwd`、`title`、`worktree`、`subagents`、`store`、`store records`、`tmux`、`window states`（`idle=…, gen=…, done=…`）、`focused (via pi-focus)` 与 `focus event seen`。
+- `status` —— 用一条 info 通知输出 `active`、`mode`、`process`、`session`、`state`、`cwd`、`title`、`worktree`、`subagents`、`subagent busy`、`store`、`store records`、`tmux`、`window states`（`idle=…, gen=…, done=…`）、`focused (via pi-focus)` 与 `focus event seen`。
 - 其他参数一律警告 `usage: /pi-status [reload|on|off|state <s>|status]`。
 
 `on`、`state`（重新激活时）与 `reload` 都会在激活后重新采集 `cwd`、`title`、`worktree`、`usage` 与 `context`，所以这些记录字段不需要新的 `session_start` 也能保持填充。这里没有侧边栏子命令；侧边栏由 `pi-panel` 扩展的 `/pi-panel` 控制。
@@ -220,6 +220,9 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - `tmux.*` —— 上面列出的 tmux sink 键。
 - `subagents.asyncRoots` —— 扫描 `pi-subagents` 插件异步运行状态文件（`pi-subagents-*/async-subagent-runs/*/status.json`）的临时目录根，默认 `[os.tmpdir()]`（平台临时目录：Linux 为 `/tmp`，macOS 为 `/var/folders/…`，不要硬编码 `/tmp`）。**这些临时目录是机器级的**：同一用户其它 pi 会话的状态文件也在其中，因此文件源按当前会话的会话文件过滤（`status.json.sessionId` 必须等于 `ctx.sessionManager.getSessionFile()`），且**拿不到会话文件时不产出任何记录（fail-closed）**。设为 `[]` 可完全关闭文件源（fleet RPC 与 tool 事件源仍工作）；也可指定具体目录缩小扫描范围。
 - 数据源说明：插件的 fleet RPC 本身已按当前会话过滤，fleet 源不再额外做会话过滤。fleet 的 key 是不透明计数器（`fleet-N`）而非 run id，因此同一 run 可能同时出现 fleet 行与 file/tool 行，两者不合并（已接受的限制）。插件截断 fleet（>16 活跃子代理）时，源不会为窗口中缺失的 key 补发 stopped。
+- `subagents.busyOnRunning` —— 默认 `true`。本会话还有子代理在运行时，渲染内核状态保持 `gen`，于是 `piState` 模块（footer 与侧边栏卡片）显示 busy/转圈图标，即使主会话本身是 `idle` 或 `done`。数据取自侧边栏 tracker 读的同一批 `async-subagent-runs/*/status.json`，但独立判定（见「说明」中的「子代理忙态」）；`asyncRoots: []` 会连同文件源一起关闭它。设为 `false` 则 `piState` 只跟主会话状态。
+- `subagents.busyPollMs` —— 默认 `3000`：子代理忙态扫描的轮询间隔。状态文件按 mtime + size 缓存，每次轮询只解析发生变化的文件；超过 `busyStaleMs` 未更新的文件不读取直接跳过。
+- `subagents.busyStaleMs` —— 默认 `900000`（15 分钟）：状态文件超过这么久没更新时该次运行不再计入忙态，因此被遗弃的 run（runner 被杀、临时目录被清、workflow 的宿主 pid 比 run 活得久）不会把图标永久卡在 busy。
 - `render.{lines,modules,focus}` —— 渲染库读取的渲染配置（见「渲染配置」）；随扩展发布的 `config.json` 不含 `render` 键。
 
 footer 的行覆盖（只有 `lines`）放在 `~/.pi/agent/pi-statusline.json`；侧边栏放在 `~/.pi/agent/pi-panel.json`。带注释的模板见 `config.example.json`。
@@ -229,6 +232,7 @@ footer 的行覆盖（只有 `lines`）放在 `~/.pi/agent/pi-statusline.json`�
 - 只有交互式 TUI 会话会激活（`hasUI && mode === "tui"`）。进程内子代理子会话（`hasUI=false`、`mode="print"`）会被忽略：从不发布、不会删除父进程的记录，也不会把渲染状态镜像进共享内核。RPC 会话（`mode="rpc"`，没有 TUI footer）同样不向 store 发布，但会镜像其内核渲染状态（`session_start` → `idle`、`agent_start` → `gen`、`agent_settled` → `done`、`session_shutdown` → `idle`），供 pi-web 状态栏发布器渲染相同状态。
 - 发布流程：`session_start` 激活、打开存储并发布；`agent_start`/`before_provider_request` 把记录状态置为 `gen`；`agent_settled` 置为 `done`；收到 `pi-focus` 的任意强聚焦证据（focus-in，见 pi-focus）时把 `done` 变回 `idle`。`message_end` 会重新计算 `usage`/`context` 并安排一次 200 ms 去抖的发布，子代理跟踪变化同理。`session_shutdown` 删除记录并停止 tmux sink。
 - 当窗口中最后一条记录消失时，tmux sink 会回到未改写状态，此时 `@pi_t` 被取消。
+- **子代理忙态**（`subagent-busy.ts`）：本会话还有 running 子代理时，`piState` 图标显示 busy。数据源是 pi-subagents 的 `AsyncStatus` 文件（`<tmp>/pi-subagents-<scope>/async-subagent-runs/<runId>/status.json`）—— 与侧边栏 tracker 读的是同一批文件，但忙态在这里独立判定而不走 tracker 的记录，因为 tracker 会把运行状态映射成展示词汇（未登记的状态如 `partial` 会回落成 `running`），而图标只能统计真实在跑的任务。计数条件：`state` 为 `queued` 或 `running`（complete/failed/partial/paused/stopped/rejected 一律不算）、`sessionId` 等于本会话文件（fail-closed：拿不到会话文件则一律不算；其它会话的 run 忽略）、`lastUpdate`（无则 `lastActivityAt`，再则 `startedAt`）在 `busyStaleMs` 之内、状态文件本身的 mtime 也在 `busyStaleMs` 之内、且记录了的 `pid` 仍然存活（`process.kill(pid, 0)`）。根目录缺失、run 目录缺失、状态文件损坏或半写都视为「没有在跑」。扫描按 `busyPollMs` 轮询（不在渲染路径上读盘）；忙态翻转时通过 `setRenderState` 触发 `subscribeRenderInvalidation`，footer/卡片随之重绘，最后一个子代理结束后立刻回到主会话状态。没有子代理也没有数据源时，行为与之前完全一致。
 - 焦点只来自独立的 `pi-focus` 扩展，通过 `pi-focus:change` 事件（`{ focused }`）传递，由 pi-status 转成 `setRenderFocus()`。
 - 在 tmux 中如依赖焦点状态，请设置 `set -g focus-events on`。
 - 改完配置后执行 `/pi-status reload`，改完代码后执行 `/reload`。

@@ -573,7 +573,12 @@ test("DEFAULTS and resolveConfig expose data, tmux-sink and subagents config", {
 	assert.equal(typeof resolved.store.directory, "string");
 	assert.ok(resolved.store.directory.length > 0);
 	assert.equal(resolved.enabled, true);
-	assert.deepEqual(resolved.subagents, { asyncRoots: mod.DEFAULTS.subagents.asyncRoots });
+	assert.deepEqual(resolved.subagents, {
+		asyncRoots: mod.DEFAULTS.subagents.asyncRoots,
+		busyOnRunning: true,
+		busyPollMs: 3000,
+		busyStaleMs: 900000,
+	});
 	assert.ok(Array.isArray(resolved.subagents.asyncRoots));
 	assert.ok(resolved.subagents.asyncRoots.length > 0);
 });
@@ -616,6 +621,26 @@ test("resolveConfig validates subagents.asyncRoots: empty array disables, junk f
 		resolveConfig({ subagents: { asyncRoots: "nope" } as never }).subagents.asyncRoots,
 		[tmpdir()],
 	);
+});
+
+test("resolveConfig validates the subagent busy keys: defaults on, junk falls back", { skip: noHooks }, () => {
+	const { resolveConfig } = getModule();
+	const defaults = resolveConfig({ subagents: { asyncRoots: [] } }).subagents;
+	assert.equal(defaults.busyOnRunning, true);
+	assert.equal(defaults.busyPollMs, 3000);
+	assert.equal(defaults.busyStaleMs, 900000);
+
+	const off = resolveConfig({ subagents: { busyOnRunning: false, busyPollMs: 50, busyStaleMs: 1000 } }).subagents;
+	assert.equal(off.busyOnRunning, false);
+	assert.equal(off.busyPollMs, 50);
+	assert.equal(off.busyStaleMs, 1000);
+
+	const junk = resolveConfig({
+		subagents: { busyOnRunning: "yes", busyPollMs: -1, busyStaleMs: "soon" } as never,
+	}).subagents;
+	assert.equal(junk.busyOnRunning, true, "non-boolean falls back to the default");
+	assert.equal(junk.busyPollMs, 3000);
+	assert.equal(junk.busyStaleMs, 900000);
 });
 
 test("normalizeConfigLayer maps legacy flat fields to the tmux block", { skip: noHooks }, () => {
@@ -2072,4 +2097,142 @@ test("async file source wiring: asyncRoots config scans runs filtered by session
 	assert.equal(agents[0].status, "running");
 	assert.equal(agents[0].type, "worker");
 	assert.equal(agents[0].description, "own run");
+});
+
+test("a running subagent of this session keeps the piState busy while the main session is idle", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const render = await import("./render.ts");
+	render.setRenderState("idle");
+	const runsRoot = join(harness.root, "tmp-scope");
+	const runDir = join(runsRoot, "pi-subagents-shared", "async-subagent-runs", "mine");
+	mkdirSync(runDir, { recursive: true });
+	const sessionFile = join(harness.root, "mine.jsonl");
+	const statusPath = join(runDir, "status.json");
+	const writeStatus = (state: string): void => {
+		const now = Date.now();
+		writeFileSync(
+			statusPath,
+			JSON.stringify({
+				runId: "mine",
+				sessionId: sessionFile,
+				mode: "single",
+				state,
+				startedAt: now - 50,
+				lastUpdate: now,
+				lastActivityAt: now,
+				...(state === "complete" ? { endedAt: now } : {}),
+			}),
+		);
+	};
+	writeStatus("running");
+	writeEnvConfig(harness.agentDir, {
+		store: { directory: harness.storeDir },
+		subagents: { asyncRoots: [runsRoot], busyPollMs: 25 },
+	});
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-busy", sessionFile });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	// The store record keeps the main session state; only the render kernel
+	// (piState / footer / card) goes busy.
+	assert.equal(readRecord(harness.storeDir)?.state, "idle");
+	assert.equal(render.getRenderState(), "gen", "running subagent → piState busy");
+
+	// A settled turn is done, but the busy icon stays until the child ends.
+	pi.emitLifecycle("agent_start", {}, ctx);
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.state, "done");
+	assert.equal(render.getRenderState(), "gen", "subagent still running → still busy");
+
+	// The run ends: the icon falls back to the main session state.
+	writeStatus("complete");
+	await delay(200);
+	assert.equal(render.getRenderState(), "done", "all subagents done → back to the main state");
+
+	// Focus attention clears done → idle as before.
+	pi.events.emit("pi-focus:change", { focused: true });
+	assert.equal(render.getRenderState(), "idle");
+
+	// A new run while the main session is idle makes it busy again; shutdown resets.
+	writeStatus("running");
+	await delay(200);
+	assert.equal(render.getRenderState(), "gen");
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+	assert.equal(render.getRenderState(), "idle");
+	render.setRenderState("idle");
+});
+
+test("another session's running subagent never makes piState busy", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const render = await import("./render.ts");
+	render.setRenderState("idle");
+	const runsRoot = join(harness.root, "tmp-scope");
+	const runDir = join(runsRoot, "pi-subagents-shared", "async-subagent-runs", "theirs");
+	mkdirSync(runDir, { recursive: true });
+	const now = Date.now();
+	writeFileSync(
+		join(runDir, "status.json"),
+		JSON.stringify({
+			runId: "theirs",
+			sessionId: join(harness.root, "other.jsonl"),
+			mode: "single",
+			state: "running",
+			startedAt: now - 50,
+			lastUpdate: now,
+		}),
+	);
+	writeEnvConfig(harness.agentDir, {
+		store: { directory: harness.storeDir },
+		subagents: { asyncRoots: [runsRoot], busyPollMs: 25 },
+	});
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-other-busy",
+		sessionFile: join(harness.root, "mine.jsonl"),
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.equal(render.getRenderState(), "idle");
+	await delay(200);
+	assert.equal(render.getRenderState(), "idle", "other sessions' subagents are ignored");
+	render.setRenderState("idle");
+});
+
+test("busyOnRunning:false keeps piState on the main session state", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const render = await import("./render.ts");
+	render.setRenderState("idle");
+	const runsRoot = join(harness.root, "tmp-scope");
+	const runDir = join(runsRoot, "pi-subagents-shared", "async-subagent-runs", "mine");
+	mkdirSync(runDir, { recursive: true });
+	const sessionFile = join(harness.root, "mine.jsonl");
+	const now = Date.now();
+	writeFileSync(
+		join(runDir, "status.json"),
+		JSON.stringify({
+			runId: "mine",
+			sessionId: sessionFile,
+			mode: "single",
+			state: "running",
+			startedAt: now - 50,
+			lastUpdate: now,
+		}),
+	);
+	writeEnvConfig(harness.agentDir, {
+		store: { directory: harness.storeDir },
+		subagents: { asyncRoots: [runsRoot], busyPollMs: 25, busyOnRunning: false },
+	});
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-busy-off", sessionFile });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.equal(render.getRenderState(), "idle");
+	await delay(150);
+	assert.equal(render.getRenderState(), "idle", "the busy source is switched off");
+	render.setRenderState("idle");
 });

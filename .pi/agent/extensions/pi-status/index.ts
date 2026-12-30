@@ -59,6 +59,7 @@ import {
 	setRenderFocus,
 	setRenderState,
 } from "./render.ts";
+import { SubagentBusyMonitor, DEFAULT_BUSY_POLL_MS, DEFAULT_BUSY_STALE_MS } from "./subagent-busy.ts";
 import { SubagentTracker } from "./subagents.ts";
 import { TmuxStatusSink, type TmuxSinkConfig } from "./tmux.ts";
 import { detectWorktree } from "./worktree.ts";
@@ -89,6 +90,12 @@ export interface LegacyTmuxGlyphConfig {
 interface RawSubagentsConfig {
 	/** temp roots scanned for pi-subagents async run status files; empty disables the file source */
 	asyncRoots?: string[];
+	/** render the piState icon as busy while this session has a running subagent; default true */
+	busyOnRunning?: boolean;
+	/** poll interval ms for the subagent busy scan; default 3000 */
+	busyPollMs?: number;
+	/** a run whose status has not been updated for this long stops counting as busy; default 15 min */
+	busyStaleMs?: number;
 }
 
 export interface PiStatusConfig {
@@ -108,7 +115,12 @@ export interface ResolvedConfig {
 	enabled: boolean;
 	store: { directory: string };
 	tmux: TmuxSinkConfig;
-	subagents: { asyncRoots: string[] };
+	subagents: {
+		asyncRoots: string[];
+		busyOnRunning: boolean;
+		busyPollMs: number;
+		busyStaleMs: number;
+	};
 }
 
 export const DEFAULTS: ResolvedConfig = {
@@ -122,7 +134,12 @@ export const DEFAULTS: ResolvedConfig = {
 		activeGlyph: "\ue795",
 		inactiveGlyph: "\uf489",
 	},
-	subagents: { asyncRoots: [tmpdir()] },
+	subagents: {
+		asyncRoots: [tmpdir()],
+		busyOnRunning: true,
+		busyPollMs: DEFAULT_BUSY_POLL_MS,
+		busyStaleMs: DEFAULT_BUSY_STALE_MS,
+	},
 };
 
 export function isTuiContext(ctx: ExtensionContext): boolean {
@@ -254,6 +271,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function positiveNumberOr(value: unknown, fallback: number): number {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 export function normalizeConfigLayer(raw: PiStatusConfig): PiStatusConfig {
 	const legacy = isPlainObject(raw.tmux) ? raw.tmux : {};
 	const glyphs = isPlainObject(raw.tmuxGlyph) ? raw.tmuxGlyph : {};
@@ -289,6 +310,8 @@ export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
 	const asyncRoots = Array.isArray(rawAsyncRoots)
 		? rawAsyncRoots.filter((root): root is string => typeof root === "string" && root.length > 0)
 		: DEFAULTS.subagents.asyncRoots;
+	const busyPollMs = raw.subagents?.busyPollMs;
+	const busyStaleMs = raw.subagents?.busyStaleMs;
 	return {
 		enabled: raw.enabled ?? DEFAULTS.enabled,
 		store: {
@@ -304,7 +327,15 @@ export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
 			inactiveGlyph:
 				raw.tmux?.inactiveGlyph ?? raw.tmuxGlyph?.inactiveGlyph ?? DEFAULTS.tmux.inactiveGlyph,
 		},
-		subagents: { asyncRoots },
+		subagents: {
+			asyncRoots,
+			busyOnRunning:
+				typeof raw.subagents?.busyOnRunning === "boolean"
+					? raw.subagents.busyOnRunning
+					: DEFAULTS.subagents.busyOnRunning,
+			busyPollMs: positiveNumberOr(busyPollMs, DEFAULTS.subagents.busyPollMs),
+			busyStaleMs: positiveNumberOr(busyStaleMs, DEFAULTS.subagents.busyStaleMs),
+		},
 	};
 }
 
@@ -343,6 +374,8 @@ export default function (pi: ExtensionAPI): void {
 	let exitCleanupRegistered = false;
 	let tracker: SubagentTracker | null = null;
 	let unsubscribeTracker: (() => void) | null = null;
+	let busyMonitor: SubagentBusyMonitor | null = null;
+	let subagentBusy = false;
 	let publishTimer: ReturnType<typeof setTimeout> | undefined;
 	let cwd: string | undefined;
 	let title: string | undefined;
@@ -381,12 +414,28 @@ export default function (pi: ExtensionAPI): void {
 		}
 	}
 
+	/**
+	 * State mirrored into the render kernel: a subagent of THIS session that is
+	 * still running keeps the piState icon busy (gen) even while the main
+	 * session is idle or waiting. The published store record keeps the main
+	 * session state.
+	 */
+	function effectiveRenderState(): State {
+		return subagentBusy ? "gen" : state;
+	}
+
 	function setState(next: State): void {
 		state = next;
 		// Mirror into the render kernel's built-in `state` source so the footer
 		// and the sidebar card see idle/gen/done (and any valueMap animation).
-		setRenderState(next);
+		setRenderState(effectiveRenderState());
 		publishState();
+	}
+
+	function setSubagentBusy(next: boolean): void {
+		if (next === subagentBusy) return;
+		subagentBusy = next;
+		setRenderState(effectiveRenderState());
 	}
 
 	function handleStatusUpdate(event: unknown): void {
@@ -430,6 +479,18 @@ export default function (pi: ExtensionAPI): void {
 		});
 		unsubscribeTracker = tracker.onChange(() => schedulePublish());
 		tracker.subscribe();
+		// Busy icon source: same async run files (and the same fail-closed session
+		// filter), evaluated with liveness so a dead or abandoned run cannot stick.
+		if (cfg.subagents.busyOnRunning && cfg.subagents.asyncRoots.length > 0) {
+			busyMonitor = new SubagentBusyMonitor({
+				roots: cfg.subagents.asyncRoots,
+				sessionFile: ctx.sessionManager.getSessionFile?.() ?? undefined,
+				pollMs: cfg.subagents.busyPollMs,
+				staleMs: cfg.subagents.busyStaleMs,
+			});
+			busyMonitor.onChange((busy) => setSubagentBusy(busy));
+			busyMonitor.start();
+		}
 
 		tmuxSink?.start();
 		unsubscribeStore = store.subscribe((event) => {
@@ -451,6 +512,9 @@ export default function (pi: ExtensionAPI): void {
 		unsubscribeTracker = null;
 		tracker?.dispose();
 		tracker = null;
+		busyMonitor?.dispose();
+		busyMonitor = null;
+		subagentBusy = false;
 		store?.remove();
 		// remove() emits synchronously, but active is already false. Pull once more so
 		// the surfaces observe the deletion before their resources are torn down.
@@ -647,6 +711,7 @@ export default function (pi: ExtensionAPI): void {
 						`title: ${title ?? "(none)"}`,
 						`worktree: ${worktreeLabel}`,
 						`subagents: ${subagentLabel}`,
+						`subagent busy: ${subagentBusy}`,
 						`store: ${store?.directory ?? cfg.store.directory}`,
 						`store records: ${records.length}`,
 						`tmux: ${tmuxSink?.description() ?? "inactive"}`,
