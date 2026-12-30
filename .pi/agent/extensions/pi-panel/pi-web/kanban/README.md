@@ -140,25 +140,40 @@ Layout:
 
 - **toolbar row 1** — project select (`All projects` — the default view — plus
   every registered project), `New project`, `⚙` project settings (only while a
-  project is selected), `+ New`, `⟳`;
-- **toolbar row 2** — search (title + description, 250 ms debounce), assignee
-  filter, label filter (pools come from the server payload);
+  project is selected), a live connection dot (`live` / `reconnecting` /
+  `offline`, derived from the last pushed frame — no extra timer), `+ New` and
+  `⟳`;
+- **toolbar row 2** — search (title + description, 250 ms debounce, capped at
+  200 chars), assignee filter, label filter (pools come from the server
+  payload), a removable chip per active filter, `Clear` when anything is
+  filtered and a `N items · M columns` result count;
 - **board** — one column per board column (`doing`/`todo`/`planning`/`idea`/
-  `done`, or the project's own `columns`), header with name + count, cards
-  sorted by `order`. Columns are 208 px wide and the board scrolls horizontally,
-  so it never breaks the layout — the main view is full width on every
-  viewport (`width: 100%` of `.main-area`), so a 390 px phone still scrolls the
-  board inside itself and page overflow stays 0;
-- **card** — `#number` (or `project#number` in the global view), title,
-  assignees, labels, weight, due date (red when overdue, amber today/within two
-  days, muted in a done column), child count, comment count;
-- **detail drawer** — overlays the panel: title, column select
-  (`move`), Claim/Release, Archive/Restore, assignee + label chips (add/remove
-  commit immediately), weight/start/due (committed together by `Save changes`)
-  and the description textarea, children (open / add / remove), links (open /
-  unlink / add with a type), comments stream + composer, history tail
-  (`eventSummary` of the last events), `rev`/timestamps footer, `Reload`;
-- **new item** — `+ New` opens the same drawer with project, column, title and
+  `done`, or the project's own `columns`), cards sorted by `order`. The board
+  scrolls horizontally while each column scrolls vertically, columns are equal
+  height and `288 / 264 / 240 / min(82vw, 320px)` px wide at the
+  `1200 / 900 / 640` breakpoints (`columnWidthPx` / `columnWidthCss` in `ui.ts`
+  mirror the CSS). A column header is just a tone dot + name + count pill;
+  its `+` button (add item to that column) is hover/focus-within only and is
+  always visible on touch widths. A 10 px gap between columns (8 px below
+  640 px) and a dim card-meta row (due date, weight, children, comments) keep
+  the 2-line cards readable;
+- **card** — `#number` (or `project#number` in the global view) + optional
+  `archived` chip, a 2-line clamped 13 px title, a chip row (labels with a
+  colour dot, up to 3 + `+n`, then stacked 18 px initial avatars for the
+  assignees, `mine` highlighted) and a meta row: due date (red when overdue,
+  amber today/within two days, dimmed in a done column), weight (`w3`), child
+  count, comment count;
+- **detail drawer** — a right-hand overlay (560 px, full width ≤ 640 px) over a
+  scrim: head with `#number`, title, archived chip, `Reload` and `Close` icon
+  buttons; title input; status select (tone dot + name), Claim/Release,
+  Archive/Restore; assignee + label chips (add/remove commit immediately);
+  weight/start/due (committed together by `Save changes`) and the description
+  textarea; children (progress bar `done/total` + open / add / remove), links
+  (open / unlink / add with a type), comments stream (avatar, author, age,
+  pre-wrapped body) + composer, `<details>` history tail (`eventSummary` of
+  the last events, collapsed by default), `rev`/timestamps footer;
+- **new item** — `+ New` (or a column's `+`, which preselects that column)
+  opens the same drawer with project, column (tone dot + name), title and
   description;
 - **project dialog** — `New project` (name, optional id, description, repos one
   per line, local paths one per line, columns as `id | Name | canonical | done`
@@ -170,10 +185,15 @@ Layout:
   project that still holds items first answers `conflict` with the item count:
   the dialog shows `Delete project (N items)`, which sends `force: true` and
   moves the board to `boards/.trash/`;
-- **empty states** — no projects yet ("Create your first project", with a
-  `New project` button), no items yet, a deleted/unknown selected project,
-  board error banner with `Retry`, and a line when item files could not be
-  parsed. A `boards/<id>/` directory with no registry entry is never listed —
+- **empty states** — no projects yet ("Create your first project" + a
+  `New project` button), a deleted/unknown selected project, no items yet, a
+  filter that matches nothing ("No items match your filters" + `Clear filters`),
+  a board error banner with `Retry`, a line when item files could not be parsed,
+  and a 5-column skeleton for the first board load. `emptyStateOf()` in `ui.ts`
+  decides between them (the global overview drops empty columns, a project
+  board keeps them, so a filtered-out board is detected in both shapes; an
+  empty project board keeps rendering its columns so the `+` buttons stay
+  reachable). A `boards/<id>/` directory with no registry entry is never listed —
   the registry is the only source of projects — but its data stays on disk;
   registering the same id again (`project_create { name, id }`,
   `/pi-panel:kanban project new <name> --id <id>`) re-attaches that board with
@@ -182,21 +202,54 @@ Layout:
   is `role="dialog" aria-modal="true"` and takes focus on open, so the host's
   Escape (`escapeIsFree` yields to `[aria-modal="true"]`) closes only the
   drawer instead of leaving the kanban main view; Escape inside a text field is
-  left alone and Cancel/Close still work.
+  left alone and the `Close`/`Cancel` buttons still work. Clicking the scrim
+  also closes the drawer — except while the open drawer holds unsaved edits (a
+  new item's title/description, a project form, the item's
+  weight/start/due), where the click is ignored so a draft is never dropped
+  silently (`onDirtyChange`).
+
+Theme:
+
+- every colour is a **host CSS variable** (`--bg`, `--bg-elev`, `--bg-elev-2`,
+  `--bg-hover`, `--bg-active`, `--border*`, `--text*`, `--accent*`, `--amber*`,
+  `--red*`, `--blue`, `--purple`, `--scrollbar-thumb`, `--shadow-pop`,
+  `--shadow-sheet`, `--mono`, `--sans`, `--radius-sm`), so the board follows
+  `<html data-theme>` (Auto / Dark / Light in the pi-web chrome) with no JS of
+  its own; `ui.test.ts` fails on any literal colour outside the `--kb-*` block
+  and on a `var(--x, fallback)` that would shadow the theme;
+- the layer order is **canvas `--bg` → column → card**, one 1px border and a
+  very low shadow per layer. The light theme's elev tokens go the other way, so
+  `:root[data-theme="light"] .pi-kanban` swaps the two (`--kb-col-bg: var(--bg-elev-2)`,
+  `--kb-card-bg: var(--bg-elev)`); the plugin-local block is only the column
+  width/radii/drawer width, the card shadows and the scrim;
+- column and label dots are semantic buckets (`columnTone` / `labelTone` in
+  `ui.ts`: `accent` / `amber` / `blue` / `purple` / `red` / `dim`), mapped to
+  `--accent`, `--amber`, `--blue`, `--purple`, `--red` and the neutral
+  `--kb-dot-dim`. `--kb-dot-dim` is the host `--text-faint` in both themes (no
+  lighter override): a 6 px dot is a non-text indicator and has to clear 3:1 on
+  every surface it sits on (`#5a6574` light → 5.22:1 on a column, 5.92:1 on a
+  card, 4.72:1 on a chip; `#788494` dark → 4.83:1 / 4.51:1 / 3.82:1), and
+  `ui.test.ts` computes those ratios. A label's bucket is a stable FNV-1a hash
+  of its lowercase name, so the same label keeps its dot in every project and
+  both themes, and the chip text always stays `--text-dim` on `--bg-active`
+  (≥ 5.9:1 dark, ≥ 7.0:1 light);
+- `prefers-reduced-motion: reduce` drops the skeleton pulse and the transitions.
 
 Interactions:
 
 - **drag & drop** (pointer events, no DnD dependency): pointerdown on a card,
   ≥6 px movement starts the drag (a click without movement opens the drawer; a
-  click right after a drag is swallowed). While dragging, the pointer picks the
-  column by horizontal band and the insertion index by the cards' vertical
-  midpoints (the dragged card excluded); the target column shows a drop line,
-  the pointer near the board edge auto-scrolls it, and a ghost follows the
-  cursor. The drop computes the new `order` with `insertionOrder` (midpoint of
-  the new neighbours) and sends `move` with `expectedRev`. In the global view
-  the target column is a canonical group, so a drop maps it onto the item's own
-  board column and appends to the column tail (`columnDropStatus`); `unknown`
-  buckets are never drop targets;
+  click right after a drag is swallowed). While dragging, the source card stays
+  in place dimmed, the pointer picks the column by horizontal band and the
+  insertion index by the cards' vertical midpoints (the dragged card excluded),
+  the target column gets a ring + a drop line at the insertion slot (column
+  tail included), the pointer near the board edge auto-scrolls it, and a ghost
+  follows the cursor. The drop computes the new
+  `order` with `insertionOrder` (midpoint of the new neighbours) and sends
+  `move` with `expectedRev`. In the global view the target column is a
+  canonical group, so a drop maps it onto the item's own board column and
+  appends to the column tail (`columnDropStatus`); `unknown` buckets are never
+  drop targets;
 - **keyboard**: `Tab` to a card, `Enter`/`Space` opens it, `h`/`l` (or
   `←`/`→`) move it to the previous/next column and keep focus on it; `Esc`
   closes the drawer (but not while a text field is focused — the host then
@@ -232,10 +285,20 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   `reposToText`/`reposFromText`, `pathsToText`/`pathsFromText`,
   `columnsToText`/`columnsFromText`, `projectFormFromProject`,
   `projectPatchFromForm` (incl. keeping the repos fields the textarea does not
-  show), `validateProjectForm`, `projectIdPreview`), plus guards that
+  show), `validateProjectForm`, `projectIdPreview`), the redesign helpers
+  (`hash32`/`labelTone`/`columnTone` tone buckets, `columnWidthPx`/
+  `columnWidthCss` breakpoints, `normalizeQuery`/`activeFilterCount`/
+  `hasActiveFilters`, `boardItemCount`, `emptyStateOf` for both payload shapes,
+  `shortActor`/`avatarInitial`, `childProgress`), plus guards that
   `ORDER_STEP`, `DEFAULT_COLUMNS` and `slugifyProjectId` still match
-  `kanban/model.ts`, and a source check that every drawer in `web.tsx` (and the
-  built `web.js`) is a `role="dialog" aria-modal="true"` modal;
+  `kanban/model.ts`; a source check that every drawer in `web.tsx` (and the
+  built `web.js`) is a `role="dialog" aria-modal="true"` modal; a style
+  contract (host variables only, no literal colour outside the `--kb-*` block,
+  a dot rule per tone, both themes' layer flip, the 1200/900/820/640 breakpoints,
+  40 px touch targets, reduced motion); and a `web.tsx`/`web.js` marker list that
+  keeps every interaction (project select, filters, Claim/Release, Archive,
+  children, links, comments, history, drag, tail) and the new class names in
+  both the source and the built bundle;
 - `rpc.test.ts` — every RPC method against a throwaway kanban root: board views
   (project/global/filters/pools, no cwd lookup), project CRUD
   (create/update/delete incl. duplicate id, force + trash, broken item files),
@@ -261,7 +324,9 @@ directory's files, so these suites run from this directory (or
 - `rpc.ts` — the RPC handlers over `kanban/{store,query,projects,config}`
 - `watchset.ts` — watcher set for one stream subscriber (root, boards, boards/*)
 - `web.tsx` — browser facet source (launcher button + board main view + drawer)
-- `ui.ts` — pure browser-safe model shared by `web.tsx` and the tests
+- `ui.ts` — pure browser-safe model shared by `web.tsx` and the tests (order
+  math, form diffs, plus the redesign's tone buckets, column-width breakpoints,
+  filter/empty-state helpers and avatar initials)
 - `web.js` — built browser facet (ESM, shared React external)
 - `*.test.ts` — `node:test` suites for the above
 - `README.md` — this file

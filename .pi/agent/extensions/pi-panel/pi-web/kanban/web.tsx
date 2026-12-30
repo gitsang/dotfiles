@@ -25,7 +25,7 @@
  * Only `react` and this directory's `./ui.ts` are imported (the host provides
  * React through its import map; the build helper externalizes it).
  */
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
 	CSSProperties,
 	ChangeEvent,
@@ -38,15 +38,24 @@ import {
 	KANBAN_PANEL_ID,
 	PROJECTS_COLUMNS_HINT,
 	PROJECTS_TEXT_HINT,
+	activeFilterCount,
+	avatarInitial,
+	boardItemCount,
+	childProgress,
 	columnDropStatus,
+	columnTone,
 	columnsFromText,
+	dropLineIndex,
 	dueState,
+	emptyStateOf,
 	eventSummary,
 	findItemInBoard,
 	formatAgo,
 	formDirty,
 	formFromItem,
 	itemKeyOf,
+	labelTone,
+	normalizeQuery,
 	patchFromForm,
 	planMove,
 	projectColumns,
@@ -54,11 +63,14 @@ import {
 	projectFormFromProject,
 	projectIdPreview,
 	projectPatchFromForm,
+	shortActor,
 	validateForm,
 	validateProjectForm,
 	type BoardColumnView,
+	type BoardFilters,
 	type BoardPayload,
 	type ColumnDef,
+	type EmptyKind,
 	type ItemFormValues,
 	type ItemPayload,
 	type KanbanItemView,
@@ -141,7 +153,6 @@ const STALE_CHECK_MS = 8_000;
 const DRAG_THRESHOLD_PX = 6;
 const AUTOSCROLL_EDGE_PX = 28;
 const AUTOSCROLL_STEP_PX = 14;
-const POLL_QUERY_MAX_CHARS = 200;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -172,10 +183,6 @@ function defaultStatusFor(columns: readonly ColumnDef[]): string {
 	if (todo) return todo.id;
 	const open = columns.find((column) => !column.done);
 	return open?.id ?? columns[0]?.id ?? "todo";
-}
-
-function shortActor(id: string): string {
-	return id.startsWith("agent:") || id.startsWith("human:") ? id.slice(id.indexOf(":") + 1) : id;
 }
 
 // --- icons (stroke style of the host's own icon set) -----------------------
@@ -223,37 +230,107 @@ function ChildIcon() {
 	);
 }
 
+function CalendarIcon() {
+	return (
+		<Glyph>
+			<rect x="3.5" y="5" width="17" height="15" rx="2.5" />
+			<path d="M3.5 9.5h17M8 3.5v3M16 3.5v3" />
+		</Glyph>
+	);
+}
+
+function WarnIcon({ size = 12 }: { size?: number }) {
+	return (
+		<Glyph size={size}>
+			<path d="M12 4 2.8 19.5h18.4zM12 9.5v4.5M12 16.6v.4" />
+		</Glyph>
+	);
+}
+
+function SearchIcon({ size = 12 }: { size?: number }) {
+	return (
+		<Glyph size={size}>
+			<circle cx="10.5" cy="10.5" r="6.5" />
+			<path d="M15.4 15.4 21 21" />
+		</Glyph>
+	);
+}
+
+function CloseIcon() {
+	return (
+		<Glyph size={13}>
+			<path d="M5.5 5.5l13 13M18.5 5.5l-13 13" />
+		</Glyph>
+	);
+}
+
+function PlusIcon() {
+	return (
+		<Glyph size={13}>
+			<path d="M12 5v14M5 12h14" />
+		</Glyph>
+	);
+}
+
+function ReloadIcon() {
+	return (
+		<Glyph>
+			<path d="M20 12a8 8 0 1 1-2.6-5.9M20 4.5V10h-5.5" />
+		</Glyph>
+	);
+}
+
 // ---------------------------------------------------------------------------
 // CSS (scoped to .pi-kanban-*, host CSS variables with fallbacks)
 // ---------------------------------------------------------------------------
 
 const CSS = `
+/* launcher button in the host sidebar (sidebar.actions) */
 .pi-kanban-action {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid var(--border, #222b36);
+  border: 1px solid var(--border);
   background: transparent;
-  color: var(--text-dim, #9aa7b6);
+  color: var(--text-dim);
   font-size: 11px;
   line-height: 1.7;
   white-space: nowrap;
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
-.pi-kanban-action:hover {
-  color: var(--text, #e7ecf2);
-  background: var(--bg-hover, #1c2430);
-}
+.pi-kanban-action:hover { color: var(--text); background: var(--bg-hover); }
 .pi-kanban-action.open {
-  color: var(--accent, #4cc38a);
-  border-color: rgba(76, 195, 138, 0.45);
-  background: var(--accent-soft, rgba(76, 195, 138, 0.14));
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
 }
+.pi-kanban-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pi-kanban-action svg { display: block; }
 
+/* ------------------------------------------------------------------ */
+/* Board shell + plugin-local tokens                                   */
+/* ------------------------------------------------------------------ */
+/* Everything colour-bearing comes from the host theme (var(--bg), var(--text), …)
+   so the board follows <html data-theme> with no JS. Only what the host palette
+   can not express lives here: the layer flip in the light theme (canvas → column
+   → card), the card shadows and the drawer scrim. */
 .pi-kanban {
+  --kb-col-w: 288px;
+  --kb-radius-card: 8px;
+  --kb-radius-col: 12px;
+  --kb-drawer-w: 560px;
+  --kb-col-bg: var(--bg-elev);
+  --kb-card-bg: var(--bg-elev-2);
+  /* the neutral dot is a 6px non-text indicator: it has to clear 3:1 on the
+     column surface, so it tracks --text-faint (5.22:1 light, 4.83:1 dark)
+     rather than a lighter grey */
+  --kb-dot-dim: var(--text-faint);
+  --kb-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --kb-card-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --kb-scrim: rgba(4, 7, 10, 0.35);
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
@@ -261,242 +338,488 @@ const CSS = `
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg-elev, #10151b);
-  color: var(--text, #e7ecf2);
-  font-family: var(--sans, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
   font-size: 12px;
   line-height: 1.45;
 }
+:root[data-theme="light"] .pi-kanban {
+  --kb-col-bg: var(--bg-elev-2);
+  --kb-card-bg: var(--bg-elev);
+  --kb-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --kb-card-shadow-hover: 0 2px 8px rgba(15, 23, 42, 0.12);
+  --kb-scrim: rgba(15, 23, 42, 0.28);
+}
+
+/* ------------------------------------------------------------------ */
+/* Toolbar (row 1: identity + actions, row 2: search + filters)        */
+/* ------------------------------------------------------------------ */
 .pi-kanban-bar {
   flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border, #222b36);
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
 }
-.pi-kanban-seg {
-  display: inline-flex;
-  border: 1px solid var(--border, #222b36);
-  border-radius: 999px;
-  overflow: hidden;
-}
-.pi-kanban-seg button {
-  border: 0;
-  background: transparent;
-  color: var(--text-dim, #9aa7b6);
-  padding: 2px 8px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.pi-kanban-seg button.on {
-  background: var(--accent-soft, rgba(76, 195, 138, 0.14));
-  color: var(--accent, #4cc38a);
-  font-weight: 600;
-}
+.pi-kanban-bar.sub { padding: 6px 12px 8px; }
+.pi-kanban-grow { flex: 1 1 auto; min-width: 0; }
+.pi-kanban-project,
 .pi-kanban-select,
 .pi-kanban-input,
 .pi-kanban-btn {
-  background: var(--bg-elev-2, #161c24);
-  color: var(--text, #e7ecf2);
-  border: 1px solid var(--border, #222b36);
-  border-radius: var(--radius-sm, 7px);
-  padding: 2px 6px;
-  font-size: 11px;
+  height: 30px;
   min-width: 0;
   max-width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
 }
+.pi-kanban-select,
+.pi-kanban-input,
+.pi-kanban-btn { padding: 0 10px; }
 .pi-kanban-select { cursor: pointer; }
-.pi-kanban-btn { cursor: pointer; white-space: nowrap; }
-.pi-kanban-btn:hover:not(:disabled) { background: var(--bg-hover, #1c2430); }
+.pi-kanban-project { padding: 0 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.pi-kanban-project:hover,
+.pi-kanban-select:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.pi-kanban-project:focus-visible,
+.pi-kanban-select:focus-visible,
+.pi-kanban-input:focus-visible,
+.pi-kanban-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pi-kanban-input::placeholder { color: var(--text-faint); }
+.pi-kanban-input:focus,
+.pi-kanban-textarea:focus { border-color: var(--accent-border); }
+.pi-kanban-input[type="date"] { font-variant-numeric: tabular-nums; }
+.pi-kanban-textarea {
+  width: 100%;
+  min-height: 84px;
+  height: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+}
+.pi-kanban-textarea.pi-kanban-mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  min-height: 92px;
+}
+.pi-kanban-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--text-dim);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.pi-kanban-btn:disabled { opacity: 0.55; cursor: default; }
+.pi-kanban-btn.icon { width: 30px; padding: 0; font-size: 13px; }
 .pi-kanban-btn.primary {
-  background: var(--accent, #4cc38a);
-  border-color: transparent;
-  color: var(--accent-contrast, #04140b);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
   font-weight: 600;
 }
-.pi-kanban-btn.primary:hover:not(:disabled) { background: var(--accent-strong, #37a874); }
-.pi-kanban-btn.danger { color: var(--red, #e5534b); }
-.pi-kanban-grow { flex: 1 1 auto; min-width: 0; }
-.pi-kanban-search { flex: 1 1 90px; min-width: 80px; }
+.pi-kanban-btn.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: var(--accent-contrast);
+}
+.pi-kanban-btn.danger { color: var(--red-text); border-color: var(--red-border); }
+.pi-kanban-btn.danger:hover:not(:disabled) {
+  background: var(--red-soft);
+  border-color: var(--red-border-strong);
+  color: var(--red-text-strong);
+}
+.pi-kanban-search { width: 220px; flex: 0 1 220px; }
+.pi-kanban-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pi-kanban-filter-chip:hover { border-color: var(--accent); }
+.pi-kanban-filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pi-kanban-filter-chip .x { color: var(--text-dim); font-size: 10px; }
+.pi-kanban-resultcount {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pi-kanban-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.pi-kanban-live .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.pi-kanban-live.stale .dot { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
+.pi-kanban-live.err .dot { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+
+/* ------------------------------------------------------------------ */
+/* Notices                                                             */
+/* ------------------------------------------------------------------ */
 .pi-kanban-notice {
   flex: 0 0 auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px;
-  margin: 6px 8px 0;
-  padding: 5px 7px;
-  border-radius: var(--radius-sm, 7px);
-  border: 1px solid rgba(229, 83, 75, 0.35);
-  background: var(--red-soft, rgba(229, 83, 75, 0.13));
-  color: var(--text, #e7ecf2);
-  font-size: 11px;
+  margin: 8px 12px 0;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--red-border);
+  background: var(--red-soft);
+  color: var(--text);
+  font-size: 11.5px;
   overflow-wrap: anywhere;
 }
-.pi-kanban-notice.info {
-  border-color: rgba(230, 180, 80, 0.35);
-  background: var(--amber-soft, rgba(230, 180, 80, 0.14));
-}
+.pi-kanban-notice.info { border-color: var(--amber-border); background: var(--amber-soft); }
+.pi-kanban-notice-icon { display: inline-flex; flex: 0 0 auto; color: var(--red-text); }
+.pi-kanban-notice.info .pi-kanban-notice-icon { color: var(--amber); }
+
+/* ------------------------------------------------------------------ */
+/* Empty states                                                        */
+/* ------------------------------------------------------------------ */
 .pi-kanban-empty {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 14px;
+  padding: 32px 16px;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
-  color: var(--text-dim, #9aa7b6);
+  text-align: center;
+  color: var(--text-dim);
 }
-.pi-kanban-empty h3 {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text, #e7ecf2);
-}
+.pi-kanban-empty-icon { display: inline-flex; color: var(--text-faint); opacity: 0.75; }
+.pi-kanban-empty h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.pi-kanban-empty p { margin: 0; max-width: 46ch; }
+.pi-kanban-empty .pi-kanban-row { justify-content: center; }
 .pi-kanban-empty code {
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--mono);
   font-size: 11px;
   padding: 1px 4px;
   border-radius: 4px;
-  background: var(--bg-active, #202a37);
-  color: var(--text, #e7ecf2);
+  background: var(--bg-active);
+  color: var(--text);
 }
+
+/* ------------------------------------------------------------------ */
+/* Board + columns                                                     */
+/* ------------------------------------------------------------------ */
 .pi-kanban-board {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   align-items: stretch;
-  gap: 8px;
-  padding: 8px;
+  gap: 10px;
+  padding: 12px;
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 .pi-kanban-col {
-  flex: 0 0 208px;
-  max-width: 208px;
+  flex: 0 0 var(--kb-col-w);
+  max-width: var(--kb-col-w);
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border, #222b36);
-  border-radius: var(--radius, 10px);
-  background: var(--bg-elev-2, #161c24);
+  border: 1px solid var(--border);
+  border-radius: var(--kb-radius-col);
+  background: var(--kb-col-bg);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
-.pi-kanban-col.drop { border-color: rgba(76, 195, 138, 0.55); }
+.pi-kanban-col.drop { border-color: var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft); }
 .pi-kanban-col-head {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--border, #222b36);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-dim, #9aa7b6);
+  gap: 7px;
+  padding: 9px 10px 7px;
   min-width: 0;
 }
+.pi-kanban-col-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--kb-dot-dim);
+}
+.pi-kanban-label[data-tone="accent"] > .dot,
+.pi-kanban-chip-btn[data-tone="accent"] > .dot,
+.pi-kanban-col-dot[data-tone="accent"] { background: var(--accent); }
+.pi-kanban-label[data-tone="amber"] > .dot,
+.pi-kanban-chip-btn[data-tone="amber"] > .dot,
+.pi-kanban-col-dot[data-tone="amber"] { background: var(--amber); }
+.pi-kanban-label[data-tone="blue"] > .dot,
+.pi-kanban-chip-btn[data-tone="blue"] > .dot,
+.pi-kanban-col-dot[data-tone="blue"] { background: var(--blue); }
+.pi-kanban-label[data-tone="purple"] > .dot,
+.pi-kanban-chip-btn[data-tone="purple"] > .dot,
+.pi-kanban-col-dot[data-tone="purple"] { background: var(--purple); }
+.pi-kanban-label[data-tone="red"] > .dot,
+.pi-kanban-chip-btn[data-tone="red"] > .dot,
+.pi-kanban-col-dot[data-tone="red"] { background: var(--red); }
+.pi-kanban-label[data-tone="dim"] > .dot,
+.pi-kanban-chip-btn[data-tone="dim"] > .dot,
+.pi-kanban-col-dot[data-tone="dim"] { background: var(--kb-dot-dim); }
 .pi-kanban-col-name {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pi-kanban-col.done .pi-kanban-col-name { color: var(--accent, #4cc38a); }
+.pi-kanban-col.done .pi-kanban-col-name { color: var(--text-dim); }
 .pi-kanban-col-count {
-  margin-left: auto;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
   height: 16px;
-  padding: 0 4px;
+  min-width: 16px;
+  padding: 0 5px;
   border-radius: 999px;
-  background: var(--bg-active, #202a37);
-  color: var(--text-faint, #6c7887);
+  background: var(--bg-active);
+  color: var(--text-dim);
   font-size: 10px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.pi-kanban-col-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.pi-kanban-col:hover .pi-kanban-col-actions,
+.pi-kanban-col:focus-within .pi-kanban-col-actions { opacity: 1; }
+.pi-kanban-col-btn {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-col-btn:hover { background: var(--bg-hover); color: var(--text); }
+.pi-kanban-col-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pi-kanban-col-items {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
+  padding: 0 8px 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 .pi-kanban-col-empty {
-  padding: 6px 2px;
-  color: var(--text-faint, #6c7887);
+  margin: 2px 0;
+  padding: 14px 8px;
+  border: 1px dashed var(--border);
+  border-radius: var(--kb-radius-card);
+  color: var(--text-faint);
   font-size: 11px;
+  text-align: center;
 }
+
+/* ------------------------------------------------------------------ */
+/* Skeleton (first board load)                                         */
+/* ------------------------------------------------------------------ */
+.pi-kanban-skel {
+  display: block;
+  border-radius: 4px;
+  background: var(--bg-active);
+  animation: pi-kanban-pulse 1.4s ease-in-out infinite;
+}
+.pi-kanban-card-skel { min-height: 66px; pointer-events: none; box-shadow: none; }
+@keyframes pi-kanban-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Card                                                                */
+/* ------------------------------------------------------------------ */
 .pi-kanban-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 7px;
-  border: 1px solid var(--border, #222b36);
-  border-radius: var(--radius-sm, 7px);
-  background: var(--bg-elev, #10151b);
+  gap: 5px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--kb-radius-card);
+  background: var(--kb-card-bg);
+  box-shadow: var(--kb-card-shadow);
   cursor: pointer;
   user-select: none;
-  /* vertical scrolling keeps working on touch; a horizontal drag moves the card */
+  /* vertical scrolling keeps working on touch; a drag moves the card */
   touch-action: pan-y;
+  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
 }
-.pi-kanban-card:hover { border-color: var(--border-strong, #313d4c); background: var(--bg-hover, #1c2430); }
-.pi-kanban-card.selected { border-color: var(--accent, #4cc38a); }
-.pi-kanban-card.dragging { opacity: 0.35; }
-.pi-kanban-card:focus-visible {
-  outline: 2px solid var(--accent, #4cc38a);
-  outline-offset: 1px;
+.pi-kanban-card:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  box-shadow: var(--kb-card-shadow-hover);
 }
-.pi-kanban-card-top { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.pi-kanban-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft), var(--kb-card-shadow);
+}
+.pi-kanban-card.dragging { opacity: 0.4; transform: rotate(1.5deg); }
+.pi-kanban-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pi-kanban-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pi-kanban-num {
   flex: 0 0 auto;
-  color: var(--text-faint, #6c7887);
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--mono);
   font-size: 10.5px;
+  /* --text-dim, not --text-faint: the card hover surface (--bg-hover) drops
+     faint text under AA in the dark theme */
+  color: var(--text-dim);
 }
 .pi-kanban-card-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.pi-kanban-card.done .pi-kanban-card-title { color: var(--text-dim, #9aa7b6); }
-.pi-kanban-card-meta {
+.pi-kanban-card.done .pi-kanban-card-title { color: var(--text-dim); }
+.pi-kanban-chiprow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+  min-width: 0;
 }
-.pi-kanban-chip {
+.pi-kanban-label {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 0 5px;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px 0 5px;
+  border: 0;
   border-radius: 999px;
-  background: var(--bg-active, #202a37);
-  color: var(--text-dim, #9aa7b6);
-  font-size: 10px;
-  white-space: nowrap;
-  max-width: 100%;
+  background: var(--bg-active);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  max-width: 130px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.pi-kanban-chip.label {
-  color: var(--purple, #b18cf2);
-  background: rgba(177, 140, 242, 0.16);
+.pi-kanban-label > .dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--kb-dot-dim);
 }
-.pi-kanban-chip.mine { color: var(--accent, #4cc38a); background: var(--accent-soft, rgba(76, 195, 138, 0.14)); }
-.pi-kanban-chip.due.overdue { color: var(--red, #e5534b); background: var(--red-soft, rgba(229, 83, 75, 0.13)); font-weight: 600; }
-.pi-kanban-chip.due.today,
-.pi-kanban-chip.due.soon { color: var(--amber, #e6b450); background: var(--amber-soft, rgba(230, 180, 80, 0.14)); }
-.pi-kanban-chip.due.muted { color: var(--text-faint, #6c7887); }
-.pi-kanban-chip svg { display: block; }
+.pi-kanban-label.plain { padding: 0 7px; }
+button.pi-kanban-label { cursor: pointer; }
+button.pi-kanban-label:hover { color: var(--text); }
+.pi-kanban-label.mine { background: var(--accent-soft); color: var(--accent); }
+.pi-kanban-avatars { display: flex; align-items: center; margin-left: auto; }
+.pi-kanban-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  font-style: normal;
+  color: var(--text-dim);
+  background: var(--bg-active);
+  border: 1px solid var(--kb-card-bg);
+  margin-left: -5px;
+}
+.pi-kanban-avatar:first-child { margin-left: 0; }
+.pi-kanban-avatar.mine { color: var(--accent); background: var(--accent-soft); }
+.pi-kanban-metarow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.pi-kanban-metarow .item { display: inline-flex; align-items: center; gap: 3px; }
+.pi-kanban-metarow .item.overdue { color: var(--red-text); font-weight: 600; }
+.pi-kanban-metarow .item.today,
+.pi-kanban-metarow .item.soon { color: var(--amber); }
+.pi-kanban-metarow .item.muted { color: var(--text-dim); opacity: 0.85; }
+
+/* drag: insertion line + floating ghost */
 .pi-kanban-drop {
   height: 2px;
   border-radius: 2px;
-  background: var(--accent, #4cc38a);
-  margin: 1px 0;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .pi-kanban-ghost {
   position: fixed;
@@ -504,39 +827,50 @@ const CSS = `
   pointer-events: none;
   transform: translate(-50%, -50%) rotate(1deg);
   max-width: 220px;
-  padding: 5px 8px;
-  border: 1px solid var(--accent, #4cc38a);
-  border-radius: var(--radius-sm, 7px);
-  background: var(--bg-elev-2, #161c24);
-  color: var(--text, #e7ecf2);
+  padding: 6px 9px;
+  border: 1px solid var(--accent);
+  border-radius: var(--kb-radius-card);
+  background: var(--bg-popover);
+  color: var(--text);
   font-size: 12px;
-  box-shadow: var(--shadow-pop, 0 14px 38px rgba(0, 0, 0, 0.5));
+  box-shadow: var(--shadow-pop);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ------------------------------------------------------------------ */
+/* Drawer (item detail / new item / project dialog)                    */
+/* ------------------------------------------------------------------ */
+.pi-kanban-scrim { position: absolute; inset: 0; z-index: 15; background: var(--kb-scrim); }
 .pi-kanban-drawer {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
   z-index: 20;
+  width: min(var(--kb-drawer-w), 100%);
   display: flex;
   flex-direction: column;
-  background: var(--bg-elev, #10151b);
+  background: var(--bg-elev);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-sheet);
 }
 .pi-kanban-drawer-head {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border, #222b36);
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
   min-width: 0;
 }
 .pi-kanban-drawer-title {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -545,89 +879,172 @@ const CSS = `
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
-.pi-kanban-section { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.pi-kanban-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .pi-kanban-section-title {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   font-size: 10px;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-faint, #6c7887);
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
 }
-.pi-kanban-section-title .pi-kanban-grow { flex: 1 1 auto; }
-.pi-kanban-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
-.pi-kanban-field { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.pi-kanban-field > span {
-  flex: 0 0 62px;
-  color: var(--text-faint, #6c7887);
-  font-size: 11px;
-}
+.pi-kanban-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.pi-kanban-row.end { justify-content: flex-end; }
+.pi-kanban-field { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pi-kanban-field > span { flex: 0 0 72px; color: var(--text-faint); font-size: 11px; }
 .pi-kanban-field > .pi-kanban-input,
 .pi-kanban-field > .pi-kanban-select { flex: 1 1 auto; min-width: 0; }
-.pi-kanban-textarea {
-  width: 100%;
-  min-height: 92px;
-  resize: vertical;
-  font-family: var(--sans, system-ui, sans-serif);
-  line-height: 1.5;
-}
+/* the status picker wraps a dot + select: the wrapper, not the bare label span, is
+   the flex item here, so it has to claim the whole field row (72px would clip
+   the column name). Scoped to the field row: the detail drawer's inline status
+   picker keeps its intrinsic width. */
+.pi-kanban-field > .pi-kanban-status { flex: 1 1 auto; min-width: 0; }
+.pi-kanban-field > .pi-kanban-status > .pi-kanban-status-select { flex: 1 1 auto; min-width: 0; }
+.pi-kanban-status { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.pi-kanban-status > .pi-kanban-col-dot { position: absolute; left: 9px; pointer-events: none; }
+.pi-kanban-status-select { padding-left: 24px; }
 .pi-kanban-chiplist { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
 .pi-kanban-chip-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 5px;
+  height: 22px;
+  padding: 0 7px;
   border-radius: 999px;
   border: 1px solid transparent;
-  background: var(--bg-active, #202a37);
-  color: var(--text-dim, #9aa7b6);
-  font-size: 10.5px;
+  background: var(--bg-active);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 11px;
   cursor: pointer;
 }
-.pi-kanban-chip-btn:hover { border-color: var(--border-strong, #313d4c); color: var(--text, #e7ecf2); }
-.pi-kanban-chip-btn.label { color: var(--purple, #b18cf2); background: rgba(177, 140, 242, 0.16); }
-.pi-kanban-chip-btn .x { color: var(--text-faint, #6c7887); font-size: 10px; }
-.pi-kanban-chip-btn:hover .x { color: var(--red, #e5534b); }
+.pi-kanban-chip-btn > .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 999px; background: var(--kb-dot-dim); }
+.pi-kanban-chip-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.pi-kanban-chip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pi-kanban-chip-btn .x { color: var(--text-faint); font-size: 10px; }
+.pi-kanban-chip-btn:hover .x { color: var(--red-text); }
+.pi-kanban-chip-btn.mine { background: var(--accent-soft); color: var(--accent); }
 .pi-kanban-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .pi-kanban-list-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 5px;
-  border-radius: var(--radius-sm, 7px);
-  background: var(--bg-elev-2, #161c24);
-  border: 1px solid var(--border, #222b36);
-  font-size: 11px;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
   min-width: 0;
 }
 .pi-kanban-list-row.clickable { cursor: pointer; }
-.pi-kanban-list-row.clickable:hover { border-color: var(--border-strong, #313d4c); background: var(--bg-hover, #1c2430); }
+.pi-kanban-list-row.clickable:hover { border-color: var(--border-strong); background: var(--bg-hover); }
 .pi-kanban-list-row .pi-kanban-grow {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pi-kanban-muted { color: var(--text-faint, #6c7887); font-size: 10.5px; }
-.pi-kanban-comment { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pi-kanban-comment-head { display: flex; align-items: baseline; gap: 5px; font-size: 10.5px; color: var(--text-faint, #6c7887); }
-.pi-kanban-comment-actor { color: var(--text-dim, #9aa7b6); font-weight: 600; }
-.pi-kanban-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; }
+.pi-kanban-list-row .pi-kanban-btn { height: 24px; padding: 0 7px; font-size: 11px; }
+.pi-kanban-muted { color: var(--text-faint); font-size: 10.5px; }
+.pi-kanban-hint { color: var(--amber); font-size: 11px; }
+.pi-kanban-progress {
+  width: 64px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--bg-active);
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+.pi-kanban-progress > i { display: block; height: 100%; background: var(--accent); }
+.pi-kanban-comment { display: flex; gap: 8px; min-width: 0; }
+.pi-kanban-comment > .pi-kanban-avatar { margin-left: 0; flex: 0 0 auto; }
+.pi-kanban-comment-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.pi-kanban-comment-head { display: flex; align-items: baseline; gap: 5px; font-size: 10.5px; color: var(--text-faint); }
+.pi-kanban-comment-actor { color: var(--text-dim); font-weight: 600; }
+.pi-kanban-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55; color: var(--text); }
 .pi-kanban-event {
   display: flex;
   gap: 5px;
   font-size: 10.5px;
-  color: var(--text-faint, #6c7887);
+  color: var(--text-faint);
   min-width: 0;
 }
-.pi-kanban-event-actor { color: var(--text-dim, #9aa7b6); flex: 0 0 auto; }
+.pi-kanban-event-actor { color: var(--text-dim); flex: 0 0 auto; }
 .pi-kanban-event-text { overflow-wrap: anywhere; min-width: 0; }
-.pi-kanban-hint { font-size: 10.5px; color: var(--amber, #e6b450); }
+.pi-kanban-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  cursor: pointer;
+  list-style: none;
+  border-radius: 4px;
+}
+.pi-kanban-details > summary::-webkit-details-marker { display: none; }
+.pi-kanban-details > summary::before { content: "\\25B8"; font-size: 9px; }
+.pi-kanban-details[open] > summary::before { content: "\\25BE"; }
+.pi-kanban-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pi-kanban-details[open] > summary { margin-bottom: 6px; }
+
+/* ------------------------------------------------------------------ */
+/* Responsive                                                          */
+/* ------------------------------------------------------------------ */
+@media (max-width: 1200px) {
+  .pi-kanban { --kb-col-w: 264px; }
+}
+@media (max-width: 900px) {
+  .pi-kanban { --kb-col-w: 240px; }
+}
+@media (max-width: 820px) {
+  .pi-kanban-input,
+  .pi-kanban-textarea,
+  .pi-kanban-select,
+  .pi-kanban-project,
+  .pi-kanban-btn { height: 40px; }
+  .pi-kanban-input,
+  .pi-kanban-textarea { font-size: 16px; }
+  .pi-kanban-textarea { height: auto; }
+  .pi-kanban-btn { padding: 0 13px; }
+  .pi-kanban-btn.icon { width: 40px; padding: 0; }
+  .pi-kanban-filter-chip { height: 34px; padding: 0 10px; }
+  .pi-kanban-col-btn { width: 34px; height: 34px; }
+  .pi-kanban-col-actions { opacity: 1; }
+  .pi-kanban-search { width: 100%; flex: 1 1 100%; }
+  .pi-kanban-chip-btn { height: 30px; }
+  .pi-kanban-list-row .pi-kanban-btn { height: 34px; }
+  .pi-kanban-drawer-body { padding: 12px; }
+}
+@media (max-width: 640px) {
+  .pi-kanban { --kb-col-w: min(82vw, 320px); }
+  .pi-kanban-board { padding: 10px 8px; gap: 8px; scroll-snap-type: x proximity; }
+  .pi-kanban-col { scroll-snap-align: start; }
+  .pi-kanban-bar { padding: 8px 8px; }
+  .pi-kanban-bar.sub { padding: 6px 8px 8px; }
+  /* the connection state shrinks to its dot; the state word lives in the
+     container's aria-label/title so it stays readable on a narrow screen */
+  .pi-kanban-live > span { display: none; }
+  .pi-kanban-drawer { width: 100%; border-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-kanban-skel { animation: none; }
+  .pi-kanban-card.dragging { transform: none; }
+  .pi-kanban-action,
+  .pi-kanban-btn,
+  .pi-kanban-card,
+  .pi-kanban-col,
+  .pi-kanban-col-actions,
+  .pi-kanban-col-btn { transition: none; }
+}
 `;
 
 // ---------------------------------------------------------------------------
@@ -678,6 +1095,9 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 	const extraAssignees = item.assignees.length - assignees.length;
 	const labels = item.labels.slice(0, 3);
 	const extraLabels = item.labels.length - labels.length;
+	const showChipRow = labels.length > 0 || extraLabels > 0 || assignees.length > 0;
+	const showMetaRow =
+		due !== "none" || item.weight !== undefined || item.children.length > 0 || item.comments > 0;
 	return (
 		<div
 			className={`pi-kanban-card${selected ? " selected" : ""}${dragging ? " dragging" : ""}${done ? " done" : ""}`}
@@ -692,44 +1112,66 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 		>
 			<div className="pi-kanban-card-top">
 				<span className="pi-kanban-num">{showProject ? `${item.project}#${item.number}` : `#${item.number}`}</span>
-				<span className="pi-kanban-card-title">{item.title}</span>
+				{item.archived === true && (
+					<span className="pi-kanban-label plain" data-tone="dim" title="archived">
+						archived
+					</span>
+				)}
 			</div>
-			{(assignees.length > 0 || labels.length > 0 || item.weight !== undefined || due !== "none" || item.children.length > 0 || item.comments > 0) && (
-				<div className="pi-kanban-card-meta">
-					{due !== "none" && (
-						<span className={`pi-kanban-chip due ${dueClass}`} title={`Due ${item.dueDate}`}>
-							{item.dueDate}
-						</span>
-					)}
-					{assignees.map((assignee) => (
-						<span
-							key={assignee}
-							className={`pi-kanban-chip${assignee === meId ? " mine" : ""}`}
-							title={assignee}
-						>
-							{shortActor(assignee)}
-						</span>
-					))}
-					{extraAssignees > 0 && <span className="pi-kanban-chip">+{extraAssignees}</span>}
+			<span className="pi-kanban-card-title">{item.title}</span>
+			{showChipRow && (
+				<div className="pi-kanban-chiprow">
 					{labels.map((label) => (
-						<span key={label} className="pi-kanban-chip label" title={label}>
+						<span key={label} className="pi-kanban-label" data-tone={labelTone(label)} title={label}>
+							<i className="dot" />
 							{label}
 						</span>
 					))}
-					{extraLabels > 0 && <span className="pi-kanban-chip">+{extraLabels}</span>}
+					{extraLabels > 0 && (
+						<span
+							className="pi-kanban-label plain"
+							data-tone="dim"
+							title={item.labels.slice(3).join(", ")}
+						>
+							+{extraLabels}
+						</span>
+					)}
+					{assignees.length > 0 && (
+						<span className="pi-kanban-avatars" title={item.assignees.join(", ")}>
+							{assignees.map((assignee) => (
+								<i
+									key={assignee}
+									className={`pi-kanban-avatar${assignee === meId ? " mine" : ""}`}
+								>
+									{avatarInitial(assignee)}
+								</i>
+							))}
+							{extraAssignees > 0 && <i className="pi-kanban-avatar">+{extraAssignees}</i>}
+						</span>
+					)}
+				</div>
+			)}
+			{showMetaRow && (
+				<div className="pi-kanban-metarow">
+					{due !== "none" && (
+						<span className={`item ${dueClass}`} title={`Due ${item.dueDate}`}>
+							<CalendarIcon />
+							{item.dueDate}
+						</span>
+					)}
 					{item.weight !== undefined && (
-						<span className="pi-kanban-chip" title={`weight ${item.weight}`}>
+						<span className="item" title={`weight ${item.weight}`}>
 							w{item.weight}
 						</span>
 					)}
 					{item.children.length > 0 && (
-						<span className="pi-kanban-chip" title={`${item.children.length} child item(s)`}>
+						<span className="item" title={`${item.children.length} child item(s)`}>
 							<ChildIcon />
 							{item.children.length}
 						</span>
 					)}
 					{item.comments > 0 && (
-						<span className="pi-kanban-chip" title={`${item.comments} comment(s)`}>
+						<span className="item" title={`${item.comments} comment(s)`}>
 							<CommentIcon />
 							{item.comments}
 						</span>
@@ -748,21 +1190,43 @@ interface NewItemFormProps {
 	payload: BoardPayload;
 	busy: boolean;
 	defaultProject: string;
+	/** column preselected from a column's `＋` button (empty = `defaultStatusFor`) */
+	defaultStatus?: string;
 	onCreate(input: { project: string; title: string; description: string; status: string }): void;
 	onCancel(): void;
+	/** reports the draft state so the scrim does not discard typed text */
+	onDirtyChange?(dirty: boolean): void;
 }
 
-function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }: NewItemFormProps) {
+function NewItemForm({
+	payload,
+	busy,
+	defaultProject,
+	defaultStatus,
+	onCreate,
+	onCancel,
+	onDirtyChange,
+}: NewItemFormProps) {
 	const initialProject =
 		defaultProject.length > 0 && payload.projects.some((project) => project.id === defaultProject)
 			? defaultProject
 			: (payload.project ?? payload.projects[0]?.id ?? "");
 	const [projectId, setProjectId] = useState(initialProject);
-	const [status, setStatus] = useState(() => defaultStatusFor(projectColumns(payload.projects.find((project) => project.id === initialProject))));
+	const [status, setStatus] = useState(() => {
+		const initial = projectColumns(payload.projects.find((project) => project.id === initialProject));
+		return defaultStatus !== undefined && initial.some((column) => column.id === defaultStatus)
+			? defaultStatus
+			: defaultStatusFor(initial);
+	});
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
 	const columns = projectColumns(payload.projects.find((project) => project.id === projectId));
+	const statusColumn = columns.find((column) => column.id === status);
 	const [error, setError] = useState<string | null>(null);
+	useEffect(() => {
+		onDirtyChange?.(title.trim().length > 0 || description.trim().length > 0);
+	}, [title, description, onDirtyChange]);
+	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
 	const submit = (): void => {
 		if (projectId.length === 0) {
@@ -787,8 +1251,14 @@ function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }: NewI
 		>
 			<div className="pi-kanban-drawer-head">
 				<span className="pi-kanban-drawer-title">New item</span>
-				<button type="button" className="pi-kanban-btn" onClick={onCancel} title="Cancel (Esc)">
-					Cancel
+				<button
+					type="button"
+					className="pi-kanban-btn icon"
+					title="Cancel (Esc)"
+					aria-label="Cancel"
+					onClick={onCancel}
+				>
+					<CloseIcon />
 				</button>
 			</div>
 			<div className="pi-kanban-drawer-body">
@@ -819,17 +1289,24 @@ function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }: NewI
 						</label>
 						<label className="pi-kanban-field">
 							<span>Column</span>
-							<select
-								className="pi-kanban-select"
-								value={status}
-								onChange={(event: ChangeEvent<HTMLSelectElement>) => setStatus(event.target.value)}
-							>
-								{columns.map((column) => (
-									<option key={column.id} value={column.id}>
-										{column.name}
-									</option>
-								))}
-							</select>
+							<span className="pi-kanban-status pi-kanban-grow">
+								<i
+									className="pi-kanban-col-dot"
+									data-tone={statusColumn === undefined ? "dim" : columnTone(statusColumn)}
+									aria-hidden="true"
+								/>
+								<select
+									className="pi-kanban-select pi-kanban-status-select"
+									value={status}
+									onChange={(event: ChangeEvent<HTMLSelectElement>) => setStatus(event.target.value)}
+								>
+									{columns.map((column) => (
+										<option key={column.id} value={column.id}>
+											{column.name}
+										</option>
+									))}
+								</select>
+							</span>
 						</label>
 						<label className="pi-kanban-section">
 							<span className="pi-kanban-section-title">Title</span>
@@ -850,7 +1327,7 @@ function NewItemForm({ payload, busy, defaultProject, onCreate, onCancel }: NewI
 						<label className="pi-kanban-section">
 							<span className="pi-kanban-section-title">Description</span>
 							<textarea
-								className="pi-kanban-input pi-kanban-textarea"
+								className="pi-kanban-textarea"
 								value={description}
 								placeholder="Optional details (markdown)"
 								onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value)}
@@ -882,16 +1359,22 @@ interface ProjectDialogProps {
 	busy: boolean;
 	onClose(): void;
 	onSave(values: ProjectFormValues, base: ProjectFormValues): void;
+	/** reports the draft state so the scrim does not discard unsaved edits */
+	onDirtyChange?(dirty: boolean): void;
 	/** delete the project; returns the failure to render, or null when it is gone */
 	onDelete?(force: boolean): Promise<RpcFailure | null>;
 }
 
-function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete }: ProjectDialogProps) {
+function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirtyChange }: ProjectDialogProps) {
 	const base = useMemo(() => projectFormFromProject(project), [project]);
 	const [values, setValues] = useState<ProjectFormValues>(base);
 	const [error, setError] = useState<string | null>(null);
 	const [confirm, setConfirm] = useState<{ items: number; message: string } | null>(null);
 	const [deleting, setDeleting] = useState(false);
+	useEffect(() => {
+		onDirtyChange?.(projectFormDirty(base, values));
+	}, [base, values, onDirtyChange]);
+	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
 	// the project arrives with the payload: fill the form when it lands
 	useEffect(() => {
@@ -946,8 +1429,14 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete }: Proje
 				<span className="pi-kanban-drawer-title">
 					{mode === "new" ? "New project" : `Project ${project?.id ?? ""}`}
 				</span>
-				<button type="button" className="pi-kanban-btn" onClick={onClose} title="Cancel (Esc)">
-					Cancel
+				<button
+					type="button"
+					className="pi-kanban-btn icon"
+					title="Cancel (Esc)"
+					aria-label="Cancel"
+					onClick={onClose}
+				>
+					<CloseIcon />
 				</button>
 			</div>
 			<div className="pi-kanban-drawer-body">
@@ -982,7 +1471,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete }: Proje
 				<label className="pi-kanban-section">
 					<span className="pi-kanban-section-title">Description</span>
 					<textarea
-						className="pi-kanban-input pi-kanban-textarea"
+						className="pi-kanban-textarea"
 						value={values.description}
 						placeholder="Optional — what this project is about"
 						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("description", event.target.value)}
@@ -991,7 +1480,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete }: Proje
 				<label className="pi-kanban-section">
 					<span className="pi-kanban-section-title">Repositories ({PROJECTS_TEXT_HINT})</span>
 					<textarea
-						className="pi-kanban-input pi-kanban-textarea"
+						className="pi-kanban-textarea pi-kanban-mono"
 						value={values.repos}
 						placeholder="git@github.com:org/repo.git\n/home/me/src/repo"
 						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("repos", event.target.value)}
@@ -1004,7 +1493,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete }: Proje
 				<label className="pi-kanban-section">
 					<span className="pi-kanban-section-title">Local paths ({PROJECTS_TEXT_HINT})</span>
 					<textarea
-						className="pi-kanban-input pi-kanban-textarea"
+						className="pi-kanban-textarea pi-kanban-mono"
 						value={values.paths}
 						placeholder="/home/me/src/repo"
 						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("paths", event.target.value)}
@@ -1013,7 +1502,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete }: Proje
 				<label className="pi-kanban-section">
 					<span className="pi-kanban-section-title">Columns</span>
 					<textarea
-						className="pi-kanban-input pi-kanban-textarea"
+						className="pi-kanban-textarea pi-kanban-mono"
 						value={values.columns}
 						placeholder="doing | Doing | doing | open"
 						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("columns", event.target.value)}
@@ -1025,6 +1514,9 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete }: Proje
 				{error !== null && <div className="pi-kanban-hint">{error}</div>}
 				{confirm !== null && (
 					<div className="pi-kanban-notice" role="alert">
+						<span className="pi-kanban-notice-icon">
+							<WarnIcon />
+						</span>
 						<span className="pi-kanban-grow">{confirm.message}</span>
 						<button
 							type="button"
@@ -1100,9 +1592,11 @@ interface ItemDrawerProps {
 	busy: boolean;
 	now: number;
 	actions: DrawerActions;
+	/** reports the draft state so the scrim does not discard unsaved edits */
+	onDirtyChange?(dirty: boolean): void;
 }
 
-function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: ItemDrawerProps) {
+function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onDirtyChange }: ItemDrawerProps) {
 	const item = data.view.item;
 	// the drawer is a modal dialog: focus moves into it on open, so Escape
 	// belongs to the drawer (and not to the host's "leave the main view").
@@ -1119,9 +1613,16 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 	const [commentDraft, setCommentDraft] = useState("");
 	const [formError, setFormError] = useState<string | null>(null);
 	const dirty = formDirty(base, form);
+	useEffect(() => {
+		onDirtyChange?.(dirty);
+	}, [dirty, onDirtyChange]);
+	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 	const columns = data.columns.length > 0 ? data.columns : projectColumns(undefined);
+	const statusColumn = columns.find((column) => column.id === item.status);
 	const mine = item.assignees.includes(meId);
 	const events = useMemo(() => [...data.view.events].reverse(), [data.view.events]);
+	const progress = useMemo(() => childProgress(data.childItems, columns), [data.childItems, columns]);
+	const progressPct = progress.total === 0 ? 0 : Math.round((progress.done / progress.total) * 100);
 
 	const save = (): void => {
 		const problem = validateForm(form);
@@ -1190,18 +1691,29 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 				<span className="pi-kanban-drawer-title" title={item.title}>
 					{item.title}
 				</span>
-				{item.archived === true && <span className="pi-kanban-chip">archived</span>}
+				{item.archived === true && (
+					<span className="pi-kanban-label plain" data-tone="dim">
+						archived
+					</span>
+				)}
 				<button
 					type="button"
-					className="pi-kanban-btn"
+					className="pi-kanban-btn icon"
 					title="Reload from disk"
+					aria-label="Reload from disk"
 					disabled={busy}
 					onClick={() => actions.reload()}
 				>
-					Reload
+					<ReloadIcon />
 				</button>
-				<button type="button" className="pi-kanban-btn" title="Close (Esc)" onClick={() => actions.close()}>
-					Close
+				<button
+					type="button"
+					className="pi-kanban-btn icon"
+					title="Close (Esc)"
+					aria-label="Close"
+					onClick={() => actions.close()}
+				>
+					<CloseIcon />
 				</button>
 			</div>
 			<div className="pi-kanban-drawer-body">
@@ -1223,21 +1735,29 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 				</label>
 
 				<div className="pi-kanban-row">
-					<select
-						className="pi-kanban-select"
-						value={item.status}
-						title="Move to column"
-						onChange={(event: ChangeEvent<HTMLSelectElement>) => actions.move(event.target.value)}
-					>
-						{columns.every((column) => column.id !== item.status) && (
-							<option value={item.status}>{item.status} (unknown column)</option>
-						)}
-						{columns.map((column) => (
-							<option key={column.id} value={column.id}>
-								{column.name}
-							</option>
-						))}
-					</select>
+					<span className="pi-kanban-status">
+						<i
+							className="pi-kanban-col-dot"
+							data-tone={statusColumn === undefined ? "red" : columnTone(statusColumn)}
+							aria-hidden="true"
+						/>
+						<select
+							className="pi-kanban-select pi-kanban-status-select"
+							value={item.status}
+							title="Move to column"
+							aria-label="Move to column"
+							onChange={(event: ChangeEvent<HTMLSelectElement>) => actions.move(event.target.value)}
+						>
+							{columns.every((column) => column.id !== item.status) && (
+								<option value={item.status}>{item.status} (unknown column)</option>
+							)}
+							{columns.map((column) => (
+								<option key={column.id} value={column.id}>
+									{column.name}
+								</option>
+							))}
+						</select>
+					</span>
 					{mine ? (
 						<button type="button" className="pi-kanban-btn" disabled={busy} onClick={() => actions.release()}>
 							Release
@@ -1270,8 +1790,11 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 								title={`Remove ${assignee}`}
 								onClick={() => actions.setAssignees(item.assignees.filter((entry) => entry !== assignee))}
 							>
+								<i className="pi-kanban-avatar" aria-hidden="true">
+									{avatarInitial(assignee)}
+								</i>
 								{shortActor(assignee)}
-								<span className="x">×</span>
+								<span className="x">✕</span>
 							</button>
 						))}
 						<input
@@ -1300,12 +1823,14 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 							<button
 								key={label}
 								type="button"
-								className="pi-kanban-chip-btn label"
+								className="pi-kanban-chip-btn"
+								data-tone={labelTone(label)}
 								title={`Remove ${label}`}
 								onClick={() => actions.setLabels(item.labels.filter((entry) => entry !== label))}
 							>
+								<i className="dot" aria-hidden="true" />
 								{label}
-								<span className="x">×</span>
+								<span className="x">✕</span>
 							</button>
 						))}
 						<input
@@ -1437,7 +1962,7 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 						{dirty && <span className="pi-kanban-hint">· unsaved changes</span>}
 					</span>
 					<textarea
-						className="pi-kanban-input pi-kanban-textarea"
+						className="pi-kanban-textarea"
 						value={form.description}
 						placeholder="Add context, acceptance criteria, links…"
 						onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
@@ -1463,7 +1988,19 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 				</div>
 
 				<div className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Children</span>
+					<span className="pi-kanban-section-title">
+						Children
+						{progress.total > 0 && (
+							<>
+								<span className="pi-kanban-progress" title={`${progress.done}/${progress.total} done`}>
+									<i style={{ width: `${progressPct}%` }} />
+								</span>
+								<span className="pi-kanban-muted">
+									{progress.done}/{progress.total}
+								</span>
+							</>
+						)}
+					</span>
 					{data.childItems.length === 0 ? (
 						<span className="pi-kanban-muted">No child items.</span>
 					) : (
@@ -1488,7 +2025,7 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 										title="Remove the parent link"
 										onClick={() => actions.removeChild(child.number)}
 									>
-										×
+										✕
 									</button>
 								</div>
 							))}
@@ -1523,7 +2060,9 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 						<div className="pi-kanban-list">
 							{item.links.map((link) => (
 								<div className="pi-kanban-list-row" key={`${link.type}:${link.item}`}>
-									<span className="pi-kanban-chip">{link.type}</span>
+									<span className="pi-kanban-label plain" data-tone="dim">
+										{link.type}
+									</span>
 									<button
 										type="button"
 										className="pi-kanban-btn"
@@ -1542,7 +2081,7 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 										title="Remove this link"
 										onClick={() => actions.unlink(link.type, link.item)}
 									>
-										×
+										✕
 									</button>
 								</div>
 							))}
@@ -1587,20 +2126,25 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 						<div className="pi-kanban-list">
 							{data.view.comments.map((comment, index) => (
 								<div className="pi-kanban-comment" key={`${comment.ts}-${index}`}>
-									<div className="pi-kanban-comment-head">
-										<span className="pi-kanban-comment-actor" title={comment.actor.id}>
-											{comment.actor.name}
-										</span>
-										<span>{formatAgo(comment.ts, now)}</span>
+									<i className="pi-kanban-avatar" title={comment.actor.id} aria-hidden="true">
+										{avatarInitial(comment.actor.id)}
+									</i>
+									<div className="pi-kanban-comment-main">
+										<div className="pi-kanban-comment-head">
+											<span className="pi-kanban-comment-actor" title={comment.actor.id}>
+												{comment.actor.name}
+											</span>
+											<span>{formatAgo(comment.ts, now)}</span>
+										</div>
+										<div className="pi-kanban-comment-body">{comment.body}</div>
 									</div>
-									<div className="pi-kanban-comment-body">{comment.body}</div>
 								</div>
 							))}
 						</div>
 					)}
 					<textarea
-						className="pi-kanban-input pi-kanban-textarea"
-						style={{ minHeight: 56 }}
+						className="pi-kanban-textarea"
+						style={{ minHeight: 64 }}
 						value={commentDraft}
 						placeholder="Write a comment… (Ctrl+Enter)"
 						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setCommentDraft(event.target.value)}
@@ -1611,15 +2155,18 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 							}
 						}}
 					/>
-					<div className="pi-kanban-row">
+					<div className="pi-kanban-row end">
 						<button type="button" className="pi-kanban-btn" disabled={busy} onClick={submitComment}>
 							Comment
 						</button>
 					</div>
 				</div>
 
-				<div className="pi-kanban-section">
-					<span className="pi-kanban-section-title">History</span>
+				<details className="pi-kanban-details pi-kanban-section">
+					<summary>
+						History
+						<span className="pi-kanban-muted">{events.length}</span>
+					</summary>
 					{events.length === 0 ? (
 						<span className="pi-kanban-muted">No history yet.</span>
 					) : (
@@ -1634,7 +2181,7 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions }: I
 							</div>
 						))
 					)}
-				</div>
+				</details>
 
 				<div className="pi-kanban-muted">
 					rev {item.rev} · updated {formatAgo(item.updatedAt, now)} by {item.updatedBy.name} · created{" "}
@@ -1712,6 +2259,52 @@ type DetailTarget =
 	| { kind: "project"; project: string }
 	| null;
 
+interface EmptyStateProps {
+	icon: ReactNode;
+	title: string;
+	children?: ReactNode;
+	action?: ReactNode;
+}
+
+/** The four empty screens (no projects / unknown project / no items / filtered out). */
+function EmptyState({ icon, title, children, action }: EmptyStateProps) {
+	return (
+		<div className="pi-kanban-empty">
+			<span className="pi-kanban-empty-icon" aria-hidden="true">
+				{icon}
+			</span>
+			<h3>{title}</h3>
+			{children}
+			{action !== undefined && <div className="pi-kanban-row">{action}</div>}
+		</div>
+	);
+}
+
+/** Five skeleton columns for the first board load (cards ≈ real card height). */
+function BoardSkeleton() {
+	return (
+		<div className="pi-kanban-board" data-kanban-loading="" aria-hidden="true">
+			{[0, 1, 2, 3, 4].map((column) => (
+				<div className="pi-kanban-col" key={column}>
+					<div className="pi-kanban-col-head">
+						<i className="pi-kanban-col-dot" data-tone="dim" />
+						<span className="pi-kanban-skel" style={{ width: 64, height: 10 }} />
+					</div>
+					<div className="pi-kanban-col-items">
+						{[0, 1, 2].map((card) => (
+							<div className="pi-kanban-card pi-kanban-card-skel" key={card}>
+								<span className="pi-kanban-skel" style={{ width: 36, height: 9 }} />
+								<span className="pi-kanban-skel" style={{ width: "85%", height: 11 }} />
+								<span className="pi-kanban-skel" style={{ width: "55%", height: 9 }} />
+							</div>
+						))}
+					</div>
+				</div>
+			))}
+		</div>
+	);
+}
+
 function KanbanPanel({ plugin, host }: SlotProps) {
 	// "" = All projects (the default view); otherwise the selected project id.
 	const [selected, setSelected] = useState<string>("");
@@ -1724,6 +2317,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const [notice, setNotice] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [detail, setDetail] = useState<DetailTarget>(null);
+	// the open drawer reports whether it holds unsaved edits: clicking the scrim
+	// must not silently throw them away
+	const [draftDirty, setDraftDirty] = useState(false);
+	/** column preselected by a column header `+` (empty = `defaultStatusFor`) */
+	const [newItemColumn, setNewItemColumn] = useState("");
 	const [itemData, setItemData] = useState<ItemPayload | null>(null);
 	const [itemError, setItemError] = useState<string | null>(null);
 	const [form, setForm] = useState<ItemFormValues | null>(null);
@@ -1746,7 +2344,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	// --- debounced search + a 30s clock for relative times ------------------
 
 	useEffect(() => {
-		const timer = setTimeout(() => setQ(search.trim().slice(0, POLL_QUERY_MAX_CHARS)), SEARCH_DEBOUNCE_MS);
+		const timer = setTimeout(() => setQ(normalizeQuery(search)), SEARCH_DEBOUNCE_MS);
 		return () => clearTimeout(timer);
 	}, [search]);
 
@@ -2227,71 +2825,125 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 
 	const meId = payload?.actor.id ?? "";
 	const projects = payload?.projects ?? [];
+	const filters = useMemo<BoardFilters>(
+		() => ({ q, assignee: assigneeFilter, label: labelFilter }),
+		[q, assigneeFilter, labelFilter],
+	);
+	const activeFilters = activeFilterCount(filters);
+	// no new timer: the 30 s clock above re-renders, `lastPushRef` is the last
+	// frame (SSE or RPC) that reached the board
+	const stale = payload !== null && now - lastPushRef.current > STALE_AFTER_MS;
+	const liveState = error !== null ? "err" : stale ? "stale" : "live";
+	const liveLabel = liveState === "err" ? "offline" : liveState === "stale" ? "reconnecting" : "live";
+	const drawerVisible = detail !== null && !(detail.kind === "new" && payload === null);
+
+	const clearFilters = (): void => {
+		setSearch("");
+		setQ("");
+		setAssigneeFilter("");
+		setLabelFilter("");
+	};
+
+	/** open the new-item drawer, optionally with a column preselected (column `+`) */
+	const openNewItem = (column: string): void => {
+		setNewItemColumn(column);
+		setDetail({ kind: "new" });
+	};
+
+	const renderEmpty = (view: BoardPayload, kind: EmptyKind): ReactNode => {
+		if (kind === "no-projects") {
+			return (
+				<EmptyState
+					icon={<ColumnsIcon size={32} />}
+					title="Create your first project"
+					action={
+						<button
+							type="button"
+							className="pi-kanban-btn primary"
+							onClick={() => setDetail({ kind: "project-new" })}
+						>
+							New project
+						</button>
+					}
+				>
+					<p>
+						A project is a logical project you name yourself (it may span several repos). Press{" "}
+						<b>New project</b> to create one.
+					</p>
+					<p className="pi-kanban-muted">
+						Agents can create one too: <code>/pi-panel:kanban project new &lt;name&gt;</code> or the{" "}
+						<code>project_new</code> tool action.
+					</p>
+				</EmptyState>
+			);
+		}
+		if (kind === "unknown-project") {
+			return (
+				<EmptyState
+					icon={<WarnIcon size={28} />}
+					title={`Unknown project \u201c${view.project ?? ""}\u201d`}
+					action={
+						<button type="button" className="pi-kanban-btn" onClick={() => setSelected("")}>
+							Show all projects
+						</button>
+					}
+				>
+					<p>
+						No kanban project <code>{view.project ?? ""}</code> is registered any more.
+					</p>
+				</EmptyState>
+			);
+		}
+		if (kind === "no-matches") {
+			const parts: string[] = [];
+			if (q.length > 0) parts.push(`\u201c${q}\u201d`);
+			if (assigneeFilter.length > 0) parts.push(`@${shortActor(assigneeFilter)}`);
+			if (labelFilter.length > 0) parts.push(`#${labelFilter}`);
+			return (
+				<EmptyState
+					icon={<SearchIcon size={28} />}
+					title="No items match your filters"
+					action={
+						<button type="button" className="pi-kanban-btn" onClick={clearFilters}>
+							Clear filters
+						</button>
+					}
+				>
+					<p>Nothing matched {parts.join(" · ")}.</p>
+				</EmptyState>
+			);
+		}
+		return (
+			<EmptyState
+				icon={<ColumnsIcon size={32} />}
+				title="No items yet"
+				action={
+					<button type="button" className="pi-kanban-btn primary" onClick={() => openNewItem("")}>
+						+ New
+					</button>
+				}
+			>
+				<p>
+					Press <b>+ New</b> to add the first item
+					{view.project !== null ? (
+						<>
+							{" "}
+							to <code>{view.project}</code>
+						</>
+					) : null}
+					.
+				</p>
+				<p className="pi-kanban-muted">
+					Agents can add one too: <code>/pi-panel:kanban new --project &lt;id&gt; "title"</code>.
+				</p>
+			</EmptyState>
+		);
+	};
 
 	const renderBoard = (view: BoardPayload): ReactNode => {
 		const dragState = drag !== null && drag.active ? drag : null;
-		if (view.board.columns.length === 0) {
-			const unknownProject =
-				view.project !== null && !view.projects.some((project) => project.id === view.project);
-			return (
-				<div className="pi-kanban-empty">
-					<h3>
-						{view.projects.length === 0
-							? "Create your first project"
-							: unknownProject
-								? `Unknown project \u201c${view.project}\u201d`
-								: "No items yet"}
-					</h3>
-					{view.projects.length === 0 ? (
-						<>
-							<div>
-								A project is a logical project you name yourself (it may span several repos).
-								Press <b>New project</b> to create one.
-							</div>
-							<div className="pi-kanban-muted">
-								Agents can create one too: <code>/pi-panel:kanban project new &lt;name&gt;</code> or the
-								<code>project_new</code> tool action.
-							</div>
-							<div className="pi-kanban-row">
-								<button
-									type="button"
-									className="pi-kanban-btn primary"
-									onClick={() => setDetail({ kind: "project-new" })}
-								>
-									New project
-								</button>
-							</div>
-						</>
-					) : unknownProject ? (
-						<>
-							<div>
-								No kanban project <code>{view.project}</code> is registered any more.
-							</div>
-							<div className="pi-kanban-row">
-								<button type="button" className="pi-kanban-btn" onClick={() => setSelected("")}>
-									Show all projects
-								</button>
-							</div>
-						</>
-					) : (
-						<>
-							<div>
-								Press <b>New</b> to add the first item
-								{view.project !== null ? (
-									<>
-										{' '}to <code>{view.project}</code>
-									</>
-								) : null}
-								.
-							</div>
-							<div className="pi-kanban-muted">
-								Agents can add one too: <code>/pi-panel:kanban new --project &lt;id&gt; "title"</code>.
-							</div>
-						</>
-					)}
-				</div>
-			);
-		}
+		const empty = emptyStateOf(view, filters);
+		if (empty !== null) return renderEmpty(view, empty);
 		return (
 			<div className="pi-kanban-board" ref={boardRef}>
 				{view.board.columns.map((column: BoardColumnView) => {
@@ -2301,10 +2953,68 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						dragState !== null
 							? column.items.filter((item) => itemKeyOf(item.project, item.number) !== dragState.key)
 							: column.items;
+					// the dragged card stays in place (dimmed) while the drop line marks the
+					// landing spot; the line index counts the cards WITHOUT the dragged one,
+					// which is exactly what `resolveDropTarget` computes
 					const dropIndex =
 						isTarget && dragState !== null && dragState.target !== null
 							? Math.max(0, Math.min(visible.length, dragState.target.index))
 							: -1;
+					const cardNodes: ReactNode[] = [];
+					// index of the card the drop line is drawn BEFORE (keys.length = tail);
+					// null when this column is not the drop target
+					const dropBefore = dropLineIndex({
+						keys: column.items.map((item) => itemKeyOf(item.project, item.number)),
+						draggedKey: dragState !== null ? dragState.key : null,
+						isTarget,
+						dropIndex,
+					});
+					for (let cardIndex = 0; cardIndex < column.items.length; cardIndex += 1) {
+						const item = column.items[cardIndex];
+						const key = itemKeyOf(item.project, item.number);
+						const isDragged = dragState !== null && dragState.key === key;
+						if (dropBefore === cardIndex) {
+							cardNodes.push(<div className="pi-kanban-drop" key={`drop-${column.id}`} />);
+						}
+						cardNodes.push(
+							<Card
+								key={item.id}
+								item={item}
+								done={column.done}
+								selected={
+									detail?.kind === "item" &&
+									detail.project === item.project &&
+									detail.number === item.number
+								}
+								dragging={isDragged}
+								showProject={view.scope === "all"}
+								meId={meId}
+								now={now}
+								onOpen={(target) => openFromBoard(target.project, target.number)}
+								onDragStart={beginDrag}
+								onKeyDown={(event, target) => {
+									const key = event.key;
+									if (key === "Enter" || key === " ") {
+										event.preventDefault();
+										openFromBoard(target.project, target.number);
+										return;
+									}
+									if (key === "h" || key === "ArrowLeft") {
+										event.preventDefault();
+										moveByColumn(target, -1);
+										return;
+									}
+									if (key === "l" || key === "ArrowRight") {
+										event.preventDefault();
+										moveByColumn(target, 1);
+									}
+								}}
+							/>,
+						);
+					}
+					if (dropBefore === column.items.length) {
+						cardNodes.push(<div className="pi-kanban-drop" key={`drop-${column.id}-end`} />);
+					}
 					return (
 						<div
 							key={column.id}
@@ -2312,52 +3022,29 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							data-kanban-column={column.id}
 						>
 							<div className="pi-kanban-col-head">
+								<i className="pi-kanban-col-dot" data-tone={columnTone(column)} aria-hidden="true" />
 								<span className="pi-kanban-col-name" title={column.name}>
 									{column.name}
 								</span>
-								<span className="pi-kanban-col-count">{column.items.length}</span>
+								<span className="pi-kanban-col-count" title={`${column.items.length} item(s)`}>
+									{column.items.length}
+								</span>
+								<span className="pi-kanban-col-actions">
+									<button
+										type="button"
+										className="pi-kanban-col-btn"
+										title="Add item to this column"
+										aria-label={`Add item to ${column.name}`}
+										onClick={() => openNewItem(column.id)}
+									>
+										<PlusIcon />
+									</button>
+								</span>
 							</div>
 							<div className="pi-kanban-col-items">
-								{visible.map((item, index) => (
-									<Fragment key={item.id}>
-										{dropIndex === index && <div className="pi-kanban-drop" />}
-										<Card
-											item={item}
-											done={column.done}
-											selected={
-												detail?.kind === "item" &&
-												detail.project === item.project &&
-												detail.number === item.number
-											}
-											dragging={dragState !== null && dragState.key === itemKeyOf(item.project, item.number)}
-											showProject={view.scope === "all"}
-											meId={meId}
-											now={now}
-											onOpen={(target) => openFromBoard(target.project, target.number)}
-											onDragStart={beginDrag}
-											onKeyDown={(event, target) => {
-												const key = event.key;
-												if (key === "Enter" || key === " ") {
-													event.preventDefault();
-													openFromBoard(target.project, target.number);
-													return;
-												}
-												if (key === "h" || key === "ArrowLeft") {
-													event.preventDefault();
-													moveByColumn(target, -1);
-													return;
-												}
-												if (key === "l" || key === "ArrowRight") {
-													event.preventDefault();
-													moveByColumn(target, 1);
-												}
-											}}
-										/>
-									</Fragment>
-								))}
-								{dropIndex === visible.length && <div className="pi-kanban-drop" />}
+								{cardNodes}
 								{column.items.length === 0 && !isTarget && (
-									<div className="pi-kanban-col-empty">—</div>
+									<div className="pi-kanban-col-empty">No items</div>
 								)}
 							</div>
 						</div>
@@ -2372,7 +3059,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			<style>{CSS}</style>
 			<div className="pi-kanban-bar">
 				<select
-					className="pi-kanban-select"
+					className="pi-kanban-select pi-kanban-project"
 					title="Board view"
 					aria-label="Board view"
 					value={selected}
@@ -2399,42 +3086,55 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				{payload?.project != null && (
 					<button
 						type="button"
-						className="pi-kanban-btn"
+						className="pi-kanban-btn icon"
 						title="Project settings"
+						aria-label="Project settings"
 						onClick={() => setDetail({ kind: "project", project: payload.project as string })}
 					>
 						⚙
 					</button>
 				)}
 				<span className="pi-kanban-grow" />
+				<span
+					className={`pi-kanban-live${liveState === "live" ? "" : ` ${liveState}`}`}
+					title={`Board stream (SSE): ${liveLabel}`}
+					role="status"
+					aria-label={`Board stream: ${liveLabel}`}
+				>
+					<i className="dot" aria-hidden="true" />
+					<span>{liveLabel}</span>
+				</span>
 				<button
 					type="button"
 					className="pi-kanban-btn primary"
 					title="Create a new item"
-					onClick={() => setDetail({ kind: "new" })}
+					onClick={() => openNewItem("")}
 				>
 					+ New
 				</button>
 				<button
 					type="button"
-					className="pi-kanban-btn"
+					className="pi-kanban-btn icon"
 					title="Refresh"
+					aria-label="Refresh"
 					onClick={() => void fetchBoard(genRef.current)}
 				>
 					⟳
 				</button>
 			</div>
-			<div className="pi-kanban-bar">
+			<div className="pi-kanban-bar sub">
 				<input
 					className="pi-kanban-input pi-kanban-search"
 					type="search"
 					placeholder="Search title or description…"
+					aria-label="Search items"
 					value={search}
 					onChange={(event: ChangeEvent<HTMLInputElement>) => setSearch(event.target.value)}
 				/>
 				<select
 					className="pi-kanban-select"
 					title="Filter by assignee"
+					aria-label="Filter by assignee"
 					value={assigneeFilter}
 					onChange={(event: ChangeEvent<HTMLSelectElement>) => setAssigneeFilter(event.target.value)}
 				>
@@ -2448,6 +3148,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				<select
 					className="pi-kanban-select"
 					title="Filter by label"
+					aria-label="Filter by label"
 					value={labelFilter}
 					onChange={(event: ChangeEvent<HTMLSelectElement>) => setLabelFilter(event.target.value)}
 				>
@@ -2458,18 +3159,64 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						</option>
 					))}
 				</select>
+				{assigneeFilter.length > 0 && (
+					<button
+						type="button"
+						className="pi-kanban-filter-chip"
+						title={`Clear the assignee filter (${assigneeFilter})`}
+						onClick={() => setAssigneeFilter("")}
+					>
+						@{shortActor(assigneeFilter)}
+						<span className="x">✕</span>
+					</button>
+				)}
+				{labelFilter.length > 0 && (
+					<button
+						type="button"
+						className="pi-kanban-filter-chip"
+						title={`Clear the label filter (${labelFilter})`}
+						onClick={() => setLabelFilter("")}
+					>
+						#{labelFilter}
+						<span className="x">✕</span>
+					</button>
+				)}
+				{activeFilters > 0 && (
+					<button type="button" className="pi-kanban-btn" title="Clear every filter" onClick={clearFilters}>
+						Clear
+					</button>
+				)}
+				<span className="pi-kanban-grow" />
+				{payload !== null && (
+					<span className="pi-kanban-resultcount" title={`${activeFilters} active filter(s)`}>
+						{boardItemCount(payload.board)} item{boardItemCount(payload.board) === 1 ? "" : "s"} ·{" "}
+						{payload.board.columns.length} column{payload.board.columns.length === 1 ? "" : "s"}
+					</span>
+				)}
 			</div>
 
 			{notice !== null && (
 				<div className="pi-kanban-notice" role="status">
+					<span className="pi-kanban-notice-icon">
+						<WarnIcon />
+					</span>
 					<span className="pi-kanban-grow">{notice}</span>
-					<button type="button" className="pi-kanban-btn" onClick={() => setNotice(null)}>
-						×
+					<button
+						type="button"
+						className="pi-kanban-btn icon"
+						title="Dismiss"
+						aria-label="Dismiss"
+						onClick={() => setNotice(null)}
+					>
+						✕
 					</button>
 				</div>
 			)}
 			{error !== null && (
 				<div className="pi-kanban-notice" role="alert">
+					<span className="pi-kanban-notice-icon">
+						<WarnIcon />
+					</span>
 					<span className="pi-kanban-grow">{error}</span>
 					<button
 						type="button"
@@ -2482,22 +3229,43 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			)}
 			{payload !== null && payload.board.broken.length > 0 && (
 				<div className="pi-kanban-notice info" role="status">
-					{payload.board.broken.length} item file(s) could not be parsed and were skipped
+					<span className="pi-kanban-notice-icon">
+						<WarnIcon />
+					</span>
+					<span className="pi-kanban-grow">
+						{payload.board.broken.length} item file(s) could not be parsed and were skipped
+					</span>
 				</div>
 			)}
 
 			{payload === null ? (
-				<div className="pi-kanban-empty">
-					{error !== null ? "Board unavailable." : "Loading board…"}
-				</div>
+				error !== null ? (
+					<EmptyState icon={<WarnIcon size={28} />} title="Board unavailable.">
+						<p>Use Retry above to read it again.</p>
+					</EmptyState>
+				) : (
+					<BoardSkeleton />
+				)
 			) : (
 				renderBoard(payload)
+			)}
+
+			{drawerVisible && (
+				<div
+					className="pi-kanban-scrim"
+					aria-hidden="true"
+					onClick={() => {
+						if (!draftDirty) setDetail(null);
+					}}
+				/>
 			)}
 
 			{detail !== null && detail.kind === "new" && payload !== null && (
 				<NewItemForm
 					payload={payload}
 					busy={busy}
+					onDirtyChange={setDraftDirty}
+					defaultStatus={newItemColumn}
 					defaultProject={
 						(payload.project ?? "").length > 0
 							? (payload.project as string)
@@ -2529,6 +3297,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					mode="new"
 					project={null}
 					busy={busy}
+					onDirtyChange={setDraftDirty}
 					onClose={() => setDetail(null)}
 					onSave={(values) => {
 						const params: Record<string, unknown> = { name: values.name.trim() };
@@ -2554,6 +3323,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					mode="edit"
 					project={projects.find((entry) => entry.id === detail.project) ?? null}
 					busy={busy}
+					onDirtyChange={setDraftDirty}
 					onClose={() => setDetail(null)}
 					onSave={(values, baseValues) => {
 						// the project's current repo list lets an untouched repo line keep the
@@ -2594,15 +3364,29 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						busy={busy}
 						now={now}
 						actions={drawerActions}
+						onDirtyChange={setDraftDirty}
 					/>
 				) : (
-					<div className="pi-kanban-drawer" role="dialog" aria-modal="true" tabIndex={-1}>
+					<div
+						className="pi-kanban-drawer"
+						data-kanban-detail-loading=""
+						role="dialog"
+						aria-modal="true"
+						tabIndex={-1}
+					>
 						<div className="pi-kanban-drawer-head">
+							<span className="pi-kanban-num">#{detail.number}</span>
 							<span className="pi-kanban-drawer-title">
-								#{detail.number} {itemError ?? "loading…"}
+								{itemError ?? "loading…"}
 							</span>
-							<button type="button" className="pi-kanban-btn" onClick={() => setDetail(null)}>
-								Close
+							<button
+								type="button"
+								className="pi-kanban-btn icon"
+								title="Close (Esc)"
+								aria-label="Close"
+								onClick={() => setDetail(null)}
+							>
+								<CloseIcon />
 							</button>
 						</div>
 						<div className="pi-kanban-drawer-body">
@@ -2625,7 +3409,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 									</div>
 								</>
 							) : (
-								<div className="pi-kanban-muted">Loading item…</div>
+								<>
+									<span className="pi-kanban-skel" style={{ width: "85%", height: 12 }} />
+									<span className="pi-kanban-skel" style={{ width: "60%", height: 12 }} />
+									<span className="pi-kanban-skel" style={{ width: 140, height: 10 }} />
+								</>
 							)}
 						</div>
 					</div>

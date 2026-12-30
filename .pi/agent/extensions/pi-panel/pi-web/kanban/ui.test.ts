@@ -8,22 +8,41 @@ import {
 	slugifyProjectId as modelSlugifyProjectId,
 } from "../../kanban/model.ts";
 import {
+	BOARD_BREAKPOINTS,
+	COLUMN_TONES,
+	COLUMN_WIDTH_PX,
 	DEFAULT_COLUMNS,
+	EMPTY_FILTERS,
+	LABEL_TONES,
 	ORDER_STEP,
 	KANBAN_PANEL_ID,
+	POLL_QUERY_MAX_CHARS,
 	PROJECT_ID_PATTERN,
+	activeFilterCount,
+	avatarInitial,
+	boardItemCount,
+	childProgress,
 	columnDropStatus,
+	dropLineIndex,
+	columnTone,
+	columnWidthCss,
+	columnWidthPx,
 	columnsFromText,
 	columnsToText,
 	compareOrder,
 	dueState,
+	emptyStateOf,
 	eventSummary,
 	findItemInBoard,
 	formatAgo,
 	formDirty,
 	formFromItem,
+	hasActiveFilters,
+	hash32,
 	insertionOrder,
 	isoDay,
+	labelTone,
+	normalizeQuery,
 	patchFromForm,
 	pathsFromText,
 	pathsToText,
@@ -35,9 +54,12 @@ import {
 	projectPatchFromForm,
 	reposFromText,
 	reposToText,
+	shortActor,
 	sortByOrder,
 	validateForm,
 	validateProjectForm,
+	type BoardFilters,
+	type BoardPayload,
 	type BoardView,
 	type ItemFormValues,
 	type KanbanItemView,
@@ -255,6 +277,38 @@ test("planMove: unknown buckets and missing columns are refused", () => {
 		assert.equal(result.ok, false);
 		assert.match((result as { error: string }).error, /no column/);
 	}
+});
+
+test("dropLineIndex puts the insertion line in front of the card it lands on", () => {
+	const keys = ["alpha#1", "alpha#2", "alpha#3"];
+	// every drop index of a three-card column, dragged card excluded from the count
+	// (an external drag: nothing is dimmed in place)
+	for (const [dropIndex, expected] of [
+		[0, 0],
+		[1, 1],
+		[2, 2],
+		[3, 3], // tail append: no card to sit in front of
+	] as const) {
+		assert.equal(
+			dropLineIndex({ keys, draggedKey: null, isTarget: true, dropIndex }),
+			expected,
+			`index ${dropIndex}`,
+		);
+	}
+	// intra-column drag: the dragged card still occupies its slot in the list, but
+	// `dropIndex` counts the OTHER cards — the line skips over the dragged one
+	assert.equal(dropLineIndex({ keys, draggedKey: "alpha#1", isTarget: true, dropIndex: 0 }), 1);
+	assert.equal(dropLineIndex({ keys, draggedKey: "alpha#1", isTarget: true, dropIndex: 1 }), 2);
+	assert.equal(dropLineIndex({ keys, draggedKey: "alpha#1", isTarget: true, dropIndex: 2 }), 3);
+	assert.equal(dropLineIndex({ keys, draggedKey: "alpha#2", isTarget: true, dropIndex: 0 }), 0);
+	assert.equal(dropLineIndex({ keys, draggedKey: "alpha#2", isTarget: true, dropIndex: 1 }), 2);
+	// an empty (or fully filtered) column appends
+	assert.equal(dropLineIndex({ keys: [], draggedKey: null, isTarget: true, dropIndex: 0 }), 0);
+	// a column that is not the drop target never gets a line
+	assert.equal(dropLineIndex({ keys, draggedKey: null, isTarget: false, dropIndex: 0 }), null);
+	assert.equal(dropLineIndex({ keys, draggedKey: null, isTarget: false, dropIndex: -1 }), null);
+	// an out-of-range index clamps to the tail instead of dropping the line
+	assert.equal(dropLineIndex({ keys, draggedKey: null, isTarget: true, dropIndex: 9 }), 3);
 });
 
 test("findItemInBoard locates an item by project + number", () => {
@@ -554,4 +608,444 @@ test("every kanban drawer is a modal dialog (so the host Escape closes only the 
 	// the bundle built from web.tsx carries the same markers
 	const bundle = readFileSync(join(import.meta.dirname, "web.js"), "utf8");
 	assert.match(bundle, /aria-modal/);
+});
+
+// ---------------------------------------------------------------------------
+// Colour tones (column dot, label dot)
+// ---------------------------------------------------------------------------
+
+test("hash32 is a stable FNV-1a hash (same string -> same number, always)", () => {
+	assert.equal(hash32(""), 0x811c9dc5);
+	assert.equal(hash32("ux"), 1262688184);
+	assert.equal(hash32("ux"), hash32("ux"));
+	assert.notEqual(hash32("ux"), hash32("UX"));
+	assert.equal(Number.isInteger(hash32("alpha#1")), true);
+	assert.ok(hash32("alpha#1") >= 0 && hash32("alpha#1") <= 0xffffffff);
+});
+
+test("labelTone picks a stable tone from the label string, ignoring case and padding", () => {
+	assert.equal(labelTone(""), "dim");
+	assert.equal(labelTone("   "), "dim");
+	assert.equal(labelTone("ux"), labelTone("  UX "));
+	assert.equal(labelTone("ux"), "red");
+	assert.ok(LABEL_TONES.includes(labelTone("ux")));
+	assert.ok(LABEL_TONES.includes(labelTone("a very long label with spaces and symbols !#/")));
+	// every tone is reachable with ordinary labels (no colour is dead weight)
+	const labels = [
+		"ux", "bug", "perf", "board", "store", "web", "mobile", "api", "docs", "design",
+		"infra", "ci", "test", "refactor", "ui", "theme", "a11y", "cleanup", "release", "feature",
+		"chore", "spike", "question", "blocked", "todo", "idea", "planning", "done", "high", "low",
+		"p0", "p1", "p2", "kanban", "plugin", "sidebar", "server", "client", "css", "tsx",
+		"build", "deploy", "review", "verify", "smoke", "triage", "backlog", "epic", "story",
+	];
+	const seen = new Set(labels.map(labelTone));
+	for (const tone of LABEL_TONES) assert.ok(seen.has(tone), `no label lands on ${tone}`);
+});
+
+test("columnTone follows the canonical column, hashes custom columns and marks unknown red", () => {
+	assert.equal(columnTone({ id: "doing", canonical: "doing" }), "amber");
+	assert.equal(columnTone({ id: "todo", canonical: "todo" }), "blue");
+	assert.equal(columnTone({ id: "planning", canonical: "planning" }), "purple");
+	assert.equal(columnTone({ id: "idea", canonical: "idea" }), "dim");
+	assert.equal(columnTone({ id: "done", canonical: "done" }), "accent");
+	assert.equal(columnTone({ id: "blocked", canonical: "blocked" }), "red");
+	// a renamed column keeps its canonical colour, an id-only column resolves by id
+	assert.equal(columnTone({ id: "shipping", canonical: "done" }), "accent");
+	assert.equal(columnTone({ id: "todo" }), "blue");
+	// the unknown bucket (items naming no column) is always red
+	assert.equal(columnTone({ id: "unknown" }), "red");
+	assert.equal(columnTone({ id: "unknown", canonical: "unknown" }), "red");
+	// custom columns: stable and inside the ring
+	const custom = { id: "review", canonical: "review" };
+	assert.equal(columnTone(custom), columnTone(custom));
+	assert.ok(COLUMN_TONES.includes(columnTone(custom)));
+	// the five default columns get five different dots
+	assert.deepEqual(DEFAULT_COLUMNS.map((column) => columnTone(column)), [
+		"amber",
+		"blue",
+		"purple",
+		"dim",
+		"accent",
+	]);
+});
+
+// ---------------------------------------------------------------------------
+// Board layout metrics
+// ---------------------------------------------------------------------------
+
+test("columnWidthPx / columnWidthCss follow the board breakpoints", () => {
+	assert.equal(columnWidthPx(1440), 288);
+	assert.equal(columnWidthPx(BOARD_BREAKPOINTS.wide), 288);
+	assert.equal(columnWidthPx(1199), 264);
+	assert.equal(columnWidthPx(BOARD_BREAKPOINTS.mid), 264);
+	assert.equal(columnWidthPx(899), 240);
+	assert.equal(columnWidthPx(BOARD_BREAKPOINTS.narrow), 240);
+	assert.equal(columnWidthPx(639), 320);
+	assert.equal(columnWidthPx(390), 320);
+	assert.equal(columnWidthPx(300), 246);
+	assert.equal(columnWidthPx(Number.NaN), COLUMN_WIDTH_PX.wide);
+	assert.equal(columnWidthCss(1440), "288px");
+	assert.equal(columnWidthCss(1000), "264px");
+	assert.equal(columnWidthCss(700), "240px");
+	assert.equal(columnWidthCss(640), "240px");
+	assert.equal(columnWidthCss(639), "min(82vw, 320px)");
+	assert.equal(columnWidthCss(390), "min(82vw, 320px)");
+});
+
+// ---------------------------------------------------------------------------
+// Toolbar filter state + empty states
+// ---------------------------------------------------------------------------
+
+test("normalizeQuery trims and caps the search text", () => {
+	assert.equal(normalizeQuery("  hello  "), "hello");
+	assert.equal(normalizeQuery(""), "");
+	assert.equal(normalizeQuery("x".repeat(500)).length, POLL_QUERY_MAX_CHARS);
+	assert.equal(POLL_QUERY_MAX_CHARS, 200);
+	assert.equal(normalizeQuery("abc", 2), "ab");
+	assert.equal(normalizeQuery("  hello  ", Number.NaN), "hello");
+});
+
+test("activeFilterCount / hasActiveFilters count the three toolbar filters", () => {
+	assert.deepEqual(EMPTY_FILTERS, { q: "", assignee: "", label: "" });
+	assert.equal(activeFilterCount(EMPTY_FILTERS), 0);
+	assert.equal(hasActiveFilters(EMPTY_FILTERS), false);
+	assert.equal(activeFilterCount({ ...EMPTY_FILTERS, q: "   " }), 0);
+	assert.equal(activeFilterCount({ q: "x", assignee: "", label: "" }), 1);
+	assert.equal(activeFilterCount({ q: "x", assignee: "human:me", label: "" }), 2);
+	assert.equal(activeFilterCount({ q: "x", assignee: "human:me", label: "ux" }), 3);
+	assert.equal(hasActiveFilters({ q: "", assignee: "human:me", label: "ux" }), true);
+});
+
+function boardColumn(id: string, canonical: string, done: boolean, items: KanbanItemView[] = []) {
+	return { id, name: id, canonical, done, items };
+}
+
+function boardPayload(options: {
+	scope?: "project" | "all";
+	project?: string | null;
+	projects?: string[];
+	columns?: BoardView["columns"];
+} = {}): BoardPayload {
+	const scope = options.scope ?? "all";
+	const ids = options.projects ?? [];
+	return {
+		scope,
+		project: options.project === undefined ? null : options.project,
+		board: {
+			all: scope === "all",
+			project: options.project ?? undefined,
+			columns: options.columns ?? [],
+			broken: [],
+		},
+		projects: ids.map((id) => project({ id, name: id })),
+		labels: [],
+		assignees: [],
+		actor: { id: "human:tester", kind: "human", name: "tester" },
+	};
+}
+
+test("boardItemCount adds up the cards of every column", () => {
+	assert.equal(boardItemCount({ columns: [] }), 0);
+	assert.equal(
+		boardItemCount({
+			columns: [
+				boardColumn("todo", "todo", false, [item({ number: 1 }), item({ number: 2 })]),
+				boardColumn("doing", "doing", false, []),
+				boardColumn("done", "done", true, [item({ number: 3, status: "done" })]),
+			],
+		}),
+		3,
+	);
+});
+
+test("emptyStateOf: both payload shapes (project keeps empty columns, global drops them)", () => {
+	const filter: BoardFilters = { q: "zzz", assignee: "", label: "" };
+	const item1 = item({ number: 1 });
+	const columns = [
+		boardColumn("todo", "todo", false, [item1]),
+		boardColumn("doing", "doing", false),
+	];
+
+	// a board with cards is never empty
+	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"], columns })), null);
+	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"], columns }), filter), null);
+
+	// global overview with nothing on it (it drops empty columns)
+	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"] })), "no-items");
+	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"] }), filter), "no-matches");
+
+	// project view keeps its declared columns: only an active filter turns it empty
+	const projectColumns = [boardColumn("doing", "doing", false), boardColumn("done", "done", true)];
+	assert.equal(
+		emptyStateOf(boardPayload({ scope: "project", project: "alpha", projects: ["alpha"], columns: projectColumns })),
+		null,
+	);
+	assert.equal(
+		emptyStateOf(
+			boardPayload({ scope: "project", project: "alpha", projects: ["alpha"], columns: projectColumns }),
+			filter,
+		),
+		"no-matches",
+	);
+
+	// no projects at all wins over the filter (there is nothing to filter)
+	assert.equal(emptyStateOf(boardPayload({ projects: [] })), "no-projects");
+	assert.equal(emptyStateOf(boardPayload({ projects: [] }), filter), "no-projects");
+
+	// a selected project that is gone is named, not reported as filtered out
+	assert.equal(
+		emptyStateOf(boardPayload({ scope: "project", project: "ghost", projects: ["alpha"] }), filter),
+		"unknown-project",
+	);
+	assert.equal(emptyStateOf(boardPayload({ scope: "project", project: "ghost", projects: ["alpha"] })), "unknown-project");
+});
+
+// ---------------------------------------------------------------------------
+// Drawer helpers
+// ---------------------------------------------------------------------------
+
+test("shortActor / avatarInitial make a one-letter avatar from an actor id", () => {
+	assert.equal(shortActor("agent:worker"), "worker");
+	assert.equal(shortActor("human:sang"), "sang");
+	assert.equal(shortActor("worker"), "worker");
+	assert.equal(shortActor("  agent: worker  "), " worker");
+	assert.equal(avatarInitial("human:worker"), "W");
+	assert.equal(avatarInitial("agent:ada"), "A");
+	assert.equal(avatarInitial("worker"), "W");
+	assert.equal(avatarInitial(""), "?");
+	assert.equal(avatarInitial("   "), "?");
+});
+
+test("childProgress counts the children that reached a done column", () => {
+	const cols = [
+		{ id: "todo", name: "Todo", canonical: "todo", done: false },
+		{ id: "shipped", name: "Shipped", canonical: "done", done: true },
+	];
+	assert.deepEqual(childProgress([], cols), { done: 0, total: 0 });
+	assert.deepEqual(childProgress([{ status: "todo" }, { status: "shipped" }], cols), { done: 1, total: 2 });
+	// a global-view child names the canonical group instead of the project column
+	assert.deepEqual(childProgress([{ status: "done" }, { status: "done" }], cols), { done: 2, total: 2 });
+	assert.deepEqual(childProgress([{ status: "unknown" }], cols), { done: 0, total: 1 });
+	assert.deepEqual(childProgress([{ status: "todo" }], []), { done: 0, total: 1 });
+});
+
+// ---------------------------------------------------------------------------
+// Style + bundle contract
+// ---------------------------------------------------------------------------
+
+function readSource(name: string): string {
+	return readFileSync(join(import.meta.dirname, name), "utf8");
+}
+
+function extractCss(): string {
+	const css = readSource("web.tsx").match(/const CSS = `([\s\S]*?)`;/)?.[1] ?? "";
+	assert.ok(css.length > 1000, "the CSS constant was not found in web.tsx");
+	return css;
+}
+
+/** WCAG relative luminance of a `#rrggbb` colour. */
+function luminance(hex: string): number {
+	const value = hex.replace("#", "");
+	const channels = [0, 2, 4].map((offset) => {
+		const raw = Number.parseInt(value.slice(offset, offset + 2), 16) / 255;
+		return raw <= 0.03928 ? raw / 12.92 : ((raw + 0.055) / 1.055) ** 2.4;
+	});
+	const [r, g, b] = channels as [number, number, number];
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG contrast ratio between two `#rrggbb` colours (order does not matter). */
+function contrastRatio(a: string, b: string): number {
+	const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+	return (high + 0.05) / (low + 0.05);
+}
+
+/** host tokens from `pi-web/web/src/styles.css` that the board is allowed to use */
+const HOST_TOKENS = new Set([
+	"--accent", "--accent-border", "--accent-contrast", "--accent-soft", "--accent-strong",
+	"--amber", "--amber-border", "--amber-soft",
+	"--bg", "--bg-active", "--bg-elev", "--bg-elev-2", "--bg-hover", "--bg-popover",
+	"--blue", "--border", "--border-strong",
+	"--mono", "--purple", "--radius-sm",
+	"--red", "--red-border", "--red-border-strong", "--red-soft", "--red-text", "--red-text-strong",
+	"--sans", "--scrollbar-thumb", "--shadow-pop", "--shadow-sheet",
+	"--text", "--text-dim", "--text-faint",
+]);
+
+/** the only plugin-local custom properties (layout + the couple of colours the host palette can not express) */
+const LOCAL_TOKENS = new Set([
+	"--kb-col-w", "--kb-radius-card", "--kb-radius-col", "--kb-drawer-w",
+	"--kb-col-bg", "--kb-card-bg", "--kb-dot-dim",
+	"--kb-card-shadow", "--kb-card-shadow-hover", "--kb-scrim",
+]);
+
+test("plugin CSS is theme-safe: host variables only, no hard-coded colours", () => {
+	const css = extractCss();
+	// every var() is a host token or a plugin-local one — a typo would silently
+	// fall back to the browser default instead of following the theme
+	for (const match of css.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
+		const name = match[1];
+		assert.ok(HOST_TOKENS.has(name) || LOCAL_TOKENS.has(name), `unknown CSS variable ${name}`);
+	}
+	// no `var(--x, <dark fallback>)`: a fallback would win over the light theme
+	assert.equal(/var\(\s*--[a-z0-9-]+\s*,/.test(css), false, "var() fallbacks shadow the host theme");
+	// strip the plugin-local declarations, then no colour literal may be left
+	const bare = css.replace(/^\s*--kb-[a-z0-9-]+\s*:[^;]*;/gm, "");
+	assert.equal(/rgba?\(/.test(bare), false, "hard-coded rgb()/rgba() colour in the plugin CSS");
+	assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(bare), false, "hard-coded hex colour in the plugin CSS");
+	// and the plugin-local block stays small: only the tokens above exist
+	for (const match of css.matchAll(/^\s*(--kb-[a-z0-9-]+)\s*:/gm)) {
+		assert.ok(LOCAL_TOKENS.has(match[1]), `unexpected plugin-local token ${match[1]}`);
+	}
+	// the light theme overrides only the layer flip, the shadows, the scrim and the neutral dot
+	const light = css.slice(css.indexOf(':root[data-theme="light"] .pi-kanban'));
+	assert.ok(light.length > 0, "the light-theme override block is missing");
+	for (const match of light.matchAll(/^\s*(--kb-[a-z0-9-]+)\s*:/gm)) {
+		assert.ok(
+			["--kb-col-bg", "--kb-card-bg", "--kb-dot-dim", "--kb-card-shadow", "--kb-card-shadow-hover", "--kb-scrim"].includes(
+				match[1],
+			),
+			`light theme overrides ${match[1]}`,
+		);
+	}
+});
+
+test("the board layer flip (canvas < column < card) is defined for both themes", () => {
+	const css = extractCss();
+	const light = css.slice(css.indexOf(':root[data-theme="light"] .pi-kanban'));
+	assert.match(css, /--kb-col-bg: var\(--bg-elev\);/);
+	assert.match(css, /--kb-card-bg: var\(--bg-elev-2\);/);
+	// the light canvas is light and its elev layers go the other way, so they swap
+	assert.match(light, /--kb-col-bg: var\(--bg-elev-2\);/);
+	assert.match(light, /--kb-card-bg: var\(--bg-elev\);/);
+	// the columns sit on the canvas, the cards on the columns
+	assert.match(css, /\.pi-kanban\s*\{[^}]*background: var\(--bg\);/);
+	assert.match(css, /\.pi-kanban-col\s*\{[^}]*background: var\(--kb-col-bg\);/);
+	assert.match(css, /\.pi-kanban-card\s*\{[^}]*background: var\(--kb-card-bg\);/);
+});
+
+test("the neutral dot clears 3:1 against the surfaces it sits on in both themes", () => {
+	const css = extractCss();
+	// the dot is a 6px non-text indicator, so it follows the host `--text-faint` in
+	// both themes instead of a lighter grey the palette can not guarantee
+	assert.match(css, /--kb-dot-dim: var\(--text-faint\);/);
+	const light = css.slice(css.indexOf(':root[data-theme="light"] .pi-kanban'));
+	assert.equal(/--kb-dot-dim\s*:/.test(light), false, "the light theme must not lighten the dot back");
+	// host token values from pi-web/web/src/styles.css (`--text-faint`, `--bg-elev`,
+	// `--bg-elev-2`, `--bg-active` in both theme blocks)
+	const themes = {
+		light: { dot: "#5a6574", column: "#eef1f5", card: "#ffffff", chip: "#e1e6ed" },
+		dark: { dot: "#788494", column: "#10151b", card: "#161c24", chip: "#202a37" },
+	} as const;
+	for (const [theme, values] of Object.entries(themes)) {
+		for (const surface of ["column", "card", "chip"] as const) {
+			const ratio = contrastRatio(values.dot, values[surface]);
+			assert.ok(ratio >= 3, `${theme} dot on ${surface} is ${ratio.toFixed(2)}:1, under the 3:1 minimum`);
+		}
+	}
+});
+
+test("the new-item drawer's column picker fills the field row (not the 72px label column)", () => {
+	const css = extractCss();
+	// `.pi-kanban-field > span` (0,1,1) outranks the generic `.pi-kanban-grow` (0,1,0),
+	// so the wrapper of the dot + select needs its own rule to claim the row
+	assert.match(css, /\.pi-kanban-field > span \{ flex: 0 0 72px;/);
+	assert.match(css, /\.pi-kanban-field > \.pi-kanban-status \{ flex: 1 1 auto; min-width: 0; \}/);
+	assert.match(
+		css,
+		/\.pi-kanban-field > \.pi-kanban-status > \.pi-kanban-status-select \{ flex: 1 1 auto; min-width: 0; \}/,
+	);
+	// the detail drawer's inline status picker is inside a `.pi-kanban-row`, never a
+	// field row: no rule may stretch it to 100% of its parent
+	assert.equal(/\.pi-kanban-status \{[^}]*[^a-z-]width:/.test(css), false, "the status wrapper keeps its intrinsic width");
+	assert.equal(/\.pi-kanban-status-select \{[^}]*[^a-z-]width:/.test(css), false, "the select keeps its intrinsic width");
+	const tsx = readSource("web.tsx");
+	assert.ok(
+		tsx.includes('<span className="pi-kanban-status pi-kanban-grow">'),
+		"the new-item drawer wraps its column select in the field-row status span",
+	);
+});
+
+test("the stream indicator keeps its state readable when the label is hidden", () => {
+	const tsx = readSource("web.tsx");
+	const css = extractCss();
+	// below 640px the visible label is dropped, so the state word lives on the container
+	assert.ok(tsx.includes('aria-label={`Board stream: ${liveLabel}`}'), "the live dot carries an aria-label");
+	assert.ok(tsx.includes('role="status"'), "and announces state changes");
+	assert.ok(tsx.includes("title={`Board stream (SSE): ${liveLabel}`}"), "the tooltip names the state too");
+	const narrow = css.slice(css.indexOf("@media (max-width: 640px)"));
+	assert.match(narrow, /\.pi-kanban-live > span \{ display: none; \}/);
+});
+
+test("the scrim click never discards an unsaved drawer draft", () => {
+	const tsx = readSource("web.tsx");
+	// the parent only closes on a scrim click when the open drawer is clean
+	assert.match(tsx, /className="pi-kanban-scrim"[\s\S]{0,220}if \(!draftDirty\) setDetail\(null\)/);
+	// all three editable drawers report their draft state and clear it on unmount
+	assert.equal(tsx.split("onDirtyChange={setDraftDirty}").length - 1, 4, "every drawer passes onDirtyChange");
+	assert.equal(tsx.split("useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])").length - 1, 3);
+});
+
+test("every tone the model can return has a dot rule", () => {
+	const css = extractCss();
+	for (const tone of new Set([...COLUMN_TONES, ...LABEL_TONES])) {
+		assert.match(css, new RegExp(`\\.pi-kanban-col-dot\\[data-tone="${tone}"\\]`), `no column dot rule for ${tone}`);
+		assert.match(css, new RegExp(`\\.pi-kanban-label\\[data-tone="${tone}"\\]`), `no label dot rule for ${tone}`);
+		assert.match(css, new RegExp(`\\.pi-kanban-chip-btn\\[data-tone="${tone}"\\]`), `no drawer chip rule for ${tone}`);
+	}
+});
+
+test("plugin CSS carries the breakpoints, the touch targets and reduced motion", () => {
+	const css = extractCss();
+	assert.match(css, /\.pi-kanban-col-head/);
+	assert.match(css, /\.pi-kanban-col-dot\b/);
+	assert.match(css, /\.pi-kanban-col-actions\s*\{[^}]*opacity: 0;/);
+	assert.match(css, /\.pi-kanban-col:focus-within \.pi-kanban-col-actions\s*\{\s*opacity: 1;/);
+	// the CSS breakpoints are exactly the ones the pure layout helpers compute
+	for (const width of [BOARD_BREAKPOINTS.wide, BOARD_BREAKPOINTS.mid, BOARD_BREAKPOINTS.narrow]) {
+		assert.match(css, new RegExp(`@media \\(max-width: ${width}px\\)`));
+	}
+	assert.match(css, new RegExp(`--kb-col-w: ${COLUMN_WIDTH_PX.wide}px`));
+	assert.match(css, new RegExp(`--kb-col-w: ${COLUMN_WIDTH_PX.mid}px`));
+	assert.match(css, new RegExp(`--kb-col-w: ${COLUMN_WIDTH_PX.narrow}px`));
+	assert.match(css, /--kb-col-w: min\(82vw, 320px\)/);
+	assert.match(css, /scroll-snap-type: x proximity/);
+	// ≥40px touch targets below 820px (inputs/buttons/column `+`)
+	const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
+	assert.ok(narrow.length > 0, "the 820px media query is missing");
+	assert.match(narrow, /height: 40px/);
+	assert.match(narrow, /\.pi-kanban-col-btn \{ width: 34px; height: 34px; \}/);
+	assert.match(narrow, /\.pi-kanban-col-actions \{ opacity: 1; \}/);
+	assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+	assert.match(reduced, /\.pi-kanban-skel \{ animation: none; \}/);
+});
+
+test("the redesign keeps every interaction and the bundle is rebuilt from web.tsx", () => {
+	const tsx = readSource("web.tsx");
+	const bundle = readSource("web.js");
+	const markers = [
+		// interactions the board had before the redesign — none may disappear
+		"aria-modal", "pi-kanban-action", "pi-kanban-ghost", "pi-kanban-drop",
+		"data-kanban-column", "data-kanban-card", "data-kanban-detail", "data-kanban-new",
+		"data-kanban-project", "data-kanban-detail-loading",
+		"All projects", "New project", "Anyone", "Any label", "+ New", "Retry",
+		"Claim", "Release", "Archive", "Restore",
+		"Assignees", "Labels", "Fields", "Description", "Children", "Links", "Comments", "History",
+		"pi-kanban-label-pool", "expectedRev", "project_delete", "project_create", "project_update",
+		"onPointerDown", "resolveDropTarget", "planMove", "dropLineIndex", "pointermove",
+		// the redesign itself
+		"pi-kanban-chiprow", "pi-kanban-metarow", "pi-kanban-live", "pi-kanban-filter-chip",
+		"pi-kanban-resultcount", "pi-kanban-scrim", "pi-kanban-skel", "pi-kanban-details",
+		"pi-kanban-status-select", "pi-kanban-empty-icon", "pi-kanban-col-actions",
+		"pi-kanban-avatars", "pi-kanban-avatar", "pi-kanban-progress", "data-kanban-loading",
+	];
+	for (const marker of markers) {
+		assert.ok(tsx.includes(marker), `web.tsx lost ${marker}`);
+		assert.ok(bundle.includes(marker), `web.js is stale (missing ${marker})`);
+	}
+	// the redesign replaced the old flat chip row and the 208px column
+	assert.equal(tsx.includes("pi-kanban-card-meta"), false);
+	assert.equal(tsx.includes("flex: 0 0 208px"), false);
+	assert.equal(bundle.includes("pi-kanban-card-meta"), false);
 });

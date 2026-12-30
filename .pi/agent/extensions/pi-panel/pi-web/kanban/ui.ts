@@ -19,6 +19,8 @@
 export const KANBAN_PANEL_ID = "pi-panel.kanban";
 /** Must match `ORDER_STEP` in `kanban/model.ts`. */
 export const ORDER_STEP = 1048576;
+/** Cap on the `q` search text that goes into the board query / SSE stream. */
+export const POLL_QUERY_MAX_CHARS = 200;
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -278,6 +280,35 @@ export function planMove(args: {
 		return { ok: true, status, order, noop: true };
 	}
 	return { ok: true, status, order, noop: false };
+}
+
+/**
+ * Where the drag insertion line goes inside a column's rendered cards: the
+ * index of the card the line is drawn *before*, or `keys.length` to append at
+ * the tail. `null` when the column is not the drop target.
+ *
+ * `dropIndex` counts the cards WITHOUT the dragged one (that is what
+ * `resolveDropTarget` measures), while the line is rendered into the list that
+ * still contains the dragged card — hence the skip.
+ */
+export function dropLineIndex(input: {
+	/** rendered card keys of the column, in order (dragged card included) */
+	keys: readonly string[];
+	/** key of the card being dragged, or null */
+	draggedKey: string | null;
+	/** is this column the current drop target? */
+	isTarget: boolean;
+	dropIndex: number;
+}): number | null {
+	if (!input.isTarget) return null;
+	const target = Math.max(0, Math.trunc(Number.isFinite(input.dropIndex) ? input.dropIndex : 0));
+	let seen = 0;
+	for (let index = 0; index < input.keys.length; index += 1) {
+		if (input.keys[index] === input.draggedKey) continue;
+		if (seen === target) return index;
+		seen += 1;
+	}
+	return input.keys.length;
 }
 
 /** Find one item in a board view (any column), or null. */
@@ -640,4 +671,187 @@ export function eventSummary(event: Pick<KanbanEvent, "op" | "patch">): string {
 		return `${field}: ${describeValue(before)} → ${describeValue(after)}`;
 	});
 	return `${event.op} · ${parts.join(", ")}`;
+}
+
+// ---------------------------------------------------------------------------
+// Colour tones (column dots, label dots)
+// ---------------------------------------------------------------------------
+//
+// The plugin CSS maps each tone to a host variable (`--accent`, `--amber`,
+// `--blue`, `--purple`, `--red`, and the neutral `--kb-dot-dim`), so a tone is
+// only a semantic bucket: it never carries a colour value and therefore reads
+// the same in the dark and the light theme. The hash only depends on the
+// label/column string, so the same label keeps its dot everywhere.
+
+export type Tone = "accent" | "amber" | "blue" | "purple" | "red" | "dim";
+export type ColumnTone = Tone;
+export type LabelTone = Tone;
+
+/** Hash ring for columns that name no canonical column. */
+export const COLUMN_TONES: readonly ColumnTone[] = ["blue", "purple", "amber", "accent", "dim"];
+/** Hash ring for labels (`dim` is reserved for a blank label). */
+export const LABEL_TONES: readonly LabelTone[] = ["accent", "blue", "amber", "purple", "red"];
+
+/** The five default columns (+ `blocked`) keyed by canonical group / id. */
+const CANONICAL_TONE: Record<string, ColumnTone> = {
+	doing: "amber",
+	todo: "blue",
+	planning: "purple",
+	idea: "dim",
+	done: "accent",
+	blocked: "red",
+};
+
+/** FNV-1a 32-bit: stable across runs/platforms (no locale, no `Math.random`). */
+export function hash32(value: string): number {
+	let hash = 0x811c9dc5;
+	for (let index = 0; index < value.length; index += 1) {
+		hash ^= value.charCodeAt(index);
+		hash = Math.imul(hash, 0x01000193) >>> 0;
+	}
+	return hash >>> 0;
+}
+
+/**
+ * The dot tone of a board column: `canonical` wins (so a renamed Todo keeps
+ * the todo blue), an unknown bucket is always red, and any other custom column
+ * gets a stable hash pick.
+ */
+export function columnTone(column: { id: string; canonical?: string }): ColumnTone {
+	if (column.id === "unknown" || column.canonical === "unknown") return "red";
+	const byCanonical = CANONICAL_TONE[column.canonical ?? ""] ?? CANONICAL_TONE[column.id];
+	if (byCanonical !== undefined) return byCanonical;
+	return COLUMN_TONES[hash32(column.id) % COLUMN_TONES.length];
+}
+
+/** The dot tone of a label chip; the string is trimmed and lowercased first. */
+export function labelTone(label: string): LabelTone {
+	const key = label.trim().toLowerCase();
+	if (key.length === 0) return "dim";
+	return LABEL_TONES[hash32(key) % LABEL_TONES.length];
+}
+
+// ---------------------------------------------------------------------------
+// Board layout metrics (the CSS breakpoints, as pure functions)
+// ---------------------------------------------------------------------------
+
+/** Viewport breakpoints of the board media queries (px). */
+export const BOARD_BREAKPOINTS = { wide: 1200, mid: 900, narrow: 640 } as const;
+/** Column width per breakpoint (px); below `narrow` the CSS uses `min(82vw, 320px)`. */
+export const COLUMN_WIDTH_PX = { wide: 288, mid: 264, narrow: 240, mobileMax: 320, mobileVw: 0.82 } as const;
+
+/** Rendered column width at `viewportWidth` (mirrors the `.pi-kanban` media queries). */
+export function columnWidthPx(viewportWidth: number): number {
+	const width = Number.isFinite(viewportWidth) ? viewportWidth : BOARD_BREAKPOINTS.wide;
+	if (width >= BOARD_BREAKPOINTS.wide) return COLUMN_WIDTH_PX.wide;
+	if (width >= BOARD_BREAKPOINTS.mid) return COLUMN_WIDTH_PX.mid;
+	if (width >= BOARD_BREAKPOINTS.narrow) return COLUMN_WIDTH_PX.narrow;
+	return Math.min(Math.round(width * COLUMN_WIDTH_PX.mobileVw), COLUMN_WIDTH_PX.mobileMax);
+}
+
+/** The `--kb-col-w` value the CSS sets at `viewportWidth`. */
+export function columnWidthCss(viewportWidth: number): string {
+	const width = Number.isFinite(viewportWidth) ? viewportWidth : BOARD_BREAKPOINTS.wide;
+	return width >= BOARD_BREAKPOINTS.narrow ? `${columnWidthPx(width)}px` : "min(82vw, 320px)";
+}
+
+// ---------------------------------------------------------------------------
+// Toolbar filter state
+// ---------------------------------------------------------------------------
+
+/** The three board filters the toolbar owns (all empty = unfiltered). */
+export interface BoardFilters {
+	q: string;
+	assignee: string;
+	label: string;
+}
+
+export const EMPTY_FILTERS: BoardFilters = { q: "", assignee: "", label: "" };
+
+/** The search box text as it goes into the query: trimmed and capped. */
+export function normalizeQuery(search: string, max: number = POLL_QUERY_MAX_CHARS): string {
+	const limit = Number.isFinite(max) && max > 0 ? Math.floor(max) : POLL_QUERY_MAX_CHARS;
+	return search.trim().slice(0, limit);
+}
+
+/** How many of the three filters are active (0..3). */
+export function activeFilterCount(filters: BoardFilters): number {
+	let count = 0;
+	if (filters.q.trim().length > 0) count += 1;
+	if (filters.assignee.trim().length > 0) count += 1;
+	if (filters.label.trim().length > 0) count += 1;
+	return count;
+}
+
+export function hasActiveFilters(filters: BoardFilters): boolean {
+	return activeFilterCount(filters) > 0;
+}
+
+/** Items rendered on a board view (the toolbar result count). */
+export function boardItemCount(board: Pick<BoardView, "columns">): number {
+	return board.columns.reduce((total, column) => total + column.items.length, 0);
+}
+
+/** What the board body must show instead of columns (null = render the columns). */
+export type EmptyKind = "no-projects" | "unknown-project" | "no-matches" | "no-items";
+
+/**
+ * Which empty state a board payload calls for.
+ *
+ * The two payload shapes behave differently: a project board keeps every
+ * declared column even when all of them are empty, while the global overview
+ * drops empty columns. So "nothing matched the filters" is
+ * `columns.length === 0 || every column empty`, and it must be checked before
+ * "no items yet" but after "no projects" / "unknown project". A project board
+ * with declared columns and no items at all keeps rendering its (empty)
+ * columns, so the column `+` buttons stay reachable.
+ */
+export function emptyStateOf(payload: BoardPayload, filters: BoardFilters = EMPTY_FILTERS): EmptyKind | null {
+	const columns = payload.board.columns;
+	if (columns.some((column) => column.items.length > 0)) return null;
+	const unknownProject =
+		payload.project !== null && !payload.projects.some((project) => project.id === payload.project);
+	if (unknownProject) return "unknown-project";
+	if (payload.projects.length === 0 && columns.length === 0) return "no-projects";
+	if (hasActiveFilters(filters)) return "no-matches";
+	if (columns.length === 0) return "no-items";
+	return null;
+}
+
+// ---------------------------------------------------------------------------
+// Drawer helpers
+// ---------------------------------------------------------------------------
+
+/** `agent:worker` → `worker`: the kind prefix is noise in a chip or avatar. */
+export function shortActor(id: string): string {
+	const trimmed = id.trim();
+	return trimmed.startsWith("agent:") || trimmed.startsWith("human:")
+		? trimmed.slice(trimmed.indexOf(":") + 1)
+		: trimmed;
+}
+
+/** One-character avatar initial for an actor id or a display name. */
+export function avatarInitial(idOrName: string): string {
+	const name = shortActor(idOrName);
+	const first = [...name][0];
+	return first === undefined ? "?" : first.toUpperCase();
+}
+
+/** How many child items sit in a `done` column (the drawer progress bar). */
+export interface ChildProgress {
+	done: number;
+	total: number;
+}
+
+export function childProgress(
+	childItems: readonly { status: string }[],
+	columns: readonly ColumnDef[],
+): ChildProgress {
+	const done = new Set(columns.filter((column) => column.done).map((column) => column.id));
+	const closedCanonical = new Set(columns.filter((column) => column.done).map((column) => column.canonical));
+	let finished = 0;
+	for (const child of childItems) {
+		if (done.has(child.status) || closedCanonical.has(child.status)) finished += 1;
+	}
+	return { done: finished, total: childItems.length };
 }

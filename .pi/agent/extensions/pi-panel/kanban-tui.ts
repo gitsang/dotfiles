@@ -1080,7 +1080,10 @@ function columnCells(input: ColumnCellsInput): string[] {
 		});
 		for (let line = 0; line < cardLines; line += 1) {
 			const text = padToWidth(plain[line] ?? "", width);
-			rows.push(input.color && isSelected ? `\x1b[7m${text}\x1b[0m` : text);
+			if (input.color && isSelected) rows.push(`\x1b[7m${text}\x1b[0m`);
+			// the meta line of an unselected card is secondary information
+			else if (input.color && line > 0) rows.push(`\x1b[2m${text}\x1b[0m`);
+			else rows.push(text);
 		}
 	}
 	while (rows.length < cardRows) rows.push(" ".repeat(width));
@@ -1107,12 +1110,20 @@ function headerCell(input: {
 			? TUI_GLYPHS.focus
 			: " ";
 	const doneGlyph = input.column.done ? TUI_GLYPHS.done : TUI_GLYPHS.open;
-	const text = padToWidth(
-		`${marker}${doneGlyph} ${input.column.name} ${TUI_GLYPHS.sep} ${input.column.items.length}`,
-		input.width,
-	);
+	const label = `${marker}${doneGlyph} ${input.column.name} ${TUI_GLYPHS.sep} ${input.column.items.length}`;
+	const text = padToWidth(label, input.width);
 	if (input.color && (input.moveTarget || input.focus)) return `\x1b[7m${text}\x1b[0m`;
-	return text;
+	if (!input.color) return text;
+	// colour only: the reverse-video focus header keeps its weight, the others get
+	// a bold name + dim count (and a done column is dimmed as a whole). The
+	// coloured string wraps the already clipped/padded cell text, so the visible
+	// text and the cell math stay exactly the same as the plain frame.
+	const cellWidth = displayWidth(text);
+	if (input.column.done) return `\x1b[2m${text}\x1b[0m`;
+	const head = `${marker}${doneGlyph} ${input.column.name}`;
+	if (displayWidth(head) >= cellWidth) return `\x1b[1m${text}\x1b[0m`;
+	// the name fits inside the cell, so `head` is a char prefix of the cell text
+	return `\x1b[1m${head}\x1b[0m\x1b[2m${text.slice(head.length)}\x1b[0m`;
 }
 
 export function boardLabel(board: TuiBoard, projects: readonly TuiProjectRef[]): string {
@@ -1425,9 +1436,15 @@ function renderBoardFrame(state: TuiState, ctx: TuiRenderContext, color: boolean
 		return { header, rows };
 	});
 
-	lines.push(cells.map((cell) => cell.header).join(" ".repeat(layout.gap)));
+	// colour only: the single gap cell between two columns becomes a dim gutter
+	// glyph instead of a blank (same width, so the layout math is untouched)
+	const gutter =
+		color && layout.gap > 0
+			? `\x1b[2m│${layout.gap > 1 ? " ".repeat(layout.gap - 1) : ""}\x1b[0m`
+			: " ".repeat(layout.gap);
+	lines.push(cells.map((cell) => cell.header).join(gutter));
 	for (let row = 0; row < layout.cardRows; row += 1) {
-		lines.push(cells.map((cell) => cell.rows[row] ?? "").join(" ".repeat(layout.gap)));
+		lines.push(cells.map((cell) => cell.rows[row] ?? "").join(gutter));
 	}
 	lines.push(clipToWidth(hintFor(state, width), width));
 	while (lines.length < height) lines.push("");

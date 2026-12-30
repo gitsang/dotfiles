@@ -473,6 +473,105 @@ test("renderFrame: colour adds inverse video but keeps the glyph markers", () =>
 	assert.equal(renderFrame(state, { ...ctx, color: false }).some((line) => line.includes("\x1b[7m")), false);
 });
 
+test("renderFrame: colour draws column gutters, bold column names and dim card meta, text unchanged", () => {
+	const ctx = ctxFor(fiveColumnBoard(), { width: 100, height: 30 });
+	const state = clampTuiState(initialTuiState(), ctx);
+	const colored = renderFrame(state, { ...ctx, color: true });
+	const plainFrame = renderFrame(state, { ...ctx, color: false });
+	// the whole point: styling is ANSI only, the visible board is unchanged cell for cell
+	assert.deepEqual(colored.map((line) => plain(line).replaceAll("│", " ")), plainFrame);
+	for (const [index, line] of colored.entries()) {
+		assert.equal(displayWidth(plain(line)), displayWidth(plainFrame[index] ?? ""));
+	}
+	assert.equal(plainFrame.some((line) => line.includes("│")), false, "no gutter glyph without colour");
+	// one-cell dim gutter between two columns
+	const headerRow = colored[1] ?? "";
+	assert.equal(headerRow.split("\x1b[2m│\x1b[0m").length - 1, 4, "a gutter between each of the five columns");
+	// non-focus column header: bold name, dim count; the done column is dimmed whole
+	assert.ok(headerRow.includes("\x1b[1m ○ Todo\x1b[0m"), "non-focus column name is bold");
+	assert.ok(headerRow.includes("\x1b[2m ✓ Done · 1"), "done column header is dim");
+	// the focus column keeps its reverse video and is not also bolded
+	assert.ok(headerRow.startsWith("\x1b[7m▶○ Doing · 1"), "focus header stays inverse");
+	// an unselected card's meta line is dim, its title line is not
+	assert.ok((colored[3] ?? "").includes("\x1b[2m  ◐ other"), "meta line of an unselected card is dim");
+	assert.ok((colored[2] ?? "").includes("\x1b[0m #2 Beta task"), "title line of an unselected card stays normal");
+	assert.equal((colored[2] ?? "").includes("\x1b[2m #2 Beta task"), false, "and is not dimmed");
+});
+
+test("renderFrame: colour never widens a row — long column names still clip to the terminal width", () => {
+	const nameSets = [
+		["Doing", "Todo", "Planning", "Idea", "Done"],
+		["Todo", "Waiting for review from the team", "Planning"],
+		["Backlog", "Doing", "Review", "Shipped"],
+	];
+	const modes = ["normal", "move", "filter", "help", "project"] as const;
+	let checked = 0;
+	for (const names of nameSets) {
+		const board: TuiBoard = {
+			all: false,
+			project: "demo",
+			broken: 0,
+			columns: names.map((name, index) => ({
+				id: `c${index}`,
+				name,
+				canonical: `c${index}`,
+				done: index === names.length - 1,
+				items: [card(index + 1, "a title long enough to be clipped somewhere", { status: `c${index}` })],
+			})),
+		};
+		for (const width of [40, 50, 60, 80, 100, 120, 160]) {
+			for (const mode of modes) {
+				const ctx = ctxFor(board, { width, height: 30 });
+				const state = clampTuiState({ ...initialTuiState(), mode }, ctx);
+				const colored = renderFrame(state, { ...ctx, color: true });
+				const plainFrame = renderFrame(state, { ...ctx, color: false });
+				for (const [index, line] of colored.entries()) {
+					const visible = plain(line).replaceAll("│", " ");
+					assert.equal(
+						visible,
+						plainFrame[index] ?? "",
+						`colour must not change the visible text (${names.length} cols, w=${width}, ${mode}, row ${index})`,
+					);
+					assert.equal(
+						displayWidth(plain(line)),
+						displayWidth(plainFrame[index] ?? ""),
+						`colour must not change the row width (${names.length} cols, w=${width}, ${mode}, row ${index})`,
+					);
+				}
+				assert.ok(
+					colored.every((line) => displayWidth(plain(line)) <= width),
+					`no row exceeds the terminal width (${names.length} cols, w=${width}, ${mode})`,
+				);
+				checked += 1;
+			}
+		}
+	}
+	assert.equal(checked, nameSets.length * 7 * modes.length);
+});
+
+test("renderFrame: colour keeps a clipped non-focus column header inside its cell", () => {
+	const board: TuiBoard = {
+		all: false,
+		project: "demo",
+		broken: 0,
+		columns: [
+			{ id: "a", name: "Doing", canonical: "todo", done: false, items: [card(1, "one", { status: "a" })] },
+			{ id: "b", name: "Waiting for review from the team", canonical: "review", done: false, items: [] },
+		],
+	};
+	const ctx = ctxFor(board, { width: 40, height: 24 });
+	const state = clampTuiState(initialTuiState(), ctx);
+	const colored = renderFrame(state, { ...ctx, color: true });
+	const plainFrame = renderFrame(state, { ...ctx, color: false });
+	const headerRow = colored[1] ?? "";
+	// the long name is clipped with an ellipsis and still fits the 20-cell tail column
+	const secondCell = headerRow.split("\x1b[2m│\x1b[0m")[1] ?? "";
+	assert.equal(displayWidth(plain(secondCell)), 20, "second header cell stays 20 cells wide");
+	assert.ok(plain(secondCell).includes("…"), "the long name is clipped with an ellipsis");
+	assert.ok(headerRow.includes("\x1b[1m"), "the clipped name is still bold");
+	assert.deepEqual(colored.map((line) => plain(line).replaceAll("│", " ")), plainFrame);
+});
+
 test("filteredColumns filters across columns and the frame shows the filter chip", () => {
 	const board = fiveColumnBoard();
 	const ctx = ctxFor(board, { width: 100, height: 30 });
