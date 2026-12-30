@@ -370,3 +370,70 @@ test("boardStats counts items per canonical column and reports archives and brok
 	assert.equal(ghost.projects, 1);
 	assert.equal(ghost.items, 0);
 });
+
+test("boardView reports the hidden closed (archived) count per column, filtered by the other filters", () => {
+	const root = makeRoot();
+	const open = create(root, "demo", "open one", { labels: ["ui"] });
+	const closedA = create(root, "demo", "closed one", { labels: ["ui"] });
+	const closedB = create(root, "demo", "closed two", { labels: ["docs"] });
+	claimItem(root, "demo", closedA.number, { actor: "agent:alice" });
+	archiveItem(root, "demo", closedA.number, { actor: ACTOR });
+	archiveItem(root, "demo", closedB.number, { actor: ACTOR });
+
+	const byId = (view: ReturnType<typeof boardView>, id: string) =>
+		view.columns.find((column) => column.id === id);
+	const view = boardView({ dir: root, project: "demo" });
+	assert.deepEqual(itemNumbers(byId(view, "todo")), [open.number], "closed items stay hidden");
+	assert.equal(byId(view, "todo")?.closed, 2);
+	assert.equal("closed" in (byId(view, "doing") ?? {}), false, "an empty count is omitted from the payload");
+
+	// includeArchived shows them and stops counting them as hidden
+	const shown = boardView({ dir: root, project: "demo", filter: { includeArchived: true } });
+	assert.deepEqual(itemNumbers(byId(shown, "todo")), [open.number, closedA.number, closedB.number]);
+	assert.equal("closed" in (byId(shown, "todo") ?? {}), false);
+
+	// the count honours every other filter
+	assert.equal(byId(boardView({ dir: root, project: "demo", filter: { label: "ui" } }), "todo")?.closed, 1);
+	assert.equal(byId(boardView({ dir: root, project: "demo", filter: { assignee: "agent:alice" } }), "todo")?.closed, 1);
+	const doingFilter = boardView({ dir: root, project: "demo", filter: { status: "doing" } });
+	assert.equal(
+		"closed" in (byId(doingFilter, "todo") ?? {}),
+		false,
+		"a status filter excludes the hidden todo items from the count too",
+	);
+	assert.equal(byId(boardView({ dir: root, project: "demo", filter: { q: "closed two" } }), "todo")?.closed, 1);
+	assert.equal("closed" in (byId(boardView({ dir: root, project: "demo", filter: { q: "nothing" } }), "todo") ?? {}), false);
+});
+
+test("the global overview reports hidden closed counts per canonical column", () => {
+	const root = makeRoot();
+	createProject({ id: "alpha", name: "Alpha", columns: undefined }, root);
+	createProject(
+		{
+			id: "beta",
+			name: "Beta",
+			columns: [
+				{ id: "backlog", name: "Backlog", canonical: "todo", done: false },
+				{ id: "shipping", name: "Shipping", canonical: "done", done: true },
+			],
+		},
+		root,
+	);
+	const alphaTodo = create(root, "alpha", "alpha todo");
+	const alphaClosed = create(root, "alpha", "alpha closed");
+	const betaClosed = create(root, "beta", "beta closed", { status: "shipping" });
+	archiveItem(root, "alpha", alphaClosed.number, { actor: ACTOR });
+	archiveItem(root, "beta", betaClosed.number, { actor: ACTOR });
+	void alphaTodo;
+
+	const view = boardView({ dir: root, all: true });
+	const todo = view.columns.find((column) => column.id === "todo");
+	assert.equal(todo?.closed, 1, "the canonical todo group counts alpha's hidden item");
+	// the done group has no visible item at all, so the group (and its count) stays out
+	assert.equal(view.columns.some((column) => column.id === "done"), false);
+
+	const withArchived = boardView({ dir: root, all: true, filter: { includeArchived: true } });
+	const done = withArchived.columns.find((column) => column.id === "done");
+	assert.deepEqual(done?.items.map((item) => item.number), [betaClosed.number]);
+	assert.equal("closed" in (done ?? {}), false);
+});

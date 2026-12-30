@@ -279,6 +279,24 @@ test("normalizeEvent keeps only known ops and 2-tuples in patch", () => {
 	assert.equal(event.rev, 4);
 });
 
+test("normalizeEvent accepts the delete op and still drops unknown ops", () => {
+	const deleted = normalizeEvent({
+		ts: 6,
+		item: 3,
+		op: "delete",
+		actor: { id: "agent:a", kind: "agent", name: "a" },
+		patch: { title: ["gone", null] },
+		rev: 5,
+	});
+	assert.ok(deleted);
+	assert.equal(deleted.op, "delete");
+	assert.deepEqual(deleted.patch, { title: ["gone", null] });
+	assert.equal(deleted.rev, 5);
+	// a near-miss spelling is still not an op
+	assert.equal(normalizeEvent({ ts: 1, item: 2, op: "deleted" }), null);
+	assert.equal(normalizeEvent({ ts: 1, item: 2, op: "remove" }), null);
+});
+
 test("normalizeComment rejects an empty body and clips to the comment cap", () => {
 	assert.equal(normalizeComment({ ts: 1, body: "   " }), null);
 	assert.equal(normalizeComment("x"), null);

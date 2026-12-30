@@ -24,6 +24,8 @@ import {
 import {
 	KanbanLockError,
 	boardPaths,
+	commentFilePath,
+	commentRotatedFilePath,
 	withBoardLock,
 } from "./io.ts";
 import { createProject } from "./projects.ts";
@@ -33,6 +35,7 @@ import {
 	boardColumns,
 	claimItem,
 	createItem,
+	deleteItem,
 	getItem,
 	initStore,
 	linkItems,
@@ -833,4 +836,300 @@ test("the Board handle forwards every mutation to the same files", () => {
 	assert.equal(board.read({ includeArchived: false }).items.length, 0);
 	assert.equal(board.list().length, 1);
 	assert.equal(readdirSync(board.paths.itemsDir).includes(`${number}.json`), true);
+});
+
+// ---------------------------------------------------------------------------
+// deleteItem: close-then-delete, guards, reference cleanup, numbers never reused
+// ---------------------------------------------------------------------------
+
+test("deleteItem removes the item and both comment segments and records a delete event", () => {
+	const root = makeRoot();
+	const item = create(root, "demo", "to be deleted", { status: "done" });
+	addComment(root, "demo", item.number, "first", { actor: ACTOR });
+	addComment(root, "demo", item.number, "second", { actor: OTHER });
+	const paths = boardPaths(root, "demo");
+	const rotated = commentRotatedFilePath(paths, item.number);
+	writeFileSync(rotated, `${JSON.stringify({ v: 1, ts: 1, actor: { id: ACTOR, name: "tester", kind: "agent" }, body: "old" })}\n`);
+	assert.equal(listComments(root, "demo", item.number).length, 3);
+	assert.equal(archiveItem(root, "demo", item.number, { actor: ACTOR }).ok, true);
+
+	const deleted = deleteItem(root, "demo", item.number, { actor: ACTOR });
+	assert.equal(deleted.ok, true, JSON.stringify(deleted));
+	assert.ok(deleted.ok);
+	assert.equal(deleted.item.number, item.number);
+	assert.equal(deleted.comments, 3, "the removed comment count is reported");
+	assert.deepEqual(deleted.cleaned, []);
+
+	assert.equal(getItem(root, "demo", item.number), null);
+	assert.equal(existsSync(join(paths.itemsDir, `${item.number}.json`)), false);
+	assert.equal(existsSync(commentFilePath(paths, item.number)), false);
+	assert.equal(existsSync(rotated), false);
+	assert.deepEqual(listComments(root, "demo", item.number), []);
+	const lastEvent = listEvents(root, "demo").at(-1);
+	assert.equal(lastEvent?.item, item.number);
+	assert.equal(lastEvent?.op, "delete");
+	assert.deepEqual(lastEvent?.patch, { title: [item.title, null], status: [item.status, null] });
+	assert.equal(lastEvent?.actor.id, ACTOR);
+	assert.equal(lastEvent?.rev, deleted.item.rev, "the delete event carries the rev the item died at");
+	// the earlier history of the item stays in events.jsonl
+	assert.ok(listEvents(root, "demo").some((event) => event.item === item.number && event.op === "create"));
+});
+
+test("deleteItem refuses a non-closed item unless force is true, and the refusal writes nothing", () => {
+	const root = makeRoot();
+	const item = create(root, "demo", "open item");
+	const paths = boardPaths(root, "demo");
+	const before = readFileSync(join(paths.itemsDir, `${item.number}.json`), "utf8");
+	const eventsBefore = listEvents(root, "demo").length;
+	const itemFile = join(paths.itemsDir, `${item.number}.json`);
+
+	const refused = deleteItem(root, "demo", item.number, { actor: ACTOR });
+	assert.equal(refused.ok, false);
+	assert.ok(refused.ok === false);
+	assert.equal(refused.error.code, "not-archived");
+	assert.deepEqual(refused.error.fields, ["archived"]);
+	assert.equal(refused.error.current?.number, item.number);
+	assert.match(refused.error.message, /not closed/);
+	assert.equal(readFileSync(itemFile, "utf8"), before, "no write on refusal");
+	assert.equal(listEvents(root, "demo").length, eventsBefore, "no event on refusal");
+	// an explicit force:false is not force
+	const explicitFalse = deleteItem(root, "demo", item.number, { actor: ACTOR, force: false });
+	assert.equal(explicitFalse.ok, false);
+	assert.equal(explicitFalse.ok === false && explicitFalse.error.code, "not-archived");
+	assert.equal(existsSync(itemFile), true);
+
+	// force deletes an open item straight away
+	const forced = deleteItem(root, "demo", item.number, { actor: ACTOR, force: true });
+	assert.equal(forced.ok, true);
+	assert.equal(forced.ok === true && forced.item.archived, undefined);
+	assert.equal(existsSync(itemFile), false);
+
+	// a closed item needs no force
+	const closed = create(root, "demo", "closed item");
+	assert.equal(archiveItem(root, "demo", closed.number, { actor: ACTOR }).ok, true);
+	const deleted = deleteItem(root, "demo", closed.number, { actor: ACTOR });
+	assert.equal(deleted.ok, true);
+	assert.equal(deleted.ok === true && deleted.item.archived, true);
+	assert.equal(listEvents(root, "demo").at(-1)?.op, "delete");
+});
+
+test("deleteItem clears references: a child's parent and incoming links get their own events", () => {
+	const root = makeRoot();
+	const target = create(root, "demo", "target");
+	const child = create(root, "demo", "child", { parent: target.number });
+	const linker = create(root, "demo", "linker");
+	const keeper = create(root, "demo", "keeper");
+	assert.equal(setParent(root, "demo", child.number, target.number, { actor: ACTOR }).ok, true);
+	assert.equal(linkItems(root, "demo", linker.number, { type: "blocks", item: target.number }, { actor: ACTOR }).ok, true);
+	assert.equal(linkItems(root, "demo", linker.number, { type: "relates", item: keeper.number }, { actor: ACTOR }).ok, true);
+	// an item that is both a child and a linker: one write, two events
+	const both = create(root, "demo", "both", { parent: target.number });
+	assert.equal(linkItems(root, "demo", both.number, { type: "blocks", item: target.number }, { actor: ACTOR }).ok, true);
+	assert.equal(archiveItem(root, "demo", target.number, { actor: ACTOR }).ok, true);
+
+	const childRev = getItem(root, "demo", child.number)?.rev as number;
+	const linkerRev = getItem(root, "demo", linker.number)?.rev as number;
+	const bothRev = getItem(root, "demo", both.number)?.rev as number;
+	const keeperRev = getItem(root, "demo", keeper.number)?.rev as number;
+
+	const deleted = deleteItem(root, "demo", target.number, { actor: ACTOR });
+	assert.equal(deleted.ok, true, JSON.stringify(deleted));
+	assert.ok(deleted.ok);
+	assert.deepEqual(
+		deleted.cleaned.map((entry) => entry.number),
+		[child.number, linker.number, both.number],
+	);
+	assert.deepEqual(deleted.cleaned, [
+		{ number: child.number, parent: target.number },
+		{ number: linker.number, links: [{ type: "blocks", item: target.number }] },
+		{ number: both.number, parent: target.number, links: [{ type: "blocks", item: target.number }] },
+	]);
+
+	const childAfter = getItem(root, "demo", child.number);
+	assert.equal(childAfter?.parent, undefined, "the child is now top-level");
+	assert.equal("parent" in (childAfter as object), false);
+	assert.equal(childAfter?.rev, childRev + 1, "a cleaned item bumps its rev");
+	assert.equal(childAfter?.updatedBy.id, ACTOR);
+	const childEvent = listEvents(root, "demo").find((event) => event.item === child.number && event.op === "parent");
+	assert.deepEqual(childEvent?.patch, { parent: [target.number, null] });
+	assert.equal(childEvent?.rev, childRev + 1);
+	assert.equal(childEvent?.actor.id, ACTOR);
+
+	const linkerAfter = getItem(root, "demo", linker.number);
+	assert.deepEqual(linkerAfter?.links, [{ type: "relates", item: keeper.number }], "only the link to the deleted item goes");
+	assert.equal(linkerAfter?.rev, linkerRev + 1);
+	const linkerEvent = listEvents(root, "demo").find((event) => event.item === linker.number && event.op === "unlink");
+	assert.deepEqual(linkerEvent?.patch, {
+		links: [
+			[{ type: "blocks", item: target.number }, { type: "relates", item: keeper.number }],
+			[{ type: "relates", item: keeper.number }],
+		],
+	});
+	assert.equal(linkerEvent?.rev, linkerRev + 1);
+
+	const bothAfter = getItem(root, "demo", both.number);
+	assert.equal(bothAfter?.parent, undefined);
+	assert.deepEqual(bothAfter?.links, []);
+	assert.equal(bothAfter?.rev, bothRev + 1, "parent + link on one item is a single write");
+	const bothEvents = listEvents(root, "demo").filter((event) => event.item === both.number && event.actor.id === ACTOR);
+	assert.deepEqual(
+		bothEvents.slice(-2).map((event) => event.op),
+		["parent", "unlink"],
+		"one event per reference kind",
+	);
+
+	// an untouched item keeps its rev
+	assert.equal(getItem(root, "demo", keeper.number)?.rev, keeperRev);
+});
+
+test("deleteItem guards expectedRev/base, refuses missing or unreadable items and never reuses a number", () => {
+	const root = makeRoot();
+	const one = create(root, "demo", "one");
+	const two = create(root, "demo", "two");
+	archiveItem(root, "demo", one.number, { actor: ACTOR });
+	archiveItem(root, "demo", two.number, { actor: ACTOR });
+	const paths = boardPaths(root, "demo");
+
+	// expectedRev and base both fail with the current item
+	const stale = deleteItem(root, "demo", one.number, { actor: ACTOR, expectedRev: 1 });
+	assert.equal(stale.ok, false);
+	assert.equal(stale.ok === false && stale.error.code, "conflict");
+	assert.equal(stale.ok === false && stale.error.current?.rev, 2);
+	assert.deepEqual(stale.ok === false && stale.error.fields, ["rev"]);
+	const baseConflict = deleteItem(root, "demo", one.number, { actor: ACTOR, base: { title: "renamed" } });
+	assert.equal(baseConflict.ok, false);
+	assert.equal(baseConflict.ok === false && baseConflict.error.code, "conflict");
+	assert.deepEqual(baseConflict.ok === false && baseConflict.error.fields, ["title"]);
+	assert.equal(existsSync(join(paths.itemsDir, `${one.number}.json`)), true, "a conflict deletes nothing");
+
+	const ok = deleteItem(root, "demo", one.number, { actor: ACTOR, expectedRev: 2, base: { title: "one" } });
+	assert.equal(ok.ok, true);
+
+	// deleting again (or an item that never existed) is not-found, never idempotent ok
+	const again = deleteItem(root, "demo", one.number, { actor: ACTOR, force: true });
+	assert.equal(again.ok, false);
+	assert.equal(again.ok === false && again.error.code, "not-found");
+	const ghost = deleteItem(root, "demo", 99, { actor: ACTOR, force: true });
+	assert.equal(ghost.ok, false);
+	assert.equal(ghost.ok === false && ghost.error.code, "not-found");
+	assert.equal(deleteItem(root, "demo", 0, { actor: ACTOR }).ok, false);
+
+	// an item file that exists but does not parse is reported, never removed
+	const brokenFile = join(paths.itemsDir, "7.json");
+	writeFileSync(brokenFile, "{not json");
+	const broken = deleteItem(root, "demo", 7, { actor: ACTOR, force: true });
+	assert.equal(broken.ok, false);
+	assert.equal(broken.ok === false && broken.error.code, "not-found");
+	assert.match(broken.ok === false ? broken.error.message : "", /could not be read/);
+	assert.equal(readFileSync(brokenFile, "utf8"), "{not json", "unreadable data is left for a human");
+
+	// numbers are never reused: the next create takes meta.nextNumber, not the freed one
+	const three = create(root, "demo", "three");
+	assert.equal(three.number, 3, "the deleted #1 is not handed out again");
+	// even when meta.json lost its counter, deleting writes nextNumber = target + 1
+	const meta = JSON.parse(readFileSync(paths.metaFile, "utf8"));
+	meta.nextNumber = 1;
+	writeFileSync(paths.metaFile, JSON.stringify(meta));
+	const removed = deleteItem(root, "demo", two.number, { actor: ACTOR });
+	assert.equal(removed.ok, true);
+	assert.equal(JSON.parse(readFileSync(paths.metaFile, "utf8")).nextNumber, two.number + 1);
+	const four = create(root, "demo", "four");
+	assert.equal(four.number, 4);
+});
+
+test("deleteItem writes nextNumber back even when meta.json is missing or unreadable, so a deleted number is never reused", () => {
+	// A. meta.json missing: the context falls back to maxItemNumber + 1, which would
+	//    land back on the deleted number once its file is gone
+	const missingRoot = makeRoot();
+	create(missingRoot, "demo", "one");
+	const second = create(missingRoot, "demo", "two");
+	const missingPaths = boardPaths(missingRoot, "demo");
+	rmSync(missingPaths.metaFile, { force: true });
+	assert.equal(existsSync(missingPaths.metaFile), false);
+	const removedWithNoMeta = deleteItem(missingRoot, "demo", second.number, { actor: ACTOR, force: true });
+	assert.equal(removedWithNoMeta.ok, true, JSON.stringify(removedWithNoMeta));
+	assert.equal(existsSync(missingPaths.metaFile), true, "the delete materialises meta.json with the bumped counter");
+	assert.equal(JSON.parse(readFileSync(missingPaths.metaFile, "utf8")).nextNumber, second.number + 1);
+	const nextMissing = create(missingRoot, "demo", "three");
+	assert.equal(nextMissing.number, second.number + 1, "the deleted max number is not handed out again");
+
+	// B. meta.json corrupt (`{broken json`): same fallback, same protection
+	const brokenRoot = makeRoot();
+	create(brokenRoot, "demo", "one");
+	const secondBroken = create(brokenRoot, "demo", "two");
+	const brokenPaths = boardPaths(brokenRoot, "demo");
+	writeFileSync(brokenPaths.metaFile, "{broken json");
+	const removedWithBrokenMeta = deleteItem(brokenRoot, "demo", secondBroken.number, { actor: ACTOR, force: true });
+	assert.equal(removedWithBrokenMeta.ok, true, JSON.stringify(removedWithBrokenMeta));
+	assert.equal(JSON.parse(readFileSync(brokenPaths.metaFile, "utf8")).nextNumber, secondBroken.number + 1);
+	const nextBroken = create(brokenRoot, "demo", "three");
+	assert.equal(nextBroken.number, secondBroken.number + 1, "a corrupt meta.json does not resurrect the deleted number");
+	// deleting a number below nextNumber keeps the higher counter (max, never lower)
+	const below = create(brokenRoot, "demo", "four");
+	assert.equal(below.number, 4);
+	assert.equal(archiveItem(brokenRoot, "demo", 1, { actor: ACTOR }).ok, true);
+	assert.equal(deleteItem(brokenRoot, "demo", 1, { actor: ACTOR }).ok, true);
+	assert.equal(JSON.parse(readFileSync(brokenPaths.metaFile, "utf8")).nextNumber, 5);
+});
+
+test("deleteItem guards base on links too: a stale links snapshot is a conflict", () => {
+	const root = makeRoot();
+	const target = create(root, "demo", "target");
+	const other = create(root, "demo", "other");
+	assert.equal(archiveItem(root, "demo", target.number, { actor: ACTOR }).ok, true);
+	// the target gained a link after the caller read it
+	assert.equal(linkItems(root, "demo", target.number, { type: "blocks", item: other.number }, { actor: OTHER }).ok, true);
+	const staleLinks: unknown[] = [];
+	const conflicted = deleteItem(root, "demo", target.number, {
+		actor: ACTOR,
+		base: { links: staleLinks },
+	});
+	assert.equal(conflicted.ok, false);
+	assert.ok(conflicted.ok === false);
+	assert.equal(conflicted.error.code, "conflict");
+	assert.deepEqual(conflicted.error.fields, ["links"]);
+	assert.equal(conflicted.error.current?.number, target.number);
+	assert.equal(
+		existsSync(join(boardPaths(root, "demo").itemsDir, `${target.number}.json`)),
+		true,
+		"a links conflict deletes nothing",
+	);
+
+	// with the links the caller actually saw, the delete goes through
+	const fresh = getItem(root, "demo", target.number);
+	const removed = deleteItem(root, "demo", target.number, {
+		actor: ACTOR,
+		base: { links: fresh?.links ?? [] },
+	});
+	assert.equal(removed.ok, true, JSON.stringify(removed));
+});
+
+test("deleteItem reports a held board lock, and Board.delete forwards to the same files", () => {
+	const root = makeRoot();
+	const item = create(root, "demo", "locked");
+	archiveItem(root, "demo", item.number, { actor: ACTOR });
+	const paths = boardPaths(root, "demo");
+	const fd = openSync(paths.lockFile, "wx", 0o600);
+	try {
+		const blocked = deleteItem(root, "demo", item.number, { actor: ACTOR });
+		assert.equal(blocked.ok, false);
+		assert.equal(blocked.ok === false && blocked.error.code, "lock");
+		assert.equal(existsSync(join(paths.itemsDir, `${item.number}.json`)), true, "a lock failure deletes nothing");
+	} finally {
+		closeSync(fd);
+		rmSync(paths.lockFile, { force: true });
+	}
+
+	const board = openBoard(root, "handle");
+	const created = board.create({ title: "via handle" }, { actor: ACTOR });
+	assert.ok(created.ok);
+	const number = created.item.number;
+	assert.equal(board.delete(number, { actor: ACTOR }).ok, false, "an open item is refused through the handle");
+	assert.equal(board.archive(number, { actor: ACTOR }).ok, true);
+	const deleted = board.delete(number, { actor: ACTOR });
+	assert.equal(deleted.ok, true);
+	assert.equal(deleted.ok === true && deleted.item.number, number);
+	assert.equal(board.events().at(-1)?.op, "delete");
+	assert.equal(existsSync(join(board.paths.itemsDir, `${number}.json`)), false);
+	assert.equal(board.list().some((entry) => entry.number === number), false);
 });

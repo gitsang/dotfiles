@@ -61,6 +61,7 @@ import {
 	archiveItem,
 	boardColumns,
 	claimItem,
+	deleteItem,
 	linkItems,
 	moveItem,
 	readBoardItems,
@@ -93,6 +94,9 @@ export const KANBAN_TOOL_ACTIONS = [
 	"unlink",
 	"parent",
 	"archive",
+	"close",
+	"reopen",
+	"delete",
 	"projects",
 	"project_new",
 	"project_update",
@@ -119,7 +123,7 @@ export const kanbanToolParameters = Type.Object({
 	project: Type.Optional(
 		Type.String({
 			description:
-				'project id (see projects). Required by new, project_update and project_delete; board/list/events/sync fall back to the only project, else all projects.',
+				'project id (see projects). Required by new, project_update, project_delete and any action whose `id` is a bare number; board/list/events/sync fall back to the only project, else all projects.',
 		}),
 	),
 	id: Type.Optional(
@@ -145,7 +149,7 @@ export const kanbanToolParameters = Type.Object({
 	force: Type.Optional(
 		Type.Boolean({
 			description:
-				'project_delete: delete even when the board still holds items (its board moves to boards/.trash/).',
+				'project_delete: delete even when the board still holds items (its board moves to boards/.trash/). delete: delete an item that is not closed yet (default false: an open item is refused).',
 		}),
 	),
 	status: Type.Optional(
@@ -173,7 +177,10 @@ export const kanbanToolParameters = Type.Object({
 		}),
 	),
 	archived: Type.Optional(
-		Type.Boolean({ description: "archive: true archives the item (default), false restores it." }),
+		Type.Boolean({
+			description:
+				"archive: true archives the item (default), false restores it (the same `archived` flag close/reopen set).",
+		}),
 	),
 	links: Type.Optional(
 		Type.Array(
@@ -189,7 +196,7 @@ export const kanbanToolParameters = Type.Object({
 		Type.Object({}, {
 			additionalProperties: true,
 			description:
-				"update/move/claim/release/comment/link/unlink/parent/archive: the field values you read; the write is refused (conflict) when any patched field no longer holds them.",
+				"update/move/claim/release/comment/link/unlink/parent/archive/close/reopen/delete: the field values you read; the write is refused (conflict) when any patched field no longer holds them.",
 		}),
 	),
 	expectedRev: Type.Optional(
@@ -197,7 +204,7 @@ export const kanbanToolParameters = Type.Object({
 	),
 	scope: Type.Optional(stringEnum(["project", "all"] as const, 'board/list/events/sync: "project" (default) or "all".')),
 	includeArchived: Type.Optional(
-		Type.Boolean({ description: "board/list: include archived items (default false)." }),
+		Type.Boolean({ description: "board/list: include closed (archived) items (default false: only open items are shown)." }),
 	),
 	limit: Type.Optional(
 		Type.Integer({ description: "board: items per column; list/events: how many (0 = all). Defaults: 20/50/20." }),
@@ -259,6 +266,10 @@ export function toolFailFromStore(failure: Fail): KanbanToolResult {
 			if (error.current !== undefined) extra.current = summarizeItem(error.current);
 			return toolFail("conflict", error.message, extra);
 		}
+		case "not-archived":
+			return toolFail("invalid_request", error.message, {
+				...(error.current !== undefined ? { current: summarizeItem(error.current) } : {}),
+			});
 		case "invalid":
 		case "cycle":
 			return toolFail("invalid_request", error.message, {
@@ -528,7 +539,7 @@ function itemLine(item: KanbanItemView, opts: { showStatus?: boolean; limit?: nu
 	parts.push(clipText(item.title, 96));
 	if (item.assignees.length > 0) parts.push(`@${item.assignees.join(" @")}`);
 	if (item.labels.length > 0) parts.push(item.labels.map((label) => `#${label}`).join(" "));
-	if (item.archived === true) parts.push("(archived)");
+	if (item.archived === true) parts.push("(closed)");
 	return parts.join("  ");
 }
 
@@ -561,6 +572,9 @@ export function renderBoardText(view: BoardView, opts: { limit?: number; title?:
 		const shown = limit > 0 ? column.items.slice(0, limit) : column.items;
 		for (const item of shown) lines.push(`  ${itemLine(item, { showStatus: false })}`);
 		if (shown.length < column.items.length) lines.push(`  … ${column.items.length - shown.length} more`);
+		if (column.closed !== undefined && column.closed > 0) {
+			lines.push(`  … ${column.closed} closed (pass includeArchived: true)`);
+		}
 	}
 	if (view.broken.length > 0) {
 		lines.push(`broken: ${view.broken.length} item file${view.broken.length === 1 ? "" : "s"} could not be read`);
@@ -591,17 +605,19 @@ function boardAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToo
 	const { root, target } = resolved;
 	if (target.all) {
 		const view = boardView({ dir: root, all: true, filter });
+		const columnsOut = view.columns.map((column) => ({
+			id: column.id,
+			name: column.name,
+			canonical: column.canonical,
+			done: column.done,
+			count: column.items.length,
+			...(column.closed !== undefined ? { closed: column.closed } : {}),
+			items: (limit > 0 ? column.items.slice(0, limit) : column.items).map(summarizeItem),
+		}));
 		return toolOk(renderBoardText(view, { limit, title: "all projects" }), {
 			scope: "all",
 			directory: root,
-			columns: view.columns.map((column) => ({
-				id: column.id,
-				name: column.name,
-				canonical: column.canonical,
-				done: column.done,
-				count: column.items.length,
-				items: (limit > 0 ? column.items.slice(0, limit) : column.items).map(summarizeItem),
-			})),
+			columns: columnsOut,
 			broken: view.broken,
 		});
 	}
@@ -617,6 +633,7 @@ function boardAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToo
 			canonical: column.canonical,
 			done: column.done,
 			count: column.items.length,
+			...(column.closed !== undefined ? { closed: column.closed } : {}),
 			items: (limit > 0 ? column.items.slice(0, limit) : column.items).map(summarizeItem),
 		})),
 		broken: view.broken,
@@ -681,7 +698,7 @@ function showAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTool
 	lines.push(
 		`created: ${formatTime(item.createdAt)} by ${item.createdBy.id}  updated: ${formatTime(item.updatedAt)} by ${item.updatedBy.id}`,
 	);
-	if (item.archived === true) lines.push("archived: true");
+	if (item.archived === true) lines.push("closed: true");
 	if (item.description.length > 0) {
 		lines.push("description:", ...item.description.split(/\r?\n/).map((line) => `  ${line}`));
 	}
@@ -1014,6 +1031,71 @@ function archiveAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanT
 	);
 }
 
+/** Close (= archive) an item: it leaves the default board, nothing is lost. */
+function closeAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+	const resolved = resolveTarget(ctx, params);
+	if (!resolved.ok) return toolFailFromStore(resolved);
+	const { root, project, number, actor } = resolved.target;
+	const updated = archiveItem(root, project, number, {
+		archived: true,
+		actor,
+		...concurrencyOptions(params),
+	});
+	if (!updated.ok) return toolFailFromStore(updated);
+	const item = updated.item;
+	return toolOk(`closed ${itemKey(item.project, item.number)} (rev ${item.rev})`, {
+		item: summarizeItem(item),
+	});
+}
+
+/** Reopen (= restore) a closed item so it shows up on the board again. */
+function reopenAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+	const resolved = resolveTarget(ctx, params);
+	if (!resolved.ok) return toolFailFromStore(resolved);
+	const { root, project, number, actor } = resolved.target;
+	const updated = archiveItem(root, project, number, {
+		archived: false,
+		actor,
+		...concurrencyOptions(params),
+	});
+	if (!updated.ok) return toolFailFromStore(updated);
+	const item = updated.item;
+	return toolOk(`reopened ${itemKey(item.project, item.number)} (rev ${item.rev})`, {
+		item: summarizeItem(item),
+	});
+}
+
+/**
+ * Delete an item for good. An item that is not closed is refused unless
+ * `force` is true; references from other items are cleaned and the number is
+ * never reused.
+ */
+function deleteAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+	const resolved = resolveTarget(ctx, params);
+	if (!resolved.ok) return toolFailFromStore(resolved);
+	const { root, project, number, actor } = resolved.target;
+	const removed = deleteItem(root, project, number, {
+		actor,
+		...(params.force === true ? { force: true } : {}),
+		...concurrencyOptions(params),
+	});
+	if (!removed.ok) return toolFailFromStore(removed);
+	const key = itemKey(project, number);
+	const lines = [`deleted ${key}`];
+	if (removed.comments > 0) lines.push(`comments removed: ${removed.comments}`);
+	for (const entry of removed.cleaned) {
+		if (entry.parent !== undefined) lines.push(`cleared parent of ${itemKey(project, entry.number)}`);
+		for (const link of entry.links ?? []) {
+			lines.push(`removed link ${link.type} → ${key} on ${itemKey(project, entry.number)}`);
+		}
+	}
+	return toolOk(lines.join("\n"), {
+		item: summarizeItem(removed.item),
+		cleaned: removed.cleaned,
+		comments: removed.comments,
+	});
+}
+
 /** One project as the tool reports it (text line + structured details). */
 function projectSummary(root: string, project: KanbanProject): Record<string, unknown> {
 	const columns = resolveColumns(project).map((column) => column.id);
@@ -1222,6 +1304,9 @@ const ACTION_HANDLERS: Record<
 	unlink: unlinkAction,
 	parent: parentAction,
 	archive: archiveAction,
+	close: closeAction,
+	reopen: reopenAction,
+	delete: deleteAction,
 	projects: projectsAction,
 	project_new: projectNewAction,
 	project_update: projectUpdateAction,
@@ -1271,17 +1356,18 @@ export const KANBAN_TOOL_SPEC: ToolDefinition<typeof kanbanToolParameters, Kanba
 		"board: the board (or every project with scope all) as columns with counts and titles; without `project` it shows the only project, else every project. list: a flat item list. show: one item with its description, comments and events.",
 		"new: create an item in `project` (required; title; status/description/labels/assignees/parent/links optional). update: patch fields. move: change column (status). claim: become an assignee; release: give it up.",
 		"comment: append a comment (message). link/unlink: relate items ({ type, item }). parent: set or clear the parent. archive: archive or restore (archived).",
+		"close: hide a finished item (the `archived` flag — it leaves the default board, nothing is lost); reopen: bring a closed item back. delete: remove an item for good — only once it is closed, or with force: true; its child parent and incoming links are cleared, its number is never reused and its history stays in events.",
 		"projects: list the registered projects (id, name, repos, paths, columns, item counts). project_new: create one (name; id/description/repos/paths optional). project_update: patch name/description/repos/paths/labels. project_delete: delete a project (force moves a non-empty board to boards/.trash/).",
 		"events: what changed on the board. sync: local-only repair (no remote in v1).",
 		"Concurrency: pass `expectedRev` (the rev you read) or `base` to get a `conflict` instead of overwriting a peer's change; on conflict re-read with show and retry.",
 	].join("\n"),
-	promptSnippet: "Kanban boards: board/list/show, new/update/move, claim/release, comment, link, parent, archive",
+	promptSnippet: "Kanban boards: board/list/show, new/update/move, claim/release, comment, link, parent, close/reopen, delete, archive",
 	promptGuidelines: [
 		"Use kanban to track work that outlives one session (new → move → claim → comment). Read the item with show before update/move and pass expectedRev when the item may be shared.",
 	],
 	parameters: kanbanToolParameters,
 	outputSchema: Type.Object({ ok: Type.Boolean() }, { additionalProperties: true }),
-	annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+	annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 		return executeKanbanTool(ctx as ExtensionContext, params as KanbanToolParams);
 	},

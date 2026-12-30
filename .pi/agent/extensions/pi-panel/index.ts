@@ -19,7 +19,7 @@
  *
  * Commands (one entry per panel, registered under the `pi-panel:` namespace):
  *   /pi-panel:sidebar [enable|disable|reload|toggle]
- *   /pi-panel:kanban  [open|board|new|claim|release|done|move|comment|projects|sync]
+ *   /pi-panel:kanban  [open|board|new|claim|release|done|close|reopen|delete|move|comment|projects|sync]
  *   /kanban           the same kanban command as a top-level alias
  *
  * LLM tool: `kanban` (kanban-tool.ts). The tool and the commands are registered

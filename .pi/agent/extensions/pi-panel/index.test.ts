@@ -1543,13 +1543,18 @@ test("the kanban tool and both kanban commands are registered at load, outside t
 	assert.ok(panel, "pi-panel:kanban registered");
 	assert.equal(
 		panel.description,
-		"pi-panel:kanban: [open|board|new|claim|release|done|move|comment|projects|project|sync]",
+		"pi-panel:kanban: [open|board|new|claim|release|done|close|reopen|delete|move|comment|projects|project|sync]",
 	);
-	assert.equal(mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS), "usage: /pi-panel:kanban [open|board|new|claim|release|done|move|comment|projects|project|sync]");
+	assert.equal(mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS), "usage: /pi-panel:kanban [open|board|new|claim|release|done|close|reopen|delete|move|comment|projects|project|sync]");
 	const completions = panel.getArgumentCompletions;
 	assert.ok(completions, "pi-panel:kanban declares completions");
 	assert.deepEqual(completions(""), [...mod.KANBAN_SUBCOMMANDS].map((word: string) => ({ value: word, label: word })));
-	assert.deepEqual(completions("cl"), [{ value: "claim", label: "claim" }]);
+	// `cl` hits both claim and close
+	assert.deepEqual(completions("cl"), [
+		{ value: "claim", label: "claim" },
+		{ value: "close", label: "close" },
+	]);
+	assert.deepEqual(completions("del"), [{ value: "delete", label: "delete" }]);
 	assert.deepEqual(completions("PROJECT"), [
 		{ value: "projects", label: "projects" },
 		{ value: "project", label: "project" },
@@ -1743,6 +1748,118 @@ test("kanban board prints the column table and the alias runs the same handler",
 
 	await kanban.handler("sync", ctx);
 	assert.match(last()?.message ?? "", /^kanban sync: local only in v1 \(no remote sync\) — project/);
+});
+
+test("kanban close/reopen/delete run as the human actor and delete is guarded by --force", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const root = kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-close" });
+	const last = (): { message: string; level: string } | undefined =>
+		notifications[notifications.length - 1];
+	const itemFile = (number: number): string => join(root, "boards", "project", "items", `${number}.json`);
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban);
+
+	await kanban.handler("project new Project --id project", ctx);
+	await kanban.handler("new --project project Alpha", ctx);
+	await kanban.handler("new --project project Beta", ctx);
+	await kanban.handler("new --project project Gamma", ctx);
+
+	// close hides the item and keeps it on disk (archived: true)
+	await kanban.handler("close project#1", ctx);
+	assert.equal(
+		last()?.message,
+		"kanban: closed project#1 (reopen with /pi-panel:kanban reopen project#1)",
+	);
+	assert.equal(last()?.level, "info");
+	assert.equal(JSON.parse(readFileSync(itemFile(1), "utf8")).archived, true);
+
+	// the default board hides it and counts it; --closed shows it again
+	await kanban.handler("board", ctx);
+	assert.match(last()?.message ?? "", /^kanban project: 2 items/);
+	assert.match(last()?.message ?? "", /… 1 closed \(pass includeArchived: true\)/);
+	await kanban.handler("board --closed", ctx);
+	assert.match(last()?.message ?? "", /^kanban project: 3 items/);
+	assert.match(last()?.message ?? "", /project#1  Alpha  \(closed\)/);
+	// a trailing --closed works on `board` too
+	await kanban.handler("board project --closed", ctx);
+	assert.match(last()?.message ?? "", /^kanban project: 3 items/);
+
+	// reopen restores it
+	await kanban.handler("reopen project#1", ctx);
+	assert.equal(last()?.message, "kanban: reopened project#1");
+	assert.equal(JSON.parse(readFileSync(itemFile(1), "utf8")).archived, undefined);
+
+	// delete on an open item is refused with a readable warning and writes nothing
+	await kanban.handler("delete project#1", ctx);
+	assert.equal(last()?.level, "warning");
+	assert.match(last()?.message ?? "", /project#1 is not closed — close it first \(\/pi-panel:kanban close project#1\), or pass --force/);
+	assert.equal(existsSync(itemFile(1)), true, "the refused delete removed nothing");
+
+	// close then delete works; the delete is attributed to the human and the file is gone
+	await kanban.handler("close project#1", ctx);
+	await kanban.handler("delete project#1", ctx);
+	assert.equal(last()?.message, "kanban: deleted project#1");
+	assert.equal(last()?.level, "info");
+	assert.equal(existsSync(itemFile(1)), false);
+	const events = readFileSync(join(root, "boards", "project", "events.jsonl"), "utf8");
+	assert.match(events, /"op":"delete"/);
+	assert.match(events, /"kind":"human"/);
+
+	// --force deletes an open item directly, whether leading or trailing
+	await kanban.handler("delete --project project 2 --force", ctx);
+	assert.equal(last()?.message, "kanban: deleted project#2");
+	await kanban.handler("delete project#3 --force", ctx);
+	assert.equal(last()?.message, "kanban: deleted project#3");
+	assert.equal(existsSync(itemFile(2)), false);
+	assert.equal(existsSync(itemFile(3)), false);
+
+	// readable failures, never throws
+	await kanban.handler("delete project#9", ctx);
+	assert.deepEqual(last(), { message: "kanban: item project#9 not found", level: "warning" });
+	await kanban.handler("close", ctx);
+	assert.equal(last()?.level, "warning");
+});
+
+test("kanban -- force/--closed after `--` are escaped text, not flags", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const root = kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-escape" });
+	const last = (): { message: string; level: string } | undefined =>
+		notifications[notifications.length - 1];
+	const itemFile = (number: number): string => join(root, "boards", "project", "items", `${number}.json`);
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban);
+
+	await kanban.handler("project new Project --id project", ctx);
+	await kanban.handler("new --project project Alpha", ctx);
+	await kanban.handler("new --project project Beta", ctx);
+	await kanban.handler("close project#1", ctx);
+
+	// board: `--closed` before `--` still counts, after `--` it is just text
+	await kanban.handler("board --closed project", ctx);
+	assert.match(last()?.message ?? "", /^kanban project: 2 items/);
+	assert.match(last()?.message ?? "", /project#1  Alpha  \(closed\)/);
+	await kanban.handler("board project -- --closed", ctx);
+	assert.match(last()?.message ?? "", /^kanban project: 1 item/);
+	assert.match(last()?.message ?? "", /… 1 closed \(pass includeArchived: true\)/);
+
+	// delete: `--force` after `--` does NOT force, so the open item is refused
+	await kanban.handler("delete project#2 -- --force", ctx);
+	assert.equal(last()?.level, "warning");
+	assert.match(last()?.message ?? "", /project#2 is not closed/);
+	assert.equal(existsSync(itemFile(2)), true, "the escaped --force did not delete the open item");
+
+	// the same words before `--` do force the delete
+	await kanban.handler("delete project#2 --force", ctx);
+	assert.equal(last()?.message, "kanban: deleted project#2");
+	assert.equal(existsSync(itemFile(2)), false);
 });
 
 test("kanban command parses flags only in the leading segment and keeps the body verbatim", { skip: noHooks }, async (t) => {

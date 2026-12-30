@@ -78,6 +78,11 @@ export interface BoardColumnView {
 	canonical: string;
 	done: boolean;
 	items: KanbanItemView[];
+	/**
+	 * items of this column hidden because they are archived (closed), counted
+	 * among those that match every OTHER filter; omitted when zero
+	 */
+	closed?: number;
 }
 
 export interface BoardView {
@@ -173,13 +178,16 @@ function toItemView(projectId: string, item: KanbanItem, indexes: Indexes): Kanb
 // Filtering
 // ---------------------------------------------------------------------------
 
-function matchesFilter(
+/**
+ * Every filter except the archive gate: archived (closed) items are hidden
+ * unless `filter.includeArchived` is true, and the board views apply that gate
+ * themselves so they can still count the items they hide.
+ */
+function matchesFilterFields(
 	item: KanbanItem,
 	columns: readonly ColumnDef[],
 	filter: BoardFilter | undefined,
 ): boolean {
-	// archived items are hidden by default, with or without a filter
-	if (filter?.includeArchived !== true && item.archived === true) return false;
 	if (!filter) return true;
 	if (filter.assignee !== undefined && !item.assignees.includes(filter.assignee)) return false;
 	if (filter.label !== undefined && !item.labels.includes(filter.label)) return false;
@@ -223,8 +231,14 @@ function singleBoardView(root: string, projectId: string, filter?: BoardFilter):
 	const buckets = new Map<string, KanbanItemView[]>();
 	for (const column of columns) buckets.set(column.id, []);
 	const unknown: KanbanItemView[] = [];
+	const closedByStatus = new Map<string, number>();
 	for (const item of items) {
-		if (!matchesFilter(item, columns, filter)) continue;
+		if (!matchesFilterFields(item, columns, filter)) continue;
+		// archived items are hidden by default, with or without a filter
+		if (filter?.includeArchived !== true && item.archived === true) {
+			closedByStatus.set(item.status, (closedByStatus.get(item.status) ?? 0) + 1);
+			continue;
+		}
 		const view = toItemView(projectId, item, indexes);
 		const bucket = buckets.get(item.status);
 		if (bucket) bucket.push(view);
@@ -234,19 +248,27 @@ function singleBoardView(root: string, projectId: string, filter?: BoardFilter):
 		const bucket = buckets.get(column.id) ?? [];
 		bucket.sort((a, b) => compareItems(a, b));
 		column.items = bucket;
+		const closed = closedByStatus.get(column.id) ?? 0;
+		if (closed > 0) column.closed = closed;
 	}
 	if (unknown.length > 0) {
 		unknown.sort((a, b) => {
 			if (a.status !== b.status) return a.status < b.status ? -1 : 1;
 			return compareItems(a, b);
 		});
-		viewColumns.push({
+		const unknownColumn: BoardColumnView = {
 			id: UNKNOWN_COLUMN_ID,
 			name: "Unknown",
 			canonical: UNKNOWN_COLUMN_ID,
 			done: false,
 			items: unknown,
-		});
+		};
+		let unknownClosed = 0;
+		for (const [status, count] of closedByStatus) {
+			if (!columns.some((column) => column.id === status)) unknownClosed += count;
+		}
+		if (unknownClosed > 0) unknownColumn.closed = unknownClosed;
+		viewColumns.push(unknownColumn);
 	}
 	return { all: false, project: projectId, columns: viewColumns, broken };
 }
@@ -281,6 +303,7 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 	};
 
 	const unknown = register(UNKNOWN_COLUMN_ID, "Unknown", UNKNOWN_COLUMN_ID, false);
+	const closedByGroup = new Map<string, number>();
 	const broken: BrokenItemRecord[] = [];
 	// canonical columns first, in board order, named after the first board that has them
 	for (const canonical of CANONICAL_COLUMN_ORDER) {
@@ -302,10 +325,14 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 		}
 		const indexes = buildIndexes(project.id, items);
 		for (const item of items) {
-			if (!matchesFilter(item, columns, opts.filter)) continue;
-			const view = toItemView(project.id, item, indexes);
+			if (!matchesFilterFields(item, columns, opts.filter)) continue;
 			const declared = columns.some((column) => column.id === item.status);
 			const group = declared ? groups.get(canonicalForStatus(columns, item.status)) ?? unknown : unknown;
+			if (opts.filter?.includeArchived !== true && item.archived === true) {
+				closedByGroup.set(group.id, (closedByGroup.get(group.id) ?? 0) + 1);
+				continue;
+			}
+			const view = toItemView(project.id, item, indexes);
 			group.entries.push({ item: view, projectIndex });
 		}
 	}
@@ -326,13 +353,16 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 			if (a.item.project !== b.item.project) return a.item.project < b.item.project ? -1 : 1;
 			return a.item.number - b.item.number;
 		});
-		columns.push({
+		const column: BoardColumnView = {
 			id: group.id,
 			name: group.name,
 			canonical: group.canonical,
 			done: group.done,
 			items: entries.map((entry) => entry.item),
-		});
+		};
+		const closed = closedByGroup.get(group.id) ?? 0;
+		if (closed > 0) column.closed = closed;
+		columns.push(column);
 	}
 	columns.sort((a, b) => {
 		const left = orderRank(groups.get(a.id) as GlobalGroup);

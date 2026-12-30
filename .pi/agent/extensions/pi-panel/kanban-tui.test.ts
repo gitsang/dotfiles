@@ -1186,3 +1186,178 @@ test("paintTuiFrame does not clear below a frame that fills the screen", () => {
 
 // Helpers kept referenced so the test file typechecks under noUnusedLocals.
 void ((state: TuiState) => state)(initialTuiState());
+
+// ---------------------------------------------------------------------------
+// close (x) / delete (X, confirm) / show closed (C)
+// ---------------------------------------------------------------------------
+
+test("x closes an open card and reopens a closed one, always with the card's rev", () => {
+	const board = fiveColumnBoard();
+	const ctx = ctxFor(board);
+	const open = press(initialTuiState(), "x", ctx);
+	assert.equal(open.state.mode, "normal");
+	assert.deepEqual(open.effects, [
+		{ type: "archive", project: "demo", number: 1, archived: true, expectedRev: 1 },
+	]);
+	assert.equal(open.state.message, "");
+
+	// a closed card (shown via C) reopens instead
+	const closedBoard: TuiBoard = {
+		...board,
+		columns: [
+			column("doing", [card(1, "Closed task", { archived: true, rev: 4 })]),
+			...board.columns.slice(1),
+		],
+	};
+	const closed = press(initialTuiState(), "x", ctxFor(closedBoard));
+	assert.deepEqual(closed.effects, [
+		{ type: "archive", project: "demo", number: 1, archived: false, expectedRev: 4 },
+	]);
+
+	// no card selected → no effect
+	const empty = press(initialTuiState(), "x", ctxFor({ ...board, columns: [column("doing", [])] }));
+	assert.deepEqual(empty.effects, []);
+});
+
+test("C toggles showClosed and asks for a reload", () => {
+	const ctx = ctxFor(fiveColumnBoard());
+	const on = press(initialTuiState(), "C", ctx);
+	assert.equal(on.state.showClosed, true);
+	assert.deepEqual(on.effects, [{ type: "reload" }]);
+	const off = press(on.state, "C", ctx);
+	assert.equal(off.state.showClosed, false);
+	assert.deepEqual(off.effects, [{ type: "reload" }]);
+	// `c` stays the comment key
+	const comment = press(initialTuiState(), "c", ctx);
+	assert.equal(comment.state.mode, "comment");
+	assert.equal(comment.state.showClosed, false);
+});
+
+test("X asks for a delete confirmation; y deletes with force + rev, Esc/n cancels", () => {
+	const board = fiveColumnBoard();
+	const ctx = ctxFor(board);
+	const asked = press(initialTuiState(), "X", ctx);
+	assert.equal(asked.state.mode, "confirm");
+	assert.deepEqual(asked.effects, []);
+	assert.deepEqual(asked.state.confirm, {
+		kind: "delete",
+		project: "demo",
+		number: 1,
+		title: "Alpha task",
+		archived: false,
+		rev: 1,
+	});
+
+	const confirmed = press(asked.state, "y", ctx);
+	assert.equal(confirmed.state.mode, "normal");
+	assert.equal(confirmed.state.confirm, undefined);
+	assert.deepEqual(confirmed.effects, [
+		{ type: "delete", project: "demo", number: 1, force: true, expectedRev: 1 },
+	]);
+	// Y confirms too
+	assert.equal(press(asked.state, "Y", ctx).effects[0]?.type, "delete");
+
+	for (const cancel of ["\x1b", "n"]) {
+		const cancelled = press(asked.state, cancel, ctx);
+		assert.equal(cancelled.state.mode, "normal");
+		assert.equal(cancelled.state.confirm, undefined);
+		assert.equal(cancelled.state.message, "delete cancelled");
+		assert.deepEqual(cancelled.effects, [], "a cancel writes nothing");
+	}
+	// any other key also cancels instead of deleting
+	const other = press(asked.state, "j", ctx);
+	assert.equal(other.state.mode, "normal");
+	assert.deepEqual(other.effects, []);
+
+	// a closed card is flagged as closed in the confirmation
+	const closedBoard: TuiBoard = {
+		...board,
+		columns: [
+			column("doing", [card(1, "Closed task", { archived: true, rev: 4 })]),
+			...board.columns.slice(1),
+		],
+	};
+	assert.equal(press(initialTuiState(), "X", ctxFor(closedBoard)).state.confirm?.archived, true);
+});
+
+test("hintFor names the confirm prompt, the closed hint and the new keys", () => {
+	const state: TuiState = {
+		...initialTuiState(),
+		mode: "confirm",
+		confirm: { kind: "delete", project: "demo", number: 3, title: "T", archived: false, rev: 2 },
+	};
+	const hint = hintFor(state, 120);
+	assert.ok(hint.includes("delete #3"));
+	assert.ok(hint.includes("not closed — delete anyway"));
+	assert.ok(hint.includes("y confirm"));
+	assert.ok(hint.includes("Esc cancel"));
+	assert.equal(hintFor({ ...state, confirm: { ...state.confirm!, archived: true } }, 120).includes("not closed"), false);
+	const normal = hintFor(initialTuiState(), 120);
+	for (const token of ["x close", "X delete", "C closed", "q quit"]) {
+		assert.ok(normal.includes(token), `hint mentions ${token}`);
+	}
+	const narrow = hintFor(initialTuiState(), 60);
+	assert.ok(narrow.includes("x X C"));
+	assert.ok(narrow.length <= 60);
+});
+
+test("closed cards are marked in the card meta, the detail overlay, the columns and the title bar", () => {
+	const closed = card(1, "Closed task", { archived: true, comments: 1 });
+	assert.deepEqual(cardMetaParts(closed, "agent:me"), ["closed", "● 1"]);
+	assert.deepEqual(cardMetaParts(card(2, "Open task"), "agent:me"), []);
+	assert.ok(cardTextLines(closed, { width: 40, cardLines: 2, selected: false, actorId: "agent:me" })[1]?.includes("closed"));
+
+	const detail: TuiDetail = { item: closed, comments: [], events: [] };
+	assert.ok(detailBodyLines(detail, 90).join("\n").includes("closed: yes (x reopens it)"));
+	assert.equal(
+		detailBodyLines({ item: card(2, "Open task"), comments: [], events: [] }, 90).join("\n").includes("closed:"),
+		false,
+	);
+
+	// the board view carries closed counts, card archived and the filter preserves them
+	const view: BoardView = {
+		all: false,
+		project: "demo",
+		broken: [],
+		columns: [
+			{ id: "done", name: "Done", canonical: "done", done: true, items: [], closed: 2 },
+			{ id: "todo", name: "Todo", canonical: "todo", done: false, items: [] },
+		],
+	};
+	const board = tuiBoardFromView(view);
+	assert.equal(board.columns[0]?.closed, 2);
+	assert.equal("closed" in (board.columns[1] ?? {}), false);
+	assert.equal(cardFromItemView({ ...itemViewFixture().item, archived: true }).archived, true);
+	assert.equal(cardFromItemView(itemViewFixture().item).archived, undefined);
+	assert.equal(filteredColumns(board, "anything")[0]?.closed, 2, "filtering keeps the closed count");
+
+	const ctx = ctxFor(board, { width: 120, height: 30 });
+	const title = titleBarText(initialTuiState(), ctx);
+	assert.ok(title.includes("2 closed"), "title bar counts the hidden closed cards");
+	assert.ok(titleBarText({ ...initialTuiState(), showClosed: true }, ctx).includes("showing closed"));
+	assert.equal(titleBarText(initialTuiState(), ctxFor(fiveColumnBoard())).includes("closed"), false);
+
+	const frame = renderFrame(clampTuiState(initialTuiState(), ctx), ctx).map(plain);
+	assert.ok(frame[1]?.includes("✓ Done · 0 +2 closed"), `header carries the closed chip: ${frame[1]}`);
+	assert.equal(renderFrame(clampTuiState(initialTuiState(), ctxFor(fiveColumnBoard())), ctxFor(fiveColumnBoard()))[1]?.includes("closed"), false);
+
+	// the plain-text board marks closed cards and counts the hidden ones
+	const textBoard = renderBoardText({
+		all: false,
+		project: "demo",
+		broken: 0,
+		columns: [
+			{ ...column("done", [card(1, "Kept", { archived: true })], true) },
+			{ ...column("todo", []), closed: 3 },
+		],
+	});
+	assert.ok(textBoard.includes("demo#1  Kept  (closed)"));
+	assert.ok(textBoard.includes("… 3 closed"));
+});
+
+test("helpLines document x, X and C", () => {
+	const help = helpLines().join("\n");
+	assert.ok(help.includes("close or reopen"));
+	assert.ok(help.includes("y confirms"));
+	assert.ok(help.includes("show closed cards"));
+});

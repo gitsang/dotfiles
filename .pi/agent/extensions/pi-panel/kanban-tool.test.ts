@@ -239,6 +239,8 @@ test("the kanban tool definition is static and its schema lists every action", (
 	const output = spec.outputSchema as unknown as { properties?: Record<string, unknown> };
 	assert.ok(output.properties && "ok" in output.properties, "outputSchema declares ok");
 	assert.equal(typeof spec.execute, "function");
+	// the tool can delete an item for good, so it is declared destructive
+	assert.equal(spec.annotations?.destructiveHint, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -409,7 +411,7 @@ test("board and list render columns, hide archived items and honour scope and li
 
 	const withArchived = run(ctx, { action: "board", includeArchived: true });
 	assert.match(text(withArchived), /todo \(2\)/);
-	assert.match(text(withArchived), /project#3  Three  \(archived\)/);
+	assert.match(text(withArchived), /project#3  Three  \(closed\)/);
 
 	const limited = run(ctx, { action: "board", limit: 1 });
 	assert.equal((limited.details.columns as Array<{ items: unknown[] }>)[0].items.length, 1);
@@ -927,4 +929,126 @@ test("sessionKanbanConfig honours kanban.directory from a trusted project config
 	assert.equal(created.isError, undefined, text(created));
 	// and the PI_KANBAN_DIR root stayed untouched
 	assert.equal(existsSync(join(harness.kanbanDir, "projects.json")), false);
+});
+
+// ---------------------------------------------------------------------------
+// close / reopen / delete
+// ---------------------------------------------------------------------------
+
+test("the schema lists close, reopen and delete and the description names them", () => {
+	const spec = tool!.KANBAN_TOOL_SPEC;
+	for (const action of ["close", "reopen", "delete"]) {
+		assert.ok((tool!.KANBAN_TOOL_ACTIONS as readonly string[]).includes(action), `action ${action}`);
+	}
+	const schema = spec.parameters as unknown as {
+		properties: { action: { enum: string[] }; force?: { description?: string } };
+	};
+	assert.ok(schema.properties.action.enum.includes("close"));
+	assert.ok(schema.properties.action.enum.includes("reopen"));
+	assert.ok(schema.properties.action.enum.includes("delete"));
+	assert.match(spec.description, /close:/);
+	assert.match(spec.description, /reopen:/);
+	assert.match(spec.description, /delete:/);
+	assert.match(spec.promptSnippet ?? "", /close\/reopen/);
+	assert.match(spec.promptSnippet ?? "", /delete/);
+});
+
+test("close hides the item, reopen restores it and the board counts the closed ones", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Done thing", status: "done" });
+
+	const closed = run(ctx, { action: "close", id: "project#1" });
+	assert.equal(closed.isError, undefined, text(closed));
+	assert.match(text(closed), /^closed project#1 \(rev 2\)/);
+	assert.equal((closed.details.item as { archived?: boolean }).archived, true);
+
+	const board = run(ctx, { action: "board" });
+	assert.match(text(board), /^kanban project: 0 items/);
+	assert.match(text(board), /done \(0\):\n  … 1 closed \(pass includeArchived: true\)/);
+	const columns = board.details.columns as Array<{ id: string; closed?: number }>;
+	assert.equal(columns.find((column) => column.id === "done")?.closed, 1);
+	assert.equal("closed" in (columns.find((column) => column.id === "todo") ?? {}), false);
+	const list = run(ctx, { action: "list" });
+	assert.match(text(list), /0 items/);
+
+	// includeArchived brings it back, marked as closed
+	const shownBoard = run(ctx, { action: "board", includeArchived: true });
+	assert.match(text(shownBoard), /project#1  Done thing  \(closed\)/);
+	const shown = run(ctx, { action: "show", id: "project#1" });
+	assert.match(text(shown), /closed: true/);
+
+	const reopened = run(ctx, { action: "reopen", id: "project#1" });
+	assert.equal(reopened.isError, undefined, text(reopened));
+	assert.match(text(reopened), /^reopened project#1 \(rev 3\)/);
+	assert.equal((reopened.details.item as { archived?: boolean }).archived, undefined);
+	assert.match(text(run(ctx, { action: "board" })), /^kanban project: 1 item/);
+
+	// closing an already closed item is a no-op, not an error
+	run(ctx, { action: "close", id: "project#1" });
+	const again = run(ctx, { action: "close", id: "project#1" });
+	assert.equal(again.isError, undefined, text(again));
+	assert.equal((again.details.item as { rev: number }).rev, 4, "no extra rev for an idempotent close");
+});
+
+test("delete refuses an open item, deletes a closed one and cleans its references", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Parent" });
+	run(ctx, { action: "new", project: "project", title: "Child" });
+	run(ctx, { action: "new", project: "project", title: "Linker" });
+	run(ctx, { action: "parent", id: "project#2", parent: "1" });
+	run(ctx, { action: "link", id: "project#3", links: [{ type: "blocks", item: 1 }] });
+
+	// an open item is refused with a readable invalid_request and stays on disk
+	const refused = run(ctx, { action: "delete", id: "project#1" });
+	assert.equal(refused.isError, true, text(refused));
+	assert.equal(errorOf(refused).code, "invalid_request");
+	assert.match(errorOf(refused).message, /not closed/);
+	assert.equal(errorOf(refused).current?.id, "project#1");
+	assert.equal(run(ctx, { action: "show", id: "project#1" }).isError, undefined, "nothing was deleted");
+
+	// close, then delete
+	const closed = run(ctx, { action: "close", id: "project#1" });
+	assert.equal(closed.isError, undefined, text(closed));
+	const deleted = run(ctx, { action: "delete", id: "project#1" });
+	assert.equal(deleted.isError, undefined, text(deleted));
+	assert.match(text(deleted), /^deleted project#1/);
+	assert.match(text(deleted), /cleared parent of project#2/);
+	assert.match(text(deleted), /removed link blocks → project#1 on project#3/);
+	assert.equal((deleted.details.item as { id: string }).id, "project#1");
+	assert.deepEqual(deleted.details.cleaned, [
+		{ number: 2, parent: 1 },
+		{ number: 3, links: [{ type: "blocks", item: 1 }] },
+	]);
+	assert.equal(run(ctx, { action: "show", id: "project#1" }).isError, true);
+	assert.equal(errorOf(run(ctx, { action: "show", id: "project#1" })).code, "not_found");
+	assert.equal((run(ctx, { action: "show", id: "project#2" }).details.item as { parent?: number }).parent, undefined);
+	assert.deepEqual((run(ctx, { action: "show", id: "project#3" }).details.item as { links: unknown[] }).links, []);
+	// deleting it again is not_found, never a silent ok
+	assert.equal(errorOf(run(ctx, { action: "delete", id: "project#1", force: true })).code, "not_found");
+});
+
+test("delete with force removes an open item directly; expectedRev conflicts and a missing id is refused", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Open one" });
+
+	const noId = run(ctx, { action: "delete" });
+	assert.equal(errorOf(noId).code, "invalid_request");
+	const stale = run(ctx, { action: "delete", project: "project", id: "1", force: true, expectedRev: 99 });
+	assert.equal(errorOf(stale).code, "conflict");
+	assert.equal(errorOf(stale).current?.id, "project#1");
+	assert.match(errorOf(stale).hint ?? "", /re-read/);
+	assert.equal(run(ctx, { action: "show", id: "project#1" }).isError, undefined, "the conflict wrote nothing");
+
+	const forced = run(ctx, { action: "delete", project: "project", id: "1", force: true, expectedRev: 1 });
+	assert.equal(forced.isError, undefined, text(forced));
+	assert.match(text(forced), /^deleted project#1/);
+	// the number is not reused
+	const next = run(ctx, { action: "new", project: "project", title: "Second" });
+	assert.equal((next.details.item as { id: string }).id, "project#2");
 });

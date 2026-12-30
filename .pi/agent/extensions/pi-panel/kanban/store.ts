@@ -10,19 +10,24 @@
  * `broken` and skipped, an unknown status keeps its item (queries put it in the
  * `unknown` bucket), and meta.json is rebuilt from the registry when missing.
  *
- * Concurrency contract for update/move/claim/release/comment/link/parent/archive:
+ * Concurrency contract for update/move/claim/release/comment/link/parent/archive/delete:
  *   `expectedRev` — the item's `rev` must still equal it;
  *   `base`        — field-wise 3-way check: every field that is both patched
  *                   and present in `base` must still hold its old value.
  * A failure is `{ ok: false, error: { code: "conflict", current, fields } }`
  * with the current on-disk item, so the caller can re-apply the change.
  *
+ * `delete` removes the item file plus its comment segments and records a
+ * `delete` event; it refuses an item that is not archived unless `force: true`
+ * (`not-archived`), clears references from other items (parent/link) and bumps
+ * `nextNumber` so the removed number is never handed out again.
+ *
  * Item `order` is a float inside its column: a new tail entry gets
  * `max(order) + ORDER_STEP`; when two neighbours end up closer than
  * ORDER_MIN_GAP the whole column is re-spaced to ORDER_STEP multiples. That
  * re-spacing repairs the storage layout and does NOT bump the siblings' `rev`.
  */
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import {
 	KanbanLockError,
 	appendJsonl,
@@ -131,6 +136,20 @@ export interface ArchiveOptions extends MutationOptions {
 	archived?: boolean;
 }
 
+export interface DeleteItemOptions extends MutationOptions {
+	/** delete an item that is not archived (closed) yet */
+	force?: boolean;
+}
+
+/** One other item whose reference to the deleted item was cleared. */
+export interface CleanedReference {
+	number: number;
+	/** the deleted item's number, when it was this item's `parent` */
+	parent?: number;
+	/** links pointing at the deleted item that were removed */
+	links?: ItemLink[];
+}
+
 export interface UnlinkInput {
 	/** omit to drop every link to `item` */
 	type?: string;
@@ -161,6 +180,8 @@ const PATCHABLE_FIELDS = [
 	"archived",
 ] as const;
 const MOVE_FIELDS = ["status", "order"] as const;
+/** Every field a delete could invalidate for a caller holding a stale base. */
+const DELETE_GUARD_FIELDS = [...PATCHABLE_FIELDS, "parent", "comments", "links"];
 
 // ---------------------------------------------------------------------------
 // Locked read-path helpers
@@ -1120,6 +1141,129 @@ export function archiveItem(
 	});
 }
 
+/**
+ * Drop every reference to `target` from the board's other items: a `parent`
+ * pointing at it and links naming it. Each cleaned item is written back with a
+ * bumped rev and gets its own `parent`/`unlink` event, attributed to the
+ * deleting actor.
+ */
+function cleanReferences(
+	paths: BoardPaths,
+	items: readonly KanbanItem[],
+	target: number,
+	actor: KanbanActor,
+	now: number,
+): CleanedReference[] {
+	const cleaned: CleanedReference[] = [];
+	for (const item of items) {
+		if (item.number === target) continue;
+		const hadParent = item.parent === target;
+		const removedLinks = item.links.filter((link) => link.item === target);
+		if (!hadParent && removedLinks.length === 0) continue;
+		const rest = item.links.filter((link) => link.item !== target).map((link) => ({ ...link }));
+		const next: KanbanItem = {
+			...item,
+			links: rest,
+			participants: touchParticipant(item.participants, actor, now),
+			rev: item.rev + 1,
+			updatedAt: now,
+			updatedBy: actor,
+		};
+		if (hadParent) delete next.parent;
+		writeItem(paths, next);
+		if (hadParent) {
+			appendEvent(paths, {
+				v: KANBAN_VERSION,
+				ts: now,
+				actor,
+				item: item.number,
+				op: "parent",
+				patch: { parent: [target, null] },
+				rev: next.rev,
+			});
+		}
+		if (removedLinks.length > 0) {
+			appendEvent(paths, {
+				v: KANBAN_VERSION,
+				ts: now,
+				actor,
+				item: item.number,
+				op: "unlink",
+				patch: {
+					links: [item.links.map((link) => ({ ...link })), next.links.map((link) => ({ ...link }))],
+				},
+				rev: next.rev,
+			});
+		}
+		const entry: CleanedReference = { number: item.number };
+		if (hadParent) entry.parent = target;
+		if (removedLinks.length > 0) entry.links = removedLinks.map((link) => ({ ...link }));
+		cleaned.push(entry);
+	}
+	return cleaned;
+}
+
+/**
+ * Delete an item for good: drop the item file and its comment segments, clear
+ * references to it from other items, keep `nextNumber` past the removed number
+ * and record a `delete` event (the item's history stays in `events.jsonl`).
+ * An item that is not archived (closed) is refused with `not-archived` unless
+ * `force: true` is passed; once deleted the number is gone for good (`not-found`).
+ */
+export function deleteItem(
+	root: string,
+	projectId: string,
+	number: number,
+	opts: DeleteItemOptions = {},
+): StoreResult<{ item: KanbanItem; cleaned: CleanedReference[]; comments: number }> {
+	const target = positiveInt(number);
+	if (target === undefined) return fail("invalid", "item number must be a positive integer");
+	return mutate(root, projectId, (paths, ctx) => {
+		const { items, broken } = readBoardItems(ctx.root, projectId);
+		const current = items.find((item) => item.number === target);
+		if (!current) {
+			const unreadable = broken.find((entry) => entry.number === target);
+			if (unreadable) {
+				return fail(
+					"not-found",
+					`item ${itemKey(projectId, target)} could not be read (${unreadable.reason}); fix or remove ${unreadable.file} by hand`,
+				);
+			}
+			return fail("not-found", `item ${itemKey(projectId, target)} not found`);
+		}
+		const conflict = checkConcurrency(current, DELETE_GUARD_FIELDS, opts);
+		if (conflict) return conflict;
+		if (current.archived !== true && opts.force !== true) {
+			return fail(
+				"not-archived",
+				`item ${itemKey(projectId, target)} is not closed — close it first, or pass force to delete it anyway`,
+				{ current, fields: ["archived"] },
+			);
+		}
+		const actor = mutationActor(opts.actor);
+		const now = Date.now();
+		const comments = listComments(ctx.root, projectId, target).length;
+		const cleaned = cleanReferences(paths, items, target, actor, now);
+		rmSync(itemFilePath(paths, target), { force: true });
+		rmSync(commentFilePath(paths, target), { force: true });
+		rmSync(commentRotatedFilePath(paths, target), { force: true });
+		// always write nextNumber back: when meta.json was missing or unreadable the
+		// context value came from `maxItemNumber + 1`, which drops back onto the
+		// deleted number once its file is gone — the number must never be reused.
+		writeMeta(paths, { ...ctx.meta, nextNumber: Math.max(ctx.meta.nextNumber, target + 1) });
+		appendEvent(paths, {
+			v: KANBAN_VERSION,
+			ts: now,
+			actor,
+			item: target,
+			op: "delete",
+			patch: { title: [current.title, null], status: [current.status, null] },
+			rev: current.rev,
+		});
+		return ok({ item: current, cleaned, comments });
+	});
+}
+
 // ---------------------------------------------------------------------------
 // Events and derived-state repair
 // ---------------------------------------------------------------------------
@@ -1212,6 +1356,10 @@ export interface Board {
 		opts?: MutationOptions,
 	): StoreResult<{ item: KanbanItem }>;
 	archive(number: number, opts?: ArchiveOptions): StoreResult<{ item: KanbanItem }>;
+	delete(
+		number: number,
+		opts?: DeleteItemOptions,
+	): StoreResult<{ item: KanbanItem; cleaned: CleanedReference[]; comments: number }>;
 	events(opts?: { limit?: number }): KanbanEvent[];
 	rebuildDerived(): StoreResult<{ repaired: number[] }>;
 }
@@ -1245,6 +1393,7 @@ export function openBoard(root: string, projectId: string): Board {
 		unlink: (number, link, opts) => unlinkItems(dir, projectId, number, link, opts),
 		setParent: (number, parent, opts) => setParent(dir, projectId, number, parent, opts),
 		archive: (number, opts) => archiveItem(dir, projectId, number, opts),
+		delete: (number, opts) => deleteItem(dir, projectId, number, opts),
 		events: (opts) => listEvents(dir, projectId, opts),
 		rebuildDerived: () => rebuildDerived(dir, projectId),
 	};

@@ -203,6 +203,8 @@ export interface TuiCard {
 	createdAt: number;
 	updatedAt: number;
 	rev: number;
+	/** closed (= archived): hidden from the default board, shown with `C` */
+	archived?: boolean;
 }
 
 export interface TuiColumn {
@@ -211,6 +213,8 @@ export interface TuiColumn {
 	canonical: string;
 	done: boolean;
 	items: TuiCard[];
+	/** items hidden because they are closed (archived), matching the other filters */
+	closed?: number;
 }
 
 export interface TuiBoard {
@@ -249,6 +253,7 @@ export function cardFromItemView(view: KanbanItemView): TuiCard {
 	if (view.weight !== undefined) card.weight = view.weight;
 	if (view.startDate !== undefined) card.startDate = view.startDate;
 	if (view.dueDate !== undefined) card.dueDate = view.dueDate;
+	if (view.archived === true) card.archived = true;
 	return card;
 }
 
@@ -260,6 +265,7 @@ export function tuiBoardFromView(view: BoardView): TuiBoard {
 			name: column.name,
 			canonical: column.canonical,
 			done: column.done,
+			...(column.closed !== undefined ? { closed: column.closed } : {}),
 			items: column.items.map(cardFromItemView),
 		})),
 		broken: view.broken.length,
@@ -381,7 +387,18 @@ export function filteredColumns(board: TuiBoard, query: string): TuiColumn[] {
 // State
 // ---------------------------------------------------------------------------
 
-export type TuiMode = "normal" | "detail" | "help" | "move" | "comment" | "project" | "filter";
+export type TuiMode = "normal" | "detail" | "help" | "move" | "comment" | "project" | "filter" | "confirm";
+
+/** The pending `X` delete confirmation (the human presses `y` to go through). */
+export interface TuiConfirm {
+	kind: "delete";
+	project: string;
+	number: number;
+	title: string;
+	/** true when the card is already closed (archived) */
+	archived: boolean;
+	rev: number;
+}
 
 export interface TuiState {
 	mode: TuiMode;
@@ -402,6 +419,10 @@ export interface TuiState {
 	message: string;
 	/** title-bar status chip (`live`, `reloaded`, `global view`, …) */
 	status: string;
+	/** `C`: ask the query layer for closed (archived) items too */
+	showClosed: boolean;
+	/** pending delete confirmation while `mode === "confirm"` */
+	confirm?: TuiConfirm;
 	detail?: TuiDetail;
 	detailScroll: number;
 }
@@ -418,6 +439,7 @@ export function initialTuiState(opts: { filter?: string; status?: string } = {})
 		projectCursor: 0,
 		message: "",
 		status: opts.status ?? "live",
+		showClosed: false,
 		detailScroll: 0,
 	};
 }
@@ -652,7 +674,9 @@ export type TuiEffect =
 	| { type: "move"; project: string; number: number; status: string; expectedRev: number }
 	| { type: "claim"; project: string; number: number; expectedRev: number }
 	| { type: "release"; project: string; number: number; expectedRev: number }
-	| { type: "comment"; project: string; number: number; body: string; expectedRev: number };
+	| { type: "comment"; project: string; number: number; body: string; expectedRev: number }
+	| { type: "archive"; project: string; number: number; archived: boolean; expectedRev: number }
+	| { type: "delete"; project: string; number: number; force?: boolean; expectedRev: number };
 
 export interface TuiReduction {
 	state: TuiState;
@@ -736,6 +760,8 @@ export function reduceKey(state: TuiState, key: TuiKey, ctx: TuiContext): TuiRed
 			return reduceFilter(state, key, ch);
 		case "project":
 			return reduceProject(state, key, ch, ctx);
+		case "confirm":
+			return reduceConfirm(state, key, ch);
 		default:
 			return reduceNormal(state, key, ch, ctx);
 	}
@@ -838,6 +864,51 @@ function reduceNormal(state: TuiState, key: TuiKey, ch: string, ctx: TuiContext)
 		const selection = selectedCard(state, ctx);
 		if (!selection) return { state, effects: NO_EFFECTS };
 		return { state: { ...state, mode: "comment", draft: "", message: "" }, effects: NO_EFFECTS };
+	}
+	if (ch === "x") {
+		const selection = selectedCard(state, ctx);
+		if (!selection) return { state, effects: NO_EFFECTS };
+		const card = selection.card;
+		const archived = card.archived !== true;
+		return {
+			state: { ...state, message: "" },
+			effects: [
+				{
+					type: "archive",
+					project: card.project,
+					number: card.number,
+					archived,
+					expectedRev: card.rev,
+				},
+			],
+		};
+	}
+	if (ch === "C") {
+		return {
+			state: { ...state, showClosed: !state.showClosed, message: "" },
+			effects: [{ type: "reload" }],
+		};
+	}
+	if (ch === "X") {
+		const selection = selectedCard(state, ctx);
+		if (!selection) return { state, effects: NO_EFFECTS };
+		const card = selection.card;
+		return {
+			state: {
+				...state,
+				mode: "confirm",
+				message: "",
+				confirm: {
+					kind: "delete",
+					project: card.project,
+					number: card.number,
+					title: card.title,
+					archived: card.archived === true,
+					rev: card.rev,
+				},
+			},
+			effects: NO_EFFECTS,
+		};
 	}
 	if (ch === "p") {
 		const current = ctx.board.all
@@ -974,6 +1045,37 @@ function reduceFilter(state: TuiState, key: TuiKey, ch: string): TuiReduction {
 	return { state, effects: NO_EFFECTS };
 }
 
+/**
+ * The `X` delete confirmation: `y` performs the delete (the human pressed two
+ * keys, so the write carries `force: true` — a non-closed card is deleted too),
+ * anything else (Esc, n, another key) cancels without touching the store.
+ */
+function reduceConfirm(state: TuiState, key: TuiKey, ch: string): TuiReduction {
+	const confirm = state.confirm;
+	if (confirm === undefined) return { state: { ...state, mode: "normal" }, effects: NO_EFFECTS };
+	if (ch === "y" || ch === "Y") {
+		return {
+			state: { ...state, mode: "normal", confirm: undefined, message: "" },
+			effects: [
+				{
+					type: "delete",
+					project: confirm.project,
+					number: confirm.number,
+					force: true,
+					expectedRev: confirm.rev,
+				},
+			],
+		};
+	}
+	if (key.name === "esc" || ch === "n" || ch === "N" || key.name === "enter") {
+		return {
+			state: { ...state, mode: "normal", confirm: undefined, message: "delete cancelled" },
+			effects: NO_EFFECTS,
+		};
+	}
+	return { state: { ...state, mode: "normal", confirm: undefined, message: "delete cancelled" }, effects: NO_EFFECTS };
+}
+
 function reduceProject(state: TuiState, key: TuiKey, ch: string, ctx: TuiContext): TuiReduction {
 	const entries = ctx.projects.length + 1;
 	if (key.name === "esc" || ch === "q") return { state: { ...state, mode: "normal", message: "" }, effects: NO_EFFECTS };
@@ -1011,6 +1113,7 @@ export interface CardRenderOptions {
 /** The meta parts of a 2-line card: `● 2 ◐ me #bug ⧉ 1`. */
 export function cardMetaParts(card: TuiCard, actorId: string): string[] {
 	const parts: string[] = [];
+	if (card.archived === true) parts.push("closed");
 	if (card.comments > 0) parts.push(`${TUI_GLYPHS.comments} ${card.comments}`);
 	if (card.assignees.length > 0) {
 		const mine = actorId.length > 0 && card.assignees.includes(actorId);
@@ -1110,7 +1213,9 @@ function headerCell(input: {
 			? TUI_GLYPHS.focus
 			: " ";
 	const doneGlyph = input.column.done ? TUI_GLYPHS.done : TUI_GLYPHS.open;
-	const label = `${marker}${doneGlyph} ${input.column.name} ${TUI_GLYPHS.sep} ${input.column.items.length}`;
+	const closed = input.column.closed ?? 0;
+	const closedChip = closed > 0 ? ` +${closed} closed` : "";
+	const label = `${marker}${doneGlyph} ${input.column.name} ${TUI_GLYPHS.sep} ${input.column.items.length}${closedChip}`;
 	const text = padToWidth(label, input.width);
 	if (input.color && (input.moveTarget || input.focus)) return `\x1b[7m${text}\x1b[0m`;
 	if (!input.color) return text;
@@ -1136,6 +1241,9 @@ export function titleBarText(state: TuiState, ctx: TuiContext): string {
 	const chips: string[] = [" kanban", boardLabel(ctx.board, ctx.projects)];
 	const view = ctx.board.all ? "global" : "project";
 	chips.push(view);
+	const closedTotal = ctx.board.columns.reduce((sum, column) => sum + (column.closed ?? 0), 0);
+	if (closedTotal > 0) chips.push(`${closedTotal} closed`);
+	if (state.showClosed) chips.push("showing closed");
 	const filter = effectiveFilter(state).trim();
 	if (filter.length > 0) chips.push(`/${filter}`);
 	if (state.message.length > 0) chips.push(state.message);
@@ -1160,10 +1268,16 @@ export function hintFor(state: TuiState, width: number): string {
 			return ` /${state.draft}▏  ·  ⏎ apply  ·  Esc clear`;
 		case "project":
 			return " project: j/k select · ⏎ open · Esc cancel";
+		case "confirm": {
+			const confirm = state.confirm;
+			const target = confirm === undefined ? "this card" : `#${confirm.number}`;
+			const open = confirm !== undefined && !confirm.archived ? " (not closed — delete anyway)" : "";
+			return ` delete ${target}${open}?  ·  y confirm  ·  Esc cancel`;
+		}
 		default:
 			return width < 80
-				? " hjkl m a c ⏎ ? q"
-				: " hjkl nav  m move  a claim  c cmt  ⏎ detail  ? help  q quit";
+				? " hjkl m a c x X C ⏎ ? q quit"
+				: " hjkl m move a claim c cmt x close X delete C closed ⏎ detail ? help q quit";
 	}
 }
 
@@ -1184,9 +1298,11 @@ export function renderBoardText(board: TuiBoard, opts: { label?: string; limit?:
 			const parts: string[] = [`${card.project}#${card.number}`, clipToWidth(card.title.replace(/\s+/g, " "), 96)];
 			if (card.assignees.length > 0) parts.push(`@${card.assignees.join(" @")}`);
 			if (card.labels.length > 0) parts.push(card.labels.map((item) => `#${item}`).join(" "));
+			if (card.archived === true) parts.push("(closed)");
 			lines.push(`  ${parts.join("  ")}`);
 		}
 		if (shown.length < column.items.length) lines.push(`  … ${column.items.length - shown.length} more`);
+		if ((column.closed ?? 0) > 0) lines.push(`  … ${column.closed} closed (press C in the TUI, or --closed)`);
 	}
 	if (board.broken > 0) {
 		lines.push(`broken: ${board.broken} item file${board.broken === 1 ? "" : "s"} could not be read`);
@@ -1211,6 +1327,7 @@ export function detailBodyLines(detail: TuiDetail, width: number): string[] {
 	if (card.weight !== undefined) facts.push(`weight: ${card.weight}`);
 	facts.push(`rev: ${card.rev}`);
 	lines.push(clipToWidth(facts.join(` ${TUI_GLYPHS.sep} `), width));
+	if (card.archived === true) lines.push(clipToWidth(" closed: yes (x reopens it)", width));
 	lines.push(
 		clipToWidth(
 			` assignees: ${card.assignees.length > 0 ? card.assignees.map(shortActor).join(", ") : "-"}`,
@@ -1272,7 +1389,7 @@ export function detailBodyLines(detail: TuiDetail, width: number): string[] {
 /** Static help text (also the `?` overlay body). */
 export function helpLines(): string[] {
 	return [
-		" kanban TUI — read-only board with move / claim / comment",
+		" kanban TUI — move / claim / comment / close / delete",
 		"",
 		" navigation",
 		"   h l ← →      focus column            1..5     jump to column",
@@ -1286,6 +1403,7 @@ export function helpLines(): string[] {
 		"   a            claim    (adds you to assignees)",
 		"   u            release  (removes you from assignees)",
 		"   c            comment  (single line: ⏎ submit, Esc cancel, backspace edits)",
+		"   x / X / C    close or reopen  /  delete it (y confirms)  /  show closed cards",
 		"",
 		" board",
 		"   p            switch project (global view included)",
@@ -1295,7 +1413,7 @@ export function helpLines(): string[] {
 		" Esc never quits: it cancels an input, closes a layer or clears the filter.",
 		" Long text (title, description, labels, dates, links) is read-only here:",
 		"   edit in the web panel, or run /pi-panel:kanban new --project <id> <title>.",
-		" Move / claim / comment write to the store with optimistic rev checks;",
+		" Move / claim / close / delete write to the store with optimistic rev checks;",
 		"   a conflict shows one line and reloads the item.",
 		"",
 		" Esc / q close help",

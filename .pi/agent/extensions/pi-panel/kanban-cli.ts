@@ -4,7 +4,7 @@
  * text `board` for scripts / non-TTY use, and a local `rebuild` repair.
  *
  *   tui      --store DIR [--project ID | --all] [--actor REF]   interactive TUI
- *   board    --store DIR [--project ID | --all] [--limit N]     plain-text board
+ *   board    --store DIR [--project ID | --all] [--limit N] [--closed]  plain-text board
  *   rebuild  --store DIR [--project ID | --all]                 rebuildDerived
  *
  * The view is chosen explicitly: `--project` (must be registered) or `--all`;
@@ -12,8 +12,9 @@
  * otherwise the global board over every project. A cwd never selects a project.
  *
  * The TUI is deliberately a *simple* surface: read the board, and move /
- * claim / release / comment. Everything long-form (titles, descriptions,
- * labels, dates, links) stays in the web panel or `/pi-panel:kanban new`.
+ * claim / release / comment / close (= archive) / delete. Everything long-form
+ * (titles, descriptions, labels, dates, links) stays in the web panel or
+ * `/pi-panel:kanban new`.
  *
  * This module owns everything the pure `kanban-tui.ts` may not touch: raw mode
  * + the alternate screen (restored on every exit path), SIGINT/SIGTERM/SIGWINCH
@@ -28,8 +29,10 @@ import { pathToFileURL } from "node:url";
 import { boardView, itemView } from "./kanban/query.ts";
 import {
 	addComment,
+	archiveItem,
 	boardColumns,
 	claimItem,
+	deleteItem,
 	getItem,
 	moveItem,
 	rebuildDerived,
@@ -64,7 +67,7 @@ export const KANBAN_CLI_USAGE = `usage: kanban-cli.ts <command> [options]
 
   tui      [--store DIR] [--project ID | --all] [--actor REF]
            interactive board (tmux popup); needs a TTY
-  board    [--store DIR] [--project ID | --all] [--limit N]
+  board    [--store DIR] [--project ID | --all] [--limit N] [--closed]
            print the board as plain text
   rebuild  [--store DIR] [--project ID | --all]
            rebuild derived fields (participants, comment counts)
@@ -72,8 +75,12 @@ export const KANBAN_CLI_USAGE = `usage: kanban-cli.ts <command> [options]
   --store DIR   kanban root (default ~/.pi/agent/kanban, or PI_KANBAN_DIR)
   --project ID  one board; omitted = the only project, else all projects
   --all         every registered project in one global board
+  --closed      board: also list closed (archived) items
   --actor REF   actor for writes ("agent:<callsign>", "human:<user>");
                 default PI_TELECOM_CALLSIGN, else human:$USER
+
+  TUI keys: m move  a claim  u release  c comment  x close/reopen  X delete (y confirms)
+            C show closed  ⏎ detail  p project  / filter  ? help  q quit
 `;
 
 export const EXIT_USAGE = 2;
@@ -85,6 +92,8 @@ export interface KanbanCliArgs {
 	store?: string;
 	project?: string;
 	all: boolean;
+	/** `--closed`: `board` also lists closed (archived) items */
+	closed: boolean;
 	limit?: number;
 	actor?: string;
 	/** set when the argv was unusable (main prints usage and exits EXIT_USAGE) */
@@ -93,7 +102,7 @@ export interface KanbanCliArgs {
 
 /** Parse argv. Pure: no env, no fs — the caller resolves the store default. */
 export function parseKanbanCliArgs(argv: readonly string[]): KanbanCliArgs {
-	const args: KanbanCliArgs = { command: "help", all: false };
+	const args: KanbanCliArgs = { command: "help", all: false, closed: false };
 	const words: string[] = [];
 	for (let index = 0; index < argv.length; index += 1) {
 		const token = argv[index] ?? "";
@@ -108,6 +117,10 @@ export function parseKanbanCliArgs(argv: readonly string[]): KanbanCliArgs {
 		};
 		if (token === "--all") {
 			args.all = true;
+			continue;
+		}
+		if (token === "--closed") {
+			args.closed = true;
 			continue;
 		}
 		if (token === "--store" || token === "-s") {
@@ -292,6 +305,25 @@ export function applyTuiEffect(root: string, effect: TuiEffect, actor: KanbanAct
 			});
 			return writeOutcome(result, `commented on #${effect.number}`);
 		}
+		case "archive": {
+			const result = archiveItem(root, effect.project, effect.number, {
+				archived: effect.archived,
+				actor: actor.id,
+				expectedRev: effect.expectedRev,
+			});
+			return writeOutcome(
+				result,
+				effect.archived ? `closed #${effect.number} (C shows closed items)` : `reopened #${effect.number}`,
+			);
+		}
+		case "delete": {
+			const result = deleteItem(root, effect.project, effect.number, {
+				actor: actor.id,
+				...(effect.force === true ? { force: true } : {}),
+				expectedRev: effect.expectedRev,
+			});
+			return writeOutcome(result, `deleted #${effect.number}`);
+		}
 		default:
 			return { ok: true, message: "", reload: false };
 	}
@@ -455,8 +487,11 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 	const reloadBoard = (reason: "initial" | "watch" | "manual" | "write" | "view"): void => {
 		if (stopped) return;
 		lastReloadAt = Date.now();
+		const filter = state.showClosed ? { includeArchived: true } : undefined;
 		const view2 = boardView(
-			view.all ? { dir: root, all: true } : { dir: root, project: view.project as string },
+			view.all
+				? { dir: root, all: true, ...(filter !== undefined ? { filter } : {}) }
+				: { dir: root, project: view.project as string, ...(filter !== undefined ? { filter } : {}) },
 		);
 		ctx.board = tuiBoardFromView(view2);
 		ctx.projects = projectRefs();
@@ -541,6 +576,19 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 				default: {
 					const outcome = applyTuiEffect(root, effect, options.actor);
 					state = { ...state, message: outcome.message };
+					// a closed or deleted card must not stay open in the detail overlay
+					if (outcome.ok && (effect.type === "archive" || effect.type === "delete")) {
+						const hidden = effect.type === "delete" || effect.archived === true;
+						const detail = state.detail;
+						if (
+							hidden &&
+							detail !== undefined &&
+							detail.item.project === effect.project &&
+							detail.item.number === effect.number
+						) {
+							state = { ...withDetail(state, null), mode: "normal" };
+						}
+					}
 					if (outcome.reload) scheduleReload("write");
 					break;
 				}
@@ -683,8 +731,12 @@ export async function main(argv: readonly string[], streams: CliMainStreams = de
 		}
 		const view = boardView(
 			resolved.view.all
-				? { dir: root, all: true }
-				: { dir: root, project: resolved.view.project as string },
+				? { dir: root, all: true, ...(args.closed ? { filter: { includeArchived: true } } : {}) }
+				: {
+						dir: root,
+						project: resolved.view.project as string,
+						...(args.closed ? { filter: { includeArchived: true } } : {}),
+					},
 		);
 		const board: TuiBoard = tuiBoardFromView(view);
 		const label = resolved.view.all ? "all projects" : (resolved.view.project ?? "board");

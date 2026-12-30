@@ -165,6 +165,7 @@ export const EVENT_OPS = [
 	"unlink",
 	"parent",
 	"archive",
+	"delete",
 ] as const;
 export type EventOp = (typeof EVENT_OPS)[number];
 
@@ -194,7 +195,8 @@ export type StoreFailureCode =
 	| "conflict"
 	| "cycle"
 	| "lock"
-	| "io";
+	| "io"
+	| "not-archived";
 
 export interface StoreFailure {
 	code: StoreFailureCode;

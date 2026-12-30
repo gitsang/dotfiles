@@ -4,13 +4,17 @@
  *
  *   open [project]          the kanban TUI in a tmux popup (board text when
  *                           there is no tmux or no TUI)
- *   board [project|--all]   the board as a compact table (column counts + titles)
+ *   board [project|--all] [--closed]  the board as a compact table (column counts + titles);
+ *                           `--closed` also lists the closed (= archived) items
  *   new --project <id> <title…>  create an item (human actor, `$USER`)
  *   claim <id>              become an assignee
  *   release <id>            give the item up
  *   done <id>               move the item to the board's done column
  *   move <id> <status>      move the item to another column
  *   comment <id> <text…>    append a comment
+ *   close <id>              close the item (the `archived` flag: it leaves the default board)
+ *   reopen <id>             reopen a closed item
+ *   delete <id> [--force]   delete an item for good (a non-closed item needs --force)
  *   projects                list the registered projects (id, name, repos, …)
  *   project new <name> [--id <id>] [--desc <text>] [--repo <url|path>]… [--path <dir>]…
  *   project update <id> [--name <n>] [--desc <text>] [--repo …]… [--path …]…
@@ -21,10 +25,11 @@
  * project fallback, so `new` (and an item id given as a bare number) names its
  * project explicitly.
  *
- * Flags (`--project`/`-p`, `--all`, `--limit`) are read ONLY in the leading
- * segment right after the subcommand: the first non-flag word starts the free
- * text (a title or comment body keeps everything, `--all` included), and `--`
- * ends the flag segment explicitly (`new --project p -- a --all title`).
+ * Flags (`--project`/`-p`, `--all`, `--limit`, `--closed`, `--force`) are read
+ * ONLY in the leading segment right after the subcommand: the first non-flag
+ * word starts the free text (a title or comment body keeps everything, `--all`
+ * included), and `--` ends the flag segment explicitly (`new --project p -- a
+ * --all title`).
  *
  * `<id>` is `"<project>#<number>"` or a bare number (which needs `--project`).
  * Reads (`board`/`projects`/`sync`/the `open` fallback) reuse the tool's own
@@ -38,8 +43,10 @@ import { humanActor, itemKey, nonEmptyString } from "./kanban/model.ts";
 import { createProject, deleteProject, listProjects, updateProject } from "./kanban/projects.ts";
 import {
 	addComment,
+	archiveItem,
 	boardColumns,
 	createItem,
+	deleteItem,
 	moveItem,
 	claimItem,
 	releaseItem,
@@ -62,6 +69,9 @@ export const KANBAN_SUBCOMMANDS = [
 	"claim",
 	"release",
 	"done",
+	"close",
+	"reopen",
+	"delete",
 	"move",
 	"comment",
 	"projects",
@@ -86,6 +96,10 @@ interface ParsedArgs {
 	project?: string;
 	all: boolean;
 	limit?: number;
+	/** `--closed`: board also lists closed (archived) items */
+	closed: boolean;
+	/** `--force`: delete an item that is not closed yet */
+	force: boolean;
 }
 
 interface WordToken {
@@ -112,7 +126,7 @@ function wordTokens(input: string): WordToken[] {
 function parseRest(rest: string): ParsedArgs {
 	const trimmed = rest.trim();
 	const tokens = wordTokens(trimmed);
-	const parsed: ParsedArgs = { words: [], text: "", all: false };
+	const parsed: ParsedArgs = { words: [], text: "", all: false, closed: false, force: false };
 	let index = 0;
 	for (; index < tokens.length; index += 1) {
 		const token = tokens[index].value;
@@ -122,6 +136,14 @@ function parseRest(rest: string): ParsedArgs {
 		}
 		if (token === "--all") {
 			parsed.all = true;
+			continue;
+		}
+		if (token === "--closed") {
+			parsed.closed = true;
+			continue;
+		}
+		if (token === "--force") {
+			parsed.force = true;
 			continue;
 		}
 		if (token === "--project" || token === "-p") {
@@ -164,6 +186,21 @@ function runTool(ctx: ExtensionContext, params: Partial<KanbanToolParams>): Kanb
 	return executeKanbanTool(ctx, params as KanbanToolParams);
 }
 
+/**
+ * True when a boolean flag was given: parsed from the leading flag segment, or
+ * trailing after the positional words (the commands whose only positional is an
+ * item id or a project id also accept `delete <id> --force`, `board demo --closed`).
+ * A `--` in the free text ends the scan, so `delete <id> -- --force` and
+ * `board <project> -- --closed` are escaped text, not flags.
+ */
+function hasFlag(args: ParsedArgs, flag: "--closed" | "--force"): boolean {
+	if (flag === "--closed" && args.closed) return true;
+	if (flag === "--force" && args.force) return true;
+	const escape = args.words.indexOf("--");
+	const scanned = escape === -1 ? args.words : args.words.slice(0, escape);
+	return scanned.includes(flag);
+}
+
 function notifyToolResult(ctx: ExtensionContext, result: KanbanToolResult): void {
 	const text = result.content[0]?.text ?? "";
 	notice(ctx, text, result.isError === true ? "warning" : "info");
@@ -176,6 +213,7 @@ function boardTextFor(ctx: ExtensionContext, args: ParsedArgs): string {
 	if (project !== undefined) params.project = project;
 	if (args.all) params.scope = "all";
 	if (args.limit !== undefined) params.limit = args.limit;
+	if (hasFlag(args, "--closed")) params.includeArchived = true;
 	return runTool(ctx, params).content[0]?.text ?? "";
 }
 
@@ -199,6 +237,8 @@ function openCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 			words: [],
 			text: "",
 			all: false,
+			closed: false,
+			force: false,
 			...(target !== undefined ? { project: target } : {}),
 		});
 	if (!isTui(ctx)) {
@@ -226,6 +266,7 @@ function taskParams(args: ParsedArgs, base: Partial<KanbanToolParams>): Partial<
 	if (project !== undefined && params.project === undefined) params.project = project;
 	if (args.all && params.scope === undefined) params.scope = "all";
 	if (args.limit !== undefined && params.limit === undefined) params.limit = args.limit;
+	if (hasFlag(args, "--closed") && params.includeArchived === undefined) params.includeArchived = true;
 	return params;
 }
 
@@ -589,6 +630,71 @@ function projectCommand(args: ProjectArgs, ctx: ExtensionContext): void {
 	}
 }
 
+/** Close (= archive) an item: it leaves the default board, nothing is lost. */
+function closeCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const target = targetOf(args, ctx);
+	if (!target) return;
+	const closed = archiveItem(target.root, target.project, target.number, {
+		archived: true,
+		actor: humanActor(),
+	});
+	if (!closed.ok) {
+		notice(ctx, `kanban: ${closed.error.message}`, "warning");
+		return;
+	}
+	const item = closed.item;
+	notice(ctx, `kanban: closed ${itemKey(item.project, item.number)} (reopen with /pi-panel:kanban reopen ${itemKey(item.project, item.number)})`, "info");
+}
+
+/** Reopen (= restore) a closed item so it shows up on the board again. */
+function reopenCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const target = targetOf(args, ctx);
+	if (!target) return;
+	const reopened = archiveItem(target.root, target.project, target.number, {
+		archived: false,
+		actor: humanActor(),
+	});
+	if (!reopened.ok) {
+		notice(ctx, `kanban: ${reopened.error.message}`, "warning");
+		return;
+	}
+	const item = reopened.item;
+	notice(ctx, `kanban: reopened ${itemKey(item.project, item.number)}`, "info");
+}
+
+/**
+ * Delete an item for good. A non-closed item is refused (the store's
+ * `not-archived` guard) unless `--force` is given: the human is told to close
+ * it first or to force it, and nothing is written.
+ */
+function deleteCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const target = targetOf(args, ctx);
+	if (!target) return;
+	const key = itemKey(target.project, target.number);
+	const removed = deleteItem(target.root, target.project, target.number, {
+		actor: humanActor(),
+		...(hasFlag(args, "--force") ? { force: true } : {}),
+	});
+	if (!removed.ok) {
+		if (removed.error.code === "not-archived") {
+			notice(
+				ctx,
+				`kanban: ${key} is not closed — close it first (/pi-panel:kanban close ${key}), or pass --force to delete it anyway`,
+				"warning",
+			);
+			return;
+		}
+		notice(ctx, `kanban: ${removed.error.message}`, "warning");
+		return;
+	}
+	const cleaned = removed.cleaned.length;
+	notice(
+		ctx,
+		`kanban: deleted ${key}${cleaned > 0 ? ` (${cleaned} reference${cleaned === 1 ? "" : "s"} cleaned)` : ""}`,
+		"info",
+	);
+}
+
 function syncCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	notifyToolResult(ctx, runTool(ctx, taskParams(args, { action: "sync" })));
 }
@@ -621,6 +727,15 @@ export function runKanbanCommand(sub: string, rest: string, ctx: ExtensionContex
 			return;
 		case "done":
 			doneCommand(args, ctx);
+			return;
+		case "close":
+			closeCommand(args, ctx);
+			return;
+		case "reopen":
+			reopenCommand(args, ctx);
+			return;
+		case "delete":
+			deleteCommand(args, ctx);
 			return;
 		case "move":
 			moveCommand(args, ctx);

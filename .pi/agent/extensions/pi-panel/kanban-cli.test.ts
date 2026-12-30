@@ -28,6 +28,7 @@ import { popupCommand } from "./kanban-popup.ts";
 import { createProject } from "./kanban/projects.ts";
 import { boardView } from "./kanban/query.ts";
 import {
+	archiveItem,
 	claimItem,
 	createItem,
 	getItem,
@@ -700,6 +701,159 @@ test("runKanbanTui: an empty store opens the global board and hints how to creat
 	});
 	await waitFor("empty frame", () => output.plain().includes("No projects yet"));
 	assert.ok(output.plain().includes("/kanban project new <name>"), output.plain());
+	await input.send("q");
+	assert.equal(await run, 0);
+});
+
+// ---------------------------------------------------------------------------
+// close (= archive) / delete / show closed
+// ---------------------------------------------------------------------------
+
+test("parseKanbanCliArgs: board accepts --closed; other commands still parse the same flags", () => {
+	const board = parseKanbanCliArgs(["board", "--closed", "--project", "demo"]);
+	assert.equal(board.error, undefined);
+	assert.equal(board.command, "board");
+	assert.equal(board.closed, true);
+	assert.equal(board.project, "demo");
+	const plain = parseKanbanCliArgs(["board", "--project", "demo"]);
+	assert.equal(plain.closed, false);
+	assert.equal(parseKanbanCliArgs(["tui"]).closed, false);
+	// the usage names the flag and the new TUI keys
+	assert.match(KANBAN_CLI_USAGE, /--closed/);
+	assert.match(KANBAN_CLI_USAGE, /x close\/reopen  X delete/);
+});
+
+test("board --closed lists closed items that the default board hides", async () => {
+	const { root } = seedStore();
+	assert.equal(archiveItem(root, "demo", 1, { actor: ACTOR }).ok, true);
+	const runMain = async (argv: string[]): Promise<{ stdout: string; stderr: string; code: number }> => {
+		const out: string[] = [];
+		const err: string[] = [];
+		const code = await main(argv, {
+			stdout: { write: (chunk: string) => out.push(chunk) },
+			stderr: { write: (chunk: string) => err.push(chunk) },
+			stdin: { isTTY: false } as TuiIo,
+			env: { PI_KANBAN_DIR: root, USER: "tester" },
+		});
+		return { stdout: out.join(""), stderr: err.join(""), code };
+	};
+
+	const plain = await runMain(["board", "--project", "demo"]);
+	assert.equal(plain.code, 0, plain.stderr);
+	assert.equal(plain.stdout.includes("Alpha task"), false, "a closed item is hidden by default");
+	assert.ok(plain.stdout.includes("… 1 closed"), plain.stdout);
+
+	const withClosed = await runMain(["board", "--project", "demo", "--closed"]);
+	assert.equal(withClosed.code, 0, withClosed.stderr);
+	assert.ok(withClosed.stdout.includes("Alpha task"), withClosed.stdout);
+	assert.ok(withClosed.stdout.includes("demo#1  Alpha task  #ui  (closed)"), withClosed.stdout);
+	assert.equal(withClosed.stdout.includes("closed (press C"), false, "the count line is gone once the items are shown");
+});
+
+test("applyTuiEffect: archive and delete write through the store and report every failure mode", () => {
+	const { root } = seedStore();
+	// archive (close) then reopen through the effect
+	const closed = applyTuiEffect(root, { type: "archive", project: "demo", number: 1, archived: true, expectedRev: 1 }, AGENT);
+	assert.equal(closed.ok, true, closed.message);
+	assert.equal(closed.reload, true);
+	assert.match(closed.message, /^closed #1/);
+	assert.equal(getItem(root, "demo", 1)?.archived, true);
+
+	const reopened = applyTuiEffect(root, { type: "archive", project: "demo", number: 1, archived: false, expectedRev: 2 }, AGENT);
+	assert.equal(reopened.ok, true, reopened.message);
+	assert.match(reopened.message, /^reopened #1/);
+	assert.equal(getItem(root, "demo", 1)?.archived, undefined);
+
+	// a stale rev is a conflict (one line, reload)
+	const conflicted = applyTuiEffect(root, { type: "archive", project: "demo", number: 1, archived: true, expectedRev: 1 }, AGENT);
+	assert.equal(conflicted.ok, false);
+	assert.match(conflicted.message, /^conflict:/);
+	assert.equal(conflicted.reload, true);
+
+	// delete of an open item is refused with the store's own not-archived code
+	const refused = applyTuiEffect(root, { type: "delete", project: "demo", number: 1, expectedRev: 3 }, AGENT);
+	assert.equal(refused.ok, false);
+	assert.match(refused.message, /^not-archived:/);
+	assert.match(refused.message, /not closed/);
+	assert.equal(refused.reload, false);
+	assert.equal(getItem(root, "demo", 1) !== null, true, "the refused delete changed nothing");
+
+	// force (what the confirm prompt sends) deletes it
+	const deleted = applyTuiEffect(
+		root,
+		{ type: "delete", project: "demo", number: 1, force: true, expectedRev: 3 },
+		AGENT,
+	);
+	assert.equal(deleted.ok, true, deleted.message);
+	assert.equal(deleted.reload, true);
+	assert.match(deleted.message, /^deleted #1/);
+	assert.equal(getItem(root, "demo", 1), null);
+
+	// deleting again is not-found, printed as a non-conflict failure
+	const gone = applyTuiEffect(root, { type: "delete", project: "demo", number: 1, force: true, expectedRev: 4 }, AGENT);
+	assert.equal(gone.ok, false);
+	assert.match(gone.message, /^not-found:/);
+	assert.equal(gone.reload, false);
+});
+
+test("runKanbanTui: x closes and reopens a card, C shows closed cards, X+y deletes and X+Esc cancels", async () => {
+	const { root } = seedStore();
+	const input = new FakeInput();
+	const output = new FakeOutput(120, 40);
+	const run = runKanbanTui({
+		root,
+		project: "demo",
+		all: false,
+		actor: AGENT,
+		streams: { input, output },
+	});
+	const lastChunk = (): string =>
+		(output.chunks.at(-1) ?? "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\x1b\[/g, "");
+	await waitFor("first frame", () => output.plain().includes("Alpha task"));
+
+	// x closes the selected card (#1, the focused doing column) and it leaves the board;
+	// the title bar chip proves the reload with the closed count landed
+	await input.send("x");
+	await waitFor("close write", () => getItem(root, "demo", 1)?.archived === true);
+	await waitFor("close message", () => output.plain().includes("closed #1"));
+	await waitFor("closed chip", () => output.plain().includes("1 closed"));
+
+	// C asks the query for closed items too: the closed card comes back on the board
+	await input.send("C");
+	await waitFor("closed card visible", () =>
+		output.plain().split("showing closed").slice(-1)[0]?.includes("Alpha task") === true,
+	);
+
+	// x on the closed card reopens it; the repainted card row loses its `closed` marker
+	await input.send("x");
+	await waitFor("reopen write", () => getItem(root, "demo", 1)?.archived === undefined);
+	await waitFor("reopen landed", () => {
+		const last = lastChunk();
+		return last.includes("#ui") && !last.includes("closed");
+	});
+	await waitFor("reopen message", () => output.plain().includes("reopened #1"));
+
+	// X asks first (and calls out that an open card is being deleted); Esc cancels
+	await input.send("X");
+	await waitFor("delete prompt", () => output.plain().includes("y confirm"));
+	assert.ok(output.plain().includes("delete #1 (not closed — delete anyway)?"));
+	await input.send("\x1b");
+	await waitFor("cancel message", () => output.plain().includes("delete cancelled"));
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.notEqual(getItem(root, "demo", 1), null, "a cancelled delete keeps the card");
+
+	// X then y deletes it for good
+	await input.send("X");
+	await waitFor(
+		"delete prompt again",
+		() => output.plain().split("delete cancelled").slice(-1)[0]?.includes("y confirm") === true,
+	);
+	await input.send("y");
+	await waitFor("delete write", () => getItem(root, "demo", 1) === null);
+	await waitFor("delete message", () => output.plain().includes("deleted #1"));
+
+	// the rest of the board is untouched and the TUI still quits cleanly
+	assert.notEqual(getItem(root, "demo", 2), null);
 	await input.send("q");
 	assert.equal(await run, 0);
 });
