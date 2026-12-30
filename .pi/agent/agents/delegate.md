@@ -2,9 +2,6 @@
 name: delegate
 description: Lightweight subagent that inherits the parent model with no default reads
 model: saigw/deepseek
-fallbackModels:
-  - saigw/kimi-k2.7-code
-  - saigw/qwen3.7-max
 systemPromptMode: append
 inheritProjectContext: true
 tools: read, grep, find, ls, bash, edit, write, contact_supervisor

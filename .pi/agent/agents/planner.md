@@ -3,9 +3,6 @@ name: planner
 description: Creates implementation plans from context and requirements
 tools: read, grep, find, ls, intercom
 model: saigw/deepseek
-fallbackModels:
-  - saigw/kimi-k2.7-code
-  - saigw/qwen3.7-max
 thinking: high
 acceptanceRole: read-only
 systemPromptMode: replace

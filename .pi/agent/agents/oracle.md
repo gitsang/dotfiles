@@ -4,9 +4,6 @@ aliases: advisor
 description: High-context decision-consistency oracle that protects inherited state and prevents drift
 tools: read, grep, find, ls, bash, intercom
 model: saigw/deepseek
-fallbackModels:
-  - saigw/kimi-k2.7-code
-  - saigw/qwen3.7-max
 thinking: high
 systemPromptMode: replace
 inheritProjectContext: true

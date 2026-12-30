@@ -3,9 +3,6 @@ name: worker
 description: Implementation agent for normal tasks and approved oracle handoffs
 aliases: developer, coder, implementer, develop
 model: saigw/deepseek
-fallbackModels:
-  - saigw/kimi-k2.7-code
-  - saigw/qwen3.7-max
 thinking: medium
 acceptanceRole: writer
 systemPromptMode: replace

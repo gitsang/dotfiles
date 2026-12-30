@@ -3,8 +3,6 @@ name: multimodal-looker
 description: Vision and screenshot analysis. Reads images and describes their content for the orchestrator.
 tools: read, grep, find, ls, bash
 model: saigw/deepseek
-fallbackModels:
-  - saigw/minimax-m3
 thinking: medium
 systemPromptMode: append
 inheritProjectContext: false
