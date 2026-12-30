@@ -177,6 +177,50 @@ Usage:
 
 会话范围：`allSessions: true`（`--all-sessions`）列出该 tmux server 上所有活跃 pi agent；`allSessions: false`（`--session`）只列出 `tmux.paneId` 属于 `$TMUX_PANE` 所在 tmux session 面板集合的记录（`tmux list-panes -s -t "$TMUX_PANE" -F '#{pane_id}'`），没有 `tmux` 位置的记录会被丢弃。本地模式下，如果 tmux 无法回答面板查询，`--session` 退回为不过滤，面板继续运行；守护进程模式下守护进程则把该 session 的面板集合视为空，因此该客户端在 tmux 恢复应答前看到的是空状态行。
 
+## 看板（Kanban）
+
+看板是 pi-panel 的第三个界面：`kanban/` 是存储与查询内核，`kanban-tool.ts` 是面向模型的 `kanban` 工具，`kanban-command.ts` 是给人用的 `/pi-panel:kanban` 命令，`kanban-cli.ts` + `kanban-tui.ts` 是 tmux popup 简版 TUI，`pi-web/` 是浏览器面板。存储位置 `~/.pi/agent/kanban`（可用 `kanban.directory` 或 `PI_KANBAN_DIR` 覆盖）：
+
+```
+~/.pi/agent/kanban/
+  projects.json                                项目注册表（id、name、paths/repos、columns、labels）
+  boards/<projectId>/meta.json                 {v, columns, labels, nextNumber}
+  boards/<projectId>/items/<number>.json       一条一个文件（tmp + rename 原子写）
+  boards/<projectId>/comments/<number>.jsonl   一行一条评论，追加写
+  boards/<projectId>/events.jsonl              看板历史，1 MiB 轮转
+  boards/<projectId>/.lock                     O_EXCL 看板锁，50 × 4 ms，2 s 过期
+```
+
+入口：
+
+- `/pi-panel:kanban`（以及顶层别名 `/kanban`）：`open`（tmux popup TUI）、`board [project|--all]`（纯文本）、`new <title…>`、`claim <id>`、`release <id>`、`done <id>`、`move <id> <status>`、`comment <id> <text…>`、`projects`、`sync`。`<id>` 为 `<project>#<number>` 或当前会话项目里的裸数字；写入使用人类 actor（`human:$USER`）。flag（`--project`/`-p`、`--all`、`--limit`）只在子命令后的前置参数段解析：遇到第一个非 flag 词即停止并当作自由文本，`--` 显式结束 flag 段（`new --project p -- a title --all`），因此标题或评论正文里的 `--all` / `--project x` 会原样保留。
+- `kanban` 工具（面向模型）：`board`、`list`、`show`、`new`、`update`、`move`、`claim`、`release`、`comment`、`link`、`unlink`、`parent`、`archive`、`projects`、`events`、`sync`。每次调用都从注册表或会话 cwd 解析项目（首次使用自动注册），写入 actor 依次取 `PI_TELECOM_CALLSIGN` → 会话名 → `agent:<id8>`。
+- tmux popup 简版 TUI：`kanban-cli.ts tui --store <dir> [--project <id> | --all]`，由 `kanban-popup.ts` 用 `tmux display-popup -E -B -w 90% -h 90%` 打开。它只读看板，并且只做移动 / 认领 / 评论 —— 长文编辑回 web 面板。
+- web 面板：`pi-web/` 通过 HTTP/SSE 提供同一份存储的看板。
+- `kanban-cli.ts board [--project ID | --all]` 输出纯文本看板（脚本 / 非 TTY）；`kanban-cli.ts rebuild` 跑 `rebuildDerived`（participants、评论计数）。
+
+### popup 简版 TUI
+
+布局分档：`W ≥ 100` 卡片 2 行（标题 + `● 2 ◐ me`）、`80 ≤ W < 100` 单行卡、`W < 80` 单行卡且只显示 `focus ± 1` 三列；`z` 把 focus 列放大到全宽。列等宽 —— `colW = floor((W - 4) / 5)`，尾列吃余数 —— 每列独立滚动，溢出时末尾显示 `⋮ +N`。标题条依次是 项目 · 视图（project/global）· `/filter` chip · 提示消息 · 状态；focus 列头反显**且**带 `▶` 标记，选中卡带 `▸`，不单靠颜色区分。只用单宽 glyph（✓ ● ◐ ○ ▶ ▸ · ✎ ⧉ ⋮ …）。
+
+| 键 | 动作 |
+| --- | --- |
+| `q` / `Ctrl-C` | 退出（`Esc` 永不退出：只取消输入、关闭覆盖层或清过滤） |
+| `h` `l` `←` `→`、`1..5` | 换列 / 直跳某列 |
+| `j` `k` `↓` `↑`、`g` `G`、`PgUp` `PgDn` | 选卡、列首/列尾、翻页 |
+| `⏎` | 详情覆盖层（只读：status、assignees、labels、weight、dates、parent/children、links、description 前几行、评论、最近 events、`✎ edit in web`） |
+| `m` 后按 `1..5` / `h l`、`⏎`、`Esc` | 移动模式：选目标列、确认、取消 |
+| `H` / `L` | 把卡左/右移一列 |
+| `a` / `u` | 认领（`assignees += actor`）/ 取消认领 |
+| `c` | 单行评论（`⏎` 提交、`Esc` 取消、退格编辑） |
+| `p` | 切项目覆盖层（含全局视图） |
+| `/` | 跨列实时过滤（`Esc` 或空 `⏎` 清除） |
+| `r` / `z` / `?` | 重载 / 放大 focus 列 / 帮助覆盖层 |
+
+写操作走 store 并带 `expectedRev`：冲突时给一行提示并重载该 item，不崩。`watchBoard`（30 ms 去抖，重载节流 100 ms）让看板在别的 agent 或 web 面板编辑时保持实时；重绘按行 diff（`paintTuiFrame`，绝不使用 `\x1b[2J`）。TUI 不占用 `Ctrl-b` / `Ctrl-s` / `Ctrl-z` / `Home` / `End` / `Ctrl-Shift-方向键`（tmux 绑定），单独的 `Esc` 会在 30 ms 后冲刷，因此 `escape-time` 非 0 也能用。它需要 TTY：非 TTY 会打印提示并以 2 退出（请用 `kanban-cli.ts board`）。
+
+自定义列 / 项目：`~/.pi/agent/kanban/projects.json` 里每个项目声明自己的 `columns`（`{id, name, canonical, done}` —— 默认五列 doing/todo/planning/idea/done，`canonical` 把项目私有列归到全局列，例如 `shipping → done`）、`labels` 候选池，以及拥有 cwd 的 `paths`/`repos`（`resolveProjectForCwd`：最长注册路径 → git checkout/仓库 → 归一化后的 remote url）。项目自己的 `.pi/pi-panel.json` 只能作为自动注册的提示（`kanban.id` / `kanban.name`），注册表永远是全局 `projects.json`。
+
 ## 配置（`~/.pi/agent/pi-panel.json`）
 
 分层（后者覆盖前者）：
@@ -198,6 +242,11 @@ Usage:
     "allSessions": true,
     "exitWhenEmptySeconds": 600,
     "renderer": "daemon"
+  },
+  "kanban": {
+    "enabled": true,
+    "directory": "",
+    "autoRegisterProjects": true
   }
 }
 ```
@@ -208,13 +257,16 @@ Usage:
 - `sidebar.width` —— 侧边栏面板宽度（列），整数并夹在 4–500（发布的卡片按 `width - 4` 渲染，最小 8）。
 - `sidebar.allSessions` —— 布尔值，决定守护进程的显示范围是 `--all-sessions`（true）还是 `--session`（false）。
 - `sidebar.exitWhenEmptySeconds` —— 整数并夹到 ≥ 0；面板/守护进程在没有活跃记录这么多秒后退出，`0` 表示永不退出（默认 600）。
+- `kanban.enabled` —— 看板界面（工具、命令、popup）的总开关；为 false 时每个 kanban 命令都回答 `kanban: disabled`。
+- `kanban.directory` —— 看板存储根的绝对路径；留空用 `resolveKanbanDir()`（`~/.pi/agent/kanban`，`PI_KANBAN_DIR` 可覆盖）。
+- `kanban.autoRegisterProjects` —— 没有注册表条目拥有会话 cwd 时，首次使用自动注册项目（项目自己的 `.pi/pi-panel.json` 只能提示 `kanban.id` / `kanban.name`）。注册表本身永远是看板根下的全局 `projects.json`。
 - `sidebar.renderer` —— `"daemon"`（默认）通过按 store 唯一的渲染器守护进程 + 轻量画家面板渲染；`"local"` 保留旧的每面板 `watch` 渲染器。只有精确的字符串 `"local"` 才会退出守护进程模式；缺失或其他任何值都用 `"daemon"`。两种模式下折叠状态都通过 `<store>/sidebar-ui.json` 共享；滚动位置与高亮行仍是每窗口独立的。
 
 布尔字段（`enabled`、`sidebar.enabled`、`sidebar.allSessions`）只接受真正的 `true`/`false`，其他值退回默认值。非数值的 `width` / `exitWhenEmptySeconds` 也退回默认值。`sidebar.renderer` 除非恰好是 `"local"`，否则都退回 `"daemon"`。带注释的模板见 `config.example.json`。
 
 ## 测试
 
-在本目录执行 `node --test *.test.ts` 即可跑完整测试套件（约 360 个测试，含 CLI、守护进程与 node 查看器的子进程集成测试）。`sidebar-state.test.ts` 覆盖共享状态文件，`sidebar-daemon.test.ts` 覆盖守护进程协议/帧/锁/空闲退出，`sidebar-viewer.test.ts` 覆盖 node 查看器（滚动、焦点、stale/重连、回退），`sidebar-cli-daemon.test.ts` 覆盖 CLI 集成（画家的 `go build`、守护进程监管、`status`、`close-all`、本地模式共享折叠状态、node 查看器回退）。
+在本目录执行 `node --test *.test.ts` 即可跑完整测试套件（约 360 个测试，含 CLI、守护进程与 node 查看器的子进程集成测试）。`sidebar-state.test.ts` 覆盖共享状态文件，`sidebar-daemon.test.ts` 覆盖守护进程协议/帧/锁/空闲退出，`sidebar-viewer.test.ts` 覆盖 node 查看器（滚动、焦点、stale/重连、回退），`sidebar-cli-daemon.test.ts` 覆盖 CLI 集成（画家的 `go build`、守护进程监管、`status`、`close-all`、本地模式共享折叠状态、node 查看器回退），`kanban-tui.test.ts` 覆盖 popup TUI 的纯逻辑（60/80/100/120 × 24/40 的布局分档、列溢出、按键解码、reducer 状态机及其 effects、详情/帮助/项目覆盖层、帧 diff），`kanban-cli.test.ts` 覆盖其外层 CLI（argv 解析含 popup 启动器的 argv、actor/视图解析、effect → store 写入与真实冲突、`board`/`rebuild`/非 TTY 退出码、用假 TTY 流驱动的交互循环）。看板存储/查询/工具测试在 `kanban/*.test.ts`（`node --test kanban/*.test.ts`）。
 
 ## 说明
 

@@ -1,0 +1,419 @@
+/**
+ * kanban-command — the human side of kanban: the subcommands behind
+ * `/pi-panel:kanban` and its short alias `/kanban`.
+ *
+ *   open [project]          the kanban TUI in a tmux popup (board text when
+ *                           there is no tmux or no TUI)
+ *   board [project|--all]   the board as a compact table (column counts + titles)
+ *   new <title…>            create an item (human actor, `$USER`)
+ *   claim <id>              become an assignee
+ *   release <id>            give the item up
+ *   done <id>               move the item to the board's done column
+ *   move <id> <status>      move the item to another column
+ *   comment <id> <text…>    append a comment
+ *   projects                the registered projects and which one owns this cwd
+ *   sync                    local-only repair (no remote sync in v1)
+ *
+ * Flags (`--project`/`-p`, `--all`, `--limit`) are read ONLY in the leading
+ * segment right after the subcommand: the first non-flag word starts the free
+ * text (a title or comment body keeps everything, `--all` included), and `--`
+ * ends the flag segment explicitly (`new --project p -- a --all title`).
+ *
+ * `<id>` is `"<project>#<number>"` or a bare number (the session's project).
+ * Reads (`board`/`projects`/`sync`/the `open` fallback) reuse the tool's own
+ * renderers so the model and the human see the same text; every write uses the
+ * human actor (`resolveActor({}, "human")` → `human:$USER`), never the agent's
+ * callsign. Failures are readable notifications, never thrown at the UI.
+ */
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { resolveKanbanDir } from "./kanban/io.ts";
+import { humanActor, itemKey } from "./kanban/model.ts";
+import {
+	addComment,
+	boardColumns,
+	createItem,
+	moveItem,
+	claimItem,
+	releaseItem,
+} from "./kanban/store.ts";
+import { openKanbanPopup } from "./kanban-popup.ts";
+import {
+	executeKanbanTool,
+	resolveItemTarget,
+	resolveSessionProject,
+	sessionKanbanConfig,
+	type KanbanToolParams,
+	type KanbanToolResult,
+} from "./kanban-tool.ts";
+
+/** The `/pi-panel:kanban` subcommands, in completion/usage order. */
+export const KANBAN_SUBCOMMANDS = [
+	"open",
+	"board",
+	"new",
+	"claim",
+	"release",
+	"done",
+	"move",
+	"comment",
+	"projects",
+	"sync",
+] as const;
+export type KanbanSubcommand = (typeof KANBAN_SUBCOMMANDS)[number];
+
+function notice(ctx: ExtensionContext, message: string, level: "info" | "warning" = "info"): void {
+	if (ctx.hasUI) ctx.ui.notify(message, level);
+}
+
+function isTui(ctx: ExtensionContext): boolean {
+	return ctx.hasUI === true && ctx.mode === "tui";
+}
+
+interface ParsedArgs {
+	/** positional words of the free-text segment (split on whitespace) */
+	words: string[];
+	/** the free-text segment verbatim (original spacing, quotes and all) */
+	text: string;
+	project?: string;
+	all: boolean;
+	limit?: number;
+}
+
+interface WordToken {
+	value: string;
+	start: number;
+}
+
+function wordTokens(input: string): WordToken[] {
+	const tokens: WordToken[] = [];
+	const pattern = /\S+/g;
+	let match: RegExpExecArray | null;
+	while ((match = pattern.exec(input)) !== null) {
+		tokens.push({ value: match[0], start: match.index });
+	}
+	return tokens;
+}
+
+/**
+ * Split the rest of the line: known flags are taken out of the leading segment
+ * only. The first non-flag token (or `--`) starts the free text, which is kept
+ * verbatim so a title/comment containing `--all` or `--project x` is never
+ * mangled.
+ */
+function parseRest(rest: string): ParsedArgs {
+	const trimmed = rest.trim();
+	const tokens = wordTokens(trimmed);
+	const parsed: ParsedArgs = { words: [], text: "", all: false };
+	let index = 0;
+	for (; index < tokens.length; index += 1) {
+		const token = tokens[index].value;
+		if (token === "--") {
+			index += 1;
+			break;
+		}
+		if (token === "--all") {
+			parsed.all = true;
+			continue;
+		}
+		if (token === "--project" || token === "-p") {
+			const next = tokens[index + 1];
+			if (next !== undefined && !next.value.startsWith("-")) {
+				parsed.project = next.value;
+				index += 1;
+			}
+			continue;
+		}
+		if (token.startsWith("--project=")) {
+			const value = token.slice("--project=".length);
+			if (value.length > 0) parsed.project = value;
+			continue;
+		}
+		if (token === "--limit") {
+			const next = tokens[index + 1];
+			if (next !== undefined && /^\d+$/.test(next.value)) {
+				parsed.limit = Number.parseInt(next.value, 10);
+				index += 1;
+			}
+			continue;
+		}
+		if (token.startsWith("--limit=")) {
+			const value = token.slice("--limit=".length);
+			if (/^\d+$/.test(value)) parsed.limit = Number.parseInt(value, 10);
+			continue;
+		}
+		// an unknown flag or the first positional word ends the flag segment
+		break;
+	}
+	if (index < tokens.length) {
+		parsed.text = trimmed.slice(tokens[index].start);
+		parsed.words = parsed.text.split(/\s+/);
+	}
+	return parsed;
+}
+
+function runTool(ctx: ExtensionContext, params: Partial<KanbanToolParams>): KanbanToolResult {
+	return executeKanbanTool(ctx, params as KanbanToolParams);
+}
+
+function notifyToolResult(ctx: ExtensionContext, result: KanbanToolResult): void {
+	const text = result.content[0]?.text ?? "";
+	notice(ctx, text, result.isError === true ? "warning" : "info");
+}
+
+/** The board table text for a project (also the `open` fallback). */
+function boardTextFor(ctx: ExtensionContext, args: ParsedArgs): string {
+	const params: Partial<KanbanToolParams> = { action: "board" };
+	const project = args.project ?? args.words[0];
+	if (project !== undefined) params.project = project;
+	if (args.all) params.scope = "all";
+	if (args.limit !== undefined) params.limit = args.limit;
+	return runTool(ctx, params).content[0]?.text ?? "";
+}
+
+function openCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const config = sessionKanbanConfig(ctx);
+	const root = resolveKanbanDir(config.directory);
+	const resolved = resolveSessionProject({
+		dir: root,
+		cwd: ctx.cwd,
+		autoRegister: config.autoRegisterProjects,
+		project: args.project ?? args.words[0],
+	});
+	if (!resolved.ok) {
+		notice(ctx, `kanban: ${resolved.error.message}`, "warning");
+		return;
+	}
+	const boardText = (): string => boardTextFor(ctx, { words: [], all: false, project: resolved.project.id });
+	if (!isTui(ctx)) {
+		notice(
+			ctx,
+			`kanban: the board popup needs the TUI — open the board in the web UI, or run /pi-panel:kanban board\n${boardText()}`,
+			"info",
+		);
+		return;
+	}
+	openKanbanPopup(ctx, {
+		storeDir: root,
+		project: resolved.project.id,
+		fallbackText: boardText,
+	});
+}
+
+function boardCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	notifyToolResult(ctx, runTool(ctx, taskParams(args, { action: "board" })));
+}
+
+function taskParams(args: ParsedArgs, base: Partial<KanbanToolParams>): Partial<KanbanToolParams> {
+	const params: Partial<KanbanToolParams> = { ...base };
+	const project = args.project ?? args.words[0];
+	if (project !== undefined && params.project === undefined) params.project = project;
+	if (args.all && params.scope === undefined) params.scope = "all";
+	if (args.limit !== undefined && params.limit === undefined) params.limit = args.limit;
+	return params;
+}
+
+function newCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const title = args.text.trim();
+	if (title.length === 0) {
+		notice(ctx, "kanban: new needs a title — /pi-panel:kanban new <title…> [--project <id>]", "warning");
+		return;
+	}
+	const config = sessionKanbanConfig(ctx);
+	const root = resolveKanbanDir(config.directory);
+	const resolved = resolveSessionProject({
+		dir: root,
+		cwd: ctx.cwd,
+		autoRegister: config.autoRegisterProjects,
+		project: args.project,
+	});
+	if (!resolved.ok) {
+		notice(ctx, `kanban: ${resolved.error.message}`, "warning");
+		return;
+	}
+	const created = createItem(root, resolved.project.id, { title }, { actor: humanActor() });
+	if (!created.ok) {
+		notice(ctx, `kanban: ${created.error.message}`, "warning");
+		return;
+	}
+	const item = created.item;
+	notice(ctx, `kanban: created ${itemKey(item.project, item.number)} (${item.status}): ${item.title}`, "info");
+}
+
+/** The item a `<id>` word names, resolved as the human actor. */
+function targetOf(
+	args: ParsedArgs,
+	ctx: ExtensionContext,
+): { root: string; project: string; number: number } | null {
+	const resolved = resolveItemTarget(ctx, args.words[0], {
+		project: args.project,
+		actor: humanActor(),
+	});
+	if (!resolved.ok) {
+		notice(ctx, `kanban: ${resolved.error.message}`, "warning");
+		return null;
+	}
+	return {
+		root: resolved.target.root,
+		project: resolved.target.project,
+		number: resolved.target.number,
+	};
+}
+
+function claimCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const target = targetOf(args, ctx);
+	if (!target) return;
+	const claimed = claimItem(target.root, target.project, target.number, { actor: humanActor() });
+	if (!claimed.ok) {
+		notice(ctx, `kanban: ${claimed.error.message}`, "warning");
+		return;
+	}
+	const item = claimed.item;
+	notice(
+		ctx,
+		`kanban: ${itemKey(item.project, item.number)} assignees: ${item.assignees.join(", ") || "nobody"}`,
+		"info",
+	);
+}
+
+function releaseCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const target = targetOf(args, ctx);
+	if (!target) return;
+	const released = releaseItem(target.root, target.project, target.number, { actor: humanActor() });
+	if (!released.ok) {
+		notice(ctx, `kanban: ${released.error.message}`, "warning");
+		return;
+	}
+	const item = released.item;
+	notice(
+		ctx,
+		`kanban: ${itemKey(item.project, item.number)} assignees: ${item.assignees.join(", ") || "nobody"}`,
+		"info",
+	);
+}
+
+/** Move to `status`, validating it against the board's columns first. */
+function moveTo(
+	ctx: ExtensionContext,
+	target: { root: string; project: string; number: number },
+	status: string,
+): void {
+	const columns = boardColumns(target.root, target.project);
+	const column = columns.find((entry) => entry.id === status);
+	if (!column) {
+		notice(
+			ctx,
+			`kanban: unknown status "${status}" for ${target.project}; columns: ${columns.map((entry) => entry.id).join(", ")}`,
+			"warning",
+		);
+		return;
+	}
+	const moved = moveItem(target.root, target.project, target.number, column.id, { actor: humanActor() });
+	if (!moved.ok) {
+		notice(ctx, `kanban: ${moved.error.message}`, "warning");
+		return;
+	}
+	const item = moved.item;
+	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → ${item.status}`, "info");
+}
+
+function doneCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const target = targetOf(args, ctx);
+	if (!target) return;
+	const columns = boardColumns(target.root, target.project);
+	const done = columns.find((column) => column.done === true)
+		?? columns.find((column) => column.canonical === "done")
+		?? columns.find((column) => column.id === "done");
+	if (!done) {
+		notice(ctx, `kanban: board ${target.project} has no done column`, "warning");
+		return;
+	}
+	moveTo(ctx, target, done.id);
+}
+
+function moveCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const status = args.words[1];
+	if (status === undefined) {
+		notice(ctx, "kanban: move needs a status — /pi-panel:kanban move <id> <status>", "warning");
+		return;
+	}
+	const target = targetOf(args, ctx);
+	if (!target) return;
+	moveTo(ctx, target, status);
+}
+
+function commentCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	// everything after the <id> token, verbatim (flags inside the body are text)
+	const id = args.words[0];
+	const text = id === undefined ? "" : args.text.slice(id.length).trim();
+	if (text.length === 0) {
+		notice(ctx, "kanban: comment needs text — /pi-panel:kanban comment <id> <text…>", "warning");
+		return;
+	}
+	const target = targetOf(args, ctx);
+	if (!target) return;
+	const added = addComment(target.root, target.project, target.number, text, { actor: humanActor() });
+	if (!added.ok) {
+		notice(ctx, `kanban: ${added.error.message}`, "warning");
+		return;
+	}
+	const item = added.item;
+	notice(
+		ctx,
+		`kanban: commented on ${itemKey(item.project, item.number)} (${item.comments} comment${item.comments === 1 ? "" : "s"})`,
+		"info",
+	);
+}
+
+function projectsCommand(ctx: ExtensionContext): void {
+	notifyToolResult(ctx, runTool(ctx, { action: "projects" }));
+}
+
+function syncCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	notifyToolResult(ctx, runTool(ctx, taskParams(args, { action: "sync" })));
+}
+
+/**
+ * Run one kanban subcommand. `rest` is the raw remainder of the line after the
+ * subcommand word; the dispatcher has already checked it is in KANBAN_SUBCOMMANDS.
+ */
+export function runKanbanCommand(sub: string, rest: string, ctx: ExtensionContext): void {
+	if (!sessionKanbanConfig(ctx).enabled) {
+		notice(ctx, "kanban: disabled (kanban.enabled is false in the pi-panel config)", "warning");
+		return;
+	}
+	const args = parseRest(rest ?? "");
+	switch (sub) {
+		case "open":
+			openCommand(args, ctx);
+			return;
+		case "board":
+			boardCommand(args, ctx);
+			return;
+		case "new":
+			newCommand(args, ctx);
+			return;
+		case "claim":
+			claimCommand(args, ctx);
+			return;
+		case "release":
+			releaseCommand(args, ctx);
+			return;
+		case "done":
+			doneCommand(args, ctx);
+			return;
+		case "move":
+			moveCommand(args, ctx);
+			return;
+		case "comment":
+			commentCommand(args, ctx);
+			return;
+		case "projects":
+			projectsCommand(ctx);
+			return;
+		case "sync":
+			syncCommand(args, ctx);
+			return;
+		default:
+			notice(ctx, `kanban: unknown subcommand "${sub}"`, "warning");
+	}
+}

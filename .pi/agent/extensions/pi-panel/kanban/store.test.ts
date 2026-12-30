@@ -1,0 +1,836 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	closeSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after } from "node:test";
+import {
+	ORDER_STEP,
+	defaultColumns,
+	itemKey,
+	type KanbanItem,
+} from "./model.ts";
+import {
+	KanbanLockError,
+	boardPaths,
+	withBoardLock,
+} from "./io.ts";
+import { ensureProject } from "./projects.ts";
+import {
+	addComment,
+	archiveItem,
+	boardColumns,
+	claimItem,
+	createItem,
+	getItem,
+	initStore,
+	linkItems,
+	listComments,
+	listEvents,
+	listItems,
+	moveItem,
+	openBoard,
+	readBoardItems,
+	readBoardMeta,
+	rebuildDerived,
+	releaseItem,
+	setParent,
+	unlinkItems,
+	updateItem,
+} from "./store.ts";
+
+const tempDirs: string[] = [];
+const STORE_URL = new URL("./store.ts", import.meta.url).href;
+
+function makeRoot(): string {
+	const dir = mkdtempSync(join(tmpdir(), "pi-kanban-store-"));
+	tempDirs.push(dir);
+	return dir;
+}
+
+after(() => {
+	for (const dir of tempDirs) {
+		try {
+			rmSync(dir, { recursive: true, force: true });
+		} catch {
+			// best effort
+		}
+	}
+});
+
+function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T): T {
+	const saved = new Map<string, string | undefined>();
+	for (const [key, value] of Object.entries(overrides)) {
+		saved.set(key, process.env[key]);
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+	try {
+		return fn();
+	} finally {
+		for (const [key, value] of saved) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	}
+}
+
+const ACTOR = "agent:tester";
+const OTHER = "agent:other";
+
+function create(root: string, project: string, title: string, extra: Record<string, unknown> = {}) {
+	const result = createItem(root, project, { title, ...extra }, { actor: ACTOR });
+	assert.equal(result.ok, true, `create ${title} failed: ${JSON.stringify(result)}`);
+	return (result as { ok: true; item: KanbanItem }).item;
+}
+
+test("initStore/openBoard: layout, defaults, meta and the first item", () => {
+	const root = makeRoot();
+	const store = initStore(root);
+	const board = store.openBoard("demo");
+	const item = create(root, "demo", "First item", { description: "body", labels: ["bug", "bug"] });
+	assert.equal(item.number, 1);
+	assert.equal(item.project, "demo");
+	assert.equal(item.status, "todo", "new items land in todo when the board has it");
+	assert.equal(item.order, ORDER_STEP);
+	assert.equal(item.rev, 1);
+	assert.equal(item.closedAt, null);
+	assert.equal(item.comments, 0);
+	assert.deepEqual(item.labels, ["bug"]);
+	assert.equal(item.createdBy.id, ACTOR);
+	assert.equal(item.updatedBy.id, ACTOR);
+	assert.deepEqual(
+		item.participants.map((participant) => participant.id),
+		[ACTOR],
+	);
+	assert.deepEqual(item.links, []);
+	assert.equal("children" in item, false, "children are derived, never stored");
+
+	const paths = boardPaths(root, "demo");
+	assert.equal(existsSync(join(paths.itemsDir, "1.json")), true);
+	const meta = JSON.parse(readFileSync(paths.metaFile, "utf8"));
+	assert.equal(meta.nextNumber, 2);
+	assert.deepEqual(
+		meta.columns.map((column: { id: string }) => column.id),
+		defaultColumns().map((column) => column.id),
+	);
+	assert.equal(existsSync(join(root, "projects.json")), false, "a board never writes the registry");
+
+	// the handle and the free functions see the same board
+	assert.deepEqual(board.get(1), getItem(root, "demo", 1));
+	assert.equal(board.list().length, 1);
+	assert.equal(board.meta().nextNumber, 2);
+	assert.deepEqual(
+		board.columns().map((column) => column.id),
+		["doing", "todo", "planning", "idea", "done"],
+	);
+	assert.equal(itemKey("demo", 1), "demo#1");
+});
+
+test("createItem validates the title and allocates numbers contiguously", () => {
+	const root = makeRoot();
+	for (const bad of ["", "   ", undefined, 42]) {
+		const result = createItem(root, "demo", { title: bad as string }, { actor: ACTOR });
+		assert.equal(result.ok, false);
+		assert.equal(result.ok === false && result.error.code, "invalid");
+	}
+	assert.equal(listItems(root, "demo").length, 0);
+	assert.equal(existsSync(boardPaths(root, "demo").metaFile), false, "a rejected create writes nothing");
+
+	const first = create(root, "demo", "one");
+	const second = create(root, "demo", "two");
+	const third = create(root, "demo", "three");
+	assert.deepEqual([first.number, second.number, third.number], [1, 2, 3]);
+	assert.deepEqual([first.order, second.order, third.order], [ORDER_STEP, 2 * ORDER_STEP, 3 * ORDER_STEP]);
+	assert.equal(readBoardMeta(root, "demo").nextNumber, 4);
+
+	// an explicit status/order is honoured (and its column tail keeps growing)
+	const doing = create(root, "demo", "doing item", { status: "doing" });
+	assert.equal(doing.status, "doing");
+	assert.equal(doing.order, ORDER_STEP);
+	const explicit = create(root, "demo", "placed", { status: "doing", order: 42 });
+	assert.equal(explicit.order, 42);
+	const after = create(root, "demo", "tail again", { status: "doing" });
+	assert.equal(after.order, ORDER_STEP + ORDER_STEP);
+
+	// an invalid status is still accepted verbatim (loose validation) — it lands in the unknown bucket later
+	const unknown = create(root, "demo", "weird", { status: "blocked" });
+	assert.equal(unknown.status, "blocked");
+	assert.equal(getItem(root, "demo", unknown.number)?.status, "blocked");
+
+	// garbage optional fields fail loudly instead of being written
+	const badDate = createItem(root, "demo", { title: "x", startDate: "2025-13-99" }, { actor: ACTOR });
+	assert.equal(badDate.ok, false);
+	const badWeight = createItem(root, "demo", { title: "x", weight: "heavy" as never }, { actor: ACTOR });
+	assert.equal(badWeight.ok, false);
+});
+
+test("createItem skips a leftover item file instead of overwriting it", () => {
+	const root = makeRoot();
+	const paths = boardPaths(root, "demo");
+	mkdirSync(paths.itemsDir, { recursive: true });
+	// a leftover file with no meta.json: nextNumber is derived from the highest number on disk
+	writeFileSync(join(paths.itemsDir, "5.json"), JSON.stringify({ title: "leftover", status: "todo" }));
+	assert.equal(readBoardMeta(root, "demo").nextNumber, 6);
+	const item = create(root, "demo", "fresh");
+	assert.equal(item.number, 6);
+	assert.equal(JSON.parse(readFileSync(join(paths.itemsDir, "5.json"), "utf8")).title, "leftover");
+});
+
+test("concurrent creates from separate processes never collide on a number", async () => {
+	const root = makeRoot();
+	const children = ["a", "b", "c"].map(
+		(tag) =>
+			new Promise<number>((resolveP, rejectP) => {
+				const script = `
+const store = await import(${JSON.stringify(STORE_URL)});
+const dir = ${JSON.stringify(root)};
+for (let index = 0; index < 5; index += 1) {
+	const result = store.createItem(dir, "race", { title: "${tag}-" + index }, { actor: "agent:${tag}" });
+	if (!result.ok) {
+		console.error(JSON.stringify(result.error));
+		process.exit(1);
+	}
+}
+`;
+				const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+					stdio: ["ignore", "ignore", "pipe"],
+				});
+				let stderr = "";
+				child.stderr.on("data", (chunk) => {
+					stderr += String(chunk);
+				});
+				child.on("error", rejectP);
+				child.on("exit", (code) => {
+					if (code === 0) resolveP(0);
+					else rejectP(new Error(`child ${tag} exited ${code}: ${stderr}`));
+				});
+			}),
+	);
+	await Promise.all(children);
+
+	const { items, broken } = readBoardItems(root, "race");
+	assert.deepEqual(broken, []);
+	assert.equal(items.length, 15);
+	assert.deepEqual(
+		items.map((item) => item.number),
+		[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+	);
+	assert.equal(new Set(items.map((item) => item.title)).size, 15);
+	assert.equal(readBoardMeta(root, "race").nextNumber, 16);
+	assert.equal(listEvents(root, "race").filter((event) => event.op === "create").length, 15);
+});
+
+test("a held board lock fails with a structured lock error, a stale one is cleared", () => {
+	const root = makeRoot();
+	const paths = boardPaths(root, "demo");
+	create(root, "demo", "one");
+	mkdirSync(paths.boardDir, { recursive: true });
+	const fd = openSync(paths.lockFile, "wx", 0o600);
+	writeSync(fd, "999999\n");
+	closeSync(fd);
+	const blocked = createItem(root, "demo", { title: "blocked" }, { actor: ACTOR });
+	assert.equal(blocked.ok, false);
+	assert.equal(blocked.ok === false && blocked.error.code, "lock");
+	assert.throws(() => withBoardLock(paths.boardDir, () => 1), KanbanLockError);
+	rmSync(paths.lockFile, { force: true });
+	assert.equal(createItem(root, "demo", { title: "unblocked" }, { actor: ACTOR }).ok, true);
+});
+
+test("updateItem: 3-way base check and expectedRev both return the current item on conflict", () => {
+	const root = makeRoot();
+	const item = create(root, "demo", "original");
+	const updated = updateItem(root, "demo", item.number, { title: "renamed" }, {
+		actor: ACTOR,
+		base: { title: "original" },
+	});
+	assert.equal(updated.ok, true);
+	assert.equal(updated.ok === true && updated.item.rev, 2);
+
+	// stale base: the title on disk is "renamed", the caller still thinks "original"
+	const stale = updateItem(root, "demo", 1, { title: "third" }, {
+		actor: OTHER,
+		base: { title: "original" },
+	});
+	assert.equal(stale.ok, false);
+	assert.equal(stale.ok === false && stale.error.code, "conflict");
+	assert.deepEqual(stale.ok === false && stale.error.fields, ["title"]);
+	assert.equal(stale.ok === false && stale.error.current?.title, "renamed");
+	assert.equal(getItem(root, "demo", 1)?.title, "renamed", "the conflict wrote nothing");
+
+	// a base field that is not being patched does not block the write
+	const partial = updateItem(root, "demo", 1, { description: "notes" }, {
+		actor: ACTOR,
+		base: { title: "stale value nobody patches" },
+	});
+	assert.equal(partial.ok, true);
+
+	// expectedRev is checked independently
+	const wrongRev = updateItem(root, "demo", 1, { description: "again" }, {
+		actor: ACTOR,
+		expectedRev: 1,
+	});
+	assert.equal(wrongRev.ok, false);
+	assert.equal(wrongRev.ok === false && wrongRev.error.code, "conflict");
+	assert.deepEqual(wrongRev.ok === false && wrongRev.error.fields, ["rev"]);
+	const rightRev = updateItem(root, "demo", 1, { description: "again" }, {
+		actor: ACTOR,
+		expectedRev: 3,
+	});
+	assert.equal(rightRev.ok, true);
+	assert.equal(rightRev.ok === true && rightRev.item.rev, 4);
+
+	// missing item
+	const missing = updateItem(root, "demo", 99, { title: "x" }, { actor: ACTOR });
+	assert.equal(missing.ok, false);
+	assert.equal(missing.ok === false && missing.error.code, "not-found");
+});
+
+test("updateItem: field validation, no-op patches and event ops", () => {
+	const root = makeRoot();
+	const item = create(root, "demo", "seed");
+	const before = listEvents(root, "demo").length;
+
+	const empty = updateItem(root, "demo", item.number, {}, { actor: ACTOR });
+	assert.equal(empty.ok, false);
+	assert.equal(empty.ok === false && empty.error.code, "invalid");
+
+	const noop = updateItem(root, "demo", item.number, { title: "seed" }, { actor: ACTOR });
+	assert.equal(noop.ok, true);
+	assert.equal(noop.ok === true && noop.item.rev, 1, "an unchanged patch does not bump rev");
+	assert.equal(listEvents(root, "demo").length, before, "and writes no event");
+
+	for (const patch of [
+		{ startDate: "2025-02-30" },
+		{ dueDate: "tomorrow" },
+		{ weight: "x" },
+		{ labels: "bug" },
+		{ assignees: "agent:x" },
+		{ order: Number.NaN },
+		{ archived: "yes" },
+		{ title: "   " },
+	]) {
+		const result = updateItem(root, "demo", item.number, patch as never, { actor: ACTOR });
+		assert.equal(result.ok, false, `patch ${JSON.stringify(patch)} should be rejected`);
+		assert.equal(result.ok === false && result.error.code, "invalid");
+	}
+
+	const patched = updateItem(
+		root,
+		"demo",
+		item.number,
+		{
+			title: "  new title  ",
+			description: "markdown",
+			labels: ["bug", "bug", " ", "ui"],
+			assignees: ["agent:other", "agent:other"],
+			weight: 3,
+			startDate: "2026-01-02",
+			dueDate: "2026-01-31",
+		},
+		{ actor: OTHER },
+	);
+	assert.equal(patched.ok, true);
+	assert.ok(patched.ok);
+	assert.equal(patched.item.title, "new title");
+	assert.deepEqual(patched.item.labels, ["bug", "ui"]);
+	assert.deepEqual(patched.item.assignees, ["agent:other"]);
+	assert.equal(patched.item.weight, 3);
+	assert.equal(patched.item.startDate, "2026-01-02");
+	assert.equal(patched.item.updatedBy.id, OTHER);
+	assert.deepEqual(
+		patched.item.participants.map((participant) => participant.id).sort(),
+		[ACTOR, OTHER].sort(),
+	);
+	const last = listEvents(root, "demo").at(-1);
+	assert.equal(last?.op, "update");
+	assert.deepEqual(last?.patch.title, ["seed", "new title"]);
+	assert.deepEqual(last?.patch.weight, [null, 3]);
+	assert.equal(last?.rev, 2);
+
+	// null clears an optional field
+	const cleared = updateItem(root, "demo", item.number, { weight: null, dueDate: null }, { actor: ACTOR });
+	assert.equal(cleared.ok, true);
+	assert.ok(cleared.ok);
+	assert.equal(cleared.item.weight, undefined);
+	assert.equal(cleared.item.dueDate, undefined);
+
+	// a status-only patch is logged as a move
+	const moved = updateItem(root, "demo", item.number, { status: "doing" }, { actor: ACTOR });
+	assert.equal(moved.ok, true);
+	assert.equal(listEvents(root, "demo").at(-1)?.op, "move");
+});
+
+test("moveItem: tail placement, done/closedAt semantics and no-op moves", () => {
+	const root = makeRoot();
+	const a = create(root, "demo", "a");
+	const b = create(root, "demo", "b");
+	assert.equal(a.status, "todo");
+
+	const moved = moveItem(root, "demo", a.number, "done", { actor: ACTOR });
+	assert.equal(moved.ok, true);
+	assert.ok(moved.ok);
+	assert.equal(moved.item.status, "done");
+	assert.equal(moved.item.rev, 2);
+	assert.equal(typeof moved.item.closedAt, "number");
+	const closedAt = moved.item.closedAt;
+
+	// moving within done keeps the closing stamp
+	const within = moveItem(root, "demo", a.number, "done", { actor: ACTOR });
+	assert.equal(within.ok, true);
+	assert.equal(within.ok === true && within.item.rev, 2, "same status + no order is a no-op");
+
+	// moving out of done clears it
+	const reopened = moveItem(root, "demo", a.number, "doing", { actor: ACTOR });
+	assert.equal(reopened.ok, true);
+	assert.ok(reopened.ok);
+	assert.equal(reopened.item.closedAt, null);
+	assert.equal(reopened.item.status, "doing");
+	assert.equal(reopened.item.order, ORDER_STEP, "landing in an empty column starts at ORDER_STEP");
+
+	// back to done gets a fresh stamp
+	const reclosed = moveItem(root, "demo", a.number, "done", { actor: ACTOR });
+	assert.ok(reclosed.ok);
+	assert.equal(typeof reclosed.item.closedAt, "number");
+	assert.ok((reclosed.item.closedAt as number) >= (closedAt as number));
+
+	// tail placement in a populated column: reopen a first, then b lands after it
+	const reopenedAgain = moveItem(root, "demo", a.number, "doing", { actor: ACTOR });
+	assert.ok(reopenedAgain.ok);
+	assert.equal(reopenedAgain.item.order, ORDER_STEP);
+	const second = moveItem(root, "demo", b.number, "doing", { actor: ACTOR });
+	assert.ok(second.ok);
+	assert.equal(second.item.order, 2 * ORDER_STEP);
+	assert.equal(second.item.closedAt, null);
+
+	const lastEvent = listEvents(root, "demo").at(-1);
+	assert.equal(lastEvent?.op, "move");
+	assert.deepEqual(lastEvent?.patch.status, ["todo", "doing"]);
+
+	// invalid input
+	assert.equal(moveItem(root, "demo", b.number, "  ", { actor: ACTOR }).ok, false);
+	assert.equal(moveItem(root, "demo", 99, "done", { actor: ACTOR }).ok, false);
+	const baseConflict = moveItem(root, "demo", b.number, "done", {
+		actor: ACTOR,
+		base: { status: "todo" },
+	});
+	assert.equal(baseConflict.ok, false);
+	assert.equal(baseConflict.ok === false && baseConflict.error.code, "conflict");
+});
+
+test("moveItem re-spaces a column whose neighbours are closer than ORDER_MIN_GAP", () => {
+	const root = makeRoot();
+	const a = create(root, "demo", "a");
+	const b = create(root, "demo", "b");
+	const c = create(root, "demo", "c");
+	assert.deepEqual([a.order, b.order, c.order], [ORDER_STEP, 2 * ORDER_STEP, 3 * ORDER_STEP]);
+
+	// squeeze c in just before b: the gap is below ORDER_MIN_GAP, so the column is re-spaced
+	const squeezed = moveItem(root, "demo", c.number, "todo", {
+		actor: ACTOR,
+		order: 2 * ORDER_STEP - 5e-7,
+	});
+	assert.equal(squeezed.ok, true);
+	assert.ok(squeezed.ok);
+	const after = listItems(root, "demo");
+	assert.deepEqual(
+		after.map((item) => [item.number, item.order]),
+		[
+			[a.number, ORDER_STEP],
+			[c.number, 2 * ORDER_STEP],
+			[b.number, 3 * ORDER_STEP],
+		],
+	);
+	assert.equal(after.find((item) => item.number === a.number)?.rev, 1, "siblings keep their rev");
+	assert.equal(after.find((item) => item.number === b.number)?.rev, 1, "siblings keep their rev");
+	assert.equal(squeezed.item.rev, 2);
+	assert.deepEqual(listEvents(root, "demo").at(-1)?.patch.order, [3 * ORDER_STEP, 2 * ORDER_STEP]);
+
+	// a comfortable gap is left alone
+	const roomy = moveItem(root, "demo", b.number, "todo", {
+		actor: ACTOR,
+		order: ORDER_STEP / 2,
+	});
+	assert.equal(roomy.ok, true);
+	assert.equal(roomy.ok === true && roomy.item.order, ORDER_STEP / 2);
+	assert.equal(listItems(root, "demo").find((item) => item.number === a.number)?.order, ORDER_STEP);
+});
+
+test("claimItem/releaseItem move assignees and record participants", () => {
+	const root = makeRoot();
+	const item = create(root, "demo", "claimable");
+
+	const claimed = claimItem(root, "demo", item.number, { actor: OTHER });
+	assert.equal(claimed.ok, true);
+	assert.ok(claimed.ok);
+	assert.deepEqual(claimed.item.assignees, [OTHER]);
+	assert.equal(claimed.item.rev, 2);
+	assert.deepEqual(
+		claimed.item.participants.map((participant) => participant.id),
+		[ACTOR, OTHER],
+	);
+	assert.deepEqual(listEvents(root, "demo").at(-1)?.patch.assignees, [[], [OTHER]]);
+
+	const again = claimItem(root, "demo", item.number, { actor: OTHER });
+	assert.equal(again.ok, true);
+	assert.equal(again.ok === true && again.item.rev, 2, "claiming twice is a no-op");
+
+	const baseConflict = claimItem(root, "demo", item.number, {
+		actor: ACTOR,
+		base: { assignees: [] },
+	});
+	assert.equal(baseConflict.ok, false);
+	assert.equal(baseConflict.ok === false && baseConflict.error.code, "conflict");
+	assert.deepEqual(baseConflict.ok === false && baseConflict.error.fields, ["assignees"]);
+
+	const second = claimItem(root, "demo", item.number, { actor: ACTOR });
+	assert.ok(second.ok);
+	assert.deepEqual(second.item.assignees, [OTHER, ACTOR]);
+
+	const released = releaseItem(root, "demo", item.number, { actor: OTHER });
+	assert.equal(released.ok, true);
+	assert.ok(released.ok);
+	assert.deepEqual(released.item.assignees, [ACTOR]);
+	assert.equal(released.item.rev, 4);
+	assert.equal(listEvents(root, "demo").at(-1)?.op, "release");
+	assert.deepEqual(
+		released.item.participants.map((participant) => participant.id),
+		[ACTOR, OTHER],
+		"releasing keeps the actor as a participant",
+	);
+
+	const noop = releaseItem(root, "demo", item.number, { actor: OTHER });
+	assert.equal(noop.ok, true);
+	assert.equal(noop.ok === true && noop.item.rev, 4);
+});
+
+test("addComment appends jsonl, counts on the item and lists chronologically", () => {
+	const root = makeRoot();
+	const item = create(root, "demo", "discussed");
+
+	const first = addComment(root, "demo", item.number, "first thought", { actor: OTHER });
+	assert.equal(first.ok, true);
+	assert.ok(first.ok);
+	assert.equal(first.item.comments, 1);
+	assert.equal(first.item.rev, 2);
+	assert.equal(first.comment.body, "first thought");
+	assert.equal(first.comment.actor.id, OTHER);
+	const second = addComment(root, "demo", item.number, "second thought", { actor: ACTOR });
+	assert.ok(second.ok);
+	assert.equal(second.item.comments, 2);
+
+	const comments = listComments(root, "demo", item.number);
+	assert.deepEqual(
+		comments.map((comment) => comment.body),
+		["first thought", "second thought"],
+	);
+	assert.deepEqual(
+		comments.map((comment) => comment.actor.id),
+		[OTHER, ACTOR],
+	);
+	assert.equal(existsSync(join(boardPaths(root, "demo").commentsDir, "1.jsonl")), true);
+	assert.deepEqual(listEvents(root, "demo").at(-1)?.patch, { comments: [1, 2] });
+	assert.equal(listEvents(root, "demo").at(-1)?.op, "comment");
+
+	assert.equal(addComment(root, "demo", item.number, "   ", { actor: ACTOR }).ok, false);
+	assert.equal(addComment(root, "demo", item.number, "x".repeat(8001), { actor: ACTOR }).ok, false);
+	const missing = addComment(root, "demo", 99, "hi", { actor: ACTOR });
+	assert.equal(missing.ok, false);
+	assert.equal(missing.ok === false && missing.error.code, "not-found");
+
+	const baseConflict = addComment(root, "demo", item.number, "stale", {
+		actor: ACTOR,
+		base: { comments: 1 },
+	});
+	assert.equal(baseConflict.ok, false);
+	assert.equal(baseConflict.ok === false && baseConflict.error.code, "conflict");
+});
+
+test("comments jsonl rotates past the byte budget and stays readable in order", () => {
+	const root = makeRoot();
+	const item = create(root, "demo", "chatty");
+	withEnv({ PI_KANBAN_JSONL_MAX_BYTES: "1000" }, () => {
+		for (let index = 1; index <= 12; index += 1) {
+			const result = addComment(root, "demo", item.number, `comment ${index}`, { actor: ACTOR });
+			assert.equal(result.ok, true);
+		}
+	});
+	const paths = boardPaths(root, "demo");
+	assert.equal(existsSync(join(paths.commentsDir, "1.jsonl")), true);
+	assert.equal(existsSync(join(paths.commentsDir, "1.1.jsonl")), true);
+	const comments = listComments(root, "demo", item.number);
+	assert.deepEqual(
+		comments.map((comment) => comment.body),
+		Array.from({ length: 12 }, (_value, index) => `comment ${index + 1}`),
+	);
+	assert.equal(getItem(root, "demo", item.number)?.comments, 12);
+});
+
+test("events rotate past the byte budget and listEvents reads both segments", () => {
+	const root = makeRoot();
+	withEnv({ PI_KANBAN_JSONL_MAX_BYTES: "1500" }, () => {
+		for (let index = 1; index <= 10; index += 1) create(root, "demo", `item ${index}`);
+	});
+	const paths = boardPaths(root, "demo");
+	assert.equal(existsSync(paths.eventsRotatedFile), true);
+	const events = listEvents(root, "demo");
+	assert.ok(events.length >= 5 && events.length <= 10);
+	assert.equal(events.at(-1)?.item, 10);
+	assert.equal(events.at(-1)?.op, "create");
+	assert.deepEqual(
+		events.map((event) => event.item),
+		[...events.map((event) => event.item)].sort((a, b) => a - b),
+		"events stay in write order",
+	);
+	assert.deepEqual(
+		listEvents(root, "demo", { limit: 3 }).map((event) => event.item),
+		[8, 9, 10],
+	);
+});
+
+test("linkItems/unlinkItems: idempotent adds, self links refused, unlink by item or type", () => {
+	const root = makeRoot();
+	const a = create(root, "demo", "a");
+	const b = create(root, "demo", "b");
+	const c = create(root, "demo", "c");
+
+	const linked = linkItems(root, "demo", a.number, { type: "blocks", item: b.number }, { actor: ACTOR });
+	assert.equal(linked.ok, true);
+	assert.ok(linked.ok);
+	assert.deepEqual(linked.item.links, [{ type: "blocks", item: b.number }]);
+	assert.equal(linked.item.rev, 2);
+
+	const again = linkItems(root, "demo", a.number, { type: "blocks", item: b.number }, { actor: ACTOR });
+	assert.equal(again.ok, true);
+	assert.equal(again.ok === true && again.item.rev, 2, "a duplicate link is a no-op");
+
+	assert.equal(linkItems(root, "demo", a.number, { type: "relates", item: c.number }, { actor: ACTOR }).ok, true);
+	assert.equal(linkItems(root, "demo", a.number, { type: "blocks", item: a.number }, { actor: ACTOR }).ok, false);
+	assert.equal(linkItems(root, "demo", a.number, { type: "nope nope", item: b.number }, { actor: ACTOR }).ok, false);
+	assert.equal(linkItems(root, "demo", a.number, { type: "blocks", item: 0 }, { actor: ACTOR }).ok, false);
+
+	const oneType = unlinkItems(root, "demo", a.number, { type: "blocks", item: b.number }, { actor: ACTOR });
+	assert.equal(oneType.ok, true);
+	assert.ok(oneType.ok);
+	assert.deepEqual(oneType.item.links, [{ type: "relates", item: c.number }]);
+	assert.equal(listEvents(root, "demo").at(-1)?.op, "unlink");
+
+	// without a type every link to the item goes
+	const relink = linkItems(root, "demo", a.number, { type: "blocks", item: c.number }, { actor: ACTOR });
+	assert.ok(relink.ok);
+	const all = unlinkItems(root, "demo", a.number, { item: c.number }, { actor: ACTOR });
+	assert.equal(all.ok, true);
+	assert.equal(all.ok === true && all.item.links.length, 0);
+
+	const nothing = unlinkItems(root, "demo", a.number, { type: "blocks", item: c.number }, { actor: ACTOR });
+	assert.equal(nothing.ok, true);
+	assert.equal(nothing.ok === true && nothing.item.rev, (all.ok === true ? all.item.rev : 0));
+});
+
+test("setParent refuses cycles and self-parenting, and clears with null", () => {
+	const root = makeRoot();
+	const a = create(root, "demo", "a");
+	const b = create(root, "demo", "b");
+	const c = create(root, "demo", "c");
+
+	assert.equal(setParent(root, "demo", b.number, a.number, { actor: ACTOR }).ok, true);
+	assert.equal(setParent(root, "demo", c.number, b.number, { actor: ACTOR }).ok, true);
+	assert.equal(getItem(root, "demo", c.number)?.parent, b.number);
+
+	const cycle = setParent(root, "demo", a.number, c.number, { actor: ACTOR });
+	assert.equal(cycle.ok, false);
+	assert.equal(cycle.ok === false && cycle.error.code, "cycle");
+	const self = setParent(root, "demo", a.number, a.number, { actor: ACTOR });
+	assert.equal(self.ok, false);
+	assert.equal(self.ok === false && self.error.code, "cycle");
+	const missing = setParent(root, "demo", a.number, 99, { actor: ACTOR });
+	assert.equal(missing.ok, false);
+	assert.equal(missing.ok === false && missing.error.code, "not-found");
+	assert.equal(getItem(root, "demo", a.number)?.parent, undefined, "failed writes change nothing");
+
+	const cleared = setParent(root, "demo", c.number, null, { actor: ACTOR });
+	assert.equal(cleared.ok, true);
+	assert.ok(cleared.ok);
+	assert.equal(cleared.item.parent, undefined);
+	assert.equal("parent" in cleared.item, false);
+	assert.deepEqual(listEvents(root, "demo").at(-1)?.patch, { parent: [b.number, null] });
+});
+
+test("archiveItem hides items from archived-filtered listings and can restore them", () => {
+	const root = makeRoot();
+	const a = create(root, "demo", "a");
+	const b = create(root, "demo", "b");
+	const archived = archiveItem(root, "demo", a.number, { actor: ACTOR });
+	assert.equal(archived.ok, true);
+	assert.ok(archived.ok);
+	assert.equal(archived.item.archived, true);
+	assert.equal(archived.item.rev, 2);
+	assert.equal(listEvents(root, "demo").at(-1)?.op, "archive");
+	assert.deepEqual(listEvents(root, "demo").at(-1)?.patch, { archived: [false, true] });
+
+	assert.equal(listItems(root, "demo").length, 2, "the raw listing keeps archived items");
+	assert.deepEqual(
+		listItems(root, "demo", { includeArchived: false }).map((item) => item.number),
+		[b.number],
+	);
+
+	const again = archiveItem(root, "demo", a.number, { actor: ACTOR });
+	assert.equal(again.ok, true);
+	assert.equal(again.ok === true && again.item.rev, 2, "archiving twice is a no-op");
+
+	const restored = archiveItem(root, "demo", a.number, { actor: ACTOR, archived: false });
+	assert.equal(restored.ok, true);
+	assert.equal(restored.ok === true && restored.item.archived, undefined);
+	assert.equal(listItems(root, "demo", { includeArchived: false }).length, 2);
+});
+
+test("broken item files are reported and skipped, never fatal", () => {
+	const root = makeRoot();
+	const paths = boardPaths(root, "demo");
+	const good = create(root, "demo", "good");
+	writeFileSync(join(paths.itemsDir, "2.json"), "{ this is not json");
+	writeFileSync(join(paths.itemsDir, "3.json"), JSON.stringify(["not", "an", "object"]));
+	mkdirSync(join(paths.itemsDir, "subdir"), { recursive: true });
+
+	const { items, broken } = readBoardItems(root, "demo");
+	assert.deepEqual(
+		items.map((item) => item.number),
+		[good.number],
+	);
+	assert.deepEqual(
+		broken.map((entry) => entry.number).sort(),
+		[2, 3],
+	);
+	assert.equal(broken.every((entry) => typeof entry.reason === "string"), true);
+
+	// the board keeps working: a new item is numbered after the highest file on disk
+	const next = create(root, "demo", "after the damage");
+	assert.equal(next.number, 4);
+	assert.equal(readBoardItems(root, "demo").items.length, 2);
+	assert.equal(getItem(root, "demo", 2), null);
+});
+
+test("meta.json missing: columns and nextNumber are rebuilt from the registry and the files", () => {
+	const root = makeRoot();
+	const result = ensureProject(
+		{
+			id: "custom",
+			name: "Custom Board",
+			paths: [root],
+			columns: [
+				{ id: "backlog", name: "Backlog", canonical: "todo", done: false },
+				{ id: "shipping", name: "Shipping", canonical: "done", done: true },
+			],
+			labels: ["bug", "feat"],
+		},
+		root,
+	);
+	assert.equal(result.ok, true);
+	const paths = boardPaths(root, "custom");
+	mkdirSync(paths.itemsDir, { recursive: true });
+	writeFileSync(
+		join(paths.itemsDir, "4.json"),
+		JSON.stringify({ title: "old", status: "backlog", order: 1048576 }),
+	);
+
+	const meta = readBoardMeta(root, "custom");
+	assert.deepEqual(
+		meta.columns.map((column) => column.id),
+		["backlog", "shipping"],
+	);
+	assert.deepEqual(meta.labels, ["bug", "feat"]);
+	assert.equal(meta.nextNumber, 5);
+	assert.deepEqual(
+		boardColumns(root, "custom").map((column) => column.canonical),
+		["todo", "done"],
+	);
+
+	const item = create(root, "custom", "new one");
+	assert.equal(item.number, 5);
+	// the board's first column is not `todo`, so that is the default status
+	assert.equal(item.status, "backlog");
+	// the custom done column drives closedAt
+	const shipped = moveItem(root, "custom", item.number, "shipping", { actor: ACTOR });
+	assert.equal(shipped.ok, true);
+	assert.equal(shipped.ok === true && typeof shipped.item.closedAt, "number");
+	assert.equal(existsSync(paths.metaFile), true, "the first mutation materialises meta.json");
+});
+
+test("rebuildDerived repairs participants and the comment count from events and comments", () => {
+	const root = makeRoot();
+	const item = create(root, "demo", "tampered");
+	claimItem(root, "demo", item.number, { actor: OTHER });
+	addComment(root, "demo", item.number, "hello", { actor: OTHER });
+
+	const paths = boardPaths(root, "demo");
+	const file = join(paths.itemsDir, `${item.number}.json`);
+	const onDisk = JSON.parse(readFileSync(file, "utf8"));
+	onDisk.participants = [];
+	onDisk.comments = 99;
+	writeFileSync(file, JSON.stringify(onDisk));
+
+	const rebuilt = rebuildDerived(root, "demo");
+	assert.equal(rebuilt.ok, true);
+	assert.ok(rebuilt.ok);
+	assert.deepEqual(rebuilt.repaired, [item.number]);
+	const repaired = getItem(root, "demo", item.number);
+	assert.deepEqual(
+		repaired?.participants.map((participant) => participant.id),
+		[ACTOR, OTHER],
+	);
+	assert.equal(repaired?.comments, 99, "the count never decreases on rebuild");
+	assert.equal(repaired?.rev, onDisk.rev, "a derived repair does not bump rev");
+
+	// a second rebuild finds nothing left to do
+	const again = rebuildDerived(root, "demo");
+	assert.equal(again.ok, true);
+	assert.deepEqual(again.ok === true && again.repaired, []);
+});
+
+test("listItems tolerates a completely empty board directory", () => {
+	const root = makeRoot();
+	assert.deepEqual(listItems(root, "ghost"), []);
+	assert.equal(getItem(root, "ghost", 1), null);
+	assert.deepEqual(listEvents(root, "ghost"), []);
+	assert.deepEqual(listComments(root, "ghost", 1), []);
+	assert.equal(createItem(root, "ghost", { title: "  " }, {}).ok, false);
+	// an invalid project id is refused before any board path is built
+	const bad = createItem(root, "../escape", { title: "x" }, {});
+	assert.equal(bad.ok, false);
+	assert.equal(bad.ok === false && bad.error.code, "invalid");
+	assert.deepEqual(readdirSync(join(root, "boards")), ["ghost"], "no path traversal");
+});
+
+test("the Board handle forwards every mutation to the same files", () => {
+	const root = makeRoot();
+	const board = openBoard(root, "handle");
+	const created = board.create({ title: "via handle" }, { actor: ACTOR });
+	assert.equal(created.ok, true);
+	assert.ok(created.ok);
+	const number = created.item.number;
+	assert.equal(board.claim(number, { actor: OTHER }).ok, true);
+	assert.equal(board.comment(number, "note", { actor: OTHER }).ok, true);
+	assert.equal(board.comments(number).length, 1);
+	assert.equal(board.link(number, { type: "relates", item: 99 }, { actor: ACTOR }).ok, true);
+	assert.equal(board.unlink(number, { type: "relates", item: 99 }, { actor: ACTOR }).ok, true);
+	assert.equal(board.update(number, { title: "renamed" }, { actor: ACTOR }).ok, true);
+	assert.equal(board.move(number, "done", { actor: ACTOR }).ok, true);
+	assert.equal(board.archive(number, { actor: ACTOR }).ok, true);
+	assert.equal(board.release(number, { actor: OTHER }).ok, true);
+	assert.equal(board.events().length >= 6, true);
+	assert.equal(board.rebuildDerived().ok, true);
+	assert.equal(board.read({ includeArchived: false }).items.length, 0);
+	assert.equal(board.list().length, 1);
+	assert.equal(readdirSync(board.paths.itemsDir).includes(`${number}.json`), true);
+});

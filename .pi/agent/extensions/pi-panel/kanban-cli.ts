@@ -1,0 +1,741 @@
+/**
+ * kanban-cli — the standalone kanban CLI: the tmux-popup TUI (`kanban-popup.ts`
+ * opens `<node> kanban-cli.ts tui --store <dir> [--project <id>]`), a plain
+ * text `board` for scripts / non-TTY use, and a local `rebuild` repair.
+ *
+ *   tui      --store DIR [--project ID | --all] [--actor REF]   interactive TUI
+ *   board    --store DIR [--project ID | --all] [--limit N]     plain-text board
+ *   rebuild  --store DIR [--project ID]                         rebuildDerived
+ *
+ * The TUI is deliberately a *simple* surface: read the board, and move /
+ * claim / release / comment. Everything long-form (titles, descriptions,
+ * labels, dates, links) stays in the web panel or `/pi-panel:kanban new`.
+ *
+ * This module owns everything the pure `kanban-tui.ts` may not touch: raw mode
+ * + the alternate screen (restored on every exit path), SIGINT/SIGTERM/SIGWINCH
+ * handling, `watchBoard` reloads, the store writes (with `expectedRev` and
+ * one-line conflict recovery) and the row-diff repaint throttle. It imports
+ * no pi host module, so `node kanban-cli.ts` runs outside pi (the popup does).
+ */
+import { readProjects, resolveProjectForCwd } from "./kanban/projects.ts";
+import { resolveKanbanDir } from "./kanban/io.ts";
+import { agentActor, humanActor, nonNegativeInt, type KanbanActor } from "./kanban/model.ts";
+import { pathToFileURL } from "node:url";
+import { boardView, itemView } from "./kanban/query.ts";
+import {
+	addComment,
+	boardColumns,
+	claimItem,
+	getItem,
+	moveItem,
+	rebuildDerived,
+	releaseItem,
+} from "./kanban/store.ts";
+import { WATCH_DEBOUNCE_MS, watchBoard, watchBoardProject, type BoardWatcher } from "./kanban/watch.ts";
+import {
+	TUI_ESC_FLUSH_MS,
+	TUI_RELOAD_MIN_GAP_MS,
+	clampTuiState,
+	decodeKeys,
+	detailFromItemView,
+	initialTuiState,
+	paintTuiFrame,
+	reduceKey,
+	renderBoardText,
+	renderFrame,
+	tuiBoardFromView,
+	withDetail,
+	type TuiBoard,
+	type TuiCard,
+	type TuiColumn,
+	type TuiContext,
+	type TuiDetail,
+	type TuiEffect,
+	type TuiKey,
+	type TuiProjectRef,
+	type TuiState,
+} from "./kanban-tui.ts";
+
+export const KANBAN_CLI_USAGE = `usage: kanban-cli.ts <command> [options]
+
+  tui      [--store DIR] [--project ID | --all] [--actor REF]
+           interactive board (tmux popup); needs a TTY
+  board    [--store DIR] [--project ID | --all] [--limit N]
+           print the board as plain text
+  rebuild  [--store DIR] [--project ID]
+           rebuild derived fields (participants, comment counts)
+
+  --store DIR   kanban root (default ~/.pi/agent/kanban, or PI_KANBAN_DIR)
+  --project ID  one board; omitted = the project owning the cwd (else global)
+  --all         every registered project in one global board
+  --actor REF   actor for writes ("agent:<callsign>", "human:<user>");
+                default PI_TELECOM_CALLSIGN, else human:$USER
+`;
+
+export const EXIT_USAGE = 2;
+
+export type KanbanCliCommand = "tui" | "board" | "rebuild" | "help";
+
+export interface KanbanCliArgs {
+	command: KanbanCliCommand;
+	store?: string;
+	project?: string;
+	all: boolean;
+	limit?: number;
+	actor?: string;
+	/** set when the argv was unusable (main prints usage and exits EXIT_USAGE) */
+	error?: string;
+}
+
+/** Parse argv. Pure: no env, no fs — the caller resolves the store default. */
+export function parseKanbanCliArgs(argv: readonly string[]): KanbanCliArgs {
+	const args: KanbanCliArgs = { command: "help", all: false };
+	const words: string[] = [];
+	for (let index = 0; index < argv.length; index += 1) {
+		const token = argv[index] ?? "";
+		const takeValue = (flag: string): string | undefined | null => {
+			const next = argv[index + 1];
+			if (next !== undefined && !next.startsWith("-")) {
+				index += 1;
+				return next;
+			}
+			args.error = `${flag} needs a value`;
+			return null;
+		};
+		if (token === "--all") {
+			args.all = true;
+			continue;
+		}
+		if (token === "--store" || token === "-s") {
+			const value = takeValue(token);
+			if (value === null) return args;
+			if (value !== undefined) args.store = value;
+			continue;
+		}
+		if (token.startsWith("--store=")) {
+			const value = token.slice("--store=".length);
+			if (value.length > 0) args.store = value;
+			continue;
+		}
+		if (token === "--project" || token === "-p") {
+			const value = takeValue(token);
+			if (value === null) return args;
+			if (value !== undefined) args.project = value;
+			continue;
+		}
+		if (token.startsWith("--project=")) {
+			const value = token.slice("--project=".length);
+			if (value.length > 0) args.project = value;
+			continue;
+		}
+		if (token === "--actor") {
+			const value = takeValue(token);
+			if (value === null) return args;
+			if (value !== undefined) args.actor = value;
+			continue;
+		}
+		if (token.startsWith("--actor=")) {
+			const value = token.slice("--actor=".length);
+			if (value.length > 0) args.actor = value;
+			continue;
+		}
+		if (token === "--limit") {
+			const value = takeValue(token);
+			if (value === null) return args;
+			if (value !== undefined && /^\d+$/.test(value)) args.limit = Number.parseInt(value, 10);
+			continue;
+		}
+		if (token.startsWith("--limit=")) {
+			const value = token.slice("--limit=".length);
+			if (/^\d+$/.test(value)) args.limit = Number.parseInt(value, 10);
+			continue;
+		}
+		if (token === "--help" || token === "-h") {
+			args.command = "help";
+			return args;
+		}
+		if (token.startsWith("-")) {
+			args.error = `unknown option: ${token}`;
+			return args;
+		}
+		words.push(token);
+	}
+	const command = words[0];
+	if (command === undefined) {
+		args.command = "help";
+		return args;
+	}
+	if (command === "tui" || command === "board" || command === "rebuild" || command === "help") {
+		args.command = command;
+		return args;
+	}
+	args.error = `unknown command: ${command}`;
+	return args;
+}
+
+/**
+ * The actor writes are attributed to: an explicit `--actor`, else
+ * `PI_TELECOM_CALLSIGN` (agent), else the human behind `$USER`. The popup has
+ * no pi session, so this is the only identity available there.
+ */
+export function cliActor(explicit?: string, env: NodeJS.ProcessEnv = process.env): KanbanActor {
+	if (explicit !== undefined && explicit.trim().length > 0) {
+		return agentActor({ explicit: explicit.trim() });
+	}
+	if (typeof env.PI_TELECOM_CALLSIGN === "string" && env.PI_TELECOM_CALLSIGN.trim().length > 0) {
+		return agentActor({ callsign: env.PI_TELECOM_CALLSIGN });
+	}
+	return humanActor({ user: env.USER ?? null });
+}
+
+export interface CliView {
+	all: boolean;
+	project?: string;
+}
+
+export interface ResolveViewInput {
+	store: string;
+	cwd: string;
+	project?: string;
+	all: boolean;
+}
+
+export interface ResolveViewResult {
+	view: CliView;
+	/** human-readable note (shown in the TUI title/hint and on stderr for `board`) */
+	note?: string;
+	/** true when an explicit `--project` is not in the registry */
+	unknownProject?: boolean;
+}
+
+/**
+ * Which board the CLI opens: an explicit `--project` (must be registered),
+ * `--all` (global), else the project owning `cwd` (`resolveProjectForCwd`),
+ * else the global board with a note.
+ */
+export function resolveCliView(input: ResolveViewInput): ResolveViewResult {
+	const projects = readProjects(input.store);
+	const explicit = input.project?.trim();
+	if (input.all) return { view: { all: true } };
+	if (explicit !== undefined && explicit.length > 0) {
+		if (!projects.some((project) => project.id === explicit)) {
+			return {
+				view: { all: false, project: explicit },
+				note: `unknown kanban project "${explicit}"`,
+				unknownProject: true,
+			};
+		}
+		return { view: { all: false, project: explicit } };
+	}
+	const matched = resolveProjectForCwd(input.cwd, { dir: input.store, projects });
+	if (matched) return { view: { all: false, project: matched.id } };
+	if (projects.length === 0) {
+		return { view: { all: true }, note: "no kanban project registered yet" };
+	}
+	return { view: { all: true }, note: `no project for ${input.cwd} — showing all projects` };
+}
+
+// ---------------------------------------------------------------------------
+// Effect → store
+// ---------------------------------------------------------------------------
+
+export interface EffectOutcome {
+	ok: boolean;
+	message: string;
+	/** true when the board should be re-read after this effect */
+	reload: boolean;
+}
+
+/** Run one reducer effect against the store (exported so tests can drive it). */
+export function applyTuiEffect(root: string, effect: TuiEffect, actor: KanbanActor): EffectOutcome {
+	// An explicit expectedRev that is not a non-negative integer must never slip
+	// through to the store as "no guard": refuse it readably before any write.
+	if ("expectedRev" in effect && nonNegativeInt(effect.expectedRev) === undefined) {
+		return { ok: false, message: "invalid: expectedRev must be a non-negative integer", reload: false };
+	}
+	switch (effect.type) {
+		case "move": {
+			const result = moveItem(root, effect.project, effect.number, effect.status, {
+				actor: actor.id,
+				expectedRev: effect.expectedRev,
+			});
+			return writeOutcome(result, `moved #${effect.number} → ${effect.status}`);
+		}
+		case "claim": {
+			const result = claimItem(root, effect.project, effect.number, {
+				actor: actor.id,
+				expectedRev: effect.expectedRev,
+			});
+			return writeOutcome(result, `claimed #${effect.number}`);
+		}
+		case "release": {
+			const result = releaseItem(root, effect.project, effect.number, {
+				actor: actor.id,
+				expectedRev: effect.expectedRev,
+			});
+			return writeOutcome(result, `released #${effect.number}`);
+		}
+		case "comment": {
+			const result = addComment(root, effect.project, effect.number, effect.body, {
+				actor: actor.id,
+				expectedRev: effect.expectedRev,
+			});
+			return writeOutcome(result, `commented on #${effect.number}`);
+		}
+		default:
+			return { ok: true, message: "", reload: false };
+	}
+}
+
+function writeOutcome(
+	result: { ok: true } | { ok: false; error: { code: string; message: string } },
+	successMessage: string,
+): EffectOutcome {
+	if (result.ok) return { ok: true, message: successMessage, reload: true };
+	const error = result.error;
+	if (error.code === "conflict") {
+		return { ok: false, message: `conflict: ${error.message} — reloaded`, reload: true };
+	}
+	return { ok: false, message: `${error.code}: ${error.message}`, reload: false };
+}
+
+// ---------------------------------------------------------------------------
+// TUI runtime
+// ---------------------------------------------------------------------------
+
+/** The pieces of a terminal stream the TUI touches (stdin/stderr stay untouched). */
+export interface TuiIo {
+	write?(chunk: string): unknown;
+	on?(event: string, listener: (...args: unknown[]) => void): unknown;
+	off?(event: string, listener: (...args: unknown[]) => void): unknown;
+	setRawMode?(mode: boolean): unknown;
+	pause?(): unknown;
+	isTTY?: boolean;
+	columns?: number;
+	rows?: number;
+}
+
+export interface TuiStreams {
+	input: TuiIo;
+	output: TuiIo;
+}
+
+export interface RunTuiOptions {
+	root: string;
+	cwd: string;
+	project?: string;
+	all: boolean;
+	actor: KanbanActor;
+	streams?: TuiStreams;
+	color?: boolean;
+	/** test hook: called after the first frame is painted */
+	onFirstFrame?: () => void;
+}
+
+const ENTER_FULLSCREEN = "\x1b[?1049h\x1b[?25l\x1b[H";
+const LEAVE_FULLSCREEN = "\x1b[0m\x1b[?25h\x1b[?1049l";
+
+function readSize(stream: TuiStreams): { width: number; height: number } {
+	const width = typeof stream.output.columns === "number" && stream.output.columns > 0 ? stream.output.columns : 80;
+	const height = typeof stream.output.rows === "number" && stream.output.rows > 0 ? stream.output.rows : 24;
+	return { width, height };
+}
+
+function writeTo(stream: TuiIo, chunk: string): void {
+	stream.write?.(chunk);
+}
+
+/**
+ * The status a global-view move writes: the card's own project column for that
+ * canonical group (`shipping` for the `done` group). A project that has no
+ * column for the group cannot receive the card, so the move is refused.
+ */
+function globalTargetStatus(root: string): (card: TuiCard, column: TuiColumn) => string | undefined {
+	return (card, column) => {
+		const columns = boardColumns(root, card.project);
+		const direct = columns.find((entry) => entry.id === column.id);
+		if (direct) return direct.id;
+		const byCanonical = columns.find((entry) => entry.canonical === column.canonical);
+		return byCanonical?.id;
+	};
+}
+
+function loadDetail(root: string, project: string, number: number): TuiDetail | null {
+	const view = itemView(project, number, { dir: root, comments: 20, events: 10 });
+	if (!view) return null;
+	const detail = detailFromItemView(view);
+	if (view.item.parent !== undefined) {
+		const parent = getItem(root, project, view.item.parent);
+		if (parent) detail.parentTitle = parent.title;
+	}
+	return detail;
+}
+
+/**
+ * Run the interactive TUI until the user quits (q / Ctrl-C / SIGINT / SIGTERM).
+ * Never leaves the terminal in raw mode or on the alternate screen.
+ */
+export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
+	const streams = options.streams ?? { input: process.stdin, output: process.stdout };
+	const { input, output } = streams;
+	if (input.isTTY !== true || output.isTTY !== true) {
+		writeTo(output, "kanban: the TUI needs an interactive terminal (use `kanban-cli.ts board` instead)\n");
+		return EXIT_USAGE;
+	}
+	const root = resolveKanbanDir(options.root);
+	const resolved = resolveCliView({
+		store: root,
+		cwd: options.cwd,
+		project: options.project,
+		all: options.all,
+	});
+	if (options.project !== undefined && options.project.trim().length > 0 && resolved.unknownProject === true) {
+		writeTo(output, `kanban: ${resolved.note ?? "unknown project"}\n`);
+		return EXIT_USAGE;
+	}
+	let view: CliView = resolved.view;
+
+	let size = readSize(streams);
+	let state: TuiState = initialTuiState({ status: resolved.note ?? "live" });
+	const ctx: TuiContext = {
+		board: { all: view.all, columns: [], broken: 0, ...(view.project !== undefined ? { project: view.project } : {}) },
+		projects: [],
+		actorId: options.actor.id,
+		width: size.width,
+		height: size.height,
+		...(view.all ? { targetStatus: globalTargetStatus(root) } : {}),
+	};
+	let lastLines: string[] = [];
+	let stopped = false;
+	let lastReloadAt = 0;
+	let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+	let escTimer: ReturnType<typeof setTimeout> | null = null;
+	let keyBuffer = "";
+	const watchers: BoardWatcher[] = [];
+	let resolveExit: ((code: number) => void) | null = null;
+	const done = new Promise<number>((resolve) => {
+		resolveExit = resolve;
+	});
+	const stop = (code: number): void => {
+		if (stopped) return;
+		stopped = true;
+		resolveExit?.(code);
+	};
+
+	const projectRefs = (): TuiProjectRef[] =>
+		readProjects(root).map((project) => ({ id: project.id, name: project.name }));
+
+	const draw = (): void => {
+		if (stopped) return;
+		const lines = renderFrame(state, { ...ctx, ...(options.color === true ? { color: true } : {}) });
+		const bytes = paintTuiFrame(lastLines, lines, ctx.height);
+		if (bytes.length > 0) {
+			lastLines = lines;
+			writeTo(output, bytes);
+		}
+	};
+	let drawPending = false;
+	const scheduleDraw = (): void => {
+		if (stopped || drawPending) return;
+		drawPending = true;
+		queueMicrotask(() => {
+			drawPending = false;
+			if (!stopped) draw();
+		});
+	};
+
+	const reloadBoard = (reason: "initial" | "watch" | "manual" | "write" | "view"): void => {
+		if (stopped) return;
+		lastReloadAt = Date.now();
+		const view2 = boardView(
+			view.all ? { dir: root, all: true } : { dir: root, project: view.project as string },
+		);
+		ctx.board = tuiBoardFromView(view2);
+		ctx.projects = projectRefs();
+		ctx.targetStatus = view.all
+			? globalTargetStatus(root)
+			: (_card, column) => column.id;
+		if (reason === "manual") state = { ...state, status: "reloaded", message: "" };
+		if (state.mode === "detail" && state.detail !== undefined) {
+			const detail = loadDetail(root, state.detail.item.project, state.detail.item.number);
+			if (detail === null) {
+				state = { ...withDetail(state, null), mode: "normal", message: "item disappeared" };
+			} else {
+				state = { ...state, detail, detailScroll: state.detailScroll };
+			}
+		}
+		state = clampTuiState(state, ctx);
+		scheduleDraw();
+	};
+	const scheduleReload = (reason: "watch" | "manual" | "write"): void => {
+		if (stopped) return;
+		const gap = Date.now() - lastReloadAt;
+		if (gap >= TUI_RELOAD_MIN_GAP_MS) {
+			reloadBoard(reason);
+			return;
+		}
+		if (reloadTimer !== null) return;
+		reloadTimer = setTimeout(() => {
+			reloadTimer = null;
+			scheduleReload(reason);
+		}, TUI_RELOAD_MIN_GAP_MS - gap);
+	};
+
+	const closeWatchers = (): void => {
+		for (const watcher of watchers) watcher.close();
+		watchers.length = 0;
+	};
+	const armWatchers = (): void => {
+		closeWatchers();
+		const onChange = (): void => scheduleReload("watch");
+		watchers.push(watchBoard(root, onChange, { debounceMs: WATCH_DEBOUNCE_MS }));
+		if (view.all) {
+			for (const project of readProjects(root)) {
+				watchers.push(watchBoardProject(root, project.id, onChange, { debounceMs: WATCH_DEBOUNCE_MS }));
+			}
+		} else if (view.project !== undefined) {
+			watchers.push(watchBoardProject(root, view.project, onChange, { debounceMs: WATCH_DEBOUNCE_MS }));
+		}
+	};
+
+	const setView = (next: CliView): void => {
+		if (next.all === view.all && next.project === view.project) return;
+		view = next;
+		ctx.board = { all: view.all, columns: [], broken: 0, ...(view.project !== undefined ? { project: view.project } : {}) };
+		state = { ...state, selected: [], focusCol: 0, moveTarget: 0, status: view.all ? "global view" : `project ${view.project}` };
+		armWatchers();
+		lastReloadAt = 0;
+		reloadBoard("view");
+	};
+
+	const runEffects = (effects: readonly TuiEffect[]): void => {
+		for (const effect of effects) {
+			if (stopped) return;
+			switch (effect.type) {
+				case "quit":
+					stop(0);
+					return;
+				case "reload":
+					scheduleReload("manual");
+					break;
+				case "view":
+					setView(effect.all ? { all: true } : { all: false, project: effect.project });
+					break;
+				case "open-detail": {
+					const detail = loadDetail(root, effect.project, effect.number);
+					if (detail === null) {
+						state = { ...state, mode: "normal", message: `#${effect.number} not found` };
+					} else {
+						state = withDetail({ ...state, mode: "detail" }, detail);
+					}
+					break;
+				}
+				default: {
+					const outcome = applyTuiEffect(root, effect, options.actor);
+					state = { ...state, message: outcome.message };
+					if (outcome.reload) scheduleReload("write");
+					break;
+				}
+			}
+		}
+	};
+
+	const handleKeys = (keys: readonly TuiKey[]): void => {
+		for (const key of keys) {
+			if (stopped) return;
+			const reduction = reduceKey(state, key, ctx);
+			state = clampTuiState(reduction.state, ctx);
+			runEffects(reduction.effects);
+			scheduleDraw();
+		}
+	};
+
+	const onData = (chunk: unknown): void => {
+		const text = typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8");
+		const decoded = decodeKeys(keyBuffer, text, { flush: false });
+		keyBuffer = decoded.rest;
+		if (escTimer !== null) {
+			clearTimeout(escTimer);
+			escTimer = null;
+		}
+		handleKeys(decoded.keys);
+		if (keyBuffer.length > 0 && !stopped) {
+			escTimer = setTimeout(() => {
+				escTimer = null;
+				const flushed = decodeKeys(keyBuffer, "", { flush: true });
+				keyBuffer = flushed.rest;
+				handleKeys(flushed.keys);
+			}, TUI_ESC_FLUSH_MS);
+			escTimer.unref?.();
+		}
+	};
+	const onResize = (): void => {
+		if (stopped) return;
+		size = readSize(streams);
+		ctx.width = size.width;
+		ctx.height = size.height;
+		state = clampTuiState(state, ctx);
+		lastLines = [];
+		draw();
+	};
+	const onSignal = (): void => stop(0);
+
+	process.on("SIGINT", onSignal);
+	process.on("SIGTERM", onSignal);
+	let rawEnabled = false;
+	try {
+		writeTo(output, ENTER_FULLSCREEN);
+		if (typeof input.setRawMode === "function") {
+			try {
+				input.setRawMode(true);
+				rawEnabled = true;
+			} catch {
+				rawEnabled = false;
+			}
+		}
+		input.on?.("data", onData);
+		output.on?.("resize", onResize);
+		reloadBoard("initial");
+		armWatchers();
+		draw();
+		options.onFirstFrame?.();
+		return await done;
+	} finally {
+		stopped = true;
+		if (reloadTimer !== null) clearTimeout(reloadTimer);
+		if (escTimer !== null) clearTimeout(escTimer);
+		closeWatchers();
+		process.off("SIGINT", onSignal);
+		process.off("SIGTERM", onSignal);
+		try {
+			input.off?.("data", onData);
+			output.off?.("resize", onResize);
+			// a paused stdin no longer keeps the event loop alive: without this the
+			// process lingers after `q` even though the screen was restored.
+			input.pause?.();
+		} catch {
+			// best effort
+		}
+		if (rawEnabled) {
+			try {
+				input.setRawMode?.(false);
+			} catch {
+				// best effort
+			}
+		}
+		try {
+			writeTo(output, LEAVE_FULLSCREEN);
+		} catch {
+			// best effort
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// main
+// ---------------------------------------------------------------------------
+
+export interface CliMainStreams {
+	stdout: { write(chunk: string): unknown; columns?: number; rows?: number; isTTY?: boolean };
+	stderr: { write(chunk: string): unknown };
+	stdin: TuiIo;
+	env: NodeJS.ProcessEnv;
+	cwd: string;
+}
+
+function defaultStreams(): CliMainStreams {
+	return {
+		stdout: process.stdout,
+		stderr: process.stderr,
+		stdin: process.stdin,
+		env: process.env,
+		cwd: process.cwd(),
+	};
+}
+
+export async function main(argv: readonly string[], streams: CliMainStreams = defaultStreams()): Promise<number> {
+	const args = parseKanbanCliArgs(argv);
+	if (args.error !== undefined) {
+		streams.stderr.write(`kanban: ${args.error}\n\n${KANBAN_CLI_USAGE}`);
+		return EXIT_USAGE;
+	}
+	if (args.command === "help") {
+		streams.stdout.write(KANBAN_CLI_USAGE);
+		return 0;
+	}
+	const root = resolveKanbanDir(args.store ?? streams.env.PI_KANBAN_DIR);
+	const resolved = resolveCliView({
+		store: root,
+		cwd: streams.cwd,
+		...(args.project !== undefined ? { project: args.project } : {}),
+		all: args.all,
+	});
+
+	if (args.command === "board") {
+		if (resolved.unknownProject === true) {
+			streams.stderr.write(`kanban: ${resolved.note ?? "unknown project"}\n`);
+			return EXIT_USAGE;
+		}
+		const view = boardView(
+			resolved.view.all
+				? { dir: root, all: true }
+				: { dir: root, project: resolved.view.project as string },
+		);
+		const board: TuiBoard = tuiBoardFromView(view);
+		const label = resolved.view.all ? "all projects" : (resolved.view.project ?? "board");
+		const projects = readProjects(root).map((project) => ({ id: project.id, name: project.name }));
+		const name = resolved.view.all
+			? label
+			: (projects.find((project) => project.id === resolved.view.project)?.name ?? label);
+		streams.stdout.write(
+			`${renderBoardText(board, { label: name, ...(args.limit !== undefined ? { limit: args.limit } : {}) })}\n`,
+		);
+		if (resolved.note !== undefined) streams.stderr.write(`kanban: ${resolved.note}\n`);
+		return 0;
+	}
+
+	if (args.command === "rebuild") {
+		const projects = readProjects(root);
+		const targets = resolved.view.all
+			? projects.map((project) => project.id)
+			: [resolved.view.project ?? ""];
+		if (targets.length === 0) {
+			streams.stdout.write("kanban: no projects to rebuild\n");
+			return 0;
+		}
+		for (const project of targets) {
+			if (project.length === 0) continue;
+			const result = rebuildDerived(root, project);
+			if (!result.ok) {
+				streams.stderr.write(`kanban: rebuild ${project}: ${result.error.message}\n`);
+				return 1;
+			}
+			streams.stdout.write(`kanban: ${project} rebuilt (${result.repaired.length} item(s) repaired)\n`);
+		}
+		return 0;
+	}
+
+	return await runKanbanTui({
+		root,
+		cwd: streams.cwd,
+		...(args.project !== undefined ? { project: args.project } : {}),
+		all: args.all,
+		actor: cliActor(args.actor, streams.env),
+		streams: { input: streams.stdin, output: streams.stdout },
+		color: streams.env.NO_COLOR === undefined,
+	});
+}
+
+const invokedPath = process.argv[1];
+if (invokedPath !== undefined && import.meta.url === pathToFileURL(invokedPath).href) {
+	main(process.argv.slice(2)).then(
+		(code) => {
+			process.exitCode = code;
+		},
+		(error: unknown) => {
+			const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+			process.stderr.write(`kanban: ${message}\n`);
+			process.exitCode = 1;
+		},
+	);
+}

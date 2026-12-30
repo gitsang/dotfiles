@@ -19,6 +19,12 @@
  *
  * Commands (one entry per panel, registered under the `pi-panel:` namespace):
  *   /pi-panel:sidebar [enable|disable|reload|toggle]
+ *   /pi-panel:kanban  [open|board|new|claim|release|done|move|comment|projects|sync]
+ *   /kanban           the same kanban command as a top-level alias
+ *
+ * LLM tool: `kanban` (kanban-tool.ts). The tool and the commands are registered
+ * when the extension loads — never inside the TUI-only `session_start` guard —
+ * so web/rpc/subagent sessions keep them; each surface checks the context itself.
  */
 
 import {
@@ -39,6 +45,8 @@ import {
 	type StatusUpdateEvent,
 } from "../pi-status/store.ts";
 import { TmuxSidebar, type TmuxSidebarConfig } from "./pane.ts";
+import { KANBAN_SUBCOMMANDS, runKanbanCommand } from "./kanban-command.ts";
+import { registerKanbanTool } from "./kanban-tool.ts";
 
 const EXT_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -51,6 +59,10 @@ export type PanelSubcommand = (typeof PANEL_SUBCOMMANDS)[number];
 
 export const PANEL_COMMAND_NAMESPACE = "pi-panel";
 export const SIDEBAR_PANEL_ID = "sidebar";
+export { KANBAN_SUBCOMMANDS } from "./kanban-command.ts";
+export const KANBAN_PANEL_ID = "kanban";
+/** The short top-level alias of `/pi-panel:kanban` (`/kanban`). */
+export const KANBAN_COMMAND_ALIAS = "kanban";
 
 export interface PanelCompletionItem {
 	value: string;
@@ -84,7 +96,15 @@ export interface PanelDefinition {
 	id: string;
 	description: string;
 	completions(prefix: string): PanelCompletionItem[] | null;
-	commands: PanelCommandHandlers;
+	/** the enable|disable|reload|toggle table (the sidebar panel) */
+	commands?: PanelCommandHandlers;
+	/** the subcommand words handed to `run` (default `PANEL_SUBCOMMANDS`) */
+	subcommands?: readonly string[];
+	/**
+	 * Subcommand handler: a panel that declares `run` is dispatched here instead
+	 * of the toggle table, and decides itself what a non-TUI context gets.
+	 */
+	run?: (sub: string, rest: string, ctx: ExtensionContext) => void | Promise<void>;
 }
 
 export interface PanelCommandDef {
@@ -101,15 +121,16 @@ export function panelCommandName(id: string): string {
 	return `${PANEL_COMMAND_NAMESPACE}:${id}`;
 }
 
-export function panelUsage(id: string): string {
-	return `usage: /${panelCommandName(id)} [${PANEL_SUBCOMMANDS.join("|")}]`;
+export function panelUsage(id: string, subcommands: readonly string[] = PANEL_SUBCOMMANDS): string {
+	return `usage: /${panelCommandName(id)} [${subcommands.join("|")}]`;
 }
 
 export function panelCompletions(
 	prefix: string,
+	subcommands: readonly string[] = PANEL_SUBCOMMANDS,
 ): Array<{ value: string; label: string }> | null {
 	const needle = prefix.trim().toLowerCase();
-	const matches = PANEL_SUBCOMMANDS
+	const matches = subcommands
 		.filter((word) => word.startsWith(needle))
 		.map((word) => ({ value: word, label: word }));
 	return matches.length > 0 ? matches : null;
@@ -138,8 +159,22 @@ export function dispatchPanelCommand(
 	panel: PanelDefinition,
 	args: string,
 	ctx: ExtensionContext,
-): void {
+): void | Promise<void> {
+	if (panel.run) return dispatchPanelRun(panel, args, ctx);
+	dispatchTogglePanel(panel, args, ctx);
+}
+
+/**
+ * enable|disable|reload|toggle panels (the sidebar): TUI-only, and every notice
+ * word here is byte-stable (index.test.ts asserts them).
+ */
+function dispatchTogglePanel(panel: PanelDefinition, args: string, ctx: ExtensionContext): void {
 	const prefix = panelCommandName(panel.id);
+	const commands = panel.commands;
+	if (!commands) {
+		notifyTui(ctx, `${prefix}: ${panelUsage(panel.id)}`, "warning");
+		return;
+	}
 	if (!isTuiContext(ctx)) {
 		notifyTui(ctx, `${prefix}: unavailable outside the TUI`, "warning");
 		return;
@@ -149,7 +184,7 @@ export function dispatchPanelCommand(
 	if (
 		sub === "enable" || sub === "disable" || sub === "reload" || sub === "toggle"
 	) {
-		const result = panel.commands[sub]();
+		const result = commands[sub]();
 		notifyTui(
 			ctx,
 			`${prefix}: ${result.word}${result.ok ? "" : " (tmux unavailable)"}`,
@@ -157,12 +192,40 @@ export function dispatchPanelCommand(
 		);
 		return;
 	}
-	const state = panel.commands.state();
+	const state = commands.state();
 	const notice = [
 		`${prefix}: enabled=${state.enabled} panes=${state.panes ? "yes" : "no"} width=${state.width}`,
 		panelUsage(panel.id),
 	].join("\n");
 	notifyTui(ctx, notice, sub === "" ? "info" : "warning");
+}
+
+/**
+ * Subcommand panels (`run`): the first word picks the subcommand and the raw
+ * remainder is handed over untouched, so a title or comment keeps its spaces.
+ * Unlike the toggle panels this works in every context the panel accepts; the
+ * panel's own handler decides what to do with a non-TUI context.
+ */
+async function dispatchPanelRun(
+	panel: PanelDefinition,
+	args: string,
+	ctx: ExtensionContext,
+): Promise<void> {
+	const prefix = panelCommandName(panel.id);
+	const words = panel.subcommands ?? PANEL_SUBCOMMANDS;
+	const trimmed = args.trim();
+	const first = trimmed.length === 0 ? "" : trimmed.split(/\s+/)[0];
+	const sub = first.toLowerCase();
+	if (sub.length === 0 || !words.includes(sub)) {
+		notifyTui(ctx, `${prefix}: ${panelUsage(panel.id, words)}`, sub.length === 0 ? "info" : "warning");
+		return;
+	}
+	const rest = trimmed.slice(first.length).trim();
+	try {
+		await panel.run?.(sub, rest, ctx);
+	} catch (error) {
+		notifyTui(ctx, `${prefix}: ${error instanceof Error ? error.message : String(error)}`, "warning");
+	}
 }
 
 /** Registers one `pi-panel:<id>` command per panel with the shared handler. */
@@ -175,10 +238,43 @@ export function registerPanels(
 			description: panel.description,
 			getArgumentCompletions: (prefix: string) => panel.completions(prefix),
 			handler: async (args: string, ctx: ExtensionContext) => {
-				dispatchPanelCommand(panel, args, ctx);
+				await dispatchPanelCommand(panel, args, ctx);
 			},
 		});
 	}
+}
+
+/** Does the host already own a command of that name? (a collision is skipped, never overridden) */
+function commandNameTaken(pi: PanelRegistrar, name: string): boolean {
+	const getCommands = (pi as { getCommands?: () => Array<{ name?: string }> }).getCommands;
+	if (typeof getCommands !== "function") return false;
+	try {
+		const commands = getCommands.call(pi);
+		if (!Array.isArray(commands)) return false;
+		return commands.some((command) => command?.name === name || command?.name === `/${name}`);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Register a panel under a second, top-level command name (`/kanban`). It runs
+ * the very same dispatcher; an existing command of that name is left alone.
+ */
+export function registerPanelAlias(
+	pi: PanelRegistrar,
+	panel: PanelDefinition,
+	alias: string,
+): boolean {
+	if (commandNameTaken(pi, alias)) return false;
+	pi.registerCommand(alias, {
+		description: panel.description,
+		getArgumentCompletions: (prefix: string) => panel.completions(prefix),
+		handler: async (args: string, ctx: ExtensionContext) => {
+			await dispatchPanelCommand(panel, args, ctx);
+		},
+	});
+	return true;
 }
 
 export interface RawStoreConfig {
@@ -480,6 +576,11 @@ export default function (pi: ExtensionAPI): void {
 
 	pi.events.on(STATUS_UPDATE_CHANNEL, handleStatusUpdate);
 
+	// The kanban tool is registered when the extension loads, NOT inside the
+	// TUI-only `session_start` guard below: web, rpc and subagent sessions get
+	// the same tool (it resolves its own config/project per call).
+	registerKanbanTool(pi);
+
 	pi.on("session_start", (_event, ctx) => {
 		if (!isTuiContext(ctx)) return;
 		deactivate();
@@ -527,5 +628,16 @@ export default function (pi: ExtensionAPI): void {
 			}),
 		},
 	};
-	registerPanels(pi, [sidebarPanel]);
+	// The kanban panel takes subcommands instead of the toggle table: its own
+	// handler runs in every context (it needs no tmux; `open` falls back to the
+	// board text) and uses the human actor for its writes.
+	const kanbanPanel: PanelDefinition = {
+		id: KANBAN_PANEL_ID,
+		description: `${panelCommandName(KANBAN_PANEL_ID)}: [${KANBAN_SUBCOMMANDS.join("|")}]`,
+		completions: (prefix: string) => panelCompletions(prefix, KANBAN_SUBCOMMANDS),
+		subcommands: KANBAN_SUBCOMMANDS,
+		run: (sub: string, rest: string, ctx: ExtensionContext) => runKanbanCommand(sub, rest, ctx),
+	};
+	registerPanels(pi, [sidebarPanel, kanbanPanel]);
+	registerPanelAlias(pi, kanbanPanel, KANBAN_COMMAND_ALIAS);
 }

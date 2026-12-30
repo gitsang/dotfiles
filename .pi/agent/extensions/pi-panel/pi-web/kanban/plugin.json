@@ -1,0 +1,14 @@
+{
+  "name": "pi-panel.kanban",
+  "version": "0.1.0",
+  "title": "Kanban",
+  "description": "Kanban board (projects, items, comments, history) from the pi-panel kanban store",
+  "icon": "columns",
+  "default": "on",
+  "requires": [],
+  "piWeb": {
+    "api": "^1",
+    "server": "server.ts",
+    "web": "web.js"
+  }
+}

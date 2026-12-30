@@ -3,6 +3,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	statSync,
@@ -10,11 +11,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { registerHooks } from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { StatusStore, defaultStatusStoreDirectory } from "../pi-status/store.ts";
 import type { CardSnapshot } from "../pi-status/store.ts";
 
@@ -50,6 +51,42 @@ const TUI_STUB_SOURCE = [
 	"}",
 	"",
 ].join("\n");
+// kanban-tool.ts imports "typebox" (the pi extension loader aliases it to the
+// host's TypeBox). Resolve it from the installed pi release; if this machine has
+// no pi install, fall back to a stub that only builds plain objects.
+const TYPEBOX_STUB_SOURCE = [
+	"const build = (schema) => (options) => ({ ...schema, ...(options ?? {}) });",
+	"const object = (properties, options) => ({ type: \"object\", properties, ...(options ?? {}) });",
+	"export const Type = {",
+	"\tObject: object,",
+	"\tOptional: (schema) => ({ ...schema, optional: true }),",
+	"\tString: build({ type: \"string\" }),",
+	"\tNumber: build({ type: \"number\" }),",
+	"\tInteger: build({ type: \"integer\" }),",
+	"\tBoolean: build({ type: \"boolean\" }),",
+	"\tArray: (items, options) => ({ type: \"array\", items, ...(options ?? {}) }),",
+	"\tUnsafe: (schema, options) => ({ ...schema, ...(options ?? {}) }),",
+	"};",
+	"",
+].join("\n");
+const TYPEBOX_STUB_URL = "data:text/javascript," + encodeURIComponent(TYPEBOX_STUB_SOURCE);
+
+function typeboxEntry(): string | undefined {
+	const candidates: string[] = [];
+	const fromEnv = process.env.PI_TYPEBOX_ENTRY;
+	if (typeof fromEnv === "string" && fromEnv.length > 0) candidates.push(fromEnv);
+	const releases = join(homedir(), ".pi", "agent", "install", "releases");
+	try {
+		for (const name of readdirSync(releases).sort().reverse()) {
+			candidates.push(join(releases, name, "node_modules", "typebox", "build", "index.mjs"));
+		}
+	} catch {
+		// no pi install tree here
+	}
+	candidates.push(join(homedir(), ".pi", "agent", "npm", "node_modules", "typebox", "build", "index.mjs"));
+	return candidates.find((candidate) => existsSync(candidate));
+}
+
 const CODING_STUB_URL = "data:text/javascript," + encodeURIComponent(CODING_STUB_SOURCE);
 const TUI_STUB_URL = "data:text/javascript," + encodeURIComponent(TUI_STUB_SOURCE);
 const hooksAvailable = typeof registerHooks === "function";
@@ -68,6 +105,13 @@ if (hooksAvailable) {
 			}
 			if (specifier === "@earendil-works/pi-tui") {
 				return { url: TUI_STUB_URL, shortCircuit: true };
+			}
+			if (specifier === "typebox") {
+				const entry = typeboxEntry();
+				return {
+					url: entry === undefined ? TYPEBOX_STUB_URL : pathToFileURL(entry).href,
+					shortCircuit: true,
+				};
 			}
 			return nextResolve(specifier, context);
 		},
@@ -152,14 +196,27 @@ interface CommandDef {
 	handler: (args: string, ctx: unknown) => Promise<void> | void;
 }
 
+interface FakeTool {
+	name: string;
+	description?: string;
+	parameters?: unknown;
+	outputSchema?: unknown;
+	execute?: (toolCallId: string, params: unknown, signal: unknown, onUpdate: unknown, ctx: unknown) => Promise<unknown>;
+}
+
 interface FakePi {
 	events: FakeEvents;
 	on(name: string, handler: LifecycleHandler): () => void;
 	registerCommand(name: string, def: CommandDef): void;
+	registerTool(tool: FakeTool): void;
+	getCommands(): Array<{ name: string }>;
 	emitLifecycle(name: string, event: unknown, ctx: unknown): void;
 	commandNames(): string[];
 	getCommand(name: string): CommandDef | undefined;
+	toolNames(): string[];
+	getTool(name: string): FakeTool | undefined;
 	runCommand(args: string, ctx: unknown): Promise<void>;
+	runNamedCommand(name: string, args: string, ctx: unknown): Promise<void>;
 }
 
 interface FakeCtx {
@@ -213,6 +270,7 @@ function createFakePi(): FakePi {
 	const events = createFakeEvents();
 	const lifecycle = new Map<string, LifecycleHandler[]>();
 	const commands = new Map<string, CommandDef>();
+	const tools = new Map<string, FakeTool>();
 	return {
 		events,
 		on(name, handler) {
@@ -229,12 +287,21 @@ function createFakePi(): FakePi {
 		registerCommand(name, def) {
 			commands.set(name, def);
 		},
+		registerTool(tool) {
+			tools.set(tool.name, tool);
+		},
+		getCommands() {
+			return [...commands.keys()].map((name) => ({ name }));
+		},
 		emitLifecycle(name, event, ctx) {
 			for (const handler of [...(lifecycle.get(name) ?? [])]) handler(event, ctx);
 		},
 		async runCommand(args, ctx) {
-			const def = commands.get("pi-panel:sidebar");
-			if (!def) throw new Error("pi-panel:sidebar command not registered");
+			await this.runNamedCommand("pi-panel:sidebar", args, ctx);
+		},
+		async runNamedCommand(name, args, ctx) {
+			const def = commands.get(name);
+			if (!def) throw new Error(`${name} command not registered`);
 			await def.handler(args, ctx);
 		},
 		commandNames() {
@@ -242,6 +309,12 @@ function createFakePi(): FakePi {
 		},
 		getCommand(name) {
 			return commands.get(name);
+		},
+		toolNames() {
+			return [...tools.keys()];
+		},
+		getTool(name) {
+			return tools.get(name);
 		},
 	};
 }
@@ -1044,7 +1117,7 @@ test("pi-panel:sidebar command is registered with completions and no pi-panel co
 	const mod = getModule();
 	const pi = createFakePi();
 	getExtension()(pi);
-	assert.deepEqual(pi.commandNames(), ["pi-panel:sidebar"]);
+	assert.deepEqual(pi.commandNames(), ["pi-panel:sidebar", "pi-panel:kanban", "kanban"]);
 	assert.equal(pi.commandNames().includes("pi-panel"), false);
 	assert.equal(pi.getCommand("pi-panel"), undefined);
 	assert.equal(mod.panelCommandName("sidebar"), "pi-panel:sidebar");
@@ -1425,4 +1498,366 @@ test("panel table registers pi-panel:<id> for each entry and dispatches generica
 	const headless = createFakeCtx({ hasUI: false, mode: "print", sessionId: "sess-panel-headless" });
 	await kanban.handler("enable", headless.ctx);
 	assert.equal(headless.notifications.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// kanban: the `kanban` tool, `/pi-panel:kanban` and its `/kanban` alias
+// ---------------------------------------------------------------------------
+
+/** A throwaway kanban root under the harness dir (never the real ~/.pi/agent/kanban). */
+function kanbanRoot(harness: Harness, t: { after(fn: () => void): void }): string {
+	const dir = join(harness.root, "kanban");
+	const saved = process.env.PI_KANBAN_DIR;
+	process.env.PI_KANBAN_DIR = dir;
+	t.after(() => {
+		if (saved === undefined) delete process.env.PI_KANBAN_DIR;
+		else process.env.PI_KANBAN_DIR = saved;
+	});
+	return dir;
+}
+
+/** A stable project directory under the harness root (project id `project`). */
+function kanbanProjectDir(harness: Harness): string {
+	const dir = join(harness.root, "project");
+	mkdirSync(dir, { recursive: true });
+	return dir;
+}
+
+test("the kanban tool and both kanban commands are registered at load, outside the TUI-only session_start guard", { skip: noHooks }, () => {
+	const mod = getModule();
+	const pi = createFakePi();
+	getExtension()(pi);
+	// no session_start has fired yet: tool + commands already exist
+	assert.equal(pi.toolNames().includes("kanban"), true);
+	assert.equal(pi.commandNames().includes("pi-panel:kanban"), true);
+	assert.equal(pi.commandNames().includes("kanban"), true);
+	assert.equal(mod.KANBAN_PANEL_ID, "kanban");
+	assert.equal(mod.KANBAN_COMMAND_ALIAS, "kanban");
+
+	const tool = pi.getTool("kanban");
+	assert.ok(tool, "kanban tool registered");
+	assert.equal(typeof tool.execute, "function");
+	assert.equal(typeof tool.description, "string");
+
+	const panel = pi.getCommand("pi-panel:kanban");
+	assert.ok(panel, "pi-panel:kanban registered");
+	assert.equal(
+		panel.description,
+		"pi-panel:kanban: [open|board|new|claim|release|done|move|comment|projects|sync]",
+	);
+	assert.equal(mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS), "usage: /pi-panel:kanban [open|board|new|claim|release|done|move|comment|projects|sync]");
+	const completions = panel.getArgumentCompletions;
+	assert.ok(completions, "pi-panel:kanban declares completions");
+	assert.deepEqual(completions(""), [...mod.KANBAN_SUBCOMMANDS].map((word: string) => ({ value: word, label: word })));
+	assert.deepEqual(completions("cl"), [{ value: "claim", label: "claim" }]);
+	assert.deepEqual(completions("PRO"), [{ value: "projects", label: "projects" }]);
+	assert.equal(completions("zz"), null);
+
+	// the sidebar panel keeps its own completions and its byte-stable usage line
+	assert.equal(mod.panelUsage("sidebar"), "usage: /pi-panel:sidebar [enable|disable|reload|toggle]");
+	assert.deepEqual(mod.panelCompletions(""), [
+		{ value: "enable", label: "enable" },
+		{ value: "disable", label: "disable" },
+		{ value: "reload", label: "reload" },
+		{ value: "toggle", label: "toggle" },
+	]);
+
+	// the alias runs the very same dispatcher
+	const alias = pi.getCommand("kanban");
+	assert.ok(alias, "/kanban registered");
+	assert.equal(alias.description, panel.description);
+	assert.deepEqual(alias.getArgumentCompletions?.("bo"), [{ value: "board", label: "board" }]);
+
+	// a non-TUI session_start leaves the registrations alone
+	const { ctx } = createFakeCtx({ hasUI: false, mode: "print", sessionId: "sess-non-tui" });
+	pi.emitLifecycle("session_start", {}, ctx);
+	assert.equal(pi.toolNames().includes("kanban"), true);
+	assert.equal(pi.commandNames().includes("pi-panel:kanban"), true);
+});
+
+test("registerPanelAlias leaves an existing /kanban command alone", { skip: noHooks }, () => {
+	const { registerPanelAlias } = getModule();
+	const pi = createFakePi();
+	const existing = { description: "someone else's kanban", handler: async () => {} };
+	pi.registerCommand("kanban", existing);
+	const panel = {
+		id: "kanban",
+		description: "pi-panel:kanban: [open]",
+		completions: () => null,
+		run: () => {},
+	};
+	// the fake pi/ctx objects are structural stand-ins for the host types
+	const registrar = pi as never;
+	const def = panel as never;
+	assert.equal(registerPanelAlias(registrar, def, "kanban"), false);
+	assert.equal(pi.getCommand("kanban"), existing, "the host's own command wins");
+	assert.equal(registerPanelAlias(registrar, def, "pi-kanban"), true);
+	assert.equal(pi.commandNames().includes("pi-kanban"), true);
+});
+
+test("dispatchPanelCommand hands a subcommand panel the raw remainder", { skip: noHooks }, async () => {
+	const { dispatchPanelCommand } = getModule();
+	const calls: Array<[string, string]> = [];
+	const panel = {
+		id: "kanban",
+		description: "pi-panel:kanban: [new|board]",
+		subcommands: ["new", "board"],
+		completions: () => null,
+		run: (sub: string, rest: string) => {
+			calls.push([sub, rest]);
+		},
+	};
+	const { ctx, notifications } = createFakeCtx({ sessionId: "sess-dispatch" });
+	const fakeCtx = ctx as never;
+	const fakePanel = panel as never;
+	await dispatchPanelCommand(fakePanel, "  NEW   a title with  spaces  ", fakeCtx);
+	assert.deepEqual(calls, [["new", "a title with  spaces"]]);
+
+	await dispatchPanelCommand(fakePanel, "", fakeCtx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel:kanban: usage: /pi-panel:kanban [new|board]",
+		level: "info",
+	});
+	await dispatchPanelCommand(fakePanel, "frobnicate", fakeCtx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel:kanban: usage: /pi-panel:kanban [new|board]",
+		level: "warning",
+	});
+	assert.equal(calls.length, 1, "unknown subcommands never reach run");
+
+	// a throwing handler becomes a notification, never an exception
+	const boom = {
+		...panel,
+		run: () => {
+			throw new Error("boom");
+		},
+	};
+	await dispatchPanelCommand(boom as never, "board", fakeCtx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "pi-panel:kanban: boom",
+		level: "warning",
+	});
+});
+
+test("kanban board/new/claim/release/comment/done/move write as the human actor", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const root = kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-writes" });
+	const last = (): { message: string; level: string } | undefined =>
+		notifications[notifications.length - 1];
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban, "pi-panel:kanban registered");
+
+	await kanban.handler("new First task", ctx);
+	assert.match(last()?.message ?? "", /^kanban: created project#1 \(todo\): First task$/);
+	assert.equal(last()?.level, "info");
+
+	// the human actor is $USER, never the agent's session id
+	await kanban.handler("claim project#1", ctx);
+	assert.match(last()?.message ?? "", /^kanban: project#1 assignees: human:/);
+	await kanban.handler("comment project#1 looks fine", ctx);
+	assert.equal(last()?.message, "kanban: commented on project#1 (1 comment)");
+
+	await kanban.handler("move project#1 doing", ctx);
+	assert.equal(last()?.message, "kanban: project#1 → doing");
+	await kanban.handler("done project#1", ctx);
+	assert.equal(last()?.message, "kanban: project#1 → done");
+	await kanban.handler("release project#1", ctx);
+	assert.equal(last()?.message, "kanban: project#1 assignees: nobody");
+
+	// and the stored item agrees: a human assignee/comment author
+	const item = JSON.parse(readFileSync(join(root, "boards", "project", "items", "1.json"), "utf8")) as {
+		assignees: string[];
+		status: string;
+	};
+	assert.equal(item.status, "done");
+	assert.deepEqual(item.assignees, []);
+	const comments = readFileSync(join(root, "boards", "project", "comments", "1.jsonl"), "utf8");
+	assert.match(comments, /"kind":"human"/);
+	assert.equal(comments.includes('"kind":"agent"'), false, "a human write must not be attributed to an agent");
+
+	// readable errors, never throws
+	await kanban.handler("claim project#9", ctx);
+	assert.deepEqual(last(), { message: "kanban: item project#9 not found", level: "warning" });
+	await kanban.handler("new", ctx);
+	assert.equal(last()?.level, "warning");
+	assert.match(last()?.message ?? "", /new needs a title/);
+	await kanban.handler("move project#1 nowhere", ctx);
+	assert.match(last()?.message ?? "", /unknown status "nowhere" for project; columns: doing/);
+	assert.equal(last()?.level, "warning");
+	await kanban.handler("comment project#1", ctx);
+	assert.match(last()?.message ?? "", /comment needs text/);
+	await kanban.handler("move project#1", ctx);
+	assert.match(last()?.message ?? "", /move needs a status/);
+	await kanban.handler("claim", ctx);
+	assert.equal(last()?.level, "warning");
+});
+
+test("kanban board prints the column table and the alias runs the same handler", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-board" });
+	const last = (): { message: string; level: string } | undefined =>
+		notifications[notifications.length - 1];
+
+	const kanban = pi.getCommand("pi-panel:kanban");
+	const alias = pi.getCommand("kanban");
+	assert.ok(kanban && alias);
+
+	await kanban.handler("new Alpha", ctx);
+	await alias?.handler("new --project project -- Beta", ctx);
+
+	notifications.length = 0;
+	await alias?.handler("board", ctx);
+	const message = last()?.message ?? "";
+	assert.match(message, /^kanban project: 2 items \(doing 0, todo 2, planning 0, idea 0, done 0\)/);
+	assert.match(message, /todo \(2\):\n  project#1  Alpha\n  project#2  Beta/);
+	assert.equal(last()?.level, "info");
+
+	await kanban.handler("board --limit 1", ctx);
+	assert.match(last()?.message ?? "", /… 1 more/);
+
+	await kanban.handler("projects", ctx);
+	assert.match(last()?.message ?? "", /^kanban projects \(1\) in /);
+	assert.match(last()?.message ?? "", /cwd .* → project/);
+
+	await kanban.handler("sync", ctx);
+	assert.match(last()?.message ?? "", /^kanban sync: local only in v1 \(no remote sync\) — project/);
+});
+
+test("kanban command parses flags only in the leading segment and keeps the body verbatim", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const root = kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-args" });
+	const last = (): { message: string; level: string } | undefined =>
+		notifications[notifications.length - 1];
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban);
+
+	// `--all` inside a quoted title is text, never a flag
+	await kanban.handler('new "title with --all inside"', ctx);
+	assert.equal(last()?.message, 'kanban: created project#1 (todo): "title with --all inside"');
+
+	// flags before the body still work, with or without `--`
+	await kanban.handler("new --project project -- Dash title --all", ctx);
+	assert.equal(last()?.message, "kanban: created project#2 (todo): Dash title --all");
+	await kanban.handler("new --project=project Bare flag prefix", ctx);
+	assert.equal(last()?.message, "kanban: created project#3 (todo): Bare flag prefix");
+
+	// a comment body keeps `--all` / `--project foo` verbatim (no project lookup)
+	await kanban.handler("comment project#1 please check --all the entries and --project foo too", ctx);
+	assert.equal(last()?.message, "kanban: commented on project#1 (1 comment)");
+	const comments = readFileSync(join(root, "boards", "project", "comments", "1.jsonl"), "utf8");
+	assert.match(comments, /"body":"please check --all the entries and --project foo too"/);
+
+	// `--` ends the flag segment, so a leading `--all` is a title
+	await kanban.handler("new -- --all title", ctx);
+	assert.equal(last()?.message, "kanban: created project#4 (todo): --all title");
+});
+
+test("kanban open falls back to the board text outside the TUI and without tmux", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const root = kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban);
+
+	// TUI, no tmux: the popup launcher falls back to the board text
+	const tui = createFakeCtx({ cwd, sessionId: "sess-kanban-open" });
+	await kanban.handler("new In the board", tui.ctx);
+	tui.notifications.length = 0;
+	await kanban.handler("open", tui.ctx);
+	assert.equal(tui.notifications.length, 1);
+	assert.match(tui.notifications[0].message, /kanban: tmux popup unavailable \(no TMUX_PANE\)/);
+	assert.match(tui.notifications[0].message, /kanban project: 1 item/);
+	assert.match(tui.notifications[0].message, /In the board/);
+	assert.equal(tui.notifications[0].level, "info");
+
+	// print/rpc mode with a UI: no popup, a hint plus the board text
+	const print = createFakeCtx({ cwd, hasUI: true, mode: "print", sessionId: "sess-kanban-open" });
+	await kanban.handler("open", print.ctx);
+	assert.equal(print.notifications.length, 1);
+	assert.match(print.notifications[0].message, /the board popup needs the TUI/);
+	assert.match(print.notifications[0].message, /\/pi-panel:kanban board/);
+	assert.match(print.notifications[0].message, /In the board/);
+
+	// headless: nothing to notify, and nothing throws
+	const headless = createFakeCtx({ cwd, hasUI: false, mode: "print", sessionId: "sess-kanban-open" });
+	await kanban.handler("open", headless.ctx);
+	assert.equal(headless.notifications.length, 0);
+
+	// an unknown project is a readable warning
+	await kanban.handler("open nope", tui.ctx);
+	assert.deepEqual(tui.notifications[tui.notifications.length - 1], {
+		message: 'kanban: no kanban project "nope" (use the projects action to list them)',
+		level: "warning",
+	});
+	assert.equal(existsSync(join(root, "boards", "project", "items", "1.json")), true);
+});
+
+test("kanban open in the TUI runs tmux display-popup with the kanban CLI argv", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const tmux = installFakeTmux(harness.root);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-popup" });
+	await pi.runNamedCommand("pi-panel:kanban", "new Popup me", ctx);
+	tmux.clear();
+	notifications.length = 0;
+
+	await pi.runNamedCommand("pi-panel:kanban", "open", ctx);
+	const popups = tmux.commands("display-popup");
+	assert.equal(popups.length, 1);
+	const argv = popups[0];
+	assert.deepEqual(argv.slice(0, 13), [
+		"display-popup",
+		"-E",
+		"-B",
+		"-w",
+		"90%",
+		"-h",
+		"90%",
+		"-d",
+		cwd,
+		"-T",
+		" kanban ",
+		"-t",
+		"%1",
+	]);
+	assert.equal(argv[13], "--");
+	assert.equal(argv[14], process.execPath);
+	assert.equal(argv[15], join(EXT_DIR, "kanban-cli.ts"));
+	assert.deepEqual(argv.slice(16), ["tui", "--store", join(harness.root, "kanban"), "--project", "project"]);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "kanban: popup opened (project)",
+		level: "info",
+	});
+});
+
+test("kanban is disableable through the config and then says so", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	writeProjectConfig(cwd, { kanban: { enabled: false } });
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-off", projectTrusted: true });
+	await pi.runNamedCommand("pi-panel:kanban", "board", ctx);
+	assert.deepEqual(notifications[notifications.length - 1], {
+		message: "kanban: disabled (kanban.enabled is false in the pi-panel config)",
+		level: "warning",
+	});
 });

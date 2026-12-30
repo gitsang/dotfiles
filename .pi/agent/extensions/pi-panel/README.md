@@ -177,6 +177,50 @@ Lock and runtime paths: the ensure-all lock is `<store>/sidebar-ensure-all-<hash
 
 Session scope: `allSessions: true` (`--all-sessions`) lists every live pi agent recorded for the same tmux server; `allSessions: false` (`--session`) lists only records whose `tmux.paneId` belongs to the pane set of the tmux session containing `$TMUX_PANE` (`tmux list-panes -s -t "$TMUX_PANE" -F '#{pane_id}'`), dropping records without a `tmux` location. In local mode, if tmux cannot answer the pane query, `--session` falls back to no filtering and the pane keeps running; in daemon mode the daemon instead treats the session's pane set as empty, so that client sees the empty-state rows until tmux answers.
 
+## Kanban
+
+The kanban board is pi-panel's third surface: `kanban/` is the store and query kernel, `kanban-tool.ts` the model-facing tool, `kanban-command.ts` the human `/pi-panel:kanban` command, `kanban-cli.ts` + `kanban-tui.ts` the tmux popup TUI, and `pi-web/` the browser panel. Storage lives in `~/.pi/agent/kanban` (`kanban.directory` overrides, `PI_KANBAN_DIR` overrides the default):
+
+```
+~/.pi/agent/kanban/
+  projects.json                                registry (id, name, paths/repos, columns, labels)
+  boards/<projectId>/meta.json                 {v, columns, labels, nextNumber}
+  boards/<projectId>/items/<number>.json       one item per file (atomic tmp + rename)
+  boards/<projectId>/comments/<number>.jsonl   one comment per line, appended
+  boards/<projectId>/events.jsonl              board history, rotated at 1 MiB
+  boards/<projectId>/.lock                     O_EXCL board lock, 50 × 4 ms, 2 s stale
+```
+
+Surfaces:
+
+- `/pi-panel:kanban` (and the top-level alias `/kanban`): `open` (tmux popup TUI), `board [project|--all]` (plain text), `new <title…>`, `claim <id>`, `release <id>`, `done <id>`, `move <id> <status>`, `comment <id> <text…>`, `projects`, `sync`. `<id>` is `<project>#<number>` or a bare number in the session's project; writes use the human actor (`human:$USER`). Flags (`--project`/`-p`, `--all`, `--limit`) are parsed only in the leading segment right after the subcommand: the first non-flag word starts the free text, and `--` ends the flags explicitly (`new --project p -- a title --all`), so a title or comment body keeps `--all` / `--project x` verbatim.
+- `kanban` tool (model-facing): `board`, `list`, `show`, `new`, `update`, `move`, `claim`, `release`, `comment`, `link`, `unlink`, `parent`, `archive`, `projects`, `events`, `sync`. Every call resolves the project from the registry or the session cwd (auto-registering on first use) and attributes writes through `PI_TELECOM_CALLSIGN` → session name → `agent:<id8>`.
+- tmux popup TUI: `kanban-cli.ts tui --store <dir> [--project <id> | --all]`, which `kanban-popup.ts` opens with `tmux display-popup -E -B -w 90% -h 90%`. It reads the board and only moves / claims / comments — long-form editing stays in the web panel.
+- Web panel: the pi-web facet (`pi-web/`) serves the same store over HTTP/SSE.
+- `kanban-cli.ts board [--project ID | --all]` prints the plain-text board for scripts and non-TTY use; `kanban-cli.ts rebuild` runs `rebuildDerived` (participants, comment counts).
+
+### Popup TUI
+
+Layout tiers: `W ≥ 100` two-line cards (title, then `● 2 ◐ me`), `80 ≤ W < 100` single-line cards, `W < 80` single-line cards with only the `focus ± 1` columns visible; `z` zooms the focused column to the full width. Columns are equal width — `colW = floor((W - 4) / 5)`, the tail column eats the remainder — and scroll independently, ending in a `⋮ +N` row when they overflow. The title bar carries project · view (project/global) · `/filter` chip · message · status; the focused column header is inverse **and** marked `▶`, the selected card `▸`, so nothing relies on colour alone. Only single-width glyphs are used (✓ ● ◐ ○ ▶ ▸ · ✎ ⧉ ⋮ …).
+
+| key | action |
+| --- | --- |
+| `q` / `Ctrl-C` | quit (`Esc` never quits: it cancels an input, closes a layer or clears the filter) |
+| `h` `l` `←` `→`, `1..5` | focus column / jump straight to a column |
+| `j` `k` `↓` `↑`, `g` `G`, `PgUp` `PgDn` | select card, first/last in column, page |
+| `⏎` | detail overlay (read-only: status, assignees, labels, weight, dates, parent/children, links, description head, comments, recent events, `✎ edit in web`) |
+| `m` then `1..5` / `h l`, `⏎`, `Esc` | move mode: pick the target column, confirm, cancel |
+| `H` / `L` | move the card one column left / right |
+| `a` / `u` | claim (`assignees += actor`) / release |
+| `c` | single-line comment (`⏎` submit, `Esc` cancel, backspace edits) |
+| `p` | project picker (the global view included) |
+| `/` | live filter across columns (`Esc` or an empty `⏎` clears) |
+| `r` / `z` / `?` | reload / zoom the focused column / help overlay |
+
+Writes go through the store with `expectedRev`: a conflict shows one line and reloads the item instead of crashing. A `watchBoard` reload (30 ms debounce, throttled to 100 ms) keeps the board live while other agents or the web panel edit it, and redraws are row-diffed (`paintTuiFrame`, never `\x1b[2J`). The TUI does not use `Ctrl-b` / `Ctrl-s` / `Ctrl-z` / `Home` / `End` / `Ctrl-Shift-arrows` (tmux bindings) and flushes a lone `Esc` after 30 ms so it works even with a non-zero `escape-time`. It needs a TTY: without one it prints a message and exits 2 (use `kanban-cli.ts board`).
+
+Custom columns and projects: each entry in `~/.pi/agent/kanban/projects.json` declares its `columns` (`{id, name, canonical, done}` — the five defaults are doing/todo/planning/idea/done, and `canonical` groups a project-specific column under a board-wide one, e.g. `shipping → done`), its `labels` pool, and the `paths`/`repos` that own a cwd (`resolveProjectForCwd`: longest registered path, then the git checkout/repo, then the normalised remote url). A project's own `.pi/pi-panel.json` may only hint `kanban.id` / `kanban.name` for auto-registration; the registry itself is always the global `projects.json`.
+
 ## Config (`~/.pi/agent/pi-panel.json`)
 
 Layers (later overrides earlier):
@@ -198,6 +242,11 @@ Layers (later overrides earlier):
     "allSessions": true,
     "exitWhenEmptySeconds": 600,
     "renderer": "daemon"
+  },
+  "kanban": {
+    "enabled": true,
+    "directory": "",
+    "autoRegisterProjects": true
   }
 }
 ```
@@ -208,6 +257,9 @@ Layers (later overrides earlier):
 - `sidebar.width` — sidebar pane width in columns, an integer clamped to 4–500 (the published card renders at `width - 4`, minimum 8).
 - `sidebar.allSessions` — boolean, selects the daemon's `--all-sessions` (true) or `--session` (false) display scope.
 - `sidebar.exitWhenEmptySeconds` — integer clamped to ≥ 0; the pane / daemon exits after that many seconds without live records, `0` means never exit (default 600).
+- `kanban.enabled` — turn the kanban surface (tool, commands, popup) on; `false` answers every kanban command with `kanban: disabled`.
+- `kanban.directory` — absolute kanban storage root; empty uses `resolveKanbanDir()` (`~/.pi/agent/kanban`, `PI_KANBAN_DIR` overrides it).
+- `kanban.autoRegisterProjects` — register a project on first use when no registry entry owns the session cwd (a project's `.pi/pi-panel.json` may hint `kanban.id` / `kanban.name`). The registry itself is always the global `projects.json` under the kanban root.
 - `sidebar.renderer` — `"daemon"` (default) renders through the per-store renderer daemon and thin painter panes; `"local"` keeps the legacy per-pane `watch` renderer. Only the exact string `"local"` opts out of the daemon; missing or any other value uses `"daemon"`. Collapsed state is shared through `<store>/sidebar-ui.json` in both modes; scroll position and the focused row stay per-window.
 
 Booleans (`enabled`, `sidebar.enabled`, `sidebar.allSessions`) accept only real `true`/`false`; anything else falls back to the default. Non-numeric `width` / `exitWhenEmptySeconds` fall back to their defaults. `sidebar.renderer` falls back to `"daemon"` unless it is exactly `"local"`. See `config.example.json` for the annotated template.

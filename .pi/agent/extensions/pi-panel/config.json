@@ -7,5 +7,10 @@
     "allSessions": true,
     "exitWhenEmptySeconds": 600,
     "renderer": "daemon"
+  },
+  "kanban": {
+    "enabled": true,
+    "directory": "",
+    "autoRegisterProjects": true
   }
 }
