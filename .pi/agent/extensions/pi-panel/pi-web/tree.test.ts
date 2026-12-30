@@ -12,6 +12,7 @@ import {
 	SIDEBAR_TREE_STORAGE_KEY,
 	agentIsLead,
 	agentSortTime,
+	agentRenderState,
 	compareAgentsByRecency,
 	flatAgentsGroup,
 	isGroupCollapsed,
@@ -204,6 +205,7 @@ test("leadAgentsGroup / flatAgentsGroup: fixed keys and labels, counts state and
 		label: LEAD_GROUP_LABEL,
 		agents: lead!.agents,
 		running: 1,
+		waiting: 0,
 		subagents: 2,
 	});
 	assert.deepEqual(lead!.agents.map((entry) => entry.agentId), ["b1", "b2"]);
@@ -214,9 +216,49 @@ test("leadAgentsGroup / flatAgentsGroup: fixed keys and labels, counts state and
 		label: "",
 		agents: flat!.agents,
 		running: 1,
+		waiting: 0,
 		subagents: 1,
 	});
 	assert.notEqual(LEAD_GROUP_KEY, FLAT_LIST_KEY);
+});
+
+// ---------------------------------------------------------------------------
+// waiting: a derived state that is never counted as running
+// ---------------------------------------------------------------------------
+
+test("waiting agents count in group.waiting, never in group.running", () => {
+	const group = flatAgentsGroup([
+		agent("gen", { state: "gen", lastDoneAt: NOW - 1000, pid: 1 }),
+		agent("wait", { state: "done", renderState: "waiting", lastDoneAt: NOW - 2000, pid: 2 }),
+		agent("wait-idle", { state: "idle", renderState: "waiting", lastDoneAt: NOW - 3000, pid: 3 }),
+		agent("done", { state: "done", lastDoneAt: NOW - 4000, pid: 4 }),
+	]);
+	assert.equal(group!.running, 1, "only the generating agent runs");
+	assert.equal(group!.waiting, 2);
+
+	// A generating agent with a stale/derived waiting still counts as running only.
+	const genWaiting = flatAgentsGroup([agent("gw", { state: "gen", renderState: "waiting", pid: 5 })]);
+	assert.equal(genWaiting!.running, 1);
+	assert.equal(genWaiting!.waiting, 0);
+});
+
+test("agentRenderState mirrors effectiveRecordState: gen wins, then waiting, then state", () => {
+	assert.equal(agentRenderState({ agentId: "a", state: "gen", renderState: "waiting" }), "gen");
+	assert.equal(agentRenderState({ agentId: "a", state: "done", renderState: "waiting" }), "waiting");
+	assert.equal(agentRenderState({ agentId: "a", state: "idle", renderState: "waiting" }), "waiting");
+	assert.equal(agentRenderState({ agentId: "a", state: "done" }), "done");
+	assert.equal(agentRenderState({ agentId: "a", state: "idle" }), "idle");
+	assert.equal(agentRenderState({ agentId: "a" }), "", "no state at all ranks like idle");
+});
+
+test("compareAgentsByRecency ranks gen < waiting < done < idle", () => {
+	const byState = [
+		agent("idle", { state: "idle", lastDoneAt: NOW - 1000, pid: 4 }),
+		agent("done", { state: "done", lastDoneAt: NOW - 1000, pid: 3 }),
+		agent("waiting", { state: "done", renderState: "waiting", lastDoneAt: NOW - 1000, pid: 2 }),
+		agent("gen", { state: "gen", lastDoneAt: NOW - 1000, pid: 1 }),
+	].sort(compareAgentsByRecency);
+	assert.deepEqual(byState.map((entry) => entry.agentId), ["gen", "waiting", "done", "idle"]);
 });
 
 // ---------------------------------------------------------------------------

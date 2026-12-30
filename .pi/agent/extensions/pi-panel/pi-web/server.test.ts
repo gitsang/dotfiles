@@ -492,3 +492,107 @@ test("a parent-pointing sessionFile falls back to the record's child file, and r
 	assert.equal(runLayout?.sessionId, "01a2b888-7a6d-7408-8edb-3309574ad5d3");
 	stop?.();
 });
+
+test("a waiting record normalizes to renderState and counts separately from gen", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-panel-web-plugin-waiting-"));
+	const agentDir = join(root, "agent");
+	const storeDir = join(root, "store");
+	mkdirSync(agentDir, { recursive: true });
+	mkdirSync(storeDir, { recursive: true });
+	writeFileSync(join(agentDir, "pi-panel.json"), JSON.stringify({ store: { directory: storeDir } }));
+	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const children = [spawn("sleep", ["30"]), spawn("sleep", ["30"]), spawn("sleep", ["30"])];
+	const pids = children.map((child) => child.pid as number);
+	let dispose: (() => void) | undefined;
+	t.after(async () => {
+		try {
+			dispose?.();
+		} catch {
+			// ignore
+		}
+		for (const child of children) child.kill();
+		if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	const tmux = { serverId: "/tmp/tmux-1001/default,333", windowId: "@3", paneId: "%4" };
+	const records: ProcessStatusRecord[] = [
+		// Same recency for all three so only the state priority orders them.
+		makeRecord({
+			pid: pids[0]!,
+			sessionId: "plain-done",
+			state: "done",
+			updatedAt: 1000,
+			lastDoneAt: 5000,
+			tmux,
+		}),
+		makeRecord({
+			pid: pids[1]!,
+			sessionId: "waiting-on-subagents",
+			state: "done",
+			renderState: "waiting",
+			updatedAt: 1000,
+			lastDoneAt: 5000,
+			tmux,
+		}),
+		makeRecord({
+			pid: pids[2]!,
+			sessionId: "really-generating",
+			state: "gen",
+			renderState: "gen",
+			updatedAt: 1000,
+			lastDoneAt: 5000,
+			tmux,
+		}),
+	];
+	for (const record of records) {
+		writeFileSync(join(storeDir, `${record.pid}.json`), JSON.stringify(record));
+	}
+
+	let streamHandler:
+		| ((client: StreamClientCapture, req: { method: string; path: string; query: Record<string, string> }) => void | (() => void))
+		| undefined;
+	const ctx = {
+		name: "pi-panel.sidebar",
+		version: "0.2.0",
+		log: { debug() {}, info() {}, warn() {}, error() {} },
+		rpc: {
+			register() {
+				return () => {};
+			},
+		},
+		events: {
+			stream(_name: string, handler: typeof streamHandler) {
+				streamHandler = handler;
+				return () => {};
+			},
+		},
+	};
+	dispose = await activate(ctx as never);
+	assert.ok(streamHandler, "frames stream registered");
+
+	const client = makeClient();
+	const stop = streamHandler!(client, { method: "GET", path: "/api/plugins/pi-panel.sidebar/events/frames", query: {} });
+	assert.equal(client.frames.length, 1);
+	const frame = client.frames[0]!;
+	assert.equal(frame.totalAgents, 3);
+	assert.equal(frame.genCount, 1, "waiting is never counted as running");
+	assert.equal(frame.waitingCount, 1);
+	// `state` keeps the idle|gen|done vocabulary; `renderState` carries waiting.
+	const waiting = frame.agents.find((agent) => agent.agentId === "waiting-on-subagents");
+	assert.equal(waiting?.state, "done");
+	assert.equal(waiting?.renderState, "waiting");
+	const plain = frame.agents.find((agent) => agent.agentId === "plain-done");
+	assert.equal(plain?.state, "done");
+	assert.equal(plain?.renderState, "done", "an older writer without renderState falls back to state");
+	const gen = frame.agents.find((agent) => agent.agentId === "really-generating");
+	assert.equal(gen?.renderState, "gen");
+	// Priority gen < waiting < done at equal recency.
+	assert.deepEqual(
+		frame.agents.map((agent) => agent.agentId),
+		["really-generating", "waiting-on-subagents", "plain-done"],
+	);
+	stop?.();
+});

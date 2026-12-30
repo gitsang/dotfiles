@@ -45,6 +45,7 @@ import {
 // consumers without the pi host module loader (pi-panel's sidebar CLI) can use
 // the same cadence; render.ts re-exports it unchanged.
 import { VALUE_MAP_FRAME_MS, valueMapDisplay } from "./pi-state-frames.ts";
+import type { RenderState } from "./aggregate.ts";
 import { WEB_CARD_VERSION, type WebCard, type WebCardItem, type WebCardLine } from "./web-card.ts";
 
 export type {
@@ -66,6 +67,10 @@ export type {
 } from "./config-render.ts";
 export { loadRenderConfig, resetRenderConfigCache } from "./config-render.ts";
 export { VALUE_MAP_FRAME_MS, piStateAnimationFrames, valueMapDisplay } from "./pi-state-frames.ts";
+// The render-state vocabulary lives in the host-free aggregate.ts (a single
+// source shared with the pi-panel sidebar / pi-web facets); re-exported here so
+// render.ts keeps exporting what its callers import.
+export type { RenderState } from "./aggregate.ts";
 
 // ─── Tokyo Night palette (truecolor R;G;B) ───────────────────────────────────
 const P = {
@@ -264,7 +269,6 @@ function progressBar(pct: number | null, cells: number, color: string): string {
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // ─── public render surface ───────────────────────────────────────────────────
-export type RenderState = "idle" | "gen" | "done";
 export type RenderFocus = "focused" | "unfocused";
 export interface RenderOptions { lines?: LineConfig[]; focus?: RenderFocus; }
 
@@ -724,7 +728,7 @@ function splitLine(
 export const MAX_PLAUSIBLE_TPS = 1000;
 
 // ─── render state / focus / clock / invalidation ─────────────────────────────
-const RENDER_STATES: readonly RenderState[] = ["idle", "gen", "done"];
+const RENDER_STATES: readonly RenderState[] = ["idle", "gen", "waiting", "done"];
 
 export function setRenderState(state: RenderState): void {
 	if (!RENDER_STATES.includes(state)) return;

@@ -1359,3 +1359,29 @@ test("web statusline republishes when the session title changes", { skip: noHook
 	assert.equal(store.list()[0]?.title, "Renamed title");
 	store.close();
 });
+
+test("web statusline publishes waiting as renderState with a primary state placeholder", { skip: noHooks }, () => {
+	const h = createHarness(test);
+	const handle = h.makeCtx({ mode: "rpc", sessionId: "session-waiting" });
+	try {
+		h.start(handle);
+		// The render kernel reports the derived `waiting` while the main session
+		// is idle with an in-flight subagent; the invalidation republishes.
+		getRender().setRenderState("waiting");
+		const store = new StatusStore(h.webStoreDir);
+		const record = store.list()[0];
+		assert.ok(record);
+		assert.equal(record.renderState, "waiting");
+		// `state` must stay a primary idle|gen|done literal: older readers reject
+		// an unknown state and delete the record.
+		assert.equal(record.state, "idle");
+		const web = record.card?.web;
+		assert.ok(web && web.lines.length > 0);
+		const flat = web.lines.flatMap((line) => [...(line.left ?? []), ...(line.right ?? []), ...(line.full ?? [])]);
+		assert.equal(flat.some((item) => item.source === "state"), false, "animated state frames stay stripped");
+		store.close();
+	} finally {
+		getRender().setRenderState("idle");
+		h.shutdown(handle);
+	}
+});

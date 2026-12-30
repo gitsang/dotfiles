@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+	DEFAULT_BUSY_POLL_MS,
 	SubagentBusyMonitor,
 	isRunningAsyncRun,
 	isRunningAsyncStatus,
@@ -401,4 +402,92 @@ test("monitor: runs spread across several temp scopes and roots are all seen", (
 		true,
 		"second root",
 	);
+});
+
+// ─── exit linger ─────────────────────────────────────────────────────────────
+
+test("monitor: exitDelayMs lingers on the busy→idle edge without extra events", (t) => {
+	const scope = createScope(t);
+	const clock = { now: 1_000_000 };
+	const monitor = new SubagentBusyMonitor({
+		roots: [scope.root],
+		sessionFile: SESSION_FILE,
+		pollMs: 0,
+		exitDelayMs: 200,
+		now: () => clock.now,
+	});
+	const events: boolean[] = [];
+	monitor.onChange((busy) => events.push(busy));
+	t.after(() => monitor.dispose());
+
+	// Entering is immediate: no delay on the idle→busy edge.
+	scope.write("run-1", runStatus({ runId: "run-1", startedAt: 0, lastUpdate: clock.now }));
+	assert.equal(monitor.refresh(), true);
+	assert.equal(monitor.isBusy(), true);
+	assert.deepEqual(events, [true]);
+
+	// The run finishes, but the linger keeps reporting busy and does not notify.
+	scope.write("run-1", runStatus({ runId: "run-1", state: "complete", startedAt: 0, lastUpdate: clock.now }));
+	clock.now += 100;
+	assert.equal(monitor.refresh(), true, "still inside the linger window");
+	assert.equal(monitor.isBusy(), true);
+	assert.deepEqual(events, [true], "the linger must not emit a flip");
+
+	// A new run arriving inside the linger window resets the clock.
+	scope.write("run-2", runStatus({ runId: "run-2", startedAt: 0, lastUpdate: clock.now }));
+	clock.now += 50;
+	assert.equal(monitor.refresh(), true);
+	scope.write("run-2", runStatus({ runId: "run-2", state: "complete", startedAt: 0, lastUpdate: clock.now }));
+
+	// The window is measured from the last observation (1_000_150 here).
+	assert.equal(monitor.refresh(), true, "0 ms after the last observation");
+	clock.now += 199;
+	assert.equal(monitor.refresh(), true, "199 ms after the last observation is still inside the 200 ms window");
+	assert.equal(monitor.isBusy(), true);
+	assert.deepEqual(events, [true], "still no flip while lingering");
+
+	// Once the linger has elapsed the flag flips exactly once.
+	clock.now += 2;
+	assert.equal(monitor.refresh(), false, "past the linger window → idle");
+	assert.equal(monitor.isBusy(), false);
+	assert.deepEqual(events, [true, false]);
+});
+
+test("monitor: exitDelayMs 0 (default) and dispose() drop busy immediately", (t) => {
+	const scope = createScope(t);
+	const clock = { now: 2_000_000 };
+	const immediate = new SubagentBusyMonitor({
+		roots: [scope.root],
+		sessionFile: SESSION_FILE,
+		pollMs: 0,
+		now: () => clock.now,
+	});
+	t.after(() => immediate.dispose());
+	scope.write("run-1", runStatus({ runId: "run-1", startedAt: 0, lastUpdate: clock.now }));
+	assert.equal(immediate.refresh(), true);
+	scope.write("run-1", runStatus({ runId: "run-1", state: "complete", startedAt: 0, lastUpdate: clock.now }));
+	assert.equal(immediate.refresh(), false, "no linger by default (pure logic)");
+
+	// dispose() clears the linger clock: a fresh start could not inherit a stale
+	// lastBusyAt and report a phantom busy.
+	scope.write("run-1", runStatus({ runId: "run-1", startedAt: 0, lastUpdate: clock.now }));
+	const lingering = new SubagentBusyMonitor({
+		roots: [scope.root],
+		sessionFile: SESSION_FILE,
+		pollMs: 0,
+		exitDelayMs: 10_000,
+		now: () => clock.now,
+	});
+	assert.equal(lingering.refresh(), true);
+	assert.equal(lingering.isBusy(), true);
+	lingering.dispose();
+	assert.equal(lingering.isBusy(), false);
+	// The run is gone; a disposed monitor has no stale linger clock to revive.
+	scope.write("run-1", runStatus({ runId: "run-1", state: "complete", startedAt: 0, lastUpdate: clock.now }));
+	clock.now += 10;
+	assert.equal(lingering.refresh(), false, "after dispose a re-scan starts from a clean clock");
+});
+
+test("DEFAULT_BUSY_POLL_MS is one second", () => {
+	assert.equal(DEFAULT_BUSY_POLL_MS, 1000);
 });

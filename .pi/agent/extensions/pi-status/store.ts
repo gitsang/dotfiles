@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import type { State } from "./aggregate.ts";
+import type { RenderState, State } from "./aggregate.ts";
 import { cloneWebCard, isWebCard, type WebCard } from "./web-card.ts";
 
 export const STATUS_UPDATE_CHANNEL = "pi-status:update";
@@ -82,6 +82,12 @@ export interface ProcessStatusRecord {
 	pid: number;
 	sessionId: string;
 	state: State;
+	/**
+	 * Derived display state (`idle|gen|waiting|done`), optional: an older writer
+	 * omits it and readers fall back to `state`. `waiting` never enters `state`
+	 * on purpose — older readers reject an unknown `state` and drop the record.
+	 */
+	renderState?: RenderState;
 	updatedAt: number;
 	/** last time this process entered the `done` state (stable while gen/idle updates arrive) */
 	lastDoneAt?: number;
@@ -98,6 +104,8 @@ export interface ProcessStatusRecord {
 export interface PublishedStatus {
 	sessionId: string;
 	state: State;
+	/** derived display state; `undefined` leaves the key out of the record */
+	renderState?: RenderState;
 	tmux?: TmuxLocation;
 	cwd?: string;
 	title?: string;
@@ -135,6 +143,10 @@ export function isProcessAlive(pid: number): boolean {
 
 function isState(value: unknown): value is State {
 	return value === "idle" || value === "gen" || value === "done";
+}
+
+function isRenderState(value: unknown): value is RenderState {
+	return value === "idle" || value === "gen" || value === "waiting" || value === "done";
 }
 
 function isTmuxLocation(value: unknown): value is TmuxLocation {
@@ -250,6 +262,14 @@ export function parseStatusRecord(value: unknown): ProcessStatusRecord | null {
 	) {
 		return null;
 	}
+	// `renderState` is a derived, optional field: `state` is authoritative, so a
+	// bogus value drops only the field instead of nulling (and pruning) a record
+	// that is otherwise fine — and a future state name cannot delete cards.
+	if (record.renderState !== undefined && !isRenderState(record.renderState)) {
+		const sanitized: ProcessStatusRecord = { ...(record as ProcessStatusRecord) };
+		delete sanitized.renderState;
+		return sanitized;
+	}
 	return record as ProcessStatusRecord;
 }
 
@@ -285,6 +305,7 @@ export class StatusStore {
 			pid: this.pid,
 			sessionId: status.sessionId,
 			state: status.state,
+			...(status.renderState !== undefined ? { renderState: status.renderState } : {}),
 			updatedAt,
 			lastDoneAt,
 			...(status.tmux ? { tmux: status.tmux } : {}),

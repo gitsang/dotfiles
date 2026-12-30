@@ -20,6 +20,7 @@
  * Pure module (no DOM / React imports) so `node --test` can run it.
  */
 
+import { RENDER_STATE_PRIORITY } from "../../pi-status/aggregate.ts";
 import { LEAD_GROUP_LABEL, cardHasLeadItem, type LeadCardModelLike } from "../lead.ts";
 
 export const SIDEBAR_TREE_STORAGE_KEY = "pi-web.sidebarTree";
@@ -41,6 +42,8 @@ export interface TreeAgentLike {
 	agentId: string;
 	pid?: number;
 	state?: string;
+	/** server-normalized state to draw (`idle|gen|waiting|done`); defaults to `state` */
+	renderState?: string;
 	updatedAt?: number;
 	lastDoneAt?: number;
 	/** carried for the card body/tooltip only: the path never groups or orders the list */
@@ -60,6 +63,8 @@ export interface SidebarGroup<T extends TreeAgentLike = TreeAgentLike> {
 	agents: T[];
 	/** Agents in this section that are currently generating. */
 	running: number;
+	/** Agents in this section that are only waiting on their subagents (never counted in `running`). */
+	waiting: number;
 	/** Subagent rows across the section's agents. */
 	subagents: number;
 }
@@ -82,8 +87,8 @@ export interface TreeStorage {
 
 export const EMPTY_TREE_STATE: SidebarTreeState = { collapsedGroups: [] };
 
-/** Same state ranking as the tmux sidebar's card ordering. */
-const STATE_PRIORITY: Record<string, number> = { gen: 0, done: 1, idle: 2 };
+/** Same state ranking as the tmux sidebar's card ordering (`gen < waiting < done < idle`). */
+const STATE_PRIORITY: Record<string, number> = RENDER_STATE_PRIORITY;
 
 function finiteOr0(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -110,9 +115,23 @@ export function agentSortTime(agent: TreeAgentLike): number {
 export function compareAgentsByRecency(a: TreeAgentLike, b: TreeAgentLike): number {
 	const byTime = agentSortTime(b) - agentSortTime(a);
 	if (byTime !== 0) return byTime;
-	const byState = (STATE_PRIORITY[a.state ?? ""] ?? 2) - (STATE_PRIORITY[b.state ?? ""] ?? 2);
+	// An unknown state ranks like idle (the same fallback as before).
+	const byState =
+		(STATE_PRIORITY[agentRenderState(a)] ?? STATE_PRIORITY.idle) -
+		(STATE_PRIORITY[agentRenderState(b)] ?? STATE_PRIORITY.idle);
 	if (byState !== 0) return byState;
 	return finiteOr0(a.pid) - finiteOr0(b.pid);
+}
+
+/**
+ * The state an agent is drawn/ranked as: a generating agent is always `gen`,
+ * otherwise the server-normalized `renderState` when it is waiting, else the
+ * primary `state`. Identical to `sidebar.ts`'s `effectiveRecordState`.
+ */
+export function agentRenderState(agent: TreeAgentLike): string {
+	if (agent.state === "gen") return "gen";
+	if (agent.renderState === "waiting") return "waiting";
+	return agent.state ?? "";
 }
 
 /** True when the agent's card model carries a `lead` item (a bot/identity mark). */
@@ -132,12 +151,14 @@ export function splitLeadAgents<T extends TreeAgentLike>(agents: readonly T[]): 
 }
 
 function emptyGroup<T extends TreeAgentLike>(key: string, label: string): SidebarGroup<T> {
-	return { key, label, agents: [], running: 0, subagents: 0 };
+	return { key, label, agents: [], running: 0, waiting: 0, subagents: 0 };
 }
 
 function addToGroup<T extends TreeAgentLike>(group: SidebarGroup<T>, agent: T): void {
 	group.agents.push(agent);
-	if (agent.state === "gen") group.running += 1;
+	const renderState = agentRenderState(agent);
+	if (renderState === "gen") group.running += 1;
+	else if (renderState === "waiting") group.waiting += 1;
 	if (Array.isArray(agent.subagents)) group.subagents += agent.subagents.length;
 }
 

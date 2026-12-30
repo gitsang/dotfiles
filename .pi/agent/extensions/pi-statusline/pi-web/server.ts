@@ -8,7 +8,7 @@
  *
  * Registers:
  *   Stream `statusline` ?sessionId=<id>&pid=<pid> -> event: statusline
- *     { sessionId, pid, state, updatedAt, web: WebCard | null }
+ *     { sessionId, pid, state, renderState, updatedAt, web: WebCard | null }
  */
 import { StatusStore, type ProcessStatusRecord } from "../../pi-status/store.ts";
 import type { WebCard } from "../../pi-status/web-card.ts";
@@ -61,6 +61,12 @@ export interface StatuslinePayload {
 	sessionId: string | null;
 	pid: number | null;
 	state: ProcessStatusRecord["state"] | null;
+	/**
+	 * Derived display state (`idle|gen|waiting|done`). Records written by an
+	 * older pi-statusline have no `renderState`; they fall back to `state`, so a
+	 * client can always read this field.
+	 */
+	renderState: ProcessStatusRecord["renderState"] | null;
 	updatedAt: number | null;
 	web: WebCard | null;
 }
@@ -89,12 +95,13 @@ function buildPayload(
 ): StatuslinePayload {
 	const selection = selectStatuslineWebRecord(records, { sessionId, pid });
 	if (!selection) {
-		return { sessionId, pid, state: null, updatedAt: null, web: null };
+		return { sessionId, pid, state: null, renderState: null, updatedAt: null, web: null };
 	}
 	return {
 		sessionId: selection.record.sessionId,
 		pid: selection.record.pid,
 		state: selection.record.state,
+		renderState: selection.record.renderState ?? selection.record.state,
 		updatedAt: selection.record.updatedAt,
 		web: selection.web,
 	};

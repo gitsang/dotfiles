@@ -69,11 +69,19 @@ interface SubagentSnapshot {
 	sessionId?: string;
 }
 
+type RenderState = "idle" | "gen" | "waiting" | "done";
+
 interface WebAgent {
 	agentId: string;
 	pid: number;
 	sessionId: string;
 	state: "idle" | "gen" | "done";
+	/**
+	 * State to draw, normalized by the server (`idle|gen|waiting|done`).
+	 * Optional: an older server facet omits it, so the card falls back to
+	 * `state` (exactly what was shown before). `gen` always wins.
+	 */
+	renderState?: RenderState;
 	updatedAt: number;
 	lastDoneAt?: number;
 	title?: string;
@@ -99,6 +107,8 @@ interface AgentsFrame {
 	storeRecordCount: number;
 	totalAgents: number;
 	genCount: number;
+	/** Agents only waiting on their subagents; absent from an older server facet. */
+	waitingCount?: number;
 	collapsed: string[];
 	agents: WebAgent[];
 }
@@ -230,6 +240,7 @@ const CSS = `
   background: currentColor;
   animation: pi-panel-pulse 1.2s ease-in-out infinite;
 }
+.pi-panel-running-waiting { color: var(--purple, #b18cf2); }
 .pi-panel-head-spacer { flex: 1 1 auto; }
 .pi-panel-scope {
   border: 1px solid var(--border, #222b36);
@@ -358,6 +369,17 @@ const CSS = `
 }
 .pi-panel-card.state-done .pi-panel-state-dot {
   background: var(--accent, #4cc38a);
+}
+/* waiting = main session is not generating, but this session still has an
+   in-flight subagent. Same ring shape as gen, dashed and slower, in purple so
+   it is distinguishable by shape + rhythm and not by color alone. */
+.pi-panel-card.state-waiting .pi-panel-state-dot {
+  width: 9px;
+  height: 9px;
+  background: transparent;
+  border: 1.5px dashed var(--purple, #b18cf2);
+  border-top-color: transparent;
+  animation: pi-panel-spin 1.2s linear infinite;
 }
 .pi-panel-agent-title {
   flex: 1 1 auto;
@@ -548,6 +570,10 @@ const CSS = `
   color: var(--accent, #4cc38a);
   font-size: 10px;
 }
+.pi-panel-sub-waiting {
+  color: var(--purple, #b18cf2);
+  font-size: 10px;
+}
 .pi-panel-sub-list {
   display: flex;
   flex-direction: column;
@@ -614,6 +640,23 @@ const CSS = `
   color: var(--text-dim, #9aa7b6);
   font-size: 11.5px;
   text-align: center;
+}
+.pi-panel-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-panel-card.state-gen .pi-panel-state-dot,
+  .pi-panel-card.state-waiting .pi-panel-state-dot,
+  .pi-panel-running-dot,
+  .pi-panel-sub-row.status-running .pi-panel-sub-dot { animation: none; }
 }
 @keyframes pi-panel-spin { to { transform: rotate(360deg); } }
 @keyframes pi-panel-pulse {
@@ -1110,8 +1153,28 @@ interface AgentCardProps {
 	onOpen: (agentId: string) => void;
 }
 
+/** Screen-reader label per rendered state (the state dot itself is aria-hidden). */
+const STATE_LABEL: Record<RenderState, string> = {
+	idle: "idle",
+	gen: "running",
+	waiting: "waiting for subagents",
+	done: "done",
+};
+
+/**
+ * State to draw: a generating agent is always `gen`; otherwise the server's
+ * normalized `renderState` when it is `waiting`; otherwise the primary state.
+ * An older server facet sends no `renderState` at all → plain `state`.
+ */
+function agentRenderState(agent: WebAgent): RenderState {
+	if (agent.state === "gen") return "gen";
+	if (agent.renderState === "waiting") return "waiting";
+	return agent.renderState ?? agent.state;
+}
+
 function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentCardProps) {
 	const view = useMemo(() => cardView(agent), [agent]);
+	const cardState = agentRenderState(agent);
 	const headRef = useRef<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {
 		const node = headRef.current;
@@ -1142,7 +1205,7 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 		<div
 			className={[
 				"pi-panel-card",
-				`state-${agent.state}`,
+				`state-${cardState}`,
 				selected ? "selected" : "",
 			].filter((part) => part.length > 0).join(" ")}
 			role="button"
@@ -1158,6 +1221,7 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 		>
 			<div className="pi-panel-card-head" ref={headRef}>
 				<span className="pi-panel-state-dot" aria-hidden="true" />
+				<span className="pi-panel-sr-only">{STATE_LABEL[cardState]}</span>
 				{view.lead.length > 0 && (
 					<span className="pi-panel-badges">
 						{view.lead.map((item, index) => renderBadge(item, `lead-${index}`, "header"))}
@@ -1316,6 +1380,7 @@ export function Sidebar({ plugin, host }: SlotProps) {
 
 	const totalAgents = frame?.totalAgents ?? 0;
 	const genCount = frame?.genCount ?? 0;
+	const waitingCount = frame?.waitingCount ?? 0;
 	const storeCount = frame?.storeRecordCount ?? 0;
 	const scope = frame?.scope;
 	const showAllToggle = scope !== undefined
@@ -1374,6 +1439,9 @@ export function Sidebar({ plugin, host }: SlotProps) {
 								{section.running > 0 && (
 									<span className="pi-panel-sub-running">{section.running} running</span>
 								)}
+								{section.waiting > 0 && (
+									<span className="pi-panel-sub-waiting">{section.waiting} waiting</span>
+								)}
 							</button>
 						)}
 						{!groupCollapsed &&
@@ -1394,6 +1462,12 @@ export function Sidebar({ plugin, host }: SlotProps) {
 					<span className="pi-panel-running">
 						<span className="pi-panel-running-dot" aria-hidden="true" />
 						{genCount} running
+					</span>
+				)}
+				{waitingCount > 0 && (
+					<span className="pi-panel-running pi-panel-running-waiting">
+						<span className="pi-panel-running-dot" aria-hidden="true" />
+						{waitingCount} waiting
 					</span>
 				)}
 				<span className="pi-panel-head-spacer" />

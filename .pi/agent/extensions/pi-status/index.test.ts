@@ -576,7 +576,8 @@ test("DEFAULTS and resolveConfig expose data, tmux-sink and subagents config", {
 	assert.deepEqual(resolved.subagents, {
 		asyncRoots: mod.DEFAULTS.subagents.asyncRoots,
 		busyOnRunning: true,
-		busyPollMs: 3000,
+		busyPollMs: 1000,
+		busyExitDelayMs: 1200,
 		busyStaleMs: 900000,
 	});
 	assert.ok(Array.isArray(resolved.subagents.asyncRoots));
@@ -627,19 +628,24 @@ test("resolveConfig validates the subagent busy keys: defaults on, junk falls ba
 	const { resolveConfig } = getModule();
 	const defaults = resolveConfig({ subagents: { asyncRoots: [] } }).subagents;
 	assert.equal(defaults.busyOnRunning, true);
-	assert.equal(defaults.busyPollMs, 3000);
+	assert.equal(defaults.busyPollMs, 1000);
+	assert.equal(defaults.busyExitDelayMs, 1200);
 	assert.equal(defaults.busyStaleMs, 900000);
 
-	const off = resolveConfig({ subagents: { busyOnRunning: false, busyPollMs: 50, busyStaleMs: 1000 } }).subagents;
+	const off = resolveConfig({
+		subagents: { busyOnRunning: false, busyPollMs: 50, busyExitDelayMs: 0, busyStaleMs: 1000 },
+	}).subagents;
 	assert.equal(off.busyOnRunning, false);
 	assert.equal(off.busyPollMs, 50);
+	assert.equal(off.busyExitDelayMs, 0, "0 is a valid value (disables the exit linger)");
 	assert.equal(off.busyStaleMs, 1000);
 
 	const junk = resolveConfig({
-		subagents: { busyOnRunning: "yes", busyPollMs: -1, busyStaleMs: "soon" } as never,
+		subagents: { busyOnRunning: "yes", busyPollMs: -1, busyExitDelayMs: -5, busyStaleMs: "soon" } as never,
 	}).subagents;
 	assert.equal(junk.busyOnRunning, true, "non-boolean falls back to the default");
-	assert.equal(junk.busyPollMs, 3000);
+	assert.equal(junk.busyPollMs, 1000);
+	assert.equal(junk.busyExitDelayMs, 1200, "a negative exit delay falls back to the default");
 	assert.equal(junk.busyStaleMs, 900000);
 });
 
@@ -1055,6 +1061,7 @@ test("/pi-status status reports session, worktree and subagents", { skip: noHook
 	for (const expected of [
 		"active: true",
 		"state: idle",
+		"renderState: idle",
 		`cwd: ${repoDir}`,
 		"title: status-demo",
 		`worktree: ${worktreeLabel}`,
@@ -2099,7 +2106,83 @@ test("async file source wiring: asyncRoots config scans runs filtered by session
 	assert.equal(agents[0].description, "own run");
 });
 
-test("a running subagent of this session keeps the piState busy while the main session is idle", { skip: noHooks }, async (t) => {
+test("a running subagent of this session derives the waiting render state while the main session is idle", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const render = await import("./render.ts");
+	render.setRenderState("idle");
+	const runsRoot = join(harness.root, "tmp-scope");
+	const runDir = join(runsRoot, "pi-subagents-shared", "async-subagent-runs", "mine");
+	mkdirSync(runDir, { recursive: true });
+	const sessionFile = join(harness.root, "mine.jsonl");
+	const statusPath = join(runDir, "status.json");
+	const writeStatus = (state: string): void => {
+		const now = Date.now();
+		writeFileSync(
+			statusPath,
+			JSON.stringify({
+				runId: "mine",
+				sessionId: sessionFile,
+				mode: "single",
+				state,
+				startedAt: now - 50,
+				lastUpdate: now,
+				lastActivityAt: now,
+				...(state === "complete" ? { endedAt: now } : {}),
+			}),
+		);
+	};
+	writeStatus("running");
+	// busyExitDelayMs 0: the exit linger is covered by subagent-busy.test.ts with
+	// an injected clock; these flows assert the immediate transitions.
+	writeEnvConfig(harness.agentDir, {
+		store: { directory: harness.storeDir },
+		subagents: { asyncRoots: [runsRoot], busyPollMs: 25, busyExitDelayMs: 0 },
+	});
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-busy", sessionFile });
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	// The store record keeps the main session state and carries the derived
+	// renderState, so every surface (card, sidebar, pi-web) sees the same thing.
+	assert.equal(readRecord(harness.storeDir)?.state, "idle");
+	assert.equal(readRecord(harness.storeDir)?.renderState, "waiting");
+	assert.equal(render.getRenderState(), "waiting", "running subagent → piState waiting");
+
+	// A real turn always wins over the waiting derivation.
+	pi.emitLifecycle("agent_start", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.state, "gen");
+	assert.equal(readRecord(harness.storeDir)?.renderState, "gen");
+	assert.equal(render.getRenderState(), "gen", "a running turn outranks waiting");
+
+	// Settled while the child still runs: state is done, the icon stays waiting.
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.state, "done");
+	assert.equal(readRecord(harness.storeDir)?.renderState, "waiting");
+	assert.equal(render.getRenderState(), "waiting", "subagent still running → still waiting");
+
+	// The run ends: the icon falls back to the main session state.
+	writeStatus("complete");
+	await delay(200);
+	assert.equal(render.getRenderState(), "done", "all subagents done → back to the main state");
+	assert.equal(readRecord(harness.storeDir)?.renderState, "done");
+
+	// Focus attention clears done → idle as before.
+	pi.events.emit("pi-focus:change", { focused: true });
+	assert.equal(render.getRenderState(), "idle");
+
+	// A new run while the main session is idle makes it wait again; shutdown resets.
+	writeStatus("running");
+	await delay(200);
+	assert.equal(render.getRenderState(), "waiting");
+	assert.equal(readRecord(harness.storeDir)?.renderState, "waiting");
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+	assert.equal(render.getRenderState(), "idle");
+	render.setRenderState("idle");
+});
+
+test("agent_settled settles straight to done when the subagent already ended", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const render = await import("./render.ts");
 	render.setRenderState("idle");
@@ -2127,40 +2210,28 @@ test("a running subagent of this session keeps the piState busy while the main s
 	writeStatus("running");
 	writeEnvConfig(harness.agentDir, {
 		store: { directory: harness.storeDir },
-		subagents: { asyncRoots: [runsRoot], busyPollMs: 25 },
+		subagents: { asyncRoots: [runsRoot], busyPollMs: 25, busyExitDelayMs: 0 },
 	});
 	const pi = createFakePi();
 	getExtension()(pi);
-	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-busy", sessionFile });
+	const { ctx } = createFakeCtx({ cwd: harness.root, sessionId: "sess-settle", sessionFile });
 	harness.shutdown(pi, ctx);
 	startSession(pi, ctx, harness.agentDir);
 
-	// The store record keeps the main session state; only the render kernel
-	// (piState / footer / card) goes busy.
-	assert.equal(readRecord(harness.storeDir)?.state, "idle");
-	assert.equal(render.getRenderState(), "gen", "running subagent → piState busy");
-
-	// A settled turn is done, but the busy icon stays until the child ends.
+	// The run finishes while the turn is still generating; the poll has not seen
+	// it yet when agent_settled arrives.
 	pi.emitLifecycle("agent_start", {}, ctx);
-	pi.emitLifecycle("agent_settled", {}, ctx);
-	assert.equal(readRecord(harness.storeDir)?.state, "done");
-	assert.equal(render.getRenderState(), "gen", "subagent still running → still busy");
-
-	// The run ends: the icon falls back to the main session state.
 	writeStatus("complete");
-	await delay(200);
-	assert.equal(render.getRenderState(), "done", "all subagents done → back to the main state");
-
-	// Focus attention clears done → idle as before.
-	pi.events.emit("pi-focus:change", { focused: true });
-	assert.equal(render.getRenderState(), "idle");
-
-	// A new run while the main session is idle makes it busy again; shutdown resets.
-	writeStatus("running");
-	await delay(200);
-	assert.equal(render.getRenderState(), "gen");
-	pi.emitLifecycle("session_shutdown", {}, ctx);
-	assert.equal(render.getRenderState(), "idle");
+	const seen: string[] = [];
+	const unsubscribe = render.subscribeRenderInvalidation(() => {
+		seen.push(render.getRenderState());
+	});
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	unsubscribe();
+	assert.equal(render.getRenderState(), "done", "finished child → settled is plain done");
+	assert.equal(readRecord(harness.storeDir)?.state, "done");
+	assert.equal(readRecord(harness.storeDir)?.renderState, "done");
+	assert.equal(seen.includes("waiting"), false, "never a transient waiting frame");
 	render.setRenderState("idle");
 });
 

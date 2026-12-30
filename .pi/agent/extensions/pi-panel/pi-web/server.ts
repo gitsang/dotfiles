@@ -21,7 +21,7 @@
  * Registers:
  *   RPC    `toggle`  { agentId } -> { collapsed: string[] }
  *   Stream `frames`  ?scope=auto|all -> `event: frame`, payload:
- *     { seq, scope, storeRecordCount, totalAgents, genCount, collapsed, agents }
+ *     { seq, scope, storeRecordCount, totalAgents, genCount, waitingCount, collapsed, agents }
  *
  * No tmux calls and no child processes are ever spawned here.
  */
@@ -29,6 +29,7 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RENDER_STATE_PRIORITY, effectiveRecordState, type RenderState } from "../../pi-status/aggregate.ts";
 import {
 	StatusStore,
 	defaultStatusStoreDirectory,
@@ -186,6 +187,13 @@ export interface WebAgent {
 	pid: number;
 	sessionId: string;
 	state: ProcessStatusRecord["state"];
+	/**
+	 * State to draw, normalized on the server (`effectiveRecordState`): `gen`
+	 * while the agent generates, `waiting` while it only waits on its subagents,
+	 * else the primary state. Clients that predate this field fall back to
+	 * `state`, which is exactly what they showed before.
+	 */
+	renderState: RenderState;
 	updatedAt: number;
 	lastDoneAt?: number;
 	title?: string;
@@ -203,6 +211,8 @@ export interface FrameContent {
 	storeRecordCount: number;
 	totalAgents: number;
 	genCount: number;
+	/** Agents whose effective state is `waiting` (never counted in `genCount`). */
+	waitingCount: number;
 	collapsed: string[];
 	agents: WebAgent[];
 }
@@ -223,13 +233,16 @@ function sortTime(record: ProcessStatusRecord): number {
 	return record.state === "gen" ? 0 : record.updatedAt;
 }
 
-const STATE_PRIORITY: Record<ProcessStatusRecord["state"], number> = { gen: 0, done: 1, idle: 2 };
+// Same ranking as the tmux sidebar (`gen < waiting < done < idle`), applied to
+// the effective (rendered) state of each record.
+const STATE_PRIORITY = RENDER_STATE_PRIORITY;
 
 function sortAgents(records: ProcessStatusRecord[]): ProcessStatusRecord[] {
 	return records.slice().sort((a, b) => {
 		const byTime = sortTime(b) - sortTime(a);
 		if (byTime !== 0) return byTime;
-		const byState = STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state];
+		const byState =
+			STATE_PRIORITY[effectiveRecordState(a)] - STATE_PRIORITY[effectiveRecordState(b)];
 		if (byState !== 0) return byState;
 		return a.pid - b.pid;
 	});
@@ -606,6 +619,7 @@ function toWebAgent(record: ProcessStatusRecord): WebAgent {
 		pid: record.pid,
 		sessionId: record.sessionId,
 		state: record.state,
+		renderState: effectiveRecordState(record),
 		updatedAt: record.updatedAt,
 		...(record.lastDoneAt !== undefined ? { lastDoneAt: record.lastDoneAt } : {}),
 		...(record.title !== undefined ? { title: record.title } : {}),
@@ -627,14 +641,19 @@ function buildFrame(
 	const scoped = selectScopedRecords(records, mode);
 	const agents = sortAgents(scoped.records).map(toWebAgent);
 	let genCount = 0;
+	let waitingCount = 0;
 	for (const agent of agents) {
-		if (agent.state === "gen") genCount += 1;
+		// `renderState` is already `gen` for any generating agent, so the two
+		// counters never overlap: a waiting agent is never counted as running.
+		if (agent.renderState === "gen") genCount += 1;
+		else if (agent.renderState === "waiting") waitingCount += 1;
 	}
 	return {
 		scope: scoped.scope,
 		storeRecordCount: records.length,
 		totalAgents: agents.length,
 		genCount,
+		waitingCount,
 		collapsed: [...collapsed].sort(),
 		agents,
 	};

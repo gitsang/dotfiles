@@ -196,13 +196,20 @@ function publishWebNow(): void {
 	}
 	const sessionId = webSessionId(webContext);
 	const title = webSessionTitle(webContext);
-	const state = getRenderState();
-	const key = JSON.stringify({ sessionId, title, state, card });
+	// `getRenderState()` may report the derived `waiting` (main session idle with
+	// an in-flight subagent). The record's `state` must stay a primary
+	// idle|gen|done value (older readers reject anything else and drop the
+	// record), so waiting is published in `renderState` and `state` carries the
+	// closest primary value as a placeholder.
+	const renderState = getRenderState();
+	const state = renderState === "waiting" ? "idle" : renderState;
+	const key = JSON.stringify({ sessionId, title, state, renderState, card });
 	if (key === webLastKey) return;
 	try {
 		webStore.publish({
 			sessionId,
 			state,
+			renderState,
 			...(webContext.cwd ? { cwd: webContext.cwd } : {}),
 			...(title !== undefined ? { title } : {}),
 			card: { width: 1, lines: [], web: card },

@@ -76,12 +76,14 @@
         "valueMap": {
           "idle": " ",
           "gen": ["⠦", "⠧", "⠇", "⠏", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠤"],
+          "waiting": ["⠁ ", "⠈ ", "⠐ ", "⠠ ", "⢀ ", "⡀ ", "⠄ ", "⠂ "],
           "done": " "
         },
         "color": {
           "map": {
             "idle": "comment",
             "gen": "cyan",
+            "waiting": "purple",
             "done": "green"
           },
           "default": "fgDark"

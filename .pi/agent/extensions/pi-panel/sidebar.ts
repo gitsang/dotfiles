@@ -1,4 +1,4 @@
-import type { State } from "../pi-status/aggregate.ts";
+import { RENDER_STATE_PRIORITY, effectiveRecordState } from "../pi-status/aggregate.ts";
 import { piStateAnimationFrames, valueMapDisplay } from "../pi-status/pi-state-frames.ts";
 import type { ProcessStatusRecord, SubagentSnapshot } from "../pi-status/store.ts";
 import { LEAD_GROUP_LABEL, recordHasLeadCard } from "./lead.ts";
@@ -105,7 +105,10 @@ const COLOR_TOKENS = fg(158, 206, 106);
 const COLOR_MARKER = fg(224, 175, 104);
 const COLOR_SUBAGENT_TYPE = fg(224, 175, 104);
 
-const STATE_PRIORITY: Record<State, number> = { gen: 0, done: 1, idle: 2 };
+// `gen < waiting < done < idle`, shared with the pi-web facet and the tree model;
+// the state a record is judged on is `effectiveRecordState` (a record that is
+// waiting still reports `state: done|idle` so older readers keep working).
+const STATE_PRIORITY = RENDER_STATE_PRIORITY;
 
 
 const UNKNOWN_SUBAGENT_GLYPH = "·";
@@ -216,13 +219,15 @@ function compareCardsByUpdatedAt(a: ProcessStatusRecord, b: ProcessStatusRecord)
 	if (byTime !== 0) return byTime;
 	// Stable tie-break: state priority, then pid (never updatedAt, which would
 	// reintroduce running-order churn).
-	const priority = STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state];
+	const priority =
+		STATE_PRIORITY[effectiveRecordState(a)] - STATE_PRIORITY[effectiveRecordState(b)];
 	if (priority !== 0) return priority;
 	return a.pid - b.pid;
 }
 
 function compareAgents(a: ProcessStatusRecord, b: ProcessStatusRecord): number {
-	const priority = STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state];
+	const priority =
+		STATE_PRIORITY[effectiveRecordState(a)] - STATE_PRIORITY[effectiveRecordState(b)];
 	if (priority !== 0) return priority;
 	if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
 	return a.pid - b.pid;
@@ -681,14 +686,21 @@ function buildRows(
 	// running subagent's glyph (undefined = no array entry -> static `●`).
 	const frames = piStateAnimationFrames();
 	let genCount = 0;
+	let waitingCount = 0;
 	for (const record of kept) {
-		if (record.state === "gen") genCount += 1;
+		const renderState = effectiveRecordState(record);
+		// A real turn is the only thing that counts as running; a session that
+		// is only waiting on subagents gets its own count.
+		if (renderState === "gen") genCount += 1;
+		else if (renderState === "waiting") waitingCount += 1;
 	}
 
+	// The waiting suffix is added only when non-zero, so the header is
+	// byte-identical to before whenever no session is waiting.
 	const header =
-		genCount > 0
-			? `Pi agents · ${kept.length} · ${genCount} running`
-			: `Pi agents · ${kept.length}`;
+		`Pi agents · ${kept.length}` +
+		(genCount > 0 ? ` · ${genCount} running` : "") +
+		(waitingCount > 0 ? ` · ${waitingCount} waiting` : "");
 	const headerRow: BuiltRow = { text: header };
 	if (color) {
 		const focusHeader = focusWrap(fitToWidth(header, width, true));

@@ -106,6 +106,7 @@ const RGB = {
 	blue: "122;162;247",
 	cyan: "125;207;255",
 	magenta: "187;154;247",
+	purple: "157;124;216",
 	orange: "255;158;100",
 	yellow: "224;175;104",
 	green: "158;206;106",
@@ -531,6 +532,51 @@ test("state source reads the built-in render state, not ext-status pi-status", {
 		fg(RGB.comment, "I"),
 		`${fg(RGB.blue, "gen")} ${fg(RGB.yellow, "idle")}`,
 	]);
+});
+
+test("waiting is a render state: valueMap/color.map key on it and it invalidates", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	const ctx = makeCtx(h);
+	const modules: Record<string, ModuleConfig> = {
+		st: { source: "state", color: "yellow" },
+		stMap: {
+			source: "state",
+			valueMap: { idle: "I", gen: "BUSY", waiting: "W", done: "D" },
+			color: { map: { waiting: "purple" }, default: "comment" },
+		},
+		anim: { source: "state", valueMap: { waiting: ["a", "b", "c"] }, color: "fg" },
+	};
+	let now = 0;
+	mod.setRenderClock(() => now);
+	const lines = (): string[] => renderSources(h, ctx, modules);
+	mod.setRenderState("idle");
+	t.after(() => {
+		mod.setRenderClock(undefined);
+		mod.setRenderState("idle");
+	});
+	let invalidations = 0;
+	const unsubscribe = mod.subscribeRenderInvalidation(() => {
+		invalidations += 1;
+	});
+	t.after(() => unsubscribe());
+
+	mod.setRenderState("waiting");
+	assert.equal(mod.getRenderState(), "waiting", "waiting is accepted by setRenderState");
+	assert.equal(invalidations, 1, "a state change invalidates the render");
+	mod.setRenderState("waiting");
+	assert.equal(invalidations, 1, "an unchanged state does not invalidate again");
+
+	const rendered = lines();
+	// The state source is the raw value ("waiting"), so valueMap and color.map
+	// both key on it — not on a frame.
+	assert.equal(rendered[0], fg(RGB.yellow, "waiting"));
+	assert.equal(rendered[1], fg(RGB.purple, "W"));
+	// An array entry animates from the render clock and arms the frame ticker.
+	assert.equal(stripAnsi(rendered[2]!).trimEnd(), "a");
+	now = 100;
+	assert.equal(stripAnsi(lines()[2]!).trimEnd(), "b");
+	assert.equal(mod.isValueMapAnimationActive(), true, "an animated waiting frame keeps the ticker on");
 });
 
 test("setRenderState ignores invalid values and resetTiming leaves state/focus alone", { skip: noHooks }, (t) => {

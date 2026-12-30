@@ -3336,3 +3336,55 @@ test("logical frames: lead cards first, label and rule rows carry no agentId, hi
 		],
 	);
 });
+
+// ---------------------------------------------------------------------------
+// waiting (derived state) — header count and card ordering
+// ---------------------------------------------------------------------------
+
+test("header counts waiting sessions separately and never as running", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "wait-done", state: "done", renderState: "waiting", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 2, sessionId: "wait-idle", state: "idle", renderState: "waiting", updatedAt: NOW - 2000 }),
+		makeRecord({ pid: 3, sessionId: "plain-done", state: "done", updatedAt: NOW - 3000 }),
+	];
+	const result = renderSidebarLines(records, { now: NOW });
+	assert.equal(result.lines[0], "Pi agents · 3 · 2 waiting");
+
+	// A generating session that also carries a stale waiting stays a running one.
+	const withGen = renderSidebarLines(
+		[
+			makeRecord({ pid: 4, sessionId: "gen", state: "gen", renderState: "waiting", updatedAt: NOW - 1000 }),
+			makeRecord({ pid: 5, sessionId: "wait", state: "done", renderState: "waiting", updatedAt: NOW - 2000 }),
+		],
+		{ now: NOW },
+	);
+	assert.equal(withGen.lines[0], "Pi agents · 2 · 1 running · 1 waiting");
+});
+
+test("no waiting records keeps the header byte-identical", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "a", state: "gen", updatedAt: NOW - 1000 }),
+		makeRecord({ pid: 2, sessionId: "b", state: "done", updatedAt: NOW - 2000 }),
+		makeRecord({ pid: 3, sessionId: "c", state: "idle", updatedAt: NOW - 3000 }),
+	];
+	assert.equal(renderSidebarLines(records, { now: NOW }).lines[0], "Pi agents · 3 · 1 running");
+	assert.equal(
+		renderSidebarLines([makeRecord({ pid: 4, sessionId: "d", state: "done" })], { now: NOW }).lines[0],
+		"Pi agents · 1",
+	);
+});
+
+test("card ordering uses the effective state: gen < waiting < done < idle at equal recency", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "s-idle", state: "idle", lastDoneAt: NOW, updatedAt: NOW }),
+		makeRecord({ pid: 2, sessionId: "s-done", state: "done", lastDoneAt: NOW, updatedAt: NOW }),
+		makeRecord({ pid: 3, sessionId: "s-waiting", state: "done", renderState: "waiting", lastDoneAt: NOW, updatedAt: NOW }),
+		makeRecord({ pid: 4, sessionId: "s-gen", state: "gen", lastDoneAt: NOW, updatedAt: NOW }),
+	];
+	const lines = renderSidebarLines(records, { now: NOW, width: 30 });
+	// Card titles fall back to the placeholder line when a record has no card, so
+	// order is asserted through the hit order of the rendered cards (each card
+	// contributes several hits, one per clickable row).
+	const order = [...new Set(lines.hits.map((hit) => hit.agentId))];
+	assert.deepEqual(order, ["s-gen", "s-waiting", "s-done", "s-idle"]);
+});

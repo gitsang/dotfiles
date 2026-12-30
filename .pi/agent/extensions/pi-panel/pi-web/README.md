@@ -73,6 +73,7 @@ erasable TypeScript only, no external dependencies). It:
   "storeRecordCount": 15,
   "totalAgents": 3,
   "genCount": 1,
+  "waitingCount": 0,
   "collapsed": [],
   "agents": [
     {
@@ -80,6 +81,7 @@ erasable TypeScript only, no external dependencies). It:
       "pid": 123,
       "sessionId": "…",
       "state": "gen",
+      "renderState": "gen",
       "updatedAt": 0,
       "title": "…",
       "cwd": "/work/repo",
@@ -90,6 +92,16 @@ erasable TypeScript only, no external dependencies). It:
   ]
 }
 ```
+
+`state` is the record's primary state (`idle` | `gen` | `done`) and never
+changes vocabulary; `renderState` is the **normalized state to draw**
+(`idle` | `gen` | `waiting` | `done`), computed on the server as
+`effectiveRecordState(record)`: `gen` while the agent generates, `waiting`
+while the main session is not generating but this session still has an
+in-flight subagent, else the primary state. `genCount` counts agents with
+`renderState === "gen"` and `waitingCount` counts `renderState === "waiting"` —
+the two never overlap. An older server facet sends no `renderState` and no
+`waitingCount`; the web facet falls back to `state` (and `0`).
 
 Frames are sent when the store or shared collapse state changes (content
 deduped per connection, excluding `seq`). There is no TUI focus / active-pane
@@ -102,7 +114,9 @@ Browser ES module with React 19 externalized (the host resolves `react` and
 `Sidebar` component into the `sidebar.left` slot as `pi-panel.sidebar`
 (order 50). The component renders native React DOM rather than terminal text:
 
-- header `Pi agents` + count pill + running indicator; when the active tmux
+- header `Pi agents` + count pill + running indicator (`N running`, accent
+  color) + a waiting indicator (`N waiting`, purple) placed right after it when
+  any agent is waiting; when the active tmux
   scope hides other live records it shows an `all N` switch (and `tmux only`
   to switch back), with a tooltip explaining the scope;
 - agent cards with a native state dot / CSS spinner, title, and model /
@@ -114,6 +128,17 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   `lead` (`WebCardItem.lead`, set by `render.modules.<name>.lead` in pi-status)
   is hoisted as a chip BEFORE the title, mirroring the terminal footer's order,
   so a leading segment never becomes a row of its own;
+- card state visuals (`state-<renderState>` on `.pi-panel-card`, the state dot
+  is `aria-hidden` with a `.pi-panel-sr-only` label next to it —
+  `running` / `waiting for subagents` / `done` / `idle`):
+  `idle` = faint filled dot; `gen` = solid 1.5px ring in `--blue` spinning at
+  0.8 s; `waiting` = **dashed** 1.5px ring in `var(--purple, #b18cf2)` spinning
+  at 1.2 s (shape + rhythm differ from `gen`, not color alone; 7.28:1 on the
+  dark `--bg`, 6.57:1 on the light one); `done` = filled `--accent` dot. A
+  `@media (prefers-reduced-motion: reduce)` block turns off the `gen`,
+  `waiting`, running-chip dot and running subagent-dot animations. The render
+  state is `agent.state === "gen" ? "gen" : (agent.renderState ?? agent.state)`,
+  so an older server without `renderState` keeps showing `state`;
 - lines are fitted against their actual rendered width: whole non-path items
   are hidden lowest-priority-first until the line fits, so chips never shrink
   or clip and lines never wrap/overflow; the cwd item alone stays flexible and
@@ -123,7 +148,8 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   sidebar renders ONE flat list of agent cards in the sidebar's own recency
   order — most recently completed turn first (`lastDoneAt`, else `updatedAt`,
   with a generating agent pinned to the bottom while its `updatedAt` moves),
-  ties broken by state priority (`gen` < `done` < `idle`) then pid — and never
+  ties broken by state priority (`gen` < `waiting` < `done` < `idle`, ranked on
+  the agent's `renderState`) then pid — and never
   groups agents by path: `cwd` / `worktree.root` do not affect the order or the
   grouping at all, so two sessions in the same directory sit wherever the
   recency order puts them, exactly like the tmux pane. Agents whose structured
@@ -138,7 +164,7 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   split), so the web list order is the one the tmux sidebar's
   `renderSidebarLogicalFrame` produces for the same records (asserted in
   `tree.test.ts`). The lead group is a collapsible header (chevron + label +
-  agent count + running count) whose cards sit behind a guide rail; the flat
+  agent count + running count + waiting count) whose cards sit behind a guide rail; the flat
   list has no header, no fold and no rail. Each card keeps its own indented
   subagent list. Subagent rows indent one
   step further per `depth` (`subagentRowIndent`, 10px per level — depth 2 is a

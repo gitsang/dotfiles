@@ -1,7 +1,7 @@
 /**
  * "Does THIS session still have a subagent running?" — the condition that makes
- * pi-status paint the piState module as busy (gen) while the main session
- * itself is idle or waiting for the child.
+ * pi-status derive the `waiting` render state while the main session itself is
+ * idle or already settled.
  *
  * Source: pi-subagents' on-disk AsyncStatus files
  * (`<tmp>/pi-subagents-<scope>/async-subagent-runs/<runId>/status.json`), the same
@@ -38,8 +38,12 @@ import { isProcessAlive as defaultIsProcessAlive } from "./store.ts";
 /** `AsyncStatus.state` values that mean the run is still in flight. */
 export const RUNNING_ASYNC_STATES: ReadonlySet<string> = new Set(["queued", "running"]);
 
-/** Poll interval for the status scan; matches the sidebar file source cadence. */
-export const DEFAULT_BUSY_POLL_MS = 3000;
+/**
+ * Poll interval for the status scan. One second: the icon is a live indicator,
+ * and a poll is only a readdir + stat per scope (status files are cached by
+ * mtime + size), so the old 3 s cadence made "still shows done" visible.
+ */
+export const DEFAULT_BUSY_POLL_MS = 1000;
 
 /**
  * A run whose status has not been updated for this long is stale and stops
@@ -135,10 +139,17 @@ export interface SubagentBusyMonitorOptions {
 	roots: readonly string[];
 	/** this session's `.jsonl` file; empty/missing disables the scan (fail-closed) */
 	sessionFile?: string;
-	/** poll interval ms; `0` disables the interval (`refresh()` only); default 3000 */
+	/** poll interval ms; `0` disables the interval (`refresh()` only); default 1000 */
 	pollMs?: number;
 	/** staleness bound ms; default 15 minutes */
 	staleMs?: number;
+	/**
+	 * Exit linger ms: once busy, stay busy for this long after the last observed
+	 * in-flight run before flipping back (hysteresis against sequential runs and
+	 * a half-written status file). Entering is never delayed. `0` (the default)
+	 * disables the linger.
+	 */
+	exitDelayMs?: number;
 	/** clock, injectable for tests; default `Date.now` */
 	now?: () => number;
 	/** pid probe, injectable for tests; default `process.kill(pid, 0)` */
@@ -162,18 +173,23 @@ export class SubagentBusyMonitor {
 	private readonly sessionFile: string | undefined;
 	private readonly pollMs: number;
 	private readonly staleMs: number;
+	private readonly exitDelayMs: number;
 	private readonly now: () => number;
 	private readonly isProcessAlive: (pid: number) => boolean;
 	private readonly cache = new Map<string, CachedStatus>();
 	private readonly listeners = new Set<(busy: boolean) => void>();
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private busy = false;
+	/** last `now` at which a run was observed (drives the exit linger) */
+	private lastBusyAt = 0;
 
 	constructor(options: SubagentBusyMonitorOptions) {
 		this.roots = Array.isArray(options.roots) ? options.roots : [];
 		this.sessionFile = options.sessionFile;
 		this.pollMs = Math.max(0, finiteNumber(options.pollMs) ?? DEFAULT_BUSY_POLL_MS);
 		this.staleMs = positiveOr(options.staleMs, DEFAULT_BUSY_STALE_MS);
+		const exitDelayMs = finiteNumber(options.exitDelayMs);
+		this.exitDelayMs = exitDelayMs !== undefined && exitDelayMs > 0 ? exitDelayMs : 0;
 		this.now = typeof options.now === "function" ? options.now : Date.now;
 		this.isProcessAlive =
 			typeof options.isProcessAlive === "function" ? options.isProcessAlive : defaultIsProcessAlive;
@@ -213,22 +229,32 @@ export class SubagentBusyMonitor {
 		this.listeners.clear();
 		this.cache.clear();
 		this.busy = false;
+		this.lastBusyAt = 0;
 	}
 
 	/**
 	 * Recompute the flag from disk and notify `onChange` listeners when it
-	 * flips. Returns the new flag.
+	 * flips. Returns the new flag. Entering is immediate; leaving waits out
+	 * `exitDelayMs` (see the option) and then flips once.
 	 */
 	refresh(): boolean {
 		const now = this.now();
 		const sessionFile = this.sessionFile?.trim();
-		let busy = false;
+		let observed = false;
 		if (sessionFile) {
 			const seen = new Set<string>();
-			busy = this.scan(now, sessionFile, seen);
+			observed = this.scan(now, sessionFile, seen);
 			for (const path of [...this.cache.keys()]) {
 				if (!seen.has(path)) this.cache.delete(path);
 			}
+		}
+		if (observed) this.lastBusyAt = now;
+		let busy = observed;
+		if (!observed && this.busy && this.exitDelayMs > 0 && now - this.lastBusyAt < this.exitDelayMs) {
+			// Linger: keep reporting busy without notifying, so a run that ends
+			// just before the next one starts (or one unreadable poll) never
+			// flickers the icon back to the settled state.
+			busy = true;
 		}
 		if (busy !== this.busy) {
 			this.busy = busy;

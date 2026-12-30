@@ -37,7 +37,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { countStates, type State } from "./aggregate.ts";
+import { countStates, type RenderState, type State } from "./aggregate.ts";
 import {
 	STATUS_UPDATE_CHANNEL,
 	StatusStore,
@@ -69,6 +69,14 @@ const FOCUS_CHANNEL = "pi-focus:change";
 
 export const SB_PUBLISH_DEBOUNCE_MS = 200;
 
+/**
+ * Default exit linger for the subagent-busy flag (~1 poll + 200 ms): a
+ * sequential workflow's next run starts within a few hundred ms of the
+ * previous one finishing, and flipping back to the settled state in between
+ * reads as a flicker.
+ */
+export const DEFAULT_BUSY_EXIT_DELAY_MS = 1200;
+
 export interface RawStoreConfig {
 	directory?: string;
 }
@@ -90,10 +98,12 @@ export interface LegacyTmuxGlyphConfig {
 interface RawSubagentsConfig {
 	/** temp roots scanned for pi-subagents async run status files; empty disables the file source */
 	asyncRoots?: string[];
-	/** render the piState icon as busy while this session has a running subagent; default true */
+	/** derive the `waiting` render state while this session has a running subagent; default true */
 	busyOnRunning?: boolean;
-	/** poll interval ms for the subagent busy scan; default 3000 */
+	/** poll interval ms for the subagent busy scan; default 1000 */
 	busyPollMs?: number;
+	/** once busy, linger this long (ms) before dropping back; 0 disables; default 1200 */
+	busyExitDelayMs?: number;
 	/** a run whose status has not been updated for this long stops counting as busy; default 15 min */
 	busyStaleMs?: number;
 }
@@ -119,6 +129,7 @@ export interface ResolvedConfig {
 		asyncRoots: string[];
 		busyOnRunning: boolean;
 		busyPollMs: number;
+		busyExitDelayMs: number;
 		busyStaleMs: number;
 	};
 }
@@ -138,6 +149,7 @@ export const DEFAULTS: ResolvedConfig = {
 		asyncRoots: [tmpdir()],
 		busyOnRunning: true,
 		busyPollMs: DEFAULT_BUSY_POLL_MS,
+		busyExitDelayMs: DEFAULT_BUSY_EXIT_DELAY_MS,
 		busyStaleMs: DEFAULT_BUSY_STALE_MS,
 	},
 };
@@ -275,6 +287,10 @@ function positiveNumberOr(value: unknown, fallback: number): number {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
+function nonNegativeNumberOr(value: unknown, fallback: number): number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
 export function normalizeConfigLayer(raw: PiStatusConfig): PiStatusConfig {
 	const legacy = isPlainObject(raw.tmux) ? raw.tmux : {};
 	const glyphs = isPlainObject(raw.tmuxGlyph) ? raw.tmuxGlyph : {};
@@ -311,6 +327,7 @@ export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
 		? rawAsyncRoots.filter((root): root is string => typeof root === "string" && root.length > 0)
 		: DEFAULTS.subagents.asyncRoots;
 	const busyPollMs = raw.subagents?.busyPollMs;
+	const busyExitDelayMs = raw.subagents?.busyExitDelayMs;
 	const busyStaleMs = raw.subagents?.busyStaleMs;
 	return {
 		enabled: raw.enabled ?? DEFAULTS.enabled,
@@ -334,6 +351,7 @@ export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
 					? raw.subagents.busyOnRunning
 					: DEFAULTS.subagents.busyOnRunning,
 			busyPollMs: positiveNumberOr(busyPollMs, DEFAULTS.subagents.busyPollMs),
+			busyExitDelayMs: nonNegativeNumberOr(busyExitDelayMs, DEFAULTS.subagents.busyExitDelayMs),
 			busyStaleMs: positiveNumberOr(busyStaleMs, DEFAULTS.subagents.busyStaleMs),
 		},
 	};
@@ -388,6 +406,7 @@ export default function (pi: ExtensionAPI): void {
 		store.publish({
 			sessionId,
 			state,
+			renderState: effectiveRenderState(),
 			tmux: tmuxSink?.location,
 			...(cwd !== undefined ? { cwd } : {}),
 			...(title !== undefined ? { title } : {}),
@@ -415,13 +434,16 @@ export default function (pi: ExtensionAPI): void {
 	}
 
 	/**
-	 * State mirrored into the render kernel: a subagent of THIS session that is
-	 * still running keeps the piState icon busy (gen) even while the main
-	 * session is idle or waiting. The published store record keeps the main
-	 * session state.
+	 * The state every surface draws: a real turn (`gen`) always wins; otherwise
+	 * a subagent of THIS session that is still in flight shows `waiting`, and
+	 * everything else stays the main session state. `state` itself never
+	 * becomes `waiting` — the store record keeps the idle|gen|done vocabulary
+	 * and carries this value in its optional `renderState` field.
 	 */
-	function effectiveRenderState(): State {
-		return subagentBusy ? "gen" : state;
+	function effectiveRenderState(): RenderState {
+		if (state === "gen") return "gen";
+		if (subagentBusy) return "waiting";
+		return state;
 	}
 
 	function setState(next: State): void {
@@ -436,6 +458,10 @@ export default function (pi: ExtensionAPI): void {
 		if (next === subagentBusy) return;
 		subagentBusy = next;
 		setRenderState(effectiveRenderState());
+		// Mirror the derived state into the published record too, so every
+		// surface that reads the store (pi-panel sidebar/pi-web, tmux marker
+		// consumers, /pi-status status) flips with the icon. Flips are rare.
+		publishState();
 	}
 
 	function handleStatusUpdate(event: unknown): void {
@@ -477,7 +503,12 @@ export default function (pi: ExtensionAPI): void {
 			...(cfg.subagents.asyncRoots.length > 0 ? { asyncRoots: cfg.subagents.asyncRoots } : {}),
 			sessionId: ctx.sessionManager.getSessionFile?.() ?? undefined,
 		});
-		unsubscribeTracker = tracker.onChange(() => schedulePublish());
+		// Tracker changes are the earliest signal a subagent started or ended, so
+		// refresh the busy scan right away instead of waiting out the poll.
+		unsubscribeTracker = tracker.onChange(() => {
+			busyMonitor?.refresh();
+			schedulePublish();
+		});
 		tracker.subscribe();
 		// Busy icon source: same async run files (and the same fail-closed session
 		// filter), evaluated with liveness so a dead or abandoned run cannot stick.
@@ -487,6 +518,7 @@ export default function (pi: ExtensionAPI): void {
 				sessionFile: ctx.sessionManager.getSessionFile?.() ?? undefined,
 				pollMs: cfg.subagents.busyPollMs,
 				staleMs: cfg.subagents.busyStaleMs,
+				exitDelayMs: cfg.subagents.busyExitDelayMs,
 			});
 			busyMonitor.onChange((busy) => setSubagentBusy(busy));
 			busyMonitor.start();
@@ -625,6 +657,10 @@ export default function (pi: ExtensionAPI): void {
 			if (ctx.mode === "rpc") setRenderState("done");
 			return;
 		}
+		// Re-scan before publishing `done`: when the subagent already finished
+		// this settles straight to done instead of writing one waiting frame in
+		// between (exit linger keeps reading busy when it only just ended).
+		busyMonitor?.refresh();
 		// A settled turn is done until the user shows attention (pi-focus
 		// rebroadcasts every attention signal; handleFocusEvent clears done).
 		setState("done");
@@ -707,6 +743,7 @@ export default function (pi: ExtensionAPI): void {
 						`process: ${process.pid}`,
 						`session: ${sessionId || "(none)"}`,
 						`state: ${state}`,
+						`renderState: ${effectiveRenderState()}`,
 						`cwd: ${cwd ?? "(none)"}`,
 						`title: ${title ?? "(none)"}`,
 						`worktree: ${worktreeLabel}`,

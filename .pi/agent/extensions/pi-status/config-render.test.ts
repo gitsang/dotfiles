@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -535,4 +535,32 @@ test("loadRenderConfig keys on cwd and trust, and resetRenderConfigCache forces 
 	assert.notEqual(fresh, trusted);
 	assert.deepEqual(fresh, trusted);
 	assert.equal(mod.loadRenderConfig(h.ctx({ trusted: true }) as never), fresh);
+});
+
+test("the shipped pi-status/config.json gives piState a `waiting` entry with 2-column frames", () => {
+	// The waiting derivation is useless without a valueMap entry: an unmapped
+	// raw value renders the literal string "waiting". These assertions pin the
+	// shipped defaults so a config edit cannot silently drop it.
+	const shipped = JSON.parse(
+		readFileSync(join(EXT_DIR, "config.json"), "utf8"),
+	) as { render: { modules: { piState: { valueMap: Record<string, unknown>; color: { map: Record<string, string> } } } } };
+	const piState = shipped.render.modules.piState;
+	const frames = piState.valueMap.waiting;
+	assert.ok(Array.isArray(frames), "valueMap.waiting must be an array of animation frames");
+	const waiting = frames as string[];
+	assert.equal(waiting.length, 8, "an 8-frame, 100 ms/frame single-dot spinner (0.8 s period)");
+	assert.equal(piState.color.map.waiting, "purple", "purple (157;124;216) — the only palette purple that passes both themes");
+
+	const gen = piState.valueMap.gen as string[];
+	// Every frame is one braille glyph + one space (2 columns, like idle/done), so
+	// switching between idle, waiting and done never shifts the status line.
+	for (const frame of waiting) {
+		assert.equal([...frame].length, 2, `frame ${JSON.stringify(frame)} must be glyph + space`);
+		assert.equal(frame[1], " ");
+		assert.equal([...(frame[0] ?? "")].length, 1, "one grapheme per frame");
+		assert.match(frame[0] ?? "", /^[\u2800-\u28ff]$/, "frames stay in the braille block (Neutral width)");
+	}
+	assert.deepEqual([...new Set(waiting)].sort(), [...waiting].sort(), "waiting frames are unique");
+	assert.equal(waiting.some((frame) => gen.includes(frame)), false, "waiting never shares a frame with gen");
+	assert.equal(waiting.some((frame) => gen.includes(frame.trim())), false, "nor with a bare gen glyph");
 });

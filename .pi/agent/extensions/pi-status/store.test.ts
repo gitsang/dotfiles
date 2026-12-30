@@ -1109,3 +1109,72 @@ test("legacy statusline-only records are not surfaced as card", () => {
 		rmSync(directory, { recursive: true, force: true });
 	}
 });
+
+test("publish carries the derived renderState without changing `state`", () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 940, (pid) => pid === 940);
+	try {
+		const waiting = store.publish({ sessionId: "sess-render", state: "done", renderState: "waiting" });
+		assert.equal(waiting.state, "done", "the primary state keeps the idle|gen|done vocabulary");
+		assert.equal(waiting.renderState, "waiting");
+		const onDisk = JSON.parse(readFileSync(join(directory, "940.json"), "utf8")) as Record<string, unknown>;
+		assert.equal(onDisk.state, "done");
+		assert.equal(onDisk.renderState, "waiting");
+
+		// No renderState → no key at all (older readers see an unchanged record).
+		const plain = store.publish({ sessionId: "sess-render", state: "gen" });
+		assert.equal("renderState" in plain, false);
+		const plainRaw = JSON.parse(readFileSync(join(directory, "940.json"), "utf8")) as Record<string, unknown>;
+		assert.equal("renderState" in plainRaw, false);
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("publishCard preserves the record's renderState", () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 941, (pid) => pid === 941);
+	try {
+		store.publish({ sessionId: "sess-card", state: "done", renderState: "waiting" });
+		store.publishCard({ width: 20, lines: ["⠁ card"] });
+		const record = store.get(941);
+		assert.ok(record);
+		assert.equal(record.state, "done");
+		assert.equal(record.renderState, "waiting");
+		assert.deepEqual(record.card?.lines, ["⠁ card"]);
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("parseStatusRecord accepts waiting, drops an invalid renderState but keeps the record", () => {
+	const base = {
+		version: 1,
+		pid: 942,
+		sessionId: "sess-parse",
+		state: "done",
+		updatedAt: 1000,
+	};
+	assert.equal(parseStatusRecord({ ...base, renderState: "waiting" })?.renderState, "waiting");
+	assert.equal(parseStatusRecord({ ...base, renderState: "gen" })?.renderState, "gen");
+	assert.equal(parseStatusRecord(base)?.renderState, undefined, "legacy records have no field");
+
+	// A bogus value drops the field only: `state` is authoritative, and a record
+	// is never nulled (which would prune the file) over a derived field.
+	const bogus = parseStatusRecord({ ...base, renderState: "napping" });
+	assert.ok(bogus, "the record survives");
+	assert.equal(bogus.state, "done");
+	assert.equal("renderState" in bogus, false, "the invalid value is never forwarded");
+	const nonString = parseStatusRecord({ ...base, renderState: 3 });
+	assert.ok(nonString);
+	assert.equal("renderState" in nonString, false);
+	// The input object is not mutated by the sanitizing parse.
+	const input = { ...base, renderState: "napping" };
+	parseStatusRecord(input);
+	assert.equal(input.renderState, "napping");
+
+	// An unknown `state` is still rejected: the primary vocabulary did not grow.
+	assert.equal(parseStatusRecord({ ...base, state: "waiting" }), null);
+});

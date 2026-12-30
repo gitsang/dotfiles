@@ -43,7 +43,10 @@ interface WebCard {
 interface StatuslinePayload {
 	sessionId: string | null;
 	pid: number | null;
+	/** primary state: idle|gen|done (a waiting session publishes `idle` as a placeholder) */
 	state: "idle" | "gen" | "done" | null;
+	/** derived display state; read this (not `state`) if the footer ever shows waiting */
+	renderState?: "idle" | "gen" | "waiting" | "done" | null;
 	updatedAt: number | null;
 	web: WebCard | null;
 }

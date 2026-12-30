@@ -1,6 +1,19 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
-// ../lead.ts
+// ../pi-status/aggregate.ts
+/**
+* Display/aggregation rank of a rendered state (lower = more urgent): a real
+* turn (`gen`) always outranks waiting, which outranks a finished or idle
+* session. Shared by the pi-panel sidebar, the pi-web facet and the tree model
+* so every surface orders and counts cards the same way.
+*/
+const RENDER_STATE_PRIORITY = {
+	gen: 0,
+	waiting: 1,
+	done: 2,
+	idle: 3
+};
+// lead.ts
 /**
 * Copy of the top group holding the entries whose card carries a `lead` mark,
 * shared by both sidebars so the tmux pane and the web panel read alike. The
@@ -33,7 +46,7 @@ function cardHasLeadItem(card) {
 	}
 	return false;
 }
-// tree.ts
+// pi-web/tree.ts
 /**
 * Sidebar list model for the pi-web facet: the same shape the tmux sidebar
 * (`sidebar.ts` `buildRows`) renders — one flat list of agent cards in the
@@ -68,12 +81,8 @@ const LEAD_GROUP_KEY = "<lead>";
 */
 const FLAT_LIST_KEY = "<agents>";
 const EMPTY_TREE_STATE = { collapsedGroups: [] };
-/** Same state ranking as the tmux sidebar's card ordering. */
-const STATE_PRIORITY = {
-	gen: 0,
-	done: 1,
-	idle: 2
-};
+/** Same state ranking as the tmux sidebar's card ordering (`gen < waiting < done < idle`). */
+const STATE_PRIORITY = RENDER_STATE_PRIORITY;
 function finiteOr0(value) {
 	return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
@@ -97,9 +106,19 @@ function agentSortTime(agent) {
 function compareAgentsByRecency(a, b) {
 	const byTime = agentSortTime(b) - agentSortTime(a);
 	if (byTime !== 0) return byTime;
-	const byState = (STATE_PRIORITY[a.state ?? ""] ?? 2) - (STATE_PRIORITY[b.state ?? ""] ?? 2);
+	const byState = (STATE_PRIORITY[agentRenderState$1(a)] ?? STATE_PRIORITY.idle) - (STATE_PRIORITY[agentRenderState$1(b)] ?? STATE_PRIORITY.idle);
 	if (byState !== 0) return byState;
 	return finiteOr0(a.pid) - finiteOr0(b.pid);
+}
+/**
+* The state an agent is drawn/ranked as: a generating agent is always `gen`,
+* otherwise the server-normalized `renderState` when it is waiting, else the
+* primary `state`. Identical to `sidebar.ts`'s `effectiveRecordState`.
+*/
+function agentRenderState$1(agent) {
+	if (agent.state === "gen") return "gen";
+	if (agent.renderState === "waiting") return "waiting";
+	return agent.state ?? "";
 }
 /** True when the agent's card model carries a `lead` item (a bot/identity mark). */
 function agentIsLead(agent) {
@@ -122,12 +141,15 @@ function emptyGroup(key, label) {
 		label,
 		agents: [],
 		running: 0,
+		waiting: 0,
 		subagents: 0
 	};
 }
 function addToGroup(group, agent) {
 	group.agents.push(agent);
-	if (agent.state === "gen") group.running += 1;
+	const renderState = agentRenderState$1(agent);
+	if (renderState === "gen") group.running += 1;
+	else if (renderState === "waiting") group.waiting += 1;
 	if (Array.isArray(agent.subagents)) group.subagents += agent.subagents.length;
 }
 function fillGroup(group, agents) {
@@ -242,7 +264,7 @@ function treeStorage() {
 	} catch {}
 	return null;
 }
-// web.tsx
+// pi-web/web.tsx
 /**
 * pi-panel.sidebar — pi-web plugin browser facet (React 19, built to web.js).
 *
@@ -334,6 +356,7 @@ const CSS = `
   background: currentColor;
   animation: pi-panel-pulse 1.2s ease-in-out infinite;
 }
+.pi-panel-running-waiting { color: var(--purple, #b18cf2); }
 .pi-panel-head-spacer { flex: 1 1 auto; }
 .pi-panel-scope {
   border: 1px solid var(--border, #222b36);
@@ -462,6 +485,17 @@ const CSS = `
 }
 .pi-panel-card.state-done .pi-panel-state-dot {
   background: var(--accent, #4cc38a);
+}
+/* waiting = main session is not generating, but this session still has an
+   in-flight subagent. Same ring shape as gen, dashed and slower, in purple so
+   it is distinguishable by shape + rhythm and not by color alone. */
+.pi-panel-card.state-waiting .pi-panel-state-dot {
+  width: 9px;
+  height: 9px;
+  background: transparent;
+  border: 1.5px dashed var(--purple, #b18cf2);
+  border-top-color: transparent;
+  animation: pi-panel-spin 1.2s linear infinite;
 }
 .pi-panel-agent-title {
   flex: 1 1 auto;
@@ -652,6 +686,10 @@ const CSS = `
   color: var(--accent, #4cc38a);
   font-size: 10px;
 }
+.pi-panel-sub-waiting {
+  color: var(--purple, #b18cf2);
+  font-size: 10px;
+}
 .pi-panel-sub-list {
   display: flex;
   flex-direction: column;
@@ -718,6 +756,23 @@ const CSS = `
   color: var(--text-dim, #9aa7b6);
   font-size: 11.5px;
   text-align: center;
+}
+.pi-panel-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-panel-card.state-gen .pi-panel-state-dot,
+  .pi-panel-card.state-waiting .pi-panel-state-dot,
+  .pi-panel-running-dot,
+  .pi-panel-sub-row.status-running .pi-panel-sub-dot { animation: none; }
 }
 @keyframes pi-panel-spin { to { transform: rotate(360deg); } }
 @keyframes pi-panel-pulse {
@@ -1173,8 +1228,26 @@ function CardLine({ line, renderInline }) {
 		})]
 	});
 }
+/** Screen-reader label per rendered state (the state dot itself is aria-hidden). */
+const STATE_LABEL = {
+	idle: "idle",
+	gen: "running",
+	waiting: "waiting for subagents",
+	done: "done"
+};
+/**
+* State to draw: a generating agent is always `gen`; otherwise the server's
+* normalized `renderState` when it is `waiting`; otherwise the primary state.
+* An older server facet sends no `renderState` at all → plain `state`.
+*/
+function agentRenderState(agent) {
+	if (agent.state === "gen") return "gen";
+	if (agent.renderState === "waiting") return "waiting";
+	return agent.renderState ?? agent.state;
+}
 function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 	const view = useMemo(() => cardView(agent), [agent]);
+	const cardState = agentRenderState(agent);
 	const headRef = useRef(null);
 	useLayoutEffect(() => {
 		const node = headRef.current;
@@ -1198,7 +1271,7 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 	return /* @__PURE__ */ jsxs("div", {
 		className: [
 			"pi-panel-card",
-			`state-${agent.state}`,
+			`state-${cardState}`,
 			selected ? "selected" : ""
 		].filter((part) => part.length > 0).join(" "),
 		role: "button",
@@ -1219,6 +1292,10 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 					/* @__PURE__ */ jsx("span", {
 						className: "pi-panel-state-dot",
 						"aria-hidden": "true"
+					}),
+					/* @__PURE__ */ jsx("span", {
+						className: "pi-panel-sr-only",
+						children: STATE_LABEL[cardState]
 					}),
 					view.lead.length > 0 && /* @__PURE__ */ jsx("span", {
 						className: "pi-panel-badges",
@@ -1373,6 +1450,7 @@ function Sidebar({ plugin, host }) {
 	};
 	const totalAgents = frame?.totalAgents ?? 0;
 	const genCount = frame?.genCount ?? 0;
+	const waitingCount = frame?.waitingCount ?? 0;
 	const storeCount = frame?.storeRecordCount ?? 0;
 	const scope = frame?.scope;
 	const showAllToggle = scope !== void 0 && scope.mode === "auto" && scope.hasTmux && storeCount > totalAgents;
@@ -1428,6 +1506,10 @@ function Sidebar({ plugin, host }) {
 					section.running > 0 && /* @__PURE__ */ jsxs("span", {
 						className: "pi-panel-sub-running",
 						children: [section.running, " running"]
+					}),
+					section.waiting > 0 && /* @__PURE__ */ jsxs("span", {
+						className: "pi-panel-sub-waiting",
+						children: [section.waiting, " waiting"]
 					})
 				]
 			}), !groupCollapsed && (foldable ? /* @__PURE__ */ jsx("div", {
@@ -1460,6 +1542,17 @@ function Sidebar({ plugin, host }) {
 							}),
 							genCount,
 							" running"
+						]
+					}),
+					waitingCount > 0 && /* @__PURE__ */ jsxs("span", {
+						className: "pi-panel-running pi-panel-running-waiting",
+						children: [
+							/* @__PURE__ */ jsx("span", {
+								className: "pi-panel-running-dot",
+								"aria-hidden": "true"
+							}),
+							waitingCount,
+							" waiting"
 						]
 					}),
 					/* @__PURE__ */ jsx("span", { className: "pi-panel-head-spacer" }),

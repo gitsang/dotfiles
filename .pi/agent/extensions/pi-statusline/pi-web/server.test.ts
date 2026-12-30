@@ -239,3 +239,51 @@ test("activate rejects and cleans up when stream registration fails", async (t) 
 	};
 	await assert.rejects(() => activate(ctx as never), /stream already registered/);
 });
+
+test("statusline payload carries renderState, falling back to state for older records", async (t) => {
+	const h = await withStream(t);
+	const store = new StatusStore(h.storeDir);
+	store.publish({
+		sessionId: "session-waiting",
+		state: "done",
+		renderState: "waiting",
+		cwd: "/work/wait",
+		card: { width: 1, lines: [], web: webCard },
+	});
+	store.close();
+	const pid = String(process.pid);
+	const client = makeClient({ sessionId: "session-waiting", pid });
+	const stop = h.handler(client, {
+		method: "GET",
+		path: "/api/plugins/pi-statusline.footer/events/statusline",
+		query: { sessionId: "session-waiting", pid },
+	});
+	const waiting = clientLog(client)[0];
+	assert.equal(waiting?.state, "done", "the primary state is unchanged");
+	assert.equal(waiting?.renderState, "waiting");
+	stop?.();
+	client.close();
+
+	// A record written by an older pi-statusline has no renderState at all.
+	writeFileSync(
+		join(h.storeDir, `${process.pid}.json`),
+		`${JSON.stringify({
+			version: 1,
+			pid: process.pid,
+			sessionId: "session-legacy",
+			state: "gen",
+			updatedAt: Date.now(),
+			card: { width: 1, lines: [], web: webCard },
+		})}\n`,
+	);
+	const legacy = makeClient({ sessionId: "session-legacy", pid });
+	const stopLegacy = h.handler(legacy, {
+		method: "GET",
+		path: "/api/plugins/pi-statusline.footer/events/statusline",
+		query: { sessionId: "session-legacy", pid },
+	});
+	const legacyPayload = clientLog(legacy)[0];
+	assert.equal(legacyPayload?.renderState, "gen", "no renderState → falls back to state");
+	stopLegacy?.();
+	legacy.close();
+});

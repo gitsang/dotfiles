@@ -110,9 +110,9 @@ Pi agents · 2 · 1 running
 ```
 
 - 存储为空时整个渲染就是 `Pi agents · 0`、一个空行、`no active agents`。
-- 表头：`Pi agents · <N>`，只要有可见记录处于 `gen` 状态就加上 ` · <G> running`，随后一个空行。
+- 表头：`Pi agents · <N>`，只要有可见记录的生效状态是 `gen` 就加上 ` · <G> running`，有生效状态是 `waiting` 的再加上 ` · <W> waiting`，随后一个空行。两个后缀在计数为 0 时都不写，所以没有 waiting 会话的窗口表头逐字节与之前一致。两个计数互斥：生成中的记录只算 running。
 - lead（bot）分组：若某条记录的结构化卡片模型（`record.card.web`，由本扩展用 `renderWebCard()` 发布）里有被 pi-status 渲染配置标为 `lead` 的条目（通用 lead 槽位 —— pi-bot 就往这里发布 bot 名），则这些记录被单独提到最上面一个分组，分组标题是暗淡的 `Bots` 一行，普通 session 排在它下面。两个分组各自保持原有的排序规则，中间用一行宽度为 `W` 的暗淡分隔线（`─` × `W`，不是点击区）隔开。标记是按通用机制读取的（`lead.ts` —— 不硬编码任何 bot 名、图标或 ext-status key），所以只有终端行、没有 `card.web` 的旧记录永远不会命中；没有任何 lead 记录、或没有普通记录时，既不画标题也不画分隔线（不留空标题、不留多余分隔线）。
-- 平铺列表，不按路径分组：没有任何目录或项目标题 —— 每条记录就是列表里的一张卡片，按最近完成回合倒序（`lastDoneAt`，否则 `updatedAt`；没有 `lastDoneAt` 的 `gen` 记录排在最后），平手时按状态优先级 `gen` < `done` < `idle`，再按 `pid` 升序。同一个 `cwd` 下的 session 不会被归到一起，pi-web 侧栏渲染的就是同样的顺序与同样的 `Bots` 分组（见 `pi-web/README.md`）。
+- 平铺列表，不按路径分组：没有任何目录或项目标题 —— 每条记录就是列表里的一张卡片，按最近完成回合倒序（`lastDoneAt`，否则 `updatedAt`；没有 `lastDoneAt` 的 `gen` 记录排在最后），平手时按状态优先级 `gen` < `waiting` < `done` < `idle`（按记录的生效状态判定 —— pi-status 的 `effectiveRecordState(record)`，即主状态不是 `gen` 时取 `renderState`），再按 `pid` 升序。同一个 `cwd` 下的 session 不会被归到一起，pi-web 侧栏渲染的就是同样的顺序与同样的 `Bots` 分组（见 `pi-web/README.md`）。
 - 卡片边框：每个 agent 是一张宽度为 `W` 的卡片 —— 渲染宽度取 `--cols N`，否则取 tmux `#{pane_width}`，否则 80，最小 12 列（`--cols` 最大 500）。边框行是宽度 `W` 的 `╭─╮`（顶）、`├─┤`（分隔）、`╰─╯`（底）；内容行是 `│ ` + 适配到 `W-4` 可见列的内容 + ` │`。适配是 ANSI 感知的，保留 SGR 序列，溢出时以 `…` 截断并用空格补齐，使边框对齐。
 - 卡片内容是 `record.card.lines`（由本扩展发布的卡片行）；颜色模式下保留 ANSI，关闭颜色时去掉。`card` 缺失或为空时卡片只显示一行暗淡的占位文本 `statusline pending…` —— 不会合成任何其他内容。
 - 子代理区（仅当 `record.subagents` 非空）：一行分隔边框、一行可折叠标题内容 `Subagents · <N>`（有 `R` 个子代理处于 `queued`/`running` 时加 ` · <R> running`）并在右侧对齐一个 `▾`（展开）或 `▸`（折叠）标记，然后是各行，最后是卡片底边框。各行先按 `startedAt` 升序再按 `id` 升序排序，行首直接是状态字符（不再有 `- ` 前缀），渲染为 `"  ".repeat(min(depth, 3) - 1) + "<glyph> <type> <description>[ · <tokens> tok] · <duration>"`，所以剩下的缩进只有嵌套缩进；状态字符为 running `●`（会动，见下）、queued `○`、completed `✓`、steered `»`、aborted/stopped `■`、error/failed `✗`，其他为 `·`；description 会压缩空白（为空时退回 `type`）；`running`/`queued` 行显示 `now - startedAt`，已结束行显示 `durationMs`（`45s` / `2m` / `1h30m`）；token 显示为 `950` / `12.3k` / `1.2M`。最多 8 行（`maxSubagents`），被隐藏时再追加一行 `  … +<k> more`。
