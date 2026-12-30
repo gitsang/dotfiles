@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { startDaemon, AlreadyRunningError, type DaemonOptions, type RunningDaemon } from "../src/daemon.ts";
@@ -701,7 +702,7 @@ test("daemon-owned rpc session: new, SSE events, commands, new_session, stop, re
 
 		// stop the new session → becomes history (fake pi wrote a session file)
 		const stopped = await fix.api(`/api/sessions/${newId}/stop`, { method: "POST", body: {} });
-		assert.deepEqual(stopped.json, { ok: true });
+		assert.deepEqual(stopped.json, { ok: true, closed: "daemon" });
 		await new Promise((r) => setTimeout(r, 100));
 		const afterStop = await fix.api(`/api/sessions/${newId}`);
 		assert.equal(afterStop.status, 200);
@@ -752,7 +753,7 @@ test("daemon-owned rpc session: new, SSE events, commands, new_session, stop, re
 		}
 		// stop resumed session
 		const stopResumed = await fix.api("/api/sessions/hist-resume-1/stop", { method: "POST", body: {} });
-		assert.deepEqual(stopResumed.json, { ok: true });
+		assert.deepEqual(stopResumed.json, { ok: true, closed: "daemon" });
 		await new Promise((r) => setTimeout(r, 100));
 		const finalState = await fix.api("/api/sessions/hist-resume-1");
 		assert.equal(finalState.json.session.source, "history");
@@ -1610,16 +1611,16 @@ test("P1: prewarm endpoint: 202/200/404, idempotent background spawn, command re
 			fix.api("/api/sessions/hist-prewarm-http/prewarm", { method: "POST", body: {} }),
 		]);
 		assert.equal(r1.status, 202);
-		assert.deepEqual(r1.json, { ok: true, starting: true });
+		assert.deepEqual(r1.json, { ok: true, disposition: "starting", starting: true });
 		assert.equal(r2.status, 202);
-		assert.deepEqual(r2.json, { ok: true, starting: true });
+		assert.deepEqual(r2.json, { ok: true, disposition: "starting", starting: true });
 
 		await waitForAsync(async () => (await fix.api("/api/sessions/hist-prewarm-http")).json.session.source === "daemon", 4000);
 		assert.equal(startups(fix).filter((record) => record.argv.includes(file)).length, 1);
-		// already live → 200 starting:false
+		// already live → 200 disposition:"live"
 		const again = await fix.api("/api/sessions/hist-prewarm-http/prewarm", { method: "POST", body: {} });
 		assert.equal(again.status, 200);
-		assert.deepEqual(again.json, { ok: true, starting: false });
+		assert.deepEqual(again.json, { ok: true, disposition: "live" });
 		// the next command uses the prewarmed child (no second spawn)
 		const promptRes = await fix.api("/api/sessions/hist-prewarm-http/command", { method: "POST", body: { command: "prompt", text: "post prewarm" } });
 		assert.equal(promptRes.json.ok, true);
@@ -1632,14 +1633,14 @@ test("P1: prewarm endpoint: 202/200/404, idempotent background spawn, command re
 		const wrongMethod = await fix.api("/api/sessions/hist-prewarm-http/prewarm");
 		assert.equal(wrongMethod.status, 405);
 
-		// live extension session → 200 starting:false
+		// live extension session → 200 disposition:"live"
 		const ext = await openExtension(fix);
 		ext.send(extensionHello("prewarm-live"));
 		ext.send(extensionSnapshot("prewarm-live"));
 		await ext.waitForFrame((f) => f.type === "get_models");
 		const liveRes = await fix.api("/api/sessions/prewarm-live/prewarm", { method: "POST", body: {} });
 		assert.equal(liveRes.status, 200);
-		assert.deepEqual(liveRes.json, { ok: true, starting: false });
+		assert.deepEqual(liveRes.json, { ok: true, disposition: "live" });
 		ext.close();
 
 		// background resume failure is logged, does not crash; the next command retries
@@ -2283,6 +2284,140 @@ test("GET /api/keybindings: serves the user's TUI keybindings.json read-only", a
 		const weird = await fix.api("/api/keybindings");
 		assert.deepEqual(weird.json, { exists: true, actions: {} });
 	} finally {
+		await fix.cleanup();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// Closing sessions: /stop on a live session + a session live in a terminal pi
+// ---------------------------------------------------------------------------
+
+test("/stop on a live session asks the terminal pi to quit and reports closed:live", async () => {
+	const fix = await startFix({ liveQuitTimeoutMs: 150 });
+	try {
+		const ext = await openExtension(fix);
+		ext.send(extensionHello("live-stop-1"));
+		ext.send(extensionSnapshot("live-stop-1"));
+		await ext.waitForFrame((f) => f.type === "get_models");
+		assert.equal((await fix.api("/api/sessions/live-stop-1")).json.session.source, "live");
+
+		// the stop request completes only once the pi process actually disconnects
+		const stopPromise = fix.api("/api/sessions/live-stop-1/stop", { method: "POST", body: {} });
+		const quit = await ext.waitForFrame((f) => f.type === "quit");
+		assert.equal(quit.sessionId, "live-stop-1");
+		ext.close();
+		const stopped = await stopPromise;
+		assert.equal(stopped.status, 200);
+		assert.deepEqual(stopped.json, { ok: true, closed: "live" });
+
+		const after = await fix.api("/api/sessions/live-stop-1");
+		if (after.status === 200) assert.notEqual(after.json.session.source, "live");
+		else assert.equal(after.status, 404);
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("/stop on a live session whose socket closes before the quit ack is read is still closed:live", async () => {
+	const fix = await startFix({ liveQuitTimeoutMs: 150 });
+	try {
+		const ext = await openExtension(fix, { handler: (command) => (command.type === "quit" ? null : undefined) });
+		ext.send(extensionHello("live-stop-silent"));
+		ext.send(extensionSnapshot("live-stop-silent"));
+		await ext.waitForFrame((f) => f.type === "get_models");
+
+		// the pi quits without acking: the socket closes while `quit` is pending
+		const stopPromise = fix.api("/api/sessions/live-stop-silent/stop", { method: "POST", body: {} });
+		await ext.waitForFrame((f) => f.type === "quit");
+		ext.close();
+		const stopped = await stopPromise;
+		assert.equal(stopped.status, 200);
+		assert.deepEqual(stopped.json, { ok: true, closed: "live" });
+
+		const after = await fix.api("/api/sessions/live-stop-silent");
+		if (after.status === 200) assert.notEqual(after.json.session.source, "live");
+		else assert.equal(after.status, 404);
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("/stop on a live session: a pi that never disconnects is an error, not a fake success", async () => {
+	const fix = await startFix({ liveQuitTimeoutMs: 120 });
+	try {
+		const ext = await openExtension(fix, {
+			handler: (command) => (command.type === "quit" ? { ok: true, data: { disposition: "dispatched_unconfirmed" } } : undefined),
+		});
+		ext.send(extensionHello("live-stop-2"));
+		ext.send(extensionSnapshot("live-stop-2"));
+		await ext.waitForFrame((f) => f.type === "get_models");
+
+		const stopped = await fix.api("/api/sessions/live-stop-2/stop", { method: "POST", body: {} });
+		assert.equal(stopped.status, 500);
+		assert.equal(stopped.json.ok, false);
+		assert.equal(stopped.json.error, "quit_failed");
+		assert.match(stopped.json.message, /did not quit within 120ms/);
+		// the session is still live (the stop did not happen)
+		assert.equal((await fix.api("/api/sessions/live-stop-2")).json.session.source, "live");
+		ext.close();
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("a session live in a terminal pi (pi-status record) blocks resume, prewarm and auto-resume", async () => {
+	const fix = await startFix();
+	const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+	try {
+		const file = writeSessionFile(fix.env.sessionsDir, {
+			id: "hist-foreign",
+			cwd: fix.env.root,
+			entries: [messageEntry("h1", null, "user", "foreign", "2025-01-02T03:05:00.000Z")],
+		});
+		// the pi-status record a terminal pi publishes for its session: <pid>.json
+		const statusDir = join(fix.env.root, "run", "pi-status");
+		mkdirSync(statusDir, { recursive: true });
+		writeFileSync(
+			join(statusDir, `${sleeper.pid}.json`),
+			JSON.stringify({ version: 1, pid: sleeper.pid, sessionId: "hist-foreign", state: "idle", updatedAt: Date.now() }),
+		);
+
+		const resume = await fix.api("/api/sessions/hist-foreign/resume", { method: "POST", body: {} });
+		assert.equal(resume.status, 409);
+		assert.deepEqual(resume.json, {
+			ok: false,
+			error: "already_live",
+			pid: sleeper.pid,
+			message: `live in pi process ${sleeper.pid}`,
+		});
+
+		const prewarm = await fix.api("/api/sessions/hist-foreign/prewarm", { method: "POST", body: {} });
+		assert.equal(prewarm.status, 200);
+		assert.deepEqual(prewarm.json, { ok: true, disposition: "live" });
+
+		const command = await fix.api("/api/sessions/hist-foreign/command", {
+			method: "POST",
+			body: { command: "prompt", text: "hi" },
+		});
+		assert.equal(command.status, 200);
+		assert.deepEqual(command.json, { ok: false, error: "live_elsewhere", pid: sleeper.pid, message: `live in pi process ${sleeper.pid}` });
+
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		let startups: Array<{ argv: string[] }> = [];
+		try {
+			startups = readFileSync(fix.piLog, "utf8")
+				.split("\n")
+				.filter((line) => line.trim().length > 0)
+				.map((line) => JSON.parse(line))
+				.filter((record) => record.type === "__startup");
+		} catch {
+			startups = [];
+		}
+		assert.equal(startups.filter((record) => record.argv.includes(file)).length, 0, "no pi child may be spawned for a foreign-live session");
+		// still served read-only from history
+		assert.equal((await fix.api("/api/sessions/hist-foreign")).json.session.source, "history");
+	} finally {
+		sleeper.kill("SIGKILL");
 		await fix.cleanup();
 	}
 });

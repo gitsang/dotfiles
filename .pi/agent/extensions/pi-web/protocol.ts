@@ -260,6 +260,13 @@ export interface ReloadCommand {
 	sessionId?: string;
 }
 
+/** Ask the terminal pi to quit (`ctx.shutdown()`); used by `POST /api/sessions/:id/stop`. */
+export interface QuitCommand {
+	type: "quit";
+	id: string;
+	sessionId?: string;
+}
+
 export interface GetModelsCommand {
 	type: "get_models";
 	id: string;
@@ -297,11 +304,13 @@ export type DaemonCommand =
 	| SetSessionNameCommand
 	| NewSessionCommand
 	| ReloadCommand
+	| QuitCommand
 	| PingCommand;
 
 /** Hidden internal commands dispatched through `pi.sendUserMessage(..., { expandPromptTemplates: true })`. */
 export const NEW_SESSION_INTERNAL_COMMAND = "pi-web-internal-new";
 export const RELOAD_INTERNAL_COMMAND = "pi-web-internal-reload";
+export const QUIT_INTERNAL_COMMAND = "pi-web-internal-quit";
 
 // ---------------------------------------------------------------------------
 // Runtime guards

@@ -25,12 +25,15 @@ import type {
 export class ApiError extends Error {
   status: number;
   code: string;
+  /** Set with `live_elsewhere` / `already_live`: the terminal pi process holding the session. */
+  pid?: number;
 
-  constructor(status: number, code: string, message?: string) {
+  constructor(status: number, code: string, message?: string, pid?: number) {
     super(message ?? code);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    if (pid !== undefined) this.pid = pid;
   }
 }
 
@@ -45,7 +48,9 @@ const ERROR_HINTS: Record<string, string> = {
   invalid_password: "Invalid password",
   unauthorized: "Session expired — please sign in again",
   not_live: "Session is not live",
-  already_live: "Session is already live",
+  already_live: "Session is already running in a terminal pi process",
+  live_elsewhere: "Session is already running in a terminal pi process",
+  quit_failed: "Could not close the terminal pi session",
   not_daemon_owned: "Session is not owned by the daemon",
   not_found: "Not found",
   busy: "Session is busy",
@@ -124,6 +129,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       response.status,
       typeof record.error === "string" ? record.error : `http_${response.status}`,
       typeof record.message === "string" ? record.message : undefined,
+      typeof record.pid === "number" ? record.pid : undefined,
     );
   }
   return payload as T;
@@ -224,17 +230,21 @@ export async function resumeSession(id: string): Promise<void> {
   await request(`/api/sessions/${encodeURIComponent(id)}/resume`, { method: "POST" });
 }
 
-export async function stopSession(id: string): Promise<void> {
-  await request(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: "POST" });
+export async function stopSession(id: string): Promise<{ closed: "live" | "daemon" }> {
+  const payload = await request<{ closed?: unknown }>(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: "POST" });
+  const closed = isRecord(payload) && (payload.closed === "live" || payload.closed === "daemon") ? payload.closed : "daemon";
+  return { closed };
 }
 
 /**
  * Start the daemon's transparent auto-resume in the background for a history
- * session (single-flight, idempotent). Live/daemon sessions answer 200 with
- * `starting: false`. Best-effort: callers swallow errors.
+ * session (single-flight, idempotent). Live/daemon sessions (including one live
+ * in a terminal pi) answer 200 `{ ok:true, disposition:"live" }` and never
+ * spawn. Best-effort: callers swallow errors.
  */
-export async function prewarmSession(id: string): Promise<void> {
-  await request(`/api/sessions/${encodeURIComponent(id)}/prewarm`, { method: "POST" });
+export async function prewarmSession(id: string): Promise<{ disposition: "live" | "starting" }> {
+  const payload = await request<{ disposition?: unknown }>(`/api/sessions/${encodeURIComponent(id)}/prewarm`, { method: "POST" });
+  return { disposition: isRecord(payload) && payload.disposition === "live" ? "live" : "starting" };
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +261,12 @@ export async function sendCommand<T = unknown>(
   });
   if (!isRecord(payload)) throw new ApiError(500, "bad_response", "empty command response");
   if (payload.ok === false) {
-    throw new ApiError(200, typeof payload.error === "string" ? payload.error : "command_failed", typeof payload.message === "string" ? payload.message : undefined);
+    throw new ApiError(
+      200,
+      typeof payload.error === "string" ? payload.error : "command_failed",
+      typeof payload.message === "string" ? payload.message : undefined,
+      typeof payload.pid === "number" ? payload.pid : undefined,
+    );
   }
   if (payload.ok !== true) throw new ApiError(500, "bad_response", "unexpected command response");
   return { ok: true, data: payload.data as T | undefined };

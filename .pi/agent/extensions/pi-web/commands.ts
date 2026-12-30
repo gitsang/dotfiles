@@ -4,14 +4,15 @@
  *   /pi-web [status|reconnect|logs [n]]   TUI notices only (diagnostics)
  *   /pi-web-internal-new                  hidden, used by the `new_session` command
  *   /pi-web-internal-reload               hidden, used by the `reload` command
+ *   /pi-web-internal-quit                 hidden, used by the `quit` command
  */
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { formatError, type RingLogger } from "./log.ts";
-import { NEW_SESSION_INTERNAL_COMMAND, RELOAD_INTERNAL_COMMAND } from "./protocol.ts";
+import { NEW_SESSION_INTERNAL_COMMAND, QUIT_INTERNAL_COMMAND, RELOAD_INTERNAL_COMMAND } from "./protocol.ts";
 
 export const PI_WEB_COMMAND = "pi-web";
-export { NEW_SESSION_INTERNAL_COMMAND, RELOAD_INTERNAL_COMMAND };
+export { NEW_SESSION_INTERNAL_COMMAND, QUIT_INTERNAL_COMMAND, RELOAD_INTERNAL_COMMAND };
 
 export interface PiWebStatusSnapshot {
 	enabled: boolean;
@@ -117,6 +118,18 @@ export function registerPiWebCommands(pi: Pick<ExtensionAPI, "registerCommand">,
 			} catch (error) {
 				deps.logger.warn("reload command failed", formatError(error));
 				notify(ctx, `pi-web: reload failed: ${formatError(error)}`, "error");
+			}
+		},
+	});
+
+	pi.registerCommand(QUIT_INTERNAL_COMMAND, {
+		description: "Internal: quit pi (used by pi-web)",
+		handler: async (_args: string, ctx: ExtensionCommandContext) => {
+			try {
+				ctx.shutdown();
+			} catch (error) {
+				deps.logger.warn("quit command failed", formatError(error));
+				notify(ctx, `pi-web: quit failed: ${formatError(error)}`, "error");
 			}
 		},
 	});

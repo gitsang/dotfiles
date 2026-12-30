@@ -5,7 +5,8 @@
  * rules in WEB_PROTOCOL.md ("Paths and configuration").
  */
 
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { lstatSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_HOSTNAME, DEFAULT_PORT } from "./wire.ts";
@@ -33,6 +34,43 @@ export function resolveSocketPath(env: NodeJS.ProcessEnv = process.env, uid: num
 	const explicit = env[SOCKET_PATH_ENV_VAR]?.trim();
 	if (explicit) return explicit;
 	return join(resolveRuntimeDir(env, uid), "agent.sock");
+}
+
+/**
+ * pi-status store dir (`<pid>.json` records): `$XDG_RUNTIME_DIR/pi-status` when
+ * XDG_RUNTIME_DIR is absolute, else `<tmpdir>/pi-status-<uid>` — the same rule the
+ * pi-status extension uses to write them (they are only ever read here).
+ */
+export function resolveStatusStoreDir(env: NodeJS.ProcessEnv = process.env, uid: number = currentUid()): string {
+	const xdg = env[XDG_RUNTIME_DIR_ENV_VAR]?.trim();
+	if (isAbsoluteDir(xdg)) return join(xdg, "pi-status");
+	return join(tmpdir(), `pi-status-${uid}`);
+}
+
+/** True when `path` is a real directory (not a symlink) owned by `uid`. */
+function isOwnedRuntimeDir(path: string, uid: number): boolean {
+	try {
+		const stat = lstatSync(path);
+		return stat.isDirectory() && stat.uid === uid;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * pi-telecom presence dir (`<sessionId>.json` records): `PI_TELECOM_DIR/presence`
+ * when pinned, else `$XDG_RUNTIME_DIR/pi-telecom/presence` when that runtime dir is
+ * a directory owned by this uid, else `<tmpdir>/pi-telecom-<uid>/presence` — the
+ * same rule pi-telecom uses to pick its transport root (a foreign or missing XDG
+ * runtime dir is not where it writes). Read-only and fail-open: a failed check
+ * just takes the tmpdir fallback, and an absent presence dir reads as "not live".
+ */
+export function resolveTelecomPresenceDir(env: NodeJS.ProcessEnv = process.env, uid: number = currentUid()): string {
+	const pinned = env.PI_TELECOM_DIR?.trim();
+	if (pinned) return join(pinned, "presence");
+	const xdg = env[XDG_RUNTIME_DIR_ENV_VAR]?.trim();
+	if (isAbsoluteDir(xdg) && isOwnedRuntimeDir(xdg, uid)) return join(xdg, "pi-telecom", "presence");
+	return join(tmpdir(), `pi-telecom-${uid}`, "presence");
 }
 
 /**

@@ -15,6 +15,7 @@ import {
 	isRecord,
 	isThinkingLevel,
 	NEW_SESSION_INTERNAL_COMMAND,
+	QUIT_INTERNAL_COMMAND,
 	RELOAD_INTERNAL_COMMAND,
 	type CommandInfo,
 	type CompactionInfo,
@@ -462,6 +463,10 @@ export class SessionBridge {
 			}
 			case "reload": {
 				this.dispatchInternalCommand(id, command, generation, RELOAD_INTERNAL_COMMAND);
+				return;
+			}
+			case "quit": {
+				this.dispatchInternalCommand(id, command, generation, QUIT_INTERNAL_COMMAND);
 				return;
 			}
 			default: {

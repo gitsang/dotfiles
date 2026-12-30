@@ -184,12 +184,14 @@ interface FakeCtx {
 	notices: { message: string; level?: string }[];
 	newSessionCalls: number;
 	reloadCalls: number;
+	shutdownCalls: number;
 	isIdle(): boolean;
 	abort(): void;
 	compact(options: any): void;
 	getContextUsage(): { tokens: number | null; contextWindow: number; percent: number | null } | undefined;
 	newSession(): Promise<{ cancelled: boolean }>;
 	reload(): Promise<void>;
+	shutdown(): void;
 	fakeUi: FakeUi;
 }
 
@@ -304,6 +306,7 @@ function createFakeCtx(overrides: Partial<FakeCtx> = {}): FakeCtx {
 		notices,
 		newSessionCalls: 0,
 		reloadCalls: 0,
+		shutdownCalls: 0,
 		isIdle: () => ctx.idle,
 		abort() {
 			ctx.abortCalls += 1;
@@ -319,6 +322,9 @@ function createFakeCtx(overrides: Partial<FakeCtx> = {}): FakeCtx {
 		},
 		async reload() {
 			ctx.reloadCalls += 1;
+		},
+		shutdown() {
+			ctx.shutdownCalls += 1;
 		},
 		fakeUi: {
 			calls,
@@ -831,6 +837,15 @@ test("daemon commands are executed and produce exactly one result each", async (
 	result = await sendCommand(daemon, { type: "reload", id: "c-reload", sessionId: "sess-index-1" });
 	assert.equal(result.ok, true);
 	assert.deepEqual(pi.userMessages.at(-1), { content: "/pi-web-internal-reload", options: { expandPromptTemplates: true } });
+	result = await sendCommand(daemon, { type: "quit", id: "c-quit", sessionId: "sess-index-1" });
+	assert.deepEqual(result, {
+		type: "result",
+		id: "c-quit",
+		command: "quit",
+		ok: true,
+		data: { disposition: "dispatched_unconfirmed" },
+	});
+	assert.deepEqual(pi.userMessages.at(-1), { content: "/pi-web-internal-quit", options: { expandPromptTemplates: true } });
 
 	// removed ui_prompt_result is an unknown command, as is anything else
 	result = await sendCommand(daemon, { type: "ui_prompt_result", id: "c-ui", sessionId: "sess-index-1" });
@@ -843,10 +858,14 @@ test("daemon commands are executed and produce exactly one result each", async (
 	// hidden commands are registered and call the command-context methods
 	assert.ok(pi.commands.has("pi-web-internal-new"));
 	assert.ok(pi.commands.has("pi-web-internal-reload"));
+	assert.ok(pi.commands.has("pi-web-internal-quit"));
 	await pi.runCommand("pi-web-internal-new", "", ctx);
 	assert.equal(ctx.newSessionCalls, 1);
 	await pi.runCommand("pi-web-internal-reload", "", ctx);
 	assert.equal(ctx.reloadCalls, 1);
+	// /pi-web-internal-quit shuts pi down (POST /api/sessions/:id/stop on a live session)
+	await pi.runCommand("pi-web-internal-quit", "", ctx);
+	assert.equal(ctx.shutdownCalls, 1);
 });
 
 test("/pi-web status, reconnect and logs commands", async (t) => {

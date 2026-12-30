@@ -15,7 +15,7 @@ The binding contract is [`PROTOCOL.md`](./PROTOCOL.md) (v1).
   tool start/update/end, and state changes.
 - Executes daemon commands against the pi session: `prompt`, `abort`,
   `set_model`, `set_thinking`, `compact`, `get_snapshot`, `get_models`,
-  `get_commands`, `set_session_name`, `new_session`, `reload`, `ping`.
+  `get_commands`, `set_session_name`, `new_session`, `reload`, `quit`, `ping`.
 - On `session_shutdown`: records a handoff for session replacement
   (`new|resume|fork|reload`), closes the socket and clears the footer status.
 - **Does not wrap or bridge `ctx.ui`** (no dialogs, no surface mirroring).
@@ -103,10 +103,12 @@ model, thinking level, context usage, title and session file.
   backoff and connects immediately. Can also escape a fatal
   `unsupported_proto` stop.
 - `/pi-web logs [n]` — last `n` ring-log lines (default 50, capped at 200).
-- Hidden internal commands (dispatched by the daemon's `new_session` / `reload`
-  commands through `pi.sendUserMessage("/pi-web-internal-…", { expandPromptTemplates: true })`):
+- Hidden internal commands (dispatched by the daemon's `new_session` / `reload` /
+  `quit` commands through `pi.sendUserMessage("/pi-web-internal-…", { expandPromptTemplates: true })`):
   - `/pi-web-internal-new` → `await ctx.newSession()`
   - `/pi-web-internal-reload` → `await ctx.reload()`
+  - `/pi-web-internal-quit` → `ctx.shutdown()` (used by `POST /api/sessions/:id/stop`
+    to close a session that is live in a terminal pi)
 
 ## Command semantics
 
@@ -114,7 +116,7 @@ model, thinking level, context usage, title and session file.
   and `command`. `sessionId` (when present) must equal the current session or
   the result is `ok:false, error:"session_mismatch"`. Unknown command types →
   `"unknown_command"`.
-- `prompt`, `new_session`, `reload`, `compact` ack immediately with
+- `prompt`, `new_session`, `reload`, `quit`, `compact` ack immediately with
   `{ disposition: "dispatched_unconfirmed" }`. `compact` starts
   `ctx.compact(...)` and does not wait for completion. `session_before_compact`
   emits a `state` with `state:"busy"` and `compaction:{reason}`;

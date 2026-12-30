@@ -108,16 +108,28 @@ SessionSummary:
   - `"daemon"` — owned by the daemon (`pi --mode rpc` child, `owner: "daemon"`).
   - `"history"` — only on disk (`live: false`, `state: "offline"`, `owner: null`).
 - Dedup by session id: live/daemon wins over history; a session with a live connection is never
-  shown twice.
+  shown twice. A session is never `live` and `daemon` at the same time: when a terminal pi
+  (re)connects for a session the daemon was running, the daemon logs a warning, stops its rpc
+  child (the human process wins) and keeps only the `live` record.
 - `GET /api/sessions` → `{ sessions: SessionSummary[] }` (sorted: busy first, then updatedAt desc).
 - `POST /api/sessions/new` `{ cwd?: string }` → spawns a daemon-owned `pi --mode rpc` session in
   `cwd` (default: `$HOME`); `201 { id }`.
 - `POST /api/sessions/:id/resume` → for a `history` session: daemon spawns
   `pi --mode rpc --session <abs sessionFile>` with env `PI_WEB_DISABLE=1` and cwd = session cwd;
   becomes `source: "daemon"`; `200 { ok: true }`. If already live (any owner) → `409 { ok:false, error:"already_live" }`.
-  If session file missing → `404 { error:"not_found" }`.
-- `POST /api/sessions/:id/stop` → stop a `daemon`-owned rpc child gracefully (close stdin, SIGTERM
-  after 3s, SIGKILL after 5s); becomes `history`. For `live`/`history` → `409 { ok:false, error:"not_daemon_owned" }`.
+  A session **live in another pi process** (a terminal pi whose pi-web extension is between
+  reconnects) is also refused: `409 { ok:false, error:"already_live", pid, message:"live in pi process <pid>" }`
+  and **no** `pi --mode rpc` child is spawned. If session file missing → `404 { error:"not_found" }`.
+- `POST /api/sessions/:id/stop` → closes the session and answers
+  `200 { ok:true, closed:"live" | "daemon" }`:
+  - `live`: asks the terminal pi to quit through the internal `quit` command
+    (`ctx.shutdown()` on the pi side) and waits for its extension socket to close
+    (default 5s). The daemon does not fake success: a pi that does not acknowledge
+    or does not disconnect in time → `500 { ok:false, error:"quit_failed", message }`
+    and the session stays `live`.
+  - `daemon`: stops the rpc child gracefully (close stdin, SIGTERM after 3s, SIGKILL
+    after 5s); the session becomes `history`.
+  - `history` → `409 { ok:false, error:"not_daemon_owned" }`; unknown → `404 { error:"not_found" }`.
 - `GET /api/sessions/:id?tail=<n>` → `{ session: SessionSummary, snapshot: SessionSnapshot }`; `404` unknown.
   The snapshot's `entries` is the tail window of the active branch (see Entry pagination below);
   `?tail=<n>` selects that window (default **10**, clamped to `1..80`). Older entries come from
@@ -374,6 +386,10 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
     `new_session`, `reload`, `get_snapshot`, `get_models`, `get_commands`,
     `set_session_name { name }`, `ping`. `compact` acks immediately with
     `{ disposition: "dispatched_unconfirmed" }`; completion arrives as a `snapshot` event.
+  - `quit` (internal, sent by `POST /api/sessions/:id/stop` on a `live` session): dispatches
+    the hidden `/pi-web-internal-quit` command, whose handler calls `ctx.shutdown()` in the
+    terminal pi; the extension acks `{ disposition: "dispatched_unconfirmed" }` and its socket
+    closes.
   - `prompt` waits longer than the other commands: 120s, because pi only acks it
     after its prompt preflight succeeds (auto-compaction check + `before_agent_start`
     extensions). A prompt timeout is **not** a failure — the message is already
@@ -394,6 +410,16 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
     the command answers `{ ok:true, data:{ disposition:"pending" } }` and is forwarded to
     the session as soon as it is ready (a second attempt would run the prompt twice).
     The client does not call `/resume` explicitly.
+    A session that is **live in another pi process** is never resumed: the daemon reads the local
+    `pi-status` store (`$XDG_RUNTIME_DIR/pi-status/<pid>.json`) and `pi-telecom` presence records
+    (`$XDG_RUNTIME_DIR/pi-telecom/presence/<sessionId>.json`), counting only records whose pid is
+    alive (its own pid and its rpc children excluded). Such a session answers
+    `{ ok:false, error:"live_elsewhere", pid, message:"live in pi process <pid>" }` instead of
+    spawning a second `pi --mode rpc --session <file>` on the same session file; the same check
+    makes `POST /api/sessions/:id/resume` answer `409 { ok:false, error:"already_live", pid,
+    message:"live in pi process <pid>" }` and makes `prewarm` a no-op. If the session becomes live
+    while the resume child is still starting, the child is stopped again and the attempt fails
+    with `already_live` (no `daemon` record is registered).
     `get_snapshot` / `get_models` on history still serve read-only without resuming
     (`models: []`); `get_commands` on history → `{ commands: [] }`; `abort` / `ping`
     on history → `{ ok:false, error:"not_live" }` (ping may return ok with pong).
@@ -405,7 +431,9 @@ snapshot/page read carries the capped, marked entry, which is where the UI picks
   - Daemon-owned rpc sessions: daemon translates to pi `--mode rpc` commands / events; same result shape.
 - `POST /api/sessions/:id/prewarm` (P1): for a `history` session, start the same
   auto-resume in the background (single-flight, idempotent) and return immediately:
-  `202 { ok:true, starting:true }`. Live/daemon session → `200 { ok:true, starting:false }`.
+  `202 { ok:true, disposition:"starting", starting:true }`. A session that is already live —
+  `live`, `daemon`, or live in a terminal pi process (`pi-status` / `pi-telecom` records with an
+  alive pid) — answers `200 { ok:true, disposition:"live" }` and spawns nothing.
   Unknown session → 404. Failures are logged; the next command retries/resumes.
   Used by the UI when the composer gets focus/input so a later send is instant.
 - `GET /api/sessions/:id/commands` → `{ commands: [{ name, description?, source }] }`:

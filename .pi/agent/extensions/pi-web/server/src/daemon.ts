@@ -72,6 +72,8 @@ export interface DaemonOptions {
 	commandTimeouts?: CommandTimeouts;
 	idleTimeoutMs?: number;
 	resumeTimeoutMs?: number;
+	/** Max wait for a live terminal pi to disconnect after `quit` (tests). */
+	liveQuitTimeoutMs?: number;
 	piBin?: string | null;
 	now?: () => number;
 	/** Set false to skip scanning/loading pi-web plugins (tests). */
@@ -239,6 +241,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 		...(options.commandTimeouts ? { commandTimeouts: options.commandTimeouts } : {}),
 		...(options.idleTimeoutMs !== undefined ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
 		...(options.resumeTimeoutMs !== undefined ? { resumeTimeoutMs: options.resumeTimeoutMs } : {}),
+		...(options.liveQuitTimeoutMs !== undefined ? { liveQuitTimeoutMs: options.liveQuitTimeoutMs } : {}),
 	});
 
 	const extensionServer = new ExtensionServer({

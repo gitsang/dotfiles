@@ -225,6 +225,10 @@ export interface WireEvent {
 export interface CommandResult {
 	ok: boolean;
 	error?: string;
+	/** Optional human-readable detail for an error code (e.g. which pid holds the session). */
+	message?: string;
+	/** Set with `error:"live_elsewhere"`: the pi process that has the session live. */
+	pid?: number;
 	data?: unknown;
 }
 

@@ -687,7 +687,7 @@ test("get_snapshot emits a fresh snapshot before the ok result", async () => {
 	assert.deepEqual(emitted[1], { type: "result", id: "s1", command: "get_snapshot", ok: true });
 });
 
-test("new_session and reload dispatch hidden commands and ack", async () => {
+test("new_session, reload and quit dispatch hidden commands and ack", async () => {
 	const { host, state } = createFakeHost();
 	const { transport, frames } = createTransport();
 	const bridge = new SessionBridge({ host, transport });
@@ -714,6 +714,19 @@ test("new_session and reload dispatch hidden commands and ack", async () => {
 		type: "result",
 		id: "r1",
 		command: "reload",
+		ok: true,
+		data: { disposition: "dispatched_unconfirmed" },
+	});
+
+	await bridge.handleMessage({ type: "quit", id: "q1", sessionId: "sess-1" });
+	assert.deepEqual(state.userMessages.at(-1), {
+		content: "/pi-web-internal-quit",
+		options: { expandPromptTemplates: true },
+	});
+	assert.deepEqual(lastResult(frames), {
+		type: "result",
+		id: "q1",
+		command: "quit",
 		ok: true,
 		data: { disposition: "dispatched_unconfirmed" },
 	});

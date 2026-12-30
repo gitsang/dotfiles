@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { ApiError, getEntryFull, openSessionStream, promptDisposition } from "./api.ts";
+import { ApiError, getEntryFull, openSessionStream, prewarmSession, promptDisposition, resumeSession, sendCommand, stopSession } from "./api.ts";
 
 /** Minimal EventSource stand-in: records URLs and lets the test dispatch frames. */
 class FakeEventSource {
@@ -128,4 +128,75 @@ test("promptDisposition: `pending` (slow preflight / slow resume) is distinguish
   assert.equal(promptDisposition({ ok: true, data: null }), null);
   assert.equal(promptDisposition(null), null);
   assert.equal(promptDisposition(undefined), null);
+});
+
+test("stopSession / prewarmSession: close target and live prewarm are surfaced", async () => {
+  const previous = (globalThis as { fetch?: unknown }).fetch;
+  const calls: string[] = [];
+  let nextBody: unknown = { ok: true, closed: "live" };
+  (globalThis as { fetch?: unknown }).fetch = async (url: string) => {
+    calls.push(String(url));
+    return new Response(JSON.stringify(nextBody), { status: 200 });
+  };
+  try {
+    // live session: the daemon asked the terminal pi to quit
+    assert.deepEqual(await stopSession("sess/1"), { closed: "live" });
+    assert.equal(calls.at(-1), "/api/sessions/sess%2F1/stop");
+    // daemon-owned session: the rpc child was stopped
+    nextBody = { ok: true, closed: "daemon" };
+    assert.deepEqual(await stopSession("sess-2"), { closed: "daemon" });
+    // prewarm on a session already live (here: in a terminal pi) spawns nothing
+    nextBody = { ok: true, disposition: "live" };
+    assert.deepEqual(await prewarmSession("sess-3"), { disposition: "live" });
+    nextBody = { ok: true, disposition: "starting", starting: true };
+    assert.deepEqual(await prewarmSession("sess-4"), { disposition: "starting" });
+  } finally {
+    (globalThis as { fetch?: unknown }).fetch = previous;
+  }
+});
+
+test("sendCommand: live_elsewhere reports the terminal pi pid", async () => {
+  const previous = (globalThis as { fetch?: unknown }).fetch;
+  (globalThis as { fetch?: unknown }).fetch = async () =>
+    new Response(JSON.stringify({ ok: false, error: "live_elsewhere", pid: 4242, message: "live in pi process 4242" }), {
+      status: 200,
+    });
+  try {
+    await assert.rejects(
+      () => sendCommand("sess-1", { command: "prompt", text: "hi" }),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.code === "live_elsewhere" &&
+        error.pid === 4242 &&
+        error.message === "live in pi process 4242",
+    );
+  } finally {
+    (globalThis as { fetch?: unknown }).fetch = previous;
+  }
+});
+
+test("resumeSession: a 409 already_live payload carries the terminal pi pid", async () => {
+  const previous = (globalThis as { fetch?: unknown }).fetch;
+  const calls: string[] = [];
+  (globalThis as { fetch?: unknown }).fetch = async (url: string) => {
+    calls.push(String(url));
+    return new Response(
+      JSON.stringify({ ok: false, error: "already_live", pid: 4242, message: "live in pi process 4242" }),
+      { status: 409 },
+    );
+  };
+  try {
+    await assert.rejects(
+      () => resumeSession("sess/1"),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.code === "already_live" &&
+        error.pid === 4242 &&
+        error.message === "live in pi process 4242",
+    );
+    assert.equal(calls[0], "/api/sessions/sess%2F1/resume");
+  } finally {
+    (globalThis as { fetch?: unknown }).fetch = previous;
+  }
 });

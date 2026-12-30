@@ -9,7 +9,7 @@
  *   live events   -> message_delta / message_end / tool_* / state
  *   commands      -> prompt, abort, set_model, set_thinking, compact,
  *                    get_snapshot, get_models, get_commands, new_session, reload,
- *                    set_session_name, ping
+ *                    quit, set_session_name, ping
  *   shutdown      -> record session handoff, close socket, clear footer status
  *
  * It never writes session files, never creates the socket directory, and never

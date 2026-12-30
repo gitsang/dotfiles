@@ -145,6 +145,7 @@ Unknown command type → `result ok:false, error:"unknown_command"`.
 | `set_session_name` | `name` | Trims, `pi.setSessionName(name)`, reply `ok:true` then emit `state`; errors `"invalid_request"` / `"set_name_failed"`. |
 | `new_session` | — | Dispatches hidden `/pi-web-internal-new`; result `ok:true, data:{ disposition:"dispatched_unconfirmed" }`. |
 | `reload` | — | Dispatches hidden `/pi-web-internal-reload`; result `ok:true, data:{ disposition:"dispatched_unconfirmed" }`. |
+| `quit` | — | Dispatches hidden `/pi-web-internal-quit`, whose handler calls `ctx.shutdown()` (pi exits normally and its socket closes). Result `ok:true, data:{ disposition:"dispatched_unconfirmed" }`. Sent by the daemon for `POST /api/sessions/:id/stop` on a live session. |
 | `ping` | — | `data:{ pong: true }`. |
 
 Command replies:
@@ -177,7 +178,7 @@ Command replies:
   `snapshot` (`reason:"compact"`) and `state` (manual compaction ends `idle`).
 - `session_tree`: re-emit `snapshot` (`reason:"tree"`).
 - Commands `/pi-web [status|reconnect|logs [n]]` and hidden
-  `/pi-web-internal-new`, `/pi-web-internal-reload`.
+  `/pi-web-internal-new`, `/pi-web-internal-reload`, `/pi-web-internal-quit`.
 - Footer status via `ctx.ui.setStatus("pi-web", ...)`: `web ●` connected,
   `web ○` retrying, cleared when disabled/stopped.
 

@@ -72,11 +72,20 @@ daemon is bound to.
 - **Header**: icon-only session state indicator at the far left (spinner
   while busy/compacting, check when idle, offline icon otherwise), title, short
   cwd, source badge (`live` / `daemon` / `history`), connection state
-  (`connecting…` / `reconnecting…`), and **Stop daemon** when
-  `source === "daemon"` (`POST /api/sessions/:id/stop`). There is **no Resume
-  button**: history sessions are woken transparently by the first command (see
-  below). Model/thinking selectors live in the composer toolbar; context and
-  session usage chips are not shown.
+  (`connecting…` / `reconnecting…`), and:
+  - **Close session** when `source === "live"` or `source === "daemon"`
+    (`POST /api/sessions/:id/stop`, no confirmation dialog). For a `live`
+    session the tooltip reads `Close session (asks the terminal pi to quit)`:
+    the daemon sends the internal `quit` command and the pi process exits
+    (`ctx.shutdown()`); for a `daemon` session it stops the rpc child. Success
+    shows `Asked the terminal pi to quit` / `Stopped the daemon-owned session`;
+    a pi that does not disconnect in time surfaces `quit_failed` as an error
+    toast (never a fake success).
+  - **Disconnect** (any selected session): client-side only — clears the
+    selection and closes its SSE stream, no pi process is touched.
+  There is **no Resume button**: history sessions are woken transparently by the
+  first command (see below). Model/thinking selectors live in the composer
+  toolbar; context and session usage chips are not shown.
 - **Conversation**: built from `snapshot.entries` (raw pi session branch
   entries) and live events — user/assistant messages, collapsible
   `Thinking` blocks (collapsed by default), Markdown text (rendered with
@@ -289,8 +298,17 @@ daemon is bound to.
   `promptSession` directly — the daemon transparently resumes the session
   before executing (`set_model` / `set_thinking` work the same way). When the
   daemon emits a snapshot/`session` summary with `source: "daemon"`, the badge,
-  `Stop daemon` button, model list and slash commands update on the same SSE
-  stream. The prominent Resume banners/notes in header/chat/composer are gone.
+  `Close session` button, model list and slash commands update on the same SSE
+  stream. When `prewarm` answers `disposition: "live"` (the session is already
+  live — e.g. open in a terminal pi) nothing is spawned and the session list is
+  refreshed so the live session is shown. The prominent Resume banners/notes in
+  header/chat/composer are gone.
+- **Session live elsewhere**: when a send/command fails with `live_elsewhere`
+  (auto-resume refused because the session is live in a terminal pi process) or
+  `already_live`, the UI toasts `This session is already running in terminal pi
+  process <pid>. Use Close session to quit it there.`, refreshes the session
+  list and re-attaches, so the session appears as `live` as soon as its
+  extension reconnects.
 - **Slash commands (P1)**: on selection (and again whenever the session's
   source changes, e.g. history → daemon after auto-resume, so freshly loaded
   extension commands appear) the UI fetches
@@ -469,20 +487,21 @@ web/
     commands.test.ts       node:test — slash-command matching, completion, prompt detection
     layout.test.ts         node:test — width clamps, `pi-web.layout` parse/persist, drag + keyboard math
     format.test.ts         node:test — formatting + stripAnsi helpers
-    plugins.test.ts        node:test — slot registry: register/order/dispose/unknown/duplicate,
+    plugins.test.ts        node:test — slot registry: declared slots, register/order/dispose/
+                           unknown/duplicate, title, selectContributions (`only`),
                            resolveAgentSession (cached hit / refresh-then-retry / still missing)
     plugins/
-      registry.ts          pure slot registry (declared slots, stable snapshots, subscribe)
-      types.ts             web-facet contract types (PluginWebContext, slots, events, rpc)
+      registry.ts          pure slot registry (declared slots, `only` filter, stable snapshots, subscribe)
+      types.ts             web-facet contract types (PluginWebContext, slots, panel, events, rpc)
       runtime.tsx          plugin loading, ctx APIs, host actions, errors, slot plugin lookup
-      Slot.tsx             <PluginSlot> + per-contribution error boundary
+      Slot.tsx             <PluginSlot> (+ `only`) + per-contribution error boundary
       session.ts           pure agentId/pid -> session resolution
     components/
       Login.tsx            password card
       Sidebar.tsx          sidebar.actions slot (button row) + sidebar.left slot (workspace), plugin errors
       RightPanel.tsx       right-hand dock panel shell (header + close) for the sidebar.right slot
       LayoutResizer.tsx    draggable column divider (`role="separator"`): pointer + keyboard, reset on double-click
-      Header.tsx           state indicator, title/source badges, Stop daemon
+      Header.tsx           state indicator, title/source badges, Close session / Disconnect
       ChatView.tsx         conversation scroll area, auto-follow, empty/loading/offline states
       MessageItems.tsx     user/assistant/custom/compaction items, streaming message
       ToolCard.tsx         collapsible tool call card

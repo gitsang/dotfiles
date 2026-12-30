@@ -405,7 +405,12 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 			const mapped = mapError(error);
 			if (mapped.status >= 500) log.error("http handler failed", formatError(error));
 			if (!res.headersSent) {
-				sendJson(res, mapped.status, { ok: false, error: mapped.code, ...(mapped.message ? { message: mapped.message } : {}) });
+				sendJson(res, mapped.status, {
+					ok: false,
+					error: mapped.code,
+					...(mapped.message ? { message: mapped.message } : {}),
+					...(mapped.pid !== undefined ? { pid: mapped.pid } : {}),
+				});
 			} else {
 				try {
 					res.end();
@@ -553,17 +558,17 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 					const state = await options.registry.prewarm(id);
 					if (!state) throw new HttpError(404, "not_found");
 					if (state === "starting") {
-						sendJson(res, 202, { ok: true, starting: true });
+						sendJson(res, 202, { ok: true, disposition: "starting", starting: true });
 						return;
 					}
-					sendJson(res, 200, { ok: true, starting: false });
+					sendJson(res, 200, { ok: true, disposition: "live" });
 					return;
 				}
 				if (action === "stop") {
 					if (method !== "POST") throw new HttpError(405, "method_not_allowed");
 					await readJsonBody(req);
-					await options.registry.stopSession(id);
-					sendJson(res, 200, { ok: true });
+					const stopped = await options.registry.stopSession(id);
+					sendJson(res, 200, { ok: true, closed: stopped.closed });
 					return;
 				}
 				if (action === "command") {
@@ -951,11 +956,15 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 	};
 }
 
-function mapError(error: unknown): { status: number; code: string; message?: string } {
+function mapError(error: unknown): { status: number; code: string; message?: string; pid?: number } {
 	if (error instanceof HttpError) {
 		return { status: error.status, code: error.code, ...(error.message && error.message !== error.code ? { message: error.message } : {}) };
 	}
 	if (error instanceof RegistryError) {
+		// `already_live` carries the pid of the pi process holding the session:
+		// both in `message` ("live in pi process <pid>") and as `pid`, matching the
+		// `/command` `live_elsewhere` payload.
+		const pid = error.pid !== undefined ? { pid: error.pid } : {};
 		switch (error.code) {
 			case "not_found":
 			case "entry_not_found":
@@ -966,7 +975,14 @@ function mapError(error: unknown): { status: number; code: string; message?: str
 			case "already_live":
 			case "not_daemon_owned":
 			case "cursor_stale":
-				return { status: 409, code: error.code };
+				return {
+					status: 409,
+					code: error.code,
+					...(error.message && error.message !== error.code ? { message: error.message } : {}),
+					...pid,
+				};
+			case "quit_failed":
+				return { status: 500, code: error.code, message: error.message };
 			case "invalid_cwd":
 				return { status: 400, code: "invalid_cwd", message: error.message };
 			case "spawn_failed":

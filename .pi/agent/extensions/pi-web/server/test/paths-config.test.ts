@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	connectHostname,
@@ -18,6 +19,8 @@ import {
 	resolveRuntimeDir,
 	resolveSessionsRoot,
 	resolveSocketPath,
+	resolveStatusStoreDir,
+	resolveTelecomPresenceDir,
 	resolveWebDir,
 } from "../src/paths.ts";
 import { resolveSocketPath as extensionResolveSocketPath } from "../../protocol.ts";
@@ -55,6 +58,30 @@ test("runtime/explicit socket directories", () => {
 	assert.equal(resolveRuntimeDir({ XDG_RUNTIME_DIR: "not-absolute" }, 1000), "/tmp/pi-web-1000");
 	assert.equal(resolveRuntimeDir({}, 42), "/tmp/pi-web-42");
 	assert.equal(resolveSocketPath({}, 42), "/tmp/pi-web-42/agent.sock");
+});
+
+test("foreign-liveness record dirs follow XDG_RUNTIME_DIR like the writers do", () => {
+	// pi-status: $XDG_RUNTIME_DIR/pi-status, else <tmpdir>/pi-status-<uid>
+	assert.equal(resolveStatusStoreDir({ XDG_RUNTIME_DIR: "/run/user/1000" }, 1000), "/run/user/1000/pi-status");
+	assert.equal(resolveStatusStoreDir({ XDG_RUNTIME_DIR: "relative" }, 1000), join(tmpdir(), "pi-status-1000"));
+	assert.equal(resolveStatusStoreDir({}, 42), join(tmpdir(), "pi-status-42"));
+	// pi-telecom: PI_TELECOM_DIR > $XDG_RUNTIME_DIR/pi-telecom (only when that runtime dir is
+	// a directory owned by this uid, like pi-telecom's own transport root) > <tmpdir>/pi-telecom-<uid>, + /presence
+	assert.equal(resolveTelecomPresenceDir({ PI_TELECOM_DIR: "/custom/t" }, 1000), "/custom/t/presence");
+	const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+	const runtimeDir = makeTempDir("pi-web-xdg-");
+	try {
+		assert.equal(resolveTelecomPresenceDir({ XDG_RUNTIME_DIR: runtimeDir }, uid), join(runtimeDir, "pi-telecom", "presence"));
+		// another uid's runtime dir (or a missing one) is not where pi-telecom writes
+		assert.equal(resolveTelecomPresenceDir({ XDG_RUNTIME_DIR: runtimeDir }, uid + 1), join(tmpdir(), `pi-telecom-${uid + 1}`, "presence"));
+		assert.equal(
+			resolveTelecomPresenceDir({ XDG_RUNTIME_DIR: "/run/user/1000" }, 1000),
+			join(tmpdir(), "pi-telecom-1000", "presence"),
+		);
+	} finally {
+		removeDir(runtimeDir);
+	}
+	assert.equal(resolveTelecomPresenceDir({ XDG_RUNTIME_DIR: "relative" }, 1000), join(tmpdir(), "pi-telecom-1000", "presence"));
 });
 
 test("installed plugins dir follows data dir", () => {

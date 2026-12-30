@@ -523,10 +523,17 @@ export default function App() {
     const source = current && current.sessionId === id ? current.source : null;
     if (source !== "history") return;
     prewarmedRef.current = id;
-    void api.prewarmSession(id).catch(() => {
-      // Best effort; the next command (or another focus) resumes again.
-    });
-  }, []);
+    void api
+      .prewarmSession(id)
+      .then((result) => {
+        // Already live — e.g. the same session is open in a terminal pi: nothing was
+        // spawned, so just refresh so the live session shows up once bridged.
+        if (result.disposition === "live") void refreshSessions();
+      })
+      .catch(() => {
+        // Best effort; the next command (or another focus) resumes again.
+      });
+  }, [refreshSessions]);
 
   // --- session SSE stream --------------------------------------------------
   useEffect(() => {
@@ -711,18 +718,27 @@ export default function App() {
     [pushToast, refreshSessions],
   );
 
-  const handleStopDaemon = useCallback(async () => {
+  const handleCloseSession = useCallback(async () => {
     const id = selectedRef.current;
     if (!id) return;
     try {
-      await api.stopSession(id);
-      pushToast("Stopped the daemon-owned session", "info");
+      const { closed } = await api.stopSession(id);
+      if (closed === "live") {
+        pushToast("Asked the terminal pi to quit", "info");
+      } else {
+        pushToast("Stopped the daemon-owned session", "info");
+      }
       void refreshSessions();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return;
-      pushToast(describeError(error, "Stop daemon failed"));
+      pushToast(describeError(error, "Close session failed"));
     }
   }, [pushToast, refreshSessions]);
+
+  /** Client-side only: drop the selection and its stream; no pi process is touched. */
+  const handleDisconnect = useCallback(() => {
+    selectSession(null);
+  }, [selectSession]);
 
   const handleCreateSession = useCallback(
     async (cwd: string): Promise<boolean> => {
@@ -740,6 +756,32 @@ export default function App() {
         }
         return false;
       }
+    },
+    [pushToast, refreshSessions, selectSession],
+  );
+
+  /**
+   * A session that turns out to be live in a terminal pi (another process owns it,
+   * possibly with its extension between reconnects): tell the user which process,
+   * refresh the list and re-attach so the live session is shown as soon as its
+   * extension reconnects. Returns true when it handled the error.
+   */
+  const reportLiveElsewhere = useCallback(
+    (error: unknown): boolean => {
+      if (!(error instanceof ApiError)) return false;
+      if (error.code !== "live_elsewhere" && error.code !== "already_live") return false;
+      const id = selectedRef.current;
+      pushToast(
+        error.pid
+          ? `This session is already running in terminal pi process ${error.pid}. Use Close session to quit it there.`
+          : "This session is already running in a terminal pi process. Use Close session to quit it there.",
+        "error",
+      );
+      void refreshSessions().then((list) => {
+        // Pick the live session up (a no-op when it is already selected).
+        if (id && list?.some((session) => session.id === id)) selectSession(id);
+      });
+      return true;
     },
     [pushToast, refreshSessions, selectSession],
   );
@@ -818,7 +860,7 @@ export default function App() {
           return true;
         } catch (error) {
           if (!(error instanceof ApiError && error.status === 401)) {
-            pushToast(describeError(error, `/${parsed?.name ?? "command"} failed`));
+            if (!reportLiveElsewhere(error)) pushToast(describeError(error, `/${parsed?.name ?? "command"} failed`));
           }
           return false;
         }
@@ -859,11 +901,13 @@ export default function App() {
         return true;
       } catch (error) {
         if (echoId) setConv((prev) => (prev && prev.sessionId === id ? removeLocalUserMessage(prev, echoId) : prev));
-        if (!(error instanceof ApiError && error.status === 401)) pushToast(describeError(error, "Send failed"));
+        if (!(error instanceof ApiError && error.status === 401) && !reportLiveElsewhere(error)) {
+          pushToast(describeError(error, "Send failed"));
+        }
         return false;
       }
     },
-    [pushToast, refreshSessions, selectSession],
+    [pushToast, refreshSessions, selectSession, reportLiveElsewhere],
   );
 
   const handleRefreshModels = useCallback(() => {
@@ -935,7 +979,8 @@ export default function App() {
           conn={conn}
           hasSelection={hasSelection}
           onMenu={() => setSidebarOpen((value) => !value)}
-          onStopDaemon={() => void handleStopDaemon()}
+          onCloseSession={() => void handleCloseSession()}
+          onDisconnect={handleDisconnect}
         />
         <div className="main-body" ref={mainRef}>
           <ChatView

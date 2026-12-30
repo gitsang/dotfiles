@@ -14,10 +14,13 @@ export interface HeaderProps {
   conn: ConnectionState;
   hasSelection: boolean;
   onMenu: () => void;
-  onStopDaemon: () => void;
+  /** Close the selected session: asks a terminal pi to quit, stops a daemon child. */
+  onCloseSession: () => void;
+  /** Client-side only: drop the selection and its subscriptions (no process touched). */
+  onDisconnect: () => void;
 }
 
-export function Header({ summary, conv, conn, hasSelection, onMenu, onStopDaemon }: HeaderProps) {
+export function Header({ summary, conv, conn, hasSelection, onMenu, onCloseSession, onDisconnect }: HeaderProps) {
   if (!hasSelection && !conv && !summary) {
     return (
       <header className="main-header main-header-empty">
@@ -82,13 +85,32 @@ export function Header({ summary, conv, conn, hasSelection, onMenu, onStopDaemon
           {cwd ? shortCwd(cwd) : "No working directory"}
         </div>
       </div>
-      {source === "daemon" && (
-        <div className="header-controls">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onStopDaemon} title="Stop the daemon-owned pi process">
-            Stop daemon
+      <div className="header-controls">
+        {(source === "live" || source === "daemon") && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onCloseSession}
+            title={
+              source === "live"
+                ? "Close session (asks the terminal pi to quit)"
+                : "Close session (stops the daemon-owned pi process)"
+            }
+          >
+            Close session
           </button>
-        </div>
-      )}
+        )}
+        {hasSelection && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onDisconnect}
+            title="Disconnect (stop watching this session; the pi process keeps running)"
+          >
+            Disconnect
+          </button>
+        )}
+      </div>
     </header>
   );
 }

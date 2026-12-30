@@ -56,7 +56,8 @@ local plugins ──(plugin.json + server facet in-process / web facet)──▶
 | `src/http.ts` | HTTP API, SSE streams, static frontend, auth middleware, Host/Origin checks |
 | `src/auth.ts` | password verify, HMAC cookie tokens, Bearer auth, login rate limiting |
 | `src/config.ts` | `server.json` load/save (0600), scrypt password hashing, cookie secret derivation, pid file |
-| `src/paths.ts` | runtime/socket/data/sessions/web dir resolution, Host/Origin helpers |
+| `src/paths.ts` | runtime/socket/data/sessions/web dir resolution, pi-status/pi-telecom record dirs, Host/Origin helpers |
+| `src/session-presence.ts` | foreign-live detection: reads the pi-status store (`<pid>.json`) and pi-telecom presence (`<sessionId>.json`) records, alive-pid check, own/rpc pids excluded |
 | `src/lock.ts` | single-instance lock + stale socket detection/cleanup |
 | `src/service.ts` | systemd user unit + launchd plist text builders (pure) |
 | `src/wire.ts` | shared wire types/constants/sanitizers |
@@ -143,9 +144,9 @@ Errors: `{ok:false, error:"code", message?}`. Status codes: 400/401/403/404/
 | `GET /api/sessions` | `{sessions: SessionSummary[]}` (busy first, then `updatedAt` desc; live/daemon wins over history, dedup also by sessionFile) |
 | `POST /api/sessions/new {cwd?}` | spawns daemon-owned `pi --mode rpc` in `cwd` (default `$HOME`); `201 {ok:true,id}`; invalid cwd → `400 invalid_cwd`; spawn failure → `500 spawn_failed` |
 | `GET /api/sessions/:id` | `{session, snapshot}`; 404 unknown; `?tail=<n>` sets the snapshot tail window (default 10, clamp 80); single-entry text capped at 32 KiB (`MAX_ENTRY_TEXT_BYTES`, marked `truncated`+`originalBytes`/`keptBytes`/`entryRef`), then the 1 MiB response byte budget |
-| `POST /api/sessions/:id/resume` | history → daemon (`pi --mode rpc --session <abs>` with `PI_WEB_DISABLE=1`); `200 {ok:true,id}`; `409 already_live`; `404 not_found` |
-| `POST /api/sessions/:id/prewarm` | history → starts the same auto-resume in the background (single-flight, idempotent), returns immediately `202 {ok:true,starting:true}`; live/daemon → `200 {ok:true,starting:false}`; unknown → `404` |
-| `POST /api/sessions/:id/stop` | graceful stop of a daemon-owned child (stdin EOF → SIGTERM 3s → SIGKILL 5s); `409 not_daemon_owned` for live/history |
+| `POST /api/sessions/:id/resume` | history → daemon (`pi --mode rpc --session <abs>` with `PI_WEB_DISABLE=1`); `200 {ok:true,id}`; `409 already_live` (`pid` + `message:"live in pi process <pid>"` when the session is live in a terminal pi — nothing is spawned); `404 not_found` |
+| `POST /api/sessions/:id/prewarm` | history → starts the same auto-resume in the background (single-flight, idempotent), returns immediately `202 {ok:true,disposition:"starting",starting:true}`; live/daemon/foreign-live → `200 {ok:true,disposition:"live"}` (no spawn); unknown → `404` |
+| `POST /api/sessions/:id/stop` | closes the session: `200 {ok:true,closed:"live"}` — the terminal pi is asked to quit (internal `quit` command → `ctx.shutdown()`) and its socket must close within 5s, else `500 quit_failed`; `200 {ok:true,closed:"daemon"}` — graceful stop of a daemon-owned child (stdin EOF → SIGTERM 3s → SIGKILL 5s); `409 not_daemon_owned` for history |
 | `POST /api/sessions/:id/command` | `{command, ...fields}` → `200 {ok:true,data?}` or `200 {ok:false,error}`; history sessions auto-resume for `prompt`/`set_model`/`set_thinking`/`compact`/`new_session`/`reload`/`set_session_name`; `409 not_live` on history for `abort`/`ping`; 404 unknown session |
 | `GET /api/sessions/:id/entries?before=<cursor>&limit=<n>` | `SessionEntriesPage` (backward paging over the active branch; default limit 80, clamp 200; same 32 KiB text cap + 1 MiB byte budget as snapshots); 404 unknown; 409 `cursor_stale` for an unresolvable cursor |
 | `GET /api/sessions/:id/entries/:entryRef/full` | `SessionEntryFull` (`{sessionId, entryRef, entry, entryBytes}`): the FULL untruncated entry for a truncation marker's `entryRef` (raw `entry.id` accepted); live/daemon/history alike, read-only; 404 `not_found` (unknown session) / `entry_not_found` (unknown ref); 413 `entry_too_large` above `MAX_ENTRY_FULL_BYTES` (16 MiB) |
@@ -160,7 +161,9 @@ Errors: `{ok:false, error:"code", message?}`. Status codes: 400/401/403/404/
 
 Commands (same field names as `PROTOCOL.md`): `prompt`, `abort`, `set_model`,
 `set_thinking`, `compact`, `new_session`, `reload`, `get_snapshot`,
-`get_models`, `get_commands`, `set_session_name`, `ping`. Command-level failures (`busy`,
+`get_models`, `get_commands`, `set_session_name`, `ping`, plus the internal
+`quit` used by `/stop` on a `live` session (dispatch `/pi-web-internal-quit` →
+`ctx.shutdown()`). Command-level failures (`busy`,
 `timeout`, `not_found`, `session_mismatch`, `invalid_request`,
 `unknown_command`, ...) are returned with HTTP 200 and `{ok:false,error}`.
 `compact` acks immediately (`{disposition:"dispatched_unconfirmed"}`) and completion
@@ -177,7 +180,9 @@ daemon-owned session, returning the command's normal result. Concurrent
 commands share one in-flight spawn. Resume failure → `200 {ok:false,
 error:"spawn_failed"}`; a resume that outlives the 15s wait → `200 {ok:true,
 data:{disposition:"pending"}}` (the spawn keeps going in the background and the
-command is forwarded to it once it is ready). SSE subscribers attached to the history
+command is forwarded to it once it is ready). A session **live in another pi
+process** is never resumed: `200 {ok:false, error:"live_elsewhere", pid,
+message:"live in pi process <pid>"}` (see "Session liveness across processes"). SSE subscribers attached to the history
 id get an `event: snapshot` (source `daemon`) + `event: session` as soon as the
 session becomes live and keep receiving its events. `get_snapshot` /
 `get_models` / `get_commands` on history stay read-only without resuming
@@ -321,14 +326,44 @@ Commands:
   timers are unref'd and cleared on shutdown. Tests can override it with the
   `idleTimeoutMs` registry/daemon option or the env var.
 
+### Session liveness across processes (never two pi on one session)
+
+A session must never be run by two pi processes at once (the terminal pi and a
+daemon-owned `pi --mode rpc --session <file>` would fight over the same session
+file and the telecom line). Because a terminal pi's pi-web extension can be
+disconnected for a few seconds, "in `live`" is not a reliable liveness signal, so
+`src/session-presence.ts` also reads the two records every local pi process
+already publishes:
+
+- pi-status store — `$XDG_RUNTIME_DIR/pi-status/<pid>.json` (`{pid, sessionId, …}`),
+  else `<tmpdir>/pi-status-<uid>` (`resolveStatusStoreDir`).
+- pi-telecom presence — `$XDG_RUNTIME_DIR/pi-telecom/presence/<sessionId>.json`
+  (`{id, pid, ticks, …}`), `PI_TELECOM_DIR` first, else `<tmpdir>/pi-telecom-<uid>/presence`
+  (`resolveTelecomPresenceDir`).
+
+A record only counts while its pid is alive; the daemon's own pid and its rpc
+children are excluded (they publish the same records for the sessions they read).
+Guards in `sessions.ts`:
+
+- `resumeSession`, `ensureDaemon` (auto-resume command branch) and `prewarm` check
+  before spawning: a foreign-live session is refused (`already_live` /
+  `live_elsewhere` + `pid` / prewarm `disposition:"live"`) and nothing is spawned.
+- `spawnDaemon` re-checks after `rpc.start()` and before registering the record: if
+  the session became `live` (or foreign-live) while the child was starting, the
+  child is stopped again and `already_live` is thrown — no `daemon` record, no
+  duplicate notifications.
+- `handleHello`: if a terminal pi reconnects for a session the daemon owns, the
+  daemon logs a warning, stops the rpc child (`expected` exit) and drops the
+  daemon record — the human process wins.
+
 ## P1 summary (auto-resume, prewarm, commands, idle stop)
 
 - `GET /api/sessions/:id/commands` + `POST .../command {command:"get_commands"}`:
   live extension → extension `get_commands`; daemon rpc → RPC `get_commands`;
   history → `{commands: []}`. Sanitized to `{name, description?, source}`.
 - `POST /api/sessions/:id/prewarm`: background single-flight resume for a
-  history session (`202 {ok:true,starting:true}`), no-op for live/daemon
-  (`200 {ok:true,starting:false}`), `404` unknown. Failures are logged and the
+  history session (`202 {ok:true,disposition:"starting",starting:true}`), no-op
+  for live/daemon/foreign-live (`200 {ok:true,disposition:"live"}`), `404` unknown. Failures are logged and the
   in-flight entry is cleared so the next command retries.
 - Auto-resume on interaction for history sessions: `prompt`, `set_model`,
   `set_thinking`, `compact`, `new_session`, `reload`, `set_session_name`; single-flight spawn shared
@@ -457,7 +492,10 @@ node --test
   (proto reject, hello/snapshot/events, command correlation, timeouts,
   supersede, oversized frames, close), history
   index/branch/title/cache, registry merge/dedup/sort/seq/streaming/handoff/
-  daemon lifecycle, auto-resume/single-flight/prewarm, idle auto-stop
+  daemon lifecycle, auto-resume/single-flight/prewarm, foreign-live detection
+  (`session-presence.test.ts`: pi-status/pi-telecom records, dead pids, own
+  pid/rpc pids, corrupt/missing files), spawn-race and live-hello takeover,
+  live `/stop` (`quit` + disconnect timeout), idle auto-stop
   (activity/subscribers/`0`), RPC session normalization/commands/
   `get_commands`/`new_session`/stop escalation/exit, HTTP API +
   SSE (snapshot first, seq/id, state/session/handoff/ping, `commands`

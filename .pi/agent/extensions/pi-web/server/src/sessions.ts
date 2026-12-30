@@ -13,6 +13,7 @@ import { buildEntriesPage, findEntryByRef, jsonByteSize, normalizeSnapshotTail, 
 import { RpcSession, type EntriesReason, type RpcExitInfo, type RpcSessionOptions } from "./rpc-session.ts";
 import type { ExtensionConnection, ExtensionEvent, ExtensionHello, ExtensionSnapshot } from "./extension-server.ts";
 import { homeDirectory } from "./paths.ts";
+import { findForeignLiveSession, type ForeignLiveSession } from "./session-presence.ts";
 import {
 	AUTO_RESUME_TIMEOUT_MS,
 	COMPACT_COMMAND_TIMEOUT_MS,
@@ -58,16 +59,20 @@ export type RegistryErrorCode =
 	| "not_live"
 	| "already_live"
 	| "not_daemon_owned"
+	| "quit_failed"
 	| "invalid_cwd"
 	| "spawn_failed"
 	| "cursor_stale";
 
 export class RegistryError extends Error {
 	readonly code: RegistryErrorCode;
-	constructor(code: RegistryErrorCode, message?: string) {
+	/** Set with `already_live` when another pi process holds the session. */
+	readonly pid?: number;
+	constructor(code: RegistryErrorCode, message?: string, pid?: number) {
 		super(message ?? code);
 		this.name = "RegistryError";
 		this.code = code;
+		if (pid !== undefined) this.pid = pid;
 	}
 }
 
@@ -122,8 +127,15 @@ export interface SessionRegistryOptions {
 	resumeTimeoutMs?: number;
 	/** Idle auto-stop timeout for daemon-owned sessions (default env PI_WEB_IDLE_TIMEOUT_MS or 600000; 0 disables). */
 	idleTimeoutMs?: number;
+	/** Max wait for a live extension to disconnect after `quit` (default 5000ms). */
+	liveQuitTimeoutMs?: number;
 	/** Test hook: replace the RPC session implementation. */
 	createRpc?: (options: RpcSessionOptions) => DaemonSessionLike;
+	/**
+	 * Test hook: replace the "session is live in another pi process" probe. The
+	 * second argument holds pids owned by this daemon (rpc children) to ignore.
+	 */
+	findForeignLive?: (id: string, excludePids: ReadonlySet<number>) => ForeignLiveSession | null;
 }
 
 /** Options shared by the snapshot-producing HTTP entry points (`?tail=`). */
@@ -183,6 +195,14 @@ interface SessionRecord {
 /** Commands on a history session that transparently resume it first (WEB_PROTOCOL.md P1). */
 const AUTO_RESUME_COMMANDS = new Set(["prompt", "set_model", "set_thinking", "compact", "new_session", "reload", "set_session_name"]);
 
+/** How long a live terminal pi gets to disconnect after being asked to `quit`. */
+const DEFAULT_LIVE_QUIT_TIMEOUT_MS = 5_000;
+
+/** Result of an auto-resume command whose session is live in a terminal pi. */
+function liveElsewhereResult(pid: number): CommandResult {
+	return { ok: false, error: "live_elsewhere", pid, message: `live in pi process ${pid}` };
+}
+
 class ResumeTimeoutError extends Error {
 	constructor() {
 		super("resume timeout");
@@ -211,7 +231,9 @@ export class SessionRegistry {
 	private readonly timeouts: Required<CommandTimeouts>;
 	private readonly resumeTimeoutMs: number;
 	private readonly idleTimeoutMs: number;
+	private readonly liveQuitTimeoutMs: number;
 	private readonly createRpc: (options: RpcSessionOptions) => DaemonSessionLike;
+	private readonly foreignLiveProbe: (id: string, excludePids: ReadonlySet<number>) => ForeignLiveSession | null;
 	private readonly live = new Map<string, SessionRecord>();
 	private readonly daemon = new Map<string, SessionRecord>();
 	private readonly daemonByRpc = new Map<DaemonSessionLike, SessionRecord>();
@@ -245,7 +267,28 @@ export class SessionRegistry {
 		};
 		this.resumeTimeoutMs = options.resumeTimeoutMs ?? AUTO_RESUME_TIMEOUT_MS;
 		this.idleTimeoutMs = resolveIdleTimeoutMs(options);
+		this.liveQuitTimeoutMs = options.liveQuitTimeoutMs ?? DEFAULT_LIVE_QUIT_TIMEOUT_MS;
 		this.createRpc = options.createRpc ?? ((rpcOptions) => new RpcSession(rpcOptions));
+		this.foreignLiveProbe =
+			options.findForeignLive ?? ((id, excludePids) => findForeignLiveSession(id, { env: this.env, excludePids }));
+	}
+
+	/**
+	 * Is this session live in another pi process (a terminal pi whose extension is
+	 * momentarily disconnected)? Daemon-owned rpc children publish the same
+	 * liveness records, so their pids are excluded (pass an in-flight child's pid
+	 * via `extraPids`).
+	 */
+	private findForeignLive(id: string, extraPids: Array<number | null> = []): ForeignLiveSession | null {
+		const excludePids = new Set<number>();
+		for (const record of this.daemon.values()) {
+			const pid = record.rpc?.pid;
+			if (typeof pid === "number" && pid > 0) excludePids.add(pid);
+		}
+		for (const pid of extraPids) {
+			if (typeof pid === "number" && pid > 0) excludePids.add(pid);
+		}
+		return this.foreignLiveProbe(id, excludePids);
 	}
 
 	// -----------------------------------------------------------------------
@@ -643,6 +686,11 @@ export class SessionRegistry {
 		if (hello.handoff && hello.handoff.previousSessionId && hello.handoff.previousSessionId !== id) {
 			this.handleHandoff(hello.handoff.previousSessionId, id, hello.handoff.reason);
 		}
+		// A terminal pi reconnected for a session the daemon was running (e.g. it
+		// reconnected while an auto-resume was spawning): the human process wins,
+		// the daemon child is stopped so the id is never live + daemon at once.
+		const daemonRecord = this.daemon.get(id);
+		if (daemonRecord) this.stopDaemonForLiveSession(daemonRecord);
 		const existing = this.live.get(id);
 		if (existing && existing.conn && existing.conn !== conn) {
 			try {
@@ -708,6 +756,28 @@ export class SessionRegistry {
 		} catch (error) {
 			this.log.debug("extension session history hydrate failed", formatError(error));
 		}
+	}
+
+	/**
+	 * Stops a daemon-owned rpc child because the same session just became `live`
+	 * in a terminal pi: `expected` exit, record dropped, child process stopped.
+	 */
+	private stopDaemonForLiveSession(record: SessionRecord): void {
+		const rpc = record.rpc;
+		this.log.warn(
+			"session is live in a terminal pi; stopping the daemon-owned child",
+			`${record.id}${rpc?.pid ? ` (pid ${rpc.pid})` : ""}`,
+		);
+		if (!rpc) {
+			if (this.daemon.get(record.id) === record) this.daemon.delete(record.id);
+			return;
+		}
+		// Detach + drop the record first (handleDaemonExit) so the child's own exit
+		// event cannot re-enter this cleanup, then stop it.
+		this.handleDaemonExit(rpc, { code: null, signal: null, expected: true });
+		void rpc.stop().catch((error) => {
+			this.log.debug("daemon rpc stop failed after live hello", formatError(error));
+		});
 	}
 
 	private handleHandoff(previousId: string, newId: string, reason: string): void {
@@ -1096,6 +1166,26 @@ export class SessionRegistry {
 			}
 			throw new RegistryError("spawn_failed", "pi did not report a session id");
 		}
+		// The session may have become live while the rpc child was starting (a
+		// terminal pi resumed it, or its extension reconnected): registering the
+		// child now would put the same id in `live` and `daemon` at once, leaving a
+		// second pi on the session file that the user can never stop from the web UI.
+		const liveRecord = this.live.get(rpc.id);
+		const foreign = liveRecord ? null : this.findForeignLive(rpc.id, [rpc.pid]);
+		if (liveRecord || foreign) {
+			const conflictPid = liveRecord?.pid ?? foreign?.pid ?? null;
+			this.log.warn(
+				"session became live elsewhere while spawning; stopping the rpc child",
+				`${rpc.id} (${liveRecord ? `live pid ${conflictPid ?? "?"}` : `pid ${conflictPid} via ${foreign?.source}`})`,
+			);
+			this.detachDaemonHooks(rpc);
+			try {
+				await rpc.stop();
+			} catch (error) {
+				this.log.debug("failed to stop conflicting rpc child", formatError(error));
+			}
+			throw new RegistryError("already_live", conflictPid !== null ? `live in pi process ${conflictPid}` : undefined, conflictPid ?? undefined);
+		}
 		const previous = this.daemon.get(rpc.id);
 		if (previous && previous !== record && previous.rpc) {
 			// Same session id already owned: stop the old child first.
@@ -1132,6 +1222,13 @@ export class SessionRegistry {
 
 	async resumeSession(id: string): Promise<{ id: string }> {
 		if (this.live.has(id) || this.daemon.has(id)) throw new RegistryError("already_live");
+		// Live in a terminal pi (its extension may be between reconnects): never spawn a
+		// second `pi --mode rpc --session <file>` on the same session.
+		const foreign = this.findForeignLive(id);
+		if (foreign) {
+			this.log.info("refusing to resume a session live in another pi process", `${id} (pid ${foreign.pid}, ${foreign.source})`);
+			throw new RegistryError("already_live", `live in pi process ${foreign.pid}`, foreign.pid);
+		}
 		const idx = await this.history.getById(id);
 		if (!idx) throw new RegistryError("not_found");
 		try {
@@ -1151,10 +1248,18 @@ export class SessionRegistry {
 		return this.spawnDaemon({ cwd, sessionFile: idx.sessionFile });
 	}
 
-	async stopSession(id: string): Promise<void> {
+	/**
+	 * `POST /api/sessions/:id/stop` — closes a session on either side:
+	 *
+	 * - `live`: asks the terminal pi to quit (`quit` internal command →
+	 *   `ctx.shutdown()`) and waits for its extension connection to close.
+	 * - `daemon`: stops the rpc child gracefully (stdin EOF → SIGTERM → SIGKILL).
+	 */
+	async stopSession(id: string): Promise<{ closed: "live" | "daemon" }> {
+		const live = this.live.get(id);
+		if (live) return this.closeLiveSession(live);
 		const record = this.daemon.get(id);
 		if (!record) {
-			if (this.live.has(id)) throw new RegistryError("not_daemon_owned");
 			const idx = await this.history.getById(id);
 			if (idx) throw new RegistryError("not_daemon_owned");
 			throw new RegistryError("not_found");
@@ -1168,6 +1273,56 @@ export class SessionRegistry {
 		if (this.daemonByRpc.get(rpc) !== undefined) {
 			this.handleDaemonExit(rpc, { code: null, signal: null, expected: true });
 		}
+		return { closed: "daemon" };
+	}
+
+	/**
+	 * Closes a `live` session by asking its terminal pi to shut down through the
+	 * internal `quit` command (`ctx.shutdown()` on the pi side). The record is
+	 * removed by `handleExtensionClose` when the socket actually closes; a pi that
+	 * does not disconnect within `liveQuitTimeoutMs` is reported as `quit_failed`.
+	 *
+	 * A socket that closes before its `quit` ack is read (the pending request is
+	 * failed with `disconnected` by `ConnectionImpl.failAll`) means the pi did shut
+	 * down: an observed disconnect counts as success, so the user is not shown a
+	 * failure for a session that is already closed.
+	 */
+	private async closeLiveSession(record: SessionRecord): Promise<{ closed: "live" }> {
+		const conn = record.conn;
+		if (!conn || conn.closed) throw new RegistryError("not_live", "session is not connected");
+		const result = await this.extensionCommand(record, "quit", {});
+		if (!result.ok) {
+			if (result.error === "not_connected") throw new RegistryError("not_live", "session is not connected");
+			// The socket may close while the ack is in flight: the pi quit, the live
+			// record is gone (or the connection is closed) → the close did happen.
+			if (this.liveConnectionGone(record, conn)) return { closed: "live" };
+			throw new RegistryError(
+				"quit_failed",
+				result.error === "timeout" ? "the pi process did not acknowledge quit" : `quit failed: ${result.error ?? "error"}`,
+			);
+		}
+		if (!(await this.waitForExtensionClose(record, conn))) {
+			throw new RegistryError("quit_failed", `the pi process did not quit within ${this.liveQuitTimeoutMs}ms`);
+		}
+		return { closed: "live" };
+	}
+
+	/** True once a live record's connection is gone / it left `live` / the socket closed. */
+	private liveConnectionGone(record: SessionRecord, conn: ExtensionConnection): boolean {
+		return this.live.get(record.id) !== record || record.conn !== conn || conn.closed;
+	}
+
+	/** Waits (bounded) until a live record's connection is gone / it left `live`. */
+	private async waitForExtensionClose(record: SessionRecord, conn: ExtensionConnection): Promise<boolean> {
+		const closed = (): boolean => this.liveConnectionGone(record, conn);
+		const deadline = Date.now() + this.liveQuitTimeoutMs;
+		while (!closed() && Date.now() < deadline) {
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, 20);
+				timer.unref?.();
+			});
+		}
+		return closed();
 	}
 
 	// -----------------------------------------------------------------------
@@ -1196,6 +1351,13 @@ export class SessionRegistry {
 	private async ensureDaemon(id: string): Promise<{ ok: true; id: string; pending?: boolean } | { ok: false; result: CommandResult }> {
 		if (this.daemon.has(id)) return { ok: true, id };
 		if (this.live.has(id)) return { ok: true, id };
+		// Live in a terminal pi whose extension is momentarily disconnected: do not
+		// spawn a second pi on the same session file.
+		const foreign = this.findForeignLive(id);
+		if (foreign) {
+			this.log.info("not auto-resuming a session live in another pi process", `${id} (pid ${foreign.pid}, ${foreign.source})`);
+			return { ok: false, result: liveElsewhereResult(foreign.pid) };
+		}
 		let timer: ReturnType<typeof setTimeout> | null = null;
 		try {
 			const timeout = new Promise<never>((_, reject) => {
@@ -1216,6 +1378,8 @@ export class SessionRegistry {
 				if (error.code === "already_live") {
 					if (this.daemon.has(id)) return { ok: true, id };
 					if (this.live.has(id)) return { ok: true, id };
+					const raced = this.findForeignLive(id);
+					if (raced) return { ok: false, result: liveElsewhereResult(raced.pid) };
 					return { ok: false, result: { ok: false, error: "spawn_failed" } };
 				}
 				return { ok: false, result: { ok: false, error: "spawn_failed" } };
@@ -1230,11 +1394,18 @@ export class SessionRegistry {
 	/**
 	 * `POST /api/sessions/:id/prewarm`: starts the auto-resume in the background
 	 * (single-flight, idempotent) and returns immediately. `null` = unknown session.
+	 * A session already live — including one live in a terminal pi whose extension is
+	 * between reconnects — answers `"live"` and never spawns.
 	 */
 	async prewarm(id: string): Promise<"starting" | "live" | null> {
 		if (this.live.has(id) || this.daemon.has(id)) return "live";
 		const idx = await this.history.getById(id);
 		if (!idx) return null;
+		const foreign = this.findForeignLive(id);
+		if (foreign) {
+			this.log.info("prewarm skipped: session live in another pi process", `${id} (pid ${foreign.pid}, ${foreign.source})`);
+			return "live";
+		}
 		if (!this.resumeInFlight.has(id)) {
 			void this.resumeOnce(id).catch((error) => {
 				this.log.warn("prewarm resume failed", `${id}: ${formatError(error)}`);
@@ -1544,6 +1715,7 @@ export class SessionRegistry {
 			case "get_commands":
 			case "new_session":
 			case "reload":
+			case "quit":
 			case "ping":
 				break;
 			case "set_model": {

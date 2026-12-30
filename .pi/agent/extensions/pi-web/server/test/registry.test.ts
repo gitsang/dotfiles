@@ -811,7 +811,7 @@ test("prewarm: starts background resume, idempotent, live/unknown/failure handli
 		assert.equal(await ctx.registry.prewarm("hist-warm"), "starting");
 		await waitForValue(() => (ctx.registry as any).daemon.get("hist-warm"));
 		assert.equal(daemons.length, 1);
-		// now live → starting:false
+		// now live → "live" (no second spawn)
 		assert.equal(await ctx.registry.prewarm("hist-warm"), "live");
 		// a follow-up command uses the prewarmed child
 		const result = await ctx.registry.command("hist-warm", "prompt", { text: "warm" });
@@ -959,11 +959,25 @@ test("daemon sessions: new/resume/stop, events, entries, rekey, exit", async () 
 		const resumedDetail = await ctx.registry.getSession("hist-resume");
 		assert.equal(resumedDetail?.session.source, "daemon");
 
-		// stop live extension → not_daemon_owned; stop history → not_daemon_owned
-		await assert.rejects(
-			() => ctx.registry.stopSession("live-x"),
-			(error: unknown) => error instanceof RegistryError && error.code === "not_daemon_owned",
-		);
+		// stop a live extension session: `quit` goes to the extension and the socket
+		// closing is what completes the stop
+		const quitFrames: Record<string, unknown>[] = [];
+		const closingConn = fakeConn({
+			sessionId: "live-quit",
+			onRequest: (command) => {
+				quitFrames.push(command);
+				if (command.type === "quit") {
+					// pi shuts down on the internal quit command → its socket closes
+					setTimeout(() => ctx.registry.handleExtensionClose(closingConn as any), 5);
+				}
+				return { ok: true, data: { disposition: "dispatched_unconfirmed" } };
+			},
+		});
+		ctx.registry.handleHello(closingConn as any, hello("live-quit"));
+		assert.deepEqual(await ctx.registry.stopSession("live-quit"), { closed: "live" });
+		assert.equal(quitFrames.at(-1)?.type, "quit");
+		assert.equal(await ctx.registry.getSession("live-quit"), null);
+		// stop history → not_daemon_owned
 		writeSessionFile(sessionsDir, { id: "hist-other", cwd: "/tmp", entries: [] });
 		await ctx.history.scan();
 		await assert.rejects(
@@ -1823,6 +1837,233 @@ test("entry text cap (方案 A): snapshots/pages are truncated, entryFull return
 			removeDir(dir);
 		}
 	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("foreign-live session: prewarm/resume/command never spawn a second pi on the same session", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	writeSessionFile(sessionsDir, { id: "hist-quiet", cwd: "/work/q", entries: [messageEntry("u1", null, "user", "quiet")] });
+	const daemons: FakeDaemonSession[] = [];
+	const probeCalls: Array<{ id: string; excludePids: number[] }> = [];
+	let foreignPid: number | null = 9001;
+	const ctx = makeRegistry({
+		sessionsDir,
+		createRpc: fakeDaemonFactory(daemons),
+		findForeignLive: (id, excludePids) => {
+			probeCalls.push({ id, excludePids: [...excludePids] });
+			return foreignPid !== null && id === "hist-quiet" ? { pid: foreignPid, source: "status" } : null;
+		},
+	});
+	try {
+		// a daemon-owned child exists (its rpc pid must be excluded from the probe)
+		const created = await ctx.registry.newSession("/tmp");
+		const daemonPid = daemons[0].pid!;
+
+		// prewarm: no spawn, answered as already live
+		assert.equal(await ctx.registry.prewarm("hist-quiet"), "live");
+		assert.equal(daemons.length, 1, "prewarm must not spawn for a foreign-live session");
+		assert.ok(probeCalls.at(-1)?.excludePids.includes(daemonPid), "daemon rpc children must be excluded");
+
+		// explicit resume → already_live with the foreign pid in the message
+		await assert.rejects(
+			() => ctx.registry.resumeSession("hist-quiet"),
+			(error: unknown) => error instanceof RegistryError && error.code === "already_live" && error.message === "live in pi process 9001",
+		);
+
+		// auto-resume commands → live_elsewhere + pid, no spawn, nothing pending
+		const prompt = await ctx.registry.command("hist-quiet", "prompt", { text: "hello" });
+		assert.deepEqual(prompt, { ok: false, error: "live_elsewhere", pid: 9001, message: "live in pi process 9001" });
+		const renamed = await ctx.registry.command("hist-quiet", "set_session_name", { name: "x" });
+		assert.equal(renamed.ok, false);
+		assert.equal(renamed.error, "live_elsewhere");
+		await delay(50);
+		assert.equal(daemons.length, 1, "no daemon child may be spawned for a foreign-live session");
+		// the session is still served read-only from history
+		assert.equal((await ctx.registry.getSession("hist-quiet"))?.session.source, "history");
+		assert.ok(created.id.length > 0);
+
+		// once the foreign process is gone the auto-resume works again
+		foreignPid = null;
+		const resumed = await ctx.registry.command("hist-quiet", "prompt", { text: "now resume" });
+		assert.equal(resumed.ok, true);
+		assert.equal(daemons.length, 2, "the session resumes normally after the foreign pi exited");
+	} finally {
+		await ctx.registry.shutdown();
+		ctx.cleanup();
+	}
+});
+
+test("spawn race: the session becomes live while the rpc child starts → child stopped, already_live, no daemon record", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	writeSessionFile(sessionsDir, { id: "hist-race-live", cwd: "/tmp", entries: [messageEntry("u1", null, "user", "race")] });
+	writeSessionFile(sessionsDir, { id: "hist-race-foreign", cwd: "/tmp", entries: [messageEntry("u1", null, "user", "race")] });
+	const daemons: FakeDaemonSession[] = [];
+	let registryRef: SessionRegistry | null = null;
+	let foreignAfterStart: number | null = null;
+	const conns: Array<ReturnType<typeof fakeConn>> = [];
+
+	const ctx = makeRegistry({
+		sessionsDir,
+		createRpc: (rpcOptions) => {
+			const fromFile = rpcOptions.sessionFile
+				? rpcOptions.sessionFile.split("/").pop()!.replace(/\.jsonl$/, "").split("_").pop()
+				: null;
+			const d = new FakeDaemonSession(fromFile || `daemon-${daemons.length + 1}`);
+			d.cwd = rpcOptions.cwd;
+			d.sessionFile = rpcOptions.sessionFile ?? null;
+			const originalStart = d.start.bind(d);
+			d.start = async () => {
+				await originalStart();
+				if (d.id === "hist-race-live") {
+					// the terminal pi's extension reconnects to the socket mid-spawn
+					const conn = fakeConn({ sessionId: d.id });
+					conns.push(conn);
+					registryRef!.handleHello(conn as any, hello(d.id, { pid: 31337 }));
+				} else if (d.id === "hist-race-foreign") {
+					// a terminal pi holds the session but its extension is still offline
+					foreignAfterStart = 31337;
+				}
+			};
+			daemons.push(d);
+			return d;
+		},
+		findForeignLive: (id, excludePids) => {
+			// our own freshly spawned rpc child publishes the same records: never foreign
+			const own = daemons.at(-1)?.pid;
+			if (own !== undefined && own === foreignAfterStart) return null;
+			if (foreignAfterStart !== null && id === "hist-race-foreign" && !excludePids.has(foreignAfterStart)) {
+				return { pid: foreignAfterStart, source: "status" };
+			}
+			return null;
+		},
+	});
+	registryRef = ctx.registry;
+	try {
+		await ctx.history.scan();
+
+		// (a) live hello arrived during rpc.start()
+		await assert.rejects(
+			() => ctx.registry.resumeSession("hist-race-live"),
+			(error: unknown) => error instanceof RegistryError && error.code === "already_live" && error.message === "live in pi process 31337",
+		);
+		assert.equal(daemons[0].stopped, true, "the conflicting rpc child must be stopped");
+		const liveDetail = await ctx.registry.getSession("hist-race-live");
+		assert.equal(liveDetail?.session.source, "live");
+
+		// (b) a foreign pi process holds the session (detected via the liveness records)
+		await assert.rejects(
+			() => ctx.registry.resumeSession("hist-race-foreign"),
+			(error: unknown) => error instanceof RegistryError && error.code === "already_live" && error.message === "live in pi process 31337",
+		);
+		assert.equal(daemons[1].stopped, true, "the conflicting rpc child must be stopped");
+		const foreignDetail = await ctx.registry.getSession("hist-race-foreign");
+		assert.equal(foreignDetail?.session.source, "history", "no daemon record may be registered");
+		assert.equal(foreignDetail?.session.live, false);
+	} finally {
+		await ctx.registry.shutdown();
+		ctx.cleanup();
+	}
+});
+
+test("a terminal pi reconnecting wins over the daemon-owned child (handleHello stops the rpc)", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const daemons: FakeDaemonSession[] = [];
+	const ctx = makeRegistry({ sessionsDir, createRpc: fakeDaemonFactory(daemons) });
+	try {
+		const created = await ctx.registry.newSession("/tmp");
+		const d1 = daemons[0];
+		assert.equal(d1.started, true);
+		const sub = new RecordingSubscriber();
+		ctx.registry.addSubscriber(created.id, sub);
+
+		// the human's terminal pi reconnects for the same session
+		const conn = fakeConn({ sessionId: created.id });
+		ctx.registry.handleHello(conn as any, hello(created.id, { pid: 8080 }));
+		assert.equal(d1.stopped, true, "daemon rpc child must be stopped");
+		assert.equal(d1.onEvent, null, "hooks detached");
+		const detail = await ctx.registry.getSession(created.id);
+		assert.equal(detail?.session.source, "live");
+		assert.equal(detail?.session.owner, "cli");
+		assert.equal(detail?.session.pid, 8080);
+		assert.deepEqual(detail?.snapshot.entries, [], "the fresh live record starts empty (snapshot follows)");
+
+		// the daemon record is gone: once the live connection closes the session is history, not daemon
+		ctx.registry.handleExtensionClose(conn as any);
+		assert.equal(await ctx.registry.getSession(created.id), null);
+		// an unexpected exit of the old child must not resurrect or re-notify it
+		const updates = sub.named("session");
+		sub.close?.();
+		assert.ok(updates.length > 0);
+	} finally {
+		await ctx.registry.shutdown();
+		ctx.cleanup();
+	}
+});
+
+test("live /stop: quit failure and a pi that never disconnects are reported, never faked", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const ctx = makeRegistry({ sessionsDir, liveQuitTimeoutMs: 60 });
+	try {
+		// a) the extension answers `unknown_command` (pi-web extension too old)
+		const refusing = fakeConn({ sessionId: "live-refuse", onRequest: () => ({ ok: false, error: "unknown_command" }) });
+		ctx.registry.handleHello(refusing as any, hello("live-refuse"));
+		await assert.rejects(
+			() => ctx.registry.stopSession("live-refuse"),
+			(error: unknown) => error instanceof RegistryError && error.code === "quit_failed" && /unknown_command/.test(error.message),
+		);
+		assert.equal((await ctx.registry.getSession("live-refuse"))?.session.source, "live", "the session stays live after a failed quit");
+
+		// b) the extension acks quit but its socket never closes
+		const silent = fakeConn({ sessionId: "live-silent", onRequest: () => ({ ok: true, data: { disposition: "dispatched_unconfirmed" } }) });
+		ctx.registry.handleHello(silent as any, hello("live-silent"));
+		await assert.rejects(
+			() => ctx.registry.stopSession("live-silent"),
+			(error: unknown) => error instanceof RegistryError && error.code === "quit_failed" && /did not quit within 60ms/.test(error.message),
+		);
+		await ctx.registry.shutdown();
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("live /stop: a socket that closes before the quit ack is read counts as closed", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const ctx = makeRegistry({ sessionsDir, liveQuitTimeoutMs: 200 });
+	try {
+		// a) the socket closes while the quit ack is in flight: `ConnectionImpl.failAll`
+		//    fails the pending request with `disconnected` and `handleExtensionClose`
+		//    drops the live record — the pi did quit, so the close is a success.
+		let vanished!: ReturnType<typeof fakeConn>;
+		vanished = fakeConn({
+			sessionId: "live-vanished",
+			onRequest: (command) => {
+				if (command.type !== "quit") return { ok: true, data: { pong: true } };
+				vanished.closed = true;
+				ctx.registry.handleExtensionClose(vanished as any);
+				return { ok: false, error: "disconnected" };
+			},
+		});
+		ctx.registry.handleHello(vanished as any, hello("live-vanished"));
+		assert.equal((await ctx.registry.getSession("live-vanished"))?.session.source, "live");
+		assert.deepEqual(await ctx.registry.stopSession("live-vanished"), { closed: "live" });
+		assert.equal(await ctx.registry.getSession("live-vanished"), null, "the live record is gone after the quit");
+
+		// b) the connection is closed but its live record was not cleaned up yet: the
+		//    observed disconnect is still a successful close (never a quit_failed toast).
+		let orphaned!: ReturnType<typeof fakeConn>;
+		orphaned = fakeConn({
+			sessionId: "live-orphaned",
+			onRequest: (command) => {
+				if (command.type !== "quit") return { ok: true, data: { pong: true } };
+				orphaned.closed = true;
+				return { ok: false, error: "disconnected" };
+			},
+		});
+		ctx.registry.handleHello(orphaned as any, hello("live-orphaned"));
+		assert.deepEqual(await ctx.registry.stopSession("live-orphaned"), { closed: "live" });
+	} finally {
+		await ctx.registry.shutdown();
 		ctx.cleanup();
 	}
 });
