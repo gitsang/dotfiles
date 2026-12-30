@@ -27,6 +27,10 @@
   --radius: 10px;
   --radius-sm: 7px;
   --sidebar-w: 300px;
+  /* Right-hand dock panel (`sidebar.right` slot). Fixed default: `width:
+     clamp(...)` in `.right-panel` keeps it usable on narrow viewports, and
+     `<=900px` turns it into a full-screen sheet. */
+  --right-panel-w: 420px;
   /* Chat column max width (transcript + composer + extension surfaces). Set by
      the resizers in App.tsx (`pi-web.layout`); defaults match the static 920px
      column the shell had before it became resizable. */
@@ -543,7 +547,7 @@ a {
 }
 
 /* ------------------------------------------------------------------ */
-/* Plugin slots (sidebar.left, ...)                                    */
+/* Plugin slots (sidebar.actions, sidebar.left, ...)                     */
 /* ------------------------------------------------------------------ */
 
 .plugin-slot {
@@ -559,6 +563,34 @@ a {
 
 .plugin-slot > * + * {
   border-top: 1px solid var(--border);
+}
+
+/* Sidebar button row: a compact, non-scrolling strip above the workspace.
+   `<PluginSlot>` renders nothing at all when no contribution is registered, so
+   an unused slot takes no height. */
+.plugin-slot[data-slot="sidebar.actions"] {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.plugin-slot[data-slot="sidebar.actions"] > * + * {
+  border-top: none;
+}
+
+/* Right-hand dock panel: the slot fills the panel body and scrolls. */
+.plugin-slot[data-slot="sidebar.right"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.plugin-slot[data-slot="sidebar.right"] > * + * {
+  border-top: none;
 }
 
 .plugin-slot-error {
@@ -588,6 +620,55 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ */
+/* Right-hand dock panel (`sidebar.right`)                             */
+/* ------------------------------------------------------------------ */
+
+.right-panel {
+  /* Closed dock: `RightPanel` renders nothing, so no column is reserved. */
+  flex: 0 0 clamp(320px, var(--right-panel-w), 60vw);
+  width: clamp(320px, var(--right-panel-w), 60vw);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  border-left: 1px solid var(--border);
+}
+
+.right-panel-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.right-panel-title {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.right-panel-close {
+  flex: 0 0 auto;
+}
+
+.right-panel-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2651,6 +2732,22 @@ body.layout-resizing {
     --sidebar-w: 300px !important;
     --chat-w: 920px !important;
     --turn-nav-w: 14px;
+  }
+
+  /* The dock panel becomes a full-screen sheet instead of squeezing the chat
+     column (it also overlays the drawer sidebar at <=820px). */
+  .right-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 65;
+    width: auto;
+    max-width: none;
+    flex: 0 0 auto;
+    border-left: none;
+    box-shadow: -18px 0 48px rgba(0, 0, 0, 0.5);
   }
 
   .layout-resizer {

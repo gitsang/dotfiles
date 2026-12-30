@@ -19,13 +19,34 @@ is no sandbox. Installed plugins are trusted the same way pi extensions are.
 The daemon scans these roots at start:
 
 1. `<agentDir>/extensions/*/pi-web/plugin.json` (a pi extension shipping its own
-   web facet, e.g. `~/.pi/agent/extensions/pi-panel/pi-web/`)
+   web facet, e.g. `~/.pi/agent/extensions/pi-panel/pi-web/`), **plus** one
+   plugin per immediate subdirectory of that `pi-web` directory that has its
+   own `plugin.json`: `<ext>/<name>/pi-web/<sub>/plugin.json`
 2. `<dataDir>/plugins/*/plugin.json` (standalone installed plugins)
 3. every directory in `PI_WEB_PLUGINS_DIRS` (colon-separated; each entry is a
    root whose subdirectories contain `plugin.json`)
 
-Each plugin directory is identified by its manifest `name`. Invalid manifests
-and incompatible API versions are listed with an error but not loaded.
+One extension can therefore ship several web plugins — the main `pi-web`
+directory (e.g. `pi-panel.sidebar`) and additional sub-plugins next to it
+(e.g. `pi-panel/pi-web/kanban/plugin.json` → `pi-panel.kanban`):
+
+```text
+pi-panel/
+  pi-web/
+    plugin.json        # pi-panel.sidebar (optional: sub-plugins work without it)
+    server.ts  web.js
+    kanban/
+      plugin.json      # pi-panel.kanban — its own id, routes and static files
+      server.ts  web.js
+```
+
+Each plugin directory is identified by its manifest `name`. A `web` (or
+`server`) path in a manifest is relative to the directory holding that
+`plugin.json`, so a sub-plugin serves
+`/api/plugins/pi-panel.kanban/web/web.js` and can never walk up into its
+parent. A base `pi-web` plugin is listed before its sub-plugins. Subdirectories
+without a `plugin.json` are ignored. Invalid manifests and incompatible API
+versions are listed with an error but not loaded.
 
 ## `plugin.json`
 
@@ -61,6 +82,8 @@ and incompatible API versions are listed with an error but not loaded.
   (erasable TS syntax only). No path traversal.
 - `piWeb.web` (optional): relative path to the **built browser ES module**;
   `web.tsx` is compiled to `web.js` with the pi-web build helper (see below).
+  Paths are relative to the plugin directory, i.e. the directory with the
+  `plugin.json` (a sub-plugin's `web.js` lives inside its own subdirectory).
 - Unknown fields are ignored. The manifest is limited to 16 KiB.
 
 ## Server facet (`server.ts` / `server.js`)
@@ -134,8 +157,16 @@ interface PluginWebContext {
   readonly version: string;
   readonly title: string;
   slots: {
-    /** Register a React component into a host-declared slot; returns a disposer */
-    register(slot: string, options: { id: string; order?: number }, component: React.ComponentType<any>): () => void;
+    /**
+     * Register a React component into a host-declared slot; returns a disposer.
+     * `title` is optional chrome text for host-rendered parts of a slot (the
+     * right-hand dock panel header); the host falls back to `id`.
+     */
+    register(
+      slot: string,
+      options: { id: string; order?: number; title?: string },
+      component: React.ComponentType<any>,
+    ): () => void;
   };
   rpc: {
     call<T = unknown>(method: string, params?: unknown): Promise<T>;
@@ -203,16 +234,44 @@ interface HostSlotProps {
   selectedSession: { id: string; pid?: number | null } | null;
   openSession(agentId: string): void;
   toast(text: string, kind?: "error" | "info" | "success"): void;
+  /** Right-hand dock panel controls (see `sidebar.right` below). */
+  panel: HostPanelControls;
   /** Present when rendering the `composer.status` slot. */
   composer?: ComposerHostContext;
+}
+
+interface HostPanelControls {
+  /** Contribution id of the currently open right-hand panel, or `null`. */
+  readonly id: string | null;
+  open(id: string): void;
+  close(): void;
+  /** Open `id`, or close it when it is already open. */
+  toggle(id: string): void;
 }
 ```
 
 Host-declared slots in v1:
 
-- `sidebar.left` — a list slot below the session list in the left sidebar; the
-  plugin renders its own section and passes `host.selectedSession` for selection
-  highlighting and `host.openSession(agentId)` to navigate.
+- `sidebar.actions` — a compact, non-scrolling button row at the top of the
+  sidebar, above the workspace. Intended for small launchers/toggles (for
+  example a button that calls `host.panel.toggle("your.plugin")` to open your
+  right-hand panel). The slot renders nothing at all when it has no
+  contributions, so it never reserves height.
+- `sidebar.left` — the sidebar workspace (fills the column, scrolls
+  internally); the plugin renders its own section and passes
+  `host.selectedSession` for selection highlighting and
+  `host.openSession(agentId)` to navigate.
+- `sidebar.right` — a right-hand dock panel. Each contribution is a panel
+  identified by its registration `id`; the host renders the panel chrome
+  (header with `title` — or the `id` when no title was registered — and a close
+  button, `aria-label="Close panel"`) and your component as the body. Exactly
+  one panel is shown at a time and only while it is open: the dock is driven by
+  `host.panel` (`id` / `open(id)` / `close()` / `toggle(id)`), which is
+  available in every slot. `Escape` also closes the dock, but never while a
+  text field is focused or a dropdown/modal owns that key. The dock (and its
+  column) is not rendered at all while closed. Width is
+  `clamp(320px, --right-panel-w, 60vw)` (default `420px`); at viewport widths
+  ≤900px it becomes a full-screen sheet instead of squeezing the chat column.
 - `composer.status` — the line below the composer input. When at least one
   contribution is registered, the host replaces its default composer hint with
   the slot and passes `host.composer` (`hint`, `sessionId`, `source`, `state`);
@@ -220,12 +279,15 @@ Host-declared slots in v1:
   `null` when it is empty), so the host hint is never lost. With no
   contributions the host renders the hint directly.
 
-Future slots (reserved names, not yet rendered): `sidebar.right`, `statusbar`,
+Future slots (reserved names, not yet rendered): `statusbar`,
 `composer.actions`, `main` (keyed pages), `message.renderer`, `tool.renderer`,
 `settings.section`. Registration into an undeclared slot is ignored with a
 console warning.
 
 Component order: ascending `order` (default 100), then registration order/`id`.
+Slots render every contribution unless the host narrows them by contribution id
+(`<PluginSlot only={id} />`, used by the dock panel); `selectContributions` in
+the slot registry implements that filter.
 
 ## Host HTTP API
 
@@ -237,7 +299,9 @@ and EventSource send it automatically).
   where `web` is the entry URL (for dynamic import) when the plugin has a web
   facet and loaded successfully.
 - `GET /api/plugins/:name/web/*` → static file from the plugin directory
-  (path traversal rejected; manifests and server files are not exposed).
+  (path traversal rejected; manifests, server files, TypeScript/TSX sources,
+  `*.test.*`/`*.spec.*` files and nested plugin directories are not exposed —
+  a sub-plugin's files are only reachable through its own plugin name).
 - `POST /api/plugins/:name/rpc/:method` (JSON body) → `{ ok: true, data }` or an
   error status with `{ ok: false, error, message? }`.
 - `GET /api/plugins/:name/events/:stream?…` → SSE: named events sent by the

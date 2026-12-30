@@ -55,19 +55,20 @@ daemon is bound to.
   grey), source badge (`live` / `daemon` / `history`) and relative
   `updatedAt`. **New session** opens a small dialog (optional cwd) →
   `POST /api/sessions/new`.
-- **Plugins** (below sessions): after login the page fetches
-  `GET /api/plugins` once and dynamically imports each enabled + loaded web
-  facet (`web` entry URL), calling its exported `activate(ctx)`. Plugins
-  register React components into host-declared slots with
-  `ctx.slots.register(slot, {id, order?}, component)`; v1 renders
-  `sidebar.left` below the session list and `composer.status` below the
-  composer. Slot components receive
-  `{ plugin, host }`: `plugin` is the plugin's own client API
-  (`name`, `version`, `title`, `rpc.call`, `events.open`, `host`) and `host`
-  is `{ selectedSession, openSession, toast }`, plus `composer: { hint,
-  sessionId, source, state }` in the `composer.status` slot. Each contribution has its own
-  error boundary; load/activation failures are logged and shown as a small
-  non-blocking note under the slot. See **Plugin host** below.
+- **Plugins**: after login the page fetches `GET /api/plugins` once and
+  dynamically imports each enabled + loaded web facet (`web` entry URL),
+  calling its exported `activate(ctx)`. Plugins register React components into
+  host-declared slots with `ctx.slots.register(slot, {id, order?, title?},
+  component)`; v1 renders `sidebar.actions` (compact button row on top of the
+  sidebar), `sidebar.left` (the sidebar workspace), `sidebar.right` (a
+  right-hand dock panel, open on demand via `host.panel`) and
+  `composer.status` (line below the composer). Slot components receive
+  `{ plugin, host }`: `plugin` is the plugin's own client API (`name`,
+  `version`, `title`, `rpc.call`, `events.open`, `host`) and `host` is
+  `{ selectedSession, openSession, toast, panel }`, plus `composer: { hint,
+  sessionId, source, state }` in the `composer.status` slot. Each contribution
+  has its own error boundary; load/activation failures are logged and shown as
+  a small non-blocking note under the slot. See **Plugin host** below.
 - **Header**: icon-only session state indicator at the far left (spinner
   while busy/compacting, check when idle, offline icon otherwise), title, short
   cwd, source badge (`live` / `daemon` / `history`), connection state
@@ -322,20 +323,24 @@ facets. The browser loads only the web facet.
   registrations, closing plugin event streams and calling activation
   disposers.
 - **`PluginWebContext`** (`src/plugins/types.ts`): readonly `name`, `version`,
-  `title`; `slots.register(slot, {id, order?}, component) => disposer`;
+  `title`; `slots.register(slot, {id, order?, title?}, component) => disposer`;
   `rpc.call<T>(method, params?)`; `events.open(stream, query?) =>
   PluginEventConnection`; `host.openSession(agentId)` /
   `host.toast(text, kind?)`. Only declared slots are accepted; registration
   into an undeclared slot (or with a duplicate id) is ignored with a console
   warning.
 - **Slots** (`src/plugins/registry.ts` + `src/plugins/Slot.tsx`): declared
-  slots in v1 = `sidebar.left` and `composer.status`. Contributions sort by
-  ascending `order` (default 100) then `id`; snapshots are cached and exposed
-  via `useSyncExternalStore`. `<PluginSlot name="..." host={...} />` wraps each
-  contribution in a React error boundary and passes
-  `{ plugin: { name, version, title, rpc, events, host }, host }`.
+  slots in v1 = `sidebar.actions`, `sidebar.left`, `sidebar.right` and
+  `composer.status`. Contributions sort by ascending `order` (default 100)
+  then `id`; snapshots are cached and exposed via `useSyncExternalStore`.
+  `<PluginSlot name="..." host={...} only?={...} />` wraps each contribution in
+  a React error boundary and passes `{ plugin: { name, version, title, rpc,
+  events, host }, host }`; `only` narrows the slot to one contribution id
+  (`selectContributions` in the registry) and is what the right-hand dock
+  panel uses to show a single panel. A slot with no (matching) contributions
+  renders nothing at all, so an unused slot takes no space.
   `host` is `{ selectedSession: { id, pid? } | null, openSession(agentId),
-  toast(text, kind?) }`; `openSession` resolves `agentId` against sessions by
+  toast(text, kind?), panel }`; `openSession` resolves `agentId` against sessions by
   `id === agentId` or `String(pid) === agentId` / `Number(agentId) === pid`.
   A miss on the cached list forces one refresh of `GET /api/sessions` and
   retries (the browser list lags behind the plugin's own view: 6 s poll,
@@ -349,6 +354,29 @@ facets. The browser loads only the web facet.
   sessionId, source, state }`; a plugin with no live data renders
   `host.composer.hint` itself (fallback semantics), so the host hint is not
   lost. With no contributions the bare hint element renders as before.
+- **Sidebar button row + workspace** (`src/components/Sidebar.tsx`,
+  `styles.css`): `<aside class="sidebar">` renders
+  `<PluginSlot name="sidebar.actions" />` *above*
+  `<PluginSlot name="sidebar.left" />`. The actions slot is `flex: 0 0 auto`
+  with a bottom hairline and padding; the workspace slot keeps `flex: 1 1 auto`
+  and scrolls internally. The empty actions slot renders no element at all, so
+  it takes no height. Width still comes from `--sidebar-w` (`LayoutResizer`)
+  and at ≤820px the column is a drawer.
+- **Right-hand dock panel** (`src/components/RightPanel.tsx`): `App.tsx` keeps
+  `rightPanelId: string | null` next to `sidebarOpen` and exposes
+  `host.panel = { id, open(id), close(), toggle(id) }` to every slot
+  contribution. While `rightPanelId !== null` and a `sidebar.right`
+  contribution with that id is registered, `<aside class="right-panel">` is
+  rendered after `<main>` with host-owned chrome (header showing the
+  contribution's `title` — or its id — plus a close button,
+  `aria-label="Close panel"`) and `<PluginSlot name="sidebar.right" only={...}
+  />` as the body. Closed (or no matching contribution) renders nothing, so no
+  empty column is left. `Escape` closes the dock only when the key is not
+  owned by something else: never from an input/textarea/select/contenteditable
+  (the composer uses Esc to interrupt) and never while a `.menu-pop` or an
+  `aria-modal` dialog is open. Width is `clamp(320px, --right-panel-w, 60vw)`
+  (default `--right-panel-w: 420px`); at ≤900px the panel becomes a fixed
+  full-screen sheet instead of squeezing the chat column.
 - **Shared React platform**: `src/main.tsx` sets
   `globalThis.__PI_WEB_PLATFORM__ = { React, ReactDOM, ReactDOMClient,
   jsxRuntime }` from namespace imports of `react`, `react-dom`,
@@ -451,7 +479,8 @@ web/
       session.ts           pure agentId/pid -> session resolution
     components/
       Login.tsx            password card
-      Sidebar.tsx          brand, new session, filter, grouped session list, PluginSlot, plugin errors
+      Sidebar.tsx          sidebar.actions slot (button row) + sidebar.left slot (workspace), plugin errors
+      RightPanel.tsx       right-hand dock panel shell (header + close) for the sidebar.right slot
       LayoutResizer.tsx    draggable column divider (`role="separator"`): pointer + keyboard, reset on double-click
       Header.tsx           state indicator, title/source badges, Stop daemon
       ChatView.tsx         conversation scroll area, auto-follow, empty/loading/offline states
@@ -496,7 +525,8 @@ TUI-config mapping / override persistence, the per-session draft store
 (isolation, reload rehydration, capacity + length caps, storage failures),
 the layout width bounds / `pi-web.layout` round-trip / drag + keyboard math and
 the plugin slot registry
-(register/order/dispose/undeclared slot/duplicate id/stable snapshots).
+(declared slots/register/order/dispose/undeclared slot/duplicate id/stable
+snapshots/title/`selectContributions` for the `only` filter).
 
 ## Known limitations / notes
 
@@ -518,8 +548,12 @@ the plugin slot registry
   `composer.status` slot from its own published snapshot (see
   `../../pi-statusline/pi-web/README.md`), falling back to the composer hint.
 - **Theme**: dark only (`color-scheme: dark`), system fonts, CSS variables.
-- **Plugins**: only `sidebar.left` and `composer.status` are rendered in v1
-  (the other slot names are reserved). Plugin loading happens once per login; enabling,
+- **Plugins**: `sidebar.actions`, `sidebar.left`, `sidebar.right` and
+  `composer.status` are rendered in v1 (the other slot names are reserved:
+  `statusbar`, `composer.actions`, `main`, `message.renderer`, `tool.renderer`,
+  `settings.section`). The right-hand dock panel has a fixed default width
+  (`--right-panel-w: 420px`, `clamp(320px, var(--right-panel-w), 60vw)`, full
+  screen at ≤900px); it is not user-draggable. Plugin loading happens once per login; enabling,
   disabling or changing plugin code needs a daemon restart and browser
   refresh. Activation failures are logged and shown as a small sidebar note
   (tooltip has the message); a slot component that throws is caught by its

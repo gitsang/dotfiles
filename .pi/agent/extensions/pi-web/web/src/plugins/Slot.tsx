@@ -1,17 +1,26 @@
 /**
- * `<PluginSlot name="..." host={...} />` renders the contributions registered
- * into a host-declared slot, sorted by `order` then `id`, each wrapped in its
- * own React error boundary so one broken plugin component cannot break the page.
+ * `<PluginSlot name="..." host={...} only?={...} />` renders the contributions
+ * registered into a host-declared slot, sorted by `order` then `id`, each
+ * wrapped in its own React error boundary so one broken plugin component cannot
+ * break the page. `only` narrows the slot to one contribution id (the
+ * right-hand dock panel renders a single panel at a time).
  */
 import { Component, useSyncExternalStore } from "react";
 import type { ComponentType, ErrorInfo, ReactNode } from "react";
-import { getSnapshot, subscribe } from "./registry.ts";
+import { getSnapshot, selectContributions, subscribe } from "./registry.ts";
+import type { SlotContribution } from "./registry.ts";
 import { getSlotPluginApi } from "./runtime.tsx";
 import type { HostSlotProps, PluginClientApi, PluginSlotProps } from "./types.ts";
 
 export interface PluginSlotPropsHost {
   name: string;
   host: HostSlotProps;
+  /**
+   * Render only the contribution whose id matches (used by the right-hand dock
+   * panel, which shows one panel at a time). Omitted = render every
+   * contribution in the slot.
+   */
+  only?: string;
 }
 
 /** True once any plugin has registered a contribution into `slot`. */
@@ -22,6 +31,17 @@ export function useSlotHasContributions(name: string): boolean {
     () => getSnapshot(name),
   );
   return contributions.length > 0;
+}
+
+/**
+ * The contribution `only` (or the first contribution when `only` is omitted)
+ * currently registered in `slot`, or `undefined`. Uses the same subscriptions
+ * as `<PluginSlot>` so the host can render panel chrome only for a live
+ * contribution.
+ */
+export function useSlotContribution(name: string, only?: string): SlotContribution | undefined {
+  const read = () => selectContributions(getSnapshot(name), only)[0];
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 function fallbackPlugin(host: HostSlotProps): PluginClientApi {
@@ -89,17 +109,18 @@ class SlotErrorBoundary extends Component<SlotErrorBoundaryProps, SlotErrorBound
   }
 }
 
-export function PluginSlot({ name, host }: PluginSlotPropsHost) {
+export function PluginSlot({ name, host, only }: PluginSlotPropsHost) {
   const contributions = useSyncExternalStore(
     subscribe,
     () => getSnapshot(name),
     () => getSnapshot(name),
   );
-  if (contributions.length === 0) return null;
+  const visible = selectContributions(contributions, only);
+  if (visible.length === 0) return null;
 
   return (
     <div className="plugin-slot" data-slot={name}>
-      {contributions.map((contribution) => {
+      {visible.map((contribution) => {
         const plugin = getSlotPluginApi(name, contribution.id) ?? fallbackPlugin(host);
         const Contribution = contribution.component as ComponentType<PluginSlotProps<HostSlotProps>>;
         const props: PluginSlotProps<HostSlotProps> = { plugin, host };

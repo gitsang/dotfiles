@@ -7,6 +7,7 @@ import {
 	MAX_MANIFEST_BYTES,
 	PluginManager,
 	isPluginApiCompatible,
+	isWebAssetPath,
 	resolvePluginRoots,
 	validatePluginManifest,
 	type PluginStreamClient,
@@ -469,5 +470,103 @@ test("web entries: inside plugin dir only, deny manifest/server/symlink escape",
 	} finally {
 		await manager.stop();
 		removeDir(root);
+	}
+});
+
+test("multi-plugin extension: pi-web/ plus pi-web/<sub>/ sub-plugins, ids and static routes", async () => {
+	const root = makeTempDir("pi-web-plugins-");
+	const agentDir = join(root, "agent");
+	const manager = new PluginManager({ log: NOOP_LOGGER, agentDir, dataDir: join(root, "data") });
+	try {
+		// One extension shipping two web plugins: the main `pi-web` dir and a
+		// `kanban` subdirectory with its own manifest.
+		const mainDir = join(agentDir, "extensions", "pi-panel", "pi-web");
+		writePlugin(mainDir, baseManifest({ name: "pi-panel.sidebar", title: "Agents", piWeb: { api: "^1", server: "server.ts", web: "web.js" } }), {
+			"server.ts": "export function activate() {}\n",
+			"server.test.ts": "export const testOnly = 1;\n",
+			"web.js": "export async function activate() {}\n",
+		});
+		writePlugin(
+			join(mainDir, "kanban"),
+			baseManifest({ name: "pi-panel.kanban", title: "Kanban", piWeb: { api: "^1", server: "server.ts", web: "web.js" } }),
+			{
+				"server.ts": "export function activate() {}\n",
+				"server.test.ts": "export const testOnly = 1;\n",
+				"web.js": "export async function activate() {}\n",
+				"assets/board.json": '{"columns":[]}\n',
+			},
+		);
+		// A subdirectory without its own manifest is not a plugin.
+		mkdirSync(join(mainDir, "not-a-plugin"), { recursive: true });
+		writeFileSync(join(mainDir, "not-a-plugin", "web.js"), "export function activate() {}\n");
+
+		// An extension whose main `pi-web` dir has no manifest still exposes its
+		// sub-plugins.
+		const subOnly = join(agentDir, "extensions", "pi-tools", "pi-web");
+		writePlugin(join(subOnly, "clock"), baseManifest({ name: "pi-tools.clock", title: "Clock", piWeb: { api: "^1", web: "web.js" } }), {
+			"web.js": "export async function activate() {}\n",
+		});
+
+		await manager.start();
+
+		const names = manager.list().map((entry) => entry.name);
+		// Base `pi-web` plugin first, then its sub-plugins (sorted).
+		assert.deepEqual(names, ["pi-panel.sidebar", "pi-panel.kanban", "pi-tools.clock"]);
+		for (const name of names) {
+			const entry = manager.get(name);
+			assert.equal(entry?.loaded, true, name);
+			assert.equal(entry?.error, null, name);
+		}
+		// Web entry URLs keep the `<plugin id>/web/<file>` shape for both.
+		assert.equal(manager.get("pi-panel.sidebar")?.web, "/api/plugins/pi-panel.sidebar/web/web.js");
+		assert.equal(manager.get("pi-panel.kanban")?.web, "/api/plugins/pi-panel.kanban/web/web.js");
+		assert.equal(manager.get("pi-tools.clock")?.web, "/api/plugins/pi-tools.clock/web/web.js");
+
+		// Each plugin serves its own web assets (and nested assets of its own dir).
+		const sidebarWeb = await manager.getWebEntry("pi-panel.sidebar", "web.js");
+		assert.equal(sidebarWeb.ok, true);
+		if (sidebarWeb.ok) assert.ok(sidebarWeb.filePath.endsWith("/pi-web/web.js"));
+		const kanbanWeb = await manager.getWebEntry("pi-panel.kanban", "web.js");
+		assert.equal(kanbanWeb.ok, true);
+		if (kanbanWeb.ok) assert.ok(kanbanWeb.filePath.endsWith("/pi-web/kanban/web.js"));
+		assert.equal((await manager.getWebEntry("pi-panel.kanban", "assets/board.json")).ok, true);
+
+		// Server sources and test files are never served.
+		for (const [plugin, rel] of [
+			["pi-panel.sidebar", "server.ts"],
+			["pi-panel.sidebar", "server.test.ts"],
+			["pi-panel.kanban", "server.ts"],
+			["pi-panel.kanban", "server.test.ts"],
+		] as const) {
+			const result = await manager.getWebEntry(plugin, rel);
+			assert.equal(result.ok, false, `${plugin}/${rel}`);
+			if (!result.ok) assert.equal(result.status, 403, `${plugin}/${rel}`);
+		}
+
+		// The parent plugin cannot serve its sub-plugin's tree (manifests,
+		// server facet, or assets); those belong to `pi-panel.kanban` only.
+		for (const rel of ["kanban/web.js", "kanban/server.ts", "kanban/plugin.json", "kanban/assets/board.json"]) {
+			const result = await manager.getWebEntry("pi-panel.sidebar", rel);
+			assert.equal(result.ok, false, rel);
+			if (!result.ok) assert.equal(result.status, 403, rel);
+		}
+		// The sub-plugin cannot walk up into its parent either.
+		for (const rel of ["../web.js", "../server.ts", "../plugin.json"]) {
+			const result = await manager.getWebEntry("pi-panel.kanban", rel);
+			assert.equal(result.ok, false, rel);
+			if (!result.ok) assert.equal(result.status, 403, rel);
+		}
+	} finally {
+		await manager.stop();
+		removeDir(root);
+	}
+});
+
+test("isWebAssetPath denies source and test files but allows built assets", () => {
+	for (const allowed of ["web.js", "assets/board.json", "img/logo.svg", "web.mjs", "data.txt"]) {
+		assert.equal(isWebAssetPath(allowed), true, allowed);
+	}
+	for (const denied of ["server.ts", "web.tsx", "tree.ts", "server.test.ts", "sub/web.test.tsx", "a.spec.js", "a.test.mjs"]) {
+		assert.equal(isWebAssetPath(denied), false, denied);
 	}
 });

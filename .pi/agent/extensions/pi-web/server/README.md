@@ -155,7 +155,7 @@ Errors: `{ok:false, error:"code", message?}`. Status codes: 400/401/403/404/
 | `GET /api/plugins` | `{plugins:[{name,version,title,description?,icon?,enabled,loaded,error,hasServer,hasWeb,web?}]}`; `web` is the entry URL for loaded plugins with a web facet |
 | `POST /api/plugins/:name/rpc/:method` | JSON body params → `200 {ok:true,data}`; unknown plugin/method `404 not_found`; handler failure `500 {ok:false,error:"plugin_error",message}`; invalid JSON `400 invalid_json` |
 | `GET /api/plugins/:name/events/:stream?…` | SSE: named events from the plugin server facet + `ping` heartbeats; `404 not_found` before headers if the stream is not registered |
-| `GET\|HEAD /api/plugins/:name/web/*` | static file from the plugin directory (`Cache-Control: no-cache`); traversal, `plugin.json` and server facet files rejected (`403 forbidden`); unknown `404` |
+| `GET\|HEAD /api/plugins/:name/web/*` | static file from the plugin directory (`Cache-Control: no-cache`); traversal, `plugin.json`, server facet files, TypeScript sources (`*.ts`/`*.tsx`), test files (`*.test.*`/`*.spec.*`) and nested plugin directories (`<sub>/plugin.json` belongs to its own plugin id) rejected (`403 forbidden`); unknown `404` |
 | non-`/api` GET | static `web/dist` (SPA fallback to `index.html`, `no-cache` for HTML, `immutable` for `/assets/*`, friendly 503 page if the dist is missing) |
 
 Commands (same field names as `PROTOCOL.md`): `prompt`, `abort`, `set_model`,
@@ -349,9 +349,16 @@ Commands:
 `../PIWEB_PLUGIN_SPEC.md`.
 
 - Discovery at start: `<agentDir>/extensions/*/pi-web/plugin.json`,
+  plus every immediate subdirectory of that `pi-web` dir that has its own
+  `plugin.json` (`<ext>/*/pi-web/<sub>/plugin.json`, e.g.
+  `pi-panel/pi-web/kanban/plugin.json` → plugin `pi-panel.kanban`) so one
+  extension can ship several web plugins; the main `pi-web` plugin keeps its id
+  and routes (`pi-panel.sidebar` → `/api/plugins/pi-panel.sidebar/web/web.js`)
+  whether or not that directory has a manifest of its own. Then
   `<dataDir>/plugins/*/plugin.json`, and every colon-separated root in
-  `PI_WEB_PLUGINS_DIRS` (`<root>/*/plugin.json`), in that order. Duplicate
-  plugin names keep the first discovered manifest.
+  `PI_WEB_PLUGINS_DIRS` (`<root>/*/plugin.json`), in that order. A base
+  `pi-web` plugin is listed before its sub-plugins; duplicate plugin names keep
+  the first discovered manifest.
 - `plugin.json` validation: `name` (`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`,
   max 128, `pi.`/`piweb.` reserved), `version`, `title` (max 200), optional
   `description`/`icon`/`default` (`"on"`/`"off"`)/`requires`, required `piWeb`
@@ -373,8 +380,13 @@ Commands:
   or array), registration disposers and active stream clients in reverse order.
 - Web facet files are served only from inside the plugin directory (realpath
   checked); `plugin.json`, the server facet file, path traversal and symlink
-  escapes are rejected. RPC/SSE calls require auth and are namespaced under
-  `/api/plugins/<name>`.
+  escapes are rejected, and so are TypeScript/TSX sources, `*.test.*` /
+  `*.spec.*` files and nested plugin directories (`isWebAssetPath` +
+  `nestedPluginPrefix`; both are re-checked after `realpath`, so a symlink
+  cannot smuggle `server.ts` out as `notes.txt`). A sub-plugin's assets are
+  served only under its own id (`/api/plugins/pi-panel.kanban/web/web.js`), not
+  through the parent plugin. RPC/SSE calls require auth and are namespaced
+  under `/api/plugins/<name>`.
 - Reloading plugin code requires a daemon restart (and browser refresh for the
   web facet); live enable/disable is planned for a later iteration.
 
@@ -452,7 +464,8 @@ node --test
   endpoint, prewarm 202/200/404, auto-resume over SSE, idle stop, errors, static
   files, plugin list/web/RPC/SSE), plugin host unit tests (manifest validation,
   API compatibility, discovery order, duplicates, failure isolation, disposal
-  order, web path safety), CLI subprocess tests (`version`, foreground `start` +
+  order, multi-plugin extensions (`pi-web/<sub>/plugin.json`), web path safety
+  incl. source/test rejection), CLI subprocess tests (`version`, foreground `start` +
   `status` + `stop`, `-d` daemon mode, `set-password`, `doctor`, `open`,
   refusal to kill unrelated pids), lock/single-instance/graceful shutdown.
 

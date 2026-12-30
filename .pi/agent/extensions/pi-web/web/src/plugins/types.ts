@@ -39,7 +39,11 @@ export interface PluginClientApi {
 export interface PluginWebContext extends PluginClientApi {
   readonly slots: {
     /** Register a component into a declared slot; returns a disposer. */
-    register(slot: string, options: { id: string; order?: number }, component: ComponentType<any>): () => void;
+    register(
+      slot: string,
+      options: { id: string; order?: number; title?: string },
+      component: ComponentType<any>,
+    ): () => void;
   };
 }
 
@@ -62,8 +66,30 @@ export interface HostSlotProps {
   selectedSession: HostSelectedSession | null;
   openSession(agentId: string): void;
   toast(text: string, kind?: PluginToastKind): void;
+  /**
+   * Right-hand dock panel controls. A `sidebar.right` contribution is only
+   * rendered while its own id is the open panel; plugins in `sidebar.actions`
+   * (or anywhere else) use `host.panel.toggle(id)` to open/close it.
+   */
+  panel: HostPanelControls;
   /** Present when rendering the `composer.status` slot. */
   composer?: ComposerHostContext;
+}
+
+/**
+ * Host-owned right-hand dock panel state (`<aside class="right-panel">`). The
+ * host renders the panel chrome (title + close button); the plugin renders the
+ * content of its `sidebar.right` contribution.
+ */
+export interface HostPanelControls {
+  /** Contribution id of the open panel, or `null` when the dock is closed. */
+  readonly id: string | null;
+  /** Open the panel for contribution id `id`. */
+  open(id: string): void;
+  /** Close whichever panel is open. */
+  close(): void;
+  /** Open `id`, or close it when it is already the open panel. */
+  toggle(id: string): void;
 }
 
 /**

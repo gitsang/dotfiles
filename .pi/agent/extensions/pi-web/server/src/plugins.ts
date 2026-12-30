@@ -6,7 +6,10 @@
  * asset primitives to the HTTP server.
  *
  * Discovery roots (scanned at start):
- * 1. `<agentDir>/extensions/<name>/pi-web/plugin.json`
+ * 1. `<agentDir>/extensions/<name>/pi-web/plugin.json`, plus one plugin per
+ *    immediate subdirectory of that `pi-web` dir that has its own
+ *    `plugin.json` (`<ext>/<name>/pi-web/<sub>/plugin.json`, e.g.
+ *    `pi-panel/pi-web/kanban/`) so one extension can ship several web plugins
  * 2. `<dataDir>/plugins/<name>/plugin.json`
  * 3. each colon-separated root in `PI_WEB_PLUGINS_DIRS` (`<root>/<name>/plugin.json`)
  *
@@ -316,6 +319,52 @@ function describeDetail(detail: unknown): string | undefined {
 
 let managerSeq = 0;
 
+/**
+ * Immediate subdirectories of an extension's `pi-web` dir that carry their own
+ * `plugin.json`: each becomes a separate plugin, e.g.
+ * `pi-panel/pi-web/kanban/plugin.json` → plugin `pi-panel.kanban`. The `pi-web`
+ * directory itself is added separately, so a main plugin (`pi-panel.sidebar`)
+ * keeps its id and routes whether or not it has its own manifest.
+ */
+function subPluginDirs(base: string): string[] {
+	let names: string[];
+	try {
+		names = readdirSync(base).sort();
+	} catch {
+		return [];
+	}
+	return names.filter((name) => safeIsDir(join(base, name)) && safeIsFile(join(base, name, "plugin.json")));
+}
+
+/**
+ * Source and test files are never web assets: only built browser modules and
+ * data files are served from `/api/plugins/<name>/web/*`. Keeps `server.ts`,
+ * `tree.ts`, `*.test.ts` and friends out of reach even though they live next to
+ * `web.js` in the plugin directory.
+ */
+export function isWebAssetPath(relPath: string): boolean {
+	const lower = relPath.toLowerCase();
+	const file = lower.slice(lower.lastIndexOf("/") + 1);
+	if (file.length === 0) return false;
+	if (/\.(ts|tsx|mts|cts)$/.test(file)) return false;
+	// `x.test.ts` / `x.spec.js` / `x.test.mjs`
+	if (/\.(test|spec)\.[a-z0-9]+$/.test(file)) return false;
+	return true;
+}
+
+/**
+ * If `relPath` points into a nested plugin directory of `dir` (a subdirectory
+ * that has its own `plugin.json`), return that prefix, else `null`.
+ */
+function nestedPluginPrefix(dir: string, relPath: string): string | null {
+	const segments = relPath.split("/").filter((segment) => segment.length > 0);
+	for (let depth = 1; depth < segments.length; depth++) {
+		const prefix = segments.slice(0, depth).join("/");
+		if (safeIsFile(join(dir, ...segments.slice(0, depth), "plugin.json"))) return prefix;
+	}
+	return null;
+}
+
 export class PluginManager {
 	private readonly options: PluginManagerOptions;
 	private readonly log: LoggerLike;
@@ -366,7 +415,9 @@ export class PluginManager {
 			}
 			for (const name of names) {
 				if (root.kind === "extension") {
-					add(join(root.path, name, "pi-web"));
+					const base = join(root.path, name, "pi-web");
+					add(base);
+					for (const sub of subPluginDirs(base)) add(join(base, sub));
 				} else {
 					add(join(root.path, name));
 				}
@@ -800,7 +851,12 @@ export class PluginManager {
 		if (relPosix.toLowerCase() === "plugin.json" || relPosix.toLowerCase().endsWith("/plugin.json")) {
 			return { ok: false, status: 403, error: "forbidden" };
 		}
+		if (!isWebAssetPath(relPosix)) return { ok: false, status: 403, error: "forbidden" };
 		if (record.serverRel && relPosix === record.serverRel) return { ok: false, status: 403, error: "forbidden" };
+		// A nested plugin directory (`<plugin>/<sub>/plugin.json`, e.g. the kanban
+		// panel next to the main `pi-web` plugin) is served under its own plugin
+		// id only, never as an asset of the parent plugin.
+		if (nestedPluginPrefix(record.dir, relPosix) !== null) return { ok: false, status: 403, error: "forbidden" };
 		const candidate = resolve(record.dir, ...relPosix.split("/"));
 		if (candidate === record.manifestPath) return { ok: false, status: 403, error: "forbidden" };
 		if (record.serverPath && candidate === record.serverPath) return { ok: false, status: 403, error: "forbidden" };
@@ -815,6 +871,13 @@ export class PluginManager {
 			return { ok: false, status: 404, error: "not_found" };
 		}
 		if (!isInsideDir(realDir, realCandidate)) return { ok: false, status: 403, error: "forbidden" };
+		// The same rules applied to the resolved path, so a symlink named
+		// `notes.txt` cannot smuggle out `server.ts` or a nested plugin tree.
+		const realRel = relative(realDir, realCandidate).split(sep).join("/");
+		if (realRel.length > 0) {
+			if (!isWebAssetPath(realRel)) return { ok: false, status: 403, error: "forbidden" };
+			if (nestedPluginPrefix(realDir, realRel) !== null) return { ok: false, status: 403, error: "forbidden" };
+		}
 		const realManifest = await realpath(record.manifestPath).catch(() => null);
 		const realServer = record.serverPath ? await realpath(record.serverPath).catch(() => null) : null;
 		if (realCandidate === realManifest || (realServer !== null && realCandidate === realServer)) {

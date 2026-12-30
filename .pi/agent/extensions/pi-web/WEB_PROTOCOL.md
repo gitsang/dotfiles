@@ -456,8 +456,9 @@ plugins. Plugins are discovered from:
 Each plugin is a directory with a plain JSON `plugin.json` manifest and optional
 `server.ts|js` (trusted Node facet loaded by the daemon) and `web.tsx` → built
 `web.js` (browser ES module using the host's shared React via an import map).
-The full manifest schema, server/web `ctx` APIs, slots (`sidebar.left` in v1),
-shared React rules, lifecycle, versioning and trust model are specified in
+The full manifest schema, server/web `ctx` APIs, slots (`sidebar.actions`,
+`sidebar.left`, `sidebar.right`, `composer.status` in v1), shared React rules,
+lifecycle, versioning and trust model are specified in
 [`PIWEB_PLUGIN_SPEC.md`](PIWEB_PLUGIN_SPEC.md).
 
 Plugin HTTP API (all cookie/Bearer authenticated):
@@ -563,7 +564,9 @@ Testability: CLI must honour `PI_WEB_DATA_DIR`, `PI_WEB_SOCKET`, `PI_WEB_PORT` a
 ## Frontend (`~/.pi/agent/extensions/pi-web/web/`)
 
 React + TypeScript + Vite, no pi-web-ui library. Layout: login → app shell with
-left sidebar (sessions grouped by project + plugin slot `sidebar.left`) and main chat area.
+left sidebar (plugin slots `sidebar.actions` button row + `sidebar.left` workspace),
+main chat area, and an optional right-hand dock panel (plugin slot
+`sidebar.right`, opened by a plugin through `host.panel`).
 Plugin web facets are dynamically imported from `/api/plugins/:name/web/...` and register
 React components into host slots; bare `react` / `react/jsx-runtime` / `react-dom` /
 `react-dom/client` resolve through the document import map to the host's shared React

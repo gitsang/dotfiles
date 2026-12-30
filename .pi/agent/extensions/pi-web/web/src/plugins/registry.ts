@@ -9,7 +9,7 @@
  * that slot changes, as required by `useSyncExternalStore`.
  */
 
-export const DECLARED_SLOTS = ["sidebar.left", "composer.status"] as const;
+export const DECLARED_SLOTS = ["sidebar.actions", "sidebar.left", "sidebar.right", "composer.status"] as const;
 export type DeclaredSlot = (typeof DECLARED_SLOTS)[number];
 
 export const DEFAULT_SLOT_ORDER = 100;
@@ -20,12 +20,15 @@ export type SlotComponent = unknown;
 export interface SlotRegistrationOptions {
   id: string;
   order?: number;
+  /** Optional human title; the host shows it in chrome it owns (e.g. the right-hand panel header). */
+  title?: string;
 }
 
 export interface SlotContribution {
   readonly id: string;
   readonly order: number;
   readonly component: SlotComponent;
+  readonly title?: string;
 }
 
 export const EMPTY_SNAPSHOT: readonly SlotContribution[] = Object.freeze([]);
@@ -81,7 +84,9 @@ export function register(
   }
   const rawOrder = options ? options.order : undefined;
   const order = typeof rawOrder === "number" && Number.isFinite(rawOrder) ? rawOrder : DEFAULT_SLOT_ORDER;
-  const entry: SlotContribution = { id, order, component };
+  const rawTitle = options ? options.title : undefined;
+  const title = typeof rawTitle === "string" && rawTitle.trim().length > 0 ? rawTitle.trim() : undefined;
+  const entry: SlotContribution = title === undefined ? { id, order, component } : { id, order, component, title };
   if (!slotMap) {
     slotMap = new Map();
     slots.set(slot, slotMap);
@@ -121,6 +126,19 @@ export function getSnapshot(slot: string): readonly SlotContribution[] {
   const snapshot = Object.freeze([...slotMap.values()].sort(compareContributions));
   snapshotCache.set(slot, snapshot);
   return snapshot;
+}
+
+/**
+ * Contributions `<PluginSlot>` renders for a slot: every one of them, or only
+ * the contribution whose id matches `only` (the right-hand panel renders one
+ * panel at a time). Pure so it can be unit tested without React.
+ */
+export function selectContributions(
+  snapshot: readonly SlotContribution[],
+  only?: string,
+): readonly SlotContribution[] {
+  if (only === undefined) return snapshot;
+  return snapshot.filter((entry) => entry.id === only);
 }
 
 /** Clear all contributions and caches (tests). Subscribers are notified. */

@@ -1078,6 +1078,84 @@ test("plugins HTTP API: list shape, auth, web assets, path safety, RPC statuses"
 	}
 });
 
+test("plugins HTTP: one extension shipping two web plugins (pi-web + pi-web/<sub>)", async () => {
+	const fix = await startFix({
+		prepare: (env) => {
+			const base = join(env.agentDir, "extensions", "pi-panel", "pi-web");
+			writePluginDir(base, {
+				"plugin.json": JSON.stringify({
+					name: "pi-panel.sidebar",
+					version: "0.2.0",
+					title: "Agents",
+					piWeb: { api: "^1", server: "server.ts", web: "web.js" },
+				}),
+				"server.ts": `export function activate(ctx) { ctx.rpc.register("ping", () => "sidebar"); }\n`,
+				"server.test.ts": `export const secret = "sidebar-test-source";\n`,
+				"tree.ts": `export const tree = 1;\n`,
+				"web.js": GOOD_WEB_JS,
+			});
+			writePluginDir(join(base, "kanban"), {
+				"plugin.json": JSON.stringify({
+					name: "pi-panel.kanban",
+					version: "0.1.0",
+					title: "Kanban",
+					piWeb: { api: "^1", server: "server.ts", web: "web.js" },
+				}),
+				"server.ts": `export function activate(ctx) { ctx.rpc.register("ping", () => "kanban"); }\n`,
+				"web.js": GOOD_WEB_JS,
+				"assets/board.json": `{"columns":[]}\n`,
+			});
+		},
+	});
+	try {
+		const list = await fix.api("/api/plugins");
+		assert.equal(list.status, 200);
+		const byName = new Map<string, any>((list.json.plugins as any[]).map((p) => [p.name, p]));
+		assert.deepEqual([...byName.keys()], ["pi-panel.sidebar", "pi-panel.kanban"]);
+		assert.equal(byName.get("pi-panel.sidebar")?.web, "/api/plugins/pi-panel.sidebar/web/web.js");
+		assert.equal(byName.get("pi-panel.kanban")?.web, "/api/plugins/pi-panel.kanban/web/web.js");
+		assert.equal(byName.get("pi-panel.kanban")?.loaded, true);
+
+		// RPC is namespaced per plugin id, so both server facets are reachable.
+		const sidebarPing = await fix.api("/api/plugins/pi-panel.sidebar/rpc/ping", { method: "POST", body: {} });
+		assert.equal(sidebarPing.status, 200);
+		assert.deepEqual(sidebarPing.json, { ok: true, data: "sidebar" });
+		const kanbanPing = await fix.api("/api/plugins/pi-panel.kanban/rpc/ping", { method: "POST", body: {} });
+		assert.equal(kanbanPing.status, 200);
+		assert.deepEqual(kanbanPing.json, { ok: true, data: "kanban" });
+
+		// Both web entries are served from their own directories.
+		for (const path of ["/api/plugins/pi-panel.sidebar/web/web.js", "/api/plugins/pi-panel.kanban/web/web.js"]) {
+			const res = await rawRequest(`${fix.url}${path}`, { headers: { Cookie: fix.cookie } });
+			assert.equal(res.status, 200, path);
+			assert.equal(res.body, GOOD_WEB_JS, path);
+		}
+		const board = await fix.api("/api/plugins/pi-panel.kanban/web/assets/board.json");
+		assert.equal(board.status, 200);
+		assert.deepEqual(board.json, { columns: [] });
+
+		// Sources/tests and the sub-plugin's tree are never served: the parent
+		// plugin cannot reach `kanban/*`, and no plugin exposes `.ts` sources.
+		for (const path of [
+			"/api/plugins/pi-panel.sidebar/web/kanban/web.js",
+			"/api/plugins/pi-panel.sidebar/web/kanban/server.ts",
+			"/api/plugins/pi-panel.sidebar/web/kanban/plugin.json",
+			"/api/plugins/pi-panel.sidebar/web/server.ts",
+			"/api/plugins/pi-panel.sidebar/web/server.test.ts",
+			"/api/plugins/pi-panel.sidebar/web/tree.ts",
+			"/api/plugins/pi-panel.kanban/web/server.ts",
+			"/api/plugins/pi-panel.kanban/web/..%2fweb.js",
+		] as const) {
+			const res = await rawRequest(`${fix.url}${path}`, { headers: { Cookie: fix.cookie } });
+			assert.equal(res.status, 403, path);
+			assert.deepEqual(res.json, { ok: false, error: "forbidden" });
+			assert.ok(!res.body.includes("secret") && !res.body.includes("export const tree"), path);
+		}
+	} finally {
+		await fix.cleanup();
+	}
+});
+
 test("plugins HTTP: SSE named events + ping, cleanup on close, handler errors isolated, stop disposes", async () => {
 	const fix = await startFix({ prepare: writeTestPlugins });
 	try {

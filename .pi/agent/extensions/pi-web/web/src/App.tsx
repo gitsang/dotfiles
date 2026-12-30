@@ -53,6 +53,7 @@ import {
 } from "./keymap.ts";
 import { Login } from "./components/Login.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
+import { RightPanel } from "./components/RightPanel.tsx";
 import { LayoutResizer } from "./components/LayoutResizer.tsx";
 import { Header } from "./components/Header.tsx";
 import { ChatView } from "./components/ChatView.tsx";
@@ -62,7 +63,7 @@ import { Toasts } from "./components/Toasts.tsx";
 import type { Toast, ToastKind } from "./components/Toasts.tsx";
 import { loadPlugins, setHostActions, unloadPlugins } from "./plugins/runtime.tsx";
 import { resolveAgentSession, sessionNotFoundMessage } from "./plugins/session.ts";
-import type { HostSlotProps } from "./plugins/types.ts";
+import type { HostPanelControls, HostSlotProps } from "./plugins/types.ts";
 
 type AuthPhase = "loading" | "login" | "ready";
 
@@ -93,6 +94,8 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(readStoredSelection);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
+  /** Contribution id of the open right-hand dock panel (`sidebar.right` slot). */
+  const [rightPanelId, setRightPanelId] = useState<string | null>(null);
 
   // --- live conversation --------------------------------------------------
   const [conv, setConv] = useState<ConversationState | null>(null);
@@ -383,13 +386,49 @@ export default function App() {
     setHostActions({ openSession: openSessionForAgent, toast: pushToast });
   }, [openSessionForAgent, pushToast]);
 
+  // --- right-hand dock panel (`sidebar.right` slot) ------------------------
+  const panelControls = useMemo<HostPanelControls>(
+    () => ({
+      id: rightPanelId,
+      open: (id: string) => setRightPanelId(id),
+      close: () => setRightPanelId(null),
+      toggle: (id: string) => setRightPanelId((current) => (current === id ? null : id)),
+    }),
+    [rightPanelId],
+  );
+  // Escape closes the dock, but only when nothing else owns the key: never from
+  // a text field (the composer uses Esc to interrupt), never while a dropdown
+  // or a modal is open. Modals/dropdowns close on the same key press.
+  useEffect(() => {
+    if (rightPanelId === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+      if (document.querySelector('.menu-pop, [aria-modal="true"]')) return;
+      setRightPanelId(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [rightPanelId]);
+
   const composerSlotHost = useMemo<HostSlotProps>(
     () => ({
       selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
       openSession: openSessionForAgent,
       toast: pushToast,
+      panel: panelControls,
     }),
-    [selectedSummary, openSessionForAgent, pushToast],
+    [selectedSummary, openSessionForAgent, pushToast, panelControls],
+  );
+  const rightPanelSlotHost = useMemo<HostSlotProps>(
+    () => ({
+      selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
+      openSession: openSessionForAgent,
+      toast: pushToast,
+      panel: panelControls,
+    }),
+    [selectedSummary, openSessionForAgent, pushToast, panelControls],
   );
 
   useEffect(() => {
@@ -874,6 +913,7 @@ export default function App() {
         onSelect={selectSession}
         onToast={pushToast}
         onRefreshSessions={refreshSessions}
+        panel={panelControls}
       />
       <LayoutResizer
         kind="sidebar"
@@ -946,6 +986,8 @@ export default function App() {
           />
         </div>
       </main>
+
+      <RightPanel panelId={rightPanelId} host={rightPanelSlotHost} onClose={() => setRightPanelId(null)} />
 
       {newSessionOpen && (
         <NewSessionDialog onCancel={() => setNewSessionOpen(false)} onCreate={handleCreateSession} />

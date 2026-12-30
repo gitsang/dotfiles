@@ -312,7 +312,11 @@ function createPluginRuntime(info: PluginInfo): PluginRuntime {
   const ctx: PluginWebContext = {
     ...api,
     slots: {
-      register(slot: string, options: { id: string; order?: number }, component: SlotComponent): () => void {
+      register(
+        slot: string,
+        options: { id: string; order?: number; title?: string },
+        component: SlotComponent,
+      ): () => void {
         if (!current.alive) return () => {};
         const id = options && typeof options.id === "string" ? options.id.trim() : "";
         if (!id || !isDeclaredSlot(slot) || getSnapshot(slot).some((entry) => entry.id === id)) {

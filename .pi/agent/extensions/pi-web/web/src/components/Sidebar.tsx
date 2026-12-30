@@ -4,7 +4,7 @@ import type { ToastKind } from "./Toasts.tsx";
 import { PluginSlot } from "../plugins/Slot.tsx";
 import { usePluginErrors } from "../plugins/runtime.tsx";
 import { resolveAgentSession, sessionNotFoundMessage } from "../plugins/session.ts";
-import type { HostSlotProps } from "../plugins/types.ts";
+import type { HostPanelControls, HostSlotProps } from "../plugins/types.ts";
 
 export interface SidebarProps {
   sessions: SessionSummary[];
@@ -17,14 +17,17 @@ export interface SidebarProps {
    * Without it, a miss is reported straight away.
    */
   onRefreshSessions?: () => Promise<SessionSummary[] | null>;
+  /** Right-hand dock panel controls, passed through to slot contributions. */
+  panel: HostPanelControls;
 }
 
 /**
  * The sidebar column is the plugin surface: `<aside class="sidebar">` only
  * carries the width/mobile drawer, and everything visible inside it comes from
- * the `sidebar.left` slot.
+ * the `sidebar.actions` (compact button row on top) and `sidebar.left`
+ * (workspace) slots.
  */
-export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions }: SidebarProps) {
+export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions, panel }: SidebarProps) {
   const selectedSummary = useMemo(
     () => sessions.find((session) => session.id === selectedId) ?? null,
     [sessions, selectedId],
@@ -47,13 +50,15 @@ export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSess
       selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
       openSession,
       toast: onToast,
+      panel,
     }),
-    [selectedSummary, openSession, onToast],
+    [selectedSummary, openSession, onToast, panel],
   );
   const pluginErrors = usePluginErrors();
 
   return (
     <aside className="sidebar">
+      <PluginSlot name="sidebar.actions" host={slotHost} />
       <PluginSlot name="sidebar.left" host={slotHost} />
 
       {pluginErrors.length > 0 && (

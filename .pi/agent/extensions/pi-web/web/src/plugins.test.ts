@@ -9,6 +9,7 @@ import {
   isDeclaredSlot,
   register,
   reset,
+  selectContributions,
   subscribe,
 } from "./plugins/registry.ts";
 import { resolveAgentSession, sessionNotFoundMessage } from "./plugins/session.ts";
@@ -56,11 +57,46 @@ beforeEach(() => {
   reset();
 });
 
-test("declared slots v1 contains sidebar.left and composer.status", () => {
-  assert.deepEqual([...DECLARED_SLOTS], ["sidebar.left", "composer.status"]);
-  assert.equal(isDeclaredSlot("sidebar.left"), true);
-  assert.equal(isDeclaredSlot("composer.status"), true);
-  assert.equal(isDeclaredSlot("sidebar.right"), false);
+test("declared slots: sidebar.actions, sidebar.left, sidebar.right, composer.status", () => {
+  assert.deepEqual([...DECLARED_SLOTS], ["sidebar.actions", "sidebar.left", "sidebar.right", "composer.status"]);
+  for (const slot of ["sidebar.actions", "sidebar.left", "sidebar.right", "composer.status"]) {
+    assert.equal(isDeclaredSlot(slot), true, slot);
+  }
+  assert.equal(isDeclaredSlot("unknown.slot"), false);
+  assert.equal(isDeclaredSlot("statusbar"), false);
+});
+
+test("contributions can register into the new sidebar.actions and sidebar.right slots", () => {
+  register("sidebar.actions", { id: "a", order: 10 }, A);
+  register("sidebar.right", { id: "panel", order: 10, title: "  Kanban  " }, B);
+  assert.deepEqual(
+    getSnapshot("sidebar.actions").map((entry) => entry.id),
+    ["a"],
+  );
+  const panel = getSnapshot("sidebar.right");
+  assert.equal(panel.length, 1);
+  assert.equal(panel[0].id, "panel");
+  // `title` is trimmed and only kept when non-empty; it is the dock header text.
+  assert.equal(panel[0].title, "Kanban");
+  register("sidebar.right", { id: "untitled", title: "   " }, C);
+  assert.equal(getSnapshot("sidebar.right").find((entry) => entry.id === "untitled")?.title, undefined);
+});
+
+test("selectContributions: no `only` keeps every contribution, `only` picks one id", () => {
+  const disposeA = register("sidebar.right", { id: "board", order: 10 }, A);
+  register("sidebar.right", { id: "other", order: 20 }, B);
+  const snapshot = getSnapshot("sidebar.right");
+  // Unfiltered (composer.status, sidebar.left, ...) is reference-identical.
+  assert.equal(selectContributions(snapshot), snapshot);
+  assert.deepEqual(
+    selectContributions(snapshot, "other").map((entry) => entry.id),
+    ["other"],
+  );
+  assert.equal(selectContributions(snapshot, "board")[0].component, A);
+  // An id that is not registered renders nothing (the dock panel stays closed).
+  assert.deepEqual(selectContributions(snapshot, "missing"), []);
+  disposeA();
+  assert.deepEqual(selectContributions(getSnapshot("sidebar.right"), "board"), []);
 });
 
 test("register adds a contribution with default order and stable snapshot", () => {
@@ -95,11 +131,11 @@ test("dispose removes only its contribution and is idempotent", () => {
 });
 
 test("undeclared slot registrations are ignored with a warning", () => {
-  const { result: dispose, warnings } = withWarnings(() => register("sidebar.right", { id: "x" }, A));
+  const { result: dispose, warnings } = withWarnings(() => register("unknown.slot", { id: "x" }, A));
   assert.equal(typeof dispose, "function");
-  assert.equal(getSnapshot("sidebar.right"), EMPTY_SNAPSHOT);
+  assert.equal(getSnapshot("unknown.slot"), EMPTY_SNAPSHOT);
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /undeclared slot "sidebar\.right"/);
+  assert.match(warnings[0], /undeclared slot "unknown\.slot"/);
   // No-op disposer must not throw.
   dispose();
 });
