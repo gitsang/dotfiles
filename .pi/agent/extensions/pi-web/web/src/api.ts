@@ -15,6 +15,7 @@ import type {
   ModelRef,
   PromptImage,
   SessionEntriesPage,
+  SessionEntryFull,
   SessionSnapshot,
   SessionSummary,
   ThinkingLevel,
@@ -57,6 +58,8 @@ const ERROR_HINTS: Record<string, string> = {
   compact_failed: "Compaction failed",
   session_mismatch: "Session changed on the pi side — refresh",
   cursor_stale: "Conversation history changed on the server — retry to refresh",
+  entry_not_found: "That output is no longer on the server's active branch",
+  entry_too_large: "That output is too large to load in one piece",
 };
 
 export function describeError(error: unknown, prefix?: string): string {
@@ -78,10 +81,12 @@ interface RequestOptions {
   body?: unknown;
   /** Set false for /api/auth* endpoints (401 = wrong password, not session expiry). */
   auth?: boolean;
+  /** Optional abort signal for on-demand requests the user may cancel. */
+  signal?: AbortSignal;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, auth = true } = options;
+  const { method = "GET", body, auth = true, signal } = options;
   let response: Response;
   try {
     response = await fetch(path, {
@@ -89,6 +94,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       credentials: "same-origin",
       headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(signal ? { signal } : {}),
     });
   } catch (error) {
     throw new ApiError(0, "network_error", error instanceof Error ? error.message : "Network error");
@@ -181,6 +187,17 @@ export function getSessionEntries(
   return request<SessionEntriesPage>(path);
 }
 
+/**
+ * `GET /api/sessions/:id/entries/:entryRef/full` -> one FULL, untruncated entry
+ * (`entryRef` comes from a truncation marker). 404 `entry_not_found` when the
+ * ref no longer resolves, 413 `entry_too_large` when the entry exceeds the
+ * server's single-entry cap.
+ */
+export function getEntryFull(sessionId: string, entryRef: string, signal?: AbortSignal): Promise<SessionEntryFull> {
+  const path = `/api/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryRef)}/full`;
+  return request<SessionEntryFull>(path, { signal });
+}
+
 export async function createSession(cwd?: string): Promise<{ id: string }> {
   const payload = await request<{ id?: unknown }>("/api/sessions/new", {
     method: "POST",
@@ -238,6 +255,24 @@ export function promptSession(
   if (options.images && options.images.length > 0) body.images = options.images;
   if (options.expandPromptTemplates !== undefined) body.expandPromptTemplates = options.expandPromptTemplates;
   return sendCommand(sessionId, body);
+}
+
+/** `data.disposition` of an accepted `prompt` (WEB_PROTOCOL.md). */
+export type PromptDisposition = "dispatched_unconfirmed" | "pending";
+
+/**
+ * `disposition` of an accepted `prompt`: `"dispatched_unconfirmed"` (pi acked) or
+ * `"pending"` (the daemon's wait timed out while pi was in prompt preflight or
+ * the session was still starting — the message is queued and will be delivered,
+ * so the UI must neither report a failure nor offer a retry). `null` when the
+ * server sent no disposition.
+ */
+export function promptDisposition(response: CommandResponse | null | undefined): PromptDisposition | null {
+  const data = response?.data;
+  if (!isRecord(data) || typeof data.disposition !== "string") return null;
+  if (data.disposition === "pending") return "pending";
+  if (data.disposition === "dispatched_unconfirmed") return "dispatched_unconfirmed";
+  return null;
 }
 
 export function abortSession(sessionId: string): Promise<CommandResponse> {
@@ -354,23 +389,60 @@ export interface SessionHandoff {
   reason?: string;
 }
 
+/** Payload of a named SSE `resume` frame (incremental reconnect, no snapshot). */
+export interface StreamResume {
+  sessionId?: string;
+  /** Current per-session seq (the replayed events end here). */
+  seq?: number;
+  /** The seq the daemon resumed from (`since`). */
+  from?: number;
+  /** Number of replayed `{seq, event}` frames that follow. */
+  count?: number;
+}
+
+export interface SessionStreamOptions {
+  /** Resume from this seq (`?since=`): missed events are replayed instead of a snapshot. */
+  since?: number | null;
+  /** Snapshot tail window (`?tail=`); daemon default (10) when omitted. */
+  tail?: number | null;
+}
+
 export interface SessionStreamHandlers {
   onSnapshot(snapshot: SessionSnapshot): void;
   onEvent(envelope: EventEnvelope): void;
   onSession(summary: SessionSummary): void;
   /** The pi process replaced this session (`/new`, `/resume`, `/fork`); follow the new one. */
   onHandoff?(handoff: SessionHandoff): void;
+  /** The daemon resumed the stream from our `since` instead of sending a snapshot. */
+  onResume?(resume: StreamResume): void;
   onOpen?(): void;
   onError?(): void;
 }
 
+function seqParam(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : null;
+}
+
 /**
- * Open `GET /api/sessions/:id/stream`. The daemon always sends a fresh
- * `snapshot` first (also after EventSource auto-reconnect), then `event`
- * envelopes, `session` summary updates and `ping` heartbeats.
+ * Open `GET /api/sessions/:id/stream`. The daemon sends a fresh `snapshot`
+ * first, unless we ask to resume from a `since` seq (or the browser's own
+ * EventSource reconnect sends `Last-Event-ID`) and its ring buffer still covers
+ * it: then it sends a `session` summary, a `resume` marker and the missed
+ * `{seq, event}` frames. `event` envelopes, `session` summaries and `ping`
+ * heartbeats follow either way.
  */
-export function openSessionStream(sessionId: string, handlers: SessionStreamHandlers): EventSource {
-  const source = new EventSource(`/api/sessions/${encodeURIComponent(sessionId)}/stream`);
+export function openSessionStream(
+  sessionId: string,
+  handlers: SessionStreamHandlers,
+  options: SessionStreamOptions = {},
+): EventSource {
+  const params = new URLSearchParams();
+  const since = seqParam(options.since);
+  if (since !== null) params.set("since", String(since));
+  const tail = seqParam(options.tail);
+  if (tail !== null && tail > 0) params.set("tail", String(tail));
+  const query = params.toString();
+  const source = new EventSource(`/api/sessions/${encodeURIComponent(sessionId)}/stream${query ? `?${query}` : ""}`);
   source.addEventListener("snapshot", (event) => {
     const data = parseJson((event as MessageEvent).data);
     if (isRecord(data)) handlers.onSnapshot(data as unknown as SessionSnapshot);
@@ -402,6 +474,10 @@ export function openSessionStream(sessionId: string, handlers: SessionStreamHand
   });
   source.addEventListener("ping", () => {
     // heartbeat only
+  });
+  source.addEventListener("resume", (event) => {
+    const data = parseJson((event as MessageEvent).data);
+    if (isRecord(data)) handlers.onResume?.(data as unknown as StreamResume);
   });
   source.onopen = () => handlers.onOpen?.();
   source.onerror = () => handlers.onError?.();

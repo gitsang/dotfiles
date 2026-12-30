@@ -3,7 +3,7 @@ import type { SessionSummary } from "../types.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { PluginSlot } from "../plugins/Slot.tsx";
 import { usePluginErrors } from "../plugins/runtime.tsx";
-import { findSessionByAgentId } from "../plugins/session.ts";
+import { resolveAgentSession, sessionNotFoundMessage } from "../plugins/session.ts";
 import type { HostSlotProps } from "../plugins/types.ts";
 
 export interface SidebarProps {
@@ -11,6 +11,12 @@ export interface SidebarProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   onToast: (text: string, kind?: ToastKind) => void;
+  /**
+   * Force-refresh the session list (`GET /api/sessions`) and return it; used to
+   * retry a `host.openSession(agentId)` that misses the cached `sessions`.
+   * Without it, a miss is reported straight away.
+   */
+  onRefreshSessions?: () => Promise<SessionSummary[] | null>;
 }
 
 /**
@@ -18,7 +24,7 @@ export interface SidebarProps {
  * carries the width/mobile drawer, and everything visible inside it comes from
  * the `sidebar.left` slot.
  */
-export function Sidebar({ sessions, selectedId, onSelect, onToast }: SidebarProps) {
+export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions }: SidebarProps) {
   const selectedSummary = useMemo(
     () => sessions.find((session) => session.id === selectedId) ?? null,
     [sessions, selectedId],
@@ -26,11 +32,15 @@ export function Sidebar({ sessions, selectedId, onSelect, onToast }: SidebarProp
 
   const openSession = useCallback(
     (agentId: string) => {
-      const target = findSessionByAgentId(sessions, agentId);
-      if (target) onSelect(target.id);
-      else onToast(`No session found for agent ${agentId}`, "info");
+      // A miss is usually a stale list (poll interval / hidden tab), so refresh
+      // once and retry before telling the user the session is not here.
+      void (async () => {
+        const target = await resolveAgentSession(sessions, agentId, onRefreshSessions);
+        if (target) onSelect(target.id);
+        else onToast(sessionNotFoundMessage(agentId), "error");
+      })();
     },
-    [sessions, onSelect, onToast],
+    [sessions, onSelect, onToast, onRefreshSessions],
   );
   const slotHost = useMemo<HostSlotProps>(
     () => ({

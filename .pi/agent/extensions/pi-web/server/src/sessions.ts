@@ -9,7 +9,7 @@
 import { stat } from "node:fs/promises";
 import { formatError, type LoggerLike } from "./log.ts";
 import { HistoryIndex, type SessionIndexEntry } from "./history.ts";
-import { buildEntriesPage, sliceTailWindow, summarizeUsage } from "./entries.ts";
+import { buildEntriesPage, findEntryByRef, jsonByteSize, normalizeSnapshotTail, sliceTailWindow, summarizeUsage } from "./entries.ts";
 import { RpcSession, type EntriesReason, type RpcExitInfo, type RpcSessionOptions } from "./rpc-session.ts";
 import type { ExtensionConnection, ExtensionEvent, ExtensionHello, ExtensionSnapshot } from "./extension-server.ts";
 import { homeDirectory } from "./paths.ts";
@@ -18,7 +18,11 @@ import {
 	COMPACT_COMMAND_TIMEOUT_MS,
 	DEFAULT_COMMAND_TIMEOUT_MS,
 	DEFAULT_IDLE_TIMEOUT_MS,
+	MAX_ENTRY_FULL_BYTES,
 	MODELS_COMMAND_TIMEOUT_MS,
+	PROMPT_COMMAND_TIMEOUT_MS,
+	STREAM_RESUME_MAX_BYTES,
+	STREAM_RESUME_MAX_EVENTS,
 	boundToolPartial,
 	countMessages,
 	extractMessageText,
@@ -37,7 +41,9 @@ import {
 	type CompactionInfo,
 	type ContextUsage,
 	type ModelRef,
+	type SequencedWireEvent,
 	type SessionEntriesPage,
+	type SessionEntryFull,
 	type SessionSnapshot,
 	type SessionSummary,
 	type StreamingDraft,
@@ -47,6 +53,8 @@ import {
 
 export type RegistryErrorCode =
 	| "not_found"
+	| "entry_not_found"
+	| "entry_too_large"
 	| "not_live"
 	| "already_live"
 	| "not_daemon_owned"
@@ -95,6 +103,7 @@ export interface CommandTimeouts {
 	defaultMs?: number;
 	compactMs?: number;
 	modelsMs?: number;
+	promptMs?: number;
 }
 
 export interface SessionRegistryOptions {
@@ -105,12 +114,42 @@ export interface SessionRegistryOptions {
 	piBin?: string;
 	defaultCwd?: string;
 	commandTimeouts?: CommandTimeouts;
-	/** Max wait for an auto-resume spawn before the command returns `timeout` (default 15s). */
+	/**
+	 * Max wait for an auto-resume spawn before the command gives up waiting and
+	 * reports `{ok:true, data:{disposition:"pending"}}` (default 15s). The spawn
+	 * keeps running in the background and the command is forwarded when it lands.
+	 */
 	resumeTimeoutMs?: number;
 	/** Idle auto-stop timeout for daemon-owned sessions (default env PI_WEB_IDLE_TIMEOUT_MS or 600000; 0 disables). */
 	idleTimeoutMs?: number;
 	/** Test hook: replace the RPC session implementation. */
 	createRpc?: (options: RpcSessionOptions) => DaemonSessionLike;
+}
+
+/** Options shared by the snapshot-producing HTTP entry points (`?tail=`). */
+export interface SnapshotOptions {
+	/** Raw `tail` query value; defaults to DEFAULT_SNAPSHOT_TAIL_ENTRIES, clamps to MAX_SNAPSHOT_TAIL_ENTRIES. */
+	tail?: string | number | null;
+}
+
+/**
+ * `GET /api/sessions/:id/stream` bootstrap: either a `resume` payload (ring
+ * buffer still covers `since`) or a full snapshot with the requested tail window.
+ */
+export type StreamBootstrap =
+	| {
+			mode: "resume";
+			session: SessionSummary;
+			/** Current per-session seq (the replayed events end here). */
+			seq: number;
+			events: SequencedWireEvent[];
+	  }
+	| { mode: "snapshot"; session: SessionSummary; snapshot: SessionSnapshot };
+
+/** One bounded per-session resume buffer (`{seq, event}` ring). */
+interface ResumeBuffer {
+	events: SequencedWireEvent[];
+	bytes: number;
 }
 
 interface SessionRecord {
@@ -178,6 +217,14 @@ export class SessionRegistry {
 	private readonly daemonByRpc = new Map<DaemonSessionLike, SessionRecord>();
 	private readonly subscribers = new Map<string, Set<StreamSubscriber>>();
 	private readonly seqById = new Map<string, number>();
+	/** Per-session ring of recent `{seq, event}` frames for `?since=` SSE resume. */
+	private readonly resumeBuffers = new Map<string, ResumeBuffer>();
+	/**
+	 * Seq of the last structural snapshot refresh per session: `since` values at or
+	 * below it cannot resume (see `noteStructureRefresh`). Kept for the lifetime of
+	 * the session id like `seqById`, so a session restart cannot re-open the gap.
+	 */
+	private readonly resumeBarriers = new Map<string, number>();
 	private readonly resumeInFlight = new Map<string, Promise<{ id: string }>>();
 	private readonly idleTimers = new Map<SessionRecord, ReturnType<typeof setTimeout>>();
 	private readonly idleStopping = new Set<SessionRecord>();
@@ -194,6 +241,7 @@ export class SessionRegistry {
 			defaultMs: options.commandTimeouts?.defaultMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
 			compactMs: options.commandTimeouts?.compactMs ?? COMPACT_COMMAND_TIMEOUT_MS,
 			modelsMs: options.commandTimeouts?.modelsMs ?? MODELS_COMMAND_TIMEOUT_MS,
+			promptMs: options.commandTimeouts?.promptMs ?? PROMPT_COMMAND_TIMEOUT_MS,
 		};
 		this.resumeTimeoutMs = options.resumeTimeoutMs ?? AUTO_RESUME_TIMEOUT_MS;
 		this.idleTimeoutMs = resolveIdleTimeoutMs(options);
@@ -323,7 +371,22 @@ export class SessionRegistry {
 	}
 
 	private emitSnapshotUpdate(id: string, snapshot: SessionSnapshot): void {
+		this.noteStructureRefresh(id);
 		this.broadcast(id, "snapshot", snapshot);
+	}
+
+	/**
+	 * Records that the authoritative branch was (re)established without advancing
+	 * `seq`: structural snapshots (extension hello/tree/compact/request, daemon
+	 * entries refresh, spawn, offline) all broadcast a fresh snapshot at the
+	 * current seq. A reconnecting client whose watermark is at or below that seq
+	 * cannot prove its cached structure is current (compaction shrinks the branch,
+	 * a tree switch rewrites it), so the resume ring is dropped and a barrier is
+	 * recorded: `resumeEvents()` then falls back to a full snapshot.
+	 */
+	private noteStructureRefresh(id: string): void {
+		this.resumeBuffers.delete(id);
+		this.resumeBarriers.set(id, this.currentSeq(id));
 	}
 
 	private closeSubscribers(id: string): void {
@@ -341,9 +404,57 @@ export class SessionRegistry {
 
 	private broadcastWireEvent(record: SessionRecord, event: WireEvent): void {
 		const seq = this.nextSeq(record.id);
+		this.bufferResumeEvent(record.id, { seq, event });
 		// Named SSE event `event` with data {seq, event}: matches the browser
 		// client's addEventListener("event") and the other named control events.
 		this.broadcast(record.id, "event", { seq, event }, seq);
+	}
+
+	/** Appends one emitted event to the session's bounded resume ring. */
+	private bufferResumeEvent(id: string, entry: SequencedWireEvent): void {
+		let buffer = this.resumeBuffers.get(id);
+		if (!buffer) {
+			buffer = { events: [], bytes: 0 };
+			this.resumeBuffers.set(id, buffer);
+		}
+		const size = jsonByteSize(entry.event);
+		buffer.events.push(entry);
+		buffer.bytes += size;
+		while (buffer.events.length > STREAM_RESUME_MAX_EVENTS || buffer.bytes > STREAM_RESUME_MAX_BYTES) {
+			if (buffer.events.length <= 1) break;
+			const dropped = buffer.events.shift();
+			if (dropped) buffer.bytes -= jsonByteSize(dropped.event);
+		}
+	}
+
+	private dropResumeBuffer(id: string): void {
+		this.resumeBuffers.delete(id);
+	}
+
+	/**
+	 * Events buffered after `since` when the session's resume ring still covers
+	 * it; null → the caller must send a full snapshot instead.
+	 */
+	resumeEvents(id: string, since: number): SequencedWireEvent[] | null {
+		if (!Number.isFinite(since) || since < 0) return null;
+		const from = Math.trunc(since);
+		const current = this.currentSeq(id);
+		if (from > current) return null;
+		// Only live/daemon sessions keep an authoritative event ring: a history
+		// session's snapshot is (re)read from disk, so it is always re-sent.
+		if (!this.live.has(id) && !this.daemon.has(id)) return null;
+		// A structural snapshot refresh at or after this watermark means the cached
+		// branch may be stale (compaction/branch switch) even though no event advanced
+		// `seq` → the client must take a fresh snapshot.
+		const barrier = this.resumeBarriers.get(id);
+		if (barrier !== undefined && from <= barrier) return null;
+		if (from === current) return [];
+		const buffer = this.resumeBuffers.get(id);
+		if (!buffer || buffer.events.length === 0) return null;
+		const head = buffer.events[0].seq;
+		const tail = buffer.events[buffer.events.length - 1].seq;
+		if (head > from + 1 || tail !== current) return null;
+		return buffer.events.filter((entry) => entry.seq > from).map((entry) => ({ seq: entry.seq, event: entry.event }));
 	}
 
 	// -----------------------------------------------------------------------
@@ -380,7 +491,7 @@ export class SessionRegistry {
 		return summary;
 	}
 
-	private recordSnapshot(record: SessionRecord): SessionSnapshot {
+	private recordSnapshot(record: SessionRecord, options: SnapshotOptions = {}): SessionSnapshot {
 		return {
 			id: record.id,
 			source: record.kind === "extension" ? "live" : "daemon",
@@ -395,7 +506,7 @@ export class SessionRegistry {
 			live: true,
 			owner: record.kind === "extension" ? "cli" : "daemon",
 			seq: this.currentSeq(record.id),
-			...snapshotEntryFields(record.entries),
+			...snapshotEntryFields(record.entries, options.tail),
 			streaming: record.streaming ? { ...record.streaming } : null,
 			models: [...record.models],
 		};
@@ -423,7 +534,7 @@ export class SessionRegistry {
 		};
 	}
 
-	private historySnapshot(entry: SessionIndexEntry, entries: unknown[]): SessionSnapshot {
+	private historySnapshot(entry: SessionIndexEntry, entries: unknown[], options: SnapshotOptions = {}): SessionSnapshot {
 		return {
 			id: entry.id,
 			source: "history",
@@ -438,7 +549,7 @@ export class SessionRegistry {
 			live: false,
 			owner: null,
 			seq: this.currentSeq(entry.id),
-			...snapshotEntryFields(entries),
+			...snapshotEntryFields(entries, options.tail),
 			streaming: null,
 			models: [],
 		};
@@ -619,6 +730,7 @@ export class SessionRegistry {
 		if (offline) this.emitSessionUpdate(previousId, offline);
 		this.broadcast(previousId, "handoff", { previousSessionId: previousId, sessionId: newId, reason });
 		this.closeSubscribers(previousId);
+		this.dropResumeBuffer(previousId);
 		if (!offline) this.refreshHistorySummaryAsync(previousId);
 	}
 
@@ -660,6 +772,7 @@ export class SessionRegistry {
 		this.log.info("extension session disconnected", id);
 		const offline = this.offlineSummarySync(id, record);
 		this.emitSessionUpdate(id, offline);
+		this.dropResumeBuffer(id);
 		this.refreshHistorySummaryAsync(id);
 	}
 
@@ -923,6 +1036,7 @@ export class SessionRegistry {
 		this.log.info("daemon session replaced", `${oldId} → ${newId}`);
 		this.emitSessionUpdate(oldId, oldOffline);
 		this.closeSubscribers(oldId);
+		this.dropResumeBuffer(oldId);
 		// A new session id is a new history candidate; the old one keeps its file.
 		if (!oldOffline) this.refreshHistorySummaryAsync(oldId);
 		this.emitSessionUpdate(newId, this.recordSummary(record));
@@ -947,6 +1061,7 @@ export class SessionRegistry {
 		// Tell attached subscribers about the offline snapshot before closing.
 		if (this.subscriberCount(id) > 0) this.emitSnapshotUpdate(id, this.offlineSnapshotSync(id, record));
 		this.closeSubscribers(id);
+		this.dropResumeBuffer(id);
 		this.refreshHistorySummaryAsync(id);
 	}
 
@@ -1075,8 +1190,10 @@ export class SessionRegistry {
 	/**
 	 * Waits (bounded by resumeTimeoutMs) for a history session to become
 	 * daemon-owned. Shared single-flight spawn; never throws for spawn failures.
+	 * `pending: true` means the spawn outlived the wait but is still running in
+	 * the background (the caller must not treat it as a failure).
 	 */
-	private async ensureDaemon(id: string): Promise<{ ok: true; id: string } | { ok: false; result: CommandResult }> {
+	private async ensureDaemon(id: string): Promise<{ ok: true; id: string; pending?: boolean } | { ok: false; result: CommandResult }> {
 		if (this.daemon.has(id)) return { ok: true, id };
 		if (this.live.has(id)) return { ok: true, id };
 		let timer: ReturnType<typeof setTimeout> | null = null;
@@ -1090,7 +1207,10 @@ export class SessionRegistry {
 			if (this.live.has(resumed.id)) return { ok: true, id: resumed.id };
 			return { ok: false, result: { ok: false, error: "spawn_failed" } };
 		} catch (error) {
-			if (error instanceof ResumeTimeoutError) return { ok: false, result: { ok: false, error: "timeout" } };
+			// The spawn itself is still running (`resumeOnce` is single-flight): report
+			// the session as accepted-but-pending instead of a failure the user would
+			// retry (which would deliver the message twice).
+			if (error instanceof ResumeTimeoutError) return { ok: true, id, pending: true };
 			if (error instanceof RegistryError) {
 				if (error.code === "not_found") throw error;
 				if (error.code === "already_live") {
@@ -1151,32 +1271,70 @@ export class SessionRegistry {
 		return [...result.values()].sort(compareSummaries);
 	}
 
-	async getSession(id: string): Promise<{ session: SessionSummary; snapshot: SessionSnapshot } | null> {
+	async getSession(id: string, options: SnapshotOptions = {}): Promise<{ session: SessionSummary; snapshot: SessionSnapshot } | null> {
 		const live = this.live.get(id);
-		if (live) return { session: this.recordSummary(live), snapshot: this.recordSnapshot(live) };
+		if (live) return { session: this.recordSummary(live), snapshot: this.recordSnapshot(live, options) };
 		const daemon = this.daemon.get(id);
 		if (daemon) {
 			this.syncDaemon(daemon);
-			return { session: this.recordSummary(daemon), snapshot: this.recordSnapshot(daemon) };
+			return { session: this.recordSummary(daemon), snapshot: this.recordSnapshot(daemon, options) };
 		}
 		const idx = await this.history.getById(id);
 		if (!idx) return null;
 		const entries = await this.readHistoryBranch(idx);
-		return { session: this.historySummary(idx), snapshot: this.historySnapshot(idx, entries) };
+		return { session: this.historySummary(idx), snapshot: this.historySnapshot(idx, entries, options) };
 	}
 
-	async getSnapshotForStream(id: string): Promise<SessionSnapshot | null> {
+	/** Summary only (no snapshot): used by the SSE resume path. `null` = unknown session. */
+	async getSummary(id: string): Promise<SessionSummary | null> {
 		const live = this.live.get(id);
-		if (live) return this.recordSnapshot(live);
+		if (live) return this.recordSummary(live);
 		const daemon = this.daemon.get(id);
 		if (daemon) {
 			this.syncDaemon(daemon);
-			return this.recordSnapshot(daemon);
+			return this.recordSummary(daemon);
+		}
+		const idx = await this.history.getById(id);
+		if (!idx) return null;
+		return this.historySummary(idx);
+	}
+
+	/**
+	 * `GET /api/sessions/:id/stream` bootstrap. With `since` (query or
+	 * `Last-Event-ID`) covering the session's resume ring → `resume` (no snapshot,
+	 * only the summary + the missed events). Otherwise → a fresh snapshot trimmed
+	 * to `tail`. `null` = unknown session.
+	 */
+	async streamBootstrap(
+		id: string,
+		options: SnapshotOptions & { since?: string | number | null } = {},
+	): Promise<StreamBootstrap | null> {
+		const since = parseSince(options.since);
+		if (since !== null) {
+			const events = this.resumeEvents(id, since);
+			if (events !== null) {
+				const session = await this.getSummary(id);
+				if (!session) return null;
+				return { mode: "resume", session, seq: this.currentSeq(id), events };
+			}
+		}
+		const detail = await this.getSession(id, options);
+		if (!detail) return null;
+		return { mode: "snapshot", session: detail.session, snapshot: detail.snapshot };
+	}
+
+	async getSnapshotForStream(id: string, options: SnapshotOptions = {}): Promise<SessionSnapshot | null> {
+		const live = this.live.get(id);
+		if (live) return this.recordSnapshot(live, options);
+		const daemon = this.daemon.get(id);
+		if (daemon) {
+			this.syncDaemon(daemon);
+			return this.recordSnapshot(daemon, options);
 		}
 		const idx = await this.history.getById(id);
 		if (!idx) return null;
 		const entries = await this.readHistoryBranch(idx);
-		return this.historySnapshot(idx, entries);
+		return this.historySnapshot(idx, entries, options);
 	}
 
 	private async readHistoryBranch(idx: SessionIndexEntry): Promise<unknown[]> {
@@ -1199,17 +1357,45 @@ export class SessionRegistry {
 		id: string,
 		options: { before?: string | null; limit?: string | number | null } = {},
 	): Promise<SessionEntriesPage | null> {
+		const entries = await this.branchEntries(id);
+		if (!entries) return null;
+		return this.buildEntriesPageFor(id, entries, options);
+	}
+
+	/**
+	 * `GET /api/sessions/:id/entries/:entryRef/full`: ONE full, untruncated entry
+	 * (方案 A follow-up to the truncation marker in snapshots/pages). Read-only
+	 * like `entriesPage`; no byte budget is applied because only this entry is
+	 * returned. Unknown session → null; unknown ref → RegistryError("entry_not_found");
+	 * serialized size above MAX_ENTRY_FULL_BYTES → RegistryError("entry_too_large").
+	 */
+	async entryFull(id: string, entryRef: string): Promise<SessionEntryFull | null> {
+		const entries = await this.branchEntries(id);
+		if (!entries) return null;
+		const found = findEntryByRef(entries, entryRef);
+		if (!found) throw new RegistryError("entry_not_found");
+		const entryBytes = jsonByteSize(found.entry);
+		if (entryBytes > MAX_ENTRY_FULL_BYTES) {
+			throw new RegistryError("entry_too_large", `entry is ${entryBytes} bytes (limit ${MAX_ENTRY_FULL_BYTES})`);
+		}
+		return { sessionId: id, entryRef, entry: found.entry, entryBytes };
+	}
+
+	/**
+	 * Active-branch entries of the session in its current source (live extension,
+	 * daemon-owned child, or history file). `null` = unknown session. Read-only.
+	 */
+	private async branchEntries(id: string): Promise<unknown[] | null> {
 		const live = this.live.get(id);
-		if (live) return this.buildEntriesPageFor(id, live.entries, options);
+		if (live) return live.entries;
 		const daemon = this.daemon.get(id);
 		if (daemon) {
 			this.syncDaemon(daemon);
-			return this.buildEntriesPageFor(id, daemon.entries, options);
+			return daemon.entries;
 		}
 		const idx = await this.history.getById(id);
 		if (!idx) return null;
-		const entries = await this.readHistoryBranch(idx);
-		return this.buildEntriesPageFor(id, entries, options);
+		return this.readHistoryBranch(idx);
 	}
 
 	private buildEntriesPageFor(
@@ -1291,6 +1477,12 @@ export class SessionRegistry {
 		if (AUTO_RESUME_COMMANDS.has(command)) {
 			const resumed = await this.ensureDaemon(id);
 			if (!resumed.ok) return resumed.result;
+			if (resumed.pending) {
+				// The resumed pi has not answered yet: forward the command as soon as it
+				// does (single-flight resume, one spawn) so the message is not lost.
+				void this.forwardAfterResume(id, command, fields);
+				return { ok: true, data: { disposition: "pending" } };
+			}
 			const target = this.daemon.get(resumed.id);
 			if (target && target.rpc) return this.daemonCommand(target, command, fields);
 			const extension = this.live.get(resumed.id);
@@ -1298,6 +1490,29 @@ export class SessionRegistry {
 			return { ok: false, error: "spawn_failed" };
 		}
 		throw new RegistryError("not_live");
+	}
+
+	/**
+	 * Forwards a command whose auto-resume outlived `resumeTimeoutMs`. The caller
+	 * already answered `disposition:"pending"`; this is best effort and only logs.
+	 */
+	private async forwardAfterResume(id: string, command: string, fields: Record<string, unknown>): Promise<void> {
+		try {
+			const resumed = await this.resumeOnce(id);
+			const target = this.daemon.get(resumed.id);
+			if (target && target.rpc) {
+				await this.daemonCommand(target, command, fields);
+				return;
+			}
+			const extension = this.live.get(resumed.id);
+			if (extension) {
+				await this.extensionCommand(extension, command, fields);
+				return;
+			}
+			this.log.warn("pending command dropped", `${id}: session not available after resume`);
+		} catch (error) {
+			this.log.warn("pending command failed", `${id}: ${formatError(error)}`);
+		}
 	}
 
 	private async extensionCommand(record: SessionRecord, command: string, fields: Record<string, unknown>): Promise<CommandResult> {
@@ -1359,8 +1574,17 @@ export class SessionRegistry {
 			default:
 				return { ok: false, error: "unknown_command" };
 		}
-		const timeoutMs = command === "compact" ? this.timeouts.compactMs : this.timeouts.defaultMs;
+		const timeoutMs =
+			command === "compact" ? this.timeouts.compactMs : command === "prompt" ? this.timeouts.promptMs : this.timeouts.defaultMs;
 		const result = await conn.request(payload, timeoutMs);
+		// pi answers `prompt` only after its preflight succeeds; a missing
+		// acknowledgement means the request timed out, not that the message was
+		// lost — the extension already handed it to pi. Report it as accepted but
+		// pending so the browser does not show "Send failed" and retry.
+		if (command === "prompt" && !result.ok && result.error === "timeout") {
+			this.log.warn("prompt command timed out; reporting pending", record.id);
+			return { ok: true, data: { disposition: "pending" } };
+		}
 		if (command === "get_models" && result.ok && isRecord(result.data) && this.live.get(record.id) === record) {
 			record.models = sanitizeModels(result.data.models);
 		}
@@ -1387,6 +1611,8 @@ export class SessionRegistry {
 			}),
 		);
 		for (const id of [...this.subscribers.keys()]) this.closeSubscribers(id);
+		this.resumeBuffers.clear();
+		this.resumeBarriers.clear();
 	}
 }
 
@@ -1405,8 +1631,9 @@ export function compareSummaries(a: SessionSummary, b: SessionSummary): number {
 /** Tail-window + full-branch usage fields shared by every server-built snapshot. */
 function snapshotEntryFields(
 	entries: unknown[],
+	tail?: string | number | null,
 ): Required<Pick<SessionSnapshot, "entries" | "entriesTruncated" | "entriesBefore" | "entriesStart" | "entryCount" | "usage">> {
-	const window = sliceTailWindow(entries);
+	const window = sliceTailWindow(entries, normalizeSnapshotTail(tail));
 	return {
 		entries: window.entries,
 		entriesTruncated: window.entriesTruncated,
@@ -1415,6 +1642,17 @@ function snapshotEntryFields(
 		entryCount: window.entryCount,
 		usage: summarizeUsage(entries),
 	};
+}
+
+/** Raw `since` query value / `Last-Event-ID` header → non-negative integer seq, else null. */
+export function parseSince(raw: unknown): number | null {
+	let value: number;
+	if (typeof raw === "number") value = raw;
+	else if (typeof raw === "string" && raw.trim().length > 0) value = Number(raw.trim());
+	else return null;
+	if (!Number.isFinite(value)) return null;
+	const int = Math.trunc(value);
+	return int >= 0 ? int : null;
 }
 
 function lastEntryId(entries: unknown[]): string | null {

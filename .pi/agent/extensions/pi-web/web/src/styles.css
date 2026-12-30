@@ -921,6 +921,14 @@ a {
   white-space: nowrap;
 }
 
+/* Local optimistic echo of a sent user message (not yet confirmed by pi). */
+.msg-pending {
+  font-size: 10.5px;
+  font-style: italic;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
 .bubble {
   min-width: 0;
   font-size: 14px;
@@ -1290,6 +1298,36 @@ a {
 .tool-empty {
   color: var(--text-faint);
   font-size: 12px;
+}
+
+/* Truncated tool output: collapsed hint + on-demand full load (方案 A) */
+.tool-truncated {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 6px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-elev);
+}
+
+.tool-truncated-note {
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.tool-truncated-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tool-truncated-error {
+  color: #f08a84;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
 }
 
 /* Images */

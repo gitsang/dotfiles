@@ -15,6 +15,7 @@ import type {
   CustomItem,
   ImageContent,
   ToolItem,
+  ToolTruncation,
   UsageSummary,
   UserItem,
 } from "./types.ts";
@@ -218,7 +219,25 @@ function assistantItemFromMessage(message: Record<string, unknown>): AssistantIt
   };
 }
 
-function processMessage(items: ConversationItem[], toolIndex: Map<string, number>, message: Record<string, unknown>): void {
+/**
+ * Server truncation marker of a raw entry (`truncated: true` + `originalBytes`/
+ * `keptBytes`/`entryRef`, WEB_PROTOCOL.md). Undefined for untruncated entries,
+ * so items only grow a `truncated` field when the server actually capped text.
+ */
+export function entryTruncation(entry: unknown): ToolTruncation | undefined {
+  if (!isRecord(entry) || entry.truncated !== true) return undefined;
+  const entryRef = typeof entry.entryRef === "string" && entry.entryRef ? entry.entryRef : "";
+  if (!entryRef) return undefined;
+  const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0);
+  return { originalBytes: num(entry.originalBytes), keptBytes: num(entry.keptBytes), entryRef };
+}
+
+function processMessage(
+  items: ConversationItem[],
+  toolIndex: Map<string, number>,
+  message: Record<string, unknown>,
+  truncation?: ToolTruncation,
+): void {
   const role = typeof message.role === "string" ? message.role : "";
   const timestamp = toNumber(message.timestamp);
 
@@ -264,6 +283,7 @@ function processMessage(items: ConversationItem[], toolIndex: Map<string, number
             isError: fields.isError,
             status: fields.isError ? "error" : "ok",
             endedAt: fields.timestamp ?? existing.endedAt ?? null,
+            ...(truncation ? { truncated: truncation } : {}),
           };
           return;
         }
@@ -280,6 +300,7 @@ function processMessage(items: ConversationItem[], toolIndex: Map<string, number
         isError: fields.isError,
         timestamp: fields.timestamp,
         endedAt: fields.timestamp,
+        ...(truncation ? { truncated: truncation } : {}),
       };
       toolIndex.set(fields.toolCallId, items.length);
       items.push(orphan);
@@ -315,6 +336,9 @@ function processMessage(items: ConversationItem[], toolIndex: Map<string, number
         customType: "bash",
         text,
         images: [],
+        // The server caps `bashExecution.output` too (WEB_PROTOCOL.md "Entry text cap"),
+        // so the shell item carries the same marker as a truncated tool result.
+        ...(truncation ? { truncated: truncation } : {}),
       };
       items.push(item);
       return;
@@ -359,7 +383,7 @@ export function entriesToItems(entries: unknown, startIndex: number = 0): Conver
     const type = typeof raw.type === "string" ? raw.type : "";
 
     if (type === "message") {
-      if (isRecord(raw.message)) processMessage(items, toolIndex, raw.message);
+      if (isRecord(raw.message)) processMessage(items, toolIndex, raw.message, entryTruncation(raw));
     } else if (type === "custom_message") {
       if (raw.display === false) continue;
       const customType = typeof raw.customType === "string" && raw.customType ? raw.customType : "custom";
@@ -435,9 +459,24 @@ export function mergeConversationItem(existing: ConversationItem, incoming: Conv
       partial: incoming.partial ?? existing.partial,
       isError: incoming.isError ?? existing.isError,
       details: incoming.details ?? existing.details,
+      truncated: incoming.truncated ?? existing.truncated,
       startedAt: existing.startedAt ?? incoming.startedAt ?? null,
       endedAt: incoming.endedAt ?? existing.endedAt ?? null,
       durationMs: incoming.durationMs ?? existing.durationMs ?? null,
+      timestamp: existing.timestamp ?? incoming.timestamp ?? null,
+    };
+  }
+  if (existing.kind === "custom" && incoming.kind === "custom") {
+    // A live `message_end` carries the UNtruncated text and no marker, while the
+    // snapshot/page entry it replaces was capped: keep the marker (and with it the
+    // “load full output” path) unless the incoming item is the capped one.
+    return {
+      ...existing,
+      ...incoming,
+      customType: incoming.customType || existing.customType,
+      text: incoming.text || existing.text,
+      images: incoming.images.length > 0 ? incoming.images : existing.images,
+      truncated: incoming.truncated ?? existing.truncated,
       timestamp: existing.timestamp ?? incoming.timestamp ?? null,
     };
   }

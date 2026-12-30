@@ -241,7 +241,7 @@ export function Composer({
       : !ready
         ? "Session is offline"
         : busy
-          ? "Enter steers the running turn · Shift+Enter for newline"
+          ? "Enter steers the running turn — queued, it only runs once the current turn ends · Shift+Enter for newline"
           : "Enter to send · Shift+Enter for newline";
   const hasStatusSlot = useSlotHasContributions("composer.status");
   const statusHost = useMemo<HostSlotProps>(

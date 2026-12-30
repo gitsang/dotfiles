@@ -166,7 +166,7 @@ test("HistoryIndex caches by size+mtime and rescans changed files", async () => 
 			cwd: "/w/p",
 			entries: [messageEntry("u1", null, "user", "first message")],
 		});
-		const idx = new HistoryIndex(dir);
+		const idx = new HistoryIndex(dir, { listCacheMs: 0 });
 		assert.equal(idx.peek("cached-1"), null);
 		const first = await idx.list();
 		assert.equal(first.length, 1);
@@ -218,6 +218,49 @@ test("readSessionBranch returns the active branch entries only", async () => {
 		assert.ok(detail);
 		const branch2 = await idx.readBranch(detail!.sessionFile);
 		assert.equal(branch2.entries.length, 4);
+	} finally {
+		removeDir(dir);
+	}
+});
+
+test("HistoryIndex.list shares one scan between concurrent callers and throttles rescans", async () => {
+	const dir = makeTempDir("pi-web-history-");
+	try {
+		writeSessionFile(dir, {
+			id: "list-cache-1",
+			cwd: "/w/p",
+			entries: [messageEntry("u1", null, "user", "first message")],
+		});
+		const idx = new HistoryIndex(dir, { listCacheMs: 60 });
+		// concurrent pollers share a single scan result
+		const [a, b, c] = await Promise.all([idx.list(), idx.list(), idx.list()]);
+		assert.equal(a.length, 1);
+		assert.deepEqual(b.map((entry) => entry.id), ["list-cache-1"]);
+		assert.equal(c[0], a[0]);
+
+		// a file added inside the cache window is not rescanned yet ...
+		writeSessionFile(dir, {
+			id: "list-cache-2",
+			cwd: "/w/p",
+			entries: [messageEntry("u1", null, "user", "second message")],
+		});
+		assert.equal((await idx.list()).length, 1);
+		// ... but a getById lookup still rescans (not throttled)
+		assert.equal((await idx.getById("list-cache-2"))?.preview, "second message");
+
+		// once the window expires the next poll picks the new file up
+		await new Promise((resolveDelay) => setTimeout(resolveDelay, 80));
+		assert.equal((await idx.list()).length, 2);
+
+		// listCacheMs: 0 disables the throttle entirely
+		const unthrottled = new HistoryIndex(dir, { listCacheMs: 0 });
+		assert.equal((await unthrottled.list()).length, 2);
+		writeSessionFile(dir, {
+			id: "list-cache-3",
+			cwd: "/w/p",
+			entries: [messageEntry("u1", null, "user", "third message")],
+		});
+		assert.equal((await unthrottled.list()).length, 3);
 	} finally {
 		removeDir(dir);
 	}

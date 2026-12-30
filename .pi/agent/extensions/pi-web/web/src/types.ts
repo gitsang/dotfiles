@@ -116,6 +116,21 @@ export interface SessionEntriesPage {
   entryCount: number;
 }
 
+/**
+ * Response of `GET /api/sessions/:id/entries/:entryRef/full`: one FULL,
+ * untruncated entry, fetched on demand for an entry the server capped
+ * (`truncated: true` marker).
+ */
+export interface SessionEntryFull {
+  sessionId: string;
+  /** The `entryRef` (or raw entry id) that was requested. */
+  entryRef: string;
+  /** Full entry exactly as stored on the server (never truncated). */
+  entry: unknown;
+  /** Serialized UTF-8 size of the whole `entry`. */
+  entryBytes: number;
+}
+
 export interface CommandResponse<T = unknown> {
   ok: boolean;
   data?: T;
@@ -285,6 +300,12 @@ export interface UserItem {
   timestamp: number | null;
   text: string;
   images: ImageContent[];
+  /**
+   * Local optimistic echo: the browser sent this message and the daemon
+   * accepted it, but pi has not reported it back via `message_end` yet (R1).
+   * Cleared when the real message lands or the stream is reopened.
+   */
+  pending?: boolean;
 }
 
 export interface AssistantItem {
@@ -296,6 +317,16 @@ export interface AssistantItem {
   usage: UsageSummary | null;
   stopReason: string | null;
   errorMessage: string | null;
+}
+
+/** Marker the server adds to an entry whose text it capped (WEB_PROTOCOL.md). */
+export interface ToolTruncation {
+  /** UTF-8 bytes of the entry's text fields before truncation. */
+  originalBytes: number;
+  /** UTF-8 bytes kept in the entry carried by the snapshot/page. */
+  keptBytes: number;
+  /** Opaque ref for `GET /api/sessions/:id/entries/:entryRef/full`. */
+  entryRef: string;
 }
 
 export interface ToolItem {
@@ -316,6 +347,11 @@ export interface ToolItem {
   endedAt?: number | null;
   durationMs?: number | null;
   timestamp?: number | null;
+  /**
+   * Present when the server truncated this entry's text (`resultText` is only a
+   * prefix). The UI shows a collapsed hint and loads the full output on demand.
+   */
+  truncated?: ToolTruncation;
 }
 
 export interface CustomItem {
@@ -325,6 +361,12 @@ export interface CustomItem {
   customType: string;
   text: string;
   images: ImageContent[];
+  /**
+   * Present when the server capped this entry's text (`bashExecution` `output`,
+   * WEB_PROTOCOL.md "Entry text cap"): `text` is then only a prefix and the UI
+   * shows a collapsed hint that loads the full output on demand.
+   */
+  truncated?: ToolTruncation;
 }
 
 export interface CompactionItem {

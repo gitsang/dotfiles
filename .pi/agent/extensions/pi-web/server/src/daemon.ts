@@ -78,6 +78,10 @@ export interface DaemonOptions {
 	startPlugins?: boolean;
 	/** Explicit plugin roots (each subdirectory holds plugin.json); overrides discovery. */
 	pluginRoots?: string[];
+	/** Max age of the shared `/api/sessions` history scan (ms); 0 disables the throttle (default 1000). */
+	historyListCacheMs?: number;
+	/** Warm the history index in the background at startup (default true; tests pass false). */
+	historyPrewarm?: boolean;
 }
 
 export interface RunningDaemon {
@@ -215,7 +219,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<RunningD
 		configHost: config.hostname,
 	});
 
-	const history = new HistoryIndex(sessionsRoot);
+	const history = new HistoryIndex(sessionsRoot, {
+		...(options.historyListCacheMs !== undefined ? { listCacheMs: options.historyListCacheMs } : {}),
+	});
+	// Background warm-up: the first `/api/sessions` poll would otherwise pay the
+	// full cold scan (large sessions roots take seconds) on the browser's request.
+	if (options.historyPrewarm !== false) {
+		void history.list().catch((error) => {
+			log.debug("history prewarm failed", formatError(error));
+		});
+	}
 	const registry = new SessionRegistry({
 		history,
 		log,

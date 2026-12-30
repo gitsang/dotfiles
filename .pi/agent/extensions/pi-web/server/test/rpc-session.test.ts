@@ -417,6 +417,26 @@ test("rpc request timeouts resolve without hanging", async () => {
 	}
 });
 
+test("prompt ack timeout reports `pending` and the queued message still runs", async () => {
+	// pi replies to `prompt` only after its preflight; the fake delays that ack longer
+	// than the (injected) prompt timeout while the message itself runs normally.
+	const h = await startRpc({ overrides: { promptTimeoutMs: 40 }, env: { FAKE_PI_PREFLIGHT_MS: "220" } });
+	try {
+		const s = h.session;
+		const res = await s.sendCommand("prompt", { text: "/fake-preflight slow preflight" });
+		assert.deepEqual(res, { ok: true, data: { disposition: "pending" } });
+		// the late ack is dropped, but the message reached pi and streams back as events
+		await waitFor(() => h.events.some((e) => e.type === "message_end" && (e.message as any)?.role === "user"));
+		await waitFor(() => h.events.some((e) => e.type === "message_end" && (e.message as any)?.role === "assistant"));
+		// ...and a non-prompt command still surfaces its timeout as an error
+		const slow = await s.request({ type: "test_no_response" }, 30);
+		assert.equal(slow.success, false);
+		assert.equal(slow.error, "timeout");
+	} finally {
+		await h.cleanup();
+	}
+});
+
 test("P1: get_commands maps RPC commands to name/description/source", async () => {
 	const h = await startRpc();
 	try {

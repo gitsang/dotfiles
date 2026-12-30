@@ -46,6 +46,10 @@ async function startFix(
 		silent: true,
 		piBin,
 		heartbeatMs: 120,
+		// The history list throttle + startup prewarm are covered by history.test.ts;
+		// fixtures write session files right after start, so keep listings current.
+		historyListCacheMs: 0,
+		historyPrewarm: false,
 		commandTimeouts: { defaultMs: 250, compactMs: 600, modelsMs: 200 },
 		...daemonOptions,
 	});
@@ -1452,6 +1456,58 @@ test("P1: auto-resume via command on a history session: spawns fake pi --session
 	}
 });
 
+test("R2: prompt timeouts answer 200 with disposition pending (slow prompt preflight and slow auto-resume)", async () => {
+	// (a) live extension whose prompt ack never arrives (pi still in prompt preflight)
+	const fix = await startFix({ commandTimeouts: { defaultMs: 200, compactMs: 600, modelsMs: 200, promptMs: 120 } });
+	try {
+		const ext = await openExtension(fix, {
+			handler: (cmd) => (cmd.type === "prompt" || cmd.type === "abort" ? null : undefined),
+		});
+		ext.send(extensionHello("live-slow-prompt"));
+		ext.send(extensionSnapshot("live-slow-prompt"));
+		await ext.waitForFrame((f) => f.type === "get_models");
+		const started = Date.now();
+		const promptRes = await fix.api("/api/sessions/live-slow-prompt/command", { method: "POST", body: { command: "prompt", text: "hi" } });
+		assert.equal(promptRes.status, 200);
+		assert.deepEqual(promptRes.json, { ok: true, data: { disposition: "pending" } });
+		assert.ok(Date.now() - started >= 100, "expected the injected prompt timeout to elapse");
+		// other commands still report their timeout as an error (only prompt is `pending`)
+		const abortRes = await fix.api("/api/sessions/live-slow-prompt/command", { method: "POST", body: { command: "abort" } });
+		assert.deepEqual(abortRes.json, { ok: false, error: "timeout" });
+		ext.close();
+		await waitFor(() => ext.closed);
+	} finally {
+		await fix.cleanup();
+	}
+
+	// (b) history session whose auto-resume outlives resumeTimeoutMs
+	const slowFix = await startFix({ resumeTimeoutMs: 5 });
+	try {
+		writeSessionFile(slowFix.env.sessionsDir, {
+			id: "hist-slow-resume",
+			cwd: slowFix.env.root,
+			entries: [messageEntry("h1", null, "user", "old message")],
+		});
+		const res = await slowFix.api("/api/sessions/hist-slow-resume/command", { method: "POST", body: { command: "prompt", text: "after slow resume" } });
+		assert.equal(res.status, 200);
+		assert.deepEqual(res.json, { ok: true, data: { disposition: "pending" } });
+		// the background spawn still lands and the pending prompt is forwarded to pi
+		await waitForAsync(async () => {
+			const detail = await slowFix.api("/api/sessions/hist-slow-resume");
+			return detail.json?.session?.source === "daemon";
+		}, 8000);
+		await waitForAsync(async () => {
+			try {
+				return readFileSync(slowFix.piLog, "utf8").includes("after slow resume");
+			} catch {
+				return false;
+			}
+		}, 8000);
+	} finally {
+		await slowFix.cleanup();
+	}
+});
+
 test("P1: prewarm endpoint: 202/200/404, idempotent background spawn, command reuses it", async () => {
 	const fix = await startFix();
 	const startups = (daemonFix: DaemonFix): any[] => {
@@ -1605,30 +1661,50 @@ test("on-demand entries: trimmed snapshots, backward paging, cursor errors, limi
 		const entries = numberedSessionEntries(count);
 		writeSessionFile(fix.env.sessionsDir, { id: "hist-entries", cwd: "/work/entries", entries });
 
-		// detail snapshot carries only the tail window + full-branch usage
+		// detail snapshot carries only the default tail window (last 10 entries) + full-branch usage
 		const detail = await fix.api("/api/sessions/hist-entries");
 		assert.equal(detail.status, 200);
 		const snap = detail.json.snapshot;
 		assert.equal(snap.entryCount, count);
-		assert.equal(snap.entries.length, 80);
-		assert.equal(snap.entriesStart, 150);
+		assert.equal(snap.entries.length, 10);
+		assert.equal(snap.entriesStart, 220);
 		assert.equal(snap.entriesTruncated, true);
-		assert.equal(snap.entries[0].id, "e150");
-		assert.equal(snap.entries[79].id, "e229");
+		assert.equal(snap.entries[0].id, "e220");
+		assert.equal(snap.entries[9].id, "e229");
 		assert.equal(typeof snap.entriesBefore, "string");
-		// 115 assistant entries on the full branch (snapshot tail only contains 40)
+		// 115 assistant entries on the full branch (snapshot tail only contains 5)
 		assert.deepEqual(snap.usage, { input: 115, output: 115, cacheRead: 0, cacheWrite: 0, totalTokens: 230, costTotal: 0 });
 		assert.equal(snap.seq, 1);
 
-		// tail page (no before) matches the snapshot window
+		// `?tail=` widens the window (clamped to 80); invalid or <= 0 falls back to 10
+		const wideDetail = await fix.api("/api/sessions/hist-entries?tail=80");
+		assert.equal(wideDetail.status, 200);
+		const wideSnap = wideDetail.json.snapshot;
+		assert.equal(wideSnap.entries.length, 80);
+		assert.equal(wideSnap.entriesStart, 150);
+		assert.equal(wideSnap.entries[0].id, "e150");
+		assert.equal(wideSnap.entries[79].id, "e229");
+		assert.equal((await fix.api("/api/sessions/hist-entries?tail=999")).json.snapshot.entries.length, 80);
+		assert.equal((await fix.api("/api/sessions/hist-entries?tail=abc")).json.snapshot.entries.length, 10);
+		assert.equal((await fix.api("/api/sessions/hist-entries?tail=0")).json.snapshot.entries.length, 10);
+
+		// tail page (no before) keeps the page default of 80 entries
 		const tail = await fix.api("/api/sessions/hist-entries/entries");
 		assert.equal(tail.status, 200);
 		assert.equal(tail.json.sessionId, "hist-entries");
 		assert.equal(tail.json.entryCount, count);
 		assert.equal(tail.json.startIndex, 150);
 		assert.equal(tail.json.hasMore, true);
-		assert.equal(tail.json.before, snap.entriesBefore);
-		assert.deepEqual(tail.json.entries.map((e: any) => e.id), snap.entries.map((e: any) => e.id));
+		assert.equal(tail.json.before, wideSnap.entriesBefore);
+		assert.deepEqual(tail.json.entries.map((e: any) => e.id), wideSnap.entries.map((e: any) => e.id));
+
+		// the snapshot's own cursor pages back from its (shorter) window
+		const near = await fix.api(`/api/sessions/hist-entries/entries?before=${encodeURIComponent(snap.entriesBefore)}&limit=10`);
+		assert.equal(near.status, 200);
+		assert.equal(near.json.startIndex, 210);
+		assert.equal(near.json.entries[0].id, "e210");
+		assert.equal(near.json.entries[9].id, "e219");
+		assert.equal(near.json.hasMore, true);
 
 		// follow cursors backwards with limit=100 → 50..149, then 0..49 with hasMore:false
 		const page1 = await fix.api(`/api/sessions/hist-entries/entries?before=${encodeURIComponent(tail.json.before)}&limit=100`);
@@ -1692,8 +1768,8 @@ test("on-demand entries: trimmed snapshots, backward paging, cursor errors, limi
 		try {
 			assert.equal(sse.status, 200);
 			const snapEvent = await sse.waitForEvent("snapshot");
-			assert.equal(snapEvent.json.entries.length, 80);
-			assert.equal(snapEvent.json.entriesStart, 150);
+			assert.equal(snapEvent.json.entries.length, 10);
+			assert.equal(snapEvent.json.entriesStart, 220);
 			assert.equal(snapEvent.json.entriesTruncated, true);
 			assert.equal(snapEvent.json.entryCount, count);
 			assert.equal(snapEvent.json.entriesBefore, snap.entriesBefore);
@@ -1708,6 +1784,19 @@ test("on-demand entries: trimmed snapshots, backward paging, cursor errors, limi
 			sse.close();
 		}
 
+		// `?tail=80` is honored on the stream as well
+		const wideSse = await SseClient.open(`${fix.url}/api/sessions/hist-entries/stream?tail=80`, {
+			headers: { Cookie: fix.cookie },
+		});
+		try {
+			const snapEvent = await wideSse.waitForEvent("snapshot");
+			assert.equal(snapEvent.json.entries.length, 80);
+			assert.equal(snapEvent.json.entriesStart, 150);
+			assert.equal(snapEvent.json.entries[0].id, "e150");
+		} finally {
+			wideSse.close();
+		}
+
 		// live extension session works through the same endpoint with the same trimming
 		const liveEntries = numberedSessionEntries(90, "l");
 		const ext = await openExtension(fix, { models: [{ provider: "anthropic", id: "claude-x" }] });
@@ -1720,15 +1809,341 @@ test("on-demand entries: trimmed snapshots, backward paging, cursor errors, limi
 			const liveSnap = liveDetail.json.snapshot;
 			assert.equal(liveSnap.source, "live");
 			assert.equal(liveSnap.entryCount, 90);
-			assert.equal(liveSnap.entries.length, 80);
-			assert.equal(liveSnap.entriesStart, 10);
+			assert.equal(liveSnap.entries.length, 10);
+			assert.equal(liveSnap.entriesStart, 80);
 			assert.equal(liveSnap.entriesTruncated, true);
-			const older = await fix.api(`/api/sessions/live-entries/entries?before=${encodeURIComponent(liveSnap.entriesBefore)}&limit=10`);
+			const older = await fix.api(`/api/sessions/live-entries/entries?before=${encodeURIComponent(liveSnap.entriesBefore)}&limit=80`);
 			assert.equal(older.status, 200);
 			assert.equal(older.json.startIndex, 0);
 			assert.equal(older.json.hasMore, false);
 			assert.equal(older.json.before, null);
-			assert.deepEqual(older.json.entries.map((e: any) => e.id), liveEntries.slice(0, 10).map((e) => e.id));
+			assert.deepEqual(older.json.entries.map((e: any) => e.id), liveEntries.slice(0, 80).map((e) => e.id));
+		} finally {
+			ext.close();
+		}
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("SSE resume: ?since= and Last-Event-ID replay missed events instead of a snapshot", async () => {
+	const fix = await startFix();
+	try {
+		const ext = await openExtension(fix, { models: [{ provider: "anthropic", id: "claude-x" }] });
+		try {
+			ext.send(extensionHello("live-resume"));
+			ext.send(extensionSnapshot("live-resume"));
+			await ext.waitForFrame((f) => f.type === "get_models");
+
+			// a first subscriber receives the snapshot (seq 1) and a live event (seq 2);
+			// its watermark is therefore past the session's structural barrier
+			const first = await SseClient.open(`${fix.url}/api/sessions/live-resume/stream`, { headers: { Cookie: fix.cookie } });
+			let watermark = 1;
+			try {
+				const snap = await first.waitForEvent("snapshot");
+				watermark = snap.json.seq;
+				assert.equal(watermark, 1);
+				assert.equal(snap.json.entries.length, 3);
+				ext.send({ type: "message_end", sessionId: "live-resume", message: { role: "assistant", content: [{ type: "text", text: "seen live" }], timestamp: 50 } });
+				await first.waitFor((e) => e.event === "event" && e.json?.seq === 2);
+				watermark = 2;
+			} finally {
+				first.close();
+			}
+
+			// two events happen while the browser is disconnected
+			ext.send({ type: "message_end", sessionId: "live-resume", message: { role: "assistant", content: [{ type: "text", text: "while away" }], timestamp: 100 } });
+			ext.send({ type: "tool_end", sessionId: "live-resume", toolCallId: "t1", toolName: "read", isError: false, durationMs: 5 });
+
+			// reconnect with ?since=<watermark>: session + resume + both events, no snapshot
+			const resumed = await SseClient.open(
+				`${fix.url}/api/sessions/live-resume/stream?since=${watermark}`,
+				{ headers: { Cookie: fix.cookie } },
+			);
+			try {
+				assert.equal(resumed.status, 200);
+				const frame = await resumed.waitForEvent("resume");
+				assert.equal(frame.json.sessionId, "live-resume");
+				assert.equal(frame.json.from, watermark);
+				assert.equal(frame.json.count, 2);
+				assert.equal(frame.json.seq, watermark + 2);
+				await resumed.waitFor((e) => e.event === "event" && e.json?.seq === watermark + 2);
+				assert.equal(resumed.events.filter((e) => e.event === "snapshot").length, 0);
+				const replayed = resumed.events.filter((e) => e.event === "event");
+				assert.deepEqual(replayed.map((e) => e.json.seq), [watermark + 1, watermark + 2]);
+				assert.equal(replayed[0].json.event.type, "message_end");
+				assert.equal(replayed[1].json.event.type, "tool_end");
+				assert.deepEqual(replayed.map((e) => e.id), [String(watermark + 1), String(watermark + 2)]);
+				// a `session` summary precedes the replay so the client can refresh metadata
+				assert.equal(resumed.events[0].event, "session");
+			} finally {
+				resumed.close();
+			}
+
+			// the browser's own reconnect header (`Last-Event-ID`) is honored the same way
+			const viaHeader = await SseClient.open(`${fix.url}/api/sessions/live-resume/stream`, {
+				headers: { Cookie: fix.cookie, "Last-Event-ID": String(watermark) },
+			});
+			try {
+				const frame = await viaHeader.waitForEvent("resume");
+				assert.equal(frame.json.from, watermark);
+				assert.equal(frame.json.count, 2);
+				assert.equal(viaHeader.events.filter((e) => e.event === "snapshot").length, 0);
+			} finally {
+				viaHeader.close();
+			}
+
+			// a watermark at or below the last structural snapshot refresh (seq 1 here)
+			// cannot prove the cached branch is current → full snapshot instead
+			const atBarrier = await SseClient.open(`${fix.url}/api/sessions/live-resume/stream?since=1`, {
+				headers: { Cookie: fix.cookie },
+			});
+			try {
+				const snap = await atBarrier.waitForEvent("snapshot");
+				assert.equal(snap.json.seq, watermark + 2);
+				assert.equal(atBarrier.events.filter((e) => e.event === "resume").length, 0);
+			} finally {
+				atBarrier.close();
+			}
+
+			// an uncoverable / malformed `since` falls back to the trimmed snapshot
+			for (const since of [watermark + 99, "abc"]) {
+				const fallback = await SseClient.open(`${fix.url}/api/sessions/live-resume/stream?since=${encodeURIComponent(String(since))}`, {
+					headers: { Cookie: fix.cookie },
+				});
+				try {
+					const snap = await fallback.waitForEvent("snapshot");
+					assert.equal(snap.json.id, "live-resume");
+					assert.equal(fallback.events.filter((e) => e.event === "resume").length, 0);
+				} finally {
+					fallback.close();
+				}
+			}
+
+			// compaction while disconnected: the refresh does not advance `seq`, so a
+			// client reconnecting with its old watermark must get the fresh branch
+			const currentWatermark = watermark + 2;
+			ext.send(extensionSnapshot("live-resume", { entries: [messageEntry("k1", null, "user", "compacted summary")], leafId: "k1", reason: "compact" }));
+			await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+			const afterCompact = await SseClient.open(`${fix.url}/api/sessions/live-resume/stream?since=${currentWatermark}`, {
+				headers: { Cookie: fix.cookie },
+			});
+			try {
+				const snap = await afterCompact.waitForEvent("snapshot");
+				assert.equal(snap.json.entryCount, 1);
+				assert.equal(snap.json.entries.length, 1);
+				assert.equal(snap.json.entries[0].id, "k1");
+				assert.equal(afterCompact.events.filter((e) => e.event === "resume").length, 0);
+			} finally {
+				afterCompact.close();
+			}
+
+			// unknown session still 404s for resume attempts
+			const missing = await httpJson(`${fix.url}/api/sessions/nope/stream?since=1`, { headers: { Cookie: fix.cookie } });
+			assert.equal(missing.status, 404);
+		} finally {
+			ext.close();
+		}
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("entry text cap (方案 A): oversized tool results are truncated and fetchable in full", async () => {
+	const fix = await startFix();
+	try {
+		// 12 entries of ~120KB content each: 方案 A cuts every one to 32 KiB, so the
+		// whole 10-entry tail window now fits the 1 MiB budget (方案 B) again.
+		const entries = Array.from({ length: 12 }, (_, index) => ({
+			type: "message",
+			id: `big${index}`,
+			parentId: index === 0 ? null : `big${index - 1}`,
+			timestamp: `2025-01-01T00:00:${String(index).padStart(2, "0")}.000Z`,
+			message: {
+				role: "toolResult",
+				toolCallId: `call${index}`,
+				toolName: "read",
+				content: `result ${index} ${"y".repeat(120 * 1024)}`,
+				timestamp: index,
+			},
+		}));
+		const originalContent = entries.map((entry) => entry.message.content as string);
+		writeSessionFile(fix.env.sessionsDir, { id: "hist-bytes", cwd: "/work/bytes", entries });
+
+		const detail = await fix.api("/api/sessions/hist-bytes");
+		assert.equal(detail.status, 200);
+		const snap = detail.json.snapshot;
+		assert.equal(snap.entryCount, 12);
+		assert.equal(snap.entriesTruncated, true);
+		assert.equal(snap.entries.length, 10, "truncated entries fit the 1 MiB budget again");
+		const keptIds = snap.entries.map((e: any) => e.id);
+		assert.deepEqual(keptIds, entries.slice(2).map((e) => e.id));
+		assert.equal(snap.entriesStart, 2);
+		assert.equal(typeof snap.entriesBefore, "string");
+		// every returned entry is capped at 32 KiB and carries the marker
+		for (const [offset, entry] of snap.entries.entries()) {
+			const original = originalContent[2 + offset];
+			assert.equal(entry.truncated, true);
+			assert.equal(entry.originalBytes, Buffer.byteLength(original, "utf8"));
+			assert.ok(entry.keptBytes <= 32 * 1024);
+			assert.equal(entry.keptBytes, Buffer.byteLength(entry.message.content, "utf8"));
+			assert.ok(Buffer.byteLength(entry.message.content, "utf8") <= 32 * 1024);
+			assert.ok(original.startsWith(entry.message.content));
+			assert.equal(typeof entry.entryRef, "string");
+			// structural fields stay untouched
+			assert.equal(entry.id, `big${2 + offset}`);
+			assert.equal(entry.message.toolName, "read");
+			assert.equal(entry.message.toolCallId, `call${2 + offset}`);
+		}
+
+		// the cursor pages the remaining entries back, truncated the same way
+		const page = await fix.api(`/api/sessions/hist-bytes/entries?before=${encodeURIComponent(snap.entriesBefore)}`);
+		assert.equal(page.status, 200);
+		assert.deepEqual(page.json.entries.map((e: any) => e.id), ["big0", "big1"]);
+		assert.equal(page.json.hasMore, false);
+		assert.equal(page.json.before, null);
+		for (const entry of page.json.entries) {
+			assert.equal(entry.truncated, true);
+			assert.ok(entry.keptBytes <= 32 * 1024);
+			assert.equal(typeof entry.entryRef, "string");
+		}
+
+		// the on-demand full endpoint returns the original, untruncated entry
+		const newest = snap.entries[9];
+		const full = await fix.api(`/api/sessions/hist-bytes/entries/${encodeURIComponent(newest.entryRef)}/full`);
+		assert.equal(full.status, 200);
+		assert.equal(full.json.sessionId, "hist-bytes");
+		assert.equal(full.json.entryRef, newest.entryRef);
+		assert.equal(full.json.entry.id, newest.id);
+		assert.equal(full.json.entry.message.content, originalContent[11]);
+		assert.equal(full.json.entry.truncated, undefined);
+		assert.ok(full.json.entryBytes > Buffer.byteLength(originalContent[11], "utf8"));
+
+		// a raw entry id works as a ref too, and reads stay read-only
+		const byId = await fix.api(`/api/sessions/hist-bytes/entries/big0/full`);
+		assert.equal(byId.status, 200);
+		assert.equal(byId.json.entry.message.content, originalContent[0]);
+		const after = await fix.api("/api/sessions/hist-bytes");
+		assert.equal(after.json.snapshot.seq, 1);
+
+		// unknown ref / unknown session / bad method
+		const missingRef = await fix.api(`/api/sessions/hist-bytes/entries/${encodeURIComponent("nope")}/full`);
+		assert.equal(missingRef.status, 404);
+		assert.equal(missingRef.json.error, "entry_not_found");
+		const missingSession = await fix.api(`/api/sessions/no-such-session/entries/big0/full`);
+		assert.equal(missingSession.status, 404);
+		assert.equal(missingSession.json.error, "not_found");
+		const badMethod = await fix.api("/api/sessions/hist-bytes/entries/big0/full", { method: "POST", body: {} });
+		assert.equal(badMethod.status, 405);
+		const unauth = await httpJson(`${fix.url}/api/sessions/hist-bytes/entries/big0/full`);
+		assert.equal(unauth.status, 401);
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("byte budget (方案 B) still drops entries from the old end using the truncated sizes", async () => {
+	const fix = await startFix();
+	try {
+		// 60 entries of ~40KB: after 方案 A truncation each is ~32 KiB, so even the
+		// widest tail window (80 entries) cannot fit the 1 MiB budget.
+		const count = 60;
+		const entries = Array.from({ length: count }, (_, index) => ({
+			type: "message",
+			id: `bulk${index}`,
+			parentId: index === 0 ? null : `bulk${index - 1}`,
+			timestamp: `2025-01-01T00:00:00.000Z`,
+			message: {
+				role: "toolResult",
+				toolCallId: `call${index}`,
+				toolName: "bash",
+				content: `chunk ${index} ${"z".repeat(40 * 1024)}`,
+				timestamp: index,
+			},
+		}));
+		writeSessionFile(fix.env.sessionsDir, { id: "hist-budget", cwd: "/work/budget", entries });
+
+		const detail = await fix.api("/api/sessions/hist-budget?tail=80");
+		assert.equal(detail.status, 200);
+		const snap = detail.json.snapshot;
+		assert.equal(snap.entryCount, count);
+		assert.equal(snap.entriesTruncated, true);
+		// fewer than the 60 requested entries fit in 1 MiB
+		assert.ok(snap.entries.length > 0 && snap.entries.length < count, `expected a byte-trimmed tail, got ${snap.entries.length}`);
+		const keptIds = snap.entries.map((e: any) => e.id);
+		assert.deepEqual(keptIds, entries.slice(count - snap.entries.length).map((e) => e.id));
+		assert.equal(snap.entriesStart, count - snap.entries.length);
+		assert.equal(typeof snap.entriesBefore, "string");
+		// the budget is computed on the TRUNCATED entries
+		const windowBytes = snap.entries.reduce((total: number, entry: unknown) => total + Buffer.byteLength(JSON.stringify(entry), "utf8"), 0);
+		assert.ok(windowBytes <= 1024 * 1024, `window is ${windowBytes} bytes`);
+		for (const entry of snap.entries) {
+			assert.equal(entry.truncated, true);
+			assert.ok(entry.keptBytes <= 32 * 1024);
+		}
+
+		// paging back with the same budget reaches the root without gaps
+		const collected: string[] = [];
+		let before: string | null = snap.entriesBefore;
+		while (before) {
+			const page = await fix.api(`/api/sessions/hist-budget/entries?before=${encodeURIComponent(before)}`);
+			assert.equal(page.status, 200);
+			assert.ok(page.json.entries.length > 0);
+			collected.unshift(...page.json.entries.map((e: any) => e.id));
+			before = page.json.before;
+		}
+		assert.deepEqual(collected, entries.slice(0, count - snap.entries.length).map((e) => e.id));
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("entry text cap applies to live extension snapshots and history-backed full entries", async () => {
+	const fix = await startFix();
+	try {
+		const ext = await openExtension(fix, { models: [{ provider: "anthropic", id: "claude-x" }] });
+		try {
+			const huge = `live output ${"q".repeat(50 * 1024)}`;
+			const entries = [
+				messageEntry("live-0", null, "assistant", "calling a tool"),
+				{
+					type: "message",
+					id: "live-1",
+					parentId: "live-0",
+					timestamp: "2025-01-02T03:05:00.000Z",
+					message: { role: "toolResult", toolCallId: "c1", toolName: "bash", content: huge, timestamp: 1 },
+				},
+			];
+			ext.send(extensionHello("live-trunc"));
+			ext.send(extensionSnapshot("live-trunc", { entries, leafId: "live-1" }));
+			await ext.waitForFrame((f) => f.type === "get_models");
+
+			const detail = await fix.api("/api/sessions/live-trunc");
+			assert.equal(detail.status, 200);
+			const snap = detail.json.snapshot;
+			assert.equal(snap.source, "live");
+			assert.equal(snap.entries.length, 2);
+			const truncated = snap.entries[1];
+			assert.equal(truncated.truncated, true);
+			assert.equal(truncated.originalBytes, Buffer.byteLength(huge, "utf8"));
+			assert.ok(truncated.keptBytes <= 32 * 1024);
+			assert.equal(snap.entries[0].truncated, undefined, "entries below the cap keep the old shape");
+
+			// the live session retains the original entry for the full endpoint
+			const full = await fix.api(`/api/sessions/live-trunc/entries/${encodeURIComponent(truncated.entryRef)}/full`);
+			assert.equal(full.status, 200);
+			assert.equal(full.json.entry.message.content, huge);
+			assert.ok(full.json.entryBytes > Buffer.byteLength(huge, "utf8"));
+
+			// an SSE snapshot frame uses the same construction (truncated + marked)
+			const sse = await SseClient.open(`${fix.url}/api/sessions/live-trunc/stream`, { headers: { Cookie: fix.cookie } });
+			try {
+				const frame = await sse.waitForEvent("snapshot");
+				assert.equal(frame.json.entries[1].truncated, true);
+				assert.ok(frame.json.entries[1].keptBytes <= 32 * 1024);
+			} finally {
+				sse.close();
+			}
 		} finally {
 			ext.close();
 		}

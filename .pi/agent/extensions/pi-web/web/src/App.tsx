@@ -5,18 +5,25 @@ import type {
   ConnectionState,
   ConversationState,
   DeliverAs,
+  ImageContent,
   PromptImage,
   SessionSummary,
   ThinkingLevel,
   UiCommand,
 } from "./types.ts";
 import {
+  appendLocalUserMessage,
   applyEvent,
   applyOlderPage,
   applySessionSummary,
   conversationFromSnapshot,
+  dropPendingLocalMessages,
+  localUserMessageId,
+  reconcileSnapshot,
+  removeLocalUserMessage,
   setConversationModels,
 } from "./stream.ts";
+import { conversationCache } from "./cache.ts";
 import { isSlashPrompt, mergeSlashCommands, parseSlashCommand, resolveBuiltinAction } from "./commands.ts";
 import { Login } from "./components/Login.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
@@ -27,14 +34,16 @@ import { NewSessionDialog } from "./components/NewSessionDialog.tsx";
 import { Toasts } from "./components/Toasts.tsx";
 import type { Toast, ToastKind } from "./components/Toasts.tsx";
 import { loadPlugins, setHostActions, unloadPlugins } from "./plugins/runtime.tsx";
-import { findSessionByAgentId } from "./plugins/session.ts";
+import { resolveAgentSession, sessionNotFoundMessage } from "./plugins/session.ts";
 import type { HostSlotProps } from "./plugins/types.ts";
 
 type AuthPhase = "loading" | "login" | "ready";
 
 const SELECTED_KEY = "pi-web.selectedSession";
-const SESSION_POLL_MS = 2000;
+const SESSION_POLL_MS = 6000;
 const RECENT_SELECTION_GRACE_MS = 15000;
+/** Window in which a second `getSessionModels` call for the same session is skipped. */
+const MODELS_FETCH_GRACE_MS = 5000;
 
 function readStoredSelection(): string | null {
   try {
@@ -77,7 +86,7 @@ export default function App() {
   convRef.current = conv;
   const recentSelectionRef = useRef<{ id: string; at: number } | null>(null);
   const prewarmedRef = useRef<string | null>(null);
-  const eventSeqRef = useRef(0);
+  const modelsFetchRef = useRef<{ id: string; at: number } | null>(null);
   const olderTokenRef = useRef(0);
   const olderLoadingRef = useRef(false);
   const olderStaleRef = useRef(false);
@@ -136,6 +145,7 @@ export default function App() {
   useEffect(() => {
     api.setUnauthorizedHandler(() => {
       unloadPlugins();
+      conversationCache.clear();
       setPhase((prev) => (prev === "ready" ? "login" : prev));
       setSessions([]);
       setConv(null);
@@ -145,6 +155,14 @@ export default function App() {
     });
     return () => api.setUnauthorizedHandler(null);
   }, [invalidateOlderPage]);
+
+  // Keep the module-level conversation cache in sync so switching back to a
+  // session renders instantly (and its stream can resume from `seq`).
+  useEffect(() => {
+    if (!conv) return;
+    const id = conv.sessionId || selectedId;
+    if (id) conversationCache.set(id, conv);
+  }, [conv, selectedId]);
 
   // Persist the selected session id across reloads.
   useEffect(() => {
@@ -194,7 +212,10 @@ export default function App() {
     if (phase !== "ready") return;
     let disposed = false;
     let missing = 0;
-    const load = async () => {
+    const load = async (force: boolean = false) => {
+      // Polling is paused while the tab is hidden; `focus`/`visibilitychange`
+      // refresh immediately when the user comes back.
+      if (!force && document.visibilityState !== "visible") return;
       const list = await refreshSessions();
       if (disposed || !list) return;
       const current = selectedRef.current;
@@ -212,19 +233,25 @@ export default function App() {
       missing += 1;
       if (missing >= 2) {
         missing = 0;
+        conversationCache.delete(current);
         setSelectedId(null);
         setConv(null);
         setConn("idle");
       }
     };
-    void load();
-    const timer = window.setInterval(load, SESSION_POLL_MS);
-    const onFocus = () => void load();
+    void load(true);
+    const timer = window.setInterval(() => void load(), SESSION_POLL_MS);
+    const onFocus = () => void load(true);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void load(true);
+    };
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed = true;
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [phase, refreshSessions]);
 
@@ -232,7 +259,9 @@ export default function App() {
     (id: string | null) => {
       setSidebarOpen(false);
       if (selectedRef.current === id) return;
-      setConv(null);
+      // A cached conversation renders immediately; the stream then resumes from
+      // its `seq` instead of downloading the whole history again.
+      setConv(conversationCache.get(id));
       setConn(id ? "connecting" : "idle");
       setSelectedId(id);
     },
@@ -244,14 +273,18 @@ export default function App() {
   // sync with the latest callbacks so plugins always see current sessions.
   const openSessionForAgent = useCallback(
     (agentId: string) => {
-      const target = findSessionByAgentId(sessions, agentId);
-      if (target) {
-        selectSession(target.id);
-        return;
-      }
-      pushToast(`No session found for agent ${agentId}`, "info");
+      // The cached list can lag behind (6s poll, paused while hidden), so on a
+      // miss refresh `/api/sessions` once and retry before reporting failure.
+      void (async () => {
+        const target = await resolveAgentSession(sessions, agentId, refreshSessions);
+        if (target) {
+          selectSession(target.id);
+          return;
+        }
+        pushToast(sessionNotFoundMessage(agentId), "error");
+      })();
     },
-    [sessions, selectSession, pushToast],
+    [sessions, selectSession, pushToast, refreshSessions],
   );
 
   useEffect(() => {
@@ -303,26 +336,34 @@ export default function App() {
     prewarmedRef.current = null;
   }, [selectedId, commandRefreshKey]);
 
+  // Single deduped `get_models` request per session: both the source flip below
+  // and snapshots with an empty model list funnel through it.
+  const ensureModels = useCallback((id: string) => {
+    const current = convRef.current;
+    if (current && current.sessionId === id && current.models.length > 0) return;
+    const pending = modelsFetchRef.current;
+    if (pending && pending.id === id && Date.now() - pending.at < MODELS_FETCH_GRACE_MS) return;
+    modelsFetchRef.current = { id, at: Date.now() };
+    void api
+      .getSessionModels(id)
+      .then((models) => {
+        modelsFetchRef.current = null;
+        if (models.length === 0) return;
+        setConv((prev) => (prev && prev.sessionId === id ? setConversationModels(prev, models) : prev));
+      })
+      .catch(() => {
+        // Non-fatal: the picker stays empty until the menu is reopened.
+        modelsFetchRef.current = null;
+      });
+  }, []);
+
   // A history session that just became live/daemon may not have delivered a
   // fresh snapshot with models yet (only a `session` summary / `state` event):
   // fill the model picker once the source flips.
   useEffect(() => {
     if (phase !== "ready" || !selectedId || !convSource || convSource === "history") return;
-    if ((convRef.current?.models.length ?? 0) > 0) return;
-    let cancelled = false;
-    api
-      .getSessionModels(selectedId)
-      .then((models) => {
-        if (cancelled || models.length === 0) return;
-        setConv((prev) => (prev && prev.sessionId === selectedId ? setConversationModels(prev, models) : prev));
-      })
-      .catch(() => {
-        // Non-fatal: the picker stays empty until the menu is reopened.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [phase, selectedId, convSource]);
+    ensureModels(selectedId);
+  }, [phase, selectedId, convSource, ensureModels]);
 
   const handleWake = useCallback(() => {
     const id = selectedRef.current;
@@ -345,62 +386,64 @@ export default function App() {
       return;
     }
     let disposed = false;
-    setConv(null);
+    // Cached conversations render immediately and resume from their `seq`;
+    // uncached ones start empty and get the daemon's snapshot. Pending local
+    // echoes belong to the moment of sending, so they are dropped here (session
+    // switch / reconnect): the snapshot or replay then carries the real message.
+    const cached = conversationCache.get(selectedId);
+    setConv(cached ? dropPendingLocalMessages(cached) : cached);
     setConn("connecting");
-    eventSeqRef.current = 0;
 
-    const source = api.openSessionStream(selectedId, {
-      onSnapshot: (snapshot) => {
-        if (disposed) return;
-        const snapshotId = typeof snapshot.id === "string" && snapshot.id ? snapshot.id : selectedId;
-        if (snapshotId !== selectedId) return;
-        // A fresh snapshot replaces the conversation (and its pagination), so
-        // any older-page request from before it must not apply.
-        invalidateOlderPage();
-        eventSeqRef.current =
-          typeof snapshot.seq === "number" && Number.isFinite(snapshot.seq) ? snapshot.seq : eventSeqRef.current;
-        setConv(conversationFromSnapshot(snapshot));
-        setConn("open");
-        // Snapshots may carry an empty model list; fill it through get_models.
-        if ((snapshot.models?.length ?? 0) === 0 && snapshot.source !== "history") {
-          void api
-            .getSessionModels(selectedId)
-            .then((models) => {
-              if (disposed || models.length === 0) return;
-              setConv((prev) => (prev && prev.sessionId === selectedId ? setConversationModels(prev, models) : prev));
-            })
-            .catch(() => {
-              // Non-fatal: the model picker just stays empty.
-            });
-        }
+    const source = api.openSessionStream(
+      selectedId,
+      {
+        onSnapshot: (snapshot) => {
+          if (disposed) return;
+          const snapshotId = typeof snapshot.id === "string" && snapshot.id ? snapshot.id : selectedId;
+          if (snapshotId !== selectedId) return;
+          // A fresh snapshot replaces the conversation (and its pagination), so
+          // any older-page request from before it must not apply.
+          invalidateOlderPage();
+          setConv((prev) => reconcileSnapshot(prev && prev.sessionId === selectedId ? prev : null, snapshot));
+          setConn("open");
+          // Snapshots may carry an empty model list; fill it through get_models.
+          if ((snapshot.models?.length ?? 0) === 0 && snapshot.source !== "history") ensureModels(selectedId);
+        },
+        onResume: () => {
+          if (disposed) return;
+          // The replayed `event` frames carry their own seq; `resume` only means
+          // the daemon caught us up without a snapshot, so the stream is live now.
+          setConn("open");
+        },
+        onEvent: (envelope) => {
+          if (disposed) return;
+          setConv((prev) => (prev && prev.sessionId === selectedId ? applyEvent(prev, envelope) : prev));
+        },
+        onSession: (summary) => {
+          if (disposed) return;
+          if (summary.id && summary.id !== selectedId) return;
+          setConv((prev) => (prev && prev.sessionId === selectedId ? applySessionSummary(prev, summary) : prev));
+          setSessions((prev) => prev.map((session) => (session.id === summary.id ? { ...session, ...summary } : session)));
+        },
+        onHandoff: (handoff) => {
+          if (disposed) return;
+          if (handoff.sessionId === selectedId) return;
+          void refreshSessions();
+          selectSession(handoff.sessionId);
+        },
+        onError: () => {
+          if (disposed) return;
+          setConn("reconnecting");
+        },
       },
-      onEvent: (envelope) => {
-        if (disposed) return;
-        setConv((prev) => (prev && prev.sessionId === selectedId ? applyEvent(prev, envelope) : prev));
-      },
-      onSession: (summary) => {
-        if (disposed) return;
-        if (summary.id && summary.id !== selectedId) return;
-        setConv((prev) => (prev && prev.sessionId === selectedId ? applySessionSummary(prev, summary) : prev));
-        setSessions((prev) => prev.map((session) => (session.id === summary.id ? { ...session, ...summary } : session)));
-      },
-      onHandoff: (handoff) => {
-        if (disposed) return;
-        if (handoff.sessionId === selectedId) return;
-        void refreshSessions();
-        selectSession(handoff.sessionId);
-      },
-      onError: () => {
-        if (disposed) return;
-        setConn("reconnecting");
-      },
-    });
+      { since: cached?.seq ?? null },
+    );
 
     return () => {
       disposed = true;
       source.close();
     };
-  }, [phase, selectedId, refreshSessions, selectSession, invalidateOlderPage]);
+  }, [phase, selectedId, refreshSessions, selectSession, invalidateOlderPage, ensureModels]);
 
   // --- older entries pagination -------------------------------------------
   const handleLoadOlder = useCallback(async () => {
@@ -634,15 +677,38 @@ export default function App() {
       // Slash prompts go through pi's prompt-template expansion so extension
       // commands / skills / templates execute on the pi side.
       const expandPromptTemplates = isSlashPrompt(text) ? true : undefined;
+      // Local optimistic echo (R1): conversation content is 100% SSE-driven, so a
+      // sent message stays invisible until pi reports it back — for a steered
+      // message on a busy session that is only after the current turn. Plain
+      // prompts only: slash commands/templates may add no user entry at all, so an
+      // echo there could linger. Dropped again if the request itself fails.
+      const now = Date.now();
+      const echoId = isSlashPrompt(text) ? null : localUserMessageId(text, now);
+      if (echoId) {
+        const echoImages: ImageContent[] = images.map((image) => ({
+          type: "image",
+          data: image.data,
+          mimeType: image.mimeType,
+        }));
+        setConv((prev) => (prev && prev.sessionId === id ? appendLocalUserMessage(prev, text, now, echoImages) : prev));
+      }
       try {
-        await api.promptSession(id, text, {
+        const result = await api.promptSession(id, text, {
           deliverAs,
           images: images.length > 0 ? images : undefined,
           expandPromptTemplates,
         });
+        // `pending` means pi accepted the message but did not ack in time (slow
+        // prompt preflight / still-starting session): it WILL be delivered, so the
+        // draft stays cleared and no "Send failed" is shown (a retry would send it
+        // twice).
+        if (api.promptDisposition(result) === "pending") {
+          pushToast("Sent — the agent is still starting or busy; your message will be delivered as soon as it is ready", "info");
+        }
         if (wasHistory) void refreshSessions();
         return true;
       } catch (error) {
+        if (echoId) setConv((prev) => (prev && prev.sessionId === id ? removeLocalUserMessage(prev, echoId) : prev));
         if (!(error instanceof ApiError && error.status === 401)) pushToast(describeError(error, "Send failed"));
         return false;
       }
@@ -696,6 +762,7 @@ export default function App() {
         selectedId={selectedId}
         onSelect={selectSession}
         onToast={pushToast}
+        onRefreshSessions={refreshSessions}
       />
       {sidebarOpen && (
         <div className="sidebar-backdrop" role="presentation" onClick={() => setSidebarOpen(false)} />

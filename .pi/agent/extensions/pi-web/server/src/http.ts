@@ -4,8 +4,10 @@
  * - cookie (`pi_web`) or Bearer auth for `/api/*` except `/api/health` and
  *   `/api/auth*` (+ `/api/logout`)
  * - Host/Origin checks (loopback / configured hostname only)
- * - SSE streams: `snapshot` first, live events with `id: <seq>` and
- *   `data: {seq, event}`, `session`/`snapshot`/`handoff`/`ping` control events
+ * - SSE streams: `snapshot` first (or `session` + `resume` + replayed events when
+ *   `?since=`/`Last-Event-ID` is covered by the session's ring buffer), live events
+ *   with `id: <seq>` and `data: {seq, event}`, `session`/`snapshot`/`handoff`/`resume`/`ping`
+ *   control events
  * - static files from `web/dist` with SPA fallback and a friendly 503 page
  */
 
@@ -16,14 +18,13 @@ import { extname, join, resolve, sep } from "node:path";
 import { formatError, type LoggerLike } from "./log.ts";
 import type { AuthManager } from "./auth.ts";
 import { isAllowedHostHeader, isAllowedOrigin } from "./paths.ts";
-import { RegistryError, type SessionRegistry } from "./sessions.ts";
+import { RegistryError, parseSince, type SessionRegistry } from "./sessions.ts";
 import type { PluginManager, PluginRequest, PluginStreamClient } from "./plugins.ts";
 import {
 	DEFAULT_HEARTBEAT_MS,
 	MAX_HTTP_BODY_BYTES,
 	SERVER_NAME,
 	isRecord,
-	type SessionSummary,
 	type StreamSubscriber,
 } from "./wire.ts";
 
@@ -241,6 +242,17 @@ function searchParamsRecord(params: URLSearchParams): Record<string, string> {
 		Object.defineProperty(out, key, { value, enumerable: true, configurable: true, writable: true });
 	}
 	return out;
+}
+
+/** First non-empty string value of a request header (Node allows string[]). */
+function headerValue(value: string | string[] | undefined): string | null {
+	if (typeof value === "string" && value.trim().length > 0) return value.trim();
+	if (Array.isArray(value)) {
+		for (const item of value) {
+			if (typeof item === "string" && item.trim().length > 0) return item.trim();
+		}
+	}
+	return null;
 }
 
 /** SSE writer for a plugin stream (`PluginStreamClient`), buffering until headers are sent. */
@@ -509,7 +521,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 			const id = segments[1];
 			if (segments.length === 2) {
 				if (method !== "GET") throw new HttpError(405, "method_not_allowed");
-				const detail = await options.registry.getSession(id);
+				const detail = await options.registry.getSession(id, { tail: url.searchParams.get("tail") });
 				if (!detail) throw new HttpError(404, "not_found");
 				sendJson(res, 200, detail);
 				return;
@@ -579,10 +591,18 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 				}
 				if (action === "stream") {
 					if (method !== "GET") throw new HttpError(405, "method_not_allowed");
-					await handleSessionStream(req, res, id);
+					await handleSessionStream(req, res, id, url.searchParams);
 					return;
 				}
 				throw new HttpError(404, "not_found");
+			}
+			// `GET /api/sessions/:id/entries/:entryRef/full` → one untruncated entry.
+			if (segments.length === 5 && segments[2] === "entries" && segments[4] === "full") {
+				if (method !== "GET") throw new HttpError(405, "method_not_allowed");
+				const full = await options.registry.entryFull(id, segments[3]);
+				if (!full) throw new HttpError(404, "not_found");
+				sendJson(res, 200, full);
+				return;
 			}
 			throw new HttpError(404, "not_found");
 		}
@@ -633,17 +653,24 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 	// SSE streams
 	// ---------------------------------------------------------------------
 
-	async function handleSessionStream(req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
+	async function handleSessionStream(
+		req: IncomingMessage,
+		res: ServerResponse,
+		id: string,
+		params: URLSearchParams,
+	): Promise<void> {
 		const subscriber = new SseConnection(res);
 		const unsubscribe = options.registry.addSubscriber(id, subscriber);
-		let detail: { session: SessionSummary; snapshot: unknown } | null = null;
+		// `?since=` (explicit reconnect) wins over the browser's `Last-Event-ID`.
+		const since = params.get("since") ?? headerValue(req.headers["last-event-id"]);
+		let bootstrap: Awaited<ReturnType<SessionRegistry["streamBootstrap"]>> = null;
 		try {
-			detail = await options.registry.getSession(id);
+			bootstrap = await options.registry.streamBootstrap(id, { tail: params.get("tail"), since });
 		} catch (error) {
 			unsubscribe();
 			throw error;
 		}
-		if (!detail) {
+		if (!bootstrap) {
 			unsubscribe();
 			subscriber.closed = true;
 			throw new HttpError(404, "not_found");
@@ -667,8 +694,21 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 		req.on("close", cleanup);
 		res.on("close", cleanup);
 		res.on("error", cleanup);
-		subscriber.send("snapshot", detail.snapshot);
-		subscriber.send("session", detail.session);
+		if (bootstrap.mode === "resume") {
+			// Incremental resume: a minimal `session` summary + `resume` marker, then
+			// the missed `{seq, event}` frames in order (no snapshot at all).
+			subscriber.send("session", bootstrap.session);
+			subscriber.send("resume", {
+				sessionId: id,
+				seq: bootstrap.seq,
+				from: parseSince(since) ?? 0,
+				count: bootstrap.events.length,
+			});
+			for (const entry of bootstrap.events) subscriber.send("event", entry, entry.seq);
+		} else {
+			subscriber.send("snapshot", bootstrap.snapshot);
+			subscriber.send("session", bootstrap.session);
+		}
 		subscriber.resume();
 	}
 
@@ -906,7 +946,10 @@ function mapError(error: unknown): { status: number; code: string; message?: str
 	if (error instanceof RegistryError) {
 		switch (error.code) {
 			case "not_found":
-				return { status: 404, code: "not_found" };
+			case "entry_not_found":
+				return { status: 404, code: error.code };
+			case "entry_too_large":
+				return { status: 413, code: error.code, message: error.message };
 			case "not_live":
 			case "already_live":
 			case "not_daemon_owned":

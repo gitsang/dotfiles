@@ -18,6 +18,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { formatError, type LoggerLike } from "./log.ts";
 import { reconstructBranch } from "./history.ts";
 import {
+	PROMPT_COMMAND_TIMEOUT_MS,
 	boundToolPartial,
 	isCompactionReason,
 	isDeliverAs,
@@ -57,6 +58,13 @@ export interface RpcSessionOptions {
 	now?: () => number;
 	initTimeoutMs?: number;
 	requestTimeoutMs?: number;
+	/**
+	 * Wait for pi's `prompt` ack (default 120s): pi answers only after its prompt
+	 * preflight succeeds (auto-compaction check + `before_agent_start`), which can
+	 * take far longer than a normal command. A timeout is reported as
+	 * `disposition:"pending"`, never as a failure.
+	 */
+	promptTimeoutMs?: number;
 	/** Shutdown escalation delays (defaults: 3s SIGTERM, 5s SIGKILL, 6s give up). */
 	stopGraceMs?: number;
 	stopKillMs?: number;
@@ -105,6 +113,7 @@ export class RpcSession {
 	private readonly log: LoggerLike;
 	private readonly now: () => number;
 	private readonly requestTimeoutMs: number;
+	private readonly promptTimeoutMs: number;
 	private child: ChildProcessWithoutNullStreams | null = null;
 	private stdin: NodeJS.WritableStream | null = null;
 	private stdout: NodeJS.ReadableStream | null = null;
@@ -131,6 +140,7 @@ export class RpcSession {
 		this.log = options.log;
 		this.now = options.now ?? Date.now;
 		this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+		this.promptTimeoutMs = options.promptTimeoutMs ?? PROMPT_COMMAND_TIMEOUT_MS;
 		this.cwd = options.cwd;
 		this.sessionFile = options.sessionFile ?? null;
 		const nowIso = new Date(this.now()).toISOString();
@@ -702,11 +712,15 @@ export class RpcSession {
 			request = { type: "prompt", message: text, ...(images.length > 0 ? { images } : {}) };
 		}
 		const epochBefore = this.eventCounter;
-		const res = await this.request(request, this.requestTimeoutMs);
+		const res = await this.request(request, this.promptTimeoutMs);
 		if (!res.success) {
 			const lower = (res.error ?? "").toLowerCase();
+			// pi answers `prompt`/`steer`/`follow_up` only once prompt preflight succeeded;
+			// when that ack times out the message is already queued in pi, so report it
+			// as accepted-but-pending instead of a failure the user would retry.
+			if (lower === "timeout") return { ok: true, data: { disposition: "pending" } };
 			if (lower.includes("streaming") || lower.includes("busy") || lower.includes("already")) return { ok: false, error: "busy" };
-			if (lower === "timeout" || lower === "exited" || lower === "not_running") return { ok: false, error: lower };
+			if (lower === "exited" || lower === "not_running") return { ok: false, error: lower };
 			return { ok: false, error: "send_failed" };
 		}
 		const disposition = isRecord(res.data) && typeof res.data.disposition === "string" ? res.data.disposition : "started";

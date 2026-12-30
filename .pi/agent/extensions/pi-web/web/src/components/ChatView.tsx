@@ -234,7 +234,7 @@ export function ChatView({
             </div>
           )}
           {visibleItems.map((item) => (
-            <ConversationItemView key={item.id} item={item} />
+            <ConversationItemView key={item.id} item={item} sessionId={conv.sessionId} />
           ))}
           {hasStreamContent && !compaction && <StreamingMessage text={streamText} thinking={streamThinking} />}
           {compaction && compactionLabel ? (

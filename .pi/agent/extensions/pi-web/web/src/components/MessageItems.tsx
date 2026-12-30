@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import type {
   AssistantItem,
   CompactionItem,
@@ -7,7 +7,9 @@ import type {
   ToolItem,
   UserItem,
 } from "../types.ts";
-import { formatClock, formatCost, formatTokens } from "../format.ts";
+import { ApiError, describeError, getEntryFull } from "../api.ts";
+import { formatBytes, formatClock, formatCost, formatTokens } from "../format.ts";
+import { fullOutputCache, fullOutputKey, loadFullToolOutput } from "../fulloutput.ts";
 import { Markdown } from "./Markdown.tsx";
 import { ToolCard } from "./ToolCard.tsx";
 import { ImageGrid } from "./ImageGrid.tsx";
@@ -31,6 +33,8 @@ function UserMessage({ item }: { item: UserItem }) {
     <article className="msg msg-user" data-item-id={item.id}>
       <div className="msg-head">
         <span className="msg-role">You</span>
+        {/* Local optimistic echo: sent, but pi has not reported it back yet (R1). */}
+        {item.pending === true && <span className="msg-pending">sending…</span>}
         {item.timestamp !== null && <span className="msg-time">{formatClock(item.timestamp)}</span>}
       </div>
       <div className="bubble user-bubble">
@@ -75,8 +79,45 @@ function AssistantMessage({ item }: { item: AssistantItem }) {
   );
 }
 
-function CustomMessage({ item }: { item: CustomItem }) {
+/**
+ * Custom / shell message. When the server capped this entry's text
+ * (`item.truncated`, 方案 A) a hint with the kept/total size is shown above the
+ * kept prefix, and clicking it loads the full text once through
+ * `GET /api/sessions/:id/entries/:entryRef/full` (same path as `ToolCard`).
+ */
+function CustomMessage({ item, sessionId }: { item: CustomItem; sessionId: string }) {
   const isShell = item.customType === "bash";
+  const truncation = item.truncated;
+  const entryRef = truncation?.entryRef ?? "";
+  const cacheKey = entryRef ? fullOutputKey(sessionId, entryRef) : "";
+  const [loadedText, setLoadedText] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadingRef = useRef(false);
+  // A previous expand (or the shared cache) already has the full output.
+  const fullText = loadedText ?? (cacheKey ? fullOutputCache.get(cacheKey) : null);
+  const showTruncatedHint = Boolean(truncation) && fullText === null;
+  const text = fullText ?? item.text;
+
+  const handleLoadFull = useCallback(() => {
+    if (!entryRef || loadingRef.current) return;
+    loadingRef.current = true;
+    setLoading(true);
+    setLoadError(null);
+    void loadFullToolOutput({ sessionId, entryRef, fetchEntry: getEntryFull })
+      .then((value) => {
+        loadingRef.current = false;
+        setLoading(false);
+        setLoadedText(value);
+      })
+      .catch((error: unknown) => {
+        loadingRef.current = false;
+        setLoading(false);
+        if (error instanceof ApiError && error.status === 401) return;
+        setLoadError(describeError(error, "Could not load full output"));
+      });
+  }, [entryRef, sessionId]);
+
   return (
     <article className="msg msg-custom" data-item-id={item.id}>
       <div className="msg-head">
@@ -84,7 +125,35 @@ function CustomMessage({ item }: { item: CustomItem }) {
         {item.timestamp !== null && <span className="msg-time">{formatClock(item.timestamp)}</span>}
       </div>
       <div className="bubble custom-bubble">
-        {isShell ? <pre className="plain-pre">{item.text}</pre> : <Markdown text={item.text} />}
+        {showTruncatedHint && truncation && (
+          <div className="tool-truncated">
+            <span className="tool-truncated-note">
+              output truncated — {formatBytes(truncation.originalBytes)} total, {formatBytes(truncation.keptBytes)} kept
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm tool-truncated-btn"
+              onClick={handleLoadFull}
+              disabled={loading}
+            >
+              {loading ? (
+                <>
+                  <span className="spinner" /> Loading full output…
+                </>
+              ) : loadError ? (
+                "Retry loading full output"
+              ) : (
+                "Click to load full output"
+              )}
+            </button>
+            {loadError && (
+              <span className="tool-truncated-error" role="alert">
+                {loadError}
+              </span>
+            )}
+          </div>
+        )}
+        {isShell ? <pre className="plain-pre">{text}</pre> : <Markdown text={text} />}
         <ImageGrid images={item.images} />
       </div>
     </article>
@@ -116,16 +185,23 @@ export function isVisibleItem(item: ConversationItem): boolean {
   return true;
 }
 
-export const ConversationItemView = memo(function ConversationItemView({ item }: { item: ConversationItem }) {
+export const ConversationItemView = memo(function ConversationItemView({
+  item,
+  sessionId,
+}: {
+  item: ConversationItem;
+  /** Session id, needed to fetch a truncated tool/custom output in full. */
+  sessionId: string;
+}) {
   switch (item.kind) {
     case "user":
       return <UserMessage item={item} />;
     case "assistant":
       return <AssistantMessage item={item} />;
     case "tool":
-      return <ToolCard item={item as ToolItem} />;
+      return <ToolCard item={item as ToolItem} sessionId={sessionId} />;
     case "custom":
-      return <CustomMessage item={item} />;
+      return <CustomMessage item={item} sessionId={sessionId} />;
     case "compaction":
       return <CompactionDivider item={item} />;
   }

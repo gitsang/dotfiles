@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { ApiError, describeError, getEntryFull } from "../api.ts";
 import type { ToolItem, ToolStatus } from "../types.ts";
-import { formatArgsSummary, formatDuration, truncate } from "../format.ts";
+import { formatArgsSummary, formatBytes, formatDuration, truncate } from "../format.ts";
+import { fullOutputCache, fullOutputKey, loadFullToolOutput } from "../fulloutput.ts";
 import { ChevronIcon } from "./Icons.tsx";
 import { ImageGrid } from "./ImageGrid.tsx";
 
@@ -29,14 +31,50 @@ function StatusGlyph({ status }: { status: ToolStatus }) {
   );
 }
 
-/** Collapsible tool call card: name, args summary, live output, result/error, duration. */
-export function ToolCard({ item }: { item: ToolItem }) {
+/**
+ * Collapsible tool call card: name, args summary, live output, result/error, duration.
+ *
+ * When the server capped this entry's output (`item.truncated`) the result starts
+ * collapsed as a one-line hint; clicking it (or retrying after a failure) loads
+ * the full output once via `GET /api/sessions/:id/entries/:entryRef/full` and
+ * renders it in place.
+ */
+export function ToolCard({ item, sessionId }: { item: ToolItem; sessionId: string }) {
   const [open, setOpen] = useState(item.status === "error");
+  const truncation = item.truncated;
+  const entryRef = truncation?.entryRef ?? "";
+  const cacheKey = entryRef ? fullOutputKey(sessionId, entryRef) : "";
+  const [loadedText, setLoadedText] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadingRef = useRef(false);
   const argsSummary = formatArgsSummary(item.args, 140);
   const hasArgs = item.args !== undefined && item.args !== null;
   const resultImages = item.resultImages ?? [];
   const partial = item.partial ?? "";
-  const resultText = item.resultText ?? "";
+  // A previous expand (or the shared cache) already has the full output.
+  const fullText = loadedText ?? (cacheKey ? fullOutputCache.get(cacheKey) : null);
+  const showTruncatedHint = Boolean(truncation) && fullText === null;
+  const resultText = fullText ?? item.resultText ?? "";
+
+  const handleLoadFull = useCallback(() => {
+    if (!entryRef || loadingRef.current) return;
+    loadingRef.current = true;
+    setLoading(true);
+    setLoadError(null);
+    void loadFullToolOutput({ sessionId, entryRef, fetchEntry: getEntryFull })
+      .then((text) => {
+        loadingRef.current = false;
+        setLoading(false);
+        setLoadedText(text);
+      })
+      .catch((error: unknown) => {
+        loadingRef.current = false;
+        setLoading(false);
+        if (error instanceof ApiError && error.status === 401) return;
+        setLoadError(describeError(error, "Could not load full output"));
+      });
+  }, [entryRef, sessionId]);
 
   return (
     <div className={`tool-card tool-${item.status}`} data-item-id={item.id}>
@@ -77,11 +115,44 @@ export function ToolCard({ item }: { item: ToolItem }) {
               <pre className="tool-pre">{partial}</pre>
             </div>
           )}
-          {resultText && (
+          {showTruncatedHint && truncation ? (
             <div className="tool-section">
               <div className="tool-section-label">{item.status === "error" ? "Error" : "Result"}</div>
-              <pre className="tool-pre">{resultText}</pre>
+              <div className="tool-truncated">
+                <span className="tool-truncated-note">
+                  output truncated — {formatBytes(truncation.originalBytes)} total, {formatBytes(truncation.keptBytes)}{" "}
+                  kept
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm tool-truncated-btn"
+                  onClick={handleLoadFull}
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <>
+                      <span className="spinner" /> Loading full output…
+                    </>
+                  ) : loadError ? (
+                    "Retry loading full output"
+                  ) : (
+                    "Click to load full output"
+                  )}
+                </button>
+                {loadError && (
+                  <span className="tool-truncated-error" role="alert">
+                    {loadError}
+                  </span>
+                )}
+              </div>
             </div>
+          ) : (
+            resultText && (
+              <div className="tool-section">
+                <div className="tool-section-label">{item.status === "error" ? "Error" : "Result"}</div>
+                <pre className="tool-pre">{resultText}</pre>
+              </div>
+            )
           )}
           {resultImages.length > 0 && (
             <div className="tool-section">

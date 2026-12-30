@@ -19,6 +19,8 @@ export const MAX_BRANCH_ENTRIES = 200_000;
 export const MAX_SESSION_FILE_BYTES = 256 * 1024 * 1024;
 /** Max distinct session files kept in the branch cache (LRU). */
 export const BRANCH_CACHE_MAX_ENTRIES = 8;
+/** Default max age of the shared `list()` scan result (polling clients share one scan). */
+export const DEFAULT_LIST_CACHE_MS = 1000;
 
 export interface SessionIndexEntry {
 	sessionFile: string;
@@ -328,19 +330,30 @@ interface CachedBranch {
 	branch: SessionBranch;
 }
 
+export interface HistoryIndexOptions {
+	/** Max age of the shared `list()` scan result in ms (default 1000); 0 disables the throttle. */
+	listCacheMs?: number;
+}
+
 /**
  * Stat-cached history index over a pi sessions root. Changed files are
  * re-parsed incrementally; unchanged files reuse the cached summary.
  */
 export class HistoryIndex {
 	private readonly root: string;
+	private readonly listCacheMs: number;
 	private cache = new Map<string, SessionIndexEntry>();
 	/** Stat-keyed LRU of reconstructed branches; successive page reads avoid re-parsing JSONL. */
 	private branchCache = new Map<string, CachedBranch>();
 	private chain: Promise<unknown> = Promise.resolve();
+	/** Shared recent scan result for `list()` (polling clients reuse it). */
+	private listCache: { at: number; entries: SessionIndexEntry[] } | null = null;
+	private listInFlight: Promise<SessionIndexEntry[]> | null = null;
 
-	constructor(root: string) {
+	constructor(root: string, options: HistoryIndexOptions = {}) {
 		this.root = resolve(root);
+		const given = options.listCacheMs;
+		this.listCacheMs = typeof given === "number" && Number.isFinite(given) ? Math.max(0, Math.trunc(given)) : DEFAULT_LIST_CACHE_MS;
 	}
 
 	get sessionRoot(): string {
@@ -408,7 +421,17 @@ export class HistoryIndex {
 	}
 
 	async list(): Promise<SessionIndexEntry[]> {
-		const entries = await this.scan();
+		const cached = this.listCache;
+		if (cached && this.listCacheMs > 0 && Date.now() - cached.at < this.listCacheMs) return cached.entries.slice();
+		let pending = this.listInFlight;
+		if (!pending) {
+			pending = this.scan().finally(() => {
+				if (this.listInFlight === pending) this.listInFlight = null;
+			});
+			this.listInFlight = pending;
+		}
+		const entries = await pending;
+		this.listCache = { at: Date.now(), entries };
 		return entries.slice();
 	}
 
@@ -463,6 +486,7 @@ export class HistoryIndex {
 		const abs = resolve(file);
 		this.cache.delete(abs);
 		this.branchCache.delete(abs);
+		this.listCache = null;
 	}
 }
 

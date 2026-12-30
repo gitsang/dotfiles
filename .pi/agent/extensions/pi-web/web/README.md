@@ -48,8 +48,9 @@ daemon is bound to.
   sets the `pi_web` cookie. Wrong password shows an inline error. Any later
   authenticated API call returning `401` sends the app back to the login card.
   Logout (`POST /api/logout`) is in the sidebar header.
-- **Sidebar**: sessions from `GET /api/sessions` (polled every 2s + refreshed
-  after actions), grouped by `project` (collapsible group headers), client-side
+- **Sidebar**: sessions from `GET /api/sessions` (polled every 6s while the tab is
+  visible, paused when hidden + refreshed on focus/visibility change and after
+  actions), grouped by `project` (collapsible group headers), client-side
   filter, and per-row status dot (`busy` pulsing / `idle` green / `offline`
   grey), source badge (`live` / `daemon` / `history`) and relative
   `updatedAt`. **New session** opens a small dialog (optional cwd) →
@@ -87,9 +88,44 @@ daemon is bound to.
   attachments (`data:` thumbnails). System messages and metadata entries
   (`model_change`, `thinking_level_change`, `label`, `custom`, `usage`, …) are
   not rendered. Assistant stubs without text/tools are hidden.
+- **Truncated entry text (方案 A)**: the daemon caps one entry's text at 32 KiB
+  and marks the entry (`truncated: true`, `originalBytes`, `keptBytes`,
+  `entryRef`). `src/entries.ts` carries that marker onto the item it renders as —
+  the tool card (`ToolItem.truncated`, capped `toolResult`) and the shell / custom
+  card (`CustomItem.truncated`, capped `bashExecution.output`); a capped entry
+  renders a collapsed hint —
+  `output truncated — 1.7 MB total, 32 KB kept` plus a **Click to load full
+  output** button (`Loading full output…` while in flight, `Retry loading full
+  output` + the error text on failure). Clicking calls
+  `GET /api/sessions/:id/entries/:entryRef/full` (`api.getEntryFull`), extracts
+  the tool result / shell text from the returned entry, and renders it in place of
+  the capped text (the custom card shows the hint above the kept prefix, the tool
+  card replaces its result section). Loaded text is cached module-level per
+  `(sessionId, entryRef)` in
+  `src/fulloutput.ts` (`FULL_OUTPUT_CACHE_MAX_ENTRIES = 16`, LRU) and concurrent
+  loads share one request, so an entry is fetched at most once per tab; a
+  failed load is not cached and can be retried. Only the card body changes on
+  expand, so the rest of the list keeps its `React.memo` identity. Entries the
+  server did not cap are rendered exactly as before (no marker, no button).
 - **Live streaming**: `EventSource("/api/sessions/:id/stream")` per selected
-  session; the stream is closed when switching sessions. `snapshot` resets
-  state from scratch (also on auto-reconnect); `event` envelopes with
+  session; the stream is closed when switching sessions. The last
+  `CONVERSATION_CACHE_MAX_ENTRIES = 6` conversations are cached module-level
+  (`web/src/cache.ts`), so switching back renders instantly and reconnects with
+  `?since=<seq>` (server replays missed events with `session` + `resume` + `event`
+  frames instead of a snapshot whenever its ring buffer covers `seq` and no
+  structural snapshot refresh — compaction/branch switch/spawn/offline — happened
+  at or after that watermark).
+  `snapshot` is merged into the cached state by `reconcileSnapshot` (older loaded
+  items kept, tail upserted by item id; a cached item whose id matches and whose
+  content is unchanged is reused as-is so `React.memo` stays effective, and
+  otherwise the fresh item replaces it — merging unconditionally would carry a
+  stale `status`/`resultText` across a branch switch. The only exception is an
+  orphan tool card, i.e. `kind === "tool" && args === undefined`, produced when
+  the snapshot window starts at its `toolResult`: that one is merged with
+  `mergeConversationItem` so the cached card keeps its `args` while status/result
+  come from the snapshot); the cache is
+  dropped and rebuilt when continuity cannot be proven (branch switch/compaction,
+  `entryCount` shrink, older `seq`); `event` envelopes with
   `seq <= snapshot.seq` are ignored; `session` updates the summary/state
   (offline clears streaming + pending prompts); `ping` is a no-op.
   `message_delta` accumulates text/thinking per `contentIndex`/`messageTs`
@@ -114,10 +150,27 @@ daemon is bound to.
   Optional image attachments (paperclip, up to 4 images ≤5MB each, base64 +
   mimeType in `images`).
   Command errors surface as toasts. Sending is disabled while the request is
-  in flight; messages are echoed from events/snapshot (no optimistic bubble).
-  While the request is in flight the button shows a spinner with
-  `Waking…` (history session) or `Sending…`; the draft is only cleared once
-  the command succeeded (failures keep it and show a toast).
+  in flight; the button shows a spinner with `Waking…` (history session) or
+  `Sending…`, and the draft is only cleared once the command succeeded
+  (failures keep it and show a toast).
+- **Optimistic echo (R1)**: because the conversation is 100% SSE-driven, a sent
+  message is echoed locally right away (`appendLocalUserMessage` in `stream.ts`)
+  as a `pending` `UserItem` (`sending…` next to `You`), so it is visible even
+  while pi is mid-turn — a steered message only comes back from pi once the
+  running turn ends. The echo is replaced **in place** by the real
+  `message_end` when the user text matches (oldest pending echo first, so
+  sending the same text twice stays two messages) and is retired by a snapshot
+  that already carries the message (only real messages *new* compared to the
+  cached state count). It is dropped again when the send fails, and pending
+  echoes are dropped whenever a session's stream is (re)opened. `seq`,
+  `entryCount` and the pagination cursor are never touched by an echo. Slash
+  prompts (`/…`) are not echoed (pi may add no user entry for them).
+- **`disposition:"pending"` (R2)**: a `prompt` that the daemon accepted but could
+  not have acknowledged in time (pi still in prompt preflight, or the session
+  still spawning) answers `{ok:true, data:{disposition:"pending"}}` instead of
+  an error. `api.promptDisposition()` detects it: the UI shows an info toast
+  (`Sent — the agent is still starting or busy…`), keeps the local echo, clears
+  the draft and never offers a retry (which would deliver the message twice).
 - **History sessions / auto-resume (P1)**: no Resume click. For
   `source === "history"` the composer stays enabled, the source badge shows
   `history` and the hint under the composer reads `History session · sending a
@@ -175,8 +228,13 @@ facets. The browser loads only the web facet.
   `{ plugin: { name, version, title, rpc, events, host }, host }`.
   `host` is `{ selectedSession: { id, pid? } | null, openSession(agentId),
   toast(text, kind?) }`; `openSession` resolves `agentId` against sessions by
-  `id === agentId` or `String(pid) === agentId` / `Number(agentId) === pid`
-  and toasts `No session found for agent …` when unmatched.
+  `id === agentId` or `String(pid) === agentId` / `Number(agentId) === pid`.
+  A miss on the cached list forces one refresh of `GET /api/sessions` and
+  retries (the browser list lags behind the plugin's own view: 6 s poll,
+  paused while the tab is hidden); only if the retry misses too does it toast
+  `No session for agent … in this pi-web instance — the session may have no
+  messages yet, or belongs to another pi-web daemon.` (error level, so it
+  stays long enough to read). Sidebar card clicks go through the same path.
   `composer.status` is rendered inside the composer card: when at least one
   contribution is registered, the slot replaces the default
   `<div class="composer-hint">` and receives `host.composer = { hint,
@@ -224,7 +282,7 @@ facets. The browser loads only the web facet.
 |---|---|
 | cookie auth: `GET /api/auth/status`, `POST /api/auth`, `POST /api/logout`, 401 handling | `src/api.ts`, `src/components/Login.tsx`, `src/App.tsx` |
 | `SessionSummary` / `SessionSnapshot` / `UiCommand` / events types | `src/types.ts` |
-| `GET /api/sessions` (poll 2s), `POST /api/sessions/new`, `POST .../stop`, `POST .../resume` (kept in `api.ts`, unused by the UI) | `src/api.ts`, `src/App.tsx`, `src/components/Header.tsx`, `NewSessionDialog.tsx` |
+| `GET /api/sessions` (poll 6s while visible), `POST /api/sessions/new`, `POST .../stop`, `POST .../resume` (kept in `api.ts`, unused by the UI) | `src/api.ts`, `src/App.tsx`, `src/components/Header.tsx`, `NewSessionDialog.tsx` |
 | `POST /api/sessions/:id/prewarm` (composer focus/keystroke) | `src/api.ts` (`prewarmSession`), `src/App.tsx` (`handleWake`), `src/components/Composer.tsx` |
 | `GET /api/sessions/:id/commands` + slash menu / `expandPromptTemplates` | `src/api.ts` (`getSessionCommands`), `src/commands.ts`, `src/App.tsx`, `src/components/Composer.tsx` |
 | `GET /api/sessions/:id/stream` (snapshot → events → session → ping) | `src/api.ts` (`openSessionStream`), `src/App.tsx` effect |
@@ -234,7 +292,8 @@ facets. The browser loads only the web facet.
 | shared React import map (`/sdk/*.js`) + `__PI_WEB_PLATFORM__` | `index.html`, `src/main.tsx`, `src/global.d.ts`, `public/sdk/*.js`, `scripts/gen-sdk.mjs` |
 | raw `entries` (docs/session-format.md, message-types.md) → render model | `src/entries.ts` |
 | snapshot + events → conversation state reducer | `src/stream.ts` |
-| tokens/cost/time/args/cwd formatting | `src/format.ts` |
+| truncation marker → full entry text on demand (cache + single flight) | `src/entries.ts` (`entryTruncation`), `src/api.ts` (`getEntryFull`), `src/fulloutput.ts`, `ToolCard.tsx`, `MessageItems.tsx` (`CustomMessage`) |
+| tokens/cost/time/args/cwd/bytes formatting | `src/format.ts` |
 
 Event flow in the reducer: `conversationFromSnapshot(snapshot)` builds initial
 state → `applyEvent(state, {seq, event})` per SSE `event` frame →
@@ -258,15 +317,21 @@ web/
     api.ts                 fetch wrappers, ApiError/describeError, plugin API + SSE helpers
     types.ts               WEB_PROTOCOL.md + PROTOCOL.md + render-model types
     entries.ts             pure: raw entries / messages -> ConversationItem[], usage, titles
-    stream.ts              pure: snapshot + events reducer, models
+    stream.ts              pure: snapshot + events reducer, reconcileSnapshot, models
+    cache.ts               module-level LRU of per-session ConversationState
+    fulloutput.ts          on-demand full tool output: bounded LRU + single-flight loader
     commands.ts            pure: slash-command matching / completion / isSlashPrompt
-    format.ts              pure: tokens/cost/duration/relative-time/args/cwd/hash/stripAnsi helpers
+    format.ts              pure: tokens/cost/bytes/duration/relative-time/args/cwd/hash/stripAnsi helpers
     styles.css             dark theme (CSS variables), command menu, responsive
-    entries.test.ts        node:test — entry parsing, tool pairing, dedupe, usage, titles
-    stream.test.ts         node:test — deltas, message_end, tools, seq filter, state
+    entries.test.ts        node:test — entry parsing, tool pairing, dedupe, usage, titles, truncation marker
+    stream.test.ts         node:test — deltas, message_end, tools, seq filter, state, reconcileSnapshot
+    api.test.ts            node:test — stream URL params (`since`/`tail`) + SSE frame wiring, `getEntryFull`
+    fulloutput.test.ts     node:test — full-output cache, request de-duplication, entry text extraction
+    cache.test.ts          node:test — per-session conversation LRU
     commands.test.ts       node:test — slash-command matching, completion, prompt detection
     format.test.ts         node:test — formatting + stripAnsi helpers
-    plugins.test.ts        node:test — slot registry: register/order/dispose/unknown/duplicate
+    plugins.test.ts        node:test — slot registry: register/order/dispose/unknown/duplicate,
+                           resolveAgentSession (cached hit / refresh-then-retry / still missing)
     plugins/
       registry.ts          pure slot registry (declared slots, stable snapshots, subscribe)
       types.ts             web-facet contract types (PluginWebContext, slots, events, rpc)
@@ -300,18 +365,22 @@ Dependencies: `react`, `react-dom` (UI), `marked` (Markdown), `dompurify`
 
 ```bash
 npm test                                    # node --test src/*.test.ts
-node --test src/entries.test.ts src/stream.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts
+node --test src/entries.test.ts src/stream.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts
 npm run typecheck
 npm run build
 ```
 
-The five `*.test.ts` files import only pure `.ts` modules (no JSX, no React,
+The `*.test.ts` files import only pure `.ts` modules (no JSX, no React,
 no DOM) and run directly under Node 26's native TypeScript type stripping and
 under `tsc --noEmit` (`allowImportingTsExtensions`, `erasableSyntaxOnly`).
-Coverage includes deltas, `message_end` reconciliation, tool lifecycle, seq
-filtering, state + compaction updates, `stripAnsi`, slash-command
-matching/completion, and the plugin slot registry (register/order/dispose/
-undeclared slot/duplicate id/stable snapshots).
+Coverage includes deltas, `message_end` reconciliation, `reconcileSnapshot`,
+tool lifecycle, seq filtering, state + compaction updates, the conversation
+cache LRU, `stripAnsi`, slash-command
+matching/completion, the truncation marker + on-demand full output
+(cache, request de-duplication, text extraction, tool and
+`bashExecution`/custom items), local-echo ordering on a busy session
+(steer: assistant before the user message) and the plugin slot registry
+(register/order/dispose/undeclared slot/duplicate id/stable snapshots).
 
 ## Known limitations / notes
 
@@ -342,6 +411,12 @@ undeclared slot/duplicate id/stable snapshots).
   local code.
 - **Streaming Markdown** re-renders the whole partial message on each delta
   (memoized per text, fine for typical response sizes).
+- **Full output**: the full entry is loaded only on click and rendered in
+  one `<pre>` (no virtual scrolling of a multi-MB output), cached per tab for
+  up to 16 entries. A capped `bashExecution` card shows the same hint above its
+  kept prefix and loads its full text through the same path, and a live
+  `message_end` frame is not capped (the next snapshot/page carries the capped
+  entry, whose marker survives the merge).
 - **Session `title`** in the snapshot is used as-is; `deriveTitle(entries,
   fallback)` in `entries.ts` is available if the daemon ever sends an empty
   title and the UI needs a client-side fallback.

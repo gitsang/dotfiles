@@ -2,10 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  appendLocalUserMessage,
   applyEvent,
   applyOlderPage,
   applySessionSummary,
   conversationFromSnapshot,
+  dropPendingLocalMessages,
+  localUserMessageId,
+  reconcileSnapshot,
+  removeLocalUserMessage,
   setConversationModels,
   streamDraftText,
 } from "./stream.ts";
@@ -758,4 +763,619 @@ test("applyOlderPage: duplicate ids are deduped into the older position", () => 
   assert.equal((next.items[1] as UserItem).text, "same message");
   assert.equal((next.items[2] as UserItem).text, "tail only");
   assert.equal(next.items[2], tailOnly);
+});
+
+test("reconcileSnapshot: a tail-only snapshot keeps loaded older items and reuses unchanged item identity", () => {
+  // Cached state: an older page (entries 0..1) + a 2-entry tail (entries 2..3).
+  const cached = conversationFromSnapshot(
+    makeSnapshot({
+      entries: [
+        messageEntry("e0", { role: "user", content: "old question", timestamp: 1000 }),
+        messageEntry("e1", { role: "assistant", content: [{ type: "text", text: "old answer" }], timestamp: 1100 }),
+      ],
+      entriesTruncated: true,
+      entriesBefore: "cursor-cached",
+      entriesStart: 0,
+      entryCount: 4,
+      seq: 3,
+    }),
+  );
+  const olderTail = conversationFromSnapshot(
+    makeSnapshot({
+      entries: [
+        messageEntry("e2", { role: "user", content: "recent question", timestamp: 2000 }),
+        messageEntry("e3", { role: "assistant", content: [{ type: "text", text: "recent answer" }], timestamp: 2100 }),
+      ],
+      entriesTruncated: true,
+      entriesBefore: "cursor-recent",
+      entriesStart: 2,
+      entryCount: 4,
+      seq: 3,
+    }),
+  );
+  const withOlder: ConversationState = {
+    ...olderTail,
+    items: [...cached.items, ...olderTail.items],
+    hasMoreOlder: true,
+    olderCursor: "cursor-older",
+  };
+  const olderItem = withOlder.items[0];
+  const keptTailItem = withOlder.items[2];
+  assert.equal(withOlder.items.length, 4);
+
+  // Fresh snapshot: same branch, tail now covers entries 3..4 (one new message).
+  const next = reconcileSnapshot(
+    withOlder,
+    makeSnapshot({
+      entries: [
+        messageEntry("e3", { role: "assistant", content: [{ type: "text", text: "recent answer" }], timestamp: 2100 }),
+        messageEntry("e4", { role: "user", content: "newest question", timestamp: 3000 }),
+      ],
+      entriesTruncated: true,
+      entriesBefore: "cursor-newest",
+      entriesStart: 3,
+      entryCount: 5,
+      seq: 5,
+    }),
+  );
+
+  // older loaded items survive, and the overlapping tail item keeps its object identity
+  assert.equal(next.items.length, 5);
+  assert.deepEqual(
+    next.items.map((item) => item.kind),
+    ["user", "assistant", "user", "assistant", "user"],
+  );
+  assert.equal(next.items[0], olderItem);
+  assert.equal(next.items[2], keptTailItem);
+  assert.equal((next.items[4] as UserItem).text, "newest question");
+  // metadata comes from the snapshot, the cached pagination baseline is kept
+  assert.equal(next.seq, 5);
+  assert.equal(next.entryCount, 5);
+  assert.equal(next.hasMoreOlder, true);
+  assert.equal(next.olderCursor, "cursor-older");
+});
+
+test("reconcileSnapshot: drops the cache when continuity cannot be proven", () => {
+  const cached = baseState({
+    entries: [
+      messageEntry("e0", { role: "user", content: "one", timestamp: 1000 }),
+      messageEntry("e1", { role: "assistant", content: [{ type: "text", text: "two" }], timestamp: 1100 }),
+    ],
+    entriesStart: 0,
+    entryCount: 2,
+    seq: 4,
+  });
+
+  // branch switch / tail moved past the cache: no overlapping item id
+  const branched = reconcileSnapshot(
+    cached,
+    makeSnapshot({
+      entries: [messageEntry("b9", { role: "user", content: "other branch", timestamp: 2000 })],
+      entriesTruncated: true,
+      entriesBefore: "cursor-tail",
+      entriesStart: 5,
+      entryCount: 9,
+      seq: 6,
+    }),
+  );
+  assert.deepEqual(
+    branched.items.map((item) => item.kind),
+    ["user"],
+  );
+  assert.equal((branched.items[0] as UserItem).text, "other branch");
+  assert.equal(branched.hasMoreOlder, true);
+  assert.equal(branched.olderCursor, "cursor-tail");
+
+  // compaction/fork shrank the branch → rebuild from the snapshot
+  const shrank = reconcileSnapshot(
+    cached,
+    makeSnapshot({
+      entries: [messageEntry("c0", { role: "user", content: "compacted", timestamp: 3000 })],
+      entriesStart: 1,
+      entryCount: 1,
+      seq: 7,
+    }),
+  );
+  assert.deepEqual(
+    shrank.items.map((item) => item.kind),
+    ["user"],
+  );
+  assert.equal((shrank.items[0] as UserItem).text, "compacted");
+
+  // an older snapshot (seq went backwards) never merges into the cache
+  const stale = reconcileSnapshot(
+    cached,
+    makeSnapshot({
+      entries: [messageEntry("e1", { role: "assistant", content: [{ type: "text", text: "two" }], timestamp: 1100 })],
+      entriesStart: 1,
+      entryCount: 2,
+      seq: 2,
+    }),
+  );
+  assert.equal(stale.items.length, 1);
+  assert.equal(stale.seq, 2);
+
+  // a different session id never reuses the cache
+  const other = reconcileSnapshot(cached, makeSnapshot({ id: "sess-2", entries: [], entryCount: 0, seq: 1 }));
+  assert.equal(other.sessionId, "sess-2");
+
+  // no cached state at all: plain snapshot conversion
+  const fresh = reconcileSnapshot(null, makeSnapshot({ entries: [messageEntry("e0", { role: "user", content: "hi", timestamp: 1 })] }));
+  assert.deepEqual(
+    fresh.items.map((item) => item.kind),
+    ["user"],
+  );
+});
+
+test("reconcileSnapshot: tail starting at the cached start takes the snapshot pagination and streaming draft", () => {
+  const cached = baseState({
+    entries: [messageEntry("e0", { role: "user", content: "hello", timestamp: 1000 })],
+    entriesTruncated: false,
+    entriesStart: 0,
+    entryCount: 1,
+    seq: 2,
+    streaming: { messageTs: 1500, text: "par", thinking: "" },
+  });
+  const next = reconcileSnapshot(
+    cached,
+    makeSnapshot({
+      entries: [
+        messageEntry("e0", { role: "user", content: "hello", timestamp: 1000 }),
+        messageEntry("e1", { role: "assistant", content: [{ type: "text", text: "hi there" }], timestamp: 1200 }),
+      ],
+      entriesTruncated: true,
+      entriesBefore: "cursor-here",
+      entriesStart: 0,
+      entryCount: 2,
+      seq: 4,
+      streaming: null,
+    }),
+  );
+  assert.equal(next.items.length, 2);
+  // same content → identical object reused (React.memo stays effective)
+  assert.equal(next.items[0], cached.items[0]);
+  assert.equal(next.hasMoreOlder, true);
+  assert.equal(next.olderCursor, "cursor-here");
+  assert.equal(next.entryCount, 2);
+  assert.equal(next.streaming, null);
+});
+
+test("reconcileSnapshot: a tail window cut between toolCall and toolResult keeps the cached card's args", () => {
+  // Cached conversation: the whole exchange (assistant toolCall + its toolResult).
+  const cached = conversationFromSnapshot(
+    makeSnapshot({
+      entries: [
+        messageEntry("a1", {
+          role: "assistant",
+          content: [
+            { type: "text", text: "Reading the file" },
+            { type: "toolCall", id: "call_1", name: "read", arguments: { path: "a.ts" } },
+          ],
+          timestamp: 1500,
+        }),
+        messageEntry("r1", {
+          role: "toolResult",
+          toolCallId: "call_1",
+          toolName: "read",
+          content: [{ type: "text", text: "file contents" }],
+          isError: false,
+          timestamp: 2000,
+        }),
+        messageEntry("u2", { role: "user", content: "next", timestamp: 2500 }),
+      ],
+      entriesStart: 0,
+      entryCount: 3,
+      seq: 4,
+    }),
+  );
+  const cardBefore = cached.items.find((item) => item.id === "tool:call_1") as ToolItem;
+  assert.equal(cardBefore.kind, "tool");
+  assert.deepEqual(cardBefore.args, { path: "a.ts" });
+  assert.equal(cardBefore.resultText, "file contents");
+  const precedingItems = cached.items.slice(0, cached.items.findIndex((item) => item.id === "tool:call_1"));
+  assert.ok(precedingItems.length > 0);
+
+  // Fresh snapshot whose tail starts AT the toolResult: its toolCall is outside the
+  // window, so the tail alone yields an orphan card without args.
+  const next = reconcileSnapshot(
+    cached,
+    makeSnapshot({
+      entries: [
+        messageEntry("r1", {
+          role: "toolResult",
+          toolCallId: "call_1",
+          toolName: "read",
+          content: [{ type: "text", text: "file contents" }],
+          isError: false,
+          timestamp: 2000,
+        }),
+        messageEntry("u2", { role: "user", content: "next", timestamp: 2500 }),
+      ],
+      entriesTruncated: true,
+      entriesBefore: "cursor-orphan",
+      entriesStart: 1,
+      entryCount: 3,
+      seq: 5,
+    }),
+  );
+
+  // the complete card survives (args kept, no duplicate, older item untouched)
+  const cards = next.items.filter((item) => item.id === "tool:call_1");
+  assert.equal(cards.length, 1);
+  const card = cards[0] as ToolItem;
+  assert.deepEqual(card.args, { path: "a.ts" });
+  assert.equal(card.toolName, "read");
+  assert.equal(card.resultText, "file contents");
+  assert.equal(card.status, "ok");
+  assert.equal(card.isError, false);
+  assert.equal(next.items[0], precedingItems[0]);
+  assert.equal(next.items.length, cached.items.length);
+  // the merged card is a fresh object (content/state came from the snapshot-merged
+  // item) while the untouched user message keeps its object identity
+  const cachedUser = cached.items[cached.items.length - 1];
+  assert.equal(next.items[next.items.length - 1], cachedUser);
+  assert.notEqual(next.items[1], cardBefore);
+});
+
+test("reconcileSnapshot: branching back before a cached toolResult drops the stale result", () => {
+  const toolCallEntry = messageEntry("a1", {
+    role: "assistant",
+    content: [
+      { type: "text", text: "Reading the file" },
+      { type: "toolCall", id: "call_1", name: "read", arguments: { path: "a.ts" } },
+    ],
+    timestamp: 1500,
+  });
+  // Cached conversation of the older branch: the toolCall already has its result.
+  const cached = conversationFromSnapshot(
+    makeSnapshot({
+      entries: [
+        toolCallEntry,
+        messageEntry("r1", {
+          role: "toolResult",
+          toolCallId: "call_1",
+          toolName: "read",
+          content: [{ type: "text", text: "file contents" }],
+          isError: false,
+          timestamp: 2000,
+        }),
+        messageEntry("u2", { role: "user", content: "next", timestamp: 2500 }),
+      ],
+      entriesStart: 0,
+      entryCount: 3,
+      seq: 4,
+    }),
+  );
+  const cachedCard = cached.items.find((item) => item.id === "tool:call_1") as ToolItem;
+  assert.equal(cachedCard.status, "ok");
+  assert.equal(cachedCard.resultText, "file contents");
+  const cachedUser = cached.items[cached.items.length - 1];
+
+  // Branch switched to one that stops before the toolResult (its entryCount is not
+  // smaller than the cache), so the snapshot's card is pending and has no result.
+  const next = reconcileSnapshot(
+    cached,
+    makeSnapshot({
+      entries: [
+        toolCallEntry,
+        messageEntry("u2", { role: "user", content: "next", timestamp: 2500 }),
+      ],
+      entriesTruncated: true,
+      entriesBefore: "cursor-branch",
+      entriesStart: 1,
+      entryCount: 3,
+      seq: 5,
+    }),
+  );
+
+  const cards = next.items.filter((item) => item.id === "tool:call_1");
+  assert.equal(cards.length, 1);
+  const card = cards[0] as ToolItem;
+  // status/result come from the fresh snapshot, not from the cached completed card
+  assert.equal(card.status, "pending");
+  assert.equal(card.resultText, undefined);
+  assert.equal(card.isError, undefined);
+  // the fresh card still carries its own args (it is not the orphan case)
+  assert.deepEqual(card.args, { path: "a.ts" });
+  // the unchanged user message keeps its cached object identity
+  assert.equal(next.items[next.items.length - 1], cachedUser);
+});
+
+test("truncated tool output: the marker survives snapshots, older pages and reconcile", () => {
+  const truncatedEntry = {
+    ...messageEntry("e-trunc", {
+      role: "toolResult",
+      toolCallId: "call_9",
+      toolName: "bash",
+      content: "prefix of a huge output",
+      isError: false,
+      timestamp: 2000,
+    }),
+    truncated: true,
+    originalBytes: 1_800_000,
+    keptBytes: 32_768,
+    entryRef: "ref-trunc",
+  };
+  const state = baseState({ entries: [truncatedEntry], entriesTruncated: true, entriesBefore: "cursor-1", entryCount: 2 });
+  const card = state.items.find((item) => item.kind === "tool") as ToolItem;
+  assert.equal(card.resultText, "prefix of a huge output");
+  assert.deepEqual(card.truncated, { originalBytes: 1_800_000, keptBytes: 32_768, entryRef: "ref-trunc" });
+
+  // an older page of a DIFFERENT entry keeps its own marker info
+  const olderEntry = {
+    ...truncatedEntry,
+    id: "e-trunc-older",
+    entryRef: "ref-older",
+    message: { ...truncatedEntry.message, toolCallId: "call_8" },
+  };
+  const page: SessionEntriesPage = {
+    sessionId: "sess-1",
+    entries: [olderEntry],
+    before: "cursor-2",
+    hasMore: false,
+    startIndex: 0,
+    entryCount: 2,
+  };
+  const withOlder = applyOlderPage(state, page);
+  const olderCard = withOlder.items[0] as ToolItem;
+  assert.equal(olderCard.toolCallId, "call_8");
+  assert.equal(olderCard.truncated?.entryRef, "ref-older");
+
+  // a page repeating the same entry merges into the cached card and keeps the
+  // newer (cached) ref, so the card never points at a stale one
+  const mergedPage: SessionEntriesPage = { ...page, entries: [{ ...truncatedEntry, entryRef: "ref-stale" }], entryCount: 3 };
+  const merged = applyOlderPage(state, mergedPage);
+  const mergedCards = merged.items.filter((item) => item.kind === "tool") as ToolItem[];
+  assert.equal(mergedCards.length, 1);
+  assert.equal(mergedCards[0].truncated?.entryRef, "ref-trunc");
+
+  // a fresh snapshot with the same truncated entry keeps the marker
+  const next = reconcileSnapshot(state, makeSnapshot({ entries: [truncatedEntry], entriesBefore: "cursor-1", entryCount: 2, seq: 6 }));
+  const nextCard = next.items.find((item) => item.kind === "tool") as ToolItem;
+  assert.deepEqual(nextCard.truncated, { originalBytes: 1_800_000, keptBytes: 32_768, entryRef: "ref-trunc" });
+});
+
+// ---------------------------------------------------------------------------
+// R1: local optimistic echoes of sent user messages
+// ---------------------------------------------------------------------------
+
+test("local echo: a sent message appears immediately, once, and is replaced in place by the real message_end", () => {
+  const entries = [
+    messageEntry("e1", { role: "user", content: "first", timestamp: 1000 }),
+    messageEntry("e2", { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 1100 }),
+  ];
+  let state = baseState({ entries, state: "busy", seq: 5, entryCount: 2 });
+  const before = state;
+
+  state = appendLocalUserMessage(state, "follow up", 5000);
+  assert.equal(state.items.length, 3);
+  const echo = state.items[2] as UserItem;
+  assert.equal(echo.kind, "user");
+  assert.equal(echo.text, "follow up");
+  assert.equal(echo.pending, true);
+  assert.equal(echo.timestamp, 5000);
+  assert.equal(echo.id, localUserMessageId("follow up", 5000));
+  assert.ok(echo.id.startsWith("local-user:"), "echo ids never collide with real entry ids (user:<ts>:<hash>)");
+  // not a server entry: seq / entryCount / pagination stay untouched
+  assert.equal(state.seq, before.seq);
+  assert.equal(state.entryCount, before.entryCount);
+  assert.equal(state.hasMoreOlder, before.hasMoreOlder);
+  assert.equal(state.olderCursor, before.olderCursor);
+
+  // the real user message arrives (after the current turn, for a steered message)
+  state = applyEvent(
+    state,
+    envelope(6, { type: "message_end", message: { role: "user", content: "follow up", timestamp: 6000 } }),
+    6000,
+  );
+  assert.equal(state.items.length, 3, "no duplicate: the echo is replaced, not appended next to");
+  const real = state.items[2] as UserItem;
+  assert.equal(real.text, "follow up");
+  assert.equal(real.pending, undefined);
+  assert.equal(real.timestamp, 6000);
+  assert.notEqual(real.id, echo.id);
+  // order preserved: the message stays where the echo was, before the new reply
+  state = applyEvent(
+    state,
+    envelope(7, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "reply" }], timestamp: 6100 } }),
+    6100,
+  );
+  assert.deepEqual(
+    state.items.map((item) => item.kind),
+    ["user", "assistant", "user", "assistant"],
+  );
+});
+
+test("local echo: a steered message on a busy session renders AFTER the in-flight assistant message", () => {
+  // pi only appends a steered user message when the current assistant message
+  // ends, so the assistant `message_end` arrives BEFORE the real user one.
+  const entries = [
+    messageEntry("e1", { role: "user", content: "first", timestamp: 1000 }),
+    messageEntry("e2", { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 1100 }),
+  ];
+  let state = baseState({ entries, state: "busy", seq: 5, entryCount: 2 });
+
+  // 1. the user steers while the assistant is streaming: local echo at the tail
+  state = appendLocalUserMessage(state, "steer this", 5000);
+  assert.deepEqual(
+    state.items.map((item) => item.kind),
+    ["user", "assistant", "user"],
+  );
+  assert.equal((state.items[2] as UserItem).pending, true);
+
+  // 2. the in-flight assistant message_end lands FIRST: it belongs before the echo
+  state = applyEvent(
+    state,
+    envelope(6, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "in-flight reply" }], timestamp: 6000 } }),
+    6000,
+  );
+  assert.deepEqual(
+    state.items.map((item) => item.kind),
+    ["user", "assistant", "assistant", "user"],
+  );
+  const assistant = state.items[2] as AssistantItem;
+  assert.deepEqual(assistant.blocks, [{ type: "text", text: "in-flight reply" }]);
+  assert.equal((state.items[3] as UserItem).pending, true, "the echo stays a pending tail item");
+
+  // 3. the real user message_end then retires the echo in place, i.e. at the tail:
+  // branch order is assistant-then-user, so the render order must be too
+  state = applyEvent(
+    state,
+    envelope(7, { type: "message_end", message: { role: "user", content: "steer this", timestamp: 6100 } }),
+    6100,
+  );
+  assert.deepEqual(
+    state.items.map((item) => item.kind),
+    ["user", "assistant", "assistant", "user"],
+  );
+  const steer = state.items[3] as UserItem;
+  assert.equal(steer.text, "steer this");
+  assert.equal(steer.pending, undefined);
+  assert.equal(steer.timestamp, 6100);
+  assert.equal(state.items.filter((item) => item.kind === "user" && item.pending === true).length, 0);
+  assert.equal(state.items.filter((item) => item.kind === "user").length, 2, "no duplicate, nothing dropped");
+
+  // 4. a tool card of the in-flight turn also lands before the pending echo
+  let withEcho = appendLocalUserMessage(state, "second steer", 7000);
+  withEcho = applyEvent(withEcho, envelope(8, { type: "tool_start", toolCallId: "call_9", toolName: "bash", args: {} }), 7000);
+  assert.deepEqual(
+    withEcho.items.map((item) => item.kind),
+    ["user", "assistant", "assistant", "user", "tool", "user"],
+  );
+  assert.equal((withEcho.items[5] as UserItem).pending, true);
+});
+
+test("local echo: two identical sends resolve oldest-first (FIFO), and pending echoes never render twice", () => {
+  let state = baseState({ entries: [messageEntry("e1", { role: "user", content: "hi", timestamp: 1000 })], state: "busy" });
+  state = appendLocalUserMessage(state, "ping", 5000);
+  state = appendLocalUserMessage(state, "ping", 5001);
+  assert.deepEqual(
+    state.items.filter((item) => item.kind === "user").map((item) => (item as UserItem).pending === true),
+    [false, true, true],
+  );
+
+  // first real "ping" retires the oldest echo only
+  state = applyEvent(state, envelope(6, { type: "message_end", message: { role: "user", content: "ping", timestamp: 6000 } }), 6000);
+  const afterFirst = state.items.filter((item) => item.kind === "user") as UserItem[];
+  assert.equal(afterFirst.length, 3);
+  assert.equal(afterFirst[1].pending, undefined);
+  assert.equal(afterFirst[1].timestamp, 6000);
+  assert.equal(afterFirst[2].pending, true, "the second echo is still waiting");
+
+  // second real "ping" retires the remaining echo
+  state = applyEvent(state, envelope(7, { type: "message_end", message: { role: "user", content: "ping", timestamp: 7000 } }), 7000);
+  const afterSecond = state.items.filter((item) => item.kind === "user") as UserItem[];
+  assert.equal(afterSecond.length, 3);
+  assert.deepEqual(afterSecond.map((item) => item.pending === true), [false, false, false]);
+  assert.equal(state.items.filter((item) => item.kind === "user" && item.pending === true).length, 0);
+});
+
+test("local echo: a replayed real message (already in the snapshot) keeps a single copy", () => {
+  // the snapshot already carries the message the echo was created for
+  const realMessage = { role: "user", content: "already there", timestamp: 6000 };
+  const entries = [messageEntry("e1", realMessage)];
+  let state = baseState({ entries });
+  state = appendLocalUserMessage(state, "already there", 5000);
+  assert.equal(state.items.length, 2);
+
+  state = applyEvent(state, envelope(6, { type: "message_end", message: realMessage }), 6000);
+  const users = state.items.filter((item) => item.kind === "user") as UserItem[];
+  assert.equal(users.length, 1);
+  assert.equal(users[0].pending, undefined);
+  assert.equal(users[0].timestamp, 6000);
+});
+
+test("local echo: reconcileSnapshot keeps an unconfirmed echo, drops one the fresh snapshot contains", () => {
+  const base = baseState({
+    entries: [
+      messageEntry("e1", { role: "user", content: "first", timestamp: 1000 }),
+      messageEntry("e2", { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 1100 }),
+    ],
+    entriesTruncated: true,
+    entriesBefore: "cursor-1",
+    entriesStart: 0,
+    entryCount: 2,
+    seq: 5,
+  });
+
+  // (a) the snapshot does not contain the sent message yet → the echo survives
+  const withEcho = appendLocalUserMessage(base, "not yet persisted", 5000);
+  const kept = reconcileSnapshot(
+    withEcho,
+    makeSnapshot({
+      entries: [
+        messageEntry("e1", { role: "user", content: "first", timestamp: 1000 }),
+        messageEntry("e2", { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 1100 }),
+      ],
+      entriesTruncated: true,
+      entryCount: 2,
+      seq: 6,
+    }),
+  );
+  const echoed = kept.items.filter((item) => item.kind === "user") as UserItem[];
+  assert.equal(echoed.length, 2);
+  assert.equal(echoed[1].text, "not yet persisted");
+  assert.equal(echoed[1].pending, true);
+  assert.equal(kept.entryCount, 2, "the echo must not inflate entryCount (pagination baseline)");
+
+  // (b) the snapshot now contains the real message → the echo is retired, no duplicate
+  const retired = reconcileSnapshot(
+    withEcho,
+    makeSnapshot({
+      entries: [
+        messageEntry("e2", { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 1100 }),
+        messageEntry("e3", { role: "user", content: "not yet persisted", timestamp: 6000 }),
+      ],
+      entriesTruncated: true,
+      entriesBefore: "cursor-2",
+      entriesStart: 1,
+      entryCount: 3,
+      seq: 6,
+    }),
+  );
+  const users = retired.items.filter((item) => item.kind === "user") as UserItem[];
+  assert.equal(users.length, 2);
+  assert.equal(users.filter((item) => item.pending === true).length, 0);
+  assert.deepEqual(
+    users.map((item) => item.text),
+    ["first", "not yet persisted"],
+  );
+
+  // (c) an OLD real message with the same text does not swallow a new echo
+  const sameTextBase = baseState({
+    entries: [messageEntry("e1", { role: "user", content: "ping", timestamp: 1000 })],
+    seq: 5,
+  });
+  const withNewEcho = appendLocalUserMessage(sameTextBase, "ping", 5000);
+  const carried = reconcileSnapshot(
+    withNewEcho,
+    makeSnapshot({
+      entries: [messageEntry("e1", { role: "user", content: "ping", timestamp: 1000 })],
+      seq: 6,
+    }),
+  );
+  const sameText = carried.items.filter((item) => item.kind === "user") as UserItem[];
+  assert.equal(sameText.length, 2);
+  assert.equal(sameText[1].pending, true);
+});
+
+test("local echo: failed sends remove the echo again, session switches drop all pending ones", () => {
+  let state = baseState({ entries: [messageEntry("e1", { role: "user", content: "hi", timestamp: 1000 })] });
+  const echoId = localUserMessageId("will fail", 5000);
+  state = appendLocalUserMessage(state, "will fail", 5000);
+  assert.equal(state.items.length, 2);
+
+  // other items are never touched by a foreign id
+  assert.equal(removeLocalUserMessage(state, "user:1:nope"), state);
+  const removed = removeLocalUserMessage(state, echoId);
+  assert.equal(removed.items.length, 1);
+  assert.equal((removed.items[0] as UserItem).text, "hi");
+
+  // session switch / reopen: pending echoes are dropped, real items stay
+  const withEcho = appendLocalUserMessage(removed, "pending one", 6000);
+  const dropped = dropPendingLocalMessages(withEcho);
+  assert.equal(dropped.items.length, 1);
+  assert.equal((dropped.items[0] as UserItem).text, "hi");
+  // idempotent and free of allocations when there is nothing to drop
+  assert.equal(dropPendingLocalMessages(dropped), dropped);
 });

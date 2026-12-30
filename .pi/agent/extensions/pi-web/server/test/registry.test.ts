@@ -14,6 +14,9 @@ import {
 import type { ExtensionConnection, ExtensionHello } from "../src/extension-server.ts";
 import type { RpcSessionOptions } from "../src/rpc-session.ts";
 import type { CommandResult, ContextUsage, ModelRef, StreamSubscriber, WireEvent } from "../src/wire.ts";
+import { DEFAULT_COMMAND_TIMEOUT_MS, DEFAULT_SNAPSHOT_TAIL_ENTRIES, MAX_ENTRY_FULL_BYTES, MAX_SNAPSHOT_TAIL_ENTRIES } from "../src/wire.ts";
+import { PROMPT_COMMAND_TIMEOUT_MS } from "../src/wire.ts";
+import { STREAM_RESUME_MAX_BYTES, STREAM_RESUME_MAX_EVENTS } from "../src/wire.ts";
 import { makeTempDir, messageEntry, removeDir, waitFor, waitForAsync, waitForValue, writeSessionFile } from "./helpers.ts";
 
 interface Recorded {
@@ -45,7 +48,11 @@ interface FakeConnOptions {
 	onRequest?: (command: Record<string, unknown>) => CommandResult | Promise<CommandResult>;
 }
 
-function fakeConn(options: FakeConnOptions = {}): ExtensionConnection & { destroyed: boolean; requests: Record<string, unknown>[] } {
+function fakeConn(options: FakeConnOptions = {}): ExtensionConnection & {
+	destroyed: boolean;
+	requests: Record<string, unknown>[];
+	timeouts: number[];
+} {
 	const conn = {
 		id: Math.floor(Math.random() * 1e9),
 		socket: {} as ExtensionConnection["socket"],
@@ -55,11 +62,13 @@ function fakeConn(options: FakeConnOptions = {}): ExtensionConnection & { destro
 		closed: false,
 		destroyed: false,
 		requests: [] as Record<string, unknown>[],
+		timeouts: [] as number[],
 		send() {
 			return true;
 		},
-		async request(command: Record<string, unknown> & { type: string }): Promise<CommandResult> {
+		async request(command: Record<string, unknown> & { type: string }, timeoutMs?: number): Promise<CommandResult> {
 			conn.requests.push(command);
+			conn.timeouts.push(timeoutMs ?? -1);
 			if (options.onRequest) return options.onRequest(command);
 			return { ok: true, data: { pong: true } };
 		},
@@ -71,7 +80,11 @@ function fakeConn(options: FakeConnOptions = {}): ExtensionConnection & { destro
 			conn.closed = true;
 		},
 	};
-	return conn as unknown as ExtensionConnection & { destroyed: boolean; requests: Record<string, unknown>[] };
+	return conn as unknown as ExtensionConnection & {
+		destroyed: boolean;
+		requests: Record<string, unknown>[];
+		timeouts: number[];
+	};
 }
 
 function hello(sessionId: string, overrides: Partial<ExtensionHello["session"]> = {}, handoff?: ExtensionHello["handoff"]): ExtensionHello {
@@ -605,6 +618,28 @@ test("live commands: validation, routing, result mapping and models cache", asyn
 	}
 });
 
+test("prompt timeouts report `pending` (not an error) and wait the longer prompt timeout", async () => {
+	// default command timeouts: prompt waits PROMPT_COMMAND_TIMEOUT_MS, others the default
+	const ctx = makeRegistry({ commandTimeouts: undefined });
+	try {
+		const conn = fakeConn({ sessionId: "pending-sess", onRequest: () => ({ ok: false, error: "timeout" }) });
+		ctx.registry.handleHello(conn as any, hello("pending-sess"));
+		ctx.registry.handleSnapshot(conn as any, snapshot("pending-sess"));
+
+		// pi answers `prompt` only after its preflight; a missing ack is not a lost message
+		const prompt = await ctx.registry.command("pending-sess", "prompt", { text: "still queued" });
+		assert.deepEqual(prompt, { ok: true, data: { disposition: "pending" } });
+		assert.equal(conn.timeouts.at(-1), PROMPT_COMMAND_TIMEOUT_MS);
+
+		// every other command keeps its own timeout and still reports the timeout error
+		const abort = await ctx.registry.command("pending-sess", "abort", {});
+		assert.deepEqual(abort, { ok: false, error: "timeout" });
+		assert.equal(conn.timeouts.at(-1), DEFAULT_COMMAND_TIMEOUT_MS);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
 test("history commands: read-only ones work without resume, auto-resume commands spawn and run, others not_live", async () => {
 	const sessionsDir = makeTempDir("pi-web-registry-");
 	const daemons: FakeDaemonSession[] = [];
@@ -715,7 +750,7 @@ test("auto-resume: single-flight spawn, subscriber update, each auto-resume comm
 	}
 });
 
-test("auto-resume failures: spawn_failed and timeout, next command retries", async () => {
+test("auto-resume failures: spawn_failed, slow resume stays pending and forwards, next command retries", async () => {
 	const sessionsDir = makeTempDir("pi-web-registry-");
 	const failing: FakeDaemonSession[] = [];
 	const failCtx = makeRegistry({
@@ -735,11 +770,16 @@ test("auto-resume failures: spawn_failed and timeout, next command retries", asy
 		assert.deepEqual(retried, { ok: false, error: "spawn_failed" });
 		assert.equal(failing.length, 2);
 
+		// a resume slower than resumeTimeoutMs is not a failure: the spawn keeps running
+		// in the background, the command is reported pending and forwarded when it lands
 		const timedOut = await slowCtx.registry.command("hist-fail", "prompt", { text: "hi" });
-		assert.deepEqual(timedOut, { ok: false, error: "timeout" });
+		assert.deepEqual(timedOut, { ok: true, data: { disposition: "pending" } });
 		assert.equal(slow.length, 1);
 		// the background resume still completes and the session becomes daemon-owned
 		await waitForValue(() => (slowCtx.registry as any).daemon.get("hist-fail"));
+		// ...and the pending prompt was forwarded to it (no second spawn, no lost message)
+		await waitFor(() => slow[0].commands.some((c) => c.command === "prompt" && c.fields.text === "hi"));
+		assert.equal(slow.length, 1);
 		const detail = await slowCtx.registry.getSession("hist-fail");
 		assert.equal(detail?.session.source, "daemon");
 		// subsequent command routes to the resumed child without another spawn
@@ -1157,29 +1197,47 @@ test("entries: history snapshot, full usage, backward paging and read-only page 
 		assert.equal(snap.source, "history");
 		assert.equal(snap.seq, 1);
 		assert.equal(snap.entryCount, count);
-		assert.equal(snap.entriesStart, 50);
-		assert.equal(snap.entries.length, 80);
+		// default snapshot tail window is the last 10 entries
+		assert.equal(snap.entriesStart, 120);
+		assert.equal(snap.entries.length, 10);
 		assert.equal(snap.entriesTruncated, true);
-		assert.equal((snap.entries[0] as any).id, "e50");
-		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "e50" });
-		// usage totals the FULL branch (65 assistant entries), not just the 80-entry tail (40)
+		assert.equal((snap.entries[0] as any).id, "e120");
+		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "e120" });
+		// usage totals the FULL branch (65 assistant entries), not just the tail
 		assert.deepEqual(snap.usage, { input: 65, output: 65, cacheRead: 0, cacheWrite: 0, totalTokens: 130, costTotal: 0 });
 
-		// tail page (no before) matches the snapshot window
+		// `tail` widens the snapshot window and clamps to MAX_SNAPSHOT_TAIL_ENTRIES (80);
+		// invalid values fall back to the default of 10
+		const wide = await ctx.registry.getSession("hist-big", { tail: "80" });
+		assert.equal(wide!.snapshot.entries.length, 80);
+		assert.equal(wide!.snapshot.entriesStart, 50);
+		assert.equal((wide!.snapshot.entries[0] as any).id, "e50");
+		assert.equal((await ctx.registry.getSession("hist-big", { tail: 500 }))!.snapshot.entries.length, 80);
+		assert.equal(
+			(await ctx.registry.getSession("hist-big", { tail: "abc" }))!.snapshot.entries.length,
+			DEFAULT_SNAPSHOT_TAIL_ENTRIES,
+		);
+
+		// the `/entries` tail page keeps its own default of 80 entries (unchanged)
 		const tail = await ctx.registry.entriesPage("hist-big");
 		assert.ok(tail);
 		assert.equal(tail!.sessionId, "hist-big");
-		assert.deepEqual(tail!.entries.map((e: any) => e.id), snap.entries.map((e: any) => e.id));
+		assert.deepEqual(tail!.entries.map((e: any) => e.id), wide!.snapshot.entries.map((e: any) => e.id));
 		assert.equal(tail!.startIndex, 50);
 		assert.equal(tail!.entryCount, count);
 		assert.equal(tail!.hasMore, true);
-		assert.equal(tail!.before, snap.entriesBefore);
+		assert.equal(tail!.before, wide!.snapshot.entriesBefore);
+
+		// the snapshot's own (shorter) cursor still pages back from its window
+		const fromSnapshot = await ctx.registry.entriesPage("hist-big", { before: snap.entriesBefore, limit: "30" });
+		assert.equal(fromSnapshot!.startIndex, 90);
+		assert.deepEqual(fromSnapshot!.entries.map((e: any) => e.id), entries.slice(90, 120).map((e) => e.id));
 
 		// follow cursors backwards with limit 30: 20..49 then 0..19
 		const collected: string[] = [];
 		const starts: number[] = [];
 		const lengths: number[] = [];
-		let before: string | null = snap.entriesBefore ?? null;
+		let before: string | null = tail!.before;
 		while (before) {
 			const page = await ctx.registry.entriesPage("hist-big", { before, limit: "30" });
 			assert.ok(page);
@@ -1316,11 +1374,11 @@ test("entries: live snapshots/broadcasts are tail-trimmed while the full branch 
 		assert.ok(detail);
 		const snap = detail!.snapshot;
 		assert.equal(snap.entryCount, 90);
-		assert.equal(snap.entriesStart, 10);
-		assert.equal(snap.entries.length, 80);
+		assert.equal(snap.entriesStart, 80);
+		assert.equal(snap.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
 		assert.equal(snap.entriesTruncated, true);
-		assert.equal((snap.entries[0] as any).id, "l10");
-		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "l10" });
+		assert.equal((snap.entries[0] as any).id, "l80");
+		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "l80" });
 		// full-branch usage: 45 assistant entries (indices 1,3,...,89)
 		assert.deepEqual(snap.usage, { input: 45, output: 45, cacheRead: 0, cacheWrite: 0, totalTokens: 90, costTotal: 0 });
 
@@ -1328,16 +1386,16 @@ test("entries: live snapshots/broadcasts are tail-trimmed while the full branch 
 		const broadcasts = sub.named("snapshot");
 		assert.equal(broadcasts.length, 1);
 		const broadcast = broadcasts[0].data;
-		assert.equal(broadcast.entries.length, 80);
-		assert.equal(broadcast.entriesStart, 10);
+		assert.equal(broadcast.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
+		assert.equal(broadcast.entriesStart, 80);
 		assert.equal(broadcast.entriesTruncated, true);
 		assert.equal(broadcast.entryCount, 90);
 		assert.equal(broadcast.entriesBefore, snap.entriesBefore);
 
-		// older pages slice the live record's full active branch
-		const older = await ctx.registry.entriesPage(id, { before: snap.entriesBefore, limit: "10" });
+		// older pages slice the live record's full active branch (80 → the whole prefix)
+		const older = await ctx.registry.entriesPage(id, { before: snap.entriesBefore, limit: "80" });
 		assert.ok(older);
-		assert.deepEqual(older!.entries.map((e: any) => e.id), entries.slice(0, 10).map((e) => e.id));
+		assert.deepEqual(older!.entries.map((e: any) => e.id), entries.slice(0, 80).map((e) => e.id));
 		assert.equal(older!.startIndex, 0);
 		assert.equal(older!.hasMore, false);
 		assert.equal(older!.before, null);
@@ -1351,9 +1409,13 @@ test("entries: live snapshots/broadcasts are tail-trimmed while the full branch 
 		});
 		const after = await ctx.registry.getSession(id);
 		assert.equal(after!.snapshot.entryCount, 91);
-		assert.equal(after!.snapshot.entries.length, 80);
-		assert.equal(after!.snapshot.entriesStart, 11);
+		assert.equal(after!.snapshot.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
+		assert.equal(after!.snapshot.entriesStart, 81);
 		assert.equal(ctx.registry.currentSeq(id), 2);
+		// the `tail` query value is honored per request
+		const wide = await ctx.registry.getSession(id, { tail: MAX_SNAPSHOT_TAIL_ENTRIES });
+		assert.equal(wide!.snapshot.entries.length, MAX_SNAPSHOT_TAIL_ENTRIES);
+		assert.equal(wide!.snapshot.entriesStart, 11);
 	} finally {
 		ctx.cleanup();
 	}
@@ -1377,24 +1439,26 @@ test("entries: daemon records slice uniformly and snapshot broadcasts are trimme
 		const snap = detail!.snapshot;
 		assert.equal(snap.source, "daemon");
 		assert.equal(snap.entryCount, 85);
-		assert.equal(snap.entriesStart, 5);
-		assert.equal(snap.entries.length, 80);
+		assert.equal(snap.entriesStart, 75);
+		assert.equal(snap.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
 		assert.equal(snap.entriesTruncated, true);
-		assert.equal((snap.entries[0] as any).id, "d5");
-		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "d5" });
+		assert.equal((snap.entries[0] as any).id, "d75");
+		assert.deepEqual(decodeEntryCursor(snap.entriesBefore!), { id: "d75" });
 
 		const broadcasts = sub.named("snapshot");
 		assert.ok(broadcasts.length >= 1);
 		const last = broadcasts[broadcasts.length - 1].data;
-		assert.equal(last.entries.length, 80);
-		assert.equal(last.entriesStart, 5);
+		assert.equal(last.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
+		assert.equal(last.entriesStart, 75);
 		assert.equal(last.entriesTruncated, true);
 		assert.equal(last.entryCount, 85);
 		assert.equal(last.entriesBefore, snap.entriesBefore);
 
-		const older = await ctx.registry.entriesPage(created.id, { before: snap.entriesBefore, limit: "5" });
+		const older = await ctx.registry.entriesPage(created.id, { before: snap.entriesBefore, limit: "75" });
 		assert.ok(older);
-		assert.deepEqual(older!.entries.map((e: any) => e.id), ["d0", "d1", "d2", "d3", "d4"]);
+		assert.equal(older!.entries.length, 75);
+		assert.equal((older!.entries[0] as any).id, "d0");
+		assert.equal((older!.entries[74] as any).id, "d74");
 		assert.equal(older!.startIndex, 0);
 		assert.equal(older!.hasMore, false);
 		assert.equal(older!.before, null);
@@ -1405,8 +1469,8 @@ test("entries: daemon records slice uniformly and snapshot broadcasts are trimme
 		const afterExit = sub.named("snapshot");
 		const exitSnap = afterExit[afterExit.length - 1].data;
 		assert.equal(exitSnap.source, "history");
-		assert.equal(exitSnap.entries.length, 80);
-		assert.equal(exitSnap.entriesStart, 5);
+		assert.equal(exitSnap.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
+		assert.equal(exitSnap.entriesStart, 75);
 		assert.equal(exitSnap.entriesTruncated, true);
 		assert.equal(exitSnap.entryCount, 85);
 		assert.equal(exitSnap.entriesBefore, snap.entriesBefore);
@@ -1443,10 +1507,10 @@ test("entries: spawn snapshot broadcast is tail-trimmed", async () => {
 		const first = snaps[0].data;
 		assert.equal(first.source, "daemon");
 		assert.equal(first.entryCount, 85);
-		assert.equal(first.entries.length, 80);
-		assert.equal(first.entriesStart, 5);
+		assert.equal(first.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
+		assert.equal(first.entriesStart, 75);
 		assert.equal(first.entriesTruncated, true);
-		assert.deepEqual(decodeEntryCursor(first.entriesBefore), { id: "s5" });
+		assert.deepEqual(decodeEntryCursor(first.entriesBefore), { id: "s75" });
 	} finally {
 		ctx.cleanup();
 	}
@@ -1469,6 +1533,295 @@ test("entries: page reads do not reset daemon idle auto-stop", async () => {
 		}
 		assert.equal(daemon.stopped, true);
 		assert.ok(Date.now() - started < 800);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("stream bootstrap: ?since resumes from the ring buffer, otherwise a trimmed snapshot", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const ctx = makeRegistry({ sessionsDir });
+	try {
+		const id = "resume-live";
+		const entries = numberedBranch(12, "r");
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { entries }));
+
+		// no `since` → trimmed snapshot (default tail 10 of 12 entries)
+		const initial = await ctx.registry.streamBootstrap(id);
+		assert.ok(initial);
+		assert.equal(initial!.mode, "snapshot");
+		if (initial!.mode !== "snapshot") return;
+		assert.equal(initial!.snapshot.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
+		assert.equal(initial!.snapshot.entriesStart, 2);
+		assert.equal(initial!.snapshot.entriesTruncated, true);
+		assert.equal(initial!.session.id, id);
+
+		// two live events advance seq to 3
+		ctx.registry.handleExtensionEvent(conn as any, {
+			type: "message_end",
+			sessionId: id,
+			message: { role: "assistant", content: [{ type: "text", text: "new" }] },
+		});
+		ctx.registry.handleExtensionEvent(conn as any, {
+			type: "tool_end",
+			sessionId: id,
+			toolCallId: "t1",
+			toolName: "read",
+			isError: false,
+		});
+		assert.equal(ctx.registry.currentSeq(id), 3);
+		assert.equal(initial!.snapshot.seq, 1);
+
+		// the snapshot at seq 1 was a structural refresh → barrier: a client whose
+		// watermark is still at 1 cannot prove its cached branch is current
+		const atBarrier = await ctx.registry.streamBootstrap(id, { since: "1" });
+		assert.equal(atBarrier!.mode, "snapshot");
+		assert.equal(atBarrier!.mode === "snapshot" ? atBarrier!.snapshot.seq : -1, 3);
+
+		// since=2 (post-barrier watermark) replays exactly the missed events
+		const resumed = await ctx.registry.streamBootstrap(id, { since: 2 });
+		assert.ok(resumed);
+		assert.equal(resumed!.mode, "resume");
+		if (resumed!.mode !== "resume") return;
+		assert.equal(resumed!.session.id, id);
+		assert.equal(resumed!.seq, 3);
+		assert.deepEqual(resumed!.events.map((entry) => entry.seq), [3]);
+		assert.equal((resumed!.events[0].event as any).type, "tool_end");
+
+		// since=current → resume with no events at all
+		const upToDate = await ctx.registry.streamBootstrap(id, { since: 3 });
+		assert.equal(upToDate!.mode, "resume");
+		assert.deepEqual(upToDate!.mode === "resume" ? upToDate!.events : ["unexpected"], []);
+
+		// a seq ahead of the server, or malformed, falls back to a snapshot
+		for (const since of [99, "abc", "-1", ""]) {
+			const fallback = await ctx.registry.streamBootstrap(id, { since });
+			assert.equal(fallback!.mode, "snapshot", `expected snapshot for since=${JSON.stringify(since)}`);
+		}
+
+		// history sessions keep no authoritative ring: always a fresh snapshot,
+		// even when `since` equals the current seq
+		writeSessionFile(sessionsDir, { id: "resume-history", cwd: "/w/hist", entries: numberedBranch(14, "h") });
+		const historySnap = await ctx.registry.streamBootstrap("resume-history", { since: 1 });
+		assert.equal(historySnap!.mode, "snapshot");
+		if (historySnap!.mode !== "snapshot") return;
+		assert.equal(historySnap!.snapshot.entries.length, DEFAULT_SNAPSHOT_TAIL_ENTRIES);
+		assert.equal(historySnap!.snapshot.entriesStart, 4);
+		// unknown session → null (HTTP 404)
+		assert.equal(await ctx.registry.streamBootstrap("does-not-exist", { since: 1 }), null);
+
+		// a ring buffer overflow drops the oldest events → resume degrades to a snapshot
+		const overflowId = "resume-overflow";
+		const overflowConn = fakeConn({ sessionId: overflowId });
+		ctx.registry.handleHello(overflowConn as any, hello(overflowId));
+		ctx.registry.handleSnapshot(overflowConn as any, snapshot(overflowId));
+		for (let index = 0; index < STREAM_RESUME_MAX_EVENTS + 5; index += 1) {
+			ctx.registry.handleExtensionEvent(overflowConn as any, {
+				type: "tool_end",
+				sessionId: overflowId,
+				toolCallId: `t${index}`,
+				toolName: "read",
+				isError: false,
+			});
+		}
+		const current = ctx.registry.currentSeq(overflowId);
+		assert.equal(current, 1 + STREAM_RESUME_MAX_EVENTS + 5);
+		// from 1 is below the structural barrier, from 2 is past it but outside the ring
+		assert.equal((await ctx.registry.streamBootstrap(overflowId, { since: 1 }))!.mode, "snapshot");
+		assert.equal((await ctx.registry.streamBootstrap(overflowId, { since: 2 }))!.mode, "snapshot");
+		const covered = await ctx.registry.streamBootstrap(overflowId, { since: current - 3 });
+		assert.equal(covered!.mode, "resume");
+		assert.deepEqual(covered!.mode === "resume" ? covered!.events.map((entry) => entry.seq) : [], [current - 2, current - 1, current]);
+		// disconnect drops the ring: the next bootstrap is a snapshot again
+		ctx.registry.handleExtensionClose(overflowConn as any);
+		assert.equal(await ctx.registry.streamBootstrap(overflowId, { since: current }), null);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("stream bootstrap: event bytes are bounded in the resume ring (large message_end drops old events)", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const ctx = makeRegistry({ sessionsDir });
+	try {
+		const id = "resume-bytes";
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
+		ctx.registry.handleSnapshot(conn as any, snapshot(id));
+		// two huge message_end frames (> STREAM_RESUME_MAX_BYTES together) evict the
+		// earlier small event and then the first huge one from the ring
+		const payload = "x".repeat(Math.ceil(STREAM_RESUME_MAX_BYTES * 0.6));
+		ctx.registry.handleExtensionEvent(conn as any, { type: "tool_end", sessionId: id, toolCallId: "t0", toolName: "read", isError: false });
+		ctx.registry.handleExtensionEvent(conn as any, {
+			type: "message_end",
+			sessionId: id,
+			message: { role: "assistant", content: [{ type: "text", text: payload }] },
+		});
+		ctx.registry.handleExtensionEvent(conn as any, {
+			type: "message_end",
+			sessionId: id,
+			message: { role: "assistant", content: [{ type: "text", text: payload }] },
+		});
+		assert.equal(ctx.registry.currentSeq(id), 4);
+		// the client needs event 3, which the byte cap already dropped → snapshot
+		const stale = await ctx.registry.streamBootstrap(id, { since: 2 });
+		assert.equal(stale!.mode, "snapshot");
+		// the newest event is always kept → resuming from seq 3 replays it
+		const resumed = await ctx.registry.streamBootstrap(id, { since: 3 });
+		assert.equal(resumed!.mode, "resume");
+		assert.deepEqual(resumed!.mode === "resume" ? resumed!.events.map((entry) => entry.seq) : [], [4]);
+		// watermark past the last event: nothing to replay, no snapshot needed
+		assert.equal((await ctx.registry.streamBootstrap(id, { since: 4 }))!.mode, "resume");
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("stream bootstrap: a structural snapshot refresh forces a snapshot on reconnect (compaction while disconnected)", async () => {
+	const sessionsDir = makeTempDir("pi-web-registry-");
+	const ctx = makeRegistry({ sessionsDir });
+	try {
+		const id = "resume-compact";
+		const conn = fakeConn({ sessionId: id });
+		const before = numberedBranch(22, "c");
+		ctx.registry.handleHello(conn as any, hello(id));
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { entries: before }));
+
+		// a browser connects, gets the snapshot at seq 1 (its watermark) and drops off
+		const connected = await ctx.registry.streamBootstrap(id);
+		assert.equal(connected!.mode, "snapshot");
+		const watermark = connected!.mode === "snapshot" ? connected!.snapshot.seq : -1;
+		assert.equal(watermark, 1);
+
+		// while nobody is connected the extension compacts: the branch shrinks from
+		// 22 to 3 entries, but the snapshot neither advances `seq` nor emits events
+		const compacted = numberedBranch(3, "c");
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { entries: compacted, reason: "compact" }));
+		assert.equal(ctx.registry.currentSeq(id), 1);
+
+		// reconnecting with the old watermark must NOT be told "you are up to date":
+		// the client would keep the 20 pre-compaction items forever
+		const reconnect = await ctx.registry.streamBootstrap(id, { since: watermark });
+		assert.equal(reconnect!.mode, "snapshot");
+		if (reconnect!.mode !== "snapshot") return;
+		assert.equal(reconnect!.snapshot.entryCount, 3);
+		assert.equal(reconnect!.snapshot.entries.length, 3);
+		assert.equal(reconnect!.snapshot.entriesTruncated, false);
+		assert.deepEqual(reconnect!.snapshot.entries.map((entry: any) => entry.id), ["c0", "c1", "c2"]);
+
+		// one event after the refresh moves the watermark past the barrier → resume again
+		ctx.registry.handleExtensionEvent(conn as any, {
+			type: "message_end",
+			sessionId: id,
+			message: { role: "assistant", content: [{ type: "text", text: "after compact" }] },
+		});
+		assert.equal(ctx.registry.currentSeq(id), 2);
+		const resumed = await ctx.registry.streamBootstrap(id, { since: 2 });
+		assert.equal(resumed!.mode, "resume");
+		assert.deepEqual(resumed!.mode === "resume" ? resumed!.events : [], []);
+
+		// a branch switch without compaction is a structural refresh too
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { entries: numberedBranch(2, "t"), reason: "tree" }));
+		const afterTree = await ctx.registry.streamBootstrap(id, { since: 2 });
+		assert.equal(afterTree!.mode, "snapshot");
+		assert.equal(afterTree!.mode === "snapshot" ? afterTree!.snapshot.entryCount : -1, 2);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("entry text cap (方案 A): snapshots/pages are truncated, entryFull returns the original entry", async () => {
+	const ctx = makeRegistry();
+	try {
+		const id = "sess-trunc";
+		const conn = fakeConn({ sessionId: id });
+		ctx.registry.handleHello(conn as any, hello(id));
+		const huge = `giant output ${"g".repeat(80 * 1024)}`;
+		const bigEntry = {
+			type: "message",
+			id: "tool-1",
+			parentId: "u1",
+			timestamp: "2025-01-01T00:00:01.000Z",
+			message: { role: "toolResult", toolCallId: "c1", toolName: "bash", content: huge, timestamp: 1 },
+		};
+		const smallEntry = messageEntry("u1", "sys", "user", "please run it");
+		ctx.registry.handleSnapshot(
+			conn as any,
+			snapshot(id, {
+				entries: [
+					{ type: "message", id: "sys", parentId: null, timestamp: "2025-01-01T00:00:00.000Z", message: { role: "system", content: "prompt" } },
+					smallEntry,
+					bigEntry,
+				],
+				leafId: "tool-1",
+			}),
+		);
+
+		// snapshots carry the truncated copy + marker
+		const detail = await ctx.registry.getSession(id, { tail: 10 });
+		const snapEntries = detail!.snapshot.entries as any[];
+		const truncated = snapEntries[2];
+		assert.equal(truncated.truncated, true);
+		assert.equal(truncated.originalBytes, Buffer.byteLength(huge, "utf8"));
+		assert.equal(truncated.keptBytes, 32 * 1024);
+		assert.ok(huge.startsWith(truncated.message.content));
+		assert.equal(typeof truncated.entryRef, "string");
+		// entries below the cap keep the old wire shape
+		assert.equal(snapEntries[1].truncated, undefined);
+
+		// the entries page truncates identically
+		const page = await ctx.registry.entriesPage(id, { limit: 10 });
+		const pageEntry = (page!.entries as any[])[2];
+		assert.equal(pageEntry.truncated, true);
+		assert.equal(pageEntry.entryRef, truncated.entryRef);
+		// the live record itself keeps the original entry
+		const full = await ctx.registry.entryFull(id, truncated.entryRef);
+		assert.equal((full!.entry as any).message.content, huge);
+		assert.equal(full!.entryBytes, JSON.stringify(bigEntry).length);
+
+		// unknown ref → entry_not_found, unknown session → null
+		await assert.rejects(
+			() => ctx.registry.entryFull(id, "no-such-ref"),
+			(error: unknown) => error instanceof RegistryError && error.code === "entry_not_found",
+		);
+		assert.equal(await ctx.registry.entryFull("nope", "x"), null);
+
+		// an entry above MAX_ENTRY_FULL_BYTES is refused instead of buffered
+		const giant = {
+			type: "message",
+			id: "giant-1",
+			parentId: "tool-1",
+			timestamp: "2025-01-01T00:00:02.000Z",
+			message: { role: "toolResult", toolCallId: "c2", toolName: "read", content: "x".repeat(MAX_ENTRY_FULL_BYTES + 1024), timestamp: 2 },
+		};
+		ctx.registry.handleSnapshot(conn as any, snapshot(id, { entries: [smallEntry, giant], leafId: "giant-1" }));
+		await assert.rejects(
+			() => ctx.registry.entryFull(id, "giant-1"),
+			(error: unknown) => error instanceof RegistryError && error.code === "entry_too_large",
+		);
+
+		// history sessions go through the same construction
+		const dir = makeTempDir("pi-web-registry-trunc-");
+		try {
+			writeSessionFile(dir, { id: "hist-trunc", cwd: "/work/t", entries: [smallEntry, bigEntry] });
+			const hist = makeRegistry({ sessionsDir: dir });
+			try {
+				const histDetail = await hist.registry.getSession("hist-trunc");
+				const histEntry = (histDetail!.snapshot.entries as any[])[1];
+				assert.equal(histEntry.truncated, true);
+				assert.equal(histEntry.originalBytes, Buffer.byteLength(huge, "utf8"));
+				const histFull = await hist.registry.entryFull("hist-trunc", histEntry.entryRef);
+				assert.equal((histFull!.entry as any).message.content, huge);
+				// reading pages/full entries stays read-only (no seq bump, no resume)
+				assert.equal(hist.registry.currentSeq("hist-trunc"), 1);
+			} finally {
+				hist.cleanup();
+			}
+		} finally {
+			removeDir(dir);
+		}
 	} finally {
 		ctx.cleanup();
 	}

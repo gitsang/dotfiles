@@ -11,6 +11,29 @@ import {
   reset,
   subscribe,
 } from "./plugins/registry.ts";
+import { resolveAgentSession, sessionNotFoundMessage } from "./plugins/session.ts";
+import type { SessionSummary } from "./types.ts";
+
+function summary(id: string, pid?: number): SessionSummary {
+  return {
+    id,
+    sessionFile: null,
+    cwd: "/tmp",
+    title: id,
+    project: "tmp",
+    createdAt: "2024-01-01T00:00:00.000Z",
+    updatedAt: "2024-01-01T00:00:00.000Z",
+    messageCount: 1,
+    source: "live",
+    live: true,
+    state: "idle",
+    owner: null,
+    model: null,
+    thinkingLevel: null,
+    contextUsage: null,
+    ...(pid === undefined ? {} : { pid }),
+  };
+}
 
 function withWarnings<T>(run: () => T): { result: T; warnings: string[] } {
   const warnings: string[] = [];
@@ -133,6 +156,66 @@ test("reset clears contributions", () => {
   reset();
   assert.equal(getSnapshot("sidebar.left"), EMPTY_SNAPSHOT);
   // Slot is usable again after reset.
-  register("sidebar.left", { id: "a" }, C);
+  register("sidebar.left", { id: "b" }, C);
   assert.equal(getSnapshot("sidebar.left").length, 1);
+});
+
+test("resolveAgentSession returns a cached hit without refreshing", async () => {
+  let refreshes = 0;
+  const sessions = [summary("sess-1", 4242)];
+  const byId = await resolveAgentSession(sessions, "sess-1", async () => {
+    refreshes += 1;
+    return sessions;
+  });
+  assert.equal(byId?.id, "sess-1");
+  // pid lookups hit the same cached list (session.id / String(pid)).
+  const byPid = await resolveAgentSession(sessions, "4242", async () => {
+    refreshes += 1;
+    return sessions;
+  });
+  assert.equal(byPid?.id, "sess-1");
+  assert.equal(refreshes, 0);
+});
+
+test("resolveAgentSession refreshes and retries on a miss", async () => {
+  let refreshes = 0;
+  const stale = [summary("old")];
+  const fresh = [summary("old"), summary("sess-2", 99)];
+  const hit = await resolveAgentSession(stale, "sess-2", async () => {
+    refreshes += 1;
+    return fresh;
+  });
+  assert.equal(hit?.id, "sess-2");
+  assert.equal(refreshes, 1);
+  // The pid form resolves through the refreshed list too.
+  const byPid = await resolveAgentSession(stale, "99", async () => fresh);
+  assert.equal(byPid?.id, "sess-2");
+});
+
+test("resolveAgentSession returns null when still missing after a refresh", async () => {
+  const stale = [summary("old")];
+  let refreshes = 0;
+  const missing = await resolveAgentSession(stale, "sess-3", async () => {
+    refreshes += 1;
+    return [summary("old"), summary("other")];
+  });
+  assert.equal(missing, null);
+  assert.equal(refreshes, 1);
+  // Without a refresh callback the miss is reported straight away.
+  assert.equal(await resolveAgentSession(stale, "sess-3"), null);
+  // A failed refresh (null list or thrown error) degrades to null, not a throw.
+  assert.equal(await resolveAgentSession(stale, "sess-3", async () => null), null);
+  assert.equal(
+    await resolveAgentSession(stale, "sess-3", async () => {
+      throw new Error("network_error");
+    }),
+    null,
+  );
+});
+
+test("sessionNotFoundMessage names the agent and stays actionable", () => {
+  const message = sessionNotFoundMessage("sess-9");
+  assert.match(message, /sess-9/);
+  assert.match(message, /pi-web/);
+  assert.match(message, /no messages yet/i);
 });

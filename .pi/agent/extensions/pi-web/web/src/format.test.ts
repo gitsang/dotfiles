@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   basename,
   formatArgsSummary,
+  formatBytes,
   formatClock,
   formatContextUsage,
   formatCost,
@@ -31,6 +32,19 @@ test("formatTokens", () => {
   assert.equal(formatTokens(50000), "50k");
   assert.equal(formatTokens(250000), "250k");
   assert.equal(formatTokens(1_500_000), "1.5M");
+});
+
+test("formatBytes", () => {
+  assert.equal(formatBytes(null), "–");
+  assert.equal(formatBytes(undefined), "–");
+  assert.equal(formatBytes(Number.NaN), "–");
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(950), "950 B");
+  assert.equal(formatBytes(1024), "1 KB");
+  assert.equal(formatBytes(1536), "1.5 KB");
+  assert.equal(formatBytes(32 * 1024), "32 KB");
+  assert.equal(formatBytes(1_782_579), "1.7 MB");
+  assert.equal(formatBytes(1024 * 1024 * 1024), "1 GB");
 });
 
 test("formatContextUsage", () => {

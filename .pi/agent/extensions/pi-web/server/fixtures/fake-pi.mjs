@@ -8,6 +8,9 @@
 //   contains "/fake-surface" -> emits fire-and-forget extension_ui_request records
 //                             (notify/setStatus/setWidget/setTitle/set_editor_text)
 //   contains "/fake-surface-clear" -> clears status/widget/title surfaces
+//   contains "/fake-preflight" -> delays the `prompt` response by
+//                             FAKE_PI_PREFLIGHT_MS (default 250) before acking and
+//                             running the message (slow prompt preflight)
 // Env:
 //   FAKE_PI_LOG          append every received command record (JSONL)
 //   FAKE_PI_SESSION_DIR  write session JSONL files here
@@ -335,6 +338,16 @@ function handleCommand(record) {
 			}
 			if (streaming) {
 				respond(id, "prompt", false, undefined, "Agent is streaming; specify streamingBehavior to queue the message");
+				return;
+			}
+			if (message.includes("/fake-preflight")) {
+				// pi answers `prompt` only once its preflight succeeded; simulate a preflight
+				// that outlives the caller's prompt timeout while the message still runs.
+				const delay = Number(process.env.FAKE_PI_PREFLIGHT_MS || 250);
+				setTimeout(() => {
+					respond(id, "prompt", true, { disposition: "started" });
+					runPrompt(message);
+				}, delay);
 				return;
 			}
 			respond(id, "prompt", true, { disposition: "started" });

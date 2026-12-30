@@ -47,6 +47,17 @@ export function formatTokens(tokens: number | null | undefined): string {
   return `${sign}${trimZero((abs / 1_000_000).toFixed(1))}M`;
 }
 
+/** 950 -> "950 B", 1536 -> "1.5 KB", 1782579 -> "1.7 MB", 3221225472 -> "3 GB". */
+export function formatBytes(bytes: number | null | undefined): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes)) return "–";
+  const sign = bytes < 0 ? "-" : "";
+  const abs = Math.abs(bytes);
+  if (abs < 1024) return `${sign}${Math.round(abs)} B`;
+  if (abs < 1024 * 1024) return `${sign}${trimZero((abs / 1024).toFixed(1))} KB`;
+  if (abs < 1024 * 1024 * 1024) return `${sign}${trimZero((abs / (1024 * 1024)).toFixed(1))} MB`;
+  return `${sign}${trimZero((abs / (1024 * 1024 * 1024)).toFixed(1))} GB`;
+}
+
 /** Context usage chip: "12.3k/200k (6%)" or "?/200k (12%)" when tokens are unknown. */
 export function formatContextUsage(usage: ContextUsage | null | undefined): string {
   if (!usage) return "–";

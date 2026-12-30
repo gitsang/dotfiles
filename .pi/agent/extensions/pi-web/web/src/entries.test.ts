@@ -5,6 +5,7 @@ import {
   applyMessageEnd,
   deriveTitle,
   entriesToItems,
+  entryTruncation,
   mergeConversationItem,
   messageToItems,
   summarizeUsage,
@@ -464,4 +465,138 @@ test("deriveTitle: session name, then first user message preview, then fallback"
 
   assert.equal(deriveTitle([{ type: "session", id: "s" }], "my-project"), "my-project");
   assert.equal(deriveTitle(null, "fallback"), "fallback");
+});
+
+test("entriesToItems: a server-truncated entry gives the tool item its truncation marker", () => {
+  const truncatedEntry = {
+    ...messageEntry("e-trunc", {
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "bash",
+      content: [{ type: "text", text: "y".repeat(64) }],
+      isError: false,
+      timestamp: 1733234403000,
+    }),
+    truncated: true,
+    originalBytes: 120_000,
+    keptBytes: 32_768,
+    entryRef: "ref-1",
+  };
+  const items = entriesToItems([assistantEntry, truncatedEntry]);
+  const tool = items.find((item) => item.kind === "tool") as ToolItem;
+  assert.equal(tool.toolCallId, "call_1");
+  assert.equal(tool.resultText, "y".repeat(64));
+  assert.deepEqual(tool.truncated, { originalBytes: 120_000, keptBytes: 32_768, entryRef: "ref-1" });
+
+  // an untruncated entry must not grow the field (old wire shape stays as-is)
+  const plain = entriesToItems([assistantEntry, toolResultEntry]).find((item) => item.kind === "tool") as ToolItem;
+  assert.equal(plain.truncated, undefined);
+  assert.equal("truncated" in plain, false);
+
+  // an orphan tool result (window starts at the toolResult) keeps the marker too
+  const orphan = entriesToItems([truncatedEntry])[0] as ToolItem;
+  assert.equal(orphan.kind, "tool");
+  assert.equal(orphan.args, undefined);
+  assert.deepEqual(orphan.truncated, { originalBytes: 120_000, keptBytes: 32_768, entryRef: "ref-1" });
+
+  // a marker without a usable entryRef is ignored (nothing to fetch)
+  const broken = entriesToItems([{ ...truncatedEntry, entryRef: "" }])[0] as ToolItem;
+  assert.equal(broken.truncated, undefined);
+});
+
+test("entryTruncation: reads the marker fields defensively", () => {
+  assert.deepEqual(entryTruncation({ truncated: true, originalBytes: 10, keptBytes: 4, entryRef: "r" }), {
+    originalBytes: 10,
+    keptBytes: 4,
+    entryRef: "r",
+  });
+  assert.equal(entryTruncation({ truncated: true, entryRef: "r" })?.originalBytes, 0);
+  assert.equal(entryTruncation({ truncated: false, entryRef: "r" }), undefined);
+  assert.equal(entryTruncation({ entryRef: "r" }), undefined);
+  assert.equal(entryTruncation({ truncated: true }), undefined);
+  assert.equal(entryTruncation(null), undefined);
+  assert.equal(entryTruncation("nope"), undefined);
+});
+
+test("entriesToItems: a server-truncated bashExecution entry gives the custom item the same marker", () => {
+  const truncatedBash = {
+    ...messageEntry("e-bash", {
+      role: "bashExecution",
+      command: "cat big.log",
+      output: "z".repeat(64),
+      exitCode: 0,
+      timestamp: 1733234405000,
+    }),
+    truncated: true,
+    originalBytes: 900_000,
+    keptBytes: 32_768,
+    entryRef: "ref-bash",
+  };
+  const shell = entriesToItems([truncatedBash])[0] as CustomItem;
+  assert.equal(shell.kind, "custom");
+  assert.equal(shell.customType, "bash");
+  assert.equal(shell.text, `$ cat big.log\n${"z".repeat(64)}`);
+  assert.deepEqual(shell.truncated, { originalBytes: 900_000, keptBytes: 32_768, entryRef: "ref-bash" });
+
+  // an untruncated bashExecution entry must not grow the field
+  const plain = entriesToItems([
+    messageEntry("e-bash-plain", { role: "bashExecution", command: "ls", output: "a", exitCode: 0, timestamp: 1 }),
+  ])[0] as CustomItem;
+  assert.equal(plain.truncated, undefined);
+  assert.equal("truncated" in plain, false);
+
+  // a marker without a usable entryRef is ignored (nothing to fetch)
+  const broken = entriesToItems([{ ...truncatedBash, entryRef: "" }])[0] as CustomItem;
+  assert.equal(broken.truncated, undefined);
+});
+
+test("mergeConversationItem keeps the truncation marker on a custom item across merges", () => {
+  const base: CustomItem = {
+    kind: "custom",
+    id: "bash:1:abc",
+    timestamp: 1000,
+    customType: "bash",
+    text: "$ cat big.log\nkept prefix",
+    images: [],
+    truncated: { originalBytes: 900_000, keptBytes: 32_768, entryRef: "ref-bash" },
+  };
+  // a live message_end of the same shell item carries the FULL text and no marker:
+  // the cached marker (and its “load full output” path) survives
+  const merged = mergeConversationItem(base, { ...base, text: "$ cat big.log\nfull output", truncated: undefined });
+  assert.equal(merged.kind, "custom");
+  assert.equal(merged.kind === "custom" ? merged.text : "", "$ cat big.log\nfull output");
+  assert.deepEqual(merged.kind === "custom" ? merged.truncated : null, {
+    originalBytes: 900_000,
+    keptBytes: 32_768,
+    entryRef: "ref-bash",
+  });
+
+  // an incoming capped item wins over a cached untruncated one
+  const uncapped: CustomItem = { ...base, truncated: undefined };
+  const recapped = mergeConversationItem(uncapped, base);
+  assert.deepEqual(recapped.kind === "custom" ? recapped.truncated : null, {
+    originalBytes: 900_000,
+    keptBytes: 32_768,
+    entryRef: "ref-bash",
+  });
+});
+
+test("mergeConversationItem keeps the truncation marker across merges", () => {
+  const base: ToolItem = {
+    kind: "tool",
+    id: "tool:call_1",
+    toolCallId: "call_1",
+    toolName: "bash",
+    args: {},
+    status: "ok",
+    resultText: "short",
+    truncated: { originalBytes: 999, keptBytes: 5, entryRef: "ref-9" },
+  };
+  // an incoming item without a marker (e.g. a live message_end) keeps the cached one
+  const merged = mergeConversationItem(base, { ...base, resultText: "other", truncated: undefined });
+  assert.deepEqual(merged.kind === "tool" ? merged.truncated : null, {
+    originalBytes: 999,
+    keptBytes: 5,
+    entryRef: "ref-9",
+  });
 });

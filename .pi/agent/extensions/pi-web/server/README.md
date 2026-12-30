@@ -60,6 +60,7 @@ local plugins ──(plugin.json + server facet in-process / web facet)──▶
 | `src/lock.ts` | single-instance lock + stale socket detection/cleanup |
 | `src/service.ts` | systemd user unit + launchd plist text builders (pure) |
 | `src/wire.ts` | shared wire types/constants/sanitizers |
+| `src/entries.ts` | pure entry paging: tail windows, opaque cursors, byte budget, per-entry text cap + `entryRef` |
 | `src/log.ts` | timestamped logger (stdout/stderr + optional file) |
 | `fixtures/fake-pi.mjs` | scripted fake `pi --mode rpc` used by the tests |
 | `test/*.test.ts` | `node:test` suites (hermetic: temp dirs, ephemeral ports, fake extension/plugin/pi) |
@@ -140,14 +141,16 @@ Errors: `{ok:false, error:"code", message?}`. Status codes: 400/401/403/404/
 | `POST /api/logout` | clear cookie |
 | `GET /api/sessions` | `{sessions: SessionSummary[]}` (busy first, then `updatedAt` desc; live/daemon wins over history, dedup also by sessionFile) |
 | `POST /api/sessions/new {cwd?}` | spawns daemon-owned `pi --mode rpc` in `cwd` (default `$HOME`); `201 {ok:true,id}`; invalid cwd → `400 invalid_cwd`; spawn failure → `500 spawn_failed` |
-| `GET /api/sessions/:id` | `{session, snapshot}`; 404 unknown |
+| `GET /api/sessions/:id` | `{session, snapshot}`; 404 unknown; `?tail=<n>` sets the snapshot tail window (default 10, clamp 80); single-entry text capped at 32 KiB (`MAX_ENTRY_TEXT_BYTES`, marked `truncated`+`originalBytes`/`keptBytes`/`entryRef`), then the 1 MiB response byte budget |
 | `POST /api/sessions/:id/resume` | history → daemon (`pi --mode rpc --session <abs>` with `PI_WEB_DISABLE=1`); `200 {ok:true,id}`; `409 already_live`; `404 not_found` |
 | `POST /api/sessions/:id/prewarm` | history → starts the same auto-resume in the background (single-flight, idempotent), returns immediately `202 {ok:true,starting:true}`; live/daemon → `200 {ok:true,starting:false}`; unknown → `404` |
 | `POST /api/sessions/:id/stop` | graceful stop of a daemon-owned child (stdin EOF → SIGTERM 3s → SIGKILL 5s); `409 not_daemon_owned` for live/history |
 | `POST /api/sessions/:id/command` | `{command, ...fields}` → `200 {ok:true,data?}` or `200 {ok:false,error}`; history sessions auto-resume for `prompt`/`set_model`/`set_thinking`/`compact`/`new_session`/`reload`/`set_session_name`; `409 not_live` on history for `abort`/`ping`; 404 unknown session |
+| `GET /api/sessions/:id/entries?before=<cursor>&limit=<n>` | `SessionEntriesPage` (backward paging over the active branch; default limit 80, clamp 200; same 32 KiB text cap + 1 MiB byte budget as snapshots); 404 unknown; 409 `cursor_stale` for an unresolvable cursor |
+| `GET /api/sessions/:id/entries/:entryRef/full` | `SessionEntryFull` (`{sessionId, entryRef, entry, entryBytes}`): the FULL untruncated entry for a truncation marker's `entryRef` (raw `entry.id` accepted); live/daemon/history alike, read-only; 404 `not_found` (unknown session) / `entry_not_found` (unknown ref); 413 `entry_too_large` above `MAX_ENTRY_FULL_BYTES` (16 MiB) |
 | `GET /api/sessions/:id/commands` | `{commands:[{name,description?,source}]}`: live extension → `get_commands`, daemon rpc → RPC `get_commands`, history → `[]`; 404 unknown |
 | `GET /api/sessions/:id/models` | `{models:[{provider,id}]}` |
-| `GET /api/sessions/:id/stream` | SSE (see below) |
+| `GET /api/sessions/:id/stream` | SSE (see below); `?tail=<n>` snapshot tail window, `?since=<seq>` / `Last-Event-ID` resumes from the session's ring buffer (`session` + `resume` + missed events, no snapshot) |
 | `GET /api/plugins` | `{plugins:[{name,version,title,description?,icon?,enabled,loaded,error,hasServer,hasWeb,web?}]}`; `web` is the entry URL for loaded plugins with a web facet |
 | `POST /api/plugins/:name/rpc/:method` | JSON body params → `200 {ok:true,data}`; unknown plugin/method `404 not_found`; handler failure `500 {ok:false,error:"plugin_error",message}`; invalid JSON `400 invalid_json` |
 | `GET /api/plugins/:name/events/:stream?…` | SSE: named events from the plugin server facet + `ping` heartbeats; `404 not_found` before headers if the stream is not registered |
@@ -160,7 +163,10 @@ Commands (same field names as `PROTOCOL.md`): `prompt`, `abort`, `set_model`,
 `timeout`, `not_found`, `session_mismatch`, `invalid_request`,
 `unknown_command`, ...) are returned with HTTP 200 and `{ok:false,error}`.
 `compact` acks immediately (`{disposition:"dispatched_unconfirmed"}`) and completion
-arrives as a `snapshot`; timeouts: everything else 30s (models fetch 10s).
+arrives as a `snapshot`; timeouts: `prompt` 120s (pi only acks it after its prompt
+preflight — auto-compaction check + `before_agent_start` — and a prompt timeout is
+reported as `{ok:true, data:{disposition:"pending"}}` instead of an error, because pi
+already has the message queued), everything else 30s (models fetch 10s).
 
 **Auto-resume on interaction (P1)**: on a `history` session the commands
 `prompt`, `set_model`, `set_thinking`, `compact`, `new_session`, `reload`,
@@ -168,14 +174,38 @@ arrives as a `snapshot`; timeouts: everything else 30s (models fetch 10s).
 with `PI_WEB_DISABLE=1`, wait up to 15s until ready) and then run on the new
 daemon-owned session, returning the command's normal result. Concurrent
 commands share one in-flight spawn. Resume failure → `200 {ok:false,
-error:"spawn_failed"}`; wait timeout → `200 {ok:false, error:"timeout"}` (the
-spawn keeps going in the background). SSE subscribers attached to the history
+error:"spawn_failed"}`; a resume that outlives the 15s wait → `200 {ok:true,
+data:{disposition:"pending"}}` (the spawn keeps going in the background and the
+command is forwarded to it once it is ready). SSE subscribers attached to the history
 id get an `event: snapshot` (source `daemon`) + `event: session` as soon as the
 session becomes live and keep receiving its events. `get_snapshot` /
 `get_models` / `get_commands` on history stay read-only without resuming
 (`get_commands` → `[]`); `abort` / `ping` on history →
 `409 not_live`. `reload` resumes and then runs the hidden extension reload on
 the rpc child.
+
+### Entry pagination and the per-entry text cap (方案 A)
+
+Snapshots carry only the newest `tail` (default 10) entries of the active branch and
+`GET /api/sessions/:id/entries` pages backwards with an opaque cursor (see
+`WEB_PROTOCOL.md` for the full contract).
+
+- **Byte budget (方案 B)**: `DEFAULT_ENTRY_RESPONSE_MAX_BYTES = 1 MiB` per snapshot window /
+  page; entries are added from the newest end and dropped from the old end, keeping
+  `entriesBefore`/`before` cursors accurate. At least one entry is always returned.
+- **Text cap (方案 A)**: before the budget is applied, ONE entry's oversized text is cut to
+  `MAX_ENTRY_TEXT_BYTES = 32 KiB` (UTF-8 character-safe) and the entry is marked
+  `{ truncated: true, originalBytes, keptBytes, entryRef }`. Capped fields: `toolResult`
+  `content` text (string or text blocks; images kept), oversized strings inside `toolResult`
+  `details`, and `bashExecution` `output`. Ids, timestamps, tool names/arguments and every other
+  structural field stay untouched, and entries below the cap are returned unchanged (no extra
+  fields). Only the response is capped: the registry keeps the full entry, and history sessions
+  re-read the file.
+- **Full entry on demand**: `GET /api/sessions/:id/entries/:entryRef/full` returns
+  `{sessionId, entryRef, entry, entryBytes}` with the untruncated entry (same live/daemon/history
+  lookup, read-only, no byte budget). Unknown ref → `404 entry_not_found`; an entry above
+  `MAX_ENTRY_FULL_BYTES = 16 MiB` → `413 entry_too_large`. Live `message_end` SSE frames are
+  forwarded as-is; the next snapshot/page carries the capped, marked entry.
 
 ### SSE wire shape (session stream)
 
@@ -275,7 +305,7 @@ ignored — `ctx.ui` is not bridged.
 
 Commands:
 
-- `prompt`: busy (streaming) + no `deliverAs` → `busy`; busy + `deliverAs:"steer"` → RPC `steer`; busy + `"followUp"` → RPC `follow_up`; idle → RPC `prompt` (images mapped to `{type:"image",data,mimeType}`). Result `{ok:true, data:{disposition:"dispatched_unconfirmed"}}` (same shape as the extension). RPC `streaming` errors map to `busy`. RPC `prompt` expands skill commands / prompt templates on pi's side.
+- `prompt`: busy (streaming) + no `deliverAs` → `busy`; busy + `deliverAs:"steer"` → RPC `steer`; busy + `"followUp"` → RPC `follow_up`; idle → RPC `prompt` (images mapped to `{type:"image",data,mimeType}`). Result `{ok:true, data:{disposition:"dispatched_unconfirmed"}}` (same shape as the extension); when the ack does not arrive within the prompt timeout the result is `{ok:true, data:{disposition:"pending"}}` (pi only acks after its preflight; the message still runs, so it must not be retried). RPC `streaming` errors map to `busy`. RPC `prompt` expands skill commands / prompt templates on pi's side.
 - `abort` → RPC `abort`; `set_model` → RPC `set_model` (errors map to `not_found`/`no_auth`/`set_model_failed`); `set_thinking` → RPC `set_thinking_level` (`invalid_level` for bad values); `compact` → sends RPC `compact` without waiting for the response (acks immediately; `compaction_start`/`compaction_end` normalize to `state` events carrying `compaction {reason}` then `null`, and `compaction_end` refreshes entries/stats); `get_snapshot` → refresh state/entries/stats; `get_models` → cached/refreshed model list; `get_commands` → RPC `get_commands`, mapped to `{name, description?, source}` (extra fields such as `sourceInfo` stripped; `list_commands_failed` on error); `new_session` → RPC `new_session` then re-init (new session id rekeys the registry entry, old id falls back to history); `set_session_name` → RPC `set_session_name` then refresh state; `ping` → `{pong:true}`.
 - `reload` on a daemon-owned rpc session confirms the pi-web extension registered `/pi-web-internal-reload`, then sends that hidden extension command through RPC `prompt` (pi's RPC mode has no native reload command); it returns `{ok:false,error:"unsupported"}` when the extension is not installed. `set_session_name` → RPC `set_session_name`; `new_session` rekeys the session id.
 - `expandPromptTemplates:false` cannot disable pi's built-in expansion in RPC mode (pi expands skill commands/prompt templates automatically).

@@ -15,6 +15,14 @@ export const DEFAULT_PORT = 7717;
 export const DEFAULT_HOSTNAME = "0.0.0.0";
 export const DEFAULT_HEARTBEAT_MS = 15_000;
 export const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+/**
+ * `prompt` waits longer than every other command: pi answers it only once its
+ * prompt preflight succeeds (auto-compaction check + `before_agent_start`
+ * extensions), which can take far longer than a normal command on a big
+ * session. Timing out is not a failure either — the message is already queued
+ * in pi, so the command reports `disposition: "pending"` instead of an error.
+ */
+export const PROMPT_COMMAND_TIMEOUT_MS = 120_000;
 export const COMPACT_COMMAND_TIMEOUT_MS = 600_000;
 export const MODELS_COMMAND_TIMEOUT_MS = 10_000;
 /** Auto-resume on interaction: max wait for a spawned rpc child to become ready. */
@@ -22,10 +30,44 @@ export const AUTO_RESUME_TIMEOUT_MS = 15_000;
 /** Daemon-owned sessions idle this long (no command, no SSE subscriber) are auto-stopped; 0 disables. */
 export const DEFAULT_IDLE_TIMEOUT_MS = 600_000;
 
-/** Default page/tail window size for session entries sent to browsers. */
+/** Default page size for `GET /api/sessions/:id/entries?limit=` (tail pages included). */
 export const DEFAULT_ENTRY_PAGE_SIZE = 80;
 /** Hard cap for `GET /api/sessions/:id/entries?limit=` (larger values clamp). */
 export const MAX_ENTRY_PAGE_SIZE = 200;
+
+/** Default tail window size for snapshots (`GET /api/sessions/:id`, SSE `snapshot` frames). */
+export const DEFAULT_SNAPSHOT_TAIL_ENTRIES = 10;
+/** Hard cap for `?tail=` on snapshots and `/stream` (larger values clamp). */
+export const MAX_SNAPSHOT_TAIL_ENTRIES = 80;
+
+/**
+ * Byte budget for one snapshot tail window or one entries page. Entries whose
+ * serialized size would exceed it are dropped from the OLD end (content is never
+ * truncated); the response still carries `entriesBefore`/`entriesTruncated` so the
+ * client can page further back.
+ */
+export const DEFAULT_ENTRY_RESPONSE_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Per-entry text cap (方案 A): a single oversized TEXT field (tool result
+ * content, `details` strings, `bashExecution.output`) is cut to this many UTF-8
+ * bytes and the entry is marked `truncated: true` + `originalBytes`/`keptBytes`/
+ * `entryRef`. Structured fields (ids, timestamps, tool names, args) and entries
+ * below the cap are left untouched. Applied BEFORE the byte budget above, so the
+ * budget is computed on the truncated sizes.
+ */
+export const MAX_ENTRY_TEXT_BYTES = 32 * 1024;
+
+/**
+ * Upper bound for one full-entry response (`GET /api/sessions/:id/entries/:ref/full`).
+ * Larger entries are refused with `413 entry_too_large` instead of buffering an
+ * unbounded payload in the daemon.
+ */
+export const MAX_ENTRY_FULL_BYTES = 16 * 1024 * 1024;
+
+/** Per-session resume buffer bounds (bounded in both events and bytes). */
+export const STREAM_RESUME_MAX_EVENTS = 200;
+export const STREAM_RESUME_MAX_BYTES = 4 * 1024 * 1024;
 
 /** Max inbound NDJSON frame accepted from an extension connection (snapshots can be large). */
 export const MAX_EXTENSION_FRAME_BYTES = 256 * 1024 * 1024;
@@ -131,6 +173,34 @@ export interface SessionSnapshot {
 	models: ModelRef[];
 }
 
+/** One replayed wire event in a `resume` stream bootstrap (`seq > since`). */
+export interface SequencedWireEvent {
+	seq: number;
+	event: WireEvent;
+}
+
+/** Marker added to an entry whose text was cut (方案 A). */
+export interface EntryTruncationMarker {
+	truncated: true;
+	/** UTF-8 bytes of the text fields before truncation (content + details strings). */
+	originalBytes: number;
+	/** UTF-8 bytes kept after truncation. */
+	keptBytes: number;
+	/** Opaque reference for `GET /api/sessions/:id/entries/:entryRef/full`. */
+	entryRef: string;
+}
+
+/** Response of `GET /api/sessions/:id/entries/:entryRef/full` (untruncated entry). */
+export interface SessionEntryFull {
+	sessionId: string;
+	/** The `entryRef` (or raw entry id) that was requested. */
+	entryRef: string;
+	/** Full entry exactly as stored on disk / held by the daemon (never truncated). */
+	entry: unknown;
+	/** Serialized UTF-8 size of the whole `entry` (not just its text fields). */
+	entryBytes: number;
+}
+
 /** Response of `GET /api/sessions/:id/entries?before=<cursor>&limit=<n>`. */
 export interface SessionEntriesPage {
 	sessionId: string;
@@ -157,6 +227,16 @@ export interface CommandResult {
 	error?: string;
 	data?: unknown;
 }
+
+/**
+ * `data.disposition` of an accepted command (WEB_PROTOCOL.md):
+ * - `dispatched_unconfirmed`: pi acknowledged the command; completion arrives
+ *   later as session events.
+ * - `pending`: the wait for that acknowledgement timed out (pi was still in
+ *   prompt preflight, or the daemon was still spawning the session), but the
+ *   command reached pi and will be delivered — clients must NOT retry it.
+ */
+export type CommandDisposition = "dispatched_unconfirmed" | "pending";
 
 export interface StreamSubscriber {
 	/** Named SSE `event` channel for live session events (`{seq, event}` payload). */

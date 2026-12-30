@@ -112,10 +112,18 @@ SessionSummary:
   If session file missing → `404 { error:"not_found" }`.
 - `POST /api/sessions/:id/stop` → stop a `daemon`-owned rpc child gracefully (close stdin, SIGTERM
   after 3s, SIGKILL after 5s); becomes `history`. For `live`/`history` → `409 { ok:false, error:"not_daemon_owned" }`.
-- `GET /api/sessions/:id` → `{ session: SessionSummary, snapshot: SessionSnapshot }`; `404` unknown.
+- `GET /api/sessions/:id?tail=<n>` → `{ session: SessionSummary, snapshot: SessionSnapshot }`; `404` unknown.
   The snapshot's `entries` is the tail window of the active branch (see Entry pagination below);
-  older entries come from `GET /api/sessions/:id/entries`.
+  `?tail=<n>` selects that window (default **10**, clamped to `1..80`). Older entries come from
+  `GET /api/sessions/:id/entries`.
 - `GET /api/sessions/:id/entries?before=<cursor>&limit=<n>` → `SessionEntriesPage`; see Entry pagination below.
+- `GET /api/sessions/:id/entries/:entryRef/full` → `SessionEntryFull`
+  (`{ sessionId, entryRef, entry, entryBytes }`): the FULL, untruncated entry behind a truncation
+  marker's `entryRef` (the raw entry `id` is accepted too), for live/daemon/history sessions
+  alike and read-only (no byte budget, no `seq` bump, no SSE frame, no auto-resume).
+  Unknown session → `404 { ok:false, error:"not_found" }`; unknown ref →
+  `404 { ok:false, error:"entry_not_found" }`; an entry above `MAX_ENTRY_FULL_BYTES = 16 MiB` →
+  `413 { ok:false, error:"entry_too_large" }`. See Entry text cap below.
 - `DELETE /api/sessions/:id` — optional v1 (delete file via trash/rm only for non-live); may be omitted.
 
 SessionSnapshot (same shape for live, daemon and history):
@@ -135,7 +143,7 @@ SessionSnapshot (same shape for live, daemon and history):
   live: boolean,
   owner: "cli" | "daemon" | null,
   seq: number,                       // event watermark; subsequent events carry seq > snapshot.seq
-  entries: unknown[],                // TAIL window of the active branch (raw pi branch entries, docs/session-format.md)
+  entries: unknown[],                // TAIL window of the active branch (raw pi branch entries, docs/session-format.md); a capped entry also carries truncated/originalBytes/keptBytes/entryRef (see Entry text cap)
   entriesTruncated?: boolean,        // true when older entries exist before entries[0]; server always emits this
   entriesBefore?: string | null,     // opaque cursor for the next older page (points at entries[0]); null when none
   entriesStart?: number,             // absolute active-branch index of entries[0]
@@ -165,10 +173,33 @@ older daemons, but every server-built snapshot (`GET /api/sessions/:id`, SSE `sn
 and all snapshots broadcast on state/entries changes, spawn or exit) emits `entriesTruncated`,
 `entriesBefore`, `entriesStart`, `entryCount` and `usage`.
 
-Snapshot trimming: `entries` is the last `DEFAULT_ENTRY_PAGE_SIZE = 80` entries of the active
-branch (root → leaf order), or the full branch when it has `<= 80` entries. The server retains
-the full active branch for live/daemon sessions in memory and for history sessions via the
-history branch reader, so older entries can always be paged in.
+Snapshot trimming: `entries` is the tail window of the active branch (root → leaf order):
+
+- **`tail`** (query `?tail=<n>`) selects how many of the newest entries the window may carry.
+  Default `DEFAULT_SNAPSHOT_TAIL_ENTRIES = 10` when absent, invalid or `<= 0`; clamped to
+  `1..MAX_SNAPSHOT_TAIL_ENTRIES = 80`. The full branch is returned when it is shorter than the
+  window. Snapshots **broadcast** over SSE (state/entries changes, spawn, exit) always use the
+  default tail of 10 — clients keep older loaded items locally (see the web client's
+  `reconcileSnapshot`).
+- **Byte budget** (`DEFAULT_ENTRY_RESPONSE_MAX_BYTES = 1 MiB`): applied AFTER the per-entry text
+  cap below, entries are added from the newest end while their (already capped) serialized size
+  fits the budget; entries that would overflow it are dropped as WHOLE entries from the **old** end.
+  At least one entry is always returned (so paging always progresses), and
+  `entriesBefore`/`entriesTruncated`/`entriesStart` still describe the returned window, so the
+  client can page further back with `GET /api/sessions/:id/entries?before=<cursor>`.
+  Entry text is never rewritten silently: the only per-entry cut is the 32 KiB cap of
+  [Entry text cap (方案 A)](#entry-text-cap-方案-a), which always marks the entry.
+
+The server retains the full active branch for live/daemon sessions in memory and for history
+sessions via the history branch reader, so older entries can always be paged in.
+
+> **Default change (backward compatibility note).** The snapshot tail default was
+> `DEFAULT_ENTRY_PAGE_SIZE = 80` in earlier revisions and is now `10`, and the byte budget was
+> added. Clients that do not pass `?tail=` receive a much smaller tail; older daemons ignore
+> `?tail=` and keep sending up to 80 entries. Clients that already consume
+> `entriesTruncated`/`entriesBefore`/`entriesStart` (and have a “load older” path) need no change —
+> they simply start from a smaller window. `DEFAULT_ENTRY_PAGE_SIZE = 80` still applies to
+> `GET /api/sessions/:id/entries` (tail page and older pages).
 
 #### Entry pagination (`GET /api/sessions/:id/entries`)
 
@@ -176,16 +207,21 @@ Fetches older pages of the active branch for `history`, `live` and `daemon` sess
 (authenticated like the other session routes).
 
 - Query: `before=<cursor>` (optional), `limit=<n>` (optional).
-  - Omit `before` → tail page (same window as the snapshot).
+  - Omit `before` → tail page.
   - `before` is the opaque cursor from a snapshot's `entriesBefore` or a previous page's `before`.
   - `limit` default **80** when absent, invalid or `<= 0`; clamped to `1..200`
     (`MAX_ENTRY_PAGE_SIZE = 200`).
+  - Pages obey the same byte budget as snapshots (`DEFAULT_ENTRY_RESPONSE_MAX_BYTES = 1 MiB`):
+    entries are taken from the newest end of the requested window and extra entries are dropped
+    from its old end, keeping `before`/`hasMore`/`startIndex` accurate for the entries actually
+    returned. At least one entry is always returned; a single entry's text is capped first (and
+    always marked) by [Entry text cap (方案 A)](#entry-text-cap-方案-a).
 - Response `200`: `SessionEntriesPage`
 
 ```ts
 interface SessionEntriesPage {
   sessionId: string,
-  entries: unknown[],    // ascending root → leaf, immediately older than `before` (or the tail page)
+  entries: unknown[],    // ascending root → leaf, immediately older than `before` (or the tail page); capped entries carry the truncation marker (see Entry text cap)
   before: string | null, // cursor for the next older page; null when hasMore is false
   hasMore: boolean,
   startIndex: number,    // absolute active-branch index of entries[0]
@@ -203,16 +239,111 @@ interface SessionEntriesPage {
 - Page requests are read-only: they do NOT increment `seq`, emit SSE frames, wake/resume a
   history session, or touch/reset daemon idle timers.
 
+#### Entry text cap (方案 A)
+
+Every snapshot and every entry page is shaped in two steps, in this order:
+
+1. **Per-entry text cap (方案 A)** — before any size budgeting, ONE entry whose text is oversized
+   is copied with that text cut to `MAX_ENTRY_TEXT_BYTES = 32 KiB` (UTF-8 character-safe, never
+   splitting a character) and the copy is marked:
+
+```ts
+{
+  // ... the entry's own fields (ids, timestamps, role, ...), unmodified ...
+  truncated: true,
+  originalBytes: number, // UTF-8 bytes of the capped text fields BEFORE truncation
+  keptBytes: number,     // UTF-8 bytes KEPT in this copy (the prefix actually sent)
+  entryRef: string       // opaque ref for GET /api/sessions/:id/entries/:entryRef/full
+}
+```
+
+   - Capped fields: `toolResult` `content` text (string or text blocks; images are kept),
+     oversized strings inside `toolResult` `details`, and `bashExecution` `output`.
+   - Ids, timestamps, roles, `toolName`/`toolCallId`, tool call arguments, usage and every other
+     structural field are never touched.
+   - Entries that fit are returned unchanged — same object, **no** marker and no extra fields —
+     so `truncated`/`originalBytes`/`keptBytes`/`entryRef` appear only on entries the server
+     actually capped. A `truncated` marker without a non-empty `entryRef` is meaningless; clients
+     ignore it.
+   - Clients render a collapsed hint from the marker (`originalBytes` vs `keptBytes`) and fetch
+     the full text only when the user expands it.
+2. **Byte budget (方案 B)** — the (already capped) entries are then added from the newest end
+   while their serialized size fits `DEFAULT_ENTRY_RESPONSE_MAX_BYTES = 1 MiB`; entries that would
+   overflow the budget are dropped as WHOLE entries from the **old** end, and
+   `entriesBefore`/`entriesStart`/`entriesTruncated` (snapshots) respectively
+   `before`/`hasMore`/`startIndex` (pages) keep describing the window actually returned. At least
+   one entry is always returned.
+
+Only the responses are capped: the daemon's registry keeps the full entries in memory and
+history sessions re-read them from disk, so nothing is lost server-side.
+
+**Full entry on demand.** `GET /api/sessions/:id/entries/:entryRef/full` returns
+`SessionEntryFull` for a marker's `entryRef` (the raw entry `id` is accepted too):
+
+```ts
+interface SessionEntryFull {
+  sessionId: string,
+  entryRef: string,   // the ref (or raw entry id) that was requested
+  entry: unknown,     // full entry exactly as stored, NEVER truncated
+  entryBytes: number  // serialized UTF-8 size of `entry`
+}
+```
+
+- Same live/daemon/history lookup as the other session routes, cookie auth, `GET` only.
+- Read-only: no `seq` increment, no SSE frame, no history auto-resume, no idle-timer change,
+  and **no** byte budget (the whole entry is returned).
+- Errors: unknown session → `404 { ok:false, error:"not_found" }`; unknown `entryRef` →
+  `404 { ok:false, error:"entry_not_found" }`; an entry larger than
+  `MAX_ENTRY_FULL_BYTES = 16 MiB` → `413 { ok:false, error:"entry_too_large" }` (the daemon
+  refuses instead of buffering an unbounded response).
+
+Live `message_end` SSE frames are forwarded as-is (they are incremental events, not entry
+windows), so a huge tool result still arrives once in full on the stream; the following
+snapshot/page read carries the capped, marked entry, which is where the UI picks up the marker.
+
 ### Session stream (SSE)
 
-- `GET /api/sessions/:id/stream` → `Content-Type: text/event-stream`, `Cache-Control: no-cache`,
-  connection kept open. Cookie auth.
-- On every connect (and reconnect) the daemon first sends:
+- `GET /api/sessions/:id/stream?tail=<n>&since=<seq>` → `Content-Type: text/event-stream`,
+  `Cache-Control: no-cache`, connection kept open. Cookie auth.
+- **Fresh snapshot (default)**: when `since` is absent, or cannot be served from the session's
+  resume ring (below), the daemon first sends
   - `event: snapshot` + `data: <SessionSnapshot JSON>` (fresh snapshot, current `seq`;
-    `entries` is tail-trimmed to `DEFAULT_ENTRY_PAGE_SIZE = 80` with `entriesTruncated`/
-    `entriesBefore`/`entriesStart`/`entryCount`/`usage`; older entries via `/entries`).
+    `entries` trimmed to `?tail=` — default 10, clamp 80 — and to the 1 MiB byte budget, with
+    `entriesTruncated`/`entriesBefore`/`entriesStart`/`entryCount`/`usage`; older entries via
+    `/entries`), then `event: session` + `data: SessionSummary`.
+- **Resume (`since`)**: `?since=<seq>` (query param) or the SSE `Last-Event-ID` header (sent
+  automatically by a browser `EventSource` on reconnect) asks for incremental catch-up. The
+  daemon keeps a bounded per-session ring of the last `STREAM_RESUME_MAX_EVENTS = 200`
+  `{seq, event}` frames (also capped at `STREAM_RESUME_MAX_BYTES = 4 MiB`; oldest frames are
+  dropped first) and serves resume **only** when
+  - the session is currently live or daemon-owned (a `history` session's snapshot is re-read from
+    disk, so it is always re-sent), and
+  - `since` is a non-negative integer `<= current seq`, and
+  - `since` is **above the session's structure barrier**: every broadcast `snapshot` that
+    (re)establishes the branch (extension `hello`/`tree`/`compact`/`request`, daemon entries
+    refresh, spawn, offline) is recorded as a barrier at the `seq` current at that moment, even
+    though it does not advance `seq`. A watermark at or below it cannot prove the cached branch
+    is still current (compaction shrinks the branch, a tree switch rewrites it), so such a
+    reconnect gets a fresh snapshot. Event watermarks after the barrier resume normally; and
+  - either `since === current seq` (nothing missed) or the ring still holds `since + 1`.
+
+  On success it sends, in order:
+  1. `event: session` + `data: SessionSummary` (current summary; no snapshot is sent),
+  2. `event: resume` + `data: { sessionId, seq, from, count }` (`seq` = current seq, `from` = the
+     requested `since`, `count` = number of replayed frames),
+  3. the missed frames, in `seq` order, as normal named events: `id: <seq>` +
+     `event: event` + `data: { seq, event }`.
+
+  Live `message_end` frames are forwarded as-is (they are incremental events, not entry windows),
+  so a huge tool result still arrives once on the stream; the following snapshot/entries read
+  carries the capped, marked entry (see Entry text cap).
+
+  Otherwise (malformed/absent `since`, `since` ahead of the server, `since` at or below the last
+  structure barrier, ring overflow, session went offline) the daemon falls back to the fresh
+  snapshot described above — resume is an optimization, never a correctness requirement.
 - `snapshot` control events broadcast when a session changes (state/entries refresh, spawn,
-  exit) are tail-trimmed the same way.
+  exit) use the default tail (10) and the byte budget; they are also what records the structure
+  barrier described above.
 - Then live events, each as a **named SSE event `event`** with `id: <seq>` and
   `data: { "seq": number, "event": <ExtensionEvent> }`:
   - `<ExtensionEvent>` uses the **exact extension protocol event shapes** from `PROTOCOL.md`
@@ -237,24 +368,34 @@ interface SessionEntriesPage {
     `new_session`, `reload`, `get_snapshot`, `get_models`, `get_commands`,
     `set_session_name { name }`, `ping`. `compact` acks immediately with
     `{ disposition: "dispatched_unconfirmed" }`; completion arrives as a `snapshot` event.
+  - `prompt` waits longer than the other commands: 120s, because pi only acks it
+    after its prompt preflight succeeds (auto-compaction check + `before_agent_start`
+    extensions). A prompt timeout is **not** a failure — the message is already
+    queued in pi — so it answers `{ ok:true, data:{ disposition:"pending" } }`
+    (clients must not retry; the message arrives later as session events).
   - Live (`owner:"cli"`) sessions: daemon forwards as an extension command (own id) and maps the
-    extension `result` to the HTTP response (timeout: prompt/abort/ping 30s, set_model/set_thinking/
-    get_models/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`).
+    extension `result` to the HTTP response (timeout: prompt 120s, abort/ping 30s, set_model/set_thinking/
+    get_models/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`, except
+    `prompt` → `{ok:true, data:{disposition:"pending"}}`).
   - Daemon-owned rpc sessions: daemon translates to pi `--mode rpc` commands / events; same result shape.
   - **Auto-resume on interaction (P1)**: for a `history` session, commands
     `prompt`, `set_model`, `set_thinking`, `compact`, `new_session`, `reload`, `set_session_name` first
     transparently resume the session (spawn `pi --mode rpc --session <file>` with
     `PI_WEB_DISABLE=1`, wait up to 15s until ready; concurrent commands share one
     in-flight resume) and then execute on the new daemon-owned session; the HTTP
-    response is the command result (`spawn_failed`/`timeout` on failure). The client
-    does not call `/resume` explicitly.
+    response is the command result (`spawn_failed` on failure). A resume that outlives
+    the 15s wait is not a failure either: the spawn keeps running in the background,
+    the command answers `{ ok:true, data:{ disposition:"pending" } }` and is forwarded to
+    the session as soon as it is ready (a second attempt would run the prompt twice).
+    The client does not call `/resume` explicitly.
     `get_snapshot` / `get_models` on history still serve read-only without resuming
     (`models: []`); `get_commands` on history → `{ commands: [] }`; `abort` / `ping`
     on history → `{ ok:false, error:"not_live" }` (ping may return ok with pong).
     Other endpoints unchanged.
   - Live (`owner:"cli"`) sessions: daemon forwards as an extension command (own id) and maps the
-    extension `result` to the HTTP response (timeout: prompt/abort/ping 30s, set_model/set_thinking/
-    get_models/get_commands/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`).
+    extension `result` to the HTTP response (timeout: prompt 120s, abort/ping 30s, set_model/set_thinking/
+    get_models/get_commands/get_snapshot 30s, compact 10 min; timeout → `{ok:false, error:"timeout"}`,
+    except `prompt` → `{ok:true, data:{disposition:"pending"}}`).
   - Daemon-owned rpc sessions: daemon translates to pi `--mode rpc` commands / events; same result shape.
 - `POST /api/sessions/:id/prewarm` (P1): for a `history` session, start the same
   auto-resume in the background (single-flight, idempotent) and return immediately:
@@ -349,10 +490,18 @@ The old `panels/` descriptor + `pi-panel/sidebar@1` NDJSON frame protocol and it
     `session-format.md` — `SessionInfoEntry`/info entries) or first user message preview;
     lazily parse full entries/branch on `GET /api/sessions/:id` or `/entries`; a small LRU
     branch cache keyed by `(sessionFile, size, mtimeMs)` (max 8, invalidated by stat) avoids
-    re-reading the whole JSONL for successive page requests. Full `record.entries` stays in
-    memory for live/daemon sessions (snapshots slice a tail window at emission time only).
-  - Per-session `seq` counter (starts at 1; snapshot.seq = current; every emitted event ++),
-    per-session ring buffer optional (since every SSE connect/reconnect gets a fresh snapshot).
+    re-reading the whole JSONL for successive page requests. `HistoryIndex.list()` shares one
+    in-flight scan between concurrent callers and reuses its result for ~1s
+    (`DEFAULT_LIST_CACHE_MS`, `listCacheMs: 0` disables), so polling browsers do not each trigger
+    a full rescan; the daemon also warms the index once in the background at startup
+    (`historyPrewarm: false` skips it). Full `record.entries` stays in memory for live/daemon
+    sessions (snapshots slice a tail window at emission time only).
+  - Per-session `seq` counter (starts at 1; snapshot.seq = current; every emitted event ++), plus a
+    bounded per-session ring buffer of recent `{seq, event}` frames (`STREAM_RESUME_MAX_EVENTS =
+    200`, `STREAM_RESUME_MAX_BYTES = 4 MiB`) backing `?since=` / `Last-Event-ID` resume, and a
+    per-session structure barrier (`seq` of the last broadcast snapshot) that forces reconnects
+    with an older watermark to take a fresh snapshot. The ring is dropped on every structural
+    refresh and when the session goes offline/handoff/rekey.
   - Coalesce/throttle `tool_update` frames only if needed; do not drop `message_delta`.
 - **Plugin host**: discover plugin manifests (see `PIWEB_PLUGIN_SPEC.md`), validate `piWeb.api`
   compatibility, dynamically import each server facet (`activate(ctx)`), isolate failures, keep
