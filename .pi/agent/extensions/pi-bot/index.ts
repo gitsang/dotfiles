@@ -1,37 +1,48 @@
 /**
- * pi-bot — per-bot identities under ~/.pi/bots/<name>/, adopted by pi sessions.
+ * pi-bot — per-bot identities under ~/.pi/bots/<name>/ (global) and
+ * <repo>/.pi-bot/<name>/ (project-scoped), adopted by pi sessions.
  *
- * A "bot" is a directory ~/.pi/bots/<name>/ with:
+ * A "bot" is a directory with:
  *   BOT.md     frontmatter (name, description, scope, repos) + body = instructions
  *   MEMORY.md  the bot's own memory (edited by the bot; re-read fresh every turn)
  *   state.json claim state (see claim.ts)
  *
+ * A GLOBAL bot lives in ~/.pi/bots/<name> and is visible from every cwd. A
+ * PROJECT bot lives in <repo>/.pi-bot/<name> (repo root = innermost `.git`, or the
+ * dir holding a `.pi-bot` segment) and is visible ONLY to sessions whose cwd is
+ * inside that repo — elsewhere it is not listed, not found, not adoptable and not
+ * launchable. Inside the repo a project bot shadows a same-named global one
+ * (see `listVisibleBots` / `findVisibleBot` in bots.ts).
+ *
  * What this extension does:
  *   1. `/pi-bot <name>` adopts that bot in the current session: load BOT.md +
- *      MEMORY.md, acquire the claim in state.json (refused while a LIVE other
- *      session holds it), set the session name to `pi-bot:<name>` (e.g.
- *      `pi-bot:admin`),
+ *      MEMORY.md from the bot's own root, acquire the claim in its state.json
+ *      (refused while a LIVE other session holds it), set the session name to
+ *      `pi-bot:<label>` (`<name>` globally, `<repo>-<name>` for a project bot),
  *      append a session entry, and — best effort — ask pi-telecom to rename this
  *      session's callsign to the bot name (`/telecom name <name>`). `/pi-bot`
- *      lists bots + adoption, `/pi-bot status` shows claim detail, `/pi-bot off`
- *      releases.
- *   2. Auto-adopt on session_start when cwd is inside ~/.pi/bots/<name>/ (this is
- *      how tmux-launched bot sessions claim themselves). On resume/reload the
- *      adoption is restored when this session's id still holds a claim. A `pi`
- *      started by hand in a bot's OWN directory (`~/.pi/bots/<name>`) also takes
- *      that bot's name as its telecom callsign — see `renameTelecomCallsign` and
- *      the `resources_discover` handler.
+ *      lists the bots visible from this cwd + adoption, `/pi-bot status` shows
+ *      claim detail, `/pi-bot create <name> [--project|--global]` creates one,
+ *      `/pi-bot off` releases.
+ *   2. Auto-adopt on session_start when cwd is inside a bot's OWN directory
+ *      (`~/.pi/bots/<name>/` or `<repo>/.pi-bot/<name>/`) — this is how
+ *      tmux-launched bot sessions claim themselves, and how a `pi` started by
+ *      hand in `.pi-bot/<name>` becomes that bot. A repo root names no bot: there
+ *      the explicit `/pi-bot <name>` adopt is what binds a session. On
+ *      resume/reload the adoption is restored when this session's id still holds
+ *      a claim. A `pi` started by hand in a bot's own directory also takes that
+ *      bot's name as its telecom callsign — see `renameTelecomCallsign` and the
+ *      `resources_discover` handler.
  *   3. Persona injection: while adopted, every `before_agent_start` re-reads
  *      BOT.md + MEMORY.md fresh from disk and writes the `pi-bot` system prompt
  *      section (pi diffs sections → one small patch per change).
  *   4. `session_shutdown` releases the claim (as does switching bots).
- *   5. LLM tool `pi-bot` (list/launch/status): find a bot by scope, launch it as
- *      a window named `<name>` in the ONE shared detached tmux session `pi-bot`
+ *   5. LLM tool `pi-bot` (list/launch/status/create): find a bot visible from this
+ *      cwd, launch it as a window in the ONE shared detached tmux session `pi-bot`
  *      (running the managed pi launcher with `PI_TELECOM_CALLSIGN=<name> pi
- *      --name pi-bot:<name>`), inspect
- *      status. Transport is NOT
+ *      --name pi-bot:<label>`), inspect status, create a new bot. Transport is NOT
  *      implemented here — dispatch is done with the pi-telecom tool
- *      (`telecom({ action: "send", to: "pi-bot:<name>", message: "…" })`), the
+ *      (`telecom({ action: "send", to: "pi-bot:<label>", message: "…" })`), the
  *      bot's pi session name (its telecom callsign is the bare `<name>`).
  *   6. Statusline segment: the bot this session belongs to is published to
  *      pi-status as an ext-status (see status.ts) — `󰚩 <name>` before the title
@@ -49,18 +60,24 @@ import { registerExtStatusSource, setExternalStatus } from "../pi-status/render.
 import {
 	BOTS_ROOT,
 	BOT_SESSION_PREFIX,
-	botForCwd,
-	findBot,
-	listBots,
+	botLocationForCwd,
+	defaultBotsRoot,
+	findVisibleBot,
+	listVisibleBots,
+	loadBot,
 	parseFrontmatter,
 	planCallsignNudge,
 	readBotFile,
+	telecomCallsign,
+	tmuxLabel,
 	type BotEntry,
 	type BotIdentityProbe,
-	telecomCallsign,
+	type BotLocation,
+	type BotScope,
 } from "./bots.ts";
 import { acquireClaim, inspectClaim, releaseClaim } from "./claim.ts";
 import { botArgumentCompletions } from "./completions.ts";
+import { createBot } from "./create.ts";
 import { botLines, claimInfo } from "./listing.ts";
 import { BOT_STATUS_KEY, publishBotStatus, registerBotStatus } from "./status.ts";
 import { launchBot, tmuxTarget } from "./tmux.ts";
@@ -84,7 +101,25 @@ const CLIP_CAP = 6000;
 const TELECOM_CALLSIGN_ENTRY = "telecom-callsign";
 
 /** The bot adopted by THIS session (extension instances are rebound per session). */
-let adopted: { name: string; dir: string } | null = null;
+interface Adoption {
+	name: string;
+	dir: string;
+	/** bots root the bot lives in: `~/.pi/bots` or `<repo>/.pi-bot` */
+	root: string;
+	scope: BotScope;
+	/** repo root for a project bot */
+	repo?: string;
+	/** tmux window name == pi session name suffix: `<name>` or `<repo>-<name>` */
+	label: string;
+}
+
+let adopted: Adoption | null = null;
+/**
+ * cwd of the session this extension instance is bound to. `ctx` is available to
+ * the command handler and the tool, but NOT to `getArgumentCompletions`, which
+ * needs the cwd to offer only the bots visible here (project bots of this repo).
+ */
+let sessionCwd = "";
 /** The callsign rename this startup owes, dispatched once pi-telecom has connected. */
 let pendingCallsign: string | undefined;
 
@@ -162,24 +197,22 @@ function isChildSession(ctx: ExtensionContext): boolean {
 
 /* ─── adopt / release ────────────────────────────────────────────────────────── */
 
-/** Adopt a bot in the current session. Returns false (with a notice) when refused. */
-function adoptBot(pi: ExtensionAPI, ctx: ExtensionContext, name: string): boolean {
-	const entry: BotEntry | undefined = findBot(name);
-	if (!entry?.bot) {
-		notify(
-			ctx,
-			`pi-bot: no bot "${name}" under ${BOTS_ROOT}${entry?.error ? ` (${entry.error})` : ""} — try /pi-bot`,
-			"error",
-		);
+/** Adopt one loaded bot entry in the current session. Returns false (with a notice) when refused. */
+function adoptEntry(pi: ExtensionAPI, ctx: ExtensionContext, entry: BotEntry): boolean {
+	const root = entry.root ?? BOTS_ROOT;
+	const scope = entry.scope ?? "global";
+	const repo = entry.repo;
+	const meta = entry.bot;
+	if (!meta) {
+		notify(ctx, `pi-bot: no bot "${entry.name}" under ${root}${entry.error ? ` (${entry.error})` : ""} — try /pi-bot`, "error");
 		return false;
 	}
-	const meta = entry.bot;
 	const sessionId = sessionIdOf(ctx);
-
+	const label = tmuxLabel(meta.name, repo);
 	// Acquire first: if refused we keep any previous adoption intact.
-	// tmuxSession records the consistent per-bot tmux target `pi-bot:<name>`
-	// (window `<name>` in the shared session `pi-bot`).
-	const result = acquireClaim(meta.name, { sessionId, tmuxSession: tmuxTarget(meta.name) });
+	// tmuxSession records the consistent per-bot tmux target (`pi-bot:<label>`),
+	// in the claim of the bot's OWN root (a project bot's claim stays in its repo).
+	const result = acquireClaim(meta.name, { sessionId, tmuxSession: tmuxTarget(label) }, root);
 	if (!result.ok) {
 		notify(
 			ctx,
@@ -189,11 +222,13 @@ function adoptBot(pi: ExtensionAPI, ctx: ExtensionContext, name: string): boolea
 		return false;
 	}
 
-	if (adopted && adopted.name !== meta.name) releaseClaim(adopted.name, sessionId);
-	adopted = { name: meta.name, dir: meta.dir };
+	if (adopted && (adopted.name !== meta.name || adopted.root !== root)) {
+		releaseClaim(adopted.name, sessionId, adopted.root);
+	}
+	adopted = { name: meta.name, dir: meta.dir, root, scope, ...(repo === undefined ? {} : { repo }), label };
 
 	try {
-		pi.setSessionName(`${NAME_PREFIX}${meta.name}`);
+		pi.setSessionName(`${NAME_PREFIX}${label}`);
 	} catch {
 		/* session naming is best-effort */
 	}
@@ -201,16 +236,49 @@ function adoptBot(pi: ExtensionAPI, ctx: ExtensionContext, name: string): boolea
 		pi.appendEntry(ENTRY_TYPE, {
 			action: "adopt",
 			name: meta.name,
+			scope,
+			...(repo === undefined ? {} : { repo }),
 			sessionId,
-			tmuxSession: tmuxTarget(meta.name),
+			tmuxSession: tmuxTarget(label),
 			since: result.state?.claim?.since,
 		});
 	} catch {
 		/* best-effort */
 	}
-	notify(ctx, `pi-bot: adopted "${meta.name}"${meta.description ? ` — ${meta.description}` : ""}`, "info");
+	notify(
+		ctx,
+		`pi-bot: adopted "${meta.name}"${scope === "project" && repo ? ` (project: ${repo})` : ""}${meta.description ? ` — ${meta.description}` : ""}`,
+		"info",
+	);
 	publishBotStatus(statusSink, botProbe(ctx));
 	return true;
+}
+
+/** Adopt a bot visible from this session's cwd (project bot of the repo first, then global). */
+function adoptBot(pi: ExtensionAPI, ctx: ExtensionContext, name: string): boolean {
+	const entry = findVisibleBot(name, ctx.cwd);
+	if (!entry?.bot) {
+		notify(
+			ctx,
+			`pi-bot: no bot "${name}" visible from ${ctx.cwd}${entry?.error ? ` (${entry.error})` : ""} — try /pi-bot`,
+			"error",
+		);
+		return false;
+	}
+	return adoptEntry(pi, ctx, entry);
+}
+
+/** Load the bot `loc` points at (its BOT.md may be missing: `adoptEntry` reports that). */
+function loadLocation(loc: BotLocation): BotEntry {
+	return (
+		loadBot(loc.name, loc.root, loc.scope, loc.repo) ?? {
+			name: loc.name,
+			dir: loc.dir,
+			scope: loc.scope,
+			root: loc.root,
+			...(loc.repo === undefined ? {} : { repo: loc.repo }),
+		}
+	);
 }
 
 /**
@@ -270,9 +338,9 @@ function plannedCallsignNudge(ctx: ExtensionContext): string | undefined {
 /** Release the adopted bot's claim (never steals a live other session's claim). */
 function releaseBot(pi: ExtensionAPI, ctx: ExtensionContext, reason?: string): boolean {
 	if (!adopted) return false;
-	const name = adopted.name;
+	const { name, root } = adopted;
 	const sessionId = sessionIdOf(ctx);
-	const released = releaseClaim(name, sessionId);
+	const released = releaseClaim(name, sessionId, root);
 	adopted = null;
 	try {
 		pi.appendEntry(ENTRY_TYPE, { action: "release", name, sessionId, ...(reason ? { reason } : {}) });
@@ -307,19 +375,30 @@ function asList(v: string | string[] | undefined): string[] {
  * the bot itself, so never cache). Falls back to the adopted-time metadata for
  * fields missing from the frontmatter.
  */
-function buildSection(name: string, fallback?: { description?: string; scope?: string[]; repos?: string[] }): string {
-	const raw = readBotFile(name, "BOT.md") ?? "";
+function buildSection(
+	name: string,
+	root: string,
+	scope: BotScope,
+	repo?: string,
+	fallback?: { description?: string; scope?: string[]; repos?: string[] },
+): string {
+	const raw = readBotFile(name, "BOT.md", root) ?? "";
 	const fm = parseFrontmatter(raw);
 	const description = typeof fm.data.description === "string" ? fm.data.description : (fallback?.description ?? "");
-	const scope = asList(fm.data.scope).length ? asList(fm.data.scope) : (fallback?.scope ?? []);
+	const missionScope = asList(fm.data.scope).length ? asList(fm.data.scope) : (fallback?.scope ?? []);
 	const repos = asList(fm.data.repos).length ? asList(fm.data.repos) : (fallback?.repos ?? []);
-	const memory = readBotFile(name, "MEMORY.md");
+	const memory = readBotFile(name, "MEMORY.md", root);
 
 	const lines: string[] = [];
 	lines.push(`You are pi-bot "${name}"${description ? ` — ${description}` : ""}.`);
-	if (scope.length) lines.push(`Scope: ${scope.join(", ")}.`);
+	if (scope === "project") {
+		lines.push(
+			`This is a PROJECT bot: it lives in .pi-bot/${name}/ of the repo ${repo ?? "?"} and is visible only to sessions inside that repo.`,
+		);
+	}
+	if (missionScope.length) lines.push(`Scope: ${missionScope.join(", ")}.`);
 	if (repos.length) lines.push(`Repos: ${repos.join(", ")}.`);
-	lines.push(`Session name: ${NAME_PREFIX}${name}. Bot dir: ${BOTS_ROOT}/${name} (BOT.md = identity + instructions, MEMORY.md = your memory, state.json = claim state).`);
+	lines.push(`Session name: ${NAME_PREFIX}${tmuxLabel(name, repo)}. Bot dir: ${root}/${name} (BOT.md = identity + instructions, MEMORY.md = your memory, state.json = claim state).`);
 	lines.push(
 		"Rules: your identity and job come from the instructions below — follow them. MEMORY.md is yours to edit; it is re-read fresh every turn, so persist important context there. Do not contradict BOT.md.",
 	);
@@ -332,15 +411,45 @@ function buildSection(name: string, fallback?: { description?: string; scope?: s
 	return lines.join("\n");
 }
 
+/* ─── launch (shared by /pi-bot launch and the pi-bot tool) ─────────────────── */
+
+/**
+ * Launch the bot visible from this session's cwd in the shared tmux session: the
+ * window is labelled `<name>` for a global bot and `<repo>-<name>` for a project
+ * one (`tmuxLabel`), cwd is the bot's own dir, and the telecom callsign stays the
+ * bare `<name>`.
+ */
+function launchVisible(ctx: ExtensionContext, name: string, sessionId: string): { ok: boolean; text: string } {
+	const cwd = ctx.cwd || sessionCwd;
+	const entry = findVisibleBot(name, cwd);
+	if (!entry?.bot) return { ok: false, text: `no bot "${name}" visible from ${cwd} (use pi-bot list / /pi-bot)` };
+	const root = entry.root ?? BOTS_ROOT;
+	const label = tmuxLabel(entry.name, entry.repo);
+	const launched = launchBot(label, entry.bot.dir, undefined, { callsign: telecomCallsign(entry.name) });
+	const claim = claimInfo(entry.bot.name, sessionId, root);
+	if (!launched.ok) return { ok: false, text: `tmux launch of "${launched.tmuxSession}" failed: ${launched.error}` };
+	const verb = launched.created ? "launched" : "already running";
+	return {
+		ok: true,
+		text:
+			`${verb}: bot "${entry.bot.name}"${entry.scope === "project" && entry.repo ? ` (project ${entry.repo})` : ""} in tmux ${launched.tmuxSession} (cwd ${entry.bot.dir}). ${claim.text}. ` +
+			`Dispatch work with the telecom tool: telecom({ action: "send", to: "${NAME_PREFIX}${label}", message: "..." }) — the reply arrives as a telecom message.`,
+	};
+}
+
 /* ─── listing ───────────────────────────────────────────────────────────────── */
 
-function listLines(sessionId: string): string[] {
-	const entries = listBots();
-	if (entries.length === 0) return [`pi-bot: no bots under ${BOTS_ROOT} yet`];
-	const lines = [`pi-bot bots (root: ${BOTS_ROOT}):`];
+/** List the bots visible from `cwd` (this repo's project bots first, then global) + adoption. */
+function listLines(sessionId: string, cwd: string): string[] {
+	const entries = listVisibleBots(cwd);
+	if (entries.length === 0) return [`pi-bot: no bots visible from ${cwd} yet (try /pi-bot create <name>)`];
+	const lines = [`pi-bot bots (visible from ${cwd}):`];
 	for (const entry of entries) {
-		if (entry.bot) lines.push(...botLines(entry.bot, sessionId));
-		else lines.push(`• ${entry.name} — unreadable: ${entry.error}`);
+		if (entry.bot) {
+			lines.push(...botLines(entry.bot, sessionId, entry.root ?? BOTS_ROOT, { scope: entry.scope ?? "global", repo: entry.repo }));
+		} else {
+			lines.push(`• ${entry.name} — unreadable: ${entry.error}`);
+		}
 	}
 	return lines;
 }
@@ -363,7 +472,7 @@ export default function (pi: ExtensionAPI): void {
 		}
 		let section: string;
 		try {
-			section = buildSection(adopted.name);
+			section = buildSection(adopted.name, adopted.root, adopted.scope, adopted.repo);
 		} catch {
 			return; // never break a run over injection
 		}
@@ -375,19 +484,30 @@ export default function (pi: ExtensionAPI): void {
 		return { systemPrompt: `${event.systemPrompt}\n\n<${SECTION_KEY}>\n${section}\n</${SECTION_KEY}>` };
 	});
 
-	// Auto-adopt by cwd, and restore the adoption of this session after resume/reload.
+	// Auto-adopt by cwd (a bot's OWN directory — global or project), and restore the
+	// adoption of this session after resume/reload.
 	pi.on("session_start", (_event, ctx) => {
-		const cwdBot = ctx.cwd ? botForCwd(ctx.cwd) : undefined;
-		if (cwdBot) {
+		sessionCwd = ctx.cwd ?? "";
+		const location = botLocationForCwd(ctx.cwd);
+		if (location) {
 			// Claim first, callsign second: only the bot's own session takes its name.
-			pendingCallsign = adoptBot(pi, ctx, cwdBot) ? plannedCallsignNudge(ctx) : undefined;
+			pendingCallsign = adoptEntry(pi, ctx, loadLocation(location)) ? plannedCallsignNudge(ctx) : undefined;
 		} else {
 			pendingCallsign = undefined;
 			const sessionId = sessionIdOf(ctx);
-			for (const entry of listBots()) {
+			for (const entry of listVisibleBots(ctx.cwd)) {
 				if (!entry.bot) continue;
-				if (inspectClaim(entry.bot.name, sessionId).kind === "mine") {
-					adopted = { name: entry.bot.name, dir: entry.bot.dir };
+				const root = entry.root ?? BOTS_ROOT;
+				if (inspectClaim(entry.bot.name, sessionId, root).kind === "mine") {
+					const scope = entry.scope ?? "global";
+					adopted = {
+						name: entry.bot.name,
+						dir: entry.bot.dir,
+						root,
+						scope,
+						...(entry.repo === undefined ? {} : { repo: entry.repo }),
+						label: tmuxLabel(entry.bot.name, entry.repo),
+					};
 					notify(ctx, `pi-bot: re-adopted "${entry.bot.name}" (claim still ours)`, "info");
 					break;
 				}
@@ -434,15 +554,19 @@ export default function (pi: ExtensionAPI): void {
 	/* ─── /pi-bot ─────────────────────────────────────────────────────────────── */
 
 	pi.registerCommand("pi-bot", {
-		description: "Adopt a bot identity from ~/.pi/bots (| list | status | off)",
-		getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => botArgumentCompletions(prefix, listBots()),
+		description:
+			"Adopt a bot visible from this cwd (~/.pi/bots or <repo>/.pi-bot) (| list | status | create <name> [--project|--global] | off)",
+		getArgumentCompletions: (prefix: string): AutocompleteItem[] | null =>
+			botArgumentCompletions(prefix, listVisibleBots(sessionCwd || process.cwd())),
 		handler: (args, ctx) => {
+			if (typeof ctx?.cwd === "string" && ctx.cwd !== "") sessionCwd = ctx.cwd;
+			const cwd = ctx.cwd || sessionCwd;
 			const raw = args.trim();
 			const sub = raw.toLowerCase();
 			const sessionId = sessionIdOf(ctx);
 			if (!raw || sub === "list") {
-				const lines = listLines(sessionId);
-				lines.push(adopted ? `adopted: ${adopted.name} (this session — /pi-bot off to release)` : "adopted: none (use /pi-bot <name>)");
+				const lines = listLines(sessionId, cwd);
+				lines.push(adopted ? `adopted: ${adopted.name}${adopted.scope === "project" ? ` [project ${adopted.repo}]` : ""} (this session — /pi-bot off to release)` : "adopted: none (use /pi-bot <name>)");
 				notify(ctx, lines.join("\n"));
 				return;
 			}
@@ -455,10 +579,50 @@ export default function (pi: ExtensionAPI): void {
 				return;
 			}
 			if (sub === "status") {
-				const lines = adopted
-					? botLines(findBot(adopted.name)?.bot ?? { name: adopted.name, description: "", scope: [], repos: [], dir: adopted.dir, body: "" }, sessionId)
-					: listLines(sessionId);
+				if (!adopted) {
+					notify(ctx, listLines(sessionId, cwd).join("\n"));
+					return;
+				}
+				const fresh = loadBot(adopted.name, adopted.root, adopted.scope, adopted.repo);
+				const meta = fresh?.bot ?? { name: adopted.name, description: "", scope: [], repos: [], dir: adopted.dir, body: "" };
+				const lines = botLines(meta, sessionId, adopted.root, { scope: adopted.scope, repo: adopted.repo });
 				notify(ctx, lines.join("\n"));
+				return;
+			}
+			if (sub === "launch" || sub.startsWith("launch ")) {
+				const name = raw.split(/\s+/)[1]?.replace(/^pi-bot:/, "") ?? "";
+				if (!name) {
+					notify(ctx, "pi-bot: launch needs a bot name (/pi-bot launch <name>)", "warning");
+					return;
+				}
+				const launched = launchVisible(ctx, name, sessionId);
+				notify(ctx, launched.ok ? launched.text : `pi-bot: ${launched.text}`, launched.ok ? "info" : "error");
+				return;
+			}
+			if (sub === "create" || sub.startsWith("create ")) {
+				const rest: string[] = [];
+				let scopeFlag: BotScope | undefined;
+				for (const part of raw.split(/\s+/).slice(1)) {
+					const lower = part.toLowerCase();
+					if (lower === "--project" || lower === "-p") scopeFlag = "project";
+					else if (lower === "--global" || lower === "-g") scopeFlag = "global";
+					else rest.push(part);
+				}
+				const created = createBot({
+					name: rest[0] ?? "",
+					scope: scopeFlag,
+					cwd,
+					description: rest.slice(1).join(" ") || undefined,
+				});
+				if (!created.ok) {
+					notify(ctx, `pi-bot: ${created.error}`, "error");
+					return;
+				}
+				notify(
+					ctx,
+					`pi-bot: created ${created.scope} bot "${created.name}" at ${created.dir}${created.note ? ` — ${created.note}` : ""}. Adopt it with /pi-bot ${created.name}.`,
+					"info",
+				);
 				return;
 			}
 			// tolerate `/pi-bot pi-bot:<name>` and extra words
@@ -476,52 +640,78 @@ export default function (pi: ExtensionAPI): void {
 		name: "pi-bot",
 		label: "Pi Bot",
 		description: [
-			"Manage pi bots: identities in ~/.pi/bots/<name>/ (BOT.md = scope/description + instructions, MEMORY.md = memory).",
-			"list: all bots with name/description/scope/repos + claim state. status: the same for one bot.",
-			"launch: start a bot as a window named <name> in the ONE shared detached tmux session `pi-bot` (running pi --name pi-bot:<name> in the bot dir; it adopts itself and is reachable via its pi session name `pi-bot:<name>`).",
-			"Dispatch is NOT done by this tool — send work with the telecom tool to the bot's pi session name `pi-bot:<name>` (its telecom callsign on the board is the bare bot name `<name>`).",
+			"Manage pi bots: identities in ~/.pi/bots/<name>/ (global, visible everywhere) and <repo>/.pi-bot/<name>/ (project-scoped: visible only to sessions whose cwd is inside that repo; it shadows a same-named global bot there).",
+			"BOT.md = scope/description + instructions, MEMORY.md = memory.",
+			"list: bots visible from this cwd with name/description/scope/repos/bot-scope/dir + claim state. status: the same for one bot.",
+			"create: make a new bot (name, scope \"project\"|\"global\" — default project inside a repo, else global; optional description/instructions).",
+			"launch: start a bot as a window in the ONE shared detached tmux session `pi-bot` (running pi --name pi-bot:<label> in the bot dir with PI_TELECOM_CALLSIGN=<name>; <label> is <name> for a global bot and <repo>-<name> for a project one).",
+			"Dispatch is NOT done by this tool — send work with the telecom tool to the bot's pi session name `pi-bot:<label>` (its telecom callsign on the board is the bare bot name `<name>`).",
 		].join("\n"),
-		promptSnippet: "Find/launch/check pi bots (~/.pi/bots) for dispatching work to them",
+		promptSnippet: "Find/launch/create/check pi bots (~/.pi/bots + <repo>/.pi-bot) for dispatching work to them",
 		promptGuidelines: [
-			'Use pi-bot list to find a bot whose BOT.md scope/description matches the task, pi-bot launch to start it in tmux if it is not running, then dispatch work with the telecom tool to the bot\'s pi session name: telecom({ action: "send", to: "pi-bot:<name>", message: "..." }) — the reply arrives later as a telecom message.',
+			'Use pi-bot list to find a bot whose BOT.md scope/description matches the task, pi-bot launch to start it in tmux if it is not running, then dispatch work with the telecom tool to the bot\'s pi session name: telecom({ action: "send", to: "pi-bot:<label>", message: "..." }) — the reply arrives later as a telecom message. <label> is the bot name for a global bot and <repo>-<name> for a project bot (pi-bot list shows it).',
 		],
 		parameters: Type.Object({
-			action: Type.Union([Type.Literal("list"), Type.Literal("launch"), Type.Literal("status")], {
-				description: "list all bots, launch one in tmux, or show one bot's status",
-			}),
-			name: Type.Optional(Type.String({ description: "bot name (required for launch and status)" })),
+			action: Type.Union(
+				[Type.Literal("list"), Type.Literal("launch"), Type.Literal("status"), Type.Literal("create")],
+				{ description: "list the bots visible here, launch one in tmux, show one bot's status, or create a new bot" },
+			),
+			name: Type.Optional(Type.String({ description: "bot name (required for launch, status and create)" })),
+			scope: Type.Optional(
+				Type.Union([Type.Literal("project"), Type.Literal("global")], {
+					description: "create only: \"project\" (in the repo's .pi-bot/<name>) or \"global\" (in ~/.pi/bots/<name>); default is project inside a repo, else global",
+				}),
+			),
+			description: Type.Optional(Type.String({ description: "create only: the new bot's description (BOT.md frontmatter)" })),
+			instructions: Type.Optional(Type.String({ description: "create only: the new bot's instructions (BOT.md body)" })),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const sessionId = sessionIdOf(ctx);
+			if (typeof ctx?.cwd === "string" && ctx.cwd !== "") sessionCwd = ctx.cwd;
+			const cwd = ctx.cwd || sessionCwd;
 			const name = params.name?.trim() ?? "";
+
+			if (params.action === "create") {
+				if (!name) return fail("create requires `name`");
+				const created = createBot({
+					name,
+					scope: params.scope,
+					cwd,
+					description: params.description,
+					instructions: params.instructions,
+				});
+				if (!created.ok) return fail(created.error ?? "could not create bot");
+				return ok(
+					`created ${created.scope} bot "${created.name}" at ${created.dir}${created.note ? ` — ${created.note}` : ""}. ` +
+						`Adopt it with /pi-bot ${created.name} (from ${created.scope === "project" ? "inside that repo" : "any cwd"}), or launch it with pi-bot launch name="${created.name}".`,
+				);
+			}
 
 			if (params.action === "launch") {
 				if (!name) return fail("launch requires `name` (use pi-bot list to see bots)");
-				const entry = findBot(name);
-				if (!entry?.bot) return fail(`no bot "${name}" under ${BOTS_ROOT} (use pi-bot list)`);
-				const launched = launchBot(name, entry.bot.dir);
-				const claim = claimInfo(name, sessionId);
-				if (!launched.ok) return fail(`tmux launch of "${launched.tmuxSession}" failed: ${launched.error}`);
-				const verb = launched.created ? "launched" : "already running";
-				return ok(
-					`${verb}: bot "${name}" in tmux ${launched.tmuxSession} (cwd ${entry.bot.dir}). ${claim.text}. ` +
-						`Dispatch work with the telecom tool: telecom({ action: "send", to: "${NAME_PREFIX}${name}", message: "..." }) — the reply arrives as a telecom message.`,
-				);
+				const launched = launchVisible(ctx, name, sessionId);
+				return launched.ok ? ok(launched.text) : fail(launched.text);
 			}
 
 			if (params.action === "status") {
 				if (!name) return fail("status requires `name` (use pi-bot list to see bots)");
-				const entry = findBot(name);
-				if (!entry?.bot) return fail(`no bot "${name}" under ${BOTS_ROOT} (use pi-bot list)`);
-				return ok(botLines(entry.bot, sessionId).join("\n"));
+				const entry = findVisibleBot(name, cwd);
+				if (!entry?.bot) return fail(`no bot "${name}" visible from ${cwd} (use pi-bot list)`);
+				return ok(
+					botLines(entry.bot, sessionId, entry.root ?? BOTS_ROOT, { scope: entry.scope ?? "global", repo: entry.repo }).join("\n"),
+				);
 			}
 
 			// list
-			const entries = listBots();
-			if (entries.length === 0) return ok(`no bots under ${BOTS_ROOT} yet`);
+			const entries = listVisibleBots(cwd);
+			if (entries.length === 0) return ok(`no bots visible from ${cwd} yet (global root: ${defaultBotsRoot()})`);
 			return ok(
 				entries
-					.map((e) => (e.bot ? botLines(e.bot, sessionId).join("\n") : `• ${e.name} — unreadable: ${e.error}`))
+					.map((e) =>
+						e.bot
+							? botLines(e.bot, sessionId, e.root ?? BOTS_ROOT, { scope: e.scope ?? "global", repo: e.repo }).join("\n")
+							: `• ${e.name} — unreadable: ${e.error}`,
+					)
 					.join("\n"),
 			);
 		},

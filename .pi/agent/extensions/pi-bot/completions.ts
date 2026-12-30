@@ -15,12 +15,15 @@ import type { BotEntry } from "./bots.ts";
 /** Reserved subcommands, after the bot entries, with Chinese labels. */
 const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
 	{ value: "status", label: "status — 查看当前 bot 的 claim 状态" },
+	{ value: "launch", label: "launch <name> — 在共享 tmux 会话 pi-bot 里启动该 bot" },
 	{ value: "off", label: "off — 解除当前 session 的 bot 身份" },
+	{ value: "create", label: "create <name> [--project|--global] — 创建 bot（repo 内默认 .pi-bot/<name>）" },
 ];
 
 /**
- * Completion items for `/pi-bot <prefix>`: bots first (value = bot name,
- * label = `name (description)` from BOT.md), then `status` and `off`.
+ * Completion items for `/pi-bot <prefix>`: the bots visible from this session's
+ * cwd (value = bot name, label = `name (description)` from BOT.md, with a
+ * `[project]` tag on a project bot), then `status`, `launch`, `off` and `create`.
  * Filtered by prefix against `value` (what actually gets completed);
  * `null` when nothing matches so pi falls back to its default behavior.
  */
@@ -30,7 +33,8 @@ export function botArgumentCompletions(prefix: string, entries: readonly BotEntr
 			.filter((e) => e.bot)
 			.map((e) => {
 				const bot = e.bot as NonNullable<BotEntry["bot"]>;
-				return { value: bot.name, label: bot.description ? `${bot.name} (${bot.description})` : bot.name };
+				const label = bot.description ? `${bot.name} (${bot.description})` : bot.name;
+				return { value: bot.name, label: e.scope === "project" ? `${label} [project]` : label };
 			}),
 		...SUBCOMMAND_ITEMS,
 	];

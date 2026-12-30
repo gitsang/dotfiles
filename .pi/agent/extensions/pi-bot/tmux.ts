@@ -2,14 +2,17 @@
  * pi-bot/tmux.ts — tmux for bots: ONE shared session `pi-bot`, one window per bot.
  *
  *   tmux session:       pi-bot        (shared by all bots, created on demand)
- *   tmux window:        <bot name>    (one per bot, e.g. `admin`)
- *   tmux target:        pi-bot:<bot>  (session:window — the value recorded
- *                                      in the claim's tmux field)
- *   window command:     <piBin> --name pi-bot:<bot>, env -e
- *                       PI_TELECOM_CALLSIGN=<bot>
+ *   tmux window:        <bot label>   (one per bot: `<name>` for a global bot,
+ *                                      `<repo>-<name>` for a project one — see
+ *                                      `tmuxLabel` in bots.ts)
+ *   tmux target:        pi-bot:<label> (session:window — the value recorded
+ *                                      in the claim's tmux field, and the pi
+ *                                      session name)
+ *   window command:     <piBin> --name pi-bot:<label>, env -e
+ *                       PI_TELECOM_CALLSIGN=<callsign>
  *                                      (cwd = the bot dir; the pi session name
- *                                      is `pi-bot:<bot>` and telecom gets the
- *                                      bare `<bot>` as a fixed callsign)
+ *                                      is `pi-bot:<label>` and telecom gets the
+ *                                      bare `<name>` as a fixed callsign)
  *
  * tmux does NOT run the command argv through a shell: it execs argv directly, so
  * the callsign can not ride as a `VAR=value` argv prefix (that would look for a
@@ -17,10 +20,11 @@
  * once). It goes through tmux's own `-e NAME=value` option, which must appear
  * before the command argv.
  *
- * The launched window's cwd is ~/.pi/bots/<name>, so pi-bot's session_start
- * auto-adopt claims the bot itself — no coordination needed here.
+ * The launched window's cwd is the bot dir (`~/.pi/bots/<name>` or
+ * `<repo>/.pi-bot/<name>`), so pi-bot's session_start auto-adopt claims the bot
+ * itself — no coordination needed here.
  *
- * Only argv-array spawns (no shell string): the bot name and pi binary path
+ * Only argv-array spawns (no shell string): the bot label and pi binary path
  * never pass through a shell. Uses the managed pi launcher ~/.pi/agent/bin/pi
  * (NOT ~/.pi/scheduler/env, whose PI_CLI pins an old pi 1.10.0).
  *
@@ -40,8 +44,10 @@ export const PI_BIN = join(homedir(), ".pi", "agent", "bin", "pi");
 export const TMUX_SESSION = "pi-bot";
 
 /**
- * tmux target of a bot's window (`pi-bot:<bot>` — valid `session:window`
- * syntax). The consistent value recorded in claims (state.json `tmuxSession`).
+ * tmux target of a bot's window (`pi-bot:<label>` — valid `session:window`
+ * syntax). The consistent value recorded in claims (state.json `tmuxSession`)
+ * and the bot's pi session name. `<label>` is the bot name for a global bot and
+ * `<repo>-<name>` for a project bot (`tmuxLabel` in bots.ts).
  */
 export function tmuxTarget(botName: string): string {
 	return `${TMUX_SESSION}:${botName}`;
@@ -179,13 +185,15 @@ export interface LaunchResult {
 
 /**
  * tmux argv that creates the bot's window (or the whole shared session with the
- * window as its first one), running `<piBin> --name pi-bot:<bot>` with cwd = the
- * bot dir and `PI_TELECOM_CALLSIGN=<bot>` in its env (`-e`). Pure — exported for
- * tests.
+ * window as its first one), running `<piBin> --name pi-bot:<label>` with cwd =
+ * the bot dir and `PI_TELECOM_CALLSIGN=<callsign>` in its env (`-e`). Pure —
+ * exported for tests.
  *
- * The pi session name is `pi-bot:<bot>` (the same string as the bot's tmux
- * target); the telecom callsign stays the bare `<bot>` so peers see the bot by
- * its own name on the board.
+ * `label` is the window name and the pi session name suffix (`<name>` for a
+ * global bot, `<repo>-<name>` for a project bot); the callsign is the bare bot
+ * name, so peers see the bot by its own name on the board. `callsign` defaults to
+ * the label's own callsign (global bots, where label == name); pass the bare bot
+ * name for a project bot, whose label carries the repo prefix.
  *
  * tmux execs the command argv directly (no shell in between), so an env var can
  * NOT be an argv prefix: `PI_TELECOM_CALLSIGN=admin` as an argv element makes tmux
@@ -195,8 +203,13 @@ export interface LaunchResult {
  * (lowercase letters, digits, `-`, `_`); when the name can not be a callsign the
  * env is skipped (telecom then picks a free NATO word).
  */
-export function launchArgs(botName: string, dir: string, piBin: string, sessionUp: boolean): string[] {
-	const callsign = telecomCallsign(botName);
+export function launchArgs(
+	botName: string,
+	dir: string,
+	piBin: string,
+	sessionUp: boolean,
+	callsign: string | undefined = telecomCallsign(botName),
+): string[] {
 	const envArgs = callsign ? ["-e", `PI_TELECOM_CALLSIGN=${callsign}`] : [];
 	const cmd = [piBin, "--name", tmuxTarget(botName)];
 	return sessionUp
@@ -216,13 +229,20 @@ export interface LaunchOptions {
 	livenessIntervalMs?: number;
 	/** window probe (defaults to `hasWindow`) — injectable for tests */
 	probe?: (botName: string) => boolean;
+	/** telecom callsign for the window env (defaults to the label's own; a project
+	 *  bot passes its bare `<name>` while its label carries the repo prefix) */
+	callsign?: string;
 }
 
 /**
  * Start (or report) the bot's window in the shared tmux session `pi-bot`,
- * running `<piBin> --name pi-bot:<bot>` with `PI_TELECOM_CALLSIGN=<bot>` in the
- * env (tmux `-e`) and cwd = the bot dir. Creates the session on demand (the
- * bot's window is its first window); `botDir` defaults to ~/.pi/bots/<name>.
+ * running `<piBin> --name pi-bot:<label>` with `PI_TELECOM_CALLSIGN=<callsign>`
+ * in the env (tmux `-e`) and cwd = the bot dir. Creates the session on demand
+ * (the bot's window is its first window); `botDir` defaults to ~/.pi/bots/<name>.
+ *
+ * `botName` is the window LABEL: `<name>` for a global bot, `<repo>-<name>` for a
+ * project bot (two same-named bots must not fight over one window). Pass the bare
+ * bot name as `opts.callsign` in that case.
  *
  * tmux's exit status only says the window was created, so the window is then
  * watched for a moment: a command that could not run makes the pane exit at
@@ -242,12 +262,13 @@ export function launchBot(botName: string, botDir?: string, piBin: string = PI_B
 	if (hasWindow(botName)) {
 		return { ok: true, tmuxSession: target, created: false };
 	}
-	if (!telecomCallsign(botName)) {
+	const callsign = opts.callsign ?? telecomCallsign(botName);
+	if (!callsign) {
 		// PI_TELECOM_CALLSIGN must be a valid telecom callsign: skip it rather than pass
 		// something telecom would ignore, and leave a trace of why the bot shows a NATO word.
 		console.warn(`pi-bot: "${botName}" can not be a telecom callsign — not setting PI_TELECOM_CALLSIGN`);
 	}
-	const r = runTmux(launchArgs(botName, dir, piBin, hasTmuxSession()), 10_000);
+	const r = runTmux(launchArgs(botName, dir, piBin, hasTmuxSession(), callsign), 10_000);
 	if (!r.ok) return { ok: false, tmuxSession: target, created: false, error: r.error };
 	// tmux returned 0: make sure the window is really still there (the pane exits at
 	// once when the command can not be exec'd, and the window goes with it).

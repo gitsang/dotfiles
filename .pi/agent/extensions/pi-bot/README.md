@@ -1,19 +1,22 @@
 # pi-bot
 
-Per-bot identities for pi, living in `~/.pi/bots/<name>/`. Adopt a bot in a pi
-session and it *becomes* that bot; dispatch work to bots over pi-telecom.
+Per-bot identities for pi. A bot lives in `~/.pi/bots/<name>/` (**global**, visible
+from every directory) or in `<repo>/.pi-bot/<name>/` (**project-scoped**, visible
+only inside that repo). Adopt a bot in a pi session and it *becomes* that bot;
+dispatch work to bots over pi-telecom.
 
 ## 依赖 (Dependencies)
 
 - **pi-telecom** (`npm:@justar_96/pi-telecom`) — bot-to-bot transport and the
   callsigns. Dispatch with
-  `telecom({ action: "send", to: "pi-bot:<name>", message: "…" })`; after
+  `telecom({ action: "send", to: "pi-bot:<label>", message: "…" })`; after
   adopting, the callsign is renamed to the bot name via `/telecom name <name>`.
   Without pi-telecom loaded, pi-bot still adopts identities, but there is no
   transport and the callsign is not renamed (you get a warning).
 - **tmux** — background bot sessions. All bots share ONE tmux session `pi-bot`,
-  one window per bot (window name = bot name), launched as
-  `pi --name pi-bot:<name>` with `PI_TELECOM_CALLSIGN=<name>` in the env.
+  one window per bot (window name = bot label: `<name>` for a global bot,
+  `<repo>-<name>` for a project bot), launched as `pi --name pi-bot:<label>` with
+  `PI_TELECOM_CALLSIGN=<name>` in the env.
 - **pi-status** (sibling extension, `../pi-status/render.ts`) — the render
   kernel the statusline segment is published through (`setExternalStatus` /
   `registerExtStatusSource`, the same imports pi-metrics, pi-service-tier,
@@ -23,9 +26,13 @@ session and it *becomes* that bot; dispatch work to bots over pi-telecom.
 ## Conventions
 
 ```
-~/.pi/bots/<name>/BOT.md      frontmatter (--- delimited) + body = the bot's instructions
-~/.pi/bots/<name>/MEMORY.md   the bot's own memory (it edits this; re-read every turn)
-~/.pi/bots/<name>/state.json  { claim: { sessionId, pid, tmuxSession?, since }, status: "idle"|"busy", updatedAt }
+~/.pi/bots/<name>/BOT.md            global bot: visible from every cwd
+~/.pi/bots/<name>/MEMORY.md         the bot's own memory (it edits this; re-read every turn)
+~/.pi/bots/<name>/state.json        { claim: { sessionId, pid, tmuxSession?, since }, status: "idle"|"busy", updatedAt }
+
+<repo>/.pi-bot/<name>/BOT.md        project bot: visible only inside <repo> (same format)
+<repo>/.pi-bot/<name>/MEMORY.md
+<repo>/.pi-bot/<name>/state.json
 ```
 
 BOT.md frontmatter keys (tolerant parser, no deps): `name`, `description`,
@@ -37,29 +44,107 @@ Names must match `[a-zA-Z0-9][a-zA-Z0-9_-]*` — they flow into tmux window
 names and command lines (argv-array spawns only, no shell strings).
 
 Tmux: all bots share ONE detached session `pi-bot` — one window per bot, the
-window named after the bot. `pi-bot:<name>` is the bot's tmux target
-(`session:window`) and the consistent value recorded in the claim's
-`tmuxSession` field. The bot's **pi session name is `pi-bot:<name>`** (the same
-string as its tmux target). Separately, its **telecom callsign is the bare
-`<name>`**: tmux-launched sessions get it via `PI_TELECOM_CALLSIGN` and `/pi-bot
-<name>` renames the callsign with `/telecom name <name>`, so the team board
-calls the bot by its own name instead of an auto callsign (alpha, bravo, …).
+window named after the bot's **label** (`<name>` for a global bot,
+`<repo>-<name>` for a project one — see “Project bots” below). `pi-bot:<label>`
+is the bot's tmux target (`session:window`) and the consistent value recorded in
+the claim's `tmuxSession` field. The bot's **pi session name is `pi-bot:<label>`**
+(the same string as its tmux target). Separately, its **telecom callsign is the
+bare `<name>`**: tmux-launched sessions get it via `PI_TELECOM_CALLSIGN` and
+`/pi-bot <name>` renames the callsign with `/telecom name <name>`, so the team
+board calls the bot by its own name instead of an auto callsign (alpha, bravo, …).
+
+## Project bots (`.pi-bot/<name>`)
+
+A bot can belong to one repository instead of the whole machine: it then lives in
+`<repo>/.pi-bot/<name>/` with the same layout as a global bot (`BOT.md`,
+optional `MEMORY.md`, `state.json` claim).
+
+**Repo root** (`repoRootFor` in `bots.ts`), first match wins:
+
+1. a path inside `<repo>/.pi-bot[/...]` belongs to `<repo>` — the directory
+   holding that `.pi-bot` segment (so a bot's own dir names its repo even in a
+   checkout with no `.git`);
+2. otherwise the innermost ancestor holding a `.git` entry — a directory for a
+   normal clone, a **file** for a worktree/submodule.
+
+A path with neither is in no repo: its project bots do not exist for pi-bot.
+
+**Visibility** — a project bot is listed, found, adoptable and launchable ONLY
+when the session's cwd is inside that repo (the repo root, any subdirectory, or
+`<repo>/.pi-bot/<name>` itself). Outside the repo (another repo, `~`, `/tmp`, a
+global bot dir) it does not appear in `/pi-bot`, `pi-bot list/status`, or the
+completion menu, and naming it explicitly answers “no bot … visible from <cwd>”.
+Global `~/.pi/bots/<name>` bots stay visible from every cwd.
+
+**Same name in both scopes** — inside the repo the **project bot wins**: every
+lookup (`findVisibleBot`, adopt, launch, status, identity) resolves to it, and
+both are still listed (project bots first, each with its `bot-scope`). Outside
+the repo only the global one exists. Their claims live in their own `state.json`,
+so the two never block or steal each other's claim.
+
+**Creating** — `/pi-bot create <name> [--project|--global] [description]` or the
+LLM tool `pi-bot` with `{ action: "create", name, scope?, description?, instructions? }`.
+Default scope is **project** when the session cwd is inside a repo, **global**
+otherwise; `--project` outside a repo is refused, `--global` inside a repo still
+creates in `~/.pi/bots`. Only `BOT.md` is written (a template that names it as a
+project bot); `MEMORY.md` and `state.json` appear only when the bot or a claim
+writes them.
+
+**.gitignore** — pi-bot never touches your `.gitignore`. `state.json` is runtime
+claim state, so you probably want it out of git:
+
+```gitignore
+.pi-bot/*/state.json
+```
+
+**Starting / switching**
+
+- **Direct start** — `pi` started in `<repo>/.pi-bot/<name>/` (or a subdirectory)
+auto-adopts that bot on `session_start`: claim, session name, statusline, and the
+telecom callsign `<name>` (a directory that *is* a pi-telecom callsign).
+- **From the repo** — in a session whose cwd is anywhere inside the repo (the
+repo root included), `/pi-bot <name>` adopts the project bot: claim in
+`<repo>/.pi-bot/<name>/state.json`, session name, callsign rename. `/pi-bot
+launch <name>` (or `pi-bot launch name=<name>`) starts it in tmux with cwd
+`<repo>/.pi-bot/<name>`.
+- The repo root itself names no bot: no auto-adopt and no callsign change without
+an explicit `/pi-bot <name>`.
+
+**tmux window / session name** — the shared session `pi-bot` has one window per
+bot, so the label carries the repo for a project bot:
+
+| | tmux window & pi session name | telecom callsign |
+|---|---|---|
+| global `admin` | `pi-bot:admin` | `admin` |
+| project `admin` in `/repos/yauth` | `pi-bot:yauth-admin` | `admin` |
+
+The label is `<repo dir name>-<name>` (sanitized to `[a-zA-Z0-9_-]`), the same
+string as the tmux target and the pi session name, so a project bot never
+collides with a same-named global bot or another repo's bot. The telecom
+callsign stays the bare `<name>` (statusline shows `󰚩 <name>` too); dispatch to a
+project bot with `telecom({ action: "send", to: "pi-bot:<repo>-<name>", … })`
+(`pi-bot list` / launch output print the exact target). Caveat: a *global* bot
+literally named `<repo>-<name>` would land on the same window label — don't.
 
 ## Flows
 
-- **Adopt** — `/pi-bot <name>`: loads BOT.md + MEMORY.md, acquires the claim in
-  `state.json`, sets the pi session name to `pi-bot:<name>`, appends a `pi-bot`
+- **Adopt** — `/pi-bot <name>`: loads BOT.md + MEMORY.md (from the project bot's
+  `.pi-bot/<name>` when the repo has one, else `~/.pi/bots/<name>`), acquires the
+  claim in that bot's `state.json`, sets the pi session name to `pi-bot:<label>`
+  (`<name>`, or `<repo>-<name>` for a project bot), appends a `pi-bot`
   session entry, and best-effort renames this session's telecom callsign to the
   bare bot name (`/telecom name <name>` — skipped with a warning when
   pi-telecom is not loaded, and when the name can not be a callsign). Refused
   while another **live** session holds the claim (its sessionId/pid is
   reported); stale claims (dead holder pid) are taken over.
-- **Auto-adopt** — a session whose cwd is inside `~/.pi/bots/<name>/` adopts
-  that bot on `session_start`. This is how tmux-launched bots claim themselves.
-  On resume/reload, adoption is restored when this session's id still holds a
-  claim.
+- **Auto-adopt** — a session whose cwd is inside a bot's OWN directory
+  (`~/.pi/bots/<name>/` or `<repo>/.pi-bot/<name>/`) adopts that bot on
+  `session_start`. This is how tmux-launched bots claim themselves and how a
+  `pi` started in `.pi-bot/<name>` becomes that bot. On resume/reload, adoption
+  is restored when this session's id still holds a claim.
 - **Callsign from the bot's own directory** — a `pi` started by hand in
-  `~/.pi/bots/<name>` (a DIRECT child of the bots root, `<name>` spelled as a
+  `~/.pi/bots/<name>` or `<repo>/.pi-bot/<name>` (a DIRECT child of the bots
+  root, `<name>` spelled as a
   pi-telecom callsign: lowercase, ≤32 chars) also takes `<name>` as its telecom
   callsign, through pi-telecom's own `/telecom name <name>` command — the same
   route `/pi-bot <name>` takes, dispatched with `pi.sendUserMessage(…,
@@ -82,10 +167,11 @@ calls the bot by its own name instead of an auto callsign (alpha, bravo, …).
 - **Release** — `/pi-bot off` or `session_shutdown` clears our claim and sets
   `status: "idle"`; switching bots releases the old claim. Live claims of other
   sessions are never stolen.
-- **Launch** — the LLM tool `pi-bot` (`launch`) spawns a window named `<name>`
-  in the shared detached tmux session `pi-bot` (creating the session on
+- **Launch** — the LLM tool `pi-bot` (`launch`) spawns a window labelled
+  `<label>` (`<name>` for a global bot, `<repo>-<name>` for a project one) in the
+  shared detached tmux session `pi-bot` (creating the session on
   demand) running the managed launcher `PI_TELECOM_CALLSIGN=<name> ~/.pi/agent/bin/pi --name
-  pi-bot:<name>` with cwd = the bot dir (NOT the old `~/.pi/scheduler/env`
+  pi-bot:<label>` with cwd = the bot dir (NOT the old `~/.pi/scheduler/env`
   PI_CLI). The new window auto-adopts via cwd.
 
 ## Dispatch (transport = pi-telecom, not this extension)
@@ -95,20 +181,25 @@ there is no message transport here. Dispatch is:
 
 1. `pi-bot list` — find a bot whose scope/description matches the task
 2. `pi-bot launch <name>` — start it in tmux if not running
-3. `telecom({ action: "send", to: "pi-bot:<name>", message: "..." })` — the
+3. `telecom({ action: "send", to: "pi-bot:<label>", message: "..." })` — the
    reply comes back later as a telecom message
 
 Two names, do not mix them up: the **target is the bot's pi session name
-`pi-bot:<name>`**, while the **telecom callsign on the team board is the bare
-`<name>`**.
+`pi-bot:<label>`** (`<name>` for a global bot, `<repo>-<name>` for a project
+bot), while the **telecom callsign on the team board is the bare `<name>`**.
 
 ## Commands & tool
 
-- `/pi-bot` — list bots + current adoption
+- `/pi-bot` — list the bots visible from this cwd (project bots of this repo
+  first, then global) + current adoption; every entry shows `bot-scope`, `dir`
+  and its claim
 - `/pi-bot <name>` — adopt (also accepts `pi-bot:<name>`)
-- `/pi-bot status` — claim detail for the adopted bot (or all)
+- `/pi-bot status` — claim detail for the adopted bot (or the visible bots)
+- `/pi-bot launch <name>` — start the bot in tmux (same as the tool's `launch`)
+- `/pi-bot create <name> [--project|--global] [description]` — create a bot
 - `/pi-bot off` — release
-- LLM tool `pi-bot` — `{ action: "list" | "launch" | "status", name? }`
+- LLM tool `pi-bot` — `{ action: "list" | "launch" | "status" | "create", name?,
+  scope?, description?, instructions? }`
 
 ## Claims & races
 

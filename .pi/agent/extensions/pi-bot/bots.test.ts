@@ -10,28 +10,40 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import test from "node:test";
 import {
 	BOTS_ROOT,
+	NAME_RE,
+	PROJECT_BOTS_DIR,
 	botForCwd,
+	botLocationForCwd,
 	botMatches,
 	botNameFromClaim,
 	botNameFromCwd,
 	botNameFromEnv,
 	botNameFromSessionName,
+	botRootsForCwd,
 	callsignForBotDir,
 	defaultBotsRoot,
 	findBot,
 	findBotsByKeyword,
+	findVisibleBot,
 	listBots,
+	listVisibleBots,
 	loadBot,
 	parseFrontmatter,
 	planCallsignNudge,
+	projectBotsForCwd,
+	projectBotsRoot,
+	repoRootFor,
+	repoSlug,
+	resolveBotIdentity,
 	resolveBotName,
 	telecomCallsign,
+	tmuxLabel,
 	type BotEntry,
 } from "./bots.ts";
 import {
@@ -45,6 +57,7 @@ import {
 } from "./status.ts";
 import { fileURLToPath } from "node:url";
 import { botArgumentCompletions } from "./completions.ts";
+import { botTemplate, createBot, defaultCreateScope } from "./create.ts";
 import { botLines } from "./listing.ts";
 import { acquireClaim, inspectClaim, pidAlive, readState, releaseClaim, statePath, writeState } from "./claim.ts";
 import { TMUX_SESSION, hasWindow, launchArgs, launchBot, listPanesArgs, parsePanes, pollWindowLiveness, runningInPanes, stopBot, tmuxTarget } from "./tmux.ts";
@@ -495,6 +508,8 @@ test("tmux: stopBot refuses invalid names; missing window returns false", () => 
 
 // One name line per bot, then one indented line per field (no tmux line —
 // whether a window exists says nothing about who is playing the bot).
+// `bot-scope` is the VISIBILITY scope (global vs a repo's .pi-bot); `scope` is
+// the bot's own mission statement from BOT.md.
 test("botLines: one name line + one indented line per field", (t) => {
 	const root = makeRoot(t, {
 		admin: "---\ndescription: 总控/派活\nscope: 全局管理\nrepos: /home/sang/workspaces\n---\nbody",
@@ -502,6 +517,8 @@ test("botLines: one name line + one indented line per field", (t) => {
 	const meta = loadBot("admin", root)!.bot!;
 	assert.deepEqual(botLines(meta, "session-x", root), [
 		"• admin (总控/派活)",
+		"  bot-scope: global",
+		`  dir: ${join(root, "admin")}`,
 		"  scope: 全局管理",
 		"  repos: /home/sang/workspaces",
 		"  claim: free",
@@ -511,7 +528,7 @@ test("botLines: one name line + one indented line per field", (t) => {
 test("botLines: missing description/scope/repos are omitted cleanly", (t) => {
 	const root = makeRoot(t, { bare: "plain instructions" });
 	const meta = loadBot("bare", root)!.bot!;
-	assert.deepEqual(botLines(meta, "session-x", root), ["• bare", "  claim: free"]);
+	assert.deepEqual(botLines(meta, "session-x", root), ["• bare", "  bot-scope: global", `  dir: ${join(root, "bare")}`, "  claim: free"]);
 });
 
 test("botLines: held claim gets its own indented line", (t) => {
@@ -520,26 +537,28 @@ test("botLines: held claim gets its own indented line", (t) => {
 	const meta = loadBot("admin", root)!.bot!;
 	const lines = botLines(meta, "s1", root);
 	assert.equal(lines[0], "• admin (总控/派活)");
-	assert.match(lines[1], /^  claim: held by THIS session \(pid \d+, since \d{4}-/);
+	assert.match(lines[lines.length - 1], /^  claim: held by THIS session \(pid \d+, since \d{4}-/);
 });
 
 /* ─── /pi-bot argument completions ─────────────────────────────────────────────────── */
 
 // Pi renders `label` as the menu's primary text and inserts `value` on accept,
 // so value must be the completed argument and label must lead with the bot name.
-test("botArgumentCompletions: bots first (`name (description)` labels), then status/off with Chinese labels", (t) => {
+test("botArgumentCompletions: bots first (`name (description)` labels), then status/launch/off/create with Chinese labels", (t) => {
 	const root = makeRoot(t, {
 		admin: "---\ndescription: 总控/派活\n---\nbody",
 		nodesc: "plain instructions",
 	});
 	const all = botArgumentCompletions("", listBots(root));
 	assert.ok(all);
-	assert.deepEqual(all.map((i) => i.value), ["admin", "nodesc", "status", "off"]);
+	assert.deepEqual(all.map((i) => i.value), ["admin", "nodesc", "status", "launch", "off", "create"]);
 	assert.deepEqual(all.map((i) => i.label), [
 		"admin (总控/派活)",
 		"nodesc", // no description → bare name
 		"status — 查看当前 bot 的 claim 状态",
+		"launch <name> — 在共享 tmux 会话 pi-bot 里启动该 bot",
 		"off — 解除当前 session 的 bot 身份",
+		"create <name> [--project|--global] — 创建 bot（repo 内默认 .pi-bot/<name>）",
 	]);
 });
 
@@ -867,4 +886,445 @@ test("status: pi-status's shipped config carries the generic lead slot pi-bot pu
 	assert.equal(module.priority, undefined);
 	// no bot wording anywhere in pi-status's configuration
 	assert.ok(!/\bbots?\b|pi-bot|callsign/i.test(JSON.stringify(shipped)), "pi-status config must not mention bots");
+});
+
+/* ─── project-scoped bots (<repo>/.pi-bot/<name>) ───────────────────────────── */
+
+// A throwaway world: a global bots root, two independent git repos, and a plain
+// directory outside any repo. `<repo>/.pi-bot/<name>/BOT.md` (+ optional claim).
+interface ProjectFixture {
+	root: string;
+	/** a repo (real `git init`) */
+	repo: string;
+	/** a SECOND repo: its project bots must stay invisible from `repo` and vice versa */
+	other: string;
+	/** a plain directory outside every repo (no `.git` above it) */
+	outside: string;
+	addGlobal(name: string, claimSessionId?: string): string;
+	addProject(repo: string, name: string, claimSessionId?: string): string;
+}
+
+/** `git init` a directory (a `.git` DIR); falls back to an empty `.git` when git is missing. */
+function gitRepo(dir: string): string {
+	mkdirSync(dir, { recursive: true });
+	const r = spawnSync("git", ["init", "-q", dir], { encoding: "utf8" });
+	if (r.status !== 0) mkdirSync(join(dir, ".git"), { recursive: true });
+	return dir;
+}
+
+function writeBot(dir: string, name: string, claimSessionId?: string): string {
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "BOT.md"), `---\nname: ${name}\ndescription: ${name} bot\n---\n\nbot ${name}\n`, "utf8");
+	if (claimSessionId !== undefined) {
+		writeFileSync(
+			join(dir, "state.json"),
+			JSON.stringify({ claim: { sessionId: claimSessionId, tmuxSession: `pi-bot:${name}` } }),
+			"utf8",
+		);
+	}
+	return dir;
+}
+
+function projectFixture(t: { after(fn: () => void): void }): ProjectFixture {
+	const base = mkdtempSync(join(tmpdir(), "pi-bot-project-"));
+	const root = join(base, "bots");
+	const repo = gitRepo(join(base, "repo"));
+	const other = gitRepo(join(base, "other"));
+	const outside = join(base, "plain");
+	for (const dir of [root, outside]) mkdirSync(dir, { recursive: true });
+	t.after(() => rmSync(base, { recursive: true, force: true }));
+	return {
+		root,
+		repo,
+		other,
+		outside,
+		addGlobal: (name, claimSessionId) => writeBot(join(root, name), name, claimSessionId),
+		addProject: (r, name, claimSessionId) => writeBot(join(r, PROJECT_BOTS_DIR, name), name, claimSessionId),
+	};
+}
+
+// The repo root is the innermost `.git` above cwd (a directory for a clone, a
+// FILE for a worktree/submodule), except that a path inside `<repo>/.pi-bot/...`
+// belongs to the directory holding that `.pi-bot` segment. A path with neither is
+// in no repo, so no project bot can ever be visible there.
+test("repoRootFor: innermost .git, worktree .git file, <repo>/.pi-bot names its repo, no repo → undefined", (t) => {
+	const f = projectFixture(t);
+	const sub = join(f.repo, "src", "deep");
+	mkdirSync(sub, { recursive: true });
+	assert.equal(repoRootFor(f.repo), f.repo);
+	assert.equal(repoRootFor(sub), f.repo);
+	assert.equal(repoRootFor(join(f.repo, ".pi-bot")), f.repo);
+	assert.equal(repoRootFor(join(f.repo, ".pi-bot", "builder")), f.repo);
+	assert.equal(repoRootFor(join(f.repo, ".pi-bot", "builder", "sessions")), f.repo);
+
+	// a nested repo wins over the outer one (innermost `.git`)
+	const inner = gitRepo(join(f.repo, "vendor", "inner"));
+	assert.equal(repoRootFor(join(inner, "x")), inner);
+	assert.equal(repoRootFor(join(f.repo, "src")), f.repo);
+
+	// a worktree/submodule carries `.git` as a FILE
+	const worktree = join(f.outside, "worktree");
+	mkdirSync(worktree, { recursive: true });
+	writeFileSync(join(worktree, ".git"), `gitdir: ${join(f.repo, ".git", "worktrees", "wt")}\n`, "utf8");
+	assert.equal(repoRootFor(worktree), worktree);
+
+	// no `.git` above and no `.pi-bot` segment: a plain directory is in no repo
+	assert.equal(repoRootFor(f.outside), undefined);
+	assert.equal(repoRootFor(join(f.outside, "a", "b")), undefined);
+	assert.equal(repoRootFor(""), undefined);
+	assert.equal(repoRootFor(undefined), undefined);
+
+	assert.equal(projectBotsRoot(f.repo), join(f.repo, ".pi-bot"));
+	assert.deepEqual(projectBotsForCwd(f.repo), { repo: f.repo, root: join(f.repo, ".pi-bot") });
+	assert.equal(projectBotsForCwd(f.outside), undefined);
+});
+
+// A project bot is visible ONLY from a cwd inside its repo (root, any subdir, or
+// its own `.pi-bot/<name>`); a global bot is visible everywhere. Outside the repo
+// the project bot does not exist for pi-bot at all.
+test("visible bots: a repo's project bots show inside that repo only, global bots everywhere", (t) => {
+	const f = projectFixture(t);
+	f.addGlobal("admin");
+	f.addGlobal("shared");
+	f.addProject(f.repo, "builder");
+	f.addProject(f.other, "other-bot");
+	const sub = join(f.repo, "src");
+	mkdirSync(sub, { recursive: true });
+
+	const names = (cwd: string) => listVisibleBots(cwd, f.root).map((e) => `${e.scope}:${e.name}`);
+	// project bots first (they shadow), sorted by name, then the global ones
+	assert.deepEqual(names(f.repo), ["project:builder", "global:admin", "global:shared"]);
+	assert.deepEqual(names(sub), ["project:builder", "global:admin", "global:shared"]);
+	assert.deepEqual(names(join(f.repo, ".pi-bot", "builder")), ["project:builder", "global:admin", "global:shared"]);
+	// another repo sees only its own project bot; `builder` is gone
+	assert.deepEqual(names(f.other), ["project:other-bot", "global:admin", "global:shared"]);
+	// outside any repo: no project bot at all
+	assert.deepEqual(names(f.outside), ["global:admin", "global:shared"]);
+
+	const builder = findVisibleBot("builder", f.repo, f.root);
+	assert.ok(builder?.bot);
+	assert.equal(builder.scope, "project");
+	assert.equal(builder.repo, f.repo);
+	assert.equal(builder.root, join(f.repo, ".pi-bot"));
+	assert.equal(builder.dir, join(f.repo, ".pi-bot", "builder"));
+	// the same name is unknown outside the repo — and in another repo
+	assert.equal(findVisibleBot("builder", f.outside, f.root), undefined);
+	assert.equal(findVisibleBot("builder", f.other, f.root), undefined);
+	assert.equal(findVisibleBot("other-bot", f.repo, f.root), undefined);
+	// a global bot is found from anywhere, with scope "global"
+	assert.equal(findVisibleBot("admin", f.outside, f.root)?.scope, "global");
+	assert.equal(findVisibleBot("admin", f.repo, f.root)?.scope, "global");
+	assert.equal(findVisibleBot("nope", f.repo, f.root), undefined);
+
+	// roots order: the repo's .pi-bot first, the global root second
+	assert.deepEqual(botRootsForCwd(f.repo, f.root), [
+		{ root: join(f.repo, ".pi-bot"), scope: "project", repo: f.repo },
+		{ root: f.root, scope: "global" },
+	]);
+	assert.deepEqual(botRootsForCwd(f.outside, f.root), [{ root: f.root, scope: "global" }]);
+});
+
+// Same name in both scopes: inside the repo the project bot is the one every
+// lookup returns, but both stay listed. Their claims live in their own dirs, so
+// one can not block or steal the other.
+test("same name global + project: project wins inside the repo, both listed, claims never collide", (t) => {
+	const f = projectFixture(t);
+	const globalDir = f.addGlobal("admin");
+	const projectDir = f.addProject(f.repo, "admin");
+
+	const inside = listVisibleBots(f.repo, f.root).filter((e) => e.name === "admin");
+	assert.deepEqual(inside.map((e) => e.scope), ["project", "global"]);
+	assert.equal(findVisibleBot("admin", f.repo, f.root)?.dir, projectDir);
+	assert.equal(findVisibleBot("admin", f.outside, f.root)?.dir, globalDir);
+
+	// the project bot's claim is in its own state.json, the global one's in its own
+	assert.equal(acquireClaim("admin", { sessionId: "sess-project" }, join(f.repo, ".pi-bot")).ok, true);
+	assert.notEqual(statePath("admin", join(f.repo, ".pi-bot")), statePath("admin", f.root));
+	assert.equal(inspectClaim("admin", "sess-project", join(f.repo, ".pi-bot")).kind, "mine");
+	assert.equal(inspectClaim("admin", "sess-project", f.root).kind, "free");
+	// a live holder of the project bot does NOT block the global one (and vice versa)
+	assert.equal(acquireClaim("admin", { sessionId: "sess-global" }, f.root).ok, true);
+	assert.equal(releaseClaim("admin", "sess-global", join(f.repo, ".pi-bot")), false);
+	assert.equal(readState("admin", join(f.repo, ".pi-bot")).claim?.sessionId, "sess-project");
+	assert.equal(readState("admin", f.root).claim?.sessionId, "sess-global");
+});
+
+// Auto-adopt (cwd adopt) follows the same rule as a global bot: only a bot's OWN
+// directory names it. `<repo>/.pi-bot/<name>[/...]` adopts that bot; the repo root,
+// `<repo>/.pi-bot` itself and a repo subdir name none — there an explicit
+// `/pi-bot <name>` adopt is what binds the session.
+test("botLocationForCwd: only <repo>/.pi-bot/<name> auto-adopts, the repo root does not", (t) => {
+	const f = projectFixture(t);
+	const botDir = f.addProject(f.repo, "builder");
+	const globalDir = f.addGlobal("admin");
+	mkdirSync(join(botDir, "sessions"), { recursive: true });
+	mkdirSync(join(f.repo, "src"), { recursive: true });
+
+	const loc = botLocationForCwd(botDir, f.root);
+	assert.deepEqual(loc, { name: "builder", dir: botDir, root: join(f.repo, ".pi-bot"), scope: "project", repo: f.repo });
+	assert.equal(botLocationForCwd(join(botDir, "sessions"), f.root)?.name, "builder");
+
+	// the repo root, <repo>/.pi-bot itself and a repo subdir name no bot
+	assert.equal(botLocationForCwd(f.repo, f.root), undefined);
+	assert.equal(botLocationForCwd(join(f.repo, ".pi-bot"), f.root), undefined);
+	assert.equal(botLocationForCwd(join(f.repo, "src"), f.root), undefined);
+	// a project bot of ANOTHER repo is not adoptable from here
+	assert.equal(botLocationForCwd(f.repo, f.root), undefined);
+
+	// global bots keep their cwd auto-adopt
+	assert.deepEqual(botLocationForCwd(globalDir, f.root), { name: "admin", dir: globalDir, root: f.root, scope: "global" });
+	assert.equal(botLocationForCwd(f.outside, f.root), undefined);
+	assert.equal(botLocationForCwd("", f.root), undefined);
+	assert.equal(botLocationForCwd(undefined, f.root), undefined);
+});
+
+// A `pi` started by hand in `<repo>/.pi-bot/<name>` is that bot: the directory
+// name becomes its telecom callsign, the same way `~/.pi/bots/<name>` does. A
+// repo root is NOT a bot dir — there the callsign only changes through an
+// explicit `/pi-bot <name>` adopt.
+test("callsignForBotDir / planCallsignNudge: <repo>/.pi-bot/<name> names the bot, a repo root names none", (t) => {
+	const f = projectFixture(t);
+	const botDir = f.addProject(f.repo, "builder");
+	f.addProject(f.repo, "Builder");
+	mkdirSync(join(f.repo, "src"), { recursive: true });
+
+	assert.equal(callsignForBotDir(botDir, f.root), "builder");
+	assert.equal(callsignForBotDir(join(botDir, "sessions"), f.root), undefined); // nested: not the bot's own dir
+	assert.equal(callsignForBotDir(join(f.repo, ".pi-bot", "Builder"), f.root), undefined); // not a callsign as spelled
+	assert.equal(callsignForBotDir(f.repo, f.root), undefined);
+	assert.equal(callsignForBotDir(join(f.repo, ".pi-bot"), f.root), undefined);
+	assert.equal(callsignForBotDir(join(f.repo, "src"), f.root), undefined);
+	assert.equal(callsignForBotDir(f.outside, f.root), undefined);
+
+	assert.deepEqual(planCallsignNudge({ cwd: botDir, root: f.root }), { action: "set", callsign: "builder" });
+	// PI_TELECOM_CALLSIGN still wins over the bot dir
+	assert.deepEqual(planCallsignNudge({ cwd: botDir, root: f.root, env: "zulu" }), { action: "skip", why: "env" });
+	assert.deepEqual(planCallsignNudge({ cwd: botDir, root: f.root, child: true }), { action: "skip", why: "child" });
+	// the repo root names no bot: no callsign is taken without an explicit adopt
+	assert.deepEqual(planCallsignNudge({ cwd: f.repo, root: f.root }), { action: "skip", why: "no-bot-dir" });
+});
+
+// The statusline identity (resolveBotName / resolveBotIdentity) resolves a
+// project bot through the same env > claim > cwd > session-name signals, using
+// the repo's .pi-bot root for a cwd inside that repo — and never outside it.
+test("resolveBotIdentity: project bots resolve by cwd, claim, env and session name (and stay invisible outside)", (t) => {
+	const f = projectFixture(t);
+	const botDir = f.addProject(f.repo, "builder", "sess-proj");
+	f.addGlobal("admin", "sess-global");
+
+	const viaCwd = resolveBotIdentity({ env: {}, sessionId: "nobody", cwd: botDir, sessionName: "x", root: f.root });
+	assert.deepEqual(viaCwd, {
+		name: "builder",
+		dir: botDir,
+		root: join(f.repo, ".pi-bot"),
+		scope: "project",
+		repo: f.repo,
+	});
+	// claim in the project's own state.json, cwd = repo root (adopted by /pi-bot <name>)
+	assert.equal(resolveBotName({ env: {}, sessionId: "sess-proj", cwd: f.repo, sessionName: "x", root: f.root }), "builder");
+	// the tmux launcher's callsign, cwd = the project bot dir
+	assert.equal(resolveBotName({ env: { PI_TELECOM_CALLSIGN: "builder" }, sessionId: "nobody", cwd: botDir, sessionName: "x", root: f.root }), "builder");
+	// the launcher's session name `pi-bot:<repo>-<name>`, cwd = repo root
+	assert.equal(resolveBotName({ env: {}, sessionId: "nobody", cwd: f.repo, sessionName: "pi-bot:repo-builder", root: f.root }), "builder");
+	// ...but NOT when the session is outside the repo: the bot does not exist there
+	assert.equal(resolveBotName({ env: {}, sessionId: "sess-proj", cwd: f.outside, sessionName: "pi-bot:repo-builder", root: f.root }), undefined);
+	assert.equal(resolveBotName({ env: { PI_TELECOM_CALLSIGN: "builder" }, sessionId: "nobody", cwd: f.outside, sessionName: "x", root: f.root }), undefined);
+
+	// a plain session in the repo belongs to no bot (the repo root names none)
+	assert.equal(resolveBotName({ env: {}, sessionId: "nobody", cwd: f.repo, sessionName: "fix bug", root: f.root }), undefined);
+	// the global bot keeps working, from inside and outside the repo
+	assert.equal(resolveBotName({ env: {}, sessionId: "sess-global", cwd: f.repo, sessionName: "x", root: f.root }), "admin");
+	assert.equal(resolveBotName({ env: {}, sessionId: "sess-global", cwd: f.outside, sessionName: "x", root: f.root }), "admin");
+});
+
+// Two same-named bots (another repo's, or the global one) must never fight over
+// one tmux window / pi session name: a project bot's window is `<repo>-<name>`,
+// while its telecom callsign stays the bare `<name>`.
+test("tmuxLabel / repoSlug: project bot windows are <repo>-<name>, global ones keep <name>", () => {
+	assert.equal(tmuxLabel("admin"), "admin");
+	assert.equal(tmuxLabel("admin", "/x/yauth"), "yauth-admin");
+	assert.equal(tmuxLabel("admin", "/x/my.repo"), "my-repo-admin");
+	assert.equal(tmuxLabel("admin", "/x/My Repo!"), "My-Repo-admin");
+	assert.equal(repoSlug("/"), "repo");
+	assert.equal(repoSlug("/x/.hidden"), "hidden");
+	assert.equal(repoSlug("/x/9lives"), "9lives");
+	// labels stay NAME_RE-safe (they are tmux window names and bot-dir-like names)
+	for (const label of [tmuxLabel("admin"), tmuxLabel("admin", "/x/yauth"), tmuxLabel("admin", "/x/my.repo")]) {
+		assert.ok(NAME_RE.test(label), `label ${label} must be NAME_RE-safe`);
+		assert.equal(label.includes(":"), false, "no tmux target syntax in a window name");
+	}
+	// same bot name, three different owners → three different windows / targets
+	const globalTarget = tmuxTarget(tmuxLabel("admin"));
+	const repoATarget = tmuxTarget(tmuxLabel("admin", "/x/yauth"));
+	const repoBTarget = tmuxTarget(tmuxLabel("admin", "/x/yops"));
+	assert.equal(new Set([globalTarget, repoATarget, repoBTarget]).size, 3);
+});
+
+test("launchArgs: a project bot keeps its bare callsign while the window/--name carry the repo prefix", () => {
+	const piBin = "/bin/pi";
+	const projectDir = "/repos/yauth/.pi-bot/admin";
+	// launchArgs(label, dir, piBin, sessionUp, callsign)
+	const args = launchArgs("yauth-admin", projectDir, piBin, true, "admin");
+	assert.deepEqual(args, [
+		"new-window", "-t", "pi-bot:", "-n", "yauth-admin", "-c", projectDir,
+		"-e", "PI_TELECOM_CALLSIGN=admin", piBin, "--name", "pi-bot:yauth-admin",
+	]);
+	// the global bot of the same name gets its own window and its own session name
+	const global = launchArgs("admin", "/home/sang/.pi/bots/admin", piBin, true);
+	assert.ok(global.includes("admin") && global.includes("pi-bot:admin"));
+	assert.notEqual(args[args.indexOf("-n") + 1], global[global.indexOf("-n") + 1]);
+	assert.notEqual(args[args.indexOf("--name") + 1], global[global.indexOf("--name") + 1]);
+
+	// a project bot whose name can NOT be a callsign launches without `-e` (never a wrong callsign)
+	const long = "a".repeat(33);
+	const noCallsign = launchArgs(`yauth-${long}`, projectDir, piBin, false, telecomCallsign(long));
+	assert.equal(noCallsign.includes("-e"), false);
+	assert.equal(noCallsign[noCallsign.indexOf("-n") + 1], `yauth-${long}`);
+});
+
+test("launchBot: a project bot's window is its label and refuses a missing bot dir", (t) => {
+	const f = projectFixture(t);
+	const botDir = f.addProject(f.repo, "builder");
+	const label = tmuxLabel("builder", f.repo);
+	assert.equal(label, "repo-builder");
+	// the bot dir exists but there is no tmux session in the test: launchBot only
+	// gets as far as the dir/name validation (hasWindow is false without tmux)
+	const missing = launchBot(label, join(f.repo, ".pi-bot", "nope"));
+	assert.equal(missing.ok, false);
+	assert.equal(missing.created, false);
+	assert.match(missing.error ?? "", /bot dir does not exist/);
+	assert.equal(missing.tmuxSession, `pi-bot:${label}`);
+	assert.equal(hasWindow(label), false);
+	assert.ok(existsSync(join(botDir, "BOT.md")));
+});
+
+// Creating bots: inside a repo the default is a PROJECT bot in .pi-bot/<name>,
+// outside it a global one; `scope: "global"` still works inside a repo. Only
+// BOT.md is written (no MEMORY.md/state.json litter), and an existing bot is
+// never overwritten.
+test("create: project bot inside a repo (default), global outside, explicit scope, existing/invalid errors", (t) => {
+	const f = projectFixture(t);
+	assert.equal(defaultCreateScope(f.repo), "project");
+	assert.equal(defaultCreateScope(f.outside), "global");
+
+	// default inside a repo → <repo>/.pi-bot/<name>
+	const project = createBot({ name: "builder", cwd: f.repo, globalRoot: f.root, description: "builds the repo", instructions: "Build and test the repo." });
+	assert.equal(project.ok, true);
+	assert.equal(project.scope, "project");
+	assert.equal(project.dir, join(f.repo, ".pi-bot", "builder"));
+	assert.equal(project.file, join(f.repo, ".pi-bot", "builder", "BOT.md"));
+	assert.equal(project.repo, f.repo);
+	assert.deepEqual(readdirSync(project.dir!), ["BOT.md"], "a fresh bot dir holds BOT.md only");
+	// the template is a normal BOT.md: frontmatter + body, loaded back by loadBot
+	const raw = readFileSync(project.file!, "utf8");
+	const loaded = loadBot("builder", join(f.repo, ".pi-bot"), "project", f.repo);
+	assert.ok(loaded?.bot);
+	assert.equal(loaded.bot.description, "builds the repo");
+	assert.match(loaded.bot.body, /Build and test the repo\./);
+	assert.match(loaded.bot.body, /Project-scoped pi-bot/);
+	assert.match(loaded.bot.body, /\.pi-bot\/builder\//);
+	assert.match(raw, /^---\nname: builder\n/);
+
+	// already exists → refused, BOT.md untouched
+	writeFileSync(project.file!, "---\nname: builder\n---\nkeep me\n", "utf8");
+	const again = createBot({ name: "builder", cwd: f.repo, globalRoot: f.root });
+	assert.equal(again.ok, false);
+	assert.match(again.error ?? "", /already exists/);
+	assert.equal(readFileSync(project.file!, "utf8"), "---\nname: builder\n---\nkeep me\n");
+
+	// explicit global inside a repo → ~/.pi/bots/<name>; a note flags the same name in both scopes
+	const inBoth = createBot({ name: "builder", cwd: f.repo, scope: "global", globalRoot: f.root });
+	assert.equal(inBoth.ok, true);
+	assert.equal(inBoth.scope, "global");
+	assert.equal(inBoth.dir, join(f.root, "builder"));
+	assert.match(inBoth.note ?? "", /project bot "builder" also exists/);
+
+	// outside a repo the default is global; project would have no repo to live in
+	const outside = createBot({ name: "gadmin", cwd: f.outside, globalRoot: f.root });
+	assert.equal(outside.ok, true);
+	assert.equal(outside.scope, "global");
+	assert.equal(outside.dir, join(f.root, "gadmin"));
+	assert.deepEqual(readdirSync(outside.dir!), ["BOT.md"]);
+	const noRepo = createBot({ name: "nope", cwd: f.outside, scope: "project", globalRoot: f.root });
+	assert.equal(noRepo.ok, false);
+	assert.match(noRepo.error ?? "", /not inside a git repo/);
+
+	// invalid names never reach the filesystem
+	for (const bad of ["", "bad name", "../escape", "-lead", "a/b"]) {
+		const r = createBot({ name: bad, cwd: f.repo, globalRoot: f.root });
+		assert.equal(r.ok, false, `name ${JSON.stringify(bad)} must be refused`);
+		assert.match(r.error ?? "", /invalid bot name/);
+	}
+	// the created project bot is visible from the repo and invisible outside it
+	assert.equal(findVisibleBot("builder", f.repo, f.root)?.dir, join(f.repo, ".pi-bot", "builder"));
+	assert.equal(findVisibleBot("gadmin", f.repo, f.root)?.scope, "global");
+	assert.equal(findVisibleBot("gadmin", f.outside, f.root)?.dir, join(f.root, "gadmin"));
+});
+
+test("botTemplate: global bots get no project wording; project bots name their repo", () => {
+	const global = botTemplate({ name: "admin", scope: "global" });
+	assert.match(global, /^---\nname: admin\n---\n/);
+	assert.ok(!/project/i.test(global), global);
+	const project = botTemplate({ name: "admin", scope: "project", repo: "/repos/yauth" });
+	assert.match(project, /\.pi-bot\/admin\//);
+	assert.match(project, /\/repos\/yauth/);
+	assert.match(project, /\/pi-bot admin/);
+});
+
+// Listing output carries the visibility scope and the bot dir, and reads the
+// claim from the bot's OWN root.
+test("botLines: a project bot shows its repo scope and dir, and its claim comes from its own root", (t) => {
+	const f = projectFixture(t);
+	const dir = f.addProject(f.repo, "builder");
+	const projectRoot = join(f.repo, ".pi-bot");
+	const meta = loadBot("builder", projectRoot, "project", f.repo)!.bot!;
+	const lines = botLines(meta, "sess-1", projectRoot, { scope: "project", repo: f.repo });
+	assert.deepEqual(lines, [
+		"• builder (builder bot)",
+		`  bot-scope: project (${f.repo})`,
+		`  dir: ${dir}`,
+		"  claim: free",
+	]);
+	// a claim held in the project's state.json is what the listing reports
+	acquireClaim("builder", { sessionId: "sess-1" }, projectRoot);
+	const held = botLines(meta, "sess-1", projectRoot, { scope: "project", repo: f.repo });
+	assert.match(held[held.length - 1], /^  claim: held by THIS session/);
+	// the same name in the global root is a different bot (and has no claim here)
+	assert.equal(readState("builder", f.root).claim, null);
+});
+
+// Same rule for the /pi-bot completion menu: only the bots visible from this cwd,
+// project bots tagged [project], plus the create subcommand.
+test("completions: project bots appear only in their repo, tagged [project]; create is offered", (t) => {
+	const f = projectFixture(t);
+	f.addGlobal("admin");
+	f.addProject(f.repo, "builder");
+	const inside = botArgumentCompletions("", listVisibleBots(f.repo, f.root))!;
+	assert.deepEqual(inside.map((i) => i.value), ["builder", "admin", "status", "launch", "off", "create"]);
+	assert.equal(inside.find((i) => i.value === "builder")?.label, "builder (builder bot) [project]");
+	assert.equal(inside.find((i) => i.value === "admin")?.label, "admin (admin bot)");
+	const outsideItems = botArgumentCompletions("", listVisibleBots(f.outside, f.root))!;
+	assert.deepEqual(outsideItems.map((i) => i.value), ["admin", "status", "launch", "off", "create"]);
+	assert.equal(outsideItems.some((i) => i.label.includes("builder")), false);
+	assert.equal(botArgumentCompletions("bui", listVisibleBots(f.outside, f.root)), null);
+});
+
+// The statusline segment (󰚩 <name>) names a project bot the same way as a global
+// one: the bare bot name, resolved through the repo's .pi-bot root.
+test("status: a session in <repo>/.pi-bot/<name> (or holding its claim) publishes that bot", (t) => {
+	const f = projectFixture(t);
+	const botDir = f.addProject(f.repo, "builder", "sess-proj");
+	const rec = recordingSink();
+	const probe = (extra: Partial<Parameters<typeof resolveBotName>[0]>) =>
+		publishBotStatus(rec.sink, { env: {}, sessionId: "nobody", cwd: f.repo, sessionName: "sess", root: f.root, ...extra });
+
+	assert.equal(probe({}), undefined); // repo root, no claim, no env → no bot
+	assert.equal(probe({ cwd: botDir }), "builder");
+	assert.equal(probe({ sessionId: "sess-proj" }), "builder");
+	assert.equal(probe({ env: { PI_TELECOM_CALLSIGN: "builder" }, cwd: botDir }), "builder");
+	assert.equal(probe({ cwd: f.outside, sessionId: "sess-proj" }), undefined); // invisible outside the repo
+	assert.deepEqual(
+		rec.statuses.map(([, text]) => text),
+		[undefined, "builder", "builder", "builder", undefined],
+	);
 });

@@ -1,11 +1,15 @@
 /**
- * pi-bot/bots.ts — scan and parse bot declarations under ~/.pi/bots/<name>/BOT.md,
- * and decide the telecom callsign a session started in a bot's own directory takes.
+ * pi-bot/bots.ts — scan and parse bot declarations under ~/.pi/bots/<name>/ (global)
+ * and <repo>/.pi-bot/<name>/ (project-scoped), and decide the telecom callsign a
+ * session started in a bot's own directory takes.
  *
  * Conventions:
- *   ~/.pi/bots/<name>/BOT.md     YAML-ish frontmatter (--- delimited) + body = instructions
- *   ~/.pi/bots/<name>/MEMORY.md  the bot's own memory (re-read fresh every turn)
- *   ~/.pi/bots/<name>/state.json claim state (see claim.ts)
+ *   ~/.pi/bots/<name>/BOT.md     global bot: visible from every cwd
+ *   <repo>/.pi-bot/<name>/BOT.md project bot: visible only to sessions whose cwd
+ *                                is inside that repo; a project bot shadows a
+ *                                same-named global one there
+ *   <bot dir>/MEMORY.md          the bot's own memory (re-read fresh every turn)
+ *   <bot dir>/state.json         claim state (see claim.ts)
  *
  * The directory name is the bot's canonical identity (pi session name
  * `pi-bot:<dir>`, tmux window `<dir>` in the shared `pi-bot` session, telecom
@@ -17,7 +21,7 @@
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 /** Bot dir names flow into tmux session names and shell command strings: keep them safe. */
 export const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
@@ -38,6 +42,42 @@ export function telecomCallsign(botName: string): string | undefined {
 
 export const BOTS_ROOT = join(homedir(), ".pi", "bots");
 
+/**
+ * Directory at a repo's root that holds its PROJECT-scoped bots:
+ * `<repo>/.pi-bot/<name>/BOT.md`. Same format as a global bot, but visible only
+ * to pi sessions whose cwd is inside that repo, and auto-adopted only when the
+ * session is started in the bot's own directory.
+ */
+export const PROJECT_BOTS_DIR = ".pi-bot";
+
+/** Where a bot lives: the global `~/.pi/bots` or one repo's `.pi-bot`. */
+export type BotScope = "global" | "project";
+
+/** A bots root with its visibility scope (`repo` is set for a project root). */
+export interface BotRoot {
+	root: string;
+	scope: BotScope;
+	repo?: string;
+}
+
+/** Where a bot a session cwd names would live (its BOT.md may still be missing). */
+export interface BotLocation {
+	name: string;
+	dir: string;
+	root: string;
+	scope: BotScope;
+	repo?: string;
+}
+
+/** The bot a session belongs to, with the root/scope it was resolved in. */
+export interface BotIdentity {
+	name: string;
+	dir: string;
+	root: string;
+	scope: BotScope;
+	repo?: string;
+}
+
 export interface BotMeta {
 	name: string;
 	description: string;
@@ -54,6 +94,12 @@ export interface BotEntry {
 	bot?: BotMeta;
 	/** set when BOT.md exists but could not be read */
 	error?: string;
+	/** visibility scope this entry was loaded with (default "global") */
+	scope?: BotScope;
+	/** bots root this entry was loaded from (`~/.pi/bots` or `<repo>/.pi-bot`) */
+	root?: string;
+	/** repo root, for scope "project" */
+	repo?: string;
 }
 
 /* ─── frontmatter ───────────────────────────────────────────────────────────── */
@@ -137,21 +183,28 @@ export function readBotFile(name: string, file: string, root: string = BOTS_ROOT
 }
 
 /** Load one bot declaration. `error` is set when BOT.md exists but is unreadable. */
-export function loadBot(name: string, root: string = BOTS_ROOT): BotEntry | undefined {
+export function loadBot(
+	name: string,
+	root: string = BOTS_ROOT,
+	scope: BotScope = "global",
+	repo?: string,
+): BotEntry | undefined {
 	if (!NAME_RE.test(name)) return undefined;
 	const dir = botDirFor(name, root);
 	const file = join(dir, "BOT.md");
 	if (!existsSync(file)) return undefined;
+	const where = { scope, root, ...(repo === undefined ? {} : { repo }) };
 	let raw: string;
 	try {
 		raw = readFileSync(file, "utf8");
 	} catch (err) {
-		return { name, dir, error: `BOT.md unreadable: ${(err as Error).message}` };
+		return { name, dir, ...where, error: `BOT.md unreadable: ${(err as Error).message}` };
 	}
 	const fm = parseFrontmatter(raw);
 	return {
 		name, // canonical identity = directory name
 		dir,
+		...where,
 		bot: {
 			name,
 			description: asScalar(fm.data.description),
@@ -169,7 +222,7 @@ export function findBot(name: string, root: string = BOTS_ROOT): BotEntry | unde
 }
 
 /** All bot declarations under `root`, sorted by name. Invalid dir names are skipped. */
-export function listBots(root: string = BOTS_ROOT): BotEntry[] {
+export function listBots(root: string = BOTS_ROOT, scope: BotScope = "global", repo?: string): BotEntry[] {
 	let entries: Array<{ name: string; isDirectory: boolean }>;
 	try {
 		entries = readdirSync(root, { withFileTypes: true }).map((d) => ({ name: d.name, isDirectory: d.isDirectory() }));
@@ -179,8 +232,128 @@ export function listBots(root: string = BOTS_ROOT): BotEntry[] {
 	return entries
 		.filter((d) => d.isDirectory && NAME_RE.test(d.name))
 		.sort((a, b) => a.name.localeCompare(b.name))
-		.map((d) => loadBot(d.name, root))
+		.map((d) => loadBot(d.name, root, scope, repo))
 		.filter((e): e is BotEntry => e !== undefined);
+}
+
+/* ─── project-scoped bots (<repo>/.pi-bot/<name>) ───────────────────────────── */
+
+/** `<repo>/.pi-bot` — the root of a repo's project-scoped bots. */
+export function projectBotsRoot(repo: string): string {
+	return join(resolve(repo), PROJECT_BOTS_DIR);
+}
+
+/**
+ * The repository root containing `cwd`, or undefined when `cwd` is outside any
+ * repo. Two rules, first match wins:
+ *
+ *   1. a path inside `<repo>/.pi-bot[/...]` belongs to `<repo>` — the directory
+ *      holding that `.pi-bot` segment (a bot's own dir names its repo even when
+ *      the checkout carries no `.git`, e.g. an exported tree);
+ *   2. otherwise the innermost ancestor holding a `.git` entry — a directory for a
+ *      normal clone, a FILE for a worktree or submodule (both exist on disk).
+ *
+ * A path with no `.git` above it and no `.pi-bot` segment is in no repo: its
+ * project bots, if any existed, would be invisible.
+ */
+export function repoRootFor(cwd: string | null | undefined): string | undefined {
+	if (typeof cwd !== "string" || cwd.trim() === "") return undefined;
+	const abs = resolve(cwd);
+	const parts = abs.split(sep);
+	const marker = parts.lastIndexOf(PROJECT_BOTS_DIR);
+	if (marker > 0) {
+		const repo = parts.slice(0, marker).join(sep);
+		return repo === "" ? sep : repo;
+	}
+	let dir = abs;
+	for (;;) {
+		if (existsSync(join(dir, ".git"))) return dir;
+		const parent = dirname(dir);
+		if (parent === dir) return undefined;
+		dir = parent;
+	}
+}
+
+/** The project bots root of the repo holding `cwd`: `{ repo, root }`, or undefined. */
+export function projectBotsForCwd(cwd: string | null | undefined): { repo: string; root: string } | undefined {
+	const repo = repoRootFor(cwd);
+	return repo === undefined ? undefined : { repo, root: projectBotsRoot(repo) };
+}
+
+/**
+ * The bots roots visible from `cwd`, in precedence order: the project bots root
+ * of the repo holding `cwd` FIRST (a project bot shadows a same-named global one),
+ * then the global root. Outside a repo only the global root is visible.
+ */
+export function botRootsForCwd(cwd: string | null | undefined, globalRoot: string = defaultBotsRoot()): BotRoot[] {
+	const project = projectBotsForCwd(cwd);
+	const roots: BotRoot[] = [];
+	if (project) roots.push({ root: project.root, scope: "project", repo: project.repo });
+	roots.push({ root: globalRoot, scope: "global" });
+	return roots;
+}
+
+/**
+ * Every bot visible from `cwd`: the repo's project bots (scope "project",
+ * annotated with their repo) first, then the global ones. A bot of another
+ * repo, and any project bot when `cwd` is outside a repo, is not in this list.
+ */
+export function listVisibleBots(cwd: string | null | undefined, globalRoot: string = defaultBotsRoot()): BotEntry[] {
+	return botRootsForCwd(cwd, globalRoot).flatMap((r) => listBots(r.root, r.scope, r.repo));
+}
+
+/** The bot `name` visible from `cwd`: the project bot first, then the global one. */
+export function findVisibleBot(
+	name: string,
+	cwd: string | null | undefined,
+	globalRoot: string = defaultBotsRoot(),
+): BotEntry | undefined {
+	for (const r of botRootsForCwd(cwd, globalRoot)) {
+		const entry = loadBot(name, r.root, r.scope, r.repo);
+		if (entry) return entry;
+	}
+	return undefined;
+}
+
+/**
+ * Where the bot named by a session's cwd lives: `<repo>/.pi-bot/<name>` for a cwd
+ * inside a project bot's own directory, else `~/.pi/bots/<name>` for a cwd inside
+ * a global bot dir. Only a bot's OWN directory names a bot — a repo root, a
+ * subdirectory or `<repo>/.pi-bot` itself names none (those need `/pi-bot <name>`).
+ * The BOT.md is NOT checked here; the caller loads it and reports it missing.
+ */
+export function botLocationForCwd(
+	cwd: string | null | undefined,
+	globalRoot: string = defaultBotsRoot(),
+): BotLocation | undefined {
+	if (typeof cwd !== "string" || cwd.trim() === "") return undefined;
+	const project = projectBotsForCwd(cwd);
+	if (project) {
+		const name = botForCwd(cwd, project.root);
+		if (name) return { name, dir: botDirFor(name, project.root), root: project.root, scope: "project", repo: project.repo };
+	}
+	const name = botForCwd(cwd, globalRoot);
+	if (name) return { name, dir: botDirFor(name, globalRoot), root: globalRoot, scope: "global" };
+	return undefined;
+}
+
+/** A repo directory's base name reduced to what a bot dir / tmux window name may hold. */
+export function repoSlug(repo: string): string {
+	const slug = basename(resolve(repo))
+		.replace(/[^a-zA-Z0-9_-]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+	return /^[a-zA-Z0-9]/.test(slug) ? slug : "repo";
+}
+
+/**
+ * The tmux window name (and pi session name suffix, `pi-bot:<label>`) of a bot:
+ * the bare `<name>` for a global bot, `<repo>-<name>` for a project bot. A project
+ * bot lives in one repo's `.pi-bot`, so two same-named bots (another repo's, or the
+ * global one) must not fight over one window. `NAME_RE`-safe, no `:` or `.` (both
+ * are tmux target syntax).
+ */
+export function tmuxLabel(name: string, repo?: string): string {
+	return repo === undefined ? name : `${repoSlug(repo)}-${name}`;
 }
 
 /** Case-insensitive keyword match against name + description + scope. */
@@ -210,6 +383,18 @@ export function botForCwd(cwd: string, root: string = BOTS_ROOT): string | undef
 	return NAME_RE.test(first) ? first : undefined;
 }
 
+/** `<root>/<name>` as a DIRECT child of `root` → `<name>`; nested / root / elsewhere → undefined. */
+function botDirChild(cwd: string | null | undefined, root: string): string | undefined {
+	// `resolve` reads an empty path as this process's own directory: no path, no bot.
+	if (typeof cwd !== "string" || cwd.trim() === "") return undefined;
+	const base = resolve(root);
+	const abs = resolve(cwd);
+	if (abs === base || !abs.startsWith(base + "/")) return undefined;
+	const name = abs.slice(base.length + 1);
+	if (name.includes("/")) return undefined; // nested inside the bot dir: not the bot's own directory
+	return name;
+}
+
 /**
  * The telecom callsign a session started in a bot's own directory takes: a `pi`
  * started by hand in `<root>/<name>` is that bot, the same one the tmux launcher
@@ -217,20 +402,23 @@ export function botForCwd(cwd: string, root: string = BOTS_ROOT): string | undef
  * `pi` there does not).
  *
  * Only the bot's OWN directory counts — `<root>/<name>`, a DIRECT child of the
- * bots root — and only when the directory name is a callsign exactly as
- * pi-telecom spells one (`CALLSIGN_PATTERN`, lowercase, at most 32 chars): a
- * directory nested deeper, the root itself, `/tmp`, and a name like `Admin` or
- * `a b` name no bot. Pure (no filesystem access), so a test can hand it any root.
+ * bots root (or of a repo's `<repo>/.pi-bot`) — and only when the directory name
+ * is a callsign exactly as pi-telecom spells one (`CALLSIGN_PATTERN`, lowercase,
+ * at most 32 chars): a directory nested deeper, the root itself, a repo root,
+ * `/tmp`, and a name like `Admin` or `a b` name no bot. A repo root is NOT a bot
+ * dir: only an explicit `/pi-bot <name>` adopt names a callsign there.
  */
 export function callsignForBotDir(cwd: string, root: string = BOTS_ROOT): string | undefined {
-	// `resolve` reads an empty path as this process's own directory: no path, no bot.
-	if (cwd.trim() === "") return undefined;
-	const base = resolve(root);
-	const abs = resolve(cwd);
-	if (abs === base || !abs.startsWith(base + "/")) return undefined;
-	const name = abs.slice(base.length + 1);
-	if (name.includes("/")) return undefined; // nested inside the bot dir: not the bot's own directory
-	return telecomCallsign(name) === name ? name : undefined;
+	// A project bot's own dir `<repo>/.pi-bot/<name>` names its bot the same way the
+	// global `~/.pi/bots/<name>` does; the project root is tried first, like every
+	// other lookup (a project bot shadows a same-named global one).
+	const project = projectBotsForCwd(cwd);
+	if (project) {
+		const projectName = botDirChild(cwd, project.root);
+		if (projectName) return telecomCallsign(projectName) === projectName ? projectName : undefined;
+	}
+	const name = botDirChild(cwd, root);
+	return name !== undefined && telecomCallsign(name) === name ? name : undefined;
 }
 
 /** What pi-bot may do about the telecom callsign of the session it just adopted. */
@@ -400,11 +588,26 @@ export function botNameFromCwd(cwd: string | null | undefined, root: string): st
 export function botNameFromSessionName(
 	sessionName: string | null | undefined,
 	root: string,
+	repo?: string,
 ): string | undefined {
 	if (typeof sessionName !== "string") return undefined;
 	const value = sessionName.trim();
 	if (!value.startsWith(BOT_SESSION_PREFIX)) return undefined;
-	return matchBotDir(root, value.slice(BOT_SESSION_PREFIX.length));
+	const rest = value.slice(BOT_SESSION_PREFIX.length);
+	const direct = matchBotDir(root, rest);
+	if (direct) return direct;
+	if (repo === undefined) return undefined;
+	// a project bot's session name is `pi-bot:<repo>-<name>` (see tmuxLabel)
+	let names: string[];
+	try {
+		names = readdirSync(root).filter((name) => isBotDir(root, name)).sort();
+	} catch {
+		return undefined;
+	}
+	for (const name of names) {
+		if (tmuxLabel(name, repo) === rest) return name;
+	}
+	return undefined;
 }
 
 /**
@@ -429,13 +632,42 @@ export function botNameFromSessionName(
  *
  * No signal -> undefined: a plain `pi` in a repo belongs to no bot and its
  * status segment is dropped from the line entirely.
+ *
+ * Both bots roots visible from the session's cwd take part: the repo's project
+ * bots (`<repo>/.pi-bot`) FIRST, then the global `~/.pi/bots` — the same order
+ * every other lookup uses, so a project bot shadows a same-named global one.
  */
+export function resolveBotIdentity(probe: BotIdentityProbe = {}): BotIdentity | undefined {
+	const globalRoot = probe.root ?? defaultBotsRoot();
+	const roots = botRootsForCwd(probe.cwd, globalRoot);
+	const env = probe.env ?? process.env;
+	const here = (r: BotRoot, name: string): BotIdentity => ({
+		name,
+		dir: botDirFor(name, r.root),
+		root: r.root,
+		scope: r.scope,
+		...(r.repo === undefined ? {} : { repo: r.repo }),
+	});
+	for (const r of roots) {
+		const name = botNameFromEnv(env, r.root);
+		if (name) return here(r, name);
+	}
+	for (const r of roots) {
+		const name = botNameFromClaim(probe.sessionId, r.root);
+		if (name) return here(r, name);
+	}
+	for (const r of roots) {
+		const name = botNameFromCwd(probe.cwd, r.root);
+		if (name) return here(r, name);
+	}
+	for (const r of roots) {
+		const name = botNameFromSessionName(probe.sessionName, r.root, r.repo);
+		if (name) return here(r, name);
+	}
+	return undefined;
+}
+
+/** The bot this session belongs to, or undefined for a non-bot session. */
 export function resolveBotName(probe: BotIdentityProbe = {}): string | undefined {
-	const root = probe.root ?? defaultBotsRoot();
-	return (
-		botNameFromEnv(probe.env ?? process.env, root) ??
-		botNameFromClaim(probe.sessionId, root) ??
-		botNameFromCwd(probe.cwd, root) ??
-		botNameFromSessionName(probe.sessionName, root)
-	);
+	return resolveBotIdentity(probe)?.name;
 }
