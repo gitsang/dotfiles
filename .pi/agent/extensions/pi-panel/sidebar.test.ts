@@ -22,6 +22,7 @@ import type {
 	TmuxLocation,
 	WorktreeInfo,
 } from "../pi-status/store.ts";
+import { WEB_CARD_VERSION, type WebCard } from "../pi-status/web-card.ts";
 
 // The shipped pi-status render config animates `piState.gen` with braille frames;
 // these tests assert the static `●` fallback, so point both pi-status config
@@ -143,6 +144,36 @@ function makeContext(overrides: Partial<ContextUsage> = {}): ContextUsage {
 
 function makeCard(lines: string[], width = 56): CardSnapshot {
 	return { width, lines };
+}
+
+/** Structured card model whose first line carries a `lead` item (the generic lead slot). */
+function leadWebCard(leadText = "pi-bot:admin"): WebCard {
+	return {
+		version: WEB_CARD_VERSION,
+		lines: [
+			{
+				left: [
+					{ key: "piState", source: "state", text: "●", color: "86;95;137", group: 0, priority: 115 },
+					{
+						key: "extLead",
+						source: "ext-status",
+						extKey: "ext-lead",
+						lead: true,
+						text: leadText,
+						color: "224;175;104",
+						group: 0,
+						priority: 50,
+					},
+					{ key: "title", source: "session.name", text: "admin", color: "224;175;104", group: 0, priority: 30 },
+				],
+			},
+		],
+	};
+}
+
+/** A card snapshot: `tag` as the single terminal line, `web` as its structured model. */
+function cardWithWeb(tag: string, web: WebCard, width = 56): CardSnapshot {
+	return { width, lines: [tag], web };
 }
 
 function single(record: ProcessStatusRecord, options: SidebarRenderOptions = {}): string[] {
@@ -3016,4 +3047,292 @@ test("logical frames carry a focused header variant only when color is true", ()
 	const plain = renderSidebarLogicalFrame([record], { now: NOW, width });
 	assert.equal(Object.prototype.hasOwnProperty.call(plain.rows[0], "focused"), false);
 	assert.equal(plain.rows[0].text, "Pi agents · 1");
+});
+
+// ---------------------------------------------------------------------------
+// 19. lead (bot-flagged) cards: own top group + rule
+// ---------------------------------------------------------------------------
+
+test("cards without a lead item keep the plain layout: no group label and no rule", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "a", lastDoneAt: NOW - 1000, card: makeCard(["a-body"]) }),
+		makeRecord({ pid: 2, sessionId: "b", lastDoneAt: NOW - 2000, card: makeCard(["b-body"]) }),
+	];
+	const lines = renderSidebarLines(records, { now: NOW }).lines;
+	assert.deepEqual(lines, [
+		"Pi agents · 2",
+		"",
+		frame("top"),
+		cardContent("a-body"),
+		frame("bottom"),
+		frame("top"),
+		cardContent("b-body"),
+		frame("bottom"),
+	]);
+	assert.ok(!lines.some((line) => stripAnsi(line) === "Bots"));
+	assert.ok(!lines.some((line) => /^─+$/.test(stripAnsi(line))));
+});
+
+test("a lead card is lifted above the ordinary sessions with a `Bots` label and a rule", () => {
+	const lead = makeRecord({
+		pid: 1,
+		sessionId: "bot",
+		lastDoneAt: NOW - 3000,
+		card: cardWithWeb("bot-body", leadWebCard()),
+	});
+	const plain = makeRecord({ pid: 2, sessionId: "plain", lastDoneAt: NOW - 1000, card: makeCard(["plain-body"]) });
+	const result = renderSidebarLines([lead, plain], { now: NOW });
+	assert.deepEqual(result.lines, [
+		"Pi agents · 2",
+		"",
+		"Bots",
+		frame("top"),
+		cardContent("bot-body"),
+		frame("bottom"),
+		"─".repeat(80),
+		frame("top"),
+		cardContent("plain-body"),
+		frame("bottom"),
+	]);
+	// the label row and the rule are plain rows: neither is a click target
+	assert.deepEqual(result.hits, [
+		hit(3, "jump", "bot"),
+		hit(4, "jump", "bot"),
+		hit(5, "jump", "bot"),
+		hit(7, "jump", "plain"),
+		hit(8, "jump", "plain"),
+		hit(9, "jump", "plain"),
+	]);
+});
+
+test("each group keeps its own recency order; the lead group always comes first", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "o-new", lastDoneAt: NOW - 1000, card: makeCard(["o-new-body"]) }),
+		makeRecord({
+			pid: 2,
+			sessionId: "b-old",
+			lastDoneAt: NOW - 9000,
+			card: cardWithWeb("b-old-body", leadWebCard("pi-bot:b")),
+		}),
+		makeRecord({ pid: 3, sessionId: "o-old", lastDoneAt: NOW - 4000, card: makeCard(["o-old-body"]) }),
+		makeRecord({
+			pid: 4,
+			sessionId: "b-new",
+			lastDoneAt: NOW - 2000,
+			card: cardWithWeb("b-new-body", leadWebCard("pi-bot:a")),
+		}),
+	];
+	const result = renderSidebarLines(records, { now: NOW });
+	const order = result.hits
+		.map((entry) => entry.agentId)
+		.filter((id, index, all) => index === 0 || all[index - 1] !== id);
+	assert.deepEqual(order, ["b-new", "b-old", "o-new", "o-old"]);
+	assert.deepEqual(
+		cardContents(result.lines).map((card) => card[1]),
+		["b-new-body", "b-old-body", "o-new-body", "o-old-body"],
+	);
+});
+
+test("a lead card older than every ordinary session still renders on top", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "newest", lastDoneAt: NOW - 1000, card: makeCard(["newest-body"]) }),
+		makeRecord({
+			pid: 2,
+			sessionId: "bot",
+			lastDoneAt: NOW - 99_000,
+			card: cardWithWeb("bot-body", leadWebCard()),
+		}),
+	];
+	const lines = renderSidebarLines(records, { now: NOW }).lines;
+	assert.deepEqual(lines.slice(2, 7), [
+		"Bots",
+		frame("top"),
+		cardContent("bot-body"),
+		frame("bottom"),
+		"─".repeat(80),
+	]);
+});
+
+test("an all-lead list draws the label and no rule; there is nothing to separate", () => {
+	const records = [
+		makeRecord({
+			pid: 1,
+			sessionId: "b1",
+			lastDoneAt: NOW - 1000,
+			card: cardWithWeb("b1-body", leadWebCard("pi-bot:a")),
+		}),
+		makeRecord({
+			pid: 2,
+			sessionId: "b2",
+			lastDoneAt: NOW - 2000,
+			card: cardWithWeb("b2-body", leadWebCard("pi-bot:b")),
+		}),
+	];
+	const lines = renderSidebarLines(records, { now: NOW }).lines;
+	assert.equal(lines[2], "Bots");
+	assert.ok(!lines.some((line) => /^─+$/.test(stripAnsi(line))));
+	assert.deepEqual(lines.slice(3), [
+		frame("top"),
+		cardContent("b1-body"),
+		frame("bottom"),
+		frame("top"),
+		cardContent("b2-body"),
+		frame("bottom"),
+	]);
+});
+
+test("the lead rule is one full-width row that fits the 34-column sidebar", () => {
+	const records = [
+		makeRecord({
+			pid: 1,
+			sessionId: "bot",
+			lastDoneAt: NOW - 2000,
+			card: cardWithWeb("bot-body", leadWebCard()),
+		}),
+		makeRecord({ pid: 2, sessionId: "plain", lastDoneAt: NOW - 1000, card: makeCard(["plain-body"]) }),
+	];
+	const wide = renderSidebarLines(records, { now: NOW, width: 34 }).lines;
+	assert.equal(wide[2], "Bots");
+	assert.equal(wide[6], "─".repeat(34));
+	assert.equal(wide.filter((line) => /^─+$/.test(stripAnsi(line))).length, 1);
+	for (const line of wide) assert.ok(cellWidth(line) <= 34, `${JSON.stringify(line)} is too wide`);
+
+	// the narrowest allowed width keeps the rule a single row of that width
+	const narrow = renderSidebarLines(records, { now: NOW, width: 12 }).lines;
+	assert.equal(narrow[2], "Bots");
+	assert.equal(narrow[6], "─".repeat(12));
+	for (const line of narrow) assert.ok(cellWidth(line) <= 12, `${JSON.stringify(line)} is too wide`);
+});
+
+test("color mode draws the lead label and rule in the comment gray", () => {
+	const records = [
+		makeRecord({
+			pid: 1,
+			sessionId: "bot",
+			lastDoneAt: NOW - 2000,
+			card: cardWithWeb("bot-body", leadWebCard()),
+		}),
+		makeRecord({ pid: 2, sessionId: "plain", lastDoneAt: NOW - 1000, card: makeCard(["plain-body"]) }),
+	];
+	const lines = renderSidebarLines(records, { now: NOW, width: 34, color: true }).lines;
+	assert.equal(lines[2], `${COMMENT}Bots${RESET}`);
+	assert.equal(lines[6], `${COMMENT}${"─".repeat(34)}${RESET}`);
+	assert.equal(cellWidth(lines[2]), 4);
+	assert.equal(cellWidth(lines[6]), 34);
+});
+
+test("only a `lead` item with text marks a card: unmarked ext-status items and empty ones do not", () => {
+	const unmarked: WebCard = {
+		version: WEB_CARD_VERSION,
+		lines: [
+			{
+				left: [
+					{
+						key: "stier",
+						source: "ext-status",
+						extKey: "service-tier",
+						text: "priority",
+						color: "224;175;104",
+						group: 0,
+						priority: 105,
+					},
+					{
+						key: "orch",
+						source: "ext-status",
+						extKey: "orchestrate",
+						text: "swarm",
+						color: "122;162;247",
+						group: 0,
+						priority: 90,
+					},
+				],
+			},
+		],
+	};
+	const emptyLead: WebCard = {
+		version: WEB_CARD_VERSION,
+		lines: [
+			{
+				left: [
+					{
+						key: "extLead",
+						source: "ext-status",
+						extKey: "ext-lead",
+						lead: true,
+						text: "",
+						color: "224;175;104",
+						group: 0,
+						priority: 50,
+					},
+				],
+			},
+		],
+	};
+	// the lead flag is the render config's decision: it counts on any line
+	const laterLine: WebCard = {
+		version: WEB_CARD_VERSION,
+		lines: [
+			{
+				left: [
+					{ key: "title", source: "session.name", text: "admin", color: "224;175;104", group: 0, priority: 30 },
+				],
+			},
+			{
+				right: [
+					{
+						key: "extLead",
+						source: "ext-status",
+						extKey: "ext-lead",
+						lead: true,
+						text: "pi-bot:admin",
+						color: "224;175;104",
+						group: 0,
+						priority: 50,
+					},
+				],
+			},
+		],
+	};
+	const records = [
+		makeRecord({ pid: 1, sessionId: "unmarked", lastDoneAt: NOW - 1000, card: cardWithWeb("unmarked", unmarked) }),
+		makeRecord({ pid: 2, sessionId: "empty-lead", lastDoneAt: NOW - 2000, card: cardWithWeb("empty", emptyLead) }),
+		makeRecord({ pid: 3, sessionId: "later-line", lastDoneAt: NOW - 3000, card: cardWithWeb("later", laterLine) }),
+	];
+	const result = renderSidebarLines(records, { now: NOW });
+	assert.equal(result.lines[2], "Bots");
+	const order = result.hits
+		.map((entry) => entry.agentId)
+		.filter((id, index, all) => index === 0 || all[index - 1] !== id);
+	// only the card whose lead item sits on a later line is lifted out
+	assert.deepEqual(order, ["later-line", "unmarked", "empty-lead"]);
+	assert.equal(result.lines.filter((line) => /^─+$/.test(stripAnsi(line))).length, 1);
+});
+
+test("logical frames: lead cards first, label and rule rows carry no agentId, hits shift down", () => {
+	const records = [
+		makeRecord({ pid: 1, sessionId: "plain", lastDoneAt: NOW - 1000, card: makeCard(["plain-body"]) }),
+		makeRecord({
+			pid: 2,
+			sessionId: "bot",
+			lastDoneAt: NOW - 2000,
+			card: cardWithWeb("bot-body", leadWebCard()),
+		}),
+	];
+	const frame = renderSidebarLogicalFrame(records, { now: NOW, width: 44 });
+	assert.deepEqual(frame.agents.map((ref) => ref.agentId), ["bot", "plain"]);
+	assert.equal(frame.rows[2].text, "Bots");
+	assert.equal(frame.rows[2].agentId, undefined);
+	assert.equal(frame.rows[6].text, "─".repeat(44));
+	assert.equal(frame.rows[6].agentId, undefined);
+	assert.deepEqual(
+		frame.hits.map((entry) => [entry.row, entry.kind, entry.agentId]),
+		[
+			[3, "jump", "bot"],
+			[4, "jump", "bot"],
+			[5, "jump", "bot"],
+			[7, "jump", "plain"],
+			[8, "jump", "plain"],
+			[9, "jump", "plain"],
+		],
+	);
 });

@@ -1,65 +1,174 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
+// ../lead.ts
+/**
+* Copy of the top group holding the entries whose card carries a `lead` mark,
+* shared by both sidebars so the tmux pane and the web panel read alike. The
+* group is derived from the generic flag only — never from a bot name.
+*/
+const LEAD_GROUP_LABEL = "Bots";
+/** True when `item` is marked `lead` and actually shows text. */
+function itemHasLeadMark(item) {
+	if (item === void 0 || item === null || typeof item !== "object") return false;
+	return item.lead === true && typeof item.text === "string" && item.text.length > 0;
+}
+/**
+* True when any line of the structured card carries a `lead` item. Every line
+* is scanned (not just the first): the flag is the render config's decision and
+* a user may place the lead module on any configured line.
+*/
+function cardHasLeadItem(card) {
+	const lines = card?.lines;
+	if (!Array.isArray(lines)) return false;
+	for (const line of lines) {
+		if (line === void 0 || line === null || typeof line !== "object") continue;
+		for (const side of [
+			line.left,
+			line.right,
+			line.full
+		]) {
+			if (!Array.isArray(side)) continue;
+			for (const item of side) if (itemHasLeadMark(item)) return true;
+		}
+	}
+	return false;
+}
 // tree.ts
 /**
-* Sidebar tree model for the pi-web facet: the flat agent list grouped into
-* projects (agent.cwd, falling back to its worktree root) plus the client-side
-* fold state of the project level.
+* Sidebar list model for the pi-web facet: the same shape the tmux sidebar
+* (`sidebar.ts` `buildRows`) renders — one flat list of agent cards in the
+* sidebar's own recency order, with the `lead`-flagged agents (the generic lead
+* slot: a bot/identity mark) lifted into a labelled group of their own at the
+* top and a full-width rule between the two parts.
 *
-* Only the project fold lives here: the subagent fold stays on the shared
+* Agents are NOT grouped by working directory: two sessions in the same `cwd`
+* stay wherever the recency order puts them, exactly like the terminal pane.
+* Only the lead group has a (foldable) header; the ordinary agents are a plain,
+* headerless flat list. The lead split is derived from the generic flag only
+* (`lead.ts`) — never from a bot name or a directory.
+*
+* Only the lead group fold lives here: the subagent fold stays on the shared
 * pi-panel `toggle` RPC (`collapsed` in the frame) so the browser and the tmux
-* sidebar agree on it. Project folds are browser-only (`pi-web.sidebarTree`),
-* keyed by project path, default expanded, and capped so the entry cannot grow
+* sidebar agree on it. The group fold is browser-only (`pi-web.sidebarTree`),
+* keyed by group key, default expanded, and capped so the entry cannot grow
 * without bound.
 *
 * Pure module (no DOM / React imports) so `node --test` can run it.
 */
 const SIDEBAR_TREE_STORAGE_KEY = "pi-web.sidebarTree";
-/** Key of the group holding agents without a cwd / worktree root. */
-const NO_PROJECT_KEY = "<no-project>";
-const EMPTY_TREE_STATE = { collapsedProjects: [] };
-/** Project path of an agent: its cwd, else its worktree root, else "". */
-function projectPath(agent) {
-	if (typeof agent.cwd === "string" && agent.cwd.length > 0) return agent.cwd;
-	const root = agent.worktree?.root;
-	if (typeof root === "string" && root.length > 0) return root;
-	return "";
-}
-/** Last path segment of a project path ("No project" when there is none). */
-function projectLabel(path) {
-	if (typeof path !== "string" || path.length === 0) return "No project";
-	const trimmed = path.replace(/[\\/]+$/, "");
-	if (trimmed.length === 0) return path;
-	const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-	return cut >= 0 ? trimmed.slice(cut + 1) || trimmed : trimmed;
+/**
+* Key of the top group holding the agents whose card model carries a `lead` item
+* (the generic lead slot: a session with a bot/identity mark).
+*/
+const LEAD_GROUP_KEY = "<lead>";
+/**
+* Key of the flat (headerless, unfolded) section holding every other agent. It
+* is a render key only: the flat list has no header and is never stored in the
+* fold state.
+*/
+const FLAT_LIST_KEY = "<agents>";
+const EMPTY_TREE_STATE = { collapsedGroups: [] };
+/** Same state ranking as the tmux sidebar's card ordering. */
+const STATE_PRIORITY = {
+	gen: 0,
+	done: 1,
+	idle: 2
+};
+function finiteOr0(value) {
+	return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 /**
-* Group agents into projects, keeping the incoming order both across groups
-* (first appearance wins) and inside them, so the frame's own recency/state
-* order is never disturbed.
+* Ordering timestamp of an agent — identical to `sidebar.ts`'s `cardSortTime`:
+* `lastDoneAt` stays fixed while an agent is generating (its `updatedAt` keeps
+* moving), so ordering is by the last completed turn and cards do not churn.
+* Legacy agents without `lastDoneAt`: a running agent's `updatedAt` moves on
+* every publish, so it is never used to order `gen` cards.
 */
-function groupAgentsByProject(agents) {
-	const groups = /* @__PURE__ */ new Map();
-	for (const agent of agents) {
-		const path = projectPath(agent);
-		const key = path.length > 0 ? path : NO_PROJECT_KEY;
-		let group = groups.get(key);
-		if (group === void 0) {
-			group = {
-				key,
-				path,
-				label: projectLabel(path),
-				agents: [],
-				running: 0,
-				subagents: 0
-			};
-			groups.set(key, group);
-		}
-		group.agents.push(agent);
-		if (agent.state === "gen") group.running += 1;
-		if (Array.isArray(agent.subagents)) group.subagents += agent.subagents.length;
-	}
-	return [...groups.values()];
+function agentSortTime(agent) {
+	if (typeof agent.lastDoneAt === "number" && Number.isFinite(agent.lastDoneAt)) return agent.lastDoneAt;
+	return agent.state === "gen" ? 0 : finiteOr0(agent.updatedAt);
+}
+/**
+* Sidebar order of two agents, most recent first — the same comparator as the
+* tmux sidebar's `compareCardsByUpdatedAt` (recency, then state priority, then
+* pid; never `updatedAt` as a tie-break, which would reintroduce running-order
+* churn). An unknown state ranks like `idle`.
+*/
+function compareAgentsByRecency(a, b) {
+	const byTime = agentSortTime(b) - agentSortTime(a);
+	if (byTime !== 0) return byTime;
+	const byState = (STATE_PRIORITY[a.state ?? ""] ?? 2) - (STATE_PRIORITY[b.state ?? ""] ?? 2);
+	if (byState !== 0) return byState;
+	return finiteOr0(a.pid) - finiteOr0(b.pid);
+}
+/** True when the agent's card model carries a `lead` item (a bot/identity mark). */
+function agentIsLead(agent) {
+	return cardHasLeadItem(agent?.card);
+}
+/** Split the agents into the lead-flagged ones and the ordinary ones, keeping order. */
+function splitLeadAgents(agents) {
+	const lead = [];
+	const rest = [];
+	for (const agent of agents) if (agentIsLead(agent)) lead.push(agent);
+	else rest.push(agent);
+	return {
+		lead,
+		rest
+	};
+}
+function emptyGroup(key, label) {
+	return {
+		key,
+		label,
+		agents: [],
+		running: 0,
+		subagents: 0
+	};
+}
+function addToGroup(group, agent) {
+	group.agents.push(agent);
+	if (agent.state === "gen") group.running += 1;
+	if (Array.isArray(agent.subagents)) group.subagents += agent.subagents.length;
+}
+function fillGroup(group, agents) {
+	for (const agent of agents) addToGroup(group, agent);
+	return group;
+}
+/** The top group holding every lead-flagged agent (`undefined` when there is none). */
+function leadAgentsGroup(agents) {
+	if (agents.length === 0) return void 0;
+	return fillGroup(emptyGroup(LEAD_GROUP_KEY, LEAD_GROUP_LABEL), agents);
+}
+/** The headerless flat list holding every ordinary agent (`undefined` when there is none). */
+function flatAgentsGroup(agents) {
+	if (agents.length === 0) return void 0;
+	return fillGroup(emptyGroup(FLAT_LIST_KEY, ""), agents);
+}
+/**
+* The whole sidebar as sections, in render order: the agents are sorted by
+* `compareAgentsByRecency` (so the web list matches the tmux sidebar even if a
+* frame arrives out of order), the lead-flagged ones become the top section
+* (`LEAD_GROUP_KEY` / `LEAD_GROUP_LABEL`) and every other agent is the flat,
+* headerless section below it (`FLAT_LIST_KEY`) — no directory grouping.
+*
+* `dividerBefore` is set on the flat list only when both sections exist (a rule
+* separates them); with no lead agent, or no ordinary agent, nothing is flagged
+* so no divider is drawn.
+*/
+function sidebarSections(agents) {
+	const { lead, rest } = splitLeadAgents(agents.slice().sort(compareAgentsByRecency));
+	const sections = [];
+	const leadGroup = leadAgentsGroup(lead);
+	if (leadGroup !== void 0) sections.push({
+		...leadGroup,
+		dividerBefore: false
+	});
+	const flat = flatAgentsGroup(rest);
+	if (flat !== void 0) sections.push({
+		...flat,
+		dividerBefore: leadGroup !== void 0
+	});
+	return sections;
 }
 function cleanCollapsed(value) {
 	if (!Array.isArray(value)) return [];
@@ -72,7 +181,11 @@ function cleanCollapsed(value) {
 	}
 	return kept.slice(Math.max(0, kept.length - 200));
 }
-/** Parse a stored `pi-web.sidebarTree` value; anything unusable reads as empty. */
+/**
+* Parse a stored `pi-web.sidebarTree` value; anything unusable reads as empty.
+* Values written by the old directory-grouped tree (`collapsedProjects`) are
+* ignored: there are no directory groups to fold anymore.
+*/
 function parseTreeState(raw) {
 	if (typeof raw !== "string" || raw.trim() === "") return EMPTY_TREE_STATE;
 	let parsed;
@@ -82,18 +195,18 @@ function parseTreeState(raw) {
 		return EMPTY_TREE_STATE;
 	}
 	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY_TREE_STATE;
-	const collapsed = cleanCollapsed(parsed.collapsedProjects);
-	return collapsed.length > 0 ? { collapsedProjects: collapsed } : EMPTY_TREE_STATE;
+	const collapsed = cleanCollapsed(parsed.collapsedGroups);
+	return collapsed.length > 0 ? { collapsedGroups: collapsed } : EMPTY_TREE_STATE;
 }
-function isProjectCollapsed(state, key) {
-	return state.collapsedProjects.includes(key);
+function isGroupCollapsed(state, key) {
+	return state.collapsedGroups.includes(key);
 }
-/** Flip one project's fold; the flipped key moves to the end (most recent). */
-function toggleProjectCollapsed(state, key) {
+/** Flip one section's fold; the flipped key moves to the end (most recent). */
+function toggleGroupCollapsed(state, key) {
 	if (typeof key !== "string" || key.length === 0) return state;
-	const open = state.collapsedProjects.includes(key);
-	const rest = state.collapsedProjects.filter((entry) => entry !== key);
-	return { collapsedProjects: open ? rest : [...rest, key] };
+	const open = state.collapsedGroups.includes(key);
+	const rest = state.collapsedGroups.filter((entry) => entry !== key);
+	return { collapsedGroups: open ? rest : [...rest, key] };
 }
 /** Read the stored tree state (empty when storage is missing / disabled). */
 function readTreeState(storage) {
@@ -107,10 +220,10 @@ function readTreeState(storage) {
 /** Persist the tree state; "nothing collapsed" removes the key again. */
 function writeTreeState(state, storage) {
 	if (!storage) return;
-	const collapsed = cleanCollapsed(state.collapsedProjects);
+	const collapsed = cleanCollapsed(state.collapsedGroups);
 	try {
 		if (collapsed.length === 0) storage.removeItem(SIDEBAR_TREE_STORAGE_KEY);
-		else storage.setItem(SIDEBAR_TREE_STORAGE_KEY, JSON.stringify({ collapsedProjects: collapsed }));
+		else storage.setItem(SIDEBAR_TREE_STORAGE_KEY, JSON.stringify({ collapsedGroups: collapsed }));
 	} catch {}
 }
 /** 1-based nesting level of a subagent row (pi-status publishes 1 = direct child). */
@@ -247,14 +360,20 @@ const CSS = `
   flex-direction: column;
   gap: 2px;
 }
-/* project -> session/agent -> subagent tree: one collapsible group per cwd */
-.pi-panel-project {
+/* one list section: the collapsible lead group, or the flat list of the rest */
+.pi-panel-group {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
 }
-.pi-panel-project-toggle {
+/* rule between the lead (bot-flagged) group and the flat agent list below */
+.pi-panel-divider {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--border, #222b36);
+  margin: 3px 2px;
+}
+.pi-panel-group-toggle {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -272,31 +391,31 @@ const CSS = `
   text-align: left;
   cursor: pointer;
 }
-.pi-panel-project-toggle:hover,
-.pi-panel-project-toggle:focus-visible {
+.pi-panel-group-toggle:hover,
+.pi-panel-group-toggle:focus-visible {
   color: var(--text, #e7ecf2);
   background: var(--bg-hover, #1c2430);
 }
-.pi-panel-project-name {
+.pi-panel-group-name {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pi-panel-project-count {
+.pi-panel-group-count {
   flex: 0 0 auto;
   color: var(--text-faint, #6c7887);
   font-size: 10px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.pi-panel-project-agents {
+.pi-panel-group-agents {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  /* indent + guide rail: the agents of one project read as its children */
+  /* indent + guide rail: the lead group's cards read as its children */
   margin-left: 4px;
   padding-left: 6px;
   border-left: 1px solid var(--border, #222b36);
@@ -1244,8 +1363,8 @@ function Sidebar({ plugin, host }) {
 			host.toast(`Toggle failed: ${describeError(error)}`, "error");
 		});
 	};
-	const handleProjectToggle = (key) => {
-		const next = toggleProjectCollapsed(tree, key);
+	const handleGroupToggle = (key) => {
+		const next = toggleGroupCollapsed(tree, key);
 		setTree(next);
 		writeTreeState(next, treeStorage());
 	};
@@ -1267,50 +1386,55 @@ function Sidebar({ plugin, host }) {
 		className: "pi-panel-empty",
 		children: "No active agents"
 	});
-	else body = groupAgentsByProject(frame.agents).map((group) => {
-		const groupCollapsed = isProjectCollapsed(tree, group.key);
-		return /* @__PURE__ */ jsxs("div", {
-			className: "pi-panel-project",
-			"data-project": group.key,
-			children: [/* @__PURE__ */ jsxs("button", {
+	else body = sidebarSections(frame.agents).map((section) => {
+		const foldable = section.label.length > 0;
+		const groupCollapsed = foldable && isGroupCollapsed(tree, section.key);
+		const cards = section.agents.map((agent) => {
+			const selected = selectedKeys.has(agent.agentId) || selectedKeys.has(String(agent.pid));
+			return /* @__PURE__ */ jsx(AgentCard, {
+				agent,
+				now,
+				collapsed: collapsedSet.has(agent.agentId),
+				selected,
+				onToggle: handleToggle,
+				onOpen: handleOpen
+			}, agent.agentId);
+		});
+		return /* @__PURE__ */ jsxs(Fragment, { children: [section.dividerBefore && /* @__PURE__ */ jsx("div", {
+			className: "pi-panel-divider",
+			role: "separator"
+		}), /* @__PURE__ */ jsxs("div", {
+			className: "pi-panel-group",
+			"data-group": section.key,
+			children: [foldable && /* @__PURE__ */ jsxs("button", {
 				type: "button",
-				className: "pi-panel-project-toggle",
+				className: "pi-panel-group-toggle",
 				"aria-expanded": !groupCollapsed,
-				title: group.path.length > 0 ? group.path : group.label,
-				onClick: () => handleProjectToggle(group.key),
+				title: section.label,
+				onClick: () => handleGroupToggle(section.key),
 				children: [
 					/* @__PURE__ */ jsx("span", {
 						className: `pi-panel-chevron ${groupCollapsed ? "" : "open"}`,
 						children: "▸"
 					}),
 					/* @__PURE__ */ jsx("span", {
-						className: "pi-panel-project-name",
-						children: group.label
+						className: "pi-panel-group-name",
+						children: section.label
 					}),
 					/* @__PURE__ */ jsx("span", {
-						className: "pi-panel-project-count",
-						children: group.agents.length
+						className: "pi-panel-group-count",
+						children: section.agents.length
 					}),
-					group.running > 0 && /* @__PURE__ */ jsxs("span", {
+					section.running > 0 && /* @__PURE__ */ jsxs("span", {
 						className: "pi-panel-sub-running",
-						children: [group.running, " running"]
+						children: [section.running, " running"]
 					})
 				]
-			}), !groupCollapsed && /* @__PURE__ */ jsx("div", {
-				className: "pi-panel-project-agents",
-				children: group.agents.map((agent) => {
-					const selected = selectedKeys.has(agent.agentId) || selectedKeys.has(String(agent.pid));
-					return /* @__PURE__ */ jsx(AgentCard, {
-						agent,
-						now,
-						collapsed: collapsedSet.has(agent.agentId),
-						selected,
-						onToggle: handleToggle,
-						onOpen: handleOpen
-					}, agent.agentId);
-				})
-			})]
-		}, group.key);
+			}), !groupCollapsed && (foldable ? /* @__PURE__ */ jsx("div", {
+				className: "pi-panel-group-agents",
+				children: cards
+			}) : cards)]
+		})] }, section.key);
 	});
 	return /* @__PURE__ */ jsxs("div", {
 		className: "pi-panel-section",

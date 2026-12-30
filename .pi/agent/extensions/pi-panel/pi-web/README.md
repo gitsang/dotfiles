@@ -5,6 +5,12 @@ pi-panel agent sidebar (agent cards + subagents) into the pi-web page's left
 sidebar, sharing the same pi-status store and collapsed-agent state as the tmux
 sidebar. No new daemon, socket, or runtime descriptor is introduced.
 
+The sibling sub-plugin [`kanban/`](./kanban/README.md) (`pi-panel.kanban`) is a
+separate plugin discovered from `pi-web/kanban/plugin.json`; its board is a
+pi-web **main view** (slot `main`, opened by the `Kanban` button in
+`sidebar.actions`), i.e. it replaces the session window instead of docking on
+the right.
+
 ## Manifest
 
 `plugin.json`
@@ -113,18 +119,36 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   or clip and lines never wrap/overflow; the cwd item alone stays flexible and
   ellipsizes from the left (`…yops/yauth-manager`), matching the terminal
   card's `truncate: "start"`;
-- **project → session/agent → subagent tree**: agents are grouped into
-  projects by `cwd` (falling back to `worktree.root`, else a single
-  `No project` group); `tree.ts` does the grouping (`groupAgentsByProject`,
-  which keeps the frame's own agent order both across and inside groups). Each
-  project is a collapsible header (chevron + basename label + agent count +
-  running count, full path in `title`), its cards indented behind a guide rail,
-  and each card keeps its own indented subagent list. Subagent rows indent one
+- **flat agent list + `Bots` lead group (the tmux sidebar's shape)**: the
+  sidebar renders ONE flat list of agent cards in the sidebar's own recency
+  order — most recently completed turn first (`lastDoneAt`, else `updatedAt`,
+  with a generating agent pinned to the bottom while its `updatedAt` moves),
+  ties broken by state priority (`gen` < `done` < `idle`) then pid — and never
+  groups agents by path: `cwd` / `worktree.root` do not affect the order or the
+  grouping at all, so two sessions in the same directory sit wherever the
+  recency order puts them, exactly like the tmux pane. Agents whose structured
+  card model carries a `lead` item (set by `render.modules.<name>.lead` in
+  pi-status — the generic lead slot pi-bot publishes the bot name to) are
+  lifted into a top group of their own labelled `Bots` (key `<lead>`), so every
+  bot-flagged session sits at the top; a divider
+  (`<div class="pi-panel-divider">`, the same border rule) separates that group
+  from the flat list below. Without a lead agent, or without any ordinary agent,
+  neither the group header nor the divider appears. `tree.ts` does the ordering
+  and the split (`sidebarSections` = `compareAgentsByRecency` sort + lead
+  split), so the web list order is the one the tmux sidebar's
+  `renderSidebarLogicalFrame` produces for the same records (asserted in
+  `tree.test.ts`). The lead group is a collapsible header (chevron + label +
+  agent count + running count) whose cards sit behind a guide rail; the flat
+  list has no header, no fold and no rail. Each card keeps its own indented
+  subagent list. Subagent rows indent one
   step further per `depth` (`subagentRowIndent`, 10px per level — depth 2 is a
-  nested subagent, like the tmux sidebar's `  ` prefix). Project folds default
-  to expanded and are browser-local: `localStorage` key `pi-web.sidebarTree` as
-  `{ "collapsedProjects": ["<project path>", …] }` (capped at 200 keys, an
-  entry with nothing collapsed is removed again, corrupt values read as empty).
+  nested subagent, like the tmux sidebar's `  ` prefix). The lead group fold
+  defaults to expanded and is browser-local: `localStorage` key
+  `pi-web.sidebarTree` as `{ "collapsedGroups": ["<group key>", …] }` (capped
+  at 200 keys, an entry with nothing collapsed is removed again, corrupt values
+  read as empty; values written by the old directory-grouped tree
+  (`collapsedProjects`) are ignored instead of migrated, since there are no
+  directory groups left to fold).
   The subagent fold is **not** duplicated there — it stays on the shared
   `toggle` RPC so the browser and the tmux sidebar keep agreeing;
 - native subagent list with status dots, type, description, tokens and live
@@ -157,15 +181,19 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web && node --test
 # or one file at a time: node --test server.test.ts / node --test tree.test.ts
 ```
 
-`tree.test.ts` covers the pure tree module (project grouping / labels / order,
-project fold toggling, `pi-web.sidebarTree` parse + storage round-trip,
-subagent depth indentation); `server.test.ts` covers the server facet.
+`tree.test.ts` covers the pure list module (recency ordering / state + pid
+tie-breaks, parity of the rendered agent order with the tmux sidebar's
+`renderSidebarLogicalFrame`, the flat list with no directory grouping, the
+lead (bot) group and its divider, lead-group fold toggling, `pi-web.sidebarTree`
+parse + storage round-trip, subagent depth indentation); `server.test.ts` covers
+the server facet.
 
 ## Files
 
 - `plugin.json` — manifest (`piWeb.api: ^1`, `server: server.ts`, `web: web.js`)
 - `server.ts` — server facet (pi-status store read + sidebar-ui state + SSE/RPC)
 - `web.tsx` — browser facet source (React component + slot registration)
-- `tree.ts` — pure sidebar-tree model: project grouping + project fold state + `pi-web.sidebarTree`
+- `tree.ts` — pure sidebar-list model: recency ordering (`compareAgentsByRecency`), lead (bot) split + `sidebarSections` (lead group + one flat list, no directory grouping), lead-group fold state + `pi-web.sidebarTree`
+- `../lead.ts` — the generic `lead` card-flag reader shared with the tmux sidebar (inlined into `web.js` by Rolldown)
 - `web.js` — built browser facet (ESM, shared React external)
 - `README.md` — this file

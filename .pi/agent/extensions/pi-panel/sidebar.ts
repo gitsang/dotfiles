@@ -1,6 +1,7 @@
 import type { State } from "../pi-status/aggregate.ts";
 import { piStateAnimationFrames, valueMapDisplay } from "../pi-status/pi-state-frames.ts";
 import type { ProcessStatusRecord, SubagentSnapshot } from "../pi-status/store.ts";
+import { LEAD_GROUP_LABEL, recordHasLeadCard } from "./lead.ts";
 // Type-only: sidebar-protocol imports SidebarLogicalRow/SidebarHit from here, so
 // this direction stays erasable at runtime (no import cycle).
 import type { SidebarAgentRef } from "./sidebar-protocol.ts";
@@ -451,6 +452,11 @@ function frameLine(width: number, kind: FrameKind, color: boolean, focused: bool
 	return colorize(color, focused ? COLOR_FRAME_FOCUS : COLOR_COMMENT, `${left}${"─".repeat(width - 2)}${right}`);
 }
 
+/** Full-width rule in the frame gray, separating two card sections. */
+function sectionRule(width: number, color: boolean): string {
+	return colorize(color, COLOR_COMMENT, "─".repeat(width));
+}
+
 function cardContentLine(content: string, width: number): string {
 	const contentWidth = width - CARD_CHROME;
 	return `│ ${fitToWidth(content, contentWidth, true)} │`;
@@ -692,9 +698,20 @@ function buildRows(
 	rows.push(headerRow);
 	rows.push({ text: "" });
 
-	// Cards are ordered by most recent update first (newest on top).
+	// Cards are ordered by most recent update first (newest on top). Cards whose
+	// card model carries a `lead` item (the session's leading-identity segment —
+	// e.g. a bot) are lifted into a group of their own above the ordinary
+	// sessions, keeping that same order inside each group; a full-width rule
+	// separates the two groups. Without a lead card no label row and no rule are
+	// drawn; without an ordinary card the rule is skipped (nothing to separate).
 	const ordered = kept.slice().sort(compareCardsByUpdatedAt);
+	const leadCards: ProcessStatusRecord[] = [];
+	const otherCards: ProcessStatusRecord[] = [];
 	for (const record of ordered) {
+		if (recordHasLeadCard(record)) leadCards.push(record);
+		else otherCards.push(record);
+	}
+	const emitCard = (record: ProcessStatusRecord): void => {
 		agents.push(agentRef(record));
 		const focused =
 			color &&
@@ -716,7 +733,13 @@ function buildRows(
 			if (focusCard !== undefined) built.focusedText = focusCard[index].text;
 			rows.push(built);
 		}
+	};
+	if (leadCards.length > 0) {
+		rows.push({ text: colorize(color, COLOR_COMMENT, LEAD_GROUP_LABEL) });
+		for (const record of leadCards) emitCard(record);
+		if (otherCards.length > 0) rows.push({ text: sectionRule(width, color) });
 	}
+	for (const record of otherCards) emitCard(record);
 	return { rows, agents };
 }
 

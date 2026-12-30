@@ -1,48 +1,77 @@
 /**
- * Sidebar tree model for the pi-web facet: the flat agent list grouped into
- * projects (agent.cwd, falling back to its worktree root) plus the client-side
- * fold state of the project level.
+ * Sidebar list model for the pi-web facet: the same shape the tmux sidebar
+ * (`sidebar.ts` `buildRows`) renders — one flat list of agent cards in the
+ * sidebar's own recency order, with the `lead`-flagged agents (the generic lead
+ * slot: a bot/identity mark) lifted into a labelled group of their own at the
+ * top and a full-width rule between the two parts.
  *
- * Only the project fold lives here: the subagent fold stays on the shared
+ * Agents are NOT grouped by working directory: two sessions in the same `cwd`
+ * stay wherever the recency order puts them, exactly like the terminal pane.
+ * Only the lead group has a (foldable) header; the ordinary agents are a plain,
+ * headerless flat list. The lead split is derived from the generic flag only
+ * (`lead.ts`) — never from a bot name or a directory.
+ *
+ * Only the lead group fold lives here: the subagent fold stays on the shared
  * pi-panel `toggle` RPC (`collapsed` in the frame) so the browser and the tmux
- * sidebar agree on it. Project folds are browser-only (`pi-web.sidebarTree`),
- * keyed by project path, default expanded, and capped so the entry cannot grow
+ * sidebar agree on it. The group fold is browser-only (`pi-web.sidebarTree`),
+ * keyed by group key, default expanded, and capped so the entry cannot grow
  * without bound.
  *
  * Pure module (no DOM / React imports) so `node --test` can run it.
  */
 
+import { LEAD_GROUP_LABEL, cardHasLeadItem, type LeadCardModelLike } from "../lead.ts";
+
 export const SIDEBAR_TREE_STORAGE_KEY = "pi-web.sidebarTree";
-/** Key of the group holding agents without a cwd / worktree root. */
-export const NO_PROJECT_KEY = "<no-project>";
-/** Max project fold keys remembered (oldest are dropped first). */
-export const MAX_COLLAPSED_PROJECTS = 200;
+/**
+ * Key of the top group holding the agents whose card model carries a `lead` item
+ * (the generic lead slot: a session with a bot/identity mark).
+ */
+export const LEAD_GROUP_KEY = "<lead>";
+/**
+ * Key of the flat (headerless, unfolded) section holding every other agent. It
+ * is a render key only: the flat list has no header and is never stored in the
+ * fold state.
+ */
+export const FLAT_LIST_KEY = "<agents>";
+/** Max group fold keys remembered (oldest are dropped first). */
+export const MAX_COLLAPSED_GROUPS = 200;
 
 export interface TreeAgentLike {
 	agentId: string;
+	pid?: number;
 	state?: string;
+	updatedAt?: number;
+	lastDoneAt?: number;
+	/** carried for the card body/tooltip only: the path never groups or orders the list */
 	cwd?: string;
 	worktree?: { root?: string };
 	subagents?: unknown[];
+	/** structured card model of the server facet (source of the `lead` mark) */
+	card?: LeadCardModelLike;
 }
 
-export interface ProjectGroup<T extends TreeAgentLike = TreeAgentLike> {
-	/** Stable group key: the project path, or `NO_PROJECT_KEY`. */
+/** One section of the sidebar: the lead group or the flat list of the rest. */
+export interface SidebarGroup<T extends TreeAgentLike = TreeAgentLike> {
+	/** Stable key: `LEAD_GROUP_KEY` or `FLAT_LIST_KEY`. */
 	key: string;
-	/** Full project path ("" for the unknown group). */
-	path: string;
-	/** Display name (last path segment, or "No project"). */
+	/** Header label (`Bots` for the lead group, "" for the headerless flat list). */
 	label: string;
 	agents: T[];
-	/** Agents in this project that are currently generating. */
+	/** Agents in this section that are currently generating. */
 	running: number;
-	/** Subagent rows across the project's agents. */
+	/** Subagent rows across the section's agents. */
 	subagents: number;
 }
 
+export interface SidebarSection<T extends TreeAgentLike = TreeAgentLike> extends SidebarGroup<T> {
+	/** draw a divider above this section (between the lead group and the flat list) */
+	dividerBefore: boolean;
+}
+
 export interface SidebarTreeState {
-	/** Project keys whose agent list is collapsed (absent = expanded). */
-	collapsedProjects: string[];
+	/** Group keys whose agent list is collapsed (absent = expanded). */
+	collapsedGroups: string[];
 }
 
 export interface TreeStorage {
@@ -51,51 +80,104 @@ export interface TreeStorage {
 	removeItem(key: string): void;
 }
 
-export const EMPTY_TREE_STATE: SidebarTreeState = { collapsedProjects: [] };
+export const EMPTY_TREE_STATE: SidebarTreeState = { collapsedGroups: [] };
 
-/** Project path of an agent: its cwd, else its worktree root, else "". */
-export function projectPath(agent: TreeAgentLike): string {
-	if (typeof agent.cwd === "string" && agent.cwd.length > 0) return agent.cwd;
-	const root = agent.worktree?.root;
-	if (typeof root === "string" && root.length > 0) return root;
-	return "";
-}
+/** Same state ranking as the tmux sidebar's card ordering. */
+const STATE_PRIORITY: Record<string, number> = { gen: 0, done: 1, idle: 2 };
 
-/** Group key of an agent's project. */
-export function projectKey(agent: TreeAgentLike): string {
-	const path = projectPath(agent);
-	return path.length > 0 ? path : NO_PROJECT_KEY;
-}
-
-/** Last path segment of a project path ("No project" when there is none). */
-export function projectLabel(path: string): string {
-	if (typeof path !== "string" || path.length === 0) return "No project";
-	const trimmed = path.replace(/[\\/]+$/, "");
-	if (trimmed.length === 0) return path;
-	const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-	return cut >= 0 ? trimmed.slice(cut + 1) || trimmed : trimmed;
+function finiteOr0(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
 /**
- * Group agents into projects, keeping the incoming order both across groups
- * (first appearance wins) and inside them, so the frame's own recency/state
- * order is never disturbed.
+ * Ordering timestamp of an agent — identical to `sidebar.ts`'s `cardSortTime`:
+ * `lastDoneAt` stays fixed while an agent is generating (its `updatedAt` keeps
+ * moving), so ordering is by the last completed turn and cards do not churn.
+ * Legacy agents without `lastDoneAt`: a running agent's `updatedAt` moves on
+ * every publish, so it is never used to order `gen` cards.
  */
-export function groupAgentsByProject<T extends TreeAgentLike>(agents: readonly T[]): ProjectGroup<T>[] {
-	const groups = new Map<string, ProjectGroup<T>>();
+export function agentSortTime(agent: TreeAgentLike): number {
+	if (typeof agent.lastDoneAt === "number" && Number.isFinite(agent.lastDoneAt)) return agent.lastDoneAt;
+	return agent.state === "gen" ? 0 : finiteOr0(agent.updatedAt);
+}
+
+/**
+ * Sidebar order of two agents, most recent first — the same comparator as the
+ * tmux sidebar's `compareCardsByUpdatedAt` (recency, then state priority, then
+ * pid; never `updatedAt` as a tie-break, which would reintroduce running-order
+ * churn). An unknown state ranks like `idle`.
+ */
+export function compareAgentsByRecency(a: TreeAgentLike, b: TreeAgentLike): number {
+	const byTime = agentSortTime(b) - agentSortTime(a);
+	if (byTime !== 0) return byTime;
+	const byState = (STATE_PRIORITY[a.state ?? ""] ?? 2) - (STATE_PRIORITY[b.state ?? ""] ?? 2);
+	if (byState !== 0) return byState;
+	return finiteOr0(a.pid) - finiteOr0(b.pid);
+}
+
+/** True when the agent's card model carries a `lead` item (a bot/identity mark). */
+export function agentIsLead(agent: TreeAgentLike | undefined | null): boolean {
+	return cardHasLeadItem(agent?.card);
+}
+
+/** Split the agents into the lead-flagged ones and the ordinary ones, keeping order. */
+export function splitLeadAgents<T extends TreeAgentLike>(agents: readonly T[]): { lead: T[]; rest: T[] } {
+	const lead: T[] = [];
+	const rest: T[] = [];
 	for (const agent of agents) {
-		const path = projectPath(agent);
-		const key = path.length > 0 ? path : NO_PROJECT_KEY;
-		let group = groups.get(key);
-		if (group === undefined) {
-			group = { key, path, label: projectLabel(path), agents: [], running: 0, subagents: 0 };
-			groups.set(key, group);
-		}
-		group.agents.push(agent);
-		if (agent.state === "gen") group.running += 1;
-		if (Array.isArray(agent.subagents)) group.subagents += agent.subagents.length;
+		if (agentIsLead(agent)) lead.push(agent);
+		else rest.push(agent);
 	}
-	return [...groups.values()];
+	return { lead, rest };
+}
+
+function emptyGroup<T extends TreeAgentLike>(key: string, label: string): SidebarGroup<T> {
+	return { key, label, agents: [], running: 0, subagents: 0 };
+}
+
+function addToGroup<T extends TreeAgentLike>(group: SidebarGroup<T>, agent: T): void {
+	group.agents.push(agent);
+	if (agent.state === "gen") group.running += 1;
+	if (Array.isArray(agent.subagents)) group.subagents += agent.subagents.length;
+}
+
+function fillGroup<T extends TreeAgentLike>(group: SidebarGroup<T>, agents: readonly T[]): SidebarGroup<T> {
+	for (const agent of agents) addToGroup(group, agent);
+	return group;
+}
+
+/** The top group holding every lead-flagged agent (`undefined` when there is none). */
+export function leadAgentsGroup<T extends TreeAgentLike>(agents: readonly T[]): SidebarGroup<T> | undefined {
+	if (agents.length === 0) return undefined;
+	return fillGroup(emptyGroup<T>(LEAD_GROUP_KEY, LEAD_GROUP_LABEL), agents);
+}
+
+/** The headerless flat list holding every ordinary agent (`undefined` when there is none). */
+export function flatAgentsGroup<T extends TreeAgentLike>(agents: readonly T[]): SidebarGroup<T> | undefined {
+	if (agents.length === 0) return undefined;
+	return fillGroup(emptyGroup<T>(FLAT_LIST_KEY, ""), agents);
+}
+
+/**
+ * The whole sidebar as sections, in render order: the agents are sorted by
+ * `compareAgentsByRecency` (so the web list matches the tmux sidebar even if a
+ * frame arrives out of order), the lead-flagged ones become the top section
+ * (`LEAD_GROUP_KEY` / `LEAD_GROUP_LABEL`) and every other agent is the flat,
+ * headerless section below it (`FLAT_LIST_KEY`) — no directory grouping.
+ *
+ * `dividerBefore` is set on the flat list only when both sections exist (a rule
+ * separates them); with no lead agent, or no ordinary agent, nothing is flagged
+ * so no divider is drawn.
+ */
+export function sidebarSections<T extends TreeAgentLike>(agents: readonly T[]): SidebarSection<T>[] {
+	const ordered = agents.slice().sort(compareAgentsByRecency);
+	const { lead, rest } = splitLeadAgents(ordered);
+	const sections: SidebarSection<T>[] = [];
+	const leadGroup = leadAgentsGroup(lead);
+	if (leadGroup !== undefined) sections.push({ ...leadGroup, dividerBefore: false });
+	const flat = flatAgentsGroup(rest);
+	if (flat !== undefined) sections.push({ ...flat, dividerBefore: leadGroup !== undefined });
+	return sections;
 }
 
 function cleanCollapsed(value: unknown): string[] {
@@ -108,10 +190,14 @@ function cleanCollapsed(value: unknown): string[] {
 		kept.push(entry);
 	}
 	// Keep the most recent entries when the list somehow grew past the cap.
-	return kept.slice(Math.max(0, kept.length - MAX_COLLAPSED_PROJECTS));
+	return kept.slice(Math.max(0, kept.length - MAX_COLLAPSED_GROUPS));
 }
 
-/** Parse a stored `pi-web.sidebarTree` value; anything unusable reads as empty. */
+/**
+ * Parse a stored `pi-web.sidebarTree` value; anything unusable reads as empty.
+ * Values written by the old directory-grouped tree (`collapsedProjects`) are
+ * ignored: there are no directory groups to fold anymore.
+ */
 export function parseTreeState(raw: string | null | undefined): SidebarTreeState {
 	if (typeof raw !== "string" || raw.trim() === "") return EMPTY_TREE_STATE;
 	let parsed: unknown;
@@ -122,25 +208,25 @@ export function parseTreeState(raw: string | null | undefined): SidebarTreeState
 	}
 	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY_TREE_STATE;
 	const record = parsed as Record<string, unknown>;
-	const collapsed = cleanCollapsed(record.collapsedProjects);
-	return collapsed.length > 0 ? { collapsedProjects: collapsed } : EMPTY_TREE_STATE;
+	const collapsed = cleanCollapsed(record.collapsedGroups);
+	return collapsed.length > 0 ? { collapsedGroups: collapsed } : EMPTY_TREE_STATE;
 }
 
 export function serializeTreeState(state: SidebarTreeState): string {
-	const collapsed = cleanCollapsed(state.collapsedProjects);
-	return JSON.stringify({ collapsedProjects: collapsed });
+	const collapsed = cleanCollapsed(state.collapsedGroups);
+	return JSON.stringify({ collapsedGroups: collapsed });
 }
 
-export function isProjectCollapsed(state: SidebarTreeState, key: string): boolean {
-	return state.collapsedProjects.includes(key);
+export function isGroupCollapsed(state: SidebarTreeState, key: string): boolean {
+	return state.collapsedGroups.includes(key);
 }
 
-/** Flip one project's fold; the flipped key moves to the end (most recent). */
-export function toggleProjectCollapsed(state: SidebarTreeState, key: string): SidebarTreeState {
+/** Flip one section's fold; the flipped key moves to the end (most recent). */
+export function toggleGroupCollapsed(state: SidebarTreeState, key: string): SidebarTreeState {
 	if (typeof key !== "string" || key.length === 0) return state;
-	const open = state.collapsedProjects.includes(key);
-	const rest = state.collapsedProjects.filter((entry) => entry !== key);
-	return { collapsedProjects: open ? rest : [...rest, key] };
+	const open = state.collapsedGroups.includes(key);
+	const rest = state.collapsedGroups.filter((entry) => entry !== key);
+	return { collapsedGroups: open ? rest : [...rest, key] };
 }
 
 /** Read the stored tree state (empty when storage is missing / disabled). */
@@ -156,10 +242,10 @@ export function readTreeState(storage: TreeStorage | null | undefined): SidebarT
 /** Persist the tree state; "nothing collapsed" removes the key again. */
 export function writeTreeState(state: SidebarTreeState, storage: TreeStorage | null | undefined): void {
 	if (!storage) return;
-	const collapsed = cleanCollapsed(state.collapsedProjects);
+	const collapsed = cleanCollapsed(state.collapsedGroups);
 	try {
 		if (collapsed.length === 0) storage.removeItem(SIDEBAR_TREE_STORAGE_KEY);
-		else storage.setItem(SIDEBAR_TREE_STORAGE_KEY, JSON.stringify({ collapsedProjects: collapsed }));
+		else storage.setItem(SIDEBAR_TREE_STORAGE_KEY, JSON.stringify({ collapsedGroups: collapsed }));
 	} catch {
 		// Quota / disabled storage: the in-memory state still applies for this tab.
 	}

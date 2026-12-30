@@ -8,14 +8,14 @@
  * Collapse clicks map to the shared `toggle` RPC; opening an agent (or one of
  * its subagents) delegates to the host session navigation.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, CSSProperties, ReactNode } from "react";
 import {
-	groupAgentsByProject,
-	isProjectCollapsed,
+	isGroupCollapsed,
 	readTreeState,
+	sidebarSections,
 	subagentRowIndent,
-	toggleProjectCollapsed,
+	toggleGroupCollapsed,
 	treeStorage,
 	writeTreeState,
 	type SidebarTreeState,
@@ -256,14 +256,20 @@ const CSS = `
   flex-direction: column;
   gap: 2px;
 }
-/* project -> session/agent -> subagent tree: one collapsible group per cwd */
-.pi-panel-project {
+/* one list section: the collapsible lead group, or the flat list of the rest */
+.pi-panel-group {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
 }
-.pi-panel-project-toggle {
+/* rule between the lead (bot-flagged) group and the flat agent list below */
+.pi-panel-divider {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--border, #222b36);
+  margin: 3px 2px;
+}
+.pi-panel-group-toggle {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -281,31 +287,31 @@ const CSS = `
   text-align: left;
   cursor: pointer;
 }
-.pi-panel-project-toggle:hover,
-.pi-panel-project-toggle:focus-visible {
+.pi-panel-group-toggle:hover,
+.pi-panel-group-toggle:focus-visible {
   color: var(--text, #e7ecf2);
   background: var(--bg-hover, #1c2430);
 }
-.pi-panel-project-name {
+.pi-panel-group-name {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pi-panel-project-count {
+.pi-panel-group-count {
   flex: 0 0 auto;
   color: var(--text-faint, #6c7887);
   font-size: 10px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.pi-panel-project-agents {
+.pi-panel-group-agents {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  /* indent + guide rail: the agents of one project read as its children */
+  /* indent + guide rail: the lead group's cards read as its children */
   margin-left: 4px;
   padding-left: 6px;
   border-left: 1px solid var(--border, #222b36);
@@ -1226,7 +1232,7 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	const [frame, setFrame] = useState<AgentsFrame | null>(null);
 	const [scopeMode, setScopeMode] = useState<"auto" | "all">("auto");
 	const [now, setNow] = useState<number>(() => Date.now());
-	// Project-level folds are browser-local (the subagent fold is shared with the
+	// The lead group fold is browser-local (the subagent fold is shared with the
 	// terminal sidebar through the `toggle` RPC, so it is not duplicated here).
 	const [tree, setTree] = useState<SidebarTreeState>(() => readTreeState(treeStorage()));
 	const eventsRef = useRef(plugin.events);
@@ -1298,8 +1304,8 @@ export function Sidebar({ plugin, host }: SlotProps) {
 			});
 	};
 
-	const handleProjectToggle = (key: string) => {
-		const next = toggleProjectCollapsed(tree, key);
+	const handleGroupToggle = (key: string) => {
+		const next = toggleGroupCollapsed(tree, key);
 		setTree(next);
 		writeTreeState(next, treeStorage());
 	};
@@ -1326,46 +1332,54 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	} else if (frame.agents.length === 0) {
 		body = <div className="pi-panel-empty">No active agents</div>;
 	} else {
-		// Tree: project (collapsible, `pi-web.sidebarTree`) -> session/agent card
-		// (its subagent list keeps the shared pi-panel `toggle` RPC).
-		body = groupAgentsByProject(frame.agents).map((group) => {
-			const groupCollapsed = isProjectCollapsed(tree, group.key);
+		// Same shape as the tmux sidebar: a flat list of agent cards in the sidebar's
+		// own recency order, with the agents whose card model carries a `lead` item
+		// (the generic lead slot — a bot/identity mark) lifted into a labelled,
+		// collapsible `Bots` group on top and a rule separating it from the rest.
+		// Agents are never grouped by cwd: the flat part renders the cards
+		// directly under its wrapper, with no header and no fold.
+		body = sidebarSections(frame.agents).map((section) => {
+			const foldable = section.label.length > 0;
+			const groupCollapsed = foldable && isGroupCollapsed(tree, section.key);
+			const cards = section.agents.map((agent) => {
+				const selected =
+					selectedKeys.has(agent.agentId) || selectedKeys.has(String(agent.pid));
+				return (
+					<AgentCard
+						key={agent.agentId}
+						agent={agent}
+						now={now}
+						collapsed={collapsedSet.has(agent.agentId)}
+						selected={selected}
+						onToggle={handleToggle}
+						onOpen={handleOpen}
+					/>
+				);
+			});
 			return (
-				<div className="pi-panel-project" key={group.key} data-project={group.key}>
-					<button
-						type="button"
-						className="pi-panel-project-toggle"
-						aria-expanded={!groupCollapsed}
-						title={group.path.length > 0 ? group.path : group.label}
-						onClick={() => handleProjectToggle(group.key)}
-					>
-						<span className={`pi-panel-chevron ${groupCollapsed ? "" : "open"}`}>▸</span>
-						<span className="pi-panel-project-name">{group.label}</span>
-						<span className="pi-panel-project-count">{group.agents.length}</span>
-						{group.running > 0 && (
-							<span className="pi-panel-sub-running">{group.running} running</span>
+				<Fragment key={section.key}>
+					{section.dividerBefore && <div className="pi-panel-divider" role="separator" />}
+					<div className="pi-panel-group" data-group={section.key}>
+						{foldable && (
+							<button
+								type="button"
+								className="pi-panel-group-toggle"
+								aria-expanded={!groupCollapsed}
+								title={section.label}
+								onClick={() => handleGroupToggle(section.key)}
+							>
+								<span className={`pi-panel-chevron ${groupCollapsed ? "" : "open"}`}>▸</span>
+								<span className="pi-panel-group-name">{section.label}</span>
+								<span className="pi-panel-group-count">{section.agents.length}</span>
+								{section.running > 0 && (
+									<span className="pi-panel-sub-running">{section.running} running</span>
+								)}
+							</button>
 						)}
-					</button>
-					{!groupCollapsed && (
-						<div className="pi-panel-project-agents">
-							{group.agents.map((agent) => {
-								const selected =
-									selectedKeys.has(agent.agentId) || selectedKeys.has(String(agent.pid));
-								return (
-									<AgentCard
-										key={agent.agentId}
-										agent={agent}
-										now={now}
-										collapsed={collapsedSet.has(agent.agentId)}
-										selected={selected}
-										onToggle={handleToggle}
-										onOpen={handleOpen}
-									/>
-								);
-							})}
-						</div>
-					)}
-				</div>
+						{!groupCollapsed &&
+							(foldable ? <div className="pi-panel-group-agents">{cards}</div> : cards)}
+					</div>
+				</Fragment>
 			);
 		});
 	}
