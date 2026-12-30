@@ -174,6 +174,36 @@ test("the injected section phrases tool needs as soft, capability-level dependen
 	assert.doesNotMatch(section, /`TaskCreate` one task per work item/);
 });
 
+test("the injected section forbids blocking wait / sleep polling after a launch", async () => {
+	// The prompt is the only place that states the wake contract; it has to answer the pull of a
+	// blocking "wait" call and of sleep / status-file polling in both modes.
+	for (const mode of ["on", "swarm"]) {
+		const h = await harness({ config: { mode } });
+		const section = h.beforeAgentStart().sections.orchestrate;
+		assert.match(section, /Launch a wave as several subagent calls in ONE message, then end your turn/);
+		assert.match(section, /the delivery mechanism, not a stall/);
+		assert.match(section, /wakes you with a new turn carrying its report/);
+		assert.match(section, /outstanding subagent work is drained when your turn ends/);
+		assert.match(section, /dispatched, waiting on N/);
+		assert.match(section, /the last action of a turn is the launch itself/);
+		assert.match(section, /no blocking wait call/);
+		assert.match(section, /no\s+`sleep` in a shell command/);
+		assert.match(section, /status\.json or report files off disk/);
+		assert.match(section, /no turn needs a result/);
+		assert.match(section, /Reading a report means reading what a finished subagent returned, not/);
+		// the rule stays plugin-agnostic: the wait tool is named by its behaviour, never by name
+		assert.doesNotMatch(section, /subagent_wait|subagent_status|subagent_reply/);
+	}
+});
+
+test("swarm mode states that the budget is refilled on wakes, not inside a waiting turn", async () => {
+	const swarm = (await harness({ config: { mode: "swarm" } })).beforeAgentStart().sections.orchestrate;
+	const on = (await harness({ config: { mode: "on" } })).beforeAgentStart().sections.orchestrate;
+	assert.match(swarm, /Refilling happens on wakes/);
+	assert.match(swarm, /never inside one turn spent waiting/);
+	assert.doesNotMatch(on, /Refilling happens on wakes/);
+});
+
 test("no directive is injected into a subprocess subagent session (PI_*SUBAGENT* env convention)", async () => {
 	process.env.PI_SUBAGENT_CHILD = "1";
 	try {
