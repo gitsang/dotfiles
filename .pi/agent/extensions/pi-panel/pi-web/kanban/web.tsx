@@ -46,6 +46,8 @@ import {
 	columnTone,
 	columnsFromText,
 	dropLineIndex,
+	drawerRailOpen,
+	dueLabel,
 	dueState,
 	emptyStateOf,
 	eventSummary,
@@ -53,9 +55,11 @@ import {
 	formatAgo,
 	formDirty,
 	formFromItem,
+	isoDateTime,
 	itemKeyOf,
 	labelTone,
 	normalizeQuery,
+	parseMarkdown,
 	patchFromForm,
 	planMove,
 	projectColumns,
@@ -63,7 +67,9 @@ import {
 	projectFormFromProject,
 	projectIdPreview,
 	projectPatchFromForm,
+	safeUrl,
 	shortActor,
+	toggleValue,
 	validateForm,
 	validateProjectForm,
 	type BoardColumnView,
@@ -75,6 +81,8 @@ import {
 	type ItemPayload,
 	type KanbanItemView,
 	type KanbanProject,
+	type MdBlock,
+	type MdInline,
 	type ProjectFormValues,
 	type RpcFailure,
 } from "./ui.ts";
@@ -276,6 +284,14 @@ function ReloadIcon() {
 	return (
 		<Glyph>
 			<path d="M20 12a8 8 0 1 1-2.6-5.9M20 4.5V10h-5.5" />
+		</Glyph>
+	);
+}
+
+function PencilIcon({ size = 11 }: { size?: number }) {
+	return (
+		<Glyph size={size}>
+			<path d="M4 20h4l10-10-4-4L4 16zM14 6l4 4" />
 		</Glyph>
 	);
 }
@@ -590,21 +606,27 @@ const CSS = `
 }
 .pi-kanban-label[data-tone="accent"] > .dot,
 .pi-kanban-chip-btn[data-tone="accent"] > .dot,
+.pi-kanban-pop-opt[data-tone="accent"] > .dot,
 .pi-kanban-col-dot[data-tone="accent"] { background: var(--accent); }
 .pi-kanban-label[data-tone="amber"] > .dot,
 .pi-kanban-chip-btn[data-tone="amber"] > .dot,
+.pi-kanban-pop-opt[data-tone="amber"] > .dot,
 .pi-kanban-col-dot[data-tone="amber"] { background: var(--amber); }
 .pi-kanban-label[data-tone="blue"] > .dot,
 .pi-kanban-chip-btn[data-tone="blue"] > .dot,
+.pi-kanban-pop-opt[data-tone="blue"] > .dot,
 .pi-kanban-col-dot[data-tone="blue"] { background: var(--blue); }
 .pi-kanban-label[data-tone="purple"] > .dot,
 .pi-kanban-chip-btn[data-tone="purple"] > .dot,
+.pi-kanban-pop-opt[data-tone="purple"] > .dot,
 .pi-kanban-col-dot[data-tone="purple"] { background: var(--purple); }
 .pi-kanban-label[data-tone="red"] > .dot,
 .pi-kanban-chip-btn[data-tone="red"] > .dot,
+.pi-kanban-pop-opt[data-tone="red"] > .dot,
 .pi-kanban-col-dot[data-tone="red"] { background: var(--red); }
 .pi-kanban-label[data-tone="dim"] > .dot,
 .pi-kanban-chip-btn[data-tone="dim"] > .dot,
+.pi-kanban-pop-opt[data-tone="dim"] > .dot,
 .pi-kanban-col-dot[data-tone="dim"] { background: var(--kb-dot-dim); }
 .pi-kanban-col-name {
   font-size: 12px;
@@ -858,6 +880,7 @@ button.pi-kanban-label:hover { color: var(--text); }
 }
 .pi-kanban-drawer-head {
   flex: 0 0 auto;
+  min-height: 44px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -865,6 +888,19 @@ button.pi-kanban-label:hover { color: var(--text); }
   border-bottom: 1px solid var(--border);
   min-width: 0;
 }
+.pi-kanban-drawer-crumb {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pi-kanban-drawer-project { overflow: hidden; text-overflow: ellipsis; }
 .pi-kanban-drawer-title {
   flex: 1 1 auto;
   min-width: 0;
@@ -909,6 +945,7 @@ button.pi-kanban-label:hover { color: var(--text); }
 .pi-kanban-field > .pi-kanban-status > .pi-kanban-status-select { flex: 1 1 auto; min-width: 0; }
 .pi-kanban-status { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .pi-kanban-status > .pi-kanban-col-dot { position: absolute; left: 9px; pointer-events: none; }
+.pi-kanban-status > .caret { position: absolute; right: 8px; pointer-events: none; color: var(--text-faint); font-size: 9px; line-height: 1; }
 .pi-kanban-status-select { padding-left: 24px; }
 .pi-kanban-chiplist { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
 .pi-kanban-chip-btn {
@@ -962,12 +999,15 @@ button.pi-kanban-label:hover { color: var(--text); }
   flex: 0 0 auto;
 }
 .pi-kanban-progress > i { display: block; height: 100%; background: var(--accent); }
-.pi-kanban-comment { display: flex; gap: 8px; min-width: 0; }
+.pi-kanban-comment { display: flex; gap: 10px; min-width: 0; padding-top: 12px; }
+.pi-kanban-comment + .pi-kanban-comment { border-top: 1px solid var(--border); }
 .pi-kanban-comment > .pi-kanban-avatar { margin-left: 0; flex: 0 0 auto; }
-.pi-kanban-comment-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
-.pi-kanban-comment-head { display: flex; align-items: baseline; gap: 5px; font-size: 10.5px; color: var(--text-faint); }
-.pi-kanban-comment-actor { color: var(--text-dim); font-weight: 600; }
-.pi-kanban-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55; color: var(--text); }
+.pi-kanban-comment-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.pi-kanban-comment-head { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--text-faint); min-width: 0; }
+.pi-kanban-comment-actor { color: var(--text); font-weight: 600; font-size: 12.5px; }
+.pi-kanban-comment-body { min-width: 0; }
+.pi-kanban-comment-empty { color: var(--text-faint); font-size: 12px; }
+.pi-kanban-avatar.lg { width: 24px; height: 24px; font-size: 11px; border: 0; }
 .pi-kanban-event {
   display: flex;
   gap: 5px;
@@ -997,6 +1037,432 @@ button.pi-kanban-label:hover { color: var(--text); }
 .pi-kanban-details[open] > summary { margin-bottom: 6px; }
 
 /* ------------------------------------------------------------------ */
+/* Detail drawer v2: article column + property rail                    */
+/* ------------------------------------------------------------------ */
+/* the new-item / project dialogs stay 560px wide (they are forms); only the
+   detail drawer and its loading skeleton widen — one line, because the
+   light-theme audit scans the CSS for line-leading --kb-* declarations */
+.pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 880px; }
+.pi-kanban-detail-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 232px;
+  align-items: start;
+  gap: 0;
+  padding: 0;
+  /* the rail column keeps its surface + hairline for the whole scroll height */
+  background: linear-gradient(to left, var(--bg) 232px, var(--border) 232px, var(--border) 233px, transparent 233px);
+}
+.pi-kanban-drawer-body.pi-kanban-detail-body { padding: 0; }
+.pi-kanban-article {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 28px 32px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.pi-kanban-detail-h { margin: 0; max-width: 560px; min-width: 0; }
+.pi-kanban-detail-title {
+  display: block;
+  width: 100%;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: text;
+  transition: background 0.12s ease;
+}
+.pi-kanban-detail-title:hover { background: var(--bg-hover); }
+.pi-kanban-detail-title.empty { color: var(--text-faint); font-weight: 500; }
+.pi-kanban-title-input {
+  width: 100%;
+  max-width: 560px;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 600;
+  outline: none;
+}
+.pi-kanban-title-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.pi-kanban-title-input::placeholder { color: var(--text-faint); }
+.pi-kanban-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -8px; }
+.pi-kanban-detail-meta .pi-kanban-status-select {
+  appearance: none;
+  height: 26px;
+  padding: 0 22px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-detail-meta .pi-kanban-status-select:hover { border-color: var(--border-strong); color: var(--text); }
+.pi-kanban-btn.ghost { height: 26px; padding: 0 8px; border-color: transparent; background: transparent; }
+.pi-kanban-btn.ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+.pi-kanban-btn.ghost.danger { color: var(--red-text); border-color: transparent; }
+.pi-kanban-btn.ghost.danger:hover:not(:disabled) {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+.pi-kanban-archived {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--bg-active);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* ---- description block (rendered markdown, edit on demand) ---- */
+.pi-kanban-desc { position: relative; max-width: 560px; min-width: 0; }
+.pi-kanban-desc-actions {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.pi-kanban-desc:hover .pi-kanban-desc-actions,
+.pi-kanban-desc:focus-within .pi-kanban-desc-actions { opacity: 1; }
+.pi-kanban-pencil {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.pi-kanban-pencil:hover { color: var(--text); border-color: var(--border-strong); background: var(--bg-hover); }
+.pi-kanban-desc-empty {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-faint);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.pi-kanban-desc-empty:hover { border-color: var(--border-strong); color: var(--text-dim); }
+.pi-kanban-desc-textarea {
+  width: 100%;
+  min-height: 160px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-border);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+.pi-kanban-desc-textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.pi-kanban-desc-editrow { display: flex; align-items: center; gap: 6px; margin-top: 8px; min-width: 0; }
+
+/* ---- markdown (a small GFM subset rendered by web.tsx) ---- */
+.pi-kanban-md { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.pi-kanban-md .pi-kanban-md-p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text); }
+.pi-kanban-md .pi-kanban-md-h { margin: 0; font-weight: 600; line-height: 1.3; color: var(--text); }
+.pi-kanban-md .pi-kanban-md-h[data-level="1"] { font-size: 17px; }
+.pi-kanban-md .pi-kanban-md-h[data-level="2"] { font-size: 15.5px; }
+.pi-kanban-md .pi-kanban-md-h[data-level="3"] { font-size: 14.5px; }
+.pi-kanban-md .pi-kanban-md-h[data-level="4"],
+.pi-kanban-md .pi-kanban-md-h[data-level="5"],
+.pi-kanban-md .pi-kanban-md-h[data-level="6"] { font-size: 13.5px; }
+.pi-kanban-md .pi-kanban-md-code {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+.pi-kanban-md .pi-kanban-md-code > code { border: 0; background: transparent; padding: 0; font-size: inherit; }
+.pi-kanban-md .pi-kanban-md-inline-code {
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--bg-elev-2);
+  font-family: var(--mono);
+  font-size: 0.92em;
+  color: var(--text);
+}
+.pi-kanban-md .pi-kanban-md-ul,
+.pi-kanban-md .pi-kanban-md-ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.pi-kanban-md .pi-kanban-md-li { font-size: 13.5px; line-height: 1.6; color: var(--text); }
+.pi-kanban-md .pi-kanban-md-li[data-depth="1"] { margin-left: 16px; }
+.pi-kanban-md .pi-kanban-md-li[data-depth="2"] { margin-left: 32px; }
+.pi-kanban-md-task { display: inline-block; width: 13px; color: var(--text-faint); }
+.pi-kanban-md .pi-kanban-md-quote {
+  margin: 0;
+  padding: 2px 0 2px 11px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-dim);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.pi-kanban-md .pi-kanban-md-hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
+.pi-kanban-md .pi-kanban-md-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  display: block;
+}
+.pi-kanban-md .pi-kanban-md-link { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.pi-kanban-md .pi-kanban-md-link:hover { color: var(--text); }
+.pi-kanban-md-brokenimg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+/* ---- article sections (children / links / comments / history) ---- */
+.pi-kanban-dc-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 560px; }
+/* the add-row buttons hug their text on the left instead of centring in the column */
+.pi-kanban-dc-section > .pi-kanban-btn.ghost { align-self: flex-start; }
+.pi-kanban-composer { display: flex; flex-direction: column; gap: 6px; max-width: 560px; min-width: 0; }
+.pi-kanban-composer-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.pi-kanban-composer .pi-kanban-textarea { min-height: 72px; font-size: 12.5px; }
+.pi-kanban-textarea::placeholder { color: var(--text-faint); }
+.pi-kanban-textarea:focus { border-color: var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft); }
+.pi-kanban-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+
+/* ---- property rail ---- */
+.pi-kanban-rail {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 22px 14px 24px;
+  font-size: 12px;
+}
+.pi-kanban-rail-summary { display: none; }
+.pi-kanban-rail-summary > .pi-kanban-muted {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-kanban-rail-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.pi-kanban-rail-group { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pi-kanban-rail-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pi-kanban-rail-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+.pi-kanban-rail-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-rail-group:hover .pi-kanban-rail-edit,
+.pi-kanban-rail-group:focus-within .pi-kanban-rail-edit { opacity: 1; }
+.pi-kanban-rail-edit:hover { background: var(--bg-hover); color: var(--text); }
+.pi-kanban-rail-rows { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 4px 6px; align-items: center; }
+.pi-kanban-rail-key { font-size: 11.5px; color: var(--text-faint); }
+.pi-kanban-editable {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.pi-kanban-editable:hover { background: var(--bg-hover); color: var(--text); border-color: var(--border); }
+.pi-kanban-editable > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-kanban-editable.due-overdue { color: var(--red-text); font-weight: 600; }
+.pi-kanban-editable.due-today,
+.pi-kanban-editable.due-soon { color: var(--amber); }
+.pi-kanban-editable.empty > span { color: var(--text-faint); border-bottom: 1px dashed var(--border-strong); }
+.pi-kanban-editable-hint { flex: 0 0 auto; display: inline-flex; color: var(--text-faint); opacity: 0; }
+.pi-kanban-editable:hover .pi-kanban-editable-hint,
+.pi-kanban-editable:focus-visible .pi-kanban-editable-hint { opacity: 1; color: var(--text); }
+.pi-kanban-inline-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  min-width: 0;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.pi-kanban-inline-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.pi-kanban-rail-foot {
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.6;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+/* ---- multi-select popover (assignees / labels) ---- */
+.pi-kanban-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 260px;
+  max-width: min(300px, 82vw);
+  max-height: 300px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-popover);
+  box-shadow: var(--shadow-pop);
+}
+.pi-kanban-pop-filter {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.pi-kanban-pop-filter:focus { border-color: var(--accent-border); }
+.pi-kanban-pop-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.pi-kanban-pop-opt > .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 999px; background: var(--kb-dot-dim); }
+.pi-kanban-pop-opt:hover { background: var(--bg-hover); color: var(--text); }
+.pi-kanban-pop-opt[aria-pressed="true"] { color: var(--text); }
+.pi-kanban-pop-check { flex: 0 0 auto; width: 12px; color: var(--accent); font-size: 10px; }
+/* sticky: with a long option list the popover scrolls, and Apply has to stay reachable */
+.pi-kanban-pop-foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-popover);
+}
+.pi-kanban-pop-foot .pi-kanban-btn { height: 26px; }
+.pi-kanban-pop-opt > .pi-kanban-avatar { width: 14px; height: 14px; font-size: 8px; border: 0; margin-left: 0; }
+.pi-kanban-chip-btn > .pi-kanban-avatar { width: 14px; height: 14px; font-size: 8px; border: 0; }
+.pi-kanban-chip-btn:disabled { opacity: 0.55; cursor: default; }
+.pi-kanban-rail .pi-kanban-chip-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- one focus ring for every inline editor + rail trigger ---- */
+.pi-kanban-detail-title:focus-visible,
+.pi-kanban-editable:focus-visible,
+.pi-kanban-rail-edit:focus-visible,
+.pi-kanban-pencil:focus-visible,
+.pi-kanban-desc-empty:focus-visible,
+.pi-kanban-pop-opt:focus-visible,
+.pi-kanban-pop-filter:focus-visible,
+.pi-kanban-title-input:focus-visible,
+.pi-kanban-inline-input:focus-visible,
+.pi-kanban-rail-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ------------------------------------------------------------------ */
 /* Responsive                                                          */
 /* ------------------------------------------------------------------ */
 @media (max-width: 1200px) {
@@ -1005,7 +1471,56 @@ button.pi-kanban-label:hover { color: var(--text); }
 @media (max-width: 900px) {
   .pi-kanban { --kb-col-w: 240px; }
 }
+@media (max-width: 1100px) {
+  .pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 780px; }
+}
 @media (max-width: 820px) {
+  .pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 100%; }
+  .pi-kanban-detail-body { grid-template-columns: minmax(0, 1fr); background: none; }
+  .pi-kanban-article { padding: 16px 16px 24px; gap: 16px; }
+  .pi-kanban-detail-title,
+  .pi-kanban-title-input { font-size: 18px; }
+  .pi-kanban-rail {
+    position: static;
+    order: -1;
+    width: 100%;
+    padding: 0;
+    gap: 0;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
+  .pi-kanban-rail-summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 40px;
+    padding: 10px 14px;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-faint);
+  }
+  .pi-kanban-rail-summary::before { content: "\\25B8"; font-size: 9px; }
+  .pi-kanban-rail-summary[aria-expanded="true"]::before { content: "\\25BE"; }
+  .pi-kanban-rail-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 14px 14px; }
+  .pi-kanban-rail-edit { opacity: 1; }
+  .pi-kanban-textarea,
+  .pi-kanban-desc-textarea,
+  .pi-kanban-pop-filter,
+  .pi-kanban-inline-input { font-size: 16px; }
+  .pi-kanban-detail-meta .pi-kanban-status-select,
+  .pi-kanban-pop-filter,
+  .pi-kanban-inline-input { height: 40px; }
+  .pi-kanban-title-input { height: 40px; }
+  .pi-kanban-btn.ghost { height: 34px; }
+  .pi-kanban-desc-actions { opacity: 1; }
   .pi-kanban-input,
   .pi-kanban-textarea,
   .pi-kanban-select,
@@ -1034,6 +1549,12 @@ button.pi-kanban-label:hover { color: var(--text); }
      container's aria-label/title so it stays readable on a narrow screen */
   .pi-kanban-live > span { display: none; }
   .pi-kanban-drawer { width: 100%; border-left: 0; }
+  .pi-kanban-article { padding: 14px 12px 24px; }
+}
+@media (hover: none) {
+  .pi-kanban-editable-hint,
+  .pi-kanban-desc-actions,
+  .pi-kanban-rail-edit { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pi-kanban-skel { animation: none; }
@@ -1043,7 +1564,12 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-card,
   .pi-kanban-col,
   .pi-kanban-col-actions,
-  .pi-kanban-col-btn { transition: none; }
+  .pi-kanban-col-btn,
+  .pi-kanban-detail-title,
+  .pi-kanban-desc-actions,
+  .pi-kanban-rail-edit,
+  .pi-kanban-editable,
+  .pi-kanban-editable-hint { transition: none; }
 }
 `;
 
@@ -1560,6 +2086,132 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 }
 
 // ---------------------------------------------------------------------------
+// Markdown (the small GFM subset parsed by ui.ts, rendered as React elements)
+// ---------------------------------------------------------------------------
+
+function renderInline(spans: readonly MdInline[]): ReactNode[] {
+	return spans.map((span, index) => {
+		switch (span.kind) {
+			case "text":
+				return span.text;
+			case "br":
+				return <br key={index} />;
+			case "code":
+				return (
+					<code className="pi-kanban-md-inline-code" key={index}>
+						{span.text}
+					</code>
+				);
+			case "strong":
+				return <strong key={index}>{span.text}</strong>;
+			case "em":
+				return <em key={index}>{span.text}</em>;
+			case "del":
+				return <del key={index}>{span.text}</del>;
+			case "link": {
+				// a refused scheme renders as plain text — never a dead or hostile link
+				const href = safeUrl(span.href);
+				if (href === null) return span.text;
+				return (
+					<a className="pi-kanban-md-link" href={href} target="_blank" rel="noopener noreferrer" key={index}>
+						{span.text}
+					</a>
+				);
+			}
+			default:
+				return null;
+		}
+	});
+}
+
+function MdImage({ alt, src }: { alt: string; src: string }) {
+	const [failed, setFailed] = useState(false);
+	const url = safeUrl(src);
+	if (url === null || failed) {
+		return <span className="pi-kanban-md-brokenimg">⚠ {alt || src}</span>;
+	}
+	return (
+		<img
+			className="pi-kanban-md-img"
+			src={url}
+			alt={alt}
+			loading="lazy"
+			referrerPolicy="no-referrer"
+			onError={() => setFailed(true)}
+		/>
+	);
+}
+
+function renderMdBlock(block: MdBlock, index: number): ReactNode {
+	switch (block.kind) {
+		case "p":
+			return (
+				<p className="pi-kanban-md-p" key={index}>
+					{renderInline(block.spans)}
+				</p>
+			);
+		case "h": {
+			const level = Math.min(6, Math.max(1, block.level));
+			const Tag = `h${level}` as unknown as ComponentType<{
+				className?: string;
+				"data-level"?: number;
+				children?: ReactNode;
+			}>;
+			return (
+				<Tag className="pi-kanban-md-h" data-level={level} key={index}>
+					{renderInline(block.spans)}
+				</Tag>
+			);
+		}
+		case "code":
+			return (
+				<pre className="pi-kanban-md-code" title={block.lang.length > 0 ? block.lang : undefined} key={index}>
+					<code>{block.text}</code>
+				</pre>
+			);
+		case "list": {
+			const items = block.items.map((entry, itemIndex) => (
+				<li className="pi-kanban-md-li" data-depth={entry.depth} key={itemIndex}>
+					{entry.task !== null && (
+						<span className="pi-kanban-md-task" aria-hidden="true">
+							{entry.task ? "☑" : "☐"}
+						</span>
+					)}
+					{renderInline(entry.spans)}
+				</li>
+			));
+			return block.ordered ? (
+				<ol className="pi-kanban-md-ol" start={block.start} key={index}>
+					{items}
+				</ol>
+			) : (
+				<ul className="pi-kanban-md-ul" key={index}>
+					{items}
+				</ul>
+			);
+		}
+		case "quote":
+			return (
+				<blockquote className="pi-kanban-md-quote" key={index}>
+					{renderInline(block.spans)}
+				</blockquote>
+			);
+		case "hr":
+			return <hr className="pi-kanban-md-hr" key={index} />;
+		case "image":
+			return <MdImage alt={block.alt} src={block.src} key={index} />;
+		default:
+			return null;
+	}
+}
+
+/** Renders markdown as React elements: text is escaped by React, never innerHTML. */
+function Markdown({ text }: { text: string }) {
+	const blocks = useMemo(() => parseMarkdown(text), [text]);
+	return <div className="markdown pi-kanban-md">{blocks.map(renderMdBlock)}</div>;
+}
+
+// ---------------------------------------------------------------------------
 // Item drawer
 // ---------------------------------------------------------------------------
 
@@ -1567,7 +2219,8 @@ interface DrawerActions {
 	close(): void;
 	openItem(project: string, number: number): void;
 	setForm(values: ItemFormValues): void;
-	save(): void;
+	/** commits a form values object (default: the panel's current draft) */
+	save(values?: ItemFormValues): void;
 	move(status: string): void;
 	setAssignees(next: string[]): void;
 	setLabels(next: string[]): void;
@@ -1588,6 +2241,7 @@ interface ItemDrawerProps {
 	form: ItemFormValues;
 	base: ItemFormValues;
 	labelPool: string[];
+	assigneePool: string[];
 	meId: string;
 	busy: boolean;
 	now: number;
@@ -1596,58 +2250,207 @@ interface ItemDrawerProps {
 	onDirtyChange?(dirty: boolean): void;
 }
 
-function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onDirtyChange }: ItemDrawerProps) {
+/** the fields the detail drawer edits inline (display state → one editor) */
+type DrawerEdit = "title" | "description" | "weight" | "startDate" | "dueDate" | "parent";
+type DrawerPop = "assignees" | "labels";
+
+function sameMembers(a: readonly string[], b: readonly string[]): boolean {
+	return a.length === b.length && a.every((entry) => b.includes(entry));
+}
+
+function ItemDrawer({
+	data,
+	form,
+	base,
+	labelPool,
+	assigneePool,
+	meId,
+	busy,
+	now,
+	actions,
+	onDirtyChange,
+}: ItemDrawerProps) {
 	const item = data.view.item;
 	// the drawer is a modal dialog: focus moves into it on open, so Escape
 	// belongs to the drawer (and not to the host's "leave the main view").
 	const rootRef = useRef<HTMLDivElement | null>(null);
+	const popRef = useRef<HTMLDivElement | null>(null);
 	useEffect(() => {
 		rootRef.current?.focus();
 	}, []);
-	const [assigneeDraft, setAssigneeDraft] = useState("");
-	const [labelDraft, setLabelDraft] = useState("");
-	const [parentDraft, setParentDraft] = useState("");
+	// The drawer reads as an article: everything is display state taken from
+	// `item` (the server view). An editor only exists while it is open, so a
+	// pushed frame neither overwrites what is being typed nor is hidden by a
+	// stale draft.
+	const [edit, setEdit] = useState<DrawerEdit | null>(null);
+	const [editDraft, setEditDraft] = useState("");
+	// the open editor's field, readable from callbacks that outlive a render: a
+	// blur that lands right after Enter/Escape must not commit (or re-commit)
+	const editRef = useRef<DrawerEdit | null>(null);
+	const [pop, setPop] = useState<DrawerPop | null>(null);
+	const [popSel, setPopSel] = useState<string[]>([]);
+	const [popQuery, setPopQuery] = useState("");
+	const [adding, setAdding] = useState<"child" | "link" | null>(null);
+	const [railOpen, setRailOpen] = useState(false);
+	const [wide, setWide] = useState(() =>
+		drawerRailOpen(typeof window === "undefined" ? 1440 : window.innerWidth),
+	);
+	const returnFocusRef = useRef<string | null>(null);
 	const [childDraft, setChildDraft] = useState("");
 	const [linkType, setLinkType] = useState("related");
 	const [linkDraft, setLinkDraft] = useState("");
 	const [commentDraft, setCommentDraft] = useState("");
 	const [formError, setFormError] = useState<string | null>(null);
-	const dirty = formDirty(base, form);
+	// anything the user has open or half-typed counts as a draft: the scrim must
+	// not throw it away
+	const dirty = formDirty(base, form) || edit !== null || pop !== null || adding !== null;
 	useEffect(() => {
 		onDirtyChange?.(dirty);
 	}, [dirty, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+	// the rail is a permanent column on wide screens, a collapsible block below 820px
+	useEffect(() => {
+		const query = window.matchMedia("(max-width: 820px)");
+		const sync = (): void => setWide(drawerRailOpen(window.innerWidth));
+		sync();
+		query.addEventListener("change", sync);
+		return () => query.removeEventListener("change", sync);
+	}, []);
+
+	// a click outside the popover (and outside its own trigger) closes it
+	useEffect(() => {
+		if (pop === null) return;
+		const onDown = (event: globalThis.PointerEvent): void => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			if (popRef.current !== null && popRef.current.contains(target)) return;
+			if (target.closest("[data-kb-pop-toggle]") !== null) return;
+			returnFocusRef.current = pop;
+			setPop(null);
+		};
+		document.addEventListener("pointerdown", onDown, true);
+		return () => document.removeEventListener("pointerdown", onDown, true);
+	}, [pop]);
+
+	// once an editor closes, focus goes back to the value it was opened from
+	useEffect(() => {
+		if (edit !== null || pop !== null || returnFocusRef.current === null) return;
+		const field = returnFocusRef.current;
+		returnFocusRef.current = null;
+		rootRef.current?.querySelector<HTMLElement>(`[data-kb-field="${field}"]`)?.focus();
+	}, [edit, pop]);
+
 	const columns = data.columns.length > 0 ? data.columns : projectColumns(undefined);
 	const statusColumn = columns.find((column) => column.id === item.status);
 	const mine = item.assignees.includes(meId);
 	const events = useMemo(() => [...data.view.events].reverse(), [data.view.events]);
 	const progress = useMemo(() => childProgress(data.childItems, columns), [data.childItems, columns]);
 	const progressPct = progress.total === 0 ? 0 : Math.round((progress.done / progress.total) * 100);
+	const showRailBody = wide || railOpen;
+	const dueKind = dueState(item.dueDate, now);
+	const dueClass =
+		dueKind === "overdue"
+			? " due-overdue"
+			: dueKind === "today"
+				? " due-today"
+				: dueKind === "soon"
+					? " due-soon"
+					: "";
+	const railSummary = [
+		statusColumn?.name ?? item.status,
+		item.assignees.length > 0 ? shortActor(item.assignees[0]) : "",
+		item.labels.length > 0 ? `${item.labels.length} label${item.labels.length === 1 ? "" : "s"}` : "",
+	]
+		.filter((part) => part.length > 0)
+		.join(" · ");
 
-	const save = (): void => {
-		const problem = validateForm(form);
+	const beginEdit = (field: DrawerEdit, value: string): void => {
+		setFormError(null);
+		setEditDraft(value);
+		editRef.current = field;
+		setEdit(field);
+	};
+
+	const cancelEdit = (): void => {
+		setFormError(null);
+		returnFocusRef.current = editRef.current;
+		editRef.current = null;
+		setEdit(null);
+	};
+
+	/**
+	 * Validate and commit the open inline editor. The patch is computed against
+	 * `base` (the last server read), so a single-field edit can never revert a
+	 * field someone else changed in the meantime.
+	 */
+	const commitEdit = (): void => {
+		const field = editRef.current;
+		if (field === null) return;
+		const draft = editDraft;
+		if (field === "parent") {
+			const raw = draft.trim();
+			if (raw.length === 0) {
+				setFormError(null);
+				returnFocusRef.current = "parent";
+				editRef.current = null;
+				setEdit(null);
+				return;
+			}
+			const number = Number.parseInt(raw, 10);
+			if (!Number.isSafeInteger(number) || number <= 0) {
+				setFormError("parent must be an item number");
+				return;
+			}
+			setFormError(null);
+			returnFocusRef.current = "parent";
+			editRef.current = null;
+			setEdit(null);
+			actions.setParent(number);
+			return;
+		}
+		const values: ItemFormValues = { ...base };
+		values[field] = draft;
+		const problem = validateForm(values);
 		if (problem !== null) {
 			setFormError(problem);
 			return;
 		}
 		setFormError(null);
-		actions.save();
+		returnFocusRef.current = field;
+		editRef.current = null;
+		setEdit(null);
+		actions.setForm(values);
+		actions.save(values);
 	};
 
-	const addAssignee = (): void => {
-		const value = assigneeDraft.trim();
-		if (value.length === 0) return;
-		const next = item.assignees.includes(value) ? item.assignees : [...item.assignees, value];
-		setAssigneeDraft("");
-		if (next !== item.assignees) actions.setAssignees(next);
+	const openPop = (field: DrawerPop): void => {
+		if (pop === field) {
+			returnFocusRef.current = field;
+			setPop(null);
+			return;
+		}
+		setFormError(null);
+		setPopQuery("");
+		setPopSel(field === "assignees" ? [...item.assignees] : [...item.labels]);
+		setPop(field);
 	};
 
-	const addLabel = (): void => {
-		const value = labelDraft.trim();
-		if (value.length === 0) return;
-		const next = item.labels.includes(value) ? item.labels : [...item.labels, value];
-		setLabelDraft("");
-		if (next !== item.labels) actions.setLabels(next);
+	const closePop = (): void => {
+		returnFocusRef.current = pop;
+		setPop(null);
+	};
+
+	const applyPop = (): void => {
+		const field = pop;
+		if (field === null) return;
+		const current = field === "assignees" ? item.assignees : item.labels;
+		const next = [...popSel];
+		returnFocusRef.current = field;
+		setPop(null);
+		if (sameMembers(next, current)) return;
+		if (field === "assignees") actions.setAssignees(next);
+		else actions.setLabels(next);
 	};
 
 	const addChild = (): void => {
@@ -1656,7 +2459,9 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 			setFormError("child must be an item number");
 			return;
 		}
+		setFormError(null);
 		setChildDraft("");
+		setAdding(null);
 		actions.addChild(number);
 	};
 
@@ -1666,7 +2471,9 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 			setFormError("link target must be an item number");
 			return;
 		}
+		setFormError(null);
 		setLinkDraft("");
+		setAdding(null);
 		actions.link(linkType.trim() || "related", number);
 	};
 
@@ -1676,6 +2483,124 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 		setCommentDraft("");
 		actions.addComment(body);
 	};
+
+	const renderPop = (field: DrawerPop): ReactNode => {
+		const pool = field === "assignees" ? assigneePool : labelPool;
+		const current = field === "assignees" ? item.assignees : item.labels;
+		const query = popQuery.trim();
+		const all = [...new Set([...pool, ...current])];
+		const options = all.filter((option) =>
+			query.length === 0 ? true : option.toLowerCase().includes(query.toLowerCase()),
+		);
+		const canAdd = query.length > 0 && !all.includes(query);
+		const popDirty = !sameMembers(popSel, current);
+		return (
+			<div
+				className="pi-kanban-pop"
+				id={`pi-kanban-pop-${field}`}
+				role="dialog"
+				aria-label={`Edit ${field}`}
+				ref={popRef}
+				onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
+					if (event.key !== "Escape") return;
+					event.preventDefault();
+					event.stopPropagation();
+					closePop();
+				}}
+			>
+				<input
+					className="pi-kanban-pop-filter"
+					autoFocus
+					placeholder="Filter or add…"
+					aria-label={`Filter ${field}`}
+					list={field === "labels" ? "pi-kanban-label-pool" : undefined}
+					value={popQuery}
+					onChange={(event: ChangeEvent<HTMLInputElement>) => setPopQuery(event.target.value)}
+					onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+						if (event.key === "Enter" && query.length > 0) {
+							event.preventDefault();
+							setPopSel(toggleValue(popSel, query));
+						}
+					}}
+				/>
+				{options.map((option) => (
+					<button
+						key={option}
+						type="button"
+						className="pi-kanban-pop-opt"
+						data-tone={field === "labels" ? labelTone(option) : undefined}
+						aria-pressed={popSel.includes(option)}
+						onClick={() => setPopSel(toggleValue(popSel, option))}
+					>
+						<span className="pi-kanban-pop-check" aria-hidden="true">
+							{popSel.includes(option) ? "✓" : ""}
+						</span>
+						{field === "assignees" ? (
+							<i className="pi-kanban-avatar" aria-hidden="true">
+								{avatarInitial(option)}
+							</i>
+						) : (
+							<i className="dot" data-tone={labelTone(option)} aria-hidden="true" />
+						)}
+						{field === "assignees" ? shortActor(option) : option}
+					</button>
+				))}
+				{canAdd && (
+					<button
+						type="button"
+						className="pi-kanban-pop-opt"
+						aria-pressed={popSel.includes(query)}
+						onClick={() => setPopSel(toggleValue(popSel, query))}
+					>
+						<span className="pi-kanban-pop-check" aria-hidden="true">
+							＋
+						</span>
+						Add “{query}”
+					</button>
+				)}
+				<div className="pi-kanban-pop-foot">
+					<button type="button" className="pi-kanban-btn primary" disabled={busy || !popDirty} onClick={applyPop}>
+						Apply
+					</button>
+					<button type="button" className="pi-kanban-btn" onClick={closePop}>
+						Cancel
+					</button>
+				</div>
+				{field === "labels" && (
+					<datalist id="pi-kanban-label-pool">
+						{pool.map((label) => (
+							<option key={label} value={label} />
+						))}
+					</datalist>
+				)}
+			</div>
+		);
+	};
+
+	const editableValue = (
+		field: DrawerEdit,
+		label: string,
+		text: string,
+		value: string,
+		extra: { title?: string; className?: string; input?: ReactNode } = {},
+	): ReactNode =>
+		edit === field ? (
+			(extra.input ?? null)
+		) : (
+			<button
+				type="button"
+				className={`pi-kanban-editable${extra.className ?? ""}`}
+				data-kb-field={field}
+				title={extra.title ?? `Edit ${label}`}
+				aria-label={label}
+				onClick={() => beginEdit(field, value)}
+			>
+				<span>{text}</span>
+				<i className="pi-kanban-editable-hint" aria-hidden="true">
+					<PencilIcon size={10} />
+				</i>
+			</button>
+		);
 
 	return (
 		<div
@@ -1687,15 +2612,10 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 			tabIndex={-1}
 		>
 			<div className="pi-kanban-drawer-head">
-				<span className="pi-kanban-num">#{item.number}</span>
-				<span className="pi-kanban-drawer-title" title={item.title}>
-					{item.title}
-				</span>
-				{item.archived === true && (
-					<span className="pi-kanban-label plain" data-tone="dim">
-						archived
-					</span>
-				)}
+				<div className="pi-kanban-drawer-crumb">
+					<span className="pi-kanban-num">#{item.number}</span>
+					<span className="pi-kanban-drawer-project">{item.project}</span>
+				</div>
 				<button
 					type="button"
 					className="pi-kanban-btn icon"
@@ -1716,476 +2636,719 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 					<CloseIcon />
 				</button>
 			</div>
-			<div className="pi-kanban-drawer-body">
-				<label className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Title</span>
-					<input
-						className="pi-kanban-input"
-						value={form.title}
-						onChange={(event: ChangeEvent<HTMLInputElement>) =>
-							actions.setForm({ ...form, title: event.target.value })
-						}
-						onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-							if (event.key === "Enter") {
-								event.preventDefault();
-								save();
-							}
-						}}
-					/>
-				</label>
 
-				<div className="pi-kanban-row">
-					<span className="pi-kanban-status">
-						<i
-							className="pi-kanban-col-dot"
-							data-tone={statusColumn === undefined ? "red" : columnTone(statusColumn)}
-							aria-hidden="true"
-						/>
-						<select
-							className="pi-kanban-select pi-kanban-status-select"
-							value={item.status}
-							title="Move to column"
-							aria-label="Move to column"
-							onChange={(event: ChangeEvent<HTMLSelectElement>) => actions.move(event.target.value)}
-						>
-							{columns.every((column) => column.id !== item.status) && (
-								<option value={item.status}>{item.status} (unknown column)</option>
-							)}
-							{columns.map((column) => (
-								<option key={column.id} value={column.id}>
-									{column.name}
-								</option>
-							))}
-						</select>
-					</span>
-					{mine ? (
-						<button type="button" className="pi-kanban-btn" disabled={busy} onClick={() => actions.release()}>
-							Release
-						</button>
-					) : (
-						<button type="button" className="pi-kanban-btn" disabled={busy} onClick={() => actions.claim()}>
-							Claim
-						</button>
-					)}
-					<span className="pi-kanban-grow" />
-					<button
-						type="button"
-						className="pi-kanban-btn danger"
-						disabled={busy}
-						title={item.archived === true ? "Restore this item" : "Archive this item"}
-						onClick={() => actions.setArchived(item.archived !== true)}
-					>
-						{item.archived === true ? "Restore" : "Archive"}
-					</button>
-				</div>
-
-				<div className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Assignees</span>
-					<div className="pi-kanban-chiplist">
-						{item.assignees.map((assignee) => (
-							<button
-								key={assignee}
-								type="button"
-								className={`pi-kanban-chip-btn${assignee === meId ? " mine" : ""}`}
-								title={`Remove ${assignee}`}
-								onClick={() => actions.setAssignees(item.assignees.filter((entry) => entry !== assignee))}
-							>
-								<i className="pi-kanban-avatar" aria-hidden="true">
-									{avatarInitial(assignee)}
-								</i>
-								{shortActor(assignee)}
-								<span className="x">✕</span>
-							</button>
-						))}
-						<input
-							className="pi-kanban-input"
-							value={assigneeDraft}
-							placeholder="agent:name"
-							size={12}
-							onChange={(event: ChangeEvent<HTMLInputElement>) => setAssigneeDraft(event.target.value)}
-							onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-								if (event.key === "Enter") {
-									event.preventDefault();
-									addAssignee();
-								}
-							}}
-						/>
-						<button type="button" className="pi-kanban-btn" onClick={addAssignee}>
-							Add
-						</button>
-					</div>
-				</div>
-
-				<div className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Labels</span>
-					<div className="pi-kanban-chiplist">
-						{item.labels.map((label) => (
-							<button
-								key={label}
-								type="button"
-								className="pi-kanban-chip-btn"
-								data-tone={labelTone(label)}
-								title={`Remove ${label}`}
-								onClick={() => actions.setLabels(item.labels.filter((entry) => entry !== label))}
-							>
-								<i className="dot" aria-hidden="true" />
-								{label}
-								<span className="x">✕</span>
-							</button>
-						))}
-						<input
-							className="pi-kanban-input"
-							value={labelDraft}
-							placeholder="label"
-							size={10}
-							list="pi-kanban-label-pool"
-							onChange={(event: ChangeEvent<HTMLInputElement>) => setLabelDraft(event.target.value)}
-							onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-								if (event.key === "Enter") {
-									event.preventDefault();
-									addLabel();
-								}
-							}}
-						/>
-						<datalist id="pi-kanban-label-pool">
-							{labelPool.map((label) => (
-								<option key={label} value={label} />
-							))}
-						</datalist>
-						<button type="button" className="pi-kanban-btn" onClick={addLabel}>
-							Add
-						</button>
-					</div>
-				</div>
-
-				<div className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Fields</span>
-					<label className="pi-kanban-field">
-						<span>Weight</span>
-						<input
-							className="pi-kanban-input"
-							value={form.weight}
-							inputMode="decimal"
-							placeholder="—"
-							onChange={(event: ChangeEvent<HTMLInputElement>) =>
-								actions.setForm({ ...form, weight: event.target.value })
-							}
-						/>
-					</label>
-					<label className="pi-kanban-field">
-						<span>Start</span>
-						<input
-							className="pi-kanban-input"
-							type="date"
-							value={form.startDate}
-							onChange={(event: ChangeEvent<HTMLInputElement>) =>
-								actions.setForm({ ...form, startDate: event.target.value })
-							}
-						/>
-					</label>
-					<label className="pi-kanban-field">
-						<span>Due</span>
-						<input
-							className="pi-kanban-input"
-							type="date"
-							value={form.dueDate}
-							onChange={(event: ChangeEvent<HTMLInputElement>) =>
-								actions.setForm({ ...form, dueDate: event.target.value })
-							}
-						/>
-					</label>
-					<div className="pi-kanban-field">
-						<span>Parent</span>
-						{data.parentItem ? (
-							<div className="pi-kanban-row pi-kanban-grow">
-								<button
-									type="button"
-									className="pi-kanban-btn"
-									title="Open the parent item"
-									onClick={() => actions.openItem(item.project, data.parentItem!.number)}
-								>
-									#{data.parentItem.number} {data.parentItem.title || "(untitled)"}
-								</button>
-								<button
-									type="button"
-									className="pi-kanban-btn"
-									title="Clear the parent"
-									onClick={() => actions.setParent(null)}
-								>
-									Clear
-								</button>
-							</div>
-						) : (
-							<div className="pi-kanban-row pi-kanban-grow">
-								<input
-									className="pi-kanban-input"
-									value={parentDraft}
-									placeholder="item #"
-									size={6}
-									inputMode="numeric"
-									onChange={(event: ChangeEvent<HTMLInputElement>) => setParentDraft(event.target.value)}
-									onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-										if (event.key !== "Enter") return;
+			<div className="pi-kanban-drawer-body pi-kanban-detail-body">
+				<div className="pi-kanban-article">
+					<h2 className="pi-kanban-detail-h">
+						{edit === "title" ? (
+							<input
+								className="pi-kanban-title-input"
+								autoFocus
+								aria-label="Title"
+								value={editDraft}
+								placeholder="(untitled)"
+								onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
+								onBlur={commitEdit}
+								onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+									if (event.key === "Enter") {
 										event.preventDefault();
-										const number = Number.parseInt(parentDraft.trim(), 10);
-										if (!Number.isSafeInteger(number) || number <= 0) {
-											setFormError("parent must be an item number");
-											return;
-										}
-										setParentDraft("");
-										actions.setParent(number);
-									}}
-								/>
-								<button
-									type="button"
-									className="pi-kanban-btn"
-									onClick={() => {
-										const number = Number.parseInt(parentDraft.trim(), 10);
-										if (!Number.isSafeInteger(number) || number <= 0) {
-											setFormError("parent must be an item number");
-											return;
-										}
-										setParentDraft("");
-										actions.setParent(number);
-									}}
-								>
-									Set parent
-								</button>
-							</div>
+										commitEdit();
+									} else if (event.key === "Escape") {
+										event.preventDefault();
+										cancelEdit();
+									}
+								}}
+							/>
+						) : (
+							<button
+								type="button"
+								className={`pi-kanban-detail-title${item.title.length === 0 ? " empty" : ""}`}
+								data-kb-field="title"
+								title="Edit title"
+								onClick={() => beginEdit("title", item.title)}
+							>
+								{item.title || "(untitled)"}
+							</button>
 						)}
-					</div>
-				</div>
+						{formError !== null && edit === "title" && <span className="pi-kanban-hint">{formError}</span>}
+					</h2>
 
-				<label className="pi-kanban-section">
-					<span className="pi-kanban-section-title">
-						Description
-						{dirty && <span className="pi-kanban-hint">· unsaved changes</span>}
-					</span>
-					<textarea
-						className="pi-kanban-textarea"
-						value={form.description}
-						placeholder="Add context, acceptance criteria, links…"
-						onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
-							actions.setForm({ ...form, description: event.target.value })
-						}
-					/>
-				</label>
-				<div className="pi-kanban-row">
-					<button type="button" className="pi-kanban-btn primary" disabled={busy || !dirty} onClick={save}>
-						{busy ? "Saving…" : "Save changes"}
-					</button>
-					{dirty && (
+					<div className="pi-kanban-detail-meta">
+						<span className="pi-kanban-status">
+							<i
+								className="pi-kanban-col-dot"
+								data-tone={statusColumn === undefined ? "red" : columnTone(statusColumn)}
+								aria-hidden="true"
+							/>
+							<select
+								className="pi-kanban-select pi-kanban-status-select"
+								value={item.status}
+								title="Move to column"
+								aria-label="Move to column"
+								disabled={busy}
+								onChange={(event: ChangeEvent<HTMLSelectElement>) => actions.move(event.target.value)}
+							>
+								{columns.every((column) => column.id !== item.status) && (
+									<option value={item.status}>{item.status} (unknown column)</option>
+								)}
+								{columns.map((column) => (
+									<option key={column.id} value={column.id}>
+										{column.name}
+									</option>
+								))}
+							</select>
+							<span className="caret" aria-hidden="true">
+								▾
+							</span>
+						</span>
+						{mine ? (
+							<button
+								type="button"
+								className="pi-kanban-btn ghost"
+								disabled={busy}
+								onClick={() => actions.release()}
+							>
+								Release
+							</button>
+						) : (
+							<button
+								type="button"
+								className="pi-kanban-btn ghost"
+								disabled={busy}
+								onClick={() => actions.claim()}
+							>
+								Claim
+							</button>
+						)}
+						<span className="pi-kanban-grow" />
+						{item.archived === true && <span className="pi-kanban-archived">archived</span>}
 						<button
 							type="button"
-							className="pi-kanban-btn"
+							className="pi-kanban-btn ghost danger"
 							disabled={busy}
-							onClick={() => actions.setForm(base)}
+							title={item.archived === true ? "Restore this item" : "Archive this item"}
+							onClick={() => actions.setArchived(item.archived !== true)}
 						>
-							Discard
+							{item.archived === true ? "Restore" : "Archive"}
 						</button>
-					)}
-					{formError !== null && <span className="pi-kanban-hint">{formError}</span>}
-				</div>
+					</div>
 
-				<div className="pi-kanban-section">
-					<span className="pi-kanban-section-title">
-						Children
-						{progress.total > 0 && (
+					<div className="pi-kanban-desc">
+						{edit === "description" ? (
 							<>
-								<span className="pi-kanban-progress" title={`${progress.done}/${progress.total} done`}>
-									<i style={{ width: `${progressPct}%` }} />
-								</span>
-								<span className="pi-kanban-muted">
-									{progress.done}/{progress.total}
-								</span>
+								<textarea
+									className="pi-kanban-desc-textarea"
+									autoFocus
+									aria-label="Description"
+									value={editDraft}
+									placeholder="Add context, acceptance criteria, links… (markdown)"
+									onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setEditDraft(event.target.value)}
+									onKeyDown={(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+										if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+											event.preventDefault();
+											commitEdit();
+										} else if (event.key === "Escape") {
+											event.preventDefault();
+											cancelEdit();
+										}
+									}}
+								/>
+								<div className="pi-kanban-desc-editrow">
+									<button type="button" className="pi-kanban-btn primary" disabled={busy} onClick={commitEdit}>
+										Save
+									</button>
+									<button type="button" className="pi-kanban-btn" disabled={busy} onClick={cancelEdit}>
+										Cancel
+									</button>
+									<span className="pi-kanban-muted">Ctrl+Enter saves · Esc cancels</span>
+								</div>
+							</>
+						) : (
+							<>
+								<div className="pi-kanban-desc-actions">
+									<button
+										type="button"
+										className="pi-kanban-pencil"
+										data-kb-field="description"
+										title="Edit description"
+										aria-label="Edit description"
+										onClick={() => beginEdit("description", item.description ?? "")}
+									>
+										<PencilIcon />
+									</button>
+								</div>
+								{item.description.trim().length === 0 ? (
+									<button
+										type="button"
+										className="pi-kanban-desc-empty"
+										onClick={() => beginEdit("description", "")}
+									>
+										<PencilIcon />
+										No description — add one
+									</button>
+								) : (
+									<Markdown text={item.description} />
+								)}
 							</>
 						)}
-					</span>
-					{data.childItems.length === 0 ? (
-						<span className="pi-kanban-muted">No child items.</span>
-					) : (
-						<div className="pi-kanban-list">
-							{data.childItems.map((child) => (
-								<div className="pi-kanban-list-row" key={child.number}>
-									<button
-										type="button"
-										className="pi-kanban-btn"
-										title="Open this item"
-										onClick={() => actions.openItem(item.project, child.number)}
-									>
-										#{child.number}
-									</button>
-									<span className="pi-kanban-grow" title={child.title}>
-										{child.title || "(untitled)"}
-									</span>
-									<span className="pi-kanban-muted">{child.status}</span>
-									<button
-										type="button"
-										className="pi-kanban-btn"
-										title="Remove the parent link"
-										onClick={() => actions.removeChild(child.number)}
-									>
-										✕
-									</button>
-								</div>
-							))}
-						</div>
-					)}
-					<div className="pi-kanban-row">
-						<input
-							className="pi-kanban-input"
-							value={childDraft}
-							placeholder="item # to adopt"
-							size={10}
-							inputMode="numeric"
-							onChange={(event: ChangeEvent<HTMLInputElement>) => setChildDraft(event.target.value)}
-							onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-								if (event.key === "Enter") {
-									event.preventDefault();
-									addChild();
-								}
-							}}
-						/>
-						<button type="button" className="pi-kanban-btn" onClick={addChild}>
-							Add child
-						</button>
 					</div>
-				</div>
 
-				<div className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Links</span>
-					{item.links.length === 0 ? (
-						<span className="pi-kanban-muted">No linked items.</span>
-					) : (
-						<div className="pi-kanban-list">
-							{item.links.map((link) => (
-								<div className="pi-kanban-list-row" key={`${link.type}:${link.item}`}>
-									<span className="pi-kanban-label plain" data-tone="dim">
-										{link.type}
+					<div className="pi-kanban-dc-section">
+						<span className="pi-kanban-section-title">
+							Children
+							{progress.total > 0 && (
+								<>
+									<span className="pi-kanban-progress" title={`${progress.done}/${progress.total} done`}>
+										<i style={{ width: `${progressPct}%` }} />
 									</span>
-									<button
-										type="button"
-										className="pi-kanban-btn"
-										title="Open the linked item"
-										onClick={() => actions.openItem(item.project, link.item)}
-									>
-										#{link.item}
-									</button>
-									<span className="pi-kanban-grow" title={link.title ?? ""}>
-										{link.title ?? "(missing item)"}
+									<span className="pi-kanban-muted">
+										{progress.done}/{progress.total}
 									</span>
-									{link.status !== undefined && <span className="pi-kanban-muted">{link.status}</span>}
-									<button
-										type="button"
-										className="pi-kanban-btn"
-										title="Remove this link"
-										onClick={() => actions.unlink(link.type, link.item)}
-									>
-										✕
-									</button>
-								</div>
-							))}
-						</div>
-					)}
-					<div className="pi-kanban-row">
-						<input
-							className="pi-kanban-input"
-							value={linkType}
-							title="Link type (related, blocks, dup…)"
-							size={7}
-							onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkType(event.target.value)}
-						/>
-						<input
-							className="pi-kanban-input"
-							value={linkDraft}
-							placeholder="item #"
-							size={7}
-							inputMode="numeric"
-							onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkDraft(event.target.value)}
-							onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-								if (event.key === "Enter") {
-									event.preventDefault();
-									addLink();
-								}
-							}}
-						/>
-						<button type="button" className="pi-kanban-btn" onClick={addLink}>
-							Link
-						</button>
-					</div>
-				</div>
-
-				<div className="pi-kanban-section">
-					<span className="pi-kanban-section-title">
-						Comments
-						<span className="pi-kanban-muted">{item.comments}</span>
-					</span>
-					{data.view.comments.length === 0 ? (
-						<span className="pi-kanban-muted">No comments yet.</span>
-					) : (
-						<div className="pi-kanban-list">
-							{data.view.comments.map((comment, index) => (
-								<div className="pi-kanban-comment" key={`${comment.ts}-${index}`}>
-									<i className="pi-kanban-avatar" title={comment.actor.id} aria-hidden="true">
-										{avatarInitial(comment.actor.id)}
-									</i>
-									<div className="pi-kanban-comment-main">
-										<div className="pi-kanban-comment-head">
-											<span className="pi-kanban-comment-actor" title={comment.actor.id}>
-												{comment.actor.name}
-											</span>
-											<span>{formatAgo(comment.ts, now)}</span>
-										</div>
-										<div className="pi-kanban-comment-body">{comment.body}</div>
+								</>
+							)}
+						</span>
+						{data.childItems.length === 0 ? (
+							<span className="pi-kanban-muted">No child items.</span>
+						) : (
+							<div className="pi-kanban-list">
+								{data.childItems.map((child) => (
+									<div className="pi-kanban-list-row" key={child.number}>
+										<button
+											type="button"
+											className="pi-kanban-btn"
+											title="Open this item"
+											onClick={() => actions.openItem(item.project, child.number)}
+										>
+											#{child.number}
+										</button>
+										<span className="pi-kanban-grow" title={child.title}>
+											{child.title || "(untitled)"}
+										</span>
+										<span className="pi-kanban-muted">{child.status}</span>
+										<button
+											type="button"
+											className="pi-kanban-btn ghost danger"
+											title="Remove the parent link"
+											disabled={busy}
+											onClick={() => actions.removeChild(child.number)}
+										>
+											✕
+										</button>
 									</div>
-								</div>
-							))}
-						</div>
-					)}
-					<textarea
-						className="pi-kanban-textarea"
-						style={{ minHeight: 64 }}
-						value={commentDraft}
-						placeholder="Write a comment… (Ctrl+Enter)"
-						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setCommentDraft(event.target.value)}
-						onKeyDown={(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-							if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-								event.preventDefault();
-								submitComment();
-							}
-						}}
-					/>
-					<div className="pi-kanban-row end">
-						<button type="button" className="pi-kanban-btn" disabled={busy} onClick={submitComment}>
-							Comment
-						</button>
+								))}
+							</div>
+						)}
+						{adding === "child" ? (
+							<div className="pi-kanban-composer-row">
+								<input
+									className="pi-kanban-input"
+									autoFocus
+									value={childDraft}
+									placeholder="item # to adopt"
+									aria-label="Child item number"
+									size={10}
+									inputMode="numeric"
+									onChange={(event: ChangeEvent<HTMLInputElement>) => setChildDraft(event.target.value)}
+									onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+										if (event.key === "Enter") {
+											event.preventDefault();
+											addChild();
+										} else if (event.key === "Escape") {
+											event.preventDefault();
+											setFormError(null);
+											setAdding(null);
+										}
+									}}
+								/>
+								<button type="button" className="pi-kanban-btn" disabled={busy} onClick={addChild}>
+									Add child
+								</button>
+								<button
+									type="button"
+									className="pi-kanban-btn ghost"
+									onClick={() => {
+										setFormError(null);
+										setAdding(null);
+									}}
+								>
+									Cancel
+								</button>
+								{formError !== null && <span className="pi-kanban-hint">{formError}</span>}
+							</div>
+						) : (
+							<button
+								type="button"
+								className="pi-kanban-btn ghost"
+								onClick={() => {
+									setFormError(null);
+									setAdding("child");
+								}}
+							>
+								+ Add child
+							</button>
+						)}
 					</div>
+
+					<div className="pi-kanban-dc-section">
+						<span className="pi-kanban-section-title">Links</span>
+						{item.links.length === 0 ? (
+							<span className="pi-kanban-muted">No linked items.</span>
+						) : (
+							<div className="pi-kanban-list">
+								{item.links.map((link) => (
+									<div className="pi-kanban-list-row" key={`${link.type}:${link.item}`}>
+										<span className="pi-kanban-label plain" data-tone="dim">
+											{link.type}
+										</span>
+										<button
+											type="button"
+											className="pi-kanban-btn"
+											title="Open the linked item"
+											onClick={() => actions.openItem(item.project, link.item)}
+										>
+											#{link.item}
+										</button>
+										<span className="pi-kanban-grow" title={link.title ?? ""}>
+											{link.title ?? "(missing item)"}
+										</span>
+										{link.status !== undefined && <span className="pi-kanban-muted">{link.status}</span>}
+										<button
+											type="button"
+											className="pi-kanban-btn ghost danger"
+											title="Remove this link"
+											disabled={busy}
+											onClick={() => actions.unlink(link.type, link.item)}
+										>
+											✕
+										</button>
+									</div>
+								))}
+							</div>
+						)}
+						{adding === "link" ? (
+							<div className="pi-kanban-composer-row">
+								<input
+									className="pi-kanban-input"
+									value={linkType}
+									title="Link type (related, blocks, dup…)"
+									aria-label="Link type"
+									size={7}
+									onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkType(event.target.value)}
+								/>
+								<input
+									className="pi-kanban-input"
+									autoFocus
+									value={linkDraft}
+									placeholder="item #"
+									aria-label="Linked item number"
+									size={7}
+									inputMode="numeric"
+									onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkDraft(event.target.value)}
+									onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+										if (event.key === "Enter") {
+											event.preventDefault();
+											addLink();
+										} else if (event.key === "Escape") {
+											event.preventDefault();
+											setFormError(null);
+											setAdding(null);
+										}
+									}}
+								/>
+								<button type="button" className="pi-kanban-btn" disabled={busy} onClick={addLink}>
+									Link
+								</button>
+								<button
+									type="button"
+									className="pi-kanban-btn ghost"
+									onClick={() => {
+										setFormError(null);
+										setAdding(null);
+									}}
+								>
+									Cancel
+								</button>
+								{formError !== null && <span className="pi-kanban-hint">{formError}</span>}
+							</div>
+						) : (
+							<button
+								type="button"
+								className="pi-kanban-btn ghost"
+								onClick={() => {
+									setFormError(null);
+									setAdding("link");
+								}}
+							>
+								+ Link
+							</button>
+						)}
+					</div>
+
+					<div className="pi-kanban-dc-section">
+						<span className="pi-kanban-section-title">
+							Comments
+							<span className="pi-kanban-col-count">{item.comments}</span>
+						</span>
+						{data.view.comments.length === 0 ? (
+							<span className="pi-kanban-comment-empty">No comments yet.</span>
+						) : (
+							<div className="pi-kanban-list">
+								{data.view.comments.map((comment, index) => (
+									<div className="pi-kanban-comment" key={`${comment.ts}-${index}`}>
+										<i
+											className={`pi-kanban-avatar lg${comment.actor.id === meId ? " mine" : ""}`}
+											title={comment.actor.id}
+											aria-hidden="true"
+										>
+											{avatarInitial(comment.actor.id)}
+										</i>
+										<div className="pi-kanban-comment-main">
+											<div className="pi-kanban-comment-head">
+												<span className="pi-kanban-comment-actor" title={comment.actor.id}>
+													{comment.actor.name}
+												</span>
+												<span title={isoDateTime(comment.ts)}>{formatAgo(comment.ts, now)}</span>
+											</div>
+											<div className="pi-kanban-comment-body">
+												<Markdown text={comment.body} />
+											</div>
+										</div>
+									</div>
+								))}
+							</div>
+						)}
+						<div className="pi-kanban-composer">
+							<textarea
+								className="pi-kanban-textarea"
+								value={commentDraft}
+								aria-label="Comment"
+								placeholder="Write a comment… (Ctrl+Enter)"
+								onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setCommentDraft(event.target.value)}
+								onKeyDown={(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+									if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+										event.preventDefault();
+										submitComment();
+									}
+								}}
+							/>
+							<div className="pi-kanban-composer-row">
+								<button
+									type="button"
+									className="pi-kanban-btn primary"
+									disabled={busy || commentDraft.trim().length === 0}
+									onClick={submitComment}
+								>
+									{busy ? "Commenting…" : "Comment"}
+								</button>
+								<span className="pi-kanban-muted">Ctrl+Enter sends</span>
+							</div>
+						</div>
+					</div>
+
+					<details className="pi-kanban-details pi-kanban-dc-section">
+						<summary>
+							History
+							<span className="pi-kanban-muted">{events.length}</span>
+						</summary>
+						{events.length === 0 ? (
+							<span className="pi-kanban-muted">No history yet.</span>
+						) : (
+							events.map((event, index) => (
+								<div className="pi-kanban-event" key={`${event.ts}-${event.rev}-${index}`}>
+									<span className="pi-kanban-event-actor" title={event.actor.id}>
+										{event.actor.name}
+									</span>
+									<span className="pi-kanban-event-text">
+										{eventSummary(event)} · {formatAgo(event.ts, now)}
+									</span>
+								</div>
+							))
+						)}
+					</details>
 				</div>
 
-				<details className="pi-kanban-details pi-kanban-section">
-					<summary>
-						History
-						<span className="pi-kanban-muted">{events.length}</span>
-					</summary>
-					{events.length === 0 ? (
-						<span className="pi-kanban-muted">No history yet.</span>
-					) : (
-						events.map((event, index) => (
-							<div className="pi-kanban-event" key={`${event.ts}-${event.rev}-${index}`}>
-								<span className="pi-kanban-event-actor" title={event.actor.id}>
-									{event.actor.name}
-								</span>
-								<span className="pi-kanban-event-text">
-									{eventSummary(event)} · {formatAgo(event.ts, now)}
-								</span>
+				<div className="pi-kanban-rail">
+					<button
+						type="button"
+						className="pi-kanban-rail-summary"
+						aria-expanded={showRailBody}
+						onClick={() => setRailOpen((open) => !open)}
+					>
+						Properties
+						<span className="pi-kanban-muted">{railSummary}</span>
+					</button>
+					{showRailBody && (
+						<div className="pi-kanban-rail-body">
+							<div className="pi-kanban-rail-group">
+								<div className="pi-kanban-rail-head">
+									<span className="pi-kanban-rail-label">Assignees</span>
+									<button
+										type="button"
+										className="pi-kanban-rail-edit"
+										data-kb-field="assignees"
+										data-kb-pop-toggle="assignees"
+										aria-label="Edit assignees"
+										aria-haspopup="dialog"
+										aria-controls={pop === "assignees" ? "pi-kanban-pop-assignees" : undefined}
+										aria-expanded={pop === "assignees"}
+										title="Edit assignees"
+										onClick={() => openPop("assignees")}
+									>
+										<PencilIcon size={10} />
+									</button>
+								</div>
+								<div className="pi-kanban-chiplist">
+									{item.assignees.map((assignee) => (
+										<button
+											key={assignee}
+											type="button"
+											className={`pi-kanban-chip-btn${assignee === meId ? " mine" : ""}`}
+											data-kb-pop-toggle="assignees"
+											title={`${assignee} — edit assignees`}
+											aria-haspopup="dialog"
+											aria-controls={pop === "assignees" ? "pi-kanban-pop-assignees" : undefined}
+											onClick={() => openPop("assignees")}
+										>
+											<i className="pi-kanban-avatar" aria-hidden="true">
+												{avatarInitial(assignee)}
+											</i>
+											{shortActor(assignee)}
+										</button>
+									))}
+									{item.assignees.length === 0 && (
+										<button
+											type="button"
+											className="pi-kanban-editable empty"
+											data-kb-pop-toggle="assignees"
+											aria-label="Assignees"
+											title="Edit assignees"
+											aria-haspopup="dialog"
+											aria-controls={pop === "assignees" ? "pi-kanban-pop-assignees" : undefined}
+											onClick={() => openPop("assignees")}
+										>
+											<span>—</span>
+										</button>
+									)}
+								</div>
+								{pop === "assignees" && renderPop("assignees")}
 							</div>
-						))
-					)}
-				</details>
 
-				<div className="pi-kanban-muted">
-					rev {item.rev} · updated {formatAgo(item.updatedAt, now)} by {item.updatedBy.name} · created{" "}
-					{formatAgo(item.createdAt, now)} by {item.createdBy.name}
+							<div className="pi-kanban-rail-group">
+								<div className="pi-kanban-rail-head">
+									<span className="pi-kanban-rail-label">Labels</span>
+									<button
+										type="button"
+										className="pi-kanban-rail-edit"
+										data-kb-field="labels"
+										data-kb-pop-toggle="labels"
+										aria-label="Edit labels"
+										aria-haspopup="dialog"
+										aria-controls={pop === "labels" ? "pi-kanban-pop-labels" : undefined}
+										aria-expanded={pop === "labels"}
+										title="Edit labels"
+										onClick={() => openPop("labels")}
+									>
+										<PencilIcon size={10} />
+									</button>
+								</div>
+								<div className="pi-kanban-chiplist">
+									{item.labels.map((label) => (
+										<button
+											key={label}
+											type="button"
+											className="pi-kanban-chip-btn"
+											data-tone={labelTone(label)}
+											data-kb-pop-toggle="labels"
+											title={`${label} — edit labels`}
+											aria-haspopup="dialog"
+											aria-controls={pop === "labels" ? "pi-kanban-pop-labels" : undefined}
+											onClick={() => openPop("labels")}
+										>
+											<i className="dot" aria-hidden="true" />
+											{label}
+										</button>
+									))}
+									{item.labels.length === 0 && (
+										<button
+											type="button"
+											className="pi-kanban-editable empty"
+											data-kb-pop-toggle="labels"
+											aria-label="Labels"
+											title="Edit labels"
+											aria-haspopup="dialog"
+											aria-controls={pop === "labels" ? "pi-kanban-pop-labels" : undefined}
+											onClick={() => openPop("labels")}
+										>
+											<span>—</span>
+										</button>
+									)}
+								</div>
+								{pop === "labels" && renderPop("labels")}
+							</div>
+
+							<div className="pi-kanban-rail-group">
+								<div className="pi-kanban-rail-head">
+									<span className="pi-kanban-rail-label">Fields</span>
+								</div>
+								<div className="pi-kanban-rail-rows">
+									<span className="pi-kanban-rail-key">Weight</span>
+									{editableValue(
+										"weight",
+										"Weight",
+										item.weight === undefined ? "—" : String(item.weight),
+										item.weight === undefined ? "" : String(item.weight),
+										{
+											className: item.weight === undefined ? " empty" : "",
+											input: (
+												<input
+													className="pi-kanban-inline-input"
+													autoFocus
+													inputMode="decimal"
+													aria-label="Weight"
+													value={editDraft}
+													placeholder="—"
+													onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
+													onBlur={commitEdit}
+													onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+														if (event.key === "Enter") {
+															event.preventDefault();
+															commitEdit();
+														} else if (event.key === "Escape") {
+															event.preventDefault();
+															cancelEdit();
+														}
+													}}
+												/>
+											),
+										},
+									)}
+									<span className="pi-kanban-rail-key">Start</span>
+									{editableValue("startDate", "Start", item.startDate ?? "—", item.startDate ?? "", {
+										className: (item.startDate ?? "").length === 0 ? " empty" : "",
+										input: (
+											<input
+												className="pi-kanban-inline-input"
+												autoFocus
+												type="date"
+												aria-label="Start date"
+												value={editDraft}
+												onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
+												onBlur={commitEdit}
+												onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+													if (event.key === "Enter") {
+														event.preventDefault();
+														commitEdit();
+													} else if (event.key === "Escape") {
+														event.preventDefault();
+														cancelEdit();
+													}
+												}}
+											/>
+										),
+									})}
+									<span className="pi-kanban-rail-key">Due</span>
+									{editableValue("dueDate", "Due", dueLabel(item.dueDate, now), item.dueDate ?? "", {
+										className: dueClass,
+										title:
+											item.dueDate === undefined
+												? "Edit the due date"
+												: `Edit the due date (${item.dueDate})`,
+										input: (
+											<input
+												className="pi-kanban-inline-input"
+												autoFocus
+												type="date"
+												aria-label="Due date"
+												value={editDraft}
+												onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
+												onBlur={commitEdit}
+												onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+													if (event.key === "Enter") {
+														event.preventDefault();
+														commitEdit();
+													} else if (event.key === "Escape") {
+														event.preventDefault();
+														cancelEdit();
+													}
+												}}
+											/>
+										),
+									})}
+									<span className="pi-kanban-rail-key">Parent</span>
+									{edit === "parent" ? (
+										<input
+											className="pi-kanban-inline-input"
+											autoFocus
+											inputMode="numeric"
+											aria-label="Parent item number"
+											placeholder="item #"
+											value={editDraft}
+											onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
+											onBlur={commitEdit}
+											onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+												if (event.key === "Enter") {
+													event.preventDefault();
+													commitEdit();
+												} else if (event.key === "Escape") {
+													event.preventDefault();
+													cancelEdit();
+												}
+											}}
+										/>
+									) : data.parentItem !== null ? (
+										<div className="pi-kanban-composer-row">
+											<button
+												type="button"
+												className="pi-kanban-editable"
+												data-kb-field="parent"
+												title="Open the parent item"
+												onClick={() => actions.openItem(item.project, data.parentItem!.number)}
+											>
+												<span>
+													#{data.parentItem.number} {data.parentItem.title || "(untitled)"}
+												</span>
+											</button>
+											<button
+												type="button"
+												className="pi-kanban-btn ghost danger"
+												title="Clear the parent"
+												disabled={busy}
+												onClick={() => actions.setParent(null)}
+											>
+												✕
+											</button>
+										</div>
+									) : (
+										<button
+											type="button"
+											className="pi-kanban-editable empty"
+											data-kb-field="parent"
+											aria-label="Parent"
+											title="Set a parent item"
+											onClick={() => beginEdit("parent", "")}
+										>
+											<span>—</span>
+											<i className="pi-kanban-editable-hint" aria-hidden="true">
+												<PencilIcon size={10} />
+											</i>
+										</button>
+									)}
+								</div>
+								{formError !== null && edit !== null && edit !== "description" && edit !== "title" && (
+									<span className="pi-kanban-hint">{formError}</span>
+								)}
+							</div>
+
+							<div className="pi-kanban-rail-foot">
+								<div title={isoDateTime(item.updatedAt)}>
+									rev {item.rev} · updated {formatAgo(item.updatedAt, now)} by {item.updatedBy.name}
+								</div>
+								<div title={isoDateTime(item.createdAt)}>
+									created {formatAgo(item.createdAt, now)} by {item.createdBy.name}
+								</div>
+							</div>
+						</div>
+					)}
 				</div>
 			</div>
 		</div>
@@ -2743,14 +3906,17 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			close: () => setDetail(null),
 			openItem,
 			setForm: (values) => setForm(values),
-			save: () => {
-				if (form === null || base === null) return;
-				const problem = validateForm(form);
+			save: (values) => {
+				// `values` lets an inline editor commit the whole form it just built;
+				// without it the panel's current draft is saved
+				const current = values ?? form;
+				if (current === null || base === null) return;
+				const problem = validateForm(current);
 				if (problem !== null) {
 					setNotice(problem);
 					return;
 				}
-				const patch = patchFromForm(base, form);
+				const patch = patchFromForm(base, current);
 				if (Object.keys(patch).length === 0) return;
 				void run("update", { ...target, patch, expectedRev: item.rev }, { conflictReload: true });
 			},
@@ -2805,16 +3971,20 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	// The drawer is `role="dialog" aria-modal="true"`, so the host's Escape
 	// (`escapeIsFree` yields to `[aria-modal="true"]`) does NOT leave the kanban
 	// main view while a drawer is open — this handler owns that key press and
-	// closes only the drawer. Escape inside a text field is left alone (the
-	// drawer keeps the edit; Cancel/Close still work), the same rule the host
-	// applies to its inputs.
+	// closes only the drawer. Escape inside a text field is left alone: an inline
+	// editor cancels itself and returns focus (and a popover closes itself), the
+	// same rule the host applies to its inputs. Both the event target and the
+	// focused element are checked, because an editor that unmounts itself while
+	// handling Escape (the inline title / weight editors do) drops focus to
+	// <body> before this window listener runs.
 	useEffect(() => {
 		if (detail === null) return;
 		const onKeyDown = (event: KeyboardEvent): void => {
 			if (event.key !== "Escape") return;
-			const active = document.activeElement;
-			const tag = active instanceof HTMLElement ? active.tagName : "";
-			if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+			const inField = (node: unknown): boolean =>
+				node instanceof HTMLElement &&
+				(node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.tagName === "SELECT");
+			if (inField(event.target) || inField(document.activeElement)) return;
 			setDetail(null);
 		};
 		window.addEventListener("keydown", onKeyDown);
@@ -3360,6 +4530,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						form={form}
 						base={base}
 						labelPool={payload?.labels ?? []}
+						assigneePool={payload?.assignees ?? []}
 						meId={meId}
 						busy={busy}
 						now={now}
@@ -3375,10 +4546,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						tabIndex={-1}
 					>
 						<div className="pi-kanban-drawer-head">
-							<span className="pi-kanban-num">#{detail.number}</span>
-							<span className="pi-kanban-drawer-title">
-								{itemError ?? "loading…"}
-							</span>
+							<div className="pi-kanban-drawer-crumb">
+								<span className="pi-kanban-num">#{detail.number}</span>
+								<span className="pi-kanban-drawer-project">
+									{detail.project}
+								</span>
+							</div>
 							<button
 								type="button"
 								className="pi-kanban-btn icon"
@@ -3389,32 +4562,44 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								<CloseIcon />
 							</button>
 						</div>
-						<div className="pi-kanban-drawer-body">
-							{itemError !== null ? (
-								<>
-									<div className="pi-kanban-hint">{itemError}</div>
-									<div className="pi-kanban-row">
-										<button
-											type="button"
-											className="pi-kanban-btn"
-											onClick={() =>
-												void loadItem(
-													{ project: detail.project, number: detail.number },
-													false,
-												)
-											}
-										>
-											Retry
-										</button>
-									</div>
-								</>
-							) : (
-								<>
-									<span className="pi-kanban-skel" style={{ width: "85%", height: 12 }} />
-									<span className="pi-kanban-skel" style={{ width: "60%", height: 12 }} />
-									<span className="pi-kanban-skel" style={{ width: 140, height: 10 }} />
-								</>
-							)}
+						<div className="pi-kanban-drawer-body pi-kanban-detail-body">
+							<div className="pi-kanban-article">
+								{itemError !== null ? (
+									<>
+										<span className="pi-kanban-hint">{itemError}</span>
+										<div className="pi-kanban-row">
+											<button
+												type="button"
+												className="pi-kanban-btn"
+												onClick={() =>
+													void loadItem(
+														{ project: detail.project, number: detail.number },
+														false,
+													)
+												}
+											>
+												Retry
+											</button>
+										</div>
+									</>
+								) : (
+									<>
+										<span className="pi-kanban-skel" style={{ width: "52%", height: 20 }} />
+										<span className="pi-kanban-skel" style={{ width: 120, height: 12 }} />
+										<span className="pi-kanban-skel" style={{ width: "100%", height: 10 }} />
+										<span className="pi-kanban-skel" style={{ width: "92%", height: 10 }} />
+										<span className="pi-kanban-skel" style={{ width: "70%", height: 10 }} />
+									</>
+								)}
+							</div>
+							<div className="pi-kanban-rail">
+								<div className="pi-kanban-rail-body">
+									<span className="pi-kanban-skel" style={{ width: 70, height: 9 }} />
+									<span className="pi-kanban-skel" style={{ width: "100%", height: 14 }} />
+									<span className="pi-kanban-skel" style={{ width: 70, height: 9 }} />
+									<span className="pi-kanban-skel" style={{ width: "80%", height: 14 }} />
+								</div>
+							</div>
 						</div>
 					</div>
 				)

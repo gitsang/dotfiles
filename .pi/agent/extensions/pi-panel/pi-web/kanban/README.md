@@ -163,15 +163,28 @@ Layout:
   assignees, `mine` highlighted) and a meta row: due date (red when overdue,
   amber today/within two days, dimmed in a done column), weight (`w3`), child
   count, comment count;
-- **detail drawer** — a right-hand overlay (560 px, full width ≤ 640 px) over a
-  scrim: head with `#number`, title, archived chip, `Reload` and `Close` icon
-  buttons; title input; status select (tone dot + name), Claim/Release,
-  Archive/Restore; assignee + label chips (add/remove commit immediately);
-  weight/start/due (committed together by `Save changes`) and the description
-  textarea; children (progress bar `done/total` + open / add / remove), links
-  (open / unlink / add with a type), comments stream (avatar, author, age,
-  pre-wrapped body) + composer, `<details>` history tail (`eventSummary` of
-  the last events, collapsed by default), `rev`/timestamps footer;
+- **detail drawer (v2: article + property rail)** — a right-hand overlay over a
+  scrim (880 px, 780 px ≤ 1100 px, full width ≤ 820 px) laid out like a GitLab
+  issue page: the head is only the `#number · project` crumb, `Reload` and
+  `Close`; the single scroll container is a grid of **article + 232 px sticky
+  property rail** (≤ 820 px the rail folds into a collapsible `PROPERTIES` block
+  above the article). The article is the 20 px title, a meta row (status chip =
+  native select inside a pill, Claim/Release, `archived` chip, Archive/Restore),
+  the **markdown-rendered description** (`parseMarkdown()` in `ui.ts` → React
+  elements, no innerHTML), Children (progress bar `done/total` + open / add /
+  remove), Links (open / unlink / add with a type), the comment thread (24 px
+  avatar, author, age, markdown body) with the comment composer at its bottom
+  and a collapsed `<details>` History tail. The rail holds Assignees, Labels,
+  Fields (Weight / Start / Due / Parent) and the `rev`/timestamps footer.
+  **Nothing is a form by default**: every value is display state (text, tone
+  chip, avatar, `—` when empty) and clicking it opens one inline editor
+  (title input, description textarea with Save/Cancel, weight/date/parent
+  inputs, a multi-select popover for assignees/labels with one `Apply` = one
+  RPC). Enter/blur commits through `validateForm` + `patchFromForm` +
+  `expectedRev` (Escape cancels and returns focus; an invalid value keeps the
+  editor open with a hint), the patch is always computed against the last
+  server read so a single-field edit never reverts someone else's change. The
+  comment textarea is the only permanent text field;
 - **new item** — `+ New` (or a column's `+`, which preselects that column)
   opens the same drawer with project, column (tone dot + name), title and
   description;
@@ -202,11 +215,12 @@ Layout:
   is `role="dialog" aria-modal="true"` and takes focus on open, so the host's
   Escape (`escapeIsFree` yields to `[aria-modal="true"]`) closes only the
   drawer instead of leaving the kanban main view; Escape inside a text field is
-  left alone and the `Close`/`Cancel` buttons still work. Clicking the scrim
-  also closes the drawer — except while the open drawer holds unsaved edits (a
-  new item's title/description, a project form, the item's
-  weight/start/due), where the click is ignored so a draft is never dropped
-  silently (`onDirtyChange`).
+  left alone (an inline editor cancels itself and returns focus to the value it
+  was opened from, a popover closes itself and stops the event) and the
+  `Close`/`Cancel` buttons still work. Clicking the scrim also closes the
+  drawer — except while the open drawer holds unsaved edits (an open inline
+  editor or popover, a new item's title/description, a project form), where the
+  click is ignored so a draft is never dropped silently (`onDirtyChange`).
 
 Theme:
 
@@ -289,14 +303,23 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   (`hash32`/`labelTone`/`columnTone` tone buckets, `columnWidthPx`/
   `columnWidthCss` breakpoints, `normalizeQuery`/`activeFilterCount`/
   `hasActiveFilters`, `boardItemCount`, `emptyStateOf` for both payload shapes,
-  `shortActor`/`avatarInitial`, `childProgress`), plus guards that
+  `shortActor`/`avatarInitial`, `childProgress`), the detail-drawer helpers
+  (`parseMarkdown`/`parseMarkdownInline` for the GFM subset, `safeUrl` scheme
+  filtering, `dueLabel`, `isoDateTime`, `toggleValue`, `drawerWidthCss` /
+  `drawerRailOpen` breakpoints), linear-time guards for the markdown parser (a
+  200k-char description of stray `[` parses in tens of milliseconds: the inline
+  probe is bounded and its `]`/`)` lookaheads memoised), plus guards that
   `ORDER_STEP`, `DEFAULT_COLUMNS` and `slugifyProjectId` still match
   `kanban/model.ts`; a source check that every drawer in `web.tsx` (and the
   built `web.js`) is a `role="dialog" aria-modal="true"` modal; a style
   contract (host variables only, no literal colour outside the `--kb-*` block,
   a dot rule per tone, both themes' layer flip, the 1200/900/820/640 breakpoints,
-  40 px touch targets, reduced motion); and a `web.tsx`/`web.js` marker list that
-  keeps every interaction (project select, filters, Claim/Release, Archive,
+  40 px touch targets, reduced motion); a v2 drawer contract (no
+  `dangerouslySetInnerHTML` in `web.tsx` or `web.js`, the 232 px rail column
+  matching its hairline gradient, the 880/780/100 % detail widths on both the
+  drawer and its loading skeleton, the rail never being a scroll container, and
+  the article/rail/popover class names); and a `web.tsx`/`web.js` marker list
+  that keeps every interaction (project select, filters, Claim/Release, Archive,
   children, links, comments, history, drag, tail) and the new class names in
   both the source and the built bundle;
 - `rpc.test.ts` — every RPC method against a throwaway kanban root: board views

@@ -855,3 +855,393 @@ export function childProgress(
 	}
 	return { done: finished, total: childItems.length };
 }
+
+// ---------------------------------------------------------------------------
+// Detail drawer geometry
+// ---------------------------------------------------------------------------
+
+/** viewports at or below this show the property rail as a collapsible block */
+export const DRAWER_RAIL_BREAKPOINT_PX = 820;
+export const DRAWER_WIDE_BREAKPOINT_PX = 1100;
+/** the detail drawer's two desktop widths (below 820 it is full width) */
+export const DRAWER_WIDTH_PX = { wide: 880, mid: 780 } as const;
+
+/**
+ * The detail drawer width for a viewport, mirroring the CSS media queries:
+ * 880px at and above 1101px, 780px at and below 1100px, 100% at and below 820px.
+ */
+export function drawerWidthCss(viewportWidth: number): string {
+	if (!Number.isFinite(viewportWidth)) return `${DRAWER_WIDTH_PX.wide}px`;
+	if (viewportWidth <= DRAWER_RAIL_BREAKPOINT_PX) return "100%";
+	if (viewportWidth <= DRAWER_WIDE_BREAKPOINT_PX) return `${DRAWER_WIDTH_PX.mid}px`;
+	return `${DRAWER_WIDTH_PX.wide}px`;
+}
+
+/** The property rail is a permanent column on wide screens and collapsed on narrow ones. */
+export function drawerRailOpen(viewportWidth: number): boolean {
+	if (!Number.isFinite(viewportWidth)) return true;
+	return viewportWidth > DRAWER_RAIL_BREAKPOINT_PX;
+}
+
+/** Absolute local time, `YYYY-MM-DD HH:mm` (tooltips and the drawer footer). */
+export function isoDateTime(ts: number): string {
+	if (!Number.isFinite(ts) || ts <= 0) return "";
+	const date = new Date(ts);
+	const pad = (value: number): string => String(value).padStart(2, "0");
+	return `${isoDay(ts)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Local midnight of a `YYYY-MM-DD` day, or null when the string is not a day. */
+function dayStart(day: string): number | null {
+	if (!ISO_DATE.test(day)) return null;
+	const [year, month, date] = day.split("-").map((part) => Number.parseInt(part, 10));
+	if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(date)) return null;
+	return new Date(year, month - 1, date).getTime();
+}
+
+/**
+ * How a due date reads in the drawer's property rail: `2d overdue`, `today`,
+ * `in 2d`, the plain day, or an em dash when nothing is set.
+ */
+export function dueLabel(dueDate: string | undefined | null, now: number = Date.now()): string {
+	const state = dueState(dueDate, now);
+	if (state === "none") return "—";
+	const day = dueDate as string;
+	if (state === "open") return day;
+	const due = dayStart(day);
+	const today = dayStart(isoDay(now));
+	if (due === null || today === null) return day;
+	const days = Math.round((due - today) / 86_400_000);
+	if (state === "today") return "today";
+	if (state === "overdue") return `${Math.max(1, -days)}d overdue`;
+	return `in ${Math.max(1, days)}d`;
+}
+
+/** Toggle one value in a multi-select (the assignee / label popovers). */
+export function toggleValue(list: readonly string[], value: string): string[] {
+	return list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value];
+}
+
+// ---------------------------------------------------------------------------
+// Markdown (a small GFM subset) — pure parser, rendered as React elements
+// ---------------------------------------------------------------------------
+
+export type MdInline =
+	| { kind: "text"; text: string }
+	| { kind: "br" }
+	| { kind: "code"; text: string }
+	| { kind: "strong"; text: string }
+	| { kind: "em"; text: string }
+	| { kind: "del"; text: string }
+	| { kind: "link"; text: string; href: string };
+
+export interface MdItem {
+	depth: number;
+	task: boolean | null;
+	spans: MdInline[];
+}
+
+export type MdBlock =
+	| { kind: "p"; spans: MdInline[] }
+	| { kind: "h"; level: number; spans: MdInline[] }
+	| { kind: "code"; lang: string; text: string }
+	| { kind: "list"; ordered: boolean; start: number; items: MdItem[] }
+	| { kind: "quote"; spans: MdInline[] }
+	| { kind: "hr" }
+	| { kind: "image"; alt: string; src: string };
+
+/** Lines past this are dropped: a description is never a novel. */
+const MD_MAX_LINES = 2000;
+/**
+ * A link's label and `](href "title")` tail are capped so probing a `[` is O(1):
+ * a 200k description full of stray `[` (DESCRIPTION_MAX_CHARS) stays linear.
+ */
+const MD_LINK_TEXT_MAX = 512;
+const MD_LINK_TAIL_MAX = 2048;
+const MD_SPACE = /\s/;
+
+const MD_FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([A-Za-z0-9_+#.-]*)\s*$/;
+const MD_HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const MD_HR = /^\s{0,3}([-*_])[ \t]*(\1[ \t]*){2,}$/;
+const MD_QUOTE = /^\s{0,3}>\s?(.*)$/;
+const MD_IMAGE = /^\s{0,3}!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)\s*$/;
+const MD_LIST = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const MD_TASK = /^\[([ xX])\]\s+(.*)$/;
+
+function isMdBlockStart(line: string): boolean {
+	return (
+		MD_FENCE.test(line) ||
+		MD_HEADING.test(line) ||
+		MD_HR.test(line) ||
+		MD_QUOTE.test(line) ||
+		MD_IMAGE.test(line) ||
+		MD_LIST.test(line)
+	);
+}
+
+function pushText(spans: MdInline[], text: string): void {
+	if (text.length === 0) return;
+	const last = spans[spans.length - 1];
+	if (last !== undefined && last.kind === "text") last.text += text;
+	else spans.push({ kind: "text", text });
+}
+
+/** Index of the closing delimiter for an emphasis run, or -1. */
+function findClose(text: string, marker: string, from: number): number {
+	let at = text.indexOf(marker, from);
+	while (at !== -1) {
+		// `_` inside a word (snake_case) does not close an emphasis run
+		if (marker[0] !== "_" || at + marker.length >= text.length || !/[A-Za-z0-9]/.test(text[at + marker.length])) return at;
+		at = text.indexOf(marker, at + 1);
+	}
+	return -1;
+}
+
+/**
+ * Validates the `](href "title")` tail of an inline link, given the `]` and the
+ * `)` that closes it (both already located): `\s*([^)\s]+)(?:\s+"[^"]*")?\s*`.
+ * Returns the href, or null when the tail is not a link (the `[` stays text).
+ */
+function mdLinkHref(source: string, labelEnd: number, parenEnd: number): string | null {
+	let cursor = labelEnd + 2;
+	while (cursor < parenEnd && MD_SPACE.test(source[cursor])) cursor += 1;
+	const urlStart = cursor;
+	while (cursor < parenEnd && !MD_SPACE.test(source[cursor])) cursor += 1;
+	if (cursor === urlStart) return null;
+	const href = source.slice(urlStart, cursor);
+	if (cursor === parenEnd) return href;
+	while (cursor < parenEnd && MD_SPACE.test(source[cursor])) cursor += 1;
+	if (source.charCodeAt(cursor) === 34) {
+		const quoteEnd = source.indexOf('"', cursor + 1);
+		if (quoteEnd === -1 || quoteEnd >= parenEnd) return null;
+		cursor = quoteEnd + 1;
+		while (cursor < parenEnd && MD_SPACE.test(source[cursor])) cursor += 1;
+	}
+	return cursor === parenEnd ? href : null;
+}
+
+/**
+ * Inline markdown of one block: code spans, `**strong**`, `*em*`, `~~del~~`,
+ * `[text](url)`, bare http(s) links and hard line breaks. Anything that does
+ * not match stays literal text; unknown syntax degrades to text, never throws.
+ *
+ * Linear in the input: the scan never copies the remainder of the line and every
+ * lookahead is bounded or memoised, so a description made of 200k `[` parses in
+ * milliseconds instead of minutes.
+ */
+export function parseMarkdownInline(source: string): MdInline[] {
+	const spans: MdInline[] = [];
+	let text = "";
+	const flush = (): void => {
+		pushText(spans, text);
+		text = "";
+	};
+	// `index` only ever moves forward, so the next `]` / `)` can be memoised: each
+	// character is scanned at most once across the whole loop (a cached -1 means
+	// the delimiter does not occur again at all).
+	let nextLabel = -2;
+	let nextParen = -2;
+	const nextIndex = (target: string, from: number, cached: number): number => {
+		if (cached === -1) return -1;
+		if (cached >= from) return cached;
+		return source.indexOf(target, from);
+	};
+	let index = 0;
+	while (index < source.length) {
+		const char = source[index];
+		if (char === "\n") {
+			flush();
+			spans.push({ kind: "br" });
+			index += 1;
+			continue;
+		}
+		if (char === "`") {
+			const close = source.indexOf("`", index + 1);
+			if (close > index + 1) {
+				flush();
+				spans.push({ kind: "code", text: source.slice(index + 1, close) });
+				index = close + 1;
+				continue;
+			}
+		}
+		const paired = ["**", "__", "~~", "*", "_"] as const;
+		let matched = false;
+		// every emphasis marker starts with one of these three characters
+		if (char === "*" || char === "_" || char === "~") {
+			for (const marker of paired) {
+				if (!source.startsWith(marker, index)) continue;
+				if (marker.length === 1 && source.startsWith(`${marker}${marker}`, index)) continue;
+				// a single `_` only opens at a word boundary
+				if (marker === "_" && index > 0 && /[A-Za-z0-9]/.test(source[index - 1])) continue;
+				const close = findClose(source, marker, index + marker.length);
+				if (close <= index + marker.length) continue;
+				const inner = source.slice(index + marker.length, close);
+				if (inner.trim().length === 0) continue;
+				flush();
+				const kind = marker.length === 2 ? (marker === "~~" ? "del" : "strong") : "em";
+				spans.push({ kind, text: inner });
+				index = close + marker.length;
+				matched = true;
+				break;
+			}
+		}
+		if (matched) continue;
+		if (char === "[") {
+			nextLabel = nextIndex("]", index + 1, nextLabel);
+			if (
+				nextLabel !== -1 &&
+				nextLabel - index <= MD_LINK_TEXT_MAX &&
+				source.charCodeAt(nextLabel + 1) === 40 /* ( */
+			) {
+				nextParen = nextIndex(")", nextLabel + 2, nextParen);
+				if (nextParen !== -1 && nextParen - nextLabel <= MD_LINK_TAIL_MAX) {
+					const href = mdLinkHref(source, nextLabel, nextParen);
+					if (href !== null) {
+						flush();
+						spans.push({ kind: "link", text: source.slice(index + 1, nextLabel), href });
+						index = nextParen + 1;
+						continue;
+					}
+				}
+			}
+		}
+		const scheme = source.startsWith("https://", index) ? 8 : source.startsWith("http://", index) ? 7 : 0;
+		if (scheme > 0 && (index === 0 || /[\s(]/.test(source[index - 1]))) {
+			let end = index;
+			while (end < source.length) {
+				const next = source[end];
+				if (MD_SPACE.test(next) || next === "<" || next === ">" || next === "(" || next === ")") break;
+				end += 1;
+			}
+			if (end > index + scheme) {
+				const url = source.slice(index, end).replace(/[.,;:]+$/, "");
+				flush();
+				spans.push({ kind: "link", text: url, href: url });
+				index += url.length;
+				continue;
+			}
+		}
+		text += char;
+		index += 1;
+	}
+	flush();
+	return spans;
+}
+
+/**
+ * Parse the supported markdown subset into block nodes. Blank-line separated
+ * paragraphs, `#` headings, fenced code, lists (nested by indent, `[ ]` tasks),
+ * block quotes, rules and standalone images. Never throws.
+ */
+export function parseMarkdown(source: string): MdBlock[] {
+	if (typeof source !== "string" || source.length === 0) return [];
+	const lines = source.replace(/\r\n?/g, "\n").split("\n").slice(0, MD_MAX_LINES);
+	const blocks: MdBlock[] = [];
+	let index = 0;
+	while (index < lines.length) {
+		const line = lines[index];
+		if (line.trim().length === 0) {
+			index += 1;
+			continue;
+		}
+		const fence = MD_FENCE.exec(line);
+		if (fence !== null) {
+			const marker = fence[1];
+			const language = fence[2] ?? "";
+			const body: string[] = [];
+			index += 1;
+			while (index < lines.length) {
+				const closing = MD_FENCE.exec(lines[index]);
+				if (closing !== null && closing[1][0] === marker[0] && closing[1].length >= marker.length) {
+					index += 1;
+					break;
+				}
+				body.push(lines[index]);
+				index += 1;
+			}
+			blocks.push({ kind: "code", lang: language, text: body.join("\n") });
+			continue;
+		}
+		const heading = MD_HEADING.exec(line);
+		if (heading !== null) {
+			blocks.push({
+				kind: "h",
+				level: heading[1].length,
+				spans: parseMarkdownInline(heading[2]),
+			});
+			index += 1;
+			continue;
+		}
+		if (MD_HR.test(line)) {
+			blocks.push({ kind: "hr" });
+			index += 1;
+			continue;
+		}
+		const image = MD_IMAGE.exec(line);
+		if (image !== null) {
+			blocks.push({ kind: "image", alt: image[1], src: image[2] });
+			index += 1;
+			continue;
+		}
+		if (MD_QUOTE.test(line)) {
+			const quoted: string[] = [];
+			while (index < lines.length) {
+				const quote = MD_QUOTE.exec(lines[index]);
+				if (quote === null) break;
+				quoted.push(quote[1]);
+				index += 1;
+			}
+			blocks.push({ kind: "quote", spans: parseMarkdownInline(quoted.join("\n").trim()) });
+			continue;
+		}
+		const listMatch = MD_LIST.exec(line);
+		if (listMatch !== null) {
+			const ordered = /\d/.test(listMatch[2]);
+			const start = ordered ? Number.parseInt(listMatch[2], 10) : 1;
+			const items: MdItem[] = [];
+			while (index < lines.length) {
+				const entry = MD_LIST.exec(lines[index]);
+				if (entry === null) break;
+				const depth = Math.min(2, Math.floor(entry[1].replace(/\t/g, "  ").length / 2));
+				let body = entry[3];
+				let task: boolean | null = null;
+				const taskMatch = MD_TASK.exec(body);
+				if (taskMatch !== null) {
+					task = taskMatch[1].toLowerCase() === "x";
+					body = taskMatch[2];
+				}
+				items.push({ depth, task, spans: parseMarkdownInline(body) });
+				index += 1;
+			}
+			blocks.push({ kind: "list", ordered, start: Number.isFinite(start) ? start : 1, items });
+			continue;
+		}
+		const paragraph: string[] = [line.trim()];
+		index += 1;
+		while (index < lines.length) {
+			const next = lines[index];
+			if (next.trim().length === 0 || isMdBlockStart(next)) break;
+			paragraph.push(next.trim());
+			index += 1;
+		}
+		blocks.push({ kind: "p", spans: parseMarkdownInline(paragraph.join("\n")) });
+	}
+	return blocks;
+}
+
+/**
+ * Only `http`/`https`/`mailto` and relative targets survive. Control characters
+ * and whitespace are stripped first, so `java\nscript:` is still a scheme and
+ * gets refused; `data:`/`vbscript:` and friends are refused outright.
+ */
+export function safeUrl(raw: string): string | null {
+	if (typeof raw !== "string") return null;
+	const cleaned = raw.replace(/[\u0000-\u0020\u007f]/g, "");
+	if (cleaned.length === 0) return null;
+	const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(cleaned);
+	if (scheme !== null) {
+		const name = scheme[1].toLowerCase();
+		return name === "http" || name === "https" || name === "mailto" ? cleaned : null;
+	}
+	return cleaned;
+}

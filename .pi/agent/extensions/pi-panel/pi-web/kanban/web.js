@@ -506,6 +506,360 @@ function childProgress(childItems, columns) {
 		total: childItems.length
 	};
 }
+/** The property rail is a permanent column on wide screens and collapsed on narrow ones. */
+function drawerRailOpen(viewportWidth) {
+	if (!Number.isFinite(viewportWidth)) return true;
+	return viewportWidth > 820;
+}
+/** Absolute local time, `YYYY-MM-DD HH:mm` (tooltips and the drawer footer). */
+function isoDateTime(ts) {
+	if (!Number.isFinite(ts) || ts <= 0) return "";
+	const date = new Date(ts);
+	const pad = (value) => String(value).padStart(2, "0");
+	return `${isoDay(ts)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+/** Local midnight of a `YYYY-MM-DD` day, or null when the string is not a day. */
+function dayStart(day) {
+	if (!ISO_DATE.test(day)) return null;
+	const [year, month, date] = day.split("-").map((part) => Number.parseInt(part, 10));
+	if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(date)) return null;
+	return new Date(year, month - 1, date).getTime();
+}
+/**
+* How a due date reads in the drawer's property rail: `2d overdue`, `today`,
+* `in 2d`, the plain day, or an em dash when nothing is set.
+*/
+function dueLabel(dueDate, now = Date.now()) {
+	const state = dueState(dueDate, now);
+	if (state === "none") return "—";
+	const day = dueDate;
+	if (state === "open") return day;
+	const due = dayStart(day);
+	const today = dayStart(isoDay(now));
+	if (due === null || today === null) return day;
+	const days = Math.round((due - today) / 864e5);
+	if (state === "today") return "today";
+	if (state === "overdue") return `${Math.max(1, -days)}d overdue`;
+	return `in ${Math.max(1, days)}d`;
+}
+/** Toggle one value in a multi-select (the assignee / label popovers). */
+function toggleValue(list, value) {
+	return list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value];
+}
+/** Lines past this are dropped: a description is never a novel. */
+const MD_MAX_LINES = 2e3;
+/**
+* A link's label and `](href "title")` tail are capped so probing a `[` is O(1):
+* a 200k description full of stray `[` (DESCRIPTION_MAX_CHARS) stays linear.
+*/
+const MD_LINK_TEXT_MAX = 512;
+const MD_LINK_TAIL_MAX = 2048;
+const MD_SPACE = /\s/;
+const MD_FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([A-Za-z0-9_+#.-]*)\s*$/;
+const MD_HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const MD_HR = /^\s{0,3}([-*_])[ \t]*(\1[ \t]*){2,}$/;
+const MD_QUOTE = /^\s{0,3}>\s?(.*)$/;
+const MD_IMAGE = /^\s{0,3}!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)\s*$/;
+const MD_LIST = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const MD_TASK = /^\[([ xX])\]\s+(.*)$/;
+function isMdBlockStart(line) {
+	return MD_FENCE.test(line) || MD_HEADING.test(line) || MD_HR.test(line) || MD_QUOTE.test(line) || MD_IMAGE.test(line) || MD_LIST.test(line);
+}
+function pushText(spans, text) {
+	if (text.length === 0) return;
+	const last = spans[spans.length - 1];
+	if (last !== void 0 && last.kind === "text") last.text += text;
+	else spans.push({
+		kind: "text",
+		text
+	});
+}
+/** Index of the closing delimiter for an emphasis run, or -1. */
+function findClose(text, marker, from) {
+	let at = text.indexOf(marker, from);
+	while (at !== -1) {
+		if (marker[0] !== "_" || at + marker.length >= text.length || !/[A-Za-z0-9]/.test(text[at + marker.length])) return at;
+		at = text.indexOf(marker, at + 1);
+	}
+	return -1;
+}
+/**
+* Validates the `](href "title")` tail of an inline link, given the `]` and the
+* `)` that closes it (both already located): `\s*([^)\s]+)(?:\s+"[^"]*")?\s*`.
+* Returns the href, or null when the tail is not a link (the `[` stays text).
+*/
+function mdLinkHref(source, labelEnd, parenEnd) {
+	let cursor = labelEnd + 2;
+	while (cursor < parenEnd && MD_SPACE.test(source[cursor])) cursor += 1;
+	const urlStart = cursor;
+	while (cursor < parenEnd && !MD_SPACE.test(source[cursor])) cursor += 1;
+	if (cursor === urlStart) return null;
+	const href = source.slice(urlStart, cursor);
+	if (cursor === parenEnd) return href;
+	while (cursor < parenEnd && MD_SPACE.test(source[cursor])) cursor += 1;
+	if (source.charCodeAt(cursor) === 34) {
+		const quoteEnd = source.indexOf("\"", cursor + 1);
+		if (quoteEnd === -1 || quoteEnd >= parenEnd) return null;
+		cursor = quoteEnd + 1;
+		while (cursor < parenEnd && MD_SPACE.test(source[cursor])) cursor += 1;
+	}
+	return cursor === parenEnd ? href : null;
+}
+/**
+* Inline markdown of one block: code spans, `**strong**`, `*em*`, `~~del~~`,
+* `[text](url)`, bare http(s) links and hard line breaks. Anything that does
+* not match stays literal text; unknown syntax degrades to text, never throws.
+*
+* Linear in the input: the scan never copies the remainder of the line and every
+* lookahead is bounded or memoised, so a description made of 200k `[` parses in
+* milliseconds instead of minutes.
+*/
+function parseMarkdownInline(source) {
+	const spans = [];
+	let text = "";
+	const flush = () => {
+		pushText(spans, text);
+		text = "";
+	};
+	let nextLabel = -2;
+	let nextParen = -2;
+	const nextIndex = (target, from, cached) => {
+		if (cached === -1) return -1;
+		if (cached >= from) return cached;
+		return source.indexOf(target, from);
+	};
+	let index = 0;
+	while (index < source.length) {
+		const char = source[index];
+		if (char === "\n") {
+			flush();
+			spans.push({ kind: "br" });
+			index += 1;
+			continue;
+		}
+		if (char === "`") {
+			const close = source.indexOf("`", index + 1);
+			if (close > index + 1) {
+				flush();
+				spans.push({
+					kind: "code",
+					text: source.slice(index + 1, close)
+				});
+				index = close + 1;
+				continue;
+			}
+		}
+		const paired = [
+			"**",
+			"__",
+			"~~",
+			"*",
+			"_"
+		];
+		let matched = false;
+		if (char === "*" || char === "_" || char === "~") for (const marker of paired) {
+			if (!source.startsWith(marker, index)) continue;
+			if (marker.length === 1 && source.startsWith(`${marker}${marker}`, index)) continue;
+			if (marker === "_" && index > 0 && /[A-Za-z0-9]/.test(source[index - 1])) continue;
+			const close = findClose(source, marker, index + marker.length);
+			if (close <= index + marker.length) continue;
+			const inner = source.slice(index + marker.length, close);
+			if (inner.trim().length === 0) continue;
+			flush();
+			const kind = marker.length === 2 ? marker === "~~" ? "del" : "strong" : "em";
+			spans.push({
+				kind,
+				text: inner
+			});
+			index = close + marker.length;
+			matched = true;
+			break;
+		}
+		if (matched) continue;
+		if (char === "[") {
+			nextLabel = nextIndex("]", index + 1, nextLabel);
+			if (nextLabel !== -1 && nextLabel - index <= MD_LINK_TEXT_MAX && source.charCodeAt(nextLabel + 1) === 40) {
+				nextParen = nextIndex(")", nextLabel + 2, nextParen);
+				if (nextParen !== -1 && nextParen - nextLabel <= MD_LINK_TAIL_MAX) {
+					const href = mdLinkHref(source, nextLabel, nextParen);
+					if (href !== null) {
+						flush();
+						spans.push({
+							kind: "link",
+							text: source.slice(index + 1, nextLabel),
+							href
+						});
+						index = nextParen + 1;
+						continue;
+					}
+				}
+			}
+		}
+		const scheme = source.startsWith("https://", index) ? 8 : source.startsWith("http://", index) ? 7 : 0;
+		if (scheme > 0 && (index === 0 || /[\s(]/.test(source[index - 1]))) {
+			let end = index;
+			while (end < source.length) {
+				const next = source[end];
+				if (MD_SPACE.test(next) || next === "<" || next === ">" || next === "(" || next === ")") break;
+				end += 1;
+			}
+			if (end > index + scheme) {
+				const url = source.slice(index, end).replace(/[.,;:]+$/, "");
+				flush();
+				spans.push({
+					kind: "link",
+					text: url,
+					href: url
+				});
+				index += url.length;
+				continue;
+			}
+		}
+		text += char;
+		index += 1;
+	}
+	flush();
+	return spans;
+}
+/**
+* Parse the supported markdown subset into block nodes. Blank-line separated
+* paragraphs, `#` headings, fenced code, lists (nested by indent, `[ ]` tasks),
+* block quotes, rules and standalone images. Never throws.
+*/
+function parseMarkdown(source) {
+	if (typeof source !== "string" || source.length === 0) return [];
+	const lines = source.replace(/\r\n?/g, "\n").split("\n").slice(0, MD_MAX_LINES);
+	const blocks = [];
+	let index = 0;
+	while (index < lines.length) {
+		const line = lines[index];
+		if (line.trim().length === 0) {
+			index += 1;
+			continue;
+		}
+		const fence = MD_FENCE.exec(line);
+		if (fence !== null) {
+			const marker = fence[1];
+			const language = fence[2] ?? "";
+			const body = [];
+			index += 1;
+			while (index < lines.length) {
+				const closing = MD_FENCE.exec(lines[index]);
+				if (closing !== null && closing[1][0] === marker[0] && closing[1].length >= marker.length) {
+					index += 1;
+					break;
+				}
+				body.push(lines[index]);
+				index += 1;
+			}
+			blocks.push({
+				kind: "code",
+				lang: language,
+				text: body.join("\n")
+			});
+			continue;
+		}
+		const heading = MD_HEADING.exec(line);
+		if (heading !== null) {
+			blocks.push({
+				kind: "h",
+				level: heading[1].length,
+				spans: parseMarkdownInline(heading[2])
+			});
+			index += 1;
+			continue;
+		}
+		if (MD_HR.test(line)) {
+			blocks.push({ kind: "hr" });
+			index += 1;
+			continue;
+		}
+		const image = MD_IMAGE.exec(line);
+		if (image !== null) {
+			blocks.push({
+				kind: "image",
+				alt: image[1],
+				src: image[2]
+			});
+			index += 1;
+			continue;
+		}
+		if (MD_QUOTE.test(line)) {
+			const quoted = [];
+			while (index < lines.length) {
+				const quote = MD_QUOTE.exec(lines[index]);
+				if (quote === null) break;
+				quoted.push(quote[1]);
+				index += 1;
+			}
+			blocks.push({
+				kind: "quote",
+				spans: parseMarkdownInline(quoted.join("\n").trim())
+			});
+			continue;
+		}
+		const listMatch = MD_LIST.exec(line);
+		if (listMatch !== null) {
+			const ordered = /\d/.test(listMatch[2]);
+			const start = ordered ? Number.parseInt(listMatch[2], 10) : 1;
+			const items = [];
+			while (index < lines.length) {
+				const entry = MD_LIST.exec(lines[index]);
+				if (entry === null) break;
+				const depth = Math.min(2, Math.floor(entry[1].replace(/\t/g, "  ").length / 2));
+				let body = entry[3];
+				let task = null;
+				const taskMatch = MD_TASK.exec(body);
+				if (taskMatch !== null) {
+					task = taskMatch[1].toLowerCase() === "x";
+					body = taskMatch[2];
+				}
+				items.push({
+					depth,
+					task,
+					spans: parseMarkdownInline(body)
+				});
+				index += 1;
+			}
+			blocks.push({
+				kind: "list",
+				ordered,
+				start: Number.isFinite(start) ? start : 1,
+				items
+			});
+			continue;
+		}
+		const paragraph = [line.trim()];
+		index += 1;
+		while (index < lines.length) {
+			const next = lines[index];
+			if (next.trim().length === 0 || isMdBlockStart(next)) break;
+			paragraph.push(next.trim());
+			index += 1;
+		}
+		blocks.push({
+			kind: "p",
+			spans: parseMarkdownInline(paragraph.join("\n"))
+		});
+	}
+	return blocks;
+}
+/**
+* Only `http`/`https`/`mailto` and relative targets survive. Control characters
+* and whitespace are stripped first, so `java\nscript:` is still a scheme and
+* gets refused; `data:`/`vbscript:` and friends are refused outright.
+*/
+function safeUrl(raw) {
+	if (typeof raw !== "string") return null;
+	const cleaned = raw.replace(/[\u0000-\u0020\u007f]/g, "");
+	if (cleaned.length === 0) return null;
+	const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(cleaned);
+	if (scheme !== null) {
+		const name = scheme[1].toLowerCase();
+		return name === "http" || name === "https" || name === "mailto" ? cleaned : null;
+	}
+	return cleaned;
+}
 // pi-web/kanban/web.tsx
 /**
 * pi-panel.kanban — pi-web plugin browser facet (React 19, built to web.js).
@@ -632,6 +986,12 @@ function PlusIcon() {
 }
 function ReloadIcon() {
 	return /* @__PURE__ */ jsx(Glyph, { children: /* @__PURE__ */ jsx("path", { d: "M20 12a8 8 0 1 1-2.6-5.9M20 4.5V10h-5.5" }) });
+}
+function PencilIcon({ size = 11 }) {
+	return /* @__PURE__ */ jsx(Glyph, {
+		size,
+		children: /* @__PURE__ */ jsx("path", { d: "M4 20h4l10-10-4-4L4 16zM14 6l4 4" })
+	});
 }
 const CSS = `
 /* launcher button in the host sidebar (sidebar.actions) */
@@ -939,21 +1299,27 @@ const CSS = `
 }
 .pi-kanban-label[data-tone="accent"] > .dot,
 .pi-kanban-chip-btn[data-tone="accent"] > .dot,
+.pi-kanban-pop-opt[data-tone="accent"] > .dot,
 .pi-kanban-col-dot[data-tone="accent"] { background: var(--accent); }
 .pi-kanban-label[data-tone="amber"] > .dot,
 .pi-kanban-chip-btn[data-tone="amber"] > .dot,
+.pi-kanban-pop-opt[data-tone="amber"] > .dot,
 .pi-kanban-col-dot[data-tone="amber"] { background: var(--amber); }
 .pi-kanban-label[data-tone="blue"] > .dot,
 .pi-kanban-chip-btn[data-tone="blue"] > .dot,
+.pi-kanban-pop-opt[data-tone="blue"] > .dot,
 .pi-kanban-col-dot[data-tone="blue"] { background: var(--blue); }
 .pi-kanban-label[data-tone="purple"] > .dot,
 .pi-kanban-chip-btn[data-tone="purple"] > .dot,
+.pi-kanban-pop-opt[data-tone="purple"] > .dot,
 .pi-kanban-col-dot[data-tone="purple"] { background: var(--purple); }
 .pi-kanban-label[data-tone="red"] > .dot,
 .pi-kanban-chip-btn[data-tone="red"] > .dot,
+.pi-kanban-pop-opt[data-tone="red"] > .dot,
 .pi-kanban-col-dot[data-tone="red"] { background: var(--red); }
 .pi-kanban-label[data-tone="dim"] > .dot,
 .pi-kanban-chip-btn[data-tone="dim"] > .dot,
+.pi-kanban-pop-opt[data-tone="dim"] > .dot,
 .pi-kanban-col-dot[data-tone="dim"] { background: var(--kb-dot-dim); }
 .pi-kanban-col-name {
   font-size: 12px;
@@ -1207,6 +1573,7 @@ button.pi-kanban-label:hover { color: var(--text); }
 }
 .pi-kanban-drawer-head {
   flex: 0 0 auto;
+  min-height: 44px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1214,6 +1581,19 @@ button.pi-kanban-label:hover { color: var(--text); }
   border-bottom: 1px solid var(--border);
   min-width: 0;
 }
+.pi-kanban-drawer-crumb {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pi-kanban-drawer-project { overflow: hidden; text-overflow: ellipsis; }
 .pi-kanban-drawer-title {
   flex: 1 1 auto;
   min-width: 0;
@@ -1258,6 +1638,7 @@ button.pi-kanban-label:hover { color: var(--text); }
 .pi-kanban-field > .pi-kanban-status > .pi-kanban-status-select { flex: 1 1 auto; min-width: 0; }
 .pi-kanban-status { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .pi-kanban-status > .pi-kanban-col-dot { position: absolute; left: 9px; pointer-events: none; }
+.pi-kanban-status > .caret { position: absolute; right: 8px; pointer-events: none; color: var(--text-faint); font-size: 9px; line-height: 1; }
 .pi-kanban-status-select { padding-left: 24px; }
 .pi-kanban-chiplist { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
 .pi-kanban-chip-btn {
@@ -1311,12 +1692,15 @@ button.pi-kanban-label:hover { color: var(--text); }
   flex: 0 0 auto;
 }
 .pi-kanban-progress > i { display: block; height: 100%; background: var(--accent); }
-.pi-kanban-comment { display: flex; gap: 8px; min-width: 0; }
+.pi-kanban-comment { display: flex; gap: 10px; min-width: 0; padding-top: 12px; }
+.pi-kanban-comment + .pi-kanban-comment { border-top: 1px solid var(--border); }
 .pi-kanban-comment > .pi-kanban-avatar { margin-left: 0; flex: 0 0 auto; }
-.pi-kanban-comment-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
-.pi-kanban-comment-head { display: flex; align-items: baseline; gap: 5px; font-size: 10.5px; color: var(--text-faint); }
-.pi-kanban-comment-actor { color: var(--text-dim); font-weight: 600; }
-.pi-kanban-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55; color: var(--text); }
+.pi-kanban-comment-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.pi-kanban-comment-head { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--text-faint); min-width: 0; }
+.pi-kanban-comment-actor { color: var(--text); font-weight: 600; font-size: 12.5px; }
+.pi-kanban-comment-body { min-width: 0; }
+.pi-kanban-comment-empty { color: var(--text-faint); font-size: 12px; }
+.pi-kanban-avatar.lg { width: 24px; height: 24px; font-size: 11px; border: 0; }
 .pi-kanban-event {
   display: flex;
   gap: 5px;
@@ -1346,6 +1730,432 @@ button.pi-kanban-label:hover { color: var(--text); }
 .pi-kanban-details[open] > summary { margin-bottom: 6px; }
 
 /* ------------------------------------------------------------------ */
+/* Detail drawer v2: article column + property rail                    */
+/* ------------------------------------------------------------------ */
+/* the new-item / project dialogs stay 560px wide (they are forms); only the
+   detail drawer and its loading skeleton widen — one line, because the
+   light-theme audit scans the CSS for line-leading --kb-* declarations */
+.pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 880px; }
+.pi-kanban-detail-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 232px;
+  align-items: start;
+  gap: 0;
+  padding: 0;
+  /* the rail column keeps its surface + hairline for the whole scroll height */
+  background: linear-gradient(to left, var(--bg) 232px, var(--border) 232px, var(--border) 233px, transparent 233px);
+}
+.pi-kanban-drawer-body.pi-kanban-detail-body { padding: 0; }
+.pi-kanban-article {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 28px 32px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.pi-kanban-detail-h { margin: 0; max-width: 560px; min-width: 0; }
+.pi-kanban-detail-title {
+  display: block;
+  width: 100%;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: text;
+  transition: background 0.12s ease;
+}
+.pi-kanban-detail-title:hover { background: var(--bg-hover); }
+.pi-kanban-detail-title.empty { color: var(--text-faint); font-weight: 500; }
+.pi-kanban-title-input {
+  width: 100%;
+  max-width: 560px;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 600;
+  outline: none;
+}
+.pi-kanban-title-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.pi-kanban-title-input::placeholder { color: var(--text-faint); }
+.pi-kanban-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -8px; }
+.pi-kanban-detail-meta .pi-kanban-status-select {
+  appearance: none;
+  height: 26px;
+  padding: 0 22px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-detail-meta .pi-kanban-status-select:hover { border-color: var(--border-strong); color: var(--text); }
+.pi-kanban-btn.ghost { height: 26px; padding: 0 8px; border-color: transparent; background: transparent; }
+.pi-kanban-btn.ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+.pi-kanban-btn.ghost.danger { color: var(--red-text); border-color: transparent; }
+.pi-kanban-btn.ghost.danger:hover:not(:disabled) {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+.pi-kanban-archived {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--bg-active);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* ---- description block (rendered markdown, edit on demand) ---- */
+.pi-kanban-desc { position: relative; max-width: 560px; min-width: 0; }
+.pi-kanban-desc-actions {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.pi-kanban-desc:hover .pi-kanban-desc-actions,
+.pi-kanban-desc:focus-within .pi-kanban-desc-actions { opacity: 1; }
+.pi-kanban-pencil {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.pi-kanban-pencil:hover { color: var(--text); border-color: var(--border-strong); background: var(--bg-hover); }
+.pi-kanban-desc-empty {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-faint);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.pi-kanban-desc-empty:hover { border-color: var(--border-strong); color: var(--text-dim); }
+.pi-kanban-desc-textarea {
+  width: 100%;
+  min-height: 160px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-border);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+.pi-kanban-desc-textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.pi-kanban-desc-editrow { display: flex; align-items: center; gap: 6px; margin-top: 8px; min-width: 0; }
+
+/* ---- markdown (a small GFM subset rendered by web.tsx) ---- */
+.pi-kanban-md { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.pi-kanban-md .pi-kanban-md-p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text); }
+.pi-kanban-md .pi-kanban-md-h { margin: 0; font-weight: 600; line-height: 1.3; color: var(--text); }
+.pi-kanban-md .pi-kanban-md-h[data-level="1"] { font-size: 17px; }
+.pi-kanban-md .pi-kanban-md-h[data-level="2"] { font-size: 15.5px; }
+.pi-kanban-md .pi-kanban-md-h[data-level="3"] { font-size: 14.5px; }
+.pi-kanban-md .pi-kanban-md-h[data-level="4"],
+.pi-kanban-md .pi-kanban-md-h[data-level="5"],
+.pi-kanban-md .pi-kanban-md-h[data-level="6"] { font-size: 13.5px; }
+.pi-kanban-md .pi-kanban-md-code {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+.pi-kanban-md .pi-kanban-md-code > code { border: 0; background: transparent; padding: 0; font-size: inherit; }
+.pi-kanban-md .pi-kanban-md-inline-code {
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--bg-elev-2);
+  font-family: var(--mono);
+  font-size: 0.92em;
+  color: var(--text);
+}
+.pi-kanban-md .pi-kanban-md-ul,
+.pi-kanban-md .pi-kanban-md-ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.pi-kanban-md .pi-kanban-md-li { font-size: 13.5px; line-height: 1.6; color: var(--text); }
+.pi-kanban-md .pi-kanban-md-li[data-depth="1"] { margin-left: 16px; }
+.pi-kanban-md .pi-kanban-md-li[data-depth="2"] { margin-left: 32px; }
+.pi-kanban-md-task { display: inline-block; width: 13px; color: var(--text-faint); }
+.pi-kanban-md .pi-kanban-md-quote {
+  margin: 0;
+  padding: 2px 0 2px 11px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-dim);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.pi-kanban-md .pi-kanban-md-hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
+.pi-kanban-md .pi-kanban-md-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  display: block;
+}
+.pi-kanban-md .pi-kanban-md-link { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.pi-kanban-md .pi-kanban-md-link:hover { color: var(--text); }
+.pi-kanban-md-brokenimg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+/* ---- article sections (children / links / comments / history) ---- */
+.pi-kanban-dc-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 560px; }
+/* the add-row buttons hug their text on the left instead of centring in the column */
+.pi-kanban-dc-section > .pi-kanban-btn.ghost { align-self: flex-start; }
+.pi-kanban-composer { display: flex; flex-direction: column; gap: 6px; max-width: 560px; min-width: 0; }
+.pi-kanban-composer-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.pi-kanban-composer .pi-kanban-textarea { min-height: 72px; font-size: 12.5px; }
+.pi-kanban-textarea::placeholder { color: var(--text-faint); }
+.pi-kanban-textarea:focus { border-color: var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft); }
+.pi-kanban-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+
+/* ---- property rail ---- */
+.pi-kanban-rail {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 22px 14px 24px;
+  font-size: 12px;
+}
+.pi-kanban-rail-summary { display: none; }
+.pi-kanban-rail-summary > .pi-kanban-muted {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-kanban-rail-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.pi-kanban-rail-group { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pi-kanban-rail-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pi-kanban-rail-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+.pi-kanban-rail-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-rail-group:hover .pi-kanban-rail-edit,
+.pi-kanban-rail-group:focus-within .pi-kanban-rail-edit { opacity: 1; }
+.pi-kanban-rail-edit:hover { background: var(--bg-hover); color: var(--text); }
+.pi-kanban-rail-rows { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 4px 6px; align-items: center; }
+.pi-kanban-rail-key { font-size: 11.5px; color: var(--text-faint); }
+.pi-kanban-editable {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.pi-kanban-editable:hover { background: var(--bg-hover); color: var(--text); border-color: var(--border); }
+.pi-kanban-editable > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-kanban-editable.due-overdue { color: var(--red-text); font-weight: 600; }
+.pi-kanban-editable.due-today,
+.pi-kanban-editable.due-soon { color: var(--amber); }
+.pi-kanban-editable.empty > span { color: var(--text-faint); border-bottom: 1px dashed var(--border-strong); }
+.pi-kanban-editable-hint { flex: 0 0 auto; display: inline-flex; color: var(--text-faint); opacity: 0; }
+.pi-kanban-editable:hover .pi-kanban-editable-hint,
+.pi-kanban-editable:focus-visible .pi-kanban-editable-hint { opacity: 1; color: var(--text); }
+.pi-kanban-inline-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  min-width: 0;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.pi-kanban-inline-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.pi-kanban-rail-foot {
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.6;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+/* ---- multi-select popover (assignees / labels) ---- */
+.pi-kanban-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 260px;
+  max-width: min(300px, 82vw);
+  max-height: 300px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-popover);
+  box-shadow: var(--shadow-pop);
+}
+.pi-kanban-pop-filter {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.pi-kanban-pop-filter:focus { border-color: var(--accent-border); }
+.pi-kanban-pop-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.pi-kanban-pop-opt > .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 999px; background: var(--kb-dot-dim); }
+.pi-kanban-pop-opt:hover { background: var(--bg-hover); color: var(--text); }
+.pi-kanban-pop-opt[aria-pressed="true"] { color: var(--text); }
+.pi-kanban-pop-check { flex: 0 0 auto; width: 12px; color: var(--accent); font-size: 10px; }
+/* sticky: with a long option list the popover scrolls, and Apply has to stay reachable */
+.pi-kanban-pop-foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-popover);
+}
+.pi-kanban-pop-foot .pi-kanban-btn { height: 26px; }
+.pi-kanban-pop-opt > .pi-kanban-avatar { width: 14px; height: 14px; font-size: 8px; border: 0; margin-left: 0; }
+.pi-kanban-chip-btn > .pi-kanban-avatar { width: 14px; height: 14px; font-size: 8px; border: 0; }
+.pi-kanban-chip-btn:disabled { opacity: 0.55; cursor: default; }
+.pi-kanban-rail .pi-kanban-chip-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- one focus ring for every inline editor + rail trigger ---- */
+.pi-kanban-detail-title:focus-visible,
+.pi-kanban-editable:focus-visible,
+.pi-kanban-rail-edit:focus-visible,
+.pi-kanban-pencil:focus-visible,
+.pi-kanban-desc-empty:focus-visible,
+.pi-kanban-pop-opt:focus-visible,
+.pi-kanban-pop-filter:focus-visible,
+.pi-kanban-title-input:focus-visible,
+.pi-kanban-inline-input:focus-visible,
+.pi-kanban-rail-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ------------------------------------------------------------------ */
 /* Responsive                                                          */
 /* ------------------------------------------------------------------ */
 @media (max-width: 1200px) {
@@ -1354,7 +2164,56 @@ button.pi-kanban-label:hover { color: var(--text); }
 @media (max-width: 900px) {
   .pi-kanban { --kb-col-w: 240px; }
 }
+@media (max-width: 1100px) {
+  .pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 780px; }
+}
 @media (max-width: 820px) {
+  .pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 100%; }
+  .pi-kanban-detail-body { grid-template-columns: minmax(0, 1fr); background: none; }
+  .pi-kanban-article { padding: 16px 16px 24px; gap: 16px; }
+  .pi-kanban-detail-title,
+  .pi-kanban-title-input { font-size: 18px; }
+  .pi-kanban-rail {
+    position: static;
+    order: -1;
+    width: 100%;
+    padding: 0;
+    gap: 0;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
+  .pi-kanban-rail-summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 40px;
+    padding: 10px 14px;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-faint);
+  }
+  .pi-kanban-rail-summary::before { content: "\\25B8"; font-size: 9px; }
+  .pi-kanban-rail-summary[aria-expanded="true"]::before { content: "\\25BE"; }
+  .pi-kanban-rail-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 14px 14px; }
+  .pi-kanban-rail-edit { opacity: 1; }
+  .pi-kanban-textarea,
+  .pi-kanban-desc-textarea,
+  .pi-kanban-pop-filter,
+  .pi-kanban-inline-input { font-size: 16px; }
+  .pi-kanban-detail-meta .pi-kanban-status-select,
+  .pi-kanban-pop-filter,
+  .pi-kanban-inline-input { height: 40px; }
+  .pi-kanban-title-input { height: 40px; }
+  .pi-kanban-btn.ghost { height: 34px; }
+  .pi-kanban-desc-actions { opacity: 1; }
   .pi-kanban-input,
   .pi-kanban-textarea,
   .pi-kanban-select,
@@ -1383,6 +2242,12 @@ button.pi-kanban-label:hover { color: var(--text); }
      container's aria-label/title so it stays readable on a narrow screen */
   .pi-kanban-live > span { display: none; }
   .pi-kanban-drawer { width: 100%; border-left: 0; }
+  .pi-kanban-article { padding: 14px 12px 24px; }
+}
+@media (hover: none) {
+  .pi-kanban-editable-hint,
+  .pi-kanban-desc-actions,
+  .pi-kanban-rail-edit { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pi-kanban-skel { animation: none; }
@@ -1392,7 +2257,12 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-card,
   .pi-kanban-col,
   .pi-kanban-col-actions,
-  .pi-kanban-col-btn { transition: none; }
+  .pi-kanban-col-btn,
+  .pi-kanban-detail-title,
+  .pi-kanban-desc-actions,
+  .pi-kanban-rail-edit,
+  .pi-kanban-editable,
+  .pi-kanban-editable-hint { transition: none; }
 }
 `;
 function KanbanActionButton({ host }) {
@@ -1893,53 +2763,259 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 		})]
 	});
 }
-function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onDirtyChange }) {
+function renderInline(spans) {
+	return spans.map((span, index) => {
+		switch (span.kind) {
+			case "text": return span.text;
+			case "br": return /* @__PURE__ */ jsx("br", {}, index);
+			case "code": return /* @__PURE__ */ jsx("code", {
+				className: "pi-kanban-md-inline-code",
+				children: span.text
+			}, index);
+			case "strong": return /* @__PURE__ */ jsx("strong", { children: span.text }, index);
+			case "em": return /* @__PURE__ */ jsx("em", { children: span.text }, index);
+			case "del": return /* @__PURE__ */ jsx("del", { children: span.text }, index);
+			case "link": {
+				const href = safeUrl(span.href);
+				if (href === null) return span.text;
+				return /* @__PURE__ */ jsx("a", {
+					className: "pi-kanban-md-link",
+					href,
+					target: "_blank",
+					rel: "noopener noreferrer",
+					children: span.text
+				}, index);
+			}
+			default: return null;
+		}
+	});
+}
+function MdImage({ alt, src }) {
+	const [failed, setFailed] = useState(false);
+	const url = safeUrl(src);
+	if (url === null || failed) return /* @__PURE__ */ jsxs("span", {
+		className: "pi-kanban-md-brokenimg",
+		children: ["⚠ ", alt || src]
+	});
+	return /* @__PURE__ */ jsx("img", {
+		className: "pi-kanban-md-img",
+		src: url,
+		alt,
+		loading: "lazy",
+		referrerPolicy: "no-referrer",
+		onError: () => setFailed(true)
+	});
+}
+function renderMdBlock(block, index) {
+	switch (block.kind) {
+		case "p": return /* @__PURE__ */ jsx("p", {
+			className: "pi-kanban-md-p",
+			children: renderInline(block.spans)
+		}, index);
+		case "h": {
+			const level = Math.min(6, Math.max(1, block.level));
+			const Tag = `h${level}`;
+			return /* @__PURE__ */ jsx(Tag, {
+				className: "pi-kanban-md-h",
+				"data-level": level,
+				children: renderInline(block.spans)
+			}, index);
+		}
+		case "code": return /* @__PURE__ */ jsx("pre", {
+			className: "pi-kanban-md-code",
+			title: block.lang.length > 0 ? block.lang : void 0,
+			children: /* @__PURE__ */ jsx("code", { children: block.text })
+		}, index);
+		case "list": {
+			const items = block.items.map((entry, itemIndex) => /* @__PURE__ */ jsxs("li", {
+				className: "pi-kanban-md-li",
+				"data-depth": entry.depth,
+				children: [entry.task !== null && /* @__PURE__ */ jsx("span", {
+					className: "pi-kanban-md-task",
+					"aria-hidden": "true",
+					children: entry.task ? "☑" : "☐"
+				}), renderInline(entry.spans)]
+			}, itemIndex));
+			return block.ordered ? /* @__PURE__ */ jsx("ol", {
+				className: "pi-kanban-md-ol",
+				start: block.start,
+				children: items
+			}, index) : /* @__PURE__ */ jsx("ul", {
+				className: "pi-kanban-md-ul",
+				children: items
+			}, index);
+		}
+		case "quote": return /* @__PURE__ */ jsx("blockquote", {
+			className: "pi-kanban-md-quote",
+			children: renderInline(block.spans)
+		}, index);
+		case "hr": return /* @__PURE__ */ jsx("hr", { className: "pi-kanban-md-hr" }, index);
+		case "image": return /* @__PURE__ */ jsx(MdImage, {
+			alt: block.alt,
+			src: block.src
+		}, index);
+		default: return null;
+	}
+}
+/** Renders markdown as React elements: text is escaped by React, never innerHTML. */
+function Markdown({ text }) {
+	const blocks = useMemo(() => parseMarkdown(text), [text]);
+	return /* @__PURE__ */ jsx("div", {
+		className: "markdown pi-kanban-md",
+		children: blocks.map(renderMdBlock)
+	});
+}
+function sameMembers(a, b) {
+	return a.length === b.length && a.every((entry) => b.includes(entry));
+}
+function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now, actions, onDirtyChange }) {
 	const item = data.view.item;
 	const rootRef = useRef(null);
+	const popRef = useRef(null);
 	useEffect(() => {
 		rootRef.current?.focus();
 	}, []);
-	const [assigneeDraft, setAssigneeDraft] = useState("");
-	const [labelDraft, setLabelDraft] = useState("");
-	const [parentDraft, setParentDraft] = useState("");
+	const [edit, setEdit] = useState(null);
+	const [editDraft, setEditDraft] = useState("");
+	const editRef = useRef(null);
+	const [pop, setPop] = useState(null);
+	const [popSel, setPopSel] = useState([]);
+	const [popQuery, setPopQuery] = useState("");
+	const [adding, setAdding] = useState(null);
+	const [railOpen, setRailOpen] = useState(false);
+	const [wide, setWide] = useState(() => drawerRailOpen(typeof window === "undefined" ? 1440 : window.innerWidth));
+	const returnFocusRef = useRef(null);
 	const [childDraft, setChildDraft] = useState("");
 	const [linkType, setLinkType] = useState("related");
 	const [linkDraft, setLinkDraft] = useState("");
 	const [commentDraft, setCommentDraft] = useState("");
 	const [formError, setFormError] = useState(null);
-	const dirty = formDirty(base, form);
+	const dirty = formDirty(base, form) || edit !== null || pop !== null || adding !== null;
 	useEffect(() => {
 		onDirtyChange?.(dirty);
 	}, [dirty, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+	useEffect(() => {
+		const query = window.matchMedia("(max-width: 820px)");
+		const sync = () => setWide(drawerRailOpen(window.innerWidth));
+		sync();
+		query.addEventListener("change", sync);
+		return () => query.removeEventListener("change", sync);
+	}, []);
+	useEffect(() => {
+		if (pop === null) return;
+		const onDown = (event) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			if (popRef.current !== null && popRef.current.contains(target)) return;
+			if (target.closest("[data-kb-pop-toggle]") !== null) return;
+			returnFocusRef.current = pop;
+			setPop(null);
+		};
+		document.addEventListener("pointerdown", onDown, true);
+		return () => document.removeEventListener("pointerdown", onDown, true);
+	}, [pop]);
+	useEffect(() => {
+		if (edit !== null || pop !== null || returnFocusRef.current === null) return;
+		const field = returnFocusRef.current;
+		returnFocusRef.current = null;
+		rootRef.current?.querySelector(`[data-kb-field="${field}"]`)?.focus();
+	}, [edit, pop]);
 	const columns = data.columns.length > 0 ? data.columns : projectColumns(void 0);
 	const statusColumn = columns.find((column) => column.id === item.status);
 	const mine = item.assignees.includes(meId);
 	const events = useMemo(() => [...data.view.events].reverse(), [data.view.events]);
 	const progress = useMemo(() => childProgress(data.childItems, columns), [data.childItems, columns]);
 	const progressPct = progress.total === 0 ? 0 : Math.round(progress.done / progress.total * 100);
-	const save = () => {
-		const problem = validateForm(form);
+	const showRailBody = wide || railOpen;
+	const dueKind = dueState(item.dueDate, now);
+	const dueClass = dueKind === "overdue" ? " due-overdue" : dueKind === "today" ? " due-today" : dueKind === "soon" ? " due-soon" : "";
+	const railSummary = [
+		statusColumn?.name ?? item.status,
+		item.assignees.length > 0 ? shortActor(item.assignees[0]) : "",
+		item.labels.length > 0 ? `${item.labels.length} label${item.labels.length === 1 ? "" : "s"}` : ""
+	].filter((part) => part.length > 0).join(" · ");
+	const beginEdit = (field, value) => {
+		setFormError(null);
+		setEditDraft(value);
+		editRef.current = field;
+		setEdit(field);
+	};
+	const cancelEdit = () => {
+		setFormError(null);
+		returnFocusRef.current = editRef.current;
+		editRef.current = null;
+		setEdit(null);
+	};
+	/**
+	* Validate and commit the open inline editor. The patch is computed against
+	* `base` (the last server read), so a single-field edit can never revert a
+	* field someone else changed in the meantime.
+	*/
+	const commitEdit = () => {
+		const field = editRef.current;
+		if (field === null) return;
+		const draft = editDraft;
+		if (field === "parent") {
+			const raw = draft.trim();
+			if (raw.length === 0) {
+				setFormError(null);
+				returnFocusRef.current = "parent";
+				editRef.current = null;
+				setEdit(null);
+				return;
+			}
+			const number = Number.parseInt(raw, 10);
+			if (!Number.isSafeInteger(number) || number <= 0) {
+				setFormError("parent must be an item number");
+				return;
+			}
+			setFormError(null);
+			returnFocusRef.current = "parent";
+			editRef.current = null;
+			setEdit(null);
+			actions.setParent(number);
+			return;
+		}
+		const values = { ...base };
+		values[field] = draft;
+		const problem = validateForm(values);
 		if (problem !== null) {
 			setFormError(problem);
 			return;
 		}
 		setFormError(null);
-		actions.save();
+		returnFocusRef.current = field;
+		editRef.current = null;
+		setEdit(null);
+		actions.setForm(values);
+		actions.save(values);
 	};
-	const addAssignee = () => {
-		const value = assigneeDraft.trim();
-		if (value.length === 0) return;
-		const next = item.assignees.includes(value) ? item.assignees : [...item.assignees, value];
-		setAssigneeDraft("");
-		if (next !== item.assignees) actions.setAssignees(next);
+	const openPop = (field) => {
+		if (pop === field) {
+			returnFocusRef.current = field;
+			setPop(null);
+			return;
+		}
+		setFormError(null);
+		setPopQuery("");
+		setPopSel(field === "assignees" ? [...item.assignees] : [...item.labels]);
+		setPop(field);
 	};
-	const addLabel = () => {
-		const value = labelDraft.trim();
-		if (value.length === 0) return;
-		const next = item.labels.includes(value) ? item.labels : [...item.labels, value];
-		setLabelDraft("");
-		if (next !== item.labels) actions.setLabels(next);
+	const closePop = () => {
+		returnFocusRef.current = pop;
+		setPop(null);
+	};
+	const applyPop = () => {
+		const field = pop;
+		if (field === null) return;
+		const current = field === "assignees" ? item.assignees : item.labels;
+		const next = [...popSel];
+		returnFocusRef.current = field;
+		setPop(null);
+		if (sameMembers(next, current)) return;
+		if (field === "assignees") actions.setAssignees(next);
+		else actions.setLabels(next);
 	};
 	const addChild = () => {
 		const number = Number.parseInt(childDraft.trim(), 10);
@@ -1947,7 +3023,9 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 			setFormError("child must be an item number");
 			return;
 		}
+		setFormError(null);
 		setChildDraft("");
+		setAdding(null);
 		actions.addChild(number);
 	};
 	const addLink = () => {
@@ -1956,7 +3034,9 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 			setFormError("link target must be an item number");
 			return;
 		}
+		setFormError(null);
 		setLinkDraft("");
+		setAdding(null);
 		actions.link(linkType.trim() || "related", number);
 	};
 	const submitComment = () => {
@@ -1965,6 +3045,117 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 		setCommentDraft("");
 		actions.addComment(body);
 	};
+	const renderPop = (field) => {
+		const pool = field === "assignees" ? assigneePool : labelPool;
+		const current = field === "assignees" ? item.assignees : item.labels;
+		const query = popQuery.trim();
+		const all = [.../* @__PURE__ */ new Set([...pool, ...current])];
+		const options = all.filter((option) => query.length === 0 ? true : option.toLowerCase().includes(query.toLowerCase()));
+		const canAdd = query.length > 0 && !all.includes(query);
+		const popDirty = !sameMembers(popSel, current);
+		return /* @__PURE__ */ jsxs("div", {
+			className: "pi-kanban-pop",
+			id: `pi-kanban-pop-${field}`,
+			role: "dialog",
+			"aria-label": `Edit ${field}`,
+			ref: popRef,
+			onKeyDown: (event) => {
+				if (event.key !== "Escape") return;
+				event.preventDefault();
+				event.stopPropagation();
+				closePop();
+			},
+			children: [
+				/* @__PURE__ */ jsx("input", {
+					className: "pi-kanban-pop-filter",
+					autoFocus: true,
+					placeholder: "Filter or add…",
+					"aria-label": `Filter ${field}`,
+					list: field === "labels" ? "pi-kanban-label-pool" : void 0,
+					value: popQuery,
+					onChange: (event) => setPopQuery(event.target.value),
+					onKeyDown: (event) => {
+						if (event.key === "Enter" && query.length > 0) {
+							event.preventDefault();
+							setPopSel(toggleValue(popSel, query));
+						}
+					}
+				}),
+				options.map((option) => /* @__PURE__ */ jsxs("button", {
+					type: "button",
+					className: "pi-kanban-pop-opt",
+					"data-tone": field === "labels" ? labelTone(option) : void 0,
+					"aria-pressed": popSel.includes(option),
+					onClick: () => setPopSel(toggleValue(popSel, option)),
+					children: [
+						/* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-pop-check",
+							"aria-hidden": "true",
+							children: popSel.includes(option) ? "✓" : ""
+						}),
+						field === "assignees" ? /* @__PURE__ */ jsx("i", {
+							className: "pi-kanban-avatar",
+							"aria-hidden": "true",
+							children: avatarInitial(option)
+						}) : /* @__PURE__ */ jsx("i", {
+							className: "dot",
+							"data-tone": labelTone(option),
+							"aria-hidden": "true"
+						}),
+						field === "assignees" ? shortActor(option) : option
+					]
+				}, option)),
+				canAdd && /* @__PURE__ */ jsxs("button", {
+					type: "button",
+					className: "pi-kanban-pop-opt",
+					"aria-pressed": popSel.includes(query),
+					onClick: () => setPopSel(toggleValue(popSel, query)),
+					children: [
+						/* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-pop-check",
+							"aria-hidden": "true",
+							children: "＋"
+						}),
+						"Add “",
+						query,
+						"”"
+					]
+				}),
+				/* @__PURE__ */ jsxs("div", {
+					className: "pi-kanban-pop-foot",
+					children: [/* @__PURE__ */ jsx("button", {
+						type: "button",
+						className: "pi-kanban-btn primary",
+						disabled: busy || !popDirty,
+						onClick: applyPop,
+						children: "Apply"
+					}), /* @__PURE__ */ jsx("button", {
+						type: "button",
+						className: "pi-kanban-btn",
+						onClick: closePop,
+						children: "Cancel"
+					})]
+				}),
+				field === "labels" && /* @__PURE__ */ jsx("datalist", {
+					id: "pi-kanban-label-pool",
+					children: pool.map((label) => /* @__PURE__ */ jsx("option", { value: label }, label))
+				})
+			]
+		});
+	};
+	const editableValue = (field, label, text, value, extra = {}) => edit === field ? extra.input ?? null : /* @__PURE__ */ jsxs("button", {
+		type: "button",
+		className: `pi-kanban-editable${extra.className ?? ""}`,
+		"data-kb-field": field,
+		title: extra.title ?? `Edit ${label}`,
+		"aria-label": label,
+		onClick: () => beginEdit(field, value),
+		children: [/* @__PURE__ */ jsx("span", { children: text }), /* @__PURE__ */ jsx("i", {
+			className: "pi-kanban-editable-hint",
+			"aria-hidden": "true",
+			children: /* @__PURE__ */ jsx(PencilIcon, { size: 10 })
+		})]
+	});
 	return /* @__PURE__ */ jsxs("div", {
 		ref: rootRef,
 		className: "pi-kanban-drawer",
@@ -1975,19 +3166,15 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 		children: [/* @__PURE__ */ jsxs("div", {
 			className: "pi-kanban-drawer-head",
 			children: [
-				/* @__PURE__ */ jsxs("span", {
-					className: "pi-kanban-num",
-					children: ["#", item.number]
-				}),
-				/* @__PURE__ */ jsx("span", {
-					className: "pi-kanban-drawer-title",
-					title: item.title,
-					children: item.title
-				}),
-				item.archived === true && /* @__PURE__ */ jsx("span", {
-					className: "pi-kanban-label plain",
-					"data-tone": "dim",
-					children: "archived"
+				/* @__PURE__ */ jsxs("div", {
+					className: "pi-kanban-drawer-crumb",
+					children: [/* @__PURE__ */ jsxs("span", {
+						className: "pi-kanban-num",
+						children: ["#", item.number]
+					}), /* @__PURE__ */ jsx("span", {
+						className: "pi-kanban-drawer-project",
+						children: item.project
+					})]
 				}),
 				/* @__PURE__ */ jsx("button", {
 					type: "button",
@@ -2008,582 +3195,772 @@ function ItemDrawer({ data, form, base, labelPool, meId, busy, now, actions, onD
 				})
 			]
 		}), /* @__PURE__ */ jsxs("div", {
-			className: "pi-kanban-drawer-body",
-			children: [
-				/* @__PURE__ */ jsxs("label", {
-					className: "pi-kanban-section",
-					children: [/* @__PURE__ */ jsx("span", {
-						className: "pi-kanban-section-title",
-						children: "Title"
-					}), /* @__PURE__ */ jsx("input", {
-						className: "pi-kanban-input",
-						value: form.title,
-						onChange: (event) => actions.setForm({
-							...form,
-							title: event.target.value
-						}),
-						onKeyDown: (event) => {
-							if (event.key === "Enter") {
-								event.preventDefault();
-								save();
+			className: "pi-kanban-drawer-body pi-kanban-detail-body",
+			children: [/* @__PURE__ */ jsxs("div", {
+				className: "pi-kanban-article",
+				children: [
+					/* @__PURE__ */ jsxs("h2", {
+						className: "pi-kanban-detail-h",
+						children: [edit === "title" ? /* @__PURE__ */ jsx("input", {
+							className: "pi-kanban-title-input",
+							autoFocus: true,
+							"aria-label": "Title",
+							value: editDraft,
+							placeholder: "(untitled)",
+							onChange: (event) => setEditDraft(event.target.value),
+							onBlur: commitEdit,
+							onKeyDown: (event) => {
+								if (event.key === "Enter") {
+									event.preventDefault();
+									commitEdit();
+								} else if (event.key === "Escape") {
+									event.preventDefault();
+									cancelEdit();
+								}
 							}
-						}
-					})]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-row",
-					children: [
-						/* @__PURE__ */ jsxs("span", {
-							className: "pi-kanban-status",
-							children: [/* @__PURE__ */ jsx("i", {
-								className: "pi-kanban-col-dot",
-								"data-tone": statusColumn === void 0 ? "red" : columnTone(statusColumn),
-								"aria-hidden": "true"
-							}), /* @__PURE__ */ jsxs("select", {
-								className: "pi-kanban-select pi-kanban-status-select",
-								value: item.status,
-								title: "Move to column",
-								"aria-label": "Move to column",
-								onChange: (event) => actions.move(event.target.value),
-								children: [columns.every((column) => column.id !== item.status) && /* @__PURE__ */ jsxs("option", {
-									value: item.status,
-									children: [item.status, " (unknown column)"]
-								}), columns.map((column) => /* @__PURE__ */ jsx("option", {
-									value: column.id,
-									children: column.name
-								}, column.id))]
-							})]
-						}),
-						mine ? /* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: "pi-kanban-btn",
-							disabled: busy,
-							onClick: () => actions.release(),
-							children: "Release"
 						}) : /* @__PURE__ */ jsx("button", {
 							type: "button",
-							className: "pi-kanban-btn",
-							disabled: busy,
-							onClick: () => actions.claim(),
-							children: "Claim"
-						}),
-						/* @__PURE__ */ jsx("span", { className: "pi-kanban-grow" }),
-						/* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: "pi-kanban-btn danger",
-							disabled: busy,
-							title: item.archived === true ? "Restore this item" : "Archive this item",
-							onClick: () => actions.setArchived(item.archived !== true),
-							children: item.archived === true ? "Restore" : "Archive"
-						})
-					]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-section",
-					children: [/* @__PURE__ */ jsx("span", {
-						className: "pi-kanban-section-title",
-						children: "Assignees"
-					}), /* @__PURE__ */ jsxs("div", {
-						className: "pi-kanban-chiplist",
-						children: [
-							item.assignees.map((assignee) => /* @__PURE__ */ jsxs("button", {
-								type: "button",
-								className: `pi-kanban-chip-btn${assignee === meId ? " mine" : ""}`,
-								title: `Remove ${assignee}`,
-								onClick: () => actions.setAssignees(item.assignees.filter((entry) => entry !== assignee)),
-								children: [
-									/* @__PURE__ */ jsx("i", {
-										className: "pi-kanban-avatar",
-										"aria-hidden": "true",
-										children: avatarInitial(assignee)
-									}),
-									shortActor(assignee),
-									/* @__PURE__ */ jsx("span", {
-										className: "x",
-										children: "✕"
-									})
-								]
-							}, assignee)),
-							/* @__PURE__ */ jsx("input", {
-								className: "pi-kanban-input",
-								value: assigneeDraft,
-								placeholder: "agent:name",
-								size: 12,
-								onChange: (event) => setAssigneeDraft(event.target.value),
-								onKeyDown: (event) => {
-									if (event.key === "Enter") {
-										event.preventDefault();
-										addAssignee();
-									}
-								}
-							}),
-							/* @__PURE__ */ jsx("button", {
-								type: "button",
-								className: "pi-kanban-btn",
-								onClick: addAssignee,
-								children: "Add"
-							})
-						]
-					})]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-section",
-					children: [/* @__PURE__ */ jsx("span", {
-						className: "pi-kanban-section-title",
-						children: "Labels"
-					}), /* @__PURE__ */ jsxs("div", {
-						className: "pi-kanban-chiplist",
-						children: [
-							item.labels.map((label) => /* @__PURE__ */ jsxs("button", {
-								type: "button",
-								className: "pi-kanban-chip-btn",
-								"data-tone": labelTone(label),
-								title: `Remove ${label}`,
-								onClick: () => actions.setLabels(item.labels.filter((entry) => entry !== label)),
-								children: [
-									/* @__PURE__ */ jsx("i", {
-										className: "dot",
-										"aria-hidden": "true"
-									}),
-									label,
-									/* @__PURE__ */ jsx("span", {
-										className: "x",
-										children: "✕"
-									})
-								]
-							}, label)),
-							/* @__PURE__ */ jsx("input", {
-								className: "pi-kanban-input",
-								value: labelDraft,
-								placeholder: "label",
-								size: 10,
-								list: "pi-kanban-label-pool",
-								onChange: (event) => setLabelDraft(event.target.value),
-								onKeyDown: (event) => {
-									if (event.key === "Enter") {
-										event.preventDefault();
-										addLabel();
-									}
-								}
-							}),
-							/* @__PURE__ */ jsx("datalist", {
-								id: "pi-kanban-label-pool",
-								children: labelPool.map((label) => /* @__PURE__ */ jsx("option", { value: label }, label))
-							}),
-							/* @__PURE__ */ jsx("button", {
-								type: "button",
-								className: "pi-kanban-btn",
-								onClick: addLabel,
-								children: "Add"
-							})
-						]
-					})]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-section",
-					children: [
-						/* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-section-title",
-							children: "Fields"
-						}),
-						/* @__PURE__ */ jsxs("label", {
-							className: "pi-kanban-field",
-							children: [/* @__PURE__ */ jsx("span", { children: "Weight" }), /* @__PURE__ */ jsx("input", {
-								className: "pi-kanban-input",
-								value: form.weight,
-								inputMode: "decimal",
-								placeholder: "—",
-								onChange: (event) => actions.setForm({
-									...form,
-									weight: event.target.value
-								})
-							})]
-						}),
-						/* @__PURE__ */ jsxs("label", {
-							className: "pi-kanban-field",
-							children: [/* @__PURE__ */ jsx("span", { children: "Start" }), /* @__PURE__ */ jsx("input", {
-								className: "pi-kanban-input",
-								type: "date",
-								value: form.startDate,
-								onChange: (event) => actions.setForm({
-									...form,
-									startDate: event.target.value
-								})
-							})]
-						}),
-						/* @__PURE__ */ jsxs("label", {
-							className: "pi-kanban-field",
-							children: [/* @__PURE__ */ jsx("span", { children: "Due" }), /* @__PURE__ */ jsx("input", {
-								className: "pi-kanban-input",
-								type: "date",
-								value: form.dueDate,
-								onChange: (event) => actions.setForm({
-									...form,
-									dueDate: event.target.value
-								})
-							})]
-						}),
-						/* @__PURE__ */ jsxs("div", {
-							className: "pi-kanban-field",
-							children: [/* @__PURE__ */ jsx("span", { children: "Parent" }), data.parentItem ? /* @__PURE__ */ jsxs("div", {
-								className: "pi-kanban-row pi-kanban-grow",
-								children: [/* @__PURE__ */ jsxs("button", {
-									type: "button",
-									className: "pi-kanban-btn",
-									title: "Open the parent item",
-									onClick: () => actions.openItem(item.project, data.parentItem.number),
-									children: [
-										"#",
-										data.parentItem.number,
-										" ",
-										data.parentItem.title || "(untitled)"
-									]
-								}), /* @__PURE__ */ jsx("button", {
-									type: "button",
-									className: "pi-kanban-btn",
-									title: "Clear the parent",
-									onClick: () => actions.setParent(null),
-									children: "Clear"
-								})]
-							}) : /* @__PURE__ */ jsxs("div", {
-								className: "pi-kanban-row pi-kanban-grow",
-								children: [/* @__PURE__ */ jsx("input", {
-									className: "pi-kanban-input",
-									value: parentDraft,
-									placeholder: "item #",
-									size: 6,
-									inputMode: "numeric",
-									onChange: (event) => setParentDraft(event.target.value),
-									onKeyDown: (event) => {
-										if (event.key !== "Enter") return;
-										event.preventDefault();
-										const number = Number.parseInt(parentDraft.trim(), 10);
-										if (!Number.isSafeInteger(number) || number <= 0) {
-											setFormError("parent must be an item number");
-											return;
-										}
-										setParentDraft("");
-										actions.setParent(number);
-									}
-								}), /* @__PURE__ */ jsx("button", {
-									type: "button",
-									className: "pi-kanban-btn",
-									onClick: () => {
-										const number = Number.parseInt(parentDraft.trim(), 10);
-										if (!Number.isSafeInteger(number) || number <= 0) {
-											setFormError("parent must be an item number");
-											return;
-										}
-										setParentDraft("");
-										actions.setParent(number);
-									},
-									children: "Set parent"
-								})]
-							})]
-						})
-					]
-				}),
-				/* @__PURE__ */ jsxs("label", {
-					className: "pi-kanban-section",
-					children: [/* @__PURE__ */ jsxs("span", {
-						className: "pi-kanban-section-title",
-						children: ["Description", dirty && /* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-hint",
-							children: "· unsaved changes"
-						})]
-					}), /* @__PURE__ */ jsx("textarea", {
-						className: "pi-kanban-textarea",
-						value: form.description,
-						placeholder: "Add context, acceptance criteria, links…",
-						onChange: (event) => actions.setForm({
-							...form,
-							description: event.target.value
-						})
-					})]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-row",
-					children: [
-						/* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: "pi-kanban-btn primary",
-							disabled: busy || !dirty,
-							onClick: save,
-							children: busy ? "Saving…" : "Save changes"
-						}),
-						dirty && /* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: "pi-kanban-btn",
-							disabled: busy,
-							onClick: () => actions.setForm(base),
-							children: "Discard"
-						}),
-						formError !== null && /* @__PURE__ */ jsx("span", {
+							className: `pi-kanban-detail-title${item.title.length === 0 ? " empty" : ""}`,
+							"data-kb-field": "title",
+							title: "Edit title",
+							onClick: () => beginEdit("title", item.title),
+							children: item.title || "(untitled)"
+						}), formError !== null && edit === "title" && /* @__PURE__ */ jsx("span", {
 							className: "pi-kanban-hint",
 							children: formError
-						})
-					]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-section",
-					children: [
-						/* @__PURE__ */ jsxs("span", {
-							className: "pi-kanban-section-title",
-							children: ["Children", progress.total > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("span", {
-								className: "pi-kanban-progress",
-								title: `${progress.done}/${progress.total} done`,
-								children: /* @__PURE__ */ jsx("i", { style: { width: `${progressPct}%` } })
-							}), /* @__PURE__ */ jsxs("span", {
-								className: "pi-kanban-muted",
+						})]
+					}),
+					/* @__PURE__ */ jsxs("div", {
+						className: "pi-kanban-detail-meta",
+						children: [
+							/* @__PURE__ */ jsxs("span", {
+								className: "pi-kanban-status",
 								children: [
-									progress.done,
-									"/",
-									progress.total
-								]
-							})] })]
-						}),
-						data.childItems.length === 0 ? /* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-muted",
-							children: "No child items."
-						}) : /* @__PURE__ */ jsx("div", {
-							className: "pi-kanban-list",
-							children: data.childItems.map((child) => /* @__PURE__ */ jsxs("div", {
-								className: "pi-kanban-list-row",
-								children: [
-									/* @__PURE__ */ jsxs("button", {
-										type: "button",
-										className: "pi-kanban-btn",
-										title: "Open this item",
-										onClick: () => actions.openItem(item.project, child.number),
-										children: ["#", child.number]
+									/* @__PURE__ */ jsx("i", {
+										className: "pi-kanban-col-dot",
+										"data-tone": statusColumn === void 0 ? "red" : columnTone(statusColumn),
+										"aria-hidden": "true"
+									}),
+									/* @__PURE__ */ jsxs("select", {
+										className: "pi-kanban-select pi-kanban-status-select",
+										value: item.status,
+										title: "Move to column",
+										"aria-label": "Move to column",
+										disabled: busy,
+										onChange: (event) => actions.move(event.target.value),
+										children: [columns.every((column) => column.id !== item.status) && /* @__PURE__ */ jsxs("option", {
+											value: item.status,
+											children: [item.status, " (unknown column)"]
+										}), columns.map((column) => /* @__PURE__ */ jsx("option", {
+											value: column.id,
+											children: column.name
+										}, column.id))]
 									}),
 									/* @__PURE__ */ jsx("span", {
-										className: "pi-kanban-grow",
-										title: child.title,
-										children: child.title || "(untitled)"
-									}),
-									/* @__PURE__ */ jsx("span", {
-										className: "pi-kanban-muted",
-										children: child.status
-									}),
-									/* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: "pi-kanban-btn",
-										title: "Remove the parent link",
-										onClick: () => actions.removeChild(child.number),
-										children: "✕"
+										className: "caret",
+										"aria-hidden": "true",
+										children: "▾"
 									})
 								]
-							}, child.number))
-						}),
-						/* @__PURE__ */ jsxs("div", {
-							className: "pi-kanban-row",
-							children: [/* @__PURE__ */ jsx("input", {
-								className: "pi-kanban-input",
-								value: childDraft,
-								placeholder: "item # to adopt",
-								size: 10,
-								inputMode: "numeric",
-								onChange: (event) => setChildDraft(event.target.value),
-								onKeyDown: (event) => {
-									if (event.key === "Enter") {
-										event.preventDefault();
-										addChild();
-									}
-								}
-							}), /* @__PURE__ */ jsx("button", {
+							}),
+							mine ? /* @__PURE__ */ jsx("button", {
 								type: "button",
-								className: "pi-kanban-btn",
-								onClick: addChild,
-								children: "Add child"
-							})]
-						})
-					]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-section",
-					children: [
-						/* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-section-title",
-							children: "Links"
-						}),
-						item.links.length === 0 ? /* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-muted",
-							children: "No linked items."
-						}) : /* @__PURE__ */ jsx("div", {
-							className: "pi-kanban-list",
-							children: item.links.map((link) => /* @__PURE__ */ jsxs("div", {
-								className: "pi-kanban-list-row",
-								children: [
-									/* @__PURE__ */ jsx("span", {
-										className: "pi-kanban-label plain",
-										"data-tone": "dim",
-										children: link.type
-									}),
-									/* @__PURE__ */ jsxs("button", {
-										type: "button",
-										className: "pi-kanban-btn",
-										title: "Open the linked item",
-										onClick: () => actions.openItem(item.project, link.item),
-										children: ["#", link.item]
-									}),
-									/* @__PURE__ */ jsx("span", {
-										className: "pi-kanban-grow",
-										title: link.title ?? "",
-										children: link.title ?? "(missing item)"
-									}),
-									link.status !== void 0 && /* @__PURE__ */ jsx("span", {
-										className: "pi-kanban-muted",
-										children: link.status
-									}),
-									/* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: "pi-kanban-btn",
-										title: "Remove this link",
-										onClick: () => actions.unlink(link.type, link.item),
-										children: "✕"
-									})
-								]
-							}, `${link.type}:${link.item}`))
-						}),
-						/* @__PURE__ */ jsxs("div", {
-							className: "pi-kanban-row",
+								className: "pi-kanban-btn ghost",
+								disabled: busy,
+								onClick: () => actions.release(),
+								children: "Release"
+							}) : /* @__PURE__ */ jsx("button", {
+								type: "button",
+								className: "pi-kanban-btn ghost",
+								disabled: busy,
+								onClick: () => actions.claim(),
+								children: "Claim"
+							}),
+							/* @__PURE__ */ jsx("span", { className: "pi-kanban-grow" }),
+							item.archived === true && /* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-archived",
+								children: "archived"
+							}),
+							/* @__PURE__ */ jsx("button", {
+								type: "button",
+								className: "pi-kanban-btn ghost danger",
+								disabled: busy,
+								title: item.archived === true ? "Restore this item" : "Archive this item",
+								onClick: () => actions.setArchived(item.archived !== true),
+								children: item.archived === true ? "Restore" : "Archive"
+							})
+						]
+					}),
+					/* @__PURE__ */ jsx("div", {
+						className: "pi-kanban-desc",
+						children: edit === "description" ? /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("textarea", {
+							className: "pi-kanban-desc-textarea",
+							autoFocus: true,
+							"aria-label": "Description",
+							value: editDraft,
+							placeholder: "Add context, acceptance criteria, links… (markdown)",
+							onChange: (event) => setEditDraft(event.target.value),
+							onKeyDown: (event) => {
+								if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+									event.preventDefault();
+									commitEdit();
+								} else if (event.key === "Escape") {
+									event.preventDefault();
+									cancelEdit();
+								}
+							}
+						}), /* @__PURE__ */ jsxs("div", {
+							className: "pi-kanban-desc-editrow",
 							children: [
-								/* @__PURE__ */ jsx("input", {
-									className: "pi-kanban-input",
-									value: linkType,
-									title: "Link type (related, blocks, dup…)",
-									size: 7,
-									onChange: (event) => setLinkType(event.target.value)
-								}),
-								/* @__PURE__ */ jsx("input", {
-									className: "pi-kanban-input",
-									value: linkDraft,
-									placeholder: "item #",
-									size: 7,
-									inputMode: "numeric",
-									onChange: (event) => setLinkDraft(event.target.value),
-									onKeyDown: (event) => {
-										if (event.key === "Enter") {
-											event.preventDefault();
-											addLink();
-										}
-									}
+								/* @__PURE__ */ jsx("button", {
+									type: "button",
+									className: "pi-kanban-btn primary",
+									disabled: busy,
+									onClick: commitEdit,
+									children: "Save"
 								}),
 								/* @__PURE__ */ jsx("button", {
 									type: "button",
 									className: "pi-kanban-btn",
-									onClick: addLink,
-									children: "Link"
+									disabled: busy,
+									onClick: cancelEdit,
+									children: "Cancel"
+								}),
+								/* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-muted",
+									children: "Ctrl+Enter saves · Esc cancels"
 								})
 							]
-						})
-					]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-section",
-					children: [
-						/* @__PURE__ */ jsxs("span", {
-							className: "pi-kanban-section-title",
-							children: ["Comments", /* @__PURE__ */ jsx("span", {
-								className: "pi-kanban-muted",
-								children: item.comments
-							})]
-						}),
-						data.view.comments.length === 0 ? /* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-muted",
-							children: "No comments yet."
-						}) : /* @__PURE__ */ jsx("div", {
-							className: "pi-kanban-list",
-							children: data.view.comments.map((comment, index) => /* @__PURE__ */ jsxs("div", {
-								className: "pi-kanban-comment",
-								children: [/* @__PURE__ */ jsx("i", {
-									className: "pi-kanban-avatar",
-									title: comment.actor.id,
-									"aria-hidden": "true",
-									children: avatarInitial(comment.actor.id)
-								}), /* @__PURE__ */ jsxs("div", {
-									className: "pi-kanban-comment-main",
-									children: [/* @__PURE__ */ jsxs("div", {
-										className: "pi-kanban-comment-head",
-										children: [/* @__PURE__ */ jsx("span", {
-											className: "pi-kanban-comment-actor",
-											title: comment.actor.id,
-											children: comment.actor.name
-										}), /* @__PURE__ */ jsx("span", { children: formatAgo(comment.ts, now) })]
-									}), /* @__PURE__ */ jsx("div", {
-										className: "pi-kanban-comment-body",
-										children: comment.body
-									})]
-								})]
-							}, `${comment.ts}-${index}`))
-						}),
-						/* @__PURE__ */ jsx("textarea", {
-							className: "pi-kanban-textarea",
-							style: { minHeight: 64 },
-							value: commentDraft,
-							placeholder: "Write a comment… (Ctrl+Enter)",
-							onChange: (event) => setCommentDraft(event.target.value),
-							onKeyDown: (event) => {
-								if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-									event.preventDefault();
-									submitComment();
-								}
-							}
-						}),
-						/* @__PURE__ */ jsx("div", {
-							className: "pi-kanban-row end",
+						})] }) : /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("div", {
+							className: "pi-kanban-desc-actions",
 							children: /* @__PURE__ */ jsx("button", {
 								type: "button",
-								className: "pi-kanban-btn",
-								disabled: busy,
-								onClick: submitComment,
-								children: "Comment"
+								className: "pi-kanban-pencil",
+								"data-kb-field": "description",
+								title: "Edit description",
+								"aria-label": "Edit description",
+								onClick: () => beginEdit("description", item.description ?? ""),
+								children: /* @__PURE__ */ jsx(PencilIcon, {})
 							})
+						}), item.description.trim().length === 0 ? /* @__PURE__ */ jsxs("button", {
+							type: "button",
+							className: "pi-kanban-desc-empty",
+							onClick: () => beginEdit("description", ""),
+							children: [/* @__PURE__ */ jsx(PencilIcon, {}), "No description — add one"]
+						}) : /* @__PURE__ */ jsx(Markdown, { text: item.description })] })
+					}),
+					/* @__PURE__ */ jsxs("div", {
+						className: "pi-kanban-dc-section",
+						children: [
+							/* @__PURE__ */ jsxs("span", {
+								className: "pi-kanban-section-title",
+								children: ["Children", progress.total > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-progress",
+									title: `${progress.done}/${progress.total} done`,
+									children: /* @__PURE__ */ jsx("i", { style: { width: `${progressPct}%` } })
+								}), /* @__PURE__ */ jsxs("span", {
+									className: "pi-kanban-muted",
+									children: [
+										progress.done,
+										"/",
+										progress.total
+									]
+								})] })]
+							}),
+							data.childItems.length === 0 ? /* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-muted",
+								children: "No child items."
+							}) : /* @__PURE__ */ jsx("div", {
+								className: "pi-kanban-list",
+								children: data.childItems.map((child) => /* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-list-row",
+									children: [
+										/* @__PURE__ */ jsxs("button", {
+											type: "button",
+											className: "pi-kanban-btn",
+											title: "Open this item",
+											onClick: () => actions.openItem(item.project, child.number),
+											children: ["#", child.number]
+										}),
+										/* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-grow",
+											title: child.title,
+											children: child.title || "(untitled)"
+										}),
+										/* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-muted",
+											children: child.status
+										}),
+										/* @__PURE__ */ jsx("button", {
+											type: "button",
+											className: "pi-kanban-btn ghost danger",
+											title: "Remove the parent link",
+											disabled: busy,
+											onClick: () => actions.removeChild(child.number),
+											children: "✕"
+										})
+									]
+								}, child.number))
+							}),
+							adding === "child" ? /* @__PURE__ */ jsxs("div", {
+								className: "pi-kanban-composer-row",
+								children: [
+									/* @__PURE__ */ jsx("input", {
+										className: "pi-kanban-input",
+										autoFocus: true,
+										value: childDraft,
+										placeholder: "item # to adopt",
+										"aria-label": "Child item number",
+										size: 10,
+										inputMode: "numeric",
+										onChange: (event) => setChildDraft(event.target.value),
+										onKeyDown: (event) => {
+											if (event.key === "Enter") {
+												event.preventDefault();
+												addChild();
+											} else if (event.key === "Escape") {
+												event.preventDefault();
+												setFormError(null);
+												setAdding(null);
+											}
+										}
+									}),
+									/* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: "pi-kanban-btn",
+										disabled: busy,
+										onClick: addChild,
+										children: "Add child"
+									}),
+									/* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: "pi-kanban-btn ghost",
+										onClick: () => {
+											setFormError(null);
+											setAdding(null);
+										},
+										children: "Cancel"
+									}),
+									formError !== null && /* @__PURE__ */ jsx("span", {
+										className: "pi-kanban-hint",
+										children: formError
+									})
+								]
+							}) : /* @__PURE__ */ jsx("button", {
+								type: "button",
+								className: "pi-kanban-btn ghost",
+								onClick: () => {
+									setFormError(null);
+									setAdding("child");
+								},
+								children: "+ Add child"
+							})
+						]
+					}),
+					/* @__PURE__ */ jsxs("div", {
+						className: "pi-kanban-dc-section",
+						children: [
+							/* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-section-title",
+								children: "Links"
+							}),
+							item.links.length === 0 ? /* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-muted",
+								children: "No linked items."
+							}) : /* @__PURE__ */ jsx("div", {
+								className: "pi-kanban-list",
+								children: item.links.map((link) => /* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-list-row",
+									children: [
+										/* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-label plain",
+											"data-tone": "dim",
+											children: link.type
+										}),
+										/* @__PURE__ */ jsxs("button", {
+											type: "button",
+											className: "pi-kanban-btn",
+											title: "Open the linked item",
+											onClick: () => actions.openItem(item.project, link.item),
+											children: ["#", link.item]
+										}),
+										/* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-grow",
+											title: link.title ?? "",
+											children: link.title ?? "(missing item)"
+										}),
+										link.status !== void 0 && /* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-muted",
+											children: link.status
+										}),
+										/* @__PURE__ */ jsx("button", {
+											type: "button",
+											className: "pi-kanban-btn ghost danger",
+											title: "Remove this link",
+											disabled: busy,
+											onClick: () => actions.unlink(link.type, link.item),
+											children: "✕"
+										})
+									]
+								}, `${link.type}:${link.item}`))
+							}),
+							adding === "link" ? /* @__PURE__ */ jsxs("div", {
+								className: "pi-kanban-composer-row",
+								children: [
+									/* @__PURE__ */ jsx("input", {
+										className: "pi-kanban-input",
+										value: linkType,
+										title: "Link type (related, blocks, dup…)",
+										"aria-label": "Link type",
+										size: 7,
+										onChange: (event) => setLinkType(event.target.value)
+									}),
+									/* @__PURE__ */ jsx("input", {
+										className: "pi-kanban-input",
+										autoFocus: true,
+										value: linkDraft,
+										placeholder: "item #",
+										"aria-label": "Linked item number",
+										size: 7,
+										inputMode: "numeric",
+										onChange: (event) => setLinkDraft(event.target.value),
+										onKeyDown: (event) => {
+											if (event.key === "Enter") {
+												event.preventDefault();
+												addLink();
+											} else if (event.key === "Escape") {
+												event.preventDefault();
+												setFormError(null);
+												setAdding(null);
+											}
+										}
+									}),
+									/* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: "pi-kanban-btn",
+										disabled: busy,
+										onClick: addLink,
+										children: "Link"
+									}),
+									/* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: "pi-kanban-btn ghost",
+										onClick: () => {
+											setFormError(null);
+											setAdding(null);
+										},
+										children: "Cancel"
+									}),
+									formError !== null && /* @__PURE__ */ jsx("span", {
+										className: "pi-kanban-hint",
+										children: formError
+									})
+								]
+							}) : /* @__PURE__ */ jsx("button", {
+								type: "button",
+								className: "pi-kanban-btn ghost",
+								onClick: () => {
+									setFormError(null);
+									setAdding("link");
+								},
+								children: "+ Link"
+							})
+						]
+					}),
+					/* @__PURE__ */ jsxs("div", {
+						className: "pi-kanban-dc-section",
+						children: [
+							/* @__PURE__ */ jsxs("span", {
+								className: "pi-kanban-section-title",
+								children: ["Comments", /* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-col-count",
+									children: item.comments
+								})]
+							}),
+							data.view.comments.length === 0 ? /* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-comment-empty",
+								children: "No comments yet."
+							}) : /* @__PURE__ */ jsx("div", {
+								className: "pi-kanban-list",
+								children: data.view.comments.map((comment, index) => /* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-comment",
+									children: [/* @__PURE__ */ jsx("i", {
+										className: `pi-kanban-avatar lg${comment.actor.id === meId ? " mine" : ""}`,
+										title: comment.actor.id,
+										"aria-hidden": "true",
+										children: avatarInitial(comment.actor.id)
+									}), /* @__PURE__ */ jsxs("div", {
+										className: "pi-kanban-comment-main",
+										children: [/* @__PURE__ */ jsxs("div", {
+											className: "pi-kanban-comment-head",
+											children: [/* @__PURE__ */ jsx("span", {
+												className: "pi-kanban-comment-actor",
+												title: comment.actor.id,
+												children: comment.actor.name
+											}), /* @__PURE__ */ jsx("span", {
+												title: isoDateTime(comment.ts),
+												children: formatAgo(comment.ts, now)
+											})]
+										}), /* @__PURE__ */ jsx("div", {
+											className: "pi-kanban-comment-body",
+											children: /* @__PURE__ */ jsx(Markdown, { text: comment.body })
+										})]
+									})]
+								}, `${comment.ts}-${index}`))
+							}),
+							/* @__PURE__ */ jsxs("div", {
+								className: "pi-kanban-composer",
+								children: [/* @__PURE__ */ jsx("textarea", {
+									className: "pi-kanban-textarea",
+									value: commentDraft,
+									"aria-label": "Comment",
+									placeholder: "Write a comment… (Ctrl+Enter)",
+									onChange: (event) => setCommentDraft(event.target.value),
+									onKeyDown: (event) => {
+										if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+											event.preventDefault();
+											submitComment();
+										}
+									}
+								}), /* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-composer-row",
+									children: [/* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: "pi-kanban-btn primary",
+										disabled: busy || commentDraft.trim().length === 0,
+										onClick: submitComment,
+										children: busy ? "Commenting…" : "Comment"
+									}), /* @__PURE__ */ jsx("span", {
+										className: "pi-kanban-muted",
+										children: "Ctrl+Enter sends"
+									})]
+								})]
+							})
+						]
+					}),
+					/* @__PURE__ */ jsxs("details", {
+						className: "pi-kanban-details pi-kanban-dc-section",
+						children: [/* @__PURE__ */ jsxs("summary", { children: ["History", /* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-muted",
+							children: events.length
+						})] }), events.length === 0 ? /* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-muted",
+							children: "No history yet."
+						}) : events.map((event, index) => /* @__PURE__ */ jsxs("div", {
+							className: "pi-kanban-event",
+							children: [/* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-event-actor",
+								title: event.actor.id,
+								children: event.actor.name
+							}), /* @__PURE__ */ jsxs("span", {
+								className: "pi-kanban-event-text",
+								children: [
+									eventSummary(event),
+									" · ",
+									formatAgo(event.ts, now)
+								]
+							})]
+						}, `${event.ts}-${event.rev}-${index}`))]
+					})
+				]
+			}), /* @__PURE__ */ jsxs("div", {
+				className: "pi-kanban-rail",
+				children: [/* @__PURE__ */ jsxs("button", {
+					type: "button",
+					className: "pi-kanban-rail-summary",
+					"aria-expanded": showRailBody,
+					onClick: () => setRailOpen((open) => !open),
+					children: ["Properties", /* @__PURE__ */ jsx("span", {
+						className: "pi-kanban-muted",
+						children: railSummary
+					})]
+				}), showRailBody && /* @__PURE__ */ jsxs("div", {
+					className: "pi-kanban-rail-body",
+					children: [
+						/* @__PURE__ */ jsxs("div", {
+							className: "pi-kanban-rail-group",
+							children: [
+								/* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-rail-head",
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "pi-kanban-rail-label",
+										children: "Assignees"
+									}), /* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: "pi-kanban-rail-edit",
+										"data-kb-field": "assignees",
+										"data-kb-pop-toggle": "assignees",
+										"aria-label": "Edit assignees",
+										"aria-haspopup": "dialog",
+										"aria-controls": pop === "assignees" ? "pi-kanban-pop-assignees" : void 0,
+										"aria-expanded": pop === "assignees",
+										title: "Edit assignees",
+										onClick: () => openPop("assignees"),
+										children: /* @__PURE__ */ jsx(PencilIcon, { size: 10 })
+									})]
+								}),
+								/* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-chiplist",
+									children: [item.assignees.map((assignee) => /* @__PURE__ */ jsxs("button", {
+										type: "button",
+										className: `pi-kanban-chip-btn${assignee === meId ? " mine" : ""}`,
+										"data-kb-pop-toggle": "assignees",
+										title: `${assignee} — edit assignees`,
+										"aria-haspopup": "dialog",
+										"aria-controls": pop === "assignees" ? "pi-kanban-pop-assignees" : void 0,
+										onClick: () => openPop("assignees"),
+										children: [/* @__PURE__ */ jsx("i", {
+											className: "pi-kanban-avatar",
+											"aria-hidden": "true",
+											children: avatarInitial(assignee)
+										}), shortActor(assignee)]
+									}, assignee)), item.assignees.length === 0 && /* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: "pi-kanban-editable empty",
+										"data-kb-pop-toggle": "assignees",
+										"aria-label": "Assignees",
+										title: "Edit assignees",
+										"aria-haspopup": "dialog",
+										"aria-controls": pop === "assignees" ? "pi-kanban-pop-assignees" : void 0,
+										onClick: () => openPop("assignees"),
+										children: /* @__PURE__ */ jsx("span", { children: "—" })
+									})]
+								}),
+								pop === "assignees" && renderPop("assignees")
+							]
+						}),
+						/* @__PURE__ */ jsxs("div", {
+							className: "pi-kanban-rail-group",
+							children: [
+								/* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-rail-head",
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "pi-kanban-rail-label",
+										children: "Labels"
+									}), /* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: "pi-kanban-rail-edit",
+										"data-kb-field": "labels",
+										"data-kb-pop-toggle": "labels",
+										"aria-label": "Edit labels",
+										"aria-haspopup": "dialog",
+										"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
+										"aria-expanded": pop === "labels",
+										title: "Edit labels",
+										onClick: () => openPop("labels"),
+										children: /* @__PURE__ */ jsx(PencilIcon, { size: 10 })
+									})]
+								}),
+								/* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-chiplist",
+									children: [item.labels.map((label) => /* @__PURE__ */ jsxs("button", {
+										type: "button",
+										className: "pi-kanban-chip-btn",
+										"data-tone": labelTone(label),
+										"data-kb-pop-toggle": "labels",
+										title: `${label} — edit labels`,
+										"aria-haspopup": "dialog",
+										"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
+										onClick: () => openPop("labels"),
+										children: [/* @__PURE__ */ jsx("i", {
+											className: "dot",
+											"aria-hidden": "true"
+										}), label]
+									}, label)), item.labels.length === 0 && /* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: "pi-kanban-editable empty",
+										"data-kb-pop-toggle": "labels",
+										"aria-label": "Labels",
+										title: "Edit labels",
+										"aria-haspopup": "dialog",
+										"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
+										onClick: () => openPop("labels"),
+										children: /* @__PURE__ */ jsx("span", { children: "—" })
+									})]
+								}),
+								pop === "labels" && renderPop("labels")
+							]
+						}),
+						/* @__PURE__ */ jsxs("div", {
+							className: "pi-kanban-rail-group",
+							children: [
+								/* @__PURE__ */ jsx("div", {
+									className: "pi-kanban-rail-head",
+									children: /* @__PURE__ */ jsx("span", {
+										className: "pi-kanban-rail-label",
+										children: "Fields"
+									})
+								}),
+								/* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-rail-rows",
+									children: [
+										/* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-rail-key",
+											children: "Weight"
+										}),
+										editableValue("weight", "Weight", item.weight === void 0 ? "—" : String(item.weight), item.weight === void 0 ? "" : String(item.weight), {
+											className: item.weight === void 0 ? " empty" : "",
+											input: /* @__PURE__ */ jsx("input", {
+												className: "pi-kanban-inline-input",
+												autoFocus: true,
+												inputMode: "decimal",
+												"aria-label": "Weight",
+												value: editDraft,
+												placeholder: "—",
+												onChange: (event) => setEditDraft(event.target.value),
+												onBlur: commitEdit,
+												onKeyDown: (event) => {
+													if (event.key === "Enter") {
+														event.preventDefault();
+														commitEdit();
+													} else if (event.key === "Escape") {
+														event.preventDefault();
+														cancelEdit();
+													}
+												}
+											})
+										}),
+										/* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-rail-key",
+											children: "Start"
+										}),
+										editableValue("startDate", "Start", item.startDate ?? "—", item.startDate ?? "", {
+											className: (item.startDate ?? "").length === 0 ? " empty" : "",
+											input: /* @__PURE__ */ jsx("input", {
+												className: "pi-kanban-inline-input",
+												autoFocus: true,
+												type: "date",
+												"aria-label": "Start date",
+												value: editDraft,
+												onChange: (event) => setEditDraft(event.target.value),
+												onBlur: commitEdit,
+												onKeyDown: (event) => {
+													if (event.key === "Enter") {
+														event.preventDefault();
+														commitEdit();
+													} else if (event.key === "Escape") {
+														event.preventDefault();
+														cancelEdit();
+													}
+												}
+											})
+										}),
+										/* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-rail-key",
+											children: "Due"
+										}),
+										editableValue("dueDate", "Due", dueLabel(item.dueDate, now), item.dueDate ?? "", {
+											className: dueClass,
+											title: item.dueDate === void 0 ? "Edit the due date" : `Edit the due date (${item.dueDate})`,
+											input: /* @__PURE__ */ jsx("input", {
+												className: "pi-kanban-inline-input",
+												autoFocus: true,
+												type: "date",
+												"aria-label": "Due date",
+												value: editDraft,
+												onChange: (event) => setEditDraft(event.target.value),
+												onBlur: commitEdit,
+												onKeyDown: (event) => {
+													if (event.key === "Enter") {
+														event.preventDefault();
+														commitEdit();
+													} else if (event.key === "Escape") {
+														event.preventDefault();
+														cancelEdit();
+													}
+												}
+											})
+										}),
+										/* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-rail-key",
+											children: "Parent"
+										}),
+										edit === "parent" ? /* @__PURE__ */ jsx("input", {
+											className: "pi-kanban-inline-input",
+											autoFocus: true,
+											inputMode: "numeric",
+											"aria-label": "Parent item number",
+											placeholder: "item #",
+											value: editDraft,
+											onChange: (event) => setEditDraft(event.target.value),
+											onBlur: commitEdit,
+											onKeyDown: (event) => {
+												if (event.key === "Enter") {
+													event.preventDefault();
+													commitEdit();
+												} else if (event.key === "Escape") {
+													event.preventDefault();
+													cancelEdit();
+												}
+											}
+										}) : data.parentItem !== null ? /* @__PURE__ */ jsxs("div", {
+											className: "pi-kanban-composer-row",
+											children: [/* @__PURE__ */ jsx("button", {
+												type: "button",
+												className: "pi-kanban-editable",
+												"data-kb-field": "parent",
+												title: "Open the parent item",
+												onClick: () => actions.openItem(item.project, data.parentItem.number),
+												children: /* @__PURE__ */ jsxs("span", { children: [
+													"#",
+													data.parentItem.number,
+													" ",
+													data.parentItem.title || "(untitled)"
+												] })
+											}), /* @__PURE__ */ jsx("button", {
+												type: "button",
+												className: "pi-kanban-btn ghost danger",
+												title: "Clear the parent",
+												disabled: busy,
+												onClick: () => actions.setParent(null),
+												children: "✕"
+											})]
+										}) : /* @__PURE__ */ jsxs("button", {
+											type: "button",
+											className: "pi-kanban-editable empty",
+											"data-kb-field": "parent",
+											"aria-label": "Parent",
+											title: "Set a parent item",
+											onClick: () => beginEdit("parent", ""),
+											children: [/* @__PURE__ */ jsx("span", { children: "—" }), /* @__PURE__ */ jsx("i", {
+												className: "pi-kanban-editable-hint",
+												"aria-hidden": "true",
+												children: /* @__PURE__ */ jsx(PencilIcon, { size: 10 })
+											})]
+										})
+									]
+								}),
+								formError !== null && edit !== null && edit !== "description" && edit !== "title" && /* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-hint",
+									children: formError
+								})
+							]
+						}),
+						/* @__PURE__ */ jsxs("div", {
+							className: "pi-kanban-rail-foot",
+							children: [/* @__PURE__ */ jsxs("div", {
+								title: isoDateTime(item.updatedAt),
+								children: [
+									"rev ",
+									item.rev,
+									" · updated ",
+									formatAgo(item.updatedAt, now),
+									" by ",
+									item.updatedBy.name
+								]
+							}), /* @__PURE__ */ jsxs("div", {
+								title: isoDateTime(item.createdAt),
+								children: [
+									"created ",
+									formatAgo(item.createdAt, now),
+									" by ",
+									item.createdBy.name
+								]
+							})]
 						})
 					]
-				}),
-				/* @__PURE__ */ jsxs("details", {
-					className: "pi-kanban-details pi-kanban-section",
-					children: [/* @__PURE__ */ jsxs("summary", { children: ["History", /* @__PURE__ */ jsx("span", {
-						className: "pi-kanban-muted",
-						children: events.length
-					})] }), events.length === 0 ? /* @__PURE__ */ jsx("span", {
-						className: "pi-kanban-muted",
-						children: "No history yet."
-					}) : events.map((event, index) => /* @__PURE__ */ jsxs("div", {
-						className: "pi-kanban-event",
-						children: [/* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-event-actor",
-							title: event.actor.id,
-							children: event.actor.name
-						}), /* @__PURE__ */ jsxs("span", {
-							className: "pi-kanban-event-text",
-							children: [
-								eventSummary(event),
-								" · ",
-								formatAgo(event.ts, now)
-							]
-						})]
-					}, `${event.ts}-${event.rev}-${index}`))]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-muted",
-					children: [
-						"rev ",
-						item.rev,
-						" · updated ",
-						formatAgo(item.updatedAt, now),
-						" by ",
-						item.updatedBy.name,
-						" · created",
-						" ",
-						formatAgo(item.createdAt, now),
-						" by ",
-						item.createdBy.name
-					]
-				})
-			]
+				})]
+			})]
 		})]
 	});
 }
@@ -3101,14 +4478,15 @@ function KanbanPanel({ plugin, host }) {
 			close: () => setDetail(null),
 			openItem,
 			setForm: (values) => setForm(values),
-			save: () => {
-				if (form === null || base === null) return;
-				const problem = validateForm(form);
+			save: (values) => {
+				const current = values ?? form;
+				if (current === null || base === null) return;
+				const problem = validateForm(current);
 				if (problem !== null) {
 					setNotice(problem);
 					return;
 				}
-				const patch = patchFromForm(base, form);
+				const patch = patchFromForm(base, current);
 				if (Object.keys(patch).length === 0) return;
 				run("update", {
 					...target,
@@ -3218,9 +4596,8 @@ function KanbanPanel({ plugin, host }) {
 		if (detail === null) return;
 		const onKeyDown = (event) => {
 			if (event.key !== "Escape") return;
-			const active = document.activeElement;
-			const tag = active instanceof HTMLElement ? active.tagName : "";
-			if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+			const inField = (node) => node instanceof HTMLElement && (node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.tagName === "SELECT");
+			if (inField(event.target) || inField(document.activeElement)) return;
 			setDetail(null);
 		};
 		window.addEventListener("keydown", onKeyDown);
@@ -3752,6 +5129,7 @@ function KanbanPanel({ plugin, host }) {
 				form,
 				base,
 				labelPool: payload?.labels ?? [],
+				assigneePool: payload?.assignees ?? [],
 				meId,
 				busy,
 				now,
@@ -3765,63 +5143,114 @@ function KanbanPanel({ plugin, host }) {
 				tabIndex: -1,
 				children: [/* @__PURE__ */ jsxs("div", {
 					className: "pi-kanban-drawer-head",
-					children: [
-						/* @__PURE__ */ jsxs("span", {
+					children: [/* @__PURE__ */ jsxs("div", {
+						className: "pi-kanban-drawer-crumb",
+						children: [/* @__PURE__ */ jsxs("span", {
 							className: "pi-kanban-num",
 							children: ["#", detail.number]
-						}),
-						/* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-drawer-title",
-							children: itemError ?? "loading…"
-						}),
-						/* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: "pi-kanban-btn icon",
-							title: "Close (Esc)",
-							"aria-label": "Close",
-							onClick: () => setDetail(null),
-							children: /* @__PURE__ */ jsx(CloseIcon, {})
-						})
-					]
-				}), /* @__PURE__ */ jsx("div", {
-					className: "pi-kanban-drawer-body",
-					children: itemError !== null ? /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("div", {
-						className: "pi-kanban-hint",
-						children: itemError
+						}), /* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-drawer-project",
+							children: detail.project
+						})]
+					}), /* @__PURE__ */ jsx("button", {
+						type: "button",
+						className: "pi-kanban-btn icon",
+						title: "Close (Esc)",
+						"aria-label": "Close",
+						onClick: () => setDetail(null),
+						children: /* @__PURE__ */ jsx(CloseIcon, {})
+					})]
+				}), /* @__PURE__ */ jsxs("div", {
+					className: "pi-kanban-drawer-body pi-kanban-detail-body",
+					children: [/* @__PURE__ */ jsx("div", {
+						className: "pi-kanban-article",
+						children: itemError !== null ? /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("span", {
+							className: "pi-kanban-hint",
+							children: itemError
+						}), /* @__PURE__ */ jsx("div", {
+							className: "pi-kanban-row",
+							children: /* @__PURE__ */ jsx("button", {
+								type: "button",
+								className: "pi-kanban-btn",
+								onClick: () => void loadItem({
+									project: detail.project,
+									number: detail.number
+								}, false),
+								children: "Retry"
+							})
+						})] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+							/* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-skel",
+								style: {
+									width: "52%",
+									height: 20
+								}
+							}),
+							/* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-skel",
+								style: {
+									width: 120,
+									height: 12
+								}
+							}),
+							/* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-skel",
+								style: {
+									width: "100%",
+									height: 10
+								}
+							}),
+							/* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-skel",
+								style: {
+									width: "92%",
+									height: 10
+								}
+							}),
+							/* @__PURE__ */ jsx("span", {
+								className: "pi-kanban-skel",
+								style: {
+									width: "70%",
+									height: 10
+								}
+							})
+						] })
 					}), /* @__PURE__ */ jsx("div", {
-						className: "pi-kanban-row",
-						children: /* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: "pi-kanban-btn",
-							onClick: () => void loadItem({
-								project: detail.project,
-								number: detail.number
-							}, false),
-							children: "Retry"
+						className: "pi-kanban-rail",
+						children: /* @__PURE__ */ jsxs("div", {
+							className: "pi-kanban-rail-body",
+							children: [
+								/* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-skel",
+									style: {
+										width: 70,
+										height: 9
+									}
+								}),
+								/* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-skel",
+									style: {
+										width: "100%",
+										height: 14
+									}
+								}),
+								/* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-skel",
+									style: {
+										width: 70,
+										height: 9
+									}
+								}),
+								/* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-skel",
+									style: {
+										width: "80%",
+										height: 14
+									}
+								})
+							]
 						})
-					})] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
-						/* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-skel",
-							style: {
-								width: "85%",
-								height: 12
-							}
-						}),
-						/* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-skel",
-							style: {
-								width: "60%",
-								height: 12
-							}
-						}),
-						/* @__PURE__ */ jsx("span", {
-							className: "pi-kanban-skel",
-							style: {
-								width: 140,
-								height: 10
-							}
-						})
-					] })
+					})]
 				})]
 			})),
 			drag !== null && drag.active && /* @__PURE__ */ jsxs("div", {

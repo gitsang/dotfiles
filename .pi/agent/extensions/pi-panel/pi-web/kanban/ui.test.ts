@@ -30,6 +30,9 @@ import {
 	columnsFromText,
 	columnsToText,
 	compareOrder,
+	drawerRailOpen,
+	drawerWidthCss,
+	dueLabel,
 	dueState,
 	emptyStateOf,
 	eventSummary,
@@ -40,9 +43,12 @@ import {
 	hasActiveFilters,
 	hash32,
 	insertionOrder,
+	isoDateTime,
 	isoDay,
 	labelTone,
 	normalizeQuery,
+	parseMarkdown,
+	parseMarkdownInline,
 	patchFromForm,
 	pathsFromText,
 	pathsToText,
@@ -54,8 +60,10 @@ import {
 	projectPatchFromForm,
 	reposFromText,
 	reposToText,
+	safeUrl,
 	shortActor,
 	sortByOrder,
+	toggleValue,
 	validateForm,
 	validateProjectForm,
 	type BoardFilters,
@@ -64,6 +72,7 @@ import {
 	type ItemFormValues,
 	type KanbanItemView,
 	type KanbanProject,
+	type MdBlock,
 	type ProjectFormValues,
 } from "./ui.ts";
 
@@ -830,6 +839,280 @@ test("childProgress counts the children that reached a done column", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Markdown subset (the detail drawer's article body and comments)
+// ---------------------------------------------------------------------------
+
+test("parseMarkdown returns [] for empty input and never throws", () => {
+	assert.deepEqual(parseMarkdown(""), []);
+	assert.deepEqual(parseMarkdown("   \n\n  "), []);
+	assert.doesNotThrow(() => parseMarkdown("```\nunclosed"));
+	assert.doesNotThrow(() => parseMarkdown("> \n- \n[]()![x]()"));
+});
+
+test("parseMarkdown covers the block subset: headings, paragraphs, fences, lists, quotes, rules, images", () => {
+	const blocks = parseMarkdown(
+		[
+			"# Heading one",
+			"",
+			"first line",
+			"second line",
+			"",
+			"- one",
+			"- [x] done",
+			"  - nested",
+			"",
+			"1. first",
+			"2. second",
+			"",
+			"> quoted",
+			"> again",
+			"",
+			"---",
+			"",
+			"```ts",
+			"const a = 1;",
+			"```",
+			"",
+			"![alt text](/kb-sample.png)",
+		].join("\n"),
+	);
+	assert.deepEqual(
+		blocks.map((block) => block.kind),
+		["h", "p", "list", "list", "quote", "hr", "code", "image"],
+	);
+	const heading = blocks[0] as Extract<MdBlock, { kind: "h" }>;
+	assert.equal(heading.level, 1);
+	assert.deepEqual(heading.spans, [{ kind: "text", text: "Heading one" }]);
+	// a single newline inside a paragraph stays visible as a line break
+	const paragraph = blocks[1] as Extract<MdBlock, { kind: "p" }>;
+	assert.deepEqual(paragraph.spans, [
+		{ kind: "text", text: "first line" },
+		{ kind: "br" },
+		{ kind: "text", text: "second line" },
+	]);
+	const bullets = blocks[2] as Extract<MdBlock, { kind: "list" }>;
+	assert.equal(bullets.ordered, false);
+	assert.deepEqual(
+		bullets.items.map((entry) => ({ depth: entry.depth, task: entry.task })),
+		[
+			{ depth: 0, task: null },
+			{ depth: 0, task: true },
+			{ depth: 1, task: null },
+		],
+	);
+	const ordered = blocks[3] as Extract<MdBlock, { kind: "list" }>;
+	assert.equal(ordered.ordered, true);
+	assert.equal(ordered.start, 1);
+	const quote = blocks[4] as Extract<MdBlock, { kind: "quote" }>;
+	assert.deepEqual(quote.spans, [
+		{ kind: "text", text: "quoted" },
+		{ kind: "br" },
+		{ kind: "text", text: "again" },
+	]);
+	const code = blocks[6] as Extract<MdBlock, { kind: "code" }>;
+	assert.equal(code.lang, "ts");
+	assert.equal(code.text, "const a = 1;");
+	const image = blocks[7] as Extract<MdBlock, { kind: "image" }>;
+	assert.deepEqual(image, { kind: "image", alt: "alt text", src: "/kb-sample.png" });
+});
+
+test("parseMarkdown keeps an unclosed fence running to the end of the text", () => {
+	const blocks = parseMarkdown("```\nalpha\nbeta");
+	assert.equal(blocks.length, 1);
+	assert.deepEqual(blocks[0], { kind: "code", lang: "", text: "alpha\nbeta" });
+});
+
+test("parseMarkdownInline covers the inline subset and leaves unknown syntax as text", () => {
+	assert.deepEqual(parseMarkdownInline("a **b** *i* ~~d~~ `c`"), [
+		{ kind: "text", text: "a " },
+		{ kind: "strong", text: "b" },
+		{ kind: "text", text: " " },
+		{ kind: "em", text: "i" },
+		{ kind: "text", text: " " },
+		{ kind: "del", text: "d" },
+		{ kind: "text", text: " " },
+		{ kind: "code", text: "c" },
+	]);
+	// links carry the raw href: the renderer runs it through safeUrl
+	assert.deepEqual(parseMarkdownInline("see [the spec](https://x.test/a) now"), [
+		{ kind: "text", text: "see " },
+		{ kind: "link", text: "the spec", href: "https://x.test/a" },
+		{ kind: "text", text: " now" },
+	]);
+	// snake_case names are not emphasis, and a bare URL becomes a link
+	assert.deepEqual(parseMarkdownInline("snake_case_name"), [{ kind: "text", text: "snake_case_name" }]);
+	assert.deepEqual(parseMarkdownInline("open https://x.test/b."), [
+		{ kind: "text", text: "open " },
+		{ kind: "link", text: "https://x.test/b", href: "https://x.test/b" },
+		{ kind: "text", text: "." },
+	]);
+	// unmatched markers stay literal text (no mangling, no throw)
+	assert.deepEqual(parseMarkdownInline("**open"), [{ kind: "text", text: "**open" }]);
+	assert.deepEqual(parseMarkdownInline("a *half( and [no link"), [{ kind: "text", text: "a *half( and [no link" }]);
+	assert.deepEqual(parseMarkdownInline("``"), [{ kind: "text", text: "``" }]);
+});
+
+test("the inline link probe is bounded: normal links parse, absurd ones degrade to text", () => {
+	assert.deepEqual(parseMarkdownInline('[t](https://x.test "title")'), [
+		{ kind: "link", text: "t", href: "https://x.test" },
+	]);
+	assert.deepEqual(parseMarkdownInline("[t](  https://x.test  )"), [
+		{ kind: "link", text: "t", href: "https://x.test" },
+	]);
+	assert.deepEqual(parseMarkdownInline("[](https://x.test)"), [
+		{ kind: "link", text: "", href: "https://x.test" },
+	]);
+	// a label longer than the probe window is not an inline link any more: the
+	// `[xxx…](` prefix stays text (the bare URL inside it still links)
+	const longLabel = parseMarkdownInline(`[${"x".repeat(600)}](https://x.test)`);
+	assert.equal(longLabel.length, 3);
+	assert.equal(longLabel[0].kind, "text");
+	assert.match(longLabel[0].kind === "text" ? longLabel[0].text : "", /^\[x{600}\]\($/);
+	assert.deepEqual(longLabel[1], { kind: "link", text: "https://x.test", href: "https://x.test" });
+	assert.deepEqual(longLabel[2], { kind: "text", text: ")" });
+	// a 3k href is not an inline link either
+	const longHref = parseMarkdownInline(`[t](https://x.test/${"y".repeat(3000)})`);
+	assert.deepEqual(longHref[0], { kind: "text", text: "[t](" });
+	assert.equal(longHref[longHref.length - 1].kind, "text");
+	// `](` without a `)` never becomes an inline link: the `[a](` prefix stays text
+	// and only the bare URL is linked (same as before the bounded probe)
+	assert.deepEqual(parseMarkdownInline("[a](https://x.test"), [
+		{ kind: "text", text: "[a](" },
+		{ kind: "link", text: "https://x.test", href: "https://x.test" },
+	]);
+	// a `[` with no `]` anywhere stays text
+	assert.deepEqual(parseMarkdownInline("[a (https://x.test)"), [
+		{ kind: "text", text: "[a (" },
+		{ kind: "link", text: "https://x.test", href: "https://x.test" },
+		{ kind: "text", text: ")" },
+	]);
+});
+
+test("parseMarkdownInline stays linear on pathological brackets (no O(n²) rescan)", () => {
+	// A 200k-char description of `[` is reachable (DESCRIPTION_MAX_CHARS), and the
+	// old probe rescanned the rest of the line for every `[` (52 s). The budget is
+	// deliberately loose so the test cannot flake, while an O(n²) regression blows
+	// straight through it.
+	const budget = 1500;
+	const width = (spans: ReturnType<typeof parseMarkdownInline>): number =>
+		spans.reduce((total, span) => total + (span.kind === "br" ? 1 : span.text.length), 0);
+	const cases: Array<[string, string]> = [
+		["200k '['", "[".repeat(200_000)],
+		["28k '[text]('", "[text](".repeat(28_000)],
+		["40k '[a](b'", "[a](b".repeat(40_000)],
+		["100k '[a' + a single ']' at the end", `${"[a".repeat(100_000)}]`],
+	];
+	for (const [label, source] of cases) {
+		const started = performance.now();
+		const spans = parseMarkdownInline(source);
+		const elapsed = performance.now() - started;
+		assert.ok(elapsed < budget, `${label}: inline parse took ${elapsed.toFixed(0)}ms (budget ${budget}ms)`);
+		assert.equal(width(spans), source.length, `${label}: no character is lost`);
+		assert.equal(spans.some((span) => span.kind === "link"), false, `${label}: no links`);
+	}
+	// the block parser runs the same inline pass, so it has to stay linear too
+	const started = performance.now();
+	const blocks = parseMarkdown("[".repeat(200_000));
+	const elapsed = performance.now() - started;
+	assert.ok(elapsed < budget, `200k '[' blocks: ${elapsed.toFixed(0)}ms (budget ${budget}ms)`);
+	assert.equal(blocks.length, 1);
+	assert.equal(blocks[0].kind, "p");
+});
+
+test("a real link still parses after a huge run of stray brackets", () => {
+	// 600 non-bracket characters keep every stray `[` outside the probe window
+	const tail = parseMarkdownInline(`${"[".repeat(199_400)}${"x".repeat(600)}[ok](https://x.test/a "t")`);
+	assert.deepEqual(tail[tail.length - 1], { kind: "link", text: "ok", href: "https://x.test/a" });
+	const head = tail[0];
+	assert.equal(head.kind, "text");
+	assert.equal(head.kind === "text" ? head.text.length : 0, 199_400 + 600);
+	// many brackets, one link: the scan does not lose it and does not throw
+	const mixed = parseMarkdownInline(`${"[ ".repeat(50_000)}[a](https://x.test)`);
+	assert.equal(mixed[mixed.length - 1].kind, "link");
+	assert.doesNotThrow(() => parseMarkdown(`${"[text](".repeat(2000)}\n\n${"[a](b".repeat(2000)}`));
+});
+
+test("parseMarkdown drops lines past the defensive 2000-line cap", () => {
+	const long = Array.from({ length: 2600 }, (_, index) => `line ${index}`).join("\n");
+	const blocks = parseMarkdown(long);
+	const last = blocks[blocks.length - 1] as Extract<MdBlock, { kind: "p" }>;
+	assert.ok(last.spans.length > 0);
+	const text = blocks
+		.flatMap((block) => (block.kind === "p" ? block.spans : []))
+		.map((span) => (span.kind === "text" ? span.text : ""))
+		.join("");
+	assert.equal(text.includes("line 2599"), false);
+	assert.equal(text.includes("line 0"), true);
+});
+
+test("safeUrl allows http/https/mailto and relative targets, refuses every other scheme", () => {
+	assert.equal(safeUrl("https://x.test/a?b=1#c"), "https://x.test/a?b=1#c");
+	assert.equal(safeUrl("http://x.test"), "http://x.test");
+	assert.equal(safeUrl("mailto:a@b.test"), "mailto:a@b.test");
+	assert.equal(safeUrl("/relative/path"), "/relative/path");
+	assert.equal(safeUrl("#frag"), "#frag");
+	assert.equal(safeUrl("docs/x.md"), "docs/x.md");
+	// control characters and whitespace are stripped before the scheme is read
+	assert.equal(safeUrl("java\nscript:alert(1)"), null);
+	assert.equal(safeUrl(" javascript:alert(1)"), null);
+	assert.equal(safeUrl("javascript:alert(1)"), null);
+	assert.equal(safeUrl("JavaScript:alert(1)"), null);
+	assert.equal(safeUrl("data:text/html;base64,AA"), null);
+	assert.equal(safeUrl("vbscript:msgbox(1)"), null);
+	assert.equal(safeUrl("file:///etc/passwd"), null);
+	assert.equal(safeUrl(""), null);
+	assert.equal(safeUrl("   "), null);
+});
+
+// ---------------------------------------------------------------------------
+// Detail drawer helpers
+// ---------------------------------------------------------------------------
+
+test("dueLabel reads like the rail: overdue, today, soon, the plain day, an em dash", () => {
+	const now = new Date(2025, 2, 10, 12, 0, 0).getTime();
+	assert.equal(dueLabel("2025-03-09", now), "1d overdue");
+	assert.equal(dueLabel("2025-03-06", now), "4d overdue");
+	assert.equal(dueLabel("2025-03-10", now), "today");
+	assert.equal(dueLabel("2025-03-11", now), "in 1d");
+	assert.equal(dueLabel("2025-03-12", now), "in 2d");
+	assert.equal(dueLabel("2025-03-20", now), "2025-03-20");
+	assert.equal(dueLabel(undefined, now), "—");
+	assert.equal(dueLabel(null, now), "—");
+	assert.equal(dueLabel("", now), "—");
+	assert.equal(dueLabel("not a date", now), "—");
+});
+
+test("isoDateTime is the local `YYYY-MM-DD HH:mm` used in tooltips and the rail footer", () => {
+	const ts = new Date(2025, 2, 10, 9, 5, 30).getTime();
+	assert.equal(isoDateTime(ts), "2025-03-10 09:05");
+	assert.equal(isoDateTime(0), "");
+	assert.equal(isoDateTime(Number.NaN), "");
+});
+
+test("toggleValue flips one multi-select entry without mutating the input", () => {
+	const base = ["a", "b"];
+	assert.deepEqual(toggleValue(base, "b"), ["a"]);
+	assert.deepEqual(toggleValue(base, "c"), ["a", "b", "c"]);
+	assert.deepEqual(base, ["a", "b"]);
+	assert.deepEqual(toggleValue([], "x"), ["x"]);
+});
+
+test("the detail drawer width and the rail collapse follow the media queries", () => {
+	assert.equal(drawerWidthCss(1440), "880px");
+	assert.equal(drawerWidthCss(1101), "880px");
+	assert.equal(drawerWidthCss(1100), "780px");
+	assert.equal(drawerWidthCss(900), "780px");
+	assert.equal(drawerWidthCss(821), "780px");
+	assert.equal(drawerWidthCss(820), "100%");
+	assert.equal(drawerWidthCss(390), "100%");
+	assert.equal(drawerWidthCss(Number.NaN), "880px");
+	assert.equal(drawerRailOpen(1440), true);
+	assert.equal(drawerRailOpen(821), true);
+	assert.equal(drawerRailOpen(820), false);
+	assert.equal(drawerRailOpen(390), false);
+});
+
+// ---------------------------------------------------------------------------
 // Style + bundle contract
 // ---------------------------------------------------------------------------
 
@@ -1019,6 +1302,84 @@ test("plugin CSS carries the breakpoints, the touch targets and reduced motion",
 	assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
 	assert.match(reduced, /\.pi-kanban-skel \{ animation: none; \}/);
+});
+
+test("the detail drawer is an article + property rail, not a form (v2 contract)", () => {
+	const tsx = readSource("web.tsx");
+	const bundle = readSource("web.js");
+	const css = extractCss();
+	// markdown is rendered as React elements: there is no innerHTML surface at all
+	assert.equal(tsx.includes("dangerouslySetInnerHTML"), false, "web.tsx must not inject HTML");
+	assert.equal(bundle.includes("dangerouslySetInnerHTML"), false, "web.js must not inject HTML");
+	assert.ok(tsx.includes('target="_blank"'), "markdown links open in a new tab");
+	assert.ok(tsx.includes('rel="noopener noreferrer"'), "and never leak the opener");
+	assert.ok(tsx.includes("safeUrl("), "markdown URLs go through safeUrl");
+	// the rail column is 232px in both the grid and the hairline gradient
+	const body = css.slice(css.indexOf(".pi-kanban-detail-body {"));
+	assert.match(body, /grid-template-columns: minmax\(0, 1fr\) 232px;/);
+	assert.match(
+		body,
+		/linear-gradient\(to left, var\(--bg\) 232px, var\(--border\) 232px, var\(--border\) 233px, transparent 233px\)/,
+	);
+	// the detail drawer (and its loading skeleton) widen; the form dialogs stay 560px
+	assert.match(css, /--kb-drawer-w: 560px;/);
+	assert.ok(
+		css.includes(
+			".pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 880px; }",
+		),
+		"the detail drawer and its skeleton share the 880px width",
+	);
+	const mid = css.slice(css.indexOf("@media (max-width: 1100px)"));
+	assert.match(mid, /\{ --kb-drawer-w: 780px; \}/);
+	assert.match(mid, /\{ --kb-drawer-w: 100%; \}/);
+	// the rail never scrolls on its own (a scroll container would clip the popovers)
+	const rail = css.slice(css.indexOf(".pi-kanban-rail {"));
+	assert.equal(/overflow/.test(rail.slice(0, rail.indexOf("}"))), false, "the rail must not be a scroll container");
+	for (const marker of [
+		"pi-kanban-detail-title",
+		"pi-kanban-title-input",
+		"pi-kanban-detail-meta",
+		"pi-kanban-archived",
+		"pi-kanban-desc-actions",
+		"pi-kanban-desc-empty",
+		"pi-kanban-desc-textarea",
+		"pi-kanban-md",
+		"pi-kanban-md-p",
+		"pi-kanban-md-h",
+		"pi-kanban-md-code",
+		"pi-kanban-md-inline-code",
+		"pi-kanban-md-quote",
+		"pi-kanban-md-hr",
+		"pi-kanban-md-img",
+		"pi-kanban-md-brokenimg",
+		"pi-kanban-rail",
+		"pi-kanban-rail-summary",
+		"pi-kanban-rail-body",
+		"pi-kanban-editable",
+		"pi-kanban-inline-input",
+		"pi-kanban-pop",
+		"pi-kanban-pop-filter",
+		"pi-kanban-pop-opt",
+		"pi-kanban-composer",
+		"pi-kanban-composer-row",
+		"pi-kanban-pencil",
+		"pi-kanban-dc-section",
+		"pi-kanban-comment-empty",
+		"pi-kanban-btn ghost",
+		"data-kb-field",
+		"data-kb-pop-toggle",
+		"aria-controls",
+		"pi-kanban-pop-${field}",
+	]) {
+		assert.ok(tsx.includes(marker), `web.tsx lost ${marker}`);
+		assert.ok(bundle.includes(marker), `web.js is stale (missing ${marker})`);
+	}
+	// the detail drawer's one permanent textarea is the comment composer; every
+	// other value is a display element until it is clicked
+	const drawer = tsx.slice(tsx.indexOf("function ItemDrawer("), tsx.indexOf("// Drag helpers"));
+	assert.equal(drawer.includes("Save changes"), false, "the detail drawer has no always-visible save bar");
+	assert.equal((drawer.match(/<textarea/g) ?? []).length, 2, "only the description editor + comment composer");
+	assert.equal((drawer.match(/<input/g) ?? []).length, 9, "only the inline editors (title, filter, weight, start, due, parent, child, link)");
 });
 
 test("the redesign keeps every interaction and the bundle is rebuilt from web.tsx", () => {
