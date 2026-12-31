@@ -14,9 +14,65 @@ import { createHash } from "node:crypto";
 import { mkdirSync, openSync, closeSync, readFileSync, renameSync, rmSync, writeSync, chmodSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { SidebarHit, SidebarLogicalRow } from "./sidebar.ts";
 
 export const SIDEBAR_PROTO = 1;
+
+/**
+ * Modules whose code shapes what the sidebar daemon renders, relative to this
+ * file. Their combined fingerprint is recorded in the daemon lock (see
+ * `sidebarCodeFingerprint`), so a daemon left running from an older checkout is
+ * detected and restarted instead of quietly drawing outdated state forever
+ * (tmux and pi-web disagreeing is exactly what that looks like to a user).
+ *
+ * This is the daemon's whole runtime import closure: `sidebar-cli.ts` (the
+ * daemon entry) plus everything it and its imports load, with the pi-status
+ * modules they pull in. `sidebar-fingerprint.test.ts` walks the import graph
+ * and fails when a loaded module is missing here, so the list cannot silently
+ * fall behind the code. Only modules the daemon really loads belong here: an
+ * edit to an unrelated file (docs, kanban, ...) must never restart the sidebar.
+ */
+export const SIDEBAR_CODE_MODULES: readonly string[] = [
+	"sidebar-cli.ts",
+	"sidebar-daemon.ts",
+	"sidebar-viewer.ts",
+	"sidebar-state.ts",
+	"sidebar-paint.ts",
+	"sidebar-input.ts",
+	"sidebar-protocol.ts",
+	"sidebar-resize.ts",
+	"sidebar.ts",
+	"lead.ts",
+	"../pi-status/aggregate.ts",
+	"../pi-status/store.ts",
+	"../pi-status/web-card.ts",
+	"../pi-status/pi-state-frames.ts",
+];
+
+/**
+ * Code fingerprint of the sidebar daemon: a hash over (name, mtimeMs, size) of
+ * every module the daemon loads, so editing any of them changes it. Same
+ * mtime+size signal as `ensurePainterBinary` (cheap: no file reads).
+ */
+export function sidebarCodeFingerprint(
+	entryDir: string = dirname(fileURLToPath(import.meta.url)),
+): string {
+	const stamps: string[] = [];
+	for (const relative of SIDEBAR_CODE_MODULES) {
+		let stamp = "missing";
+		try {
+			const stats = statSync(join(entryDir, relative));
+			stamp = `${stats.mtimeMs}:${stats.size}`;
+		} catch {
+			// A missing module still contributes a stable marker, so the hash input
+			// keeps the same shape.
+		}
+		stamps.push(`${relative}=${stamp}`);
+	}
+	stamps.sort();
+	return createHash("sha256").update(stamps.join("\u0000")).digest("hex").slice(0, 16);
+}
 
 export const SIDEBAR_SOCKET_DIRNAME = "pi-panel";
 
@@ -92,9 +148,25 @@ export interface SidebarDaemonLock {
 
 function readLockPid(path: string): number | null {
 	try {
-		const raw = readFileSync(path, "utf8").trim();
-		if (!LOCK_PID_RE.test(raw)) return null;
-		return Number.parseInt(raw, 10);
+		// Line 1 is the pid. Line 2 (when present) is the daemon's code fingerprint,
+		// so a lock written by an older daemon (pid only) reads as it always did.
+		const first = readFileSync(path, "utf8").split("\n", 1)[0]?.trim() ?? "";
+		if (!LOCK_PID_RE.test(first)) return null;
+		return Number.parseInt(first, 10);
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Code fingerprint recorded in the daemon lock file, or null when the lock is
+ * missing or was written by an older daemon that recorded only the pid.
+ */
+export function readDaemonLockFingerprint(storeDir: string, serverId: string): string | null {
+	try {
+		const lines = readFileSync(sidebarDaemonLockPath(storeDir, serverId), "utf8").split("\n");
+		const raw = lines[1]?.trim() ?? "";
+		return raw.length > 0 ? raw : null;
 	} catch {
 		return null;
 	}
@@ -124,7 +196,11 @@ export function readLiveDaemonLockPid(storeDir: string, serverId: string): numbe
  * live daemon already owns it. A stale lock (dead pid / malformed) is replaced
  * atomically via a tmp file + rename.
  */
-export function acquireDaemonLock(storeDir: string, serverId: string): SidebarDaemonLock | null {
+export function acquireDaemonLock(
+	storeDir: string,
+	serverId: string,
+	options: { fingerprint?: string | null } = {},
+): SidebarDaemonLock | null {
 	const path = sidebarDaemonLockPath(storeDir, serverId);
 	try {
 		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -132,11 +208,16 @@ export function acquireDaemonLock(storeDir: string, serverId: string): SidebarDa
 		// ignore
 	}
 	const pid = process.pid;
+	// The lock records the code this daemon was started from (a caller-supplied
+	// fingerprint or the current one; null omits the line for a pid-only lock).
+	const fingerprint =
+		options.fingerprint === undefined ? sidebarCodeFingerprint() : options.fingerprint;
+	const payload = fingerprint === null ? `${pid}\n` : `${pid}\n${fingerprint}\n`;
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		try {
 			const fd = openSync(path, "wx", 0o600);
 			try {
-				writeSync(fd, `${pid}\n`);
+				writeSync(fd, payload);
 			} finally {
 				closeSync(fd);
 			}
@@ -163,7 +244,7 @@ export function acquireDaemonLock(storeDir: string, serverId: string): SidebarDa
 				const tmp = `${path}.${pid}.tmp`;
 				const fd = openSync(tmp, "wx", 0o600);
 				try {
-					writeSync(fd, `${pid}\n`);
+					writeSync(fd, payload);
 				} finally {
 					closeSync(fd);
 				}

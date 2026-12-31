@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
-// ../pi-status/aggregate.ts
+// pi-status/aggregate.ts
 /**
 * Display/aggregation rank of a rendered state (lower = more urgent): a real
 * turn (`gen`) always outranks waiting, which outranks a finished or idle
@@ -13,7 +13,7 @@ const RENDER_STATE_PRIORITY = {
 	done: 2,
 	idle: 3
 };
-// lead.ts
+// pi-panel/lead.ts
 /**
 * Copy of the top group holding the entries whose card carries a `lead` mark,
 * shared by both sidebars so the tmux pane and the web panel read alike. The
@@ -46,7 +46,7 @@ function cardHasLeadItem(card) {
 	}
 	return false;
 }
-// pi-web/tree.ts
+// pi-panel/pi-web/tree.ts
 /**
 * Sidebar list model for the pi-web facet: the same shape the tmux sidebar
 * (`sidebar.ts` `buildRows`) renders — one flat list of agent cards in the
@@ -106,7 +106,7 @@ function agentSortTime(agent) {
 function compareAgentsByRecency(a, b) {
 	const byTime = agentSortTime(b) - agentSortTime(a);
 	if (byTime !== 0) return byTime;
-	const byState = (STATE_PRIORITY[agentRenderState$1(a)] ?? STATE_PRIORITY.idle) - (STATE_PRIORITY[agentRenderState$1(b)] ?? STATE_PRIORITY.idle);
+	const byState = (STATE_PRIORITY[agentRenderState(a)] ?? STATE_PRIORITY.idle) - (STATE_PRIORITY[agentRenderState(b)] ?? STATE_PRIORITY.idle);
 	if (byState !== 0) return byState;
 	return finiteOr0(a.pid) - finiteOr0(b.pid);
 }
@@ -115,7 +115,7 @@ function compareAgentsByRecency(a, b) {
 * otherwise the server-normalized `renderState` when it is waiting, else the
 * primary `state`. Identical to `sidebar.ts`'s `effectiveRecordState`.
 */
-function agentRenderState$1(agent) {
+function agentRenderState(agent) {
 	if (agent.state === "gen") return "gen";
 	if (agent.renderState === "waiting") return "waiting";
 	return agent.state ?? "";
@@ -147,7 +147,7 @@ function emptyGroup(key, label) {
 }
 function addToGroup(group, agent) {
 	group.agents.push(agent);
-	const renderState = agentRenderState$1(agent);
+	const renderState = agentRenderState(agent);
 	if (renderState === "gen") group.running += 1;
 	else if (renderState === "waiting") group.waiting += 1;
 	if (Array.isArray(agent.subagents)) group.subagents += agent.subagents.length;
@@ -264,7 +264,7 @@ function treeStorage() {
 	} catch {}
 	return null;
 }
-// pi-web/web.tsx
+// pi-panel/pi-web/web.tsx
 /**
 * pi-panel.sidebar — pi-web plugin browser facet (React 19, built to web.js).
 *
@@ -1235,19 +1235,9 @@ const STATE_LABEL = {
 	waiting: "waiting for subagents",
 	done: "done"
 };
-/**
-* State to draw: a generating agent is always `gen`; otherwise the server's
-* normalized `renderState` when it is `waiting`; otherwise the primary state.
-* An older server facet sends no `renderState` at all → plain `state`.
-*/
-function agentRenderState(agent) {
-	if (agent.state === "gen") return "gen";
-	if (agent.renderState === "waiting") return "waiting";
-	return agent.renderState ?? agent.state;
-}
 function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 	const view = useMemo(() => cardView(agent), [agent]);
-	const cardState = agentRenderState(agent);
+	const cardState = agentRenderState(agent) || "idle";
 	const headRef = useRef(null);
 	useLayoutEffect(() => {
 		const node = headRef.current;
@@ -1264,7 +1254,7 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }) {
 		return () => observer.disconnect();
 	}, [view]);
 	const subagents = useMemo(() => Array.isArray(agent.subagents) ? agent.subagents.slice().sort(compareSubagents) : [], [agent.subagents]);
-	const runningSubagents = subagents.filter((sub) => sub.status === "running").length;
+	const runningSubagents = subagents.filter((sub) => sub.status === "running" || sub.status === "queued").length;
 	const hiddenSubagents = Math.max(0, subagents.length - MAX_SUBAGENTS);
 	const shownSubagents = subagents.slice(0, MAX_SUBAGENTS);
 	const renderInline = (item, itemIndex) => itemIsBadge(item) ? renderBadge(item, `i-${itemIndex}`, "item") : renderItem(item, `i-${itemIndex}`);

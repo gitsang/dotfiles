@@ -37,7 +37,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { countStates, type RenderState, type State } from "./aggregate.ts";
+import { countStates, deriveRenderState, type RenderState, type State } from "./aggregate.ts";
 import {
 	STATUS_UPDATE_CHANNEL,
 	StatusStore,
@@ -401,12 +401,12 @@ export default function (pi: ExtensionAPI): void {
 	let usage: AgentUsage | undefined;
 	let context: ContextUsage | undefined;
 
-	function publishState(): void {
+	function publishState(renderState: RenderState = effectiveRenderState()): void {
 		if (!active || !store || !sessionId) return;
 		store.publish({
 			sessionId,
 			state,
-			renderState: effectiveRenderState(),
+			renderState,
 			tmux: tmuxSink?.location,
 			...(cwd !== undefined ? { cwd } : {}),
 			...(title !== undefined ? { title } : {}),
@@ -434,34 +434,40 @@ export default function (pi: ExtensionAPI): void {
 	}
 
 	/**
-	 * The state every surface draws: a real turn (`gen`) always wins; otherwise
-	 * a subagent of THIS session that is still in flight shows `waiting`, and
-	 * everything else stays the main session state. `state` itself never
-	 * becomes `waiting` — the store record keeps the idle|gen|done vocabulary
-	 * and carries this value in its optional `renderState` field.
+	 * The state every surface draws — the single rule lives in
+	 * `aggregate.ts:deriveRenderState`. `state` itself never becomes `waiting`:
+	 * the store record keeps the idle|gen|done vocabulary and carries the drawn
+	 * value in its optional `renderState` field.
 	 */
 	function effectiveRenderState(): RenderState {
-		if (state === "gen") return "gen";
-		if (subagentBusy) return "waiting";
-		return state;
+		return deriveRenderState(state, subagentBusy);
+	}
+
+	/**
+	 * Push the ONE derived state to both consumers of it: the render kernel (the
+	 * footer and the sidebar card's piState module) and the published record
+	 * (`renderState`). Computing it once and writing both from that value is what
+	 * keeps the card body and its state dot from ever showing different things.
+	 */
+	function applyRenderState(renderState: RenderState): void {
+		setRenderState(renderState);
+		publishState(renderState);
 	}
 
 	function setState(next: State): void {
 		state = next;
 		// Mirror into the render kernel's built-in `state` source so the footer
 		// and the sidebar card see idle/gen/done (and any valueMap animation).
-		setRenderState(effectiveRenderState());
-		publishState();
+		applyRenderState(effectiveRenderState());
 	}
 
 	function setSubagentBusy(next: boolean): void {
 		if (next === subagentBusy) return;
 		subagentBusy = next;
-		setRenderState(effectiveRenderState());
 		// Mirror the derived state into the published record too, so every
 		// surface that reads the store (pi-panel sidebar/pi-web, tmux marker
 		// consumers, /pi-status status) flips with the icon. Flips are rare.
-		publishState();
+		applyRenderState(effectiveRenderState());
 	}
 
 	function handleStatusUpdate(event: unknown): void {

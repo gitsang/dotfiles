@@ -11,6 +11,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, CSSProperties, ReactNode } from "react";
 import {
+	agentRenderState,
 	isGroupCollapsed,
 	readTreeState,
 	sidebarSections,
@@ -1161,20 +1162,14 @@ const STATE_LABEL: Record<RenderState, string> = {
 	done: "done",
 };
 
-/**
- * State to draw: a generating agent is always `gen`; otherwise the server's
- * normalized `renderState` when it is `waiting`; otherwise the primary state.
- * An older server facet sends no `renderState` at all → plain `state`.
- */
-function agentRenderState(agent: WebAgent): RenderState {
-	if (agent.state === "gen") return "gen";
-	if (agent.renderState === "waiting") return "waiting";
-	return agent.renderState ?? agent.state;
-}
-
 function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentCardProps) {
 	const view = useMemo(() => cardView(agent), [agent]);
-	const cardState = agentRenderState(agent);
+	// The state to draw comes from the ONE implementation (`tree.ts`
+	// `agentRenderState` = pi-status's `effectiveRecordState`, the rule that also
+	// orders and groups this list and drives the tmux sidebar), so the dot, the
+	// sr label, the spinner and the sort can never disagree. An agent with no
+	// state at all draws (and ranks) like `idle`.
+	const cardState = (agentRenderState(agent) || "idle") as RenderState;
 	const headRef = useRef<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {
 		const node = headRef.current;
@@ -1194,7 +1189,12 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 		() => (Array.isArray(agent.subagents) ? agent.subagents.slice().sort(compareSubagents) : []),
 		[agent.subagents],
 	);
-	const runningSubagents = subagents.filter((sub) => sub.status === "running").length;
+	// Same rule as the tmux sidebar (`sidebar.ts` subagent header) and pi-status's
+	// "busy" derivation: a queued subagent is still in flight, so it counts as
+	// running. Counting only `running` would show fewer than the terminal pane.
+	const runningSubagents = subagents.filter(
+		(sub) => sub.status === "running" || sub.status === "queued",
+	).length;
 	const hiddenSubagents = Math.max(0, subagents.length - MAX_SUBAGENTS);
 	const shownSubagents = subagents.slice(0, MAX_SUBAGENTS);
 

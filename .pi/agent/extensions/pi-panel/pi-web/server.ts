@@ -612,7 +612,7 @@ function toWebSubagents(record: ProcessStatusRecord): WebSubagent[] | undefined 
 	return subagents.map((subagent) => toWebSubagent(subagent, fallback, parentSessionId, parentFile));
 }
 
-function toWebAgent(record: ProcessStatusRecord): WebAgent {
+export function toWebAgent(record: ProcessStatusRecord): WebAgent {
 	const subagents = toWebSubagents(record);
 	return {
 		agentId: recordSessionKey(record),
@@ -633,7 +633,12 @@ function toWebAgent(record: ProcessStatusRecord): WebAgent {
 	};
 }
 
-function buildFrame(
+/**
+ * The frame every client renders: scoped + ordered agents and the header counts.
+ * Exported for the cross-surface parity test (`state-parity.test.ts`), which
+ * asserts the tmux sidebar and this facet agree on counts, states and order.
+ */
+export function buildFrame(
 	records: ProcessStatusRecord[],
 	mode: FrameScopeMode,
 	collapsed: Set<string>,

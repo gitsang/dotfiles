@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import {
 	buildWatchCommand,
 	closeAll,
+	daemonCodeCurrent,
 	daemonStatusLine,
 	ensureAllServerId,
 	ensureAllTick,
@@ -35,7 +36,9 @@ import {
 	acquireDaemonLock,
 	decodeMessages,
 	encodeMessage,
+	readDaemonLockFingerprint,
 	readLiveDaemonLockPid,
+	sidebarCodeFingerprint,
 	sidebarDaemonLockPath,
 	sidebarDaemonSocketPath,
 } from "./sidebar-protocol.ts";
@@ -547,6 +550,137 @@ test("ensure-all --renderer daemon skips spawning when a live daemon holds the l
 });
 
 // ---------------------------------------------------------------------------
+// daemon code-fingerprint supervision (restart a daemon running stale code)
+// ---------------------------------------------------------------------------
+
+/** `DAEMON_SUPERVISE_INTERVAL_MS` in sidebar-cli.ts: past this, a supervision tick runs. */
+const SUPERVISE_THROTTLE_MS = 2000;
+
+/** Runs one ensure-all supervisor with stub spawn/signal seams (no real daemon is touched). */
+async function withEnsureAllStubs(
+	store: string,
+	env: NodeJS.ProcessEnv,
+	run: (spawned: string[][], signalled: number[]) => Promise<void>,
+): Promise<void> {
+	const spawned: string[][] = [];
+	const signalled: number[] = [];
+	const fake = scriptedRun((args) => (args[0] === "list-windows" ? "@1\n" : args[0] === "list-panes" ? "%1\t1\n" : ""));
+	const promise = main(
+		["ensure-all", "--store", store, "--renderer", "daemon", "--interval-ms", "30"],
+		{
+			env,
+			run: fake.run,
+			stdout: capture().stream,
+			stderr: capture().stream,
+			spawnDaemon: (argv) => spawned.push(argv),
+			signalDaemon: (pid) => signalled.push(pid),
+		},
+	);
+	try {
+		await run(spawned, signalled);
+	} finally {
+		process.emit("SIGINT");
+		assert.equal(await promise, 0);
+	}
+}
+
+test("ensure-all restarts a live daemon once when its code fingerprint is stale", { timeout: 30000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const env = { TMUX: TMUX_ENV, TMUX_PANE: "%2", XDG_RUNTIME_DIR: sharedRuntime };
+		mkdirSync(store, { recursive: true });
+		const child = spawnSleep("30");
+		assert.ok(typeof child.pid === "number");
+		writeFileSync(
+			sidebarDaemonLockPath(store, TMUX_SERVER),
+			`${String(child.pid)}\n0000000000000000\n`,
+			"utf8",
+		);
+		assert.equal(daemonCodeCurrent(store, TMUX_SERVER), false);
+		assert.equal(shouldSpawnDaemon(store, env), true, "a stale daemon must be replaced");
+
+		await withEnsureAllStubs(store, env, async (spawned, signalled) => {
+			await waitFor(() => spawned.length === 1, 5000, "restart spawn");
+			// The old daemon is stopped first, then its replacement is spawned.
+			assert.deepEqual(signalled, [child.pid], "the stale daemon pid is signalled exactly once");
+			assert.deepEqual(spawned[0], [cliPath, "daemon", "--store", store, "--renderer", "daemon"]);
+			// Same stale fingerprint + a daemon that never dies: no per-tick storm.
+			// The supervision throttle is 2 s, so waiting past it guarantees at least
+			// one MORE supervision tick ran — only the fingerprint-restart memory
+			// keeps it from killing and respawning again.
+			await delay(SUPERVISE_THROTTLE_MS + 400);
+			assert.deepEqual(signalled, [child.pid], "the same stale fingerprint is acted on once");
+			assert.equal(spawned.length, 1, "a stuck stale daemon must not respawn every tick");
+		});
+	});
+});
+
+test("ensure-all upgrades a legacy daemon whose lock carries no fingerprint, once", { timeout: 30000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const env = { TMUX: TMUX_ENV, TMUX_PANE: "%2", XDG_RUNTIME_DIR: sharedRuntime };
+		mkdirSync(store, { recursive: true });
+		const child = spawnSleep("30");
+		assert.ok(typeof child.pid === "number");
+		// A pid-only lock is what a daemon older than the fingerprint writes.
+		writeFileSync(sidebarDaemonLockPath(store, TMUX_SERVER), `${String(child.pid)}\n`, "utf8");
+		assert.equal(readLiveDaemonLockPid(store, TMUX_SERVER), child.pid, "the legacy lock still reads");
+		assert.equal(readDaemonLockFingerprint(store, TMUX_SERVER), null);
+		assert.equal(shouldSpawnDaemon(store, env), true, "a fingerprint-less lock is stale");
+
+		await withEnsureAllStubs(store, env, async (spawned, signalled) => {
+			await waitFor(() => spawned.length === 1, 5000, "legacy upgrade spawn");
+			assert.deepEqual(signalled, [child.pid]);
+			// Outlast the 2 s supervision throttle: a second tick must not upgrade again.
+			await delay(SUPERVISE_THROTTLE_MS + 400);
+			assert.equal(spawned.length, 1, "the upgrade happens once, not every tick");
+			assert.deepEqual(signalled, [child.pid]);
+		});
+	});
+});
+
+test("ensure-all leaves a daemon running the current code alone", { timeout: 30000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const env = { TMUX: TMUX_ENV, TMUX_PANE: "%2", XDG_RUNTIME_DIR: sharedRuntime };
+		mkdirSync(store, { recursive: true });
+		const lock = acquireDaemonLock(store, ensureAllServerId(env));
+		assert.ok(lock !== null, "test must own the daemon lock");
+		if (lock === null) return;
+		try {
+			assert.equal(daemonCodeCurrent(store, TMUX_SERVER), true, "the lock records the current code");
+			assert.equal(shouldSpawnDaemon(store, env), false);
+			await withEnsureAllStubs(store, env, async (spawned, signalled) => {
+				await delay(300);
+				assert.deepEqual(spawned, [], "a current daemon is never respawned");
+				assert.deepEqual(signalled, [], "a current daemon is never killed");
+			});
+		} finally {
+			lock.release();
+		}
+	});
+});
+
+test("the daemon lock keeps the pid on line 1 and the code fingerprint on line 2", { timeout: 10000 }, async () => {
+	await withTempStore(async (dir) => {
+		const store = join(dir, "store");
+		const lock = acquireDaemonLock(store, TMUX_SERVER);
+		assert.ok(lock !== null);
+		if (lock === null) return;
+		try {
+			const lines = readFileSync(lock.path, "utf8").split("\n");
+			assert.equal(lines[0], String(process.pid), "line 1 stays a bare pid for older readers");
+			assert.equal(lines[1], sidebarCodeFingerprint());
+			assert.equal(readLiveDaemonLockPid(store, TMUX_SERVER), process.pid);
+			assert.equal(readDaemonLockFingerprint(store, TMUX_SERVER), sidebarCodeFingerprint());
+		} finally {
+			lock.release();
+		}
+		assert.equal(readDaemonLockFingerprint(store, TMUX_SERVER), null);
+	});
+});
+
+// ---------------------------------------------------------------------------
 // status command
 // ---------------------------------------------------------------------------
 
@@ -561,7 +695,7 @@ test("status prints one line with lock pid, socket path and shared state", { tim
 		assert.equal(empty.stderr, "");
 		assert.equal(
 			empty.stdout,
-			`daemon pid=- alive=no socket=${socketPath} state.rev=0 collapsed=0\n`,
+			`daemon pid=- alive=no socket=${socketPath} state.rev=0 collapsed=0 code=-\n`,
 		);
 		assert.equal(existsSync(store), false, "status must not create the store dir");
 
@@ -573,19 +707,43 @@ test("status prints one line with lock pid, socket path and shared state", { tim
 		assert.equal(dead.code, 0);
 		assert.equal(
 			dead.stdout,
-			`daemon pid=- alive=no socket=${socketPath} state.rev=3 collapsed=2\n`,
+			`daemon pid=- alive=no socket=${socketPath} state.rev=3 collapsed=2 code=-\n`,
 		);
 
-		// Live pid in the lock file reads as a live daemon.
+		// Live pid in a legacy (pid-only) lock reads as a live daemon whose code is
+		// stale: it cannot prove it was built from the current modules, so the next
+		// ensure-all tick restarts it once.
 		const child = spawnSleep("30");
 		writeFileSync(sidebarDaemonLockPath(store, TMUX_SERVER), `${String(child.pid)}\n`, "utf8");
 		const live = await runCli(["status", "--store", store], { env });
 		assert.equal(live.code, 0);
 		assert.equal(
 			live.stdout,
-			`daemon pid=${String(child.pid)} alive=yes socket=${socketPath} state.rev=3 collapsed=2\n`,
+			`daemon pid=${String(child.pid)} alive=yes socket=${socketPath} state.rev=3 collapsed=2 code=stale\n`,
 		);
 		assert.equal(daemonStatusLine(store, env), live.stdout.trimEnd());
+
+		// A lock carrying the current code fingerprint reads as `ok`.
+		writeFileSync(
+			sidebarDaemonLockPath(store, TMUX_SERVER),
+			`${String(child.pid)}\n${sidebarCodeFingerprint()}\n`,
+			"utf8",
+		);
+		const current = await runCli(["status", "--store", store], { env });
+		assert.equal(current.code, 0);
+		assert.equal(
+			current.stdout,
+			`daemon pid=${String(child.pid)} alive=yes socket=${socketPath} state.rev=3 collapsed=2 code=ok\n`,
+		);
+		assert.equal(daemonCodeCurrent(store, TMUX_SERVER), true);
+		// A different fingerprint (the daemon was started from other code) is stale.
+		writeFileSync(
+			sidebarDaemonLockPath(store, TMUX_SERVER),
+			`${String(child.pid)}\n0000000000000000\n`,
+			"utf8",
+		);
+		assert.equal(daemonCodeCurrent(store, TMUX_SERVER), false);
+		assert.equal(shouldSpawnDaemon(store, env), true);
 	});
 });
 

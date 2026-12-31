@@ -119,15 +119,23 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   any agent is waiting; when the active tmux
   scope hides other live records it shows an `all N` switch (and `tmux only`
   to switch back), with a tooltip explaining the scope;
+  the header counts are the frame's `genCount`/`waitingCount`, computed by the
+  server facet from `effectiveRecordState` — the same values the tmux sidebar
+  header (`Pi agents · N · G running · W waiting`) derives from the same
+  records;
 - agent cards with a native state dot / CSS spinner, title, and model /
   thinking / service-tier chips hoisted from the **first configured line**
   only (later lines keep their configured placement, e.g. `orchestrate` stays
   on the cwd/branch line), semantic rows from `card.web` (cwd, branch, metric
   icons for tokens/cache/cost/elapsed/speed, context progress bar), and
-  click-to-open. A chip from the first line whose module its render config marks
-  `lead` (`WebCardItem.lead`, set by `render.modules.<name>.lead` in pi-status)
-  is hoisted as a chip BEFORE the title, mirroring the terminal footer's order,
-  so a leading segment never becomes a row of its own;
+  click-to-open. A chip from the first line whose module its render config
+  marks `lead` (`WebCardItem.lead`, set by `render.modules.<name>.lead` in
+  pi-status) is hoisted as a chip BEFORE the title, mirroring the terminal
+  footer's order, so a leading segment never becomes a row of its own. The
+  card draws the state itself, so the `card.web` `source: "state"` (piState)
+  item is skipped — its `state` field (the render kernel state the terminal
+  glyph was drawn from, added by pi-status) stays in the model for diagnostics
+  and parity assertions;
 - card state visuals (`state-<renderState>` on `.pi-panel-card`, the state dot
   is `aria-hidden` with a `.pi-panel-sr-only` label next to it —
   `running` / `waiting for subagents` / `done` / `idle`):
@@ -137,8 +145,16 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   dark `--bg`, 6.57:1 on the light one); `done` = filled `--accent` dot. A
   `@media (prefers-reduced-motion: reduce)` block turns off the `gen`,
   `waiting`, running-chip dot and running subagent-dot animations. The render
-  state is `agent.state === "gen" ? "gen" : (agent.renderState ?? agent.state)`,
-  so an older server without `renderState` keeps showing `state`;
+  state is **not** computed here: the card dot, the sr label, the sort and the
+  grouping all call the one implementation in `tree.ts`
+  (`agentRenderState(agent)`, i.e. `state === "gen"` → `gen`, else
+  `renderState === "waiting"` → `waiting`, else `state`) — the exact rule
+  pi-status's `effectiveRecordState` applies and the tmux sidebar draws/counts
+  with, so an older server without `renderState` keeps showing `state` and no
+  surface can drift from another. Colors and shapes are the *web* theme's own
+  (`--blue` / `--purple` / `--accent` / `--text-faint`), not pi-status's
+  terminal RGB palette: semantics, counts and order are identical to the tmux
+  sidebar, the color values come from each surface's theme;
 - lines are fitted against their actual rendered width: whole non-path items
   are hidden lowest-priority-first until the line fits, so chips never shrink
   or clip and lines never wrap/overflow; the cwd item alone stays flexible and
@@ -179,7 +195,11 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   `toggle` RPC so the browser and the tmux sidebar keep agreeing;
 - native subagent list with status dots, type, description, tokens and live
   duration (queued/running duration derived client-side from `startedAt`);
-  collapse/expand calls the shared `toggle` RPC;
+  collapse/expand calls the shared `toggle` RPC. Its `N running` count is
+  `status === "running" || status === "queued"` — the same rule as the tmux
+  sidebar's `Subagents · N · R running` header and pi-status's busy derivation
+  (a queued subagent is still in flight), so the two surfaces never report
+  different running counts;
 - highlights the card matching `host.selectedSession.id` / pid (`.selected`);
   shows `Loading agents…` until the first frame and `No active agents` when
   empty; ships scoped `.pi-panel-*` CSS with host CSS-var fallbacks; no global
@@ -188,12 +208,20 @@ Browser ES module with React 19 externalized (the host resolves `react` and
 ### Rebuild `web.js`
 
 After editing `web.tsx`, rebuild with pi-web's helper (Rolldown, from
-`pi-web/web/node_modules`):
+`pi-web/web/node_modules`). **Run it from the extensions root** — Rolldown
+labels each inlined module with a cwd-relative comment, so another cwd produces
+different bytes for identical sources:
 
 ```bash
-node /home/sang/.pi/agent/extensions/pi-web/scripts/build-plugin-web.mjs \
-  /home/sang/.pi/agent/extensions/pi-panel/pi-web
+cd /home/sang/.pi/agent/extensions && \
+node pi-web/scripts/build-plugin-web.mjs pi-panel/pi-web
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/web.js (49267 bytes)
 ```
+
+(The committed file was built from that cwd: 49267 bytes, md5
+`4f40d3cdfb032fcd82830a871f67a350`. Rebuilding twice from the same cwd is
+byte-identical; rebuilding from `~` produces the same size but different module
+comments, so keep the cwd fixed when checking `git diff`.)
 
 The helper externalizes `react`, `react/jsx-runtime`, `react-dom` and
 `react-dom/client`; `web.js` is the built ESM bundle that the manifest points
@@ -212,7 +240,13 @@ tie-breaks, parity of the rendered agent order with the tmux sidebar's
 `renderSidebarLogicalFrame`, the flat list with no directory grouping, the
 lead (bot) group and its divider, lead-group fold toggling, `pi-web.sidebarTree`
 parse + storage round-trip, subagent depth indentation); `server.test.ts` covers
-the server facet.
+the server facet; `state-parity.test.ts` is the cross-surface contract: one
+synthetic four-state store (idle / gen / done / waiting) rendered through the
+tmux sidebar, this facet's `buildFrame`/`toWebAgent` and `tree.ts`, asserting
+that the header counts (`1 running · 1 waiting`), the card order
+(`gen → waiting → done → idle`), `renderState`, `agentRenderState ===
+effectiveRecordState` for every (state, renderState) combination and the
+`piState` card item's own `state` field all agree.
 
 ## Files
 

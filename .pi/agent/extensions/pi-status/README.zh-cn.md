@@ -167,7 +167,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 
 优先级是严格全序：**`gen` > `waiting` > `done` / `idle`**。真正的 turn 永远显示 `gen`（即使同时有子代理在跑）；主状态是 `idle` 或 `done` 时才显示 `waiting`；最后一个 run 结束后回到主状态。`waiting` 与 `idle`/`done` 一样是 2 列，彼此切换不会使整行错位；`gen ↔ waiting` 与既有的 `gen ↔ done` 同为 1 列变化。随扩展发布的 `waiting` 颜色是 `purple`（157;124;216）：Tokyo Night 深底对比度 5.13:1、浅底 3.08:1 —— 调色板里唯一在深浅两底都过 3:1 的紫色系，且与 `cyan` 色相差 64°。
 
-`effectiveRecordState(record)`（无宿主依赖，在 `aggregate.ts`）是所有界面共用的读取规则：`state === "gen"` → `gen`（防御：过期的 `renderState` 永远不能盖住真正的 turn）；否则 `renderState === "waiting"` → `waiting`；否则 `state`。兼容矩阵：
+`effectiveRecordState(record)`（无宿主依赖，在 `aggregate.ts`）是所有界面共用的读取规则：`state === "gen"` → `gen`（防御：过期的 `renderState` 永远不能盖住真正的 turn）；否则 `renderState === "waiting"` → `waiting`；否则 `state`。它的写入方对照函数在同一文件：`deriveRenderState(state, subagentBusy)`（`gen` 优先，否则忙态 → `waiting`，否则 `state`）。pi-status 每次状态变化只算一次，并把同一份值同时喂给两个消费者 —— 渲染内核（`setRenderState()`，即 footer 与卡片里的 piState 模块）与发布的记录（`record.renderState`）—— 因此卡片正文与读取方画的状态点不可能分叉，且对任意输入 `effectiveRecordState({ state, renderState: deriveRenderState(state, busy) })` 都等于 `deriveRenderState(state, busy)`。兼容矩阵：
 
 | 写入方 → 读取方 | 记录 | 读取方显示 |
 |---|---|---|
@@ -194,7 +194,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - `subagents` —— `{ id, type, description, status, depth, parentAgentId?, workflowId?, startedAt, completedAt?, durationMs, tokens?, error? }` 数组。
 - `usage` —— `{ input, output, cacheRead, cacheWrite, cost, total }`；没有任何用量时省略。
 - `context` —— `{ tokens, window, percent }`；宿主不上报时省略。
-- `renderState` —— 派生显示状态（`idle` | `gen` | `waiting` | `done`）。pi-status 与 `state` 一起写（`effectiveRenderState()`）：turn 在跑时是 `gen`，主会话没在生成但本会话还有 in-flight 子代理时是 `waiting`，其余等于主状态。**`state` 永远不会变成 `waiting`** —— 原因与读取规则见上节「状态模型」；读取方遇到缺失的 `renderState` 必须回落到 `state`，非法值在读取时被丢弃（记录保留，`state` 仍然权威）。
+- `renderState` —— 派生显示状态（`idle` | `gen` | `waiting` | `done`）。pi-status 与 `state` 一起写（`deriveRenderState(state, subagentBusy)`）：turn 在跑时是 `gen`，主会话没在生成但本会话还有 in-flight 子代理时是 `waiting`，其余等于主状态。**`state` 永远不会变成 `waiting`** —— 原因与读取规则见上节「状态模型」；读取方遇到缺失的 `renderState` 必须回落到 `state`，非法值在读取时被丢弃（记录保留，`state` 仍然权威）。
 - `card` —— `{ width, lines }`，面板卡片用的渲染后 footer 行。**该键由 `pi-panel` 发布**，不是 pi-status。
 
 `publish()` 写出整条记录（`renderState` 只在提供时才写键，因此旧写入方的记录不会凭空多出该键）并保留磁盘上已有的 `card`（`status.card ?? existing.card`），因此 pi-status 的状态更新不会丢掉面板的快照。`publishCard(snapshot | undefined)` 只补丁本进程自己的记录的 `card` 键（传 `undefined` 表示删除该键）；当记录不存在、不可读、无效或 pid 不属于自己时，它是严格的空操作 —— 不写文件、不发事件。

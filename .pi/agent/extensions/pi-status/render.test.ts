@@ -1898,6 +1898,39 @@ test("renderWebCard emits structured ANSI-free items and a bar model", { skip: n
 });
 
 
+test("renderWebCard reports the kernel render state on the piState item", { skip: noHooks }, (t) => {
+	const mod = getRenderModule();
+	const h = createHarness(t);
+	h.writeRender("agent", {
+		lines: [{ left: ["piState", "title"] }],
+		modules: {
+			piState: {
+				source: "state",
+				valueMap: { idle: "i", gen: "g", waiting: "w", done: "d" },
+				color: { map: { idle: "comment", gen: "cyan", waiting: "purple", done: "green" } },
+			},
+			title: { source: "session.name", color: "yellow" },
+		},
+	});
+	const ctx = makeCtx(h, { sessionName: "My session" });
+	for (const state of ["idle", "gen", "waiting", "done"] as const) {
+		mod.setRenderState(state);
+		const card = mod.renderWebCard(ctx as never);
+		const item = card.lines[0]?.left?.[0];
+		assert.equal(item?.source, "state");
+		assert.equal(item?.state, state, "the item carries the kernel state its text was drawn from");
+		assert.equal(mod.isWebCard(card), true, "the optional state field validates");
+	}
+	// Duration-style dedupe still holds: the field is an enum, never a clock value.
+	mod.setRenderState("waiting");
+	const first = mod.renderWebCard(ctx as never);
+	const second = mod.renderWebCard(ctx as never);
+	assert.deepEqual(first, second);
+	// Other items stay untouched (no state key on a non-state module).
+	assert.equal("state" in (first.lines[0]?.left?.[1] ?? {}), false);
+	mod.setRenderState("idle");
+});
+
 test("renderWebCard omits clock-derived raw values so unchanged frames dedupe", { skip: noHooks }, (t) => {
 	const mod = getRenderModule();
 	const h = createHarness(t);

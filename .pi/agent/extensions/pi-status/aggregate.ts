@@ -23,6 +23,25 @@ export const RENDER_STATE_PRIORITY: Record<RenderState, number> = {
 };
 
 /**
+ * Writer side of the one state rule: what a publisher puts into its record's
+ * `renderState`, derived from the two inputs it already holds — the main
+ * session `state` and whether THIS session still has in-flight subagent work.
+ * A real turn (`gen`) always wins, otherwise busy subagent work shows
+ * `waiting`, otherwise the main state is drawn as-is.
+ *
+ * `effectiveRecordState()` is the reader side of the exact same rule: for every
+ * (state, subagentBusy) pair,
+ * `effectiveRecordState({ state, renderState: deriveRenderState(state, busy) })`
+ * equals `deriveRenderState(state, busy)`. Both live here so the writer and all
+ * readers (tmux sidebar, pi-web facet/tree, card viewers) cannot drift apart.
+ */
+export function deriveRenderState(state: State, subagentBusy: boolean): RenderState {
+	if (state === "gen") return "gen";
+	if (subagentBusy) return "waiting";
+	return state;
+}
+
+/**
  * The state a record should be DRAWN as, derived from its two fields:
  * a primary `gen` always wins (defensive: a stale `renderState` can never hide
  * a real turn), otherwise a `renderState` of `waiting` shows waiting, and

@@ -490,6 +490,7 @@ function renderModuleWeb(
 		const color = moduleColor(mc, sc, raw);
 		const item: WebCardItem = { ...base, text, color };
 		if (mc.source === "ext-status") item.extKey = mc.key ?? "";
+		if (mc.source === "state") item.state = raw as RenderState;
 		if (mc.lead === true) item.lead = true;
 		if (sc.ctxEstimated && ESTIMATED_CTX_SOURCES.has(mc.source)) item.estimated = true;
 		if (mc.truncate === "start" || mc.truncate === "end") item.truncate = mc.truncate;

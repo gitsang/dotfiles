@@ -11,6 +11,10 @@
 
 export const WEB_CARD_VERSION = 1;
 
+/** Same vocabulary as pi-status's `RenderState` (kept local so this module stays host-free). */
+const RENDER_STATES = ["idle", "gen", "waiting", "done"] as const;
+export type WebCardState = (typeof RENDER_STATES)[number];
+
 export interface WebCardBar {
 	/** 0..100 (null when context usage is unknown) */
 	percent: number | null;
@@ -40,6 +44,19 @@ export interface WebCardItem {
 	bar?: WebCardBar;
 	/** truncation hint from the module config, when set */
 	truncate?: "start" | "end";
+	/**
+	 * For `source === "state"` only: the render-kernel state the text above was
+	 * drawn from. It is the writer's own copy of the state it published as the
+	 * record's `renderState`, so a reader can compare the card's frame with the
+	 * record's effective state (they must agree; a mismatch means the publisher
+	 * and the store drifted apart). Older cards omit it.
+	 *
+	 * Advisory only: an unknown value (e.g. a state name from a newer writer) is
+	 * dropped on write (`cloneWebCard`) and ignored by readers — it never
+	 * invalidates the item, the card or the record, exactly like a bogus
+	 * `record.renderState` is dropped instead of nulling the record.
+	 */
+	state?: WebCardState;
 }
 
 export interface WebCardLine {
@@ -72,6 +89,10 @@ function isBar(value: unknown): value is WebCardBar {
 		&& (value.estimated === undefined || typeof value.estimated === "boolean");
 }
 
+function isRenderState(value: unknown): value is WebCardState {
+	return typeof value === "string" && (RENDER_STATES as readonly string[]).includes(value);
+}
+
 function isItem(value: unknown): value is WebCardItem {
 	if (!isObj(value)) return false;
 	if (!isNonEmptyString(value.key) || typeof value.source !== "string") return false;
@@ -83,6 +104,9 @@ function isItem(value: unknown): value is WebCardItem {
 	if (value.estimated !== undefined && typeof value.estimated !== "boolean") return false;
 	if (value.bar !== undefined && !isBar(value.bar)) return false;
 	if (value.truncate !== undefined && value.truncate !== "start" && value.truncate !== "end") return false;
+	// `state` is deliberately NOT validated here: it is advisory, so a future
+	// state name (or garbage) must drop only that field (done by `cloneItem`),
+	// never the whole card — and with it the store record that carries the card.
 	return true;
 }
 
@@ -106,8 +130,12 @@ export function isWebCard(value: unknown): value is WebCard {
 }
 
 function cloneItem(item: WebCardItem): WebCardItem {
+	// Keep `state` only when it is a known render state: an unknown value from a
+	// newer writer is dropped here instead of being persisted forward.
+	const { state, ...rest } = item;
 	return {
-		...item,
+		...rest,
+		...(state !== undefined && isRenderState(state) ? { state } : {}),
 		...(item.bar !== undefined ? { bar: { ...item.bar } } : {}),
 	};
 }

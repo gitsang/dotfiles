@@ -225,14 +225,6 @@ function compareCardsByUpdatedAt(a: ProcessStatusRecord, b: ProcessStatusRecord)
 	return a.pid - b.pid;
 }
 
-function compareAgents(a: ProcessStatusRecord, b: ProcessStatusRecord): number {
-	const priority =
-		STATE_PRIORITY[effectiveRecordState(a)] - STATE_PRIORITY[effectiveRecordState(b)];
-	if (priority !== 0) return priority;
-	if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
-	return a.pid - b.pid;
-}
-
 function compareSubagents(a: SubagentSnapshot, b: SubagentSnapshot): number {
 	const startA = Number.isFinite(a.startedAt) ? a.startedAt : 0;
 	const startB = Number.isFinite(b.startedAt) ? b.startedAt : 0;

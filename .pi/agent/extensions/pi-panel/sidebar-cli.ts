@@ -24,7 +24,9 @@ import type { MouseInputState, TmuxRunner } from "./sidebar-input.ts";
 import { runDaemon } from "./sidebar-daemon.ts";
 import {
 	ensureSidebarRuntimeDir,
+	readDaemonLockFingerprint,
 	readLiveDaemonLockPid,
+	sidebarCodeFingerprint,
 	sidebarDaemonSocketPath,
 	tmuxServerIdFromEnv,
 } from "./sidebar-protocol.ts";
@@ -65,6 +67,8 @@ export interface CliIO {
 	cwd?: string;
 	/** test seam: launches the sidebar daemon for ensure-all supervision. */
 	spawnDaemon?: (argv: string[]) => void;
+	/** test seam: stops a stale sidebar daemon (defaults to SIGTERM). */
+	signalDaemon?: (pid: number) => void;
 }
 
 export type EnsureAllWindowScope = "all" | "current";
@@ -1678,6 +1682,14 @@ async function watchLoop(ctx: WatchLoopContext): Promise<number> {
 /** At most one daemon supervision attempt per this interval (ensure-all tick). */
 const DAEMON_SUPERVISE_INTERVAL_MS = 2000;
 
+/**
+ * Stale-fingerprint restarts already attempted, keyed by `store\0serverId` → the
+ * stale fingerprint that was acted on. One restart per (daemon, code change): a
+ * daemon that refuses to die, or a spawn that loses the lock race, must not
+ * become a kill/spawn storm every tick.
+ */
+const fingerprintRestarts = new Map<string, string>();
+
 export function daemonSpawnArgv(
 	store: string,
 	entryScript: string = fileURLToPath(import.meta.url),
@@ -1685,12 +1697,37 @@ export function daemonSpawnArgv(
 	return [entryScript, "daemon", "--store", store, "--renderer", "daemon"];
 }
 
-/** True when no live sidebar daemon owns the (store, tmux server) lock. */
+/**
+ * True when the live daemon recorded in the lock was started from the code now
+ * on disk (its recorded fingerprint matches `sidebarCodeFingerprint()`).
+ */
+export function daemonCodeCurrent(storeDir: string, serverId: string): boolean {
+	return readDaemonLockFingerprint(storeDir, serverId) === sidebarCodeFingerprint();
+}
+
+/**
+ * True when the (store, tmux server) needs a (re)started sidebar daemon: either
+ * nobody owns the lock, or a live daemon holds it but was built from different
+ * code. A lock without a fingerprint (written by a daemon older than the
+ * fingerprint itself) counts as stale, so a stale daemon is upgraded once
+ * instead of surviving every reload forever.
+ */
 export function shouldSpawnDaemon(
 	storeDir: string,
 	env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-	return readLiveDaemonLockPid(storeDir, ensureAllServerId(env)) === null;
+	const serverId = ensureAllServerId(env);
+	if (readLiveDaemonLockPid(storeDir, serverId) === null) return true;
+	return !daemonCodeCurrent(storeDir, serverId);
+}
+
+/** Stop a daemon that holds a stale lock; the caller spawns its replacement. */
+function signalDaemonStop(pid: number): void {
+	try {
+		process.kill(pid, "SIGTERM");
+	} catch {
+		// Already gone: the replacement's spawn takes the freed lock.
+	}
 }
 
 function spawnDaemonDetached(argv: string[], env: NodeJS.ProcessEnv): void {
@@ -1719,7 +1756,12 @@ export function daemonStatusLine(store: string, env: NodeJS.ProcessEnv = process
 	} finally {
 		handle.close();
 	}
-	return `daemon pid=${pid ?? "-"} alive=${pid === null ? "no" : "yes"} socket=${socketPath} state.rev=${state.rev} collapsed=${state.collapsed.length}`;
+	// `code`: `ok` when the live daemon runs the code now on disk, `stale` when
+	// its lock fingerprint differs (or is missing: a daemon older than the
+	// fingerprint itself) — the next ensure-all tick restarts it — and `-` when
+	// no daemon is alive.
+	const code = pid === null ? "-" : daemonCodeCurrent(store, serverId) ? "ok" : "stale";
+	return `daemon pid=${pid ?? "-"} alive=${pid === null ? "no" : "yes"} socket=${socketPath} state.rev=${state.rev} collapsed=${state.collapsed.length} code=${code}`;
 }
 
 function runEnsureAll(
@@ -1730,6 +1772,7 @@ function runEnsureAll(
 	stderr: CliStream,
 	now: () => number,
 	spawnDaemon?: (argv: string[]) => void,
+	signalDaemon?: (pid: number) => void,
 ): Promise<number> {
 	if (options.windowScope === "current" && !env.TMUX_PANE) {
 		writeStream(stderr, NOT_IN_TMUX_MESSAGE);
@@ -1768,13 +1811,33 @@ function runEnsureAll(
 	};
 
 	// Daemon-mode supervision: keep exactly one sidebar renderer daemon alive for
-	// this (store, tmux server). Throttled so a restart storm cannot spawn per tick.
+	// this (store, tmux server), and restart it when the code it was started from
+	// changed (lock fingerprint stale/missing). Throttled so a restart storm cannot
+	// spawn per tick, and each stale fingerprint is acted on exactly once.
 	const superviseDaemon = (): void => {
 		if (options.renderer !== "daemon") return;
 		const t = now();
 		if (t - lastSuperviseAt < DAEMON_SUPERVISE_INTERVAL_MS) return;
 		lastSuperviseAt = t;
-		if (!shouldSpawnDaemon(options.store, env)) return;
+		const serverId = ensureAllServerId(env);
+		const key = `${options.store}\u0000${serverId}`;
+		// A live daemon that runs the code now on disk needs nothing.
+		if (!shouldSpawnDaemon(options.store, env)) {
+			fingerprintRestarts.delete(key);
+			return;
+		}
+		const livePid = readLiveDaemonLockPid(options.store, serverId);
+		if (livePid !== null) {
+			const stale = readDaemonLockFingerprint(options.store, serverId) ?? "";
+			if (fingerprintRestarts.get(key) === stale) return;
+			fingerprintRestarts.set(key, stale);
+			// Old daemon first, then its replacement (the new daemon exits on its own
+			// if the lock is still held; the next tick retries the spawn).
+			if (signalDaemon !== undefined) signalDaemon(livePid);
+			else signalDaemonStop(livePid);
+		} else {
+			fingerprintRestarts.delete(key);
+		}
 		const argv = daemonSpawnArgv(options.store);
 		if (spawnDaemon !== undefined) spawnDaemon(argv);
 		else spawnDaemonDetached(argv, env);
@@ -1849,7 +1912,7 @@ export async function main(argv: string[], io: CliIO = {}): Promise<number> {
 		case "toggle":
 			return runToggle(options, env, run, cwd, stdout, stderr);
 		case "ensure-all":
-			return await runEnsureAll(options, env, run, cwd, stderr, now, io.spawnDaemon);
+			return await runEnsureAll(options, env, run, cwd, stderr, now, io.spawnDaemon, io.signalDaemon);
 		case "close-all":
 			await closeAll(run, options.store, env);
 			return 0;

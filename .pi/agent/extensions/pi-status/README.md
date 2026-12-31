@@ -43,8 +43,8 @@ import { renderLines, renderWebCard, resetRenderConfigCache } from "../pi-status
 
 `renderWebCard(ctx, opts?) -> WebCard`
 
-- Structured, ANSI-free counterpart of `renderLines()` for browser surfaces: resolves the same render config and sources, but returns `{ version: 1, lines: [{ left?, right?, full? }] }` where each item is `{ key, source, text, color, group, priority, extKey?, lead?, estimated?, bar?, truncate? }`.
-- Drops Nerd Font glyphs and layout padding; `ctx.bar` carries `bar: { percent, cells, estimated? }` for a native progress bar, `ext-status` items expose `extKey`, and items from a module marked `lead` carry `lead: true` (a browser surface hoists those into the card header, before the title).
+- Structured, ANSI-free counterpart of `renderLines()` for browser surfaces: resolves the same render config and sources, but returns `{ version: 1, lines: [{ left?, right?, full? }] }` where each item is `{ key, source, text, color, group, priority, extKey?, lead?, estimated?, bar?, truncate?, state? }`.
+- Drops Nerd Font glyphs and layout padding; `ctx.bar` carries `bar: { percent, cells, estimated? }` for a native progress bar, `ext-status` items expose `extKey`, and items from a module marked `lead` carry `lead: true` (a browser surface hoists those into the card header, before the title). A `source: "state"` item also carries `state` — the render-kernel state its glyph was drawn from — so a reader can compare the card's frame with the record's effective state (`effectiveRecordState`); the two must agree, and a mismatch means the publisher and the store drifted apart. Older cards omit the field.
 - pi-panel publishes this model alongside the terminal lines in the status store (`card.web`), so web plugins render native DOM without parsing ANSI or depending on terminal fonts.
 
 `FooterDataLike` is `{ getGitBranch?(): string | null; getExtensionStatuses?(): Map<string, string> | undefined }` — the footer data object the surface receives; `undefined` is fine and simply leaves `footer.branch` / `ext-status` empty.
@@ -187,7 +187,7 @@ Caching: `loadRenderConfig(ctx)` caches the resolved config keyed by the layer p
 
 Priority is a strict total order: **`gen` > `waiting` > `done` / `idle`**. A real turn always shows `gen` (even with subagents running); `waiting` only when the main state is `idle` or `done`; when the last run ends the icon returns to the main state. `waiting` is 2 columns wide like `idle` and `done`, so switching between them never shifts the line; `gen ↔ waiting` is the same 1-column change as the existing `gen ↔ done`. The shipped `waiting` color is `purple` (157;124;216): 5.13:1 on the Tokyo Night dark background and 3.08:1 on a light one — the only palette purple that clears 3:1 on both, and 64° of hue away from `cyan`.
 
-`effectiveRecordState(record)` (host-free, `aggregate.ts`) is the reader rule every surface uses: `state === "gen"` → `gen` (defensive: a stale `renderState` can never hide a real turn); else `renderState === "waiting"` → `waiting`; else `state`. Compatibility matrix:
+`effectiveRecordState(record)` (host-free, `aggregate.ts`) is the reader rule every surface uses: `state === "gen"` → `gen` (defensive: a stale `renderState` can never hide a real turn); else `renderState === "waiting"` → `waiting`; else `state`. Its writer counterpart lives in the same file: `deriveRenderState(state, subagentBusy)` (`gen` wins, else busy → `waiting`, else `state`). pi-status calls that once per state change and feeds **both** consumers from one computed value — the render kernel (`setRenderState()`, i.e. the footer and the card's piState module) and the published record (`record.renderState`) — so the card body and the state dot drawn by a reader cannot diverge, and `effectiveRecordState({ state, renderState: deriveRenderState(state, busy) })` returns `deriveRenderState(state, busy)` for every input. Compatibility matrix:
 
 | writer → reader | record | reader shows |
 |---|---|---|
@@ -207,7 +207,7 @@ Every interactive Pi process (TUI only: `hasUI && mode === "tui"`) atomically pu
 
 Required fields: `version: 1`, `pid`, `sessionId`, `state` (`idle` | `gen` | `done`), `updatedAt`. Optional fields are omitted when unknown:
 
-- `renderState` — derived display state (`idle` | `gen` | `waiting` | `done`). Written by pi-status alongside `state` (`effectiveRenderState()`): `gen` while a turn runs, `waiting` while the main session is not generating but this session still has an in-flight subagent, else the primary state. **`state` never becomes `waiting`** — see "State model" for why and for the reader rule (`effectiveRecordState`). Readers must treat a missing `renderState` as "fall back to `state`"; an invalid value is dropped on read (the record itself is kept and `state` is still authoritative).
+- `renderState` — derived display state (`idle` | `gen` | `waiting` | `done`). Written by pi-status alongside `state` (`deriveRenderState(state, subagentBusy)`): `gen` while a turn runs, `waiting` while the main session is not generating but this session still has an in-flight subagent, else the primary state. **`state` never becomes `waiting`** — see "State model" for why and for the reader rule (`effectiveRecordState`). Readers must treat a missing `renderState` as "fall back to `state`"; an invalid value is dropped on read (the record itself is kept and `state` is still authoritative).
 
 - `tmux` — `{ serverId, windowId, paneId }` of this process's tmux pane.
 - `cwd` — session working directory.
