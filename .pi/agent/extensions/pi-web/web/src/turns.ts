@@ -1,12 +1,15 @@
 /**
  * Pure turn grouping for the chat transcript.
  *
- * A turn is one user message plus every assistant/thinking/tool/custom/
- * compaction item up to the next user message (items before the first user
- * message form a single leading turn; the trailing unfinished turn is kept).
- * Inside a turn the trailing answer (last assistant message carrying visible
- * text or an error) is split out so the whole "process" in front of it can be
- * folded in one click without hiding the user message or the final answer.
+ * A turn is one user message (or an injected custom message that opens a new
+ * round, see `TURN_OPENER_CUSTOM_TYPES`) plus every assistant/thinking/tool/
+ * custom/compaction item up to the next user message (items before the first
+ * user message form a single leading turn; the trailing unfinished turn is
+ * kept). Inside a turn the trailing answer (last assistant message carrying
+ * visible text or an error) is split out so the whole "process" in front of it
+ * can be folded in one click without hiding the opener or the final answer.
+ * The opener itself is never part of `items`, so it is never folded and never
+ * counted as a step.
  *
  * Also hosts the pure helpers the folding UI and the right-hand turn navigation
  * need: step counts, tool/duration summaries, previews and active-turn picking.
@@ -23,13 +26,23 @@ export interface TurnToolCount {
 }
 
 export interface Turn {
-  /** Stable identity: `turn:<userItemId>`, or `turn:lead` for items before any user message. */
+  /**
+   * Stable identity: `turn:<openerItemId>` (the user message or the injected
+   * custom message that opened the turn), or `turn:lead` for items before any
+   * opener.
+   */
   key: string;
   /** 0-based ordinal of the turn within the conversation. */
   index: number;
-  /** The user message that opens this turn (null for the leading turn). */
+  /**
+   * The item that opens this turn: the user message, an injected custom message
+   * of a `TURN_OPENER_CUSTOM_TYPES` type, or null for a plain leading turn.
+   * Rendered on its own (always visible, never folded, never a step).
+   */
+  opener: ConversationItem | null;
+  /** The user message that opens this turn (null for injected/leading turns). */
   user: UserItem | null;
-  /** Every non-user item of the turn, in render order. */
+  /** Every non-opener item of the turn, in render order. */
   items: ConversationItem[];
   /** Collapsible intermediate process: the items before the final answer. */
   process: ConversationItem[];
@@ -46,6 +59,24 @@ export interface Turn {
 }
 
 const LEAD_TURN_KEY = "turn:lead";
+
+/**
+ * `custom_message` types that act as a user message and therefore open a new
+ * turn: the pi-telecom wake family (`telecom-message` / `telecom-ask` /
+ * `telecom-reply`). Passive notices (`telecom-brief`, `telecom-change`,
+ * `telecom-reminder`, `telecom-claim`, `telecom-broadcast`, `bash`, …) stay in
+ * their turn's process.
+ */
+export const TURN_OPENER_CUSTOM_TYPES: ReadonlySet<string> = new Set([
+  "telecom-message",
+  "telecom-ask",
+  "telecom-reply",
+]);
+
+/** True when `item` is an injected custom message that may open a new turn. */
+export function isInjectedTurnOpener(item: ConversationItem): boolean {
+  return item.kind === "custom" && TURN_OPENER_CUSTOM_TYPES.has(item.customType);
+}
 
 /** A custom/telecom body longer than this (or multi-line) can be folded. */
 export const CUSTOM_FOLD_MIN_CHARS = 200;
@@ -70,6 +101,7 @@ function hasVisibleText(item: AssistantItem): boolean {
  * Number of foldable steps an item contributes: one per thinking block, one for
  * an assistant text/error, one for a tool card, custom item or compaction
  * divider. Mirrors the units the transcript renders inside a turn's process.
+ * Turn openers are never inside `items`, so they contribute no step.
  */
 export function itemSteps(item: ConversationItem): number {
   switch (item.kind) {
@@ -94,6 +126,24 @@ export function itemSteps(item: ConversationItem): number {
 /** The trailing answer: an assistant message that carries text or an error. */
 export function isAnswerItem(item: ConversationItem): boolean {
   return item.kind === "assistant" && (hasVisibleText(item) || Boolean(item.errorMessage));
+}
+
+/**
+ * True when the turn already produced its final reply: after skipping
+ * custom/compaction items, the last working item (assistant/tool) is an answer.
+ * An empty turn is not settled — an injected opener pairing with a passive
+ * notice right after a user message must not split that turn — and neither is a
+ * turn whose last assistant message still calls tools (`stopReason: "toolUse"`),
+ * even when it carries commentary text: that is a mid-run message, not the reply.
+ */
+function turnSettled(items: readonly ConversationItem[]): boolean {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item.kind === "custom" || item.kind === "compaction") continue;
+    if (item.kind === "assistant" && item.stopReason === "toolUse") return false;
+    return isAnswerItem(item);
+  }
+  return false;
 }
 
 /** Split a turn's non-user items into `process` (foldable) and `answer` (always visible). */
@@ -121,8 +171,8 @@ export function summarizeTurnTools(items: readonly ConversationItem[]): TurnTool
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
-/** Wall-clock span of a turn: from the user message to the last item/tool activity. */
-export function turnDurationMs(user: UserItem | null, items: readonly ConversationItem[]): number | null {
+/** Wall-clock span of a turn: from the opener to the last item/tool activity. */
+export function turnDurationMs(opener: ConversationItem | null, items: readonly ConversationItem[]): number | null {
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
   const consider = (value: unknown): void => {
@@ -130,7 +180,7 @@ export function turnDurationMs(user: UserItem | null, items: readonly Conversati
     if (value < min) min = value;
     if (value > max) max = value;
   };
-  consider(user?.timestamp ?? null);
+  consider(opener?.timestamp ?? null);
   for (const item of items) {
     if (item.kind === "user") continue;
     consider(item.timestamp ?? null);
@@ -150,20 +200,44 @@ export function turnDurationMs(user: UserItem | null, items: readonly Conversati
  * Group conversation items into turns. Invisible assistant stubs (no blocks and
  * no error, the same ones `isVisibleItem` drops) are skipped so they neither
  * create a turn nor count as a step.
+ *
+ * Turns open on a user message, and on an injected custom message of a
+ * `TURN_OPENER_CUSTOM_TYPES` type once the current turn has settled (its last
+ * working item is already an answer) — a message arriving mid-run stays part
+ * of the running turn's process, and consecutive openers merge into one turn
+ * (only the first is the opener, the rest are process steps).
  */
 export function buildTurns(items: readonly ConversationItem[]): Turn[] {
-  const groups: { key: string; user: UserItem | null; items: ConversationItem[] }[] = [];
-  let current: { key: string; user: UserItem | null; items: ConversationItem[] } | null = null;
+  interface Group {
+    key: string;
+    opener: ConversationItem | null;
+    user: UserItem | null;
+    items: ConversationItem[];
+  }
+  const groups: Group[] = [];
+  let current: Group | null = null;
 
   for (const item of items) {
     if (item.kind === "user") {
-      current = { key: `turn:${item.id}`, user: item, items: [] };
+      current = { key: `turn:${item.id}`, opener: item, user: item, items: [] };
       groups.push(current);
       continue;
     }
     if (item.kind === "assistant" && item.blocks.length === 0 && !item.errorMessage) continue;
+    if (isInjectedTurnOpener(item) && (current === null || turnSettled(current.items))) {
+      // The injected message plays the user message's role: it opens the turn
+      // and is rendered on its own, never as a foldable process step.
+      current = {
+        key: current === null ? LEAD_TURN_KEY : `turn:${item.id}`,
+        opener: item,
+        user: null,
+        items: [],
+      };
+      groups.push(current);
+      continue;
+    }
     if (!current) {
-      current = { key: LEAD_TURN_KEY, user: null, items: [] };
+      current = { key: LEAD_TURN_KEY, opener: null, user: null, items: [] };
       groups.push(current);
     }
     current.items.push(item);
@@ -174,13 +248,14 @@ export function buildTurns(items: readonly ConversationItem[]): Turn[] {
     return {
       key: group.key,
       index,
+      opener: group.opener,
       user: group.user,
       items: group.items,
       process,
       answer,
       steps: process.reduce((sum, item) => sum + itemSteps(item), 0),
       tools: summarizeTurnTools(group.items),
-      durationMs: turnDurationMs(group.user, group.items),
+      durationMs: turnDurationMs(group.opener, group.items),
       hasError: group.items.some((item) => item.kind === "tool" && (item.isError === true || item.status === "error")),
     };
   });
@@ -362,7 +437,7 @@ export interface TurnNavEntry {
   key: string;
   /** 1-based turn number shown in the rail. */
   number: number;
-  /** Single-line preview of the opening user message ("" for the leading turn). */
+  /** Single-line preview of the opener (user or injected message; "" without one). */
   text: string;
   steps: number;
   tools: string;
@@ -372,11 +447,18 @@ export interface TurnNavEntry {
   title: string;
 }
 
+/** Text preview of a turn opener: the user message body or the injected message body. */
+function openerPreviewText(opener: ConversationItem | null): string {
+  if (!opener) return "";
+  if (opener.kind === "user" || opener.kind === "custom") return opener.text;
+  return "";
+}
+
 /** Navigation rail entries for `turns` (one chip per turn, numbered from 1). */
 export function turnNavEntries(turns: readonly Turn[]): TurnNavEntry[] {
   return turns.map((turn, index) => {
     const number = index + 1;
-    const text = turn.user ? firstLinePreview(turn.user.text, NAV_TEXT_MAX) : "";
+    const text = firstLinePreview(openerPreviewText(turn.opener), NAV_TEXT_MAX);
     const tools = formatToolSummary(turn.tools);
     const parts: string[] = [`#${number}`];
     if (text) parts.push(text);

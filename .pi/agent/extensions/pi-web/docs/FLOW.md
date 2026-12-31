@@ -476,6 +476,26 @@ Scroll & reading:
   card of the turn, else the newest turn of a `busy` session) — it falls back to
   expanded and folds itself when the turn finishes, and a manual click pins the
   choice (`pi-web.folds`, absolute "open" values, no migration needed).
+- A turn opens on the user message or on an injected telecom message of a
+  `TURN_OPENER_CUSTOM_TYPES` type (`telecom-message`/`telecom-ask`/
+  `telecom-reply`) — pi stores those injections as `custom_message`, not
+  `role:"user"` — but only once the current turn has settled (`turnSettled`:
+  its last working item is an answer and not an assistant with
+  `stopReason:"toolUse"`, whose commentary text is still mid-run), so a mid-run
+  injection and consecutive
+  injections merge into the running turn; other custom types (`telecom-brief`,
+  `telecom-change`, `telecom-reminder`, `telecom-claim`, `bash`, …) never open a
+  round. The opener is rendered on its own outside `turn.items` (`Turn.opener`,
+  `Turn.user === null` for injected openers): never folded, never a step, and
+  an opener custom message keeps its full body visible instead of the 200-char /
+  multi-line body fold. Every `telecom-*` custom item shows the role chip
+  `Telecom` (opener and in-process injections alike). Turn keys stay
+  `turn:turn:<openerItemId>` / `turn:turn:lead`, so `pi-web.folds` needs no
+  migration — only a live injected round renames once
+  (`turn:turn:custom:<ts>:<hash>` → `turn:turn:custom-entry:<id>`) when the
+  first snapshot arrives, dropping one manual expand. A non-wake
+  `telecom-message`/`telecom-reply` landing on an already settled idle turn can
+  open a round that has the message but no answer yet (renders normally).
 - Long output is capped by 方案 A (32 KiB) and loaded in full on demand; folding
   never fetches, and a capped entry shows a `truncated` marker on its folded
   head. A fold click re-measures the follow state (`ChatView` subscribes to

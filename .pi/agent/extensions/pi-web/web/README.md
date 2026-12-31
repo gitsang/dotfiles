@@ -198,10 +198,35 @@ daemon is bound to.
   (`model_change`, `thinking_level_change`, `label`, `custom`, `usage`, …) are
   not rendered. Assistant stubs without text/tools are hidden.
 - **Turn folding**: `src/turns.ts` groups the visible items into turns — one
-  user message plus every following assistant/thinking/tool/custom/compaction
-  item up to the next user message (items before the first user message form a
-  leading `turn:lead` turn; the unfinished trailing turn is kept; invisible
-  assistant stubs are skipped). Inside a turn the trailing answer (the last
+  opener plus every following assistant/thinking/tool/custom/compaction item up
+  to the next opener (items before the first opener form a leading `turn:lead`
+  turn; the unfinished trailing turn is kept; invisible assistant stubs are
+  skipped). The opener is the user message (`turn:<userItemId>`) or — pi records
+  telecom injections as `custom_message`, not `role:"user"` — an injected
+  message of a `TURN_OPENER_CUSTOM_TYPES` type (`telecom-message`,
+  `telecom-ask`, `telecom-reply`), keyed `turn:<openerItemId>` with
+  `Turn.opener` set and `Turn.user === null`. An injected opener only starts a
+  new round once the current turn has settled (`turnSettled`: after skipping
+  custom/compaction items, the last working item is an answer and is not an
+  assistant with `stopReason: "toolUse"` — a commentary message that is still
+  calling tools is mid-run, not a reply), so a message arriving mid-run stays
+  part of the running turn's process and consecutive
+  openers merge into one round (the first is the opener, the rest are process
+  steps). Passive custom types (`telecom-brief`, `telecom-change`,
+  `telecom-reminder`, `telecom-claim`, `telecom-broadcast`, `bash`, …) never
+  open a round. The opener lives outside `items`, so it is never folded and
+  never counted as a step; an opener custom message also skips the 200-char /
+  multi-line body fold below and keeps its full body visible. Every
+  `customType` starting with `telecom-` renders its role chip as `Telecom`
+  (opener and in-process injections alike), like `bash` renders `Shell`. The
+  round's fold key follows the opener item id, so it changes once on the first
+  snapshot after a live run (`turn:turn:custom:<ts>:<hash>` →
+  `turn:turn:custom-entry:<id>`): a manual expand/collapse of a live injected
+  round is lost once then (same id rule every custom item already has). A
+  non-wake `telecom-message`/`telecom-reply` arriving on an already settled idle
+  turn can produce a round with the message but no answer yet — expected, the
+  UI renders it normally and folds nothing. Inside a turn the
+  trailing answer (the last
   assistant item with visible text or an error, plus anything after it) stays
   visible, and everything before it is the collapsible **process**. Each turn
   with a non-empty process renders exactly one fold header: `已折叠 N 步` plus
@@ -214,16 +239,18 @@ daemon is bound to.
   `<button aria-expanded aria-controls aria-label>` (Enter/Space toggle it) and
   its body unmounts while folded, so a folded turn costs no DOM.
   Steps are counting units: one per thinking block, one per tool card, one per
-  custom/shell/compaction item, one per assistant text/error. **Default:
+  custom/shell/compaction item, one per assistant text/error (a turn opener is
+  never inside `items`, so it is never a step). **Default:
   collapsed.** The one exception is a turn that is still running —
   `isTurnRunning(turn, isLast, busy)`: any `pending`/`running` tool card of the
   turn, else the newest turn of a `busy` session — whose fallback is expanded so
   live work is never hidden; it folds itself as soon as the turn finishes (the
   wrapper is `aria-busy`, and a manually folded running turn keeps its spinner +
   `运行中 · <step>` prefix). An explicit click always wins over that default. A
-  turn with an empty process (plain question + answer) renders no fold header at
-  all, and the user message, the final answer and the streaming draft stay
-  visible regardless. Individual items fold too: `Thinking` blocks collapse to a
+  turn with an empty process (plain question + answer, or an opener followed
+  directly by the answer) renders no fold header at all, and the opener, the
+  final answer and the streaming draft stay visible regardless. Individual items
+  fold too: `Thinking` blocks collapse to a
   one-line summary (first line + `N lines`/`N chars`) and are collapsed by
   default; tool cards are collapsed by default and **remembered**
   (`tool:<itemId>`, an error card still opens by default, a capped result shows
@@ -235,8 +262,10 @@ daemon is bound to.
   only — `src/collapse.ts` (`FoldStore`, `localStorage` key `pi-web.folds` as
   `{ [sessionId]: { [foldKey]: boolean } }`, values are "open" semantics,
   capped at 12 sessions × 400 keys; keys are `turn:<turnKey>`
-  (`turnFoldKey`, so the stored key is `turn:turn:<userItemId>` or
-  `turn:turn:lead` — the turn's own key already starts with `turn:`),
+  (`turnFoldKey`, so the stored key is `turn:turn:<openerItemId>` or
+  `turn:turn:lead` — the turn's own key already starts with `turn:`; an
+  injected-opener round has no legacy entry and simply uses the collapsed
+  default),
   `thinking:<itemId>:<index>`, `custom:<itemId>`, `tool:<itemId>`
   (`toolFoldKey`)) — never inside `ConversationState`, so snapshots/reconcile
   cannot reset them and a fold click cannot invalidate item identity or the
@@ -250,8 +279,10 @@ daemon is bound to.
 - **Turn navigation**: `components/TurnNav.tsx` renders a narrow rail on the
   right of the transcript (in flow — it never covers messages): one chip per
   turn with the turn number and a red dot when a tool failed; `title`/
-  `aria-label` carry `#n · <first user line, 60 chars> · N 步 · tools ·
-  duration · error`. Each turn renders `<section data-turn-key="…">` as its
+  `aria-label` carry `#n · <first opener line, 60 chars> · N 步 · tools ·
+  duration · error` (the opener is the user message or the injected custom
+  message that started the round; a plain leading turn has no preview). Each
+  turn renders `<section data-turn-key="…">` as its
   stable anchor. Clicking a chip scrolls it to the top of the transcript
   (`scrollTo` smooth, `auto` with `prefers-reduced-motion`); the active chip
   follows scrolling — `ChatView` measures the anchors in a `requestAnimationFrame`

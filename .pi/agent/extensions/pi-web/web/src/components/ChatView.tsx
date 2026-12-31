@@ -388,7 +388,7 @@ export function ChatView({
           )}
           {turns.map((turn, index) => (
             <section className="turn" key={turn.key} data-turn-key={turn.key} data-turn-index={turn.index}>
-              {turn.user && <ConversationItemView item={turn.user} sessionId={conv.sessionId} />}
+              {turn.opener && <ConversationItemView item={turn.opener} sessionId={conv.sessionId} opener />}
               <TurnProcess
                 turn={turn}
                 sessionId={conv.sessionId}

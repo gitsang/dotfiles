@@ -10,6 +10,7 @@ import {
   formatToolSummary,
   isAnswerItem,
   isFoldableCustomText,
+  isInjectedTurnOpener,
   isTurnRunning,
   itemSteps,
   pickActiveTurnKey,
@@ -26,6 +27,7 @@ import {
   turnNavEntries,
   turnProcessLabel,
   turnProcessMeta,
+  TURN_OPENER_CUSTOM_TYPES,
   type TurnAnchor,
 } from "./turns.ts";
 import type {
@@ -60,8 +62,13 @@ function tool(id: string, name: string, extra: Partial<ToolItem> = {}): ToolItem
   return { kind: "tool", id: `tool:${id}`, toolCallId: id, toolName: name, args: {}, status: "ok", ...extra };
 }
 
-function custom(id: string, text: string, customType: string = "telecom-message"): CustomItem {
-  return { kind: "custom", id, timestamp: null, customType, text, images: [] };
+function custom(
+  id: string,
+  text: string,
+  customType: string = "notice",
+  extra: Partial<CustomItem> = {},
+): CustomItem {
+  return { kind: "custom", id, timestamp: null, customType, text, images: [], ...extra };
 }
 
 function compaction(id: string): CompactionItem {
@@ -599,3 +606,227 @@ test("runningStepName: first running tool wins, pending as fallback, empty when 
   assert.equal(runningStepName(buildTurns([user("u4", "q"), tool("c5", "bash")])[0]), "");
   assert.equal(runningStepName(buildTurns([user("u5", "q")])[0]), "");
 });
+
+test("TURN_OPENER_CUSTOM_TYPES / isInjectedTurnOpener: only the telecom wake family opens a round", () => {
+  assert.deepEqual([...TURN_OPENER_CUSTOM_TYPES].sort(), ["telecom-ask", "telecom-message", "telecom-reply"]);
+  assert.equal(isInjectedTurnOpener(custom("c1", "x", "telecom-message")), true);
+  assert.equal(isInjectedTurnOpener(custom("c2", "x", "telecom-ask")), true);
+  assert.equal(isInjectedTurnOpener(custom("c3", "x", "telecom-reply")), true);
+  assert.equal(isInjectedTurnOpener(custom("c4", "x", "telecom-brief")), false);
+  assert.equal(isInjectedTurnOpener(custom("c5", "x", "bash")), false);
+  assert.equal(isInjectedTurnOpener(custom("c6", "x")), false);
+  assert.equal(isInjectedTurnOpener(user("u1", "q")), false);
+  assert.equal(isInjectedTurnOpener(assistant("a1", [{ type: "text", text: "hi" }])), false);
+});
+
+test("buildTurns: an injected telecom message after a settled turn opens a new round", () => {
+  // Shape of the real admin session (entries 504-531): user → tool work →
+  // reply 1 → telecom-message → reply 2 → telecom-message → reply 3.
+  const items: ConversationItem[] = [
+    user("u1", "piweb folds everything by default", 1_000),
+    custom("cm0", "team update", "telecom-brief"),
+    assistant("a1", [{ type: "thinking", thinking: "plan" }], { timestamp: 1_100 }),
+    tool("c1", "bash", { timestamp: 1_200 }),
+    assistant("a2", [{ type: "text", text: "Reply 1." }], { timestamp: 2_000 }),
+    custom("cm1", "📡 Message from pi-extension", "telecom-message"),
+    assistant("a3", [{ type: "text", text: "Reply 2." }], { timestamp: 3_000 }),
+    custom("cm2", "📡 Message from pi-extension", "telecom-message"),
+    assistant("a4", [{ type: "text", text: "Reply 3." }], { timestamp: 4_000 }),
+  ];
+  const turns = buildTurns(items);
+  assert.equal(turns.length, 3, "three rounds instead of one merged turn");
+  assert.deepEqual(
+    turns.map((turn) => turn.key),
+    ["turn:u1", "turn:cm1", "turn:cm2"],
+  );
+  assert.deepEqual(
+    turns.map((turn) => turn.opener?.id),
+    ["u1", "cm1", "cm2"],
+  );
+  assert.deepEqual(
+    turns.map((turn) => turn.user?.id ?? null),
+    ["u1", null, null],
+  );
+  assert.deepEqual(
+    turns.map((turn) => turn.answer.map((item) => item.id)),
+    [["a2"], ["a3"], ["a4"]],
+  );
+  // The opener never enters `items`: no process step, no fold, not counted.
+  assert.deepEqual(
+    turns[1].items.map((item) => item.id),
+    ["a3"],
+  );
+  assert.deepEqual(turns[1].process, []);
+  assert.equal(turns[1].steps, 0);
+  // The passive brief stays a process step of the user turn.
+  assert.deepEqual(
+    turns[0].process.map((item) => item.id),
+    ["cm0", "a1", "tool:c1"],
+  );
+  assert.equal(turns[0].steps, 3);
+});
+
+test("buildTurns: an injected telecom message arriving mid-run does not split the turn", () => {
+  const duringTools: ConversationItem[] = [
+    user("u1", "do it"),
+    assistant("a1", [{ type: "text", text: "Let me check." }]),
+    tool("c1", "bash"),
+    custom("cm1", "📡 Message from pi-extension", "telecom-message"),
+    assistant("a2", [{ type: "text", text: "Done." }]),
+  ];
+  const one = buildTurns(duringTools);
+  assert.equal(one.length, 1);
+  assert.equal(one[0].key, "turn:u1");
+  assert.deepEqual(
+    one[0].items.map((item) => item.id),
+    ["a1", "tool:c1", "cm1", "a2"],
+  );
+
+  // Still running (a pending/running tool card) → not settled either.
+  const withRunningTool: ConversationItem[] = [
+    user("u1", "do it"),
+    tool("c1", "bash", { status: "running" }),
+    custom("cm1", "📡 Message from pi-extension", "telecom-message"),
+    assistant("a1", [{ type: "text", text: "Done." }]),
+  ];
+  assert.equal(buildTurns(withRunningTool).length, 1);
+
+  // Last working item is a thinking-only assistant: not an answer → not settled.
+  const thinkingOnly: ConversationItem[] = [
+    user("u1", "do it"),
+    assistant("a1", [{ type: "thinking", thinking: "hmm" }]),
+    custom("cm1", "📡 Message from pi-extension", "telecom-message"),
+    assistant("a2", [{ type: "text", text: "Done." }]),
+  ];
+  assert.equal(buildTurns(thinkingOnly).length, 1);
+});
+
+test("buildTurns: a commentary assistant with stopReason toolUse is mid-run, not settled", () => {
+  // pi can write `stopReason: "toolUse"` with text (a commentary message before
+  // the tool call): the injected message must stay in that running turn.
+  const turns = buildTurns([
+    user("u1", "do it"),
+    assistant("a1", [{ type: "text", text: "Let me check." }], { stopReason: "toolUse" }),
+    custom("cm1", "📡 Message from pi-extension", "telecom-message"),
+    tool("c1", "bash"),
+    assistant("a2", [{ type: "text", text: "Done." }], { stopReason: "stop" }),
+  ]);
+  assert.equal(turns.length, 1, "the toolUse commentary does not settle the turn");
+  assert.equal(turns[0].key, "turn:u1");
+  assert.deepEqual(
+    turns[0].items.map((item) => item.id),
+    ["a1", "cm1", "tool:c1", "a2"],
+  );
+
+  // Once the last assistant really stopped, the next injection opens a round.
+  const settled = buildTurns([
+    user("u1", "do it"),
+    assistant("a1", [{ type: "text", text: "Let me check." }], { stopReason: "toolUse" }),
+    tool("c1", "bash"),
+    assistant("a2", [{ type: "text", text: "Done." }], { stopReason: "stop" }),
+    custom("cm1", "📡 Message from pi-extension", "telecom-message"),
+    assistant("a3", [{ type: "text", text: "Reply 2." }], { stopReason: "stop" }),
+  ]);
+  assert.equal(settled.length, 2);
+  assert.equal(settled[1].key, "turn:cm1");
+});
+
+test("buildTurns: consecutive injected openers merge into one round (first is the opener)", () => {
+  const turns = buildTurns([
+    user("u1", "q"),
+    assistant("a1", [{ type: "text", text: "Reply 1." }]),
+    custom("cm1", "📡 Message from pi-extension", "telecom-message"),
+    custom("cm2", "📡 second message", "telecom-message"),
+    custom("cm3", "📡 question", "telecom-ask"),
+    assistant("a2", [{ type: "text", text: "Reply 2." }]),
+  ]);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[1].key, "turn:cm1");
+  assert.equal(turns[1].opener?.id, "cm1");
+  assert.equal(turns[1].user, null);
+  assert.deepEqual(
+    turns[1].items.map((item) => item.id),
+    ["cm2", "cm3", "a2"],
+  );
+  assert.deepEqual(
+    turns[1].process.map((item) => item.id),
+    ["cm2", "cm3"],
+  );
+  assert.deepEqual(
+    turns[1].answer.map((item) => item.id),
+    ["a2"],
+  );
+  assert.equal(turns[1].steps, 2);
+});
+
+test("buildTurns: a leading injected opener keeps `turn:lead` with that item as opener", () => {
+  const turns = buildTurns([
+    custom("cm1", "📡 Message from pi-extension", "telecom-message"),
+    assistant("a1", [{ type: "text", text: "Reply 1." }]),
+    custom("cm2", "📡 Message from pi-extension", "telecom-message"),
+    assistant("a2", [{ type: "text", text: "Reply 2." }]),
+    user("u1", "hello"),
+    assistant("a3", [{ type: "text", text: "hi" }]),
+  ]);
+  assert.equal(turns.length, 3);
+  assert.equal(turns[0].key, "turn:lead");
+  assert.equal(turns[0].opener?.id, "cm1");
+  assert.equal(turns[0].user, null);
+  assert.deepEqual(
+    turns[0].items.map((item) => item.id),
+    ["a1"],
+  );
+  assert.equal(turns[1].key, "turn:cm2", "later openers get their own key once the lead settled");
+  assert.equal(turns[2].key, "turn:u1");
+});
+
+test("buildTurns: passive custom types never open a round, even after a settled turn", () => {
+  const passiveTypes = ["telecom-brief", "telecom-change", "telecom-reminder", "telecom-claim", "telecom-broadcast", "bash", "notice"];
+  for (const customType of passiveTypes) {
+    const turns = buildTurns([
+      user("u1", "q"),
+      assistant("a1", [{ type: "text", text: "Reply 1." }]),
+      custom("cm1", "payload", customType),
+      assistant("a2", [{ type: "text", text: "Reply 2." }]),
+    ]);
+    assert.equal(turns.length, 1, `${customType} must not split the turn`);
+    assert.deepEqual(
+      turns[0].items.map((item) => item.id),
+      ["a1", "cm1", "a2"],
+      `${customType} stays in the process`,
+    );
+    assert.equal(turns[0].opener?.id, "u1");
+  }
+  // A passive notice directly after a user message cannot split either.
+  const briefAfterUser = buildTurns([
+    user("u1", "q"),
+    custom("cm1", "team update", "telecom-brief"),
+    assistant("a1", [{ type: "text", text: "Reply." }]),
+  ]);
+  assert.equal(briefAfterUser.length, 1);
+});
+
+test("turnDurationMs / turnNavEntries: the injected opener supplies the start time and the preview", () => {
+  const turns = buildTurns([
+    user("u1", "first question", 4_000),
+    assistant("a1", [{ type: "text", text: "Reply 1." }], { timestamp: 4_500 }),
+    custom("cm1", "📡 Message from pi-extension\n\nbody text", "telecom-message", { timestamp: 5_000 }),
+    assistant("a2", [{ type: "text", text: "Reply 2." }], { timestamp: 6_500 }),
+  ]);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[1].durationMs, 1_500);
+  assert.equal(turnDurationMs(turns[1].opener, turns[1].items), 1_500);
+  assert.equal(turnDurationMs(null, []), null);
+
+  const entries = turnNavEntries(turns);
+  assert.equal(entries[0].text, "first question");
+  assert.equal(entries[1].key, "turn:cm1");
+  assert.equal(entries[1].text, "📡 Message from pi-extension");
+  assert.equal(entries[1].title, "#2 · 📡 Message from pi-extension · 1.5s");
+  assert.equal(entries[1].steps, 0);
+
+  // A pure lead turn has no opener and therefore no preview.
+  const lead = turnNavEntries(buildTurns([custom("cm", "early notice"), user("u2", "hello")]));
+  assert.equal(lead[0].text, "");
+});
+

@@ -138,10 +138,13 @@ function AssistantMessage({ item, sessionId }: { item: AssistantItem; sessionId:
  * rendered while open, so a long folded custom message costs no Markdown work
  * (the loaded-full-text state stays in this component and survives a fold).
  */
-function CustomMessage({ item, sessionId }: { item: CustomItem; sessionId: string }) {
+function CustomMessage({ item, sessionId, opener = false }: { item: CustomItem; sessionId: string; opener?: boolean }) {
   const isShell = item.customType === "bash";
-  const roleLabel = isShell ? "Shell" : item.customType;
-  const foldable = isFoldableCustomText(item.text);
+  const roleLabel = isShell ? "Shell" : item.customType.startsWith("telecom-") ? "Telecom" : item.customType;
+  // A turn opener (injected telecom message that opened a new round) always
+  // shows its full body: the 200-char / multi-line fold would hide exactly the
+  // message the user has to read, and it is the only head of that turn.
+  const foldable = !opener && isFoldableCustomText(item.text);
   const [open, setOpen] = useFoldValue(sessionId, customFoldKey(item.id), false);
   const bodyId = `custom-body-${hashString(item.id)}`;
   const preview = firstLinePreview(item.text, 72);
@@ -269,10 +272,13 @@ export function isVisibleItem(item: ConversationItem): boolean {
 export const ConversationItemView = memo(function ConversationItemView({
   item,
   sessionId,
+  opener = false,
 }: {
   item: ConversationItem;
   /** Session id, needed to fetch a truncated tool/custom output in full. */
   sessionId: string;
+  /** This item opens its turn (`turn.opener`): keep an injected custom body fully visible. */
+  opener?: boolean;
 }) {
   switch (item.kind) {
     case "user":
@@ -282,7 +288,7 @@ export const ConversationItemView = memo(function ConversationItemView({
     case "tool":
       return <ToolCard item={item as ToolItem} sessionId={sessionId} />;
     case "custom":
-      return <CustomMessage item={item} sessionId={sessionId} />;
+      return <CustomMessage item={item} sessionId={sessionId} opener={opener} />;
     case "compaction":
       return <CompactionDivider item={item} />;
   }
