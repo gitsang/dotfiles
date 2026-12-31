@@ -4,20 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#0b0e12" />
+    <meta name="theme-color" content="#0a0a0a" />
     <meta name="description" content="pi-web — web UI for the pi coding agent" />
     <title>pi-web</title>
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310151b'/%3E%3Cpath d='M10 12h12M12 12v9M20 12v9' stroke='%234cc38a' stroke-width='2.4' stroke-linecap='round' fill='none'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23171717'/%3E%3Cpath d='M10 12h12M12 12v9M20 12v9' stroke='%2300bba7' stroke-width='2.4' stroke-linecap='round' fill='none'/%3E%3C/svg%3E"
     />
     <script>
       // Theme bootstrap: runs before the bundle + stylesheet so the first paint
       // already has the resolved theme (no white/dark flash). Mirrors
       // web/src/theme.ts — storage key `pi-web.theme` = "auto" | "dark" | "light"
       // (trimmed + lower-cased exactly like `parseThemePref`), and sets
-      // `<meta name="theme-color">` to `--bg` (#0b0e12 / #f5f6f8) so mobile
-      // browser chrome already matches before React mounts.
+      // `<meta name="theme-color">` to `--bg` (#0a0a0a / #ffffff, the preset's
+      // background — the teal theme (preset `b5de5C07U`) lives in the accent
+      // tokens, not the canvas) so mobile browser chrome already matches before
+      // React mounts.
       (function () {
         var pref = "auto";
         try {
@@ -36,18 +38,18 @@
         root.dataset.theme = dark ? "dark" : "light";
         root.style.colorScheme = dark ? "dark" : "light";
         var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", dark ? "#0b0e12" : "#f5f6f8");
+        if (meta) meta.setAttribute("content", dark ? "#0a0a0a" : "#ffffff");
       })();
     </script>
     <style>
       /* First-paint canvas before the bundle's stylesheet arrives (dev / slow
          network). Keep the colours in sync with `--bg` in src/styles.css. */
       html {
-        background: #0b0e12;
+        background: #0a0a0a;
         color-scheme: dark;
       }
       html[data-theme="light"] {
-        background: #f5f6f8;
+        background: #ffffff;
         color-scheme: light;
       }
     </style>

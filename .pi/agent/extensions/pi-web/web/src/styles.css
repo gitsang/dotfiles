@@ -1,36 +1,42 @@
-/* pi-web — lightweight, system-font UI.
+/* pi-web — shadcn preset `b5de5C07U` theme (style `mira`, base colour
+ * `neutral`, theme `teal`, chart colour `teal`, font `inter`, radius `default`).
  *
  * Theming: every colour the UI paints is a CSS variable. The dark palette
  * lives on `:root` (default, also what a page without `data-theme` gets);
  * `:root[data-theme="light"]` overrides the same token names with the light
- * palette. `index.html` sets `data-theme` from `localStorage` +
- * `prefers-color-scheme` before the first paint, then `App.tsx` keeps it in
- * sync (`web/src/theme.ts`). Plugins share these variables: see
- * `PIWEB_PLUGIN_SPEC.md` → "Theming & CSS variables".
+ * palette. Both palettes carry the **preset's** values: its neutral base
+ * (`background` `oklch(0.145 0 0)` in dark / `oklch(1 0 0)` in light, hairline
+ * `border`s) plus its **teal** accent `theme` — `--accent` is teal in both
+ * palettes, the info/link hue is the same teal, `--red` is the preset's
+ * `destructive`, and Inter is the UI font. `index.html` sets `data-theme` from
+ * `localStorage` + `prefers-color-scheme` before the first paint, then
+ * `App.tsx` keeps it in sync (`web/src/theme.ts`). Plugins share these
+ * variables: see `PIWEB_PLUGIN_SPEC.md` → "Theming & CSS variables".
  *
  * Stack: Tailwind CSS v4 + shadcn/ui (style `radix-mira`, generated from
- * preset `b1D0dv72` via `npx shadcn@latest init --base radix --preset
- * b1D0dv72`). There is no `tailwind.config.js`: every Tailwind token lives in
+ * preset `b5de5C07U` via `npx shadcn@latest init --base radix --preset
+ * b5de5C07U`). There is no `tailwind.config.js`: every Tailwind token lives in
  * the `@theme inline` bridge at the bottom of this file, which points the
  * shadcn semantic names (`--color-primary`, `--color-accent`, …) at the
  * pi-web palette below. The palette stays the single source of truth, so both
- * themes and the plugin contract are unchanged.
+ * themes and the plugin contract are unchanged — but its *values* are the
+ * preset's oklch tokens (converted to sRGB), not pi-web's old brand palette.
  */
 
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+/* The preset's font (`font: inter`): `--sans` asks for `Inter Variable`, so
+   the variable faces are imported (vite emits them into `dist/assets`).
+   `themeCss.test.ts` pins the pairing: this import exists exactly when
+   `--sans` names `Inter Variable`. */
+@import "@fontsource-variable/inter";
 /* Tailwind v4 scans the whole project for class names. `web/README.md`
    *documents* the utility classes these pages use (`max-sm:bottom-0`, …), so
    without this the docs would compile their own dead rules into the bundle.
    Only the doc is excluded — `src/**` (components and the contract tests that
    pin class names) stays in the scan. */
 @source not "../README.md";
-/* No `@import "@fontsource-variable/inter"`: `--sans` below stays the system UI
-   stack, so the preset's Inter faces were never referenced and only added
-   ~300 KB of unused woff2 files to `dist/assets`. Re-add the import only
-   together with an `Inter Variable` entry at the front of `--sans`
-   (`themeCss.test.ts` pins that pairing). */
 
 /* shadcn components use `dark:` — pi-web's only source of truth is the root
    `data-theme` attribute (set by index.html + theme.ts), not a `.dark` class. */
@@ -38,11 +44,15 @@
 
 :root {
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  /* System UI stack (no webfont): the host and both plugins (`pi-panel.sidebar`,
-     `pi-panel.kanban`) read this one token, so all three surfaces share a font. */
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
-  --radius: 10px;
-  --radius-sm: 7px;
+  /* Preset `font: inter` → `'Inter Variable'` (variable wght 100–900, imported
+     above) first, then the system UI stack as the offline fallback. The host
+     and both plugins (`pi-panel.sidebar`, `pi-panel.kanban`) read this one
+     token, so all three surfaces share a font. */
+  --sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  /* Preset `radius: default` → `--radius: 0.625rem` (10px) with the preset's own
+     derived scale (`--radius-sm` 0.6×, `--radius-md` 0.8×, … in the bridge). */
+  --radius: 0.625rem;
+  --radius-sm: calc(var(--radius) * 0.6);
   --sidebar-w: 300px;
   /* Right-hand dock panel (`sidebar.right` slot). Fixed default: `width:
      clamp(...)` in `.right-panel` keeps it usable on narrow viewports, and
@@ -65,53 +75,70 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Surfaces */
-  --bg: #0b0e12;
-  --bg-elev: #10151b;
-  --bg-elev-2: #161c24;
-  --bg-popover: #161c24;
-  --bg-hover: #1c2430;
-  --bg-active: #202a37;
+  /* Surfaces — preset `.dark`: background oklch(0.145 0 0) (#0a0a0a),
+     card/popover/sidebar oklch(0.205 0 0) (#171717), secondary
+     oklch(0.274 0.006 286.033) (#27272a), muted/accent oklch(0.269 0 0)
+     (#262626). `--bg-active` is one step above the hover fill so selected rows
+     still read. */
+  --bg: #0a0a0a;
+  --bg-elev: #171717;
+  --bg-elev-2: #27272a;
+  --bg-popover: #171717;
+  --bg-hover: #262626;
+  --bg-active: #2e2e2e;
   --bg-hover-overlay: rgba(255, 255, 255, 0.08);
-  --bg-error: #1d1417;
-  --scrim: rgba(4, 7, 10, 0.66);
+  --bg-error: #2b1616;
+  --scrim: rgba(0, 0, 0, 0.66);
   --scrim-strong: rgba(0, 0, 0, 0.7);
 
-  /* Borders */
-  --border: #222b36;
-  --border-strong: #313d4c;
-  --border-hover: #3c4a5b;
+  /* Borders — preset border oklch(1 0 0 / 10%), input oklch(1 0 0 / 15%). */
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-hover: rgba(255, 255, 255, 0.24);
 
-  /* Text */
-  --text: #e7ecf2;
-  --text-dim: #9aa7b6;
-  --text-faint: #788494;
+  /* Text — preset foreground oklch(0.985 0 0), muted-foreground oklch(0.708 0 0). */
+  --text: #fafafa;
+  --text-dim: #a1a1a1;
+  --text-faint: #969696;
   --text-on-scrim: #ffffff;
 
-  /* Accent (primary action, active states, focus) */
-  --accent: #4cc38a;
-  --accent-strong: #37a874;
-  --accent-soft: rgba(76, 195, 138, 0.14);
-  --accent-border: rgba(76, 195, 138, 0.4);
-  --accent-contrast: #04140b;
+  /* Accent = the preset's teal `theme`. `--accent` takes the preset's dark
+     `--sidebar-primary` oklch(0.704 0.14 182.503) (#00bba7) rather than its
+     darker `--primary` oklch(0.437 0.078 188.216) (#005f5a): pi-web also paints
+     *text* with `--accent` (`text-primary`), and #005f5a is only 2.59:1 on
+     `--bg` (AA needs 4.5). #00bba7 is the preset's own dark pair with
+     `--sidebar-primary-foreground` oklch(0.277 0.046 192.524) (#022f2e), which
+     is `--accent-contrast` here; `--accent-strong` is the next teal step up
+     (`--chart-1` oklch(0.855 0.138 181.071) → #46ecd5). */
+  --accent: #00bba7;
+  --accent-strong: #46ecd5;
+  --accent-soft: rgba(0, 187, 167, 0.14);
+  --accent-border: rgba(0, 187, 167, 0.4);
+  --accent-contrast: #022f2e;
 
-  /* Status: warning / error / info / success */
-  --amber: #e6b450;
-  --amber-soft: rgba(230, 180, 80, 0.14);
-  --amber-border: rgba(230, 180, 80, 0.4);
-  --amber-text: #f0d49a;
-  --red: #e5534b;
-  --red-soft: rgba(229, 83, 75, 0.13);
-  --red-border: rgba(229, 83, 75, 0.45);
-  --red-border-strong: rgba(229, 83, 75, 0.55);
-  --red-text: #f08a84;
-  --red-text-strong: #ffc2bd;
-  --blue: #5aa9e6;
-  --blue-soft: rgba(90, 169, 230, 0.14);
-  --purple: #b18cf2;
-  --purple-soft: rgba(177, 140, 242, 0.06);
-  --success: var(--accent);
-  --success-soft: var(--accent-soft);
+  /* Status: warning / error / info / success. `--red` is the preset's
+     destructive oklch(0.704 0.191 22.216); `--blue` is the info/link hue and
+     follows the preset's teal theme (`--chart-2` oklch(0.704 0.14 182.503) —
+     the same hue the accent carries, so links read as part of the theme).
+     `--amber` / `--purple` / `--success` have no counterpart in the preset
+     (its `theme` and `chartColor` are a single teal scale) and stay as
+     independent, muted status hues. */
+  --amber: #d9ab63;
+  --amber-soft: rgba(217, 171, 99, 0.14);
+  --amber-border: rgba(217, 171, 99, 0.4);
+  --amber-text: #e8cc9a;
+  --red: #ff6467;
+  --red-soft: rgba(255, 100, 103, 0.14);
+  --red-border: rgba(255, 100, 103, 0.45);
+  --red-border-strong: rgba(255, 100, 103, 0.6);
+  --red-text: #ff8f92;
+  --red-text-strong: #ffc7c9;
+  --blue: #00bba7;
+  --blue-soft: rgba(0, 187, 167, 0.14);
+  --purple: #b3a2dd;
+  --purple-soft: rgba(179, 162, 221, 0.1);
+  --success: #86c6a2;
+  --success-soft: rgba(134, 198, 162, 0.14);
   --warn: var(--amber);
   --warn-soft: var(--amber-soft);
   --error: var(--red);
@@ -119,14 +146,14 @@
   --info: var(--blue);
   --info-soft: var(--blue-soft);
 
-  /* Code, media + platform chrome */
-  --code-bg: #10151b;
-  --code-inline-bg: #161c24;
-  --dot-muted: #4b5563;
-  --selection-bg: rgba(76, 195, 138, 0.3);
-  --scrollbar-thumb: #2b3644;
-  --glow-accent: rgba(76, 195, 138, 0.08);
-  --glow-info: rgba(90, 169, 230, 0.07);
+  /* Code, media + platform chrome (teal selection / glow, neutral scrollbar) */
+  --code-bg: #171717;
+  --code-inline-bg: #262626;
+  --dot-muted: #737373;
+  --selection-bg: rgba(0, 187, 167, 0.22);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --glow-accent: rgba(0, 187, 167, 0.06);
+  --glow-info: rgba(0, 187, 167, 0.06);
 
   /* Elevation */
   --shadow-pop: 0 14px 38px rgba(0, 0, 0, 0.5);
@@ -142,53 +169,69 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  /* Surfaces */
-  --bg: #f5f6f8;
-  --bg-elev: #ffffff;
-  --bg-elev-2: #eef1f5;
+  /* Surfaces — preset `:root`: background/card/popover white, sidebar
+     oklch(0.985 0 0) → `--bg-elev: #fafafa` (panels stay a hair off the white
+     canvas), secondary oklch(0.967 0.001 286.375) → `--bg-elev-2: #f4f4f5`,
+     accent oklch(0.97 0 0) → `--bg-hover: #f5f5f5`. `--bg-active` is one step
+     deeper. */
+  --bg: #ffffff;
+  --bg-elev: #fafafa;
+  --bg-elev-2: #f4f4f5;
   --bg-popover: #ffffff;
-  --bg-hover: #e9edf2;
-  --bg-active: #e1e6ed;
-  --bg-hover-overlay: rgba(15, 23, 42, 0.08);
+  --bg-hover: #f5f5f5;
+  --bg-active: #ebebeb;
+  --bg-hover-overlay: rgba(0, 0, 0, 0.06);
   --bg-error: #fef2f2;
-  --scrim: rgba(15, 23, 42, 0.42);
+  --scrim: rgba(0, 0, 0, 0.42);
   --scrim-strong: rgba(0, 0, 0, 0.7);
 
-  /* Borders */
-  --border: #e3e6ea;
-  --border-strong: #c3ccd8;
-  --border-hover: #9aa6b6;
+  /* Borders — preset border/input oklch(0.922 0 0), ring oklch(0.708 0 0). */
+  --border: #e5e5e5;
+  --border-strong: #d4d4d4;
+  --border-hover: #a1a1a1;
 
-  /* Text */
-  --text: #1c2228;
-  --text-dim: #414b59;
-  --text-faint: #5a6574;
+  /* Text — preset foreground oklch(0.145 0 0); `--text-dim`/`--text-faint` are
+     one step darker than the preset muted-foreground oklch(0.556 0 0) so both
+     still clear AA on the oklch(0.97 0 0) fills. */
+  --text: #0a0a0a;
+  --text-dim: #525252;
+  --text-faint: #666666;
   --text-on-scrim: #ffffff;
 
-  /* Accent (primary action, active states, focus) */
-  --accent: #1d4ed8;
-  --accent-strong: #1e40af;
-  --accent-soft: rgba(29, 78, 216, 0.1);
-  --accent-border: rgba(29, 78, 216, 0.4);
-  --accent-contrast: #ffffff;
+  /* Accent = preset `--primary` oklch(0.511 0.096 186.391) (#00786f, teal) with
+     `--primary-foreground` oklch(0.984 0.014 180.72) (#f0fdfa) as
+     `--accent-contrast`; `--accent-strong` is the next step down the preset's
+     teal scale (`--chart-5` oklch(0.437 0.078 188.216) → #005f5a).
+     `--accent-soft` stays at 5% so `--accent` text on the tinted fill still
+     clears AA over `--bg-elev-2` (4.57:1; 8% would be 4.37:1). */
+  --accent: #00786f;
+  --accent-strong: #005f5a;
+  --accent-soft: rgba(0, 120, 111, 0.05);
+  --accent-border: rgba(0, 120, 111, 0.35);
+  --accent-contrast: #f0fdfa;
 
-  /* Status: warning / error / info / success */
-  --amber: #a84d08;
-  --amber-soft: rgba(168, 77, 8, 0.1);
-  --amber-border: rgba(168, 77, 8, 0.4);
-  --amber-text: #92400e;
-  --red: #c81e1e;
-  --red-soft: rgba(200, 30, 30, 0.08);
-  --red-border: rgba(200, 30, 30, 0.4);
-  --red-border-strong: rgba(200, 30, 30, 0.6);
-  --red-text: #b42318;
-  --red-text-strong: #912018;
-  --blue: #1d4ed8;
-  --blue-soft: rgba(29, 78, 216, 0.1);
-  --purple: #6d28d9;
-  --purple-soft: rgba(109, 40, 217, 0.07);
-  --success: #147637;
-  --success-soft: rgba(20, 118, 55, 0.1);
+  /* Status: warning / error / info / success. `--red` is the preset's
+     destructive oklch(0.577 0.245 27.325) one step darker (#e7000b → #cf0009)
+     so destructive text / chips also clear AA on the muted fills; `--blue` is
+     the info/link hue on the preset's teal theme (`--chart-4`, the same teal as
+     the light primary); `--amber` / `--purple` / `--success` are independent
+     hues (the preset defines none of them). */
+  --amber: #8a580a;
+  --amber-soft: rgba(138, 88, 10, 0.1);
+  --amber-border: rgba(138, 88, 10, 0.4);
+  --amber-text: #7a4d05;
+  --red: #cf0009;
+  --red-soft: rgba(207, 0, 9, 0.08);
+  --red-border: rgba(207, 0, 9, 0.35);
+  --red-border-strong: rgba(207, 0, 9, 0.55);
+  --red-text: #b3000a;
+  --red-text-strong: #8a0007;
+  --blue: #00786f;
+  --blue-soft: rgba(0, 120, 111, 0.05);
+  --purple: #5f4b8b;
+  --purple-soft: rgba(95, 75, 139, 0.08);
+  --success: #2b7149;
+  --success-soft: rgba(43, 113, 73, 0.1);
   --warn: var(--amber);
   --warn-soft: var(--amber-soft);
   --error: var(--red);
@@ -196,20 +239,20 @@
   --info: var(--blue);
   --info-soft: var(--blue-soft);
 
-  /* Code, media + platform chrome */
+  /* Code, media + platform chrome (teal selection / glow, neutral scrollbar) */
   --code-bg: #ffffff;
-  --code-inline-bg: #eef1f5;
-  --dot-muted: #9aa5b4;
-  --selection-bg: rgba(29, 78, 216, 0.2);
-  --scrollbar-thumb: #c3ccd8;
-  --glow-accent: rgba(29, 78, 216, 0.07);
-  --glow-info: rgba(29, 78, 216, 0.05);
+  --code-inline-bg: #f5f5f5;
+  --dot-muted: #a1a1a1;
+  --selection-bg: rgba(0, 120, 111, 0.14);
+  --scrollbar-thumb: #d4d4d4;
+  --glow-accent: rgba(0, 120, 111, 0.05);
+  --glow-info: rgba(0, 120, 111, 0.05);
 
   /* Elevation */
-  --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
-  --shadow-card: 0 20px 50px rgba(15, 23, 42, 0.14);
-  --shadow-drawer: 18px 0 48px rgba(15, 23, 42, 0.18);
-  --shadow-sheet: -18px 0 48px rgba(15, 23, 42, 0.18);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.07);
+  --shadow-card: 0 20px 50px rgba(0, 0, 0, 0.12);
+  --shadow-drawer: 18px 0 48px rgba(0, 0, 0, 0.16);
+  --shadow-sheet: -18px 0 48px rgba(0, 0, 0, 0.16);
 }
 
 /* Base element layer. Wrapped in `@layer base` so Tailwind *utilities* win:
@@ -1175,7 +1218,7 @@ html.keyboard-open .chat-inner {
 }
 
 /* ------------------------------------------------------------------ */
-/* Tailwind v4 ↔ pi-web token bridge (shadcn/ui, preset b1D0dv72)      */
+/* Tailwind v4 ↔ pi-web token bridge (shadcn/ui, preset b5de5C07U)      */
 /* ------------------------------------------------------------------ */
 /* Written last so these win over the defaults `shadcn init` emits. Every
  * value is a `var(--pi-web-token)`, so the mapping is theme-independent and
@@ -1184,12 +1227,16 @@ html.keyboard-open .chat-inner {
  * (e.g. `.bg-primary{background-color:var(--accent)}`), which also keeps the
  * pi-web plugin tokens (`--radius-sm`, `--sans`, …) untouched.
  *
- * Note: `--color-accent` maps to the neutral hover fill, NOT to pi-web's
- * brand green (`--accent`): shadcn's `accent` is a subtle surface, while
- * pi-web's `--accent` is the brand colour used by `primary`/`ring`.
+ * Note: `--color-accent` maps to the hover fill (`--bg-hover`), NOT to
+ * pi-web's `--accent`: shadcn's `accent` is a subtle hover surface, while
+ * pi-web's `--accent` is the primary colour used by `primary`/`ring`. Since
+ * the palette above carries the preset's teal `theme` values, `.bg-primary` is
+ * the preset's teal primary and `.bg-accent` its grey hover fill — exactly
+ * what the radix-mira components expect.
  * `shadcn init`'s generated `:root` oklch palette + `.dark{}` block and its
  * `@layer base { * { @apply border-border } }` are intentionally not kept —
- * pi-web's own global rules above stay the base layer.
+ * pi-web's own global rules above stay the base layer, and the oklch values
+ * live in the two palettes above (as sRGB).
  */
 @theme inline {
   --color-background: var(--bg);
@@ -1239,12 +1286,13 @@ html.keyboard-open .chat-inner {
   --color-sidebar-accent-foreground: var(--text);
   --color-sidebar-border: var(--border);
   --color-sidebar-ring: var(--accent);
-  /* Typography: pi-web keeps its system stacks (`--sans` / `--mono`) — no
-     webfont, which is also why `@fontsource-variable/inter` is not imported. */
+  /* Typography: the preset's `font: inter` — `--sans` is the Inter stack
+     (`--font-sans` / `--font-heading` below). */
   --font-sans: var(--sans);
   --font-mono: var(--mono);
   --font-heading: var(--sans);
-  /* Radius scale off pi-web's `--radius` (10px), same steps the preset uses. */
+  /* Radius scale off pi-web's `--radius` (0.625rem = the preset's 10px), same
+     steps the preset uses. */
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);

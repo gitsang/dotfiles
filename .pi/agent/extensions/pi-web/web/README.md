@@ -9,8 +9,9 @@ Live only**) and the event shapes of [`../PROTOCOL.md`](../PROTOCOL.md)
 (extension ↔ daemon). Every session is a pi CLI/TUI process bridged through
 the pi-web extension; there is no daemon-owned rpc session, no history browsing
 and no prewarm. The frontend is **Vite + React 19 + TypeScript** with **Tailwind
-CSS v4 + shadcn/ui** on top: the shadcn preset is `b1D0dv72` (style
-`radix-mira`, `--base radix`), the vendored primitives live in
+CSS v4 + shadcn/ui** on top: the shadcn preset is `b5de5C07U` (style
+`radix-mira`, base colour `neutral`, `theme: teal`, `chartColor: teal`, font
+`inter`, radius `default`, `--base radix`), the vendored primitives live in
 `src/components/ui/*`, the thin typed wrappers every page migrated onto in
 `src/components/kit/*`, icons come from `lucide-react` and toasts from `sonner`.
 The pi-web palette (`--*` tokens) stays the single source of truth: the
@@ -46,12 +47,16 @@ override); if `dist/` is missing, build it with `npm run build`.
 - **Tailwind CSS v4** through `@tailwindcss/vite` — no `tailwind.config.js`;
   the theme lives in the `@theme inline` block at the bottom of
   `src/styles.css` (see **Styling** below).
-- **shadcn/ui**, generated from preset **`b1D0dv72`** with
-  `npx shadcn@latest init --base radix --preset b1D0dv72` and recorded in
+- **shadcn/ui**, generated from preset **`b5de5C07U`** with
+  `npx shadcn@latest init --base radix --preset b5de5C07U` and recorded in
   `components.json` (`style: "radix-mira"`, `baseColor: "neutral"`,
-  `cssVariables: true`, `iconLibrary: "lucide"`, `tailwind.css:
+  `menuColor: "default"`, `menuAccent: "subtle"`, `cssVariables: true`,
+  `iconLibrary: "lucide"`, `tailwind.css:
   "src/styles.css"`, aliases `@/components`, `@/components/ui`, `@/lib/utils`,
-  `@/hooks`). Re-running `shadcn add <name>` keeps writing into
+  `@/hooks`). The preset code itself is not a `components.json` field: it lives
+  in the header comment of `src/styles.css` (and the init command above). The
+  preset's `theme` / `chartColor` (`teal`) shows up only as colour *values*, so
+  re-running `shadcn add <name>` keeps writing into
   `src/components/ui/*`, which is committed (vendored) like the rest of `src/`.
 - **Kit layer** `src/components/kit/*`: `Btn` (text button), `IconButton`
   (icon-only button + Radix tooltip, hover-only on coarse pointers),
@@ -575,17 +580,15 @@ hand-written chrome (`.modal-*`, `.btn-*`, `.icon-btn`, `.menu-pop`, `.toast`,
 `src/styles.css`, in file order:
 
 1. **`@import`s + `@source not`** — `tailwindcss`, `tw-animate-css`,
-   `shadcn/tailwind.css`, plus `@source not "../README.md"`: Tailwind v4 scans
-   the project for class names, and this README *documents* utilities
-   (`max-sm:bottom-0`, …) that would otherwise compile their own dead rules
-   into the bundle (`src/**` stays in the scan). There
-   is **no** `tailwind.config.js` and **no** `@fontsource-variable/inter`
-   import: `--sans` stays the system UI stack, so the preset's Inter faces would
-   never be referenced (dropping the import also keeps ~300 KB of woff2 files
-   out of `dist/assets`). `themeCss.test.ts` pins the pairing: the font is
-   imported exactly when `--sans` asks for `Inter Variable`. The
-   `@fontsource-variable/inter` package is still listed in `package.json` (it
-   shipped with the preset and nothing else imports it).
+   `shadcn/tailwind.css` and `@fontsource-variable/inter` (the preset's
+   `font: inter` — `--sans` leads with `Inter Variable`, so vite emits the
+   variable woff2 faces into `dist/assets`), plus `@source not "../README.md"`:
+   Tailwind v4 scans the project for class names, and this README *documents*
+   utilities (`max-sm:bottom-0`, …) that would otherwise compile their own dead
+   rules into the bundle (`src/**` stays in the scan). There is **no**
+   `tailwind.config.js`. `themeCss.test.ts` pins the pairing: the font import
+   exists exactly when `--sans` asks for `Inter Variable` (so the ~320 KB of
+   woff2 files can never come back as dead weight).
 2. **`@custom-variant dark (&:where([data-theme="dark"] *, [data-theme="dark"]))`**
    — every `dark:` utility follows the root `data-theme` attribute; there is no
    `.dark` class anywhere (and no `.dark {}` palette block).
@@ -672,8 +675,11 @@ hand-written chrome (`.modal-*`, `.btn-*`, `.icon-btn`, `.menu-pop`, `.toast`,
     `--radius` (`--radius-sm` 0.6×, `--radius-md` 0.8×, `--radius-lg` 1×,
     `--radius-xl` 1.4×, …).
     **Naming trap:** `--color-accent` maps to `--bg-hover` — shadcn's `accent`
-    is a subtle hover surface, while pi-web's brand `--accent` is `primary` /
-    `ring`. `shadcn init`'s oklch `:root` palette, its `.dark {}` block and its
+    is a subtle hover surface, while pi-web's `--accent` is the primary colour
+    (`primary` / `ring`). Because the palette carries the preset's teal `theme`
+    values, `.bg-primary` is the preset's teal primary and `.bg-accent` its grey
+    hover fill, so the radix-mira components render their native look with no
+    per-component colour overrides. `shadcn init`'s oklch `:root` palette, its `.dark {}` block and its
     `@layer base { * { @apply border-border } }` were deliberately not kept.
 
 `src/themeCss.test.ts` enforces the file: dark/light token parity,
@@ -713,16 +719,16 @@ without their own theme code (contract for plugins: `../PIWEB_PLUGIN_SPEC.md` �
   …)` listener in `App.tsx`.
 - **Applying**: `document.documentElement.dataset.theme = "light" | "dark"`,
   `root.style.colorScheme = resolved`, and `<meta name="theme-color">` is set
-  to `--bg` (`#0b0e12` dark / `#f5f6f8` light). CSS also declares
+  to `--bg` (`#0a0a0a` dark / `#ffffff` light). CSS also declares
   `color-scheme: dark` on `:root` and `color-scheme: light` on
   `:root[data-theme="light"]`, so native controls, `<select>` and scrollbars
   follow the active theme.
 - **No first-paint flash**: `index.html` runs a tiny inline bootstrap **before**
   the import map / module bundle that reads the same `pi-web.theme` key
   (trimmed + lower-cased like `parseThemePref`) + `prefers-color-scheme`, sets
-  `data-theme` + `colorScheme` + `<meta name="theme-color">` (`#0b0e12` /
-  `#f5f6f8`, so mobile browser chrome matches before React mounts), and an
-  inline `<style>` paints the first canvas (`#0b0e12` / `#f5f6f8`, kept equal
+  `data-theme` + `colorScheme` + `<meta name="theme-color">` (`#0a0a0a` /
+  `#ffffff`, so mobile browser chrome matches before React mounts), and an
+  inline `<style>` paints the first canvas (`#0a0a0a` / `#ffffff`, kept equal
   to `--bg`) until the stylesheet loads. `App.tsx` takes over on mount and
   keeps it in sync afterwards.
 - **Server**: nothing — there is no `/api/settings` route; the preference is
@@ -753,74 +759,122 @@ bridge in the same file only *references* these tokens, see
 (elevation) and the `--glow-*` login backdrop gradients all have per-theme
 values, so nothing snaps back to a dark colour in light mode.
 
-The light palette uses a blue primary accent (`--accent: #1d4ed8`) instead of
-the dark theme's green; semantic "ok / live / idle" surfaces moved to
-`--success` / `--success-soft` (green `#147637` in light, alias of `--accent`
-in dark), so "ok" stays green in both themes while interactive states are blue
-in light. Alias tokens `--success`/`--success-soft`, `--warn`/`--warn-soft`,
-`--error`/`--error-soft`, `--info`/`--info-soft` mirror `--accent` / `--amber` /
-`--red` / `--blue` for plugins. Dark values are unchanged apart from
-`--text-faint` `#6c7887 → #788494` (small text now meets AA) and the shared
-`--accent-border` / `--amber-border` / `--red-border*` tokens folding the
-previous per-selector alpha values into one value per role.
+**The palette is the shadcn preset `b5de5C07U`** (`style: mira`, `baseColor:
+neutral`, `theme: teal`, `chartColor: teal`, `font: inter`, `radius: default`):
+the preset's neutral grey base with its **teal** accent theme. Every value below
+is the preset's oklch token converted to sRGB; the dark block is the preset's
+`.dark`, the light block its `:root`:
+
+- dark `--background` `oklch(0.145 0 0)` → `--bg: #0a0a0a`, card/popover/sidebar
+  `oklch(0.205 0 0)` → `--bg-elev: #171717`, secondary
+  `oklch(0.274 0.006 286.033)` → `--bg-elev-2: #27272a`, muted/accent
+  `oklch(0.269 0 0)` → `--bg-hover: #262626`, border `oklch(1 0 0 / 10%)` / input
+  `oklch(1 0 0 / 15%)` → `--border` / `--border-strong`, teal
+  `--sidebar-primary` `oklch(0.704 0.14 182.503)` → `--accent: #00bba7` with
+  `--sidebar-primary-foreground` `oklch(0.277 0.046 192.524)` →
+  `--accent-contrast: #022f2e`, `--chart-1` `oklch(0.855 0.138 181.071)` →
+  `--accent-strong: #46ecd5`, foreground `oklch(0.985 0 0)` → `--text: #fafafa`,
+  muted-foreground `oklch(0.708 0 0)` → `--text-dim: #a1a1a1`, destructive
+  `oklch(0.704 0.191 22.216)` → `--red: #ff6467`;
+- light `--background`/card/popover `oklch(1 0 0)` → `--bg: #ffffff`, sidebar
+  `oklch(0.985 0 0)` → `--bg-elev: #fafafa`, secondary
+  `oklch(0.967 0.001 286.375)` → `--bg-elev-2: #f4f4f5`, accent
+  `oklch(0.97 0 0)` → `--bg-hover: #f5f5f5`, border/input
+  `oklch(0.922 0 0)` → `--border: #e5e5e5`, teal primary
+  `oklch(0.511 0.096 186.391)` → `--accent: #00786f` with primary-foreground
+  `oklch(0.984 0.014 180.72)` → `--accent-contrast: #f0fdfa`, `--chart-5`
+  `oklch(0.437 0.078 188.216)` → `--accent-strong: #005f5a`, foreground
+  `oklch(0.145 0 0)` → `--text: #0a0a0a`, destructive
+  `oklch(0.577 0.245 27.325)` → `--red`.
+
+So `--accent` (the semantic primary: primary buttons, active states, focus) is
+**teal in both palettes** — the preset's teal `theme`, not a brand colour:
+`#00bba7` / `--accent-contrast: #022f2e` in dark (the preset's own dark
+`--sidebar-primary` pair), `#00786f` / `#f0fdfa` in light (the preset's
+light `--primary` pair). `--accent-strong` / `--accent-soft` /
+`--accent-border` are derived from that primary, `--bg-hover` is the preset's
+subtle grey `accent` surface, `--blue` (info / links) carries the same teal hue
+(`--chart-2` in dark, `--chart-4` — the light primary — in light) so links read
+as part of the theme, and `--red` is the preset's `destructive`. The preset's
+`theme` and `chartColor` are a single teal scale, so `--amber` (warning),
+`--purple` (custom message) and `--success` stay independent muted status
+hues. Host values that deviate from the raw preset, all for WCAG AA:
+
+| Token | Preset | Host | Why |
+| --- | --- | --- | --- |
+| dark `--accent` | `--primary` `oklch(0.437 0.078 188.216)` `#005f5a` | `#00bba7` (dark `--sidebar-primary`) | pi-web also paints *text* with `--accent` (`text-primary`); `#005f5a` is only 2.59:1 on `--bg` (AA needs 4.5) |
+| light `--text-dim` | `oklch(0.556 0 0)` `#737373` | `#525252` | `#737373` is 4.19:1 on the `oklch(0.97 0 0)` fills (AA needs 4.5) |
+| light `--text-faint` | — | `#666666` | one step lighter than `--text-dim`, still ≥ 4.8:1 on `--bg-active` |
+| dark `--text-faint` | — | `#969696` | one step dimmer than `--text-dim`, still ≥ 4.5:1 on `--bg-active` |
+| light `--red` | `oklch(0.577 0.245 27.325)` `#e7000b` | `#cf0009` | destructive text/chips need AA on the muted fills |
+| light `--accent-soft` | — | `rgba(0, 120, 111, 0.05)` | `--accent` text on the tinted fill needs AA over `--bg-elev-2` (5% → 4.57:1, 8% → 4.37:1) |
+
+`--success` is no longer an alias of `--accent`: it is its own muted green
+(`#86c6a2` dark / `#2b7149` light) so "ok / live / idle" reads as a status and
+not as the primary action colour. Alias tokens `--success`/`--success-soft`,
+`--warn`/`--warn-soft`, `--error`/`--error-soft`, `--info`/`--info-soft` still
+mirror `--success` / `--amber` / `--red` / `--blue` for plugins.
 
 | Token | Dark | Light |
 | --- | --- | --- |
-| `--bg` | `#0b0e12` | `#f5f6f8` |
-| `--bg-elev` | `#10151b` | `#ffffff` |
-| `--bg-elev-2` | `#161c24` | `#eef1f5` |
-| `--bg-popover` | `#161c24` | `#ffffff` |
-| `--bg-hover` | `#1c2430` | `#e9edf2` |
-| `--bg-active` | `#202a37` | `#e1e6ed` |
-| `--bg-hover-overlay` | `rgba(255, 255, 255, 0.08)` | `rgba(15, 23, 42, 0.08)` |
-| `--bg-error` | `#1d1417` | `#fef2f2` |
-| `--scrim` | `rgba(4, 7, 10, 0.66)` | `rgba(15, 23, 42, 0.42)` |
+| `--bg` | `#0a0a0a` | `#ffffff` |
+| `--bg-elev` | `#171717` | `#fafafa` |
+| `--bg-elev-2` | `#27272a` | `#f4f4f5` |
+| `--bg-popover` | `#171717` | `#ffffff` |
+| `--bg-hover` | `#262626` | `#f5f5f5` |
+| `--bg-active` | `#2e2e2e` | `#ebebeb` |
+| `--bg-hover-overlay` | `rgba(255, 255, 255, 0.08)` | `rgba(0, 0, 0, 0.06)` |
+| `--bg-error` | `#2b1616` | `#fef2f2` |
+| `--scrim` | `rgba(0, 0, 0, 0.66)` | `rgba(0, 0, 0, 0.42)` |
 | `--scrim-strong` | `rgba(0, 0, 0, 0.7)` | `rgba(0, 0, 0, 0.7)` |
-| `--border` | `#222b36` | `#e3e6ea` |
-| `--border-strong` | `#313d4c` | `#c3ccd8` |
-| `--border-hover` | `#3c4a5b` | `#9aa6b6` |
-| `--text` | `#e7ecf2` | `#1c2228` |
-| `--text-dim` | `#9aa7b6` | `#414b59` |
-| `--text-faint` | `#788494` | `#5a6574` |
+| `--border` | `rgba(255, 255, 255, 0.1)` | `#e5e5e5` |
+| `--border-strong` | `rgba(255, 255, 255, 0.15)` | `#d4d4d4` |
+| `--border-hover` | `rgba(255, 255, 255, 0.24)` | `#a1a1a1` |
+| `--text` | `#fafafa` | `#0a0a0a` |
+| `--text-dim` | `#a1a1a1` | `#525252` |
+| `--text-faint` | `#969696` | `#666666` |
 | `--text-on-scrim` | `#ffffff` | `#ffffff` |
-| `--accent` | `#4cc38a` | `#1d4ed8` |
-| `--accent-strong` | `#37a874` | `#1e40af` |
-| `--accent-soft` | `rgba(76, 195, 138, 0.14)` | `rgba(29, 78, 216, 0.1)` |
-| `--accent-border` | `rgba(76, 195, 138, 0.4)` | `rgba(29, 78, 216, 0.4)` |
-| `--accent-contrast` | `#04140b` | `#ffffff` |
-| `--amber` | `#e6b450` | `#a84d08` |
-| `--amber-soft` | `rgba(230, 180, 80, 0.14)` | `rgba(168, 77, 8, 0.1)` |
-| `--amber-border` | `rgba(230, 180, 80, 0.4)` | `rgba(168, 77, 8, 0.4)` |
-| `--amber-text` | `#f0d49a` | `#92400e` |
-| `--red` | `#e5534b` | `#c81e1e` |
-| `--red-soft` | `rgba(229, 83, 75, 0.13)` | `rgba(200, 30, 30, 0.08)` |
-| `--red-border` | `rgba(229, 83, 75, 0.45)` | `rgba(200, 30, 30, 0.4)` |
-| `--red-border-strong` | `rgba(229, 83, 75, 0.55)` | `rgba(200, 30, 30, 0.6)` |
-| `--red-text` | `#f08a84` | `#b42318` |
-| `--red-text-strong` | `#ffc2bd` | `#912018` |
-| `--blue` | `#5aa9e6` | `#1d4ed8` |
-| `--blue-soft` | `rgba(90, 169, 230, 0.14)` | `rgba(29, 78, 216, 0.1)` |
-| `--purple` | `#b18cf2` | `#6d28d9` |
-| `--purple-soft` | `rgba(177, 140, 242, 0.06)` | `rgba(109, 40, 217, 0.07)` |
-| `--success` | `var(--accent)` | `#147637` |
-| `--success-soft` | `var(--accent-soft)` | `rgba(20, 118, 55, 0.1)` |
+| `--accent` | `#00bba7` | `#00786f` |
+| `--accent-strong` | `#46ecd5` | `#005f5a` |
+| `--accent-soft` | `rgba(0, 187, 167, 0.14)` | `rgba(0, 120, 111, 0.05)` |
+| `--accent-border` | `rgba(0, 187, 167, 0.4)` | `rgba(0, 120, 111, 0.35)` |
+| `--accent-contrast` | `#022f2e` | `#f0fdfa` |
+| `--amber` | `#d9ab63` | `#8a580a` |
+| `--amber-soft` | `rgba(217, 171, 99, 0.14)` | `rgba(138, 88, 10, 0.1)` |
+| `--amber-border` | `rgba(217, 171, 99, 0.4)` | `rgba(138, 88, 10, 0.4)` |
+| `--amber-text` | `#e8cc9a` | `#7a4d05` |
+| `--red` | `#ff6467` | `#cf0009` |
+| `--red-soft` | `rgba(255, 100, 103, 0.14)` | `rgba(207, 0, 9, 0.08)` |
+| `--red-border` | `rgba(255, 100, 103, 0.45)` | `rgba(207, 0, 9, 0.35)` |
+| `--red-border-strong` | `rgba(255, 100, 103, 0.6)` | `rgba(207, 0, 9, 0.55)` |
+| `--red-text` | `#ff8f92` | `#b3000a` |
+| `--red-text-strong` | `#ffc7c9` | `#8a0007` |
+| `--blue` | `#00bba7` | `#00786f` |
+| `--blue-soft` | `rgba(0, 187, 167, 0.14)` | `rgba(0, 120, 111, 0.05)` |
+| `--purple` | `#b3a2dd` | `#5f4b8b` |
+| `--purple-soft` | `rgba(179, 162, 221, 0.1)` | `rgba(95, 75, 139, 0.08)` |
+| `--success` | `#86c6a2` | `#2b7149` |
+| `--success-soft` | `rgba(134, 198, 162, 0.14)` | `rgba(43, 113, 73, 0.1)` |
 | `--warn` / `--warn-soft` | `var(--amber)` / `var(--amber-soft)` | same |
 | `--error` / `--error-soft` | `var(--red)` / `var(--red-soft)` | same |
 | `--info` / `--info-soft` | `var(--blue)` / `var(--blue-soft)` | same |
-| `--code-bg` | `#10151b` | `#ffffff` |
-| `--code-inline-bg` | `#161c24` | `#eef1f5` |
-| `--dot-muted` | `#4b5563` | `#9aa5b4` |
-| `--selection-bg` | `rgba(76, 195, 138, 0.3)` | `rgba(29, 78, 216, 0.2)` |
-| `--scrollbar-thumb` | `#2b3644` | `#c3ccd8` |
-| `--glow-accent` | `rgba(76, 195, 138, 0.08)` | `rgba(29, 78, 216, 0.07)` |
-| `--glow-info` | `rgba(90, 169, 230, 0.07)` | `rgba(29, 78, 216, 0.05)` |
-| `--shadow-pop` | `0 14px 38px rgba(0, 0, 0, 0.5)` | `0 12px 32px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08)` |
-| `--shadow-card` | `0 24px 60px rgba(0, 0, 0, 0.45)` | `0 20px 50px rgba(15, 23, 42, 0.14)` |
-| `--shadow-drawer` | `18px 0 48px rgba(0, 0, 0, 0.5)` | `18px 0 48px rgba(15, 23, 42, 0.18)` |
-| `--shadow-sheet` | `-18px 0 48px rgba(0, 0, 0, 0.5)` | `-18px 0 48px rgba(15, 23, 42, 0.18)` |
+| `--code-bg` | `#171717` | `#ffffff` |
+| `--code-inline-bg` | `#262626` | `#f5f5f5` |
+| `--dot-muted` | `#737373` | `#a1a1a1` |
+| `--selection-bg` | `rgba(0, 187, 167, 0.22)` | `rgba(0, 120, 111, 0.14)` |
+| `--scrollbar-thumb` | `rgba(255, 255, 255, 0.16)` | `#d4d4d4` |
+| `--glow-accent` | `rgba(0, 187, 167, 0.06)` | `rgba(0, 120, 111, 0.05)` |
+| `--glow-info` | `rgba(0, 187, 167, 0.06)` | `rgba(0, 120, 111, 0.05)` |
+| `--shadow-pop` | `0 14px 38px rgba(0, 0, 0, 0.5)` | `0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.07)` |
+| `--shadow-card` | `0 24px 60px rgba(0, 0, 0, 0.45)` | `0 20px 50px rgba(0, 0, 0, 0.12)` |
+| `--shadow-drawer` | `18px 0 48px rgba(0, 0, 0, 0.5)` | `18px 0 48px rgba(0, 0, 0, 0.16)` |
+| `--shadow-sheet` | `-18px 0 48px rgba(0, 0, 0, 0.5)` | `-18px 0 48px rgba(0, 0, 0, 0.16)` |
 
-Shared (theme independent, on `:root`): `--mono`, `--sans`,
-`--radius` (10px), `--radius-sm` (7px), `--sidebar-w` (300px),
+Shared (theme independent, on `:root`): `--mono`, `--sans` (`'Inter Variable'`
+first, then the system UI stack as the fallback — the preset's `font: inter`),
+`--radius` (`0.625rem`, the preset's `radius: default`), `--radius-sm`
+(`calc(var(--radius) * 0.6)` = 6px, the preset's own scale; `--radius-md` …
+`--radius-4xl` in the bridge are 0.8× / 1× / 1.4× / …), `--sidebar-w` (300px),
 `--right-panel-w` (420px), `--chat-w` (920px), `--turn-nav-w` (34px).
 
 ### Contrast (WCAG 2.x, computed from the tokens)
@@ -830,24 +884,27 @@ for normal text). Measured ratios:
 
 | Pair | Light | Dark |
 | --- | --- | --- |
-| `--text` on `--bg` | 14.84:1 | 16.28:1 |
-| `--text` on `--bg-elev` | 16.04:1 | 15.44:1 |
-| `--text` on `--bg-elev-2` | 14.16:1 | 14.42:1 |
-| `--text-dim` on `--bg-elev` | 8.84:1 | 7.49:1 |
-| `--text-dim` on `--bg` | 8.18:1 | 7.90:1 |
-| `--text-faint` on `--bg-elev` | 5.92:1 | 4.83:1 |
-| `--text-faint` on `--bg` | 5.47:1 | 5.09:1 |
-| `--text-faint` on `--bg-elev-2` | 5.22:1 | 4.51:1 |
-| `--accent` on `--bg-elev` | 6.70:1 | 8.28:1 |
-| `--accent-contrast` on `--accent` | 6.70:1 | 8.54:1 |
-| `--blue` on `--bg-elev` | 6.70:1 | 7.21:1 |
-| `--red` on `--bg-elev` | 5.74:1 | 4.95:1 |
-| `--red-text` on `--bg-elev` | 6.57:1 | 7.57:1 |
-| `--red-text-strong` on `--bg-error` | 7.92:1 | 11.77:1 |
-| `--amber` on `--bg-elev` | 5.63:1 | 9.61:1 |
-| `--amber-text` on `--bg-elev` | 7.09:1 | 12.74:1 |
-| `--success` on `--bg-elev` | 5.71:1 | 8.28:1 |
-| `--purple` on `--bg-elev` | 7.10:1 | 6.90:1 |
+| `--text` on `--bg` | 19.80:1 | 18.97:1 |
+| `--text` on `--bg-elev` | 18.97:1 | 17.18:1 |
+| `--text` on `--bg-elev-2` | 18.01:1 | 14.27:1 |
+| `--text-dim` on `--bg-elev` | 7.49:1 | 6.94:1 |
+| `--text-dim` on `--bg` | 7.81:1 | 7.66:1 |
+| `--text-dim` on `--bg-elev-2` | 7.11:1 | 5.76:1 |
+| `--text-faint` on `--bg-elev` | 5.50:1 | 6.06:1 |
+| `--text-faint` on `--bg` | 5.74:1 | 6.69:1 |
+| `--text-faint` on `--bg-elev-2` | 5.22:1 | 5.04:1 |
+| `--text-faint` on `--bg-active` | 4.82:1 | 4.59:1 |
+| `--accent` on `--bg-elev` | 5.14:1 | 7.40:1 |
+| `--accent-contrast` on `--accent` | 5.14:1 | 5.98:1 |
+| `--blue` on `--bg-elev` | 5.14:1 | 7.40:1 |
+| `--red` on `--bg-elev` | 5.50:1 | 6.21:1 |
+| `--red` on `--bg-elev-2` | 5.22:1 | 5.16:1 |
+| `--red-text` on `--bg-elev` | 6.89:1 | 8.19:1 |
+| `--red-text-strong` on `--bg-error` | 9.21:1 | 11.61:1 |
+| `--amber` on `--bg-elev` | 5.78:1 | 8.50:1 |
+| `--amber-text` on `--bg-elev` | 6.96:1 | 11.55:1 |
+| `--success` on `--bg-elev` | 5.65:1 | 9.06:1 |
+| `--purple` on `--bg-elev` | 7.02:1 | 7.79:1 |
 
 ### Plugin theming
 
@@ -1045,9 +1102,12 @@ web/
   index.html               Vite entry: early theme bootstrap (pi-web.theme + prefers-color-scheme,
                            normalised like parseThemePref; data-theme + color-scheme +
                            meta theme-color), first-paint canvas style, shared React import map (/sdk/*.js)
-  components.json          shadcn/ui config (style `radix-mira`, baseColor neutral, cssVariables,
-                           iconLibrary lucide, `@/` aliases, tailwind.css = src/styles.css) —
-                           written by `npx shadcn@latest init --base radix --preset b1D0dv72`
+  components.json          shadcn/ui config (style `radix-mira`, baseColor neutral, menuColor default,
+                           menuAccent subtle, cssVariables, iconLibrary lucide, `@/` aliases,
+                           tailwind.css = src/styles.css) — written by
+                           `npx shadcn@latest init --base radix --preset b5de5C07U` (the preset
+                           code is not a components.json field; it is recorded in the header
+                           comment of src/styles.css)
   package.json             scripts: dev / gen-sdk / build / preview / typecheck / test
   tsconfig.json            strict TS, react-jsx, bundler resolution, noEmit
   vite.config.ts           React + Tailwind v4 plugin, `@/` alias, dev proxy /api ->
@@ -1202,14 +1262,14 @@ web/
                            error layout, Tabs root (forwards `orientation`)
       kit/model.ts, dialogEscape.ts, useCoarsePointer.ts
                            pure kit contracts (accessible name, tooltip gating, dismiss rules)
-      ui/*.tsx             shadcn/ui primitives, vendored from preset `b1D0dv72` (style
+      ui/*.tsx             shadcn/ui primitives, vendored from preset `b5de5C07U` (style
                            `radix-mira`): button, badge, card, checkbox, collapsible, command,
                            dialog, alert-dialog, dropdown-menu, input, input-group, kbd, label,
                            popover, radio-group, scroll-area, select, separator, sheet, sonner,
                            switch, tabs, textarea, toggle, toggle-group, tooltip
   dist/                    build output (npm run build) — served by the daemon: index.html,
-                           assets/index-<hash>.js + assets/index-<hash>.css (no webfont: `--sans`
-                           is the system stack), sdk/*.js
+                           assets/index-<hash>.js + assets/index-<hash>.css + the preset's
+                           inter-*-wght-normal-<hash>.woff2 faces (plus sdk/*.js)
 ```
 
 Flowcharts for the whole client lifecycle (boot, snapshot, SSE events /
@@ -1217,7 +1277,7 @@ reconnect, polling, session switch, pagination, optimistic echo, launch/import
 flows, mobile viewport): [`../docs/FLOW.md`](../docs/FLOW.md).
 
 Dependencies: `react`, `react-dom` (UI), `radix-ui` (shadcn primitives),
-`@fontsource-variable/inter` (declared but **not** imported — see **Styling**),
+`@fontsource-variable/inter` (the preset's Inter Variable font — see **Styling**),
 `class-variance-authority` + `cn` (shadcn class helpers), `cmdk`
 (`ui/command.tsx`), `lucide-react` (icons), `sonner` (toasts), `marked`
 (Markdown), `dompurify` (sanitizing rendered Markdown), `tw-animate-css`.

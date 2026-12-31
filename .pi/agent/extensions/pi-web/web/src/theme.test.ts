@@ -51,7 +51,7 @@ test("theme constants: storage key, default, menu order and labels", () => {
     assert.equal(isThemePref(pref), true, pref);
   }
   assert.equal(SYSTEM_LIGHT_QUERY, "(prefers-color-scheme: light)");
-  assert.deepEqual(THEME_COLORS, { dark: "#0b0e12", light: "#f5f6f8" });
+  assert.deepEqual(THEME_COLORS, { dark: "#0a0a0a", light: "#ffffff" });
 });
 
 test("isThemePref / parseThemePref: valid values, whitespace + case, garbage falls back to auto", () => {

@@ -50,8 +50,8 @@ export const SYSTEM_LIGHT_QUERY = "(prefers-color-scheme: light)";
  * first-paint inline style in `index.html`.
  */
 export const THEME_COLORS: Record<ResolvedTheme, string> = {
-  dark: "#0b0e12",
-  light: "#f5f6f8",
+  dark: "#0a0a0a",
+  light: "#ffffff",
 };
 
 export function isThemePref(value: unknown): value is ThemePref {

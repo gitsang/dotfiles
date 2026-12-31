@@ -1,9 +1,11 @@
 /**
  * Theme stylesheet contract: the light + dark token blocks must stay in sync,
  * no raw colours may leak outside them, `index.html` must boot the theme before
- * the bundle, and the light palette must hit WCAG AA contrast on every text
- * token. Also guards the plugin-facing variable contract (`PIWEB_PLUGIN_SPEC.md`
- * + `web/README.md`).
+ * the bundle, the palettes must carry the shadcn preset `b5de5C07U` (style
+ * `mira`, base colour `neutral`, teal `theme` + `chartColor`) values rather
+ * than a brand palette, and both palettes must hit WCAG AA contrast on every
+ * text token. Also guards the plugin-facing variable contract
+ * (`PIWEB_PLUGIN_SPEC.md` + `web/README.md`).
  */
 
 import { test } from "node:test";
@@ -203,7 +205,7 @@ test("no raw colours outside the token blocks; every var() reference is defined"
 });
 
 test("tailwind v4 + shadcn bridge: imports, data-theme dark variant and token mapping", () => {
-  // Phase 0 foundation (preset b1D0dv72 / radix-mira): Tailwind v4 imports at
+  // Phase 0 foundation (preset b5de5C07U / radix-mira): Tailwind v4 imports at
   // the top of `styles.css`, shadcn's dark variant keyed on `data-theme` (never
   // a `.dark` class), and every shadcn semantic colour bridged onto a pi-web
   // palette token instead of `shadcn init`'s oklch defaults.
@@ -214,12 +216,12 @@ test("tailwind v4 + shadcn bridge: imports, data-theme dark variant and token ma
   ]) {
     assert.ok(cleanCss.includes(spec), `missing ${spec}`);
   }
-  // Phase 3A: the host keeps the system `--sans` stack, so the preset's
-  // `@fontsource-variable/inter` import was dropped (it declared an `Inter
-  // Variable` face nothing referenced and pulled ~300 KB of woff2 files into
-  // `dist/assets`). The pairing is the contract: the import may only come back
-  // together with a `--sans` stack that actually asks for `Inter Variable`.
+  // Phase 3A: the preset's `font: inter` is the host font — `--sans` asks for
+  // `Inter Variable`, so the variable faces are imported (vite emits them into
+  // `dist/assets`). The pairing is the contract: the import exists exactly when
+  // `--sans` asks for `Inter Variable` (so the font is never imported unused).
   const usesInterVariable = /--sans:\s*[^;]*Inter Variable/.test(cleanCss);
+  assert.ok(usesInterVariable, "`--sans` must lead with the preset's `Inter Variable` face");
   assert.equal(
     cleanCss.includes('@import "@fontsource-variable/inter";'),
     usesInterVariable,
@@ -243,7 +245,7 @@ test("tailwind v4 + shadcn bridge: imports, data-theme dark variant and token ma
 
   const bridge = findBlock(cleanCss, /@theme\s+inline\s*\{/);
   const mapped = declarations(bridge.body);
-  // Core mapping (pi-web `--accent` is the brand green → shadcn `primary`;
+  // Core mapping (pi-web `--accent` is the primary colour → shadcn `primary`;
   // shadcn `accent` is a subtle hover fill → pi-web `--bg-hover`).
   for (const [name, expected] of [
     ["color-background", "var(--bg)"],
@@ -274,6 +276,76 @@ test("tailwind v4 + shadcn bridge: imports, data-theme dark variant and token ma
     if (!name.startsWith("color-")) continue;
     assert.match(value, /^var\(--[a-z0-9-]+\)$/, `--${name} must reference one pi-web token (got ${value})`);
   }
+});
+
+test("preset b5de5C07U (mira / neutral base + teal theme) palette: teal accent, Inter + 0.625rem radius", () => {
+  // The palette must BE the preset (`style: mira`, `baseColor: neutral`,
+  // `theme: teal`, `chartColor: teal`, `font: inter`, `radius: default`):
+  // dark = preset `.dark` (background oklch(0.145 0 0), card oklch(0.205 0 0),
+  // secondary oklch(0.274 0.006 286.033), muted-foreground oklch(0.708 0 0),
+  // border oklch(1 0 0 / 10%), teal `--sidebar-primary` oklch(0.704 0.14
+  // 182.503)); light = preset `:root` (background white, secondary
+  // oklch(0.967 0.001 286.375), teal primary oklch(0.511 0.096 186.391)).
+  assert.equal(hexOf(dark, "bg"), "#0a0a0a", "dark --bg is the preset background oklch(0.145 0 0)");
+  assert.equal(hexOf(dark, "bg-elev"), "#171717", "dark --bg-elev is the preset card oklch(0.205 0 0)");
+  assert.equal(hexOf(dark, "bg-elev-2"), "#27272a", "dark --bg-elev-2 is the preset secondary oklch(0.274 0.006 286.033)");
+  assert.equal(hexOf(dark, "accent"), "#00bba7", "dark --accent is the preset teal oklch(0.704 0.14 182.503)");
+  assert.equal(hexOf(dark, "text"), "#fafafa", "dark --text is the preset foreground oklch(0.985 0 0)");
+  assert.equal(hexOf(light, "bg"), "#ffffff", "light --bg is the preset background oklch(1 0 0)");
+  assert.equal(hexOf(light, "accent"), "#00786f", "light --accent is the preset teal primary oklch(0.511 0.096 186.391)");
+  assert.equal(hexOf(light, "text"), "#0a0a0a", "light --text is the preset foreground oklch(0.145 0 0)");
+  assert.equal(hexOf(light, "bg-elev-2"), "#f4f4f5", "light --bg-elev-2 is the preset secondary oklch(0.967 0.001 286.375)");
+
+  // `theme: teal` / `chartColor: teal`: the accent (primary) and the info/link
+  // hue are the preset's teal — green and blue above red, and the two share one
+  // hue family, so neither the old neutral `mira/neutral` primary (#e5e5e5 dark,
+  // #171717 light) nor the old pi-web brand colours (#4cc38a / #1d4ed8) are
+  // still in the sheet.
+  for (const [theme, tokens] of [
+    ["dark", dark],
+    ["light", light],
+  ] as const) {
+    for (const token of ["accent", "blue"] as const) {
+      const [r, g, b] = hexToRgb(hexOf(tokens, token));
+      assert.ok(g > r + 40 && b > r + 40, `${theme} --${token} must carry the preset's teal hue`);
+      assert.ok(Math.abs(g - b) <= 32, `${theme} --${token} must be a teal (green ≈ blue), not a blue`);
+    }
+    const [ar, ag, ab] = hexToRgb(hexOf(tokens, "accent"));
+    const [br, bg, bb] = hexToRgb(hexOf(tokens, "blue"));
+    assert.ok(
+      Math.abs(ag - bg) <= 16 && Math.abs(ab - bb) <= 16 && Math.abs(ar - br) <= 16,
+      `${theme} --blue (info/links) follows the preset's teal accent hue`,
+    );
+  }
+  // `--red` is the preset's `destructive` (dark oklch(0.704 0.191 22.216)) one
+  // step darker in light for AA; `--success` is its own hue (never the accent).
+  assert.equal(hexOf(dark, "red"), "#ff6467", "dark --red is the preset destructive oklch(0.704 0.191 22.216)");
+  for (const [theme, tokens] of [
+    ["dark", dark],
+    ["light", light],
+  ] as const) {
+    assert.notEqual(hexOf(tokens, "success"), hexOf(tokens, "accent"), `${theme} --success must not be the accent`);
+  }
+
+  // Preset swaps: nothing from the previous `b1D0dv72` (mira/neutral) palette or
+  // from pi-web's old brand palette may survive.
+  for (const theme of ["dark", "light"] as const) {
+    const tokens = theme === "dark" ? dark : light;
+    const legacyNeutral = theme === "dark" ? "#e5e5e5" : "#171717";
+    assert.notEqual(hexOf(tokens, "accent"), legacyNeutral, `${theme} --accent must not be the old neutral primary`);
+  }
+  for (const legacy of ["4cc38a", "1d4ed8", "0b0e12", "f5f6f8"]) {
+    assert.ok(!cleanCss.toLowerCase().includes(legacy), `legacy brand colour #${legacy} still in styles.css`);
+  }
+
+  // Preset `font: inter`: `--sans` is the Inter Variable stack, `--mono` stays.
+  assert.match(shared.get("sans") ?? "", /^["']Inter Variable["'],/, "`--sans` leads with Inter Variable");
+  assert.ok(shared.has("mono"), "`--mono` stays a shared token");
+
+  // Preset `radius: default` → `--radius: 0.625rem` and the preset's own
+  // derived scale (`--radius-sm: calc(var(--radius) * 0.6)` = 6px).
+  assert.equal(shared.get("radius"), "0.625rem", "`--radius` is the preset's 0.625rem");
+  assert.equal(shared.get("radius-sm"), "calc(var(--radius) * 0.6)", "`--radius-sm` uses the preset's 0.6x step");
 });
 
 test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, popovers, errors, scrims)", () => {
@@ -503,21 +575,33 @@ const TEXT_PAIRS: [string, string][] = [
   ["text-faint", "bg"],
   ["text-faint", "bg-elev"],
   ["text-faint", "bg-elev-2"],
+  // Hover / active fills: folded-turn meta on `--bg-hover`, kanban chips and
+  // counts on `--bg-active`.
+  ["text-dim", "bg-hover"],
+  ["text-faint", "bg-hover"],
+  ["text-dim", "bg-active"],
+  ["text-faint", "bg-active"],
   ["accent", "bg-elev"],
   ["accent", "bg"],
+  ["accent", "bg-elev-2"],
   ["accent-contrast", "accent"],
   ["accent-contrast", "accent-strong"],
   ["blue", "bg-elev"],
   ["blue", "bg"],
+  ["blue", "bg-elev-2"],
   ["red", "bg-elev"],
+  ["red", "bg-elev-2"],
   ["red-text", "bg-elev"],
   ["red-text", "bg-error"],
   ["red-text-strong", "bg-error"],
   ["amber", "bg-elev"],
+  ["amber", "bg-elev-2"],
   ["amber-text", "bg-elev"],
   ["success", "bg-elev"],
   ["success", "bg"],
+  ["success", "bg-elev-2"],
   ["purple", "bg-elev"],
+  ["purple", "bg-elev-2"],
 ];
 
 test("light palette: every text pair meets WCAG AA (>= 4.5:1)", () => {
@@ -599,6 +683,9 @@ const SOFT_TEXT_PAIRS: [string, string, string][] = [
   ["amber", "amber-soft", "bg-elev"],
   ["amber-text", "amber-soft", "bg-elev"],
   ["red-text", "red-soft", "bg-elev"],
+  ["red", "red-soft", "bg-elev"],
+  ["blue", "blue-soft", "bg-elev"],
+  ["purple", "purple-soft", "bg-elev"],
 ];
 
 test("light palette: text on tinted/active surfaces meets WCAG AA (>= 4.5:1)", () => {
@@ -610,9 +697,6 @@ test("light palette: text on tinted/active surfaces meets WCAG AA (>= 4.5:1)", (
       `light --${foreground} on --${soft} over --${base} (${surface}): ${ratio.toFixed(2)}:1`,
     );
   }
-  // Active/selected fills (e.g. the kanban column count uses --text-faint on --bg-active).
-  const activeRatio = contrast(hexOf(light, "text-faint"), hexOf(light, "bg-active"));
-  assert.ok(activeRatio >= 4.5, `light --text-faint on --bg-active: ${activeRatio.toFixed(2)}:1`);
 });
 
 test("dark palette: text on tinted surfaces meets WCAG AA (>= 4.5:1)", () => {
@@ -675,7 +759,7 @@ test("fold affordances: hint, running spinner, error edge and the truncation chi
     "fold label colour (collapsed label steps up to --text)",
   );
   // Meta counters / `，点击展开` hint sit on --text-faint and step up to
-  // --text-dim on hover (--text-faint on --bg-hover is 4.11:1 in the dark palette).
+  // --text-dim on hover (--text-faint meets AA on --bg-hover in both palettes).
   assert.match(turnProcess, /group-hover\/button:text-muted-foreground/, "hovered fold meta + hint contrast");
   assert.match(turnProcess, /\? "text-destructive-foreground"\s*\n\s*: "text-faint group-hover\/button:text-muted-foreground"/, "errored fold meta");
   // Collapsed group gets the stronger edge; an errored turn the red one.

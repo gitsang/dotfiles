@@ -229,11 +229,21 @@ Rule: `react`, `react/jsx-runtime`, `react-dom` and `react-dom/client` stay
 external; everything else (shadcn/radix, `class-variance-authority`, `cn`,
 lucide, the compiled CSS) is bundled into the plugin's single `web.js`.
 
+> **Portalled content is outside the plugin's own element subtree.** A dialog /
+> popover / menu / select that Radix portals to `document.body` can not read a
+> plugin variable declared on the plugin's root element (and its
+> `[data-theme]`-keyed overrides). Keep plugin-local custom properties for
+> in-tree markup and style portalled content from the host tokens only —
+> `pi-panel.kanban` does exactly that (its `--kb-*` shadow/scrim/width variables
+> stay on `.pi-kanban`; the portalled `DropdownMenuContent` and `AppDialog` use
+> the bridged host palette).
+>
 > A plugin that renders `IconButton` (or any Radix primitive with a provider)
-must mount **its own** provider: the bundle carries its own copy of `radix-ui`,
-so the shell's `TooltipProvider` is a *different* React context. `pi-panel.kanban`
-wraps each contribution in `<TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>`
-from `ui/tooltip` for exactly that reason.
+> must mount **its own** provider: the bundle carries its own copy of `radix-ui`,
+> so the shell's `TooltipProvider` is a *different* React context.
+> `pi-panel.kanban` wraps each contribution in
+> `<TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>` from `ui/tooltip` for
+> exactly that reason.
 
 ### Slots (v1)
 
@@ -397,10 +407,17 @@ into every slot, including plugin-injected `<style>` and inline `style={{}}`.
 ### Host implementation (informational)
 
 The host shell is **Tailwind CSS v4 + shadcn/ui** (style `radix-mira`, generated
-from preset `b1D0dv72`, `web/components.json`), and it maps those Tailwind
+from preset `b5de5C07U`, `web/components.json`), and it maps those Tailwind
 semantic names (`--color-primary`, `--color-border`, …) onto the very same
 `--*` tokens in a `@theme inline` bridge at the bottom of `web/src/styles.css`.
-That is a *host* implementation detail and changes nothing in this contract:
+The palettes themselves carry the **preset's** values — its neutral base
+(`background` `oklch(0.145 0 0)` in dark / `oklch(1 0 0)` in light, hairline
+`border`s) plus its **teal** `theme` / `chartColor` (`--accent` is teal in both
+palettes, the info/link hue is the same teal, `--red` is the preset's
+`destructive`), the preset's `Inter Variable` font (`--sans`) and its
+`0.625rem` radius — so the host looks like stock mira + teal: a teal primary
+on a neutral grey scale instead of a brand colour. That is a *host*
+implementation detail and changes nothing in this contract:
 
 - the token names, values and semantics below are unchanged, and `data-theme`
   stays the single source of truth (the host's `dark:` variant is keyed on
@@ -446,10 +463,12 @@ That is a *host* implementation detail and changes nothing in this contract:
    verify contrast in both palettes instead of assuming dark.
 6. Match the host's interaction shapes so the plugin reads as part of the shell:
    `outline: 2px solid var(--accent); outline-offset: 1px` for `:focus-visible`
-   (the host `--ring` is `--accent`), `--radius-sm` (7px) for cards / buttons /
-   inputs, `--radius` (10px) for large panels, `var(--sans)` / `var(--mono)` for
-   text, and ≥40px (≥44px for primary actions) touch targets below 820px — the
-   same breakpoint as the host's sidebar drawer.
+   (the host `--ring` is `--accent`, the preset's teal primary), `--radius-sm`
+   (`calc(var(--radius) * 0.6)` = 6px) for cards / buttons / inputs,
+   `--radius` (`0.625rem` = 10px) for large panels, `var(--sans)` (the preset's
+   `Inter Variable` stack) / `var(--mono)` for text, and ≥40px (≥44px for
+   primary actions) touch targets below 820px — the same breakpoint as the
+   host's sidebar drawer.
 
 ### Colour tokens (defined in both themes)
 
@@ -472,16 +491,16 @@ That is a *host* implementation detail and changes nothing in this contract:
 | `--text-dim` | secondary text (descriptions, labels) |
 | `--text-faint` | tertiary text (meta, timestamps, hints) — still AA ≥ 4.5:1 |
 | `--text-on-scrim` | text over `--scrim-strong` (image remove button) |
-| `--accent` | primary accent: primary buttons, active state, focus, brand |
+| `--accent` | primary accent: primary buttons, active state, focus — the preset's teal `theme` primary (`#00bba7` in dark, `#00786f` in light) |
 | `--accent-strong` | accent hover / focused borders |
 | `--accent-soft` | translucent accent fill (active pills, selections) |
 | `--accent-border` | accent-tinted border (live/info badges, active rows) |
 | `--accent-contrast` | text/icon colour on top of `--accent` |
 | `--amber` / `--amber-soft` / `--amber-border` / `--amber-text` | warning: running/busy badges, starting, notices |
 | `--red` / `--red-soft` / `--red-border` / `--red-border-strong` / `--red-text` / `--red-text-strong` | error / danger: failed tools, errors, remove actions |
-| `--blue` / `--blue-soft` | info + links |
+| `--blue` / `--blue-soft` | info + links (the preset's teal hue — no separate blue) |
 | `--purple` / `--purple-soft` | custom / shell message accent |
-| `--success` / `--success-soft` / `--warn` / `--warn-soft` / `--error` / `--error-soft` / `--info` / `--info-soft` | semantic aliases (`success` = live/idle/ok; `warn` → `--amber`, `error` → `--red`, `info` → `--blue`) |
+| `--success` / `--success-soft` / `--warn` / `--warn-soft` / `--error` / `--error-soft` / `--info` / `--info-soft` | semantic aliases (`success` = live/idle/ok, its own muted green — no longer the primary accent; `warn` → `--amber`, `error` → `--red`, `info` → `--blue`) |
 | `--code-bg` / `--code-inline-bg` | code block / inline code backgrounds |
 | `--dot-muted` | neutral status dot (offline) |
 | `--selection-bg` | `::selection` background |
@@ -493,10 +512,11 @@ That is a *host* implementation detail and changes nothing in this contract:
 
 ### Shared tokens (theme independent, defined on `:root`)
 
-`--mono` (monospace stack), `--sans` (UI font stack — the host ships no
-webfont: `--sans` is a system stack, and `@fontsource-variable/inter` is not
-imported), `--radius` (10px), `--radius-sm` (7px), `--sidebar-w`,
-`--right-panel-w`, `--chat-w`, `--turn-nav-w`.
+`--mono` (monospace stack), `--sans` (the preset's UI font: `'Inter Variable'`
+first, then the system UI stack as the offline fallback — the host imports
+`@fontsource-variable/inter`), `--radius` (`0.625rem` = 10px), `--radius-sm`
+(`calc(var(--radius) * 0.6)` = 6px), `--sidebar-w`, `--right-panel-w`,
+`--chat-w`, `--turn-nav-w`.
 
 One more host variable is written from JS instead of CSS: `--app-h` — the visible
 viewport height while the mobile soft keyboard is open (paired with the
