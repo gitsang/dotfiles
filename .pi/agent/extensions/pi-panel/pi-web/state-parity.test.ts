@@ -30,7 +30,7 @@ import type { CardSnapshot, ProcessStatusRecord } from "../../pi-status/store.ts
 import { WEB_CARD_VERSION, type WebCard, type WebCardItem } from "../../pi-status/web-card.ts";
 import { renderSidebarLogicalFrame, renderSidebarLines } from "../sidebar.ts";
 import { buildFrame, toWebAgent } from "./server.ts";
-import { agentRenderState, sidebarSections, type TreeAgentLike } from "./tree.ts";
+import { agentRenderState, cardTitle, sidebarSections, type TreeAgentLike } from "./tree.ts";
 
 const NOW = 1_700_000_000_000;
 const WIDTH = 60;
@@ -117,6 +117,16 @@ function piStateItems(record: ProcessStatusRecord): WebCardItem[] {
 		}
 	}
 	return items;
+}
+
+/** The card's `session.name` item text — what web.tsx's cardView reads and the tmux card body draws. */
+function cardSessionName(record: ProcessStatusRecord): string {
+	for (const line of record.card?.web?.lines ?? []) {
+		for (const item of [...(line.left ?? []), ...(line.right ?? []), ...(line.full ?? [])]) {
+			if (item.source === "session.name" && item.text.length > 0) return item.text;
+		}
+	}
+	return "";
 }
 
 test("tmux header and card order agree with the pi-web frame for all four states", () => {
@@ -263,5 +273,45 @@ test("both surfaces count a queued subagent as running work", () => {
 		web.agents[0]?.subagents?.map((sub) => sub.status),
 		["running", "queued"],
 		"the web frame carries both statuses (web.tsx counts `running || queued`)",
+	);
+});
+
+test("both surfaces title a renamed session with the card's own session.name", () => {
+	// A record published before a rename: `record.title` is stale, while the
+	// card model pi-panel re-renders from the live session carries the new name.
+	const renamed = recordFrom({ pid: 7, sessionId: "sess-renamed", state: "idle", kernelState: "idle" });
+	renamed.title = "old-name";
+	renamed.card = cardFor("new-name", "idle");
+	const records = [renamed];
+
+	// ① tmux: the card body is the `session.name` text itself.
+	const tmux = renderSidebarLines(records, { now: NOW, width: WIDTH }).lines.join("\n");
+	assert.ok(tmux.includes("new-name"), `tmux card body shows the new name:\n${tmux}`);
+	assert.equal(tmux.includes("old-name"), false, "a stale record.title is never drawn on the tmux card");
+
+	// ② web: the card title resolves through the same source, not the record.
+	const web = buildFrame(records, "all", new Set());
+	const agent = web.agents[0];
+	assert.ok(agent, "the web frame carries the agent");
+	assert.equal(agent.title, "old-name", "the server keeps forwarding record.title unchanged");
+	assert.equal(
+		cardTitle({ titleFromCard: cardSessionName(records[0]!), recordTitle: agent.title, agentId: agent.agentId }),
+		"new-name",
+		"the web card title follows the card's session.name, like tmux",
+	);
+
+	// ③ A record with no `session.name` item in its card falls back to the record.
+	const unnamed = recordFrom({ pid: 8, sessionId: "sess-record-title", state: "idle", kernelState: "idle" });
+	unnamed.title = "record-name";
+	unnamed.card = { width: WIDTH, lines: [] };
+	const webUnnamed = buildFrame([unnamed], "all", new Set());
+	const unnamedAgent = webUnnamed.agents[0]!;
+	assert.equal(
+		cardTitle({
+			titleFromCard: cardSessionName(unnamed),
+			recordTitle: unnamedAgent.title,
+			agentId: unnamedAgent.agentId,
+		}),
+		"record-name",
 	);
 });

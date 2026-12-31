@@ -13,6 +13,7 @@ import {
 	agentIsLead,
 	agentSortTime,
 	agentRenderState,
+	cardTitle,
 	compareAgentsByRecency,
 	flatAgentsGroup,
 	isGroupCollapsed,
@@ -534,4 +535,28 @@ test("subagentDepth / subagentRowIndent: depth 1 is the base row, deeper levels 
 	assert.equal(subagentRowIndent(1), 3);
 	assert.equal(subagentRowIndent(2), 13);
 	assert.equal(subagentRowIndent(undefined), 3);
+});
+
+test("cardTitle prefers the card's session.name item, then the record title, then the id", () => {
+	// Regression: a session renamed after its record was published keeps the old
+	// `record.title` while the card body (re-rendered from the live session, the
+	// same text the tmux card draws) carries the new name. The card's own item
+	// must win, otherwise the web sidebar shows the startup name forever.
+	assert.equal(
+		cardTitle({ titleFromCard: "new-name", recordTitle: "old-name", agentId: "0123456789abcdef" }),
+		"new-name",
+	);
+	// No `session.name` item in the card model (e.g. a render config without the
+	// title module): fall back to pi-status's record title.
+	assert.equal(
+		cardTitle({ titleFromCard: "", recordTitle: "record-name", agentId: "0123456789abcdef" }),
+		"record-name",
+	);
+	// Neither source: the same `Session <id8>` a nameless agent always showed.
+	assert.equal(cardTitle({ titleFromCard: "", agentId: "0123456789abcdef" }), "Session 01234567");
+	assert.equal(cardTitle({ agentId: "short" }), "Session short");
+	assert.equal(
+		cardTitle({ titleFromCard: undefined, recordTitle: undefined, agentId: "0123456789abcdef" }),
+		"Session 01234567",
+	);
 });

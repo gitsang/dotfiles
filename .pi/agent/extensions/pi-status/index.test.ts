@@ -265,11 +265,13 @@ function createFakeCtx(options: FakeCtxOptions = {}): {
 	statusCalls: Array<[string, string | undefined]>;
 	branch: unknown[];
 	setContextUsage(impl: ContextUsageImpl): void;
+	/** Simulate a rename: the session manager's name is what `getSessionName()` reads. */
+	setSessionName(name: string): void;
 } {
 	const notifications: Array<{ message: string; level: string }> = [];
 	const statusCalls: Array<[string, string | undefined]> = [];
 	const sessionId = options.sessionId ?? "session-1";
-	const sessionName = options.sessionName ?? "";
+	let sessionName = options.sessionName ?? "";
 	const branch: unknown[] = options.branch ?? [];
 	const ctx: FakeCtx = {
 		hasUI: options.hasUI ?? true,
@@ -301,7 +303,10 @@ function createFakeCtx(options: FakeCtxOptions = {}): {
 		ctx.getContextUsage = typeof impl === "function" ? impl : () => impl;
 	};
 	setContextUsage(options.contextUsage);
-	return { ctx, notifications, statusCalls, branch, setContextUsage };
+	const setSessionName = (name: string): void => {
+		sessionName = name;
+	};
+	return { ctx, notifications, statusCalls, branch, setContextUsage, setSessionName };
 }
 
 function assistantMessage(
@@ -789,6 +794,93 @@ test("TUI session_start omits title and worktree when unknown", { skip: noHooks 
 	assert.equal("title" in record, false);
 	assert.equal("worktree" in record, false);
 	assert.deepEqual(subagentsOf(record), []);
+});
+
+test("session_info_changed refreshes record.title and removes it when the name is cleared", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const updates: unknown[] = [];
+	pi.events.on("pi-status:update", (data) => updates.push(data));
+	const { ctx, setSessionName } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-rename",
+		sessionName: "old-name",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	assert.equal(readRecord(harness.storeDir)?.title, "old-name");
+
+	// A rename reaches pi-status as session_info_changed (the host sends the
+	// normalized name, `undefined` once it is cleared).
+	const updatesBefore = updates.length;
+	setSessionName("new-name");
+	pi.emitLifecycle("session_info_changed", { type: "session_info_changed", name: "new-name" }, ctx);
+	assert.equal(readRecord(harness.storeDir)?.title, "new-name", "the published record follows the rename");
+	assert.ok(
+		updates.length > updatesBefore,
+		"the rename publishes to the store right away (no debounce), so subscribers see it",
+	);
+
+	setSessionName("");
+	pi.emitLifecycle("session_info_changed", { type: "session_info_changed", name: undefined }, ctx);
+	const cleared = readRecord(harness.storeDir);
+	assert.ok(cleared, "the record survives a cleared name");
+	assert.equal("title" in cleared, false, "a cleared name removes the title key");
+
+	pi.emitLifecycle("session_shutdown", {}, ctx);
+	pi.emitLifecycle("session_info_changed", { type: "session_info_changed", name: "after-shutdown" }, ctx);
+	assert.equal(readRecord(harness.storeDir), null, "a rename after a shutdown publishes nothing");
+});
+
+test("session_info_changed without a name field reads the live session manager", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, setSessionName } = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "sess-live-name",
+		sessionName: "start-name",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+	setSessionName("live-name");
+	pi.emitLifecycle("session_info_changed", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.title, "live-name");
+});
+
+test("session_info_changed from a non-active session never touches the parent record", { skip: noHooks }, (t) => {
+	const harness = createHarness(t);
+	const parentPi = createFakePi();
+	getExtension()(parentPi);
+	const parent = createFakeCtx({
+		cwd: harness.root,
+		sessionId: "parent",
+		sessionName: "Parent",
+	});
+	harness.shutdown(parentPi, parent.ctx);
+	startSession(parentPi, parent.ctx, harness.agentDir);
+	assert.equal(readRecord(harness.storeDir)?.title, "Parent");
+
+	// In-process subagent child (hasUI=false, mode=print): its own extension
+	// instance is never active, so a child rename must publish nothing.
+	const childPi = createFakePi();
+	getExtension()(childPi);
+	const child = createFakeCtx({
+		hasUI: false,
+		mode: "print",
+		cwd: harness.root,
+		sessionId: "child",
+		sessionName: "Child",
+	});
+	harness.shutdown(childPi, child.ctx);
+	startSession(childPi, child.ctx, harness.agentDir);
+	childPi.emitLifecycle("session_info_changed", { type: "session_info_changed", name: "Child renamed" }, child.ctx);
+
+	const preserved = readRecord(harness.storeDir);
+	assert.ok(preserved, "parent record still exists");
+	assert.equal(preserved.sessionId, "parent");
+	assert.equal(preserved.title, "Parent", "a child rename never clobbers the parent's title");
 });
 
 test("/pi-status on, state and reload recapture session context", { skip: noHooks }, async (t) => {

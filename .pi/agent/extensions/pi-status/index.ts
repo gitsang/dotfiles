@@ -624,6 +624,23 @@ export default function (pi: ExtensionAPI): void {
 		captureSessionContext(ctx);
 	});
 
+	// Every rename path (/name, pi.setSessionName, pi-title auto-name, pi-bot,
+	// pi-telecom, the pi-web rename) lands here. `title` is only captured on
+	// session_start and on /pi-status on|state|reload, so without this handler
+	// `record.title` froze at the startup name while the card body (re-rendered
+	// from the live session every second) followed the rename.
+	pi.on("session_info_changed", (event, ctx) => {
+		if (!active) return;
+		// The host normalizes the name and sends `undefined` when it is cleared;
+		// an event that omits the field falls back to the live session manager.
+		const raw =
+			typeof event === "object" && event !== null && "name" in event
+				? event.name
+				: ctx?.sessionManager?.getSessionName?.();
+		title = raw && raw.length > 0 ? raw : undefined;
+		publishState();
+	});
+
 	// Session lifecycle -> pi-status render kernel. The kernel's timing (ttft / tps /
 	// elapsed) and state source are fed here, from the extension that owns the status
 	// data, so the footer shell and the sidebar card only render.

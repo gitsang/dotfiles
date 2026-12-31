@@ -282,6 +282,32 @@ export function subagentRowIndent(depth: number | undefined): number {
 	return 3 + (subagentDepth(depth) - 1) * 10;
 }
 
+/** The two name sources of a sidebar card plus the fallback id. */
+export interface CardTitleInput {
+	/** text of the card's `session.name` item (`card.web`) — what the tmux card body draws */
+	titleFromCard?: string;
+	/** `record.title` published by pi-status */
+	recordTitle?: string;
+	agentId: string;
+}
+
+/**
+ * The title a sidebar card draws: the card's own `session.name` item first,
+ * then `record.title`, then `Session <agentId8>`.
+ *
+ * The card body is re-rendered every second from the live session (the same
+ * text the tmux sidebar shows), while `record.title` is written by pi-status —
+ * preferring the record is what kept the web sidebar on a session's startup
+ * name after a rename while tmux followed it.
+ */
+export function cardTitle(input: CardTitleInput): string {
+	const fromCard = typeof input.titleFromCard === "string" ? input.titleFromCard : "";
+	if (fromCard.length > 0) return fromCard;
+	const fromRecord = typeof input.recordTitle === "string" ? input.recordTitle : "";
+	if (fromRecord.length > 0) return fromRecord;
+	return `Session ${input.agentId.slice(0, 8)}`;
+}
+
 /** Guarded `localStorage` accessor (`null` when storage is unavailable). */
 export function treeStorage(): TreeStorage | null {
 	try {

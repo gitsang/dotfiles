@@ -12,6 +12,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import type { ComponentType, CSSProperties, ReactNode } from "react";
 import {
 	agentRenderState,
+	cardTitle,
 	isGroupCollapsed,
 	readTreeState,
 	sidebarSections,
@@ -1020,11 +1021,9 @@ function cardView(agent: WebAgent): CardView {
 			if (next.full !== undefined || next.left !== undefined || next.right !== undefined) lines.push(next);
 		}
 	}
-	const title = agent.title && agent.title.length > 0
-		? agent.title
-		: titleFromCard.length > 0
-			? titleFromCard
-			: `Session ${agent.agentId.slice(0, 8)}`;
+	// The card's own `session.name` item wins (it is what the tmux card body
+	// draws); `agent.title` is pi-status's `record.title` fallback.
+	const title = cardTitle({ titleFromCard, recordTitle: agent.title, agentId: agent.agentId });
 	return { title, lead, badges, lines };
 }
 

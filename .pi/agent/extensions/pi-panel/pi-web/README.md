@@ -128,7 +128,14 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   only (later lines keep their configured placement, e.g. `orchestrate` stays
   on the cwd/branch line), semantic rows from `card.web` (cwd, branch, metric
   icons for tokens/cache/cost/elapsed/speed, context progress bar), and
-  click-to-open. A chip from the first line whose module its render config
+  click-to-open. The card title comes from the card's own `session.name` item
+  (the same text the tmux card body draws, re-rendered every second from the
+  live session), then `record.title`, then `Session <agentId8>` — one rule,
+  `cardTitle()` in `tree.ts`. `record.title` is written by pi-status, which
+  listens to `session_info_changed`, so `/name`, `pi.setSessionName()`,
+  pi-title auto-name, pi-bot, pi-telecom and the web rename all refresh it;
+  preferring the card item keeps the title right even for a record published
+  before a rename. A chip from the first line whose module its render config
   marks `lead` (`WebCardItem.lead`, set by `render.modules.<name>.lead` in
   pi-status) is hoisted as a chip BEFORE the title, mirroring the terminal
   footer's order, so a leading segment never becomes a row of its own. The
@@ -215,11 +222,11 @@ different bytes for identical sources:
 ```bash
 cd /home/sang/.pi/agent/extensions && \
 node pi-web/scripts/build-plugin-web.mjs pi-panel/pi-web
-# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/web.js (49267 bytes)
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/web.js (49973 bytes)
 ```
 
-(The committed file was built from that cwd: 49267 bytes, md5
-`4f40d3cdfb032fcd82830a871f67a350`. Rebuilding twice from the same cwd is
+(The committed file was built from that cwd: 49973 bytes, md5
+`b597dccb80e170da95044c64a62faa8d`. Rebuilding twice from the same cwd is
 byte-identical; rebuilding from `~` produces the same size but different module
 comments, so keep the cwd fixed when checking `git diff`.)
 
@@ -239,21 +246,23 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web && node --test
 tie-breaks, parity of the rendered agent order with the tmux sidebar's
 `renderSidebarLogicalFrame`, the flat list with no directory grouping, the
 lead (bot) group and its divider, lead-group fold toggling, `pi-web.sidebarTree`
-parse + storage round-trip, subagent depth indentation); `server.test.ts` covers
+parse + storage round-trip, subagent depth indentation, `cardTitle` on all
+three name sources); `server.test.ts` covers
 the server facet; `state-parity.test.ts` is the cross-surface contract: one
 synthetic four-state store (idle / gen / done / waiting) rendered through the
 tmux sidebar, this facet's `buildFrame`/`toWebAgent` and `tree.ts`, asserting
 that the header counts (`1 running · 1 waiting`), the card order
 (`gen → waiting → done → idle`), `renderState`, `agentRenderState ===
-effectiveRecordState` for every (state, renderState) combination and the
-`piState` card item's own `state` field all agree.
+effectiveRecordState` for every (state, renderState) combination, the
+`piState` card item's own `state` field and the card title (a renamed session
+titles the same on tmux and web) all agree.
 
 ## Files
 
 - `plugin.json` — manifest (`piWeb.api: ^1`, `server: server.ts`, `web: web.js`)
 - `server.ts` — server facet (pi-status store read + sidebar-ui state + SSE/RPC)
 - `web.tsx` — browser facet source (React component + slot registration)
-- `tree.ts` — pure sidebar-list model: recency ordering (`compareAgentsByRecency`), lead (bot) split + `sidebarSections` (lead group + one flat list, no directory grouping), lead-group fold state + `pi-web.sidebarTree`
+- `tree.ts` — pure sidebar-list model: recency ordering (`compareAgentsByRecency`), lead (bot) split + `sidebarSections` (lead group + one flat list, no directory grouping), lead-group fold state + `pi-web.sidebarTree`, `cardTitle` (the card title rule shared with the tmux card body)
 - `../lead.ts` — the generic `lead` card-flag reader shared with the tmux sidebar (inlined into `web.js` by Rolldown)
 - `web.js` — built browser facet (ESM, shared React external)
 - `README.md` — this file

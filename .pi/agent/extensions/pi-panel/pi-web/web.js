@@ -256,6 +256,22 @@ function subagentDepth(depth) {
 function subagentRowIndent(depth) {
 	return 3 + (subagentDepth(depth) - 1) * 10;
 }
+/**
+* The title a sidebar card draws: the card's own `session.name` item first,
+* then `record.title`, then `Session <agentId8>`.
+*
+* The card body is re-rendered every second from the live session (the same
+* text the tmux sidebar shows), while `record.title` is written by pi-status —
+* preferring the record is what kept the web sidebar on a session's startup
+* name after a rename while tmux followed it.
+*/
+function cardTitle(input) {
+	const fromCard = typeof input.titleFromCard === "string" ? input.titleFromCard : "";
+	if (fromCard.length > 0) return fromCard;
+	const fromRecord = typeof input.recordTitle === "string" ? input.recordTitle : "";
+	if (fromRecord.length > 0) return fromRecord;
+	return `Session ${input.agentId.slice(0, 8)}`;
+}
 /** Guarded `localStorage` accessor (`null` when storage is unavailable). */
 function treeStorage() {
 	try {
@@ -1120,7 +1136,11 @@ function cardView(agent) {
 		if (next.full !== void 0 || next.left !== void 0 || next.right !== void 0) lines.push(next);
 	}
 	return {
-		title: agent.title && agent.title.length > 0 ? agent.title : titleFromCard.length > 0 ? titleFromCard : `Session ${agent.agentId.slice(0, 8)}`,
+		title: cardTitle({
+			titleFromCard,
+			recordTitle: agent.title,
+			agentId: agent.agentId
+		}),
 		lead,
 		badges,
 		lines

@@ -242,7 +242,7 @@ Config keys: `tmux.{enabled, idle, busy, done, activeGlyph, inactiveGlyph}`. The
 - `status` — prints one info notification with `active`, `mode`, `process`, `session`, `state`, `renderState` (the derived display state), `cwd`, `title`, `worktree`, `subagents`, `subagent busy`, `store`, `store records`, `tmux`, `window states` (`idle=…, gen=…, done=…` — primary states of the window's records, waiting sessions still count as their primary state), `focused (via pi-focus)` and `focus event seen`.
 - Any other argument warns `usage: /pi-status [reload|on|off|state <s>|status]`.
 
-`on`, `state` (when reactivating) and `reload` all re-capture `cwd`, `title`, `worktree`, `usage` and `context` after activation, so those record fields stay populated without a new `session_start`. There is no sidebar subcommand here; the sidebar is controlled by `/pi-panel` in the `pi-panel` extension.
+`on`, `state` (when reactivating) and `reload` all re-capture `cwd`, `title`, `worktree`, `usage` and `context` after activation, so those record fields stay populated without a new `session_start`. A rename refreshes `record.title` immediately through the host's `session_info_changed` event (clearing the name drops the key). There is no sidebar subcommand here; the sidebar is controlled by `/pi-panel` in the `pi-panel` extension.
 
 ## Config (`pi-status.json`)
 

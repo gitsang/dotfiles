@@ -221,7 +221,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - `status` —— 用一条 info 通知输出 `active`、`mode`、`process`、`session`、`state`、`renderState`（派生显示状态）、`cwd`、`title`、`worktree`、`subagents`、`subagent busy`、`store`、`store records`、`tmux`、`window states`（`idle=…, gen=…, done=…` —— 统计窗口内记录的主状态，waiting 会话仍按其主状态计）、`focused (via pi-focus)` 与 `focus event seen`。
 - 其他参数一律警告 `usage: /pi-status [reload|on|off|state <s>|status]`。
 
-`on`、`state`（重新激活时）与 `reload` 都会在激活后重新采集 `cwd`、`title`、`worktree`、`usage` 与 `context`，所以这些记录字段不需要新的 `session_start` 也能保持填充。这里没有侧边栏子命令；侧边栏由 `pi-panel` 扩展的 `/pi-panel` 控制。
+`on`、`state`（重新激活时）与 `reload` 都会在激活后重新采集 `cwd`、`title`、`worktree`、`usage` 与 `context`，所以这些记录字段不需要新的 `session_start` 也能保持填充。改名由宿主 `session_info_changed` 事件即时刷新 `record.title`（清名则移除该键）。这里没有侧边栏子命令；侧边栏由 `pi-panel` 扩展的 `/pi-panel` 控制。
 
 ## 配置（`pi-status.json`）
 
