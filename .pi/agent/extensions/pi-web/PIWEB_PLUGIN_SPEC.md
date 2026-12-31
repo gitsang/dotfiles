@@ -212,6 +212,29 @@ node <pi-web>/scripts/build-plugin-web.mjs <plugin-dir>
 It compiles `<plugin-dir>/web.tsx` to `<plugin-dir>/web.js` with Rolldown
 (`web/node_modules/rolldown`), externalizing the shared platform modules.
 
+What else the helper wires up for a plugin (all inline, one bundle):
+
+- **`@/components/*` alias** → `pi-web/web/src`, so a plugin imports the very
+  same `ui/*` (shadcn) and `kit/*` components the shell renders instead of
+  copying them;
+- **module resolution against the host's `node_modules`**, so a bare import
+  (`lucide-react`, `cn`, …) resolves even though the plugin directory has no
+  `node_modules` of its own;
+- **`.css` imports compiled by the host's Tailwind CSS v4** and inlined as a
+  module string (`import css from "./web.css"` → `export default "…"`), which
+  the plugin renders into its own `<style>` element — no stylesheet is fetched
+  from the host and `web/src/styles.css` is never touched.
+
+Rule: `react`, `react/jsx-runtime`, `react-dom` and `react-dom/client` stay
+external; everything else (shadcn/radix, `class-variance-authority`, `cn`,
+lucide, the compiled CSS) is bundled into the plugin's single `web.js`.
+
+> A plugin that renders `IconButton` (or any Radix primitive with a provider)
+must mount **its own** provider: the bundle carries its own copy of `radix-ui`,
+so the shell's `TooltipProvider` is a *different* React context. `pi-panel.kanban`
+wraps each contribution in `<TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>`
+from `ui/tooltip` for exactly that reason.
+
 ### Slots (v1)
 
 The host declares fixed slots; plugins only add to them. Slot components receive
@@ -384,15 +407,25 @@ That is a *host* implementation detail and changes nothing in this contract:
   `[data-theme="dark"]`, never on a `.dark` class);
 - the slots, `host.*` controls, `PluginWebContext`, `public/sdk` and the
   `/api/plugins/*` routes are unchanged;
-- **plugins should not adopt Tailwind/Radix** — the plugin bundle stays a plain
-  ES module with `react` external (see **Web facet** above); it just paints its
-  own DOM with the host variables.
+- **plugins may adopt shadcn/ui + Tailwind CSS + lucide** — they are compiled
+  *into the plugin's own* `web.js` (external is still only `react*`, see
+  **Web facet** above): a plugin imports `@/components/ui/*` / `@/components/kit/*`
+  and `lucide-react`, compiles its own Tailwind sheet (`web.css`, bridged to the
+  host tokens with the same `@theme inline` block as `web/src/styles.css`) and
+  injects the result into its own `<style>` element. What stays unchanged is the
+  contract above: the token names/semantics, `data-theme`, the slots, the
+  `host.*` controls, `PluginWebContext`, `public/sdk` and the `/api/plugins/*`
+  routes. A plugin still ships no palette of its own — it reads the host `--*`
+  variables (bridged or directly).
 
 ### Rules for plugin styles
 
 1. **Never hard-code colours** (hex, `rgb()`, `rgba()`, `hsl()`) in plugin
    `web.tsx` CSS or inline styles. The host palette is the single source of
-   truth for both themes.
+   truth for both themes. (A plugin's *compiled* Tailwind output may carry
+   Tailwind's own default theme entries such as `--color-black` for the vendored
+   `bg-black/80` overlays; that is the framework's palette, not the plugin's —
+   the source sheet and the plugin's own CSS stay literal-free.)
 2. Write plain `var(--token)`, **without a fallback** — e.g.
    `background: var(--bg-elev); border: 1px solid var(--border);`. The host
    always defines these variables (both palettes declare the same names), and a

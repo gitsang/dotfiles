@@ -22,8 +22,13 @@
  * the panel opens on `All projects` (the aggregated board) and a project is
  * chosen explicitly from the selector — nothing is inferred from a session cwd.
  *
- * Only `react` and this directory's `./ui.ts` are imported (the host provides
- * React through its import map; the build helper externalizes it).
+ * Only `react`, this directory's `./ui.ts` and the host-shared shadcn/ui + kit
+ * components are imported (the host provides React through its import map; the
+ * build helper externalizes it). `./web.css` is the plugin's Tailwind v4 sheet:
+ * the bundler compiles it with the host's Tailwind and inlines it as a string
+ * (see `pi-web/scripts/build-plugin-web.mjs`), so the board renders its own
+ * styles into `<style data-plugin-css="pi-panel.kanban">` and the host
+ * stylesheet is never touched.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -34,6 +39,34 @@ import type {
 	PointerEvent as ReactPointerEvent,
 	ReactNode,
 } from "react";
+import kanbanTw from "./web.css";
+import {
+	Calendar,
+	Columns3,
+	CornerDownRight,
+	EllipsisVertical,
+	Funnel,
+	MessageSquare,
+	Pencil,
+	Plus,
+	RefreshCw,
+	Search,
+	Settings,
+	SlidersHorizontal,
+	TriangleAlert,
+	X,
+} from "lucide-react";
+import { Btn } from "@/components/kit/Btn";
+import { IconButton } from "@/components/kit/IconButton";
+import { TOOLTIP_DELAY_MS } from "@/components/kit/model";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+	DropdownMenu,
+	DropdownMenuCheckboxItem,
+	DropdownMenuContent,
+	DropdownMenuLabel,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
 	DEFAULT_STATE,
 	DEFAULT_STATE_LABELS,
@@ -275,171 +308,11 @@ function sortLabels(labels: readonly string[]): string[] {
 	});
 }
 
-// --- icons (stroke style of the host's own icon set) -----------------------
-
-function Glyph({ children, size = 11 }: { children: ReactNode; size?: number }) {
-	return (
-		<svg
-			width={size}
-			height={size}
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth={1.8}
-			strokeLinecap="round"
-			strokeLinejoin="round"
-			aria-hidden="true"
-			focusable="false"
-		>
-			{children}
-		</svg>
-	);
-}
-
-function ColumnsIcon({ size = 12 }: { size?: number }) {
-	return (
-		<Glyph size={size}>
-			<path d="M4 5h5v14H4zM10 5h4v14h-4zM15 5h5v14h-5z" />
-		</Glyph>
-	);
-}
-
-function CommentIcon() {
-	return (
-		<Glyph>
-			<path d="M20 15a2 2 0 0 1-2 2H8l-4 3V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z" />
-		</Glyph>
-	);
-}
-
-function ChildIcon() {
-	return (
-		<Glyph>
-			<path d="M6 4v10a4 4 0 0 0 4 4h8M15 15l3 3-3 3" />
-		</Glyph>
-	);
-}
-
-function CalendarIcon() {
-	return (
-		<Glyph>
-			<rect x="3.5" y="5" width="17" height="15" rx="2.5" />
-			<path d="M3.5 9.5h17M8 3.5v3M16 3.5v3" />
-		</Glyph>
-	);
-}
-
-function WarnIcon({ size = 12 }: { size?: number }) {
-	return (
-		<Glyph size={size}>
-			<path d="M12 4 2.8 19.5h18.4zM12 9.5v4.5M12 16.6v.4" />
-		</Glyph>
-	);
-}
-
-function SearchIcon({ size = 12 }: { size?: number }) {
-	return (
-		<Glyph size={size}>
-			<circle cx="10.5" cy="10.5" r="6.5" />
-			<path d="M15.4 15.4 21 21" />
-		</Glyph>
-	);
-}
-
-function CloseIcon() {
-	return (
-		<Glyph size={13}>
-			<path d="M5.5 5.5l13 13M18.5 5.5l-13 13" />
-		</Glyph>
-	);
-}
-
-function PlusIcon() {
-	return (
-		<Glyph size={13}>
-			<path d="M12 5v14M5 12h14" />
-		</Glyph>
-	);
-}
-
-function ReloadIcon() {
-	return (
-		<Glyph>
-			<path d="M20 12a8 8 0 1 1-2.6-5.9M20 4.5V10h-5.5" />
-		</Glyph>
-	);
-}
-
-function PencilIcon({ size = 11 }: { size?: number }) {
-	return (
-		<Glyph size={size}>
-			<path d="M4 20h4l10-10-4-4L4 16zM14 6l4 4" />
-		</Glyph>
-	);
-}
-
-/** the funnel of the mobile filters button */
-function FilterIcon({ size = 12 }: { size?: number }) {
-	return (
-		<Glyph size={size}>
-			<path d="M3.5 5h17l-6.5 8v6l-4-2v-4z" />
-		</Glyph>
-	);
-}
-
-/** the card's `⋮` — opens the move sheet on a touch screen */
-function MoreIcon({ size = 15 }: { size?: number }) {
-	return (
-		<Glyph size={size}>
-			<circle cx="12" cy="5.5" r="1.2" />
-			<circle cx="12" cy="12" r="1.2" />
-			<circle cx="12" cy="18.5" r="1.2" />
-		</Glyph>
-	);
-}
-
-/** The List Options launcher: three sliders (GitLab's board config wrench). */
-function OptionsIcon({ size = 13 }: { size?: number }) {
-	return (
-		<Glyph size={size}>
-			<path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h8M16 17h4" />
-			<circle cx="16" cy="7" r="1.7" />
-			<circle cx="10" cy="12" r="1.7" />
-			<circle cx="14" cy="17" r="1.7" />
-		</Glyph>
-	);
-}
-
 // ---------------------------------------------------------------------------
 // CSS (scoped to .pi-kanban-*, host CSS variables with fallbacks)
 // ---------------------------------------------------------------------------
 
 const CSS = `
-/* launcher button in the host sidebar (sidebar.actions) */
-.pi-kanban-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-dim);
-  font-size: 11px;
-  line-height: 1.7;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-action:hover { color: var(--text); background: var(--bg-hover); }
-.pi-kanban-action.open {
-  color: var(--accent);
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
-.pi-kanban-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-action svg { display: block; }
-
 /* ------------------------------------------------------------------ */
 /* Board shell + plugin-local tokens                                   */
 /* ------------------------------------------------------------------ */
@@ -600,78 +473,6 @@ const CSS = `
 .pi-kanban-filter-chip:hover { border-color: var(--accent); }
 .pi-kanban-filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pi-kanban-filter-chip .x { color: var(--text-dim); font-size: 10px; }
-/* the List Options menu (GitLab's board config): an options button + a role="menu"
-   panel of menuitemcheckbox rows (Show Open list / Show Closed list) */
-.pi-kanban-listmenu { position: relative; display: inline-flex; }
-.pi-kanban-listmenu-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-listmenu-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text); }
-.pi-kanban-listmenu-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-listmenu-btn[aria-expanded="true"] {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.pi-kanban-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 36;
-  min-width: 196px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-popover);
-  box-shadow: var(--shadow-pop);
-}
-.pi-kanban-menu-title {
-  padding: 4px 8px 2px;
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
-}
-.pi-kanban-menuitem {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  min-height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-menuitem:hover:not([aria-disabled="true"]) { background: var(--bg-hover); color: var(--text); }
-.pi-kanban-menuitem:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.pi-kanban-menuitem[aria-checked="true"] { color: var(--text); }
-.pi-kanban-menuitem[aria-disabled="true"] { opacity: 0.55; cursor: default; }
-.pi-kanban-menu-check { flex: 0 0 auto; width: 12px; color: var(--accent); font-size: 10px; }
-.pi-kanban-menu-hint { padding: 2px 8px 4px; font-size: 10.5px; line-height: 1.5; color: var(--text-faint); }
 .pi-kanban-resultcount {
   font-size: 11px;
   color: var(--text-faint);
@@ -2078,7 +1879,7 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-bar [data-kb-wide-only] { display: none; }
   .pi-kanban-project { order: 1; flex: 3 1 0; min-width: 0; }
   .pi-kanban-search { order: 2; flex: 4 1 0; min-width: 0; width: auto; }
-  .pi-kanban-bar > .pi-kanban-btn.primary { order: 3; flex: 0 0 auto; }
+  .pi-kanban-bar > .pi-kanban-new-item { order: 3; flex: 0 0 auto; }
   .pi-kanban-filterbtn { order: 4; display: inline-flex; flex: 0 0 auto; gap: 4px; }
   .pi-kanban-bar > .pi-kanban-live { order: 5; flex: 0 0 auto; }
   /* the desktop spacer only exists to push the right-hand buttons apart */
@@ -2119,6 +1920,7 @@ button.pi-kanban-label:hover { color: var(--text); }
      stretching across the column */
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-filter-chip,
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-btn,
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > [data-kit="btn"],
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-resultcount { align-self: flex-start; }
 
   /* 2. column tab strip: jump to a column, follow a swipe */
@@ -2246,6 +2048,8 @@ button.pi-kanban-label:hover { color: var(--text); }
 
   /* 7. everything tappable loses the 300ms delay and the tap highlight */
   .pi-kanban-btn,
+  .pi-kanban [data-kit="btn"],
+  .pi-kanban [data-kit="icon-btn"],
   .pi-kanban-input,
   .pi-kanban-select,
   .pi-kanban-project,
@@ -2275,7 +2079,8 @@ button.pi-kanban-label:hover { color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   .pi-kanban-skel { animation: none; }
   .pi-kanban-card.dragging { transform: none; }
-  .pi-kanban-action,
+  .pi-kanban [data-kit="btn"],
+  .pi-kanban [data-kit="icon-btn"],
   .pi-kanban-btn,
   .pi-kanban-card,
   .pi-kanban-col,
@@ -2289,9 +2094,8 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-rail-edit,
   .pi-kanban-editable,
   .pi-kanban-editable-hint,
-  .pi-kanban-listmenu-btn,
-  .pi-kanban-menuitem,
-  .pi-kanban-state-chip { transition: none; }
+  .pi-kanban-state-chip,
+  .pi-kanban [data-kit="icon-btn"] { transition: none; }
   .pi-kanban-sheet { animation: none; }
   .pi-kanban-cols-tab,
   .pi-kanban-sheet-row,
@@ -2304,22 +2108,36 @@ button.pi-kanban-label:hover { color: var(--text); }
 // Launcher button (`sidebar.actions`)
 // ---------------------------------------------------------------------------
 
+/**
+ * Tooltips for the plugin's own icon buttons.
+ *
+ * `IconButton` wraps the shadcn `Button` in a Radix `Tooltip`. The bundle ships
+ * its own copy of `radix-ui` (only `react*` stay external per the plugin build
+ * contract), so the shell's `TooltipProvider` is a *different* React context:
+ * a tooltip without a provider of its own throws. Each contribution therefore
+ * mounts the same provider with the shell's delay around its tree.
+ */
+function KanbanTooltipRoot({ children }: { children: ReactNode }) {
+	return <TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>{children}</TooltipProvider>;
+}
+
 function KanbanActionButton({ host }: SlotProps) {
 	const open = host.view?.id === KANBAN_PANEL_ID;
 	return (
-		<>
+		<KanbanTooltipRoot>
+			<style data-plugin-css="pi-panel.kanban">{kanbanTw}</style>
 			<style>{CSS}</style>
-			<button
-				type="button"
-				className={`pi-kanban-action${open ? " open" : ""}`}
+			<Btn
+				variant="outline"
+				className="pi-kanban-action rounded-full px-2 text-[11px] aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary"
 				title="Kanban board"
 				aria-pressed={open}
 				onClick={() => host.view?.toggle(KANBAN_PANEL_ID)}
 			>
-				<ColumnsIcon />
+				<Columns3 size={12} />
 				<span>Kanban</span>
-			</button>
-		</>
+			</Btn>
+		</KanbanTooltipRoot>
 	);
 }
 
@@ -2436,7 +2254,7 @@ function Card({
 				<div className="pi-kanban-metarow">
 					{due !== "none" && (
 						<span className={`item ${dueClass}`} title={`Due ${item.dueDate}`}>
-							<CalendarIcon />
+							<Calendar size={11} />
 							{item.dueDate}
 						</span>
 					)}
@@ -2447,13 +2265,13 @@ function Card({
 					)}
 					{item.children.length > 0 && (
 						<span className="item" title={`${item.children.length} child item(s)`}>
-							<ChildIcon />
+							<CornerDownRight size={11} />
 							{item.children.length}
 						</span>
 					)}
 					{item.comments > 0 && (
 						<span className="item" title={`${item.comments} comment(s)`}>
-							<CommentIcon />
+							<MessageSquare size={11} />
 							{item.comments}
 						</span>
 					)}
@@ -2592,7 +2410,7 @@ function NewItemForm({
 					aria-label="Cancel"
 					onClick={onCancel}
 				>
-					<CloseIcon />
+					<X size={13} />
 				</button>
 			</div>
 			<div className="pi-kanban-drawer-body">
@@ -2779,7 +2597,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 					aria-label="Cancel"
 					onClick={onClose}
 				>
-					<CloseIcon />
+					<X size={13} />
 				</button>
 			</div>
 			<div className="pi-kanban-drawer-body">
@@ -2858,7 +2676,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 				{confirm !== null && (
 					<div className="pi-kanban-notice" role="alert">
 						<span className="pi-kanban-notice-icon">
-							<WarnIcon />
+							<TriangleAlert size={12} />
 						</span>
 						<span className="pi-kanban-grow">{confirm.message}</span>
 						<button
@@ -2966,7 +2784,7 @@ function ConfirmDialog({
 				{warning !== null && warning !== undefined && (
 					<div className="pi-kanban-modal-warn" role="alert">
 						<span className="pi-kanban-notice-icon">
-							<WarnIcon />
+							<TriangleAlert size={12} />
 						</span>
 						<span className="pi-kanban-grow">{warning}</span>
 					</div>
@@ -3573,7 +3391,7 @@ function ItemDrawer({
 			>
 				<span>{text}</span>
 				<i className="pi-kanban-editable-hint" aria-hidden="true">
-					<PencilIcon size={10} />
+					<Pencil size={10} />
 				</i>
 			</button>
 		);
@@ -3600,7 +3418,7 @@ function ItemDrawer({
 					disabled={busy}
 					onClick={() => actions.reload()}
 				>
-					<ReloadIcon />
+					<RefreshCw size={11} />
 				</button>
 				<button
 					type="button"
@@ -3609,7 +3427,7 @@ function ItemDrawer({
 					aria-label="Close"
 					onClick={() => actions.close()}
 				>
-					<CloseIcon />
+					<X size={13} />
 				</button>
 			</div>
 
@@ -3780,7 +3598,7 @@ function ItemDrawer({
 										aria-label="Edit description"
 										onClick={() => beginEdit("description", item.description ?? "")}
 									>
-										<PencilIcon />
+										<Pencil size={11} />
 									</button>
 								</div>
 								{item.description.trim().length === 0 ? (
@@ -3789,7 +3607,7 @@ function ItemDrawer({
 										className="pi-kanban-desc-empty"
 										onClick={() => beginEdit("description", "")}
 									>
-										<PencilIcon />
+										<Pencil size={11} />
 										No description — add one
 									</button>
 								) : (
@@ -4136,7 +3954,7 @@ function ItemDrawer({
 										title="Edit assignees"
 										onClick={() => openPop("assignees")}
 									>
-										<PencilIcon size={10} />
+										<Pencil size={10} />
 									</button>
 								</div>
 								<div className="pi-kanban-chiplist">
@@ -4190,7 +4008,7 @@ function ItemDrawer({
 										title="Edit labels"
 										onClick={() => openPop("labels")}
 									>
-										<PencilIcon size={10} />
+										<Pencil size={10} />
 									</button>
 								</div>
 								<div className="pi-kanban-chiplist">
@@ -4370,7 +4188,7 @@ function ItemDrawer({
 										>
 											<span>—</span>
 											<i className="pi-kanban-editable-hint" aria-hidden="true">
-												<PencilIcon size={10} />
+												<Pencil size={10} />
 											</i>
 										</button>
 									)}
@@ -4603,8 +4421,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const [filtersOpen, setFiltersOpen] = useState(false);
 
 	const boardRef = useRef<HTMLDivElement | null>(null);
-	const listMenuRef = useRef<HTMLSpanElement | null>(null);
-	const listMenuBtnRef = useRef<HTMLButtonElement | null>(null);
 	const sheetRef = useRef<HTMLDivElement | null>(null);
 	const navRef = useRef<HTMLDivElement | null>(null);
 	const filtersRef = useRef<HTMLDivElement | null>(null);
@@ -5319,31 +5135,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [detail, cardDelete, confirmInDrawer]);
 
-	// the List Options menu: a click outside (or Escape) closes it and hands focus
-	// back to the `⋯` button that opened it
-	useEffect(() => {
-		if (!listMenuOpen) return;
-		const onDown = (event: globalThis.PointerEvent): void => {
-			const target = event.target;
-			if (!(target instanceof Element)) return;
-			if (listMenuRef.current !== null && listMenuRef.current.contains(target)) return;
-			setListMenuOpen(false);
-		};
-		const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-			if (event.key !== "Escape") return;
-			event.preventDefault();
-			event.stopPropagation();
-			setListMenuOpen(false);
-			listMenuBtnRef.current?.focus();
-		};
-		document.addEventListener("pointerdown", onDown, true);
-		window.addEventListener("keydown", onKeyDown, true);
-		return () => {
-			document.removeEventListener("pointerdown", onDown, true);
-			window.removeEventListener("keydown", onKeyDown, true);
-		};
-	}, [listMenuOpen]);
-
 	// --- render -----------------------------------------------------------
 
 	const meId = payload?.actor.id ?? "";
@@ -5547,7 +5338,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		if (kind === "no-projects") {
 			return (
 				<EmptyState
-					icon={<ColumnsIcon size={32} />}
+					icon={<Columns3 size={32} />}
 					title="Create your first project"
 					action={
 						<button
@@ -5573,7 +5364,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		if (kind === "unknown-project") {
 			return (
 				<EmptyState
-					icon={<WarnIcon size={28} />}
+					icon={<TriangleAlert size={28} />}
 					title={`Unknown project \u201c${view.project ?? ""}\u201d`}
 					action={
 						<button type="button" className="pi-kanban-btn" onClick={() => setSelected("")}>
@@ -5591,7 +5382,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			const closed = closedCountOf(view.board);
 			return (
 				<EmptyState
-					icon={<ColumnsIcon size={32} />}
+					icon={<Columns3 size={32} />}
 					title={`All ${closed} item${closed === 1 ? "" : "s"} ${closed === 1 ? "is" : "are"} closed`}
 					action={
 						<>
@@ -5623,7 +5414,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			if (labelFilter.length > 0) parts.push(`#${labelFilter}`);
 			return (
 				<EmptyState
-					icon={<SearchIcon size={28} />}
+					icon={<Search size={28} />}
 					title="No items match your filters"
 					action={
 						<button type="button" className="pi-kanban-btn" onClick={clearFilters}>
@@ -5637,7 +5428,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		}
 		return (
 			<EmptyState
-				icon={<ColumnsIcon size={32} />}
+				icon={<Columns3 size={32} />}
 				title="No items yet"
 				action={
 					<>
@@ -5802,7 +5593,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 										setSheet({ project: item.project, number: item.number });
 									}}
 								>
-									<MoreIcon />
+									<EllipsisVertical size={15} />
 								</button>
 							</div>,
 						);
@@ -5856,7 +5647,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 											aria-label={`Add item to ${column.name}`}
 											onClick={() => openNewItem(column)}
 										>
-											<PlusIcon />
+											<Plus size={13} />
 										</button>
 									)}
 								</span>
@@ -5876,11 +5667,13 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	};
 
 	return (
+		<KanbanTooltipRoot>
 		<div
 			className="pi-kanban"
 			data-kanban-layout={mobile ? "mobile" : "wide"}
 			data-kanban-filters={filtersOpen ? "open" : undefined}
 		>
+			<style data-plugin-css="pi-panel.kanban">{kanbanTw}</style>
 			<style>{CSS}</style>
 			{filtersOpen && <div className="pi-kanban-sheet-scrim" onClick={closeFilters} />}
 			<div className="pi-kanban-bar">
@@ -5901,26 +5694,21 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						<option value={selected}>{selected} (unknown)</option>
 					)}
 				</select>
-				<button
-					type="button"
-					className="pi-kanban-btn"
+				<Btn
+					variant="outline"
 					data-kb-wide-only
 					title="Create a new project"
 					onClick={() => setDetail({ kind: "project-new" })}
 				>
 					New project
-				</button>
+				</Btn>
 				{payload?.project != null && (
-					<button
-						type="button"
-						className="pi-kanban-btn icon"
+					<IconButton
+						label="Project settings"
+						icon={<Settings />}
 						data-kb-wide-only
-						title="Project settings"
-						aria-label="Project settings"
 						onClick={() => setDetail({ kind: "project", project: payload.project as string })}
-					>
-						⚙
-					</button>
+					/>
 				)}
 				<span className="pi-kanban-grow" />
 				<span
@@ -5932,93 +5720,65 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					<i className="dot" aria-hidden="true" />
 					<span>{liveLabel}</span>
 				</span>
-				<button
-					type="button"
-					className="pi-kanban-btn primary"
+				<Btn
+					variant="default"
+					className="pi-kanban-new-item"
 					title="Create a new item"
 					onClick={() => openNewItem(null)}
 				>
-					+ New
-				</button>
-				{/* List Options (GitLab's board config): a menu of `menuitemcheckbox`
-				    rows that write the project's board config; a phone reaches the same
-				    two switches from the filters sheet instead */}
-				<span className="pi-kanban-listmenu" ref={listMenuRef} data-kb-wide-only>
-					<button
-						type="button"
-						className="pi-kanban-listmenu-btn"
-						ref={listMenuBtnRef}
-						title="List options"
+					<Plus size={13} />
+					New
+				</Btn>
+				{/* List Options (GitLab's board config): a Radix DropdownMenu of
+				    `menuitemcheckbox` rows that write the project's board config; a phone
+				    reaches the same two switches from the filters sheet instead */}
+				<DropdownMenu open={listMenuOpen} onOpenChange={setListMenuOpen} modal={false}>
+					<DropdownMenuTrigger asChild>
+						<IconButton
+							label="List options"
+							className="pi-kanban-listmenu-btn"
+							icon={<SlidersHorizontal />}
+							data-kb-wide-only
+						/>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent
 						aria-label="List options"
-						aria-haspopup="menu"
-						aria-expanded={listMenuOpen}
-						aria-controls={listMenuOpen ? "pi-kanban-listmenu" : undefined}
-						onClick={() => setListMenuOpen((open) => !open)}
+						align="end"
+						className="pi-kanban-listmenu-content w-auto min-w-[196px]"
 					>
-						<OptionsIcon />
-					</button>
-					{listMenuOpen && (
-						<div
-							className="pi-kanban-menu"
-							id="pi-kanban-listmenu"
-							role="menu"
-							aria-label="List options"
+						<DropdownMenuLabel className="text-[10px] font-bold tracking-[0.06em] text-faint uppercase">
+							List options
+						</DropdownMenuLabel>
+						<DropdownMenuCheckboxItem
+							checked={listOptions.showOpenList}
+							disabled={globalView}
+							data-kanban-listoption="show-open-list"
+							onCheckedChange={() => setOpenList(!listOptions.showOpenList)}
 						>
-							<span className="pi-kanban-menu-title">List options</span>
-							<button
-								type="button"
-								className="pi-kanban-menuitem"
-								role="menuitemcheckbox"
-								aria-checked={listOptions.showOpenList}
-								aria-disabled={globalView ? "true" : undefined}
-								data-kanban-listoption="show-open-list"
-								onClick={() => {
-									if (globalView) return;
-									setListMenuOpen(false);
-									setOpenList(!listOptions.showOpenList);
-								}}
-							>
-								<span className="pi-kanban-menu-check" aria-hidden="true">
-									{listOptions.showOpenList ? "✓" : ""}
-								</span>
-								Show Open list
-							</button>
-							<button
-								type="button"
-								className="pi-kanban-menuitem"
-								role="menuitemcheckbox"
-								aria-checked={listOptions.showClosedList}
-								aria-disabled={globalView ? "true" : undefined}
-								data-kanban-listoption="show-closed-list"
-								onClick={() => {
-									if (globalView) return;
-									setListMenuOpen(false);
-									setClosedList(!listOptions.showClosedList);
-								}}
-							>
-								<span className="pi-kanban-menu-check" aria-hidden="true">
-									{listOptions.showClosedList ? "✓" : ""}
-								</span>
-								Show Closed list
-							</button>
-							{globalView && (
-								<span className="pi-kanban-menu-hint">
-									List options belong to a project — select a project to change them.
-								</span>
-							)}
-						</div>
-					)}
-				</span>
-				<button
-					type="button"
-					className="pi-kanban-btn icon"
+							Show Open list
+						</DropdownMenuCheckboxItem>
+						<DropdownMenuCheckboxItem
+							checked={listOptions.showClosedList}
+							disabled={globalView}
+							data-kanban-listoption="show-closed-list"
+							onCheckedChange={() => setClosedList(!listOptions.showClosedList)}
+						>
+							Show Closed list
+						</DropdownMenuCheckboxItem>
+						{globalView && (
+							<p className="px-2 pt-1 pb-1.5 text-[10.5px] leading-[1.5] text-faint">
+								List options belong to a project — select a project to change them.
+							</p>
+						)}
+					</DropdownMenuContent>
+				</DropdownMenu>
+				<IconButton
+					label="Refresh"
+					className="pi-kanban-refresh"
+					icon={<RefreshCw />}
 					data-kb-wide-only
-					title="Refresh"
-					aria-label="Refresh"
 					onClick={() => void fetchBoard(genRef.current)}
-				>
-					⟳
-				</button>
+				/>
 				{/* a wide board wraps here: search + the filters group form row 2.
 				    A phone drops the break and orders the same children into one row. */}
 				<span className="pi-kanban-bar-break" aria-hidden="true" />
@@ -6030,22 +5790,23 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					value={search}
 					onChange={(event: ChangeEvent<HTMLInputElement>) => setSearch(event.target.value)}
 				/>
-				<button
-					type="button"
-					className="pi-kanban-btn icon pi-kanban-filterbtn"
+				<IconButton
+					label="Filters and board tools"
+					className="pi-kanban-filterbtn"
 					ref={filterBtnRef}
 					aria-haspopup="dialog"
 					aria-expanded={filtersOpen}
 					aria-controls="pi-kanban-filters"
-					title="Filters and board tools"
-					aria-label="Filters and board tools"
+					icon={
+						<>
+							<Funnel />
+							{activeFilters > 0 && (
+								<span className="pi-kanban-filterbtn-badge">{activeFilters}</span>
+							)}
+						</>
+					}
 					onClick={() => setFiltersOpen((open) => !open)}
-				>
-					<FilterIcon />
-					{activeFilters > 0 && (
-						<span className="pi-kanban-filterbtn-badge">{activeFilters}</span>
-					)}
-				</button>
+				/>
 				<div
 					className="pi-kanban-filters"
 					id="pi-kanban-filters"
@@ -6064,15 +5825,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 									Filters
 								</span>
 								<span className="pi-kanban-sheet-sub">{liveLabel}</span>
-								<button
-									type="button"
-									className="pi-kanban-btn icon"
-									title="Close (Esc)"
-									aria-label="Close"
+								<IconButton
+									label="Close"
+									tooltip="Close (Esc)"
+									icon={<X />}
 									onClick={closeFilters}
-								>
-									✕
-								</button>
+								/>
 							</div>
 						</>
 					)}
@@ -6129,7 +5887,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						onClick={() => setAssigneeFilter("")}
 					>
 						@{shortActor(assigneeFilter)}
-						<span className="x">✕</span>
+						<span className="x">
+							<X size={10} />
+						</span>
 					</button>
 				)}
 				{labelFilter.length > 0 && (
@@ -6140,13 +5900,15 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						onClick={() => setLabelFilter("")}
 					>
 						#{labelFilter}
-						<span className="x">✕</span>
+						<span className="x">
+							<X size={10} />
+						</span>
 					</button>
 				)}
 				{activeFilters > 0 && (
-					<button type="button" className="pi-kanban-btn" title="Clear every filter" onClick={clearFilters}>
+					<Btn variant="ghost" title="Clear every filter" onClick={clearFilters}>
 						Clear
-					</button>
+					</Btn>
 				)}
 				<span className="pi-kanban-grow" />
 				{payload !== null && (
@@ -6229,14 +5991,14 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						</button>
 						<div className="pi-kanban-sheet-foot">
 							{activeFilters > 0 && (
-								<button type="button" className="pi-kanban-btn" onClick={clearFilters}>
+								<Btn variant="ghost" onClick={clearFilters}>
 									Clear filters
-								</button>
+								</Btn>
 							)}
 							<span className="pi-kanban-grow" />
-							<button type="button" className="pi-kanban-btn primary" onClick={closeFilters}>
+							<Btn variant="default" onClick={closeFilters}>
 								Done
-							</button>
+							</Btn>
 						</div>
 					</>
 				)}
@@ -6246,39 +6008,32 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			{notice !== null && (
 				<div className="pi-kanban-notice" role="status">
 					<span className="pi-kanban-notice-icon">
-						<WarnIcon />
+						<TriangleAlert size={12} />
 					</span>
 					<span className="pi-kanban-grow">{notice}</span>
-					<button
-						type="button"
-						className="pi-kanban-btn icon"
-						title="Dismiss"
-						aria-label="Dismiss"
+					<IconButton
+						label="Dismiss"
+						className="pi-kanban-notice-dismiss"
+						icon={<X />}
 						onClick={() => setNotice(null)}
-					>
-						✕
-					</button>
+					/>
 				</div>
 			)}
 			{error !== null && (
 				<div className="pi-kanban-notice" role="alert">
 					<span className="pi-kanban-notice-icon">
-						<WarnIcon />
+						<TriangleAlert size={12} />
 					</span>
 					<span className="pi-kanban-grow">{error}</span>
-					<button
-						type="button"
-						className="pi-kanban-btn"
-						onClick={() => void fetchBoard(genRef.current)}
-					>
+					<Btn variant="outline" className="pi-kanban-notice-retry" onClick={() => void fetchBoard(genRef.current)}>
 						Retry
-					</button>
+					</Btn>
 				</div>
 			)}
 			{payload !== null && payload.board.broken.length > 0 && (
 				<div className="pi-kanban-notice info" role="status">
 					<span className="pi-kanban-notice-icon">
-						<WarnIcon />
+						<TriangleAlert size={12} />
 					</span>
 					<span className="pi-kanban-grow">
 						{payload.board.broken.length} item file(s) could not be parsed and were skipped
@@ -6288,7 +6043,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 
 			{payload === null ? (
 				error !== null ? (
-					<EmptyState icon={<WarnIcon size={28} />} title="Board unavailable.">
+					<EmptyState icon={<TriangleAlert size={28} />} title="Board unavailable.">
 						<p>Use Retry above to read it again.</p>
 					</EmptyState>
 				) : (
@@ -6441,7 +6196,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								aria-label="Close"
 								onClick={() => setDetail(null)}
 							>
-								<CloseIcon />
+								<X size={13} />
 							</button>
 						</div>
 						<div className="pi-kanban-drawer-body pi-kanban-detail-body">
@@ -6648,6 +6403,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				</div>
 			)}
 		</div>
+		</KanbanTooltipRoot>
 	);
 }
 

@@ -14,7 +14,7 @@
  *     block at the bottom points the shadcn semantic names (`--color-primary`,
  *     `--color-border`, …) at the *host* palette (`--bg`, `--text`, `--accent`,
  *     …, declared by `pi-web/web/src/styles.css` for both themes) and is a copy
- *     of the host's own bridge (`web.css.test.ts` keeps them identical). `inline`
+ *     of the host's own bridge (`web-css.test.ts` keeps them identical). `inline`
  *     makes Tailwind substitute the value into each utility, so a class reads
  *     `background-color: var(--bg-elev)` — the same token the hand-written CSS
  *     used, with no fallback and no raw colour.
@@ -42,8 +42,15 @@
    `*.tsx` in this directory is the plugin's browser facet (`web.tsx` today, and
    any file a page split adds later); the `.ts` modules and tests stay out. */
 @source "./*.tsx";
-@source "../../../pi-web/web/src/components/ui";
-@source "../../../pi-web/web/src/components/kit";
+/* Only the host components this plugin actually renders are scanned: the
+   vendored `ui/*` + `kit/*` files it imports (a class that is not listed here
+   has no CSS in the bundle, so adding a shadcn component means adding its file
+   — `web-css.test.ts` checks the list against the plugin's imports). */
+@source "../../../pi-web/web/src/components/ui/button.tsx";
+@source "../../../pi-web/web/src/components/ui/tooltip.tsx";
+@source "../../../pi-web/web/src/components/ui/dropdown-menu.tsx";
+@source "../../../pi-web/web/src/components/kit/Btn.tsx";
+@source "../../../pi-web/web/src/components/kit/IconButton.tsx";
 
 /* ------------------------------------------------------------------ */
 /* Tailwind v4 ↔ pi-web token bridge                                   */
@@ -51,7 +58,7 @@
 /* A copy of the host's `@theme inline` block (`pi-web/web/src/styles.css`):
  * every value is one pi-web palette token (`var(--bg)`, `--text`, `--accent`,
  * …) or a step of the host `--radius` scale, so both themes stay driven by the
- * host palette and the plugin ships no colour of its own. `web.css.test.ts`
+ * host palette and the plugin ships no colour of its own. `web-css.test.ts`
  * parses both files and fails when they drift apart.
  *
  * Note: `--color-accent` is the neutral hover fill, NOT pi-web's brand green

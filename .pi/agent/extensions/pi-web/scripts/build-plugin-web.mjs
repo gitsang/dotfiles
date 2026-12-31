@@ -26,7 +26,7 @@
  *
  * Usage: node scripts/build-plugin-web.mjs <plugin-dir> [more-plugin-dirs...]
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -195,6 +195,21 @@ async function main() {
 	for (const dir of dirs) await buildPluginDir(rolldown, dir);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/**
+ * Run the CLI only when this file is the entry point. Both sides are compared
+ * after `realpathSync`: Node resolves `import.meta.url` through symlinks while
+ * `process.argv[1]` keeps the symlinked spelling, so a symlinked invocation
+ * used to exit 0 without building anything.
+ */
+function isEntryPoint() {
+	if (process.argv[1] === undefined) return false;
+	try {
+		return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+	} catch {
+		return resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+	}
+}
+
+if (isEntryPoint()) {
 	await main();
 }

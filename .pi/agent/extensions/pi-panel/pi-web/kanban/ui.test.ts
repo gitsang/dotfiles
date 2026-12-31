@@ -1848,7 +1848,7 @@ test("the detail drawer is an article + property rail, not a form (v2 contract)"
 	assert.equal((drawer.match(/<input/g) ?? []).length, 9, "only the inline editors (title, filter, weight, start, due, parent, child, link)");
 });
 
-test("List Options: a menuitemcheckbox menu that writes the project's board config", () => {
+test("List Options: a Radix DropdownMenu of menuitemcheckbox rows that writes the project's board config", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
 	const css = extractCss();
@@ -1859,17 +1859,24 @@ test("List Options: a menuitemcheckbox menu that writes the project's board conf
 	assert.equal(tsx.includes("Hide closed items"), false, "and so is its pressed/hover copy");
 	assert.equal(tsx.includes("aria-pressed={showClosed}"), false, "no pressed-state closed toggle");
 	assert.deepEqual(DEFAULT_LIST_OPTIONS, { showOpenList: true, showClosedList: false });
-	// the menu: a `⋯` button + a role=menu panel of menuitemcheckbox rows
-	assert.ok(tsx.includes('aria-haspopup="menu"'), "the launcher opens a menu");
-	assert.ok(tsx.includes("aria-expanded={listMenuOpen}"), "and reports its state");
-	assert.ok(tsx.includes('role="menu"'), "the panel is a menu");
+	// the menu is shadcn/Radix: `role=menu` + `role=menuitemcheckbox` + aria-checked,
+	// aria-expanded on the trigger, Escape / outside click closing and focus return
+	// all come from the primitive (no hand-written menu, no hand-written ARIA)
+	for (const marker of [
+		"<DropdownMenu ",
+		"<DropdownMenuTrigger asChild>",
+		"<DropdownMenuContent",
+		"<DropdownMenuCheckboxItem",
+	]) {
+		assert.ok(tsx.includes(marker), `the List Options menu lost ${marker}`);
+	}
 	assert.equal(
-		tsx.split('role="menuitemcheckbox"').length - 1,
+		tsx.split("<DropdownMenuCheckboxItem").length - 1,
 		2,
 		"Show Open list and Show Closed list are the two menuitemcheckboxes",
 	);
-	assert.ok(tsx.includes("aria-checked={listOptions.showOpenList}"), "Open is driven by board.listOptions");
-	assert.ok(tsx.includes("aria-checked={listOptions.showClosedList}"), "Closed is driven by board.listOptions");
+	assert.ok(tsx.includes("checked={listOptions.showOpenList}"), "Open is driven by board.listOptions");
+	assert.ok(tsx.includes("checked={listOptions.showClosedList}"), "Closed is driven by board.listOptions");
 	assert.ok(tsx.includes("const listOptions: BoardListOptions = listOptionsOf(payload);"));
 	assert.ok(tsx.includes("Show Open list") && tsx.includes("Show Closed list"));
 	// a click persists the project's board config through project_update
@@ -1882,31 +1889,34 @@ test("List Options: a menuitemcheckbox menu that writes the project's board conf
 		"Show Open list writes patch.board.showOpenList",
 	);
 	// the global overview has no board of its own: the menu is disabled with a hint
-	assert.ok(tsx.includes('aria-disabled={globalView ? "true" : undefined}'), "the global menu is disabled");
+	assert.ok(tsx.includes("disabled={globalView}"), "the global menu is disabled");
 	assert.ok(tsx.includes("select a project to change them"), "and says why");
 	assert.ok(tsx.includes("const closedShown = listOptions.showClosedList || (globalView && showClosedLocal);"));
 	// …and falls back to a local includeArchived toggle for the board query + stream
 	assert.ok(tsx.includes("if (showClosedLocal && selected.length === 0) filter.includeArchived = true;"));
 	assert.ok(tsx.includes('if (showClosedLocal && selected.length === 0) query.includeArchived = "1";'));
 	assert.ok(bundle.includes("includeArchived"));
-	// Escape / outside click close the menu and focus returns to the launcher
-	assert.ok(tsx.includes("listMenuRef.current.contains(target)"));
-	assert.ok(tsx.includes("listMenuBtnRef.current?.focus()"));
+	// the hand-written menu (outside-click listener, Escape handler, focus return) is
+	// gone: Radix DropdownMenu owns dismissal, focus and the aria wiring
+	for (const legacy of ["listMenuRef", "listMenuBtnRef", "pi-kanban-menuitem", "pi-kanban-menu-check"]) {
+		assert.equal(tsx.includes(legacy), false, `the hand-written menu is still in web.tsx (${legacy})`);
+	}
+	// the data hooks the component and the browser checks address stay (the bundle
+	// spells JSX props as `"data-kanban-listoption": "show-open-list"`)
+	for (const hook of [
+		'data-kanban-listoption="show-open-list"',
+		'data-kanban-listoption="show-closed-list"',
+		"pi-kanban-listmenu-btn",
+	]) {
+		assert.ok(tsx.includes(hook), `web.tsx lost ${hook}`);
+		assert.ok(bundle.includes(hook.replace("=", '": ')), `web.js is stale (missing ${hook})`);
+	}
 	// the mobile filters sheet carries the same two switches
 	assert.ok(tsx.includes('data-kanban-sheet-row="show-open-list"'));
 	assert.ok(tsx.includes('data-kanban-sheet-row="show-closed-list"'));
 	assert.equal(tsx.includes('data-kanban-sheet-row="show-closed"'), false, "the old sheet row is gone");
+	// the state chips and the scoped label chips keep their own rules
 	for (const selector of [
-		".pi-kanban-listmenu",
-		".pi-kanban-listmenu-btn",
-		".pi-kanban-listmenu-btn[aria-expanded=\"true\"]",
-		".pi-kanban-menu",
-		".pi-kanban-menu-title",
-		".pi-kanban-menuitem",
-		".pi-kanban-menuitem[aria-checked=\"true\"]",
-		".pi-kanban-menuitem[aria-disabled=\"true\"]",
-		".pi-kanban-menu-check",
-		".pi-kanban-menu-hint",
 		".pi-kanban-scoped",
 		".pi-kanban-scoped-scope",
 		".pi-kanban-scoped-sep",
@@ -1917,12 +1927,22 @@ test("List Options: a menuitemcheckbox menu that writes the project's board conf
 	]) {
 		assert.ok(css.includes(selector), `CSS lost ${selector}`);
 	}
+	// the menu's own rules are gone from the hand-written CSS: Tailwind + the
+	// vendored ui/dropdown-menu provide them now
+	for (const selector of [
+		".pi-kanban-listmenu {",
+		".pi-kanban-menu {",
+		".pi-kanban-menu-title",
+		".pi-kanban-menu-hint",
+	]) {
+		assert.equal(css.includes(selector), false, `the hand-written CSS still styles the menu (${selector})`);
+	}
 	// the two switches are 44px touch targets on a phone, and the sheet rows too
 	const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
 	assert.match(narrow, /\.pi-kanban-state-chip \{ height: 44px; padding: 0 12px; font-size: 13px; \}/);
-	// reduced motion covers the new transitions
+	// reduced motion covers the migrated kit controls too
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	for (const selector of [".pi-kanban-listmenu-btn", ".pi-kanban-menuitem", ".pi-kanban-state-chip"]) {
+	for (const selector of [".pi-kanban-state-chip", "[data-kit=\"icon-btn\"]"]) {
 		assert.ok(reduced.includes(selector), `reduced motion ignores ${selector}`);
 	}
 });
@@ -1986,7 +2006,7 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 		"aria-modal", "pi-kanban-action", "pi-kanban-ghost", "pi-kanban-drop",
 		"data-kanban-column", "data-kanban-card", "data-kanban-detail", "data-kanban-new",
 		"data-kanban-project", "data-kanban-detail-loading",
-		"All projects", "New project", "Anyone", "Any label", "+ New", "Retry",
+		"All projects", "New project", "Anyone", "Any label", "Retry",
 		"Claim", "Release", "Close this item", "Reopen this item",
 		"Assignees", "Labels", "Fields", "Description", "Children", "Links", "Comments", "History",
 		"pi-kanban-label-pool", "expectedRev", "project_delete", "project_create", "project_update",
@@ -2004,9 +2024,8 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 		"pi-kanban-confirm", "pi-kanban-confirm-title", "pi-kanban-confirm-text",
 		"includeArchived", "closed (archived)", "Delete anyway",
 		// the GitLab board lists: List Options menu, scoped label chips, State chips
-		"data-kanban-list", "data-kanban-listoption", "pi-kanban-listmenu", "pi-kanban-listmenu-btn",
-		"pi-kanban-menu", "pi-kanban-menuitem", "pi-kanban-menu-check", "pi-kanban-menu-hint",
-		"List options", "Show Open list", "Show Closed list", "menuitemcheckbox",
+		"data-kanban-list", "data-kanban-listoption", "pi-kanban-listmenu-btn", "pi-kanban-listmenu-content",
+		"List options", "Show Open list", "Show Closed list",
 		"pi-kanban-scoped", "pi-kanban-scoped-scope", "pi-kanban-scoped-sep", "pi-kanban-scoped-name",
 		"pi-kanban-state-chips", "pi-kanban-state-chip", "stateLabel", "labelScope", "labelName",
 		"show-open-list", "show-closed-list", "Move to ${chip.label}",
@@ -2030,6 +2049,27 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 	assert.equal(tsx.includes("pi-kanban-card-meta"), false);
 	assert.equal(tsx.includes("flex: 0 0 208px"), false);
 	assert.equal(bundle.includes("pi-kanban-card-meta"), false);
+	// K2 (shadcn rewrite): the launcher, the toolbar actions, the notices and the
+	// List Options menu are the host kit / shadcn `ui/*` components, and the plugin
+	// injects its compiled Tailwind sheet next to the remaining hand-written CSS
+	for (const marker of [
+		"data-plugin-css",
+		"pi-kanban-new-item",
+		"pi-kanban-refresh",
+		"pi-kanban-notice-dismiss",
+		"pi-kanban-notice-retry",
+		"pi-kanban-listmenu-content",
+	]) {
+		assert.ok(tsx.includes(marker), `web.tsx lost the K2 marker ${marker}`);
+		assert.ok(bundle.includes(marker), `web.js is stale (missing the K2 marker ${marker})`);
+	}
+	assert.ok(bundle.includes("@layer utilities"), "the compiled Tailwind sheet is not embedded in the bundle");
+	assert.ok(bundle.includes("data-radix") || bundle.includes("Primitive"), "the bundled Radix primitives are missing");
+	// the hand-written CSS of the migrated controls is gone (Tailwind + kit own it now)
+	const css = extractCss();
+	for (const selector of [".pi-kanban-action {", ".pi-kanban-listmenu-btn {", ".pi-kanban-menu {"]) {
+		assert.equal(css.includes(selector), false, `the hand-written CSS still styles a migrated control (${selector})`);
+	}
 });
 
 // ---------------------------------------------------------------------------

@@ -205,24 +205,95 @@ both — the dock registration is gone), so the board gets the whole window.
 
 The view is only mounted while it is open, so a closed board costs nothing.
 
+### shadcn/ui + Tailwind CSS + lucide (Phase K2)
+
+The board is being migrated onto the **host's** shadcn/ui + kit components, Tailwind
+utilities and lucide icons — compiled *into this plugin's own* `web.js` (the
+plugin build helper resolves `@/components/*` and the host `node_modules`, and
+inlines `web.css` as a compiled Tailwind string; see
+`pi-web/PIWEB_PLUGIN_SPEC.md` → **Web facet**). `react*` stays the only external.
+
+What K2 has already moved onto the kit:
+
+| control | before | now |
+|---|---|---|
+| sidebar launcher `.pi-kanban-action` | hand-written button + CSS pill | kit `Btn` (`variant="outline"`, `rounded-full`, `aria-pressed:` utilities) + lucide `Columns3`; `.pi-kanban-action` is a marker class only |
+| toolbar `New project` / `+ New` / `Clear` / `Clear filters` / `Done` / `Retry` | `.pi-kanban-btn` (+ `.primary`) | kit `Btn` (`outline` / `default` / `ghost`) |
+| toolbar project settings / refresh / filters / sheet close / notice dismiss | `.pi-kanban-btn.icon` with the text glyphs `⚙` `⟳` `✕` | kit `IconButton` (shadcn `Button` + Radix `Tooltip`, hover-only) + lucide `Settings` / `RefreshCw` / `Funnel` / `X` |
+| filter chips' `✕` | text glyph | lucide `X` |
+| **List Options** menu | hand-written `role=menu` panel + outside-click/Escape effects + refs | shadcn `DropdownMenu` + `DropdownMenuTrigger` + `DropdownMenuContent` + two `DropdownMenuCheckboxItem`s (Radix supplies `role=menu` / `role=menuitemcheckbox` / `aria-checked` / `aria-expanded` / `aria-controls`, Escape + outside-click dismissal, focus return) |
+| every icon | hand-written `<svg>` `Glyph` components | `lucide-react` (`Columns3`, `MessageSquare`, `CornerDownRight`, `Calendar`, `TriangleAlert`, `Search`, `X`, `Plus`, `RefreshCw`, `Pencil`, `Funnel`, `EllipsisVertical`, `SlidersHorizontal`, `Settings`) |
+
+Still hand-written (the remaining K2 work, tracked here so the state is honest):
+**cards, columns, the mobile tab strip and sheets, the detail drawer (article +
+232 px rail, scoped label/assignee popovers, markdown, comments), the new-item /
+project / delete dialogs, the mobile move sheet and filters sheet, the native
+`<select>`s and the `.pi-kanban-btn` family those surfaces still use.** The
+new-item, project and confirm dialogs live inside `.pi-kanban` on purpose: the
+`--kb-*` layout/colour tokens are declared on `.pi-kanban`, so a dialog portaled
+to `document.body` would lose them.
+
+How the styling is wired:
+
+- `web.css` — the plugin's Tailwind v4 sheet (`@import "tailwindcss" source(none)`
+  + `tw-animate-css` + `shadcn/tailwind.css`), `dark:` keyed on
+  `[data-theme="dark"]`, an `@theme inline` **mirror** of the host bridge
+  (`pi-web/web/src/styles.css`, kept identical by `web-css.test.ts`; the plugin
+  ships no palette), and an explicit `@source` list: `./*.tsx` (this plugin's
+  markup) plus **exactly** the host components the plugin imports
+  (`ui/{button,tooltip,dropdown-menu}.tsx`, `kit/{Btn,IconButton}.tsx`). Adding a
+  shadcn component means adding its file here — `web-shadcn.test.ts` fails
+  otherwise.
+- `web.tsx` imports it (`import kanbanTw from "./web.css"`) and renders
+  `<style data-plugin-css="pi-panel.kanban">{kanbanTw}</style>` next to the
+  remaining hand-written `const CSS` (both contributions do this).
+- **Provider rule**: the bundle carries its own `radix-ui`, so the shell's
+  `TooltipProvider` is a *different* React context — each contribution wraps its
+  tree in `<TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>` from
+  `@/components/ui/tooltip`. Without it `IconButton` throws
+  `Tooltip must be used within TooltipProvider`.
+- **Cascade rule**: the compiled utilities live in `@layer utilities`, while the
+  remaining hand-written `const CSS` is *unlayered* and therefore wins. A
+  migrated control must not keep a legacy class whose rules would override the
+  utilities (that is why the list-menu / launcher rules were deleted together
+  with their markup). The mobile toolbar rules that used to target
+  `.pi-kanban-btn.primary` now target the kit button (`[data-kit="btn"]` /
+  `.pi-kanban-new-item`).
+- **Raw-colour contract**: `web.css` and the hand-written `const CSS` stay
+  literal-free (host tokens only, `var(--x)` without a fallback; the existing
+  `--kb-*` block keeps its shadows/scrim). The *compiled* sheet does contain
+  Tailwind's own default theme entries (`--color-black` for the vendored
+  `bg-black/80` overlays) — that is the framework palette, not the plugin's;
+  `web-shadcn.test.ts` asserts every bridged shadcn colour still resolves to a
+  host `var(--*)`.
+- **Touch targets** for the migrated controls come from the host kit:
+  `[data-kit="btn"]` is 30 px on a pointer device and 40 px on a coarse pointer
+  (`[data-kit="icon-btn"]` 30/40 px likewise), and the mobile block adds
+  `touch-action: manipulation` to the kit buttons.
+
 Layout:
 
 - **toolbar** — one `.pi-kanban-bar` holding the wide board's two rows (a
   `.pi-kanban-bar-break` span forces the wrap at 821 px and above; a phone drops
   it and re-orders the same children into one row):
   - *row 1* — project select (`All projects` — the default view — plus every
-    registered project), `New project`, `⚙` project settings (only while a
-    project is selected), a live connection dot (`live` / `reconnecting` /
-    `offline`, derived from the last pushed frame — no extra timer), `+ New`, the
-    **List Options** menu (`⋯` sliders button → `role="menu"` panel of two
-    `menuitemcheckbox` rows: `Show Open list` / `Show Closed list`, checked from
-    `board.listOptions`; a click writes `project_update { patch: { board } }` so
-    the choice is persisted in the project's board config and pushed back over
-    the stream; in the global overview both rows are `aria-disabled` with a
-    `select a project` hint, because list options belong to a project; Escape /
-    an outside click closes the menu and returns focus to the button) and `⟳`
-    (`New project`, `⚙`, the List Options menu and `⟳` carry
-    `data-kb-wide-only`: on a phone they live in the filters sheet);
+    registered project), `New project` (kit `Btn`, `outline`), the project
+    settings `IconButton` (`Settings`, only while a project is selected), a live
+    connection dot (`live` / `reconnecting` / `offline`, derived from the last
+    pushed frame — no extra timer), `+ New` (kit `Btn`, `default`, lucide `Plus` +
+    `New`), the **List Options** menu (an `IconButton` — lucide
+    `SlidersHorizontal`, `.pi-kanban-listmenu-btn` — as the trigger of a Radix
+    `DropdownMenu` of two `DropdownMenuCheckboxItem`s: `Show Open list` /
+    `Show Closed list`, `checked` from `board.listOptions`, `data-kanban-listoption`
+    hooks; a click writes `project_update { patch: { board } }` so the choice is
+    persisted in the project's board config and pushed back over the stream; in
+    the global overview both rows are `disabled` with a `select a project` hint,
+    because list options belong to a project; `role="menu"`,
+    `role="menuitemcheckbox"`, `aria-checked`, `aria-expanded`, `aria-controls`,
+    Escape / outside click and the focus return all come from Radix) and a refresh
+    `IconButton` (`RefreshCw`). `New project`, the settings button, the List
+    Options trigger and refresh carry
+    `data-kb-wide-only`: on a phone they live in the filters sheet;
   - *row 2* (`.pi-kanban-filters`, the same DOM the mobile filters sheet shows)
     — search (title + description, 250 ms debounce, capped at 200 chars),
     assignee filter, label filter (the pool comes from the server payload; the
@@ -636,13 +707,33 @@ Interactions:
 ## Build
 
 ```bash
-node /home/sang/.pi/agent/extensions/pi-web/scripts/build-plugin-web.mjs \
-  /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban
+cd /home/sang/.pi/agent/extensions/pi-panel && \
+node /home/sang/.pi/agent/extensions/pi-web/scripts/build-plugin-web.mjs pi-web/kanban
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.js (640948 bytes)
 ```
 
+Run it **from `pi-panel`** (Rolldown labels every inlined module with a
+cwd-relative comment, so another cwd yields different bytes for identical
+sources). The committed bundle was built from that cwd: 640,948 bytes, md5
+`33a533378e423c77c49891a7ef675517` (rebuilding twice from the same cwd is
+byte-identical). Before K2 the bundle was 261,521 bytes (`98bcf2c1…`): the growth
+is the bundled `radix-ui` (dropdown-menu + tooltip), `class-variance-authority`,
+`cn`, `lucide-react` and the ≈ 31 KB compiled Tailwind sheet.
+
+What the helper bakes in (see `pi-web/PIWEB_PLUGIN_SPEC.md` → **Web facet**):
+
+- `@/components/*` → `pi-web/web/src` and the host's `node_modules` for bare
+  specifiers (`lucide-react`, `cn`), so the plugin uses the very same
+  `ui/*` / `kit/*` components the shell renders;
+- `web.css` compiled with the host's Tailwind v4 (`@tailwindcss/node` +
+  `@tailwindcss/oxide`, no new dependency) and inlined as a module string
+  (≈ 31 KB minified);
+- `react`, `react/jsx-runtime`, `react-dom` external, everything else bundled
+  (`radix-ui`, `class-variance-authority`, `cn`, `lucide-react`).
+
 `web.js` is the built ESM bundle the manifest points at and must stay in the
-repository alongside `web.tsx`. The bundle imports only `react` and
-`react/jsx-runtime`.
+repository alongside `web.tsx` and `web.css`. It contains no
+`dangerouslySetInnerHTML` (`web-shadcn.test.ts`).
 
 ## Tests
 
@@ -760,7 +851,34 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
 
 Note: `node --test *.test.ts` at the `pi-panel` root only collects that
 directory's files, so these suites run from this directory (or
-`node --test pi-web/kanban/*.test.ts` from `pi-panel`).
+`node --test pi-web/kanban/*.test.ts` from `pi-panel`: 135 tests).
+
+### K2 suites (`web-css.test.ts`, `web-shadcn.test.ts`)
+
+- `web-css.test.ts` (4 tests) — the build infrastructure: `web.css` is a Tailwind
+  v4 sheet with the `data-theme` dark variant and the explicit `@source` list
+  (every target must exist); its `@theme inline` block is a **byte-for-byte
+  mirror** of the host bridge (`pi-web/web/src/styles.css`) with every value a
+  single `var(--host-token)`, and the sheet declares no custom property and no
+  colour literal of its own; `compilePluginCss` compiles it with the host's
+  Tailwind (host tokens inlined, `[data-theme=dark]` utilities, no palette); and
+  the helper bundles a fixture plugin that imports `ui/` + `kit/` + `web.css`
+  into one ES module whose only externals are `react*`.
+- `web-shadcn.test.ts` (6 tests) — the K2 migration contract: the chrome imports
+  `@/components/kit/{Btn,IconButton}` + `@/components/ui/{dropdown-menu,tooltip}`
+  and `lucide-react`; no hand-written `<svg>`, no text glyph (`⚙`, `⟳`), no
+  innerHTML in source *or* bundle; the toolbar carries no legacy `pi-kanban-btn`;
+  every `IconButton` accessible name (`Project settings`, `Refresh`, `Filters and
+  board tools`, `List options`, `Dismiss`, tooltip `Close (Esc)`) is in the
+  source and the bundle; the plugin mounts its own Radix `TooltipProvider`
+  around both contributions; the compiled sheet is injected into
+  `<style data-plugin-css="pi-panel.kanban">` twice and `web.css`'s `@source`
+  list matches exactly the host components `web.tsx` imports; the compiled output
+  drives the utilities from host `var(--*)` (only Tailwind's own default theme
+  literals remain) and has no `.dark` root; the bundle's externals are `react*`
+  only; and the hand-written CSS rules of every migrated control (`.pi-kanban-action`,
+  `.pi-kanban-listmenu-btn`, `.pi-kanban-menu*`) are gone while the mobile
+  toolbar rules follow the kit button.
 
 Mobile verification (headless Chromium against the isolated 7794 daemon in
 `/tmp/kanban-ui-harness`): `node kanban-smoke.mjs` also runs a 390×844 portrait
@@ -780,6 +898,9 @@ full-screen drawer with its pinned bottom bar, the composer at 16 px, the
 - `rpc.ts` — the RPC handlers over `kanban/{store,query,projects,config}`
 - `watchset.ts` — watcher set for one stream subscriber (root, boards, boards/*)
 - `web.tsx` — browser facet source (launcher button + board main view + drawer)
+- `web.css` — the plugin's Tailwind v4 sheet (bridge mirror of the host
+  `@theme inline` + the `@source` list); compiled into `web.js` and injected by
+  `web.tsx` into `<style data-plugin-css="pi-panel.kanban">`
 - `ui.ts` — pure browser-safe model shared by `web.tsx` and the tests (order
   math, form diffs, the scoped-label/board-list mirrors of `kanban/model.ts`
   with the drop plans `planListMove` / `listDropPlan`, the tone buckets,

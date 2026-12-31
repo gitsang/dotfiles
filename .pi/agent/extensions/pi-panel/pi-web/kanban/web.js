@@ -1,5 +1,9301 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as React from "react";
+import { createContext, createElement, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import * as ReactDOM from "react-dom";
+// \0pi-web-plugin-css:/home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.css?plugin-css
+var web_default = "/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */\n@layer properties{@supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))){:root,:host{--shimmer-angle:20deg}*,:before,:after,::backdrop{--tw-translate-x:0;--tw-translate-y:0;--tw-translate-z:0;--tw-rotate-x:initial;--tw-rotate-y:initial;--tw-rotate-z:initial;--tw-skew-x:initial;--tw-skew-y:initial;--tw-border-style:solid;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-outline-style:solid;--tw-blur:initial;--tw-brightness:initial;--tw-contrast:initial;--tw-grayscale:initial;--tw-hue-rotate:initial;--tw-invert:initial;--tw-opacity:initial;--tw-saturate:initial;--tw-sepia:initial;--tw-drop-shadow:initial;--tw-drop-shadow-color:initial;--tw-drop-shadow-alpha:100%;--tw-drop-shadow-size:initial;--tw-duration:initial;--tw-ease:initial;--tw-animation-delay:0s;--tw-animation-direction:normal;--tw-animation-duration:initial;--tw-animation-fill-mode:none;--tw-animation-iteration-count:1;--tw-enter-blur:initial;--tw-enter-opacity:1;--tw-enter-rotate:0deg;--tw-enter-scale:1;--tw-enter-translate-x:0;--tw-enter-translate-y:0;--tw-exit-blur:initial;--tw-exit-opacity:1;--tw-exit-rotate:0deg;--tw-exit-scale:1;--tw-exit-translate-x:0;--tw-exit-translate-y:0;--scroll-fade-t:0px;--scroll-fade-b:0px;--scroll-fade-s:0px;--scroll-fade-e:0px;--scroll-fade-mask:initial;--shimmer-image:initial;--shimmer-text-fill:initial}}}@layer theme{:root,:host{--spacing:.25rem;--container-xs:20rem;--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--font-weight-medium:500;--font-weight-bold:700;--tracking-widest:.1em;--leading-relaxed:1.625;--radius-sm:calc(var(--radius) * .6);--ease-in-out:cubic-bezier(.4, 0, .2, 1);--default-transition-duration:.15s;--default-transition-timing-function:cubic-bezier(.4, 0, .2, 1);--default-font-family:var(--sans);--default-mono-font-family:var(--mono)}}@layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}::file-selector-button{box-sizing:border-box;border:0 solid;margin:0;padding:0}html,:host{-webkit-text-size-adjust:100%;tab-size:4;line-height:1.5;font-family:var(--default-font-family,-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\");font-feature-settings:var(--default-font-feature-settings,normal);font-variation-settings:var(--default-font-variation-settings,normal);-webkit-tap-highlight-color:transparent}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,samp,pre{font-family:var(--default-mono-font-family,ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace);font-feature-settings:var(--default-mono-font-feature-settings,normal);font-variation-settings:var(--default-mono-font-variation-settings,normal);font-size:1em}small{font-size:80%}sub,sup{vertical-align:baseline;font-size:75%;line-height:0;position:relative}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}:-moz-focusring:where(:not(iframe)){outline:auto}progress{vertical-align:baseline}summary{display:list-item}ol,ul,menu{list-style:none}img,svg,video,canvas,audio,iframe,embed,object{vertical-align:middle;display:block}img,video{max-width:100%;height:auto}button,input,select,optgroup,textarea{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}:where(select:is([multiple],[size])) optgroup{font-weight:bolder}:where(select:is([multiple],[size])) optgroup option{padding-inline-start:20px}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not ((-webkit-appearance:-apple-pay-button))) or (contain-intrinsic-size:1px){::placeholder{color:currentColor}@supports (color:color-mix(in lab, red, red)){::placeholder{color:color-mix(in oklab, currentcolor 50%, transparent)}}}textarea{resize:vertical}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit{padding-block:0}::-webkit-datetime-edit-year-field{padding-block:0}::-webkit-datetime-edit-month-field{padding-block:0}::-webkit-datetime-edit-day-field{padding-block:0}::-webkit-datetime-edit-hour-field{padding-block:0}::-webkit-datetime-edit-minute-field{padding-block:0}::-webkit-datetime-edit-second-field{padding-block:0}::-webkit-datetime-edit-millisecond-field{padding-block:0}::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]){appearance:button}::file-selector-button{appearance:button}::-webkit-inner-spin-button{height:auto}::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}}@layer components;@layer utilities{.pointer-events-none{pointer-events:none}.visible{visibility:visible}.absolute{position:absolute}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.right-2{right:calc(var(--spacing) * 2)}.z-50{z-index:50}.container{width:100%}@media (min-width:40rem){.container{max-width:40rem}}@media (min-width:48rem){.container{max-width:48rem}}@media (min-width:64rem){.container{max-width:64rem}}@media (min-width:80rem){.container{max-width:80rem}}@media (min-width:96rem){.container{max-width:96rem}}.-mx-1{margin-inline:calc(var(--spacing) * -1)}.my-1{margin-block:var(--spacing)}.ml-auto{margin-left:auto}.block{display:block}.flex{display:flex}.hidden{display:none}.inline{display:inline}.inline-flex{display:inline-flex}.size-2\\.5{width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.size-5{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}.size-6{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.size-7{width:calc(var(--spacing) * 7);height:calc(var(--spacing) * 7)}.size-8{width:calc(var(--spacing) * 8);height:calc(var(--spacing) * 8)}.h-5{height:calc(var(--spacing) * 5)}.h-6{height:calc(var(--spacing) * 6)}.h-7{height:calc(var(--spacing) * 7)}.h-8{height:calc(var(--spacing) * 8)}.h-px{height:1px}.max-h-\\(--radix-dropdown-menu-content-available-height\\){max-height:var(--radix-dropdown-menu-content-available-height)}.min-h-7{min-height:calc(var(--spacing) * 7)}.w-\\(--radix-dropdown-menu-trigger-width\\){width:var(--radix-dropdown-menu-trigger-width)}.w-auto{width:auto}.w-fit{width:fit-content}.max-w-xs{max-width:var(--container-xs)}.min-w-32{min-width:calc(var(--spacing) * 32)}.min-w-\\[196px\\]{min-width:196px}.shrink-0{flex-shrink:0}.origin-\\(--radix-dropdown-menu-content-transform-origin\\){transform-origin:var(--radix-dropdown-menu-content-transform-origin)}.origin-\\(--radix-tooltip-content-transform-origin\\){transform-origin:var(--radix-tooltip-content-transform-origin)}.translate-y-\\[calc\\(-50\\%_-_2px\\)\\]{--tw-translate-y:calc(-50% - 2px);translate:var(--tw-translate-x) var(--tw-translate-y)}.rotate-45{rotate:45deg}.transform{transform:var(--tw-rotate-x, ) var(--tw-rotate-y, ) var(--tw-rotate-z, ) var(--tw-skew-x, ) var(--tw-skew-y, )}.cursor-default{cursor:default}.resize{resize:both}.flex-wrap{flex-wrap:wrap}.items-center{align-items:center}.justify-center{justify-content:center}.gap-1{gap:var(--spacing)}.gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.gap-2{gap:calc(var(--spacing) * 2)}.overflow-hidden{overflow:hidden}.overflow-x-hidden{overflow-x:hidden}.overflow-y-auto{overflow-y:auto}.rounded-\\[2px\\]{border-radius:2px}.rounded-full{border-radius:2147483647px}.rounded-lg{border-radius:var(--radius)}.rounded-md{border-radius:calc(var(--radius) * .8)}.rounded-sm{border-radius:calc(var(--radius) * .6)}.border{border-style:var(--tw-border-style);border-width:1px}.border-border{border-color:var(--border)}.border-transparent{border-color:#0000}.bg-border\\/50{background-color:var(--border)}@supports (color:color-mix(in lab, red, red)){.bg-border\\/50{background-color:color-mix(in oklab, var(--border) 50%, transparent)}}.bg-destructive\\/10{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.bg-destructive\\/10{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.bg-foreground{background-color:var(--text)}.bg-popover{background-color:var(--bg-popover)}.bg-primary{background-color:var(--accent)}.bg-secondary{background-color:var(--bg-elev-2)}.bg-clip-padding{background-clip:padding-box}.fill-foreground{fill:var(--text)}.p-1{padding:var(--spacing)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-3{padding-inline:calc(var(--spacing) * 3)}.py-1{padding-block:var(--spacing)}.py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.pt-1{padding-top:var(--spacing)}.pr-8{padding-right:calc(var(--spacing) * 8)}.pb-1\\.5{padding-bottom:calc(var(--spacing) * 1.5)}.pl-2{padding-left:calc(var(--spacing) * 2)}.text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.text-xs\\/relaxed{font-size:var(--text-xs);line-height:var(--leading-relaxed)}.text-\\[0\\.625rem\\]{font-size:.625rem}.text-\\[10\\.5px\\]{font-size:10.5px}.text-\\[10px\\]{font-size:10px}.text-\\[11px\\]{font-size:11px}.leading-\\[1\\.5\\]{--tw-leading:1.5;line-height:1.5}.font-bold{--tw-font-weight:var(--font-weight-bold);font-weight:var(--font-weight-bold)}.font-medium{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.tracking-\\[0\\.06em\\]{--tw-tracking:.06em;letter-spacing:.06em}.tracking-widest{--tw-tracking:var(--tracking-widest);letter-spacing:var(--tracking-widest)}.whitespace-nowrap{white-space:nowrap}.text-background{color:var(--bg)}.text-destructive{color:var(--red)}.text-faint{color:var(--text-faint)}.text-muted-foreground{color:var(--text-dim)}.text-popover-foreground{color:var(--text)}.text-primary{color:var(--accent)}.text-primary-foreground{color:var(--accent-contrast)}.text-secondary-foreground{color:var(--text)}.lowercase{text-transform:lowercase}.uppercase{text-transform:uppercase}.underline-offset-4{text-underline-offset:4px}.shadow-md{--tw-shadow:0 4px 6px -1px var(--tw-shadow-color,#0000001a), 0 2px 4px -2px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring,.ring-1{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-foreground\\/10{--tw-ring-color:var(--text)}@supports (color:color-mix(in lab, red, red)){.ring-foreground\\/10{--tw-ring-color:color-mix(in oklab, var(--text) 10%, transparent)}}.outline-hidden{--tw-outline-style:none;outline-style:none}@media (forced-colors:active){.outline-hidden{outline-offset:2px;outline:2px solid #0000}}.outline{outline-style:var(--tw-outline-style);outline-width:1px}.blur{--tw-blur:blur(8px);filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.filter{filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.transition{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to,opacity,box-shadow,transform,translate,scale,rotate,filter,-webkit-backdrop-filter,backdrop-filter,display,content-visibility,overlay,pointer-events;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-all{transition-property:all;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.duration-100{--tw-duration:.1s;transition-duration:.1s}.ease-in-out{--tw-ease:var(--ease-in-out);transition-timing-function:var(--ease-in-out)}.outline-none{--tw-outline-style:none;outline-style:none}.select-none{-webkit-user-select:none;user-select:none}.running{animation-play-state:running}:is(:where(.group\\/dropdown-menu-item):focus .group-focus\\/dropdown-menu-item\\:text-accent-foreground){color:var(--text)}@media (hover:hover){.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:var(--secondary)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:color-mix(in oklch,var(--secondary),var(--foreground) 5%)}}.hover\\:bg-destructive\\/20:hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-destructive\\/20:hover{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.hover\\:bg-input\\/50:hover{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-input\\/50:hover{background-color:color-mix(in oklab, var(--border-strong) 50%, transparent)}}.hover\\:bg-muted:hover{background-color:var(--bg-elev-2)}.hover\\:bg-primary\\/80:hover{background-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-primary\\/80:hover{background-color:color-mix(in oklab, var(--accent) 80%, transparent)}}.hover\\:text-foreground:hover{color:var(--text)}.hover\\:underline:hover{text-decoration-line:underline}}.focus\\:bg-accent:focus{background-color:var(--bg-hover)}.focus\\:text-accent-foreground:focus,:is(.focus\\:\\*\\*\\:text-accent-foreground:focus *),:is(.not-data-\\[variant\\=destructive\\]\\:focus\\:\\*\\*\\:text-accent-foreground:not([data-variant=destructive]):focus *){color:var(--text)}.focus-visible\\:border-destructive\\/40:focus-visible{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:border-destructive\\/40:focus-visible{border-color:color-mix(in oklab, var(--red) 40%, transparent)}}.focus-visible\\:border-ring:focus-visible{border-color:var(--accent)}.focus-visible\\:ring-2:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:color-mix(in oklab, var(--accent) 30%, transparent)}}.active\\:not-aria-\\[haspopup\\]\\:translate-y-px:active:not([aria-haspopup]){--tw-translate-y:1px;translate:var(--tw-translate-x) var(--tw-translate-y)}.disabled\\:pointer-events-none:disabled{pointer-events:none}.disabled\\:opacity-50:disabled{opacity:.5}.has-data-\\[icon\\=inline-end\\]\\:pr-1\\.5:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-end\\]\\:pr-2:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 2)}.has-data-\\[icon\\=inline-start\\]\\:pl-1\\.5:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-start\\]\\:pl-2:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 2)}.has-data-\\[slot\\=kbd\\]\\:pr-1\\.5:has([data-slot=kbd]){padding-right:calc(var(--spacing) * 1.5)}.aria-expanded\\:bg-muted[aria-expanded=true],.aria-expanded\\:bg-secondary[aria-expanded=true]{background-color:var(--bg-elev-2)}.aria-expanded\\:text-foreground[aria-expanded=true],.aria-expanded\\:text-secondary-foreground[aria-expanded=true]{color:var(--text)}.aria-invalid\\:border-destructive[aria-invalid=true]{border-color:var(--red)}.aria-invalid\\:ring-2[aria-invalid=true]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.aria-pressed\\:border-primary-border[aria-pressed=true]{border-color:var(--accent-border)}.aria-pressed\\:bg-primary-soft[aria-pressed=true]{background-color:var(--accent-soft)}.aria-pressed\\:text-primary[aria-pressed=true]{color:var(--accent)}.data-inset\\:pl-7\\.5[data-inset]{padding-left:calc(var(--spacing) * 7.5)}.data-\\[side\\=bottom\\]\\:slide-in-from-top-2[data-side=bottom]{--tw-enter-translate-y:calc(2 * var(--spacing) * -1)}.data-\\[side\\=left\\]\\:slide-in-from-right-2[data-side=left]{--tw-enter-translate-x:calc(2 * var(--spacing))}.data-\\[side\\=right\\]\\:slide-in-from-left-2[data-side=right]{--tw-enter-translate-x:calc(2 * var(--spacing) * -1)}.data-\\[side\\=top\\]\\:slide-in-from-bottom-2[data-side=top]{--tw-enter-translate-y:calc(2 * var(--spacing))}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:relative *)[data-slot=kbd]{position:relative}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:isolate *)[data-slot=kbd]{isolation:isolate}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:z-50 *)[data-slot=kbd]{z-index:50}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:rounded-sm *)[data-slot=kbd]{border-radius:calc(var(--radius) * .6)}.data-\\[state\\=closed\\]\\:overflow-hidden[data-state=closed]{overflow:hidden}.data-\\[state\\=delayed-open\\]\\:animate-in[data-state=delayed-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=delayed-open\\]\\:fade-in-0[data-state=delayed-open]{--tw-enter-opacity:0}.data-\\[state\\=delayed-open\\]\\:zoom-in-95[data-state=delayed-open]{--tw-enter-scale:.95}.data-\\[state\\=instant-open\\]\\:animate-in[data-state=instant-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=instant-open\\]\\:fade-in-0[data-state=instant-open]{--tw-enter-opacity:0}.data-\\[state\\=instant-open\\]\\:zoom-in-95[data-state=instant-open]{--tw-enter-scale:.95}.data-\\[variant\\=destructive\\]\\:text-destructive[data-variant=destructive]{color:var(--red)}.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.data-\\[variant\\=destructive\\]\\:focus\\:text-destructive[data-variant=destructive]:focus{color:var(--red)}.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--border-strong) 30%, transparent)}}@media (hover:hover){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--red) 30%, transparent)}}.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--bg-elev-2)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--bg-elev-2) 50%, transparent)}}}.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:color-mix(in oklab, var(--red) 50%, transparent)}}.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.data-open\\:animate-in:where([data-state=open]),.data-open\\:animate-in:where([data-open]:not([data-open=false])){animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-open\\:bg-accent:where([data-state=open]),.data-open\\:bg-accent:where([data-open]:not([data-open=false])){background-color:var(--bg-hover)}.data-open\\:text-accent-foreground:where([data-state=open]),.data-open\\:text-accent-foreground:where([data-open]:not([data-open=false])){color:var(--text)}.data-open\\:fade-in-0:where([data-state=open]),.data-open\\:fade-in-0:where([data-open]:not([data-open=false])){--tw-enter-opacity:0}.data-open\\:zoom-in-95:where([data-state=open]),.data-open\\:zoom-in-95:where([data-open]:not([data-open=false])){--tw-enter-scale:.95}.data-closed\\:animate-out:where([data-state=closed]),.data-closed\\:animate-out:where([data-closed]:not([data-closed=false])){animation:exit var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-closed\\:fade-out-0:where([data-state=closed]),.data-closed\\:fade-out-0:where([data-closed]:not([data-closed=false])){--tw-exit-opacity:0}.data-closed\\:zoom-out-95:where([data-state=closed]),.data-closed\\:zoom-out-95:where([data-closed]:not([data-closed=false])){--tw-exit-scale:.95}.data-disabled\\:pointer-events-none:where([data-disabled=true]),.data-disabled\\:pointer-events-none:where([data-disabled]:not([data-disabled=false])){pointer-events:none}.data-disabled\\:opacity-50:where([data-disabled=true]),.data-disabled\\:opacity-50:where([data-disabled]:not([data-disabled=false])){opacity:.5}.\\[\\&_svg\\]\\:pointer-events-none svg{pointer-events:none}.\\[\\&_svg\\]\\:shrink-0 svg{flex-shrink:0}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-2\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3 svg:not([class*=size-]){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-4 svg:not([class*=size-]){width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}:is(.data-\\[variant\\=destructive\\]\\:\\*\\:\\[svg\\]\\:text-destructive[data-variant=destructive]>*):is(svg){color:var(--red)}}@property --tw-animation-delay{syntax:\"*\";inherits:false;initial-value:0s}@property --tw-animation-direction{syntax:\"*\";inherits:false;initial-value:normal}@property --tw-animation-duration{syntax:\"*\";inherits:false}@property --tw-animation-fill-mode{syntax:\"*\";inherits:false;initial-value:none}@property --tw-animation-iteration-count{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-blur{syntax:\"*\";inherits:false}@property --tw-enter-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-enter-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-enter-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-enter-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-blur{syntax:\"*\";inherits:false}@property --tw-exit-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-exit-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-exit-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-exit-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-t{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-b{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-s{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-e{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-mask{syntax:\"*\";inherits:false}@property --shimmer-angle{syntax:\"<angle>\";inherits:true;initial-value:20deg}@property --shimmer-image{syntax:\"*\";inherits:false}@property --shimmer-text-fill{syntax:\"*\";inherits:false}@media (prefers-reduced-motion:reduce){.shimmer{-webkit-text-fill-color:currentColor;background-image:none;animation:none}}@property --tw-translate-x{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-y{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-z{syntax:\"*\";inherits:false;initial-value:0}@property --tw-rotate-x{syntax:\"*\";inherits:false}@property --tw-rotate-y{syntax:\"*\";inherits:false}@property --tw-rotate-z{syntax:\"*\";inherits:false}@property --tw-skew-x{syntax:\"*\";inherits:false}@property --tw-skew-y{syntax:\"*\";inherits:false}@property --tw-border-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-leading{syntax:\"*\";inherits:false}@property --tw-font-weight{syntax:\"*\";inherits:false}@property --tw-tracking{syntax:\"*\";inherits:false}@property --tw-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-shadow-color{syntax:\"*\";inherits:false}@property --tw-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-inset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-shadow-color{syntax:\"*\";inherits:false}@property --tw-inset-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-ring-color{syntax:\"*\";inherits:false}@property --tw-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-ring-color{syntax:\"*\";inherits:false}@property --tw-inset-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-ring-inset{syntax:\"*\";inherits:false}@property --tw-ring-offset-width{syntax:\"<length>\";inherits:false;initial-value:0}@property --tw-ring-offset-color{syntax:\"*\";inherits:false;initial-value:#fff}@property --tw-ring-offset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-outline-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-blur{syntax:\"*\";inherits:false}@property --tw-brightness{syntax:\"*\";inherits:false}@property --tw-contrast{syntax:\"*\";inherits:false}@property --tw-grayscale{syntax:\"*\";inherits:false}@property --tw-hue-rotate{syntax:\"*\";inherits:false}@property --tw-invert{syntax:\"*\";inherits:false}@property --tw-opacity{syntax:\"*\";inherits:false}@property --tw-saturate{syntax:\"*\";inherits:false}@property --tw-sepia{syntax:\"*\";inherits:false}@property --tw-drop-shadow{syntax:\"*\";inherits:false}@property --tw-drop-shadow-color{syntax:\"*\";inherits:false}@property --tw-drop-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-drop-shadow-size{syntax:\"*\";inherits:false}@property --tw-duration{syntax:\"*\";inherits:false}@property --tw-ease{syntax:\"*\";inherits:false}@keyframes enter{0%{opacity:var(--tw-enter-opacity,1);transform:translate3d(var(--tw-enter-translate-x,0), var(--tw-enter-translate-y,0), 0) scale3d(var(--tw-enter-scale,1), var(--tw-enter-scale,1), var(--tw-enter-scale,1)) rotate(var(--tw-enter-rotate,0));filter:blur(var(--tw-enter-blur))}}@keyframes exit{to{opacity:var(--tw-exit-opacity,1);transform:translate3d(var(--tw-exit-translate-x,0), var(--tw-exit-translate-y,0), 0) scale3d(var(--tw-exit-scale,1), var(--tw-exit-scale,1), var(--tw-exit-scale,1)) rotate(var(--tw-exit-rotate,0));filter:blur(var(--tw-exit-blur))}}";
+// node_modules/lucide-react/dist/esm/shared/src/utils/toKebabCase.mjs
+const toKebabCase = (value) => {
+	if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) return value;
+	return (value.match(/\d+[xX]\d+|[A-Z]?[a-z]+|[A-Z]|\d+/g) ?? []).join("-").toLowerCase();
+};
+// node_modules/lucide-react/dist/esm/shared/src/utils/toLucideIconData.mjs
+function toLucideIconData(iconName, iconNode, aliases = []) {
+	if (iconNode == null) throw new Error("[lucide]: iconNode is required when icon name is used");
+	return {
+		name: toKebabCase(iconName),
+		size: 24,
+		node: iconNode,
+		...aliases.length > 0 ? { aliases } : {}
+	};
+}
+// node_modules/lucide-react/dist/esm/shared/src/utils/toCamelCase.mjs
+const toCamelCase = (string) => {
+	let out = "";
+	let upperNext = false;
+	for (const ch of string) {
+		if (ch === "-" || ch === "_" || ch <= " ") {
+			upperNext = out.length > 0;
+			continue;
+		}
+		if (out.length === 0) out += ch.toLowerCase();
+		else out += upperNext ? ch.toUpperCase() : ch;
+		upperNext = false;
+	}
+	return out;
+};
+// node_modules/lucide-react/dist/esm/shared/src/utils/toPascalCase.mjs
+const toPascalCase = (string) => {
+	const camelCase = toCamelCase(string);
+	return camelCase.charAt(0).toUpperCase() + camelCase.slice(1);
+};
+// node_modules/lucide-react/dist/esm/shared/src/utils/mergeClasses.mjs
+const mergeClasses = (...classes) => {
+	const tokens = /* @__PURE__ */ new Set();
+	for (const cls of classes) {
+		if (typeof cls !== "string") continue;
+		for (const token of cls.split(/\s+/)) if (token) tokens.add(token);
+	}
+	return [...tokens].join(" ");
+};
+// node_modules/lucide-react/dist/esm/shared/src/build/defaultAttributes.mjs
+const defaultAttributes = {
+	xmlns: "http://www.w3.org/2000/svg",
+	width: 24,
+	height: 24,
+	viewBox: "0 0 24 24",
+	fill: "none",
+	stroke: "currentColor",
+	"stroke-width": 2,
+	"stroke-linecap": "round",
+	"stroke-linejoin": "round"
+};
+// node_modules/lucide-react/dist/esm/shared/src/build/buildLucideIconNode.mjs
+function isDefined(value) {
+	return value !== null && value !== void 0;
+}
+function buildLucideIconNode(icon, params = {}) {
+	const attributeNames = params.attributeNames ?? {};
+	const getAttributeName = (attributeName) => attributeNames[attributeName] ?? attributeName;
+	const viewBoxWidth = icon.size ?? icon.width ?? defaultAttributes["width"];
+	const viewBoxHeight = icon.size ?? icon.height ?? defaultAttributes["height"];
+	const aliasClassNames = icon.aliases?.filter((alias) => typeof alias === "string" && alias.trim() !== "").map((alias) => `lucide-${alias}`) ?? [];
+	const iconClassNames = [...icon.name ? [`lucide-${icon.name}`] : [], ...aliasClassNames];
+	const classNamesFromClassName = params.className?.split(" ").filter(Boolean) ?? [];
+	const className = params.includeDefaultClasses === false ? mergeClasses(...classNamesFromClassName) : mergeClasses("lucide", ...iconClassNames, ...classNamesFromClassName);
+	let calculatedStrokeWidth = params.strokeWidth ?? defaultAttributes["stroke-width"];
+	if (params.absoluteStrokeWidth) {
+		const scaled = Number(calculatedStrokeWidth) * Number(icon.size ?? icon.width ?? defaultAttributes["width"]) / Number(params.size ?? params.width ?? defaultAttributes["width"]);
+		if (Number.isFinite(scaled)) calculatedStrokeWidth = scaled;
+	}
+	return [
+		"svg",
+		{
+			...Object.entries(defaultAttributes).reduce((attrs, [attrName, value]) => {
+				attrs[getAttributeName(attrName)] = value;
+				return attrs;
+			}, {}),
+			..."color" in params && params.color && { [getAttributeName("stroke")]: params.color },
+			..."size" in params && isDefined(params.size) && {
+				[getAttributeName("width")]: params.size,
+				[getAttributeName("height")]: params.size
+			},
+			..."width" in params && isDefined(params.width) && { [getAttributeName("width")]: params.width },
+			..."height" in params && isDefined(params.height) && { [getAttributeName("height")]: params.height },
+			[getAttributeName("stroke-width")]: calculatedStrokeWidth,
+			...className && { [getAttributeName("class")]: className },
+			[getAttributeName("viewBox")]: `0 0 ${viewBoxWidth} ${viewBoxHeight}`,
+			...params.hasA11yProp === false ? { [getAttributeName("aria-hidden")]: "true" } : {},
+			..."attributes" in params && params.attributes
+		},
+		icon.node.map((child) => {
+			const [name, attrs, children] = child;
+			const nextAttrs = params.nonScalingStroke ? {
+				[getAttributeName("vector-effect")]: "non-scaling-stroke",
+				...attrs
+			} : attrs;
+			return children ? [
+				name,
+				nextAttrs,
+				children
+			] : [name, nextAttrs];
+		})
+	];
+}
+// node_modules/lucide-react/dist/esm/shared/src/build/buildLucideIconForReact.mjs
+function buildLucideIconForReact(icon, params = {}) {
+	return buildLucideIconNode(icon, {
+		...params,
+		attributeNames: {
+			...params.attributeNames,
+			class: "className",
+			"stroke-width": "strokeWidth",
+			"stroke-linecap": "strokeLinecap",
+			"stroke-linejoin": "strokeLinejoin",
+			"vector-effect": "vectorEffect"
+		}
+	});
+}
+// node_modules/lucide-react/dist/esm/shared/src/utils/hasA11yProp.mjs
+const hasA11yProp = (props) => {
+	if (props == null || typeof props !== "object") return false;
+	for (const prop in props) if (Object.prototype.hasOwnProperty.call(props, prop) && (prop.startsWith("aria-") || prop === "role" || prop === "title") && props[prop] != null) return true;
+	return false;
+};
+// node_modules/lucide-react/dist/esm/context.mjs
+const LucideContext = createContext({});
+const useLucideContext = () => useContext(LucideContext);
+// node_modules/lucide-react/dist/esm/Icon.mjs
+/**
+* @license lucide-react v1.97.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+const Icon = forwardRef(({ color, size, width, height, strokeWidth, absoluteStrokeWidth, nonScalingStroke, className = "", children, iconNode = [], icon = {
+	node: iconNode,
+	aliases: [],
+	size: 24
+}, ...rest }, ref) => {
+	const { size: contextSize = 24, strokeWidth: contextStrokeWidth = 2, absoluteStrokeWidth: contextAbsoluteStrokeWidth = false, nonScalingStroke: contextNonScalingStroke = false, color: contextColor = "currentColor", className: contextClass = "" } = useLucideContext() ?? {};
+	const hasAccessibleProp = hasA11yProp(rest);
+	const [name, svgAttributes, builtIconNode = []] = buildLucideIconForReact(icon, {
+		color: color ?? contextColor,
+		width: width ?? size ?? contextSize,
+		height: height ?? size ?? contextSize,
+		strokeWidth: strokeWidth ?? contextStrokeWidth,
+		absoluteStrokeWidth: absoluteStrokeWidth ?? contextAbsoluteStrokeWidth,
+		nonScalingStroke: nonScalingStroke ?? contextNonScalingStroke,
+		className: mergeClasses(contextClass, className),
+		hasA11yProp: hasAccessibleProp,
+		attributes: rest
+	});
+	return createElement(name, {
+		ref,
+		...svgAttributes
+	}, [...builtIconNode.map(([tag, attrs]) => createElement(tag, attrs)), ...Array.isArray(children) ? children : [children]]);
+});
+// node_modules/lucide-react/dist/esm/createLucideIcon.mjs
+function createLucideIcon(iconDataOrName, iconNode = [], aliases = []) {
+	const iconData = typeof iconDataOrName === "string" ? toLucideIconData(iconDataOrName, iconNode, aliases) : iconDataOrName;
+	const Component = forwardRef(({ className, ...props }, ref) => createElement(Icon, {
+		ref,
+		icon: iconData,
+		className,
+		...props
+	}));
+	if (iconData.name) Component.displayName = toPascalCase(iconData.name);
+	return Component;
+}
+// node_modules/lucide-react/dist/esm/icons/calendar.mjs
+const __iconData$14 = {
+	name: "calendar",
+	size: 24,
+	node: [
+		["path", {
+			d: "M8 2v3",
+			key: "1ioesn"
+		}],
+		["path", {
+			d: "M16 2v3",
+			key: "otl347"
+		}],
+		["rect", {
+			x: "3",
+			y: "3",
+			width: "18",
+			height: "18",
+			rx: "2",
+			key: "h1oib"
+		}],
+		["path", {
+			d: "M3 9h18",
+			key: "1pudct"
+		}]
+	]
+};
+__iconData$14.node;
+const Calendar = createLucideIcon(__iconData$14);
+// node_modules/lucide-react/dist/esm/icons/check.mjs
+const __iconData$13 = {
+	name: "check",
+	size: 24,
+	node: [["path", {
+		d: "M20 6 9 17l-5-5",
+		key: "1gmf2c"
+	}]]
+};
+__iconData$13.node;
+const Check = createLucideIcon(__iconData$13);
+// node_modules/lucide-react/dist/esm/icons/columns-3.mjs
+const __iconData$12 = {
+	name: "columns-3",
+	size: 24,
+	node: [
+		["rect", {
+			width: "18",
+			height: "18",
+			x: "3",
+			y: "3",
+			rx: "2",
+			key: "afitv7"
+		}],
+		["path", {
+			d: "M9 3v18",
+			key: "fh3hqa"
+		}],
+		["path", {
+			d: "M15 3v18",
+			key: "14nvp0"
+		}]
+	],
+	aliases: ["panels-left-right"]
+};
+__iconData$12.node;
+const Columns3 = createLucideIcon(__iconData$12);
+// node_modules/lucide-react/dist/esm/icons/corner-down-right.mjs
+const __iconData$11 = {
+	name: "corner-down-right",
+	size: 24,
+	node: [["path", {
+		d: "m15 10 5 5-5 5",
+		key: "qqa56n"
+	}], ["path", {
+		d: "M4 4v7a4 4 0 0 0 4 4h12",
+		key: "z08zvw"
+	}]]
+};
+__iconData$11.node;
+const CornerDownRight = createLucideIcon(__iconData$11);
+// node_modules/lucide-react/dist/esm/icons/ellipsis-vertical.mjs
+const __iconData$10 = {
+	name: "ellipsis-vertical",
+	size: 24,
+	node: [
+		["circle", {
+			cx: "12",
+			cy: "12",
+			r: "1",
+			key: "41hilf"
+		}],
+		["circle", {
+			cx: "12",
+			cy: "5",
+			r: "1",
+			key: "gxeob9"
+		}],
+		["circle", {
+			cx: "12",
+			cy: "19",
+			r: "1",
+			key: "lyex9k"
+		}]
+	],
+	aliases: ["more-vertical"]
+};
+__iconData$10.node;
+const EllipsisVertical = createLucideIcon(__iconData$10);
+// node_modules/lucide-react/dist/esm/icons/funnel.mjs
+const __iconData$9 = {
+	name: "funnel",
+	size: 24,
+	node: [["path", {
+		d: "M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z",
+		key: "sc7q7i"
+	}]],
+	aliases: ["filter"]
+};
+__iconData$9.node;
+const Funnel = createLucideIcon(__iconData$9);
+// node_modules/lucide-react/dist/esm/icons/message-square.mjs
+const __iconData$8 = {
+	name: "message-square",
+	size: 24,
+	node: [["path", {
+		d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
+		key: "18887p"
+	}]]
+};
+__iconData$8.node;
+const MessageSquare = createLucideIcon(__iconData$8);
+// node_modules/lucide-react/dist/esm/icons/pencil.mjs
+const __iconData$7 = {
+	name: "pencil",
+	size: 24,
+	node: [["path", {
+		d: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+		key: "1a8usu"
+	}], ["path", {
+		d: "m15 5 4 4",
+		key: "1mk7zo"
+	}]]
+};
+__iconData$7.node;
+const Pencil = createLucideIcon(__iconData$7);
+// node_modules/lucide-react/dist/esm/icons/plus.mjs
+const __iconData$6 = {
+	name: "plus",
+	size: 24,
+	node: [["path", {
+		d: "M5 12h14",
+		key: "1ays0h"
+	}], ["path", {
+		d: "M12 5v14",
+		key: "s699le"
+	}]]
+};
+__iconData$6.node;
+const Plus = createLucideIcon(__iconData$6);
+// node_modules/lucide-react/dist/esm/icons/refresh-cw.mjs
+const __iconData$5 = {
+	name: "refresh-cw",
+	size: 24,
+	node: [
+		["path", {
+			d: "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
+			key: "v9h5vc"
+		}],
+		["path", {
+			d: "M21 3v5h-5",
+			key: "1q7to0"
+		}],
+		["path", {
+			d: "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16",
+			key: "3uifl3"
+		}],
+		["path", {
+			d: "M8 16H3v5",
+			key: "1cv678"
+		}]
+	]
+};
+__iconData$5.node;
+const RefreshCw = createLucideIcon(__iconData$5);
+// node_modules/lucide-react/dist/esm/icons/search.mjs
+const __iconData$4 = {
+	name: "search",
+	size: 24,
+	node: [["path", {
+		d: "m21 21-4.34-4.34",
+		key: "14j7rj"
+	}], ["circle", {
+		cx: "11",
+		cy: "11",
+		r: "8",
+		key: "4ej97u"
+	}]]
+};
+__iconData$4.node;
+const Search = createLucideIcon(__iconData$4);
+// node_modules/lucide-react/dist/esm/icons/settings.mjs
+const __iconData$3 = {
+	name: "settings",
+	size: 24,
+	node: [["path", {
+		d: "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915",
+		key: "1i5ecw"
+	}], ["circle", {
+		cx: "12",
+		cy: "12",
+		r: "3",
+		key: "1v7zrd"
+	}]]
+};
+__iconData$3.node;
+const Settings = createLucideIcon(__iconData$3);
+// node_modules/lucide-react/dist/esm/icons/sliders-horizontal.mjs
+const __iconData$2 = {
+	name: "sliders-horizontal",
+	size: 24,
+	node: [
+		["path", {
+			d: "M10 5H3",
+			key: "1qgfaw"
+		}],
+		["path", {
+			d: "M12 19H3",
+			key: "yhmn1j"
+		}],
+		["path", {
+			d: "M14 3v4",
+			key: "1sua03"
+		}],
+		["path", {
+			d: "M16 17v4",
+			key: "1q0r14"
+		}],
+		["path", {
+			d: "M21 12h-9",
+			key: "1o4lsq"
+		}],
+		["path", {
+			d: "M21 19h-5",
+			key: "1rlt1p"
+		}],
+		["path", {
+			d: "M21 5h-7",
+			key: "1oszz2"
+		}],
+		["path", {
+			d: "M8 10v4",
+			key: "tgpxqk"
+		}],
+		["path", {
+			d: "M8 12H3",
+			key: "a7s4jb"
+		}]
+	]
+};
+__iconData$2.node;
+const SlidersHorizontal = createLucideIcon(__iconData$2);
+// node_modules/lucide-react/dist/esm/icons/triangle-exclamation-point.mjs
+const __iconData$1 = {
+	name: "triangle-exclamation-point",
+	size: 24,
+	node: [
+		["path", {
+			d: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+			key: "wmoenq"
+		}],
+		["path", {
+			d: "M12 9v4",
+			key: "juzpu7"
+		}],
+		["path", {
+			d: "M12 17h.01",
+			key: "p32p05"
+		}]
+	],
+	aliases: ["alert-triangle", "triangle-alert"]
+};
+__iconData$1.node;
+const TriangleExclamationPoint = createLucideIcon(__iconData$1);
+// node_modules/lucide-react/dist/esm/icons/x.mjs
+const __iconData = {
+	name: "x",
+	size: 24,
+	node: [["path", {
+		d: "M18 6 6 18",
+		key: "1bl5f8"
+	}], ["path", {
+		d: "m6 6 12 12",
+		key: "d8bk6v"
+	}]]
+};
+__iconData.node;
+const X = createLucideIcon(__iconData);
+// node_modules/clsx/dist/clsx.mjs
+function r(e) {
+	var t, f, n = "";
+	if ("string" == typeof e || "number" == typeof e) n += e;
+	else if ("object" == typeof e) if (Array.isArray(e)) {
+		var o = e.length;
+		for (t = 0; t < o; t++) e[t] && (f = r(e[t])) && (n && (n += " "), n += f);
+	} else for (f in e) e[f] && (n && (n += " "), n += f);
+	return n;
+}
+function clsx() {
+	for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
+	return n;
+}
+// node_modules/class-variance-authority/dist/index.mjs
+/**
+* Copyright 2022 Joe Bell. All rights reserved.
+*
+* This file is licensed to you under the Apache License, Version 2.0
+* (the "License"); you may not use this file except in compliance with the
+* License. You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+* WARRANTIES OR REPRESENTATIONS OF ANY KIND, either express or implied. See the
+* License for the specific language governing permissions and limitations under
+* the License.
+*/ const falsyToString = (value) => typeof value === "boolean" ? `${value}` : value === 0 ? "0" : value;
+const cx = clsx;
+const cva = (base, config) => (props) => {
+	var _config_compoundVariants;
+	if ((config === null || config === void 0 ? void 0 : config.variants) == null) return cx(base, props === null || props === void 0 ? void 0 : props.class, props === null || props === void 0 ? void 0 : props.className);
+	const { variants, defaultVariants } = config;
+	const getVariantClassNames = Object.keys(variants).map((variant) => {
+		const variantProp = props === null || props === void 0 ? void 0 : props[variant];
+		const defaultVariantProp = defaultVariants === null || defaultVariants === void 0 ? void 0 : defaultVariants[variant];
+		if (variantProp === null) return null;
+		const variantKey = falsyToString(variantProp) || falsyToString(defaultVariantProp);
+		return variants[variant][variantKey];
+	});
+	const propsWithoutUndefined = props && Object.entries(props).reduce((acc, param) => {
+		let [key, value] = param;
+		if (value === void 0) return acc;
+		acc[key] = value;
+		return acc;
+	}, {});
+	const getCompoundVariantClassNames = config === null || config === void 0 ? void 0 : (_config_compoundVariants = config.compoundVariants) === null || _config_compoundVariants === void 0 ? void 0 : _config_compoundVariants.reduce((acc, param) => {
+		let { class: cvClass, className: cvClassName, ...compoundVariantOptions } = param;
+		return Object.entries(compoundVariantOptions).every((param) => {
+			let [key, value] = param;
+			return Array.isArray(value) ? value.includes({
+				...defaultVariants,
+				...propsWithoutUndefined
+			}[key]) : {
+				...defaultVariants,
+				...propsWithoutUndefined
+			}[key] === value;
+		}) ? [
+			...acc,
+			cvClass,
+			cvClassName
+		] : acc;
+	}, []);
+	return cx(base, getVariantClassNames, getCompoundVariantClassNames, props === null || props === void 0 ? void 0 : props.class, props === null || props === void 0 ? void 0 : props.className);
+};
+// node_modules/cn/dist/tables.js
+const P = 48;
+const U = (s, o = 0) => {
+	const out = new Int32Array(s.length);
+	for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) - P - o;
+	return out;
+};
+const PS = (counts) => {
+	const out = new Int32Array(counts.length + 1);
+	for (let i = 0; i < counts.length; i++) out[i + 1] = out[i] + counts[i];
+	return out;
+};
+const DZ = (s) => {
+	const out = new Int32Array(s.length);
+	let a = 0;
+	for (let i = 0; i < s.length; i++) {
+		const z = s.charCodeAt(i) - P;
+		a += z >>> 1 ^ -(z & 1);
+		out[i] = a;
+	}
+	return out;
+};
+const GROUP_COUNT = 384;
+const customValidatorNames = [];
+const edgeStart = PS(U("E0500002005282000000002000150000020021820000011200000003022202000300004200120000200420001200021200301200010400162000010000220021010:2192001200220012000220012000200200200400010200040000000000400200108200110100000022010313000162002000020020012020080213000228200000000082000000000120002000120020020040101020300130001001010"));
+const labelStart = PS(U(":11111111211111119311546544411119731869:671397415686432441111111111161114151214313433415:78311132233313187211117221449443411141111151152226611131111112212518142224214215421421542142424242516171151615616347111111111197911327451111111111111111111113134714133513411111311111111111111111111112444411111342312715245411117:3"));
+const labelText = "@containerabcdefghinlmoprstunderlineviawzccentlignnimatespectuto-colsrowsaglorightnessckdrop-sisbcontrastfiltergrayscalehue-rotateinvertopacityslurrightnessaturateepia-coniclinearpositionradialsizeockurrderttom-belrstxyespacing-xyaretoursorlnt-umnsendspantartainentrasteividerop-shadowurationcorationlay-xyasendillexontromlter-featuresstretchapr-xyayscaleidow-colsrowsue-rotatedentlinesetvert-beringsxyeshadoweiadingftnest-clamp-imageabein-lrstxyskx--b-coniclpositionrsizet-x-y-fromto-fromto-inearfromto-fromto-adialfromto-fromtofromtofromtofromtoblockhinlinew-screenesblockhinlinewbjectpacityrutlinederigin-offsetbelrstxyesrspective-originaceholderioghtng-offsettateundedw-xyz-belrstlreseslr-endspantartaturatecepiahizekewpace-taleroll-xyz-barmpbelrstxyesbelrstxyes-thumbrackadowrink-xyxyartrokeabextora-shadowpckingnsformitionlate-xyz-offsetill-changeoom";
+const edgeTarget = (() => {
+	const N = edgeStart.length - 1;
+	const sizes = new Int32Array(N);
+	for (let i = N - 1; i >= 0; i--) {
+		let s = 1;
+		let c = i + 1;
+		for (let k = edgeStart[i]; k < edgeStart[i + 1]; k++) {
+			s += sizes[c];
+			c += sizes[c];
+		}
+		sizes[i] = s;
+	}
+	const out = new Int32Array(edgeStart[N]);
+	let e = 0;
+	for (let i = 0; i < N; i++) {
+		let c = i + 1;
+		for (let k = edgeStart[i]; k < edgeStart[i + 1]; k++) {
+			out[e++] = c;
+			c += sizes[c];
+		}
+	}
+	return out;
+})();
+const nodeGroup = U("02000000000000900<=0?000B000F00F00ŏI0J0LNPRTVX0000]_a00000000000000000000000rst0000000zŏ00000000000ŏ0000000ŏ00000000000000000000000000000000000000000000000000000000000000Ë000000000000000000000Þ000000000000000000ð0000000ø0ùúûüýþÿĀāĂăĄąĆ000000000000000000000000000000000000000000ħ0ĨĪ00000000000000000000ļĽ00000Ŭ000000", 1);
+const vlistPat = PS(U("123333359346463635126536711576"));
+const vlistOps = U("93203242332583253248325D>E?F@03263243255B:032523853:0325B:8GA032542H<C=12727B:0328432553;D>E?3257D>032585:0325B:;0328B:032");
+const vlistRef = U("012113445661666666789111:5;;;;;;;;444;;;:62999<1161=62>>?61:21@ABCD4446996:64E:::;:?::64:F114GHHIHHHHIHH1HH1HH1HHHHHH::EEJ4444::EE4444441691;644444114244444:;K6666555555555555555999666664444444444444444444444226?6:66644L9M?D:111::::6DE199");
+const vlistGroup = DZ("020200202020020020020020020020200200200200200200200002020202001003040106000200200200200200200200200200200200200200200200200200200200200200200200200200200200020020020020020020002020200202002002002002002002002002002020002002020020200220200200200200200200200200200200020020020000200020002000200200200020020020002000200200200020020202002020202000200200020022000200200020020002002000200220002002000200W0Z00020020002002020002002000200g0j0002002000200200020020002002000200200020020002000200002000002002002002002000200020000200002002002002002002002020020020200200200200200200200200202020020020020020020020020002002002020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020002002002002002002000200200200200200200200200200020202020002000200020002002002002000020200200");
+const nodeVlist = (() => {
+	const out = (/* @__PURE__ */ new Int32Array(319)).fill(-1);
+	const A = DZ("02422242:222222242224222242442222222422222244442242226224222426222422442462222422622222222626222462242622422622422424242422222222422222222242422222222222222222622442224222222222222224424442262222222222222222222226224222424242422224422422422222");
+	const V = DZ("02222222222222222222202222222222222222222222221422222222222222222222222222222222222Y\\222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222221422222222222222222222222222222222222222Ŀł222222222222222222");
+	for (let i = 0; i < A.length; i++) out[A[i]] = V[i];
+	return out;
+})();
+const SETS = "container |break-after- all auto avoid avoid-page column left page right|break-before- all auto avoid avoid-page column left page right|break-inside-a uto void void-column void-page|box-decoration- clone slice|box- border content| contents flow-root hidden table table-caption table-cell table-column table-column-group table-footer-group table-header-group table-row table-row-group| not-sr-only sr-only|float- end left none right start|clear- both end left none right start|isolat e ion-auto|overflow- auto clip hidden scroll visible|overflow-x- auto clip hidden scroll visible|overflow-y- auto clip hidden scroll visible|overscroll- auto contain none|overscroll-x- auto contain none|overscroll-y- auto contain none| absolute fixed relative static sticky| collapse invisible visible|justify- around baseline between center center-safe end end-safe evenly normal start stretch|justify-items- center center-safe end end-safe normal start stretch|justify-self- auto center center-safe end end-safe start stretch|items- baseline baseline-last center center-safe end end-safe start stretch|self- auto baseline baseline-last center center-safe end end-safe start stretch|place-content- around baseline between center center-safe end end-safe evenly start stretch|place-items- baseline center center-safe end end-safe start stretch|place-self- auto center center-safe end end-safe start stretch| antialiased subpixel-antialiased| italic not-italic|normal-nums |ordinal |slashed-zero | lining-nums oldstyle-nums| proportional-nums tabular-nums| diagonal-fractions stacked-fractions| no-underline overline| capitalize lowercase normal-case uppercase|truncate |whitespace- break-spaces normal nowrap pre pre-line pre-wrap|break- all keep normal words|wrap- anywhere break-word normal|hyphens- auto manual none|mix-blend- color color-burn color-dodge darken difference exclusion hard-light hue lighten luminosity multiply normal overlay plus-darker plus-lighter saturation screen soft-light|table- auto fixed|caption- bottom top|backface- hidden visible|appearance- auto none|scheme- dark light light-dark normal only-dark only-light|field-sizing- content fixed|pointer-events- auto none|resize  -none -x -y|snap- align-none center end start|snap- always normal|snap- both none x y|snap- mandatory proximity|touch- auto manipulation none|touch-pan- left right x|touch-pan- down up y|touch-pinch-zoom |select- all auto none text|forced-color-adjust- auto none| normal size| baseline bottom middle sub super text-bottom text-top top| bounce none ping pulse spin| auto square video| auto fr max min px|none | auto full px| fixed local scroll|clip- border content padding text|origin- border content padding| bottom bottom-left bottom-right center left left-bottom left-top right right-bottom right-top top top-left top-right| no-repeat repeat repeat-round repeat-space repeat-x repeat-y| auto contain cover|blend- color color-burn color-dodge darken difference exclusion hard-light hue lighten luminosity multiply normal overlay saturation screen soft-light|to- b bl br l r t tl tr| auto dvh fit full lh lvh max min px screen svh| dashed dotted double hidden none solid| collapse separate|px |auto |full | content none strict| inline-size size|layout |paint |style | around baseline between center center-safe end end-safe evenly normal start stretch| alias all-scroll auto cell col-resize context-menu copy crosshair default e-resize ew-resize grab grabbing help move n-resize ne-resize nesw-resize no-drop none not-allowed ns-resize nw-resize nwse-resize pointer progress row-resize s-resize se-resize sw-resize text vertical-text w-resize wait zoom-in zoom-out| dashed dotted double solid wavy| auto from-font|reverse |initial | in in-out initial linear out| col col-reverse row row-reverse| nowrap wrap wrap-reverse| auto initial none| black bold extrabold extralight light medium normal semibold thin| condensed expanded extra-condensed extra-expanded normal semi-condensed semi-expanded ultra-condensed ultra-expanded|flow- col col-dense dense row row-dense| none subgrid| auto dvh dvw fit full lh lvh lvw max min px screen svh svw| block flex grid table| auto dvw fit full lvw max min px screen svw| loose none normal px relaxed snug tight|through |item | inside outside| decimal disc none| auto px| clip-border clip-content clip-fill clip-padding clip-stroke clip-view no-clip| add exclude intersect subtract| alpha luminance match|origin- border content fill padding stroke view|type- alpha luminance| circle ellipse| closest-corner closest-side farthest-corner farthest-side|at- bottom bottom-left bottom-right center left left-bottom left-top right right-bottom right-top top top-left top-right| dvh fit full lh lvh max min none px screen svh| auto dvh dvw fit full lh lvh lvw max min none px screen svh svw| dvw fit full lvw max min none px screen svw| auto dvh dvw fit full lvh lvw max min none prose px svh svw| auto dvh dvw fit full lvh lvw max min none px screen svh svw| contain cover fill none scale-down| first last none| distant dramatic midrange near none normal|inset | full none|3d | auto smooth|gutter- auto both stable| auto none thin| inner none| auto dvh dvw fit full lvh lvw max min px svh svw|base | center end justify left right start| clip ellipsis| balance nowrap pretty wrap| normal tight tighter wide wider widest| cpu gpu none| 3d flat| all colors none opacity shadow transform| discrete normal| full px| auto dvh dvw fit full lvh lvw max min px screen svh svw| auto contents scroll transform".split("|").map((s) => {
+	const tails = s.split(" ");
+	const prefix = tails.shift();
+	for (let i = 0; i < tails.length; i++) tails[i] = prefix + tails[i];
+	return tails;
+});
+const AA = DZ("0000000000000000000000000000000000000000000000000000000000000262242:6@200000006:240B428:4422400002046044222426220026642642462026224222824220022400000000\\00N222422242222222224062242222222422226264222422222222222222442804222422222222222222222222220<4<0204260002444020204224422");
+const AG = DZ("ɠ222222222222222222222222222222222222222222222222222222222222˕4222226>6ʰ22ʷʺʷʺʷ42ʴ2ʓ22>621422ɶ222ɹɼɷɺɷɺ22ɱ42222ɨ2ɧ26622ɘɓ244ƸƵ222]d24242ǖǓƚÄȫ2263ȨȥȨ2222222ǣ222222222222222222ǂƽ2ƾƵ2222222422222ƜƑ22222222222222222222144Ŧţ22Ţş222222222222222222222ĸ2ı68ĦģĦɡŰ4Ġ«®ĝ822ĔđĔ2ē2222622");
+const AS = DZ("02222222222222222222222222222222222222222222222222222222222222222202021422222222CF2200GJ021042222WZ222IL0ad2c10h2222U00X202[^2w0000120zy|}22:22z22222222222G000qOVI00000{2<40000@00000G¦§000ª00000000000000021K¬«00®000000000000000000000222HGH_1¸222½2¾2222ÇÊ000­°2±");
+const litAnchor = /* @__PURE__ */ new Int32Array(987);
+const litGroup = /* @__PURE__ */ new Int32Array(987);
+const litPool = /* @__PURE__ */ new Int32Array(987);
+let poolText = "";
+const poolOffsets = /* @__PURE__ */ new Int32Array(1022);
+{
+	const tailRef = /* @__PURE__ */ new Map();
+	let nextRef = 0;
+	let e = 0;
+	for (let i = 0; i < AA.length; i++) for (const tail of SETS[AS[i]]) {
+		let r = tailRef.get(tail);
+		if (r === void 0) {
+			r = nextRef++;
+			tailRef.set(tail, r);
+			poolOffsets[r * 2] = poolText.length;
+			poolOffsets[r * 2 + 1] = tail.length;
+			poolText += tail;
+		}
+		litAnchor[e] = AA[i];
+		litGroup[e] = AG[i];
+		litPool[e] = r;
+		e++;
+	}
+}
+const adjGid = DZ("0b2N:222@R>F@286¦2@H2D266226FB22B2>BD\\6N22222Z222D222p");
+const adjStart = PS(U("1::24444432:442:44:44>222222:44:4421322511111311111114"));
+const adjTgt = DZ("24A;33N=C@H4A;33N=C@<27;83:;8393NQ:3NQʰ222ˉºŴŽ2R2=18cƴÅŇ=cĞÛC1ƈǝȈ:ħ25=11D3A@4=<1;1DEr25;11B3?<6;:371BCn9@7=<8192>2E121@9@EHE@9>2T25511<398454131<=V25511<398454131<=ƧNž2Đå242L222290000f22500ɛ000ǘ222");
+const patGid = U("ĳ");
+const patTgt = U("");
+const postfixLookupGroups = U("1");
+var tables_generated_default = {
+	GROUP_COUNT,
+	customValidatorNames,
+	edgeStart,
+	labelStart,
+	labelText,
+	edgeTarget,
+	nodeGroup,
+	nodeVlist,
+	vlistPat,
+	vlistOps,
+	vlistRef,
+	vlistGroup,
+	litAnchor,
+	litGroup,
+	litPool,
+	poolOffsets,
+	poolText,
+	adjGid,
+	adjStart,
+	adjTgt,
+	patGid,
+	patTgt,
+	postfixLookupGroups,
+	orderSensitiveModifiers: "* ** after backdrop before details-content file first-letter first-line marker placeholder selection"
+};
+// node_modules/cn/dist/engine.js
+const IS_JSC = "line" in /* @__PURE__ */ new Error();
+const EXTERNAL = -1;
+const DEAD = -1;
+const fnv = (str, s, e) => {
+	let h = 0x811c9dc5;
+	for (let p = s; p < e; p++) h = Math.imul(h ^ str.charCodeAt(p), 16777619);
+	return h;
+};
+const spanHash = (str, s, e) => {
+	const len = e - s;
+	let h = Math.imul(len, 0x9e3779b1) ^ str.charCodeAt(s);
+	if (len > 3) {
+		const q = len >> 2;
+		const m = len >> 1;
+		h = Math.imul(h ^ str.charCodeAt(s + 1) << 8 ^ str.charCodeAt(s + 2) << 16 ^ str.charCodeAt(s + q), 0x85ebca6b);
+		h = Math.imul(h ^ str.charCodeAt(s + m) << 8 ^ str.charCodeAt(s + m + q) << 16 ^ str.charCodeAt(e - 3), 0xc2b2ae35);
+		h ^= str.charCodeAt(e - 2) << 8 ^ str.charCodeAt(e - 1) << 16;
+		for (let p = s + 3, q = e - 4; p < s + 8 && p < q; p++, q--) h = Math.imul(h ^ str.charCodeAt(p) ^ str.charCodeAt(q) << 8, 16777619);
+	}
+	return h ^ h >>> 15 | 0;
+};
+const createEngine = (T, validatorImpls, options = {}) => {
+	const { GROUP_COUNT, edgeStart, labelStart, labelText, edgeTarget, nodeGroup, nodeVlist, vlistPat, vlistOps, vlistRef, vlistGroup, litAnchor, litGroup, litPool, poolOffsets, poolText, adjGid, adjStart, adjTgt, patGid, patTgt, postfixLookupGroups, customValidatorNames, orderSensitiveModifiers } = T;
+	const adjRow = new Int32Array(GROUP_COUNT).fill(-1);
+	for (let i = 0; i < adjGid.length; i++) adjRow[adjGid[i]] = i;
+	let maxAdj = 0;
+	for (let r = 0; r + 1 < adjStart.length; r++) {
+		const n = adjStart[r + 1] - adjStart[r];
+		if (n > maxAdj) maxAdj = n;
+	}
+	let CLAIM_PER_TOKEN = 32;
+	while (CLAIM_PER_TOKEN < 2 * (1 + maxAdj + patGid.length)) CLAIM_PER_TOKEN <<= 1;
+	const vgStart = new Int32Array(vlistRef.length + 1);
+	for (let l = 0; l < vlistRef.length; l++) vgStart[l + 1] = vgStart[l] + vlistPat[vlistRef[l] + 1] - vlistPat[vlistRef[l]];
+	const postfixLookupSet = new Uint8Array(GROUP_COUNT);
+	for (let i = 0; i < postfixLookupGroups.length; i++) postfixLookupSet[postfixLookupGroups[i]] = 1;
+	const nodeCount = edgeStart.length - 1;
+	const nodeHasLit = new Uint8Array(nodeCount);
+	let litMaxLen = 0;
+	let litNoArb = true;
+	for (let i = 0; i < litAnchor.length; i++) {
+		nodeHasLit[litAnchor[i]] = 1;
+		const len = poolOffsets[litPool[i] * 2 + 1];
+		if (len > litMaxLen) litMaxLen = len;
+		const c0 = poolText.charCodeAt(poolOffsets[litPool[i] * 2]);
+		if (c0 === 91 || c0 === 40) litNoArb = false;
+	}
+	let LIT_SIZE = 1;
+	while (LIT_SIZE < litAnchor.length * 2) LIT_SIZE <<= 1;
+	const litTable = new Int32Array(LIT_SIZE).fill(-1);
+	for (let i = 0; i < litAnchor.length; i++) {
+		const off = poolOffsets[litPool[i] * 2];
+		let idx = (fnv(poolText, off, off + poolOffsets[litPool[i] * 2 + 1]) ^ Math.imul(litAnchor[i], 0x9e3779b1) | 0) & LIT_SIZE - 1;
+		while (litTable[idx] !== -1) idx = idx + 1 & LIT_SIZE - 1;
+		litTable[idx] = i;
+	}
+	const litProbe = (anchor, input, s, e) => {
+		let idx = (fnv(input, s, e) ^ Math.imul(anchor, 0x9e3779b1) | 0) & LIT_SIZE - 1;
+		const len = e - s;
+		for (;;) {
+			const entry = litTable[idx];
+			if (entry === -1) return -1;
+			if (litAnchor[entry] === anchor && poolOffsets[litPool[entry] * 2 + 1] === len) {
+				const off = poolOffsets[litPool[entry] * 2];
+				let ok = true;
+				for (let k = 0; k < len; k++) if (poolText.charCodeAt(off + k) !== input.charCodeAt(s + k)) {
+					ok = false;
+					break;
+				}
+				if (ok) return litGroup[entry];
+			}
+			idx = idx + 1 & LIT_SIZE - 1;
+		}
+	};
+	const cacheSize = options.cacheSize ?? 8192;
+	const RAW_PREFIX = options.prefix ?? T.prefix ?? "";
+	const FULL_PREFIX = RAW_PREFIX === "" ? "" : RAW_PREFIX + ":";
+	const FPL = FULL_PREFIX.length;
+	const vCustom = (customValidatorNames ?? []).map((name) => {
+		const fn = validatorImpls && validatorImpls[name];
+		if (!fn) throw new Error("cn: missing validator " + name);
+		return fn;
+	});
+	const lengthUnitRegex = /\d+(%|px|r?em|[sdl]?v([hwib]|min|max)|pt|pc|in|cm|mm|cap|ch|ex|r?lh|cq(w|h|i|b|min|max))|\b(calc|min|max|clamp)\(.+\)|^0$/;
+	const colorFunctionRegex = /^(rgba?|hsla?|hwb|(ok)?(lab|lch)|color-mix)\(.+\)$/;
+	const shadowRegex = /^(inset_)?-?((\d+)?\.?(\d+)[a-z]+|0)_-?((\d+)?\.?(\d+)[a-z]+|0)/;
+	const imageRegex = /^(url|image|image-set|cross-fade|element|(repeating-)?(linear|radial|conic)-gradient)\(.+\)$/;
+	let aKind = 0;
+	let aLabelS = -1;
+	let aLabelE = -1;
+	let aValS = -1;
+	let aValE = -1;
+	const isWordCode = (c) => c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c === 95;
+	const isUniWS = (c) => /\s/.test(String.fromCharCode(c));
+	const analyzeArb = (input, s, e) => {
+		aKind = 0;
+		aLabelS = -1;
+		if (e - s < 3) return;
+		const c0 = input.charCodeAt(s);
+		const cl = input.charCodeAt(e - 1);
+		if (c0 === 91 && cl === 93) aKind = 1;
+		else if (c0 === 40 && cl === 41) aKind = 2;
+		else return;
+		aValS = s + 1;
+		aValE = e - 1;
+		let p = s + 1;
+		if (isWordCode(input.charCodeAt(p))) {
+			p++;
+			while (p < e - 1) {
+				const c = input.charCodeAt(p);
+				if (!isWordCode(c) && c !== 45) break;
+				p++;
+			}
+			if (p < e - 2 && input.charCodeAt(p) === 58) {
+				aLabelS = s + 1;
+				aLabelE = p;
+				aValS = p + 1;
+			}
+		}
+	};
+	const spanEq = (input, s, e, str) => {
+		if (e - s !== str.length) return false;
+		for (let i = 0; i < str.length; i++) if (input.charCodeAt(s + i) !== str.charCodeAt(i)) return false;
+		return true;
+	};
+	const fractionRegex = /^\d+(?:\.\d+)?\/\d+(?:\.\d+)?$/;
+	const tshirtRegex = /^(\d+(\.\d+)?)?(xs|sm|md|lg|xl)$/;
+	const isNumStr = (v) => !!v && !Number.isNaN(Number(v));
+	const spanIsNamedContainerQuery = (input, s, e) => {
+		if (e - s < 11 || !spanEq(input, s, s + 10, "@container")) return false;
+		if (input.charCodeAt(s + 10) === 47) return e - s >= 12;
+		const c11 = input.charCodeAt(s + 11);
+		return c11 === 115 && e - s >= 17 && spanEq(input, s + 10, s + 16, "-size/") || c11 === 110 && e - s >= 19 && spanEq(input, s + 10, s + 18, "-normal/");
+	};
+	const VKIND = [
+		1,
+		1,
+		1,
+		1,
+		1,
+		1,
+		1,
+		1,
+		2,
+		2,
+		2,
+		2,
+		2,
+		2,
+		2
+	];
+	const VLABELS = "length|number|number weight|family-name|position percentage|length size bg-size|image url|shadow|length|family-name|position percentage|length size bg-size|image url|shadow|number weight".split("|").map((s) => s.split(" "));
+	const VFALL = [
+		2,
+		3,
+		1,
+		0,
+		0,
+		0,
+		4,
+		5,
+		0,
+		0,
+		0,
+		0,
+		0,
+		1,
+		1
+	];
+	const runValidator = (op, input, s, e) => {
+		if (op >= 10) {
+			if (op >= 25) return vCustom[op - 25](input.slice(s, e));
+			const i = op - 10;
+			if (aKind !== VKIND[i]) return false;
+			if (aLabelS >= 0) {
+				for (const L of VLABELS[i]) if (spanEq(input, aLabelS, aLabelE, L)) return true;
+				return false;
+			}
+			switch (VFALL[i]) {
+				case 0: return false;
+				case 1: return true;
+				case 2: {
+					const v = input.slice(aValS, aValE);
+					return lengthUnitRegex.test(v) && !colorFunctionRegex.test(v);
+				}
+				case 3: return isNumStr(input.slice(aValS, aValE));
+				case 4: return imageRegex.test(input.slice(aValS, aValE));
+				default: return shadowRegex.test(input.slice(aValS, aValE));
+			}
+		}
+		switch (op) {
+			case 0: return true;
+			case 1: return aKind === 0;
+			case 2: return aKind === 1;
+			case 3: return aKind === 2;
+			case 4: return fractionRegex.test(input.slice(s, e));
+			case 5: return isNumStr(input.slice(s, e));
+			case 6: {
+				const v = input.slice(s, e);
+				return !!v && Number.isInteger(Number(v));
+			}
+			case 7: return e > s && input.charCodeAt(e - 1) === 37 && isNumStr(input.slice(s, e - 1));
+			case 8: return tshirtRegex.test(input.slice(s, e));
+			default: return spanIsNamedContainerQuery(input, s, e);
+		}
+	};
+	const orderSensitive = new Set(typeof orderSensitiveModifiers === "string" ? orderSensitiveModifiers.split(" ") : orderSensitiveModifiers);
+	const internSpan = (map, input, s, e, imp, make) => {
+		const h = fnv(input, s, e) ^ (imp ? 0x9e3779b9 : 0) | 0;
+		let bucket = map.get(h);
+		if (bucket !== void 0) outer: for (let b = 0; b < bucket.length; b++) {
+			const en = bucket[b];
+			if (en.imp !== imp || en.k.length !== e - s) continue;
+			for (let i = 0; i < en.k.length; i++) if (en.k.charCodeAt(i) !== input.charCodeAt(s + i)) continue outer;
+			return en.id;
+		}
+		else map.set(h, bucket = []);
+		const k = input.slice(s, e);
+		const id = make(k);
+		bucket.push({
+			k,
+			imp,
+			id
+		});
+		return id;
+	};
+	let ctxByHash = /* @__PURE__ */ new Map();
+	let ctxByCanon = /* @__PURE__ */ new Map();
+	let nextCtxId = 2;
+	const MAX_CTX = 4096;
+	const canonicalizeContext = (raw, important) => {
+		const mods = [];
+		let dB = 0, dP = 0, start = 0;
+		for (let i = 0; i < raw.length; i++) {
+			const c = raw.charCodeAt(i);
+			if (dB === 0 && dP === 0 && c === 58) {
+				mods.push(raw.slice(start, i));
+				start = i + 1;
+			} else if (c === 91) dB++;
+			else if (c === 93) dB--;
+			else if (c === 40) dP++;
+			else if (c === 41) dP--;
+		}
+		mods.push(raw.slice(start));
+		let canonical = mods[0];
+		if (mods.length > 1) {
+			const result = [];
+			let segment = [];
+			for (const mod of mods) if (mod.charCodeAt(0) === 91 || orderSensitive.has(mod)) {
+				if (segment.length) {
+					result.push(...segment.sort());
+					segment = [];
+				}
+				result.push(mod);
+			} else segment.push(mod);
+			if (segment.length) result.push(...segment.sort());
+			canonical = result.join(":");
+		}
+		const key = important ? canonical + " !" : canonical;
+		let id = ctxByCanon.get(key);
+		if (id === void 0) ctxByCanon.set(key, id = nextCtxId++);
+		return id;
+	};
+	let dynByHash = /* @__PURE__ */ new Map();
+	let nextDynId = GROUP_COUNT;
+	const MAX_DYN = GROUP_COUNT + 4096;
+	const newDynId = () => nextDynId++;
+	const ID_LIMIT = 2097152;
+	const TOKEN_TABLE = 8192;
+	const memoHash = new Int32Array(TOKEN_TABLE);
+	const memoStr = new Array(TOKEN_TABLE).fill(null);
+	const memoGid = new Int32Array(TOKEN_TABLE);
+	const memoCtx = new Int32Array(TOKEN_TABLE);
+	const memoFlags = new Uint8Array(TOKEN_TABLE);
+	let memoTick = 0;
+	const memoPut = (way0, input, ts, te, h, gid, ctxId, flags) => {
+		let slot = way0;
+		if (memoStr[way0] !== null) {
+			if (memoStr[way0 | 1] === null) slot = way0 | 1;
+			else if ((memoTick++ & 3) === 0) slot = way0 | memoTick >> 2 & 1;
+			else return;
+		}
+		memoStr[slot] = input.slice(ts, te);
+		memoHash[slot] = h;
+		memoGid[slot] = gid;
+		memoCtx[slot] = ctxId;
+		memoFlags[slot] = flags;
+	};
+	const memoReset = () => memoStr.fill(null);
+	let cap = 256;
+	let tokI32 = [
+		new Int32Array(cap),
+		new Int32Array(cap),
+		new Int32Array(cap),
+		new Int32Array(cap)
+	];
+	let [tokStart, tokEnd, tokGid, tokCtx] = tokI32;
+	let tokFlags = new Uint8Array(cap);
+	let keep = new Uint8Array(cap);
+	const growTokens = () => {
+		cap *= 2;
+		tokI32 = tokI32.map((a) => {
+			const n = new Int32Array(cap);
+			n.set(a);
+			return n;
+		});
+		[tokStart, tokEnd, tokGid, tokCtx] = tokI32;
+		const nf = new Uint8Array(cap);
+		nf.set(tokFlags);
+		tokFlags = nf;
+		keep = new Uint8Array(cap);
+	};
+	let ckptCap = 64;
+	let ckptNode = new Int32Array(ckptCap);
+	let ckptTail = new Int32Array(ckptCap);
+	const claim0 = new Int32Array(GROUP_COUNT);
+	let CLAIM_TABLE = 2048;
+	let claimShift = 21;
+	let claimKeys = new Float64Array(CLAIM_TABLE);
+	let claimEpochs = new Int32Array(CLAIM_TABLE);
+	let epoch = 0;
+	const claimTest = (ctx, gid) => {
+		if (ctx === 0 && gid < GROUP_COUNT) {
+			if (claim0[gid] === epoch) return 1;
+			claim0[gid] = epoch;
+			return 0;
+		}
+		const key = ctx * 2097152 + gid + 1;
+		let idx = Math.imul(key, 0x9e3779b1) >>> claimShift;
+		for (;;) {
+			if (claimEpochs[idx] !== epoch) break;
+			if (claimKeys[idx] === key) return 1;
+			idx = idx + 1 & CLAIM_TABLE - 1;
+		}
+		claimKeys[idx] = key;
+		claimEpochs[idx] = epoch;
+		return 0;
+	};
+	const resolveAt = (input, bs, endPos, nodeAt, ckptAt) => {
+		if (endPos - bs >= 2 && input.charCodeAt(bs) === 91 && input.charCodeAt(endPos - 1) === 93) {
+			let colon = -1;
+			for (let p = bs + 1; p < endPos - 1; p++) if (input.charCodeAt(p) === 58) {
+				colon = p;
+				break;
+			}
+			if (colon === -1 || colon === bs + 1) return EXTERNAL;
+			return internSpan(dynByHash, input, bs + 1, colon, 0, newDynId);
+		}
+		if (nodeAt >= 0 && nodeGroup[nodeAt] >= 0) return nodeGroup[nodeAt];
+		for (let k = ckptAt - 1; k >= 0; k--) {
+			const tailStart = ckptTail[k];
+			if (tailStart > endPos) continue;
+			const nodeId = ckptNode[k];
+			const tlen = endPos - tailStart;
+			if (nodeHasLit[nodeId] === 1 && tlen > 0 && tlen <= litMaxLen) {
+				const c0 = input.charCodeAt(tailStart);
+				if (litNoArb === false || c0 !== 91 && c0 !== 40) {
+					const g = litProbe(nodeId, input, tailStart, endPos);
+					if (g >= 0) return g;
+				}
+			}
+			const vl = nodeVlist[nodeId];
+			if (vl < 0) continue;
+			const pat = vlistRef[vl];
+			const vs = vlistPat[pat];
+			const ve = vlistPat[pat + 1];
+			if (vs === ve) continue;
+			analyzeArb(input, tailStart, endPos);
+			const g0 = vgStart[vl] - vs;
+			for (let v = vs; v < ve; v++) if (runValidator(vlistOps[v], input, tailStart, endPos)) return vlistGroup[g0 + v];
+		}
+		return EXTERNAL;
+	};
+	const mergeClassList = (input) => {
+		const n = input.length;
+		let tokenCount = 0;
+		let totalTokenChars = 0;
+		let sawNonSpaceWS = false;
+		if (nextCtxId > MAX_CTX || ctxByHash.size > MAX_CTX) {
+			ctxByHash = /* @__PURE__ */ new Map();
+			ctxByCanon = /* @__PURE__ */ new Map();
+			nextCtxId = 2;
+			memoReset();
+		}
+		if (nextDynId > MAX_DYN) {
+			dynByHash = /* @__PURE__ */ new Map();
+			nextDynId = GROUP_COUNT;
+			memoReset();
+		}
+		let i = 0;
+		while (i < n) {
+			let c = input.charCodeAt(i);
+			if (c === 32 || c >= 9 && c <= 13 || c >= 160 && isUniWS(c)) {
+				if (c !== 32) sawNonSpaceWS = true;
+				i++;
+				continue;
+			}
+			const ts = i;
+			let th = 0;
+			while (i < n) {
+				c = input.charCodeAt(i);
+				if (c <= 32) {
+					if (c === 32) break;
+					if (c >= 9 && c <= 13) {
+						sawNonSpaceWS = true;
+						break;
+					}
+				} else if (c >= 160 && isUniWS(c)) {
+					sawNonSpaceWS = true;
+					break;
+				}
+				th = Math.imul(th ^ c, 16777619);
+				i++;
+			}
+			const te = i;
+			const len = te - ts;
+			if (tokenCount === cap) growTokens();
+			const t = tokenCount++;
+			tokStart[t] = ts;
+			tokEnd[t] = te;
+			totalTokenChars += len;
+			th ^= Math.imul(len, 0x9e3779b1);
+			const h = th ^ th >>> 15 | 0;
+			const way0 = h & 8190;
+			{
+				let hitAt = -1;
+				if (memoHash[way0] === h && memoStr[way0] !== null && memoStr[way0].length === len) hitAt = way0;
+				else if (memoHash[way0 | 1] === h && memoStr[way0 | 1] !== null && memoStr[way0 | 1].length === len) hitAt = way0 | 1;
+				if (hitAt >= 0) {
+					const s = memoStr[hitAt];
+					let ok = true;
+					for (let k = 0; k < len; k++) if (s.charCodeAt(k) !== input.charCodeAt(ts + k)) {
+						ok = false;
+						break;
+					}
+					if (ok) {
+						tokGid[t] = memoGid[hitAt];
+						tokCtx[t] = memoCtx[hitAt];
+						tokFlags[t] = memoFlags[hitAt];
+						continue;
+					}
+				}
+			}
+			let pts = ts;
+			if (FPL !== 0) {
+				if (te - ts <= FPL || !input.startsWith(FULL_PREFIX, ts)) {
+					tokGid[t] = EXTERNAL;
+					memoPut(way0, input, ts, te, h, EXTERNAL, 0, 0);
+					continue;
+				}
+				pts = ts + FPL;
+			}
+			let depthB = 0, depthP = 0;
+			let lastColon = -1, lastSlash = -1;
+			for (let p = pts; p < te; p++) {
+				const pc = input.charCodeAt(p);
+				if (depthB === 0 && depthP === 0) {
+					if (pc === 58) {
+						lastColon = p;
+						continue;
+					}
+					if (pc === 47) {
+						lastSlash = p;
+						continue;
+					}
+				}
+				if (pc === 91) depthB++;
+				else if (pc === 93) depthB--;
+				else if (pc === 40) depthP++;
+				else if (pc === 41) depthP--;
+			}
+			const modStart = lastColon >= pts ? lastColon + 1 : pts;
+			let bs = modStart;
+			let be = te;
+			let important = false;
+			let prefixShift = 0;
+			if (be > bs && input.charCodeAt(be - 1) === 33) {
+				important = true;
+				be--;
+			} else if (be > bs && input.charCodeAt(bs) === 33) {
+				important = true;
+				bs++;
+				prefixShift = 1;
+			}
+			let postfixEnd = -1;
+			if (lastSlash > modStart) {
+				postfixEnd = lastSlash + prefixShift;
+				if (postfixEnd >= be) postfixEnd = -1;
+			}
+			let feedStart = bs;
+			if (be - bs > 1 && input.charCodeAt(bs) === 45) feedStart = bs + 1;
+			let node = 0;
+			let lp = 0;
+			let le = 0;
+			let pending = -1;
+			let ckptTop = 0;
+			if (nodeVlist[0] >= 0 || nodeHasLit[0] === 1) {
+				ckptNode[0] = 0;
+				ckptTail[0] = feedStart;
+				ckptTop = 1;
+			}
+			let slashNode = DEAD;
+			let slashCkpt = 0;
+			for (let p = feedStart; p < be; p++) {
+				if (p === postfixEnd) {
+					slashNode = lp < le ? DEAD : node;
+					slashCkpt = ckptTop;
+				}
+				if (node !== DEAD) {
+					const cc = input.charCodeAt(p);
+					let arrived = -1;
+					if (lp < le) {
+						if (labelText.charCodeAt(lp) === cc) {
+							lp++;
+							if (lp === le) arrived = node = pending;
+						} else node = DEAD;
+					} else {
+						const es = edgeStart[node];
+						const ee = edgeStart[node + 1];
+						let next = DEAD;
+						for (let e = es; e < ee; e++) {
+							const ls = labelStart[e];
+							if (labelText.charCodeAt(ls) === cc) {
+								if (labelStart[e + 1] - ls === 1) arrived = next = edgeTarget[e];
+								else {
+									lp = ls + 1;
+									le = labelStart[e + 1];
+									pending = edgeTarget[e];
+									next = node;
+								}
+								break;
+							}
+						}
+						node = next;
+					}
+					if (arrived >= 0 && (nodeVlist[arrived] >= 0 || nodeHasLit[arrived] === 1) && p + 1 < be && input.charCodeAt(p + 1) === 45) {
+						if (ckptTop === ckptCap) {
+							ckptCap *= 2;
+							const nv = new Int32Array(ckptCap);
+							nv.set(ckptNode);
+							ckptNode = nv;
+							const nt = new Int32Array(ckptCap);
+							nt.set(ckptTail);
+							ckptTail = nt;
+						}
+						ckptNode[ckptTop] = arrived;
+						ckptTail[ckptTop] = p + 2;
+						ckptTop++;
+					}
+				}
+			}
+			if (postfixEnd === be) {
+				slashNode = lp < le ? DEAD : node;
+				slashCkpt = ckptTop;
+			}
+			const endNode = lp < le ? DEAD : node;
+			let gid;
+			let hasPostfix = false;
+			if (postfixEnd >= 0) {
+				hasPostfix = true;
+				gid = resolveAt(input, bs, postfixEnd, slashNode, slashCkpt);
+				if (gid !== EXTERNAL && gid < GROUP_COUNT && postfixLookupSet[gid]) {
+					const gidFull = resolveAt(input, bs, be, endNode, ckptTop);
+					if (gidFull !== EXTERNAL && gidFull !== gid) {
+						gid = gidFull;
+						hasPostfix = false;
+					}
+				} else if (gid === EXTERNAL) {
+					gid = resolveAt(input, bs, be, endNode, ckptTop);
+					hasPostfix = false;
+				}
+			} else gid = resolveAt(input, bs, be, endNode, ckptTop);
+			let ctxId = 0;
+			let flags = 0;
+			if (gid === EXTERNAL) tokGid[t] = EXTERNAL;
+			else {
+				flags = hasPostfix ? 1 : 0;
+				ctxId = pts >= lastColon ? important ? 1 : 0 : internSpan(ctxByHash, input, pts, lastColon, important ? 1 : 0, (k) => canonicalizeContext(k, important));
+				tokGid[t] = gid;
+				tokFlags[t] = flags;
+				tokCtx[t] = ctxId;
+			}
+			memoPut(way0, input, ts, te, h, gid, ctxId, flags);
+		}
+		if (tokenCount === 0) return "";
+		if (tokenCount === 1) return tokStart[0] === 0 && tokEnd[0] === n ? input : input.slice(tokStart[0], tokEnd[0]);
+		if (tokenCount * CLAIM_PER_TOKEN > CLAIM_TABLE) {
+			while (tokenCount * CLAIM_PER_TOKEN > CLAIM_TABLE) {
+				CLAIM_TABLE <<= 1;
+				claimShift--;
+			}
+			claimKeys = new Float64Array(CLAIM_TABLE);
+			claimEpochs = new Int32Array(CLAIM_TABLE);
+		}
+		if (nextCtxId >= ID_LIMIT || nextDynId >= ID_LIMIT) throw new Error("cn: too many distinct classes in one merge");
+		epoch = epoch + 1 | 0;
+		if (epoch === 0) {
+			claim0.fill(0);
+			claimEpochs.fill(0);
+			epoch = 1;
+		}
+		let didDrop = false;
+		for (let t = tokenCount - 1; t >= 0; t--) {
+			const gid = tokGid[t];
+			if (gid === EXTERNAL) {
+				keep[t] = 1;
+				continue;
+			}
+			const ctxId = tokCtx[t];
+			if (claimTest(ctxId, gid) === 1) {
+				keep[t] = 0;
+				didDrop = true;
+				continue;
+			}
+			keep[t] = 1;
+			if (gid < GROUP_COUNT) {
+				const r = adjRow[gid];
+				if (r >= 0) for (let k = adjStart[r]; k < adjStart[r + 1]; k++) claimTest(ctxId, adjTgt[k]);
+				if (tokFlags[t] & 1) {
+					for (let k = 0; k < patGid.length; k++) if (patGid[k] === gid) claimTest(ctxId, patTgt[k]);
+				}
+			}
+		}
+		if (!didDrop && !sawNonSpaceWS && n === totalTokenChars + tokenCount - 1) return input;
+		let out = "";
+		let t = 0;
+		while (t < tokenCount) {
+			if (!keep[t]) {
+				t++;
+				continue;
+			}
+			const runStart = tokStart[t];
+			let runEnd = tokEnd[t];
+			let u = t + 1;
+			while (u < tokenCount && keep[u] && tokStart[u] === runEnd + 1 && input.charCodeAt(runEnd) === 32) {
+				runEnd = tokEnd[u];
+				u++;
+			}
+			if (out.length > 0) out += " ";
+			out += input.slice(runStart, runEnd);
+			t = u;
+		}
+		return out;
+	};
+	const DOOR_SIZE = 16384;
+	const door = new Int32Array(DOOR_SIZE * 2);
+	let doorBase = 0;
+	let doorEpoch = 1;
+	let cache = Object.create(null);
+	let prevCache = Object.create(null);
+	let cacheMap = /* @__PURE__ */ new Map();
+	let prevCacheMap = /* @__PURE__ */ new Map();
+	let cacheCount = 0;
+	let doorMarks = 0;
+	const rotateDoor = () => {
+		doorBase ^= DOOR_SIZE;
+		doorEpoch = doorEpoch + 1 | 0;
+		doorMarks = 0;
+	};
+	const mergeCached = (input) => {
+		let merged = cache[input];
+		if (merged !== void 0) return merged;
+		const hash = spanHash(input, 0, input.length);
+		const slot = (hash & 16383) + doorBase;
+		const wasSeen = door[slot] === (hash ^ doorEpoch) || door[slot ^ DOOR_SIZE] === (hash ^ doorEpoch - 1);
+		if (wasSeen) {
+			merged = prevCache[input];
+			if (merged !== void 0) {
+				cache[input] = merged;
+				return merged;
+			}
+		}
+		merged = mergeClassList(input);
+		if (wasSeen) {
+			cache[input] = merged;
+			if (++cacheCount > cacheSize) {
+				cacheCount = 0;
+				prevCache = cache;
+				cache = Object.create(null);
+				rotateDoor();
+			}
+		} else {
+			door[slot] = hash ^ doorEpoch;
+			if (++doorMarks > DOOR_SIZE) rotateDoor();
+		}
+		return merged;
+	};
+	const mergeCachedMap = (input) => {
+		let merged = cacheMap.get(input);
+		if (merged !== void 0) return merged;
+		const hash = spanHash(input, 0, input.length);
+		const slot = (hash & 16383) + doorBase;
+		const wasSeen = door[slot] === (hash ^ doorEpoch) || door[slot ^ DOOR_SIZE] === (hash ^ doorEpoch - 1);
+		if (wasSeen) {
+			merged = prevCacheMap.get(input);
+			if (merged !== void 0) {
+				cacheMap.set(input, merged);
+				return merged;
+			}
+		}
+		merged = mergeClassList(input);
+		if (wasSeen) {
+			cacheMap.set(input, merged);
+			if (++cacheCount > cacheSize) {
+				cacheCount = 0;
+				prevCacheMap = cacheMap;
+				cacheMap = /* @__PURE__ */ new Map();
+				rotateDoor();
+			}
+		} else {
+			door[slot] = hash ^ doorEpoch;
+			if (++doorMarks > DOOR_SIZE) rotateDoor();
+		}
+		return merged;
+	};
+	const seenBefore = (input) => {
+		const hash = spanHash(input, 0, input.length);
+		const slot = (hash & 16383) + doorBase;
+		if (door[slot] === (hash ^ doorEpoch) || door[slot ^ DOOR_SIZE] === (hash ^ doorEpoch - 1)) return true;
+		door[slot] = hash ^ doorEpoch;
+		if (++doorMarks > DOOR_SIZE) rotateDoor();
+		return false;
+	};
+	const mergeString = cacheSize === 0 ? mergeClassList : IS_JSC ? (input) => {
+		const merged = cacheMap.get(input);
+		return merged !== void 0 ? merged : mergeCachedMap(input);
+	} : mergeCached;
+	const merge = function() {
+		return arguments.length === 1 && typeof arguments[0] === "string" ? mergeString(arguments[0]) : mergeString(twJoin.apply(null, arguments));
+	};
+	return {
+		merge,
+		mergeString,
+		seenBefore: cacheSize === 0 ? () => false : seenBefore,
+		mergeUncached: mergeClassList
+	};
+};
+const resolveValue = (v, clsxMode) => {
+	if (!v) return "";
+	if (typeof v === "string") return v;
+	let out = "";
+	if (typeof v.length === "number" && (clsxMode ? Array.isArray(v) : true)) {
+		const arr = v;
+		for (let i = 0; i < arr.length; i++) {
+			const item = arr[i];
+			if (!item) continue;
+			const r = typeof item === "string" ? item : resolveValue(item, clsxMode);
+			if (r) {
+				if (out) out += " ";
+				out += r;
+			}
+		}
+		return out;
+	}
+	if (clsxMode) {
+		if (typeof v === "number") return "" + v;
+		if (typeof v === "object") {
+			for (const k in v) if (v[k]) {
+				if (out) out += " ";
+				out += k;
+			}
+		}
+	}
+	return out;
+};
+const joinArgs = (args, clsxMode) => {
+	let s = "";
+	for (let i = 0; i < args.length; i++) {
+		const a = args[i];
+		if (!a) continue;
+		const r = typeof a === "string" ? a : resolveValue(a, clsxMode);
+		if (r) {
+			if (s) s += " ";
+			s += r;
+		}
+	}
+	return s;
+};
+/** join-only, `twJoin`-compatible (strings + nested arrays, falsy skipped) */
+const twJoin = function() {
+	return joinArgs(arguments, false);
+};
+const BUCKET_CAP = 256;
+const BUCKET_MISS_CAP = 16;
+const BUCKET_SKIP = 1024;
+const CHURN_SIZE = 4096;
+const wrapClsx = (mergeString, fresh) => {
+	const seenBefore = fresh === void 0 ? () => true : fresh.seenBefore;
+	const mergeUncached = fresh === void 0 ? mergeString : fresh.mergeUncached;
+	let argCache = /* @__PURE__ */ new Map();
+	let prevArgCache = /* @__PURE__ */ new Map();
+	let argCount = 0;
+	let lastHit = null;
+	let churnKey = null;
+	let churnOwn = [];
+	let churnVal = [];
+	let churnTick = 0;
+	const churnLookup = (key, own, join) => {
+		if (churnKey === null) {
+			churnKey = new Array(CHURN_SIZE).fill("");
+			churnOwn = new Array(CHURN_SIZE).fill("");
+			churnVal = new Array(CHURN_SIZE).fill("");
+		}
+		const way0 = spanHash(key, 0, key.length) & 4094;
+		if (churnKey[way0] === key && churnOwn[way0] === own) return churnVal[way0];
+		if (churnKey[way0 | 1] === key && churnOwn[way0 | 1] === own) return churnVal[way0 | 1];
+		const merged = mergeString(join ? own + " " + key : key);
+		const slot = churnKey[way0] === "" ? way0 : way0 | (churnKey[way0 | 1] === "" ? 1 : churnTick++ & 1);
+		churnKey[slot] = key;
+		churnOwn[slot] = own;
+		churnVal[slot] = merged;
+		return merged;
+	};
+	const match3 = (e, v0, v1, v2) => {
+		let k = 0;
+		if (v0) {
+			if (v0 !== e.a0) return false;
+			k = 1;
+		}
+		if (v1) {
+			if (v1 !== (k === 0 ? e.a0 : e.a1)) return false;
+			k++;
+		}
+		if (v2) {
+			if (v2 !== (k === 0 ? e.a0 : k === 1 ? e.a1 : e.a2)) return false;
+			k++;
+		}
+		return k === e.t;
+	};
+	const matchN = (e, vals) => {
+		const ea = e.a;
+		let k = 0;
+		for (let i = 0; i < vals.length; i++) {
+			const v = vals[i];
+			if (!v) continue;
+			if (v !== ea[k]) return false;
+			k++;
+		}
+		return k === e.t;
+	};
+	const resolveArgs = (vals, probed) => {
+		const nArgs = vals.length;
+		const pred = lastHit === null ? null : lastHit.n;
+		if (!probed) {
+			if (pred !== null && matchN(pred, vals)) {
+				lastHit = pred;
+				return pred.r;
+			}
+			if (lastHit !== null && lastHit !== pred && matchN(lastHit, vals)) return lastHit.r;
+		}
+		let first = "";
+		let firstIdx = -1;
+		let truthy = 0;
+		let hasResolvedValue = false;
+		for (let i = 0; i < nArgs; i++) {
+			let v = vals[i];
+			if (!v) continue;
+			if (typeof v !== "string") {
+				v = vals[i] = resolveValue(v, true);
+				if (!v) continue;
+				hasResolvedValue = true;
+			}
+			if (firstIdx < 0) {
+				first = v;
+				firstIdx = i;
+			}
+			truthy++;
+		}
+		if (truthy === 0) return "";
+		if (truthy === 1) return mergeString(first);
+		if (hasResolvedValue) {
+			if (pred !== null && matchN(pred, vals)) {
+				lastHit = pred;
+				return pred.r;
+			}
+			if (lastHit !== null && lastHit !== pred && matchN(lastHit, vals)) return lastHit.r;
+		}
+		let bucket = argCache.get(first);
+		if (bucket === void 0) {
+			bucket = prevArgCache.get(first);
+			if (bucket !== void 0) argCache.set(first, bucket);
+		}
+		let hit = null;
+		if (bucket !== void 0) {
+			if (bucket.skip > 0) {
+				bucket.skip--;
+				lastHit = null;
+				let joined = first;
+				for (let i = firstIdx + 1; i < nArgs; i++) {
+					const v = vals[i];
+					if (v) joined += " " + v;
+				}
+				return churnLookup(joined, "", false);
+			}
+			const entries = bucket.e;
+			outer: for (let b = 0; b < entries.length; b++) {
+				const e = entries[b];
+				if (e.t !== truthy) continue;
+				const ea = e.a;
+				let k = 1;
+				for (let i = firstIdx + 1; i < nArgs; i++) {
+					const v = vals[i];
+					if (v && v !== ea[k++]) continue outer;
+				}
+				hit = e;
+				break;
+			}
+			if (hit !== null) bucket.miss = 0;
+		}
+		if (hit === null) {
+			let joined = first;
+			const a = [first];
+			for (let i = firstIdx + 1; i < nArgs; i++) {
+				const v = vals[i];
+				if (!v) continue;
+				joined += " " + v;
+				a.push(v);
+			}
+			if (!seenBefore(joined)) return mergeUncached(joined);
+			hit = {
+				r: mergeString(joined),
+				t: a.length,
+				a0: a[0],
+				a1: a[1],
+				a2: a[2] ?? "",
+				a,
+				n: null
+			};
+			if (bucket === void 0) argCache.set(first, bucket = {
+				e: [],
+				miss: 0,
+				skip: 0,
+				at: 0
+			});
+			else if (++bucket.miss > BUCKET_MISS_CAP) {
+				bucket.miss = BUCKET_MISS_CAP;
+				bucket.skip = BUCKET_SKIP;
+				bucket.e.length = 0;
+				bucket.at = 0;
+			}
+			const entries = bucket.e;
+			if (entries.length < BUCKET_CAP) entries.push(hit);
+			else {
+				entries[bucket.at] = hit;
+				bucket.at = bucket.at + 1 & 255;
+			}
+			if (++argCount > 1e3) {
+				argCount = 0;
+				prevArgCache = argCache;
+				argCache = /* @__PURE__ */ new Map();
+			}
+		}
+		if (lastHit !== null && lastHit !== hit) lastHit.n = hit;
+		lastHit = hit;
+		return hit.r;
+	};
+	const mergeSingleValue = (value) => Array.isArray(value) ? resolveArgs(value.slice(), false) : mergeString(resolveValue(value, true));
+	return function(v0, v1, v2) {
+		const nArgs = arguments.length;
+		if ((nArgs | 1) === 3) {
+			const lh = lastHit;
+			if (lh !== null) {
+				const pred = lh.n;
+				if (pred !== null && match3(pred, v0, v1, v2)) {
+					lastHit = pred;
+					return pred.r;
+				}
+				if (lh !== pred && match3(lh, v0, v1, v2)) return lh.r;
+			}
+			if (nArgs === 2 && typeof v1 === "string" && v1 !== "") {
+				const bucket = argCache.get(v0);
+				if (bucket !== void 0 && bucket.skip > 0) {
+					bucket.skip--;
+					lastHit = null;
+					return churnLookup(v1, v0, true);
+				}
+			}
+			return resolveArgs([
+				v0,
+				v1,
+				v2
+			], true);
+		}
+		if (nArgs === 1) return typeof v0 === "string" ? mergeString(v0) : mergeSingleValue(v0);
+		const lh = lastHit;
+		if (lh !== null) {
+			const pred = lh.n;
+			if (pred !== null) {
+				const pa = pred.a;
+				let k = 0;
+				let ok = true;
+				for (let i = 0; i < nArgs; i++) {
+					const v = arguments[i];
+					if (!v) continue;
+					if (v !== pa[k]) {
+						ok = false;
+						break;
+					}
+					k++;
+				}
+				if (ok && k === pred.t) {
+					lastHit = pred;
+					return pred.r;
+				}
+			}
+			if (lh !== pred) {
+				const la = lh.a;
+				let k = 0;
+				let ok = true;
+				for (let i = 0; i < nArgs; i++) {
+					const v = arguments[i];
+					if (!v) continue;
+					if (v !== la[k]) {
+						ok = false;
+						break;
+					}
+					k++;
+				}
+				if (ok && k === lh.t) return lh.r;
+			}
+		}
+		const vals = [];
+		for (let i = 0; i < nArgs; i++) vals.push(arguments[i]);
+		return resolveArgs(vals, true);
+	};
+};
+// node_modules/cn/dist/index.js
+const instance = /* @__PURE__ */ createEngine(tables_generated_default);
+/**
+* Merge Tailwind CSS classes with clsx-style arguments (strings, arrays,
+* objects, conditionals). Drop-in replacement for `twMerge(clsx(...))`.
+*/
+const cn = /* @__PURE__ */ wrapClsx(instance.mergeString, instance);
+instance.merge;
+// node_modules/@radix-ui/react-compose-refs/dist/index.mjs
+var __defProp$29 = Object.defineProperty;
+var __name$29 = (target, value) => __defProp$29(target, "name", {
+	value,
+	configurable: true
+});
+function setRef$1(ref, value) {
+	if (typeof ref === "function") return ref(value);
+	else if (ref !== null && ref !== void 0) ref.current = value;
+}
+__name$29(setRef$1, "setRef");
+function composeRefs(...refs) {
+	return (node) => {
+		let hasCleanup = false;
+		const cleanups = refs.map((ref) => {
+			const cleanup = setRef$1(ref, node);
+			if (!hasCleanup && typeof cleanup == "function") hasCleanup = true;
+			return cleanup;
+		});
+		if (hasCleanup) return () => {
+			for (let i = 0; i < cleanups.length; i++) {
+				const cleanup = cleanups[i];
+				if (typeof cleanup == "function") cleanup();
+				else setRef$1(refs[i], null);
+			}
+		};
+	};
+}
+__name$29(composeRefs, "composeRefs");
+function useComposedRefs(...refs) {
+	return React.useCallback(composeRefs(...refs), refs);
+}
+__name$29(useComposedRefs, "useComposedRefs");
+// node_modules/@radix-ui/utils/dist/aria.mjs
+var __defProp$28 = Object.defineProperty;
+var __name$28 = (target, value) => __defProp$28(target, "name", {
+	value,
+	configurable: true
+});
+function concatAriaDescribedby(...values) {
+	const ids = /* @__PURE__ */ new Set();
+	for (const value of values) {
+		if (typeof value !== "string") continue;
+		for (const id of value.trim().split(/\s+/)) if (id) ids.add(id);
+	}
+	return ids.size > 0 ? Array.from(ids).join(" ") : void 0;
+}
+__name$28(concatAriaDescribedby, "concatAriaDescribedby");
+// node_modules/@radix-ui/utils/dist/type-checking.mjs
+var __defProp$27 = Object.defineProperty;
+var __name$27 = (target, value) => __defProp$27(target, "name", {
+	value,
+	configurable: true
+});
+function isFunction$1(value) {
+	return !(!value || "[object Function]" !== {}.toString.call(value));
+}
+__name$27(isFunction$1, "isFunction");
+function isPromiseLike(value) {
+	return typeof value === "object" && value !== null && "then" in value;
+}
+__name$27(isPromiseLike, "isPromiseLike");
+// node_modules/@radix-ui/utils/dist/react.mjs
+var __defProp$26 = Object.defineProperty;
+var __name$26 = (target, value) => __defProp$26(target, "name", {
+	value,
+	configurable: true
+});
+var use$1 = React[" use ".trim().toString()];
+var REACT_LAZY_TYPE = Symbol.for("react.lazy");
+function isLazyComponent(element) {
+	return element != null && typeof element === "object" && "$$typeof" in element && element.$$typeof === REACT_LAZY_TYPE && "_payload" in element && isPromiseLike(element._payload);
+}
+__name$26(isLazyComponent, "isLazyComponent");
+function whenMouse(handler) {
+	return (event) => event.pointerType === "mouse" ? handler(event) : void 0;
+}
+__name$26(whenMouse, "whenMouse");
+function useUnwrappedLazy(value) {
+	let unwrapped = value;
+	while (isLazyComponent(unwrapped) && typeof use$1 === "function") unwrapped = use$1(unwrapped._payload);
+	return unwrapped;
+}
+__name$26(useUnwrappedLazy, "useUnwrappedLazy");
+// node_modules/@radix-ui/react-slot/dist/index.mjs
+var __defProp$25 = Object.defineProperty;
+var __name$25 = (target, value) => __defProp$25(target, "name", {
+	value,
+	configurable: true
+});
+var use = React[" use ".trim().toString()];
+// @__NO_SIDE_EFFECTS__
+function createSlot(ownerName) {
+	const Slot2 = React.forwardRef((props, forwardedRef) => {
+		let { children, ...slotProps } = props;
+		let slottableElement = null;
+		let hasSlottable = false;
+		const newChildren = [];
+		children = useUnwrappedLazy(children);
+		React.Children.forEach(children, (maybeSlottable) => {
+			if (isSlottable(maybeSlottable)) {
+				hasSlottable = true;
+				const slottable = maybeSlottable;
+				let child = "child" in slottable.props ? slottable.props.child : slottable.props.children;
+				while (isLazyComponent(child) && typeof use === "function") child = use(child._payload);
+				slottableElement = getSlottableElementFromSlottable(slottable, child);
+				newChildren.push(slottableElement?.props?.children);
+			} else newChildren.push(maybeSlottable);
+		});
+		if (slottableElement) slottableElement = React.cloneElement(slottableElement, void 0, newChildren);
+		else if (!hasSlottable && React.Children.count(children) === 1 && React.isValidElement(children)) slottableElement = children;
+		const slottableElementRef = slottableElement ? getElementRef$1(slottableElement) : void 0;
+		const composedRef = useComposedRefs(forwardedRef, slottableElementRef);
+		if (!slottableElement) {
+			if (children || children === 0) throw new Error(hasSlottable ? createSlottableError(ownerName) : createSlotError(ownerName));
+			return children;
+		}
+		const mergedProps = mergeProps(slotProps, slottableElement.props ?? {});
+		if (slottableElement.type !== React.Fragment) mergedProps.ref = forwardedRef ? composedRef : slottableElementRef;
+		return React.cloneElement(slottableElement, mergedProps);
+	});
+	Slot2.displayName = `${ownerName}.Slot`;
+	return Slot2;
+}
+__name$25(createSlot, "createSlot");
+var Slot$1 = /* @__PURE__ */ createSlot("Slot");
+var SLOTTABLE_IDENTIFIER = Symbol.for("radix.slottable");
+// @__NO_SIDE_EFFECTS__
+function createSlottable(ownerName) {
+	const Slottable2 = /* @__PURE__ */ __name$25((props) => "child" in props ? props.children(props.child) : props.children, "Slottable");
+	Slottable2.displayName = `${ownerName}.Slottable`;
+	Slottable2.__radixId = SLOTTABLE_IDENTIFIER;
+	return Slottable2;
+}
+__name$25(createSlottable, "createSlottable");
+var getSlottableElementFromSlottable = /* @__PURE__ */ __name$25((slottable, child) => {
+	if ("child" in slottable.props) {
+		if (!React.isValidElement(child)) return null;
+		return React.cloneElement(child, void 0, slottable.props.children(child.props.children));
+	}
+	return React.isValidElement(child) ? child : null;
+}, "getSlottableElementFromSlottable");
+function mergeProps(slotProps, childProps) {
+	const overrideProps = { ...childProps };
+	for (const propName in childProps) {
+		const slotPropValue = slotProps[propName];
+		const childPropValue = childProps[propName];
+		if (/^on[A-Z]/.test(propName)) {
+			if (slotPropValue && childPropValue) overrideProps[propName] = (...args) => {
+				const result = childPropValue(...args);
+				slotPropValue(...args);
+				return result;
+			};
+			else if (slotPropValue) overrideProps[propName] = slotPropValue;
+		} else if (propName === "style") overrideProps[propName] = {
+			...slotPropValue,
+			...childPropValue
+		};
+		else if (propName === "className") overrideProps[propName] = [slotPropValue, childPropValue].filter(Boolean).join(" ");
+		else if (propName === "aria-describedby") overrideProps[propName] = concatAriaDescribedby(childPropValue, slotPropValue);
+	}
+	return {
+		...slotProps,
+		...overrideProps
+	};
+}
+__name$25(mergeProps, "mergeProps");
+function getElementRef$1(element) {
+	let getter = Object.getOwnPropertyDescriptor(element.props, "ref")?.get;
+	let mayWarn = getter && "isReactWarning" in getter && getter.isReactWarning;
+	if (mayWarn) return element.ref;
+	getter = Object.getOwnPropertyDescriptor(element, "ref")?.get;
+	mayWarn = getter && "isReactWarning" in getter && getter.isReactWarning;
+	if (mayWarn) return element.props.ref;
+	return element.props.ref || element.ref;
+}
+__name$25(getElementRef$1, "getElementRef");
+function isSlottable(child) {
+	return React.isValidElement(child) && typeof child.type === "function" && "__radixId" in child.type && child.type.__radixId === SLOTTABLE_IDENTIFIER;
+}
+__name$25(isSlottable, "isSlottable");
+var createSlotError = /* @__PURE__ */ __name$25((ownerName) => {
+	return `${ownerName} failed to slot onto its children. Expected a single React element child or \`Slottable\`.`;
+}, "createSlotError");
+var createSlottableError = /* @__PURE__ */ __name$25((ownerName) => {
+	return `${ownerName} failed to slot onto its \`Slottable\`. Expected \`Slottable\` to receive a single React element child.`;
+}, "createSlottableError");
+// node_modules/@radix-ui/react-primitive/dist/index.mjs
+var __defProp$24 = Object.defineProperty;
+var __name$24 = (target, value) => __defProp$24(target, "name", {
+	value,
+	configurable: true
+});
+var Primitive = [
+	"a",
+	"button",
+	"div",
+	"form",
+	"h2",
+	"h3",
+	"img",
+	"input",
+	"label",
+	"li",
+	"nav",
+	"ol",
+	"p",
+	"select",
+	"span",
+	"svg",
+	"ul"
+].reduce((primitive, node) => {
+	const Slot = /* @__PURE__ */ createSlot(`Primitive.${node}`);
+	const Node = React.forwardRef((props, forwardedRef) => {
+		const { asChild, ...primitiveProps } = props;
+		const Comp = asChild ? Slot : node;
+		if (typeof window !== "undefined") window[Symbol.for("radix-ui")] = true;
+		return /* @__PURE__ */ jsx(Comp, {
+			...primitiveProps,
+			ref: forwardedRef
+		});
+	});
+	Node.displayName = `Primitive.${node}`;
+	return {
+		...primitive,
+		[node]: Node
+	};
+}, {});
+function dispatchDiscreteCustomEvent(target, event) {
+	if (target) ReactDOM.flushSync(() => target.dispatchEvent(event));
+}
+__name$24(dispatchDiscreteCustomEvent, "dispatchDiscreteCustomEvent");
+// node_modules/@radix-ui/react-visually-hidden/dist/index.mjs
+var __defProp$23 = Object.defineProperty;
+var __name$23 = (target, value) => __defProp$23(target, "name", {
+	value,
+	configurable: true
+});
+var VISUALLY_HIDDEN_STYLES = Object.freeze({
+	position: "absolute",
+	border: 0,
+	width: 1,
+	height: 1,
+	padding: 0,
+	margin: -1,
+	overflow: "hidden",
+	clip: "rect(0, 0, 0, 0)",
+	whiteSpace: "nowrap",
+	wordWrap: "normal"
+});
+var VisuallyHidden = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$23(function VisuallyHidden2(props, forwardedRef) {
+	return /* @__PURE__ */ jsx(Primitive.span, {
+		...props,
+		ref: forwardedRef,
+		style: {
+			...VISUALLY_HIDDEN_STYLES,
+			...props.style
+		}
+	});
+}, "VisuallyHidden"));
+// node_modules/@radix-ui/react-context/dist/index.mjs
+var __defProp$22 = Object.defineProperty;
+var __name$22 = (target, value) => __defProp$22(target, "name", {
+	value,
+	configurable: true
+});
+// @__NO_SIDE_EFFECTS__
+function createContext2(rootComponentName, defaultContext) {
+	const Context = React.createContext(defaultContext);
+	Context.displayName = rootComponentName + "Context";
+	const Provider = /* @__PURE__ */ __name$22((props) => {
+		const { children, ...context } = props;
+		const value = React.useMemo(() => context, Object.values(context));
+		return /* @__PURE__ */ jsx(Context.Provider, {
+			value,
+			children
+		});
+	}, "Provider");
+	Provider.displayName = rootComponentName + "Provider";
+	function useContext2(consumerName, options = {}) {
+		const { optional = false } = options;
+		const context = React.useContext(Context);
+		if (context) return context;
+		if (defaultContext !== void 0) return defaultContext;
+		if (optional) return void 0;
+		throw new Error(`\`${consumerName}\` must be used within \`${rootComponentName}\``);
+	}
+	__name$22(useContext2, "useContext");
+	return [Provider, useContext2];
+}
+__name$22(createContext2, "createContext");
+// @__NO_SIDE_EFFECTS__
+function createContextScope(scopeName, createContextScopeDeps = []) {
+	let defaultContexts = [];
+	function createContext3(rootComponentName, defaultContext) {
+		const BaseContext = React.createContext(defaultContext);
+		BaseContext.displayName = rootComponentName + "Context";
+		const index = defaultContexts.length;
+		defaultContexts = [...defaultContexts, defaultContext];
+		const Provider = /* @__PURE__ */ __name$22((props) => {
+			const { scope, children, ...context } = props;
+			const Context = scope?.[scopeName]?.[index] || BaseContext;
+			const value = React.useMemo(() => context, Object.values(context));
+			return /* @__PURE__ */ jsx(Context.Provider, {
+				value,
+				children
+			});
+		}, "Provider");
+		Provider.displayName = rootComponentName + "Provider";
+		function useContext2(consumerName, scope, options = {}) {
+			const { optional = false } = options;
+			const Context = scope?.[scopeName]?.[index] || BaseContext;
+			const context = React.useContext(Context);
+			if (context) return context;
+			if (defaultContext !== void 0) return defaultContext;
+			if (optional) return void 0;
+			throw new Error(`\`${consumerName}\` must be used within \`${rootComponentName}\``);
+		}
+		__name$22(useContext2, "useContext");
+		return [Provider, useContext2];
+	}
+	__name$22(createContext3, "createContext");
+	const createScope = /* @__PURE__ */ __name$22(() => {
+		const scopeContexts = defaultContexts.map((defaultContext) => {
+			return React.createContext(defaultContext);
+		});
+		return /* @__PURE__ */ __name$22(function useScope(scope) {
+			const contexts = scope?.[scopeName] || scopeContexts;
+			return React.useMemo(() => ({ [`__scope${scopeName}`]: {
+				...scope,
+				[scopeName]: contexts
+			} }), [scope, contexts]);
+		}, "useScope");
+	}, "createScope");
+	createScope.scopeName = scopeName;
+	return [createContext3, composeContextScopes(createScope, ...createContextScopeDeps)];
+}
+__name$22(createContextScope, "createContextScope");
+function composeContextScopes(...scopes) {
+	const baseScope = scopes[0];
+	if (scopes.length === 1) return baseScope;
+	const createScope = /* @__PURE__ */ __name$22(() => {
+		const scopeHooks = scopes.map((createScope2) => ({
+			useScope: createScope2(),
+			scopeName: createScope2.scopeName
+		}));
+		return /* @__PURE__ */ __name$22(function useComposedScopes(overrideScopes) {
+			const nextScopes = scopeHooks.reduce((nextScopes2, { useScope, scopeName }) => {
+				const currentScope = useScope(overrideScopes)[`__scope${scopeName}`];
+				return {
+					...nextScopes2,
+					...currentScope
+				};
+			}, {});
+			return React.useMemo(() => ({ [`__scope${baseScope.scopeName}`]: nextScopes }), [nextScopes]);
+		}, "useComposedScopes");
+	}, "createScope");
+	createScope.scopeName = baseScope.scopeName;
+	return createScope;
+}
+__name$22(composeContextScopes, "composeContextScopes");
+// node_modules/@radix-ui/utils/dist/can-use-dom.mjs
+var canUseDOM = !!(typeof window !== "undefined" && window.document && window.document.createElement);
+// node_modules/@radix-ui/react-use-layout-effect/dist/index.mjs
+var useLayoutEffect2 = canUseDOM ? React.useLayoutEffect : () => {};
+// node_modules/@radix-ui/react-collection/dist/index.mjs
+var __defProp$21 = Object.defineProperty;
+var __name$21 = (target, value) => __defProp$21(target, "name", {
+	value,
+	configurable: true
+});
+// @__NO_SIDE_EFFECTS__
+function createCollection(name) {
+	const PROVIDER_NAME = name + "CollectionProvider";
+	const [createCollectionContext, createCollectionScope] = /* @__PURE__ */ createContextScope(PROVIDER_NAME);
+	const [CollectionProviderImpl, useCollectionContext] = createCollectionContext(PROVIDER_NAME, {
+		collectionRef: { current: null },
+		itemMap: /* @__PURE__ */ new Map()
+	});
+	const CollectionProvider = /* @__PURE__ */ __name$21((props) => {
+		const { scope, children } = props;
+		const ref = React.useRef(null);
+		const itemMap = React.useRef(/* @__PURE__ */ new Map()).current;
+		return /* @__PURE__ */ jsx(CollectionProviderImpl, {
+			scope,
+			itemMap,
+			collectionRef: ref,
+			children
+		});
+	}, "CollectionProvider");
+	CollectionProvider.displayName = PROVIDER_NAME;
+	const COLLECTION_SLOT_NAME = name + "CollectionSlot";
+	const CollectionSlotImpl = /* @__PURE__ */ createSlot(COLLECTION_SLOT_NAME);
+	const CollectionSlot = React.forwardRef((props, forwardedRef) => {
+		const { scope, children } = props;
+		const composedRefs = useComposedRefs(forwardedRef, useCollectionContext(COLLECTION_SLOT_NAME, scope).collectionRef);
+		return /* @__PURE__ */ jsx(CollectionSlotImpl, {
+			ref: composedRefs,
+			children
+		});
+	});
+	CollectionSlot.displayName = COLLECTION_SLOT_NAME;
+	const ITEM_SLOT_NAME = name + "CollectionItemSlot";
+	const ITEM_DATA_ATTR = "data-radix-collection-item";
+	const CollectionItemSlotImpl = /* @__PURE__ */ createSlot(ITEM_SLOT_NAME);
+	const CollectionItemSlot = React.forwardRef((props, forwardedRef) => {
+		const { scope, children, ...itemData } = props;
+		const ref = React.useRef(null);
+		const composedRefs = useComposedRefs(forwardedRef, ref);
+		const context = useCollectionContext(ITEM_SLOT_NAME, scope);
+		React.useEffect(() => {
+			context.itemMap.set(ref, {
+				ref,
+				...itemData
+			});
+			return () => void context.itemMap.delete(ref);
+		});
+		return /* @__PURE__ */ jsx(CollectionItemSlotImpl, {
+			[ITEM_DATA_ATTR]: "",
+			ref: composedRefs,
+			children
+		});
+	});
+	CollectionItemSlot.displayName = ITEM_SLOT_NAME;
+	function useCollection(scope) {
+		const context = useCollectionContext(name + "CollectionConsumer", scope);
+		return React.useCallback(() => {
+			const collectionNode = context.collectionRef.current;
+			if (!collectionNode) return [];
+			const orderedNodes = Array.from(collectionNode.querySelectorAll(`[${ITEM_DATA_ATTR}]`));
+			return Array.from(context.itemMap.values()).sort((a, b) => orderedNodes.indexOf(a.ref.current) - orderedNodes.indexOf(b.ref.current));
+		}, [context.collectionRef, context.itemMap]);
+	}
+	__name$21(useCollection, "useCollection");
+	return [
+		{
+			Provider: CollectionProvider,
+			Slot: CollectionSlot,
+			ItemSlot: CollectionItemSlot
+		},
+		useCollection,
+		createCollectionScope
+	];
+}
+__name$21(createCollection, "createCollection");
+var OrderedDict = class _OrderedDict extends Map {
+	static {
+		__name$21(this, "OrderedDict");
+	}
+	#keyCache = null;
+	constructor(entries) {
+		super();
+		for (const [key, value] of entries ?? []) this.set(key, value);
+	}
+	get #keys() {
+		return this.#keyCache ??= [...super.keys()];
+	}
+	set(key, value) {
+		if (this.#keyCache && !this.has(key)) this.#keyCache.push(key);
+		super.set(key, value);
+		return this;
+	}
+	/**
+	* Sets a key-value pair so that it ends up at the given index.
+	* - Existing keys are moved
+	* - Negative indices count from the end of the resulting dictionary, so
+	*   inserting at -1 makes the item the last one, -2 the second to last, etc.
+	* - Out-of-range indices are clamped
+	*/
+	insert(index, key, value) {
+		const has = this.has(key);
+		const finalSize = has ? this.size : this.size + 1;
+		const relativeIndex = toSafeInteger(index);
+		const targetIndex = relativeIndex >= 0 ? Math.min(relativeIndex, finalSize - 1) : Math.max(finalSize + relativeIndex, 0);
+		if (has ? this.#keys.indexOf(key) === targetIndex : targetIndex === this.size) {
+			this.set(key, value);
+			return this;
+		}
+		const keys = this.#keys.filter((existingKey) => existingKey !== key);
+		keys.splice(targetIndex, 0, key);
+		const entries = keys.map((entryKey) => [entryKey, entryKey === key ? value : this.get(entryKey)]);
+		this.clear();
+		for (const [entryKey, entryValue] of entries) this.set(entryKey, entryValue);
+		return this;
+	}
+	with(index, key, value) {
+		const copy = new _OrderedDict(this);
+		copy.insert(index, key, value);
+		return copy;
+	}
+	before(key) {
+		const index = this.#keys.indexOf(key) - 1;
+		if (index < 0) return;
+		return this.entryAt(index);
+	}
+	/**
+	* Sets a new key-value pair at the position before the given key.
+	*/
+	setBefore(key, newKey, value) {
+		const index = this.#keys.indexOf(key);
+		if (index === -1) return this;
+		const currentIndex = this.#keys.indexOf(newKey);
+		const targetIndex = currentIndex !== -1 && currentIndex < index ? index - 1 : index;
+		return this.insert(targetIndex, newKey, value);
+	}
+	after(key) {
+		let index = this.#keys.indexOf(key);
+		index = index === -1 || index === this.size - 1 ? -1 : index + 1;
+		if (index === -1) return;
+		return this.entryAt(index);
+	}
+	/**
+	* Sets a new key-value pair at the position after the given key.
+	*/
+	setAfter(key, newKey, value) {
+		const index = this.#keys.indexOf(key);
+		if (index === -1) return this;
+		const currentIndex = this.#keys.indexOf(newKey);
+		const targetIndex = currentIndex !== -1 && currentIndex <= index ? index : index + 1;
+		return this.insert(targetIndex, newKey, value);
+	}
+	first() {
+		return this.entryAt(0);
+	}
+	last() {
+		return this.entryAt(-1);
+	}
+	clear() {
+		this.#keyCache = null;
+		return super.clear();
+	}
+	delete(key) {
+		const deleted = super.delete(key);
+		if (deleted) this.#keyCache = null;
+		return deleted;
+	}
+	deleteAt(index) {
+		const key = this.keyAt(index);
+		if (key !== void 0) return this.delete(key);
+		return false;
+	}
+	at(index) {
+		const key = at(this.#keys, index);
+		if (key !== void 0) return this.get(key);
+	}
+	entryAt(index) {
+		const key = at(this.#keys, index);
+		if (key !== void 0) return [key, this.get(key)];
+	}
+	indexOf(key) {
+		return this.#keys.indexOf(key);
+	}
+	keyAt(index) {
+		return at(this.#keys, index);
+	}
+	from(key, offset) {
+		const index = this.indexOf(key);
+		if (index === -1) return;
+		let dest = index + offset;
+		if (dest < 0) dest = 0;
+		if (dest >= this.size) dest = this.size - 1;
+		return this.at(dest);
+	}
+	keyFrom(key, offset) {
+		const index = this.indexOf(key);
+		if (index === -1) return;
+		let dest = index + offset;
+		if (dest < 0) dest = 0;
+		if (dest >= this.size) dest = this.size - 1;
+		return this.keyAt(dest);
+	}
+	find(predicate, thisArg) {
+		let index = 0;
+		for (const entry of this) {
+			if (Reflect.apply(predicate, thisArg, [
+				entry,
+				index,
+				this
+			])) return entry;
+			index++;
+		}
+	}
+	findIndex(predicate, thisArg) {
+		let index = 0;
+		for (const entry of this) {
+			if (Reflect.apply(predicate, thisArg, [
+				entry,
+				index,
+				this
+			])) return index;
+			index++;
+		}
+		return -1;
+	}
+	filter(predicate, thisArg) {
+		const entries = [];
+		let index = 0;
+		for (const entry of this) {
+			if (Reflect.apply(predicate, thisArg, [
+				entry,
+				index,
+				this
+			])) entries.push(entry);
+			index++;
+		}
+		return new _OrderedDict(entries);
+	}
+	map(callbackfn, thisArg) {
+		const entries = [];
+		let index = 0;
+		for (const entry of this) {
+			entries.push([entry[0], Reflect.apply(callbackfn, thisArg, [
+				entry,
+				index,
+				this
+			])]);
+			index++;
+		}
+		return new _OrderedDict(entries);
+	}
+	reduce(...args) {
+		const [callbackfn, initialValue] = args;
+		const hasInitialValue = args.length > 1;
+		if (!hasInitialValue && this.size === 0) throw new TypeError("Reduce of empty OrderedDict with no initial value");
+		let index = 0;
+		let accumulator = initialValue;
+		for (const entry of this) {
+			if (index === 0 && !hasInitialValue) accumulator = entry;
+			else accumulator = Reflect.apply(callbackfn, this, [
+				accumulator,
+				entry,
+				index,
+				this
+			]);
+			index++;
+		}
+		return accumulator;
+	}
+	reduceRight(...args) {
+		const [callbackfn, initialValue] = args;
+		const hasInitialValue = args.length > 1;
+		if (!hasInitialValue && this.size === 0) throw new TypeError("Reduce of empty OrderedDict with no initial value");
+		let accumulator = initialValue;
+		for (let index = this.size - 1; index >= 0; index--) {
+			const entry = this.entryAt(index);
+			if (index === this.size - 1 && !hasInitialValue) accumulator = entry;
+			else accumulator = Reflect.apply(callbackfn, this, [
+				accumulator,
+				entry,
+				index,
+				this
+			]);
+		}
+		return accumulator;
+	}
+	/**
+	* Sorts the dictionary in place. This method mutates the dictionary and
+	* returns a reference to the same object
+	*
+	* @param compareFn Function used to determine the order of the elements. It
+	* is expected to return a negative value if the first argument is less than
+	* the second argument, zero if they're equal, and a positive value otherwise.
+	*/
+	sort(compareFn) {
+		if (typeof compareFn !== "function") throw new TypeError(`OrderedDict.sort requires a compare function`);
+		const entries = [...this.entries()].sort(compareFn);
+		this.clear();
+		for (const [key, value] of entries) this.set(key, value);
+		return this;
+	}
+	/**
+	* Returns a copy of the dictionary with its elements sorted.
+	*
+	* @param compareFn Function used to determine the order of the elements. It
+	* is expected to return a negative value if the first argument is less than
+	* the second argument, zero if they're equal, and a positive value otherwise.
+	*/
+	toSorted(compareFn) {
+		if (typeof compareFn !== "function") throw new TypeError(`OrderedDict.toSorted requires a compare function`);
+		const entries = [...this.entries()].sort(compareFn);
+		return new _OrderedDict(entries);
+	}
+	toReversed() {
+		const reversed = new _OrderedDict();
+		for (let index = this.size - 1; index >= 0; index--) {
+			const key = this.keyAt(index);
+			const element = this.get(key);
+			reversed.set(key, element);
+		}
+		return reversed;
+	}
+	toSpliced(...args) {
+		const entries = [...this.entries()];
+		entries.splice(...args);
+		return new _OrderedDict(entries);
+	}
+	slice(start, end) {
+		const result = new _OrderedDict();
+		for (const key of this.#keys.slice(start, end)) result.set(key, this.get(key));
+		return result;
+	}
+	every(predicate, thisArg) {
+		let index = 0;
+		for (const entry of this) {
+			if (!Reflect.apply(predicate, thisArg, [
+				entry,
+				index,
+				this
+			])) return false;
+			index++;
+		}
+		return true;
+	}
+	some(predicate, thisArg) {
+		let index = 0;
+		for (const entry of this) {
+			if (Reflect.apply(predicate, thisArg, [
+				entry,
+				index,
+				this
+			])) return true;
+			index++;
+		}
+		return false;
+	}
+};
+function at(array, index) {
+	if ("at" in Array.prototype) return Array.prototype.at.call(array, index);
+	const actualIndex = toSafeIndex(array, index);
+	return actualIndex === -1 ? void 0 : array[actualIndex];
+}
+__name$21(at, "at");
+function toSafeIndex(array, index) {
+	const length = array.length;
+	const relativeIndex = toSafeInteger(index);
+	const actualIndex = relativeIndex >= 0 ? relativeIndex : length + relativeIndex;
+	return actualIndex < 0 || actualIndex >= length ? -1 : actualIndex;
+}
+__name$21(toSafeIndex, "toSafeIndex");
+function toSafeInteger(number) {
+	return number !== number || number === 0 ? 0 : Math.trunc(number);
+}
+__name$21(toSafeInteger, "toSafeInteger");
+// @__NO_SIDE_EFFECTS__
+function createCollection2(name) {
+	const PROVIDER_NAME = name + "CollectionProvider";
+	const [createCollectionContext, createCollectionScope] = /* @__PURE__ */ createContextScope(PROVIDER_NAME);
+	const [CollectionStableContextProvider, useStableCollectionContext] = createCollectionContext(PROVIDER_NAME);
+	CollectionStableContextProvider.displayName = name + "CollectionStableContextProvider";
+	const [CollectionStatefulContextProvider, useStatefulCollectionContext] = createCollectionContext(PROVIDER_NAME);
+	CollectionStatefulContextProvider.displayName = name + "CollectionStatefulContextProvider";
+	const CollectionProvider = /* @__PURE__ */ __name$21(({ state, ...props }) => {
+		return state ? /* @__PURE__ */ jsx(CollectionProviderImpl, {
+			...props,
+			state
+		}) : /* @__PURE__ */ jsx(CollectionInit, { ...props });
+	}, "CollectionProvider");
+	CollectionProvider.displayName = PROVIDER_NAME;
+	const CollectionInit = /* @__PURE__ */ __name$21((props) => {
+		const state = useInitCollection();
+		return /* @__PURE__ */ jsx(CollectionProviderImpl, {
+			...props,
+			state
+		});
+	}, "CollectionInit");
+	CollectionInit.displayName = name + "CollectionInit";
+	const CollectionProviderImpl = /* @__PURE__ */ __name$21((props) => {
+		const { scope, children, state } = props;
+		const ref = React.useRef(null);
+		const [collectionElement, setCollectionElement] = React.useState(null);
+		const composeRefs = useComposedRefs(ref, setCollectionElement);
+		const [collection, setCollection] = state;
+		const registryRef = React.useRef(new OrderedDict());
+		const getCollection = React.useCallback(() => {
+			const registry = registryRef.current;
+			if (!isInDocumentOrder(registry)) registry.sort(sortByDocumentPosition);
+			return registry;
+		}, []);
+		React.useEffect(() => {
+			if (!collectionElement) return;
+			const observer = getChildListObserver(() => {
+				setCollection(toDocumentOrder);
+			});
+			observer.observe(collectionElement, {
+				childList: true,
+				subtree: true
+			});
+			return () => {
+				observer.disconnect();
+			};
+		}, [collectionElement, setCollection]);
+		return /* @__PURE__ */ jsx(CollectionStableContextProvider, {
+			scope,
+			collectionElementRef: composeRefs,
+			collectionElementRefObject: ref,
+			getCollection,
+			setCollection,
+			registryRef,
+			children: /* @__PURE__ */ jsx(CollectionStatefulContextProvider, {
+				scope,
+				collectionElement,
+				collection,
+				children
+			})
+		});
+	}, "CollectionProviderImpl");
+	CollectionProviderImpl.displayName = name + "CollectionProviderImpl";
+	const COLLECTION_SLOT_NAME = name + "CollectionSlot";
+	const CollectionSlotImpl = /* @__PURE__ */ createSlot(COLLECTION_SLOT_NAME);
+	const CollectionSlot = React.forwardRef((props, forwardedRef) => {
+		const { scope, children } = props;
+		const context = useStableCollectionContext(COLLECTION_SLOT_NAME, scope);
+		const { collection } = useStatefulCollectionContext(COLLECTION_SLOT_NAME, scope);
+		const { setCollection } = context;
+		const composedRefs = useComposedRefs(forwardedRef, context.collectionElementRef);
+		useLayoutEffect2(() => {
+			if (!isInDocumentOrder(collection)) setCollection(toDocumentOrder);
+		});
+		return /* @__PURE__ */ jsx(CollectionSlotImpl, {
+			ref: composedRefs,
+			children
+		});
+	});
+	CollectionSlot.displayName = COLLECTION_SLOT_NAME;
+	const ITEM_SLOT_NAME = name + "CollectionItemSlot";
+	const ITEM_DATA_ATTR = "data-radix-collection-item";
+	const CollectionItemSlotImpl = /* @__PURE__ */ createSlot(ITEM_SLOT_NAME);
+	const CollectionItemSlot = React.forwardRef((props, forwardedRef) => {
+		const { scope, children, ...itemData } = props;
+		const ref = React.useRef(null);
+		const { setCollection, registryRef } = useStableCollectionContext(ITEM_SLOT_NAME, scope);
+		const itemDataRef = React.useRef(itemData);
+		if (!shallowEqual(itemDataRef.current, itemData)) itemDataRef.current = itemData;
+		const memoizedItemData = itemDataRef.current;
+		const composedRefs = useComposedRefs(forwardedRef, React.useCallback((node) => {
+			const registry = registryRef.current;
+			if (node) registry.set(node, {
+				...itemDataRef.current,
+				element: node
+			});
+			else if (ref.current) registry.delete(ref.current);
+		}, [registryRef]), ref);
+		useLayoutEffect2(() => {
+			const node = ref.current;
+			const registry = registryRef.current;
+			if (node && registry.has(node)) registry.set(node, {
+				...memoizedItemData,
+				element: node
+			});
+		}, [memoizedItemData, registryRef]);
+		const registeredRef = React.useRef(null);
+		React.useEffect(() => {
+			const element = ref.current;
+			const registered = registeredRef.current;
+			if ((registered?.element ?? null) === element && (!element || registered?.itemData === memoizedItemData)) return;
+			registeredRef.current = element ? {
+				element,
+				itemData: memoizedItemData
+			} : null;
+			setCollection((map) => {
+				const next = new OrderedDict(map);
+				if (registered && registered.element !== element) next.delete(registered.element);
+				if (element) next.set(element, {
+					...memoizedItemData,
+					element
+				});
+				return next.sort(sortByDocumentPosition);
+			});
+		});
+		React.useEffect(() => {
+			return () => {
+				const registered = registeredRef.current;
+				registeredRef.current = null;
+				if (!registered) return;
+				setCollection((map) => {
+					if (!map.has(registered.element)) return map;
+					const next = new OrderedDict(map);
+					next.delete(registered.element);
+					return next;
+				});
+			};
+		}, [setCollection]);
+		return /* @__PURE__ */ jsx(CollectionItemSlotImpl, {
+			[ITEM_DATA_ATTR]: "",
+			ref: composedRefs,
+			children
+		});
+	});
+	CollectionItemSlot.displayName = ITEM_SLOT_NAME;
+	function useInitCollection() {
+		return React.useState(new OrderedDict());
+	}
+	__name$21(useInitCollection, "useInitCollection");
+	function useCollection(scope) {
+		const { collection } = useStatefulCollectionContext(name + "CollectionConsumer", scope);
+		return collection;
+	}
+	__name$21(useCollection, "useCollection");
+	function useGetCollection(scope) {
+		const { getCollection } = useStableCollectionContext(name + "CollectionConsumer", scope);
+		return getCollection;
+	}
+	__name$21(useGetCollection, "useGetCollection");
+	return [{
+		Provider: CollectionProvider,
+		Slot: CollectionSlot,
+		ItemSlot: CollectionItemSlot
+	}, {
+		createCollectionScope,
+		useCollection,
+		useGetCollection,
+		useInitCollection
+	}];
+}
+__name$21(createCollection2, "createCollection");
+function shallowEqual(a, b) {
+	if (a === b) return true;
+	if (typeof a !== "object" || typeof b !== "object") return false;
+	if (a == null || b == null) return false;
+	const keysA = Object.keys(a);
+	const keysB = Object.keys(b);
+	if (keysA.length !== keysB.length) return false;
+	for (const key of keysA) {
+		if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+		if (a[key] !== b[key]) return false;
+	}
+	return true;
+}
+__name$21(shallowEqual, "shallowEqual");
+function isElementPreceding(a, b) {
+	return !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_PRECEDING);
+}
+__name$21(isElementPreceding, "isElementPreceding");
+function isInDocumentOrder(dict) {
+	let previous;
+	for (const element of dict.keys()) {
+		if (previous) {
+			const position = previous.compareDocumentPosition(element);
+			if (!(position & Node.DOCUMENT_POSITION_DISCONNECTED) && position & Node.DOCUMENT_POSITION_PRECEDING) return false;
+		}
+		previous = element;
+	}
+	return true;
+}
+__name$21(isInDocumentOrder, "isInDocumentOrder");
+function sortByDocumentPosition(a, b) {
+	return !a[1].element || !b[1].element ? 0 : isElementPreceding(a[1].element, b[1].element) ? -1 : 1;
+}
+__name$21(sortByDocumentPosition, "sortByDocumentPosition");
+function toDocumentOrder(map) {
+	const sorted = map.toSorted(sortByDocumentPosition);
+	return sorted.some(([key], index) => map.keyAt(index) !== key) ? sorted : map;
+}
+__name$21(toDocumentOrder, "toDocumentOrder");
+function getChildListObserver(callback) {
+	return new MutationObserver((mutationsList) => {
+		for (const mutation of mutationsList) if (mutation.type === "childList") {
+			callback();
+			return;
+		}
+	});
+}
+__name$21(getChildListObserver, "getChildListObserver");
+// node_modules/@radix-ui/utils/dist/dom.mjs
+var __defProp$20 = Object.defineProperty;
+var __name$20 = (target, value) => __defProp$20(target, "name", {
+	value,
+	configurable: true
+});
+function composeEventHandlers(originalEventHandler, ourEventHandler, { checkForDefaultPrevented = true } = {}) {
+	return /* @__PURE__ */ __name$20(function handleEvent(event) {
+		originalEventHandler?.(event);
+		if (checkForDefaultPrevented === false || !event || !event.defaultPrevented) return ourEventHandler?.(event);
+	}, "handleEvent");
+}
+__name$20(composeEventHandlers, "composeEventHandlers");
+function isDocument(node) {
+	return node.nodeType === Node.DOCUMENT_NODE;
+}
+__name$20(isDocument, "isDocument");
+function getOwnerWindow(element) {
+	if (!canUseDOM) throw new Error("Cannot access window outside of the DOM");
+	return getOwnerDocument(element).defaultView ?? window;
+}
+__name$20(getOwnerWindow, "getOwnerWindow");
+function getOwnerDocument(element) {
+	if (!canUseDOM) throw new Error("Cannot access document outside of the DOM");
+	if (element && isDocument(element)) return element;
+	return element?.ownerDocument ?? document;
+}
+__name$20(getOwnerDocument, "getOwnerDocument");
+function getActiveElement(node, activeDescendant = false) {
+	const { activeElement } = getOwnerDocument(node);
+	if (!activeElement?.nodeName) return null;
+	if (isFrame(activeElement) && activeElement.contentDocument) return getActiveElement(activeElement.contentDocument.body, activeDescendant);
+	if (activeDescendant) {
+		const id = activeElement.getAttribute("aria-activedescendant");
+		if (id) {
+			const element = getOwnerDocument(activeElement).getElementById(id);
+			if (element) return element;
+		}
+	}
+	return activeElement;
+}
+__name$20(getActiveElement, "getActiveElement");
+function isDocumentOrShadowRoot(node) {
+	return node.nodeType === Node.DOCUMENT_NODE || node.nodeType === Node.DOCUMENT_FRAGMENT_NODE && "activeElement" in node;
+}
+__name$20(isDocumentOrShadowRoot, "isDocumentOrShadowRoot");
+function getRootActiveElement(node) {
+	const ownerDocument = getOwnerDocument(node);
+	const rootNode = node.getRootNode();
+	if (isDocumentOrShadowRoot(rootNode)) return rootNode.activeElement ?? ownerDocument.activeElement;
+	return ownerDocument.activeElement;
+}
+__name$20(getRootActiveElement, "getRootActiveElement");
+function isFrame(element) {
+	return element.tagName === "IFRAME";
+}
+__name$20(isFrame, "isFrame");
+function getTabbableCandidates(container, { acceptNode, position } = {}) {
+	const nodes = [];
+	const document2 = getOwnerDocument(container);
+	const isUntabbableRadio = createUntabbableRadioCheck();
+	const walker = document2.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, { acceptNode: /* @__PURE__ */ __name$20((node) => {
+		if (node === position) return NodeFilter.FILTER_ACCEPT;
+		return acceptNode ? acceptNode(node) : isTabbableCandidate(node) && !isUntabbableRadio(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+	}, "acceptNode") });
+	while (walker.nextNode()) nodes.push(walker.currentNode);
+	return nodes;
+}
+__name$20(getTabbableCandidates, "getTabbableCandidates");
+function getNextTabbableCandidates(candidates, element) {
+	const nextCandidates = candidates.slice(candidates.findIndex((candidate) => candidate === element) + 1);
+	if (!element || !isRadioInputElement(element)) return nextCandidates;
+	return nextCandidates.filter((candidate) => !isRadioInputElement(candidate) || candidate.checked || !isInSameRadioGroup(candidate, element));
+}
+__name$20(getNextTabbableCandidates, "getNextTabbableCandidates");
+function createUntabbableRadioCheck() {
+	const skippedRadios = /* @__PURE__ */ new Set();
+	const visitedRadios = /* @__PURE__ */ new Set();
+	return /* @__PURE__ */ __name$20(function isUntabbableRadio(element) {
+		if (isRadioInputElement(element) && !visitedRadios.has(element)) {
+			const radioGroup = getRadioGroup(element);
+			const checkedRadio = radioGroup.find((radio) => radio.checked && isTabbableCandidate(radio) && isVisible(radio) && !radio.closest("[inert]"));
+			for (const radio of radioGroup) {
+				visitedRadios.add(radio);
+				if (checkedRadio && radio !== checkedRadio) skippedRadios.add(radio);
+			}
+		}
+		return skippedRadios.has(element);
+	}, "isUntabbableRadio");
+}
+__name$20(createUntabbableRadioCheck, "createUntabbableRadioCheck");
+function isInSameRadioGroup(element, otherElement) {
+	if (!isRadioInputElement(element) || !isRadioInputElement(otherElement)) return false;
+	if (element === otherElement) return true;
+	return element.name !== "" && element.name === otherElement.name && element.form === otherElement.form && element.getRootNode() === otherElement.getRootNode();
+}
+__name$20(isInSameRadioGroup, "isInSameRadioGroup");
+function getRadioGroup(radio) {
+	if (!radio.name) return [radio];
+	const rootNode = radio.getRootNode();
+	return Array.from(rootNode.querySelectorAll("input[type=\"radio\"]")).filter((otherRadio) => isInSameRadioGroup(otherRadio, radio));
+}
+__name$20(getRadioGroup, "getRadioGroup");
+function isNode$1(target) {
+	return target != null && typeof target.nodeType === "number";
+}
+__name$20(isNode$1, "isNode");
+function isShadowRoot$1(node) {
+	return node.nodeType === Node.DOCUMENT_FRAGMENT_NODE && "host" in node;
+}
+__name$20(isShadowRoot$1, "isShadowRoot");
+function isDOMElement(node) {
+	return node.nodeType === Node.ELEMENT_NODE;
+}
+__name$20(isDOMElement, "isDOMElement");
+function isHTMLElement$1(element) {
+	return "offsetParent" in element;
+}
+__name$20(isHTMLElement$1, "isHTMLElement");
+function isSVGElement(element) {
+	return "ownerSVGElement" in element;
+}
+__name$20(isSVGElement, "isSVGElement");
+function isHTMLOrSVGElement(element) {
+	return "offsetParent" in element || "ownerSVGElement" in element;
+}
+__name$20(isHTMLOrSVGElement, "isHTMLOrSVGElement");
+function isFormElement(element) {
+	return element?.tagName === "FORM";
+}
+__name$20(isFormElement, "isFormElement");
+function addFormResetListener(form, onReset) {
+	const ownerWindow = getOwnerWindow(form);
+	let pendingReset = null;
+	const handleReset = /* @__PURE__ */ __name$20((event) => {
+		pendingReset?.settle();
+		const eventPath = event.composedPath();
+		const lastTarget = eventPath[eventPath.length - 1];
+		const discard = /* @__PURE__ */ __name$20(() => {
+			pendingReset = null;
+			lastTarget?.removeEventListener("reset", handlePathEnd);
+			ownerWindow.clearTimeout(timerId);
+		}, "discard");
+		const settle = /* @__PURE__ */ __name$20(() => {
+			discard();
+			if (!event.defaultPrevented) onReset(event);
+		}, "settle");
+		const handlePathEnd = /* @__PURE__ */ __name$20((endEvent) => {
+			if (endEvent === event) settle();
+		}, "handlePathEnd");
+		lastTarget?.addEventListener("reset", handlePathEnd);
+		const timerId = ownerWindow.setTimeout(settle);
+		pendingReset = {
+			settle,
+			discard
+		};
+	}, "handleReset");
+	form.addEventListener("reset", handleReset);
+	return () => {
+		form.removeEventListener("reset", handleReset);
+		pendingReset?.discard();
+	};
+}
+__name$20(addFormResetListener, "addFormResetListener");
+function isInputElement(element) {
+	return element.tagName === "INPUT";
+}
+__name$20(isInputElement, "isInputElement");
+function isRadioInputElement(element) {
+	return element.tagName === "INPUT" && element.type === "radio";
+}
+__name$20(isRadioInputElement, "isRadioInputElement");
+function isFieldsetDisabled(element) {
+	return getFieldsets(element).some((fieldset) => fieldset.disabled);
+}
+__name$20(isFieldsetDisabled, "isFieldsetDisabled");
+function getFieldsets(element) {
+	const fieldsets = [];
+	let fieldset = element?.closest("fieldset");
+	while (fieldset) {
+		if (!Array.from(fieldset.children).find((child) => child.tagName === "LEGEND")?.contains(element)) fieldsets.push(fieldset);
+		fieldset = fieldset.parentElement?.closest("fieldset");
+	}
+	return fieldsets;
+}
+__name$20(getFieldsets, "getFieldsets");
+function isTabbableCandidate(element) {
+	const isHiddenInput = isInputElement(element) && element.type === "hidden";
+	if (element.disabled || element.matches(":disabled") || element.hidden || isHiddenInput) return false;
+	return element.tabIndex >= 0;
+}
+__name$20(isTabbableCandidate, "isTabbableCandidate");
+function getTabbableEdges(container) {
+	const candidates = getTabbableCandidates(container);
+	return [findVisible(candidates, container), findVisible(candidates.reverse(), container)];
+}
+__name$20(getTabbableEdges, "getTabbableEdges");
+function findVisible(elements, container) {
+	const canUseCheckVisibility = typeof container.checkVisibility === "function" && container.checkVisibility({ checkVisibilityCSS: true });
+	for (const element of elements) if (!(canUseCheckVisibility ? !element.checkVisibility({ checkVisibilityCSS: true }) : isHidden(element, { upTo: container }))) return element;
+}
+__name$20(findVisible, "findVisible");
+function isVisible(element) {
+	return element.checkVisibility?.({ checkVisibilityCSS: true }) ?? !isHidden(element, {});
+}
+__name$20(isVisible, "isVisible");
+function isHidden(node, { upTo }) {
+	const ownerWindow = getOwnerWindow(node);
+	if (ownerWindow.getComputedStyle(node).visibility === "hidden") return true;
+	while (node) {
+		if (upTo !== void 0 && node === upTo) return false;
+		if (ownerWindow.getComputedStyle(node).display === "none") return true;
+		node = node.parentElement;
+	}
+	return false;
+}
+__name$20(isHidden, "isHidden");
+function getRadixDataAttributes(component, part) {
+	return { [`data-radix-${component + "-" + part}`]: "" };
+}
+__name$20(getRadixDataAttributes, "getRadixDataAttributes");
+function queryRadixElement(component, part, element) {
+	if (!element) return null;
+	return element.querySelector(`[data-radix-${component}-${part}]`);
+}
+__name$20(queryRadixElement, "queryRadixElement");
+function closestRadixElement(component, part, element) {
+	if (!element) return null;
+	return element.closest(`[data-radix-${component}-${part}]`);
+}
+__name$20(closestRadixElement, "closestRadixElement");
+// node_modules/@radix-ui/react-use-effect-event/dist/index.mjs
+var __defProp$19 = Object.defineProperty;
+var __name$19 = (target, value) => __defProp$19(target, "name", {
+	value,
+	configurable: true
+});
+var useReactEffectEvent = React[" useEffectEvent ".trim().toString()];
+var useReactInsertionEffect$1 = React[" useInsertionEffect ".trim().toString()];
+function useEffectEvent(callback) {
+	if (typeof useReactEffectEvent === "function") return useReactEffectEvent(callback);
+	const ref = React.useRef(() => {
+		throw new Error("Cannot call an event handler while rendering.");
+	});
+	if (typeof useReactInsertionEffect$1 === "function") useReactInsertionEffect$1(() => {
+		ref.current = callback;
+	});
+	else useLayoutEffect2(() => {
+		ref.current = callback;
+	});
+	return React.useMemo(() => ((...args) => ref.current?.(...args)), []);
+}
+__name$19(useEffectEvent, "useEffectEvent");
+// node_modules/@radix-ui/react-use-controllable-state/dist/index.mjs
+var __defProp$18 = Object.defineProperty;
+var __name$18 = (target, value) => __defProp$18(target, "name", {
+	value,
+	configurable: true
+});
+var useInsertionEffect$1 = React[" useInsertionEffect ".trim().toString()] || useLayoutEffect2;
+function useControllableState({ prop, defaultProp, onChange = /* @__PURE__ */ __name$18(() => {}, "onChange"), caller }) {
+	const [uncontrolledProp, setUncontrolledProp, onChangeRef] = useUncontrolledState({
+		defaultProp,
+		onChange
+	});
+	const isControlled = prop !== void 0;
+	return [isControlled ? prop : uncontrolledProp, React.useCallback((nextValue) => {
+		if (isControlled) {
+			const value2 = isFunction(nextValue) ? nextValue(prop) : nextValue;
+			if (value2 !== prop) onChangeRef.current?.(value2);
+		} else setUncontrolledProp(nextValue);
+	}, [
+		isControlled,
+		prop,
+		setUncontrolledProp,
+		onChangeRef
+	])];
+}
+__name$18(useControllableState, "useControllableState");
+function useUncontrolledState({ defaultProp, onChange }) {
+	const [value, setValue] = React.useState(defaultProp);
+	const prevValueRef = React.useRef(value);
+	const onChangeRef = React.useRef(onChange);
+	useInsertionEffect$1(() => {
+		onChangeRef.current = onChange;
+	}, [onChange]);
+	React.useEffect(() => {
+		if (prevValueRef.current !== value) {
+			onChangeRef.current?.(value);
+			prevValueRef.current = value;
+		}
+	}, [value, prevValueRef]);
+	return [
+		value,
+		setValue,
+		onChangeRef
+	];
+}
+__name$18(useUncontrolledState, "useUncontrolledState");
+function isFunction(value) {
+	return typeof value === "function";
+}
+__name$18(isFunction, "isFunction");
+var SYNC_STATE = Symbol("RADIX:SYNC_STATE");
+function useControllableStateReducer(reducer, userArgs, initialArg, init) {
+	const { prop: controlledState, defaultProp, onChange: onChangeProp, caller } = userArgs;
+	const isControlled = controlledState !== void 0;
+	const onChange = useEffectEvent(onChangeProp);
+	const args = [{
+		...initialArg,
+		state: defaultProp
+	}];
+	if (init) args.push(init);
+	const [internalState, dispatch] = React.useReducer((state2, action) => {
+		if (action.type === SYNC_STATE) return {
+			...state2,
+			state: action.state
+		};
+		const next = reducer(state2, action);
+		if (isControlled && !Object.is(next.state, state2.state)) onChange(next.state);
+		return next;
+	}, ...args);
+	const uncontrolledState = internalState.state;
+	const prevValueRef = React.useRef(uncontrolledState);
+	React.useEffect(() => {
+		if (prevValueRef.current !== uncontrolledState) {
+			prevValueRef.current = uncontrolledState;
+			if (!isControlled) onChange(uncontrolledState);
+		}
+	}, [
+		uncontrolledState,
+		prevValueRef,
+		isControlled
+	]);
+	const state = React.useMemo(() => {
+		if (controlledState !== void 0) return {
+			...internalState,
+			state: controlledState
+		};
+		return internalState;
+	}, [internalState, controlledState]);
+	React.useEffect(() => {
+		if (isControlled && !Object.is(controlledState, internalState.state)) dispatch({
+			type: SYNC_STATE,
+			state: controlledState
+		});
+	}, [
+		controlledState,
+		internalState.state,
+		isControlled
+	]);
+	return [state, dispatch];
+}
+__name$18(useControllableStateReducer, "useControllableStateReducer");
+// node_modules/@radix-ui/react-presence/dist/index.mjs
+var __defProp$17 = Object.defineProperty;
+var __name$17 = (target, value) => __defProp$17(target, "name", {
+	value,
+	configurable: true
+});
+function useStateMachine(initialState, machine) {
+	const [state, setState] = React.useState(initialState);
+	const stateRef = React.useRef(state);
+	return [state, React.useCallback((event) => {
+		const nextState = machine[stateRef.current][event];
+		if (nextState !== void 0) {
+			stateRef.current = nextState;
+			setState(nextState);
+		}
+	}, [machine])];
+}
+__name$17(useStateMachine, "useStateMachine");
+var Presence = /* @__PURE__ */ __name$17((props) => {
+	const { present, children } = props;
+	const presence = usePresence(present);
+	const child = typeof children === "function" ? children({ present: presence.isPresent }) : React.Children.only(children);
+	const ref = useStableComposedRefs(presence.ref, getElementRef(child));
+	return typeof children === "function" || presence.isPresent ? React.cloneElement(child, { ref }) : null;
+}, "Presence");
+var PRESENCE_MACHINE = {
+	mounted: {
+		UNMOUNT: "unmounted",
+		ANIMATION_OUT: "unmountSuspended"
+	},
+	unmountSuspended: {
+		MOUNT: "mounted",
+		ANIMATION_END: "unmounted"
+	},
+	unmounted: { MOUNT: "mounted" }
+};
+function usePresence(present) {
+	const mountedRef = React.useRef(false);
+	const animationCleanupRef = React.useRef(void 0);
+	const stylesRef = React.useRef(null);
+	const prevPresentRef = React.useRef(present);
+	const prevAnimationNameRef = React.useRef("none");
+	const mountAnimationNameRef = React.useRef(void 0);
+	const [state, send] = useStateMachine(present ? "mounted" : "unmounted", PRESENCE_MACHINE);
+	useLayoutEffect2(() => {
+		mountedRef.current = true;
+		if (!animationCleanupRef.current) send("ANIMATION_END");
+		return () => {
+			mountedRef.current = false;
+		};
+	}, [send]);
+	React.useEffect(() => {
+		if (state === "mounted") {
+			prevAnimationNameRef.current = mountAnimationNameRef.current ?? getAnimationName(stylesRef.current);
+			mountAnimationNameRef.current = void 0;
+		} else prevAnimationNameRef.current = "none";
+	}, [state]);
+	useLayoutEffect2(() => {
+		const styles = stylesRef.current;
+		const wasPresent = prevPresentRef.current;
+		if (wasPresent !== present) {
+			const prevAnimationName = prevAnimationNameRef.current;
+			const currentAnimationName = getAnimationName(styles);
+			if (present) {
+				mountAnimationNameRef.current = currentAnimationName;
+				send("MOUNT");
+			} else if (currentAnimationName === "none" || styles?.display === "none") send("UNMOUNT");
+			else if (wasPresent && prevAnimationName !== currentAnimationName) send("ANIMATION_OUT");
+			else send("UNMOUNT");
+			prevPresentRef.current = present;
+		}
+	}, [present, send]);
+	const subscribeToAnimation = React.useCallback((node) => {
+		let timeoutId;
+		let restoreFillMode;
+		const ownerWindow = getOwnerWindow(node);
+		const handleAnimationEnd = /* @__PURE__ */ __name$17((event) => {
+			const isCurrentAnimation = getAnimationName(stylesRef.current).includes(CSS.escape(event.animationName));
+			if (event.target === node && isCurrentAnimation) {
+				send("ANIMATION_END");
+				if (!prevPresentRef.current) {
+					if (!restoreFillMode) {
+						const originalFillMode = node.style.animationFillMode;
+						restoreFillMode = /* @__PURE__ */ __name$17(() => {
+							if (node.style.animationFillMode === "forwards") node.style.animationFillMode = originalFillMode;
+						}, "restoreFillMode");
+					}
+					node.style.animationFillMode = "forwards";
+					ownerWindow.clearTimeout(timeoutId);
+					timeoutId = ownerWindow.setTimeout(() => {
+						restoreFillMode?.();
+						restoreFillMode = void 0;
+					});
+				}
+			}
+		}, "handleAnimationEnd");
+		const handleAnimationStart = /* @__PURE__ */ __name$17((event) => {
+			if (event.target === node) prevAnimationNameRef.current = getAnimationName(stylesRef.current);
+		}, "handleAnimationStart");
+		node.addEventListener("animationstart", handleAnimationStart);
+		node.addEventListener("animationcancel", handleAnimationEnd);
+		node.addEventListener("animationend", handleAnimationEnd);
+		return () => {
+			ownerWindow.clearTimeout(timeoutId);
+			restoreFillMode?.();
+			node.removeEventListener("animationstart", handleAnimationStart);
+			node.removeEventListener("animationcancel", handleAnimationEnd);
+			node.removeEventListener("animationend", handleAnimationEnd);
+		};
+	}, [send]);
+	return {
+		isPresent: ["mounted", "unmountSuspended"].includes(state),
+		ref: React.useCallback((node) => {
+			animationCleanupRef.current?.();
+			animationCleanupRef.current = void 0;
+			if (node) {
+				const styles = getOwnerWindow(node).getComputedStyle(node);
+				stylesRef.current = styles;
+				mountAnimationNameRef.current = getAnimationName(styles);
+				animationCleanupRef.current = subscribeToAnimation(node);
+			} else {
+				stylesRef.current = null;
+				queueMicrotask(() => {
+					if (mountedRef.current && !animationCleanupRef.current) send("ANIMATION_END");
+				});
+			}
+		}, [send, subscribeToAnimation])
+	};
+}
+__name$17(usePresence, "usePresence");
+function setRef(ref, value) {
+	if (typeof ref === "function") return ref(value);
+	else if (ref !== null && ref !== void 0) ref.current = value;
+}
+__name$17(setRef, "setRef");
+function useStableComposedRefs(...refs) {
+	const refsRef = React.useRef(refs);
+	refsRef.current = refs;
+	const attachedRefsRef = React.useRef([]);
+	return React.useCallback((node) => {
+		if (node === null) {
+			const attachedRefs = attachedRefsRef.current;
+			attachedRefsRef.current = [];
+			for (const ref of attachedRefs) setRef(ref, null);
+			return;
+		}
+		const currentRefs = refsRef.current;
+		attachedRefsRef.current = currentRefs;
+		let hasCleanup = false;
+		const cleanups = currentRefs.map((ref) => {
+			const cleanup = setRef(ref, node);
+			if (!hasCleanup && typeof cleanup === "function") hasCleanup = true;
+			return cleanup;
+		});
+		if (hasCleanup) return () => {
+			attachedRefsRef.current = [];
+			for (let i = 0; i < cleanups.length; i++) {
+				const cleanup = cleanups[i];
+				if (typeof cleanup === "function") cleanup();
+				else setRef(currentRefs[i], null);
+			}
+		};
+	}, []);
+}
+__name$17(useStableComposedRefs, "useStableComposedRefs");
+function getAnimationName(styles) {
+	return styles?.animationName || "none";
+}
+__name$17(getAnimationName, "getAnimationName");
+function getElementRef(element) {
+	let getter = Object.getOwnPropertyDescriptor(element.props, "ref")?.get;
+	let mayWarn = getter && "isReactWarning" in getter && getter.isReactWarning;
+	if (mayWarn) return element.ref;
+	getter = Object.getOwnPropertyDescriptor(element, "ref")?.get;
+	mayWarn = getter && "isReactWarning" in getter && getter.isReactWarning;
+	if (mayWarn) return element.props.ref;
+	return element.props.ref || element.ref;
+}
+__name$17(getElementRef, "getElementRef");
+// node_modules/@radix-ui/react-id/dist/index.mjs
+var __defProp$16 = Object.defineProperty;
+var __name$16 = (target, value) => __defProp$16(target, "name", {
+	value,
+	configurable: true
+});
+var useReactId = React[" useId ".trim().toString()];
+var count = 0;
+function useIdModern(deterministicId) {
+	const id = useReactId();
+	return deterministicId || `radix-${id}`;
+}
+__name$16(useIdModern, "useIdModern");
+function useIdLegacy(deterministicId) {
+	const [id, setId] = React.useState(void 0);
+	useLayoutEffect2(() => {
+		if (!deterministicId) setId((reactId) => reactId ?? String(count++));
+	}, [deterministicId]);
+	return deterministicId || (id ? `radix-${id}` : "");
+}
+__name$16(useIdLegacy, "useIdLegacy");
+var useId = typeof useReactId === "function" ? useIdModern : useIdLegacy;
+// node_modules/@radix-ui/react-direction/dist/index.mjs
+var __defProp$15 = Object.defineProperty;
+var __name$15 = (target, value) => __defProp$15(target, "name", {
+	value,
+	configurable: true
+});
+var Direction$1 = {
+	LTR: "ltr",
+	RTL: "rtl"
+};
+var DirectionContext = React.createContext(void 0);
+function useDirection(localDir) {
+	const globalDir = React.useContext(DirectionContext);
+	return localDir || globalDir || Direction$1.LTR;
+}
+__name$15(useDirection, "useDirection");
+// node_modules/@radix-ui/react-use-callback-ref/dist/index.mjs
+var __defProp$14 = Object.defineProperty;
+var __name$14 = (target, value) => __defProp$14(target, "name", {
+	value,
+	configurable: true
+});
+var useReactInsertionEffect = React[" useInsertionEffect ".trim().toString()];
+function useCallbackRef$1(callback) {
+	const callbackRef = React.useRef(callback);
+	if (typeof useReactInsertionEffect === "function") useReactInsertionEffect(() => {
+		callbackRef.current = callback;
+	});
+	else useLayoutEffect2(() => {
+		callbackRef.current = callback;
+	});
+	return React.useMemo(() => ((...args) => callbackRef.current?.(...args)), []);
+}
+__name$14(useCallbackRef$1, "useCallbackRef");
+// node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs
+var __defProp$13 = Object.defineProperty;
+var __name$13 = (target, value) => __defProp$13(target, "name", {
+	value,
+	configurable: true
+});
+var [createDismissableLayerProviderContext, createDismissableLayerScope] = /* @__PURE__ */ createContextScope("DismissableLayer");
+var [DismissableLayerProviderContextProvider, useDismissableLayerProviderContext] = createDismissableLayerProviderContext("DismissableLayerProvider", { onInertElementsAdded: /* @__PURE__ */ __name$13(() => void 0, "onInertElementsAdded") });
+var CONTEXT_UPDATE = "dismissableLayer.update";
+var POINTER_DOWN_OUTSIDE = "dismissableLayer.pointerDownOutside";
+var FOCUS_OUTSIDE = "dismissableLayer.focusOutside";
+var originalBodyPointerEvents;
+var DismissableLayerContext = React.createContext({
+	layers: /* @__PURE__ */ new Set(),
+	layersWithOutsidePointerEventsDisabled: /* @__PURE__ */ new Set(),
+	branches: /* @__PURE__ */ new Set(),
+	inertCallbacks: /* @__PURE__ */ new Map(),
+	dismissableSurfaces: /* @__PURE__ */ new Set(),
+	parentLayerRefs: /* @__PURE__ */ new WeakMap()
+});
+var ParentLayerContext = React.createContext(null);
+var bodyPointerEventsObserver = null;
+var DismissableLayer = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(function DismissableLayer2(props, forwardedRef) {
+	const { disableOutsidePointerEvents = false, deferPointerDownOutside = false, onEscapeKeyDown, onPointerDownOutside, onFocusOutside, onInteractOutside, onDismiss, __scopeDismissableLayer, ...layerProps } = props;
+	const context = React.useContext(DismissableLayerContext);
+	const parentLayerRef = React.useContext(ParentLayerContext);
+	const [node, setNode] = React.useState(null);
+	const nodeRef = React.useRef(null);
+	const ownerDocument = canUseDOM ? getOwnerDocument(node) : void 0;
+	const [, force] = React.useState({});
+	const composedRefs = useComposedRefs(forwardedRef, setNode, nodeRef);
+	const layers = Array.from(context.layers);
+	const highestLayerWithOutsidePointerEventsDisabledIndex = Math.max(-1, ...Array.from(context.layersWithOutsidePointerEventsDisabled, (layer) => layers.indexOf(layer)));
+	const index = node ? layers.indexOf(node) : -1;
+	const isBodyPointerEventsDisabled = context.layersWithOutsidePointerEventsDisabled.size > 0 || disableOutsidePointerEvents;
+	const isPointerEventsEnabled = index >= highestLayerWithOutsidePointerEventsDisabledIndex;
+	const isDeferredPointerDownOutsideRef = React.useRef(false);
+	const pointerDownOutside = usePointerDownOutside((event) => {
+		onPointerDownOutside?.(event);
+		onInteractOutside?.(event);
+		if (!event.defaultPrevented) onDismiss?.();
+	}, {
+		ownerDocument,
+		deferPointerDownOutside,
+		isDeferredPointerDownOutsideRef,
+		dismissableSurfaces: context.dismissableSurfaces,
+		shouldHandlePointerDownOutside: React.useCallback((event) => {
+			if (!isNode$1(event.composedPath()[0] ?? event.target)) return false;
+			const isPointerDownOnBranch = [...context.branches].some((branch) => isEventWithinElement(event, branch));
+			return isPointerEventsEnabled && !isPointerDownOnBranch;
+		}, [context.branches, isPointerEventsEnabled])
+	});
+	const isMountingRef = React.useRef(true);
+	React.useEffect(() => {
+		isMountingRef.current = true;
+		const timerId = window.setTimeout(() => {
+			isMountingRef.current = false;
+		}, 0);
+		return () => window.clearTimeout(timerId);
+	}, []);
+	const focusOutside = useFocusOutside((event) => {
+		if (isDeferredPointerDownOutsideRef.current) return;
+		const target = event.target;
+		if ([...context.branches].some((branch) => branch.contains(target))) return;
+		if (isMountingRef.current && isInsideAncestorLayer(context.parentLayerRefs, parentLayerRef, target)) return;
+		onFocusOutside?.(event);
+		onInteractOutside?.(event);
+		if (!event.defaultPrevented) onDismiss?.();
+	}, ownerDocument);
+	const handleKeyDown = useCallbackRef$1((event) => {
+		if (event.key !== "Escape") return;
+		if (event.isComposing || event.keyCode === 229) return;
+		const activeLayers = Array.from(context.layers);
+		if (!(node != null && activeLayers[activeLayers.length - 1] === node)) return;
+		onEscapeKeyDown?.(event);
+		if (!event.defaultPrevented && onDismiss) {
+			event.preventDefault();
+			onDismiss();
+		}
+	});
+	React.useEffect(() => {
+		if (!node || !ownerDocument) return;
+		ownerDocument.addEventListener("keydown", handleKeyDown, { capture: true });
+		return () => ownerDocument.removeEventListener("keydown", handleKeyDown, { capture: true });
+	}, [
+		ownerDocument,
+		node,
+		handleKeyDown
+	]);
+	const { onInertElementsAdded } = useDismissableLayerProviderContext("DismissableLayer", __scopeDismissableLayer);
+	React.useEffect(() => {
+		if (!node || !ownerDocument) return;
+		if (disableOutsidePointerEvents) {
+			if (context.layersWithOutsidePointerEventsDisabled.size === 0) {
+				originalBodyPointerEvents = ownerDocument.body.style.pointerEvents;
+				ownerDocument.body.style.pointerEvents = "none";
+				bodyPointerEventsObserver = observeBodyPointerEvents(ownerDocument, context);
+			}
+			context.layersWithOutsidePointerEventsDisabled.add(node);
+			context.inertCallbacks.set(node, onInertElementsAdded);
+		}
+		addLayer(context, node, parentLayerRef);
+		dispatchUpdate();
+		return () => {
+			if (disableOutsidePointerEvents) {
+				context.layersWithOutsidePointerEventsDisabled.delete(node);
+				context.inertCallbacks.delete(node);
+				if (context.layersWithOutsidePointerEventsDisabled.size === 0) {
+					ownerDocument.body.style.pointerEvents = originalBodyPointerEvents;
+					bodyPointerEventsObserver?.disconnect();
+					bodyPointerEventsObserver = null;
+				}
+			}
+		};
+	}, [
+		node,
+		ownerDocument,
+		disableOutsidePointerEvents,
+		context,
+		parentLayerRef,
+		onInertElementsAdded
+	]);
+	React.useEffect(() => {
+		return () => {
+			if (!node) return;
+			context.layers.delete(node);
+			context.layersWithOutsidePointerEventsDisabled.delete(node);
+			context.parentLayerRefs.delete(node);
+			context.inertCallbacks.delete(node);
+			dispatchUpdate();
+		};
+	}, [node, context]);
+	React.useEffect(() => {
+		const handleUpdate = /* @__PURE__ */ __name$13(() => force({}), "handleUpdate");
+		document.addEventListener(CONTEXT_UPDATE, handleUpdate);
+		return () => {
+			document.removeEventListener(CONTEXT_UPDATE, handleUpdate);
+		};
+	}, []);
+	return /* @__PURE__ */ jsx(ParentLayerContext.Provider, {
+		value: nodeRef,
+		children: /* @__PURE__ */ jsx(Primitive.div, {
+			...layerProps,
+			ref: composedRefs,
+			style: {
+				pointerEvents: isBodyPointerEventsDisabled ? isPointerEventsEnabled ? "auto" : "none" : void 0,
+				...props.style
+			},
+			onFocusCapture: composeEventHandlers(props.onFocusCapture, focusOutside.onFocusCapture),
+			onBlurCapture: composeEventHandlers(props.onBlurCapture, focusOutside.onBlurCapture),
+			onPointerDownCapture: composeEventHandlers(props.onPointerDownCapture, pointerDownOutside.onPointerDownCapture)
+		})
+	});
+}, "DismissableLayer"));
+function addLayer(context, layer, parentLayerRef) {
+	if (parentLayerRef) context.parentLayerRefs.set(layer, parentLayerRef);
+	if (context.layers.has(layer)) return;
+	const layers = [...context.layers];
+	const firstNestedLayerIndex = layers.findIndex((otherLayer) => isNestedLayer(context.parentLayerRefs, otherLayer, layer));
+	if (firstNestedLayerIndex === -1) {
+		context.layers.add(layer);
+		return;
+	}
+	layers.splice(firstNestedLayerIndex, 0, layer);
+	context.layers.clear();
+	for (const orderedLayer of layers) context.layers.add(orderedLayer);
+}
+__name$13(addLayer, "addLayer");
+function isInsideAncestorLayer(parentLayerRefs, parentLayerRef, target) {
+	let ancestorLayer = parentLayerRef?.current;
+	while (ancestorLayer) {
+		if (ancestorLayer.contains(target)) return true;
+		ancestorLayer = parentLayerRefs.get(ancestorLayer)?.current;
+	}
+	return false;
+}
+__name$13(isInsideAncestorLayer, "isInsideAncestorLayer");
+function isNestedLayer(parentLayerRefs, layer, ancestorLayer) {
+	let parentLayer = parentLayerRefs.get(layer)?.current;
+	while (parentLayer) {
+		if (parentLayer === ancestorLayer) return true;
+		parentLayer = parentLayerRefs.get(parentLayer)?.current;
+	}
+	return false;
+}
+__name$13(isNestedLayer, "isNestedLayer");
+var NOOP_CLICK_LISTENER_FOR_IOS_SAFARI_TAPS = /* @__PURE__ */ __name$13(() => {}, "NOOP_CLICK_LISTENER_FOR_IOS_SAFARI_TAPS");
+function useDismissableLayerSurface() {
+	const context = React.useContext(DismissableLayerContext);
+	const [node, setNode] = React.useState(null);
+	React.useEffect(() => {
+		if (!node) return;
+		context.dismissableSurfaces.add(node);
+		node.addEventListener("click", NOOP_CLICK_LISTENER_FOR_IOS_SAFARI_TAPS);
+		return () => {
+			context.dismissableSurfaces.delete(node);
+			node.removeEventListener("click", NOOP_CLICK_LISTENER_FOR_IOS_SAFARI_TAPS);
+		};
+	}, [node, context.dismissableSurfaces]);
+	return setNode;
+}
+__name$13(useDismissableLayerSurface, "useDismissableLayerSurface");
+var IS_TRUE = /* @__PURE__ */ __name$13(() => true, "IS_TRUE");
+function usePointerDownOutside(onPointerDownOutside, args) {
+	const { ownerDocument: ownerDocumentProp, deferPointerDownOutside = false, isDeferredPointerDownOutsideRef, dismissableSurfaces, shouldHandlePointerDownOutside = IS_TRUE } = args;
+	const handlePointerDownOutside = useCallbackRef$1(onPointerDownOutside);
+	const isPointerInsideReactTreeRef = React.useRef(false);
+	const isPointerDownOutsideRef = React.useRef(false);
+	const interceptedOutsideInteractionEventsRef = React.useRef(/* @__PURE__ */ new Map());
+	const handleClickRef = React.useRef((_event) => {});
+	React.useEffect(() => {
+		const ownerDocument = ownerDocumentProp ?? getOwnerDocument(null);
+		let isListening = true;
+		let outsidePointerId = null;
+		const timers = /* @__PURE__ */ new Set();
+		function resetOutsideInteraction() {
+			outsidePointerId = null;
+			isPointerDownOutsideRef.current = false;
+			isDeferredPointerDownOutsideRef.current = false;
+			interceptedOutsideInteractionEventsRef.current.clear();
+		}
+		__name$13(resetOutsideInteraction, "resetOutsideInteraction");
+		function isOutsideInteractionIntercepted() {
+			return Array.from(interceptedOutsideInteractionEventsRef.current.values()).some(Boolean);
+		}
+		__name$13(isOutsideInteractionIntercepted, "isOutsideInteractionIntercepted");
+		function handleInteractionCapture(event) {
+			if (!isPointerDownOutsideRef.current) return;
+			if (![...dismissableSurfaces].some((surface) => isEventWithinElement(event, surface))) interceptedOutsideInteractionEventsRef.current.set(event.type, true);
+			if (event.type === "click") {
+				const timerId2 = window.setTimeout(() => {
+					timers.delete(timerId2);
+					if (isPointerDownOutsideRef.current) handleClickRef.current(event);
+				}, 0);
+				timers.add(timerId2);
+			}
+		}
+		__name$13(handleInteractionCapture, "handleInteractionCapture");
+		function handleInteractionBubble(event) {
+			if (isPointerDownOutsideRef.current) interceptedOutsideInteractionEventsRef.current.set(event.type, false);
+		}
+		__name$13(handleInteractionBubble, "handleInteractionBubble");
+		const handlePointerDown = /* @__PURE__ */ __name$13((event) => {
+			if ((event.composedPath()[0] ?? event.target) && !isPointerInsideReactTreeRef.current) {
+				let handleAndDispatchPointerDownOutsideEvent2 = function() {
+					ownerDocument.removeEventListener("click", handleClickRef.current);
+					const wasOutsideInteractionIntercepted = deferPointerDownOutside && isOutsideInteractionIntercepted();
+					resetOutsideInteraction();
+					if (!wasOutsideInteractionIntercepted) handleAndDispatchCustomEvent(POINTER_DOWN_OUTSIDE, handlePointerDownOutside, eventDetail, { discrete: true });
+				};
+				__name$13(handleAndDispatchPointerDownOutsideEvent2, "handleAndDispatchPointerDownOutsideEvent");
+				if (!shouldHandlePointerDownOutside(event)) {
+					ownerDocument.removeEventListener("click", handleClickRef.current);
+					resetOutsideInteraction();
+					isPointerInsideReactTreeRef.current = false;
+					return;
+				}
+				const eventDetail = { originalEvent: event };
+				const shouldDefer = event.pointerType === "touch" || event.button === 0 && (deferPointerDownOutside || event.pointerType === "pen");
+				outsidePointerId = event.pointerId;
+				isPointerDownOutsideRef.current = true;
+				isDeferredPointerDownOutsideRef.current = shouldDefer;
+				interceptedOutsideInteractionEventsRef.current.clear();
+				if (!shouldDefer) handleAndDispatchPointerDownOutsideEvent2();
+				else {
+					ownerDocument.removeEventListener("click", handleClickRef.current);
+					handleClickRef.current = (event2) => {
+						if (event2.isTrusted) {
+							handleAndDispatchPointerDownOutsideEvent2();
+							return;
+						}
+						queueMicrotask(() => {
+							if (isListening && isPointerDownOutsideRef.current) handleAndDispatchPointerDownOutsideEvent2();
+						});
+					};
+					ownerDocument.addEventListener("click", handleClickRef.current, { once: true });
+				}
+			} else {
+				ownerDocument.removeEventListener("click", handleClickRef.current);
+				resetOutsideInteraction();
+			}
+			isPointerInsideReactTreeRef.current = false;
+		}, "handlePointerDown");
+		const handlePointerCancel = /* @__PURE__ */ __name$13((event) => {
+			if (!isPointerDownOutsideRef.current || event.pointerId !== outsidePointerId) return;
+			ownerDocument.removeEventListener("click", handleClickRef.current);
+			resetOutsideInteraction();
+		}, "handlePointerCancel");
+		ownerDocument.addEventListener("pointercancel", handlePointerCancel, true);
+		const outsideInteractionEvents = [
+			"pointerup",
+			"mousedown",
+			"mouseup",
+			"touchstart",
+			"touchend",
+			"click"
+		];
+		for (const eventName of outsideInteractionEvents) {
+			ownerDocument.addEventListener(eventName, handleInteractionCapture, true);
+			ownerDocument.addEventListener(eventName, handleInteractionBubble);
+		}
+		const timerId = window.setTimeout(() => {
+			timers.delete(timerId);
+			ownerDocument.addEventListener("pointerdown", handlePointerDown);
+		}, 0);
+		timers.add(timerId);
+		return () => {
+			isListening = false;
+			resetOutsideInteraction();
+			for (const timerId2 of timers) window.clearTimeout(timerId2);
+			ownerDocument.removeEventListener("pointerdown", handlePointerDown);
+			ownerDocument.removeEventListener("pointercancel", handlePointerCancel, true);
+			ownerDocument.removeEventListener("click", handleClickRef.current);
+			for (const eventName of outsideInteractionEvents) {
+				ownerDocument.removeEventListener(eventName, handleInteractionCapture, true);
+				ownerDocument.removeEventListener(eventName, handleInteractionBubble);
+			}
+		};
+	}, [
+		ownerDocumentProp,
+		handlePointerDownOutside,
+		deferPointerDownOutside,
+		isDeferredPointerDownOutsideRef,
+		dismissableSurfaces,
+		shouldHandlePointerDownOutside
+	]);
+	return { onPointerDownCapture: /* @__PURE__ */ __name$13(() => isPointerInsideReactTreeRef.current = true, "onPointerDownCapture") };
+}
+__name$13(usePointerDownOutside, "usePointerDownOutside");
+function useFocusOutside(onFocusOutside, ownerDocumentProp) {
+	const handleFocusOutside = useCallbackRef$1(onFocusOutside);
+	const isFocusInsideReactTreeRef = React.useRef(false);
+	const lastFocusedBeforeWindowBlurRef = React.useRef(null);
+	React.useEffect(() => {
+		const ownerDocument = ownerDocumentProp ?? getOwnerDocument(null);
+		const ownerWindow = getOwnerWindow(ownerDocument);
+		let clearLastFocusedTimer;
+		const handleFocus = /* @__PURE__ */ __name$13((event) => {
+			if (event.target && !isFocusInsideReactTreeRef.current && event.target !== lastFocusedBeforeWindowBlurRef.current) handleAndDispatchCustomEvent(FOCUS_OUTSIDE, handleFocusOutside, { originalEvent: event }, { discrete: false });
+		}, "handleFocus");
+		ownerDocument.addEventListener("focusin", handleFocus);
+		const handleWindowBlur = /* @__PURE__ */ __name$13(() => {
+			if (clearLastFocusedTimer !== void 0) {
+				ownerWindow.clearTimeout(clearLastFocusedTimer);
+				clearLastFocusedTimer = void 0;
+			}
+			lastFocusedBeforeWindowBlurRef.current = ownerDocument.activeElement;
+		}, "handleWindowBlur");
+		const handleWindowFocus = /* @__PURE__ */ __name$13(() => {
+			if (clearLastFocusedTimer !== void 0) ownerWindow.clearTimeout(clearLastFocusedTimer);
+			clearLastFocusedTimer = ownerWindow.setTimeout(() => {
+				lastFocusedBeforeWindowBlurRef.current = null;
+				clearLastFocusedTimer = void 0;
+			}, 0);
+		}, "handleWindowFocus");
+		ownerWindow.addEventListener("blur", handleWindowBlur);
+		ownerWindow.addEventListener("focus", handleWindowFocus);
+		return () => {
+			ownerDocument.removeEventListener("focusin", handleFocus);
+			ownerWindow.removeEventListener("blur", handleWindowBlur);
+			ownerWindow.removeEventListener("focus", handleWindowFocus);
+			if (clearLastFocusedTimer !== void 0) ownerWindow.clearTimeout(clearLastFocusedTimer);
+			lastFocusedBeforeWindowBlurRef.current = null;
+		};
+	}, [ownerDocumentProp, handleFocusOutside]);
+	return {
+		onFocusCapture: /* @__PURE__ */ __name$13(() => isFocusInsideReactTreeRef.current = true, "onFocusCapture"),
+		onBlurCapture: /* @__PURE__ */ __name$13(() => isFocusInsideReactTreeRef.current = false, "onBlurCapture")
+	};
+}
+__name$13(useFocusOutside, "useFocusOutside");
+function isEventWithinElement(event, element) {
+	const path = event.composedPath();
+	if (path.length > 0) return path.includes(element);
+	return isNode$1(event.target) && element.contains(event.target);
+}
+__name$13(isEventWithinElement, "isEventWithinElement");
+function dispatchUpdate() {
+	const event = new CustomEvent(CONTEXT_UPDATE);
+	document.dispatchEvent(event);
+}
+__name$13(dispatchUpdate, "dispatchUpdate");
+function handleAndDispatchCustomEvent(name, handler, detail, { discrete }) {
+	const target = detail.originalEvent.target;
+	const event = new CustomEvent(name, {
+		bubbles: false,
+		cancelable: true,
+		detail
+	});
+	if (handler) target.addEventListener(name, handler, { once: true });
+	if (discrete) dispatchDiscreteCustomEvent(target, event);
+	else target.dispatchEvent(event);
+}
+__name$13(handleAndDispatchCustomEvent, "handleAndDispatchCustomEvent");
+function observeBodyPointerEvents(ownerDocument, context) {
+	const body = ownerDocument.body;
+	const observer = new MutationObserver((mutations) => {
+		const addedNodes = /* @__PURE__ */ new Set();
+		for (const mutation of mutations) for (const addedNode of mutation.addedNodes) if (isAnyElement(addedNode) && isStylableElement(addedNode) && (addedNode.style.pointerEvents === "" || addedNode.style.pointerEvents === "inherit")) addedNodes.add(addedNode);
+		if (addedNodes.size === 0) return;
+		const disabledLayers = [...context.layers].filter((layer) => context.layersWithOutsidePointerEventsDisabled.has(layer));
+		const topLayer = disabledLayers[disabledLayers.length - 1];
+		(topLayer ? context.inertCallbacks.get(topLayer) : void 0)?.(addedNodes);
+	});
+	observer.observe(body, { childList: true });
+	return observer;
+}
+__name$13(observeBodyPointerEvents, "observeBodyPointerEvents");
+function isAnyElement(node) {
+	const view = node.ownerDocument?.defaultView;
+	return view ? node instanceof view.Element : node instanceof Element;
+}
+__name$13(isAnyElement, "isAnyElement");
+function isStylableElement(node) {
+	return "style" in node && node.style != null && typeof node.style === "object";
+}
+__name$13(isStylableElement, "isStylableElement");
+// node_modules/@radix-ui/utils/dist/array.mjs
+var __defProp$12 = Object.defineProperty;
+var __name$12 = (target, value) => __defProp$12(target, "name", {
+	value,
+	configurable: true
+});
+function arrayRemove(array, item) {
+	const copy = [...array];
+	const index = copy.indexOf(item);
+	if (index !== -1) copy.splice(index, 1);
+	return copy;
+}
+__name$12(arrayRemove, "arrayRemove");
+function arrayInsert(array, item, index) {
+	return [
+		...array.slice(0, index),
+		item,
+		...array.slice(index)
+	];
+}
+__name$12(arrayInsert, "arrayInsert");
+function wrapArray(array, index) {
+	if (!Number.isInteger(index) || index < 0) return [...array];
+	return array.map((_, r) => array[(index + r) % array.length]);
+}
+__name$12(wrapArray, "wrapArray");
+// node_modules/@radix-ui/react-focus-scope/dist/index.mjs
+var __defProp$11 = Object.defineProperty;
+var __name$11 = (target, value) => __defProp$11(target, "name", {
+	value,
+	configurable: true
+});
+var AUTOFOCUS_ON_MOUNT = "focusScope.autoFocusOnMount";
+var AUTOFOCUS_ON_UNMOUNT = "focusScope.autoFocusOnUnmount";
+var EVENT_OPTIONS$1 = {
+	bubbles: false,
+	cancelable: true
+};
+var ParentFocusScopeContext = React.createContext(null);
+ParentFocusScopeContext.displayName = "ParentFocusScopeContext";
+var TabBoundaryContext = React.createContext(null);
+TabBoundaryContext.displayName = "FocusScopeTabBoundaryContext";
+var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$11(function FocusScope2(props, forwardedRef) {
+	const { loop = false, trapped = false, branches, onMountAutoFocus: onMountAutoFocusProp, onUnmountAutoFocus: onUnmountAutoFocusProp, ...scopeProps } = props;
+	const [container, setContainer] = React.useState(null);
+	const onMountAutoFocus = useCallbackRef$1(onMountAutoFocusProp);
+	const onUnmountAutoFocus = useCallbackRef$1(onUnmountAutoFocusProp);
+	const lastFocusedElementRef = React.useRef(null);
+	const unmountTimerRef = React.useRef(void 0);
+	const composedRefs = useComposedRefs(forwardedRef, setContainer);
+	const branchesRef = React.useRef(branches);
+	React.useEffect(() => {
+		branchesRef.current = branches;
+	});
+	const isTargetInScope = React.useCallback((target) => {
+		if (!target) return false;
+		if (container?.contains(target)) return true;
+		const branches2 = branchesRef.current;
+		if (!branches2) return false;
+		return branches2.some((branch) => branch.contains(target));
+	}, [container]);
+	const focusScope = React.useRef({
+		paused: false,
+		pause() {
+			this.paused = true;
+		},
+		resume() {
+			this.paused = false;
+		}
+	}).current;
+	const parentTabBoundary = React.useContext(TabBoundaryContext);
+	const parentMountState = React.useContext(ParentFocusScopeContext);
+	const mountState = React.useRef({
+		isMounted: false,
+		pendingNestedMounts: /* @__PURE__ */ new Set()
+	}).current;
+	React.useEffect(() => {
+		if (!trapped || !container) return;
+		let isRestoringFocus = false;
+		function restoreFocus() {
+			if (isRestoringFocus) return;
+			isRestoringFocus = true;
+			try {
+				focus(lastFocusedElementRef.current, { select: true });
+			} finally {
+				isRestoringFocus = false;
+			}
+		}
+		__name$11(restoreFocus, "restoreFocus");
+		const eventsHandledInRoot = /* @__PURE__ */ new WeakSet();
+		function handleFocusIn(event) {
+			eventsHandledInRoot.add(event);
+			if (focusScope.paused || !container) return;
+			const target = event.target;
+			if (isTargetInScope(target)) lastFocusedElementRef.current = target;
+			else restoreFocus();
+		}
+		__name$11(handleFocusIn, "handleFocusIn");
+		function handleFocusOut(event) {
+			if (focusScope.paused || !container) return;
+			const relatedTarget = event.relatedTarget;
+			if (relatedTarget === null) return;
+			if (!isTargetInScope(relatedTarget)) restoreFocus();
+		}
+		__name$11(handleFocusOut, "handleFocusOut");
+		function handleMutations(mutations) {
+			if (!container) return;
+			if (getRootActiveElement(container) !== getOwnerDocument(container).body) return;
+			if (isTargetInScope(lastFocusedElementRef.current)) return;
+			for (const mutation of mutations) if (mutation.removedNodes.length > 0) {
+				focus(container);
+				return;
+			}
+		}
+		__name$11(handleMutations, "handleMutations");
+		function handleDocumentFocusIn(event) {
+			if (!eventsHandledInRoot.has(event)) handleFocusIn(event);
+		}
+		__name$11(handleDocumentFocusIn, "handleDocumentFocusIn");
+		const rootNode = getRootNode(container);
+		const ownerDocument = getOwnerDocument(container);
+		rootNode.addEventListener("focusin", handleFocusIn);
+		rootNode.addEventListener("focusout", handleFocusOut);
+		if (rootNode !== ownerDocument) ownerDocument.addEventListener("focusin", handleDocumentFocusIn);
+		const mutationObserver = new MutationObserver(handleMutations);
+		mutationObserver.observe(container, {
+			childList: true,
+			subtree: true
+		});
+		return () => {
+			rootNode.removeEventListener("focusin", handleFocusIn);
+			rootNode.removeEventListener("focusout", handleFocusOut);
+			ownerDocument.removeEventListener("focusin", handleDocumentFocusIn);
+			mutationObserver.disconnect();
+		};
+	}, [
+		trapped,
+		container,
+		focusScope.paused,
+		isTargetInScope
+	]);
+	React.useEffect(() => {
+		let unmount;
+		function mount(parentMount) {
+			const focusedElementBeforeMount = parentMount ? parentMount.focusedElementBeforeMount : getRootActiveElement(container ?? getOwnerDocument(container));
+			if (container) unmount = mountFocusScope(container, focusedElementBeforeMount, Boolean(parentMount));
+			mountState.isMounted = true;
+			for (const mountNestedScope of mountState.pendingNestedMounts) mountNestedScope({ focusedElementBeforeMount });
+			mountState.pendingNestedMounts.clear();
+		}
+		__name$11(mount, "mount");
+		function mountFocusScope(container2, focusedElementBeforeMount, isMountingWithParent) {
+			window.clearTimeout(unmountTimerRef.current);
+			unmountTimerRef.current = void 0;
+			focusScopesStack.add(focusScope);
+			const focusedElement = getRootActiveElement(container2);
+			const hasFocusedCandidate = container2.contains(focusedElementBeforeMount);
+			const previouslyFocusedElement = container2.contains(focusedElement) ? focusedElementBeforeMount : focusedElement;
+			if (!hasFocusedCandidate) {
+				const mountEvent = new CustomEvent(AUTOFOCUS_ON_MOUNT, EVENT_OPTIONS$1);
+				container2.addEventListener(AUTOFOCUS_ON_MOUNT, onMountAutoFocus);
+				container2.dispatchEvent(mountEvent);
+				if (!mountEvent.defaultPrevented) {
+					focusFirst$2(removeLinks(getTabbableCandidates(container2)), { select: true });
+					if (getRootActiveElement(container2) === focusedElement && !container2.contains(focusedElement)) focus(container2);
+				}
+			}
+			const ownerDocument = getOwnerDocument(container2);
+			const rootNode = getRootNode(container2);
+			let stopWaitingForFocus;
+			if (isMountingWithParent && !isTargetInScope(getRootActiveElement(container2))) {
+				focusScopesStack.remove(focusScope);
+				focusScope.pause();
+				const activate = /* @__PURE__ */ __name$11(() => {
+					stopWaitingForFocus?.();
+					focusScope.resume();
+					focusScopesStack.add(focusScope);
+				}, "activate");
+				const handleFocusOut = /* @__PURE__ */ __name$11((event) => {
+					if (isTargetInScope(event.relatedTarget)) activate();
+				}, "handleFocusOut");
+				const handleFocusIn = /* @__PURE__ */ __name$11((event) => {
+					if (isTargetInScope(event.target)) activate();
+				}, "handleFocusIn");
+				rootNode.addEventListener("focusout", handleFocusOut, { capture: true });
+				rootNode.addEventListener("focusin", handleFocusIn, { capture: true });
+				stopWaitingForFocus = /* @__PURE__ */ __name$11(() => {
+					rootNode.removeEventListener("focusout", handleFocusOut, { capture: true });
+					rootNode.removeEventListener("focusin", handleFocusIn, { capture: true });
+					stopWaitingForFocus = void 0;
+				}, "stopWaitingForFocus");
+			}
+			return () => {
+				stopWaitingForFocus?.();
+				container2.removeEventListener(AUTOFOCUS_ON_MOUNT, onMountAutoFocus);
+				const UnmountEvent = CustomEvent;
+				unmountTimerRef.current = window.setTimeout(() => {
+					unmountTimerRef.current = void 0;
+					const unmountEvent = new UnmountEvent(AUTOFOCUS_ON_UNMOUNT, EVENT_OPTIONS$1);
+					container2.addEventListener(AUTOFOCUS_ON_UNMOUNT, onUnmountAutoFocus);
+					container2.dispatchEvent(unmountEvent);
+					if (!unmountEvent.defaultPrevented) focus(previouslyFocusedElement ?? ownerDocument.body, { select: true });
+					container2.removeEventListener(AUTOFOCUS_ON_UNMOUNT, onUnmountAutoFocus);
+					focusScopesStack.remove(focusScope);
+				}, 0);
+			};
+		}
+		__name$11(mountFocusScope, "mountFocusScope");
+		if (parentMountState && !parentMountState.isMounted) parentMountState.pendingNestedMounts.add(mount);
+		else mount();
+		return () => {
+			parentMountState?.pendingNestedMounts.delete(mount);
+			mountState.isMounted = false;
+			unmount?.();
+		};
+	}, [
+		container,
+		onMountAutoFocus,
+		onUnmountAutoFocus,
+		focusScope,
+		mountState,
+		parentMountState,
+		isTargetInScope
+	]);
+	const handleKeyDown = React.useCallback((event) => {
+		if (!loop && !trapped) return;
+		if (focusScope.paused) return;
+		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+		const isTabKey = event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey;
+		const container2 = event.currentTarget;
+		const focusedElement = getRootActiveElement(container2);
+		if (isTabKey && focusedElement) {
+			const [first, last] = getTabbableEdges(container2);
+			if (!(first && last)) {
+				if (focusedElement === container2) event.preventDefault();
+			} else {
+				const edge = event.shiftKey ? first : last;
+				const oppositeEdge = event.shiftKey ? last : first;
+				let isAtEdge = focusedElement === edge;
+				if (!isAtEdge && container2.contains(focusedElement) && (isRadioInputElement(focusedElement) || isRadioInputElement(edge))) {
+					const candidates = getTabbableCandidates(container2, { position: focusedElement });
+					const nextCandidates = getNextTabbableCandidates(event.shiftKey ? candidates.reverse() : candidates, focusedElement).filter(isVisible);
+					const [nextCandidate] = nextCandidates;
+					if (!nextCandidate) isAtEdge = isRadioInputElement(focusedElement);
+					else if (isRestOfRadioGroup(nextCandidates, candidates)) {
+						event.preventDefault();
+						focus(nextCandidate, { preventScroll: false });
+					}
+				}
+				if (isAtEdge) {
+					event.preventDefault();
+					if (loop) focus(oppositeEdge, {
+						select: true,
+						preventScroll: false
+					});
+				}
+			}
+		}
+	}, [
+		loop,
+		trapped,
+		focusScope.paused
+	]);
+	return /* @__PURE__ */ jsx(ParentFocusScopeContext.Provider, {
+		value: mountState,
+		children: /* @__PURE__ */ jsx(TabBoundaryContext.Provider, {
+			value: loop || trapped ? container : parentTabBoundary,
+			children: /* @__PURE__ */ jsx(Primitive.div, {
+				tabIndex: -1,
+				...scopeProps,
+				ref: composedRefs,
+				onKeyDown: handleKeyDown
+			})
+		})
+	});
+}, "FocusScope"));
+function useFocusScopeTabBoundary() {
+	return React.useContext(TabBoundaryContext);
+}
+__name$11(useFocusScopeTabBoundary, "useFocusScopeTabBoundary");
+var FocusScopeBranchContext = React.createContext(null);
+function FocusScopeBranchProvider({ registry, children }) {
+	if (!registry) return children;
+	return /* @__PURE__ */ jsx(FocusScopeBranchContext.Provider, {
+		value: registry,
+		children
+	});
+}
+__name$11(FocusScopeBranchProvider, "FocusScopeBranchProvider");
+function useFocusScopeBranchRegistry() {
+	const [nodes, setNodes] = React.useState([]);
+	return {
+		nodes,
+		registry: React.useMemo(() => ({
+			add: /* @__PURE__ */ __name$11((node) => setNodes((prev) => prev.includes(node) ? prev : [...prev, node]), "add"),
+			remove: /* @__PURE__ */ __name$11((node) => setNodes((prev) => prev.filter((current) => current !== node)), "remove")
+		}), [])
+	};
+}
+__name$11(useFocusScopeBranchRegistry, "useFocusScopeBranchRegistry");
+function useFocusScopeBranch(node) {
+	const registry = React.useContext(FocusScopeBranchContext);
+	React.useEffect(() => {
+		if (!node || !registry) return;
+		registry.add(node);
+		return () => registry.remove(node);
+	}, [node, registry]);
+}
+__name$11(useFocusScopeBranch, "useFocusScopeBranch");
+function focusFirst$2(candidates, { select = false } = {}) {
+	const [firstCandidate] = candidates;
+	if (!firstCandidate) return;
+	const previouslyFocusedElement = getRootActiveElement(firstCandidate);
+	for (const candidate of candidates) {
+		focus(candidate, { select });
+		if (getRootActiveElement(candidate) !== previouslyFocusedElement) return;
+	}
+}
+__name$11(focusFirst$2, "focusFirst");
+function isRestOfRadioGroup(nextCandidates, candidates) {
+	const [nextCandidate] = nextCandidates;
+	if (!nextCandidate) return false;
+	const radioGroup = candidates.filter((candidate) => isInSameRadioGroup(candidate, nextCandidate));
+	return radioGroup.length > nextCandidates.length && nextCandidates.every((candidate) => radioGroup.includes(candidate));
+}
+__name$11(isRestOfRadioGroup, "isRestOfRadioGroup");
+function getRootNode(node) {
+	const rootNode = node.getRootNode();
+	if (rootNode.nodeType === rootNode.DOCUMENT_FRAGMENT_NODE && "host" in rootNode) return rootNode;
+	return getOwnerDocument(node);
+}
+__name$11(getRootNode, "getRootNode");
+function isSelectableInput(element) {
+	return element.tagName === "INPUT" && typeof element.select === "function";
+}
+__name$11(isSelectableInput, "isSelectableInput");
+function focus(element, { select = false, preventScroll = true } = {}) {
+	if (element && element.focus) {
+		const previouslyFocusedElement = getRootActiveElement(element);
+		element.focus({ preventScroll });
+		if (element !== previouslyFocusedElement && isSelectableInput(element) && select) element.select();
+	}
+}
+__name$11(focus, "focus");
+var focusScopesStack = createFocusScopesStack();
+function createFocusScopesStack() {
+	let stack = [];
+	return {
+		add(focusScope) {
+			if (stack.includes(focusScope)) return;
+			stack[0]?.pause();
+			stack.unshift(focusScope);
+			focusScope.resume();
+		},
+		remove(focusScope) {
+			stack = arrayRemove(stack, focusScope);
+			stack[0]?.resume();
+		}
+	};
+}
+__name$11(createFocusScopesStack, "createFocusScopesStack");
+function removeLinks(items) {
+	return items.filter((item) => item.tagName !== "A");
+}
+__name$11(removeLinks, "removeLinks");
+// node_modules/@radix-ui/react-portal/dist/index.mjs
+var __defProp$10 = Object.defineProperty;
+var __name$10 = (target, value) => __defProp$10(target, "name", {
+	value,
+	configurable: true
+});
+var PortalContext = React.createContext(null);
+var Portal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$10(function Portal2(props, forwardedRef) {
+	const { container: containerProp, ...portalProps } = props;
+	const contextContainer = React.useContext(PortalContext);
+	const registry = React.useContext(PortalRegistryContext);
+	const unregisterRef = React.useRef(null);
+	const composedRefs = useComposedRefs(forwardedRef, React.useCallback((element) => {
+		unregisterRef.current?.();
+		unregisterRef.current = element && registry ? registry.register(element) : null;
+	}, [registry]));
+	if (!useIsHydrated$1()) return null;
+	const container = containerProp || contextContainer || (canUseDOM ? getOwnerDocument(null).body : null);
+	return container ? ReactDOM.createPortal(/* @__PURE__ */ jsx(Primitive.div, {
+		...portalProps,
+		ref: composedRefs
+	}), container) : null;
+}, "Portal"));
+var PortalRegistryContext = React.createContext(null);
+function PortalRegistryProvider({ registry, children }) {
+	return /* @__PURE__ */ jsx(PortalRegistryContext.Provider, {
+		value: registry,
+		children
+	});
+}
+__name$10(PortalRegistryProvider, "PortalRegistryProvider");
+function usePortalRegistry() {
+	const parentRegistry = React.useContext(PortalRegistryContext);
+	const [registry] = React.useState(() => {
+		const elements = /* @__PURE__ */ new Set();
+		const subscriptions = /* @__PURE__ */ new Set();
+		return {
+			elements,
+			register(element) {
+				elements.add(element);
+				for (const subscription of subscriptions) notifySubscription(subscription, element);
+				const unregisterFromParent = parentRegistry?.register(element);
+				return () => {
+					elements.delete(element);
+					for (const { cleanups } of subscriptions) {
+						cleanups.get(element)?.();
+						cleanups.delete(element);
+					}
+					unregisterFromParent?.();
+				};
+			},
+			subscribe(listener) {
+				const subscription = {
+					listener,
+					cleanups: /* @__PURE__ */ new Map()
+				};
+				subscriptions.add(subscription);
+				for (const element of elements) notifySubscription(subscription, element);
+				return () => {
+					subscriptions.delete(subscription);
+				};
+			}
+		};
+	});
+	return registry;
+}
+__name$10(usePortalRegistry, "usePortalRegistry");
+function notifySubscription(subscription, element) {
+	const cleanup = subscription.listener(element);
+	if (cleanup) subscription.cleanups.set(element, cleanup);
+}
+__name$10(notifySubscription, "notifySubscription");
+var useSyncExternalStore = React[" useSyncExternalStore ".trim().toString()];
+function subscribe$1() {
+	return () => {};
+}
+__name$10(subscribe$1, "subscribe");
+function useIsHydratedModern$1() {
+	return useSyncExternalStore(subscribe$1, () => true, () => false);
+}
+__name$10(useIsHydratedModern$1, "useIsHydratedModern");
+function useIsHydratedLegacy() {
+	const [isHydrated, setIsHydrated] = React.useState(false);
+	useLayoutEffect2(() => setIsHydrated(true), []);
+	return isHydrated;
+}
+__name$10(useIsHydratedLegacy, "useIsHydratedLegacy");
+var useIsHydrated$1 = typeof useSyncExternalStore === "function" ? useIsHydratedModern$1 : useIsHydratedLegacy;
+// node_modules/@radix-ui/react-focus-guards/dist/index.mjs
+var __defProp$9 = Object.defineProperty;
+var __name$9 = (target, value) => __defProp$9(target, "name", {
+	value,
+	configurable: true
+});
+var guardsByDocument = /* @__PURE__ */ new WeakMap();
+function FocusGuards(props) {
+	useFocusGuards();
+	return props.children;
+}
+__name$9(FocusGuards, "FocusGuards");
+function useFocusGuards(ownerDocument) {
+	React.useEffect(() => {
+		if (ownerDocument === null) return;
+		const doc = getOwnerDocument(ownerDocument);
+		if (!doc.body) return;
+		let entry = guardsByDocument.get(doc);
+		if (!entry) {
+			entry = {
+				count: 0,
+				start: createFocusGuard(doc),
+				end: createFocusGuard(doc)
+			};
+			guardsByDocument.set(doc, entry);
+		}
+		const { start, end } = entry;
+		if (doc.body.firstElementChild !== start) doc.body.insertAdjacentElement("afterbegin", start);
+		if (doc.body.lastElementChild !== end) doc.body.insertAdjacentElement("beforeend", end);
+		entry.count++;
+		return () => {
+			if (entry.count === 1) {
+				entry.start.remove();
+				entry.end.remove();
+				guardsByDocument.delete(doc);
+			}
+			entry.count = Math.max(0, entry.count - 1);
+		};
+	}, [ownerDocument]);
+}
+__name$9(useFocusGuards, "useFocusGuards");
+function createFocusGuard(ownerDocument) {
+	const element = ownerDocument.createElement("span");
+	element.setAttribute("data-radix-focus-guard", "");
+	element.tabIndex = 0;
+	element.style.outline = "none";
+	element.style.opacity = "0";
+	element.style.position = "fixed";
+	element.style.pointerEvents = "none";
+	return element;
+}
+__name$9(createFocusGuard, "createFocusGuard");
+// node_modules/tslib/tslib.es6.mjs
+var __assign = function() {
+	__assign = Object.assign || function __assign(t) {
+		for (var s, i = 1, n = arguments.length; i < n; i++) {
+			s = arguments[i];
+			for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p)) t[p] = s[p];
+		}
+		return t;
+	};
+	return __assign.apply(this, arguments);
+};
+function __rest(s, e) {
+	var t = {};
+	for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p) && e.indexOf(p) < 0) t[p] = s[p];
+	if (s != null && typeof Object.getOwnPropertySymbols === "function") {
+		for (var i = 0, p = Object.getOwnPropertySymbols(s); i < p.length; i++) if (e.indexOf(p[i]) < 0 && Object.prototype.propertyIsEnumerable.call(s, p[i])) t[p[i]] = s[p[i]];
+	}
+	return t;
+}
+function __spreadArray(to, from, pack) {
+	if (pack || arguments.length === 2) {
+		for (var i = 0, l = from.length, ar; i < l; i++) if (ar || !(i in from)) {
+			if (!ar) ar = Array.prototype.slice.call(from, 0, i);
+			ar[i] = from[i];
+		}
+	}
+	return to.concat(ar || Array.prototype.slice.call(from));
+}
+// node_modules/react-remove-scroll-bar/dist/es2015/constants.js
+var zeroRightClassName = "right-scroll-bar-position";
+var fullWidthClassName = "width-before-scroll-bar";
+var noScrollbarsClassName = "with-scroll-bars-hidden";
+/**
+* Name of a CSS variable containing the amount of "hidden" scrollbar
+* ! might be undefined ! use will fallback!
+*/
+var removedBarSizeVariable = "--removed-body-scroll-bar-size";
+// node_modules/use-callback-ref/dist/es2015/assignRef.js
+/**
+* Assigns a value for a given ref, no matter of the ref format
+* @param {RefObject} ref - a callback function or ref object
+* @param value - a new value
+*
+* @see https://github.com/theKashey/use-callback-ref#assignref
+* @example
+* const refObject = useRef();
+* const refFn = (ref) => {....}
+*
+* assignRef(refObject, "refValue");
+* assignRef(refFn, "refValue");
+*/
+function assignRef(ref, value) {
+	if (typeof ref === "function") ref(value);
+	else if (ref) ref.current = value;
+	return ref;
+}
+// node_modules/use-callback-ref/dist/es2015/useRef.js
+/**
+* creates a MutableRef with ref change callback
+* @param initialValue - initial ref value
+* @param {Function} callback - a callback to run when value changes
+*
+* @example
+* const ref = useCallbackRef(0, (newValue, oldValue) => console.log(oldValue, '->', newValue);
+* ref.current = 1;
+* // prints 0 -> 1
+*
+* @see https://reactjs.org/docs/hooks-reference.html#useref
+* @see https://github.com/theKashey/use-callback-ref#usecallbackref---to-replace-reactuseref
+* @returns {MutableRefObject}
+*/
+function useCallbackRef(initialValue, callback) {
+	var ref = useState(function() {
+		return {
+			value: initialValue,
+			callback,
+			facade: {
+				get current() {
+					return ref.value;
+				},
+				set current(value) {
+					var last = ref.value;
+					if (last !== value) {
+						ref.value = value;
+						ref.callback(value, last);
+					}
+				}
+			}
+		};
+	})[0];
+	ref.callback = callback;
+	return ref.facade;
+}
+// node_modules/use-callback-ref/dist/es2015/useMergeRef.js
+var useIsomorphicLayoutEffect = typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+var currentValues = /* @__PURE__ */ new WeakMap();
+/**
+* Merges two or more refs together providing a single interface to set their value
+* @param {RefObject|Ref} refs
+* @returns {MutableRefObject} - a new ref, which translates all changes to {refs}
+*
+* @see {@link mergeRefs} a version without buit-in memoization
+* @see https://github.com/theKashey/use-callback-ref#usemergerefs
+* @example
+* const Component = React.forwardRef((props, ref) => {
+*   const ownRef = useRef();
+*   const domRef = useMergeRefs([ref, ownRef]); // 👈 merge together
+*   return <div ref={domRef}>...</div>
+* }
+*/
+function useMergeRefs(refs, defaultValue) {
+	var callbackRef = useCallbackRef(defaultValue || null, function(newValue) {
+		return refs.forEach(function(ref) {
+			return assignRef(ref, newValue);
+		});
+	});
+	useIsomorphicLayoutEffect(function() {
+		var oldValue = currentValues.get(callbackRef);
+		if (oldValue) {
+			var prevRefs_1 = new Set(oldValue);
+			var nextRefs_1 = new Set(refs);
+			var current_1 = callbackRef.current;
+			prevRefs_1.forEach(function(ref) {
+				if (!nextRefs_1.has(ref)) assignRef(ref, null);
+			});
+			nextRefs_1.forEach(function(ref) {
+				if (!prevRefs_1.has(ref)) assignRef(ref, current_1);
+			});
+		}
+		currentValues.set(callbackRef, refs);
+	}, [refs]);
+	return callbackRef;
+}
+// node_modules/use-sidecar/dist/es2015/medium.js
+function ItoI(a) {
+	return a;
+}
+function innerCreateMedium(defaults, middleware) {
+	if (middleware === void 0) middleware = ItoI;
+	var buffer = [];
+	var assigned = false;
+	return {
+		read: function() {
+			if (assigned) throw new Error("Sidecar: could not `read` from an `assigned` medium. `read` could be used only with `useMedium`.");
+			if (buffer.length) return buffer[buffer.length - 1];
+			return defaults;
+		},
+		useMedium: function(data) {
+			var item = middleware(data, assigned);
+			buffer.push(item);
+			return function() {
+				buffer = buffer.filter(function(x) {
+					return x !== item;
+				});
+			};
+		},
+		assignSyncMedium: function(cb) {
+			assigned = true;
+			while (buffer.length) {
+				var cbs = buffer;
+				buffer = [];
+				cbs.forEach(cb);
+			}
+			buffer = {
+				push: function(x) {
+					return cb(x);
+				},
+				filter: function() {
+					return buffer;
+				}
+			};
+		},
+		assignMedium: function(cb) {
+			assigned = true;
+			var pendingQueue = [];
+			if (buffer.length) {
+				var cbs = buffer;
+				buffer = [];
+				cbs.forEach(cb);
+				pendingQueue = buffer;
+			}
+			var executeQueue = function() {
+				var cbs = pendingQueue;
+				pendingQueue = [];
+				cbs.forEach(cb);
+			};
+			var cycle = function() {
+				return Promise.resolve().then(executeQueue);
+			};
+			cycle();
+			buffer = {
+				push: function(x) {
+					pendingQueue.push(x);
+					cycle();
+				},
+				filter: function(filter) {
+					pendingQueue = pendingQueue.filter(filter);
+					return buffer;
+				}
+			};
+		}
+	};
+}
+function createSidecarMedium(options) {
+	if (options === void 0) options = {};
+	var medium = innerCreateMedium(null);
+	medium.options = __assign({
+		async: true,
+		ssr: false
+	}, options);
+	return medium;
+}
+// node_modules/use-sidecar/dist/es2015/exports.js
+var SideCar = function(_a) {
+	var sideCar = _a.sideCar, rest = __rest(_a, ["sideCar"]);
+	if (!sideCar) throw new Error("Sidecar: please provide `sideCar` property to import the right car");
+	var Target = sideCar.read();
+	if (!Target) throw new Error("Sidecar medium not found");
+	return React.createElement(Target, __assign({}, rest));
+};
+SideCar.isSideCarExport = true;
+function exportSidecar(medium, exported) {
+	medium.useMedium(exported);
+	return SideCar;
+}
+// node_modules/react-remove-scroll/dist/es2015/medium.js
+var effectCar = createSidecarMedium();
+// node_modules/react-remove-scroll/dist/es2015/UI.js
+var nothing = function() {};
+/**
+* Removes scrollbar from the page and contain the scroll within the Lock
+*/
+var RemoveScroll = React.forwardRef(function(props, parentRef) {
+	var ref = React.useRef(null);
+	var _a = React.useState({
+		onScrollCapture: nothing,
+		onWheelCapture: nothing,
+		onTouchMoveCapture: nothing
+	}), callbacks = _a[0], setCallbacks = _a[1];
+	var forwardProps = props.forwardProps, children = props.children, className = props.className, removeScrollBar = props.removeScrollBar, enabled = props.enabled, shards = props.shards, sideCar = props.sideCar, noRelative = props.noRelative, noIsolation = props.noIsolation, inert = props.inert, allowPinchZoom = props.allowPinchZoom, _b = props.as, Container = _b === void 0 ? "div" : _b, gapMode = props.gapMode, rest = __rest(props, [
+		"forwardProps",
+		"children",
+		"className",
+		"removeScrollBar",
+		"enabled",
+		"shards",
+		"sideCar",
+		"noRelative",
+		"noIsolation",
+		"inert",
+		"allowPinchZoom",
+		"as",
+		"gapMode"
+	]);
+	var SideCar = sideCar;
+	var containerRef = useMergeRefs([ref, parentRef]);
+	var containerProps = __assign(__assign({}, rest), callbacks);
+	return React.createElement(React.Fragment, null, enabled && React.createElement(SideCar, {
+		sideCar: effectCar,
+		removeScrollBar,
+		shards,
+		noRelative,
+		noIsolation,
+		inert,
+		setCallbacks,
+		allowPinchZoom: !!allowPinchZoom,
+		lockRef: ref,
+		gapMode
+	}), forwardProps ? React.cloneElement(React.Children.only(children), __assign(__assign({}, containerProps), { ref: containerRef })) : React.createElement(Container, __assign({}, containerProps, {
+		className,
+		ref: containerRef
+	}), children));
+});
+RemoveScroll.defaultProps = {
+	enabled: true,
+	removeScrollBar: true,
+	inert: false
+};
+RemoveScroll.classNames = {
+	fullWidth: fullWidthClassName,
+	zeroRight: zeroRightClassName
+};
+var getNonce = function() {
+	if (typeof __webpack_nonce__ !== "undefined") return __webpack_nonce__;
+};
+// node_modules/react-style-singleton/dist/es2015/singleton.js
+function makeStyleTag() {
+	if (!document) return null;
+	var tag = document.createElement("style");
+	tag.type = "text/css";
+	var nonce = getNonce();
+	if (nonce) tag.setAttribute("nonce", nonce);
+	return tag;
+}
+function injectStyles(tag, css) {
+	if (tag.styleSheet) tag.styleSheet.cssText = css;
+	else tag.appendChild(document.createTextNode(css));
+}
+function insertStyleTag(tag) {
+	(document.head || document.getElementsByTagName("head")[0]).appendChild(tag);
+}
+var stylesheetSingleton = function() {
+	var counter = 0;
+	var stylesheet = null;
+	return {
+		add: function(style) {
+			if (counter == 0) {
+				if (stylesheet = makeStyleTag()) {
+					injectStyles(stylesheet, style);
+					insertStyleTag(stylesheet);
+				}
+			}
+			counter++;
+		},
+		remove: function() {
+			counter--;
+			if (!counter && stylesheet) {
+				stylesheet.parentNode && stylesheet.parentNode.removeChild(stylesheet);
+				stylesheet = null;
+			}
+		}
+	};
+};
+// node_modules/react-style-singleton/dist/es2015/hook.js
+/**
+* creates a hook to control style singleton
+* @see {@link styleSingleton} for a safer component version
+* @example
+* ```tsx
+* const useStyle = styleHookSingleton();
+* ///
+* useStyle('body { overflow: hidden}');
+*/
+var styleHookSingleton = function() {
+	var sheet = stylesheetSingleton();
+	return function(styles, isDynamic) {
+		React.useEffect(function() {
+			sheet.add(styles);
+			return function() {
+				sheet.remove();
+			};
+		}, [styles && isDynamic]);
+	};
+};
+// node_modules/react-style-singleton/dist/es2015/component.js
+/**
+* create a Component to add styles on demand
+* - styles are added when first instance is mounted
+* - styles are removed when the last instance is unmounted
+* - changing styles in runtime does nothing unless dynamic is set. But with multiple components that can lead to the undefined behavior
+*/
+var styleSingleton = function() {
+	var useStyle = styleHookSingleton();
+	var Sheet = function(_a) {
+		useStyle(_a.styles, _a.dynamic);
+		return null;
+	};
+	return Sheet;
+};
+// node_modules/react-remove-scroll-bar/dist/es2015/utils.js
+var zeroGap = {
+	left: 0,
+	top: 0,
+	right: 0,
+	gap: 0
+};
+var parse = function(x) {
+	return parseInt(x || "", 10) || 0;
+};
+var getOffset = function(gapMode) {
+	var cs = window.getComputedStyle(document.body);
+	var left = cs[gapMode === "padding" ? "paddingLeft" : "marginLeft"];
+	var top = cs[gapMode === "padding" ? "paddingTop" : "marginTop"];
+	var right = cs[gapMode === "padding" ? "paddingRight" : "marginRight"];
+	return [
+		parse(left),
+		parse(top),
+		parse(right)
+	];
+};
+var getGapWidth = function(gapMode) {
+	if (gapMode === void 0) gapMode = "margin";
+	if (typeof window === "undefined") return zeroGap;
+	var offsets = getOffset(gapMode);
+	var documentWidth = document.documentElement.clientWidth;
+	var windowWidth = window.innerWidth;
+	return {
+		left: offsets[0],
+		top: offsets[1],
+		right: offsets[2],
+		gap: Math.max(0, windowWidth - documentWidth + offsets[2] - offsets[0])
+	};
+};
+// node_modules/react-remove-scroll-bar/dist/es2015/component.js
+var Style = styleSingleton();
+var lockAttribute = "data-scroll-locked";
+var getStyles = function(_a, allowRelative, gapMode, important) {
+	var left = _a.left, top = _a.top, right = _a.right, gap = _a.gap;
+	if (gapMode === void 0) gapMode = "margin";
+	return "\n  .".concat(noScrollbarsClassName, " {\n   overflow: hidden ").concat(important, ";\n   padding-right: ").concat(gap, "px ").concat(important, ";\n  }\n  body[").concat(lockAttribute, "] {\n    overflow: hidden ").concat(important, ";\n    overscroll-behavior: contain;\n    ").concat([
+		allowRelative && "position: relative ".concat(important, ";"),
+		gapMode === "margin" && "\n    padding-left: ".concat(left, "px;\n    padding-top: ").concat(top, "px;\n    padding-right: ").concat(right, "px;\n    margin-left:0;\n    margin-top:0;\n    margin-right: ").concat(gap, "px ").concat(important, ";\n    "),
+		gapMode === "padding" && "padding-right: ".concat(gap, "px ").concat(important, ";")
+	].filter(Boolean).join(""), "\n  }\n  \n  .").concat(zeroRightClassName, " {\n    right: ").concat(gap, "px ").concat(important, ";\n  }\n  \n  .").concat(fullWidthClassName, " {\n    margin-right: ").concat(gap, "px ").concat(important, ";\n  }\n  \n  .").concat(zeroRightClassName, " .").concat(zeroRightClassName, " {\n    right: 0 ").concat(important, ";\n  }\n  \n  .").concat(fullWidthClassName, " .").concat(fullWidthClassName, " {\n    margin-right: 0 ").concat(important, ";\n  }\n  \n  body[").concat(lockAttribute, "] {\n    ").concat(removedBarSizeVariable, ": ").concat(gap, "px;\n  }\n");
+};
+var getCurrentUseCounter = function() {
+	var counter = parseInt(document.body.getAttribute("data-scroll-locked") || "0", 10);
+	return isFinite(counter) ? counter : 0;
+};
+var useLockAttribute = function() {
+	React.useEffect(function() {
+		document.body.setAttribute(lockAttribute, (getCurrentUseCounter() + 1).toString());
+		return function() {
+			var newCounter = getCurrentUseCounter() - 1;
+			if (newCounter <= 0) document.body.removeAttribute(lockAttribute);
+			else document.body.setAttribute(lockAttribute, newCounter.toString());
+		};
+	}, []);
+};
+/**
+* Removes page scrollbar and blocks page scroll when mounted
+*/
+var RemoveScrollBar = function(_a) {
+	var noRelative = _a.noRelative, noImportant = _a.noImportant, _b = _a.gapMode, gapMode = _b === void 0 ? "margin" : _b;
+	useLockAttribute();
+	var gap = React.useMemo(function() {
+		return getGapWidth(gapMode);
+	}, [gapMode]);
+	return React.createElement(Style, { styles: getStyles(gap, !noRelative, gapMode, !noImportant ? "!important" : "") });
+};
+// node_modules/react-remove-scroll/dist/es2015/aggresiveCapture.js
+var passiveSupported = false;
+if (typeof window !== "undefined") try {
+	var options = Object.defineProperty({}, "passive", { get: function() {
+		passiveSupported = true;
+		return true;
+	} });
+	window.addEventListener("test", options, options);
+	window.removeEventListener("test", options, options);
+} catch (err) {
+	passiveSupported = false;
+}
+var nonPassive = passiveSupported ? { passive: false } : false;
+// node_modules/react-remove-scroll/dist/es2015/handleScroll.js
+var alwaysContainsScroll = function(node) {
+	return node.tagName === "TEXTAREA";
+};
+var elementCanBeScrolled = function(node, overflow) {
+	if (!(node instanceof Element)) return false;
+	var styles = window.getComputedStyle(node);
+	return styles[overflow] !== "hidden" && !(styles.overflowY === styles.overflowX && !alwaysContainsScroll(node) && styles[overflow] === "visible");
+};
+var elementCouldBeVScrolled = function(node) {
+	return elementCanBeScrolled(node, "overflowY");
+};
+var elementCouldBeHScrolled = function(node) {
+	return elementCanBeScrolled(node, "overflowX");
+};
+var locationCouldBeScrolled = function(axis, node) {
+	var ownerDocument = node.ownerDocument;
+	var current = node;
+	do {
+		if (typeof ShadowRoot !== "undefined" && current instanceof ShadowRoot) current = current.host;
+		if (elementCouldBeScrolled(axis, current)) {
+			var _a = getScrollVariables(axis, current);
+			if (_a[1] > _a[2]) return true;
+		}
+		current = current.parentNode;
+	} while (current && current !== ownerDocument.body);
+	return false;
+};
+var getVScrollVariables = function(_a) {
+	return [
+		_a.scrollTop,
+		_a.scrollHeight,
+		_a.clientHeight
+	];
+};
+var getHScrollVariables = function(_a) {
+	return [
+		_a.scrollLeft,
+		_a.scrollWidth,
+		_a.clientWidth
+	];
+};
+var elementCouldBeScrolled = function(axis, node) {
+	return axis === "v" ? elementCouldBeVScrolled(node) : elementCouldBeHScrolled(node);
+};
+var getScrollVariables = function(axis, node) {
+	return axis === "v" ? getVScrollVariables(node) : getHScrollVariables(node);
+};
+var getDirectionFactor = function(axis, direction) {
+	/**
+	* If the element's direction is rtl (right-to-left), then scrollLeft is 0 when the scrollbar is at its rightmost position,
+	* and then increasingly negative as you scroll towards the end of the content.
+	* @see https://developer.mozilla.org/en-US/docs/Web/API/Element/scrollLeft
+	*/
+	return axis === "h" && direction === "rtl" ? -1 : 1;
+};
+var handleScroll = function(axis, endTarget, event, sourceDelta, noOverscroll) {
+	var directionFactor = getDirectionFactor(axis, window.getComputedStyle(endTarget).direction);
+	var delta = directionFactor * sourceDelta;
+	var target = event.target;
+	var targetInLock = endTarget.contains(target);
+	var shouldCancelScroll = false;
+	var isDeltaPositive = delta > 0;
+	var availableScroll = 0;
+	var availableScrollTop = 0;
+	do {
+		if (!target) break;
+		var _a = getScrollVariables(axis, target), position = _a[0];
+		var elementScroll = _a[1] - _a[2] - directionFactor * position;
+		if (position || elementScroll) {
+			if (elementCouldBeScrolled(axis, target)) {
+				availableScroll += elementScroll;
+				availableScrollTop += position;
+			}
+		}
+		var parent_1 = target.parentNode;
+		target = parent_1 && parent_1.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? parent_1.host : parent_1;
+	} while (!targetInLock && target !== document.body || targetInLock && (endTarget.contains(target) || endTarget === target));
+	if (isDeltaPositive && (noOverscroll && Math.abs(availableScroll) < 1 || !noOverscroll && delta > availableScroll)) shouldCancelScroll = true;
+	else if (!isDeltaPositive && (noOverscroll && Math.abs(availableScrollTop) < 1 || !noOverscroll && -delta > availableScrollTop)) shouldCancelScroll = true;
+	return shouldCancelScroll;
+};
+// node_modules/react-remove-scroll/dist/es2015/SideEffect.js
+var getTouchXY = function(event) {
+	return "changedTouches" in event ? [event.changedTouches[0].clientX, event.changedTouches[0].clientY] : [0, 0];
+};
+var getDeltaXY = function(event) {
+	return [event.deltaX, event.deltaY];
+};
+var extractRef = function(ref) {
+	return ref && "current" in ref ? ref.current : ref;
+};
+var deltaCompare = function(x, y) {
+	return x[0] === y[0] && x[1] === y[1];
+};
+var generateStyle = function(id) {
+	return "\n  .block-interactivity-".concat(id, " {pointer-events: none;}\n  .allow-interactivity-").concat(id, " {pointer-events: all;}\n");
+};
+var idCounter = 0;
+var lockStack = [];
+function RemoveScrollSideCar(props) {
+	var shouldPreventQueue = React.useRef([]);
+	var touchStartRef = React.useRef([0, 0]);
+	var activeAxis = React.useRef();
+	var id = React.useState(idCounter++)[0];
+	var Style = React.useState(styleSingleton)[0];
+	var lastProps = React.useRef(props);
+	React.useEffect(function() {
+		lastProps.current = props;
+	}, [props]);
+	React.useEffect(function() {
+		if (props.inert) {
+			document.body.classList.add("block-interactivity-".concat(id));
+			var allow_1 = __spreadArray([props.lockRef.current], (props.shards || []).map(extractRef), true).filter(Boolean);
+			allow_1.forEach(function(el) {
+				return el.classList.add("allow-interactivity-".concat(id));
+			});
+			return function() {
+				document.body.classList.remove("block-interactivity-".concat(id));
+				allow_1.forEach(function(el) {
+					return el.classList.remove("allow-interactivity-".concat(id));
+				});
+			};
+		}
+	}, [
+		props.inert,
+		props.lockRef.current,
+		props.shards
+	]);
+	var shouldCancelEvent = React.useCallback(function(event, parent) {
+		if ("touches" in event && event.touches.length === 2 || event.type === "wheel" && event.ctrlKey) return !lastProps.current.allowPinchZoom;
+		var touch = getTouchXY(event);
+		var touchStart = touchStartRef.current;
+		var deltaX = "deltaX" in event ? event.deltaX : touchStart[0] - touch[0];
+		var deltaY = "deltaY" in event ? event.deltaY : touchStart[1] - touch[1];
+		var currentAxis;
+		var target = event.target;
+		var moveDirection = Math.abs(deltaX) > Math.abs(deltaY) ? "h" : "v";
+		if ("touches" in event && moveDirection === "h" && target.type === "range") return false;
+		var selection = window.getSelection();
+		var anchorNode = selection && selection.anchorNode;
+		if (anchorNode ? anchorNode === target || anchorNode.contains(target) : false) return false;
+		var canBeScrolledInMainDirection = locationCouldBeScrolled(moveDirection, target);
+		if (!canBeScrolledInMainDirection) return true;
+		if (canBeScrolledInMainDirection) currentAxis = moveDirection;
+		else {
+			currentAxis = moveDirection === "v" ? "h" : "v";
+			canBeScrolledInMainDirection = locationCouldBeScrolled(moveDirection, target);
+		}
+		if (!canBeScrolledInMainDirection) return false;
+		if (!activeAxis.current && "changedTouches" in event && (deltaX || deltaY)) activeAxis.current = currentAxis;
+		if (!currentAxis) return true;
+		var cancelingAxis = activeAxis.current || currentAxis;
+		return handleScroll(cancelingAxis, parent, event, cancelingAxis === "h" ? deltaX : deltaY, true);
+	}, []);
+	var shouldPrevent = React.useCallback(function(_event) {
+		var event = _event;
+		if (!lockStack.length || lockStack[lockStack.length - 1] !== Style) return;
+		var delta = "deltaY" in event ? getDeltaXY(event) : getTouchXY(event);
+		var sourceEvent = shouldPreventQueue.current.filter(function(e) {
+			return e.name === event.type && (e.target === event.target || event.target === e.shadowParent) && deltaCompare(e.delta, delta);
+		})[0];
+		if (sourceEvent && sourceEvent.should) {
+			if (event.cancelable) event.preventDefault();
+			return;
+		}
+		if (!sourceEvent) {
+			var shardNodes = (lastProps.current.shards || []).map(extractRef).filter(Boolean).filter(function(node) {
+				return node.contains(event.target);
+			});
+			if (shardNodes.length > 0 ? shouldCancelEvent(event, shardNodes[0]) : !lastProps.current.noIsolation) {
+				if (event.cancelable) event.preventDefault();
+			}
+		}
+	}, []);
+	var shouldCancel = React.useCallback(function(name, delta, target, should) {
+		var event = {
+			name,
+			delta,
+			target,
+			should,
+			shadowParent: getOutermostShadowParent(target)
+		};
+		shouldPreventQueue.current.push(event);
+		setTimeout(function() {
+			shouldPreventQueue.current = shouldPreventQueue.current.filter(function(e) {
+				return e !== event;
+			});
+		}, 1);
+	}, []);
+	var scrollTouchStart = React.useCallback(function(event) {
+		touchStartRef.current = getTouchXY(event);
+		activeAxis.current = void 0;
+	}, []);
+	var scrollWheel = React.useCallback(function(event) {
+		shouldCancel(event.type, getDeltaXY(event), event.target, shouldCancelEvent(event, props.lockRef.current));
+	}, []);
+	var scrollTouchMove = React.useCallback(function(event) {
+		shouldCancel(event.type, getTouchXY(event), event.target, shouldCancelEvent(event, props.lockRef.current));
+	}, []);
+	React.useEffect(function() {
+		lockStack.push(Style);
+		props.setCallbacks({
+			onScrollCapture: scrollWheel,
+			onWheelCapture: scrollWheel,
+			onTouchMoveCapture: scrollTouchMove
+		});
+		document.addEventListener("wheel", shouldPrevent, nonPassive);
+		document.addEventListener("touchmove", shouldPrevent, nonPassive);
+		document.addEventListener("touchstart", scrollTouchStart, nonPassive);
+		return function() {
+			lockStack = lockStack.filter(function(inst) {
+				return inst !== Style;
+			});
+			document.removeEventListener("wheel", shouldPrevent, nonPassive);
+			document.removeEventListener("touchmove", shouldPrevent, nonPassive);
+			document.removeEventListener("touchstart", scrollTouchStart, nonPassive);
+		};
+	}, []);
+	var removeScrollBar = props.removeScrollBar, inert = props.inert;
+	return React.createElement(React.Fragment, null, inert ? React.createElement(Style, { styles: generateStyle(id) }) : null, removeScrollBar ? React.createElement(RemoveScrollBar, {
+		noRelative: props.noRelative,
+		gapMode: props.gapMode
+	}) : null);
+}
+function getOutermostShadowParent(node) {
+	var shadowParent = null;
+	while (node !== null) {
+		if (node instanceof ShadowRoot) {
+			shadowParent = node.host;
+			node = node.host;
+		}
+		node = node.parentNode;
+	}
+	return shadowParent;
+}
+// node_modules/react-remove-scroll/dist/es2015/sidecar.js
+var sidecar_default = exportSidecar(effectCar, RemoveScrollSideCar);
+// node_modules/react-remove-scroll/dist/es2015/Combination.js
+var ReactRemoveScroll = React.forwardRef(function(props, ref) {
+	return React.createElement(RemoveScroll, __assign({}, props, {
+		ref,
+		sideCar: sidecar_default
+	}));
+});
+ReactRemoveScroll.classNames = RemoveScroll.classNames;
+// node_modules/@radix-ui/utils/dist/aria-hidden.mjs
+var __defProp$8 = Object.defineProperty;
+var __name$8 = (target, value) => __defProp$8(target, "name", {
+	value,
+	configurable: true
+});
+var counterMap = /* @__PURE__ */ new WeakMap();
+var uncontrolledNodes = /* @__PURE__ */ new WeakMap();
+var lockCount = 0;
+var markerMap = /* @__PURE__ */ new Map();
+var SKIPPED_ELEMENTS = /* @__PURE__ */ new Set([
+	"link",
+	"meta",
+	"noscript",
+	"script",
+	"style",
+	"template"
+]);
+var EXCLUDED_SELECTOR = "[aria-live], [data-radix-aria-hidden-exclude]";
+var EXCLUDED_ELEMENT_MOUNT_EVENT = "radix-aria-hidden-exclude-mount";
+var EXCLUDED_ELEMENT_UNMOUNT_EVENT = "radix-aria-hidden-exclude-unmount";
+function notifyExcludedElementMounted(element) {
+	dispatchEvent(element, new Event(EXCLUDED_ELEMENT_MOUNT_EVENT, {
+		bubbles: true,
+		composed: true
+	}));
+}
+__name$8(notifyExcludedElementMounted, "notifyExcludedElementMounted");
+function notifyExcludedElementUnmounting(element) {
+	dispatchEvent(element, new Event(EXCLUDED_ELEMENT_UNMOUNT_EVENT, {
+		bubbles: true,
+		composed: true
+	}));
+}
+__name$8(notifyExcludedElementUnmounting, "notifyExcludedElementUnmounting");
+var nativeDom;
+function getNativeDomMembers() {
+	const getNativeGetter = /* @__PURE__ */ __name$8((prototype, name) => Object.getOwnPropertyDescriptor(prototype, name).get, "getNativeGetter");
+	return {
+		nodeType: getNativeGetter(Node.prototype, "nodeType"),
+		parentNode: getNativeGetter(Node.prototype, "parentNode"),
+		parentElement: getNativeGetter(Node.prototype, "parentElement"),
+		isConnected: getNativeGetter(Node.prototype, "isConnected"),
+		contains: Node.prototype.contains,
+		localName: getNativeGetter(Element.prototype, "localName"),
+		firstElementChild: getNativeGetter(Element.prototype, "firstElementChild"),
+		nextElementSibling: getNativeGetter(Element.prototype, "nextElementSibling"),
+		getAttribute: Element.prototype.getAttribute,
+		setAttribute: Element.prototype.setAttribute,
+		removeAttribute: Element.prototype.removeAttribute,
+		querySelectorAll: Element.prototype.querySelectorAll,
+		getElementsByTagName: Element.prototype.getElementsByTagName,
+		addEventListener: EventTarget.prototype.addEventListener,
+		removeEventListener: EventTarget.prototype.removeEventListener,
+		dispatchEvent: EventTarget.prototype.dispatchEvent
+	};
+}
+__name$8(getNativeDomMembers, "getNativeDomMembers");
+function getNativeDom() {
+	nativeDom ??= getNativeDomMembers();
+	return nativeDom;
+}
+__name$8(getNativeDom, "getNativeDom");
+function isElement$1(node) {
+	return getNativeDom().nodeType.call(node) === Node.ELEMENT_NODE;
+}
+__name$8(isElement$1, "isElement");
+function getParentNode$1(node) {
+	return getNativeDom().parentNode.call(node);
+}
+__name$8(getParentNode$1, "getParentNode");
+function getParentElement(node) {
+	return getNativeDom().parentElement.call(node);
+}
+__name$8(getParentElement, "getParentElement");
+function isConnected(node) {
+	return getNativeDom().isConnected.call(node);
+}
+__name$8(isConnected, "isConnected");
+function contains(node, other) {
+	return getNativeDom().contains.call(node, other);
+}
+__name$8(contains, "contains");
+function getLocalName(element) {
+	return getNativeDom().localName.call(element);
+}
+__name$8(getLocalName, "getLocalName");
+function getFirstElementChild(parent) {
+	return isElement$1(parent) ? getNativeDom().firstElementChild.call(parent) : parent.firstElementChild;
+}
+__name$8(getFirstElementChild, "getFirstElementChild");
+function getNextElementSibling(element) {
+	return getNativeDom().nextElementSibling.call(element);
+}
+__name$8(getNextElementSibling, "getNextElementSibling");
+function getAttribute(element, name) {
+	return getNativeDom().getAttribute.call(element, name);
+}
+__name$8(getAttribute, "getAttribute");
+function setAttribute(element, name, value) {
+	getNativeDom().setAttribute.call(element, name, value);
+}
+__name$8(setAttribute, "setAttribute");
+function removeAttribute(element, name) {
+	getNativeDom().removeAttribute.call(element, name);
+}
+__name$8(removeAttribute, "removeAttribute");
+function querySelectorAll(parent, selectors) {
+	return isElement$1(parent) ? getNativeDom().querySelectorAll.call(parent, selectors) : parent.querySelectorAll(selectors);
+}
+__name$8(querySelectorAll, "querySelectorAll");
+function getRenderingSlots(root) {
+	const renderingSlots = [];
+	const addIfRendering = /* @__PURE__ */ __name$8((slot) => {
+		if ("assignedNodes" in slot && typeof slot.assignedNodes === "function" && slot.assignedNodes().length > 0) renderingSlots.push(slot);
+	}, "addIfRendering");
+	if (isElement$1(root) && getLocalName(root) === "slot") addIfRendering(root);
+	for (let child = getFirstElementChild(root); child !== null; child = getNextElementSibling(child)) {
+		if (getLocalName(child) === "slot") addIfRendering(child);
+		for (const slot of getNativeDom().getElementsByTagName.call(child, "slot")) addIfRendering(slot);
+	}
+	return renderingSlots;
+}
+__name$8(getRenderingSlots, "getRenderingSlots");
+function addEventListener(target, type, listener) {
+	getNativeDom().addEventListener.call(target, type, listener);
+}
+__name$8(addEventListener, "addEventListener");
+function removeEventListener(target, type, listener) {
+	getNativeDom().removeEventListener.call(target, type, listener);
+}
+__name$8(removeEventListener, "removeEventListener");
+function dispatchEvent(target, event) {
+	getNativeDom().dispatchEvent.call(target, event);
+}
+__name$8(dispatchEvent, "dispatchEvent");
+function getContainingShadowRoot(node) {
+	const parent = getParentNode$1(node);
+	if (!parent) return null;
+	if (getNativeDom().nodeType.call(parent) === Node.DOCUMENT_FRAGMENT_NODE) return parent.host ? parent : null;
+	return getContainingShadowRoot(parent);
+}
+__name$8(getContainingShadowRoot, "getContainingShadowRoot");
+function unwrapHost(node) {
+	return getContainingShadowRoot(node)?.host ?? null;
+}
+__name$8(unwrapHost, "unwrapHost");
+function getEventTarget(event) {
+	return event.composedPath()[0] ?? event.target;
+}
+__name$8(getEventTarget, "getEventTarget");
+function getComposedParentElement(node) {
+	const parent = getParentNode$1(node);
+	if (parent && getNativeDom().nodeType.call(parent) === Node.DOCUMENT_FRAGMENT_NODE) return parent.host ?? null;
+	return getParentElement(node);
+}
+__name$8(getComposedParentElement, "getComposedParentElement");
+function getCorrectedTarget(parent, target) {
+	let current = target;
+	while (current) {
+		if (contains(parent, current)) return current;
+		current = unwrapHost(current);
+	}
+	return null;
+}
+__name$8(getCorrectedTarget, "getCorrectedTarget");
+function getShadowRootsBetween(parent, target) {
+	const roots = [];
+	let current = target;
+	while (current && !contains(parent, current)) {
+		const shadowRoot = getContainingShadowRoot(current);
+		if (!shadowRoot) break;
+		roots.push(shadowRoot);
+		current = shadowRoot.host;
+	}
+	return roots;
+}
+__name$8(getShadowRootsBetween, "getShadowRootsBetween");
+function correctTargets(parent, targets) {
+	const correctedTargets = /* @__PURE__ */ new Map();
+	for (const target of targets) {
+		const correctedTarget = getCorrectedTarget(parent, target);
+		if (correctedTarget) correctedTargets.set(target, correctedTarget);
+	}
+	return correctedTargets;
+}
+__name$8(correctTargets, "correctTargets");
+function applyAttributeToOthers(originalTargets, parentNode, markerName, controlAttribute) {
+	const targets = correctTargets(parentNode, originalTargets);
+	const markerCounter = markerMap.get(markerName) ?? /* @__PURE__ */ new WeakMap();
+	markerMap.set(markerName, markerCounter);
+	const hiddenNodes = /* @__PURE__ */ new Set();
+	const visibleAncestors = /* @__PURE__ */ new WeakSet();
+	const keptTargets = new Map(targets);
+	for (const target of querySelectorAll(parentNode, EXCLUDED_SELECTOR)) keptTargets.set(target, target);
+	const shadowRoots = /* @__PURE__ */ new Set();
+	for (const [target, correctedTarget] of targets) {
+		if (correctedTarget === target) continue;
+		visibleAncestors.add(correctedTarget);
+		if (!isInsideKeptElement(correctedTarget)) for (const shadowRoot of getShadowRootsBetween(parentNode, target).reverse()) {
+			if (isInsideKeptElement(shadowRoot.host)) break;
+			shadowRoots.add(shadowRoot);
+			keepExcludedElementsInShadowRoot(shadowRoot, correctedTarget);
+		}
+	}
+	let elementsToKeep = /* @__PURE__ */ new Set();
+	let elementsToStop = /* @__PURE__ */ new Set();
+	let isReleased = false;
+	hideOutsideKeptTargets(parentNode, keptTargets.values());
+	for (const shadowRoot of shadowRoots) hideInsideShadowRoot(shadowRoot);
+	lockCount++;
+	addEventListener(parentNode, EXCLUDED_ELEMENT_MOUNT_EVENT, handleExcludedElementMount);
+	addEventListener(parentNode, EXCLUDED_ELEMENT_UNMOUNT_EVENT, handleExcludedElementUnmount);
+	return Object.assign(/* @__PURE__ */ __name$8(() => {
+		isReleased = true;
+		removeEventListener(parentNode, EXCLUDED_ELEMENT_MOUNT_EVENT, handleExcludedElementMount);
+		removeEventListener(parentNode, EXCLUDED_ELEMENT_UNMOUNT_EVENT, handleExcludedElementUnmount);
+		for (const node of hiddenNodes) unhideNode(node);
+		lockCount--;
+		if (!lockCount) {
+			counterMap = /* @__PURE__ */ new WeakMap();
+			uncontrolledNodes = /* @__PURE__ */ new WeakMap();
+			markerMap.clear();
+		}
+	}, "undo"), { keep(element) {
+		if (!isReleased) keepAddedElement(element);
+		return () => releaseRemovedElement(element);
+	} });
+	function hideOutsideKeptTargets(root, targetsToKeep) {
+		elementsToKeep = /* @__PURE__ */ new Set();
+		elementsToStop = new Set(keptTargets.keys());
+		for (const target of targetsToKeep) keep(target);
+		deep(root);
+		elementsToKeep.clear();
+		elementsToStop.clear();
+	}
+	function keepExcludedElementsInShadowRoot(shadowRoot, standIn) {
+		visibleAncestors.add(shadowRoot.host);
+		for (const element of querySelectorAll(shadowRoot, EXCLUDED_SELECTOR)) if (!keptTargets.has(element)) keptTargets.set(element, standIn);
+	}
+	function hideInsideShadowRoot(shadowRoot) {
+		const targetsInShadowRoot = getRenderingSlots(shadowRoot);
+		for (const target of keptTargets.keys()) {
+			const corrected = getCorrectedTarget(shadowRoot, target);
+			if (corrected) targetsInShadowRoot.push(corrected);
+		}
+		hideOutsideKeptTargets(shadowRoot, targetsInShadowRoot);
+	}
+	function containsRenderingSlot(shadowRoot, node) {
+		return shadowRoot !== null && contains(shadowRoot, node) && getRenderingSlots(node).length > 0;
+	}
+	function isInsideKeptElement(node) {
+		for (const target of keptTargets.keys()) if (contains(target, node)) return true;
+		return false;
+	}
+	function hideNode(node) {
+		const attr = getAttribute(node, controlAttribute);
+		const alreadyHidden = controlAttribute === "inert" ? attr !== null : attr !== null && attr !== "false";
+		const counterValue = (counterMap.get(node) || 0) + 1;
+		const markerValue = (markerCounter.get(node) || 0) + 1;
+		counterMap.set(node, counterValue);
+		markerCounter.set(node, markerValue);
+		hiddenNodes.add(node);
+		if (counterValue === 1 && alreadyHidden) uncontrolledNodes.set(node, true);
+		if (markerValue === 1) setAttribute(node, markerName, "true");
+		if (!alreadyHidden) setAttribute(node, controlAttribute, "true");
+	}
+	function unhideNode(node) {
+		const counterValue = counterMap.get(node) - 1;
+		const markerValue = markerCounter.get(node) - 1;
+		counterMap.set(node, counterValue);
+		markerCounter.set(node, markerValue);
+		hiddenNodes.delete(node);
+		if (!counterValue) {
+			if (!uncontrolledNodes.has(node)) removeAttribute(node, controlAttribute);
+			uncontrolledNodes.delete(node);
+		}
+		if (!markerValue) removeAttribute(node, markerName);
+	}
+	function containsKeptTarget(node) {
+		for (const [target, correctedTarget] of keptTargets) if (contains(node, target) || correctedTarget !== target && (contains(node, correctedTarget) || getCorrectedTarget(node, target) !== null)) return true;
+		return false;
+	}
+	function handleExcludedElementMount(event) {
+		keepAddedElement(getEventTarget(event));
+	}
+	function handleExcludedElementUnmount(event) {
+		releaseRemovedElement(getEventTarget(event));
+	}
+	function keepAddedElement(element) {
+		if (keptTargets.has(element)) return;
+		const correctedTarget = getCorrectedTarget(parentNode, element);
+		if (!correctedTarget) return;
+		let hiddenAncestor = null;
+		let isInsideVisibleAncestor = false;
+		let node = element;
+		while (node) {
+			if (hiddenNodes.has(node)) {
+				hiddenAncestor = node;
+				break;
+			}
+			if (visibleAncestors.has(node)) isInsideVisibleAncestor = true;
+			node = getParentElementInside(node);
+		}
+		if (!hiddenAncestor && !isInsideVisibleAncestor) return;
+		keptTargets.set(element, correctedTarget);
+		if (correctedTarget !== element) visibleAncestors.add(correctedTarget);
+		if (!hiddenAncestor) return;
+		unhideNode(hiddenAncestor);
+		if (contains(hiddenAncestor, element)) {
+			const isInsideShadowRoot = getContainingShadowRoot(hiddenAncestor) !== null;
+			hideOutsideKeptTargets(hiddenAncestor, [element, ...isInsideShadowRoot ? getRenderingSlots(hiddenAncestor) : []]);
+			return;
+		}
+		const ancestorTarget = getCorrectedTarget(hiddenAncestor, element);
+		const elementShadowRoots = getShadowRootsBetween(hiddenAncestor, element);
+		for (const shadowRoot of elementShadowRoots) keepExcludedElementsInShadowRoot(shadowRoot, correctedTarget);
+		if (ancestorTarget) {
+			const isInsideShadowRoot = getContainingShadowRoot(hiddenAncestor) !== null;
+			hideOutsideKeptTargets(hiddenAncestor, [ancestorTarget, ...isInsideShadowRoot ? getRenderingSlots(hiddenAncestor) : []]);
+		}
+		for (const shadowRoot of elementShadowRoots) hideInsideShadowRoot(shadowRoot);
+	}
+	function releaseRemovedElement(element) {
+		const correctedTarget = keptTargets.get(element);
+		if (!correctedTarget) return;
+		const ancestors = [];
+		let ancestor = getParentElementInside(element);
+		while (ancestor) {
+			ancestors.push(ancestor);
+			ancestor = getParentElementInside(ancestor);
+		}
+		const elementShadowRoots = correctedTarget === element ? [] : getShadowRootsBetween(parentNode, element);
+		queueMicrotask(() => {
+			if (isReleased || isConnected(element)) return;
+			keptTargets.delete(element);
+			for (const [target, correctedTarget2] of keptTargets) if (correctedTarget2 !== target && !isConnected(target)) keptTargets.delete(target);
+			let nodeToHide = null;
+			for (const ancestor2 of ancestors) {
+				if (!isConnected(ancestor2)) continue;
+				if (containsKeptTarget(ancestor2) || isInsideKeptElement(ancestor2)) break;
+				const ancestorShadowRoot = getContainingShadowRoot(ancestor2);
+				if (visibleAncestors.has(ancestor2) && !containsRenderingSlot(ancestorShadowRoot, ancestor2)) nodeToHide = ancestor2;
+			}
+			if (!nodeToHide) return;
+			const hiddenShadowRoots = elementShadowRoots.filter((sr) => getCorrectedTarget(nodeToHide, sr.host) !== null);
+			for (const node of hiddenNodes) if (contains(nodeToHide, node) || hiddenShadowRoots.some((sr) => contains(sr, node))) unhideNode(node);
+			hideNode(nodeToHide);
+		});
+	}
+	function getParentElementInside(node) {
+		return getParentNode$1(node) === parentNode ? null : getComposedParentElement(node);
+	}
+	function keep(el) {
+		if (!el || elementsToKeep.has(el)) return;
+		elementsToKeep.add(el);
+		keep(getParentNode$1(el));
+	}
+	function deep(parent) {
+		if (!parent || elementsToStop.has(parent)) return;
+		visibleAncestors.add(parent);
+		for (let node = getFirstElementChild(parent); node !== null; node = getNextElementSibling(node)) {
+			if (SKIPPED_ELEMENTS.has(getLocalName(node))) continue;
+			if (elementsToKeep.has(node)) deep(node);
+			else try {
+				hideNode(node);
+			} catch (e) {}
+		}
+	}
+}
+__name$8(applyAttributeToOthers, "applyAttributeToOthers");
+function hideOthers(originalTargets, parentNode, markerName = "data-aria-hidden") {
+	return applyAttributeToOthers(originalTargets, parentNode, markerName, "aria-hidden");
+}
+__name$8(hideOthers, "hideOthers");
+function inertOthers(originalTargets, parentNode, markerName = "data-inert-ed") {
+	return applyAttributeToOthers(originalTargets, parentNode, markerName, "inert");
+}
+__name$8(inertOthers, "inertOthers");
+function supportsInert() {
+	return typeof HTMLElement !== "undefined" && HTMLElement.prototype.hasOwnProperty("inert");
+}
+__name$8(supportsInert, "supportsInert");
+function suppressOthers(originalTargets, parentNode, markerName = "data-suppressed") {
+	return (supportsInert() ? inertOthers : hideOthers)(originalTargets, parentNode, markerName);
+}
+__name$8(suppressOthers, "suppressOthers");
+// node_modules/@radix-ui/react-use-is-hydrated/dist/index.mjs
+var __defProp$7 = Object.defineProperty;
+var __name$7 = (target, value) => __defProp$7(target, "name", {
+	value,
+	configurable: true
+});
+var _isHydrated = false;
+function useIsHydrated() {
+	const [isHydrated, setIsHydrated] = React.useState(_isHydrated);
+	React.useEffect(() => {
+		if (!_isHydrated) {
+			_isHydrated = true;
+			setIsHydrated(true);
+		}
+	}, []);
+	return isHydrated;
+}
+__name$7(useIsHydrated, "useIsHydrated");
+var useReactSyncExternalStore = React[" useSyncExternalStore ".trim().toString()];
+function subscribe() {
+	return () => {};
+}
+__name$7(subscribe, "subscribe");
+function useIsHydratedModern() {
+	return useReactSyncExternalStore(subscribe, () => true, () => false);
+}
+__name$7(useIsHydratedModern, "useIsHydratedModern");
+var useIsHydrated2 = typeof useReactSyncExternalStore === "function" ? useIsHydratedModern : useIsHydrated;
+// node_modules/@radix-ui/react-use-size/dist/index.mjs
+var __defProp$6 = Object.defineProperty;
+var __name$6 = (target, value) => __defProp$6(target, "name", {
+	value,
+	configurable: true
+});
+function useSize(element) {
+	const [size, setSize] = React.useState(void 0);
+	useLayoutEffect2(() => {
+		if (element) {
+			const initialWidth = element.offsetWidth;
+			const initialHeight = element.offsetHeight;
+			setSize((previousSize) => {
+				if (previousSize && previousSize.width === initialWidth && previousSize.height === initialHeight) return previousSize;
+				return {
+					width: initialWidth,
+					height: initialHeight
+				};
+			});
+			let lastWidth = initialWidth;
+			let lastHeight = initialHeight;
+			let rAF = 0;
+			const resizeObserver = new ResizeObserver((entries) => {
+				if (!Array.isArray(entries)) return;
+				if (!entries.length) return;
+				const entry = entries[0];
+				window.cancelAnimationFrame(rAF);
+				rAF = window.requestAnimationFrame(() => {
+					let width;
+					let height;
+					if ("borderBoxSize" in entry) {
+						const borderSizeEntry = entry["borderBoxSize"];
+						const borderSize = Array.isArray(borderSizeEntry) ? borderSizeEntry[0] : borderSizeEntry;
+						width = borderSize["inlineSize"];
+						height = borderSize["blockSize"];
+					} else {
+						width = element.offsetWidth;
+						height = element.offsetHeight;
+					}
+					if (width === lastWidth && height === lastHeight) return;
+					lastWidth = width;
+					lastHeight = height;
+					setSize({
+						width,
+						height
+					});
+				});
+			});
+			resizeObserver.observe(element, { box: "border-box" });
+			return () => {
+				window.cancelAnimationFrame(rAF);
+				resizeObserver.unobserve(element);
+			};
+		} else setSize(void 0);
+	}, [element]);
+	return size;
+}
+__name$6(useSize, "useSize");
+// node_modules/@floating-ui/utils/dist/floating-ui.utils.mjs
+/**
+* Custom positioning reference element.
+* @see https://floating-ui.com/docs/virtual-elements
+*/
+const sides = [
+	"top",
+	"right",
+	"bottom",
+	"left"
+];
+const min = Math.min;
+const max = Math.max;
+const round = Math.round;
+const floor = Math.floor;
+const createCoords = (v) => ({
+	x: v,
+	y: v
+});
+const oppositeSideMap = {
+	left: "right",
+	right: "left",
+	bottom: "top",
+	top: "bottom"
+};
+function clamp(start, value, end) {
+	return max(start, min(value, end));
+}
+function evaluate(value, param) {
+	return typeof value === "function" ? value(param) : value;
+}
+function getSide(placement) {
+	return placement.split("-")[0];
+}
+function getAlignment(placement) {
+	return placement.split("-")[1];
+}
+function getOppositeAxis(axis) {
+	return axis === "x" ? "y" : "x";
+}
+function getAxisLength(axis) {
+	return axis === "y" ? "height" : "width";
+}
+function getSideAxis(placement) {
+	const firstChar = placement[0];
+	return firstChar === "t" || firstChar === "b" ? "y" : "x";
+}
+function getAlignmentAxis(placement) {
+	return getOppositeAxis(getSideAxis(placement));
+}
+function getAlignmentSides(placement, rects, rtl) {
+	if (rtl === void 0) rtl = false;
+	const alignment = getAlignment(placement);
+	const alignmentAxis = getAlignmentAxis(placement);
+	const length = getAxisLength(alignmentAxis);
+	let mainAlignmentSide = alignmentAxis === "x" ? alignment === (rtl ? "end" : "start") ? "right" : "left" : alignment === "start" ? "bottom" : "top";
+	if (rects.reference[length] > rects.floating[length]) mainAlignmentSide = getOppositePlacement(mainAlignmentSide);
+	return [mainAlignmentSide, getOppositePlacement(mainAlignmentSide)];
+}
+function getExpandedPlacements(placement) {
+	const oppositePlacement = getOppositePlacement(placement);
+	return [
+		getOppositeAlignmentPlacement(placement),
+		oppositePlacement,
+		getOppositeAlignmentPlacement(oppositePlacement)
+	];
+}
+function getOppositeAlignmentPlacement(placement) {
+	return placement.includes("start") ? placement.replace("start", "end") : placement.replace("end", "start");
+}
+function getSideList(placement, isStart, rtl) {
+	if (getSideAxis(placement) === "y") return isStart !== !!rtl ? ["left", "right"] : ["right", "left"];
+	return isStart ? ["top", "bottom"] : ["bottom", "top"];
+}
+function getOppositeAxisPlacements(placement, flipAlignment, direction, rtl) {
+	const alignment = getAlignment(placement);
+	let list = getSideList(placement, direction === "start", rtl);
+	if (alignment) {
+		list = list.map((side) => side + "-" + alignment);
+		if (flipAlignment) list = list.concat(list.map(getOppositeAlignmentPlacement));
+	}
+	return list;
+}
+function getOppositePlacement(placement) {
+	const side = getSide(placement);
+	return oppositeSideMap[side] + placement.slice(side.length);
+}
+function expandPaddingObject(padding) {
+	var _padding$top, _padding$right, _padding$bottom, _padding$left;
+	return {
+		top: (_padding$top = padding.top) != null ? _padding$top : 0,
+		right: (_padding$right = padding.right) != null ? _padding$right : 0,
+		bottom: (_padding$bottom = padding.bottom) != null ? _padding$bottom : 0,
+		left: (_padding$left = padding.left) != null ? _padding$left : 0
+	};
+}
+function getPaddingObject(padding) {
+	return typeof padding !== "number" ? expandPaddingObject(padding) : {
+		top: padding,
+		right: padding,
+		bottom: padding,
+		left: padding
+	};
+}
+function rectToClientRect(rect) {
+	const { x, y, width, height } = rect;
+	return {
+		width,
+		height,
+		top: y,
+		left: x,
+		right: x + width,
+		bottom: y + height,
+		x,
+		y
+	};
+}
+// node_modules/@floating-ui/core/dist/floating-ui.core.mjs
+function computeCoordsFromPlacement(_ref, placement, rtl) {
+	let { reference, floating } = _ref;
+	const sideAxis = getSideAxis(placement);
+	const alignmentAxis = getAlignmentAxis(placement);
+	const sideLength = getAxisLength(sideAxis);
+	const alignLength = getAxisLength(alignmentAxis);
+	const side = getSide(placement);
+	const alignment = getAlignment(placement);
+	const commonAlign = reference[alignLength] / 2 - floating[alignLength] / 2;
+	return {
+		[sideAxis]: side === "top" || side === "left" ? reference[sideAxis] - floating[sideLength] : reference[sideAxis] + reference[sideLength],
+		[alignmentAxis]: reference[alignmentAxis] + reference[alignLength] / 2 - floating[alignLength] / 2 + (alignment ? commonAlign * (alignment === "end" ? 1 : -1) * (rtl && sideAxis === "y" ? -1 : 1) : 0)
+	};
+}
+/**
+* Resolves with an object of overflow side offsets that determine how much the
+* element is overflowing a given clipping boundary on each side.
+* - positive = overflowing the boundary by that number of pixels
+* - negative = how many pixels left before it will overflow
+* - 0 = lies flush with the boundary
+* @see https://floating-ui.com/docs/detectOverflow
+*/
+async function detectOverflow(state, options) {
+	var _await$platform$isEle;
+	if (options === void 0) options = {};
+	const { x, y, platform, rects, elements, strategy } = state;
+	const { boundary = "clippingAncestors", rootBoundary = "viewport", elementContext = "floating", altBoundary = false, padding = 0 } = evaluate(options, state);
+	const paddingObject = getPaddingObject(padding);
+	const element = elements[altBoundary ? elementContext === "floating" ? "reference" : "floating" : elementContext];
+	const clippingClientRect = rectToClientRect(await platform.getClippingRect({
+		element: ((_await$platform$isEle = await (platform.isElement == null ? void 0 : platform.isElement(element))) != null ? _await$platform$isEle : true) ? element : element.contextElement || await (platform.getDocumentElement == null ? void 0 : platform.getDocumentElement(elements.floating)),
+		boundary,
+		rootBoundary,
+		strategy
+	}));
+	const rect = elementContext === "floating" ? {
+		x,
+		y,
+		width: rects.floating.width,
+		height: rects.floating.height
+	} : rects.reference;
+	const offsetParent = await (platform.getOffsetParent == null ? void 0 : platform.getOffsetParent(elements.floating));
+	const elementClientRect = rectToClientRect(platform.convertOffsetParentRelativeRectToViewportRelativeRect ? await platform.convertOffsetParentRelativeRectToViewportRelativeRect({
+		elements,
+		rect,
+		offsetParent,
+		strategy
+	}) : rect);
+	const scaleX = rect.width ? elementClientRect.width / rect.width : 0;
+	const scaleY = rect.height ? elementClientRect.height / rect.height : 0;
+	const offsetScale = await (platform.isElement == null ? void 0 : platform.isElement(offsetParent)) && await (platform.getScale == null ? void 0 : platform.getScale(offsetParent)) || {
+		x: scaleX || scaleY || 1,
+		y: scaleY || scaleX || 1
+	};
+	return {
+		top: (clippingClientRect.top - elementClientRect.top + paddingObject.top) / offsetScale.y,
+		bottom: (elementClientRect.bottom - clippingClientRect.bottom + paddingObject.bottom) / offsetScale.y,
+		left: (clippingClientRect.left - elementClientRect.left + paddingObject.left) / offsetScale.x,
+		right: (elementClientRect.right - clippingClientRect.right + paddingObject.right) / offsetScale.x
+	};
+}
+const MAX_RESET_COUNT = 50;
+/**
+* Computes the `x` and `y` coordinates that will place the floating element
+* next to a given reference element.
+*
+* This export does not have any `platform` interface logic. You will need to
+* write one for the platform you are using Floating UI with.
+*/
+const computePosition$1 = async (reference, floating, config) => {
+	const { placement = "bottom", strategy = "absolute", middleware = [], platform } = config;
+	const platformWithDetectOverflow = platform.detectOverflow ? platform : {
+		...platform,
+		detectOverflow
+	};
+	const rtl = await (platform.isRTL == null ? void 0 : platform.isRTL(floating));
+	let rects = await platform.getElementRects({
+		reference,
+		floating,
+		strategy
+	});
+	let { x, y } = computeCoordsFromPlacement(rects, placement, rtl);
+	let statefulPlacement = placement;
+	let resetCount = 0;
+	const middlewareData = {};
+	for (let i = 0; i < middleware.length; i++) {
+		const currentMiddleware = middleware[i];
+		if (!currentMiddleware) continue;
+		const { name, fn } = currentMiddleware;
+		const { x: nextX, y: nextY, data, reset } = await fn({
+			x,
+			y,
+			initialPlacement: placement,
+			placement: statefulPlacement,
+			strategy,
+			middlewareData,
+			rects,
+			platform: platformWithDetectOverflow,
+			elements: {
+				reference,
+				floating
+			}
+		});
+		x = nextX != null ? nextX : x;
+		y = nextY != null ? nextY : y;
+		middlewareData[name] = {
+			...middlewareData[name],
+			...data
+		};
+		if (reset && resetCount < MAX_RESET_COUNT) {
+			resetCount++;
+			if (typeof reset === "object") {
+				if (reset.placement) statefulPlacement = reset.placement;
+				if (reset.rects) rects = reset.rects === true ? await platform.getElementRects({
+					reference,
+					floating,
+					strategy
+				}) : reset.rects;
+				({x, y} = computeCoordsFromPlacement(rects, statefulPlacement, rtl));
+			}
+			i = -1;
+		}
+	}
+	return {
+		x,
+		y,
+		placement: statefulPlacement,
+		strategy,
+		middlewareData
+	};
+};
+/**
+* Provides data to position an inner element of the floating element so that it
+* appears centered to the reference element.
+* @see https://floating-ui.com/docs/arrow
+*/
+const arrow$3 = (options) => ({
+	name: "arrow",
+	options,
+	async fn(state) {
+		const { placement, rects, platform, elements, middlewareData } = state;
+		const { element, padding = 0 } = evaluate(options, state) || {};
+		if (element == null) return {};
+		const paddingObject = getPaddingObject(padding);
+		const axis = getAlignmentAxis(placement);
+		const length = getAxisLength(axis);
+		const arrowDimensions = await platform.getDimensions(element);
+		const isYAxis = axis === "y";
+		const minProp = isYAxis ? "top" : "left";
+		const maxProp = isYAxis ? "bottom" : "right";
+		const clientProp = isYAxis ? "clientHeight" : "clientWidth";
+		const endDiff = rects.reference[length] + rects.reference[axis] - state[axis] - rects.floating[length];
+		const startDiff = state[axis] - rects.reference[axis];
+		const arrowOffsetParent = await (platform.getOffsetParent == null ? void 0 : platform.getOffsetParent(element));
+		let clientSize = arrowOffsetParent ? arrowOffsetParent[clientProp] : 0;
+		if (!clientSize || !await (platform.isElement == null ? void 0 : platform.isElement(arrowOffsetParent))) clientSize = elements.floating[clientProp] || rects.floating[length];
+		const centerToReference = endDiff / 2 - startDiff / 2;
+		const largestPossiblePadding = clientSize / 2 - arrowDimensions[length] / 2 - 1;
+		const minPadding = min(paddingObject[minProp], largestPossiblePadding);
+		const maxPadding = min(paddingObject[maxProp], largestPossiblePadding);
+		const max = clientSize - arrowDimensions[length] - maxPadding;
+		const center = clientSize / 2 - arrowDimensions[length] / 2 + centerToReference;
+		const offset = clamp(minPadding, center, max);
+		const shouldAddOffset = !middlewareData.arrow && getAlignment(placement) != null && center !== offset && rects.reference[length] / 2 - (center < minPadding ? minPadding : maxPadding) - arrowDimensions[length] / 2 < 0;
+		const alignmentOffset = shouldAddOffset ? center < minPadding ? center - minPadding : center - max : 0;
+		return {
+			[axis]: state[axis] + alignmentOffset,
+			data: {
+				[axis]: offset,
+				centerOffset: center - offset - alignmentOffset,
+				...shouldAddOffset && { alignmentOffset }
+			},
+			reset: shouldAddOffset
+		};
+	}
+});
+/**
+* Optimizes the visibility of the floating element by flipping the `placement`
+* in order to keep it in view when the preferred placement(s) will overflow the
+* clipping boundary. Alternative to `autoPlacement`.
+* @see https://floating-ui.com/docs/flip
+*/
+const flip$1 = function(options) {
+	if (options === void 0) options = {};
+	return {
+		name: "flip",
+		options,
+		async fn(state) {
+			var _middlewareData$arrow, _middlewareData$flip;
+			const { placement, middlewareData, rects, initialPlacement, platform, elements } = state;
+			const { mainAxis: checkMainAxis = true, crossAxis: checkCrossAxis = true, fallbackPlacements: specifiedFallbackPlacements, fallbackStrategy = "bestFit", fallbackAxisSideDirection = "none", flipAlignment = true, ...detectOverflowOptions } = evaluate(options, state);
+			if ((_middlewareData$arrow = middlewareData.arrow) != null && _middlewareData$arrow.alignmentOffset) return {};
+			const side = getSide(placement);
+			const initialSideAxis = getSideAxis(initialPlacement);
+			const isBasePlacement = getSide(initialPlacement) === initialPlacement;
+			const rtl = await (platform.isRTL == null ? void 0 : platform.isRTL(elements.floating));
+			const fallbackPlacements = specifiedFallbackPlacements || (isBasePlacement || !flipAlignment ? [getOppositePlacement(initialPlacement)] : getExpandedPlacements(initialPlacement));
+			const hasFallbackAxisSideDirection = fallbackAxisSideDirection !== "none";
+			if (!specifiedFallbackPlacements && hasFallbackAxisSideDirection) fallbackPlacements.push(...getOppositeAxisPlacements(initialPlacement, flipAlignment, fallbackAxisSideDirection, rtl));
+			const placements = [initialPlacement, ...fallbackPlacements];
+			const overflow = await platform.detectOverflow(state, detectOverflowOptions);
+			const overflows = [];
+			let overflowsData = ((_middlewareData$flip = middlewareData.flip) == null ? void 0 : _middlewareData$flip.overflows) || [];
+			if (checkMainAxis) overflows.push(overflow[side]);
+			if (checkCrossAxis) {
+				const sides = getAlignmentSides(placement, rects, rtl);
+				overflows.push(overflow[sides[0]], overflow[sides[1]]);
+			}
+			overflowsData = [...overflowsData, {
+				placement,
+				overflows
+			}];
+			if (!overflows.every((side) => side <= 0)) {
+				var _middlewareData$flip2, _overflowsData$filter;
+				const nextIndex = (((_middlewareData$flip2 = middlewareData.flip) == null ? void 0 : _middlewareData$flip2.index) || 0) + 1;
+				const nextPlacement = placements[nextIndex];
+				if (nextPlacement) {
+					if (!(checkCrossAxis === "alignment" ? initialSideAxis !== getSideAxis(nextPlacement) : false) || overflowsData.every((d) => getSideAxis(d.placement) === initialSideAxis ? d.overflows[0] > 0 : true)) return {
+						data: {
+							index: nextIndex,
+							overflows: overflowsData
+						},
+						reset: { placement: nextPlacement }
+					};
+				}
+				let resetPlacement = (_overflowsData$filter = overflowsData.filter((d) => d.overflows[0] <= 0).sort((a, b) => a.overflows[1] - b.overflows[1])[0]) == null ? void 0 : _overflowsData$filter.placement;
+				if (!resetPlacement) {
+					if (fallbackStrategy === "bestFit") {
+						var _overflowsData$filter2;
+						resetPlacement = (_overflowsData$filter2 = overflowsData.filter((d) => {
+							const currentSideAxis = getSideAxis(d.placement);
+							return !hasFallbackAxisSideDirection || currentSideAxis === initialSideAxis || currentSideAxis === "y";
+						}).map((d) => [d.placement, d.overflows.reduce((acc, overflow) => acc + (overflow > 0 ? overflow : 0), 0)]).sort((a, b) => a[1] - b[1])[0]) == null ? void 0 : _overflowsData$filter2[0];
+					} else if (fallbackStrategy === "initialPlacement") resetPlacement = initialPlacement;
+				}
+				if (placement !== resetPlacement) return { reset: { placement: resetPlacement } };
+			}
+			return {};
+		}
+	};
+};
+function getSideOffsets(overflow, rect) {
+	return {
+		top: overflow.top - rect.height,
+		right: overflow.right - rect.width,
+		bottom: overflow.bottom - rect.height,
+		left: overflow.left - rect.width
+	};
+}
+function isAnySideFullyClipped(overflow) {
+	return sides.some((side) => overflow[side] >= 0);
+}
+/**
+* Provides data to hide the floating element in applicable situations, such as
+* when it is not in the same clipping context as the reference element.
+* @see https://floating-ui.com/docs/hide
+*/
+const hide$1 = function(options) {
+	if (options === void 0) options = {};
+	return {
+		name: "hide",
+		options,
+		async fn(state) {
+			const { rects, platform } = state;
+			const { strategy = "referenceHidden", ...detectOverflowOptions } = evaluate(options, state);
+			const escaped = strategy === "escaped";
+			const offsets = getSideOffsets(await platform.detectOverflow(state, {
+				...detectOverflowOptions,
+				...escaped ? { altBoundary: true } : { elementContext: "reference" }
+			}), escaped ? rects.floating : rects.reference);
+			return { data: {
+				[strategy + "Offsets"]: offsets,
+				[strategy]: isAnySideFullyClipped(offsets)
+			} };
+		}
+	};
+};
+const originSides = /*#__PURE__*/ new Set(["left", "top"]);
+async function convertValueToCoords(state, options) {
+	const { placement, platform, elements } = state;
+	const rtl = await (platform.isRTL == null ? void 0 : platform.isRTL(elements.floating));
+	const side = getSide(placement);
+	const alignment = getAlignment(placement);
+	const isVertical = getSideAxis(placement) === "y";
+	const mainAxisMulti = originSides.has(side) ? -1 : 1;
+	const crossAxisMulti = rtl && isVertical ? -1 : 1;
+	const rawValue = evaluate(options, state);
+	let mainAxis;
+	let crossAxis = 0;
+	let alignmentAxis;
+	if (typeof rawValue === "number") mainAxis = rawValue;
+	else {
+		mainAxis = rawValue.mainAxis || 0;
+		crossAxis = rawValue.crossAxis || 0;
+		alignmentAxis = rawValue.alignmentAxis;
+	}
+	if (alignment && typeof alignmentAxis === "number") crossAxis = alignment === "end" ? alignmentAxis * -1 : alignmentAxis;
+	return isVertical ? {
+		x: crossAxis * crossAxisMulti,
+		y: mainAxis * mainAxisMulti
+	} : {
+		x: mainAxis * mainAxisMulti,
+		y: crossAxis * crossAxisMulti
+	};
+}
+/**
+* Modifies the placement by translating the floating element along the
+* specified axes.
+* A number (shorthand for `mainAxis` or distance), or an axes configuration
+* object may be passed.
+* @see https://floating-ui.com/docs/offset
+*/
+const offset$1 = function(options) {
+	if (options === void 0) options = 0;
+	return {
+		name: "offset",
+		options,
+		async fn(state) {
+			var _middlewareData$offse, _middlewareData$arrow;
+			const { x, y, placement, middlewareData } = state;
+			const diffCoords = await convertValueToCoords(state, options);
+			if (placement === ((_middlewareData$offse = middlewareData.offset) == null ? void 0 : _middlewareData$offse.placement) && (_middlewareData$arrow = middlewareData.arrow) != null && _middlewareData$arrow.alignmentOffset) return {};
+			return {
+				x: x + diffCoords.x,
+				y: y + diffCoords.y,
+				data: {
+					...diffCoords,
+					placement
+				}
+			};
+		}
+	};
+};
+/**
+* Optimizes the visibility of the floating element by shifting it in order to
+* keep it in view when it will overflow the clipping boundary.
+* @see https://floating-ui.com/docs/shift
+*/
+const shift$1 = function(options) {
+	if (options === void 0) options = {};
+	return {
+		name: "shift",
+		options,
+		async fn(state) {
+			const { x, y, placement, platform } = state;
+			const { mainAxis: checkMainAxis = true, crossAxis: checkCrossAxis = false, limiter = { fn: (_ref) => {
+				let { x, y } = _ref;
+				return {
+					x,
+					y
+				};
+			} }, ...detectOverflowOptions } = evaluate(options, state);
+			const overflow = await platform.detectOverflow(state, detectOverflowOptions);
+			const crossAxis = getSideAxis(placement);
+			const mainAxis = getOppositeAxis(crossAxis);
+			let mainAxisCoord = state[mainAxis];
+			let crossAxisCoord = state[crossAxis];
+			const clampCoord = (axis, coord) => clamp(coord + overflow[axis === "y" ? "top" : "left"], coord, coord - overflow[axis === "y" ? "bottom" : "right"]);
+			if (checkMainAxis) mainAxisCoord = clampCoord(mainAxis, mainAxisCoord);
+			if (checkCrossAxis) crossAxisCoord = clampCoord(crossAxis, crossAxisCoord);
+			const limitedCoords = limiter.fn({
+				...state,
+				[mainAxis]: mainAxisCoord,
+				[crossAxis]: crossAxisCoord
+			});
+			return {
+				...limitedCoords,
+				data: {
+					x: limitedCoords.x - x,
+					y: limitedCoords.y - y,
+					enabled: {
+						[mainAxis]: checkMainAxis,
+						[crossAxis]: checkCrossAxis
+					}
+				}
+			};
+		}
+	};
+};
+/**
+* Built-in `limiter` that will stop `shift()` at a certain point.
+*/
+const limitShift$1 = function(options) {
+	if (options === void 0) options = {};
+	return {
+		options,
+		fn(state) {
+			const { placement, rects, middlewareData } = state;
+			const { offset = 0, mainAxis: checkMainAxis = true, crossAxis: checkCrossAxis = true } = evaluate(options, state);
+			const crossAxis = getSideAxis(placement);
+			const mainAxis = getOppositeAxis(crossAxis);
+			let mainAxisCoord = state[mainAxis];
+			let crossAxisCoord = state[crossAxis];
+			const rawOffset = evaluate(offset, state);
+			const { mainAxis: mainAxisOffset = 0, crossAxis: crossAxisOffset = 0 } = typeof rawOffset === "number" ? { mainAxis: rawOffset } : rawOffset;
+			if (checkMainAxis) {
+				const len = mainAxis === "y" ? "height" : "width";
+				const limitMin = rects.reference[mainAxis] - rects.floating[len] + mainAxisOffset;
+				const limitMax = rects.reference[mainAxis] + rects.reference[len] - mainAxisOffset;
+				if (mainAxisCoord < limitMin) mainAxisCoord = limitMin;
+				else if (mainAxisCoord > limitMax) mainAxisCoord = limitMax;
+			}
+			if (checkCrossAxis) {
+				var _middlewareData$offse;
+				const len = mainAxis === "y" ? "width" : "height";
+				const isOriginSide = originSides.has(getSide(placement));
+				const offsetData = ((_middlewareData$offse = middlewareData.offset) == null ? void 0 : _middlewareData$offse[crossAxis]) || 0;
+				const limitMin = rects.reference[crossAxis] - rects.floating[len] + (isOriginSide ? offsetData : crossAxisOffset);
+				const limitMax = rects.reference[crossAxis] + rects.reference[len] + (isOriginSide ? -crossAxisOffset : offsetData);
+				if (crossAxisCoord < limitMin) crossAxisCoord = limitMin;
+				else if (crossAxisCoord > limitMax) crossAxisCoord = limitMax;
+			}
+			return {
+				[mainAxis]: mainAxisCoord,
+				[crossAxis]: crossAxisCoord
+			};
+		}
+	};
+};
+/**
+* Provides data that allows you to change the size of the floating element —
+* for instance, prevent it from overflowing the clipping boundary or match the
+* width of the reference element.
+* @see https://floating-ui.com/docs/size
+*/
+const size$1 = function(options) {
+	if (options === void 0) options = {};
+	return {
+		name: "size",
+		options,
+		async fn(state) {
+			const { placement, rects, platform, elements } = state;
+			const { apply = () => {}, ...detectOverflowOptions } = evaluate(options, state);
+			const overflow = await platform.detectOverflow(state, detectOverflowOptions);
+			const side = getSide(placement);
+			const alignment = getAlignment(placement);
+			const isYAxis = getSideAxis(placement) === "y";
+			const { width, height } = rects.floating;
+			let heightSide;
+			let widthSide;
+			if (isYAxis) {
+				heightSide = side;
+				widthSide = alignment === (await (platform.isRTL == null ? void 0 : platform.isRTL(elements.floating)) ? "start" : "end") ? "left" : "right";
+			} else {
+				widthSide = side;
+				heightSide = alignment === "end" ? "top" : "bottom";
+			}
+			const maximumClippingHeight = height - overflow.top - overflow.bottom;
+			const maximumClippingWidth = width - overflow.left - overflow.right;
+			const overflowAvailableHeight = min(height - overflow[heightSide], maximumClippingHeight);
+			const overflowAvailableWidth = min(width - overflow[widthSide], maximumClippingWidth);
+			const shiftData = state.middlewareData.shift;
+			const noShift = !shiftData;
+			let availableHeight = overflowAvailableHeight;
+			let availableWidth = overflowAvailableWidth;
+			if (shiftData != null && shiftData.enabled.x) availableWidth = maximumClippingWidth;
+			if (shiftData != null && shiftData.enabled.y) availableHeight = maximumClippingHeight;
+			if (noShift && !alignment) {
+				if (isYAxis) availableWidth = width - 2 * max(overflow.left, overflow.right);
+				else availableHeight = height - 2 * max(overflow.top, overflow.bottom);
+			}
+			await apply({
+				...state,
+				availableWidth,
+				availableHeight
+			});
+			const nextDimensions = await platform.getDimensions(elements.floating);
+			if (width !== nextDimensions.width || height !== nextDimensions.height) return { reset: { rects: true } };
+			return {};
+		}
+	};
+};
+// node_modules/@floating-ui/utils/dist/floating-ui.utils.dom.mjs
+function hasWindow() {
+	return typeof window !== "undefined";
+}
+function getNodeName(node) {
+	if (isNode(node)) return (node.nodeName || "").toLowerCase();
+	return "#document";
+}
+function getWindow(node) {
+	var _node$ownerDocument;
+	return (node == null || (_node$ownerDocument = node.ownerDocument) == null ? void 0 : _node$ownerDocument.defaultView) || window;
+}
+function getDocumentElement(node) {
+	var _ref;
+	return (_ref = (isNode(node) ? node.ownerDocument : node.document) || window.document) == null ? void 0 : _ref.documentElement;
+}
+function isNode(value) {
+	if (!hasWindow()) return false;
+	return value instanceof Node || value instanceof getWindow(value).Node;
+}
+function isElement(value) {
+	if (!hasWindow()) return false;
+	return value instanceof Element || value instanceof getWindow(value).Element;
+}
+function isHTMLElement(value) {
+	if (!hasWindow()) return false;
+	return value instanceof HTMLElement || value instanceof getWindow(value).HTMLElement;
+}
+function isShadowRoot(value) {
+	if (!hasWindow() || typeof ShadowRoot === "undefined") return false;
+	return value instanceof ShadowRoot || value instanceof getWindow(value).ShadowRoot;
+}
+function isOverflowElement(element) {
+	const { overflow, overflowX, overflowY, display } = getComputedStyle(element);
+	return /auto|scroll|overlay|hidden|clip/.test(overflow + overflowY + overflowX) && display !== "inline" && display !== "contents";
+}
+function isTableElement(element) {
+	return /^(table|td|th)$/.test(getNodeName(element));
+}
+const topLayerSelectors = [":popover-open", ":modal"];
+function isTopLayer(element) {
+	if (typeof element.matches !== "function") return false;
+	for (let i = 0; i < topLayerSelectors.length;) try {
+		if (element.matches(topLayerSelectors[i])) return true;
+		i++;
+	} catch (_e) {
+		topLayerSelectors.splice(i, 1);
+	}
+	return false;
+}
+const willChangeRe = /transform|translate|scale|rotate|perspective|filter/;
+const containRe = /paint|layout|strict|content/;
+const isNotNone = (value) => !!value && value !== "none";
+let isWebKitValue;
+function isContainingBlock(elementOrCss) {
+	const css = isElement(elementOrCss) ? getComputedStyle(elementOrCss) : elementOrCss;
+	return isNotNone(css.transform) || isNotNone(css.translate) || isNotNone(css.scale) || isNotNone(css.rotate) || isNotNone(css.perspective) || !isWebKit() && (isNotNone(css.backdropFilter) || isNotNone(css.filter)) || willChangeRe.test(css.willChange || "") || containRe.test(css.contain || "");
+}
+function getContainingBlock(element) {
+	let currentNode = getParentNode(element);
+	while (isHTMLElement(currentNode) && !isLastTraversableNode(currentNode)) {
+		if (isContainingBlock(currentNode)) return currentNode;
+		else if (isTopLayer(currentNode)) return null;
+		currentNode = getParentNode(currentNode);
+	}
+	return null;
+}
+function isWebKit() {
+	if (isWebKitValue == null) isWebKitValue = typeof CSS !== "undefined" && CSS.supports && CSS.supports("-webkit-backdrop-filter", "none");
+	return isWebKitValue;
+}
+function isLastTraversableNode(node) {
+	return /^(html|body|#document)$/.test(getNodeName(node));
+}
+function getComputedStyle(element) {
+	return getWindow(element).getComputedStyle(element);
+}
+function getNodeScroll(element) {
+	if (isElement(element)) return {
+		scrollLeft: element.scrollLeft,
+		scrollTop: element.scrollTop
+	};
+	return {
+		scrollLeft: element.scrollX,
+		scrollTop: element.scrollY
+	};
+}
+function getParentNode(node) {
+	if (getNodeName(node) === "html") return node;
+	const result = node.assignedSlot || node.parentNode || isShadowRoot(node) && node.host || getDocumentElement(node);
+	return isShadowRoot(result) ? result.host : result;
+}
+function getNearestOverflowAncestor(node) {
+	const parentNode = getParentNode(node);
+	if (isLastTraversableNode(parentNode)) return (node.ownerDocument || node).body || getDocumentElement(node);
+	if (isHTMLElement(parentNode) && isOverflowElement(parentNode)) return parentNode;
+	return getNearestOverflowAncestor(parentNode);
+}
+function getOverflowAncestors(node, list, traverseIframes) {
+	var _node$ownerDocument2;
+	if (list === void 0) list = [];
+	if (traverseIframes === void 0) traverseIframes = true;
+	const scrollableAncestor = getNearestOverflowAncestor(node);
+	const isBody = scrollableAncestor === ((_node$ownerDocument2 = node.ownerDocument) == null ? void 0 : _node$ownerDocument2.body) || scrollableAncestor === getDocumentElement(node);
+	const win = getWindow(scrollableAncestor);
+	if (isBody) {
+		const frameElement = getFrameElement(win);
+		return list.concat(win, win.visualViewport || [], scrollableAncestor && isOverflowElement(scrollableAncestor) ? scrollableAncestor : [], frameElement && traverseIframes ? getOverflowAncestors(frameElement) : []);
+	} else return list.concat(scrollableAncestor, getOverflowAncestors(scrollableAncestor, [], traverseIframes));
+}
+function getFrameElement(win) {
+	return win.parent && Object.getPrototypeOf(win.parent) ? win.frameElement : null;
+}
+// node_modules/@floating-ui/dom/dist/floating-ui.dom.mjs
+function getCssDimensions(element) {
+	const css = getComputedStyle(element);
+	let width = parseFloat(css.width) || 0;
+	let height = parseFloat(css.height) || 0;
+	const hasOffset = isHTMLElement(element);
+	const offsetWidth = hasOffset ? element.offsetWidth : width;
+	const offsetHeight = hasOffset ? element.offsetHeight : height;
+	const shouldFallback = round(width) !== offsetWidth || round(height) !== offsetHeight;
+	if (shouldFallback) {
+		width = offsetWidth;
+		height = offsetHeight;
+	}
+	return {
+		width,
+		height,
+		$: shouldFallback
+	};
+}
+function unwrapElement(element) {
+	return !isElement(element) ? element.contextElement : element;
+}
+function getScale(element) {
+	const domElement = unwrapElement(element);
+	if (!isHTMLElement(domElement)) return createCoords(1);
+	const rect = domElement.getBoundingClientRect();
+	const { width, height, $ } = getCssDimensions(domElement);
+	const x = ($ ? round(rect.width) : rect.width) / width;
+	const y = ($ ? round(rect.height) : rect.height) / height;
+	return {
+		x: x && Number.isFinite(x) ? x : 1,
+		y: y && Number.isFinite(y) ? y : 1
+	};
+}
+const noOffsets = /*#__PURE__*/ createCoords(0);
+function getVisualOffsets(element) {
+	const win = getWindow(element);
+	if (!isWebKit() || !win.visualViewport) return noOffsets;
+	return {
+		x: win.visualViewport.offsetLeft,
+		y: win.visualViewport.offsetTop
+	};
+}
+function shouldAddVisualOffsets(element, isFixed, floatingOffsetParent) {
+	if (isFixed === void 0) isFixed = false;
+	return !!floatingOffsetParent && isFixed && floatingOffsetParent === getWindow(element);
+}
+function getBoundingClientRect(element, includeScale, isFixedStrategy, offsetParent) {
+	if (includeScale === void 0) includeScale = false;
+	if (isFixedStrategy === void 0) isFixedStrategy = false;
+	const clientRect = element.getBoundingClientRect();
+	const domElement = unwrapElement(element);
+	const scale = includeScale && (!offsetParent || isElement(offsetParent)) ? getScale(offsetParent || element) : createCoords(1);
+	const visualOffsets = shouldAddVisualOffsets(domElement, isFixedStrategy, offsetParent) ? getVisualOffsets(domElement) : createCoords(0);
+	let x = (clientRect.left + visualOffsets.x) / scale.x;
+	let y = (clientRect.top + visualOffsets.y) / scale.y;
+	let width = clientRect.width / scale.x;
+	let height = clientRect.height / scale.y;
+	if (domElement && offsetParent) {
+		const win = getWindow(domElement);
+		const offsetWin = isElement(offsetParent) ? getWindow(offsetParent) : offsetParent;
+		let currentWin = win;
+		let currentIFrame = getFrameElement(currentWin);
+		while (currentIFrame && offsetWin !== currentWin) {
+			const iframeScale = getScale(currentIFrame);
+			const iframeRect = currentIFrame.getBoundingClientRect();
+			const css = getComputedStyle(currentIFrame);
+			const left = iframeRect.left + (currentIFrame.clientLeft + parseFloat(css.paddingLeft)) * iframeScale.x;
+			const top = iframeRect.top + (currentIFrame.clientTop + parseFloat(css.paddingTop)) * iframeScale.y;
+			x *= iframeScale.x;
+			y *= iframeScale.y;
+			width *= iframeScale.x;
+			height *= iframeScale.y;
+			x += left;
+			y += top;
+			currentWin = getWindow(currentIFrame);
+			currentIFrame = getFrameElement(currentWin);
+		}
+	}
+	return rectToClientRect({
+		width,
+		height,
+		x,
+		y
+	});
+}
+function getCurrentCSSZoom(element) {
+	return element.currentCSSZoom || 1;
+}
+function getWindowScrollBarX(html, rect) {
+	if (rect === void 0) rect = html.getBoundingClientRect();
+	return rect.left + html.scrollLeft;
+}
+function getHTMLOffset(documentElement, scroll) {
+	const htmlRect = documentElement.getBoundingClientRect();
+	return {
+		x: htmlRect.left + scroll.scrollLeft - getWindowScrollBarX(documentElement, htmlRect),
+		y: htmlRect.top + scroll.scrollTop
+	};
+}
+function convertOffsetParentRelativeRectToViewportRelativeRect(_ref) {
+	let { elements, rect, offsetParent, strategy } = _ref;
+	const isFixed = strategy === "fixed";
+	const documentElement = getDocumentElement(offsetParent);
+	if (offsetParent === documentElement) return rect;
+	let scroll = {
+		scrollLeft: 0,
+		scrollTop: 0
+	};
+	let scale = createCoords(1);
+	let offsetX = 0;
+	let offsetY = 0;
+	const isOffsetParentAnHTMLElement = isHTMLElement(offsetParent);
+	if (isOffsetParentAnHTMLElement || !isFixed) {
+		if (getNodeName(offsetParent) !== "body" || isOverflowElement(documentElement)) scroll = getNodeScroll(offsetParent);
+		if (isOffsetParentAnHTMLElement) {
+			const offsetRect = getBoundingClientRect(offsetParent);
+			scale = getScale(offsetParent);
+			offsetX = offsetRect.x + offsetParent.clientLeft * scale.x;
+			offsetY = offsetRect.y + offsetParent.clientTop * scale.y;
+		}
+	}
+	const htmlOffset = !isOffsetParentAnHTMLElement && !isFixed ? getHTMLOffset(documentElement, scroll) : createCoords(0);
+	if (!isElement(offsetParent) && elements) scale = createCoords(getCurrentCSSZoom(elements.floating));
+	return {
+		width: rect.width * scale.x,
+		height: rect.height * scale.y,
+		x: rect.x * scale.x - scroll.scrollLeft * (isOffsetParentAnHTMLElement ? scale.x : 1) + offsetX + htmlOffset.x,
+		y: rect.y * scale.y - scroll.scrollTop * (isOffsetParentAnHTMLElement ? scale.y : 1) + offsetY + htmlOffset.y
+	};
+}
+function getClientRects(element) {
+	return element.getClientRects ? Array.from(element.getClientRects()) : [];
+}
+function getDocumentRect(html) {
+	const scroll = getNodeScroll(html);
+	const body = html.ownerDocument.body || html;
+	const width = max(html.scrollWidth, html.clientWidth, body.scrollWidth, body.clientWidth);
+	const height = max(html.scrollHeight, html.clientHeight, body.scrollHeight, body.clientHeight);
+	let x = -scroll.scrollLeft + getWindowScrollBarX(html);
+	const y = -scroll.scrollTop;
+	if (getComputedStyle(body).direction === "rtl") x += max(html.clientWidth, body.clientWidth) - width;
+	return {
+		width,
+		height,
+		x,
+		y
+	};
+}
+const SCROLLBAR_MAX = 25;
+function getViewportRect(element, strategy, rootBoundary) {
+	if (rootBoundary === void 0) rootBoundary = "viewport";
+	const isLayoutViewport = rootBoundary === "layoutViewport";
+	const win = getWindow(element);
+	const html = getDocumentElement(element);
+	const visualViewport = win.visualViewport;
+	let width = html.clientWidth;
+	let height = html.clientHeight;
+	let x = 0;
+	let y = 0;
+	if (visualViewport) {
+		const layoutRelativeClientCoords = !isWebKit() || strategy === "fixed";
+		if (isLayoutViewport) {
+			if (!layoutRelativeClientCoords) {
+				x = -visualViewport.offsetLeft;
+				y = -visualViewport.offsetTop;
+			}
+		} else {
+			width = visualViewport.width;
+			height = visualViewport.height;
+			if (layoutRelativeClientCoords) {
+				x = visualViewport.offsetLeft;
+				y = visualViewport.offsetTop;
+			}
+		}
+	}
+	const windowScrollbarX = getWindowScrollBarX(html, html.getBoundingClientRect());
+	const reservedWidth = win.document.compatMode === "BackCompat" ? width - html.clientWidth : html.clientWidth - html.offsetWidth * getCurrentCSSZoom(html);
+	if (windowScrollbarX <= 0 && reservedWidth > 0 && reservedWidth / getCurrentCSSZoom(html.ownerDocument.body || html) <= SCROLLBAR_MAX) {
+		const scrollbarGutter = getComputedStyle(html).scrollbarGutter;
+		if (scrollbarGutter && scrollbarGutter !== "auto") width -= reservedWidth;
+	}
+	return {
+		width,
+		height,
+		x,
+		y
+	};
+}
+function getInnerBoundingClientRect(element, strategy) {
+	const clientRect = getBoundingClientRect(element, true, strategy === "fixed");
+	const top = clientRect.top + element.clientTop;
+	const left = clientRect.left + element.clientLeft;
+	const scale = getScale(element);
+	return {
+		width: element.clientWidth * scale.x,
+		height: element.clientHeight * scale.y,
+		x: left * scale.x,
+		y: top * scale.y
+	};
+}
+function getClientRectFromClippingAncestor(element, clippingAncestor, strategy) {
+	let rect;
+	if (clippingAncestor === "viewport" || clippingAncestor === "layoutViewport") rect = getViewportRect(element, strategy, clippingAncestor);
+	else if (clippingAncestor === "document") rect = getDocumentRect(getDocumentElement(element));
+	else if (isElement(clippingAncestor)) rect = getInnerBoundingClientRect(clippingAncestor, strategy);
+	else {
+		const visualOffsets = getVisualOffsets(element);
+		rect = {
+			x: clippingAncestor.x - visualOffsets.x,
+			y: clippingAncestor.y - visualOffsets.y,
+			width: clippingAncestor.width,
+			height: clippingAncestor.height
+		};
+	}
+	return rectToClientRect(rect);
+}
+function getClippingElementAncestors(element, cache) {
+	const cachedResult = cache.get(element);
+	if (cachedResult) return cachedResult;
+	let result = getOverflowAncestors(element, [], false).filter((el) => isElement(el) && !isLastTraversableNode(el));
+	let lastKeptComputedStyle = null;
+	const elementIsFixed = getComputedStyle(element).position === "fixed";
+	let currentNode = elementIsFixed ? getParentNode(element) : element;
+	while (isElement(currentNode) && !isLastTraversableNode(currentNode)) {
+		const computedStyle = getComputedStyle(currentNode);
+		const currentNodeIsContaining = isContainingBlock(currentNode);
+		const lastPosition = lastKeptComputedStyle ? lastKeptComputedStyle.position : elementIsFixed ? "fixed" : "";
+		if (!currentNodeIsContaining && (lastPosition === "fixed" || lastPosition === "absolute" && computedStyle.position === "static")) result = result.filter((ancestor) => ancestor !== currentNode);
+		else lastKeptComputedStyle = computedStyle;
+		if (isTopLayer(currentNode)) {
+			const externalAncestors = getOverflowAncestors(currentNode, [], false);
+			result = result.filter((ancestor) => !externalAncestors.includes(ancestor));
+			break;
+		}
+		currentNode = getParentNode(currentNode);
+	}
+	cache.set(element, result);
+	return result;
+}
+function getClippingRect(_ref) {
+	let { element, boundary, rootBoundary, strategy } = _ref;
+	const clippingAncestors = [...boundary === "clippingAncestors" ? isTopLayer(element) ? [] : getClippingElementAncestors(element, this._c) : [].concat(boundary), rootBoundary];
+	const firstRect = getClientRectFromClippingAncestor(element, clippingAncestors[0], strategy);
+	let top = firstRect.top;
+	let right = firstRect.right;
+	let bottom = firstRect.bottom;
+	let left = firstRect.left;
+	for (let i = 1; i < clippingAncestors.length; i++) {
+		const rect = getClientRectFromClippingAncestor(element, clippingAncestors[i], strategy);
+		top = max(rect.top, top);
+		right = min(rect.right, right);
+		bottom = min(rect.bottom, bottom);
+		left = max(rect.left, left);
+	}
+	return {
+		width: right - left,
+		height: bottom - top,
+		x: left,
+		y: top
+	};
+}
+function getDimensions(element) {
+	const { width, height } = getCssDimensions(element);
+	return {
+		width,
+		height
+	};
+}
+function getRectRelativeToOffsetParent(element, offsetParent, strategy, floating) {
+	const isOffsetParentAnHTMLElement = isHTMLElement(offsetParent);
+	const documentElement = getDocumentElement(offsetParent);
+	const isFixed = strategy === "fixed";
+	const rect = getBoundingClientRect(element, true, isFixed, offsetParent);
+	let scroll = {
+		scrollLeft: 0,
+		scrollTop: 0
+	};
+	let offsetX = 0;
+	let offsetY = 0;
+	if (isOffsetParentAnHTMLElement || !isFixed) {
+		if (getNodeName(offsetParent) !== "body" || isOverflowElement(documentElement)) scroll = getNodeScroll(offsetParent);
+		if (isOffsetParentAnHTMLElement) {
+			const offsetRect = getBoundingClientRect(offsetParent, true, isFixed, offsetParent);
+			offsetX = offsetRect.x + offsetParent.clientLeft;
+			offsetY = offsetRect.y + offsetParent.clientTop;
+		}
+	}
+	if (!isOffsetParentAnHTMLElement) offsetX = getWindowScrollBarX(documentElement);
+	const htmlOffset = !isOffsetParentAnHTMLElement && !isFixed ? getHTMLOffset(documentElement, scroll) : createCoords(0);
+	const zoom = isElement(offsetParent) ? 1 : getCurrentCSSZoom(floating);
+	return {
+		x: (rect.left + scroll.scrollLeft - offsetX - htmlOffset.x) / zoom,
+		y: (rect.top + scroll.scrollTop - offsetY - htmlOffset.y) / zoom,
+		width: rect.width / zoom,
+		height: rect.height / zoom
+	};
+}
+function isStaticPositioned(element) {
+	return getComputedStyle(element).position === "static";
+}
+function getTrueOffsetParent(element, polyfill) {
+	if (!isHTMLElement(element) || getComputedStyle(element).position === "fixed") return null;
+	if (polyfill) return polyfill(element);
+	let rawOffsetParent = element.offsetParent;
+	if (getDocumentElement(element) === rawOffsetParent) rawOffsetParent = rawOffsetParent.ownerDocument.body;
+	return rawOffsetParent;
+}
+function getOffsetParent(element, polyfill) {
+	const win = getWindow(element);
+	if (isTopLayer(element)) return win;
+	if (!isHTMLElement(element)) {
+		let svgOffsetParent = getParentNode(element);
+		while (svgOffsetParent && !isLastTraversableNode(svgOffsetParent)) {
+			if (isElement(svgOffsetParent) && !isStaticPositioned(svgOffsetParent)) return svgOffsetParent;
+			svgOffsetParent = getParentNode(svgOffsetParent);
+		}
+		return win;
+	}
+	let offsetParent = getTrueOffsetParent(element, polyfill);
+	while (offsetParent && isTableElement(offsetParent) && isStaticPositioned(offsetParent)) offsetParent = getTrueOffsetParent(offsetParent, polyfill);
+	if (offsetParent && isLastTraversableNode(offsetParent) && isStaticPositioned(offsetParent) && !isContainingBlock(offsetParent)) return win;
+	return offsetParent || getContainingBlock(element) || win;
+}
+const getElementRects = async function(data) {
+	const getOffsetParentFn = this.getOffsetParent || getOffsetParent;
+	const floatingDimensions = await (0, this.getDimensions)(data.floating);
+	return {
+		reference: getRectRelativeToOffsetParent(data.reference, await getOffsetParentFn(data.floating), data.strategy, data.floating),
+		floating: {
+			x: 0,
+			y: 0,
+			width: floatingDimensions.width,
+			height: floatingDimensions.height
+		}
+	};
+};
+function isRTL(element) {
+	return getComputedStyle(element).direction === "rtl";
+}
+const platform = {
+	convertOffsetParentRelativeRectToViewportRelativeRect,
+	getDocumentElement,
+	getClippingRect,
+	getOffsetParent,
+	getElementRects,
+	getClientRects,
+	getDimensions,
+	getScale,
+	isElement,
+	isRTL
+};
+function rectsAreEqual(a, b) {
+	return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+function observeMove(element, onMove, ancestorResize) {
+	let io = null;
+	let timeoutId;
+	const root = getDocumentElement(element);
+	function cleanup() {
+		var _io;
+		clearTimeout(timeoutId);
+		(_io = io) == null || _io.disconnect();
+		io = null;
+	}
+	function refresh(skip, threshold) {
+		if (skip === void 0) skip = false;
+		if (threshold === void 0) threshold = 1;
+		cleanup();
+		const elementRectForRootMargin = element.getBoundingClientRect();
+		const { left, top, width, height } = elementRectForRootMargin;
+		if (!skip) onMove();
+		if (!width || !height) return;
+		const insetTop = floor(top);
+		const insetRight = floor(root.clientWidth - (left + width));
+		const insetBottom = floor(root.clientHeight - (top + height));
+		const insetLeft = floor(left);
+		const options = {
+			rootMargin: -insetTop + "px " + -insetRight + "px " + -insetBottom + "px " + -insetLeft + "px",
+			threshold: clamp(0, threshold, 1) || 1
+		};
+		let isFirstUpdate = true;
+		function handleObserve(entries) {
+			const ratio = entries[0].intersectionRatio;
+			if (!rectsAreEqual(elementRectForRootMargin, element.getBoundingClientRect())) return refresh();
+			if (ratio !== threshold) {
+				if (!isFirstUpdate) return refresh();
+				if (!ratio) timeoutId = setTimeout(() => {
+					refresh(false, 1e-7);
+				}, 1e3);
+				else refresh(false, ratio);
+			}
+			isFirstUpdate = false;
+		}
+		try {
+			io = new IntersectionObserver(handleObserve, {
+				...options,
+				root: root.ownerDocument
+			});
+		} catch (_e) {
+			io = new IntersectionObserver(handleObserve, options);
+		}
+		io.observe(element);
+	}
+	const win = getWindow(element);
+	const handleResize = () => refresh(ancestorResize);
+	win.addEventListener("resize", handleResize);
+	refresh(true);
+	return () => {
+		win.removeEventListener("resize", handleResize);
+		cleanup();
+	};
+}
+/**
+* Automatically updates the position of the floating element when necessary.
+* Should only be called when the floating element is mounted on the DOM or
+* visible on the screen.
+* @returns cleanup function that should be invoked when the floating element is
+* removed from the DOM or hidden from the screen.
+* @see https://floating-ui.com/docs/autoUpdate
+*/
+function autoUpdate(reference, floating, update, options) {
+	if (options === void 0) options = {};
+	const { ancestorScroll = true, ancestorResize = true, elementResize = typeof ResizeObserver === "function", layoutShift = typeof IntersectionObserver === "function", animationFrame = false } = options;
+	const referenceEl = unwrapElement(reference);
+	const ancestors = ancestorScroll || ancestorResize ? [...referenceEl ? getOverflowAncestors(referenceEl) : [], ...floating ? getOverflowAncestors(floating) : []] : [];
+	ancestors.forEach((ancestor) => {
+		ancestorScroll && ancestor.addEventListener("scroll", update);
+		ancestorResize && ancestor.addEventListener("resize", update);
+	});
+	const cleanupIo = referenceEl && layoutShift ? observeMove(referenceEl, update, ancestorResize) : null;
+	let reobserveFrame = -1;
+	let resizeObserver = null;
+	let floatingWidth = -1;
+	let floatingHeight = -1;
+	let reobserveAfterReferenceResize = false;
+	if (elementResize) {
+		resizeObserver = new ResizeObserver((entries) => {
+			let changed = false;
+			let referenceResized = false;
+			entries.forEach((_ref) => {
+				let { target, contentRect } = _ref;
+				if (target !== floating) {
+					changed = true;
+					referenceResized = true;
+					return;
+				}
+				if (reobserveAfterReferenceResize) {
+					reobserveAfterReferenceResize = false;
+					changed = true;
+				}
+				const { width, height } = contentRect;
+				if (width !== floatingWidth || height !== floatingHeight) changed = true;
+				floatingWidth = width;
+				floatingHeight = height;
+			});
+			if (!changed) return;
+			if (resizeObserver && floating) {
+				resizeObserver.unobserve(floating);
+				cancelAnimationFrame(reobserveFrame);
+				reobserveFrame = requestAnimationFrame(() => {
+					var _resizeObserver;
+					(_resizeObserver = resizeObserver) == null || _resizeObserver.observe(floating);
+				});
+				reobserveAfterReferenceResize = referenceResized;
+			}
+			update();
+		});
+		if (referenceEl && !animationFrame) resizeObserver.observe(referenceEl);
+		if (floating) resizeObserver.observe(floating);
+	}
+	let frameId;
+	let prevRefRect = null;
+	let animationFrameStopped = false;
+	if (animationFrame) frameLoop();
+	function frameLoop() {
+		const nextRefRect = getBoundingClientRect(reference);
+		if (prevRefRect && !rectsAreEqual(prevRefRect, nextRefRect)) update();
+		prevRefRect = nextRefRect;
+		if (!animationFrameStopped) frameId = requestAnimationFrame(frameLoop);
+	}
+	update();
+	return () => {
+		var _resizeObserver2;
+		ancestors.forEach((ancestor) => {
+			ancestorScroll && ancestor.removeEventListener("scroll", update);
+			ancestorResize && ancestor.removeEventListener("resize", update);
+		});
+		cleanupIo?.();
+		(_resizeObserver2 = resizeObserver) == null || _resizeObserver2.disconnect();
+		resizeObserver = null;
+		if (animationFrame) {
+			animationFrameStopped = true;
+			cancelAnimationFrame(frameId);
+		}
+	};
+}
+/**
+* Modifies the placement by translating the floating element along the
+* specified axes.
+* A number (shorthand for `mainAxis` or distance), or an axes configuration
+* object may be passed.
+* @see https://floating-ui.com/docs/offset
+*/
+const offset$2 = offset$1;
+/**
+* Optimizes the visibility of the floating element by shifting it in order to
+* keep it in view when it will overflow the clipping boundary.
+* @see https://floating-ui.com/docs/shift
+*/
+const shift$2 = shift$1;
+/**
+* Optimizes the visibility of the floating element by flipping the `placement`
+* in order to keep it in view when the preferred placement(s) will overflow the
+* clipping boundary. Alternative to `autoPlacement`.
+* @see https://floating-ui.com/docs/flip
+*/
+const flip$2 = flip$1;
+/**
+* Provides data that allows you to change the size of the floating element —
+* for instance, prevent it from overflowing the clipping boundary or match the
+* width of the reference element.
+* @see https://floating-ui.com/docs/size
+*/
+const size$2 = size$1;
+/**
+* Provides data to hide the floating element in applicable situations, such as
+* when it is not in the same clipping context as the reference element.
+* @see https://floating-ui.com/docs/hide
+*/
+const hide$2 = hide$1;
+/**
+* Provides data to position an inner element of the floating element so that it
+* appears centered to the reference element.
+* @see https://floating-ui.com/docs/arrow
+*/
+const arrow$2 = arrow$3;
+/**
+* Built-in `limiter` that will stop `shift()` at a certain point.
+*/
+const limitShift$2 = limitShift$1;
+/**
+* Computes the `x` and `y` coordinates that will place the floating element
+* next to a given reference element.
+*/
+const computePosition = (reference, floating, options) => {
+	const cache = /* @__PURE__ */ new Map();
+	const mergedOptions = options != null ? options : {};
+	const platformWithCache = {
+		...platform,
+		...mergedOptions.platform,
+		_c: cache
+	};
+	return computePosition$1(reference, floating, {
+		...mergedOptions,
+		platform: platformWithCache
+	});
+};
+// node_modules/@floating-ui/react-dom/dist/floating-ui.react-dom.mjs
+var index = typeof document !== "undefined" ? useLayoutEffect : function noop() {};
+function deepEqual(a, b) {
+	if (a === b) return true;
+	if (typeof a !== typeof b) return false;
+	if (typeof a === "function" && a.toString() === b.toString()) return true;
+	let length;
+	let i;
+	let keys;
+	if (a && b && typeof a === "object") {
+		if (Array.isArray(a)) {
+			length = a.length;
+			if (length !== b.length) return false;
+			for (i = length; i-- !== 0;) if (!deepEqual(a[i], b[i])) return false;
+			return true;
+		}
+		keys = Object.keys(a);
+		length = keys.length;
+		if (length !== Object.keys(b).length) return false;
+		for (i = length; i-- !== 0;) if (!{}.hasOwnProperty.call(b, keys[i])) return false;
+		for (i = length; i-- !== 0;) {
+			const key = keys[i];
+			if (key === "_owner" && a.$$typeof) continue;
+			if (!deepEqual(a[key], b[key])) return false;
+		}
+		return true;
+	}
+	return a !== a && b !== b;
+}
+function getDPR(element) {
+	if (typeof window === "undefined") return 1;
+	return (element.ownerDocument.defaultView || window).devicePixelRatio || 1;
+}
+function roundByDPR(element, value) {
+	const dpr = getDPR(element);
+	return Math.round(value * dpr) / dpr;
+}
+const useInsertionEffect = { ...React }.useInsertionEffect || ((fn) => fn());
+function useLatestRef(value) {
+	const ref = React.useRef(value);
+	useInsertionEffect(() => {
+		ref.current = value;
+	});
+	return ref;
+}
+/**
+* Provides data to position a floating element.
+* @see https://floating-ui.com/docs/useFloating
+*/
+function useFloating(options) {
+	if (options === void 0) options = {};
+	const { placement = "bottom", strategy = "absolute", middleware = [], platform, elements: { reference: externalReference, floating: externalFloating } = {}, transform = true, whileElementsMounted, open } = options;
+	const [data, setData] = React.useState({
+		x: 0,
+		y: 0,
+		strategy,
+		placement,
+		middlewareData: {},
+		isPositioned: false
+	});
+	const [latestMiddleware, setLatestMiddleware] = React.useState(middleware);
+	if (!deepEqual(latestMiddleware, middleware)) setLatestMiddleware(middleware);
+	const [_reference, _setReference] = React.useState(null);
+	const [_floating, _setFloating] = React.useState(null);
+	const setReference = React.useCallback((node) => {
+		if (node !== referenceRef.current) {
+			referenceRef.current = node;
+			_setReference(node);
+		}
+	}, []);
+	const setFloating = React.useCallback((node) => {
+		if (node !== floatingRef.current) {
+			floatingRef.current = node;
+			_setFloating(node);
+		}
+	}, []);
+	const referenceEl = externalReference || _reference;
+	const floatingEl = externalFloating || _floating;
+	const referenceRef = React.useRef(null);
+	const floatingRef = React.useRef(null);
+	const dataRef = React.useRef(data);
+	const hasWhileElementsMounted = whileElementsMounted != null;
+	const whileElementsMountedRef = useLatestRef(whileElementsMounted);
+	const configRef = useLatestRef({
+		placement,
+		strategy,
+		middleware: latestMiddleware,
+		...platform && { platform },
+		open
+	});
+	const update = React.useCallback(() => {
+		if (!referenceRef.current || !floatingRef.current) return;
+		computePosition(referenceRef.current, floatingRef.current, configRef.current).then((data) => {
+			const fullData = {
+				...data,
+				isPositioned: configRef.current.open !== false
+			};
+			if (isMountedRef.current && !deepEqual(dataRef.current, fullData)) {
+				dataRef.current = fullData;
+				ReactDOM.flushSync(() => {
+					setData(fullData);
+				});
+			}
+		});
+	}, [configRef]);
+	index(() => {
+		if (open === false && dataRef.current.isPositioned) {
+			dataRef.current.isPositioned = false;
+			setData((data) => ({
+				...data,
+				isPositioned: false
+			}));
+		}
+	}, [open]);
+	const isMountedRef = React.useRef(false);
+	index(() => {
+		isMountedRef.current = true;
+		return () => {
+			isMountedRef.current = false;
+		};
+	}, []);
+	const skipConfigUpdateRef = React.useRef(false);
+	index(() => {
+		if (referenceEl) referenceRef.current = referenceEl;
+		if (floatingEl) floatingRef.current = floatingEl;
+		if (referenceEl && floatingEl) {
+			skipConfigUpdateRef.current = true;
+			if (whileElementsMountedRef.current) return whileElementsMountedRef.current(referenceEl, floatingEl, update);
+			update();
+		}
+	}, [
+		referenceEl,
+		floatingEl,
+		update,
+		whileElementsMountedRef,
+		hasWhileElementsMounted
+	]);
+	index(() => {
+		if (referenceEl && floatingEl && !skipConfigUpdateRef.current) update();
+		skipConfigUpdateRef.current = false;
+	}, [
+		referenceEl,
+		floatingEl,
+		update,
+		hasWhileElementsMounted,
+		placement,
+		strategy,
+		latestMiddleware
+	]);
+	const refs = React.useMemo(() => ({
+		reference: referenceRef,
+		floating: floatingRef,
+		setReference,
+		setFloating
+	}), [setReference, setFloating]);
+	const elements = React.useMemo(() => ({
+		reference: referenceEl,
+		floating: floatingEl
+	}), [referenceEl, floatingEl]);
+	const floatingStyles = React.useMemo(() => {
+		const initialStyles = {
+			position: strategy,
+			left: 0,
+			top: 0
+		};
+		if (!elements.floating) return initialStyles;
+		const x = roundByDPR(elements.floating, data.x);
+		const y = roundByDPR(elements.floating, data.y);
+		if (transform) return {
+			...initialStyles,
+			transform: "translate(" + x + "px, " + y + "px)",
+			...getDPR(elements.floating) >= 1.5 && { willChange: "transform" }
+		};
+		return {
+			position: strategy,
+			left: x,
+			top: y
+		};
+	}, [
+		strategy,
+		transform,
+		elements.floating,
+		data.x,
+		data.y
+	]);
+	return React.useMemo(() => ({
+		...data,
+		update,
+		refs,
+		elements,
+		floatingStyles
+	}), [
+		data,
+		update,
+		refs,
+		elements,
+		floatingStyles
+	]);
+}
+function isRef(value) {
+	return {}.hasOwnProperty.call(value, "current");
+}
+/**
+* Provides data to position an inner element of the floating element so that it
+* appears centered to the reference element.
+* This wraps the core `arrow` middleware to allow React refs as the element.
+* @see https://floating-ui.com/docs/arrow
+*/
+const arrow$1 = (options) => ({
+	name: "arrow",
+	options,
+	fn(state) {
+		const { element, padding } = typeof options === "function" ? options(state) : options;
+		const el = element && isRef(element) ? element.current : element;
+		return el ? arrow$2({
+			element: el,
+			padding
+		}).fn(state) : {};
+	}
+});
+const reactive = (base) => (options, deps) => ({
+	...base(options),
+	options: [options, deps]
+});
+/**
+* Modifies the placement by translating the floating element along the
+* specified axes.
+* A number (shorthand for `mainAxis` or distance), or an axes configuration
+* object may be passed.
+* @see https://floating-ui.com/docs/offset
+*/
+const offset = /* #__PURE__ */ reactive(offset$2);
+/**
+* Optimizes the visibility of the floating element by shifting it in order to
+* keep it in view when it will overflow the clipping boundary.
+* @see https://floating-ui.com/docs/shift
+*/
+const shift = /* #__PURE__ */ reactive(shift$2);
+/**
+* Built-in `limiter` that will stop `shift()` at a certain point.
+*/
+const limitShift = /* #__PURE__ */ reactive(limitShift$2);
+/**
+* Optimizes the visibility of the floating element by flipping the `placement`
+* in order to keep it in view when the preferred placement(s) will overflow the
+* clipping boundary. Alternative to `autoPlacement`.
+* @see https://floating-ui.com/docs/flip
+*/
+const flip = /* #__PURE__ */ reactive(flip$2);
+/**
+* Provides data that allows you to change the size of the floating element —
+* for instance, prevent it from overflowing the clipping boundary or match the
+* width of the reference element.
+* @see https://floating-ui.com/docs/size
+*/
+const size = /* #__PURE__ */ reactive(size$2);
+/**
+* Provides data to hide the floating element in applicable situations, such as
+* when it is not in the same clipping context as the reference element.
+* @see https://floating-ui.com/docs/hide
+*/
+const hide = /* #__PURE__ */ reactive(hide$2);
+/**
+* Provides data to position an inner element of the floating element so that it
+* appears centered to the reference element.
+* This wraps the core `arrow` middleware to allow React refs as the element.
+* @see https://floating-ui.com/docs/arrow
+*/
+const arrow = /* #__PURE__ */ reactive(arrow$1);
+// node_modules/@radix-ui/react-arrow/dist/index.mjs
+var __defProp$5 = Object.defineProperty;
+var __name$5 = (target, value) => __defProp$5(target, "name", {
+	value,
+	configurable: true
+});
+var Arrow = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(function Arrow2(props, forwardedRef) {
+	const { children, width = 10, height = 5, ...arrowProps } = props;
+	return /* @__PURE__ */ jsx(Primitive.svg, {
+		...arrowProps,
+		ref: forwardedRef,
+		width,
+		height,
+		viewBox: "0 0 30 10",
+		preserveAspectRatio: "none",
+		children: props.asChild ? children : /* @__PURE__ */ jsx("polygon", { points: "0,0 30,0 15,10" })
+	});
+}, "Arrow"));
+// node_modules/@radix-ui/react-popper/dist/index.mjs
+var __defProp$4 = Object.defineProperty;
+var __name$4 = (target, value) => __defProp$4(target, "name", {
+	value,
+	configurable: true
+});
+var Sticky = {
+	Partial: "partial",
+	Always: "always"
+};
+var CollisionStrategy = {
+	Flip: "flip",
+	Shift: "shift"
+};
+var UpdatePositionStrategy = {
+	Optimized: "optimized",
+	Always: "always"
+};
+var POPPER_NAME = "Popper";
+var [createPopperContext, createPopperScope] = /* @__PURE__ */ createContextScope(POPPER_NAME);
+var [PopperProvider, usePopperContext] = createPopperContext(POPPER_NAME);
+var Popper = /* @__PURE__ */ __name$4((props) => {
+	const { __scopePopper, children } = props;
+	const anchorRef = React.useRef(null);
+	const [anchorChangeListeners] = React.useState(() => /* @__PURE__ */ new Set());
+	const [placementState, setPlacementState] = React.useState(void 0);
+	const onAnchorChange = React.useCallback((anchor) => {
+		anchorRef.current = anchor;
+		for (const listener of anchorChangeListeners) listener(anchor);
+	}, [anchorChangeListeners]);
+	const subscribeToAnchorChange = React.useCallback((listener) => {
+		anchorChangeListeners.add(listener);
+		return () => {
+			anchorChangeListeners.delete(listener);
+		};
+	}, [anchorChangeListeners]);
+	return /* @__PURE__ */ jsx(PopperProvider, {
+		scope: __scopePopper,
+		anchorRef,
+		onAnchorChange,
+		subscribeToAnchorChange,
+		placementState,
+		setPlacementState,
+		children
+	});
+}, "Popper");
+var ANCHOR_NAME = "PopperAnchor";
+var PopperAnchor = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function PopperAnchor2(props, forwardedRef) {
+	const { __scopePopper, virtualRef, ...anchorProps } = props;
+	const context = usePopperContext(ANCHOR_NAME, __scopePopper);
+	const ref = React.useRef(null);
+	const onAnchorChange = context.onAnchorChange;
+	const composedRefs = useComposedRefs(forwardedRef, React.useCallback((node) => {
+		ref.current = node;
+		if (node) onAnchorChange(node);
+	}, [onAnchorChange]));
+	React.useEffect(() => {
+		const desiredAnchor = virtualRef?.current || ref.current;
+		if (context.anchorRef.current !== desiredAnchor) onAnchorChange(desiredAnchor);
+	});
+	const sideAndAlign = context.placementState && getSideAndAlignFromPlacement(context.placementState);
+	const placedSide = sideAndAlign?.[0];
+	const placedAlign = sideAndAlign?.[1];
+	return virtualRef ? null : /* @__PURE__ */ jsx(Primitive.div, {
+		"data-radix-popper-side": placedSide,
+		"data-radix-popper-align": placedAlign,
+		...anchorProps,
+		ref: composedRefs
+	});
+}, "PopperAnchor"));
+var CONTENT_NAME$3 = "PopperContent";
+var [PopperContentProvider, useContentContext] = createPopperContext(CONTENT_NAME$3);
+var PopperContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function PopperContent2(props, forwardedRef) {
+	const { __scopePopper, side = "bottom", sideOffset = 0, align = "center", alignOffset = 0, arrowPadding = 0, avoidCollisions = true, collisionBoundary = [], collisionPadding: collisionPaddingProp = 0, collisionStrategy = CollisionStrategy.Flip, sticky = Sticky.Partial, hideWhenDetached = false, updatePositionStrategy = UpdatePositionStrategy.Optimized, onPlaced, ...contentProps } = props;
+	const context = usePopperContext(CONTENT_NAME$3, __scopePopper);
+	const [anchor, setAnchor] = React.useState(null);
+	const { anchorRef, subscribeToAnchorChange } = context;
+	useLayoutEffect2(() => {
+		setAnchor(anchorRef.current);
+		return subscribeToAnchorChange(setAnchor);
+	}, [anchorRef, subscribeToAnchorChange]);
+	const [content, setContent] = React.useState(null);
+	const composedRefs = useComposedRefs(forwardedRef, setContent);
+	const [arrow$4, setArrow] = React.useState(null);
+	const arrowSize = useSize(arrow$4);
+	const arrowWidth = arrowSize?.width ?? 0;
+	const arrowHeight = arrowSize?.height ?? 0;
+	const desiredPlacement = side + (align !== "center" ? "-" + align : "");
+	const collisionPadding = typeof collisionPaddingProp === "number" ? collisionPaddingProp : {
+		top: 0,
+		right: 0,
+		bottom: 0,
+		left: 0,
+		...collisionPaddingProp
+	};
+	const boundary = Array.isArray(collisionBoundary) ? collisionBoundary : [collisionBoundary];
+	const hasExplicitBoundaries = boundary.length > 0;
+	const detectOverflowOptions = {
+		padding: collisionPadding,
+		boundary: boundary.filter(isNotNull),
+		altBoundary: hasExplicitBoundaries
+	};
+	const { refs, floatingStyles, placement, isPositioned, middlewareData, update } = useFloating({
+		strategy: "fixed",
+		placement: desiredPlacement,
+		whileElementsMounted: /* @__PURE__ */ __name$4((...args) => {
+			return autoUpdate(...args, { animationFrame: updatePositionStrategy === UpdatePositionStrategy.Always });
+		}, "whileElementsMounted"),
+		elements: { reference: anchor },
+		middleware: [
+			offset({
+				mainAxis: sideOffset + arrowHeight,
+				alignmentAxis: alignOffset
+			}),
+			avoidCollisions && shift({
+				mainAxis: true,
+				crossAxis: collisionStrategy === CollisionStrategy.Shift,
+				...sticky === Sticky.Partial ? { limiter: limitShift() } : {},
+				...detectOverflowOptions
+			}),
+			avoidCollisions && collisionStrategy === CollisionStrategy.Flip && flip({ ...detectOverflowOptions }),
+			size({
+				...detectOverflowOptions,
+				apply: /* @__PURE__ */ __name$4(({ elements, rects, availableWidth, availableHeight }) => {
+					const { width: anchorWidth, height: anchorHeight } = rects.reference;
+					const contentStyle = elements.floating.style;
+					contentStyle.setProperty("--radix-popper-available-width", `${availableWidth}px`);
+					contentStyle.setProperty("--radix-popper-available-height", `${availableHeight}px`);
+					contentStyle.setProperty("--radix-popper-anchor-width", `${anchorWidth}px`);
+					contentStyle.setProperty("--radix-popper-anchor-height", `${anchorHeight}px`);
+				}, "apply")
+			}),
+			arrow$4 && arrow({
+				element: arrow$4,
+				padding: arrowPadding
+			}),
+			transformOrigin({
+				arrowWidth,
+				arrowHeight
+			}),
+			hideWhenDetached && hide(hasExplicitBoundaries ? {
+				strategy: "referenceHidden",
+				...detectOverflowOptions
+			} : {
+				strategy: "referenceHidden",
+				padding: detectOverflowOptions.padding,
+				altBoundary: detectOverflowOptions.altBoundary
+			})
+		]
+	});
+	const setPlacementState = context.setPlacementState;
+	useLayoutEffect2(() => {
+		setPlacementState(placement);
+		return () => {
+			setPlacementState(void 0);
+		};
+	}, [placement, setPlacementState]);
+	const prevDirRef = React.useRef(props.dir);
+	useLayoutEffect2(() => {
+		if (prevDirRef.current !== props.dir) {
+			prevDirRef.current = props.dir;
+			update();
+		}
+	}, [props.dir, update]);
+	const [placedSide, placedAlign] = getSideAndAlignFromPlacement(placement);
+	const handlePlaced = useCallbackRef$1(onPlaced);
+	useLayoutEffect2(() => {
+		if (isPositioned) handlePlaced?.();
+	}, [isPositioned, handlePlaced]);
+	const arrowX = middlewareData.arrow?.x;
+	const arrowY = middlewareData.arrow?.y;
+	const cannotCenterArrow = middlewareData.arrow?.centerOffset !== 0;
+	const [contentZIndex, setContentZIndex] = React.useState();
+	useLayoutEffect2(() => {
+		if (content) setContentZIndex(getOwnerWindow(content).getComputedStyle(content).zIndex);
+	}, [content]);
+	return /* @__PURE__ */ jsx("div", {
+		ref: refs.setFloating,
+		"data-radix-popper-content-wrapper": "",
+		style: {
+			...floatingStyles,
+			transform: isPositioned ? floatingStyles.transform : "translate(0, -200%)",
+			minWidth: "max-content",
+			zIndex: contentZIndex,
+			"--radix-popper-transform-origin": [middlewareData.transformOrigin?.x, middlewareData.transformOrigin?.y].join(" "),
+			...middlewareData.hide?.referenceHidden && {
+				visibility: "hidden",
+				pointerEvents: "none"
+			}
+		},
+		dir: props.dir,
+		children: /* @__PURE__ */ jsx(PopperContentProvider, {
+			scope: __scopePopper,
+			placedSide,
+			placedAlign,
+			onArrowChange: setArrow,
+			arrowX,
+			arrowY,
+			shouldHideArrow: cannotCenterArrow,
+			children: /* @__PURE__ */ jsx(Primitive.div, {
+				"data-side": placedSide,
+				"data-align": placedAlign,
+				...contentProps,
+				ref: composedRefs,
+				style: {
+					...contentProps.style,
+					animation: !isPositioned ? "none" : contentProps.style?.animation
+				}
+			})
+		})
+	});
+}, "PopperContent"));
+var ARROW_NAME = "PopperArrow";
+var OPPOSITE_SIDE = {
+	top: "bottom",
+	right: "left",
+	bottom: "top",
+	left: "right"
+};
+var PopperArrow = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function PopperArrow2(props, forwardedRef) {
+	const { __scopePopper, ...arrowProps } = props;
+	const contentContext = useContentContext(ARROW_NAME, __scopePopper);
+	const baseSide = OPPOSITE_SIDE[contentContext.placedSide];
+	return /* @__PURE__ */ jsx("span", {
+		ref: contentContext.onArrowChange,
+		style: {
+			position: "absolute",
+			left: contentContext.arrowX,
+			top: contentContext.arrowY,
+			[baseSide]: 0,
+			transformOrigin: {
+				top: "",
+				right: "0 0",
+				bottom: "center 0",
+				left: "100% 0"
+			}[contentContext.placedSide],
+			transform: {
+				top: "translateY(100%)",
+				right: "translateY(50%) rotate(90deg) translateX(-50%)",
+				bottom: `rotate(180deg)`,
+				left: "translateY(50%) rotate(-90deg) translateX(50%)"
+			}[contentContext.placedSide],
+			visibility: contentContext.shouldHideArrow ? "hidden" : void 0
+		},
+		children: /* @__PURE__ */ jsx(Arrow, {
+			...arrowProps,
+			ref: forwardedRef,
+			style: {
+				...arrowProps.style,
+				display: "block"
+			}
+		})
+	});
+}, "PopperArrow"));
+function isNotNull(value) {
+	return value !== null;
+}
+__name$4(isNotNull, "isNotNull");
+var transformOrigin = /* @__PURE__ */ __name$4((options) => ({
+	name: "transformOrigin",
+	options,
+	async fn(data) {
+		const { placement, rects, middlewareData, elements, platform } = data;
+		const isArrowHidden = middlewareData.arrow?.centerOffset !== 0;
+		const arrowWidth = isArrowHidden ? 0 : options.arrowWidth;
+		const arrowHeight = isArrowHidden ? 0 : options.arrowHeight;
+		const [placedSide, placedAlign] = getSideAndAlignFromPlacement(placement);
+		const isVertical = placedSide === "top" || placedSide === "bottom";
+		const alignPercentage = (Boolean(await platform.isRTL?.(elements.floating)) && isVertical ? {
+			start: "100%",
+			center: "50%",
+			end: "0%"
+		} : {
+			start: "0%",
+			center: "50%",
+			end: "100%"
+		})[placedAlign];
+		const alignmentShift = middlewareData.arrow ? 0 : middlewareData.shift?.[isVertical ? "x" : "y"] ?? 0;
+		const noArrowAlign = alignmentShift ? `calc(${alignPercentage} - ${alignmentShift}px)` : alignPercentage;
+		const arrowXCenter = (middlewareData.arrow?.x ?? 0) + arrowWidth / 2;
+		const arrowYCenter = (middlewareData.arrow?.y ?? 0) + arrowHeight / 2;
+		let x = "";
+		let y = "";
+		if (placedSide === "bottom") {
+			x = isArrowHidden ? noArrowAlign : `${arrowXCenter}px`;
+			y = `${-arrowHeight}px`;
+		} else if (placedSide === "top") {
+			x = isArrowHidden ? noArrowAlign : `${arrowXCenter}px`;
+			y = `${rects.floating.height + arrowHeight}px`;
+		} else if (placedSide === "right") {
+			x = `${-arrowHeight}px`;
+			y = isArrowHidden ? noArrowAlign : `${arrowYCenter}px`;
+		} else if (placedSide === "left") {
+			x = `${rects.floating.width + arrowHeight}px`;
+			y = isArrowHidden ? noArrowAlign : `${arrowYCenter}px`;
+		}
+		return { data: {
+			x,
+			y
+		} };
+	}
+}), "transformOrigin");
+function getSideAndAlignFromPlacement(placement) {
+	const [side, align = "center"] = placement.split("-");
+	return [side, align];
+}
+__name$4(getSideAndAlignFromPlacement, "getSideAndAlignFromPlacement");
+// node_modules/@radix-ui/react-roving-focus/dist/index.mjs
+var __defProp$3 = Object.defineProperty;
+var __name$3 = (target, value) => __defProp$3(target, "name", {
+	value,
+	configurable: true
+});
+var ENTRY_FOCUS = "rovingFocusGroup.onEntryFocus";
+var EVENT_OPTIONS = {
+	bubbles: false,
+	cancelable: true
+};
+var GROUP_NAME = "RovingFocusGroup";
+var [Collection$1, useCollection$1, createCollectionScope$1] = /* @__PURE__ */ createCollection(GROUP_NAME);
+var [createRovingFocusGroupContext, createRovingFocusGroupScope] = /* @__PURE__ */ createContextScope(GROUP_NAME, [createCollectionScope$1]);
+var Orientation = {
+	Vertical: "vertical",
+	Horizontal: "horizontal"
+};
+var Direction = {
+	LTR: "ltr",
+	RTL: "rtl"
+};
+var [RovingFocusProvider, useRovingFocusContext] = createRovingFocusGroupContext(GROUP_NAME);
+var RovingFocusGroup = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function RovingFocusGroup2(props, forwardedRef) {
+	return /* @__PURE__ */ jsx(Collection$1.Provider, {
+		scope: props.__scopeRovingFocusGroup,
+		children: /* @__PURE__ */ jsx(Collection$1.Slot, {
+			scope: props.__scopeRovingFocusGroup,
+			children: /* @__PURE__ */ jsx(RovingFocusGroupImpl, {
+				...props,
+				ref: forwardedRef
+			})
+		})
+	});
+}, "RovingFocusGroup"));
+var RovingFocusGroupImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function RovingFocusGroupImpl2(props, forwardedRef) {
+	const { __scopeRovingFocusGroup, orientation, loop = false, dir, currentTabStopId: currentTabStopIdProp, defaultCurrentTabStopId, onCurrentTabStopIdChange, onEntryFocus, preventScrollOnEntryFocus = false, ...groupProps } = props;
+	const ref = React.useRef(null);
+	const composedRefs = useComposedRefs(forwardedRef, ref);
+	const direction = useDirection(dir);
+	const [currentTabStopId, setCurrentTabStopId] = useControllableState({
+		prop: currentTabStopIdProp,
+		defaultProp: defaultCurrentTabStopId ?? null,
+		onChange: onCurrentTabStopIdChange,
+		caller: GROUP_NAME
+	});
+	const [isTabbingBackOut, setIsTabbingBackOut] = React.useState(false);
+	const handleEntryFocus = useCallbackRef$1(onEntryFocus);
+	const getItems = useCollection$1(__scopeRovingFocusGroup);
+	const isClickFocusRef = React.useRef(false);
+	const isFocusedWhileDocumentBlurredRef = React.useRef(false);
+	const [focusableItemsCount, setFocusableItemsCount] = React.useState(0);
+	const pendingFocusMoveRef = React.useRef(null);
+	const pendingTimersRef = React.useRef(/* @__PURE__ */ new Set());
+	const focusMoveCountRef = React.useRef(0);
+	const loopRef = React.useRef(loop);
+	useLayoutEffect2(() => {
+		loopRef.current = loop;
+	}, [loop]);
+	const clearPendingFocusMoves = React.useCallback(() => {
+		for (const timerId of pendingTimersRef.current) clearTimeout(timerId);
+		pendingTimersRef.current.clear();
+	}, []);
+	React.useEffect(() => clearPendingFocusMoves, [clearPendingFocusMoves]);
+	const scheduleFocusMove = React.useCallback((origin, intent) => {
+		const scheduledAtMoveCount = focusMoveCountRef.current;
+		let fallbackCandidates = null;
+		if (intent === "prev" || intent === "next") {
+			const focusableNodes = getFocusableNodes(getItems());
+			fallbackCandidates = getDirectionalCandidates(focusableNodes, intent, origin, loopRef.current) ?? (intent === "prev" ? [...focusableNodes].reverse() : focusableNodes);
+		}
+		const timerId = setTimeout(() => {
+			pendingTimersRef.current.delete(timerId);
+			const liveNodes = getFocusableNodes(getItems());
+			let candidateNodes = [];
+			switch (intent) {
+				case "first":
+					candidateNodes = liveNodes;
+					break;
+				case "last":
+					candidateNodes = [...liveNodes].reverse();
+					break;
+				case "prev":
+				case "next": {
+					const activeElement = focusMoveCountRef.current !== scheduledAtMoveCount ? getRootActiveElement(ref.current ?? origin) : null;
+					const resolved = (activeElement ? getDirectionalCandidates(liveNodes, intent, activeElement, loopRef.current) : null) ?? getDirectionalCandidates(liveNodes, intent, origin, loopRef.current);
+					if (resolved !== null) candidateNodes = resolved;
+					else {
+						const liveNodeSet = new Set(liveNodes);
+						candidateNodes = (fallbackCandidates ?? []).filter((node) => liveNodeSet.has(node));
+					}
+					break;
+				}
+			}
+			if (focusFirst$1(candidateNodes, false, (candidate) => {
+				pendingFocusMoveRef.current = {
+					target: candidate,
+					intent
+				};
+				return () => {
+					pendingFocusMoveRef.current = null;
+				};
+			})) focusMoveCountRef.current += 1;
+		});
+		pendingTimersRef.current.add(timerId);
+	}, [getItems]);
+	const consumeFocusIntent = React.useCallback((target) => {
+		const pending = pendingFocusMoveRef.current;
+		if (pending && pending.target === target) {
+			pendingFocusMoveRef.current = null;
+			return pending.intent;
+		}
+	}, []);
+	React.useEffect(() => {
+		const node = ref.current;
+		if (node) {
+			node.addEventListener(ENTRY_FOCUS, handleEntryFocus);
+			return () => node.removeEventListener(ENTRY_FOCUS, handleEntryFocus);
+		}
+	}, [handleEntryFocus]);
+	React.useEffect(() => {
+		const node = ref.current;
+		if (node) {
+			const ownerWindow = getOwnerWindow(node);
+			const handleWindowFocus = /* @__PURE__ */ __name$3(() => {
+				if (getRootActiveElement(node) !== node) isFocusedWhileDocumentBlurredRef.current = false;
+			}, "handleWindowFocus");
+			ownerWindow.addEventListener("focus", handleWindowFocus);
+			return () => ownerWindow.removeEventListener("focus", handleWindowFocus);
+		}
+	}, []);
+	return /* @__PURE__ */ jsx(RovingFocusProvider, {
+		scope: __scopeRovingFocusGroup,
+		orientation,
+		dir: direction,
+		loop,
+		currentTabStopId,
+		onItemFocus: React.useCallback((tabStopId) => setCurrentTabStopId(tabStopId), [setCurrentTabStopId]),
+		onItemShiftTab: React.useCallback(() => {
+			clearPendingFocusMoves();
+			ReactDOM.flushSync(() => setIsTabbingBackOut(true));
+		}, [clearPendingFocusMoves]),
+		onFocusableItemAdd: React.useCallback(() => setFocusableItemsCount((prevCount) => prevCount + 1), []),
+		onFocusableItemRemove: React.useCallback(() => setFocusableItemsCount((prevCount) => prevCount - 1), []),
+		scheduleFocusMove,
+		consumeFocusIntent,
+		children: /* @__PURE__ */ jsx(Primitive.div, {
+			tabIndex: isTabbingBackOut || focusableItemsCount === 0 ? -1 : 0,
+			"data-orientation": orientation,
+			...groupProps,
+			ref: composedRefs,
+			style: {
+				outline: "none",
+				...props.style
+			},
+			onMouseDownCapture: composeEventHandlers(props.onMouseDownCapture, () => {
+				isClickFocusRef.current = true;
+			}),
+			onMouseDown: composeEventHandlers(props.onMouseDown, (event) => {
+				if (event.defaultPrevented) isClickFocusRef.current = false;
+				else if (event.button === 0) clearPendingFocusMoves();
+			}, { checkForDefaultPrevented: false }),
+			onFocus: composeEventHandlers(props.onFocus, (event) => {
+				const isKeyboardFocus = !isClickFocusRef.current;
+				const isFocusRestoration = isFocusedWhileDocumentBlurredRef.current && event.relatedTarget === null;
+				if (event.target === event.currentTarget && isKeyboardFocus && !isTabbingBackOut && !isFocusRestoration) {
+					const entryFocusEvent = new CustomEvent(ENTRY_FOCUS, EVENT_OPTIONS);
+					event.currentTarget.dispatchEvent(entryFocusEvent);
+					if (!entryFocusEvent.defaultPrevented) {
+						const items = getItems().filter((item) => item.focusable);
+						focusFirst$1([
+							items.find((item) => item.active),
+							items.find((item) => item.id === currentTabStopId),
+							...items
+						].filter(Boolean).map((item) => item.ref.current), preventScrollOnEntryFocus);
+					}
+				}
+				isClickFocusRef.current = false;
+				isFocusedWhileDocumentBlurredRef.current = false;
+			}),
+			onBlur: composeEventHandlers(props.onBlur, (event) => {
+				isFocusedWhileDocumentBlurredRef.current = event.target === event.currentTarget && getRootActiveElement(event.currentTarget) === event.currentTarget;
+				setIsTabbingBackOut(false);
+			})
+		})
+	});
+}, "RovingFocusGroupImpl"));
+var ITEM_NAME$1 = "RovingFocusGroupItem";
+var RovingFocusGroupItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function RovingFocusGroupItem2(props, forwardedRef) {
+	const { __scopeRovingFocusGroup, focusable = true, active = false, tabStopId, onRovingFocus, children, ...itemProps } = props;
+	const autoId = useId();
+	const id = tabStopId || autoId;
+	const context = useRovingFocusContext(ITEM_NAME$1, __scopeRovingFocusGroup);
+	const isCurrentTabStop = context.currentTabStopId === id;
+	const { onFocusableItemAdd, onFocusableItemRemove, currentTabStopId } = context;
+	const isHydrated = useIsHydrated2();
+	useLayoutEffect2(() => {
+		if (!isHydrated || !focusable) return;
+		onFocusableItemAdd();
+		return () => onFocusableItemRemove();
+	}, [
+		isHydrated,
+		focusable,
+		onFocusableItemAdd,
+		onFocusableItemRemove
+	]);
+	React.useEffect(() => {
+		if (isHydrated || !focusable) return;
+		onFocusableItemAdd();
+		return () => onFocusableItemRemove();
+	}, [
+		isHydrated,
+		focusable,
+		onFocusableItemAdd,
+		onFocusableItemRemove
+	]);
+	return /* @__PURE__ */ jsx(Collection$1.ItemSlot, {
+		scope: __scopeRovingFocusGroup,
+		id,
+		focusable,
+		active,
+		children: /* @__PURE__ */ jsx(Primitive.span, {
+			tabIndex: isCurrentTabStop ? 0 : -1,
+			"data-orientation": context.orientation,
+			...itemProps,
+			ref: forwardedRef,
+			onMouseDown: composeEventHandlers(props.onMouseDown, (event) => {
+				if (!focusable) event.preventDefault();
+				else context.onItemFocus(id);
+			}),
+			onFocus: composeEventHandlers(props.onFocus, (event) => {
+				context.onItemFocus(id);
+				if (event.target === event.currentTarget) {
+					const focusIntent = context.consumeFocusIntent(event.currentTarget);
+					if (focusIntent !== void 0) onRovingFocus?.(focusIntent);
+				}
+			}),
+			onKeyDown: composeEventHandlers(props.onKeyDown, (event) => {
+				if (event.key === "Tab" && event.shiftKey) {
+					context.onItemShiftTab();
+					return;
+				}
+				if (event.target !== event.currentTarget) return;
+				const focusIntent = getFocusIntent(event, context.orientation, context.dir);
+				if (focusIntent !== void 0) {
+					if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+					event.preventDefault();
+					context.scheduleFocusMove(event.currentTarget, focusIntent);
+				}
+			}),
+			children: typeof children === "function" ? children({
+				isCurrentTabStop,
+				hasTabStop: currentTabStopId != null
+			}) : children
+		})
+	});
+}, "RovingFocusGroupItem"));
+var MAP_KEY_TO_FOCUS_INTENT = {
+	ArrowLeft: "prev",
+	ArrowUp: "prev",
+	ArrowRight: "next",
+	ArrowDown: "next",
+	PageUp: "first",
+	Home: "first",
+	PageDown: "last",
+	End: "last"
+};
+function getDirectionAwareKey(key, dir) {
+	if (dir !== Direction.RTL) return key;
+	return key === "ArrowLeft" ? "ArrowRight" : key === "ArrowRight" ? "ArrowLeft" : key;
+}
+__name$3(getDirectionAwareKey, "getDirectionAwareKey");
+function getFocusIntent(event, orientation, dir) {
+	const key = getDirectionAwareKey(event.key, dir);
+	if (orientation === Orientation.Vertical && ["ArrowLeft", "ArrowRight"].includes(key)) return;
+	if (orientation === Orientation.Horizontal && ["ArrowUp", "ArrowDown"].includes(key)) return;
+	return MAP_KEY_TO_FOCUS_INTENT[key];
+}
+__name$3(getFocusIntent, "getFocusIntent");
+function getFocusableNodes(items) {
+	return items.filter((item) => item.focusable).map((item) => item.ref.current).filter((node) => node !== null);
+}
+__name$3(getFocusableNodes, "getFocusableNodes");
+function getDirectionalCandidates(focusableNodes, intent, currentNode, loop) {
+	const orderedNodes = intent === "prev" ? [...focusableNodes].reverse() : focusableNodes;
+	const currentIndex = orderedNodes.indexOf(currentNode);
+	if (currentIndex === -1) return null;
+	return loop ? wrapArray(orderedNodes, currentIndex + 1) : orderedNodes.slice(currentIndex + 1);
+}
+__name$3(getDirectionalCandidates, "getDirectionalCandidates");
+function focusFirst$1(candidates, preventScroll = false, onBeforeCandidateFocus) {
+	for (const candidate of candidates) {
+		const previouslyFocusedElement = getRootActiveElement(candidate);
+		if (candidate === previouslyFocusedElement) return false;
+		const cleanup = onBeforeCandidateFocus?.(candidate);
+		try {
+			candidate.focus({ preventScroll });
+		} finally {
+			cleanup?.();
+		}
+		if (getRootActiveElement(candidate) !== previouslyFocusedElement) return true;
+	}
+	return false;
+}
+__name$3(focusFirst$1, "focusFirst");
+// node_modules/@radix-ui/react-menu/dist/index.mjs
+var __defProp$2 = Object.defineProperty;
+var __name$2 = (target, value) => __defProp$2(target, "name", {
+	value,
+	configurable: true
+});
+var SELECTION_KEYS = ["Enter", " "];
+var FIRST_KEYS = [
+	"ArrowDown",
+	"PageUp",
+	"Home"
+];
+var LAST_KEYS = [
+	"ArrowUp",
+	"PageDown",
+	"End"
+];
+var FIRST_LAST_KEYS = [...FIRST_KEYS, ...LAST_KEYS];
+[...SELECTION_KEYS], [...SELECTION_KEYS];
+var MENU_NAME = "Menu";
+var [Collection, useCollection, createCollectionScope] = /* @__PURE__ */ createCollection(MENU_NAME);
+var [createMenuContext, createMenuScope] = /* @__PURE__ */ createContextScope(MENU_NAME, [
+	createCollectionScope,
+	createPopperScope,
+	createRovingFocusGroupScope
+]);
+var usePopperScope$1 = createPopperScope();
+var useRovingFocusGroupScope = createRovingFocusGroupScope();
+var [MenuProvider, useMenuContext] = createMenuContext(MENU_NAME);
+var [MenuRootProvider, useMenuRootContext] = createMenuContext(MENU_NAME);
+var Menu = /* @__PURE__ */ __name$2((props) => {
+	const { __scopeMenu, open = false, children, dir, onOpenChange, modal = true } = props;
+	const popperScope = usePopperScope$1(__scopeMenu);
+	const [content, setContent] = React.useState(null);
+	const [anchor, setAnchor] = React.useState(null);
+	const isUsingKeyboardRef = React.useRef(false);
+	const handleOpenChange = useCallbackRef$1(onOpenChange);
+	const direction = useDirection(dir);
+	const lastOwnerDocumentRef = React.useRef(null);
+	React.useEffect(() => {
+		const ownerNode = content ?? anchor;
+		const ownerDocument = ownerNode ? getOwnerDocument(ownerNode) : lastOwnerDocumentRef.current ?? getOwnerDocument(null);
+		lastOwnerDocumentRef.current = ownerDocument;
+		const ownerDocuments = /* @__PURE__ */ new Set([ownerDocument]);
+		if (anchor) ownerDocuments.add(getOwnerDocument(anchor));
+		const handlePointer = /* @__PURE__ */ __name$2(() => isUsingKeyboardRef.current = false, "handlePointer");
+		const handleKeyDown = /* @__PURE__ */ __name$2(() => {
+			isUsingKeyboardRef.current = true;
+			for (const doc of ownerDocuments) {
+				doc.addEventListener("pointerdown", handlePointer, {
+					capture: true,
+					once: true
+				});
+				doc.addEventListener("pointermove", handlePointer, {
+					capture: true,
+					once: true
+				});
+			}
+		}, "handleKeyDown");
+		for (const doc of ownerDocuments) {
+			doc.addEventListener("keydown", handleKeyDown, { capture: true });
+			if (isUsingKeyboardRef.current) {
+				doc.addEventListener("pointerdown", handlePointer, {
+					capture: true,
+					once: true
+				});
+				doc.addEventListener("pointermove", handlePointer, {
+					capture: true,
+					once: true
+				});
+			}
+		}
+		return () => {
+			for (const doc of ownerDocuments) {
+				doc.removeEventListener("keydown", handleKeyDown, { capture: true });
+				doc.removeEventListener("pointerdown", handlePointer, { capture: true });
+				doc.removeEventListener("pointermove", handlePointer, { capture: true });
+			}
+		};
+	}, [content, anchor]);
+	React.useEffect(() => {
+		if (!open) return;
+		const ownerWindow = getOwnerWindow(content);
+		const handleBlur = /* @__PURE__ */ __name$2(() => handleOpenChange(false), "handleBlur");
+		ownerWindow.addEventListener("blur", handleBlur);
+		return () => ownerWindow.removeEventListener("blur", handleBlur);
+	}, [
+		open,
+		handleOpenChange,
+		content
+	]);
+	return /* @__PURE__ */ jsx(Popper, {
+		...popperScope,
+		children: /* @__PURE__ */ jsx(MenuProvider, {
+			scope: __scopeMenu,
+			open,
+			onOpenChange: handleOpenChange,
+			content,
+			onContentChange: setContent,
+			onAnchorChange: setAnchor,
+			children: /* @__PURE__ */ jsx(MenuRootProvider, {
+				scope: __scopeMenu,
+				onClose: React.useCallback(() => handleOpenChange(false), [handleOpenChange]),
+				isUsingKeyboardRef,
+				dir: direction,
+				modal,
+				children
+			})
+		})
+	});
+}, "Menu");
+var MenuAnchor = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuAnchor2(props, forwardedRef) {
+	const { __scopeMenu, ...anchorProps } = props;
+	const context = useMenuContext(MENU_NAME, __scopeMenu);
+	const popperScope = usePopperScope$1(__scopeMenu);
+	const composedRefs = useComposedRefs(forwardedRef, context.onAnchorChange);
+	return /* @__PURE__ */ jsx(PopperAnchor, {
+		...popperScope,
+		...anchorProps,
+		ref: composedRefs
+	});
+}, "MenuAnchor"));
+var PORTAL_NAME$1 = "MenuPortal";
+var [PortalProvider$1, usePortalContext$1] = createMenuContext(PORTAL_NAME$1, { forceMount: void 0 });
+var MenuPortal = /* @__PURE__ */ __name$2((props) => {
+	const { __scopeMenu, forceMount, children, container } = props;
+	const context = useMenuContext(PORTAL_NAME$1, __scopeMenu);
+	return /* @__PURE__ */ jsx(PortalProvider$1, {
+		scope: __scopeMenu,
+		forceMount,
+		children: /* @__PURE__ */ jsx(Presence, {
+			present: forceMount || context.open,
+			children: /* @__PURE__ */ jsx(Portal, {
+				asChild: true,
+				container,
+				children
+			})
+		})
+	});
+}, "MenuPortal");
+var CONTENT_NAME$2 = "MenuContent";
+var [MenuContentProvider, useMenuContentContext] = createMenuContext(CONTENT_NAME$2);
+var MenuContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuContent2(props, forwardedRef) {
+	const portalContext = usePortalContext$1(CONTENT_NAME$2, props.__scopeMenu);
+	const { forceMount = portalContext.forceMount, ...contentProps } = props;
+	const context = useMenuContext(CONTENT_NAME$2, props.__scopeMenu);
+	const rootContext = useMenuRootContext(CONTENT_NAME$2, props.__scopeMenu);
+	return /* @__PURE__ */ jsx(Collection.Provider, {
+		scope: props.__scopeMenu,
+		children: /* @__PURE__ */ jsx(Presence, {
+			present: forceMount || context.open,
+			children: /* @__PURE__ */ jsx(Collection.Slot, {
+				scope: props.__scopeMenu,
+				children: rootContext.modal ? /* @__PURE__ */ jsx(MenuRootContentModal, {
+					...contentProps,
+					ref: forwardedRef
+				}) : /* @__PURE__ */ jsx(MenuRootContentNonModal, {
+					...contentProps,
+					ref: forwardedRef
+				})
+			})
+		})
+	});
+}, "MenuContent"));
+var MenuRootContentModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuRootContentModal2(props, forwardedRef) {
+	const context = useMenuContext(CONTENT_NAME$2, props.__scopeMenu);
+	const ref = React.useRef(null);
+	const composedRefs = useComposedRefs(forwardedRef, ref);
+	const portalRegistry = usePortalRegistry();
+	React.useEffect(() => {
+		const content = ref.current;
+		if (content) {
+			const ownerDocument = getOwnerDocument(content);
+			const portalledElements = [...portalRegistry.elements].filter((element) => getOwnerDocument(element) === ownerDocument);
+			const hiddenOthers = hideOthers(/* @__PURE__ */ new Set([content, ...portalledElements]), ownerDocument.body);
+			const unsubscribe = portalRegistry.subscribe((element) => {
+				if (getOwnerDocument(element) === ownerDocument) return hiddenOthers.keep(element);
+			});
+			return () => {
+				unsubscribe();
+				hiddenOthers();
+			};
+		}
+	}, [portalRegistry]);
+	return /* @__PURE__ */ jsx(PortalRegistryProvider, {
+		registry: portalRegistry,
+		children: /* @__PURE__ */ jsx(MenuContentImpl, {
+			...props,
+			ref: composedRefs,
+			trapFocus: context.open,
+			disableOutsidePointerEvents: context.open,
+			disableOutsideScroll: true,
+			onFocusOutside: composeEventHandlers(props.onFocusOutside, (event) => event.preventDefault(), { checkForDefaultPrevented: false }),
+			onDismiss: () => context.onOpenChange(false)
+		})
+	});
+}, "MenuRootContentModal"));
+var MenuRootContentNonModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuRootContentNonModal2(props, forwardedRef) {
+	const context = useMenuContext(CONTENT_NAME$2, props.__scopeMenu);
+	return /* @__PURE__ */ jsx(MenuContentImpl, {
+		...props,
+		ref: forwardedRef,
+		trapFocus: false,
+		disableOutsidePointerEvents: false,
+		disableOutsideScroll: false,
+		onDismiss: () => context.onOpenChange(false)
+	});
+}, "MenuRootContentNonModal"));
+var Slot = /* @__PURE__ */ createSlot("MenuContent.ScrollLock");
+var MenuContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuContentImpl2(props, forwardedRef) {
+	const { __scopeMenu, loop = false, trapFocus, onOpenAutoFocus, onCloseAutoFocus, disableOutsidePointerEvents, onEntryFocus, onEscapeKeyDown, onPointerDownOutside, onFocusOutside, onInteractOutside, onDismiss, disableOutsideScroll, ...contentProps } = props;
+	const context = useMenuContext(CONTENT_NAME$2, __scopeMenu);
+	const rootContext = useMenuRootContext(CONTENT_NAME$2, __scopeMenu);
+	const popperScope = usePopperScope$1(__scopeMenu);
+	const rovingFocusGroupScope = useRovingFocusGroupScope(__scopeMenu);
+	const getItems = useCollection(__scopeMenu);
+	const [currentItemId, setCurrentItemId] = React.useState(null);
+	const contentRef = React.useRef(null);
+	const [branchNode, setBranchNode] = React.useState(null);
+	useFocusScopeBranch(branchNode);
+	const { nodes: branchNodes, registry: branchRegistry } = useFocusScopeBranchRegistry();
+	const isModal = Boolean(trapFocus || disableOutsideScroll);
+	const composedRefs = useComposedRefs(forwardedRef, contentRef, context.onContentChange, setBranchNode);
+	const timerRef = React.useRef(0);
+	const searchRef = React.useRef("");
+	const pointerGraceTimerRef = React.useRef(0);
+	const pointerGraceIntentRef = React.useRef(null);
+	const pointerDirRef = React.useRef(null);
+	const lastPointerRef = React.useRef(null);
+	const verticalDeltaRef = React.useRef(0);
+	const pendingGraceActionRef = React.useRef(null);
+	const shards = React.useMemo(() => disableOutsideScroll ? [contentRef, ...branchNodes.map((node) => ({ current: node }))] : [], [
+		contentRef,
+		branchNodes,
+		disableOutsideScroll
+	]);
+	const ScrollLockWrapper = disableOutsideScroll ? ReactRemoveScroll : React.Fragment;
+	const scrollLockWrapperProps = disableOutsideScroll ? {
+		as: Slot,
+		allowPinchZoom: true,
+		shards
+	} : void 0;
+	const handleTypeaheadSearch = /* @__PURE__ */ __name$2((key) => {
+		const search = searchRef.current + key;
+		const items = getItems().filter((item) => !item.disabled);
+		const currentItem = contentRef.current ? getRootActiveElement(contentRef.current) : getOwnerDocument(null).activeElement;
+		const currentMatch = items.find((item) => item.ref.current === currentItem)?.textValue;
+		const nextMatch = getNextMatch(items.map((item) => item.textValue), search, currentMatch);
+		const newItem = items.find((item) => item.textValue === nextMatch)?.ref.current;
+		function updateSearch(value) {
+			searchRef.current = value;
+			window.clearTimeout(timerRef.current);
+			if (value !== "") timerRef.current = window.setTimeout(() => updateSearch(""), 1e3);
+		}
+		__name$2(updateSearch, "updateSearch");
+		updateSearch(search);
+		if (newItem) setTimeout(() => newItem.focus());
+	}, "handleTypeaheadSearch");
+	const clearPointerGrace = React.useCallback(() => {
+		window.clearTimeout(pointerGraceTimerRef.current);
+		pointerGraceTimerRef.current = 0;
+		pointerGraceIntentRef.current = null;
+		pendingGraceActionRef.current = null;
+	}, []);
+	const handlePointerGraceEnd = useCallbackRef$1(() => {
+		pointerGraceTimerRef.current = 0;
+		pointerGraceIntentRef.current = null;
+		const pendingAction = pendingGraceActionRef.current;
+		pendingGraceActionRef.current = null;
+		if (context.open && !rootContext.isUsingKeyboardRef.current) pendingAction?.();
+	});
+	const handleOpenAutoFocus = useCallbackRef$1(composeEventHandlers(onOpenAutoFocus, (event) => {
+		event.preventDefault();
+		contentRef.current?.focus({ preventScroll: true });
+	}));
+	const wasOpenRef = React.useRef(context.open);
+	React.useEffect(() => {
+		const wasOpen = wasOpenRef.current;
+		wasOpenRef.current = context.open;
+		if (!context.open || wasOpen) return;
+		setCurrentItemId(null);
+		window.clearTimeout(timerRef.current);
+		searchRef.current = "";
+		clearPointerGrace();
+		const timeoutId = window.setTimeout(() => {
+			if (!wasOpenRef.current) return;
+			const content = contentRef.current;
+			const event = new CustomEvent("focusScope.autoFocusOnMount", {
+				bubbles: false,
+				cancelable: true
+			});
+			if (!content) {
+				handleOpenAutoFocus(event);
+				return;
+			}
+			content.dispatchEvent(event);
+			if (!event.defaultPrevented) handleOpenAutoFocus(event);
+		}, 0);
+		return () => window.clearTimeout(timeoutId);
+	}, [
+		context.open,
+		handleOpenAutoFocus,
+		clearPointerGrace
+	]);
+	React.useEffect(() => {
+		if (!context.open) {
+			clearPointerGrace();
+			pointerDirRef.current = null;
+			lastPointerRef.current = null;
+			verticalDeltaRef.current = 0;
+		}
+	}, [context.open, clearPointerGrace]);
+	React.useEffect(() => {
+		return () => {
+			window.clearTimeout(timerRef.current);
+			clearPointerGrace();
+		};
+	}, [clearPointerGrace]);
+	useFocusGuards(context.content ? getOwnerDocument(context.content) : null);
+	const updatePointerTracking = React.useCallback((event) => {
+		const previousPointer = lastPointerRef.current;
+		if (previousPointer) {
+			const deltaX = event.clientX - previousPointer.x;
+			const deltaY = event.clientY - previousPointer.y;
+			if (deltaX !== 0) {
+				pointerDirRef.current = deltaX > 0 ? "right" : "left";
+				verticalDeltaRef.current = 0;
+			} else if (deltaY !== 0) {
+				verticalDeltaRef.current += Math.abs(deltaY);
+				if (verticalDeltaRef.current >= 5) pointerDirRef.current = null;
+			}
+		}
+		lastPointerRef.current = {
+			x: event.clientX,
+			y: event.clientY
+		};
+	}, []);
+	const isPointerMovingToSubmenu = React.useCallback((event) => {
+		if (event.type === "pointerleave") updatePointerTracking(event);
+		const intent = pointerGraceIntentRef.current;
+		if (!intent || pointerDirRef.current !== intent.side) return false;
+		return isPointerInGraceArea(event, intent.area);
+	}, [updatePointerTracking]);
+	return /* @__PURE__ */ jsx(MenuContentProvider, {
+		scope: __scopeMenu,
+		searchRef,
+		onItemEnter: React.useCallback((event, onGraceEnd) => {
+			if (!context.open) {
+				event.preventDefault();
+				return;
+			}
+			if (isPointerMovingToSubmenu(event)) {
+				pendingGraceActionRef.current = onGraceEnd ?? null;
+				event.preventDefault();
+				return;
+			}
+			clearPointerGrace();
+		}, [
+			context.open,
+			isPointerMovingToSubmenu,
+			clearPointerGrace
+		]),
+		onItemLeave: React.useCallback((event) => {
+			pendingGraceActionRef.current = null;
+			if (!context.open || isPointerMovingToSubmenu(event)) return;
+			clearPointerGrace();
+			contentRef.current?.focus();
+			setCurrentItemId(null);
+		}, [
+			context.open,
+			isPointerMovingToSubmenu,
+			clearPointerGrace
+		]),
+		onTriggerLeave: React.useCallback((event) => {
+			pendingGraceActionRef.current = null;
+			if (isPointerMovingToSubmenu(event)) event.preventDefault();
+		}, [isPointerMovingToSubmenu]),
+		onPointerGraceIntentChange: React.useCallback((intent) => {
+			if (!intent) {
+				clearPointerGrace();
+				return;
+			}
+			window.clearTimeout(pointerGraceTimerRef.current);
+			pointerGraceIntentRef.current = intent;
+			if (!lastPointerRef.current && intent.exitedTowardSubmenu) pointerDirRef.current = intent.side;
+			pointerGraceTimerRef.current = window.setTimeout(handlePointerGraceEnd, 300);
+		}, [clearPointerGrace, handlePointerGraceEnd]),
+		children: /* @__PURE__ */ jsx(FocusScopeBranchProvider, {
+			registry: isModal ? branchRegistry : null,
+			children: /* @__PURE__ */ jsx(ScrollLockWrapper, {
+				...scrollLockWrapperProps,
+				children: /* @__PURE__ */ jsx(FocusScope, {
+					asChild: true,
+					trapped: trapFocus,
+					branches: branchNodes,
+					onMountAutoFocus: handleOpenAutoFocus,
+					onUnmountAutoFocus: onCloseAutoFocus,
+					children: /* @__PURE__ */ jsx(DismissableLayer, {
+						asChild: true,
+						disableOutsidePointerEvents,
+						onEscapeKeyDown,
+						onPointerDownOutside,
+						onFocusOutside,
+						onInteractOutside,
+						onDismiss: () => {
+							if (context.open) onDismiss?.();
+						},
+						children: /* @__PURE__ */ jsx(RovingFocusGroup, {
+							asChild: true,
+							...rovingFocusGroupScope,
+							dir: rootContext.dir,
+							orientation: "vertical",
+							loop,
+							currentTabStopId: currentItemId,
+							onCurrentTabStopIdChange: setCurrentItemId,
+							onEntryFocus: composeEventHandlers(onEntryFocus, (event) => {
+								if (!rootContext.isUsingKeyboardRef.current) event.preventDefault();
+							}),
+							preventScrollOnEntryFocus: true,
+							children: /* @__PURE__ */ jsx(PopperContent, {
+								role: "menu",
+								"aria-orientation": "vertical",
+								"data-state": getOpenState(context.open),
+								"data-radix-menu-content": "",
+								dir: rootContext.dir,
+								...popperScope,
+								...contentProps,
+								ref: composedRefs,
+								style: {
+									outline: "none",
+									...contentProps.style
+								},
+								onKeyDownCapture: composeEventHandlers(props.onKeyDownCapture, () => {
+									clearPointerGrace();
+								}),
+								onKeyDown: composeEventHandlers(contentProps.onKeyDown, (event) => {
+									const isKeyDownInside = event.target.closest("[data-radix-menu-content]") === event.currentTarget;
+									const isModifierKey = event.ctrlKey || event.altKey || event.metaKey;
+									const isCharacterKey = event.key.length === 1;
+									if (isKeyDownInside) {
+										if (event.key === "Tab") event.preventDefault();
+										if (!isModifierKey && isCharacterKey) handleTypeaheadSearch(event.key);
+									}
+									const content = contentRef.current;
+									if (event.target !== content) return;
+									if (!FIRST_LAST_KEYS.includes(event.key)) return;
+									event.preventDefault();
+									const candidateNodes = getItems().filter((item) => !item.disabled).map((item) => item.ref.current);
+									if (LAST_KEYS.includes(event.key)) candidateNodes.reverse();
+									focusFirst(candidateNodes);
+								}),
+								onBlur: composeEventHandlers(props.onBlur, (event) => {
+									if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) clearPointerGrace();
+									if (!event.currentTarget.contains(event.target)) {
+										window.clearTimeout(timerRef.current);
+										searchRef.current = "";
+									}
+								}),
+								onPointerMoveCapture: composeEventHandlers(props.onPointerMoveCapture, whenMouse((event) => {
+									const target = event.target;
+									if (event.currentTarget.contains(target)) updatePointerTracking(event);
+								})),
+								onPointerLeave: composeEventHandlers(props.onPointerLeave, whenMouse(() => {
+									pendingGraceActionRef.current = null;
+								}))
+							})
+						})
+					})
+				})
+			})
+		})
+	});
+}, "MenuContentImpl"));
+var MenuLabel = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuLabel2(props, forwardedRef) {
+	const { __scopeMenu, ...labelProps } = props;
+	return /* @__PURE__ */ jsx(Primitive.div, {
+		...labelProps,
+		ref: forwardedRef
+	});
+}, "MenuLabel"));
+var ITEM_NAME = "MenuItem";
+var ITEM_SELECT = "menu.itemSelect";
+var MenuItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuItem2(props, forwardedRef) {
+	const { disabled = false, onSelect, ...itemProps } = props;
+	const ref = React.useRef(null);
+	const rootContext = useMenuRootContext(ITEM_NAME, props.__scopeMenu);
+	const contentContext = useMenuContentContext(ITEM_NAME, props.__scopeMenu);
+	const composedRefs = useComposedRefs(forwardedRef, ref);
+	const isPointerDownRef = React.useRef(false);
+	const handleSelect = /* @__PURE__ */ __name$2(() => {
+		const menuItem = ref.current;
+		if (!disabled && menuItem) {
+			const itemSelectEvent = new CustomEvent(ITEM_SELECT, {
+				bubbles: true,
+				cancelable: true
+			});
+			menuItem.addEventListener(ITEM_SELECT, (event) => onSelect?.(event), { once: true });
+			dispatchDiscreteCustomEvent(menuItem, itemSelectEvent);
+			if (itemSelectEvent.defaultPrevented) isPointerDownRef.current = false;
+			else rootContext.onClose();
+		}
+	}, "handleSelect");
+	return /* @__PURE__ */ jsx(MenuItemImpl, {
+		...itemProps,
+		ref: composedRefs,
+		disabled,
+		onClick: composeEventHandlers(props.onClick, handleSelect),
+		onPointerDown: (event) => {
+			props.onPointerDown?.(event);
+			isPointerDownRef.current = true;
+		},
+		onPointerUp: composeEventHandlers(props.onPointerUp, (event) => {
+			if (!isPointerDownRef.current) event.currentTarget?.click();
+		}),
+		onKeyDown: composeEventHandlers(props.onKeyDown, (event) => {
+			if (disabled || event.target !== event.currentTarget) return;
+			if (contentContext.searchRef.current !== "" && event.key === " ") return;
+			if (SELECTION_KEYS.includes(event.key)) {
+				event.currentTarget.click();
+				event.preventDefault();
+			}
+		})
+	});
+}, "MenuItem"));
+var MenuItemImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuItemImpl2(props, forwardedRef) {
+	const { __scopeMenu, disabled = false, textValue, ...itemProps } = props;
+	const contentContext = useMenuContentContext(ITEM_NAME, __scopeMenu);
+	const rovingFocusGroupScope = useRovingFocusGroupScope(__scopeMenu);
+	const ref = React.useRef(null);
+	const composedRefs = useComposedRefs(forwardedRef, ref);
+	const [isFocused, setIsFocused] = React.useState(false);
+	const [textContent, setTextContent] = React.useState("");
+	React.useEffect(() => {
+		const menuItem = ref.current;
+		if (menuItem) setTextContent((menuItem.textContent ?? "").trim());
+	}, [itemProps.children]);
+	return /* @__PURE__ */ jsx(Collection.ItemSlot, {
+		scope: __scopeMenu,
+		disabled,
+		textValue: textValue ?? textContent,
+		children: /* @__PURE__ */ jsx(RovingFocusGroupItem, {
+			asChild: true,
+			...rovingFocusGroupScope,
+			focusable: !disabled,
+			children: /* @__PURE__ */ jsx(Primitive.div, {
+				role: "menuitem",
+				"data-highlighted": isFocused ? "" : void 0,
+				"aria-disabled": disabled || void 0,
+				"data-disabled": disabled ? "" : void 0,
+				...itemProps,
+				ref: composedRefs,
+				onPointerMove: composeEventHandlers(props.onPointerMove, whenMouse((event) => {
+					if (disabled) contentContext.onItemLeave(event);
+					else {
+						contentContext.onItemEnter(event, () => {
+							ref.current?.focus({ preventScroll: true });
+						});
+						if (!event.defaultPrevented) event.currentTarget.focus({ preventScroll: true });
+					}
+				})),
+				onPointerLeave: composeEventHandlers(props.onPointerLeave, whenMouse((event) => contentContext.onItemLeave(event))),
+				onFocus: composeEventHandlers(props.onFocus, () => setIsFocused(true)),
+				onBlur: composeEventHandlers(props.onBlur, () => setIsFocused(false))
+			})
+		})
+	});
+}, "MenuItemImpl"));
+var MenuCheckboxItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuCheckboxItem2(props, forwardedRef) {
+	const { checked = false, onCheckedChange, ...checkboxItemProps } = props;
+	return /* @__PURE__ */ jsx(ItemIndicatorProvider, {
+		scope: props.__scopeMenu,
+		checked,
+		children: /* @__PURE__ */ jsx(MenuItem, {
+			role: "menuitemcheckbox",
+			"aria-checked": isIndeterminate(checked) ? "mixed" : checked,
+			...checkboxItemProps,
+			ref: forwardedRef,
+			"data-state": getCheckedState(checked),
+			onSelect: composeEventHandlers(checkboxItemProps.onSelect, () => onCheckedChange?.(isIndeterminate(checked) ? true : !checked), { checkForDefaultPrevented: false })
+		})
+	});
+}, "MenuCheckboxItem"));
+var [RadioGroupProvider, useRadioGroupContext] = createMenuContext("MenuRadioGroup", {
+	value: void 0,
+	onValueChange: /* @__PURE__ */ __name$2(() => {}, "onValueChange")
+});
+var ITEM_INDICATOR_NAME = "MenuItemIndicator";
+var [ItemIndicatorProvider, useItemIndicatorContext] = createMenuContext(ITEM_INDICATOR_NAME, { checked: false });
+var MenuItemIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function MenuItemIndicator2(props, forwardedRef) {
+	const { __scopeMenu, forceMount, ...itemIndicatorProps } = props;
+	const indicatorContext = useItemIndicatorContext(ITEM_INDICATOR_NAME, __scopeMenu);
+	return /* @__PURE__ */ jsx(Presence, {
+		present: forceMount || isIndeterminate(indicatorContext.checked) || indicatorContext.checked === true,
+		children: /* @__PURE__ */ jsx(Primitive.span, {
+			...itemIndicatorProps,
+			ref: forwardedRef,
+			"data-state": getCheckedState(indicatorContext.checked)
+		})
+	});
+}, "MenuItemIndicator"));
+var [MenuSubProvider, useMenuSubContext] = createMenuContext("MenuSub");
+function getOpenState(open) {
+	return open ? "open" : "closed";
+}
+__name$2(getOpenState, "getOpenState");
+function isIndeterminate(checked) {
+	return checked === "indeterminate";
+}
+__name$2(isIndeterminate, "isIndeterminate");
+function getCheckedState(checked) {
+	return isIndeterminate(checked) ? "indeterminate" : checked ? "checked" : "unchecked";
+}
+__name$2(getCheckedState, "getCheckedState");
+function focusFirst(candidates) {
+	for (const candidate of candidates) {
+		const PREVIOUSLY_FOCUSED_ELEMENT = getRootActiveElement(candidate);
+		if (candidate === PREVIOUSLY_FOCUSED_ELEMENT) return;
+		candidate.focus();
+		if (getRootActiveElement(candidate) !== PREVIOUSLY_FOCUSED_ELEMENT) return;
+	}
+}
+__name$2(focusFirst, "focusFirst");
+function getNextMatch(values, search, currentMatch) {
+	const normalizedSearch = search.length > 1 && Array.from(search).every((char) => char === search[0]) ? search[0] : search;
+	const currentMatchIndex = currentMatch ? values.indexOf(currentMatch) : -1;
+	let wrappedValues = wrapArray(values, Math.max(currentMatchIndex, 0));
+	if (normalizedSearch.length === 1) wrappedValues = wrappedValues.filter((v) => v !== currentMatch);
+	const nextMatch = wrappedValues.find((value) => value.toLowerCase().startsWith(normalizedSearch.toLowerCase()));
+	return nextMatch !== currentMatch ? nextMatch : void 0;
+}
+__name$2(getNextMatch, "getNextMatch");
+function isPointInPolygon$1(point, polygon) {
+	const { x, y } = point;
+	let inside = false;
+	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+		const ii = polygon[i];
+		const jj = polygon[j];
+		const xi = ii.x;
+		const yi = ii.y;
+		const xj = jj.x;
+		const yj = jj.y;
+		if (yi > y !== yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+	}
+	return inside;
+}
+__name$2(isPointInPolygon$1, "isPointInPolygon");
+function isPointerInGraceArea(event, area) {
+	if (!area) return false;
+	return isPointInPolygon$1({
+		x: event.clientX,
+		y: event.clientY
+	}, area);
+}
+__name$2(isPointerInGraceArea, "isPointerInGraceArea");
+// node_modules/@radix-ui/react-dropdown-menu/dist/index.mjs
+var __defProp$1 = Object.defineProperty;
+var __name$1 = (target, value) => __defProp$1(target, "name", {
+	value,
+	configurable: true
+});
+var DROPDOWN_MENU_NAME = "DropdownMenu";
+var [createDropdownMenuContext, createDropdownMenuScope] = /* @__PURE__ */ createContextScope(DROPDOWN_MENU_NAME, [createMenuScope]);
+var useMenuScope = createMenuScope();
+var [DropdownMenuProvider, useDropdownMenuContext] = createDropdownMenuContext(DROPDOWN_MENU_NAME);
+var DropdownMenu$1 = /* @__PURE__ */ __name$1((props) => {
+	const { __scopeDropdownMenu, children, dir, open: openProp, defaultOpen, onOpenChange, modal = true } = props;
+	const menuScope = useMenuScope(__scopeDropdownMenu);
+	const triggerRef = React.useRef(null);
+	const [open, setOpen] = useControllableState({
+		prop: openProp,
+		defaultProp: defaultOpen ?? false,
+		onChange: onOpenChange,
+		caller: DROPDOWN_MENU_NAME
+	});
+	return /* @__PURE__ */ jsx(DropdownMenuProvider, {
+		scope: __scopeDropdownMenu,
+		triggerId: useId(),
+		triggerRef,
+		contentId: useId(),
+		open,
+		onOpenChange: setOpen,
+		onOpenToggle: React.useCallback(() => setOpen((prevOpen) => !prevOpen), [setOpen]),
+		modal,
+		children: /* @__PURE__ */ jsx(Menu, {
+			...menuScope,
+			open,
+			onOpenChange: setOpen,
+			dir,
+			modal,
+			children
+		})
+	});
+}, "DropdownMenu");
+var TRIGGER_NAME$1 = "DropdownMenuTrigger";
+var DropdownMenuTrigger$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$1(function DropdownMenuTrigger2(props, forwardedRef) {
+	const { __scopeDropdownMenu, disabled = false, ...triggerProps } = props;
+	const context = useDropdownMenuContext(TRIGGER_NAME$1, __scopeDropdownMenu);
+	const menuScope = useMenuScope(__scopeDropdownMenu);
+	const composedRefs = useComposedRefs(forwardedRef, context.triggerRef);
+	return /* @__PURE__ */ jsx(MenuAnchor, {
+		asChild: true,
+		...menuScope,
+		children: /* @__PURE__ */ jsx(Primitive.button, {
+			type: "button",
+			id: context.triggerId,
+			"aria-haspopup": "menu",
+			"aria-expanded": context.open,
+			"aria-controls": context.open ? context.contentId : void 0,
+			"data-state": context.open ? "open" : "closed",
+			"data-disabled": disabled ? "" : void 0,
+			disabled,
+			...triggerProps,
+			ref: composedRefs,
+			onPointerDown: composeEventHandlers(props.onPointerDown, (event) => {
+				if (!disabled && event.button === 0 && event.ctrlKey === false) {
+					context.onOpenToggle();
+					if (!context.open) event.preventDefault();
+				}
+			}),
+			onKeyDown: composeEventHandlers(props.onKeyDown, (event) => {
+				if (disabled) return;
+				if (["Enter", " "].includes(event.key)) context.onOpenToggle();
+				if (event.key === "ArrowDown") context.onOpenChange(true);
+				if ([
+					"Enter",
+					" ",
+					"ArrowDown"
+				].includes(event.key)) event.preventDefault();
+			})
+		})
+	});
+}, "DropdownMenuTrigger"));
+var DropdownMenuPortal = /* @__PURE__ */ __name$1((props) => {
+	const { __scopeDropdownMenu, ...portalProps } = props;
+	const menuScope = useMenuScope(__scopeDropdownMenu);
+	return /* @__PURE__ */ jsx(MenuPortal, {
+		...menuScope,
+		...portalProps
+	});
+}, "DropdownMenuPortal");
+var CONTENT_NAME$1 = "DropdownMenuContent";
+var DropdownMenuContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$1(function DropdownMenuContent2(props, forwardedRef) {
+	const { __scopeDropdownMenu, ...contentProps } = props;
+	const context = useDropdownMenuContext(CONTENT_NAME$1, __scopeDropdownMenu);
+	const menuScope = useMenuScope(__scopeDropdownMenu);
+	const hasInteractedOutsideRef = React.useRef(false);
+	React.useEffect(() => {
+		if (context.open) hasInteractedOutsideRef.current = false;
+	}, [context.open]);
+	return /* @__PURE__ */ jsx(MenuContent, {
+		id: context.contentId,
+		"aria-labelledby": context.triggerId,
+		...menuScope,
+		...contentProps,
+		ref: forwardedRef,
+		onCloseAutoFocus: composeEventHandlers(props.onCloseAutoFocus, (event) => {
+			if (!hasInteractedOutsideRef.current) context.triggerRef.current?.focus();
+			hasInteractedOutsideRef.current = false;
+			event.preventDefault();
+		}),
+		onInteractOutside: composeEventHandlers(props.onInteractOutside, (event) => {
+			const originalEvent = event.detail.originalEvent;
+			const ctrlLeftClick = originalEvent.button === 0 && originalEvent.ctrlKey === true;
+			const isRightClick = originalEvent.button === 2 || ctrlLeftClick;
+			if (originalEvent.type === "pointerdown" && originalEvent.button === 0 && originalEvent.ctrlKey === false && context.triggerRef.current?.contains(event.target)) {
+				event.preventDefault();
+				return;
+			}
+			if (!context.modal || isRightClick) hasInteractedOutsideRef.current = true;
+		}),
+		style: {
+			...props.style,
+			"--radix-dropdown-menu-content-transform-origin": "var(--radix-popper-transform-origin)",
+			"--radix-dropdown-menu-content-available-width": "var(--radix-popper-available-width)",
+			"--radix-dropdown-menu-content-available-height": "var(--radix-popper-available-height)",
+			"--radix-dropdown-menu-trigger-width": "var(--radix-popper-anchor-width)",
+			"--radix-dropdown-menu-trigger-height": "var(--radix-popper-anchor-height)"
+		}
+	});
+}, "DropdownMenuContent"));
+var DropdownMenuLabel$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$1(function DropdownMenuLabel2(props, forwardedRef) {
+	const { __scopeDropdownMenu, ...labelProps } = props;
+	const menuScope = useMenuScope(__scopeDropdownMenu);
+	return /* @__PURE__ */ jsx(MenuLabel, {
+		...menuScope,
+		...labelProps,
+		ref: forwardedRef
+	});
+}, "DropdownMenuLabel"));
+var DropdownMenuCheckboxItem$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$1(function DropdownMenuCheckboxItem2(props, forwardedRef) {
+	const { __scopeDropdownMenu, ...checkboxItemProps } = props;
+	const menuScope = useMenuScope(__scopeDropdownMenu);
+	return /* @__PURE__ */ jsx(MenuCheckboxItem, {
+		...menuScope,
+		...checkboxItemProps,
+		ref: forwardedRef
+	});
+}, "DropdownMenuCheckboxItem"));
+var DropdownMenuItemIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$1(function DropdownMenuItemIndicator2(props, forwardedRef) {
+	const { __scopeDropdownMenu, ...itemIndicatorProps } = props;
+	const menuScope = useMenuScope(__scopeDropdownMenu);
+	return /* @__PURE__ */ jsx(MenuItemIndicator, {
+		...menuScope,
+		...itemIndicatorProps,
+		ref: forwardedRef
+	});
+}, "DropdownMenuItemIndicator"));
+// node_modules/@radix-ui/react-tooltip/dist/index.mjs
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", {
+	value,
+	configurable: true
+});
+var [createTooltipContext, createTooltipScope] = /* @__PURE__ */ createContextScope("Tooltip", [createPopperScope]);
+var usePopperScope = createPopperScope();
+var PROVIDER_NAME = "TooltipProvider";
+var DEFAULT_DELAY_DURATION = 700;
+var TOOLTIP_OPEN = "tooltip.open";
+var [TooltipProviderContextProvider, useTooltipProviderContext] = createTooltipContext(PROVIDER_NAME);
+var interactionTrackers = /* @__PURE__ */ new WeakMap();
+function trackInteractions(ownerDocument) {
+	let tracker = interactionTrackers.get(ownerDocument);
+	if (!tracker) {
+		const newTracker = {
+			isPointer: false,
+			users: 0,
+			handlePointerDown: /* @__PURE__ */ __name(() => newTracker.isPointer = true, "handlePointerDown"),
+			handleKeyDown: /* @__PURE__ */ __name(() => newTracker.isPointer = false, "handleKeyDown")
+		};
+		ownerDocument.addEventListener("pointerdown", newTracker.handlePointerDown, true);
+		ownerDocument.addEventListener("keydown", newTracker.handleKeyDown, true);
+		interactionTrackers.set(ownerDocument, newTracker);
+		tracker = newTracker;
+	}
+	const current = tracker;
+	current.users++;
+	return () => {
+		current.users--;
+		if (current.users > 0) return;
+		ownerDocument.removeEventListener("pointerdown", current.handlePointerDown, true);
+		ownerDocument.removeEventListener("keydown", current.handleKeyDown, true);
+		interactionTrackers.delete(ownerDocument);
+	};
+}
+__name(trackInteractions, "trackInteractions");
+var isLastInteractionPointer = /* @__PURE__ */ __name((ownerDocument) => interactionTrackers.get(ownerDocument)?.isPointer ?? false, "isLastInteractionPointer");
+var TooltipProvider$1 = /* @__PURE__ */ __name((props) => {
+	const { __scopeTooltip, delayDuration = DEFAULT_DELAY_DURATION, skipDelayDuration = 300, disableHoverableContent = false, children } = props;
+	const isOpenDelayedRef = React.useRef(true);
+	const isPointerInTransitRef = React.useRef(false);
+	const skipDelayTimerRef = React.useRef(0);
+	const skipDelayDurationRef = React.useRef(skipDelayDuration);
+	useLayoutEffect2(() => {
+		skipDelayDurationRef.current = skipDelayDuration;
+	}, [skipDelayDuration]);
+	React.useEffect(() => {
+		return () => window.clearTimeout(skipDelayTimerRef.current);
+	}, []);
+	React.useEffect(() => trackInteractions(getOwnerDocument(null)), []);
+	return /* @__PURE__ */ jsx(TooltipProviderContextProvider, {
+		scope: __scopeTooltip,
+		isOpenDelayedRef,
+		delayDuration,
+		onOpen: React.useCallback(() => {
+			if (skipDelayDurationRef.current <= 0) return;
+			window.clearTimeout(skipDelayTimerRef.current);
+			isOpenDelayedRef.current = false;
+		}, []),
+		onClose: React.useCallback(() => {
+			if (skipDelayDurationRef.current <= 0) return;
+			window.clearTimeout(skipDelayTimerRef.current);
+			skipDelayTimerRef.current = window.setTimeout(() => isOpenDelayedRef.current = true, skipDelayDurationRef.current);
+		}, []),
+		isPointerInTransitRef,
+		onPointerInTransitChange: React.useCallback((inTransit) => {
+			isPointerInTransitRef.current = inTransit;
+		}, []),
+		disableHoverableContent,
+		children
+	});
+}, "TooltipProvider");
+var TOOLTIP_NAME = "Tooltip";
+var [TooltipContextProvider, useTooltipContext] = createTooltipContext(TOOLTIP_NAME);
+var Tooltip$1 = /* @__PURE__ */ __name((props) => {
+	const { __scopeTooltip, children, open: openProp, defaultOpen, onOpenChange, disableHoverableContent: disableHoverableContentProp, delayDuration: delayDurationProp } = props;
+	const providerContext = useTooltipProviderContext(TOOLTIP_NAME, props.__scopeTooltip);
+	const popperScope = usePopperScope(__scopeTooltip);
+	const triggerRef = React.useRef(null);
+	const [triggerChangeListeners] = React.useState(() => /* @__PURE__ */ new Set());
+	const onTriggerChange = React.useCallback((trigger) => {
+		triggerRef.current = trigger;
+		for (const listener of triggerChangeListeners) listener(trigger);
+	}, [triggerChangeListeners]);
+	const subscribeToTriggerChange = React.useCallback((listener) => {
+		triggerChangeListeners.add(listener);
+		return () => {
+			triggerChangeListeners.delete(listener);
+		};
+	}, [triggerChangeListeners]);
+	const [contentIdState, setContentId] = React.useState(void 0);
+	const generatedContentId = useId();
+	const openTimerRef = React.useRef(0);
+	const disableHoverableContent = disableHoverableContentProp ?? providerContext.disableHoverableContent;
+	const delayDuration = delayDurationProp ?? providerContext.delayDuration;
+	const wasOpenDelayedRef = React.useRef(false);
+	const contentId = contentIdState ?? generatedContentId;
+	const [open, setOpen] = useControllableState({
+		prop: openProp,
+		defaultProp: defaultOpen ?? false,
+		onChange: onOpenChange,
+		caller: TOOLTIP_NAME
+	});
+	const isOpenRequestedRef = React.useRef(false);
+	const contentIdRef = React.useRef(contentId);
+	useLayoutEffect2(() => {
+		contentIdRef.current = contentId;
+	}, [contentId]);
+	const { onOpen: onProviderOpen, onClose: onProviderClose } = providerContext;
+	useLayoutEffect2(() => {
+		if (!open || !isOpenRequestedRef.current) return;
+		isOpenRequestedRef.current = false;
+		onProviderOpen();
+		document.dispatchEvent(new CustomEvent(TOOLTIP_OPEN, { detail: contentIdRef.current }));
+		return () => onProviderClose();
+	}, [
+		open,
+		onProviderOpen,
+		onProviderClose
+	]);
+	const stateAttribute = React.useMemo(() => {
+		return open ? wasOpenDelayedRef.current ? "delayed-open" : "instant-open" : "closed";
+	}, [open]);
+	const handleOpen = React.useCallback(() => {
+		window.clearTimeout(openTimerRef.current);
+		openTimerRef.current = 0;
+		wasOpenDelayedRef.current = false;
+		isOpenRequestedRef.current = true;
+		setOpen(true);
+	}, [setOpen]);
+	const cancelOpen = React.useCallback(() => {
+		window.clearTimeout(openTimerRef.current);
+		openTimerRef.current = 0;
+		if (isOpenRequestedRef.current) openTimerRef.current = window.setTimeout(() => {
+			isOpenRequestedRef.current = false;
+			openTimerRef.current = 0;
+		}, 0);
+	}, []);
+	const handleClose = React.useCallback(() => {
+		cancelOpen();
+		setOpen(false);
+	}, [cancelOpen, setOpen]);
+	const handleDelayedOpen = React.useCallback(() => {
+		window.clearTimeout(openTimerRef.current);
+		openTimerRef.current = window.setTimeout(() => {
+			wasOpenDelayedRef.current = true;
+			isOpenRequestedRef.current = true;
+			setOpen(true);
+			openTimerRef.current = 0;
+		}, delayDuration);
+	}, [delayDuration, setOpen]);
+	React.useEffect(() => {
+		return () => {
+			if (openTimerRef.current) {
+				window.clearTimeout(openTimerRef.current);
+				openTimerRef.current = 0;
+			}
+		};
+	}, []);
+	return /* @__PURE__ */ jsx(Popper, {
+		...popperScope,
+		children: /* @__PURE__ */ jsx(TooltipContextProvider, {
+			scope: __scopeTooltip,
+			contentId,
+			setContentId,
+			open,
+			stateAttribute,
+			triggerRef,
+			onTriggerChange,
+			subscribeToTriggerChange,
+			onTriggerEnter: React.useCallback(() => {
+				if (providerContext.isOpenDelayedRef.current) handleDelayedOpen();
+				else handleOpen();
+			}, [
+				providerContext.isOpenDelayedRef,
+				handleDelayedOpen,
+				handleOpen
+			]),
+			onTriggerLeave: React.useCallback(() => {
+				if (disableHoverableContent) handleClose();
+				else cancelOpen();
+			}, [
+				cancelOpen,
+				handleClose,
+				disableHoverableContent
+			]),
+			onOpen: handleOpen,
+			onClose: handleClose,
+			disableHoverableContent,
+			children
+		})
+	});
+}, "Tooltip");
+var TRIGGER_NAME = "TooltipTrigger";
+var TooltipTrigger$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name(function TooltipTrigger2(props, forwardedRef) {
+	const { __scopeTooltip, "aria-describedby": ariaDescribedby, ...triggerProps } = props;
+	const context = useTooltipContext(TRIGGER_NAME, __scopeTooltip);
+	const providerContext = useTooltipProviderContext(TRIGGER_NAME, __scopeTooltip);
+	const popperScope = usePopperScope(__scopeTooltip);
+	const onTriggerChange = context.onTriggerChange;
+	const triggerElementRef = React.useRef(null);
+	const composedRefs = useComposedRefs(forwardedRef, React.useCallback((node) => {
+		triggerElementRef.current = node;
+		if (node) onTriggerChange(node);
+	}, [onTriggerChange]));
+	const isPointerDownRef = React.useRef(false);
+	const hasPointerMoveOpenedRef = React.useRef(false);
+	const isWindowBlurredRef = React.useRef(false);
+	const handlePointerUp = React.useCallback(() => isPointerDownRef.current = false, []);
+	React.useEffect(() => {
+		const ownerDocument = getOwnerDocument(triggerElementRef.current);
+		return () => ownerDocument.removeEventListener("pointerup", handlePointerUp);
+	}, [handlePointerUp]);
+	React.useEffect(() => trackInteractions(getOwnerDocument(triggerElementRef.current)), []);
+	const { open, onClose } = context;
+	const handleBlur = React.useCallback(/* @__PURE__ */ __name(function handleBlur2() {
+		getOwnerWindow(triggerElementRef.current).removeEventListener("blur", handleBlur2);
+		hasPointerMoveOpenedRef.current = false;
+		onClose();
+	}, "handleBlur"), [onClose]);
+	React.useEffect(() => {
+		const ownerWindow = getOwnerWindow(triggerElementRef.current);
+		if (open && hasPointerMoveOpenedRef.current) ownerWindow.addEventListener("blur", handleBlur);
+		return () => ownerWindow.removeEventListener("blur", handleBlur);
+	}, [open, handleBlur]);
+	React.useEffect(() => {
+		const ownerWindow = getOwnerWindow(triggerElementRef.current);
+		let resetFrame;
+		const cancelReset = /* @__PURE__ */ __name(() => {
+			if (resetFrame !== void 0) {
+				ownerWindow.cancelAnimationFrame(resetFrame);
+				resetFrame = void 0;
+			}
+		}, "cancelReset");
+		const handleWindowBlur = /* @__PURE__ */ __name(() => {
+			cancelReset();
+			const trigger = triggerElementRef.current;
+			isWindowBlurredRef.current = trigger !== null && getRootActiveElement(trigger) === trigger;
+		}, "handleWindowBlur");
+		const handleWindowFocus = /* @__PURE__ */ __name(() => {
+			cancelReset();
+			if (isWindowBlurredRef.current) resetFrame = ownerWindow.requestAnimationFrame(() => {
+				isWindowBlurredRef.current = false;
+				resetFrame = void 0;
+			});
+		}, "handleWindowFocus");
+		ownerWindow.addEventListener("blur", handleWindowBlur);
+		ownerWindow.addEventListener("focus", handleWindowFocus);
+		return () => {
+			ownerWindow.removeEventListener("blur", handleWindowBlur);
+			ownerWindow.removeEventListener("focus", handleWindowFocus);
+			cancelReset();
+		};
+	}, []);
+	return /* @__PURE__ */ jsx(PopperAnchor, {
+		asChild: true,
+		...popperScope,
+		children: /* @__PURE__ */ jsx(Primitive.button, {
+			"aria-describedby": context.open ? concatAriaDescribedby(ariaDescribedby, context.contentId) : ariaDescribedby,
+			"data-state": context.stateAttribute,
+			...triggerProps,
+			ref: composedRefs,
+			onPointerMove: composeEventHandlers(props.onPointerMove, (event) => {
+				if (event.pointerType === "touch") return;
+				if (!hasPointerMoveOpenedRef.current && !providerContext.isPointerInTransitRef.current) {
+					context.onTriggerEnter();
+					hasPointerMoveOpenedRef.current = true;
+					getOwnerWindow(triggerElementRef.current).addEventListener("blur", handleBlur);
+				}
+			}),
+			onPointerLeave: composeEventHandlers(props.onPointerLeave, () => {
+				context.onTriggerLeave();
+				hasPointerMoveOpenedRef.current = false;
+				if (!open) getOwnerWindow(triggerElementRef.current).removeEventListener("blur", handleBlur);
+			}),
+			onPointerDown: composeEventHandlers(props.onPointerDown, () => {
+				if (context.open) context.onClose();
+				isPointerDownRef.current = true;
+				getOwnerDocument(triggerElementRef.current).addEventListener("pointerup", handlePointerUp, { once: true });
+			}),
+			onFocus: composeEventHandlers(props.onFocus, () => {
+				if (isWindowBlurredRef.current) {
+					isWindowBlurredRef.current = false;
+					return;
+				}
+				if (isPointerDownRef.current || isLastInteractionPointer(getOwnerDocument(triggerElementRef.current))) return;
+				context.onOpen();
+			}),
+			onBlur: composeEventHandlers(props.onBlur, handleBlur),
+			onClick: composeEventHandlers(props.onClick, context.onClose)
+		})
+	});
+}, "TooltipTrigger"));
+var PORTAL_NAME = "TooltipPortal";
+var [PortalProvider, usePortalContext] = createTooltipContext(PORTAL_NAME, { forceMount: void 0 });
+var TooltipPortal = /* @__PURE__ */ __name((props) => {
+	const { __scopeTooltip, forceMount, children, container } = props;
+	const context = useTooltipContext(PORTAL_NAME, __scopeTooltip);
+	return /* @__PURE__ */ jsx(PortalProvider, {
+		scope: __scopeTooltip,
+		forceMount,
+		children: /* @__PURE__ */ jsx(Presence, {
+			present: forceMount || context.open,
+			children: /* @__PURE__ */ jsx(Portal, {
+				asChild: true,
+				container,
+				children
+			})
+		})
+	});
+}, "TooltipPortal");
+var CONTENT_NAME = "TooltipContent";
+var TooltipContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name(function TooltipContent2(props, forwardedRef) {
+	const portalContext = usePortalContext(CONTENT_NAME, props.__scopeTooltip);
+	const { forceMount = portalContext.forceMount, side = "top", ...contentProps } = props;
+	const context = useTooltipContext(CONTENT_NAME, props.__scopeTooltip);
+	return /* @__PURE__ */ jsx(Presence, {
+		present: forceMount || context.open,
+		children: context.disableHoverableContent ? /* @__PURE__ */ jsx(TooltipContentImpl, {
+			side,
+			...contentProps,
+			ref: forwardedRef
+		}) : /* @__PURE__ */ jsx(TooltipContentHoverable, {
+			side,
+			...contentProps,
+			ref: forwardedRef
+		})
+	});
+}, "TooltipContent"));
+var TooltipContentHoverable = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name(function TooltipContentHoverable2(props, forwardedRef) {
+	const context = useTooltipContext(CONTENT_NAME, props.__scopeTooltip);
+	const providerContext = useTooltipProviderContext(CONTENT_NAME, props.__scopeTooltip);
+	const ref = React.useRef(null);
+	const composedRefs = useComposedRefs(forwardedRef, ref);
+	const [pointerGraceArea, setPointerGraceArea] = React.useState(null);
+	const { triggerRef, subscribeToTriggerChange, onClose } = context;
+	const content = ref.current;
+	const [trigger, setTrigger] = React.useState(null);
+	useLayoutEffect2(() => {
+		setTrigger(triggerRef.current);
+		return subscribeToTriggerChange(setTrigger);
+	}, [triggerRef, subscribeToTriggerChange]);
+	const { onPointerInTransitChange } = providerContext;
+	const handleRemoveGraceArea = React.useCallback(() => {
+		setPointerGraceArea(null);
+		onPointerInTransitChange(false);
+	}, [onPointerInTransitChange]);
+	const handleCreateGraceArea = React.useCallback((event, hoverTarget) => {
+		const currentTarget = event.currentTarget;
+		const isCrossDocument = getOwnerDocument(currentTarget) !== getOwnerDocument(hoverTarget);
+		const currentOffset = isCrossDocument ? getFrameOffset(currentTarget) : {
+			x: 0,
+			y: 0
+		};
+		const targetOffset = isCrossDocument ? getFrameOffset(hoverTarget) : {
+			x: 0,
+			y: 0
+		};
+		const exitPoint = {
+			x: event.clientX + currentOffset.x,
+			y: event.clientY + currentOffset.y
+		};
+		const paddedExitPoints = getPaddedExitPoints(exitPoint, getExitSideFromRect(exitPoint, offsetRect(currentTarget.getBoundingClientRect(), currentOffset)));
+		const hoverTargetPoints = getPointsFromRect(offsetRect(hoverTarget.getBoundingClientRect(), targetOffset));
+		const graceArea = getHull([...paddedExitPoints, ...hoverTargetPoints]);
+		setPointerGraceArea(graceArea);
+		onPointerInTransitChange(true);
+	}, [onPointerInTransitChange]);
+	React.useEffect(() => {
+		return () => handleRemoveGraceArea();
+	}, [handleRemoveGraceArea]);
+	React.useEffect(() => {
+		if (trigger && content) {
+			const handleTriggerLeave = /* @__PURE__ */ __name((event) => handleCreateGraceArea(event, content), "handleTriggerLeave");
+			const handleContentLeave = /* @__PURE__ */ __name((event) => handleCreateGraceArea(event, trigger), "handleContentLeave");
+			trigger.addEventListener("pointerleave", handleTriggerLeave);
+			content.addEventListener("pointerleave", handleContentLeave);
+			return () => {
+				trigger.removeEventListener("pointerleave", handleTriggerLeave);
+				content.removeEventListener("pointerleave", handleContentLeave);
+			};
+		}
+	}, [
+		trigger,
+		content,
+		handleCreateGraceArea,
+		handleRemoveGraceArea
+	]);
+	React.useEffect(() => {
+		if (pointerGraceArea) {
+			const ownerDocuments = /* @__PURE__ */ new Set([getOwnerDocument(content), getOwnerDocument(triggerRef.current)]);
+			const isCrossDocument = ownerDocuments.size > 1;
+			const handleTrackPointerGrace = /* @__PURE__ */ __name((event) => {
+				const target = event.target;
+				const offset = isCrossDocument ? getFrameOffset(target) : {
+					x: 0,
+					y: 0
+				};
+				const pointerPosition = {
+					x: event.clientX + offset.x,
+					y: event.clientY + offset.y
+				};
+				const hasEnteredTarget = triggerRef.current?.contains(target) || content?.contains(target);
+				const isPointerOutsideGraceArea = !isPointInPolygon(pointerPosition, pointerGraceArea);
+				if (hasEnteredTarget) handleRemoveGraceArea();
+				else if (isPointerOutsideGraceArea) {
+					handleRemoveGraceArea();
+					onClose();
+				}
+			}, "handleTrackPointerGrace");
+			for (const ownerDocument of ownerDocuments) ownerDocument.addEventListener("pointermove", handleTrackPointerGrace);
+			return () => {
+				for (const ownerDocument of ownerDocuments) ownerDocument.removeEventListener("pointermove", handleTrackPointerGrace);
+			};
+		}
+	}, [
+		triggerRef,
+		content,
+		pointerGraceArea,
+		onClose,
+		handleRemoveGraceArea
+	]);
+	return /* @__PURE__ */ jsx(TooltipContentImpl, {
+		...props,
+		ref: composedRefs
+	});
+}, "TooltipContentHoverable"));
+var Slottable = /* @__PURE__ */ createSlottable("TooltipContent");
+var TooltipContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name(function TooltipContentImpl2(props, forwardedRef) {
+	const { __scopeTooltip, children, "aria-label": ariaLabel, id: idProp, onEscapeKeyDown, onPointerDownOutside, ...contentProps } = props;
+	const context = useTooltipContext(CONTENT_NAME, __scopeTooltip);
+	const popperScope = usePopperScope(__scopeTooltip);
+	const hasIntersectedOnceRef = React.useRef(false);
+	const { onClose, triggerRef, subscribeToTriggerChange, open } = context;
+	const [contentNode, setContentNode] = React.useState(null);
+	const composedRefs = useComposedRefs(forwardedRef, setContentNode);
+	useFocusScopeBranch(contentNode);
+	React.useEffect(() => {
+		hasIntersectedOnceRef.current = false;
+		if (!open) return;
+		if (typeof IntersectionObserver === "undefined") {
+			hasIntersectedOnceRef.current = true;
+			return;
+		}
+		let observer;
+		const observeTrigger = /* @__PURE__ */ __name((trigger) => {
+			observer?.disconnect();
+			hasIntersectedOnceRef.current = false;
+			if (!trigger) return;
+			observer = new IntersectionObserver(([entry]) => {
+				if (entry?.isIntersecting) {
+					hasIntersectedOnceRef.current = true;
+					observer?.disconnect();
+				}
+			}, {
+				root: null,
+				rootMargin: "0px",
+				threshold: .1
+			});
+			observer.observe(trigger);
+		}, "observeTrigger");
+		observeTrigger(triggerRef.current);
+		const unsubscribe = subscribeToTriggerChange(observeTrigger);
+		return () => {
+			unsubscribe();
+			observer?.disconnect();
+		};
+	}, [
+		open,
+		triggerRef,
+		subscribeToTriggerChange
+	]);
+	React.useEffect(() => {
+		const handleTooltipOpen = /* @__PURE__ */ __name((event) => {
+			if (event.detail === context.contentId) return;
+			onClose();
+		}, "handleTooltipOpen");
+		document.addEventListener(TOOLTIP_OPEN, handleTooltipOpen);
+		return () => document.removeEventListener(TOOLTIP_OPEN, handleTooltipOpen);
+	}, [context.contentId, onClose]);
+	React.useEffect(() => {
+		if (!open) return;
+		const handleScroll = /* @__PURE__ */ __name((event) => {
+			const trigger = triggerRef.current;
+			if (trigger && isNode$1(event.target) && event.target.contains(trigger) && hasIntersectedOnceRef.current) onClose();
+		}, "handleScroll");
+		const ownerWindow = getOwnerWindow(triggerRef.current);
+		ownerWindow.addEventListener("scroll", handleScroll, { capture: true });
+		return () => ownerWindow.removeEventListener("scroll", handleScroll, { capture: true });
+	}, [
+		open,
+		triggerRef,
+		onClose
+	]);
+	const { setContentId } = context;
+	useLayoutEffect2(() => {
+		setContentId(idProp);
+		return () => {
+			setContentId(void 0);
+		};
+	}, [idProp, setContentId]);
+	return /* @__PURE__ */ jsx(DismissableLayer, {
+		asChild: true,
+		disableOutsidePointerEvents: false,
+		onEscapeKeyDown,
+		onPointerDownOutside,
+		onFocusOutside: (event) => event.preventDefault(),
+		onDismiss: onClose,
+		children: /* @__PURE__ */ jsxs(PopperContent, {
+			"data-state": context.stateAttribute,
+			role: ariaLabel ? void 0 : "tooltip",
+			id: ariaLabel ? void 0 : context.contentId,
+			...popperScope,
+			...contentProps,
+			ref: composedRefs,
+			style: {
+				...contentProps.style,
+				"--radix-tooltip-content-transform-origin": "var(--radix-popper-transform-origin)",
+				"--radix-tooltip-content-available-width": "var(--radix-popper-available-width)",
+				"--radix-tooltip-content-available-height": "var(--radix-popper-available-height)",
+				"--radix-tooltip-trigger-width": "var(--radix-popper-anchor-width)",
+				"--radix-tooltip-trigger-height": "var(--radix-popper-anchor-height)"
+			},
+			children: [/* @__PURE__ */ jsx(Slottable, { children }), ariaLabel ? /* @__PURE__ */ jsx(VisuallyHidden, {
+				id: context.contentId,
+				role: "tooltip",
+				children: ariaLabel
+			}) : null]
+		})
+	});
+}, "TooltipContentImpl"));
+var TooltipArrow = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name(function TooltipArrow2(props, forwardedRef) {
+	const { __scopeTooltip, ...arrowProps } = props;
+	const popperScope = usePopperScope(__scopeTooltip);
+	return /* @__PURE__ */ jsx(PopperArrow, {
+		...popperScope,
+		...arrowProps,
+		ref: forwardedRef
+	});
+}, "TooltipArrow"));
+function getFrameOffset(node) {
+	let x = 0;
+	let y = 0;
+	let currentWindow = getOwnerWindow(node);
+	while (currentWindow && currentWindow.frameElement) try {
+		const frameRect = currentWindow.frameElement.getBoundingClientRect();
+		x += frameRect.left;
+		y += frameRect.top;
+		currentWindow = currentWindow.parent;
+	} catch {
+		break;
+	}
+	return {
+		x,
+		y
+	};
+}
+__name(getFrameOffset, "getFrameOffset");
+function offsetRect(rect, offset) {
+	return {
+		top: rect.top + offset.y,
+		right: rect.right + offset.x,
+		bottom: rect.bottom + offset.y,
+		left: rect.left + offset.x
+	};
+}
+__name(offsetRect, "offsetRect");
+function getExitSideFromRect(point, rect) {
+	const top = Math.abs(rect.top - point.y);
+	const bottom = Math.abs(rect.bottom - point.y);
+	const right = Math.abs(rect.right - point.x);
+	const left = Math.abs(rect.left - point.x);
+	switch (Math.min(top, bottom, right, left)) {
+		case left: return "left";
+		case right: return "right";
+		case top: return "top";
+		case bottom: return "bottom";
+		default: throw new Error("unreachable");
+	}
+}
+__name(getExitSideFromRect, "getExitSideFromRect");
+function getPaddedExitPoints(exitPoint, exitSide, padding = 5) {
+	const paddedExitPoints = [];
+	switch (exitSide) {
+		case "top":
+			paddedExitPoints.push({
+				x: exitPoint.x - padding,
+				y: exitPoint.y + padding
+			}, {
+				x: exitPoint.x + padding,
+				y: exitPoint.y + padding
+			});
+			break;
+		case "bottom":
+			paddedExitPoints.push({
+				x: exitPoint.x - padding,
+				y: exitPoint.y - padding
+			}, {
+				x: exitPoint.x + padding,
+				y: exitPoint.y - padding
+			});
+			break;
+		case "left":
+			paddedExitPoints.push({
+				x: exitPoint.x + padding,
+				y: exitPoint.y - padding
+			}, {
+				x: exitPoint.x + padding,
+				y: exitPoint.y + padding
+			});
+			break;
+		case "right": paddedExitPoints.push({
+			x: exitPoint.x - padding,
+			y: exitPoint.y - padding
+		}, {
+			x: exitPoint.x - padding,
+			y: exitPoint.y + padding
+		});
+	}
+	return paddedExitPoints;
+}
+__name(getPaddedExitPoints, "getPaddedExitPoints");
+function getPointsFromRect(rect) {
+	const { top, right, bottom, left } = rect;
+	return [
+		{
+			x: left,
+			y: top
+		},
+		{
+			x: right,
+			y: top
+		},
+		{
+			x: right,
+			y: bottom
+		},
+		{
+			x: left,
+			y: bottom
+		}
+	];
+}
+__name(getPointsFromRect, "getPointsFromRect");
+function isPointInPolygon(point, polygon) {
+	const { x, y } = point;
+	let inside = false;
+	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+		const ii = polygon[i];
+		const jj = polygon[j];
+		const xi = ii.x;
+		const yi = ii.y;
+		const xj = jj.x;
+		const yj = jj.y;
+		if (yi > y !== yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+	}
+	return inside;
+}
+__name(isPointInPolygon, "isPointInPolygon");
+function getHull(points) {
+	const newPoints = points.slice();
+	newPoints.sort((a, b) => {
+		if (a.x < b.x) return -1;
+		else if (a.x > b.x) return 1;
+		else if (a.y < b.y) return -1;
+		else if (a.y > b.y) return 1;
+		else return 0;
+	});
+	return getHullPresorted(newPoints);
+}
+__name(getHull, "getHull");
+function getHullPresorted(points) {
+	if (points.length <= 1) return points.slice();
+	const upperHull = [];
+	for (let i = 0; i < points.length; i++) {
+		const p = points[i];
+		while (upperHull.length >= 2) {
+			const q = upperHull[upperHull.length - 1];
+			const r = upperHull[upperHull.length - 2];
+			if ((q.x - r.x) * (p.y - r.y) >= (q.y - r.y) * (p.x - r.x)) upperHull.pop();
+			else break;
+		}
+		upperHull.push(p);
+	}
+	upperHull.pop();
+	const lowerHull = [];
+	for (let i = points.length - 1; i >= 0; i--) {
+		const p = points[i];
+		while (lowerHull.length >= 2) {
+			const q = lowerHull[lowerHull.length - 1];
+			const r = lowerHull[lowerHull.length - 2];
+			if ((q.x - r.x) * (p.y - r.y) >= (q.y - r.y) * (p.x - r.x)) lowerHull.pop();
+			else break;
+		}
+		lowerHull.push(p);
+	}
+	lowerHull.pop();
+	if (upperHull.length === 1 && lowerHull.length === 1 && upperHull[0].x === lowerHull[0].x && upperHull[0].y === lowerHull[0].y) return upperHull;
+	else return upperHull.concat(lowerHull);
+}
+__name(getHullPresorted, "getHullPresorted");
+// ../pi-web/web/src/components/ui/button.tsx
+const buttonVariants = cva("group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-xs/relaxed font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4", {
+	variants: {
+		variant: {
+			default: "bg-primary text-primary-foreground hover:bg-primary/80",
+			outline: "border-border hover:bg-input/50 hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:bg-input/30",
+			secondary: "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+			ghost: "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
+			destructive: "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
+			link: "text-primary underline-offset-4 hover:underline"
+		},
+		size: {
+			default: "h-7 gap-1 px-2 text-xs/relaxed has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+			xs: "h-5 gap-1 rounded-sm px-2 text-[0.625rem] has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-2.5",
+			sm: "h-6 gap-1 px-2 text-xs/relaxed has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+			lg: "h-8 gap-1 px-2.5 text-xs/relaxed has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
+			icon: "size-7 [&_svg:not([class*='size-'])]:size-3.5",
+			"icon-xs": "size-5 rounded-sm [&_svg:not([class*='size-'])]:size-2.5",
+			"icon-sm": "size-6 [&_svg:not([class*='size-'])]:size-3",
+			"icon-lg": "size-8 [&_svg:not([class*='size-'])]:size-4"
+		}
+	},
+	defaultVariants: {
+		variant: "default",
+		size: "default"
+	}
+});
+function Button({ className, variant = "default", size = "default", asChild = false, ...props }) {
+	return /* @__PURE__ */ jsx(asChild ? Slot$1 : "button", {
+		"data-slot": "button",
+		"data-variant": variant,
+		"data-size": size,
+		className: cn(buttonVariants({
+			variant,
+			size,
+			className
+		})),
+		...props
+	});
+}
+// ../pi-web/web/src/components/kit/Btn.tsx
+/**
+* Text button wrapper over shadcn `Button`: same variants (`default` = accent
+* primary, `outline`, `secondary`, `ghost`, `destructive`, `link`), the same
+* radius/typography/focus ring and the same `data-kit="btn"` hit box (30px
+* desktop / ≥40px touch, see `src/styles.css`).
+*
+* Text buttons are kept only where the label is the content (dialog confirm /
+* cancel, destructive/verbose actions such as "Close session" alternatives or
+* "Click to load full output"). Everything icon-only uses `IconButton`.
+*/
+function Btn({ variant = "secondary", size = "sm", asChild = false, className, type = "button", ...rest }) {
+	return /* @__PURE__ */ jsx(Button, {
+		type,
+		variant,
+		size,
+		asChild,
+		"data-kit": "btn",
+		className,
+		...rest
+	});
+}
+// ../pi-web/web/src/components/ui/tooltip.tsx
+function TooltipProvider({ delayDuration = 0, ...props }) {
+	return /* @__PURE__ */ jsx(TooltipProvider$1, {
+		"data-slot": "tooltip-provider",
+		delayDuration,
+		...props
+	});
+}
+function Tooltip({ ...props }) {
+	return /* @__PURE__ */ jsx(Tooltip$1, {
+		"data-slot": "tooltip",
+		...props
+	});
+}
+function TooltipTrigger({ ...props }) {
+	return /* @__PURE__ */ jsx(TooltipTrigger$1, {
+		"data-slot": "tooltip-trigger",
+		...props
+	});
+}
+function TooltipContent({ className, sideOffset = 0, children, ...props }) {
+	return /* @__PURE__ */ jsx(TooltipPortal, { children: /* @__PURE__ */ jsxs(TooltipContent$1, {
+		"data-slot": "tooltip-content",
+		sideOffset,
+		className: cn("z-50 inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs text-background has-data-[slot=kbd]:pr-1.5 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", className),
+		...props,
+		children: [children, /* @__PURE__ */ jsx(TooltipArrow, { className: "z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground" })]
+	}) });
+}
+// ../pi-web/web/src/components/kit/dialogEscape.ts
+const DialogEscapeContext = createContext(null);
+DialogEscapeContext.Provider;
+/** The enclosing `AppDialog`'s Escape forwarder, or `null` outside a dialog. */
+function useDialogEscape() {
+	return useContext(DialogEscapeContext);
+}
+// ../pi-web/web/src/components/kit/model.ts
+/**
+* Accessible attributes for an icon-only button. `label` is required (the
+* tooltip is a mouse affordance, never the accessible name) and `aria-pressed`
+* is emitted only when the caller actually has a toggle state.
+*/
+function iconButtonAria(label, pressed) {
+	const trimmed = label.trim();
+	if (trimmed.length === 0) throw new Error("IconButton: `label` must be a non-empty accessible name");
+	return pressed === void 0 ? { "aria-label": trimmed } : {
+		"aria-label": trimmed,
+		"aria-pressed": pressed
+	};
+}
+/**
+* Whether an `IconButton` renders a tooltip at all:
+*  - touch-primary devices (`pointer: coarse`) get the `aria-label` only;
+*  - a disabled trigger never opens one (Radix skips disabled triggers, so the
+*    tooltip root is not mounted at all);
+*  - `tooltip={false}` opts out explicitly.
+*/
+function tooltipEnabled(options) {
+	const { coarsePointer, disabled = false, tooltip = true } = options;
+	return tooltip && !coarsePointer && !disabled;
+}
+// ../pi-web/web/src/components/kit/useCoarsePointer.ts
+const COARSE_POINTER_QUERY = "(pointer: coarse)";
+function matchesCoarsePointer() {
+	return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(COARSE_POINTER_QUERY).matches;
+}
+/**
+* True on touch-primary devices. Tooltips are suppressed there (a long-press
+* hover tooltip is noise on a phone); every icon-only button still carries its
+* `aria-label`, which is the real accessible name anyway.
+*/
+function useCoarsePointer() {
+	const [coarse, setCoarse] = useState(matchesCoarsePointer);
+	useEffect(() => {
+		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+		const query = window.matchMedia(COARSE_POINTER_QUERY);
+		const update = () => setCoarse(query.matches);
+		update();
+		query.addEventListener("change", update);
+		return () => query.removeEventListener("change", update);
+	}, []);
+	return coarse;
+}
+// ../pi-web/web/src/components/kit/IconButton.tsx
+/**
+* Icon-only action button: shadcn `Button` (unified radius / size / variant /
+* focus-visible ring / disabled / aria-pressed) wrapped in a Radix `Tooltip`.
+*
+*  - `label` is required and becomes the `aria-label`; the tooltip repeats it
+*    (or `tooltip` when the visible hint is longer, e.g. "Settings (Ctrl+,)").
+*  - Touch devices (`pointer: coarse`) get no tooltip, only the aria-label.
+*  - Disabled triggers skip the tooltip root entirely.
+*  - Native `title` is intentionally not set (it would double the tooltip).
+*
+* S1 (Phase 2c) — the tooltip is a **hover-only** affordance, controlled by
+* `hoverOpen`:
+*  - It opens on `pointerenter` after `TOOLTIP_DELAY_MS` and closes on
+*    `pointerleave` / `pointerdown` / `click`. Radix's own open-on-focus is
+*    deliberately ignored (no `onOpenChange`), so tabbing to a button — or
+*    focus returning to the gear after a dialog closes — never opens a
+*    tooltip that would swallow the next `Escape` in its `DismissableLayer`.
+*  - Inside an `AppDialog`, `Escape` while the tooltip is showing is forwarded
+*    to the dialog (`useDialogEscape`), so one `Escape` closes the dialog.
+*/
+function IconButton({ label, icon, children, tooltip, pressed, variant = "ghost", size = "icon", asChild = false, side = "top", sideOffset = 6, className, disabled, type = "button", onPointerEnter, onPointerLeave, onPointerDown, onClick, ...rest }) {
+	const coarsePointer = useCoarsePointer();
+	const dialogEscape = useDialogEscape();
+	const [hoverOpen, setHoverOpen] = React.useState(false);
+	const openTimerRef = React.useRef(null);
+	const showTooltip = tooltipEnabled({
+		coarsePointer,
+		disabled,
+		tooltip: tooltip !== false
+	});
+	const cancelPendingOpen = React.useCallback(() => {
+		if (openTimerRef.current !== null) {
+			clearTimeout(openTimerRef.current);
+			openTimerRef.current = null;
+		}
+	}, []);
+	const closeTooltip = React.useCallback(() => {
+		cancelPendingOpen();
+		setHoverOpen(false);
+	}, [cancelPendingOpen]);
+	React.useEffect(() => cancelPendingOpen, [cancelPendingOpen]);
+	React.useEffect(() => {
+		if (!showTooltip) closeTooltip();
+	}, [showTooltip, closeTooltip]);
+	const button = /* @__PURE__ */ jsx(Button, {
+		type,
+		variant,
+		size,
+		asChild,
+		disabled,
+		"data-kit": "icon-btn",
+		className,
+		...iconButtonAria(label, pressed),
+		...rest,
+		onPointerEnter: (event) => {
+			onPointerEnter?.(event);
+			if (!showTooltip || event.pointerType === "touch") return;
+			cancelPendingOpen();
+			openTimerRef.current = setTimeout(() => {
+				openTimerRef.current = null;
+				setHoverOpen(true);
+			}, 300);
+		},
+		onPointerLeave: (event) => {
+			onPointerLeave?.(event);
+			if (showTooltip) closeTooltip();
+		},
+		onPointerDown: (event) => {
+			onPointerDown?.(event);
+			if (showTooltip) closeTooltip();
+		},
+		onClick: (event) => {
+			onClick?.(event);
+			if (showTooltip) closeTooltip();
+		},
+		children: children ?? icon
+	});
+	if (!showTooltip) return button;
+	return /* @__PURE__ */ jsxs(Tooltip, {
+		open: hoverOpen,
+		children: [/* @__PURE__ */ jsx(TooltipTrigger, {
+			asChild: true,
+			children: button
+		}), /* @__PURE__ */ jsx(TooltipContent, {
+			side,
+			sideOffset,
+			className: "data-[state=instant-open]:animate-in data-[state=instant-open]:fade-in-0 data-[state=instant-open]:zoom-in-95",
+			onEscapeKeyDown: (event) => {
+				setHoverOpen(false);
+				if (!dialogEscape) return;
+				event.preventDefault();
+				dialogEscape.closeFromTooltip();
+			},
+			children: tooltip ?? label
+		})]
+	});
+}
+// ../pi-web/web/src/components/ui/dropdown-menu.tsx
+function DropdownMenu({ ...props }) {
+	return /* @__PURE__ */ jsx(DropdownMenu$1, {
+		"data-slot": "dropdown-menu",
+		...props
+	});
+}
+function DropdownMenuTrigger({ ...props }) {
+	return /* @__PURE__ */ jsx(DropdownMenuTrigger$1, {
+		"data-slot": "dropdown-menu-trigger",
+		...props
+	});
+}
+function DropdownMenuContent({ className, align = "start", sideOffset = 4, ...props }) {
+	return /* @__PURE__ */ jsx(DropdownMenuPortal, { children: /* @__PURE__ */ jsx(DropdownMenuContent$1, {
+		"data-slot": "dropdown-menu-content",
+		sideOffset,
+		align,
+		className: cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", className),
+		...props
+	}) });
+}
+function DropdownMenuCheckboxItem({ className, children, checked, inset, ...props }) {
+	return /* @__PURE__ */ jsxs(DropdownMenuCheckboxItem$1, {
+		"data-slot": "dropdown-menu-checkbox-item",
+		"data-inset": inset,
+		className: cn("relative flex min-h-7 cursor-default items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-xs outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7.5 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5", className),
+		checked,
+		...props,
+		children: [/* @__PURE__ */ jsx("span", {
+			className: "pointer-events-none absolute right-2 flex items-center justify-center",
+			"data-slot": "dropdown-menu-checkbox-item-indicator",
+			children: /* @__PURE__ */ jsx(DropdownMenuItemIndicator, { children: /* @__PURE__ */ jsx(Check, {}) })
+		}), children]
+	});
+}
+function DropdownMenuLabel({ className, inset, ...props }) {
+	return /* @__PURE__ */ jsx(DropdownMenuLabel$1, {
+		"data-slot": "dropdown-menu-label",
+		"data-inset": inset,
+		className: cn("px-2 py-1.5 text-xs text-muted-foreground data-inset:pl-7.5", className),
+		...props
+	});
+}
 // pi-web/kanban/ui.ts
 /**
 * pi-panel.kanban — browser-safe pure model for the web facet.
@@ -1266,8 +10562,13 @@ function moveTargets(args) {
 * the panel opens on `All projects` (the aggregated board) and a project is
 * chosen explicitly from the selector — nothing is inferred from a session cwd.
 *
-* Only `react` and this directory's `./ui.ts` are imported (the host provides
-* React through its import map; the build helper externalizes it).
+* Only `react`, this directory's `./ui.ts` and the host-shared shadcn/ui + kit
+* components are imported (the host provides React through its import map; the
+* build helper externalizes it). `./web.css` is the plugin's Tailwind v4 sheet:
+* the bundler compiles it with the host's Tailwind and inlines it as a string
+* (see `pi-web/scripts/build-plugin-web.mjs`), so the board renders its own
+* styles into `<style data-plugin-css="pi-panel.kanban">` and the host
+* stylesheet is never touched.
 */
 const SEARCH_DEBOUNCE_MS = 250;
 /** How long without a pushed frame before the board is re-fetched over RPC. */
@@ -1363,159 +10664,7 @@ function sortLabels(labels) {
 		return a.localeCompare(b);
 	});
 }
-function Glyph({ children, size = 11 }) {
-	return /* @__PURE__ */ jsx("svg", {
-		width: size,
-		height: size,
-		viewBox: "0 0 24 24",
-		fill: "none",
-		stroke: "currentColor",
-		strokeWidth: 1.8,
-		strokeLinecap: "round",
-		strokeLinejoin: "round",
-		"aria-hidden": "true",
-		focusable: "false",
-		children
-	});
-}
-function ColumnsIcon({ size = 12 }) {
-	return /* @__PURE__ */ jsx(Glyph, {
-		size,
-		children: /* @__PURE__ */ jsx("path", { d: "M4 5h5v14H4zM10 5h4v14h-4zM15 5h5v14h-5z" })
-	});
-}
-function CommentIcon() {
-	return /* @__PURE__ */ jsx(Glyph, { children: /* @__PURE__ */ jsx("path", { d: "M20 15a2 2 0 0 1-2 2H8l-4 3V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z" }) });
-}
-function ChildIcon() {
-	return /* @__PURE__ */ jsx(Glyph, { children: /* @__PURE__ */ jsx("path", { d: "M6 4v10a4 4 0 0 0 4 4h8M15 15l3 3-3 3" }) });
-}
-function CalendarIcon() {
-	return /* @__PURE__ */ jsxs(Glyph, { children: [/* @__PURE__ */ jsx("rect", {
-		x: "3.5",
-		y: "5",
-		width: "17",
-		height: "15",
-		rx: "2.5"
-	}), /* @__PURE__ */ jsx("path", { d: "M3.5 9.5h17M8 3.5v3M16 3.5v3" })] });
-}
-function WarnIcon({ size = 12 }) {
-	return /* @__PURE__ */ jsx(Glyph, {
-		size,
-		children: /* @__PURE__ */ jsx("path", { d: "M12 4 2.8 19.5h18.4zM12 9.5v4.5M12 16.6v.4" })
-	});
-}
-function SearchIcon({ size = 12 }) {
-	return /* @__PURE__ */ jsxs(Glyph, {
-		size,
-		children: [/* @__PURE__ */ jsx("circle", {
-			cx: "10.5",
-			cy: "10.5",
-			r: "6.5"
-		}), /* @__PURE__ */ jsx("path", { d: "M15.4 15.4 21 21" })]
-	});
-}
-function CloseIcon() {
-	return /* @__PURE__ */ jsx(Glyph, {
-		size: 13,
-		children: /* @__PURE__ */ jsx("path", { d: "M5.5 5.5l13 13M18.5 5.5l-13 13" })
-	});
-}
-function PlusIcon() {
-	return /* @__PURE__ */ jsx(Glyph, {
-		size: 13,
-		children: /* @__PURE__ */ jsx("path", { d: "M12 5v14M5 12h14" })
-	});
-}
-function ReloadIcon() {
-	return /* @__PURE__ */ jsx(Glyph, { children: /* @__PURE__ */ jsx("path", { d: "M20 12a8 8 0 1 1-2.6-5.9M20 4.5V10h-5.5" }) });
-}
-function PencilIcon({ size = 11 }) {
-	return /* @__PURE__ */ jsx(Glyph, {
-		size,
-		children: /* @__PURE__ */ jsx("path", { d: "M4 20h4l10-10-4-4L4 16zM14 6l4 4" })
-	});
-}
-/** the funnel of the mobile filters button */
-function FilterIcon({ size = 12 }) {
-	return /* @__PURE__ */ jsx(Glyph, {
-		size,
-		children: /* @__PURE__ */ jsx("path", { d: "M3.5 5h17l-6.5 8v6l-4-2v-4z" })
-	});
-}
-/** the card's `⋮` — opens the move sheet on a touch screen */
-function MoreIcon({ size = 15 }) {
-	return /* @__PURE__ */ jsxs(Glyph, {
-		size,
-		children: [
-			/* @__PURE__ */ jsx("circle", {
-				cx: "12",
-				cy: "5.5",
-				r: "1.2"
-			}),
-			/* @__PURE__ */ jsx("circle", {
-				cx: "12",
-				cy: "12",
-				r: "1.2"
-			}),
-			/* @__PURE__ */ jsx("circle", {
-				cx: "12",
-				cy: "18.5",
-				r: "1.2"
-			})
-		]
-	});
-}
-/** The List Options launcher: three sliders (GitLab's board config wrench). */
-function OptionsIcon({ size = 13 }) {
-	return /* @__PURE__ */ jsxs(Glyph, {
-		size,
-		children: [
-			/* @__PURE__ */ jsx("path", { d: "M4 7h10M18 7h2M4 12h4M12 12h8M4 17h8M16 17h4" }),
-			/* @__PURE__ */ jsx("circle", {
-				cx: "16",
-				cy: "7",
-				r: "1.7"
-			}),
-			/* @__PURE__ */ jsx("circle", {
-				cx: "10",
-				cy: "12",
-				r: "1.7"
-			}),
-			/* @__PURE__ */ jsx("circle", {
-				cx: "14",
-				cy: "17",
-				r: "1.7"
-			})
-		]
-	});
-}
-const CSS = `
-/* launcher button in the host sidebar (sidebar.actions) */
-.pi-kanban-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-dim);
-  font-size: 11px;
-  line-height: 1.7;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-action:hover { color: var(--text); background: var(--bg-hover); }
-.pi-kanban-action.open {
-  color: var(--accent);
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
-.pi-kanban-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-action svg { display: block; }
-
+const CSS$1 = `
 /* ------------------------------------------------------------------ */
 /* Board shell + plugin-local tokens                                   */
 /* ------------------------------------------------------------------ */
@@ -1676,78 +10825,6 @@ const CSS = `
 .pi-kanban-filter-chip:hover { border-color: var(--accent); }
 .pi-kanban-filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pi-kanban-filter-chip .x { color: var(--text-dim); font-size: 10px; }
-/* the List Options menu (GitLab's board config): an options button + a role="menu"
-   panel of menuitemcheckbox rows (Show Open list / Show Closed list) */
-.pi-kanban-listmenu { position: relative; display: inline-flex; }
-.pi-kanban-listmenu-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-listmenu-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text); }
-.pi-kanban-listmenu-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-listmenu-btn[aria-expanded="true"] {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.pi-kanban-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 36;
-  min-width: 196px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-popover);
-  box-shadow: var(--shadow-pop);
-}
-.pi-kanban-menu-title {
-  padding: 4px 8px 2px;
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
-}
-.pi-kanban-menuitem {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  min-height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-menuitem:hover:not([aria-disabled="true"]) { background: var(--bg-hover); color: var(--text); }
-.pi-kanban-menuitem:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.pi-kanban-menuitem[aria-checked="true"] { color: var(--text); }
-.pi-kanban-menuitem[aria-disabled="true"] { opacity: 0.55; cursor: default; }
-.pi-kanban-menu-check { flex: 0 0 auto; width: 12px; color: var(--accent); font-size: 10px; }
-.pi-kanban-menu-hint { padding: 2px 8px 4px; font-size: 10.5px; line-height: 1.5; color: var(--text-faint); }
 .pi-kanban-resultcount {
   font-size: 11px;
   color: var(--text-faint);
@@ -3154,7 +12231,7 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-bar [data-kb-wide-only] { display: none; }
   .pi-kanban-project { order: 1; flex: 3 1 0; min-width: 0; }
   .pi-kanban-search { order: 2; flex: 4 1 0; min-width: 0; width: auto; }
-  .pi-kanban-bar > .pi-kanban-btn.primary { order: 3; flex: 0 0 auto; }
+  .pi-kanban-bar > .pi-kanban-new-item { order: 3; flex: 0 0 auto; }
   .pi-kanban-filterbtn { order: 4; display: inline-flex; flex: 0 0 auto; gap: 4px; }
   .pi-kanban-bar > .pi-kanban-live { order: 5; flex: 0 0 auto; }
   /* the desktop spacer only exists to push the right-hand buttons apart */
@@ -3195,6 +12272,7 @@ button.pi-kanban-label:hover { color: var(--text); }
      stretching across the column */
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-filter-chip,
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-btn,
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > [data-kit="btn"],
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-resultcount { align-self: flex-start; }
 
   /* 2. column tab strip: jump to a column, follow a swipe */
@@ -3322,6 +12400,8 @@ button.pi-kanban-label:hover { color: var(--text); }
 
   /* 7. everything tappable loses the 300ms delay and the tap highlight */
   .pi-kanban-btn,
+  .pi-kanban [data-kit="btn"],
+  .pi-kanban [data-kit="icon-btn"],
   .pi-kanban-input,
   .pi-kanban-select,
   .pi-kanban-project,
@@ -3351,7 +12431,8 @@ button.pi-kanban-label:hover { color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   .pi-kanban-skel { animation: none; }
   .pi-kanban-card.dragging { transform: none; }
-  .pi-kanban-action,
+  .pi-kanban [data-kit="btn"],
+  .pi-kanban [data-kit="icon-btn"],
   .pi-kanban-btn,
   .pi-kanban-card,
   .pi-kanban-col,
@@ -3365,9 +12446,8 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-rail-edit,
   .pi-kanban-editable,
   .pi-kanban-editable-hint,
-  .pi-kanban-listmenu-btn,
-  .pi-kanban-menuitem,
-  .pi-kanban-state-chip { transition: none; }
+  .pi-kanban-state-chip,
+  .pi-kanban [data-kit="icon-btn"] { transition: none; }
   .pi-kanban-sheet { animation: none; }
   .pi-kanban-cols-tab,
   .pi-kanban-sheet-row,
@@ -3375,16 +12455,38 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-filterbtn { transition: none; }
 }
 `;
+/**
+* Tooltips for the plugin's own icon buttons.
+*
+* `IconButton` wraps the shadcn `Button` in a Radix `Tooltip`. The bundle ships
+* its own copy of `radix-ui` (only `react*` stay external per the plugin build
+* contract), so the shell's `TooltipProvider` is a *different* React context:
+* a tooltip without a provider of its own throws. Each contribution therefore
+* mounts the same provider with the shell's delay around its tree.
+*/
+function KanbanTooltipRoot({ children }) {
+	return /* @__PURE__ */ jsx(TooltipProvider, {
+		delayDuration: 300,
+		children
+	});
+}
 function KanbanActionButton({ host }) {
 	const open = host.view?.id === KANBAN_PANEL_ID;
-	return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("style", { children: CSS }), /* @__PURE__ */ jsxs("button", {
-		type: "button",
-		className: `pi-kanban-action${open ? " open" : ""}`,
-		title: "Kanban board",
-		"aria-pressed": open,
-		onClick: () => host.view?.toggle(KANBAN_PANEL_ID),
-		children: [/* @__PURE__ */ jsx(ColumnsIcon, {}), /* @__PURE__ */ jsx("span", { children: "Kanban" })]
-	})] });
+	return /* @__PURE__ */ jsxs(KanbanTooltipRoot, { children: [
+		/* @__PURE__ */ jsx("style", {
+			"data-plugin-css": "pi-panel.kanban",
+			children: web_default
+		}),
+		/* @__PURE__ */ jsx("style", { children: CSS$1 }),
+		/* @__PURE__ */ jsxs(Btn, {
+			variant: "outline",
+			className: "pi-kanban-action rounded-full px-2 text-[11px] aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary",
+			title: "Kanban board",
+			"aria-pressed": open,
+			onClick: () => host.view?.toggle(KANBAN_PANEL_ID),
+			children: [/* @__PURE__ */ jsx(Columns3, { size: 12 }), /* @__PURE__ */ jsx("span", { children: "Kanban" })]
+		})
+	] });
 }
 function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, onDragStart, onKeyDown, onClose, onDelete }) {
 	const due = dueState(item.dueDate, now);
@@ -3461,7 +12563,7 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 					due !== "none" && /* @__PURE__ */ jsxs("span", {
 						className: `item ${dueClass}`,
 						title: `Due ${item.dueDate}`,
-						children: [/* @__PURE__ */ jsx(CalendarIcon, {}), item.dueDate]
+						children: [/* @__PURE__ */ jsx(Calendar, { size: 11 }), item.dueDate]
 					}),
 					item.weight !== void 0 && /* @__PURE__ */ jsxs("span", {
 						className: "item",
@@ -3471,12 +12573,12 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 					item.children.length > 0 && /* @__PURE__ */ jsxs("span", {
 						className: "item",
 						title: `${item.children.length} child item(s)`,
-						children: [/* @__PURE__ */ jsx(ChildIcon, {}), item.children.length]
+						children: [/* @__PURE__ */ jsx(CornerDownRight, { size: 11 }), item.children.length]
 					}),
 					item.comments > 0 && /* @__PURE__ */ jsxs("span", {
 						className: "item",
 						title: `${item.comments} comment(s)`,
-						children: [/* @__PURE__ */ jsx(CommentIcon, {}), item.comments]
+						children: [/* @__PURE__ */ jsx(MessageSquare, { size: 11 }), item.comments]
 					})
 				]
 			}),
@@ -3569,7 +12671,7 @@ function NewItemForm({ payload, busy, defaultProject, defaultState, defaultLabel
 				title: "Cancel (Esc)",
 				"aria-label": "Cancel",
 				onClick: onCancel,
-				children: /* @__PURE__ */ jsx(CloseIcon, {})
+				children: /* @__PURE__ */ jsx(X, { size: 13 })
 			})]
 		}), /* @__PURE__ */ jsx("div", {
 			className: "pi-kanban-drawer-body",
@@ -3757,7 +12859,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 				title: "Cancel (Esc)",
 				"aria-label": "Cancel",
 				onClick: onClose,
-				children: /* @__PURE__ */ jsx(CloseIcon, {})
+				children: /* @__PURE__ */ jsx(X, { size: 13 })
 			})]
 		}), /* @__PURE__ */ jsxs("div", {
 			className: "pi-kanban-drawer-body",
@@ -3868,7 +12970,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 					children: [
 						/* @__PURE__ */ jsx("span", {
 							className: "pi-kanban-notice-icon",
-							children: /* @__PURE__ */ jsx(WarnIcon, {})
+							children: /* @__PURE__ */ jsx(TriangleExclamationPoint, { size: 12 })
 						}),
 						/* @__PURE__ */ jsx("span", {
 							className: "pi-kanban-grow",
@@ -3966,7 +13068,7 @@ function ConfirmDialog({ title, text, warning, confirmLabel, busy, error, onCanc
 				role: "alert",
 				children: [/* @__PURE__ */ jsx("span", {
 					className: "pi-kanban-notice-icon",
-					children: /* @__PURE__ */ jsx(WarnIcon, {})
+					children: /* @__PURE__ */ jsx(TriangleExclamationPoint, { size: 12 })
 				}), /* @__PURE__ */ jsx("span", {
 					className: "pi-kanban-grow",
 					children: warning
@@ -4434,7 +13536,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 		children: [/* @__PURE__ */ jsx("span", { children: text }), /* @__PURE__ */ jsx("i", {
 			className: "pi-kanban-editable-hint",
 			"aria-hidden": "true",
-			children: /* @__PURE__ */ jsx(PencilIcon, { size: 10 })
+			children: /* @__PURE__ */ jsx(Pencil, { size: 10 })
 		})]
 	});
 	return /* @__PURE__ */ jsxs("div", {
@@ -4464,7 +13566,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					"aria-label": "Reload from disk",
 					disabled: busy,
 					onClick: () => actions.reload(),
-					children: /* @__PURE__ */ jsx(ReloadIcon, {})
+					children: /* @__PURE__ */ jsx(RefreshCw, { size: 11 })
 				}),
 				/* @__PURE__ */ jsx("button", {
 					type: "button",
@@ -4472,7 +13574,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					title: "Close (Esc)",
 					"aria-label": "Close",
 					onClick: () => actions.close(),
-					children: /* @__PURE__ */ jsx(CloseIcon, {})
+					children: /* @__PURE__ */ jsx(X, { size: 13 })
 				})
 			]
 		}), /* @__PURE__ */ jsxs("div", {
@@ -4646,13 +13748,13 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 								title: "Edit description",
 								"aria-label": "Edit description",
 								onClick: () => beginEdit("description", item.description ?? ""),
-								children: /* @__PURE__ */ jsx(PencilIcon, {})
+								children: /* @__PURE__ */ jsx(Pencil, { size: 11 })
 							})
 						}), item.description.trim().length === 0 ? /* @__PURE__ */ jsxs("button", {
 							type: "button",
 							className: "pi-kanban-desc-empty",
 							onClick: () => beginEdit("description", ""),
-							children: [/* @__PURE__ */ jsx(PencilIcon, {}), "No description — add one"]
+							children: [/* @__PURE__ */ jsx(Pencil, { size: 11 }), "No description — add one"]
 						}) : /* @__PURE__ */ jsx(Markdown, { text: item.description })] })
 					}),
 					/* @__PURE__ */ jsxs("div", {
@@ -5037,7 +14139,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 										"aria-expanded": pop === "assignees",
 										title: "Edit assignees",
 										onClick: () => openPop("assignees"),
-										children: /* @__PURE__ */ jsx(PencilIcon, { size: 10 })
+										children: /* @__PURE__ */ jsx(Pencil, { size: 10 })
 									})]
 								}),
 								/* @__PURE__ */ jsxs("div", {
@@ -5089,7 +14191,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 										"aria-expanded": pop === "labels",
 										title: "Edit labels",
 										onClick: () => openPop("labels"),
-										children: /* @__PURE__ */ jsx(PencilIcon, { size: 10 })
+										children: /* @__PURE__ */ jsx(Pencil, { size: 10 })
 									})]
 								}),
 								/* @__PURE__ */ jsxs("div", {
@@ -5263,7 +14365,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 											children: [/* @__PURE__ */ jsx("span", { children: "—" }), /* @__PURE__ */ jsx("i", {
 												className: "pi-kanban-editable-hint",
 												"aria-hidden": "true",
-												children: /* @__PURE__ */ jsx(PencilIcon, { size: 10 })
+												children: /* @__PURE__ */ jsx(Pencil, { size: 10 })
 											})]
 										})
 									]
@@ -5491,8 +14593,6 @@ function KanbanPanel({ plugin, host }) {
 	/** the filters sheet (the toolbar's row 2 shown as a bottom sheet) */
 	const [filtersOpen, setFiltersOpen] = useState(false);
 	const boardRef = useRef(null);
-	const listMenuRef = useRef(null);
-	const listMenuBtnRef = useRef(null);
 	const sheetRef = useRef(null);
 	const navRef = useRef(null);
 	const filtersRef = useRef(null);
@@ -6181,28 +15281,6 @@ function KanbanPanel({ plugin, host }) {
 		cardDelete,
 		confirmInDrawer
 	]);
-	useEffect(() => {
-		if (!listMenuOpen) return;
-		const onDown = (event) => {
-			const target = event.target;
-			if (!(target instanceof Element)) return;
-			if (listMenuRef.current !== null && listMenuRef.current.contains(target)) return;
-			setListMenuOpen(false);
-		};
-		const onKeyDown = (event) => {
-			if (event.key !== "Escape") return;
-			event.preventDefault();
-			event.stopPropagation();
-			setListMenuOpen(false);
-			listMenuBtnRef.current?.focus();
-		};
-		document.addEventListener("pointerdown", onDown, true);
-		window.addEventListener("keydown", onKeyDown, true);
-		return () => {
-			document.removeEventListener("pointerdown", onDown, true);
-			window.removeEventListener("keydown", onKeyDown, true);
-		};
-	}, [listMenuOpen]);
 	const meId = payload?.actor.id ?? "";
 	const projects = payload?.projects ?? [];
 	const listOptions = listOptionsOf(payload);
@@ -6360,7 +15438,7 @@ function KanbanPanel({ plugin, host }) {
 	};
 	const renderEmpty = (view, kind) => {
 		if (kind === "no-projects") return /* @__PURE__ */ jsxs(EmptyState, {
-			icon: /* @__PURE__ */ jsx(ColumnsIcon, { size: 32 }),
+			icon: /* @__PURE__ */ jsx(Columns3, { size: 32 }),
 			title: "Create your first project",
 			action: /* @__PURE__ */ jsx("button", {
 				type: "button",
@@ -6386,7 +15464,7 @@ function KanbanPanel({ plugin, host }) {
 			})]
 		});
 		if (kind === "unknown-project") return /* @__PURE__ */ jsx(EmptyState, {
-			icon: /* @__PURE__ */ jsx(WarnIcon, { size: 28 }),
+			icon: /* @__PURE__ */ jsx(TriangleExclamationPoint, { size: 28 }),
 			title: `Unknown project \u201c${view.project ?? ""}\u201d`,
 			action: /* @__PURE__ */ jsx("button", {
 				type: "button",
@@ -6403,7 +15481,7 @@ function KanbanPanel({ plugin, host }) {
 		if (kind === "all-closed") {
 			const closed = closedCountOf(view.board);
 			return /* @__PURE__ */ jsx(EmptyState, {
-				icon: /* @__PURE__ */ jsx(ColumnsIcon, { size: 32 }),
+				icon: /* @__PURE__ */ jsx(Columns3, { size: 32 }),
 				title: `All ${closed} item${closed === 1 ? "" : "s"} ${closed === 1 ? "is" : "are"} closed`,
 				action: /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("button", {
 					type: "button",
@@ -6426,7 +15504,7 @@ function KanbanPanel({ plugin, host }) {
 			if (assigneeFilter.length > 0) parts.push(`@${shortActor(assigneeFilter)}`);
 			if (labelFilter.length > 0) parts.push(`#${labelFilter}`);
 			return /* @__PURE__ */ jsx(EmptyState, {
-				icon: /* @__PURE__ */ jsx(SearchIcon, { size: 28 }),
+				icon: /* @__PURE__ */ jsx(Search, { size: 28 }),
 				title: "No items match your filters",
 				action: /* @__PURE__ */ jsx("button", {
 					type: "button",
@@ -6442,7 +15520,7 @@ function KanbanPanel({ plugin, host }) {
 			});
 		}
 		return /* @__PURE__ */ jsxs(EmptyState, {
-			icon: /* @__PURE__ */ jsx(ColumnsIcon, { size: 32 }),
+			icon: /* @__PURE__ */ jsx(Columns3, { size: 32 }),
 			title: "No items yet",
 			action: /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("button", {
 				type: "button",
@@ -6587,7 +15665,7 @@ function KanbanPanel({ plugin, host }) {
 										number: item.number
 									});
 								},
-								children: /* @__PURE__ */ jsx(MoreIcon, {})
+								children: /* @__PURE__ */ jsx(EllipsisVertical, { size: 15 })
 							})]
 						}, item.id));
 					}
@@ -6639,7 +15717,7 @@ function KanbanPanel({ plugin, host }) {
 										title: "Add item to this list",
 										"aria-label": `Add item to ${column.name}`,
 										onClick: () => openNewItem(column),
-										children: /* @__PURE__ */ jsx(PlusIcon, {})
+										children: /* @__PURE__ */ jsx(Plus, { size: 13 })
 									})
 								})
 							]
@@ -6655,12 +15733,16 @@ function KanbanPanel({ plugin, host }) {
 			})
 		] });
 	};
-	return /* @__PURE__ */ jsxs("div", {
+	return /* @__PURE__ */ jsx(KanbanTooltipRoot, { children: /* @__PURE__ */ jsxs("div", {
 		className: "pi-kanban",
 		"data-kanban-layout": mobile ? "mobile" : "wide",
 		"data-kanban-filters": filtersOpen ? "open" : void 0,
 		children: [
-			/* @__PURE__ */ jsx("style", { children: CSS }),
+			/* @__PURE__ */ jsx("style", {
+				"data-plugin-css": "pi-panel.kanban",
+				children: web_default
+			}),
+			/* @__PURE__ */ jsx("style", { children: CSS$1 }),
 			filtersOpen && /* @__PURE__ */ jsx("div", {
 				className: "pi-kanban-sheet-scrim",
 				onClick: closeFilters
@@ -6689,25 +15771,21 @@ function KanbanPanel({ plugin, host }) {
 							})
 						]
 					}),
-					/* @__PURE__ */ jsx("button", {
-						type: "button",
-						className: "pi-kanban-btn",
+					/* @__PURE__ */ jsx(Btn, {
+						variant: "outline",
 						"data-kb-wide-only": true,
 						title: "Create a new project",
 						onClick: () => setDetail({ kind: "project-new" }),
 						children: "New project"
 					}),
-					payload?.project != null && /* @__PURE__ */ jsx("button", {
-						type: "button",
-						className: "pi-kanban-btn icon",
+					payload?.project != null && /* @__PURE__ */ jsx(IconButton, {
+						label: "Project settings",
+						icon: /* @__PURE__ */ jsx(Settings, {}),
 						"data-kb-wide-only": true,
-						title: "Project settings",
-						"aria-label": "Project settings",
 						onClick: () => setDetail({
 							kind: "project",
 							project: payload.project
-						}),
-						children: "⚙"
+						})
 					}),
 					/* @__PURE__ */ jsx("span", { className: "pi-kanban-grow" }),
 					/* @__PURE__ */ jsxs("span", {
@@ -6720,89 +15798,61 @@ function KanbanPanel({ plugin, host }) {
 							"aria-hidden": "true"
 						}), /* @__PURE__ */ jsx("span", { children: liveLabel })]
 					}),
-					/* @__PURE__ */ jsx("button", {
-						type: "button",
-						className: "pi-kanban-btn primary",
+					/* @__PURE__ */ jsxs(Btn, {
+						variant: "default",
+						className: "pi-kanban-new-item",
 						title: "Create a new item",
 						onClick: () => openNewItem(null),
-						children: "+ New"
+						children: [/* @__PURE__ */ jsx(Plus, { size: 13 }), "New"]
 					}),
-					/* @__PURE__ */ jsxs("span", {
-						className: "pi-kanban-listmenu",
-						ref: listMenuRef,
-						"data-kb-wide-only": true,
-						children: [/* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: "pi-kanban-listmenu-btn",
-							ref: listMenuBtnRef,
-							title: "List options",
+					/* @__PURE__ */ jsxs(DropdownMenu, {
+						open: listMenuOpen,
+						onOpenChange: setListMenuOpen,
+						modal: false,
+						children: [/* @__PURE__ */ jsx(DropdownMenuTrigger, {
+							asChild: true,
+							children: /* @__PURE__ */ jsx(IconButton, {
+								label: "List options",
+								className: "pi-kanban-listmenu-btn",
+								icon: /* @__PURE__ */ jsx(SlidersHorizontal, {}),
+								"data-kb-wide-only": true
+							})
+						}), /* @__PURE__ */ jsxs(DropdownMenuContent, {
 							"aria-label": "List options",
-							"aria-haspopup": "menu",
-							"aria-expanded": listMenuOpen,
-							"aria-controls": listMenuOpen ? "pi-kanban-listmenu" : void 0,
-							onClick: () => setListMenuOpen((open) => !open),
-							children: /* @__PURE__ */ jsx(OptionsIcon, {})
-						}), listMenuOpen && /* @__PURE__ */ jsxs("div", {
-							className: "pi-kanban-menu",
-							id: "pi-kanban-listmenu",
-							role: "menu",
-							"aria-label": "List options",
+							align: "end",
+							className: "pi-kanban-listmenu-content w-auto min-w-[196px]",
 							children: [
-								/* @__PURE__ */ jsx("span", {
-									className: "pi-kanban-menu-title",
+								/* @__PURE__ */ jsx(DropdownMenuLabel, {
+									className: "text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
 									children: "List options"
 								}),
-								/* @__PURE__ */ jsxs("button", {
-									type: "button",
-									className: "pi-kanban-menuitem",
-									role: "menuitemcheckbox",
-									"aria-checked": listOptions.showOpenList,
-									"aria-disabled": globalView ? "true" : void 0,
+								/* @__PURE__ */ jsx(DropdownMenuCheckboxItem, {
+									checked: listOptions.showOpenList,
+									disabled: globalView,
 									"data-kanban-listoption": "show-open-list",
-									onClick: () => {
-										if (globalView) return;
-										setListMenuOpen(false);
-										setOpenList(!listOptions.showOpenList);
-									},
-									children: [/* @__PURE__ */ jsx("span", {
-										className: "pi-kanban-menu-check",
-										"aria-hidden": "true",
-										children: listOptions.showOpenList ? "✓" : ""
-									}), "Show Open list"]
+									onCheckedChange: () => setOpenList(!listOptions.showOpenList),
+									children: "Show Open list"
 								}),
-								/* @__PURE__ */ jsxs("button", {
-									type: "button",
-									className: "pi-kanban-menuitem",
-									role: "menuitemcheckbox",
-									"aria-checked": listOptions.showClosedList,
-									"aria-disabled": globalView ? "true" : void 0,
+								/* @__PURE__ */ jsx(DropdownMenuCheckboxItem, {
+									checked: listOptions.showClosedList,
+									disabled: globalView,
 									"data-kanban-listoption": "show-closed-list",
-									onClick: () => {
-										if (globalView) return;
-										setListMenuOpen(false);
-										setClosedList(!listOptions.showClosedList);
-									},
-									children: [/* @__PURE__ */ jsx("span", {
-										className: "pi-kanban-menu-check",
-										"aria-hidden": "true",
-										children: listOptions.showClosedList ? "✓" : ""
-									}), "Show Closed list"]
+									onCheckedChange: () => setClosedList(!listOptions.showClosedList),
+									children: "Show Closed list"
 								}),
-								globalView && /* @__PURE__ */ jsx("span", {
-									className: "pi-kanban-menu-hint",
+								globalView && /* @__PURE__ */ jsx("p", {
+									className: "px-2 pt-1 pb-1.5 text-[10.5px] leading-[1.5] text-faint",
 									children: "List options belong to a project — select a project to change them."
 								})
 							]
 						})]
 					}),
-					/* @__PURE__ */ jsx("button", {
-						type: "button",
-						className: "pi-kanban-btn icon",
+					/* @__PURE__ */ jsx(IconButton, {
+						label: "Refresh",
+						className: "pi-kanban-refresh",
+						icon: /* @__PURE__ */ jsx(RefreshCw, {}),
 						"data-kb-wide-only": true,
-						title: "Refresh",
-						"aria-label": "Refresh",
-						onClick: () => void fetchBoard(genRef.current),
-						children: "⟳"
+						onClick: () => void fetchBoard(genRef.current)
 					}),
 					/* @__PURE__ */ jsx("span", {
 						className: "pi-kanban-bar-break",
@@ -6816,20 +15866,18 @@ function KanbanPanel({ plugin, host }) {
 						value: search,
 						onChange: (event) => setSearch(event.target.value)
 					}),
-					/* @__PURE__ */ jsxs("button", {
-						type: "button",
-						className: "pi-kanban-btn icon pi-kanban-filterbtn",
+					/* @__PURE__ */ jsx(IconButton, {
+						label: "Filters and board tools",
+						className: "pi-kanban-filterbtn",
 						ref: filterBtnRef,
 						"aria-haspopup": "dialog",
 						"aria-expanded": filtersOpen,
 						"aria-controls": "pi-kanban-filters",
-						title: "Filters and board tools",
-						"aria-label": "Filters and board tools",
-						onClick: () => setFiltersOpen((open) => !open),
-						children: [/* @__PURE__ */ jsx(FilterIcon, {}), activeFilters > 0 && /* @__PURE__ */ jsx("span", {
+						icon: /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(Funnel, {}), activeFilters > 0 && /* @__PURE__ */ jsx("span", {
 							className: "pi-kanban-filterbtn-badge",
 							children: activeFilters
-						})]
+						})] }),
+						onClick: () => setFiltersOpen((open) => !open)
 					}),
 					/* @__PURE__ */ jsxs("div", {
 						className: "pi-kanban-filters",
@@ -6856,13 +15904,11 @@ function KanbanPanel({ plugin, host }) {
 										className: "pi-kanban-sheet-sub",
 										children: liveLabel
 									}),
-									/* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: "pi-kanban-btn icon",
-										title: "Close (Esc)",
-										"aria-label": "Close",
-										onClick: closeFilters,
-										children: "✕"
+									/* @__PURE__ */ jsx(IconButton, {
+										label: "Close",
+										tooltip: "Close (Esc)",
+										icon: /* @__PURE__ */ jsx(X, {}),
+										onClick: closeFilters
 									})
 								]
 							})] }),
@@ -6925,7 +15971,7 @@ function KanbanPanel({ plugin, host }) {
 									shortActor(assigneeFilter),
 									/* @__PURE__ */ jsx("span", {
 										className: "x",
-										children: "✕"
+										children: /* @__PURE__ */ jsx(X, { size: 10 })
 									})
 								]
 							}),
@@ -6939,13 +15985,12 @@ function KanbanPanel({ plugin, host }) {
 									labelFilter,
 									/* @__PURE__ */ jsx("span", {
 										className: "x",
-										children: "✕"
+										children: /* @__PURE__ */ jsx(X, { size: 10 })
 									})
 								]
 							}),
-							activeFilters > 0 && /* @__PURE__ */ jsx("button", {
-								type: "button",
-								className: "pi-kanban-btn",
+							activeFilters > 0 && /* @__PURE__ */ jsx(Btn, {
+								variant: "ghost",
 								title: "Clear every filter",
 								onClick: clearFilters,
 								children: "Clear"
@@ -7038,16 +16083,14 @@ function KanbanPanel({ plugin, host }) {
 								/* @__PURE__ */ jsxs("div", {
 									className: "pi-kanban-sheet-foot",
 									children: [
-										activeFilters > 0 && /* @__PURE__ */ jsx("button", {
-											type: "button",
-											className: "pi-kanban-btn",
+										activeFilters > 0 && /* @__PURE__ */ jsx(Btn, {
+											variant: "ghost",
 											onClick: clearFilters,
 											children: "Clear filters"
 										}),
 										/* @__PURE__ */ jsx("span", { className: "pi-kanban-grow" }),
-										/* @__PURE__ */ jsx("button", {
-											type: "button",
-											className: "pi-kanban-btn primary",
+										/* @__PURE__ */ jsx(Btn, {
+											variant: "default",
 											onClick: closeFilters,
 											children: "Done"
 										})
@@ -7064,19 +16107,17 @@ function KanbanPanel({ plugin, host }) {
 				children: [
 					/* @__PURE__ */ jsx("span", {
 						className: "pi-kanban-notice-icon",
-						children: /* @__PURE__ */ jsx(WarnIcon, {})
+						children: /* @__PURE__ */ jsx(TriangleExclamationPoint, { size: 12 })
 					}),
 					/* @__PURE__ */ jsx("span", {
 						className: "pi-kanban-grow",
 						children: notice
 					}),
-					/* @__PURE__ */ jsx("button", {
-						type: "button",
-						className: "pi-kanban-btn icon",
-						title: "Dismiss",
-						"aria-label": "Dismiss",
-						onClick: () => setNotice(null),
-						children: "✕"
+					/* @__PURE__ */ jsx(IconButton, {
+						label: "Dismiss",
+						className: "pi-kanban-notice-dismiss",
+						icon: /* @__PURE__ */ jsx(X, {}),
+						onClick: () => setNotice(null)
 					})
 				]
 			}),
@@ -7086,15 +16127,15 @@ function KanbanPanel({ plugin, host }) {
 				children: [
 					/* @__PURE__ */ jsx("span", {
 						className: "pi-kanban-notice-icon",
-						children: /* @__PURE__ */ jsx(WarnIcon, {})
+						children: /* @__PURE__ */ jsx(TriangleExclamationPoint, { size: 12 })
 					}),
 					/* @__PURE__ */ jsx("span", {
 						className: "pi-kanban-grow",
 						children: error
 					}),
-					/* @__PURE__ */ jsx("button", {
-						type: "button",
-						className: "pi-kanban-btn",
+					/* @__PURE__ */ jsx(Btn, {
+						variant: "outline",
+						className: "pi-kanban-notice-retry",
 						onClick: () => void fetchBoard(genRef.current),
 						children: "Retry"
 					})
@@ -7105,14 +16146,14 @@ function KanbanPanel({ plugin, host }) {
 				role: "status",
 				children: [/* @__PURE__ */ jsx("span", {
 					className: "pi-kanban-notice-icon",
-					children: /* @__PURE__ */ jsx(WarnIcon, {})
+					children: /* @__PURE__ */ jsx(TriangleExclamationPoint, { size: 12 })
 				}), /* @__PURE__ */ jsxs("span", {
 					className: "pi-kanban-grow",
 					children: [payload.board.broken.length, " item file(s) could not be parsed and were skipped"]
 				})]
 			}),
 			payload === null ? error !== null ? /* @__PURE__ */ jsx(EmptyState, {
-				icon: /* @__PURE__ */ jsx(WarnIcon, { size: 28 }),
+				icon: /* @__PURE__ */ jsx(TriangleExclamationPoint, { size: 28 }),
 				title: "Board unavailable.",
 				children: /* @__PURE__ */ jsx("p", { children: "Use Retry above to read it again." })
 			}) : /* @__PURE__ */ jsx(BoardSkeleton, {}) : renderBoard(payload),
@@ -7236,7 +16277,7 @@ function KanbanPanel({ plugin, host }) {
 						title: "Close (Esc)",
 						"aria-label": "Close",
 						onClick: () => setDetail(null),
-						children: /* @__PURE__ */ jsx(CloseIcon, {})
+						children: /* @__PURE__ */ jsx(X, { size: 13 })
 					})]
 				}), /* @__PURE__ */ jsxs("div", {
 					className: "pi-kanban-drawer-body pi-kanban-detail-body",
@@ -7492,7 +16533,7 @@ function KanbanPanel({ plugin, host }) {
 				]
 			})
 		]
-	});
+	}) });
 }
 async function activate(ctx) {
 	const disposeAction = ctx.slots.register("sidebar.actions", {
