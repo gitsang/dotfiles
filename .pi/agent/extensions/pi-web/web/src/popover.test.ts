@@ -1,12 +1,15 @@
 /**
  * Popover placement contract. `fitPopoverLeft` is the pure math the hand-written
- * dropdown used to keep an opened `.menu-pop` inside the viewport; Phase 2a
- * moved `components/Menu.tsx` onto a portaled Radix `Popover`, so the panel is
+ * dropdown used to keep an opened `.menu-pop` inside the viewport; the selector
+ * menus were moved onto portaled Radix surfaces (`components/Menu.tsx` — the
+ * filtered picker — is a `Popover` hosting cmdk `Command`, the unfiltered
+ * `ThinkingMenu` is the kit `KitMenu` / `DropdownMenu`), so the panels are
  * placed by Popper (flip + collision padding) and `fitPopoverLeft` is no longer
  * wired into any component. The pure function and its tests stay (it is still
- * the documented placement rule for a hand-measured popover), while the CSS
- * contract now pins the absence of the old anchor rules and the Escape shield's
- * `[role="menu"]` probe.
+ * the documented placement rule for a hand-measured popover, and
+ * `POPOVER_VIEWPORT_MARGIN` is the 10px gap both panels pass as
+ * `collisionPadding`), while the CSS contract now pins the absence of the old
+ * anchor rules and the Escape shield's `[role="menu"]` probe.
  */
 
 import test from "node:test";
@@ -19,6 +22,7 @@ const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8").repla
 const menuSource = readFileSync(new URL("./components/Menu.tsx", import.meta.url), "utf8");
 /** The component code without comments (the docstring names the retired helper). */
 const menuCode = menuSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+const kitMenuCode = readFileSync(new URL("./components/kit/Menu.tsx", import.meta.url), "utf8");
 const appSource = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
 /** Shell source without comments (the docstrings name the retired probe). */
 const appCode = appSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
@@ -27,11 +31,19 @@ test("menu popover contract: a portaled Radix Popover replaces the hand-measured
   // `Menu.tsx` renders a Radix Popover (portal → Popper collision handling).
   assert.match(menuCode, /from "@\/components\/ui\/popover"/, "Menu wraps the shadcn Popover");
   assert.match(menuCode, /<PopoverContent/, "the panel is portaled PopoverContent");
-  assert.match(menuCode, /role="menu"/, "the panel keeps role=menu (shell Escape shield)");
+  assert.match(menuCode, /role="group"/, "the filtered panel is a labelled group (cmdk owns combobox/listbox)");
+  assert.doesNotMatch(menuCode, /from "@\/components\/ui\/popover"[\s\S]*role="menu"/, "a combobox never sits inside role=menu");
   assert.match(menuCode, /aria-haspopup="menu"/, "trigger advertises the menu");
   assert.match(menuCode, /aria-expanded=\{open\}/, "trigger exposes its state");
   assert.match(menuCode, /collisionPadding=\{10\}/, "10px viewport gap (POPOVER_VIEWPORT_MARGIN)");
   assert.equal(POPOVER_VIEWPORT_MARGIN, 10);
+  // The filtered panel's body is cmdk (shadcn's Combobox recipe), not hand-drawn
+  // `role="menuitem"` buttons; the unfiltered menu is the kit DropdownMenu, and
+  // it keeps the same 10px viewport gap.
+  assert.match(menuCode, /from "@\/components\/ui\/command"/, "the filtered panel body is cmdk");
+  assert.doesNotMatch(menuCode, /role="menuitem"|<button/, "no hand-written menu rows");
+  assert.match(kitMenuCode, /from "@\/components\/ui\/dropdown-menu"/, "unfiltered menus are Radix DropdownMenu");
+  assert.match(kitMenuCode, /collisionPadding=\{10\}/, "KitMenu keeps the 10px viewport gap too");
   // The hand-measured placement is gone from the component (and thus from the bundle).
   assert.doesNotMatch(menuCode, /fitPopoverLeft|getBoundingClientRect|addEventListener\("resize"/, "no manual measurement");
   // The stylesheet no longer anchors a `.menu-pop`: no absolute panel, no
@@ -45,13 +57,14 @@ test("menu popover contract: a portaled Radix Popover replaces the hand-measured
   const narrow = /@media\s*\(max-width:\s*820px\)\s*\{([\s\S]*?)\n\}/.exec(css);
   assert.ok(narrow, "narrow @media block missing");
   assert.match(narrow[1], /\.header-controls\s*\{[^}]*justify-content:\s*flex-start\s*;/, "narrow header-controls");
-  // The shell's Escape handlers yield to an open menu: the pre-shadcn
-  // `.menu-pop` probe became `[role="menu"]` in both shell guards.
+  // The shell's Escape handlers yield to an open menu / filter picker: the
+  // pre-shadcn `.menu-pop` probe became the `[role="menu"],
+  // [data-slot="popover-content"], [aria-modal="true"]` shield in both guards.
   assert.doesNotMatch(appCode, /\.menu-pop/, "no .menu-pop probe left in App.tsx");
-  assert.match(appCode, /document\.querySelector\('\[role="menu"\], \[aria-modal="true"\]'\)/, "escapeIsFree yields to role=menu");
+  assert.match(appCode, /document\.querySelector\('\[role="menu"\], \[data-slot="popover-content"\], \[aria-modal="true"\]'\)/, "escapeIsFree yields to role=menu");
   assert.match(
     appCode,
-    /document\.querySelector\('\[aria-modal="true"\], \[role="menu"\]'\)/,
+    /document\.querySelector\('\[role="menu"\], \[data-slot="popover-content"\], \[aria-modal="true"\]'\)/,
     "Ctrl+, yields to role=menu",
   );
 });

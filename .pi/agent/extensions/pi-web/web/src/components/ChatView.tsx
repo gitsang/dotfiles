@@ -8,9 +8,16 @@ import { TurnNav } from "./TurnNav.tsx";
 import { TurnProcess } from "./TurnProcess.tsx";
 import { ArrowDown as ArrowDownIcon, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { Btn } from "./kit/Btn.tsx";
 import { useFoldVersion } from "./useFold.ts";
+
+/** Empty / loading screen card: one centered shadcn `Card`, `min(440px,100%)` wide. */
+const SCREEN_CARD_CLASS =
+  "w-[min(440px,100%)] items-center gap-2.5 rounded-[14px] border border-border px-6 py-7 text-center ring-0";
+/** Same card while something is still loading (dashed edge). */
+const SCREEN_CARD_LOADING_CLASS = `${SCREEN_CARD_CLASS} border-dashed`;
 
 export interface ChatViewProps {
   conv: ConversationState | null;
@@ -284,8 +291,8 @@ export function ChatView({
     onLoadOlder();
   }, [selected, conv, hasMoreOlder, loadingOlder, olderError, onLoadOlder, visibleCount, firstId]);
 
-  // Empty / loading screens share one centered card: `min(440px, 100%)` wide,
-  // token surface, dashed edge while something is still loading.
+  // Empty / loading screens share one centered shadcn `Card`: `min(440px, 100%)`
+  // wide, token surface, dashed edge while something is still loading.
   const emptyScreen = (card: ReactNode) => (
     <div className="flex min-h-0 min-w-0 flex-1 flex-row">
       <div className="flex flex-1 items-center justify-center overflow-y-auto p-6">{card}</div>
@@ -294,7 +301,7 @@ export function ChatView({
 
   if (!selected) {
     return emptyScreen(
-      <div className="flex w-[min(440px,100%)] flex-col items-center gap-2.5 rounded-[14px] border border-border bg-card px-6 py-7 text-center">
+      <Card className={SCREEN_CARD_CLASS}>
         <div className="inline-flex items-center gap-2 font-semibold tracking-[0.01em]">
           <span className="inline-flex size-[30px] items-center justify-center rounded-[9px] bg-primary text-[19px] leading-none font-bold text-primary-foreground">
             π
@@ -319,24 +326,24 @@ export function ChatView({
           pi-web follows pi CLI/TUI processes that load the pi-web extension and connect to this daemon. Sessions
           show up here while they are live; saved sessions can be imported from disk.
         </p>
-      </div>,
+      </Card>,
     );
   }
 
   if (!conv) {
     if (starting) {
       return emptyScreen(
-        <div className="flex w-[min(440px,100%)] flex-col items-center gap-2.5 rounded-[14px] border border-dashed border-border bg-card px-6 py-7 text-center">
+        <Card className={SCREEN_CARD_LOADING_CLASS}>
           <span className="spinner spinner-lg" />
           <h2 className="mt-1 text-base font-semibold">Starting pi CLI…</h2>
           <p className="text-[13px] text-muted-foreground">
             Waiting for the new pi process to connect to the pi-web daemon.
           </p>
-        </div>,
+        </Card>,
       );
     }
     return emptyScreen(
-      <div className="flex w-[min(440px,100%)] flex-col items-center gap-2.5 rounded-[14px] border border-dashed border-border bg-card px-6 py-7 text-center">
+      <Card className={SCREEN_CARD_LOADING_CLASS}>
         <span className="spinner spinner-lg" />
         <h2 className="mt-1 text-base font-semibold">
           {conn === "reconnecting" ? "Reconnecting to session…" : "Loading session…"}
@@ -346,7 +353,7 @@ export function ChatView({
             ? "The live stream dropped. The browser retries automatically and reloads a fresh snapshot."
             : "Fetching the session snapshot from the daemon."}
         </p>
-      </div>,
+      </Card>,
     );
   }
 

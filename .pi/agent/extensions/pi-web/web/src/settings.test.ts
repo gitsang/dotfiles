@@ -20,6 +20,7 @@ import {
   SHORTCUT_ACTION_HINTS,
   SHORTCUT_ACTION_LABELS,
   SHORTCUT_PRESETS,
+  SHORTCUT_TUI_SELECT_VALUE,
   hasShortcutOverride,
   isSettingsGroupId,
   isSettingsShortcut,
@@ -87,10 +88,12 @@ test("isSettingsShortcut: only Ctrl+, / Cmd+, opens the settings page", () => {
 test("shortcut select model: follow TUI / unbound / preset / custom round-trip", () => {
   const tui = { submit: ["ctrl+enter", "ctrl+s"], newline: ["enter", "shift+enter", "ctrl+j"], interrupt: ["escape"] };
 
-  // No overrides: every action follows the TUI baseline (`""`).
+  // No overrides: every action is on the "follow the TUI" sentinel (Radix
+  // `Select.Item` rejects an empty value, so `""` cannot be the item value).
   const base = resolveKeymap(tui, null);
   for (const action of SHORTCUT_ACTIONS) {
-    assert.equal(shortcutSelectValue(base, action), "", action);
+    assert.equal(shortcutSelectValue(base, action), SHORTCUT_TUI_SELECT_VALUE, action);
+    assert.ok(SHORTCUT_TUI_SELECT_VALUE.length > 0, "the sentinel is a real item value for Radix Select");
     assert.equal(shortcutSourceLabel(base, action), "TUI", action);
   }
   assert.equal(hasShortcutOverride(base), false);
@@ -107,13 +110,13 @@ test("shortcut select model: follow TUI / unbound / preset / custom round-trip",
   assert.equal(shortcutSourceLabel(resolved, "submit"), "override");
   assert.equal(shortcutSelectValue(resolved, "interrupt"), "[]");
   assert.equal(shortcutSourceLabel(resolved, "interrupt"), "override");
-  assert.equal(shortcutSelectValue(resolved, "newline"), "");
+  assert.equal(shortcutSelectValue(resolved, "newline"), SHORTCUT_TUI_SELECT_VALUE);
   assert.equal(shortcutSourceLabel(resolved, "newline"), "TUI");
   assert.equal(formatChords(resolved.interrupt), "unbound");
-  // `""` (follow TUI) never counts as an override.
+  // The sentinel (follow TUI) never counts as an override.
   const cleared = resolveKeymap(tui, { submit: null, newline: null, interrupt: null });
   assert.equal(hasShortcutOverride(cleared), false);
-  assert.equal(shortcutSelectValue(cleared, "submit"), "");
+  assert.equal(shortcutSelectValue(cleared, "submit"), SHORTCUT_TUI_SELECT_VALUE);
 
   // TUI defaults apply when keybindings.json has no entry for an action.
   const defaults = resolveKeymap(null, null);
@@ -122,7 +125,8 @@ test("shortcut select model: follow TUI / unbound / preset / custom round-trip",
 });
 
 test("parseShortcutSelectValue: follow TUI (null), unbound ([]), chords, bad input", () => {
-  assert.equal(parseShortcutSelectValue(""), null);
+  assert.equal(parseShortcutSelectValue(SHORTCUT_TUI_SELECT_VALUE), null, "the Select sentinel means follow TUI");
+  assert.equal(parseShortcutSelectValue(""), null, "the legacy empty option value still means follow TUI");
   assert.deepEqual(parseShortcutSelectValue("[]"), []);
   assert.deepEqual(parseShortcutSelectValue('["Ctrl+Enter"]'), ["Ctrl+Enter"]);
   assert.deepEqual(parseShortcutSelectValue('["Enter","Ctrl+J"]'), ["Enter", "Ctrl+J"]);
@@ -245,9 +249,11 @@ test("settings entry: a single gear button in the sidebar footer", () => {
   // The shell shortcut opens the settings page, never while a modal or a
   // dropdown owns the key, and only once the shell is ready (not at login).
   assert.match(app, /if \(!isSettingsShortcut\(event\) \|\| event\.defaultPrevented\) return;/);
-  // Phase 2a: the menus are Radix popovers portaled to `<body>` with
-  // `role="menu"` — that (not the old `.menu-pop` class) is what shields them.
-  assert.match(app, /document\.querySelector\('\[aria-modal="true"\], \[role="menu"\]'\)\) return;/);
+  // Phase 2a: the menus are portaled to `<body>` — `[role="menu"]` (the kit
+  // `KitMenu` / Radix `DropdownMenu`) plus the filtered picker's
+  // `[data-slot="popover-content"]` panel (Popover + cmdk) are what shield
+  // them now, not the old `.menu-pop` class.
+  assert.match(app, /document\.querySelector\('\[role="menu"\], \[data-slot="popover-content"\], \[aria-modal="true"\]'\)\) return;/);
   assert.doesNotMatch(
     app.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""),
     /\.menu-pop/,
@@ -354,11 +360,22 @@ test("settings groups: appearance RadioGroup, shortcut overrides, other prefs", 
 
   const shortcuts = read("./components/SettingsShortcuts.tsx");
   assert.match(shortcuts, /SHORTCUT_ACTIONS\.map/);
+  // shadcn `Select` (Radix): the sentinel item keeps “Follow TUI”, “[]” is
+  // Unbound, presets are JSON chords and an unknown override adds a custom row.
+  assert.match(shortcuts, /import \{[^}]*\bSelectTrigger\b[^}]*\} from "@\/components\/ui\/select"/, "each row is the shadcn Select");
+  assert.match(shortcuts, /<Select\s+value=\{value\}/, "controlled by the stored override value");
+  assert.match(shortcuts, /<SelectItem value=\{SHORTCUT_TUI_SELECT_VALUE\}>/, "Follow TUI uses the sentinel value");
   assert.match(shortcuts, /Follow TUI \(\{formatChords\(keymap\.tui\[action\]\)\}\)/);
-  assert.match(shortcuts, /<option value="\[\]">Unbound<\/option>/);
-  assert.match(shortcuts, /onSetOverride\(action, parseShortcutSelectValue\(event\.target\.value\)\)/);
-  assert.match(shortcuts, /aria-label=\{`\$\{SHORTCUT_ACTION_LABELS\[action\]\} shortcut`\}/, "each select is named");
-  assert.match(shortcuts, /<select/, "native select keeps the OS picker / type-ahead");
+  assert.match(shortcuts, /<SelectItem value="\[\]">Unbound<\/SelectItem>/);
+  assert.match(shortcuts, /onSetOverride\(action, parseShortcutSelectValue\(next\)\)/, "onValueChange parses the picked value");
+  assert.match(shortcuts, /<SelectTrigger className=\{SELECT_CLASS\} aria-label=\{`\$\{SHORTCUT_ACTION_LABELS\[action\]\} shortcut`\}/, "each select is named");
+  assert.match(shortcuts, /<SelectValue \/>/, "the current value is shown by SelectValue");
+  assert.match(
+    shortcuts,
+    /value !== SHORTCUT_TUI_SELECT_VALUE && value !== "\[\]" && !isPreset && \(/,
+    "an unknown override still gets a custom row",
+  );
+  assert.doesNotMatch(shortcuts, /<select|<option/, "no hand-styled native select left");
   assert.match(shortcuts, /<Btn/, "reset button is the kit Btn");
   assert.match(shortcuts, /Reset to TUI/);
   assert.match(shortcuts, /disabled=\{!anyOverride\}/);
@@ -370,6 +387,8 @@ test("settings groups: appearance RadioGroup, shortcut overrides, other prefs", 
   assert.match(other, /Reset layout/);
   assert.match(other, /disabled=\{defaultLayout\}/);
   assert.match(other, /LOCAL_STORAGE_KEYS\.map/);
+  assert.match(other, /import \{ Badge \} from "@\/components\/ui\/badge"/, "storage keys are shadcn Badges");
+  assert.match(other, /<Badge\s+variant="outline"\s+data-stored=\{present\}/, "each pill is a Badge marked stored/absent");
   assert.match(other, /storedPreferenceKeys\(settingsStorage\(\)\)/);
   assert.match(other, /title="Connection"/);
   assert.match(other, /data-stored=\{present\}/, "stored keys are marked for styling/tests");

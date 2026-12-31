@@ -239,6 +239,16 @@ test("KitMenu: Radix DropdownMenu keeps menu semantics + the onOpenChange contra
   assert.match(source, /role="menuitem"/, "items are documented as role=menuitem");
   assert.match(source, /onOpenChange\?: \(open: boolean\) => void/, "same callback contract as components/Menu.tsx");
   assert.match(source, /children\(close\)/, "render prop closes the menu");
+  // The trigger is the kit `Btn`, so the 30px desktop / ≥40px touch box comes
+  // from `[data-kit="btn"]`; the panel keeps the 10px viewport gap every
+  // selector menu uses (`POPOVER_VIEWPORT_MARGIN`).
+  assert.match(source, /import \{ Btn \} from "\.\/Btn\.tsx"/, "trigger is the kit Btn");
+  assert.match(source, /<DropdownMenuTrigger asChild>\s*<Btn/, "Btn composes with the Radix trigger");
+  assert.match(source, /collisionPadding=\{10\}/, "10px viewport gap");
+  // `KitMenuItem` is the shadcn item that carries the current-choice markers.
+  assert.match(source, /<DropdownMenuItem\b/, "items are shadcn DropdownMenuItem");
+  assert.match(source, /aria-current=\{current \? "true" : undefined\}/);
+  assert.match(source, /data-active=\{active \? "true" : undefined\}/);
 });
 
 test("kit hit boxes keep the shell geometry (30px desktop / >=40px touch)", () => {
@@ -278,8 +288,8 @@ test("floating layers (tooltip / menu content) stack above every shell layer", (
   assert.ok(zMatch, "floating layer rule must set a z-index");
   const floatingZ = Number(zMatch[1]);
   assert.ok(floatingZ >= 90, `tooltip/menu z-index must be >= 90 (got ${floatingZ})`);
-  // The same rule covers the other portaled surfaces KitMenu / Popover use.
-  for (const slot of ["dropdown-menu-content", "popover-content"]) {
+  // The same rule covers the other portaled surfaces KitMenu / Popover / Select use.
+  for (const slot of ["dropdown-menu-content", "popover-content", "select-content"]) {
     assert.ok(floatingBlock.includes(`[data-slot="${slot}"]`), `floating-layer rule covers ${slot}`);
   }
   const zOf = (pattern: RegExp, label: string): number => {

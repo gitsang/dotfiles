@@ -1,6 +1,5 @@
 import * as React from "react";
 import { ChevronDown } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { Btn } from "./Btn.tsx";
 
 export interface KitMenuProps {
   /** Trigger label (a chip-style dropdown button). */
@@ -27,16 +27,19 @@ export interface KitMenuProps {
 }
 
 /**
- * Radix `DropdownMenu` wrapper for the Phase 2a rollout. It keeps the semantics
- * the hand-written `components/Menu.tsx` provides (`aria-haspopup="menu"`,
+ * Radix `DropdownMenu` wrapper for the unfiltered selector menus
+ * (`components/Selectors.tsx` → `ThinkingMenu`). It keeps the semantics the
+ * hand-written `components/Menu.tsx` provides (`aria-haspopup="menu"`,
  * `aria-expanded`, `role="menu"` / `role="menuitem"`, `aria-current`, Escape and
  * outside-click dismissal, `onOpenChange`) and adds Radix's viewport collision +
  * focus management, so `popover.ts` / `fitPopoverLeft` are no longer needed for
- * menus.
+ * menus. A menu with a filter field keeps the `Popover` + cmdk `Command` shell
+ * (`components/Menu.tsx`, the shadcn Combobox recipe) instead: Radix
+ * `DropdownMenu` owns type-ahead, which would steal the filter keystrokes.
  *
- * Phase 1 only ships the wrapper: `components/Menu.tsx` and the existing
- * `.menu-pop` CSS stay in place and Selectors/Composer migrate in 2a (which
- * also extends the shell's Escape shield from `.menu-pop` to `[role="menu"]`).
+ * The trigger is the kit `Btn`, so it keeps the shell's 30px desktop / ≥40px
+ * touch box (`[data-kit="btn"]`); the panel is named after `title` (Radix sets
+ * no name) and keeps the 10px viewport gap `POPOVER_VIEWPORT_MARGIN`.
  */
 export function KitMenu({
   label,
@@ -61,24 +64,24 @@ export function KitMenu({
   return (
     <DropdownMenu open={open} onOpenChange={change} modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
+        <Btn
           variant="outline"
           size="sm"
-          className={cn("kit-menu-trigger", className)}
+          className={cn("kit-menu-trigger gap-1.5 px-2.5 font-normal text-muted-foreground", className)}
           disabled={disabled}
           title={title}
           aria-haspopup="menu"
           aria-expanded={open}
         >
-          <span className="kit-menu-trigger-label">{label}</span>
-          <ChevronDown className={cn("kit-menu-chevron", open && "open")} aria-hidden="true" />
-        </Button>
+          <span className="kit-menu-trigger-label truncate">{label}</span>
+          <ChevronDown className={cn("kit-menu-chevron size-3 shrink-0", open && "open")} aria-hidden="true" />
+        </Btn>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align={align}
         side={side}
         aria-label={title}
+        collisionPadding={10}
         className={cn("kit-menu-content", contentClassName)}
       >
         {children(close)}

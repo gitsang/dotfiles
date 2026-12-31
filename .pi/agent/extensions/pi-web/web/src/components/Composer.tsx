@@ -25,6 +25,7 @@ import type { ToastKind } from "./Toasts.tsx";
 import { ArrowUp, Paperclip, Square, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Command, CommandItem, CommandList } from "@/components/ui/command";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { IconButton } from "./kit/IconButton.tsx";
@@ -114,6 +115,7 @@ export function Composer({
   const [draftSession, setDraftSession] = useState<string | null>(sessionId);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const imageSeq = useRef(0);
   // Latest selected session, readable after an awaited send resolves.
   const sessionIdRef = useRef(sessionId);
@@ -129,6 +131,9 @@ export function Composer({
   const slash = useMemo(() => matchSlashCommands(text, commands), [text, commands]);
   const menuOpen = ready && slash.active && !menuDismissed && slash.items.length > 0;
   const activeIndex = slash.items.length > 0 ? Math.min(menuIndex, slash.items.length - 1) : 0;
+  // cmdk selects by item `value`: the textarea's highlight index and cmdk's
+  // controlled value are the same fact, so arrow keys / hover agree.
+  const activeValue = slash.items[activeIndex] ? normalizeCommandName(slash.items[activeIndex].name) : "";
 
   // Reset the highlighted suggestion when the typed slash prefix changes
   // (also re-opens the menu after Esc once the user keeps typing).
@@ -144,6 +149,18 @@ export function Composer({
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [text]);
+
+  // Keep the highlighted row visible in a long slash list. cmdk only scrolls on
+  // its own value paths (its combobox input, pointer moves); here the textarea
+  // owns the arrows and drives the controlled `value`, so the scroll box (the
+  // command root) follows the highlight itself. Rows are looked up by index: we
+  // render them in `slash.items` order, and cmdk's `aria-selected` lands a render
+  // later than this effect.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const rows = menuRef.current?.querySelectorAll('[role="option"]');
+    rows?.[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [menuOpen, activeIndex, text]);
 
   // Per-session drafts: switching sessions (or reloading) restores what the
   // user was typing for that session (saved on every edit). Derived during
@@ -388,39 +405,55 @@ export function Composer({
           </div>
         )}
         {menuOpen && (
-          <div
-            className="flex max-h-[min(38vh,300px)] flex-col gap-0.5 overflow-y-auto rounded-lg border border-input bg-popover p-1 shadow-[var(--shadow-pop)]"
+          <Command
+            ref={menuRef}
             id={COMMAND_MENU_ID}
-            role="listbox"
-            aria-label="Slash commands"
+            value={activeValue}
+            onValueChange={(next) => {
+              const index = slash.items.findIndex((command) => normalizeCommandName(command.name) === next);
+              if (index >= 0) setMenuIndex(index);
+            }}
+            shouldFilter={false}
+            // The listbox / option roles and `aria-selected` are cmdk's; the
+            // textarea keeps focus, so the four key handlers above drive the
+            // controlled `value` instead of cmdk's own combobox input.
+            //
+            // The scroll box is this root, not `CommandList`: cmdk pins
+            // `tabIndex={-1}` on the listbox (after spreading our props) but
+            // spreads them *after* its own root `tabIndex`, so only the root can
+            // be the keyboard-reachable scroll region a long list needs
+            // (axe `scrollable-region-focusable`).
+            tabIndex={0}
+            className="h-auto max-h-[min(38vh,300px)] w-full gap-0.5 overflow-y-auto rounded-lg border border-input bg-popover p-1 shadow-[var(--shadow-pop)]"
           >
-            {slash.items.map((command, index) => (
-              <Button
-                key={normalizeCommandName(command.name)}
-                type="button"
-                variant="ghost"
-                role="option"
-                aria-selected={index === activeIndex}
-                className={cn(
-                  "h-auto w-full items-baseline justify-start gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] leading-[1.4] font-normal text-foreground hover:bg-accent aria-selected:bg-accent max-[820px]:min-h-10",
-                  index === activeIndex && "bg-accent shadow-[inset_2px_0_0_var(--accent)]",
-                )}
-                onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => setMenuIndex(index)}
-                onClick={() => complete(command)}
-              >
-                <span className="shrink-0 font-mono text-[12px] text-primary">/{normalizeCommandName(command.name)}</span>
-                {command.description ? (
-                  <span className="command-desc min-w-0 flex-auto truncate text-muted-foreground">
-                    {command.description}
+            <CommandList label="Slash commands" className="max-h-none overflow-x-visible overflow-y-visible p-0">
+              {slash.items.map((command, index) => (
+                <CommandItem
+                  key={normalizeCommandName(command.name)}
+                  value={normalizeCommandName(command.name)}
+                  onSelect={() => complete(command)}
+                  // Keep focus (and the caret) in the textarea while picking.
+                  onMouseDown={(event) => event.preventDefault()}
+                  className={cn(
+                    "h-auto w-full items-baseline justify-start gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] leading-[1.4] text-foreground max-[820px]:min-h-10 [&>svg]:hidden",
+                    index === activeIndex && "bg-accent shadow-[inset_2px_0_0_var(--accent)]",
+                  )}
+                >
+                  <span className="shrink-0 font-mono text-[12px] text-primary">
+                    /{normalizeCommandName(command.name)}
                   </span>
-                ) : null}
-                <span className="ml-auto shrink-0 text-[10.5px] tracking-[0.04em] uppercase text-faint">
-                  {command.source}
-                </span>
-              </Button>
-            ))}
-          </div>
+                  {command.description ? (
+                    <span className="command-desc min-w-0 flex-auto truncate text-muted-foreground">
+                      {command.description}
+                    </span>
+                  ) : null}
+                  <span className="ml-auto shrink-0 text-[10.5px] tracking-[0.04em] uppercase text-faint">
+                    {command.source}
+                  </span>
+                </CommandItem>
+              ))}
+            </CommandList>
+          </Command>
         )}
         <div className="composer-row flex flex-col items-stretch gap-1 rounded-xl border border-input bg-background px-2.5 pt-2 pr-2 pb-1.5 transition-colors focus-within:border-primary-strong">
           {/* shadcn `Textarea`; `.composer-input` stays the 16px-on-phones hook

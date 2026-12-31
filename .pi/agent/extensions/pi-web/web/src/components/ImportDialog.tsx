@@ -23,6 +23,7 @@ import { basename, shortCwd } from "../format.ts";
 import { describeError } from "../api.ts";
 import { FolderTree, List, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { AppDialog } from "./kit/Dialog.tsx";
@@ -51,9 +52,9 @@ const SEARCH_DEBOUNCE_MS = 250;
 /** Inline `<code>` chip in the description (`pi-web`). */
 const CODE_CLASS = "rounded border border-border bg-[var(--code-inline-bg)] px-1 py-px font-mono text-xs";
 
-/** Native `<select>` styled with the shell tokens (OS picker + type-ahead, Escape stays its own). */
+/** shadcn `Select` trigger: 36px desktop (matches the dialog's `Input`), ≥40px touch. */
 const SELECT_CLASS =
-  "h-9 max-w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-[13px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 max-[820px]:min-h-10";
+  "data-[size=default]:h-9 w-full max-w-full min-w-0 px-2 py-1.5 text-[13px] max-[820px]:min-h-10";
 
 /** Dialog card box: 720px wide, fixed height so the row area scrolls; phone bottom sheet. */
 const DIALOG_CLASS = [
@@ -373,21 +374,23 @@ export function ImportDialog({
       {selectedRow && !selectedRow.live && importableRowStatus(selectedRow).switchable && liveSessions.length > 0 && (
         <div className="flex flex-none flex-col gap-2 border-t border-border pt-2 sm:flex-row sm:items-end">
           <Field label="Resume into a live CLI" htmlFor="import-resume-target" className="min-w-0 flex-1">
-            <select
-              id="import-resume-target"
-              className={SELECT_CLASS}
-              value={target?.id ?? ""}
-              onChange={(event) => setTargetId(event.target.value)}
-              disabled={busy}
-              aria-label="Target live CLI session"
-            >
-              {liveSessions.map((session) => (
-                <option key={session.id} value={session.id}>
-                  {session.title || session.id} · {shortCwd(session.cwd)}
-                  {session.pid ? ` · pid ${session.pid}` : ""}
-                </option>
-              ))}
-            </select>
+            <Select value={target?.id ?? ""} onValueChange={setTargetId} disabled={busy}>
+              <SelectTrigger
+                id="import-resume-target"
+                className={SELECT_CLASS}
+                aria-label="Target live CLI session"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {liveSessions.map((session) => (
+                  <SelectItem key={session.id} value={session.id}>
+                    {session.title || session.id} · {shortCwd(session.cwd)}
+                    {session.pid ? ` · pid ${session.pid}` : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </Field>
           <Btn
             variant="ghost"

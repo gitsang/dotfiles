@@ -230,37 +230,59 @@ test("header: shadcn Badge + kit IconButtons, lucide icons, state semantics, mob
   assert.doesNotMatch(header, /onThemeChange|SettingsDialog|theme=/);
 });
 
-test("selectors + menu: Radix Popover panel, filter input, refresh-on-open, truncation", () => {
+test("selectors + menu: filtered Popover/cmdk combo, unfiltered KitMenu, refresh-on-open, truncation", () => {
   const selectors = read("./components/Selectors.tsx");
   const menu = read("./components/Menu.tsx");
 
-  // The panel is a portaled Radix popover with menu semantics.
+  // The filtered panel is a portaled Radix popover hosting cmdk (shadcn's
+  // Combobox recipe). It is a *labelled group*, not a `role="menu"`: ARIA
+  // forbids a combobox/listbox inside a menu (axe aria-required-children), and
+  // the unfiltered path is a real Radix menu (`KitMenu`).
   assert.match(menu, /from "@\/components\/ui\/popover"/);
-  assert.match(menu, /<PopoverContent[\s\S]*?role="menu"/);
-  // …and it is named, so a `role="menu"` panel is not an anonymous landmark.
+  assert.match(menu, /from "@\/components\/ui\/command"/);
+  assert.match(menu, /<Command\s+shouldFilter=\{false\}/, "cmdk owns the listbox, our filter the items");
+  assert.match(menu, /<PopoverContent[\s\S]*?role="group"/, "the cmdk panel is a labelled group");
+  const menuCode = menu.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.doesNotMatch(menuCode, /role="menu"/, "no menu role around a combobox (ARIA forbids it)");
+  // …and it is named, so the panel is not an anonymous landmark.
   assert.match(menu, /<PopoverContent[\s\S]*?aria-label=\{title\}/);
+  const app = read("./App.tsx");
+  assert.match(
+    app,
+    /document\.querySelector\('\[role="menu"\], \[data-slot="popover-content"\], \[aria-modal="true"\]'\)/,
+    "the shell Escape / Ctrl+, shield probes the popover panel too",
+  );
   const kitMenu = read("./components/kit/Menu.tsx");
   assert.match(kitMenu, /<DropdownMenuContent[\s\S]*?aria-label=\{title\}/, "KitMenu panel is named too");
   assert.match(menu, /aria-haspopup="menu"/);
   assert.match(menu, /aria-expanded=\{open\}/);
-  assert.match(menu, /role="menuitem"/);
-  assert.match(menu, /aria-current=\{current \? "true" : undefined\}/);
-  assert.match(menu, /data-active=\{active \? "true" : undefined\}/);
+  // Unfiltered menus are Radix `DropdownMenu` items (`role="menuitem"`), whose
+  // kit item keeps `data-active` / `aria-current` for the current choice.
+  assert.match(kitMenu, /<DropdownMenuItem\b/, "items are the shadcn DropdownMenuItem (role=menuitem)");
+  assert.match(kitMenu, /aria-current=\{current \? "true" : undefined\}/);
+  assert.match(kitMenu, /data-active=\{active \? "true" : undefined\}/);
+  assert.match(selectors, /aria-current=\{active \? "true" : undefined\}/);
+  assert.match(selectors, /data-active=\{active \? "true" : undefined\}/);
+  assert.match(selectors, /data-checked=\{active \? "true" : undefined\}/, "cmdk's check marks the current model");
   // The trigger is a shadcn Button (kit `Btn`), so it shares the 30/40px box.
   assert.match(menu, /import \{ Btn \} from "\.\/kit\/Btn\.tsx"/);
   assert.match(menu, /<PopoverTrigger asChild>\s*<Btn/);
+  assert.match(kitMenu, /import \{ Btn \} from "\.\/Btn\.tsx"/, "KitMenu trigger is the kit Btn too");
+  assert.match(kitMenu, /<DropdownMenuTrigger asChild>\s*<Btn/, "KitMenu trigger keeps the kit hit box");
   // label truncation: the trigger label is ellipsized, the chevron is lucide.
   assert.match(menu, /kit-menu-trigger-label truncate/);
   assert.match(menu, /<ChevronDown className=\{cn\("kit-menu-chevron size-3 shrink-0", open && "open"\)\}/);
   // Collision padding keeps the 10px viewport gap `POPOVER_VIEWPORT_MARGIN` promised.
   assert.match(menu, /collisionPadding=\{10\}/);
+  assert.match(kitMenu, /collisionPadding=\{10\}/, "KitMenu keeps the same 10px viewport gap");
   // Disabled triggers stay disabled, `onOpenChange` still fires both ways.
   assert.match(menu, /disabled=\{disabled\}/);
   assert.match(menu, /onOpenChange\?\.\(next\)/);
 
-  // Model menu: filter input (shadcn Input, autofocused), refresh on open when
-  // empty, 26-char label truncation, disabled, no-match + no-model states.
-  assert.match(selectors, /import \{ Input \} from "@\/components\/ui\/input"/);
+  // Model menu: cmdk filter input (autofocused), refresh on open when empty,
+  // 26-char label truncation, disabled, no-match + no-model states.
+  assert.match(selectors, /import \{[^}]*\bCommandInput\b[^}]*\} from "@\/components\/ui\/command"/);
+  assert.match(selectors, /<CommandList label="Models"/, "the cmdk listbox is named");
   assert.match(selectors, /models\.length > 8 && \(/);
   assert.match(selectors, /placeholder="Filter models…"/);
   assert.match(selectors, /autoFocus/);
@@ -270,18 +292,31 @@ test("selectors + menu: Radix Popover panel, filter input, refresh-on-open, trun
   assert.match(selectors, /truncate\(model\.id \|\| model\.provider, 26\)/);
   assert.match(selectors, /disabled=\{disabled\}/);
   assert.match(selectors, /if \(!active\) onSelect\(entry\.provider, entry\.id\)/);
-  // Thinking menu: current level marked with a lucide check, same close-first flow.
+  // Thinking menu: unfiltered → kit KitMenu, current level marked with a lucide
+  // check, same close-first flow.
+  assert.match(selectors, /<KitMenu\s+label=\{level \?\? "–"\}/, "the unfiltered menu is the kit KitMenu");
+  assert.match(selectors, /<KitMenuItem/);
   assert.match(selectors, /THINKING_LEVELS\.map/);
   assert.match(selectors, /import \{ Check \} from "lucide-react"/);
   assert.match(selectors, /if \(!active\) onSelect\(option\)/);
-  // No hand-written menu chrome left.
+  // No hand-written menu chrome left: no `<button role="menuitem">` rows.
+  const selectorsCode = selectors.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.doesNotMatch(selectors, /className="(?:menu|chip|model-menu|thinking-menu)/);
-  assert.doesNotMatch(selectors, /<input/, "the filter field is the shadcn Input");
+  assert.doesNotMatch(selectors, /<input/, "the filter field is the cmdk CommandInput");
+  assert.doesNotMatch(selectorsCode, /<button|role="menuitem"/, "rows are shadcn/cmdk primitives");
+  // The one hand-authored `option` is the disabled empty row (cmdk's own
+  // `CommandEmpty` is pinned to `role="presentation"`, which leaves the listbox
+  // with no required children — axe `aria-required-children`).
+  assert.equal(selectorsCode.match(/role="option"/g)?.length, 1, "only the empty row is a hand-authored option");
+  assert.match(selectorsCode, /role="option"\s+aria-disabled="true"\s+aria-selected=\{false\}\s+data-empty="true"/);
+  assert.doesNotMatch(selectorsCode, /data-empty[\s\S]{0,120}cmdk-item/, "the empty row is never a cmdk item");
 });
 
 test("login: shadcn Input + kit Button, password semantics, autoFocus, error alert", () => {
   const login = read("./components/Login.tsx");
   assert.match(login, /import \{ Input \} from "@\/components\/ui\/input"/);
+  assert.match(login, /import \{ Card \} from "@\/components\/ui\/card"/, "the login card is the shadcn Card");
+  assert.match(login, /<Card className="w-\[min\(380px,100%\)\]/, "380px Card");
   assert.match(login, /import \{ Btn \} from "\.\/kit\/Btn\.tsx"/);
   assert.match(login, /<Input[\s\S]*?type="password"/);
   assert.match(login, /autoFocus/);
@@ -372,9 +407,9 @@ test("app shell: Tailwind layout, --app-h shell box, Escape shield on [role=menu
   const escape = app.slice(app.indexOf("function escapeIsFree("), app.indexOf("export default function App()"));
   assert.match(escape, /if \(event\.key !== "Escape" \|\| event\.defaultPrevented\) return false;/);
   assert.match(escape, /isContentEditable \|\| \/\^\(input\|textarea\|select\)\$\/i\.test\(target\.tagName\)/);
-  assert.match(escape, /return !document\.querySelector\('\[role="menu"\], \[aria-modal="true"\]'\);/);
+  assert.match(escape, /return !document\.querySelector\('\[role="menu"\], \[data-slot="popover-content"\], \[aria-modal="true"\]'\);/);
   // All three shell overlays use it (drawer, dock, main view).
   assert.equal(app.match(/if \(!escapeIsFree\(event\)\) return;/g)?.length, 3, "drawer / dock / main-view Escape guards");
   // Ctrl+, is shielded by the same [aria-modal] / [role=menu] pair.
-  assert.match(app, /if \(document\.querySelector\('\[aria-modal="true"\], \[role="menu"\]'\)\) return;/);
+  assert.match(app, /if \(document\.querySelector\('\[role="menu"\], \[data-slot="popover-content"\], \[aria-modal="true"\]'\)\) return;/);
 });

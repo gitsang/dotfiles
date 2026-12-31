@@ -469,6 +469,13 @@ test("ChatView: transcript turn rendering, prepend restore and stick-to-bottom l
     assert.ok(chat.includes(copy), `ChatView keeps the empty-state copy "${copy}"`);
   }
   assert.match(chat, /<Btn variant="default" size="default" onClick=\{onStartCli\}>/);
+  // The empty / loading screens are shadcn `Card`s (`min(440px,100%)` wide; the
+  // loading ones keep their dashed edge) with the copy + kit buttons inside.
+  assert.match(chat, /import \{ Card \} from "@\/components\/ui\/card"/, "empty/loading screens use shadcn Card");
+  assert.match(chat, /const SCREEN_CARD_CLASS =\s*"w-\[min\(440px,100%\)\][^"]*border border-border[^"]*text-center ring-0";/);
+  assert.match(chat, /const SCREEN_CARD_LOADING_CLASS = `\$\{SCREEN_CARD_CLASS\} border-dashed`;/, "loading cards keep the dashed edge");
+  assert.match(chat, /<Card className=\{SCREEN_CARD_CLASS\}>/, "the no-session screen is a Card");
+  assert.equal(chat.split("<Card className={SCREEN_CARD_LOADING_CLASS}>").length - 1, 2, "starting + loading screens are Cards");
   // Compaction / working indicators stay status regions.
   assert.match(chat, /role="status"/);
   assert.match(chat, /role="alert"/);
@@ -498,17 +505,41 @@ test("Composer: keymap send/steer, drafts, slash listbox, attachments and shadcn
   assert.match(composer, /draftStore\(\)\.remove\(target\.clearDraftFor\)/);
   // Auto-grow capped at 220px.
   assert.match(composer, /el\.style\.height = `\$\{Math\.min\(el\.scrollHeight, 220\)\}px`/);
-  // Slash command menu keeps its listbox contract and keyboard handling.
+  // Slash command menu keeps its listbox contract and keyboard handling; the
+  // rows are cmdk (`Command`), so listbox / option roles and `aria-selected`
+  // come from cmdk and the textarea's highlight index drives its `value`.
+  assert.match(composer, /import \{[^}]*\bCommand\b[^}]*\} from "@\/components\/ui\/command"/);
   assert.match(composer, /const COMMAND_MENU_ID = "composer-command-menu";/);
-  assert.match(composer, /role="listbox"/);
-  assert.match(composer, /aria-label="Slash commands"/);
-  assert.match(composer, /role="option"/);
-  assert.match(composer, /aria-selected=\{index === activeIndex\}/);
+  assert.match(composer, /<Command\s+ref=\{menuRef\}\s+id=\{COMMAND_MENU_ID\}/, "the panel keeps its id for aria-controls");
+  assert.match(composer, /shouldFilter=\{false\}/, "matchSlashCommands owns the filtering");
+  assert.match(composer, /value=\{activeValue\}/, "the highlight index drives cmdk's selected value");
+  assert.match(composer, /const activeValue = [^\n]*normalizeCommandName/, "value comes from the active slash row");
+  assert.match(composer, /<CommandList label="Slash commands" className="max-h-none[^"]*"/, "cmdk listbox named (aria-label from label), not its own scroll box");
+  // The scroll box is the cmdk root, and it is keyboard reachable: cmdk pins
+  // `tabIndex={-1}` on the listbox *after* spreading our props but spreads them
+  // *after* its own root `tabIndex`, so a long list can only be a focusable
+  // scroll region through the root (axe `scrollable-region-focusable`).
+  assert.match(composer, /<Command\n\s+ref=\{menuRef\}\n[\s\S]*?tabIndex=\{0\}/, "the panel root is the scroll region and a tab stop");
+  assert.match(composer, /tabIndex=\{0\}\n\s+className="h-auto max-h-\[min\(38vh,300px\)\][^"]*overflow-y-auto/, "the root owns the max height + scroll");
+  assert.doesNotMatch(composer, /<CommandList[^>]*tabIndex=/, "cmdk overwrites a tabIndex on the listbox");
+  assert.match(
+    composer,
+    /rows\?\.\[activeIndex\]\?\.scrollIntoView\(\{ block: "nearest" \}\)/,
+    "the highlighted row is kept in the scroll box",
+  );
+  assert.match(composer, /<CommandItem/, "rows are cmdk options (role=option + aria-selected)");
+  assert.match(composer, /onSelect=\{\(\) => complete\(command\)\}/, "Enter/click completes the row");
+  assert.doesNotMatch(
+    composer,
+    /role="listbox"|aria-selected=\{|<[A-Za-z]+\s[^>]*role="option"/,
+    "listbox ARIA comes from cmdk",
+  );
   assert.match(composer, /aria-expanded=\{menuOpen\}/);
   assert.match(composer, /aria-controls=\{menuOpen \? COMMAND_MENU_ID : undefined\}/);
   for (const key of ['event.key === "ArrowDown"', 'event.key === "ArrowUp"', 'event.key === "Escape"', 'event.key === "Tab" || isPlainEnter(event)']) {
     assert.ok(composer.includes(key), `slash menu handles ${key}`);
   }
+  assert.match(composer, /setMenuDismissed\(true\);/, "Escape only dismisses the menu");
   assert.doesNotMatch(composer, /<button/, "slash rows / image remove are shadcn Buttons");
   // Attachments: ≤4 images, ≤5 MB each, remove button labelled, errors toasted.
   assert.match(composer, /const MAX_IMAGES = 4;/);

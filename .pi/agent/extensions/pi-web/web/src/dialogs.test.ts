@@ -293,8 +293,8 @@ test("LayoutResizer: pointer/keyboard logic verbatim, visuals Tailwind on the ac
 test("modal wiring: AppDialog's aria-modal, the shell Escape shield and every dialog on the kit shell", () => {
   const app = code("./App.tsx");
   // The shell still backs off while a modal is open...
-  assert.match(app, /return !document\.querySelector\('\[role="menu"\], \[aria-modal="true"\]'\);/, "escapeIsFree shield");
-  assert.match(app, /if \(document\.querySelector\('\[aria-modal="true"\], \[role="menu"\]'\)\) return;/, "Ctrl+, shield");
+  assert.match(app, /return !document\.querySelector\('\[role="menu"\], \[data-slot="popover-content"\], \[aria-modal="true"\]'\);/, "escapeIsFree shield");
+  assert.match(app, /if \(document\.querySelector\('\[role="menu"\], \[data-slot="popover-content"\], \[aria-modal="true"\]'\)\) return;/, "Ctrl+, shield");
   // ...because every dialog renders it through the kit `AppDialog`, which sets
   // `aria-modal="true"` explicitly (Radix omits it).
   const kitDialog = code("./components/kit/Dialog.tsx");

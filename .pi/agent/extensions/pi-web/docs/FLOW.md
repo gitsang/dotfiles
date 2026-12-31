@@ -530,16 +530,16 @@ Feeds & toasts:
 ```mermaid
 flowchart TD
     S1["sidebar footer gear<br/>(.sidebar-footer, bottom-left; bottom of the drawer ≤820 px)"] --> D0["App: setSettingsOpen(true)"]
-    S2["Ctrl+, / Cmd+, (isSettingsShortcut)"] --> G1{"phase ready?<br/>another modal or [role=menu] open?"}
+    S2["Ctrl+, / Cmd+, (isSettingsShortcut)"] --> G1{"phase ready?<br/>another modal, [role=menu]<br/>or [data-slot=popover-content] open?"}
     G1 -->|no| X0["ignored"]
     G1 -->|yes| D0
     D0 --> D1["kit AppDialog (Radix Dialog)<br/>role=dialog aria-modal=true<br/>aria-labelledby=settings-dialog-title"]
     D1 --> F1["focus → dialog container<br/>opener remembered"]
     D1 --> T1["tablist: Appearance / Shortcuts / Other<br/>(role=tab, arrow keys move, roving tabIndex)"]
     T1 -->|Appearance| A1["SettingsAppearance: Theme radiogroup<br/>Auto / Dark / Light → onThemeChange<br/>data-theme + pi-web.theme immediately"]
-    T1 -->|Shortcuts| A2["SettingsShortcuts: TUI baseline +<br/>per-action select (Follow TUI / preset / Unbound)<br/>+ Reset to TUI → pi-web.keymap"]
+    T1 -->|Shortcuts| A2["SettingsShortcuts: TUI baseline +<br/>per-action shadcn Select (Follow TUI / preset / Unbound)<br/>+ Reset to TUI → pi-web.keymap"]
     T1 -->|Other| A3["SettingsOther: column widths + Reset layout<br/>(pi-web.layout), localStorage key list,<br/>read-only connection state"]
-    D1 --> E1["Escape (not from input/textarea/select)<br/>→ onClose()"]
+    D1 --> E1["Escape (not from input/textarea/select;<br/>a Select listbox closes first)<br/>→ onClose()"]
     E1 --> E2["focus back to the opener<br/>(gear / composer)"]
     D1 --> E3["shell escapeIsFree() sees [aria-modal=true]<br/>→ drawer / dock / main view stay open"]
 ```
@@ -555,16 +555,19 @@ Rules (`web/src/App.tsx`, `web/src/settings.ts`,
   mounted while a plugin main view replaces the session window, and on narrow
   layouts it opens as a drawer from the main-view `.menu-btn`, so the gear is
   reachable from the main view too. `Ctrl+,` (`Cmd+,`, `isSettingsShortcut`)
-  opens the same dialog once `phase === "ready"`, unless another modal or a
-  menu (`[role="menu"]`, a portaled Radix popover — the old `.menu-pop` probe is
-  gone) owns the screen.
+  opens the same dialog once `phase === "ready"`, unless another modal, a menu
+  (`[role="menu"]`, the kit/Radix dropdown panels) or the filtered model picker
+  (`[data-slot="popover-content"]`, the portaled `Popover` + cmdk panel — the old
+  `.menu-pop` probe is gone) owns the screen.
 - **Sections** (`SETTINGS_GROUPS` in `src/settings.ts`): `appearance` →
   `SettingsAppearance` (theme `radiogroup`, applies immediately through the
   existing `theme.ts` path), `shortcuts` → `SettingsShortcuts` (TUI baseline +
-  per-browser overrides, `parseShortcutSelectValue` / `shortcutSelectValue`,
-  Reset to TUI), `other` → `SettingsOther` (column widths + `Reset layout`, the
-  `LOCAL_STORAGE_KEYS` list, read-only connection state). Every row uses
-  `SettingsRow` (title + current value + description + control).
+  per-browser overrides as shadcn `Select`s — the “Follow TUI” item carries the
+  `SHORTCUT_TUI_SELECT_VALUE` sentinel because Radix rejects an empty item value —
+  through `parseShortcutSelectValue` / `shortcutSelectValue`, Reset to TUI),
+  `other` → `SettingsOther` (column widths + `Reset layout`, the
+  `LOCAL_STORAGE_KEYS` list as shadcn `Badge`s, read-only connection state).
+  Every row uses `SettingsRow` (title + current value + description + control).
 - **Storage**: all browser-local — `pi-web.theme`, `pi-web.keymap`,
   `pi-web.layout`, `pi-web.drafts`, `pi-web.folds`; no `/api/settings` route.
 - **Modal**: the kit `AppDialog` over shadcn/Radix `Dialog` — `role="dialog"`,
@@ -572,8 +575,9 @@ Rules (`web/src/App.tsx`, `web/src/settings.ts`,
   `escapeIsFree()` probe needs it), `aria-labelledby` → `SettingsDialog`'s
   `titleId="settings-dialog-title"`; focus is trapped inside (Radix
   `FocusScope`) and returned to the opener on close; `Tab` / `Shift+Tab` cycle
-  inside; `Escape` closes only the dialog and is swallowed while a text field /
-  native `<select>` owns the key (or while an action is busy). `escapeIsFree()`
+  inside; `Escape` closes only the dialog and is swallowed while a text field
+  owns the key (or while an action is busy); a shadcn `Select` opened in the
+  dialog is a higher layer, so its listbox takes the first `Escape`. `escapeIsFree()`
   in `App.tsx` already refuses while `[aria-modal="true"]` is in the DOM, so
   the drawer / dock / main-view Escape handlers never fire underneath it. The
   overlay + content take the modal z-layer (70) — the old `.modal-backdrop`
@@ -673,10 +677,14 @@ flowchart TD
   view (`MainView`) and plugin errors use the same idea: `MainView` moves focus
   to the host `Back to session` button on mount and `App.tsx` hands it back to
   the launcher when the session window returns.
-- **Menus** (`Menu.tsx` → shadcn `Popover`): portaled (`data-slot="popover-content"`,
-  z-index 100), `role="menu"`, Popper flip/collision (`collisionPadding={10}`),
-  focus back to the trigger on close; the shell's Escape shield yields to
-  `[role="menu"], [aria-modal="true"]`.
+- **Selector menus** (`Menu.tsx`, the filtered model picker → shadcn `Popover`
+  + cmdk `Command`; the unfiltered `ThinkingMenu` → kit `KitMenu`, Radix
+  `DropdownMenu`): the panel is portaled (`data-slot="popover-content"`, z-index
+  100) and is a named `group` over cmdk's `listbox` (a `role="menu"` around a
+  combobox violates `aria-required-children`), Popper flip/collision
+  (`collisionPadding={10}`), focus back to the trigger on close; the shell's
+  Escape shield yields to `[role="menu"]`, `[data-slot="popover-content"]`,
+  `[aria-modal="true"]`.
 - **Toasts**: `showToast` (`components/Toasts.tsx`) → sonner variants; the
   dedupe window (`TOAST_DEDUPE_MS`) and durations (`3500ms` / `6500ms`) stay in
   `lifecycle.ts` / `toast.ts`; `ui/sonner.tsx` follows `data-theme` through a
@@ -685,4 +693,4 @@ flowchart TD
   Radix in the bundle) and paint with the host `--*` variables. The host lends
   them the slot hooks (`.plugin-slot*`) and the main-view chrome classes
   (`.main-view*`); `z-index` layers: drawer 60 (backdrop 55), dock sheet 65,
-  dialogs 70, tooltip / menu / popover 100, sonner above all.
+  dialogs 70, tooltip / menu / popover / select 100, sonner above all.

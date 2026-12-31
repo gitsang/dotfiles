@@ -157,6 +157,14 @@ test("ImportDialog: both views share selection, flow state, error banner and the
     /\{selectedRow && !selectedRow\.live && importableRowStatus\(selectedRow\)\.switchable && liveSessions\.length > 0 && \(/,
   );
   assert.match(source, /<Field label="Resume into a live CLI" htmlFor="import-resume-target"/);
+  // The target picker is the shadcn `Select` (portaled, item-aligned listbox);
+  // the trigger keeps the Field's `htmlFor` target, the accessible name, the
+  // busy lock and the ≥40px touch box.
+  assert.match(source, /import \{[^}]*\bSelectTrigger\b[^}]*\} from "@\/components\/ui\/select"/);
+  assert.match(source, /<SelectTrigger\s+id="import-resume-target"/, "trigger carries the Field htmlFor id");
+  assert.match(source, /<SelectValue \/>/, "the selected session is shown by SelectValue");
+  assert.match(source, /max-\[820px\]:min-h-10/, "target picker stays ≥40px on touch");
+  assert.doesNotMatch(source, /<select|<option/, "no hand-styled native select left");
   assert.match(source, /aria-label="Target live CLI session"/);
   assert.match(source, /disabled=\{busy \|\| !target\}/);
   assert.match(source, /Switching…/, "switch spinner kept");

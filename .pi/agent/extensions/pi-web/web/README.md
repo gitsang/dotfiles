@@ -172,13 +172,16 @@ daemon is bound to.
        (300 / 920 px, through the same `commitLayout` path as the resizer and
        `pi-web.layout`); **Local browser storage**: the five `localStorage` keys
        (`pi-web.theme`, `pi-web.keymap`, `pi-web.layout`, `pi-web.drafts`,
-       `pi-web.folds`) marked stored/default; **Connection**: the selected
+       `pi-web.folds`) marked stored/default as shadcn `Badge`s; **Connection**: the selected
        session's connection state, read-only.
   - **Modal behaviour**: `role="dialog"`, `aria-modal="true"`,
     `aria-labelledby="settings-dialog-title"`. Focus moves into the dialog on
     open (the dialog container) and back to the button that opened it on close;
-    `Tab` / `Shift+Tab` cycle inside the dialog; `Escape` closes it (never
-    while a text field or `<select>` owns the key). Because the shell's own
+    `Tab` / `Shift`+`Tab` cycle inside the dialog; `Escape` closes it (never
+    while a text field or `<select>` owns the key — the `ownsEscape` rule in
+    `kit/Dialog.tsx`; the shortcut rows and the import dialog's target picker are
+    shadcn `Select`s, whose listbox is a higher layer and takes the first
+    `Escape` itself). Because the shell's own
     `escapeIsFree()` checks `[aria-modal="true"]`, pressing `Escape` in the
     settings dialog never also closes the sidebar drawer, the dock panel or a
     main view underneath.
@@ -245,7 +248,8 @@ daemon is bound to.
   `POST /api/sessions/import { id }` (resumes the session file in a new tmux CLI
   window; button shows `Starting…`; on success the live session is selected).
   Clicking a non-live row selects it and reveals the **Resume into a live CLI**
-  footer: pick a live CLI target (only `live` sessions are offered) → **Switch
+  footer: pick a live CLI target (a shadcn `Select` over the `live` sessions
+  only) → **Switch
   session** → `POST /api/sessions/:id/resume-into { target }` (`switch_session` +
   `hello.handoff`; the switched-to session is selected). Failures are shown
   inline (`role="alert"`, e.g. `already_live` + `pid` → “already running in a
@@ -610,15 +614,16 @@ hand-written chrome (`.modal-*`, `.btn-*`, `.icon-btn`, `.menu-pop`, `.toast`,
    `min-height: 30px`, `.kit-field*`, `.kit-menu-trigger-label`,
    `.kit-menu-chevron` (`.open` rotates 180°) and
    `.kit-menu-item[data-active="true"]` (accent-soft fill, accent text).
-6. **z-index layers** — Radix portals the dialog / tooltip / menu / popover
-   content into `document.body`, where the preset's layered `z-50` loses to the
-   shell's unlayered layers. The portal surfaces therefore carry explicit
+6. **z-index layers** — Radix portals the dialog / tooltip / menu / popover /
+   select content into `document.body`, where the preset's layered `z-50` loses
+   to the shell's unlayered layers. The portal surfaces therefore carry explicit
    layers: sidebar drawer `.sidebar` **60** (its backdrop 55), right-hand dock
    sheet `.right-panel` **65**, `[data-slot="dialog-overlay"]` /
    `[data-slot="dialog-content"]` **70** (any modal covers the phone drawer),
    and `[data-slot="tooltip-content"]` / `[data-slot="dropdown-menu-content"]`
-   / `[data-slot="popover-content"]` **100** (a tooltip opened from inside a
-   dialog is never clipped under its scrim). Sonner's toaster renders inline
+   / `[data-slot="popover-content"]` / `[data-slot="select-content"]` **100**
+   (a tooltip or a `Select` listbox opened from inside a dialog is never
+   clipped under its scrim). Sonner's toaster renders inline
    with its own `999999999` layer, above all of them.
 7. **App shell** — `.app-shell` (`height: 100%; height: 100dvh` plus
    `@supports (height: 100dvh) { height: var(--app-h, 100dvh) }`, so the soft
@@ -994,8 +999,10 @@ facets. The browser loads only the web facet.
   />` as the body. Closed (or no matching contribution) renders nothing, so no
   empty column is left. `Escape` closes the dock only when the key is not
   owned by something else: never from an input/textarea/select/contenteditable
-  (the composer uses Esc to interrupt) and never while a menu (`[role="menu"]`,
-  a portaled Radix popover/dropdown panel) or an `aria-modal` dialog is open.
+  (the composer uses Esc to interrupt) and never while a menu
+  (`[role="menu"]`, the kit/Radix dropdown panels), the filtered model picker
+  (`[data-slot="popover-content"]`, the portaled `Popover` + cmdk `Command`
+  panel) or an `aria-modal` dialog is open.
   Width is `clamp(320px, --right-panel-w, 60vw)`
   (default `--right-panel-w: 420px`); at ≤900px the panel becomes a fixed
   full-screen sheet instead of squeezing the chat column.
@@ -1151,8 +1158,10 @@ web/
                            sonner variant mapping)
     focus.ts               pure: web-focus reporting rule (`reportWebFocus` — user gestures only)
     popover.ts             pure: `fitPopoverLeft` viewport-clamp math (10px margin). No longer wired
-                           into a component: `Menu.tsx` is a portaled Radix `Popover` placed by
-                           Popper; the module documents the placement rule and is pinned by
+                           into a component: the filtered model picker (`Menu.tsx`) is a
+                           portaled `Popover` + cmdk `Command` placed by Popper (and the
+                           unfiltered selectors are the kit `KitMenu`, Radix `DropdownMenu`);
+                           the module documents the placement rule and is pinned by
                            `popover.test.ts`
     format.ts              pure: tokens/cost/bytes/duration/relative-time/args/cwd/hash/stripAnsi helpers
     styles.css             pi-web tokens (dark + light `:root[data-theme=…]`) + global layer
@@ -1215,9 +1224,13 @@ web/
                            theme/shortcut menus in header/main view/composer, sidebar footer gear,
                            `role="dialog"`/`aria-modal`, three groups, Esc/focus/tab handling,
                            mobile sheet)
-    popover.test.ts        node:test — menu contract: `Menu.tsx` is a Radix Popover with
-                           `role="menu"`, no `.menu-pop` / `.menu` / `.menu-trigger` CSS, the
-                           Escape shield probes `[role="menu"]`, plus the `fitPopoverLeft` math
+    popover.test.ts        node:test — menu contract: `Menu.tsx` is a portaled Radix Popover +
+                           cmdk `Command` whose panel is a named `group` (no `role="menu"`
+                           around a combobox), unfiltered selectors are the kit `KitMenu`
+                           (DropdownMenu), no `.menu-pop` / `.menu` / `.menu-trigger` CSS, the
+                           Escape shield probes `[role="menu"]`,
+                           `[data-slot="popover-content"]`, `[aria-modal="true"]`, plus the
+                           `fitPopoverLeft` math
     plugins/
       registry.ts          pure slot registry (declared slots, `only` filter, stable snapshots, subscribe)
       types.ts             web-facet contract types (PluginWebContext, slots, panel, events, rpc)
@@ -1251,8 +1264,11 @@ web/
       ImportDialog.tsx     import/switch dialog (AppDialog): search, List/Tree view toggle, Resume-into footer
       ImportableRow.tsx    shared session row (list option / tree item): live Open, foreign disabled, Import
       ImportTree.tsx       file-tree view: role=tree, folder/session treeitems, roving tabindex keyboard
-      Menu.tsx             dropdown (model/thinking selectors) on the shadcn `Popover`: portaled,
-                           `role="menu"`, Popper flip/collision placement, focus back to the trigger
+      Menu.tsx             the filtered model picker on shadcn's Combobox recipe (`Popover` +
+                           cmdk `Command`): portaled, named `group` panel over cmdk's
+                           `listbox` / `option` rows, Popper flip/collision placement
+                           (`collisionPadding={10}`), focus back to the trigger (the unfiltered
+                           `ThinkingMenu` is `kit/Menu.tsx` → Radix `DropdownMenu`)
       Toasts.tsx           sonner bridge (`showToast`/`dismissToast`); policy in `src/toast.ts`
       useFold.ts           render-layer fold store hook (`pi-web.folds`)
       kit/Btn.tsx, IconButton.tsx, Dialog.tsx, Menu.tsx, Field.tsx, Tabs.tsx, index.ts
@@ -1288,7 +1304,7 @@ Dev: `vite`, `@vitejs/plugin-react`, `tailwindcss` + `@tailwindcss/vite`,
 ## Tests
 
 ```bash
-npm test                                    # node --test src/*.test.ts → 351 tests
+npm test                                    # node --test src/*.test.ts → 352 tests
 node --test src/*.test.ts
 # or one file at a time, e.g.
 node --test src/entries.test.ts src/stream.test.ts src/queue.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/focus.test.ts src/importable.test.ts src/sessionTree.test.ts src/importDialog.test.ts src/shell.test.ts src/chat.test.ts src/dialogs.test.ts src/kit.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts src/settings.test.ts
@@ -1334,8 +1350,11 @@ token pair in both themes, plugin token docs, the Tailwind bridge mapping and
 its `@fontsource-variable/inter` pairing), the shell/transcript/dialog
 component contracts on shadcn + the kit (`shell.test.ts`, `chat.test.ts`,
 `dialogs.test.ts`, `kit.test.ts`), the menu contract (`Menu.tsx` is a portaled
-Radix Popover with `role="menu"`, the Escape shield probes `[role="menu"]`, no
-`.menu-pop` rule is left) plus the retained `fitPopoverLeft` placement math,
+Radix Popover + cmdk `Command` whose panel is a named `group` — no `role="menu"`
+around a combobox — and the unfiltered `ThinkingMenu` is the kit `KitMenu` on
+Radix `DropdownMenu`; the Escape shield probes `[role="menu"]`,
+`[data-slot="popover-content"]`, `[aria-modal="true"]`; no `.menu-pop` rule is
+left) plus the retained `fitPopoverLeft` placement math,
 the CLI launch helpers (cwd validation/hints, directory suggestions, home
 guess, starting-placeholder rules), the import dialog helpers (filter, sort,
 cwd grouping, live/foreign/idle row status, import/switch state machine), the
@@ -1407,14 +1426,18 @@ What the client does on a phone / weak link:
 - **Reading**: `chat-jump-latest` ("↓ Latest") appears when the transcript is
   scrolled more than 80px away from the tail; code blocks and tables scroll in
   their own box, so the page never scrolls sideways.
-- **Menu popovers** (`Menu.tsx` on the shadcn `Popover`): the panel is portaled
-  to `<body>` (`data-slot="popover-content"`, z-index 100) and placed by Popper
+- **Selector menus** (`Menu.tsx`, the filtered model picker, on the shadcn
+  `Popover` + cmdk `Command`; the unfiltered `ThinkingMenu` is the kit `KitMenu`
+  on Radix `DropdownMenu`): the panel is portaled to `<body>
+  (`data-slot="popover-content"`, z-index 100) and placed by Popper
   (`align="end"`, `sideOffset={6}`, `collisionPadding={10}`), so no ancestor
   can clip it and a chip at either viewport edge (the left-justified header
   controls on the narrow layout) is shifted into view instead of running off
   screen — the pre-shadcn hand-measured `fitPopoverLeft` wiring is gone (`src/
   popover.ts` keeps the pure rule + its tests). `Escape` / outside click dismiss
-  it and focus returns to the trigger.
+  it and focus returns to the trigger. The filtered panel is a named `group`
+  over cmdk's `listbox` (`role="menu"` would forbid a combobox inside it), which
+  is why the shell's Escape shield also probes `[data-slot="popover-content"]`.
 
 ## Known limitations / notes
 

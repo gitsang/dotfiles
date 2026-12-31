@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { Command } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Btn } from "./kit/Btn.tsx";
 import { cn } from "@/lib/utils";
@@ -15,24 +16,31 @@ export interface MenuProps {
 }
 
 /**
- * Click-to-open dropdown anchored to a chip trigger, built on Radix
- * `Popover` (Phase 2a). Compared to the hand-written dropdown it replaces:
+ * The **filtered** picker panel (the shadcn Combobox recipe: Radix `Popover` +
+ * cmdk `Command`). Menus without a filter field use the kit `KitMenu`
+ * (Radix `DropdownMenu`, `kit/Menu.tsx`) instead.
+ *
+ * What stays from the hand-written menu this replaces:
  *
  *  - the panel is portaled to `document.body` (`data-slot="popover-content"`),
  *    so no ancestor (`overflow: hidden`, the composer dock, the narrow header)
  *    can clip it; Popper flips it upward in the composer and shifts it inside
- *    the viewport — that replaces `popover.ts` / `fitPopoverLeft` and the
- *    `.menu-pop` CSS anchoring (`position: absolute; right: 0; …`);
- *  - `role="menu"` + `role="menuitem"` items keep the shell contract: the
- *    Escape shield in `App.tsx` yields to `[role="menu"], [aria-modal="true"]`,
- *    so Escape closes the menu first and never the drawer / main view;
- *  - the panel is named after the trigger `title` (`aria-label`), which is the
- *    only text describing what the menu lists (Radix Popover sets no name);
+ *    the viewport with the 10px gap `POPOVER_VIEWPORT_MARGIN` promised
+ *    (`collisionPadding={10}`), which is why `popover.ts` / `fitPopoverLeft`
+ *    are not wired into any component;
+ *  - the panel is a named `group` (`aria-label={title}`) holding cmdk's
+ *    `combobox` (`CommandInput`) + `listbox` / `option` rows (`CommandList`).
+ *    It deliberately does NOT claim `role="menu"`: ARIA forbids a combobox /
+ *    listbox inside a menu (axe `aria-required-children`), and the unfiltered
+ *    path (`ThinkingMenu`) is the kit `KitMenu` — a real Radix menu. The shell
+ *    Escape / Ctrl+, shields in `App.tsx` therefore yield to `[role="menu"]`,
+ *    `[aria-modal="true"]` and this panel's `[data-slot="popover-content"]`, so
+ *    one Escape closes the picker first and never the drawer / main view;
  *  - Escape and outside clicks dismiss it (`DismissableLayer`) and focus goes
- *    back to the trigger (`onCloseAutoFocus`), which keeps `aria-haspopup` /
- *    `aria-expanded` up to date;
- *  - unlike Radix `DropdownMenu` there is no typeahead, so a filter `Input`
- *    inside the panel keeps every keystroke (the model picker filters on it).
+ *    back to the trigger, which keeps `aria-haspopup` / `aria-expanded` up to
+ *    date;
+ *  - the trigger is the kit `Btn`, so it keeps the 30px desktop / ≥40px touch
+ *    box (`[data-kit="btn"]`) and the chevron rotation hook.
  *
  * The panel deliberately does NOT set `role="dialog"` and is non-modal, so it
  * never counts as an `[aria-modal="true"]` overlay.
@@ -63,7 +71,7 @@ export function Menu({ label, title, disabled, className, onOpenChange, children
         </Btn>
       </PopoverTrigger>
       <PopoverContent
-        role="menu"
+        role="group"
         aria-label={title}
         align="end"
         side="bottom"
@@ -71,40 +79,17 @@ export function Menu({ label, title, disabled, className, onOpenChange, children
         collisionPadding={10}
         className="max-h-[330px] w-auto min-w-[230px] max-w-[min(340px,86vw)] flex-col gap-px overflow-y-auto p-1.5"
       >
-        {children(() => change(false))}
+        {/* cmdk's root is a plain div (no role): the panel group is named, the
+            cmdk list owns the listbox / option semantics. The popover panel
+            scrolls, so cmdk's own `size-full` / `overflow-hidden` box is
+            neutralised here. */}
+        <Command
+          shouldFilter={false}
+          className="h-auto w-full gap-0 overflow-visible rounded-none bg-transparent p-0"
+        >
+          {children(() => change(false))}
+        </Command>
       </PopoverContent>
     </Popover>
-  );
-}
-
-export function MenuItem({
-  active,
-  disabled,
-  title,
-  current,
-  onClick,
-  children,
-}: {
-  active?: boolean;
-  disabled?: boolean;
-  title?: string;
-  /** Marks the item as the current choice of the menu (`aria-current`). */
-  current?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      aria-current={current ? "true" : undefined}
-      data-active={active ? "true" : undefined}
-      className="kit-menu-item flex min-h-7 w-full items-center justify-between gap-2.5 rounded-md px-2 py-1.5 text-left text-[12.5px] text-foreground outline-none select-none hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50"
-      disabled={disabled}
-      title={title}
-      onClick={onClick}
-    >
-      {children}
-    </button>
   );
 }

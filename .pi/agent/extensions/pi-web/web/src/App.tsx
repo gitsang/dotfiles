@@ -132,10 +132,13 @@ function escapeIsFree(event: KeyboardEvent): boolean {
   if (event.key !== "Escape" || event.defaultPrevented) return false;
   const target = event.target as HTMLElement | null;
   if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return false;
-  // Menus (Radix Popover/DropdownMenu panels, portaled to `<body>`) and modal
-  // dialogs own the key: the shell must not close the drawer / dock / main view
-  // underneath them. `[role="menu"]` replaces the pre-shadcn `.menu-pop` probe.
-  return !document.querySelector('[role="menu"], [aria-modal="true"]');
+  // Menus and floating pickers own the key: the shell must not close the
+  // drawer / dock / main view underneath them. `[role="menu"]` covers the kit
+  // `KitMenu` (Radix `DropdownMenu`); the filtered model picker is the shadcn
+  // Combobox recipe (`Popover` + cmdk, `data-slot="popover-content"`) — its
+  // panel is a labelled group, not a menu, so it needs its own probe. Both
+  // replace the pre-shadcn `.menu-pop` probe.
+  return !document.querySelector('[role="menu"], [data-slot="popover-content"], [aria-modal="true"]');
 }
 
 export default function App() {
@@ -737,9 +740,9 @@ export default function App() {
     if (phase !== "ready") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isSettingsShortcut(event) || event.defaultPrevented) return;
-      // Another modal (Start CLI / Import) keeps the screen; a dropdown keeps
-      // the key for itself.
-      if (document.querySelector('[aria-modal="true"], [role="menu"]')) return;
+      // Another modal (Start CLI / Import) keeps the screen; a dropdown or the
+      // filtered picker keeps the key for itself.
+      if (document.querySelector('[role="menu"], [data-slot="popover-content"], [aria-modal="true"]')) return;
       event.preventDefault();
       setSettingsOpen(true);
     };

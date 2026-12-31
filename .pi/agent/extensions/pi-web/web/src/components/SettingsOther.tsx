@@ -1,5 +1,6 @@
 import { SettingsRow } from "./SettingsRow.tsx";
 import { Btn } from "./kit/Btn.tsx";
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { DEFAULT_CHAT_WIDTH, DEFAULT_SIDEBAR_WIDTH, isDefaultLayout, type LayoutPrefs } from "../layout.ts";
 import { LOCAL_STORAGE_KEYS, settingsStorage, storedPreferenceKeys } from "../settings.ts";
@@ -51,18 +52,21 @@ export function SettingsOther({ layout, onResetLayout, conn, offline = false }: 
           {LOCAL_STORAGE_KEYS.map((key) => {
             const present = stored.includes(key);
             return (
-              <li
-                key={key}
-                data-stored={present}
-                className={cn(
-                  "rounded-full border px-2 py-0.5 font-mono text-[10.5px]",
-                  present
-                    ? "border-primary-border bg-primary-soft text-primary"
-                    : "border-border bg-secondary text-faint",
-                )}
-                title={present ? `${key} is stored in this browser` : `${key} is not stored (default)`}
-              >
-                {key}
+              <li key={key}>
+                {/* shadcn `Badge`; `data-stored` marks the keys this browser holds. */}
+                <Badge
+                  variant="outline"
+                  data-stored={present}
+                  className={cn(
+                    "h-auto rounded-full px-2 py-0.5 font-mono text-[10.5px] font-normal",
+                    present
+                      ? "border-primary-border bg-primary-soft text-primary"
+                      : "border-border bg-secondary text-faint",
+                  )}
+                  title={present ? `${key} is stored in this browser` : `${key} is not stored (default)`}
+                >
+                  {key}
+                </Badge>
               </li>
             );
           })}

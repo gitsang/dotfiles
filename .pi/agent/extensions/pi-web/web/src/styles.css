@@ -464,14 +464,15 @@
   color: var(--accent);
 }
 
-/* Radix portals the dialog / tooltip / menu / popover content into
+/* Radix portals the dialog / tooltip / menu / popover / select content into
    `document.body`, where the preset's layered `z-50` utility loses to the
    shell's unlayered layers (drawer `.sidebar` 60, right-panel sheet 65).
    Dialogs (`AppDialog` — every dialog of the shell since Phase 2c-2, the
    `.modal-backdrop` layer is gone) take the modal layer 70 themselves, so a
    dialog opened from the phone drawer covers the drawer — and the floating
-   tooltip / menu surfaces stay above every modal, so a tooltip opened from
-   inside a dialog (Settings close, Start CLI close, Import refresh/close) is
+   tooltip / menu / select surfaces stay above every modal, so a tooltip or a
+   `Select` listbox opened from inside a dialog (Settings close, Settings
+   shortcuts, Start CLI close, Import refresh/close, Import resume-into) is
    never clipped under the scrim. Sonner's toaster keeps its own higher
    z-index (it renders inline). */
 [data-slot="dialog-overlay"],
@@ -481,7 +482,8 @@
 
 [data-slot="tooltip-content"],
 [data-slot="dropdown-menu-content"],
-[data-slot="popover-content"] {
+[data-slot="popover-content"],
+[data-slot="select-content"] {
   z-index: 100;
 }
 

@@ -96,26 +96,34 @@ export const SHORTCUT_PRESETS: Record<KeyAction, readonly string[][]> = {
 };
 
 /**
- * `<option>` value for one action: `""` = follow the TUI binding (no
- * override), `"[]"` = bound to nothing, a JSON array = this browser's web
- * override. Mirrors `keymap.sources[action] === "web"`.
+ * Sentinel `SelectItem` value for "follow the TUI binding". Radix `Select.Item`
+ * rejects an empty value, so the picker cannot use `""` (the old native
+ * `<select>` option value) for the no-override case.
+ */
+export const SHORTCUT_TUI_SELECT_VALUE = "follow-tui";
+
+/**
+ * `SelectItem` value for one action: `SHORTCUT_TUI_SELECT_VALUE` = follow the
+ * TUI binding (no override), `"[]"` = bound to nothing, a JSON array = this
+ * browser's web override. Mirrors `keymap.sources[action] === "web"`.
  */
 export function shortcutSelectValue(keymap: ResolvedKeymap, action: KeyAction): string {
-  return keymap.sources[action] === "web" ? JSON.stringify(keymap[action]) : "";
+  return keymap.sources[action] === "web" ? JSON.stringify(keymap[action]) : SHORTCUT_TUI_SELECT_VALUE;
 }
 
-/** Canonical `<option>` value of a preset (chords labelled like the select shows them). */
+/** Canonical `SelectItem` value of a preset (chords labelled like the select shows them). */
 export function shortcutPresetValue(preset: readonly string[]): string {
   return JSON.stringify(preset.map(formatChord));
 }
 
 /**
  * Parse a select value back into the override stored by `applyOverride`:
- * `""` → `null` (follow the TUI binding), `"[]"` → `[]` (unbound), a JSON
- * array of chords → those chords. Unusable input falls back to `null`.
+ * `SHORTCUT_TUI_SELECT_VALUE` (and the legacy `""`) → `null` (follow the TUI
+ * binding), `"[]"` → `[]` (unbound), a JSON array of chords → those chords.
+ * Unusable input falls back to `null`.
  */
 export function parseShortcutSelectValue(value: string): string[] | null {
-  if (typeof value !== "string" || value === "") return null;
+  if (typeof value !== "string" || value === "" || value === SHORTCUT_TUI_SELECT_VALUE) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
