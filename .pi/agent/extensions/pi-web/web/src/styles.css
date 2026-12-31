@@ -20,9 +20,17 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-/* Declares `Inter Variable`; nothing references it yet, so no font is fetched.
-   The `--sans` stack keeps the system fonts until the page migration lands. */
-@import "@fontsource-variable/inter";
+/* Tailwind v4 scans the whole project for class names. `web/README.md`
+   *documents* the utility classes these pages use (`max-sm:bottom-0`, …), so
+   without this the docs would compile their own dead rules into the bundle.
+   Only the doc is excluded — `src/**` (components and the contract tests that
+   pin class names) stays in the scan. */
+@source not "../README.md";
+/* No `@import "@fontsource-variable/inter"`: `--sans` below stays the system UI
+   stack, so the preset's Inter faces were never referenced and only added
+   ~300 KB of unused woff2 files to `dist/assets`. Re-add the import only
+   together with an `Inter Variable` entry at the front of `--sans`
+   (`themeCss.test.ts` pins that pairing). */
 
 /* shadcn components use `dark:` — pi-web's only source of truth is the root
    `data-theme` attribute (set by index.html + theme.ts), not a `.dark` class. */
@@ -30,6 +38,8 @@
 
 :root {
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  /* System UI stack (no webfont): the host and both plugins (`pi-panel.sidebar`,
+     `pi-panel.kanban`) read this one token, so all three surfaces share a font. */
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
   --radius: 10px;
   --radius-sm: 7px;
@@ -942,10 +952,10 @@ body.layout-resizing {
 /* The fold head (`Button` in `TurnProcess.tsx`), the thinking / compaction
    disclosures, the custom-message fold button, the tool head and the turn rail
    chips are Tailwind + shadcn `Button` now. What stays here:
- * the folded-body rule (a Tailwind `flex` would beat the UA `[hidden]` rule),
- * the ≤820px touch padding of the fold head,
- * the ≤480px drop of the trailing `，点击展开` hint,
- * the ≤900px / ≤560px turn-rail geometry (`--turn-nav-w` steps + thin ticks). */
+   - the folded-body rule (a Tailwind `flex` would beat the UA `[hidden]` rule),
+   - the ≤820px touch padding of the fold head,
+   - the ≤480px drop of the trailing `，点击展开` hint,
+   - the ≤900px / ≤560px turn-rail geometry (`--turn-nav-w` steps + thin ticks). */
 
 /* A folded body keeps its element (so `aria-controls` always resolves) but
    drops out of layout and the a11y tree. `.turn-process-body`, `.tool-body` and
@@ -1229,7 +1239,8 @@ html.keyboard-open .chat-inner {
   --color-sidebar-accent-foreground: var(--text);
   --color-sidebar-border: var(--border);
   --color-sidebar-ring: var(--accent);
-  /* Typography: pi-web keeps its system stacks (`--sans` / `--mono`). */
+  /* Typography: pi-web keeps its system stacks (`--sans` / `--mono`) — no
+     webfont, which is also why `@fontsource-variable/inter` is not imported. */
   --font-sans: var(--sans);
   --font-mono: var(--mono);
   --font-heading: var(--sans);

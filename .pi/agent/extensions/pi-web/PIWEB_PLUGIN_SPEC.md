@@ -371,18 +371,37 @@ into every slot, including plugin-injected `<style>` and inline `style={{}}`.
   sidebar footer gear or `Ctrl+,`); there is no plugin-facing theme control and
   no `/api/settings` route — every pi-web setting is browser-local.
 
+### Host implementation (informational)
+
+The host shell is **Tailwind CSS v4 + shadcn/ui** (style `radix-mira`, generated
+from preset `b1D0dv72`, `web/components.json`), and it maps those Tailwind
+semantic names (`--color-primary`, `--color-border`, …) onto the very same
+`--*` tokens in a `@theme inline` bridge at the bottom of `web/src/styles.css`.
+That is a *host* implementation detail and changes nothing in this contract:
+
+- the token names, values and semantics below are unchanged, and `data-theme`
+  stays the single source of truth (the host's `dark:` variant is keyed on
+  `[data-theme="dark"]`, never on a `.dark` class);
+- the slots, `host.*` controls, `PluginWebContext`, `public/sdk` and the
+  `/api/plugins/*` routes are unchanged;
+- **plugins should not adopt Tailwind/Radix** — the plugin bundle stays a plain
+  ES module with `react` external (see **Web facet** above); it just paints its
+  own DOM with the host variables.
+
 ### Rules for plugin styles
 
 1. **Never hard-code colours** (hex, `rgb()`, `rgba()`, `hsl()`) in plugin
    `web.tsx` CSS or inline styles. The host palette is the single source of
    truth for both themes.
-2. Always write `var(--token, <dark fallback>)`, e.g.
-   `background: var(--bg-elev, #10151b); border: 1px solid var(--border, #222b36);`.
-   The fallback is only used outside the host (standalone preview); inside
-   pi-web the host value wins and flips with the theme. This is also how the
-   existing `pi-panel` sidebar and `pi-panel.kanban` facets stay theme-aware —
-   keep that pattern when extending them.
-3. If you need derived tints, use `color-mix(in srgb, var(--accent, #4cc38a) 13%, transparent)`
+2. Write plain `var(--token)`, **without a fallback** — e.g.
+   `background: var(--bg-elev); border: 1px solid var(--border);`. The host
+   always defines these variables (both palettes declare the same names), and a
+   `var(--x, <dark value>)` fallback would *win over the light theme* the moment
+   a token ever went missing. Both shipped facets (`pi-panel.sidebar`,
+   `pi-panel.kanban`) follow this — their style contracts
+   (`pi-panel/pi-web/web-style.test.ts`, `pi-panel/pi-web/kanban/ui.test.ts`)
+   fail on a colour literal, on an unknown `--token`, and on any `var(--x, …)`.
+3. If you need derived tints, use `color-mix(in srgb, var(--accent) 13%, transparent)`
    instead of baking a translucent colour.
 4. If JS must react to the theme (e.g. a canvas chart), read
    `document.documentElement.dataset.theme` and observe it:
@@ -392,6 +411,12 @@ into every slot, including plugin-injected `<style>` and inline `style={{}}`.
 5. Keep plugin-surfaced text readable in **both** themes: the host tokens meet
    WCAG AA (text ≥ 4.5:1 on the pairing surfaces). If you mix your own colours,
    verify contrast in both palettes instead of assuming dark.
+6. Match the host's interaction shapes so the plugin reads as part of the shell:
+   `outline: 2px solid var(--accent); outline-offset: 1px` for `:focus-visible`
+   (the host `--ring` is `--accent`), `--radius-sm` (7px) for cards / buttons /
+   inputs, `--radius` (10px) for large panels, `var(--sans)` / `var(--mono)` for
+   text, and ≥40px (≥44px for primary actions) touch targets below 820px — the
+   same breakpoint as the host's sidebar drawer.
 
 ### Colour tokens (defined in both themes)
 
@@ -435,9 +460,15 @@ into every slot, including plugin-injected `<style>` and inline `style={{}}`.
 
 ### Shared tokens (theme independent, defined on `:root`)
 
-`--mono` (monospace stack), `--sans` (UI font stack), `--radius` (10px),
-`--radius-sm` (7px), `--sidebar-w`, `--right-panel-w`, `--chat-w`,
-`--turn-nav-w`.
+`--mono` (monospace stack), `--sans` (UI font stack — the host ships no
+webfont: `--sans` is a system stack, and `@fontsource-variable/inter` is not
+imported), `--radius` (10px), `--radius-sm` (7px), `--sidebar-w`,
+`--right-panel-w`, `--chat-w`, `--turn-nav-w`.
+
+One more host variable is written from JS instead of CSS: `--app-h` — the visible
+viewport height while the mobile soft keyboard is open (paired with the
+`html.keyboard-open` class, below the 820px breakpoint). The host shell and the
+kanban facet read it with no fallback, so they shrink with the keyboard.
 
 ### Notes
 
@@ -445,11 +476,13 @@ into every slot, including plugin-injected `<style>` and inline `style={{}}`.
 - The host palette is validated by `web/src/themeCss.test.ts`: both theme blocks
 define the same token names, no raw colour may appear outside the token blocks
 in `web/src/styles.css`, and every checked text token meets WCAG AA in both
-themes. Plugin styles are not part of that check — keep them on the tokens.
-- Plugin UI that still hard-codes colours will stay dark in light mode; the
-  `var(--token, fallback)` pattern above is the supported (and already used)
-  path, and re-skinning a plugin (e.g. the kanban board) is that plugin's own
-  change, not a host API change.
+themes. Plugin styles are not part of that check — keep them on the tokens; the
+plugin-side contracts live in `pi-panel/pi-web/web-style.test.ts` (sidebar) and
+`pi-panel/pi-web/kanban/ui.test.ts` (kanban) and check the same rules (host
+tokens only, no colour literals, no `var(--x, …)` fallbacks).
+- Every `--*` token a shipped plugin references is declared by both host
+palettes and documented above; the two facets add only their own
+`--kb-*` layout tokens (kanban) on top.
 
 ## Host HTTP API
 

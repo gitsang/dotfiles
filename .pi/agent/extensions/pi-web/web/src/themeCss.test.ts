@@ -211,10 +211,27 @@ test("tailwind v4 + shadcn bridge: imports, data-theme dark variant and token ma
     '@import "tailwindcss";',
     '@import "tw-animate-css";',
     '@import "shadcn/tailwind.css";',
-    '@import "@fontsource-variable/inter";',
   ]) {
     assert.ok(cleanCss.includes(spec), `missing ${spec}`);
   }
+  // Phase 3A: the host keeps the system `--sans` stack, so the preset's
+  // `@fontsource-variable/inter` import was dropped (it declared an `Inter
+  // Variable` face nothing referenced and pulled ~300 KB of woff2 files into
+  // `dist/assets`). The pairing is the contract: the import may only come back
+  // together with a `--sans` stack that actually asks for `Inter Variable`.
+  const usesInterVariable = /--sans:\s*[^;]*Inter Variable/.test(cleanCss);
+  assert.equal(
+    cleanCss.includes('@import "@fontsource-variable/inter";'),
+    usesInterVariable,
+    "`@fontsource-variable/inter` is imported exactly when `--sans` uses `Inter Variable`",
+  );
+  // Tailwind scans the project for class names and `web/README.md` documents
+  // utilities this shell uses, so the doc is excluded from the content scan —
+  // without it the docs compile their own dead rules into `dist/assets`.
+  assert.ok(
+    cleanCss.includes('@source not "../README.md";'),
+    'web/README.md is excluded from the Tailwind content scan (`@source not`)',
+  );
   assert.match(
     cleanCss,
     /@custom-variant\s+dark\s+\(&:where\(\[data-theme="dark"\]\s*\*,\s*\[data-theme="dark"\]\)\)/,

@@ -5,7 +5,9 @@ the daemon, and behaves on a flaky mobile link. **Everything here is derived
 from the current code** — file/function names, routes, SSE event names and every
 time constant match the implementation:
 
-- frontend: `web/src/{App.tsx,stream.ts,api.ts,lifecycle.ts,viewport.ts,summaryCache.ts,cache.ts,entries.ts}`
+- frontend: `web/src/{App.tsx,stream.ts,api.ts,lifecycle.ts,viewport.ts,summaryCache.ts,cache.ts,entries.ts,sessionTree.ts,theme.ts,settings.ts}`
+  and the render layer `web/src/components/{kit,ui}/*` + `web/src/styles.css`
+  (Tailwind v4 + shadcn/ui, see §13)
 - daemon: `server/src/{http.ts,sessions.ts,entries.ts,wire.ts,compress.ts}`
 - wire contract: [`../WEB_PROTOCOL.md`](../WEB_PROTOCOL.md)
 
@@ -339,8 +341,8 @@ assistant message in pi's branch order.
 ```mermaid
 flowchart TD
     subgraph SG1["Start CLI"]
-        S1["Header / empty-card 'Start CLI'"] --> S2["handleOpenStartCli:<br/>suggestions from selected cwd + live cwds + home guess<br/>+ listImportable(limit 50)"]
-        S2 --> S3["StartCliDialog: validateCwdInput()"]
+        S1["Header / chat empty state 'Start CLI'"] --> S2["handleOpenStartCli:<br/>suggestions from selected cwd + live cwds + home guess<br/>+ listImportable(limit 50)"]
+        S2 --> S3["StartCliDialog (kit AppDialog): validateCwdInput()"]
         S3 --> S4["POST /api/cli { cwd }"]
         S4 --> S5["daemon: tmux window in session 'pi-web'<br/>launch placeholder source = starting"]
         S5 --> S6["wait for extension hello with launchToken<br/>DEFAULT_LAUNCH_TIMEOUT_MS 15 s"]
@@ -389,7 +391,7 @@ Rules (`web/src/App.tsx`, `web/src/plugins/mainView.ts`,
 
 - The main view **replaces the whole session window**: the shell `Header`, the
   `ChatView` and the composer dock are not rendered, so the plugin's panel owns
-  `.main-area` at full width (no dock column math, no chat resizer).
+  the whole `<main>` column at full width (no dock column math, no chat resizer).
 - `host.view = { id, open(id), close(), toggle(id) }` is passed to every slot
   contribution (like `host.panel`); `host.view.id` is the **resolved** id, so a
   launcher can show an open state it can actually leave.
@@ -403,9 +405,12 @@ Rules (`web/src/App.tsx`, `web/src/plugins/mainView.ts`,
 - A main view whose plugin goes away (unloaded, activation error) falls back to
   the session window on the next render; a contribution that throws stays
   inside its own error boundary.
-- CSS: `.main-view` is `flex: 1 1 auto; width: 100%` inside `.main-area`; at
-  ≤820px only the header padding shrinks (`.main-view-header`), the layout
-  stays full width — nothing about the dock (`--right-panel-w`) applies.
+- CSS: the host chrome of a main view is Tailwind (`MainView.tsx`); the
+  `.main-view` / `.main-view-header` / `.main-view-title` / `.main-view-body`
+  class names stay as plugin-facing hooks and carry the ≤820px paddings and
+  safe-area insets in `styles.css`. The view fills the `<main>` flex column
+  (`flex: 1 1 auto; width: 100%`); nothing about the dock
+  (`--right-panel-w`) applies.
 
 ---
 
@@ -437,11 +442,15 @@ Layout rules (`web/src/styles.css`):
   `height: calc(var(--app-h, 100dvh) - 12px)`), the import list/tree fills the
   remaining height and scrolls, and the import tree tightens its indent
   (`--import-tree-indent: 10px`).
-- Touch targets: `.icon-btn` 40×40, `.btn` min-height 40, `.composer-attach`
-  44×44, `.composer-send` min-width 48, `.chat-jump-latest` 44×44, `.tool-head`
-  min-height 40, `.menu-item` min-height 40.
-- `font-size: 16px` for `.composer-input`, `.text-input`, `.menu-filter` on the
-  narrow layout — iOS zooms the page in when a smaller field is focused.
+- Touch targets: `[data-kit="icon-btn"]` 40×40 and `[data-kit="btn"]`
+  min-height 40 (the kit's 30px desktop boxes, see the desktop rules above),
+  `.composer-attach` 44×44, `.composer-send` min-width 48 / min-height 44,
+  `.composer-stop` 44×44, `.chat-jump-latest` 44×44, `.tool-head` min-height 40,
+  `.kit-menu-item` min-height 40. The plugins keep their own ≥40/44px targets
+  in their `@media (max-width: 820px)` blocks.
+- `font-size: 16px` for `.composer-input` and every shadcn `Input`
+  (`[data-slot="input"]`: login, model filter, dialog fields) on the narrow
+  layout — iOS zooms the page in when a smaller field is focused.
 - Safe areas: `env(safe-area-inset-*)` on the header, drawer, dock panel,
   composer, toasts and modal sheets (`viewport-fit=cover` in `index.html`).
 - `touch-action: manipulation` on controls (no 300 ms double-tap zoom), `html {
@@ -521,10 +530,10 @@ Feeds & toasts:
 ```mermaid
 flowchart TD
     S1["sidebar footer gear<br/>(.sidebar-footer, bottom-left; bottom of the drawer ≤820 px)"] --> D0["App: setSettingsOpen(true)"]
-    S2["Ctrl+, / Cmd+, (isSettingsShortcut)"] --> G1{"phase ready?<br/>another modal or .menu-pop open?"}
+    S2["Ctrl+, / Cmd+, (isSettingsShortcut)"] --> G1{"phase ready?<br/>another modal or [role=menu] open?"}
     G1 -->|no| X0["ignored"]
     G1 -->|yes| D0
-    D0 --> D1["<SettingsDialog> modal-backdrop<br/>role=dialog aria-modal=true aria-labelledby"]
+    D0 --> D1["kit AppDialog (Radix Dialog)<br/>role=dialog aria-modal=true<br/>aria-labelledby=settings-dialog-title"]
     D1 --> F1["focus → dialog container<br/>opener remembered"]
     D1 --> T1["tablist: Appearance / Shortcuts / Other<br/>(role=tab, arrow keys move, roving tabIndex)"]
     T1 -->|Appearance| A1["SettingsAppearance: Theme radiogroup<br/>Auto / Dark / Light → onThemeChange<br/>data-theme + pi-web.theme immediately"]
@@ -547,7 +556,8 @@ Rules (`web/src/App.tsx`, `web/src/settings.ts`,
   layouts it opens as a drawer from the main-view `.menu-btn`, so the gear is
   reachable from the main view too. `Ctrl+,` (`Cmd+,`, `isSettingsShortcut`)
   opens the same dialog once `phase === "ready"`, unless another modal or a
-  `.menu-pop` owns the screen.
+  menu (`[role="menu"]`, a portaled Radix popover — the old `.menu-pop` probe is
+  gone) owns the screen.
 - **Sections** (`SETTINGS_GROUPS` in `src/settings.ts`): `appearance` →
   `SettingsAppearance` (theme `radiogroup`, applies immediately through the
   existing `theme.ts` path), `shortcuts` → `SettingsShortcuts` (TUI baseline +
@@ -557,17 +567,25 @@ Rules (`web/src/App.tsx`, `web/src/settings.ts`,
   `SettingsRow` (title + current value + description + control).
 - **Storage**: all browser-local — `pi-web.theme`, `pi-web.keymap`,
   `pi-web.layout`, `pi-web.drafts`, `pi-web.folds`; no `/api/settings` route.
-- **Modal**: `role="dialog"` + `aria-modal="true"`; focus moves into the dialog
-  on open and back to the opener on close; `Tab` / `Shift+Tab` cycle inside;
-  `Escape` closes only the dialog (guarded against text fields / selects).
-  `escapeIsFree()` in `App.tsx` already refuses while `[aria-modal="true"]` is
-  in the DOM, so the drawer / dock / main-view Escape handlers never fire
-  underneath it.
-- **Layout**: `.modal-card.settings-dialog` overrides the card padding/scroll
-  (`height: min(600px, calc(var(--app-h, 100dvh) - 32px))`, `overflow: hidden`),
-  the left tab nav (152px) and the scrolling panel sit side by side; at ≤640px
-  the dialog is a full-height bottom sheet with `.settings-nav` as a horizontal
-  tab row and ≥40px touch targets.
+- **Modal**: the kit `AppDialog` over shadcn/Radix `Dialog` — `role="dialog"`,
+  explicit `aria-modal="true"` (Radix does not set it, and the shell's
+  `escapeIsFree()` probe needs it), `aria-labelledby` → `SettingsDialog`'s
+  `titleId="settings-dialog-title"`; focus is trapped inside (Radix
+  `FocusScope`) and returned to the opener on close; `Tab` / `Shift+Tab` cycle
+  inside; `Escape` closes only the dialog and is swallowed while a text field /
+  native `<select>` owns the key (or while an action is busy). `escapeIsFree()`
+  in `App.tsx` already refuses while `[aria-modal="true"]` is in the DOM, so
+  the drawer / dock / main-view Escape handlers never fire underneath it. The
+  overlay + content take the modal z-layer (70) — the old `.modal-backdrop`
+  scrim is gone.
+- **Layout**: Tailwind in `SettingsDialog.tsx`. The dialog box is
+  `w-[min(720px,100%)]`, `h-[min(600px,calc(var(--app-h,100dvh)-32px))]`,
+  `overflow-hidden p-0`; the `kit/Tabs` list is a 152px left rail
+  (`border-r`) beside the internally scrolling panel, and the tab triggers read
+  the accent tokens (`data-active:bg-primary-soft text-primary`). At ≤640px the
+  same classes flip to a full-height bottom sheet (`max-sm:top-auto
+  max-sm:bottom-0`, full width) with the tab list as a horizontal row
+  (`max-sm:flex-row max-sm:overflow-x-auto`) and ≥40px touch controls.
 
 ---
 
@@ -603,3 +621,68 @@ Storage keys: `localStorage` → `pi-web.selectedSession`, `pi-web.theme`,
 `sessionStorage` → `pi-web.lastSummary`. The preference keys (theme, keymap,
 layout, drafts, folds) are listed in the settings page (§11); there is no
 `/api/settings`.
+
+---
+
+## 13. Render layer: Tailwind v4 + shadcn/ui + the kit
+
+The whole page is **Tailwind CSS v4 + shadcn/ui** (preset `b1D0dv72`, style
+`radix-mira`, `web/components.json`) on top of the pi-web tokens; no
+hand-written chrome is left. Details: [`../web/README.md`](../web/README.md) →
+**Styling** and **Stack**.
+
+```mermaid
+flowchart TD
+    A["web/src/main.tsx"] --> B["TooltipProvider (delay 300ms)<br/>+ sonner Toaster (bottom-right)"]
+    B --> C["&lt;App /&gt;"]
+    C --> D["shell: Sidebar / Header / ChatView + Composer / TurnNav<br/>RightPanel / MainView / LayoutResizer"]
+    D --> E["kit layer src/components/kit:<br/>Btn · IconButton · AppDialog · KitMenu · Field · Tabs"]
+    E --> F["shadcn primitives in src/components/ui<br/>(Radix underneath, portaled to body)"]
+    F --> G["Tailwind utilities on the @theme inline bridge"]
+    G --> H["pi-web --* tokens<br/>:root data-theme=light / dark"]
+    H --> I["plugins read the SAME tokens<br/>pi-panel.sidebar + pi-panel.kanban<br/>(own CSS, no Tailwind)"]
+```
+
+- **styles.css layering**: the tokens + global layer stay hand-written
+  (`@layer base` for the element reset so Tailwind *utilities* win; the layout
+  hooks, the mobile block and `.markdown` stay unlayered on purpose), and the
+  `@theme inline` bridge at the very bottom maps `--color-*` / `--font-*` /
+  `--radius-*` onto those tokens. `dark:` is `@custom-variant`ed onto
+  `[data-theme="dark"]`, so `data-theme` stays the only source of truth.
+  `--color-accent` is `--bg-hover` (a hover fill), pi-web's brand `--accent` is
+  `--color-primary` / `--color-ring`.
+- **Kit layer** (`src/components/kit/*`): `Btn` (text `Button`), `IconButton`
+  (icon-only `Button` + Radix tooltip; the accessible name always comes from
+  `aria-label`, the tooltip is a hover affordance and is skipped on coarse
+  pointers), `AppDialog`, `KitMenu` (Radix dropdown), `Field`, `Tabs`. Their
+  geometry stays on the pre-shadcn shell sizes: `[data-kit="icon-btn"]` 30×30 /
+  `[data-kit="btn"]` `min-height: 30px` desktop, 40px at ≤820px.
+- **Dialogs** (`AppDialog` over Radix `Dialog`; Settings, Start CLI, Import):
+  `role="dialog"` + an **explicit** `aria-modal="true"` (Radix sets only
+  `role`; the shell's `escapeIsFree()` / `Ctrl+,` probes rely on the
+  attribute), `aria-labelledby` → the dialog title, focus trapped by Radix
+  `FocusScope`, `Escape` / outside click / the close button (an `IconButton`
+  with a tooltip) all funnelling through `dialogDismissAllowed` so `busy`
+  swallows every path. A tooltip inside a dialog forwards `Escape` to the
+  dialog (`DialogEscapeProvider`) instead of swallowing it.
+- **Focus return** (S1 → dialog → back): Radix only restores focus to a
+  `DialogTrigger`, and the shell's dialogs are state-driven, so `AppDialog`
+  captures the opener **during render** (`isDialogOpener(activeElement)`) and
+  refocuses it from an effect cleanup when the dialog closes — an
+  `<Input autoFocus />` inside the dialog cannot steal that capture. The main
+  view (`MainView`) and plugin errors use the same idea: `MainView` moves focus
+  to the host `Back to session` button on mount and `App.tsx` hands it back to
+  the launcher when the session window returns.
+- **Menus** (`Menu.tsx` → shadcn `Popover`): portaled (`data-slot="popover-content"`,
+  z-index 100), `role="menu"`, Popper flip/collision (`collisionPadding={10}`),
+  focus back to the trigger on close; the shell's Escape shield yields to
+  `[role="menu"], [aria-modal="true"]`.
+- **Toasts**: `showToast` (`components/Toasts.tsx`) → sonner variants; the
+  dedupe window (`TOAST_DEDUPE_MS`) and durations (`3500ms` / `6500ms`) stay in
+  `lifecycle.ts` / `toast.ts`; `ui/sonner.tsx` follows `data-theme` through a
+  `MutationObserver` and paints with `--bg-popover` / `--text` / `--border`.
+- **Plugin surfaces**: plugins keep their own `const CSS` (no Tailwind, no
+  Radix in the bundle) and paint with the host `--*` variables. The host lends
+  them the slot hooks (`.plugin-slot*`) and the main-view chrome classes
+  (`.main-view*`); `z-index` layers: drawer 60 (backdrop 55), dock sheet 65,
+  dialogs 70, tooltip / menu / popover 100, sonner above all.

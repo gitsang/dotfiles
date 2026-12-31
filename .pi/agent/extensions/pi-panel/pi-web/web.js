@@ -313,7 +313,7 @@ const SKIPPED_EXT_KEYS = /* @__PURE__ */ new Set(["pi-title"]);
 const LINE_GAP_PX = 3;
 const CSS = `
 .pi-panel-section {
-  border-top: 1px solid var(--border, #222b36);
+  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   /* The host's sidebar.left slot is a full-height flex column; fill it and let
@@ -321,9 +321,9 @@ const CSS = `
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
-  background: var(--bg-elev, #10151b);
-  color: var(--text, #e7ecf2);
-  font-family: var(--sans, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-family: var(--sans);
   font-size: 12px;
   line-height: 1.45;
 }
@@ -333,7 +333,7 @@ const CSS = `
   align-items: center;
   gap: 6px;
   padding: 7px 10px;
-  border-bottom: 1px solid var(--border, #222b36);
+  border-bottom: 1px solid var(--border);
   min-width: 0;
 }
 .pi-panel-title {
@@ -350,8 +350,8 @@ const CSS = `
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--bg-active, #202a37);
-  color: var(--text-dim, #9aa7b6);
+  background: var(--bg-active);
+  color: var(--text-dim);
   font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -360,7 +360,7 @@ const CSS = `
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--accent, #4cc38a);
+  color: var(--accent);
   font-size: 10.5px;
   font-weight: 500;
   white-space: nowrap;
@@ -372,12 +372,12 @@ const CSS = `
   background: currentColor;
   animation: pi-panel-pulse 1.2s ease-in-out infinite;
 }
-.pi-panel-running-waiting { color: var(--purple, #b18cf2); }
+.pi-panel-running-waiting { color: var(--purple); }
 .pi-panel-head-spacer { flex: 1 1 auto; }
 .pi-panel-scope {
-  border: 1px solid var(--border, #222b36);
+  border: 1px solid var(--border);
   background: transparent;
-  color: var(--text-faint, #6c7887);
+  color: var(--text-faint);
   border-radius: 999px;
   padding: 1px 6px;
   font-size: 10px;
@@ -386,8 +386,14 @@ const CSS = `
   cursor: pointer;
 }
 .pi-panel-scope:hover {
-  color: var(--text, #e7ecf2);
-  background: var(--bg-hover, #1c2430);
+  color: var(--text);
+  background: var(--bg-hover);
+}
+/* Focus ring: the same accent outline the host shadcn buttons (--ring =
+   --accent) and the kanban facet use, so keyboard focus is visible here too. */
+.pi-panel-scope:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .pi-panel-agents {
   flex: 1 1 auto;
@@ -409,7 +415,7 @@ const CSS = `
 /* rule between the lead (bot-flagged) group and the flat agent list below */
 .pi-panel-divider {
   flex: 0 0 auto;
-  border-top: 1px solid var(--border, #222b36);
+  border-top: 1px solid var(--border);
   margin: 3px 2px;
 }
 .pi-panel-group-toggle {
@@ -422,7 +428,7 @@ const CSS = `
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--text-dim, #9aa7b6);
+  color: var(--text-dim);
   font-family: inherit;
   font-size: 10.5px;
   font-weight: 600;
@@ -432,9 +438,10 @@ const CSS = `
 }
 .pi-panel-group-toggle:hover,
 .pi-panel-group-toggle:focus-visible {
-  color: var(--text, #e7ecf2);
-  background: var(--bg-hover, #1c2430);
+  color: var(--text);
+  background: var(--bg-hover);
 }
+.pi-panel-group-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pi-panel-group-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -444,7 +451,7 @@ const CSS = `
 }
 .pi-panel-group-count {
   flex: 0 0 auto;
-  color: var(--text-faint, #6c7887);
+  color: var(--text-faint);
   font-size: 10px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -457,11 +464,12 @@ const CSS = `
   /* indent + guide rail: the lead group's cards read as its children */
   margin-left: 4px;
   padding-left: 6px;
-  border-left: 1px solid var(--border, #222b36);
+  border-left: 1px solid var(--border);
 }
 .pi-panel-card {
   border: 1px solid transparent;
-  border-radius: 7px;
+  /* host --radius-sm (7px) — the same radius the sidebar's kit buttons use */
+  border-radius: var(--radius-sm);
   padding: 4px 6px 5px;
   cursor: pointer;
   min-width: 0;
@@ -470,11 +478,12 @@ const CSS = `
 }
 .pi-panel-card:hover,
 .pi-panel-card:focus-visible {
-  background: var(--bg-hover, #1c2430);
+  background: var(--bg-hover);
 }
+.pi-panel-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .pi-panel-card.selected {
-  background: color-mix(in srgb, var(--accent, #4cc38a) 13%, transparent);
-  border-color: color-mix(in srgb, var(--accent, #4cc38a) 38%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
 }
 .pi-panel-card-head {
   display: flex;
@@ -489,18 +498,18 @@ const CSS = `
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--text-faint, #6c7887);
+  background: var(--text-faint);
 }
 .pi-panel-card.state-gen .pi-panel-state-dot {
   width: 9px;
   height: 9px;
   background: transparent;
-  border: 1.5px solid var(--blue, #5aa9e6);
+  border: 1.5px solid var(--blue);
   border-top-color: transparent;
   animation: pi-panel-spin 0.8s linear infinite;
 }
 .pi-panel-card.state-done .pi-panel-state-dot {
-  background: var(--accent, #4cc38a);
+  background: var(--accent);
 }
 /* waiting = main session is not generating, but this session still has an
    in-flight subagent. Same ring shape as gen, dashed and slower, in purple so
@@ -509,7 +518,7 @@ const CSS = `
   width: 9px;
   height: 9px;
   background: transparent;
-  border: 1.5px dashed var(--purple, #b18cf2);
+  border: 1.5px dashed var(--purple);
   border-top-color: transparent;
   animation: pi-panel-spin 1.2s linear infinite;
 }
@@ -551,7 +560,7 @@ const CSS = `
   background: color-mix(in srgb, currentColor 13%, transparent);
 }
 .pi-panel-chip.model {
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--mono);
   font-weight: 400;
   letter-spacing: -0.02em;
 }
@@ -617,7 +626,7 @@ const CSS = `
   display: block;
 }
 .pi-panel-item.metric {
-  background: color-mix(in srgb, var(--bg-active, #202a37) 65%, transparent);
+  background: color-mix(in srgb, var(--bg-active) 65%, transparent);
   border-radius: 4px;
   padding: 0 2px;
   gap: 1px;
@@ -639,9 +648,9 @@ const CSS = `
   white-space: nowrap;
   direction: rtl;
   text-align: left;
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--mono);
   font-size: 10.5px;
-  color: var(--text-dim, #9aa7b6) !important;
+  color: var(--text-dim) !important;
 }
 .pi-panel-item.cwd > bdi {
   direction: ltr;
@@ -660,7 +669,7 @@ const CSS = `
   width: 52px;
   height: 5px;
   border-radius: 999px;
-  background: var(--bg-active, #202a37);
+  background: var(--bg-active);
   overflow: hidden;
   flex: 0 0 auto;
   vertical-align: middle;
@@ -673,7 +682,7 @@ const CSS = `
 .pi-panel-subagents {
   margin-top: 3px;
   padding-top: 2px;
-  border-top: 1px dashed var(--border, #222b36);
+  border-top: 1px dashed var(--border);
 }
 .pi-panel-sub-toggle {
   display: flex;
@@ -684,12 +693,18 @@ const CSS = `
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--text-dim, #9aa7b6);
+  color: var(--text-dim);
   font-size: 10.5px;
   text-align: left;
   cursor: pointer;
 }
-.pi-panel-sub-toggle:hover { color: var(--text, #e7ecf2); background: var(--bg-hover, #1c2430); }
+.pi-panel-sub-toggle:hover { color: var(--text); background: var(--bg-hover); }
+.pi-panel-sub-toggle:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .pi-panel-chevron {
   display: inline-block;
   font-size: 9px;
@@ -699,11 +714,11 @@ const CSS = `
 }
 .pi-panel-chevron.open { transform: rotate(90deg); }
 .pi-panel-sub-running {
-  color: var(--accent, #4cc38a);
+  color: var(--accent);
   font-size: 10px;
 }
 .pi-panel-sub-waiting {
-  color: var(--purple, #b18cf2);
+  color: var(--purple);
   font-size: 10px;
 }
 .pi-panel-sub-list {
@@ -720,30 +735,30 @@ const CSS = `
   padding: 1px 3px;
   border-radius: 4px;
   font-size: 10.5px;
-  color: var(--text-dim, #9aa7b6);
+  color: var(--text-dim);
   cursor: pointer;
 }
-.pi-panel-sub-row:hover { background: var(--bg-hover, #1c2430); color: var(--text, #e7ecf2); }
+.pi-panel-sub-row:hover { background: var(--bg-hover); color: var(--text); }
 .pi-panel-sub-dot {
   flex: 0 0 auto;
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--text-faint, #6c7887);
+  background: var(--text-faint);
 }
 .pi-panel-sub-row.status-running .pi-panel-sub-dot {
-  background: var(--blue, #5aa9e6);
+  background: var(--blue);
   animation: pi-panel-pulse 1.2s ease-in-out infinite;
 }
-.pi-panel-sub-row.status-queued .pi-panel-sub-dot { background: var(--amber, #e6b450); }
-.pi-panel-sub-row.status-completed .pi-panel-sub-dot { background: var(--accent, #4cc38a); }
+.pi-panel-sub-row.status-queued .pi-panel-sub-dot { background: var(--amber); }
+.pi-panel-sub-row.status-completed .pi-panel-sub-dot { background: var(--accent); }
 .pi-panel-sub-row.status-error .pi-panel-sub-dot,
 .pi-panel-sub-row.status-failed .pi-panel-sub-dot,
 .pi-panel-sub-row.status-aborted .pi-panel-sub-dot,
-.pi-panel-sub-row.status-stopped .pi-panel-sub-dot { background: var(--red, #e5534b); }
+.pi-panel-sub-row.status-stopped .pi-panel-sub-dot { background: var(--red); }
 .pi-panel-sub-type {
   flex: 0 0 auto;
-  color: var(--amber, #e6b450);
+  color: var(--amber);
   font-size: 10px;
   font-weight: 500;
 }
@@ -753,23 +768,23 @@ const CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text, #e7ecf2);
+  color: var(--text);
 }
 .pi-panel-sub-meta {
   flex: 0 0 auto;
-  color: var(--text-faint, #6c7887);
+  color: var(--text-faint);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
 .pi-panel-sub-more {
   padding: 1px 3px;
-  color: var(--text-faint, #6c7887);
+  color: var(--text-faint);
   font-size: 10px;
   font-style: italic;
 }
 .pi-panel-empty {
   padding: 12px 10px;
-  color: var(--text-dim, #9aa7b6);
+  color: var(--text-dim);
   font-size: 11.5px;
   text-align: center;
 }
@@ -789,6 +804,16 @@ const CSS = `
   .pi-panel-card.state-waiting .pi-panel-state-dot,
   .pi-panel-running-dot,
   .pi-panel-sub-row.status-running .pi-panel-sub-dot { animation: none; }
+}
+/* Touch targets: the sidebar column is a drawer below 820px (the same
+   breakpoint as the host sidebar drawer and its 40px kit targets), so the
+   compact rows step up to >=40px and a card to >=44px there. */
+@media (max-width: 820px) {
+  .pi-panel-scope,
+  .pi-panel-group-toggle,
+  .pi-panel-sub-toggle,
+  .pi-panel-sub-row { min-height: 40px; }
+  .pi-panel-card { min-height: 44px; }
 }
 @keyframes pi-panel-spin { to { transform: rotate(360deg); } }
 @keyframes pi-panel-pulse {

@@ -54,6 +54,12 @@ Daemon, web UI, plugin host: see [`server/README.md`](./server/README.md),
 [`PIWEB_PLUGIN_SPEC.md`](./PIWEB_PLUGIN_SPEC.md) (plugin manifest/facets, slots
 and shared React; `pi-panel.sidebar` in `../pi-panel/pi-web/` is the first plugin,
 `pi-panel.kanban` its `main`-slot main view).
+The web UI is **Vite + React 19 + TypeScript** with **Tailwind CSS v4 + shadcn/ui**
+(preset `b1D0dv72` / style `radix-mira`, `web/components.json`; the kit layer
+is `web/src/components/kit/*`, the vendored primitives `web/src/components/ui/*`).
+The pi-web `--*` palette stays the single source of truth: the Tailwind bridge
+in `web/src/styles.css` maps the shadcn names onto it, so the theme contract
+and the plugin contract are unchanged.
 The web UI ships a **dark + light theme** (Auto / Dark / Light, stored per
 browser in `pi-web.theme`, applied as `data-theme` + `color-scheme` on `<html>`
 with CSS-variable token palettes; plugins share the same variables): see

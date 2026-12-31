@@ -147,7 +147,7 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   is `aria-hidden` with a `.pi-panel-sr-only` label next to it —
   `running` / `waiting for subagents` / `done` / `idle`):
   `idle` = faint filled dot; `gen` = solid 1.5px ring in `--blue` spinning at
-  0.8 s; `waiting` = **dashed** 1.5px ring in `var(--purple, #b18cf2)` spinning
+  0.8 s; `waiting` = **dashed** 1.5px ring in `var(--purple)` spinning
   at 1.2 s (shape + rhythm differ from `gen`, not color alone; 7.28:1 on the
   dark `--bg`, 6.57:1 on the light one); `done` = filled `--accent` dot. A
   `@media (prefers-reduced-motion: reduce)` block turns off the `gen`,
@@ -209,7 +209,13 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   different running counts;
 - highlights the card matching `host.selectedSession.id` / pid (`.selected`);
   shows `Loading agents…` until the first frame and `No active agents` when
-  empty; ships scoped `.pi-panel-*` CSS with host CSS-var fallbacks; no global
+  empty; ships scoped `.pi-panel-*` CSS that uses **host tokens only** — plain
+  `var(--token)` with no `var(--x, <dark fallback>)` (the host always defines
+  the palette, and a fallback would win over the light theme), zero colour
+  literals, the host accent focus ring (`outline: 2px solid var(--accent)`), the
+  host `--radius-sm` card radius and the host `--sans` stack; the ≤820px block
+  gives its controls the host touch sizes (40px rows, 44px cards) since the
+  sidebar is a drawer at that width. No global
   selectors, no `document.body` mutation.
 
 ### Rebuild `web.js`
@@ -222,11 +228,11 @@ different bytes for identical sources:
 ```bash
 cd /home/sang/.pi/agent/extensions && \
 node pi-web/scripts/build-plugin-web.mjs pi-panel/pi-web
-# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/web.js (49973 bytes)
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/web.js (50485 bytes)
 ```
 
-(The committed file was built from that cwd: 49973 bytes, md5
-`b597dccb80e170da95044c64a62faa8d`. Rebuilding twice from the same cwd is
+(The committed file was built from that cwd: 50485 bytes, md5
+`610f5d62ef4db20f951686198fcd1d3a`. Rebuilding twice from the same cwd is
 byte-identical; rebuilding from `~` produces the same size but different module
 comments, so keep the cwd fixed when checking `git diff`.)
 
@@ -239,7 +245,8 @@ local modules (`./tree.ts`); Rolldown inlines them into the bundle.
 
 ```bash
 cd /home/sang/.pi/agent/extensions/pi-panel/pi-web && node --test
-# or one file at a time: node --test server.test.ts / node --test tree.test.ts
+# or one file at a time: node --test server.test.ts / node --test tree.test.ts /
+#                        node --test web-style.test.ts
 ```
 
 `tree.test.ts` covers the pure list module (recency ordering / state + pid
@@ -255,13 +262,20 @@ that the header counts (`1 running · 1 waiting`), the card order
 (`gen → waiting → done → idle`), `renderState`, `agentRenderState ===
 effectiveRecordState` for every (state, renderState) combination, the
 `piState` card item's own `state` field and the card title (a renamed session
-titles the same on tmux and web) all agree.
+titles the same on tmux and web) all agree; `web-style.test.ts` is the style
+contract of this facet: the `const CSS` block of `web.tsx` is checked against
+the host stylesheet (`pi-web/web/src/styles.css`) — every `var(--token)` is
+declared by the host, no `var(--x, <fallback>)`, no colour literal, the host
+accent focus ring on every control, `--radius-sm` / `--sans` geometry, the
+≤820px 40/44px touch block — and the same checks run on the built `web.js` so a
+stale bundle fails.
 
 ## Files
 
 - `plugin.json` — manifest (`piWeb.api: ^1`, `server: server.ts`, `web: web.js`)
 - `server.ts` — server facet (pi-status store read + sidebar-ui state + SSE/RPC)
 - `web.tsx` — browser facet source (React component + slot registration)
+- `web-style.test.ts` — style contract (host tokens only, focus ring, touch sizes, bundle in sync)
 - `tree.ts` — pure sidebar-list model: recency ordering (`compareAgentsByRecency`), lead (bot) split + `sidebarSections` (lead group + one flat list, no directory grouping), lead-group fold state + `pi-web.sidebarTree`, `cardTitle` (the card title rule shared with the tmux card body)
 - `../lead.ts` — the generic `lead` card-flag reader shared with the tmux sidebar (inlined into `web.js` by Rolldown)
 - `web.js` — built browser facet (ESM, shared React external)

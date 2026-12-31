@@ -8,9 +8,15 @@ following [`../WEB_PROTOCOL.md`](../WEB_PROTOCOL.md) (daemon ↔ browser, **CLI
 Live only**) and the event shapes of [`../PROTOCOL.md`](../PROTOCOL.md)
 (extension ↔ daemon). Every session is a pi CLI/TUI process bridged through
 the pi-web extension; there is no daemon-owned rpc session, no history browsing
-and no prewarm. It is plain React + TypeScript + Vite with no external UI kit;
-the runtime dependencies are just `react`, `react-dom`, `marked` and
-`dompurify`.
+and no prewarm. The frontend is **Vite + React 19 + TypeScript** with **Tailwind
+CSS v4 + shadcn/ui** on top: the shadcn preset is `b1D0dv72` (style
+`radix-mira`, `--base radix`), the vendored primitives live in
+`src/components/ui/*`, the thin typed wrappers every page migrated onto in
+`src/components/kit/*`, icons come from `lucide-react` and toasts from `sonner`.
+The pi-web palette (`--*` tokens) stays the single source of truth: the
+Tailwind bridge at the bottom of `src/styles.css` points the shadcn semantic
+names at those tokens, so both themes and the plugin contract are unchanged.
+See **Stack** below.
 
 ## Quick start
 
@@ -33,6 +39,31 @@ npm run typecheck   # tsc --noEmit
 
 The daemon serves `web/dist` by default (`PI_WEB_WEB_DIR` / `--web-dir`
 override); if `dist/` is missing, build it with `npm run build`.
+
+### Stack
+
+- **Vite 8 + React 19 + TypeScript** (`strict`, `react-jsx`, `@/` → `src/`).
+- **Tailwind CSS v4** through `@tailwindcss/vite` — no `tailwind.config.js`;
+  the theme lives in the `@theme inline` block at the bottom of
+  `src/styles.css` (see **Styling** below).
+- **shadcn/ui**, generated from preset **`b1D0dv72`** with
+  `npx shadcn@latest init --base radix --preset b1D0dv72` and recorded in
+  `components.json` (`style: "radix-mira"`, `baseColor: "neutral"`,
+  `cssVariables: true`, `iconLibrary: "lucide"`, `tailwind.css:
+  "src/styles.css"`, aliases `@/components`, `@/components/ui`, `@/lib/utils`,
+  `@/hooks`). Re-running `shadcn add <name>` keeps writing into
+  `src/components/ui/*`, which is committed (vendored) like the rest of `src/`.
+- **Kit layer** `src/components/kit/*`: `Btn` (text button), `IconButton`
+  (icon-only button + Radix tooltip, hover-only on coarse pointers),
+  `AppDialog` (modal dialog with an explicit `aria-modal`), `KitMenu` (Radix
+  dropdown menu), `Field` (label/hint/error layout), `Tabs` (forwards
+  `orientation`) plus the pure `model.ts` / `dialogEscape.ts` contracts.
+- **`src/lib/utils.ts`** — `cn` (the `cn` package), the shadcn class helper.
+- **`lucide-react`** icons and **`sonner`** toasts (`components/Toasts.tsx` +
+  `src/toast.ts`); `marked` + `dompurify` still render the Markdown.
+- The `--*` palette of `src/styles.css` is **not** replaced by shadcn's oklch
+  defaults: the bridge maps `--color-*` onto the pi-web tokens, so `Auto` /
+  `Dark` / `Light` (`data-theme`) and every plugin keep working unchanged.
 
 ### Environment
 
@@ -530,6 +561,129 @@ toasts `This session is already running in terminal pi process <pid>. Use
   match hides the menu. Prompts whose trimmed text starts with `/` are sent
   with `expandPromptTemplates: true`; other prompts are unchanged.
 
+## Styling (`src/styles.css`)
+
+One stylesheet, two halves: the **pi-web token + global layer** (hand-written)
+and the **Tailwind v4 ↔ token bridge** (`@theme inline`, written last so it
+wins over whatever `shadcn init` emits). Everything a page paints is either a
+Tailwind utility whose `--color-*` resolves to a pi-web token, a kit component
+built from those utilities, or one of the small number of hooks below — the
+hand-written chrome (`.modal-*`, `.btn-*`, `.icon-btn`, `.menu-pop`, `.toast`,
+`.text-input`, `.badge*`, `.surface*`, `.settings-*`, `.import-*`, `empty-card`,
+… ) is gone.
+
+`src/styles.css`, in file order:
+
+1. **`@import`s + `@source not`** — `tailwindcss`, `tw-animate-css`,
+   `shadcn/tailwind.css`, plus `@source not "../README.md"`: Tailwind v4 scans
+   the project for class names, and this README *documents* utilities
+   (`max-sm:bottom-0`, …) that would otherwise compile their own dead rules
+   into the bundle (`src/**` stays in the scan). There
+   is **no** `tailwind.config.js` and **no** `@fontsource-variable/inter`
+   import: `--sans` stays the system UI stack, so the preset's Inter faces would
+   never be referenced (dropping the import also keeps ~300 KB of woff2 files
+   out of `dist/assets`). `themeCss.test.ts` pins the pairing: the font is
+   imported exactly when `--sans` asks for `Inter Variable`. The
+   `@fontsource-variable/inter` package is still listed in `package.json` (it
+   shipped with the preset and nothing else imports it).
+2. **`@custom-variant dark (&:where([data-theme="dark"] *, [data-theme="dark"]))`**
+   — every `dark:` utility follows the root `data-theme` attribute; there is no
+   `.dark` class anywhere (and no `.dark {}` palette block).
+3. **Token blocks** (see **Theme**): `:root` (shared, theme independent),
+   `:root, :root[data-theme="dark"]` (dark palette + `color-scheme: dark`) and
+   `:root[data-theme="light"]` (light palette + `color-scheme: light`), both
+   palettes declaring the same token names.
+4. **`@layer base`** — the element reset (`box-sizing`, `html, body, #root`
+   height, body background / colour / `var(--sans)`, `touch-action:
+   manipulation` on controls, `::selection`, scrollbars). Layered on purpose:
+   unlayered rules beat every Tailwind layer, so the old unlayered
+   `button, input, textarea { font: inherit; color: inherit }` would have
+   swallowed `text-*` utilities on shadcn buttons and fields. Everything that
+   must *beat* utilities — the layout hooks, the mobile block and `.markdown` —
+   stays unlayered.
+5. **Primitives + kit hooks** — `.spinner` / `.spinner-xs` / `.spinner-lg` and
+   the keyframes, then the kit geometry the denser `radix-mira` preset would
+   otherwise shrink: `[data-kit="icon-btn"]` 30×30, `[data-kit="btn"]`
+   `min-height: 30px`, `.kit-field*`, `.kit-menu-trigger-label`,
+   `.kit-menu-chevron` (`.open` rotates 180°) and
+   `.kit-menu-item[data-active="true"]` (accent-soft fill, accent text).
+6. **z-index layers** — Radix portals the dialog / tooltip / menu / popover
+   content into `document.body`, where the preset's layered `z-50` loses to the
+   shell's unlayered layers. The portal surfaces therefore carry explicit
+   layers: sidebar drawer `.sidebar` **60** (its backdrop 55), right-hand dock
+   sheet `.right-panel` **65**, `[data-slot="dialog-overlay"]` /
+   `[data-slot="dialog-content"]` **70** (any modal covers the phone drawer),
+   and `[data-slot="tooltip-content"]` / `[data-slot="dropdown-menu-content"]`
+   / `[data-slot="popover-content"]` **100** (a tooltip opened from inside a
+   dialog is never clipped under its scrim). Sonner's toaster renders inline
+   with its own `999999999` layer, above all of them.
+7. **App shell** — `.app-shell` (`height: 100%; height: 100dvh` plus
+   `@supports (height: 100dvh) { height: var(--app-h, 100dvh) }`, so the soft
+   keyboard can shrink it — `src/viewport.ts`).
+8. **Plugin slot hooks** — `.plugin-slot` (fills and scrolls its column),
+   `.plugin-slot[data-slot="sidebar.actions"]` (compact, non-scrolling button
+   row), `.plugin-slot[data-slot="sidebar.right"]`,
+   `.plugin-slot[data-slot="composer.status"]` and `.plugin-slot-error`. These
+   are the only element shapes the host lends a plugin (see **Plugin host**).
+9. **Shell layout hooks** — `.menu-btn` (hidden on desktop, shown ≤820px),
+   `.main-view-body > .plugin-slot`, `body.layout-resizing` (cursor guard while
+   a column drag is in flight) and `.header-controls`.
+10. **Chat geometry** — `.chat-scroll` (the scroll container with
+    `overflow-anchor: none`), `.chat-inner` (`max-width: var(--chat-w)`),
+    `.composer-dock` (`padding-right: var(--turn-nav-w)`), `.composer`,
+    `.composer-attach`, `.composer-hint`.
+11. **`.markdown`** — the rendered transcript Markdown: headings, lists
+    (`list-style: revert`, because Tailwind's preflight resets them), links,
+    `code` / `pre` on `--code-inline-bg` / `--code-bg`, blockquotes, tables that
+    scroll in their own box, `img { display: inline }`.
+12. **`.import-tree { --import-tree-indent: 14px }`** — the one custom property
+    the import tree rows read
+    (`paddingInlineStart: calc(6px + level * var(--import-tree-indent))`,
+    level capped at 6); 10px at ≤640px so deep paths stay readable at 390px.
+13. **Responsive** — `@media (max-width: 820px)`: the sidebar becomes a fixed
+    drawer (`translateX(-102%)`, `--shadow-drawer`), `.sidebar-backdrop` on
+    `--scrim`, `.menu-btn` shows, header / main-view-header / chat / composer
+    paddings shrink, `.command-desc` hides. `≤520px`: the header title steps
+    down. `prefers-reduced-motion: reduce`: `.spinner`, `.animate-spin` and the
+    chevron transitions stop.
+14. **Fold + turn-rail leftovers** — `.turn-process-body[hidden]`,
+    `.tool-body[hidden]`, `.msg-body-collapsed { display: none }` (a Tailwind
+    `flex` would beat the UA `[hidden]` rule); `≤480px` drops
+    `.turn-process-hint`; `≤900px` compresses the rail into 8px ticks and turns
+    the dock into a full-screen sheet; `≤560px` hides the rail.
+15. **Mobile & touch** — `html.keyboard-open` paddings; `≤820px` the 16px
+    inputs (`.composer-input`, `[data-slot="input"]`), the ≥40px kit targets
+    (`[data-kit="icon-btn"]` 40×40, `[data-kit="btn"]` `min-height: 40px`),
+    the ≥44px composer actions (`.composer-attach`, `.composer-send` 48×44,
+    `.composer-stop`), `.chat-jump-latest`, `.kit-menu-item` / `.tool-head`
+    `min-height: 40px`, `.turn-process-head` padding, and
+    `env(safe-area-inset-*)` on the header, main-view chrome, drawer, dock and
+    composer; `≤640px` the import-tree indent and the jump-to-latest box.
+16. **`@theme inline` bridge** — written last, and every value is a single
+    `var(--pi-web-token)` (no `oklch()`, no `var(--x, fallback)`):
+    `--color-background|foreground|card|card-foreground|popover|popover-foreground|primary|primary-foreground|secondary|secondary-foreground|muted|muted-foreground|accent|accent-foreground|destructive|border|input|ring`,
+    the extra status tones the migrated chrome needs (`--color-faint`,
+    `--color-primary-strong|soft|border`, `--color-success|success-soft`,
+    `--color-warning|warning-foreground|warning-soft|warning-border`,
+    `--color-destructive-soft|border|foreground|foreground-strong`,
+    `--color-purple-soft`, `--color-code`, `--color-scrim-strong`,
+    `--color-on-scrim`, `--color-sidebar*`), `--font-sans` / `--font-mono` /
+    `--font-heading` (`var(--sans)` / `var(--mono)`) and the radius scale off
+    `--radius` (`--radius-sm` 0.6×, `--radius-md` 0.8×, `--radius-lg` 1×,
+    `--radius-xl` 1.4×, …).
+    **Naming trap:** `--color-accent` maps to `--bg-hover` — shadcn's `accent`
+    is a subtle hover surface, while pi-web's brand `--accent` is `primary` /
+    `ring`. `shadcn init`'s oklch `:root` palette, its `.dark {}` block and its
+    `@layer base { * { @apply border-border } }` were deliberately not kept.
+
+`src/themeCss.test.ts` enforces the file: dark/light token parity,
+`color-scheme`, **no raw colour outside the three token blocks**, every
+`var(--…)` defined, no `oklch()` / fallbacks in the bridge, the z-index layers,
+the absence of each retired hand-written rule (`.menu-pop`, `.btn-primary`,
+`.btn-ghost`, `.icon-btn`, `.toast`, `.toasts`, `.modal-backdrop`, the
+`.sidebar` box, `.tool-card`, `.turn-nav-item.active`, the fold rules, …) and
+WCAG AA contrast for every text token pair in both themes.
+
 ## Theme
 
 pi-web ships two themes (dark + a light palette) and a three-way per-browser
@@ -588,7 +742,9 @@ without their own theme code (contract for plugins: `../PIWEB_PLUGIN_SPEC.md` �
 
 All other rules in `styles.css` only use `var(--…)` — no raw hex / `rgb()` /
 `rgba()` colours remain outside the token blocks (`src/themeCss.test.ts`
-enforces this, and that both blocks declare the same token set). `--selection-bg`
+enforces this, and that both blocks declare the same token set; the Tailwind
+bridge in the same file only *references* these tokens, see
+**Styling (`src/styles.css`)**). `--selection-bg`
 (`::selection`), `--scrollbar-thumb` (`scrollbar-color` + `::-webkit-scrollbar`),
 `--bg-popover` (menus/toasts/notices), `--bg-error` (error toast/banner),
 `--code-bg` / `--code-inline-bg` (Markdown + tool output), `--scrim` /
@@ -698,13 +854,17 @@ for normal text). Measured ratios:
 Plugins inherit the host variables on `<html>` (including plugin-injected
 `<style>` and inline `style={{}}`). The contract is documented in
 `../PIWEB_PLUGIN_SPEC.md` → "Theming & CSS variables": never hard-code colours,
-write `var(--token, <dark fallback>)` (the existing pi-panel sidebar and kanban
-facets already do this, e.g. `var(--border, #222b36)` — with the host variables
-present they now resolve to the active theme), and read
+write plain `var(--token)` (no fallback — the host always defines the palette,
+and a `var(--x, #dark)` fallback would shadow the light theme), use
+`color-mix(in srgb, var(--accent) …)` for derived tints, and read
 `document.documentElement.dataset.theme` / observe it with a `MutationObserver`
-if JS must branch on the theme. The host side of the contract is enforced by
-`themeCss.test.ts` (both palettes define every plugin-used token, and the spec
-+ this README document them).
+if JS must branch on the theme. Both shipped facets follow it: `pi-panel.sidebar`
+and `pi-panel.kanban` declare exactly the same rules (host tokens only, zero
+colour literals, accent focus ring, 40/44px touch targets). The host side of
+the contract is enforced by `themeCss.test.ts` (both palettes define every
+plugin-used token, and the spec + this README document them); the plugin side
+by the style contracts in `../../pi-panel/pi-web/web-style.test.ts` (sidebar
+facet) and `../../pi-panel/pi-web/kanban/ui.test.ts` (kanban facet).
 
 ## Plugin host
 
@@ -777,8 +937,9 @@ facets. The browser loads only the web facet.
   />` as the body. Closed (or no matching contribution) renders nothing, so no
   empty column is left. `Escape` closes the dock only when the key is not
   owned by something else: never from an input/textarea/select/contenteditable
-  (the composer uses Esc to interrupt) and never while a `.menu-pop` or an
-  `aria-modal` dialog is open. Width is `clamp(320px, --right-panel-w, 60vw)`
+  (the composer uses Esc to interrupt) and never while a menu (`[role="menu"]`,
+  a portaled Radix popover/dropdown panel) or an `aria-modal` dialog is open.
+  Width is `clamp(320px, --right-panel-w, 60vw)`
   (default `--right-panel-w: 420px`); at ≤900px the panel becomes a fixed
   full-screen sheet instead of squeezing the chat column.
 - **Main view** (`src/components/MainView.tsx`, `src/plugins/mainView.ts`):
@@ -797,7 +958,7 @@ facets. The browser loads only the web facet.
   `.main-view-header` (mobile `.menu-btn`, `h1.main-view-title` = the
   contribution's `title` or id, and a `Back to session` button) plus
   `.main-view-body` holding `<PluginSlot name="main" only={...} />` at the full
-  width of `.main-area` (the chat resizer and the dock column math do not
+  width of the main area (the chat resizer and the dock column math do not
   apply). Returning to the session window: the `Back to session` button, the
   launcher's `toggle(id)` again, `Escape` (same guards as the dock), or
   **selecting a session** (`selectSession` closes the main view). Opening a
@@ -884,14 +1045,20 @@ web/
   index.html               Vite entry: early theme bootstrap (pi-web.theme + prefers-color-scheme,
                            normalised like parseThemePref; data-theme + color-scheme +
                            meta theme-color), first-paint canvas style, shared React import map (/sdk/*.js)
+  components.json          shadcn/ui config (style `radix-mira`, baseColor neutral, cssVariables,
+                           iconLibrary lucide, `@/` aliases, tailwind.css = src/styles.css) —
+                           written by `npx shadcn@latest init --base radix --preset b1D0dv72`
   package.json             scripts: dev / gen-sdk / build / preview / typecheck / test
   tsconfig.json            strict TS, react-jsx, bundler resolution, noEmit
-  vite.config.ts           React plugin, dev proxy /api -> VITE_PI_WEB_TARGET, outDir dist
+  vite.config.ts           React + Tailwind v4 plugin, `@/` alias, dev proxy /api ->
+                           VITE_PI_WEB_TARGET, outDir dist
   scripts/gen-sdk.mjs      generates public/sdk/*.js from installed React exports
   public/sdk/*.js          shared React shims (react, jsx-runtime, react-dom, react-dom/client)
   src/
     global.d.ts            global __PI_WEB_PLATFORM__ type
-    main.tsx               React root; installs globalThis.__PI_WEB_PLATFORM__
+    main.tsx               React root; installs globalThis.__PI_WEB_PLATFORM__; mounts the sonner
+                           `<Toaster />` (bottom-right, safe-area offset on phones) inside the
+                           shadcn `TooltipProvider`
     App.tsx                auth, sessions polling, SSE lifecycle, actions, plugin host actions,
                            settings dialog state (`settingsOpen` + `Ctrl+,`)
     api.ts                 fetch wrappers, ApiError/describeError, plugin API + SSE helpers
@@ -920,11 +1087,18 @@ web/
     settings.ts            pure: settings page model — sections (Appearance/Shortcuts/Other),
                            `Ctrl+,` detection (`isSettingsShortcut`), composer shortcut select
                            values, browser-local storage key list + `storedPreferenceKeys`
-    popover.ts             pure: keep an opened menu popover inside the viewport horizontally
-                           (`fitPopoverLeft`, used by `Menu.tsx`)
+    toast.ts               pure: toast presentation model (kinds, 3.5s / 6.5s durations, dedupe key,
+                           sonner variant mapping)
+    focus.ts               pure: web-focus reporting rule (`reportWebFocus` — user gestures only)
+    popover.ts             pure: `fitPopoverLeft` viewport-clamp math (10px margin). No longer wired
+                           into a component: `Menu.tsx` is a portaled Radix `Popover` placed by
+                           Popper; the module documents the placement rule and is pinned by
+                           `popover.test.ts`
     format.ts              pure: tokens/cost/bytes/duration/relative-time/args/cwd/hash/stripAnsi helpers
-    styles.css             dark + light theme tokens (CSS variables, `:root[data-theme=…]`),
-                           command menu, responsive
+    styles.css             pi-web tokens (dark + light `:root[data-theme=…]`) + global layer
+                           (`@layer base`, plugin-slot / layout hooks, `.markdown`, responsive,
+                           mobile + safe-area) + the Tailwind v4 ↔ token `@theme inline` bridge
+    lib/utils.ts           `cn` (shadcn class helper, re-exported from the `cn` package)
     entries.test.ts        node:test — entry parsing, tool pairing, dedupe, usage, titles, truncation marker
     stream.test.ts         node:test — deltas, message_end, tools, seq filter, state, queue, reconcileSnapshot
     queue.test.ts          node:test — pending-queue normalization + composer strip rows
@@ -937,9 +1111,14 @@ web/
     viewport.test.ts       node:test — keyboard/visualViewport adjustment thresholds
     summaryCache.test.ts   node:test — `pi-web.lastSummary` parse/persist/clear + placeholder summary
     commands.test.ts       node:test — slash-command matching, completion, prompt detection
+    keymap.test.ts         node:test — TUI keybinding parsing/mapping + `pi-web.keymap` overrides
+    drafts.test.ts         node:test — per-session draft store (isolation, caps, storage failures)
     layout.test.ts         node:test — width clamps, `pi-web.layout` parse/persist, drag + keyboard math
+    turns.test.ts          node:test — turn grouping/folding model (openers, steps, running/error meta)
+    collapse.test.ts       node:test — `FoldStore` (`pi-web.folds`) caps, keys, persistence
     format.test.ts         node:test — formatting + stripAnsi helpers
     launch.test.ts         node:test — cwd validation/suggestions, home guess, starting placeholder rules
+    focus.test.ts          node:test — `reportWebFocus` (user vs programmatic selection, failures)
     importable.test.ts     node:test — import filter/sort/group, row status, import/switch state machine
     sessionTree.test.ts    node:test — import file-tree model: cwd parsing (home/~, `/~`, Windows,
                            UNC/relative, `..`), chain collapsing, ordering (nested + collapsed nodes
@@ -949,6 +1128,17 @@ web/
                            list + tree views, ARIA tree item set, roving tabindex wiring, <mark>
                            highlights (no raw HTML), row status actions, empty states, 200-row hint,
                            sampling-only import-* hooks and the removed legacy CSS
+    shell.test.ts          node:test — app-shell contract: Sidebar/Header/RightPanel/MainView/
+                           LayoutResizer/Login/Selectors primitives, hooks the stylesheet still
+                           keeps, and no hand-written `.menu-*` / `.sidebar` box left
+    chat.test.ts           node:test — ChatView/TurnNav/TurnProcess/ToolCard/MessageItems/Composer/
+                           Markdown/ImageGrid contract: shadcn primitives, token utilities, fold
+                           affordances, sampling hooks, composer keymap/queue/attachments
+    dialogs.test.ts        node:test — Settings/Start CLI dialogs on the kit `AppDialog`:
+                           `role=dialog` + `aria-modal`, Esc/focus/Tab, tabs wrapper, busy-safe
+                           dismissal, removed `.modal-*` / `.settings-*` CSS
+    kit.test.ts            node:test — kit layer: `IconButton`/`Btn`/`AppDialog`/`KitMenu`/`Field`/
+                           `Tabs` props contracts, hover-only tooltip, `cn` utility, 30/40px hit boxes
     plugins.test.ts        node:test — slot registry: declared slots, register/order/dispose/
                            unknown/duplicate, title, selectContributions (`only`),
                            resolveAgentSession (cached hit / refresh-then-retry / still missing,
@@ -956,16 +1146,18 @@ web/
     theme.test.ts          node:test — `pi-web.theme`: parse/resolve (Auto/Dark/Light × OS),
                            read/write/clear, bad values, throwing storage, applyResolvedTheme
     themeCss.test.ts       node:test — stylesheet contract: dark/light token parity, `color-scheme`,
-                           no raw colours outside token blocks, every var() defined, index.html
-                           bootstrap before bundle + its resolved theme/theme-color (run against
-                           fake DOM), WCAG AA contrast per token pair, plugin docs
+                           no raw colours outside token blocks, every var() defined, the Tailwind
+                           bridge mapping, index.html bootstrap before bundle + its resolved
+                           theme/theme-color (run against fake DOM), WCAG AA contrast per token
+                           pair, plugin docs
     settings.test.ts       node:test — settings page: sections, `Ctrl+,` shortcut detection,
                            shortcut select values, storage keys + source/CSS contract (no
                            theme/shortcut menus in header/main view/composer, sidebar footer gear,
                            `role="dialog"`/`aria-modal`, three groups, Esc/focus/tab handling,
                            mobile sheet)
-    popover.test.ts        node:test — popover placement: `.menu-pop` CSS contract + viewport
-                           clamp math (left/right edge overflow, margin, relative offset)
+    popover.test.ts        node:test — menu contract: `Menu.tsx` is a Radix Popover with
+                           `role="menu"`, no `.menu-pop` / `.menu` / `.menu-trigger` CSS, the
+                           Escape shield probes `[role="menu"]`, plus the `fitPopoverLeft` math
     plugins/
       registry.ts          pure slot registry (declared slots, `only` filter, stable snapshots, subscribe)
       types.ts             web-facet contract types (PluginWebContext, slots, panel, events, rpc)
@@ -980,53 +1172,81 @@ web/
       MainView.tsx         main view shell (title + Back to session) for the main slot
       LayoutResizer.tsx    draggable column divider (`role="separator"`): pointer + keyboard, reset on double-click
       Header.tsx           state indicator, title/source badges, Start CLI / Import / Close session
-      SettingsDialog.tsx   the one settings page (modal dialog): Appearance / Shortcuts / Other tabs,
-                           Esc + focus handover + Tab trap
+      SettingsDialog.tsx   the one settings page (kit `AppDialog`): Appearance / Shortcuts / Other
+                           tabs, Esc + focus handover + Tab trap
       SettingsAppearance.tsx  settings group: Theme (Auto / Dark / Light radiogroup)
       SettingsShortcuts.tsx   settings group: TUI baseline + per-action override selects, Reset to TUI
       SettingsOther.tsx       settings group: column-width reset, localStorage keys, connection state
       SettingsRow.tsx      one setting row: title + current value + description + control
       ChatView.tsx         conversation scroll area, auto-follow, jump-to-latest, empty/loading/starting states
       MessageItems.tsx     user/assistant/custom/compaction items, streaming message
+      TurnNav.tsx          right-hand turn rail (in flow, `--turn-nav-w`)
+      TurnProcess.tsx      collapsible process group of a turn (fold head + steps)
       ToolCard.tsx         collapsible tool call card
       Markdown.tsx         marked + DOMPurify (+ link hardening)
       ImageGrid.tsx        base64 image thumbnails
       Composer.tsx         textarea, slash-command menu, vertical toolbar (attach, model, thinking, Send/Stop), image attachments
       Selectors.tsx        ModelMenu and ThinkingMenu used by the composer toolbar
-      StartCliDialog.tsx   cwd dialog + recent-directory chips for POST /api/cli
+      StartCliDialog.tsx   cwd dialog (kit `AppDialog`) + recent-directory chips for POST /api/cli
       ImportDialog.tsx     import/switch dialog (AppDialog): search, List/Tree view toggle, Resume-into footer
       ImportableRow.tsx    shared session row (list option / tree item): live Open, foreign disabled, Import
       ImportTree.tsx       file-tree view: role=tree, folder/session treeitems, roving tabindex keyboard
-      Menu.tsx             minimal dropdown (model/thinking selectors): "right: 0"
-                           `.menu-pop` clamped into the viewport before paint
-      Toasts.tsx           error/info toasts
-      Icons.tsx            small inline SVG icons (incl. gear, sun / moon / monitor for the theme options)
-  dist/                    build output (npm run build) — served by the daemon
+      Menu.tsx             dropdown (model/thinking selectors) on the shadcn `Popover`: portaled,
+                           `role="menu"`, Popper flip/collision placement, focus back to the trigger
+      Toasts.tsx           sonner bridge (`showToast`/`dismissToast`); policy in `src/toast.ts`
+      useFold.ts           render-layer fold store hook (`pi-web.folds`)
+      kit/Btn.tsx, IconButton.tsx, Dialog.tsx, Menu.tsx, Field.tsx, Tabs.tsx, index.ts
+                           the typed wrappers every page migrated onto (Phase 1): text button,
+                           icon-only button + hover-only tooltip, modal dialog (explicit
+                           `aria-modal`, busy-safe dismissal), Radix dropdown menu, label/hint/
+                           error layout, Tabs root (forwards `orientation`)
+      kit/model.ts, dialogEscape.ts, useCoarsePointer.ts
+                           pure kit contracts (accessible name, tooltip gating, dismiss rules)
+      ui/*.tsx             shadcn/ui primitives, vendored from preset `b1D0dv72` (style
+                           `radix-mira`): button, badge, card, checkbox, collapsible, command,
+                           dialog, alert-dialog, dropdown-menu, input, input-group, kbd, label,
+                           popover, radio-group, scroll-area, select, separator, sheet, sonner,
+                           switch, tabs, textarea, toggle, toggle-group, tooltip
+  dist/                    build output (npm run build) — served by the daemon: index.html,
+                           assets/index-<hash>.js + assets/index-<hash>.css (no webfont: `--sans`
+                           is the system stack), sdk/*.js
 ```
 
 Flowcharts for the whole client lifecycle (boot, snapshot, SSE events /
 reconnect, polling, session switch, pagination, optimistic echo, launch/import
 flows, mobile viewport): [`../docs/FLOW.md`](../docs/FLOW.md).
 
-Dependencies: `react`, `react-dom` (UI), `marked` (Markdown), `dompurify`
-(sanitizing rendered Markdown). Dev: `vite`, `@vitejs/plugin-react`,
-`typescript`, `@types/react`, `@types/react-dom`, `@types/node`.
-`package-lock.json` is checked in.
+Dependencies: `react`, `react-dom` (UI), `radix-ui` (shadcn primitives),
+`@fontsource-variable/inter` (declared but **not** imported — see **Styling**),
+`class-variance-authority` + `cn` (shadcn class helpers), `cmdk`
+(`ui/command.tsx`), `lucide-react` (icons), `sonner` (toasts), `marked`
+(Markdown), `dompurify` (sanitizing rendered Markdown), `tw-animate-css`.
+Dev: `vite`, `@vitejs/plugin-react`, `tailwindcss` + `@tailwindcss/vite`,
+`shadcn` (CLI, writes `src/components/ui/*`), `typescript`, `@types/react`,
+`@types/react-dom`, `@types/node`. `package-lock.json` is checked in.
 
 ## Tests
 
 ```bash
-npm test                                    # node --test src/*.test.ts
+npm test                                    # node --test src/*.test.ts → 351 tests
 node --test src/*.test.ts
 # or one file at a time, e.g.
-node --test src/entries.test.ts src/stream.test.ts src/queue.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/sessionTree.test.ts src/importDialog.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts src/settings.test.ts
+node --test src/entries.test.ts src/stream.test.ts src/queue.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/focus.test.ts src/importable.test.ts src/sessionTree.test.ts src/importDialog.test.ts src/shell.test.ts src/chat.test.ts src/dialogs.test.ts src/kit.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts src/settings.test.ts
 npm run typecheck
 npm run build
 ```
 
 The `*.test.ts` files import only pure `.ts` modules (no JSX, no React,
 no DOM) and run directly under Node 26's native TypeScript type stripping and
-under `tsc --noEmit` (`allowImportingTsExtensions`, `erasableSyntaxOnly`).
+under `tsc --noEmit` (`allowImportingTsExtensions`, `erasableSyntaxOnly`). The
+UI contract suites (`shell.test.ts`, `chat.test.ts`, `dialogs.test.ts`,
+`kit.test.ts`, `importDialog.test.ts`) read the `.tsx` sources and
+`src/styles.css` as text: they pin **which** shadcn/kit primitive each
+component renders, **which** token utility replaced a hand-written rule, and
+that the retired rule is really gone (the same technique `settings.test.ts` /
+`themeCss.test.ts` use for the shell and the theme). Browser APIs (`index.html`
+bootstrap, `applyResolvedTheme`) are exercised against a tiny fake DOM built in
+the test.
 Coverage includes deltas, `message_end` reconciliation (including the live
 truncation marker), `reconcileSnapshot`, the pending-queue mirror
 (`snapshot.queue` + `queue` events + composer rows),
@@ -1050,10 +1270,12 @@ contract (dark/light token parity, `color-scheme`, zero raw colours outside the
 token blocks, every `var()` defined, early-bootstrap placement in `index.html`
 plus its resolved `data-theme` / `color-scheme` / `theme-color` for stored,
 mixed-case, invalid and blocked-storage values, WCAG AA contrast for every text
-token pair in both themes, plugin token docs), the popover placement math
-(`fitPopoverLeft`: popovers already inside the viewport stay on the stylesheet
-placement, anchors at the left edge / wide popovers near the right edge are
-clamped to the 10px viewport margin),
+token pair in both themes, plugin token docs, the Tailwind bridge mapping and
+its `@fontsource-variable/inter` pairing), the shell/transcript/dialog
+component contracts on shadcn + the kit (`shell.test.ts`, `chat.test.ts`,
+`dialogs.test.ts`, `kit.test.ts`), the menu contract (`Menu.tsx` is a portaled
+Radix Popover with `role="menu"`, the Escape shield probes `[role="menu"]`, no
+`.menu-pop` rule is left) plus the retained `fitPopoverLeft` placement math,
 the CLI launch helpers (cwd validation/hints, directory suggestions, home
 guess, starting-placeholder rules), the import dialog helpers (filter, sort,
 cwd grouping, live/foreign/idle row status, import/switch state machine), the
@@ -1101,11 +1323,11 @@ What the client does on a phone / weak link:
   composer/toasts/sheets, `touch-action: manipulation` and ≥40px touch targets.
 - **Settings on touch**: the gear sits in the sidebar footer (bottom of the
   drawer), so it is a ≥40px tap target reachable from the drawer; the settings
-  dialog is a full-height bottom sheet at ≤640px with the section nav as a
-  horizontal tab row (`.settings-nav { flex-direction: row }`), ≥40px option
-  buttons / selects and an internally scrolling panel. The composer shortcut
-  editor is no longer hidden on `pointer: coarse` — it lives in the settings
-  page now.
+  dialog is a full-height bottom sheet at ≤640px (`max-sm:` Tailwind classes on
+  the dialog box) whose section nav becomes a horizontal tab row (`max-sm:` on
+  the tab list), with ≥40px option buttons / selects and an internally
+  scrolling panel. The composer shortcut editor is no longer hidden on
+  `pointer: coarse` — it lives in the settings page now.
 - **Cold start**: the last selected session's `id/title/cwd/source` is kept in
   `sessionStorage` (`pi-web.lastSummary`, `src/summaryCache.ts`) and used only
   until the first `GET /api/sessions` answers — the header shows the real title
@@ -1125,12 +1347,14 @@ What the client does on a phone / weak link:
 - **Reading**: `chat-jump-latest` ("↓ Latest") appears when the transcript is
   scrolled more than 80px away from the tail; code blocks and tables scroll in
   their own box, so the page never scrolls sideways.
-- **Menu popovers** (`src/popover.ts` + `Menu.tsx`): an opened `.menu-pop` is
-  measured before paint and, when the stylesheet's `right: 0` placement would
-  push it past a viewport edge (the left-justified header chips on the narrow
-  layout, a wide popover next to the right edge), anchored with an inline
-  `left` keeping a 10px margin instead (`right: auto`). Popovers that already
-  fit keep the plain CSS placement; a `resize` while open re-measures.
+- **Menu popovers** (`Menu.tsx` on the shadcn `Popover`): the panel is portaled
+  to `<body>` (`data-slot="popover-content"`, z-index 100) and placed by Popper
+  (`align="end"`, `sideOffset={6}`, `collisionPadding={10}`), so no ancestor
+  can clip it and a chip at either viewport edge (the left-justified header
+  controls on the narrow layout) is shifted into view instead of running off
+  screen — the pre-shadcn hand-measured `fitPopoverLeft` wiring is gone (`src/
+  popover.ts` keeps the pure rule + its tests). `Escape` / outside click dismiss
+  it and focus returns to the trigger.
 
 ## Known limitations / notes
 
@@ -1175,10 +1399,10 @@ What the client does on a phone / weak link:
   `data-theme` + `color-scheme` on `<html>` with an inline first-paint bootstrap
   in `index.html`. Dark + light token palettes live in `src/styles.css`; plugins
   share the same variables (see **Theme** above and
-  `../PIWEB_PLUGIN_SPEC.md`). Only the host shell is
-  themed here: plugin surfaces that still hard-code their own colours (e.g. the
-  current kanban board skin) stay as that plugin styles them until the plugin
-  adopts the tokens.
+  `../PIWEB_PLUGIN_SPEC.md`). Both shipped plugin facets
+  (`pi-panel.sidebar`, `pi-panel.kanban`) are on those tokens now — host
+  variables only, no colour literals and no `var(--x, fallback)` — so they flip
+  with `data-theme` like the shell.
 - **Plugins**: `main`, `sidebar.actions`, `sidebar.left`, `sidebar.right` and
   `composer.status` are rendered in v1 (the other slot names are reserved:
   `statusbar`, `composer.actions`, `message.renderer`, `tool.renderer`,
