@@ -193,19 +193,21 @@ test("kit hit boxes keep the shell geometry (30px desktop / >=40px touch)", () =
     /@media \(max-width: 820px\) \{[\s\S]*?\/\* Touch targets: ≥40px[\s\S]*?\[data-kit="icon-btn"\]\s*\{\s*width:\s*40px;\s*height:\s*40px;\s*\}[\s\S]*?\[data-kit="btn"\]\s*\{\s*min-height:\s*40px;\s*\}/;
   assert.match(css, touch, "≥40px kit touch targets ≤820px");
 
-  // The sidebar gear is an icon-only kit button: `.sidebar-settings-btn` may
-  // only carry the muted colour (no legacy full-width / flex-start text-button
-  // layout that would stretch the 30px hit box across the whole footer, and no
-  // per-gear size overrides that fight the kit rules above).
-  const gearRules = [...css.matchAll(/\.sidebar-settings-btn\s*\{([^}]*)\}/g)].map((match) => match[1]);
-  assert.equal(gearRules.length, 1, "exactly one .sidebar-settings-btn rule (colour only)");
-  assert.match(gearRules[0], /color:\s*var\(--text-dim\)\s*;/, "gear keeps its muted colour");
-  assert.doesNotMatch(
-    gearRules[0],
-    /\b(?:width|height|min-height|justify-content|gap)\s*:/,
-    "no sizing/alignment on .sidebar-settings-btn — the gear box comes from [data-kit=\"icon-btn\"]",
-  );
+  // The sidebar gear is an icon-only kit button whose muted colour is Tailwind
+  // now (`text-muted-foreground` in `Sidebar.tsx`): the old
+  // `.sidebar-settings-btn` / `.sidebar-settings-label` rules are gone, so no
+  // full-width text-button layout can come back and the 30px / 40px hit box
+  // stays owned by `[data-kit="icon-btn"]`.
+  assert.doesNotMatch(css, /\.sidebar-settings-btn/, ".sidebar-settings-btn rule removed (Tailwind now)");
   assert.doesNotMatch(css, /\.sidebar-settings-label/, "dead gear text-label rule removed");
+  const sidebar = componentSource("Sidebar.tsx");
+  assert.match(sidebar, /className="text-muted-foreground hover:text-foreground"/, "gear keeps its muted colour");
+  assert.doesNotMatch(sidebar, /w-full|justify-start/, "gear is not stretched into a full-width row");
+
+  // Menu items (`components/Menu.tsx` + `kit/Menu.tsx`) keep the ≥40px touch
+  // target inside the same ≤820px block; the trigger gets its box from
+  // `[data-kit="btn"]` above.
+  assert.match(css, /@media \(max-width: 820px\) \{[\s\S]*?\.kit-menu-item\s*\{\s*min-height:\s*40px;\s*\}/, "40px menu rows ≤820px");
 });
 
 test("floating layers (tooltip / menu content) stack above every shell layer", () => {

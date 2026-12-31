@@ -268,7 +268,22 @@ test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, p
   has(/::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*var\(--scrollbar-thumb\)/, "webkit scrollbar thumb");
   has(/\.markdown pre\s*\{[^}]*background:\s*var\(--code-bg\)/, "markdown code block");
   has(/\.markdown code\s*\{[^}]*background:\s*var\(--code-inline-bg\)/, "markdown inline code");
-  has(/\.menu-pop\s*\{[^}]*background:\s*var\(--bg-popover\)/, "menu popover");
+  // Surface tokens the Phase 2a chrome moved onto Tailwind (`bg-popover` for the
+  // portaled menu panels, `bg-card` for the sidebar / header / dock / login
+  // card). The bridge mappings are pinned in the Tailwind test above; here we
+  // pin the components to the token utilities (no raw colour, no hex).
+  has(/--color-popover:\s*var\(--bg-popover\)\s*;/, "popover surface token");
+  has(/--color-card:\s*var\(--bg-elev\)\s*;/, "card surface token");
+  const menu = readFileSync(new URL("./components/Menu.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(cleanCss, /\.menu-pop\s*\{/, "hand-written .menu-pop chrome removed (Radix Popover now)");
+  assert.match(menu, /from "@\/components\/ui\/popover"/, "menu panel is the shadcn Popover (bg-popover / ring-1)");
+  const rightPanel = readFileSync(new URL("./components/RightPanel.tsx", import.meta.url), "utf8");
+  assert.match(rightPanel, /bg-card/, "right dock keeps the elevated surface token");
+  assert.match(rightPanel, /border-border/, "right dock keeps the border token");
+  // The desktop dock chrome moved to Tailwind; only the ≤900px full-screen
+  // sheet rule (position/inset/z-index) stays in the stylesheet.
+  assert.doesNotMatch(cleanCss, /\.right-panel \{[^}]*flex: 0 0 clamp\(/, "hand-written right dock box removed (Tailwind now)");
+  assert.doesNotMatch(cleanCss, /\.right-panel \{[^}]*border-left: 1px solid var\(--border\)/, "hand-written right dock border removed (Tailwind now)");
   // Phase 1 note: toasts render through sonner now, but the legacy `.toast*`
   // CSS stays until Phase 3 cleans `styles.css`. When that CSS is deleted,
   // drop/replace these two assertions together (the sonner bridge uses
@@ -278,8 +293,13 @@ test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, p
   has(/\.modal-backdrop\s*\{[^}]*background:\s*var\(--scrim\)/, "modal scrim");
   has(/\.composer-image-remove\s*\{[^}]*background:\s*var\(--scrim-strong\)/, "image remove scrim");
   has(/\.tool-card\s*\{[^}]*background:\s*var\(--bg-elev\)/, "tool card surface");
-  has(/\.sidebar\s*\{[^}]*background:\s*var\(--bg-elev\)/, "sidebar surface");
-  has(/\.right-panel\s*\{[^}]*background:\s*var\(--bg-elev\)/, "right dock surface");
+  // The sidebar surface moved to Tailwind (`bg-card` = `--bg-elev`); its
+  // hand-written column box is gone (only the ≤820px drawer rule stays) and the
+  // component carries the token utility.
+  assert.doesNotMatch(cleanCss, /\.sidebar \{[^}]*background:\s*var\(--bg-elev\)/, "hand-written sidebar surface removed");
+  assert.doesNotMatch(cleanCss, /\.sidebar \{[^}]*width:\s*var\(--sidebar-w\)/, "hand-written sidebar width removed");
+  const sidebar = readFileSync(new URL("./components/Sidebar.tsx", import.meta.url), "utf8");
+  assert.match(sidebar, /bg-card/, "sidebar keeps the elevated surface token");
   has(/\.turn-nav-item\.active\s*\{[^}]*background:\s*var\(--accent-soft\)/, "turn nav active");
   has(/\.btn-primary\s*\{[^}]*background:\s*var\(--accent\)/, "primary button");
 });

@@ -37,6 +37,11 @@ export interface MainViewProps {
  * gear) stays mounted next to the takeover on desktop and opens as a drawer
  * from `.menu-btn` on narrow layouts, so the one settings entry stays
  * reachable while a main view is active.
+ *
+ * The `MAIN_VIEW_*_CLASS` names stay on the elements: they are the plugin-facing
+ * hook documented in `PIWEB_PLUGIN_SPEC.md`, and `styles.css` keeps the
+ * narrow-layout chrome paddings / safe-area insets on them. Everything else is
+ * Tailwind.
  */
 export function MainView({ viewId, host, onClose, onMenu }: MainViewProps) {
   const contribution = useSlotContribution("main", viewId);
@@ -57,21 +62,30 @@ export function MainView({ viewId, host, onClose, onMenu }: MainViewProps) {
   const title = contribution.title ?? contribution.id;
 
   return (
-    <div className={MAIN_VIEW_CLASS} data-main-view={viewId} ref={rootRef}>
-      <header className={MAIN_VIEW_HEADER_CLASS}>
+    <div
+      className={`${MAIN_VIEW_CLASS} flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden bg-background`}
+      data-main-view={viewId}
+      ref={rootRef}
+    >
+      <header
+        className={`${MAIN_VIEW_HEADER_CLASS} flex flex-none items-center gap-2 border-b border-border bg-card px-3.5 py-[9px]`}
+      >
         <IconButton
           label="Open sidebar"
           icon={<Menu className="size-[18px]" />}
           className="menu-btn"
           onClick={onMenu}
         />
-        <h1 className={MAIN_VIEW_TITLE_CLASS} title={title}>
+        <h1
+          className={`${MAIN_VIEW_TITLE_CLASS} m-0 min-w-0 flex-auto truncate text-[15px] font-semibold`}
+          title={title}
+        >
           {title}
         </h1>
         <Btn
           variant="ghost"
           size="sm"
-          className={MAIN_VIEW_BACK_CLASS}
+          className={`${MAIN_VIEW_BACK_CLASS} flex-none`}
           title="Back to session (Esc)"
           aria-label={MAIN_VIEW_BACK_LABEL}
           onClick={onClose}
@@ -80,7 +94,7 @@ export function MainView({ viewId, host, onClose, onMenu }: MainViewProps) {
           {MAIN_VIEW_BACK_LABEL}
         </Btn>
       </header>
-      <div className={MAIN_VIEW_BODY_CLASS}>
+      <div className={`${MAIN_VIEW_BODY_CLASS} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto`}>
         <PluginSlot name="main" host={host} only={viewId} />
       </div>
     </div>

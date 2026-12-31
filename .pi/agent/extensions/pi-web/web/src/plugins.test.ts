@@ -124,15 +124,38 @@ test("main view chrome: class names and full-width layout contract with the styl
   assert.equal(MAIN_VIEW_BACK_CLASS, "main-view-back");
   assert.equal(MAIN_VIEW_BACK_LABEL, "Back to session");
 
-  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-  // the takeover fills the main area (no dock column math, no chat resizer)
-  assert.match(css, /\.main-view \{[^}]*width: 100%;/);
-  assert.match(css, /\.main-view \{[^}]*flex: 1 1 auto;/);
-  for (const cls of [MAIN_VIEW_HEADER_CLASS, MAIN_VIEW_TITLE_CLASS, MAIN_VIEW_BODY_CLASS, MAIN_VIEW_BACK_CLASS]) {
-    assert.match(css, new RegExp(`\\.${cls} \\{`), cls);
+  // Phase 2a: the chrome is Tailwind + shadcn; the `MAIN_VIEW_*_CLASS` names stay
+  // on the elements as the documented plugin hook (`PIWEB_PLUGIN_SPEC.md`).
+  const mainView = readFileSync(new URL("./components/MainView.tsx", import.meta.url), "utf8");
+  // the takeover fills the main area (full width, flex column, no dock math)
+  assert.match(
+    mainView,
+    /className=\{`\$\{MAIN_VIEW_CLASS\} flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden bg-background`\}/,
+    "main view fills the main area",
+  );
+  assert.match(mainView, /className=\{`\$\{MAIN_VIEW_BODY_CLASS\} flex min-h-0 min-w-0 flex-1 flex-col overflow-auto`\}/);
+  for (const constant of [
+    "MAIN_VIEW_HEADER_CLASS",
+    "MAIN_VIEW_TITLE_CLASS",
+    "MAIN_VIEW_BACK_CLASS",
+  ]) {
+    assert.ok(mainView.includes(`\${${constant}}`), `MainView must keep the ${constant} hook on its element`);
   }
+
+  const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  // The hand-written main-view component rules are gone; what stays is the
+  // narrow-layout geometry + safe-area hooks and the plugin-slot fill rule.
+  assert.doesNotMatch(clean, /\.main-view \{[^}]*width: 100%/, ".main-view desktop box moved to Tailwind");
+  assert.doesNotMatch(clean, /\.main-view \{[^}]*flex: 1 1 auto/, ".main-view desktop flex moved to Tailwind");
+  assert.doesNotMatch(clean, /\.main-view-header \{[^}]*padding: 9px 14px/, ".main-view-header desktop box moved to Tailwind");
+  assert.doesNotMatch(clean, /\.main-view-body \{[^}]*flex: 1 1 auto/, ".main-view-body desktop box moved to Tailwind");
+  for (const cls of [MAIN_VIEW_TITLE_CLASS, MAIN_VIEW_BACK_CLASS]) {
+    assert.doesNotMatch(clean, new RegExp(`\\.${cls}\\s*\\{`), `.${cls} rules moved to Tailwind`);
+  }
+  assert.match(clean, /\.main-view-body > \.plugin-slot\s*\{[^}]*flex:\s*1 1 auto;/, "plugin fills the body");
   // narrow screens (≤820px) keep the same full-bleed chrome, just tighter padding
-  const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
+  const narrow = clean.slice(clean.indexOf("@media (max-width: 820px)"));
   assert.match(narrow, /\.main-view-header \{[^}]*padding: 8px 10px;/);
   // the takeover replaces the shell header AND the composer: its chrome bar takes
   // the same top inset as `.main-header` and its body the home-bar inset

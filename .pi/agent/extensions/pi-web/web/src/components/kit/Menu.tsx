@@ -75,7 +75,12 @@ export function KitMenu({
           <ChevronDown className={cn("kit-menu-chevron", open && "open")} aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} side={side} className={cn("kit-menu-content", contentClassName)}>
+      <DropdownMenuContent
+        align={align}
+        side={side}
+        aria-label={title}
+        className={cn("kit-menu-content", contentClassName)}
+      >
         {children(close)}
       </DropdownMenuContent>
     </DropdownMenu>

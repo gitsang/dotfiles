@@ -30,9 +30,12 @@ export interface SidebarProps {
 
 /**
  * The sidebar column is the plugin surface: `<aside class="sidebar">` only
- * carries the width/mobile drawer, the host-owned footer with the settings
+ * carries the width / mobile-drawer geometry (a CSS media-query hook, see
+ * `styles.css` → "Mobile & touch"), the host-owned footer with the settings
  * gear, and the `sidebar.actions` (compact button row on top) + `sidebar.left`
- * (workspace) slots.
+ * (workspace) slots. The session list, its search field and the item rows are
+ * rendered by plugins (`pi-panel.sidebar`) inside those slots, so the host
+ * keeps the slot containers untouched (`.plugin-slot[data-slot=…]`).
  */
 export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions, onOpenSettings, panel, view }: SidebarProps) {
   const selectedSummary = useMemo(
@@ -65,14 +68,18 @@ export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSess
   const pluginErrors = usePluginErrors();
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar flex w-[var(--sidebar-w)] min-h-0 shrink-0 grow-0 flex-col border-r border-border bg-card">
       <PluginSlot name="sidebar.actions" host={slotHost} />
       <PluginSlot name="sidebar.left" host={slotHost} />
 
       {pluginErrors.length > 0 && (
-        <div className="plugin-errors" role="status">
+        <div className="flex shrink-0 flex-col gap-1 px-2 pb-2" role="status">
           {pluginErrors.map((error, index) => (
-            <div className="sidebar-note plugin-error" key={`${error.plugin}:${index}`} title={error.message}>
+            <div
+              className="truncate rounded-[7px] border border-destructive-border px-2 py-1.5 text-[11.5px] text-destructive-foreground"
+              key={`${error.plugin}:${index}`}
+              title={error.message}
+            >
               {error.plugin === "*" ? "Plugins failed to load" : `Plugin ${error.plugin} failed to load`}
             </div>
           ))}
@@ -82,13 +89,14 @@ export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSess
       {/* Host-owned footer: the only settings entry in the shell. Sits at the
           bottom of the sidebar column (left-bottom of the screen on desktop; at
           the bottom of the drawer on narrow layouts, so it stays reachable
-          while a plugin main view replaces the session window). */}
-      <div className="sidebar-footer">
+          while a plugin main view replaces the session window). `.sidebar-footer`
+          is the documented hook (`PIWEB_PLUGIN_SPEC.md`). */}
+      <div className="sidebar-footer mt-auto flex shrink-0 items-center gap-1.5 border-t border-border px-2 py-1.5">
         <IconButton
           label="Settings"
           tooltip={`Settings (${SETTINGS_SHORTCUT_LABEL})`}
           icon={<Settings />}
-          className="sidebar-settings-btn"
+          className="text-muted-foreground hover:text-foreground"
           onClick={onOpenSettings}
         />
       </div>

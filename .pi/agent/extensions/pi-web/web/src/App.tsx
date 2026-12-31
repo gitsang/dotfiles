@@ -86,6 +86,7 @@ import {
   type ThemePref,
 } from "./theme.ts";
 import { isSettingsShortcut } from "./settings.ts";
+import { LoaderCircle } from "lucide-react";
 import { Login } from "./components/Login.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { RightPanel } from "./components/RightPanel.tsx";
@@ -131,7 +132,10 @@ function escapeIsFree(event: KeyboardEvent): boolean {
   if (event.key !== "Escape" || event.defaultPrevented) return false;
   const target = event.target as HTMLElement | null;
   if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return false;
-  return !document.querySelector('.menu-pop, [aria-modal="true"]');
+  // Menus (Radix Popover/DropdownMenu panels, portaled to `<body>`) and modal
+  // dialogs own the key: the shell must not close the drawer / dock / main view
+  // underneath them. `[role="menu"]` replaces the pre-shadcn `.menu-pop` probe.
+  return !document.querySelector('[role="menu"], [aria-modal="true"]');
 }
 
 export default function App() {
@@ -735,7 +739,7 @@ export default function App() {
       if (!isSettingsShortcut(event) || event.defaultPrevented) return;
       // Another modal (Start CLI / Import) keeps the screen; a dropdown keeps
       // the key for itself.
-      if (document.querySelector('[aria-modal="true"], .menu-pop')) return;
+      if (document.querySelector('[aria-modal="true"], [role="menu"]')) return;
       event.preventDefault();
       setSettingsOpen(true);
     };
@@ -1301,9 +1305,9 @@ export default function App() {
   // --- render --------------------------------------------------------------
   if (phase === "loading") {
     return (
-      <div className="boot-screen">
-        <span className="spinner spinner-lg" />
-        <span className="boot-text">Connecting to pi-web…</span>
+      <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
+        <LoaderCircle className="size-[22px] animate-spin" aria-hidden="true" />
+        <span className="text-[13px]">Connecting to pi-web…</span>
       </div>
     );
   }
@@ -1346,7 +1350,7 @@ export default function App() {
       {sidebarOpen && (
         <div className="sidebar-backdrop" role="presentation" onClick={() => setSidebarOpen(false)} />
       )}
-      <main className="main-area">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {activeMainViewId !== null ? (
           <MainView
             viewId={activeMainViewId}
@@ -1367,7 +1371,7 @@ export default function App() {
               onImport={() => setImportOpen(true)}
               onCloseSession={() => void handleCloseSession()}
             />
-            <div className="main-body" ref={mainRef}>
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" ref={mainRef}>
               <ChatView
                 conv={conv}
                 selected={hasSelection}

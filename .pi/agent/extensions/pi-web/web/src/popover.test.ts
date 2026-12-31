@@ -1,9 +1,12 @@
 /**
- * Popover placement contract: an opened `.menu-pop` must stay inside the
- * viewport horizontally. `fitPopoverLeft` is the pure math `Menu.tsx` applies
- * after measuring; the stylesheet assertions pin the CSS it relies on (the
- * `.menu` anchor is the popover's containing block, the popover is anchored
- * with `right: 0`, and its width is bounded by the viewport).
+ * Popover placement contract. `fitPopoverLeft` is the pure math the hand-written
+ * dropdown used to keep an opened `.menu-pop` inside the viewport; Phase 2a
+ * moved `components/Menu.tsx` onto a portaled Radix `Popover`, so the panel is
+ * placed by Popper (flip + collision padding) and `fitPopoverLeft` is no longer
+ * wired into any component. The pure function and its tests stay (it is still
+ * the documented placement rule for a hand-measured popover), while the CSS
+ * contract now pins the absence of the old anchor rules and the Escape shield's
+ * `[role="menu"]` probe.
  */
 
 import test from "node:test";
@@ -13,22 +16,44 @@ import { readFileSync } from "node:fs";
 import { POPOVER_VIEWPORT_MARGIN, fitPopoverLeft } from "./popover.ts";
 
 const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const menuSource = readFileSync(new URL("./components/Menu.tsx", import.meta.url), "utf8");
+/** The component code without comments (the docstring names the retired helper). */
+const menuCode = menuSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+const appSource = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+/** Shell source without comments (the docstrings name the retired probe). */
+const appCode = appSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
-test("popover CSS contract: .menu anchors .menu-pop and its width is viewport-bounded", () => {
-  // The clamp offsets an inline `left` against the `.menu` box → it must stay
-  // the popover's containing block.
-  assert.match(css, /\.menu\s*\{[^}]*position:\s*relative\s*;/, ".menu must be the positioned anchor");
-  assert.match(css, /\.menu-pop\s*\{[^}]*position:\s*absolute\s*;/, ".menu-pop must be absolutely positioned");
-  // Default placement: flush with the chip's right edge (desktop layout).
-  assert.match(css, /\.menu-pop\s*\{[^}]*right:\s*0\s*;/, ".menu-pop must default to right: 0");
-  // The popover can never be wider than the viewport (86vw on narrow screens,
-  // so ≈ 7vw of breathing room either side) — no horizontal shrink in JS.
-  assert.match(css, /\.menu-pop\s*\{[^}]*max-width:\s*min\(340px,\s*86vw\)\s*;/, ".menu-pop max-width");
-  // Narrow layout: the header controls are left-justified, which is what puts a
-  // chip at the left edge and needs the clamp in the first place.
+test("menu popover contract: a portaled Radix Popover replaces the hand-measured .menu-pop", () => {
+  // `Menu.tsx` renders a Radix Popover (portal → Popper collision handling).
+  assert.match(menuCode, /from "@\/components\/ui\/popover"/, "Menu wraps the shadcn Popover");
+  assert.match(menuCode, /<PopoverContent/, "the panel is portaled PopoverContent");
+  assert.match(menuCode, /role="menu"/, "the panel keeps role=menu (shell Escape shield)");
+  assert.match(menuCode, /aria-haspopup="menu"/, "trigger advertises the menu");
+  assert.match(menuCode, /aria-expanded=\{open\}/, "trigger exposes its state");
+  assert.match(menuCode, /collisionPadding=\{10\}/, "10px viewport gap (POPOVER_VIEWPORT_MARGIN)");
+  assert.equal(POPOVER_VIEWPORT_MARGIN, 10);
+  // The hand-measured placement is gone from the component (and thus from the bundle).
+  assert.doesNotMatch(menuCode, /fitPopoverLeft|getBoundingClientRect|addEventListener\("resize"/, "no manual measurement");
+  // The stylesheet no longer anchors a `.menu-pop`: no absolute panel, no
+  // `right: 0` default, no viewport `max-width` clamp (the panel is portaled).
+  assert.doesNotMatch(css, /\.menu-pop\s*\{/, ".menu-pop rules removed");
+  assert.doesNotMatch(css, /\.menu-pop\b/, "no .menu-pop selector left");
+  assert.doesNotMatch(css, /^\s*\.menu\s*\{/m, ".menu anchor removed");
+  assert.doesNotMatch(css, /\.menu-trigger\b/, "chip trigger rules removed");
+  // Narrow layout: the header controls are still left-justified there (that is
+  // what used to put a chip at the left edge).
   const narrow = /@media\s*\(max-width:\s*820px\)\s*\{([\s\S]*?)\n\}/.exec(css);
   assert.ok(narrow, "narrow @media block missing");
   assert.match(narrow[1], /\.header-controls\s*\{[^}]*justify-content:\s*flex-start\s*;/, "narrow header-controls");
+  // The shell's Escape handlers yield to an open menu: the pre-shadcn
+  // `.menu-pop` probe became `[role="menu"]` in both shell guards.
+  assert.doesNotMatch(appCode, /\.menu-pop/, "no .menu-pop probe left in App.tsx");
+  assert.match(appCode, /document\.querySelector\('\[role="menu"\], \[aria-modal="true"\]'\)/, "escapeIsFree yields to role=menu");
+  assert.match(
+    appCode,
+    /document\.querySelector\('\[aria-modal="true"\], \[role="menu"\]'\)/,
+    "Ctrl+, yields to role=menu",
+  );
 });
 
 test("fitPopoverLeft: popovers that already fit are left on the stylesheet placement", () => {

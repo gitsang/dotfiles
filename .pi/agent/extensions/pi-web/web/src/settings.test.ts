@@ -216,7 +216,11 @@ test("the old theme / shortcuts menus are gone and no component still references
 test("settings entry: a single gear button in the sidebar footer", () => {
   const sidebar = read("./components/Sidebar.tsx");
   assert.match(sidebar, /onOpenSettings: \(\) => void/, "Sidebar takes onOpenSettings");
-  assert.match(sidebar, /className="sidebar-footer"/, "host-owned sidebar footer");
+  assert.match(sidebar, /className="sidebar-footer\b/, "host-owned sidebar footer hook");
+  // The footer is pinned to the bottom of the sidebar column by Tailwind
+  // (`mt-auto` + `shrink-0`), so it stays there even when the plugin slots
+  // render nothing (the pre-shadcn `.sidebar-footer` CSS rule is gone).
+  assert.match(sidebar, /sidebar-footer mt-auto flex shrink-0/, "footer is pushed to the bottom of the column");
   // One icon-only settings entry: the kit `IconButton` (shadcn Button + Radix
   // Tooltip) carries `aria-label="Settings"` from `label`, a lucide `Settings`
   // icon, and the Ctrl+, shortcut in its tooltip. No hand-drawn SVG remains.
@@ -229,9 +233,9 @@ test("settings entry: a single gear button in the sidebar footer", () => {
   assert.match(sidebar, /onClick=\{onOpenSettings\}/, "footer button opens the dialog");
   // The footer sits after the plugin surface, so it is pinned to the bottom of
   // the sidebar column (and of the mobile drawer).
-  const footer = sidebar.indexOf('className="sidebar-footer"');
+  const footer = sidebar.indexOf("sidebar-footer");
   assert.ok(footer > sidebar.indexOf('name="sidebar.left"'), "footer follows the sidebar.left slot");
-  assert.ok(footer > sidebar.indexOf("plugin-errors"), "footer follows plugin errors");
+  assert.ok(footer > sidebar.indexOf("pluginErrors"), "footer follows plugin errors");
 
   const app = read("./App.tsx");
   assert.match(app, /onOpenSettings=\{openSettings\}/, "App wires the sidebar gear to the dialog");
@@ -241,7 +245,14 @@ test("settings entry: a single gear button in the sidebar footer", () => {
   // The shell shortcut opens the settings page, never while a modal or a
   // dropdown owns the key, and only once the shell is ready (not at login).
   assert.match(app, /if \(!isSettingsShortcut\(event\) \|\| event\.defaultPrevented\) return;/);
-  assert.match(app, /document\.querySelector\('\[aria-modal="true"\], \.menu-pop'\)\) return;/);
+  // Phase 2a: the menus are Radix popovers portaled to `<body>` with
+  // `role="menu"` — that (not the old `.menu-pop` class) is what shields them.
+  assert.match(app, /document\.querySelector\('\[aria-modal="true"\], \[role="menu"\]'\)\) return;/);
+  assert.doesNotMatch(
+    app.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""),
+    /\.menu-pop/,
+    "no legacy .menu-pop probe left",
+  );
   assert.match(app, /if \(phase !== "ready"\) return;\n    const onKeyDown = \(event: KeyboardEvent\) => \{\n      if \(!isSettingsShortcut/);
 });
 
@@ -356,15 +367,17 @@ test("stylesheet: sidebar footer pin, settings dialog layout and mobile sheet", 
   assert.doesNotMatch(clean, /\.shortcuts-/, "shortcuts menu CSS removed");
   assert.doesNotMatch(clean, /pointer:\s*coarse/, "shortcuts editor no longer hidden on touch devices");
 
-  // Sidebar footer is pinned to the bottom of the column and flex-fixed.
-  assert.match(clean, /\.sidebar-footer\s*\{[^}]*flex:\s*0 0 auto\s*;[^}]*margin-top:\s*auto\s*;/, "sidebar footer");
+  // Sidebar footer is pinned to the bottom of the column and flex-fixed — by
+  // Tailwind now (`mt-auto shrink-0`); the old `.sidebar-footer` rule is gone.
+  assert.doesNotMatch(clean, /\.sidebar-footer\s*\{/, ".sidebar-footer component rule removed");
+  const sidebar = read("./components/Sidebar.tsx");
+  assert.match(sidebar, /sidebar-footer mt-auto flex shrink-0 items-center/, "footer pin is Tailwind now");
   // The footer gear is an icon-only kit button: its 30px desktop / 40px touch
-  // hit box comes from `[data-kit="icon-btn"]`, so `.sidebar-settings-btn`
-  // carries only the muted colour (no full-width / flex-start text layout, no
-  // dead text-label rule — that residue stretched the gear across the footer).
-  assert.match(clean, /\.sidebar-settings-btn\s*\{[^}]*color:\s*var\(--text-dim\)\s*;/, "gear colour");
-  assert.doesNotMatch(clean, /\.sidebar-settings-btn\s*\{[^}]*width:\s*100%\s*;/, "gear is not stretched into a full-width row");
-  assert.doesNotMatch(clean, /\.sidebar-settings-btn\s*\{[^}]*justify-content:/, "no text-button alignment on the gear");
+  // hit box comes from `[data-kit="icon-btn"]` and its muted colour from
+  // `text-muted-foreground`; no `.sidebar-settings-*` rule (or text-label
+  // residue) may come back.
+  assert.match(sidebar, /className="text-muted-foreground hover:text-foreground"/, "gear muted colour");
+  assert.doesNotMatch(clean, /\.sidebar-settings-btn/, ".sidebar-settings-btn rule removed");
   assert.doesNotMatch(clean, /\.sidebar-settings-label/, "dead gear text-label rule removed");
   assert.match(clean, /\[data-kit="icon-btn"\]\s*\{\s*width:\s*30px;\s*height:\s*30px;\s*\}/, "desktop gear hit box is 30×30");
 
