@@ -207,31 +207,31 @@ The view is only mounted while it is open, so a closed board costs nothing.
 
 ### shadcn/ui + Tailwind CSS + lucide (Phase K2)
 
-The board is being migrated onto the **host's** shadcn/ui + kit components, Tailwind
+The board is built on the **host's** shadcn/ui + kit components, Tailwind
 utilities and lucide icons — compiled *into this plugin's own* `web.js` (the
-plugin build helper resolves `@/components/*` and the host `node_modules`, and
+plugin build helper resolves `@/components/*` and the host `node_modules` and
 inlines `web.css` as a compiled Tailwind string; see
 `pi-web/PIWEB_PLUGIN_SPEC.md` → **Web facet**). `react*` stays the only external.
 
-What K2 has already moved onto the kit:
+**K2 is complete: no component styling is left in the hand-written CSS.**
+`const CSS` is down to ~116 lines of *layout* (the `--kb-*` tokens, the two
+keyframes, the media-query column / drawer widths, the host's `keyboard-open`
+height, the phone filters sheet and reduced motion) and contains no rule for a
+card, column, chip, button, field, drawer, dialog or sheet.
 
-| control | before | now |
+| surface | before | now |
 |---|---|---|
-| sidebar launcher `.pi-kanban-action` | hand-written button + CSS pill | kit `Btn` (`variant="outline"`, `rounded-full`, `aria-pressed:` utilities) + lucide `Columns3`; `.pi-kanban-action` is a marker class only |
-| toolbar `New project` / `+ New` / `Clear` / `Clear filters` / `Done` / `Retry` | `.pi-kanban-btn` (+ `.primary`) | kit `Btn` (`outline` / `default` / `ghost`) |
-| toolbar project settings / refresh / filters / sheet close / notice dismiss | `.pi-kanban-btn.icon` with the text glyphs `⚙` `⟳` `✕` | kit `IconButton` (shadcn `Button` + Radix `Tooltip`, hover-only) + lucide `Settings` / `RefreshCw` / `Funnel` / `X` |
-| filter chips' `✕` | text glyph | lucide `X` |
-| **List Options** menu | hand-written `role=menu` panel + outside-click/Escape effects + refs | shadcn `DropdownMenu` + `DropdownMenuTrigger` + `DropdownMenuContent` + two `DropdownMenuCheckboxItem`s (Radix supplies `role=menu` / `role=menuitemcheckbox` / `aria-checked` / `aria-expanded` / `aria-controls`, Escape + outside-click dismissal, focus return) |
-| every icon | hand-written `<svg>` `Glyph` components | `lucide-react` (`Columns3`, `MessageSquare`, `CornerDownRight`, `Calendar`, `TriangleAlert`, `Search`, `X`, `Plus`, `RefreshCw`, `Pencil`, `Funnel`, `EllipsisVertical`, `SlidersHorizontal`, `Settings`) |
-
-Still hand-written (the remaining K2 work, tracked here so the state is honest):
-**cards, columns, the mobile tab strip and sheets, the detail drawer (article +
-232 px rail, scoped label/assignee popovers, markdown, comments), the new-item /
-project / delete dialogs, the mobile move sheet and filters sheet, the native
-`<select>`s and the `.pi-kanban-btn` family those surfaces still use.** The
-new-item, project and confirm dialogs live inside `.pi-kanban` on purpose: the
-`--kb-*` layout/colour tokens are declared on `.pi-kanban`, so a dialog portaled
-to `document.body` would lose them.
+| sidebar launcher `.pi-kanban-action` | hand-written button + CSS pill | kit `Btn` (`outline`, `rounded-full`, `aria-pressed:` utilities) + lucide `Columns3`; `.pi-kanban-action` is a marker class |
+| toolbar `New project` / `+ New` / `Clear` / `Clear filters` / `Done` / `Retry`, the drawer's `Claim` / `Release` / `Close` / `Reopen` / `Delete…`, the comment `Comment` button, the add-child/link buttons | `.pi-kanban-btn` (+ `.primary` / `.ghost` / `.danger`) | kit `Btn` (`outline` / `default` / `ghost` / `destructive`) |
+| every icon-only action (project settings, refresh, filters, sheet close, notice dismiss, column `+`, card `⋮`… ) | `.pi-kanban-btn.icon` / `.pi-kanban-col-btn` / `.pi-kanban-rail-edit` with text glyphs `⚙` `⟳` `✕` | kit `IconButton` (shadcn `Button` + Radix `Tooltip`, hover-only) + lucide icons — **no text glyph is left** |
+| card quick actions (`Close` / `Delete…`) | `.pi-kanban-card-btn` | shadcn `Button` `variant="ghost" size="xs"` (the destructive one on `destructive-foreground` / `destructive-soft`), still hover-revealed on a pointer device and a 40 px row at ≤820 px |
+| **List Options** menu | hand-written `role=menu` + effects | shadcn `DropdownMenu` + two `DropdownMenuCheckboxItem`s (Radix supplies `role=menu` / `menuitemcheckbox` / `aria-checked` / `aria-expanded` / `aria-controls`, Escape, outside click, focus return) |
+| **new item / project / delete confirm** | in-tree `.pi-kanban-drawer` / `.pi-kanban-modal` markup | kit `AppDialog` (Radix `Dialog`, portaled to `document.body`, centred) + `Field` + shadcn `Input` / `Textarea` + kit `Btn`; `aria-modal="true"` comes from `AppDialog` (the host's Escape shield); a **dirty draft** blocks outside-click and the × button (`if (dirty) return;` in `onOpenChange`) — Escape is only blocked while focus is in a field, see **Known limitations**; the confirm dialog keeps its `titleId` / `descriptionId` |
+| **detail drawer** (article + 232 px rail, inline edits, State chips, scoped label/assignee popover, comments, history, children, links) | ~700 lines of CSS | Tailwind utilities (`grid-cols-[minmax(0,1fr)_232px]`, the hairline gradient, the sticky rail, the mobile bottom bar) + kit `Btn` / `IconButton` + shadcn `Textarea` / `Input`; the in-tree `role="dialog" aria-modal` drawer keeps its own DOM (it needs the plugin's own scrim + `--kb-*` drawer width) |
+| **move sheet / filters sheet** | `.pi-kanban-sheet*` CSS | Tailwind sheet constants (`SHEET`, `SHEET_ROW` 52 px rows, grip, sticky footer) — the filters group is still one DOM for the wide row 2 and the phone sheet |
+| **cards / columns / board / tab strip / empty states / skeleton / notices / toolbar / filter chips** | component CSS | Tailwind utilities; tone colours come from the `TONE_DOT` / `TONE_TEXT` maps (host tokens: `bg-primary`, `bg-warning`, `bg-destructive`, `bg-faint`, `bg-[var(--blue)]`, `bg-[var(--purple)]`) |
+| markdown | `.pi-kanban-md-*` rules + the host `.markdown` class | Tailwind utilities; the host `markdown` class is **dropped** on purpose (its unlayered `.markdown *` rules would outrank every utility inside) |
+| every icon | hand-written `<svg>` `Glyph` components | `lucide-react` |
 
 How the styling is wired:
 
@@ -239,37 +239,45 @@ How the styling is wired:
   + `tw-animate-css` + `shadcn/tailwind.css`), `dark:` keyed on
   `[data-theme="dark"]`, an `@theme inline` **mirror** of the host bridge
   (`pi-web/web/src/styles.css`, kept identical by `web-css.test.ts`; the plugin
-  ships no palette), and an explicit `@source` list: `./*.tsx` (this plugin's
-  markup) plus **exactly** the host components the plugin imports
-  (`ui/{button,tooltip,dropdown-menu}.tsx`, `kit/{Btn,IconButton}.tsx`). Adding a
-  shadcn component means adding its file here — `web-shadcn.test.ts` fails
-  otherwise.
+  ships no palette), and an explicit `@source` list: `./*.tsx` plus **exactly**
+  the host components the plugin renders (`ui/{button,dialog,dropdown-menu,input,label,textarea,tooltip}.tsx`,
+  `kit/{Btn,Dialog,Field,IconButton}.tsx` — the transitive `ui/dialog` and
+  `ui/label` the kit wrappers render included). Adding a shadcn component means
+  adding its file here; `web-shadcn.test.ts` fails otherwise.
 - `web.tsx` imports it (`import kanbanTw from "./web.css"`) and renders
   `<style data-plugin-css="pi-panel.kanban">{kanbanTw}</style>` next to the
-  remaining hand-written `const CSS` (both contributions do this).
+  layout-only `const CSS` (both contributions do this).
 - **Provider rule**: the bundle carries its own `radix-ui`, so the shell's
   `TooltipProvider` is a *different* React context — each contribution wraps its
   tree in `<TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>` from
-  `@/components/ui/tooltip`. Without it `IconButton` throws
-  `Tooltip must be used within TooltipProvider`.
+  `@/components/ui/tooltip`. (`Dialog` / `Popover` need no provider.)
+- **Portal rule**: the portaled content (`DropdownMenuContent`, `AppDialog`) is
+  outside `.pi-kanban`, so it may only use **host** tokens — the plugin's
+  `--kb-*` variables (shadows, scrim, column / drawer widths) are declared on
+  `.pi-kanban` and are never referenced from a portal. That is why the dialogs
+  became centred modals (`AppDialog`) instead of right-hand drawers: `--kb-*`
+  was the only thing that made them `.pi-kanban`-scoped.
 - **Cascade rule**: the compiled utilities live in `@layer utilities`, while the
-  remaining hand-written `const CSS` is *unlayered* and therefore wins. A
-  migrated control must not keep a legacy class whose rules would override the
-  utilities (that is why the list-menu / launcher rules were deleted together
-  with their markup). The mobile toolbar rules that used to target
-  `.pi-kanban-btn.primary` now target the kit button (`[data-kit="btn"]` /
-  `.pi-kanban-new-item`).
-- **Raw-colour contract**: `web.css` and the hand-written `const CSS` stay
-  literal-free (host tokens only, `var(--x)` without a fallback; the existing
-  `--kb-*` block keeps its shadows/scrim). The *compiled* sheet does contain
-  Tailwind's own default theme entries (`--color-black` for the vendored
-  `bg-black/80` overlays) — that is the framework palette, not the plugin's;
-  `web-shadcn.test.ts` asserts every bridged shadcn colour still resolves to a
-  host `var(--*)`.
-- **Touch targets** for the migrated controls come from the host kit:
-  `[data-kit="btn"]` is 30 px on a pointer device and 40 px on a coarse pointer
-  (`[data-kit="icon-btn"]` 30/40 px likewise), and the mobile block adds
-  `touch-action: manipulation` to the kit buttons.
+  remaining layout `const CSS` is *unlayered*. It therefore only sets layout
+  properties Tailwind does not (`position`, `--kb-col-w` per breakpoint,
+  `height: var(--app-h)`, the phone sheet's `display` / `inset`), never a colour
+  or spacing a utility owns.
+- **Raw-colour contract**: `web.css` and the layout `const CSS` stay literal-free
+  (host tokens only, `var(--x)` without a fallback; the `--kb-card-shadow*` /
+  `--kb-scrim` block keeps the only `rgba()` values, both themes overriding
+  them). The *compiled* sheet does contain Tailwind's own default theme entries
+  (`--color-black` for the vendored `bg-black/80` dialog overlay) — that is the
+  framework palette, not the plugin's; `web-shadcn.test.ts` asserts every bridged
+  shadcn colour still resolves to a host `var(--*)`.
+- **Touch targets** come from the host kit (`[data-kit="btn"]` / `[data-kit="icon-btn"]`
+  are 30 px on a pointer device and 40 px on a coarse pointer) plus the mobile
+  utilities: `max-[820px]:h-11` = 44 px on the controls the host kit does not
+  size (the native selects, the shadcn `Input`s, the state chips, the drawer's
+  bottom-bar `Btn`s) and `max-[820px]:h-10` = 40 px for the card actions / `⋮`.
+  The rail pencils carry `max-[820px]:size-11`, but the host's **unlayered**
+  `[data-kit="icon-btn"] { width/height: 40px }` (≤ 820 px) rule wins over the
+  `@layer utilities` class, so they render **40 px** on a phone (44 px before
+  K2-B) — still on the 40 px floor; see **Known limitations**.
 
 Layout:
 
@@ -292,8 +300,8 @@ Layout:
     `role="menuitemcheckbox"`, `aria-checked`, `aria-expanded`, `aria-controls`,
     Escape / outside click and the focus return all come from Radix) and a refresh
     `IconButton` (`RefreshCw`). `New project`, the settings button, the List
-    Options trigger and refresh carry
-    `data-kb-wide-only`: on a phone they live in the filters sheet;
+    Options trigger and refresh carry `data-kb-wide-only` (`max-[820px]:hidden`):
+    on a phone they live in the filters sheet;
   - *row 2* (`.pi-kanban-filters`, the same DOM the mobile filters sheet shows)
     — search (title + description, 250 ms debounce, capped at 200 chars),
     assignee filter, label filter (the pool comes from the server payload; the
@@ -314,18 +322,20 @@ Layout:
   scrolls horizontally while each column scrolls vertically, columns are equal
   height and `288 / 264 / 240 / min(82vw, 320px)` px wide at the
   `1200 / 900 / 640` breakpoints (`columnWidthPx` / `columnWidthCss` in `ui.ts`
-  mirror the CSS). A column header is a tone dot (`listTone`: Open blue, Closed
-  dim, `state::*` by state, any other label hashed) + the short name
+  mirror the `@media` rules that still set `--kb-col-w`, the one layout value
+  Tailwind can not express per breakpoint). A column header
+  is a tone dot (`listTone`: Open blue, Closed dim, `state::*` by state, any
+  other label hashed) + the short name
   (`Open`/`Doing`/`Todo`/`Idea`/`Done`/`Closed`, the tooltip gives the full
   `state::doing`) + count pill; while a label list hides closed items a
   `+N closed` chip sits next to the count and clicks straight to the Closed list
   (`showClosedList: true` for a project, the local `includeArchived` in the
-  global overview). Its `+` button (add item to that list) is hover/focus-within
-  only and is always visible on touch widths; the Closed list has no `+` and a
-  `+` on a state list presets that state (a `+` on another label list presets its
-  label, one on Open leaves `state::todo`). A 10 px gap between columns (8 px below
-  640 px) and a dim card-meta row (due date, weight, children, comments) keep
-  the 2-line cards readable;
+  global overview). Its `+` button (add item to that list, a kit `IconButton`)
+  is hover/focus-within only and is always visible on touch widths; the Closed
+  list has no `+` and a `+` on a state list presets that state (a `+` on another
+  label list presets its label, one on Open leaves `state::todo`). A 10 px gap
+  between columns (8 px below 820 px) and a dim card-meta row (due date, weight,
+  children, comments) keep the 2-line cards readable;
 - **card** — `#number` (or `project#number` in the global view) + optional
   `closed` chip, a 2-line clamped 13 px title, a chip row (labels up to 3 + `+n`,
   then stacked 18 px initial avatars for the
@@ -377,16 +387,18 @@ Layout:
   comment textarea is the only permanent text field;
 - **new item** — `+ New` (or a list's `+`, which presets that list: a state list
   its state, another label list its label, Open the default `state::todo`) opens
-  the same drawer with project, **State** (the four built-in states, default
-  Todo), title, **Labels** (comma separated) and description; `create` sends the
-  state as `status` plus the non-state labels;
-- **project dialog** — `New project` (name, optional id, description, repos one
+  a centred kit `AppDialog` (`.pi-kanban-dialog-new`, 560 px) with project,
+  **State** (the four built-in states, default Todo — the tone dot sits inside
+  its field), title, **Labels** (comma separated) and description; `create` sends
+  the state as `status` plus the non-state labels;
+- **project dialog** — `New project` (`.pi-kanban-dialog-project`) with name,
+  optional id, description, repos one
   per line, local paths one per line, columns as `id | Name | canonical | done`
-  lines) and `⚙` settings for the selected project. The id accepts any text and
-  shows the slug it will be saved under (`my-project`), like the tool/CLI/RPC;
-  the repos textarea shows `remote ?? path` per line but an untouched line
-  keeps the `path`/`branch` it does not display, so editing a project never
-  drops them. `Delete project` on a
+  lines, and the `Settings` icon button for the selected project. The id accepts
+  any text and shows the slug it will be saved under (`my-project`), like the
+  tool/CLI/RPC; the repos textarea shows `remote ?? path` per line but an
+  untouched line keeps the `path`/`branch` it does not display, so editing a
+  project never drops them. `Delete project` on a
   project that still holds items first answers `conflict` with the item count:
   the dialog shows `Delete project (N items)`, which sends `force: true` and
   moves the board to `boards/.trash/`;
@@ -398,91 +410,67 @@ Layout:
   comes from `columns[].closed`, so it shows on a project board — the global
   overview drops empty columns and cannot count them), a
   filter that matches nothing ("No items match your filters" + `Clear filters`),
-  a board error banner with `Retry`, a line when item files could not be parsed,
-  and a 5-column skeleton for the first board load. `emptyStateOf()` in `ui.ts`
-  decides between them (the global overview drops empty columns, a project
-  board keeps them, so a filtered-out board is detected in both shapes; an
-  empty project board keeps rendering its columns so the `+` buttons stay
-  reachable; `all-closed` is checked before "no items" because `closed` is
-  already counted among the items that match the other filters). A
-  `boards/<id>/` directory with no registry entry is never listed —
-  the registry is the only source of projects — but its data stays on disk;
-  registering the same id again (`project_create { name, id }`,
-  `/pi-panel:kanban project new <name> --id <id>`) re-attaches that board with
-  its items. The same goes for the board-list migration (`migrate`): it walks the
-  registry, so an unregistered `boards/<id>` is never migrated and never
-  rewritten — its files stay exactly as they are, and registering the id again
-  gives the board its items back (they read through the legacy `status`
-  fallback) without a `state::*` label until the migration runs for it.
-- **deleting an item asks first** — the card's `Delete…` opens a modal
-  (`role="dialog" aria-modal="true"`, `aria-labelledby` / `aria-describedby`,
-  `.pi-kanban-modal`): `Cancel` takes the initial focus and gets it back
-  (focus returns to the trigger) on close, Escape / the scrim / `Cancel` all
-  cancel, and the red `Delete anyway` key sends `delete` with the card's
-  `expectedRev`. An item that is not closed is called out in the dialog ("This
-  item is not closed — Delete anyway removes it with force.") and is deleted
-  with `force: true`; a closed one is deleted without force. Inside the drawer
-  the question is asked **inline** (`role="alert"`, `.pi-kanban-confirm`, same
-  wording / `Cancel` + `Delete item`) so the item stays on screen behind it;
-  Escape cancels the question and keeps the drawer (the drawer reports the open
-  confirmation through `onConfirmChange`, so the panel's Escape handler yields
-  to it), `Cancel` returns focus to the `Delete…` button, and the open
-  confirmation counts as a draft — a scrim click can not close the drawer
-  half-way through the question. On success the drawer closes, the board is
-  refetched and a toast names the deleted key; a failure is rendered inside the
-  confirmation and reported through the usual notice + toast. A `conflict` (the
-  item moved on — another tab, an agent, the CLI — while the question was open)
-  does not loop: the RPC failure carries the store's on-disk `current` item, the
-  card's modal replaces its snapshot with it (current rev, closed flag, title,
-  so the very next press goes through without Cancel + re-open; the drawer
-  rebuilds its actions from the reloaded item) and `not-found` closes the
-  dialog.
+  and an unparseable board ("Board unavailable." + `Retry`);
+- **deleting an item asks first** — the card's `Delete…` opens the kit confirm
+  dialog (`.pi-kanban-dialog-confirm`, 420 px, `titleId`/`descriptionId`), warns
+  when the item is not closed ("Delete anyway" sends `force`), renders a failure
+  inline, and re-snapshots on `conflict` (it takes the `current` item the RPC
+  reported, so the next press goes through) or closes on `not-found`. Inside the
+  drawer the same question is an inline `role="alert"` block with a danger
+  button, and Escape cancels the question, not the drawer;
 - **an item deleted elsewhere closes its drawer** — `loadItem` receiving
   `not-found` (the item was deleted here or by an agent/CLI) closes the drawer
   and toasts `… is gone — it was deleted` instead of keeping stale data on
   screen (`item` answers `not-found` for a deleted item, and a pushed frame
-  re-reads the open item).
-- **dialogs own Escape** — every drawer (detail, new item, project new/settings)
-  is `role="dialog" aria-modal="true"` and takes focus on open, and so is the
-  delete modal, so the host's
+  re-reads the open item);
+- **dialogs own Escape** — the two in-tree drawers (the detail drawer and its
+  loading skeleton) are `role="dialog" aria-modal="true"` and take focus on
+  open, and so are the three kit dialogs (`AppDialog` sets an explicit
+  `aria-modal="true"`, which Radix itself does not), so the host's
   Escape (`escapeIsFree` yields to `[aria-modal="true"]`) closes only the
-  drawer instead of leaving the kanban main view; Escape inside a text field is
-  left alone (an inline editor cancels itself and returns focus to the value it
-  was opened from, a popover closes itself and stops the event) and the
-  `Close`/`Cancel` buttons still work. Escape priority: the delete modal first,
-  then an open confirmation inside the drawer (it cancels itself), and only
-  then the drawer. The two mobile bottom sheets (move / filters) own Escape in
-  the **capture** phase and stop it, so they close without closing a drawer
-  under them. Clicking the scrim also closes the
-  drawer — except while the open drawer holds unsaved edits (an open inline
-  editor or popover, a new item's title/description, a project form, an open
-  delete confirmation), where the
-  click is ignored so a draft is never dropped silently (`onDirtyChange`).
+  open surface instead of leaving the kanban main view; Escape inside a text
+  field is left alone (an inline editor cancels itself and returns focus to the
+  value it was opened from, a popover closes itself and stops the event) and the
+  `Close`/`Cancel` buttons still work. Escape priority: the board's delete
+  dialog first, then an open confirmation inside the drawer (it cancels itself),
+  and only then the drawer. The two mobile bottom sheets (move / filters) own
+  Escape in the **capture** phase and stop it, so they close without closing a
+  drawer under them. Clicking the drawer's scrim also closes it — except while
+  the open drawer holds unsaved edits (an open inline editor or popover, an open
+  delete confirmation), where the click is ignored so a draft is never dropped
+  silently (`onDirtyChange`). The kit form dialogs block the dialog's own
+  dismiss paths (outside click, the × button) while the form is dirty, and block
+  Escape only while focus sits in a field — see **Known limitations** for the
+  exact rule.
 
 ### Mobile board (≤ 820 px, 390×844 portrait)
 
 The 820 px breakpoint is the host's `MOBILE_LAYOUT_QUERY`, the drawer's rail
 breakpoint and `MOBILE_LAYOUT_BREAKPOINT_PX` in `ui.ts` — one number, three
 surfaces. Below it the board switches to `data-kanban-layout="mobile"`; a wide
-board keeps `wide` and is unchanged (the wide toolbar is still 92 px = 47 + 45),
-and every mobile-only node is `display: none` above the breakpoint:
+board keeps `wide` and is unchanged, and every mobile-only node is hidden above
+the breakpoint (the `max-[820px]:*` utilities and the layout CSS's
+`.pi-kanban-filters { display: none }`):
 
-- **one-row toolbar** — project select · search · `+ New` · filters · live dot
-  (57 px instead of 157 px). `New project`, `⚙`, the List Options menu and `⟳`
+- **one-row toolbar** — project select · search · `+ New` · filters · live dot.
+  `New project`, the settings button, the List Options menu and refresh
   (`data-kb-wide-only`), the filter selects, the chips, `Clear` and the result
   count move into the
   **filters sheet**: `.pi-kanban-filterbtn` (funnel + `activeFilterCount` badge)
   sets `data-kanban-filters="open"` on `.pi-kanban`, and the very same
   `.pi-kanban-filters` container becomes a bottom sheet (`role="dialog"
   aria-modal="true"`, `aria-labelledby`, `tabIndex={-1}` + focus, Escape in the
-  capture phase, backdrop click, `Done` / `Clear filters`). The two `<select>`s
+  capture phase, backdrop click, `Done` / `Clear filters`) — that layout (fixed
+  `inset`, `max-height: 82dvh`, the sticky footer) is the one piece of the
+  filters sheet that stays in the layout CSS, because it is a positioned
+  container and not a control's appearance. The two `<select>`s
   are rendered **once** — the sheet never copies them — plus labels, a `List
   options` block with two checkbox rows (`Show Open list` / `Show Closed list`,
   `role="checkbox" aria-checked`, writing the same board config the desktop
   menu writes and disabled in the global overview) and `New project` /
   `Project settings` / `Refresh board`
-  rows. The trigger carries `aria-haspopup="dialog" aria-expanded
-  aria-controls` and takes focus back on close;
+  rows (52 px rows, `SHEET_ROW`). The trigger carries `aria-haspopup="dialog"
+  aria-expanded aria-controls` and takes focus back on close;
 - **column strip** — `.pi-kanban-cols-nav` (`role="group"`, `aria-label="Board
   columns"`) lists every rendered LIST as a 44 px tab: tone dot + name + count
   (`Open`/`Doing`/… — the strip, `jumpToColumn` and `activeColumn` follow
@@ -492,24 +480,27 @@ and every mobile-only node is `display: none` above the breakpoint:
   gets `data-active="true"`; tapping a tab scrolls the board to it
   (`columnScrollLeft`), a swipe scrolls it back (`columnIndexFromScroll` on a
   rAF-throttled `scroll` listener), and the position is announced through a
-  visually hidden `aria-live="polite"` span (`columnPositionLabel`, e.g.
-  `Todo — column 2 of 6`). The strip keeps the active tab in view when it
+  visually hidden `aria-live="polite"` span (`.pi-kanban-sr`, `columnPositionLabel`,
+  e.g. `Todo — column 2 of 6`). The strip keeps the active tab in view when it
   scrolls;
 - **one column per swipe** — ≤ 820 px the board gets `scroll-snap-type: x
   proximity` + `scroll-padding-left: 8px` + `overscroll-behavior-x: contain`; ≤
   640 px it hardens to `x mandatory`, and every column is `scroll-snap-stop:
-  always` so a flick never skips one. The column width is unchanged
+  always` so a flick never skips one (the `scroll-snap-*` values are
+  `max-[820px]:[…]` / `max-[640px]:[…]` utilities on `.pi-kanban-board` and
+  `.pi-kanban-col`). The column width is unchanged
   (`min(82vw, 320px)` on a phone, 240 px at 641–820) and the 54 px peek of the
   next column is the only "there is more" hint — the scrollbars are hidden;
 - **cards** — `min-height: 64px`, padding 11/12, title 14.5/1.4 (3 lines), meta
-  11.5 px, labels 20 px, column `+` 40×40, and `touch-action: pan-x pan-y` so
-  iOS keeps the horizontal pan;
+  11.5 px, labels 20 px, column `+` 40×40 on touch, and `touch-action: pan-x
+  pan-y` so iOS keeps the horizontal pan;
 - **no touch drag: the move sheet** — a `pointerType === "touch"` press never
   starts the pointer drag (the browser cancels it anyway and the board needs the
   pan). Instead `⋮` on the card — or resting a finger on it for 450 ms
   (`LONG_PRESS_MS`, 8 px slop, a short `navigator.vibrate`) and **lifting it** —
   opens `[data-kanban-sheet="move"]`: a bottom sheet (`role="dialog"
-  aria-modal="true"`, `aria-label="Move <key>"`) listing the lists from
+  aria-modal="true"`, `aria-label="Move <key>"`, the `SHEET`/`SHEET_*`
+  Tailwind constants) listing the lists from
   `moveTargets()` — `[Open] + the item's board label lists + [Closed]`, so Open
   and Closed are offered even while the board hides them: the current list is
   `aria-current="true"` + disabled + ✓, every row carries its list dot and the
@@ -518,66 +509,92 @@ and every mobile-only node is `display: none` above the breakpoint:
   `Open details`, `Close` / `Reopen` and a red `Delete…`. One tap sends the same
   `move { list }` RPC as a drop (`expectedRev`), toasts `#9 → Done`, closes the
   sheet and scrolls to the target column when the board renders it; `Delete…`
-  hands over to the board's confirm
-  modal. **The sheet opens on the release, never on the timer while the finger
-  is still down**: a row mounted under a resting finger receives the click the
-  browser synthesizes when that finger lifts (measured: it moved the item two
-  columns over and closed the sheet). The 450 ms timer only arms the press,
-  `pointerup` opens it, and the lift's own click is swallowed by a one-shot
-  **capture-phase** guard (`swallowLiftClick`) that disarms on the first click,
-  after 600 ms, or — the important part — on the next `pointerdown`/`touchstart`,
-  so a real tap on a row right after the sheet opens is never eaten. Focus: the
-  sheet takes it, Escape closes **only** the sheet (capture phase, so a drawer
-  underneath stays) and focus goes back to the `⋮` with `preventScroll`
-  (returning it must not drag the board back to the old column). After a move it
-  **tries to** hand focus to the target column's tab (the `⋮` is leaving with
-  the card); when that cannot happen focus falls back to the page. Known
-  limitation: the handover is only made while `document.activeElement ===
-  document.body` in the rAF tick after the move, so it lands in roughly 3 of 4
-  runs (measured ≈ 71%) — a miss leaves focus on the page rather than on a
-  detached node, and the strip and the toolbar stay keyboard operable.
-  A sheet whose item disappears (deleted elsewhere) closes itself. Desktop and
-  pen drag are untouched;
-- **detail drawer = full-screen sheet + fixed bottom action bar** — pure CSS on
-  the v2 structure: `.pi-kanban-drawer` becomes `position: fixed; inset` with
-  `height: 100dvh` (and `var(--app-h)` while `html.keyboard-open`), so it covers
-  the host's `Back to session` header, and `padding-top:
-  env(safe-area-inset-top)`. The existing `.pi-kanban-detail-meta` row becomes
-  the fixed bottom bar (`position: fixed; bottom: 0`, `z-index: 41`, same
+  opens the board's confirm dialog. **The sheet opens on the release, never on
+  the timer while the finger is still down**: a row mounted under a resting
+  finger receives the click the browser synthesizes when that finger lifts
+  (measured: it moved the item two columns over and closed the sheet). The
+  450 ms timer only arms the press, `pointerup` opens it, and the lift's own
+  click is swallowed by a one-shot **capture-phase** guard (`swallowLiftClick`)
+  that disarms on the first click, after 600 ms, or — the important part — on
+  the next `pointerdown`/`touchstart`, so a real tap on a row right after the
+  sheet opens is never eaten. Focus: the sheet takes it, Escape closes **only**
+  the sheet (capture phase, so a drawer underneath stays) and focus goes back to
+  the `⋮` with `preventScroll` (returning it must not drag the board back to the
+  old column). After a move it **tries to** hand focus to the target column's
+  tab (the `⋮` is leaving with the card); when that cannot happen focus falls
+  back to the page. Known limitation: the handover is only made while
+  `document.activeElement === document.body` in the rAF tick after the move, so
+  it lands in roughly 3 of 4 runs (measured ≈ 71%) — a miss leaves focus on the
+  page rather than on a detached node, and the strip and the toolbar stay
+  keyboard operable. A sheet whose item disappears (deleted elsewhere) closes
+  itself. Desktop and pen drag are untouched;
+- **detail drawer = full-screen sheet + fixed bottom action bar** — the drawer
+  root carries `max-[820px]:fixed max-[820px]:inset-0 max-[820px]:h-[100dvh]
+  max-[820px]:w-full max-[820px]:pt-[env(safe-area-inset-top)]` (and the layout
+  CSS re-imposes `height: var(--app-h)` while `html.keyboard-open`), so it
+  covers the host's `Back to session` header. The existing
+  `.pi-kanban-detail-meta` row becomes the fixed bottom bar
+  (`max-[820px]:fixed max-[820px]:inset-x-0 max-[820px]:bottom-0`, same
   `--app-h` lift) — **no DOM is copied**: Claim/Release,
   `closed` chip, `Close`/`Reopen` and `Delete…` are all 44 px and always in
   reach, the State chips (44 px, in the property rail above the article) are
   one tap away, and `.pi-kanban-drawer-body.pi-kanban-detail-body` gets a 96 px +
-  safe-area `padding-bottom` / `scroll-padding-bottom` so the last block and the
-  composer clear it. New item and project forms inherit the fixed drawer;
+  safe-area `padding-bottom` so the last block and the composer clear it. The
+  kit dialogs are centred modals at every width;
 - **reading comfort** — title 19 px, description 15.5/1.65, comments 15/1.6,
-  comment author 13 px, code 13/1.55, `PROPERTIES` summary 44 px, the rail
-group pencils (`.pi-kanban-rail-edit`, 20 px on a pointer device) 44×44, inline
-  editors 40 px. The composer textarea is 16 px (`min-height: 88px`, `enterKeyHint`,
-  scrolls itself into view on focus) — it used to lose to
+  comment author 13 px, code 13/1.55, the `PROPERTIES` summary is a 44 px row, the
+  rail group pencils are 40×40 on a phone (see **Known limitations**), inline
+  editors 40 px. The composer textarea is 16 px (`min-height: 88px`,
+  `enterKeyHint`, scrolls itself into view on focus) — it used to lose to
   `.pi-kanban-composer .pi-kanban-textarea { font-size: 12.5px }`, which made
   iOS Safari zoom on focus;
 - **no 300 ms delay / no tap highlight** — `.pi-kanban {
   -webkit-tap-highlight-color: transparent }` and `touch-action: manipulation`
-  on every control, `overscroll-behavior: contain` on the board and the sheets.
+  on every control (the kind buttons through the mobile CSS block, the rest as
+  utilities), `overscroll-behavior: contain` on the board and the sheets.
   At 390×844 `document.scrollWidth === innerWidth` in every state (board, both
-  sheets, drawer, delete modal).
+  sheets, drawer, confirm dialog).
 
-New classes: `.pi-kanban-sr`, `.pi-kanban-bar-break`, `.pi-kanban-filters`,
-`.pi-kanban-cols-nav`, `.pi-kanban-cols-tab`, `.pi-kanban-filterbtn`,
-`.pi-kanban-filterbtn-badge`, `.pi-kanban-card-row`, `.pi-kanban-card-more`,
-`.pi-kanban-listmenu`, `.pi-kanban-listmenu-btn`, `.pi-kanban-menu`,
-`.pi-kanban-menu-title`, `.pi-kanban-menuitem`, `.pi-kanban-menu-check`,
-`.pi-kanban-menu-hint`, `.pi-kanban-scoped`, `.pi-kanban-scoped-scope`,
-`.pi-kanban-scoped-sep`, `.pi-kanban-scoped-name`, `.pi-kanban-state-chips`,
-`.pi-kanban-state-chip`,
-`.pi-kanban-sheet*` (`-scrim`, `-grip`, `-head`, `-title`, `-sub`, `-body`,
-`-label`, `-sep`, `-row`, `-foot`). New data attributes: `data-kanban-layout`,
-`data-kanban-filters`, `data-kb-wide-only`, `data-kanban-sheet`,
-`data-kanban-sheet-row`, `data-kanban-sheet-column`, `data-kanban-list`
-(`label`/`open`/`closed` on a column and on a move row),
-`data-kanban-listoption` (`show-open-list`/`show-closed-list`), `data-active`,
-`data-tone` on the scoped chips.
+Markers, data attributes and pure helpers. The components are Tailwind now, so
+the `pi-kanban-*` classes that remain are **markers** (hooks for the e2e checks
+and the layout CSS), not styling: `.pi-kanban-sr`, `.pi-kanban-bar-break`,
+`.pi-kanban-filters`, `.pi-kanban-cols-nav`, `.pi-kanban-cols-tab`,
+`.pi-kanban-filterbtn`, `.pi-kanban-card-row`, `.pi-kanban-card-more`,
+`.pi-kanban-card`, `.pi-kanban-card-title`, `.pi-kanban-num`,
+`.pi-kanban-card-btn`, `.pi-kanban-card-actions`, `.pi-kanban-col`,
+`.pi-kanban-col-name`, `.pi-kanban-col-actions`, `.pi-kanban-closed-chip`,
+`.pi-kanban-drop`, `.pi-kanban-ghost`, `.pi-kanban-live`, `.pi-kanban-search`,
+`.pi-kanban-resultcount`, `.pi-kanban-filter-chip`, `.pi-kanban-listmenu-btn`,
+`.pi-kanban-listmenu-content`, `.pi-kanban-new-item`, `.pi-kanban-refresh`,
+`.pi-kanban-notice-dismiss`, `.pi-kanban-notice-retry`, `.pi-kanban-empty`,
+`.pi-kanban-skel`, `.pi-kanban-drawer`, `.pi-kanban-drawer-body`,
+`.pi-kanban-detail-body`, `.pi-kanban-article`, `.pi-kanban-detail-title`,
+`.pi-kanban-title-input`, `.pi-kanban-detail-meta`, `.pi-kanban-desc`,
+`.pi-kanban-desc-actions`, `.pi-kanban-desc-empty`, `.pi-kanban-desc-textarea`,
+`.pi-kanban-rail`, `.pi-kanban-rail-summary`, `.pi-kanban-rail-edit`,
+`.pi-kanban-editable`, `.pi-kanban-editable-hint`, `.pi-kanban-inline-input`,
+`.pi-kanban-state-chips`, `.pi-kanban-state-chip`, `.pi-kanban-chip-btn`,
+`.pi-kanban-label`, `.pi-kanban-pop`, `.pi-kanban-pop-filter`,
+`.pi-kanban-pop-opt`, `.pi-kanban-pop-foot`, `.pi-kanban-composer`,
+`.pi-kanban-composer-row`, `.pi-kanban-comment`, `.pi-kanban-dc-section`,
+`.pi-kanban-md`, `.pi-kanban-md-*`, `.pi-kanban-confirm`,
+`.pi-kanban-dialog-{new,project,confirm}`, `.pi-kanban-sheet`,
+`.pi-kanban-sheet-scrim`, `.pi-kanban-sheet-row`, `.pi-kanban-scrim`,
+`.pi-kanban-action`, `.pi-kanban-section-title`, `.pi-kanban-details`.
+**Replaced hooks** (K2-B): the old `data-kanban-new` / `data-kanban-project`
+attributes are gone — the two form dialogs are addressed by
+`pi-kanban-dialog-new` / `pi-kanban-dialog-project` (and the confirm by
+`pi-kanban-dialog-confirm`); the `data-tone` attributes on the chips, the column
+dot and the popover options are gone — the tone is a `TONE_DOT` / `TONE_TEXT`
+utility now (nothing else in the repo referenced either hook).
+
+Data attributes that stay: `data-kanban-layout`, `data-kanban-filters`,
+`data-kb-wide-only`, `data-kanban-sheet`, `data-kanban-sheet-row`,
+`data-kanban-sheet-column`, `data-kanban-list` (`label`/`open`/`closed` on a
+column and on a move row), `data-kanban-listoption`
+(`show-open-list`/`show-closed-list`), `data-kanban-column`, `data-kanban-card`,
+`data-kanban-detail`, `data-kanban-detail-loading`, `data-active`,
+`data-kb-field`, `data-kb-pop-toggle`.
 
 Pure helpers in `ui.ts`: `MOBILE_LAYOUT_BREAKPOINT_PX`, `isMobileLayout`,
 `boardGapPx`, `columnIndexFromScroll`, `columnScrollLeft`,
@@ -594,28 +611,36 @@ against it in `ui.test.ts`), `DEFAULT_BOARD_LISTS` / `OPEN_LIST` /
 
 Theme:
 
-- every colour is a **host CSS variable** (`--bg`, `--bg-elev`, `--bg-elev-2`,
-  `--bg-hover`, `--bg-active`, `--border*`, `--text*`, `--accent*`, `--amber*`,
-  `--red*`, `--blue`, `--purple`, `--scrollbar-thumb`, `--shadow-pop`,
-  `--shadow-sheet`, `--mono`, `--sans`, `--radius-sm`), so the board follows
+- every colour is a **host CSS variable** — either through the bridged Tailwind
+  palette (`bg-primary` = `--accent`, `bg-secondary` = `--bg-elev-2`,
+  `bg-card` = `--bg-elev`, `bg-accent` = `--bg-hover`, `border-input` =
+  `--border-strong`, `text-muted-foreground` = `--text-dim`, `text-faint` =
+  `--text-faint`, `bg-warning` / `bg-destructive` / `text-destructive-foreground`
+  = the `--amber*` / `--red*` families) or as a single `var(--x)` reference for
+  the two tokens the bridge does not expose (`bg-[var(--bg-active)]`,
+  `bg-[var(--blue)]`, `bg-[var(--purple)]`), so the board follows
   `<html data-theme>` (Auto / Dark / Light in the pi-web chrome) with no JS of
-  its own; `ui.test.ts` fails on any literal colour outside the `--kb-*` block
-  and on a `var(--x, fallback)` that would shadow the theme. The only variable
+  its own; `ui.test.ts` fails on any literal colour in `web.css` or in the
+  layout CSS (outside the `--kb-card-shadow*` / `--kb-scrim` block) and on a
+  `var(--x, fallback)` that would shadow the theme. The only variable
   the mobile rules read beyond that list is the host's `--app-h`, and only
   under `html.keyboard-open` (the host sets both together), which is why it is
   in `HOST_TOKENS` with no fallback;
 - the layer order is **canvas `--bg` → column → card**, one 1px border and a
   very low shadow per layer. The light theme's elev tokens go the other way, so
-  `:root[data-theme="light"] .pi-kanban` swaps the two (`--kb-col-bg: var(--bg-elev-2)`,
-  `--kb-card-bg: var(--bg-elev)`); the plugin-local block is only the column
-  width/radii/drawer width, the card shadows and the scrim;
+  the flip is one Tailwind variant pair: the column is `bg-secondary
+  dark:bg-card`, the card `bg-card dark:bg-secondary` (the plugin-local block is
+  only the column width / radii / drawer width, the card shadows and the
+  scrim — those are the three `--kb-*` values the light theme still overrides);
 - column and label dots are semantic buckets (`listTone` / `labelTone` in
-  `ui.ts`: `accent` / `amber` / `blue` / `purple` / `red` / `dim`), mapped to
-  `--accent`, `--amber`, `--blue`, `--purple`, `--red` and the neutral
-  `--kb-dot-dim`. `Open` is blue, `Closed` dim, a `state::*` list takes its
+  `ui.ts`: `accent` / `amber` / `blue` / `purple` / `red` / `dim`), mapped by the
+  `TONE_DOT` / `TONE_TEXT` tables in `web.tsx` to `bg-primary` / `bg-warning` /
+  `bg-[var(--blue)]` / `bg-[var(--purple)]` / `bg-destructive` / `bg-faint` (and
+  the matching `text-*` for a scoped chip's name segment). `Open` is blue,
+  `Closed` dim, a `state::*` list takes its
   state colour (`todo` blue, `doing` amber, `idea` purple, `done` accent — a
   state label chip uses the same colour for its name segment) and any other
-  label hashes. `--kb-dot-dim` is the host `--text-faint` in both themes (no
+  label hashes. The neutral dot is the host `--text-faint` in both themes (no
   lighter override): a 6 px dot is a non-text indicator and has to clear 3:1 on
   every surface it sits on (`#5a6574` light → 5.22:1 on a column, 5.92:1 on a
   card, 4.72:1 on a chip; `#788494` dark → 4.83:1 / 4.51:1 / 3.82:1), and
@@ -623,18 +648,16 @@ Theme:
   of its lowercase name, so the same label keeps its dot in every project and
   both themes, and the chip text always stays `--text-dim` on `--bg-active`
   (≥ 5.9:1 dark, ≥ 7.0:1 light);
-- `prefers-reduced-motion: reduce` drops the skeleton pulse and the transitions
-  (the new closed chip / card action / List Options menu / State chip
-  transitions included);
+- `prefers-reduced-motion: reduce` drops the skeleton pulse, the sheet
+  animation and the transitions (the closed chip / card action / rail pencil /
+  State chip transitions included — their selectors stay listed in the layout
+  CSS for that reason only);
 - the closed chip, the card quick actions, the List Options menu
-  (`.pi-kanban-menu` on `--bg-popover`, `--text-dim` items that go `--text` on
+  (`bg-popover`, `text-muted-foreground` items that go `text-foreground` on
   hover, accent ✓), the scoped chip (dim scope segment, name in the label's
-  tone, `--text-dim` for `dim`), the State chip (accent pill when pressed), the
-  delete modal and the inline confirmation use only those tokens too
-  (`--text-dim` on `--bg-active` for the chip, `--red-text` / `--red-soft` /
-  `--red-border` for the danger keys, `--amber-soft` + `--amber-border` for the
-  "not closed" warning, `--bg-elev` + `--shadow-sheet` for the modal), so they
-  follow the theme with no extra colour of their own.
+  tone), the State chip (accent pill when pressed), the confirm dialog and the
+  inline confirmation use only those tokens too, so they follow the theme with
+  no extra colour of their own.
 
 Interactions:
 
@@ -644,7 +667,8 @@ Interactions:
   goes to the 450 ms long-press / move sheet described above, so a phone can
   move a card at all and the board keeps its horizontal pan. While dragging, the
   source card stays
-  in place dimmed, the pointer picks the column by horizontal band and the
+  in place dimmed (`.dragging`: `opacity-40 rotate-[1.5deg]`), the pointer picks
+  the column by horizontal band and the
   insertion index by the cards' vertical midpoints (the dragged card excluded),
   the target column gets a ring + a drop line at the insertion slot (column
   tail included), the pointer near the board edge auto-scrolls it, and a ghost
@@ -669,8 +693,57 @@ Interactions:
 - **live refresh**: the `board` stream keeps the cards current, and a new frame
   re-reads the open drawer while keeping the user's unsaved draft.
 
-- **live refresh**: the `board` stream keeps the cards current, and a new frame
-  re-reads the open drawer while keeping the user's unsaved draft.
+### Known limitations & intentional behaviour differences
+
+The shadcn migration (K2) changed three behaviours on purpose, and a few
+pre-existing rough edges are still open:
+
+- **the three forms are centred modals, not right-hand drawers.** `New item`,
+  `Project settings` / `New project` and the delete confirmation are the kit
+  `AppDialog` (Radix `Dialog`, portalled to `document.body`) at 560 / 560 /
+  420 px. They used to be `.pi-kanban-drawer` panels docked to the right. Reason:
+  the plugin's `--kb-*` variables live on `.pi-kanban`, so a portalled surface
+  can only use host tokens, and a centred modal is what the host's own dialogs
+  look like. Focus is trapped inside, returned to the opener on close, and
+  `aria-modal="true"` is set explicitly (the host's Escape shield needs it).
+- **a dirty form blocks outside-click and ×, not Escape.** Both form dialogs
+  return early from `onOpenChange` while the form is dirty (`if (dirty)
+  return;`), so a scrim click and the header × are ignored until `Cancel` (or
+  the primary action). **Escape is only blocked while focus is in a field**
+  (`AppDialog`'s `ownsEscape`, plus the panel's window handler, both skip
+  `input`/`textarea`/`select`): with focus anywhere else in the dialog, Escape
+  still closes it and the draft goes — the panel's own window-Escape handler
+  (`setDetail(null)`, unchanged since before the migration) closes the open
+  dialog. That matches the pre-shadcn behaviour, where the *drawer* scrim was
+  guarded but Escape outside a field closed the panel.
+- **the confirm dialog's `busy` now swallows Escape and outside clicks** while
+  the delete RPC is in flight (`AppDialog`'s busy rule: every dismiss path is
+  ignored). Before, only the confirm button was disabled.
+- **the rail pencils are 40 px on a phone, not 44 px.** `RAIL_EDIT` asks for
+  `max-[820px]:size-11`, but the host's **unlayered**
+  `@media (max-width: 820px) { [data-kit="icon-btn"] { width: 40px; height: 40px } }`
+  wins over a `@layer utilities` class, so the kit `IconButton` renders 40×40
+  (they were 44×44 before K2-B). Still above the 40 px touch floor; the other
+  phone targets (selects, `Input`s, state chips and the drawer's bottom-bar
+  `Btn`s through `h-11`, card actions / `⋮` through `h-10`) are 44 / 40 px as
+  documented.
+- **the markdown container no longer carries the host `markdown` class** — the
+  host's `.markdown *` rules are unlayered and would outrank every Tailwind
+  utility inside, so the plugin brings its own typography utilities instead.
+- **pre-existing, not introduced by K2**: in the aggregated (All projects) view
+  an item that sits in Open and in its state list renders in **both** columns
+  (`boardItemCount` is de-duplicated, the cards are not); the `red` tone chip
+  text is **3.92:1** in the dark theme and the `amber` tone **4.49:1** in the
+  light theme (both just under AA for text — the dot itself is a non-text
+  indicator and clears 3:1); closing the detail drawer does not restore focus
+  to the card that opened it (focus falls to `<body>`); at **641–820 px** the
+  tab strip can snap back — `boardGapPx()` returns 10 px above 640 px while the
+  `@media (max-width: 820px)` board rule sets `gap: 8px`, and at 800×900 the
+  four 240 px columns only leave `maxScrollLeft = 200`, so tapping a later tab
+  scrolls as far as it can and `onBoardScroll` re-derives the second column.
+- the long-press focus handover after a move-sheet move lands in roughly 3 of 4
+  runs (see the mobile section) — a miss leaves focus on the page, never on a
+  detached node.
 
 ### Board lists: known behaviour & trade-offs
 
@@ -709,16 +782,17 @@ Interactions:
 ```bash
 cd /home/sang/.pi/agent/extensions/pi-panel && \
 node /home/sang/.pi/agent/extensions/pi-web/scripts/build-plugin-web.mjs pi-web/kanban
-# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.js (640948 bytes)
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.js (667111 bytes)
 ```
 
 Run it **from `pi-panel`** (Rolldown labels every inlined module with a
 cwd-relative comment, so another cwd yields different bytes for identical
-sources). The committed bundle was built from that cwd: 640,948 bytes, md5
-`33a533378e423c77c49891a7ef675517` (rebuilding twice from the same cwd is
+sources). The committed bundle was built from that cwd: 667,111 bytes, md5
+`2663ad5f811406a2862e007ec110acfd` (rebuilding twice from the same cwd is
 byte-identical). Before K2 the bundle was 261,521 bytes (`98bcf2c1…`): the growth
-is the bundled `radix-ui` (dropdown-menu + tooltip), `class-variance-authority`,
-`cn`, `lucide-react` and the ≈ 31 KB compiled Tailwind sheet.
+is the bundled `radix-ui` (dialog, dropdown-menu, tooltip), `class-variance-authority`,
+`cn`, `lucide-react` and the ≈ 60 KB compiled Tailwind sheet (60,152 B — the 11
+host component files the plugin renders are scanned; see the `@source` list).
 
 What the helper bakes in (see `pi-web/PIWEB_PLUGIN_SPEC.md` → **Web facet**):
 
@@ -727,7 +801,7 @@ What the helper bakes in (see `pi-web/PIWEB_PLUGIN_SPEC.md` → **Web facet**):
   `ui/*` / `kit/*` components the shell renders;
 - `web.css` compiled with the host's Tailwind v4 (`@tailwindcss/node` +
   `@tailwindcss/oxide`, no new dependency) and inlined as a module string
-  (≈ 31 KB minified);
+  (60,152 B minified);
 - `react`, `react/jsx-runtime`, `react-dom` external, everything else bundled
   (`radix-ui`, `class-variance-authority`, `cn`, `lucide-react`).
 
@@ -773,26 +847,32 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   200k-char description of stray `[` parses in tens of milliseconds: the inline
   probe is bounded and its `]`/`)` lookaheads memoised), plus guards that
   `ORDER_STEP`, `DEFAULT_COLUMNS` and `slugifyProjectId` still match
-  `kanban/model.ts`; a source check that every drawer in `web.tsx` (and the
-  built `web.js`) is a `role="dialog" aria-modal="true"` modal; a style
-  contract (host variables only, no literal colour outside the `--kb-*` block,
-  a dot rule per tone plus a scoped-chip tone rule per tone, both themes' layer
-  flip, the 1200/900/820/640 breakpoints,
-  44 px touch targets, reduced motion); a v2 drawer contract (no
+  `kanban/model.ts`; **every kanban surface is a modal dialog** (each of the two
+  in-tree drawer root tags carries `role="dialog"` + `aria-modal="true"` itself,
+  the three forms/confirm are `AppDialog` with their marker classes, and the
+  bundle carries the markers); **the leftover CSS is layout only** (≤ 200 lines
+  budget, the 1200/1100/900/820/640 breakpoints, `html.keyboard-open`, the phone
+  filters sheet, the two keyframes, reduced motion, and a denylist of the old
+  component rules); the **tone maps** cover every `COLUMN_TONES` / `LABEL_TONES`
+  value with host-token utilities (and the neutral dot is the host
+  `--text-faint` with the 3:1 math); **the layer flip is a Tailwind variant**
+  (`bg-secondary dark:bg-card` / `bg-card dark:bg-secondary`) with the light
+  theme overriding only the card shadows + the scrim; a v2 drawer contract (no
   `dangerouslySetInnerHTML` in `web.tsx` or `web.js`, the 232 px rail column
   matching its hairline gradient, the 880/780/100 % detail widths on both the
   drawer and its loading skeleton, the rail never being a scroll container, and
-  the article/rail/popover class names); a **List Options contract** (no
+  the article/rail/popover marker names); a **List Options contract** (no
   `pi-kanban-toggle` left, a `role="menu"` with exactly two
   `menuitemcheckbox` rows checked from `board.listOptions`, the
   `project_update { patch: { board } }` writes, `aria-disabled` + the hint in the
   global overview, the local `includeArchived` fallback, Escape / outside click
   + focus return, the two sheet rows, the 44 px State chips, reduced motion); a
-  close/delete contract (the closed chip / card action / modal / inline-confirm
-  rules, the card actions hover-revealed, always visible at ≤ 820 px and 40 px
-  tall, reduced motion covers their transitions, the card keydown ignores its
-  buttons, `loadItem` handles `not-found`); the delete modal is checked to be a
-  `role="dialog" aria-modal="true"` dialog as well; a **board-list contract**
+  close/delete contract (the closed chip / card action / confirm markers are
+  Tailwind utilities, the card actions are hover-revealed `Button`s that stay
+  visible at ≤ 820 px and are 40 px tall, reduced motion still covers their
+  transitions, the card keydown ignores its buttons, `loadItem` handles
+  `not-found`); the delete confirmation is the kit `AppDialog` (marker
+  `pi-kanban-dialog-confirm`, `titleId`/`descriptionId`); a **board-list contract**
   (`data-kanban-list`, the short names + full-label tooltips, the `+N closed`
   chip opening the Closed list, no `+` on the Closed list, the list count
   wording, the all-closed / no-items `Show Closed list` actions); a **drawer
@@ -813,8 +893,9 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   toolbar, the column strip, `scroll-snap-stop: always`, the `x mandatory` phone
   snap, the 64 px cards, the full-screen drawer with its fixed `detail-meta`
   bar, the 16 px composer, the 15.5/1.65 body text, the `--app-h` keyboard lift,
-  the 44 px rail-group pencil, the sheet keyframes/reduced motion, and that the
-  two filter selects are rendered once and no button was nested inside the card),
+  the rail-pencil 44 px utility (40 px at runtime — see **Known limitations**),
+  the sheet keyframes/reduced motion, and that the two filter selects are
+  rendered once and no button was nested inside the card),
   plus a dedicated **long-press contract** test (the 450 ms timer only arms the
   press, `pointerup` opens the sheet, the capture click guard and its `disarm`,
   the slop/`pointercancel` cancels, and the focus handoff after a move); and a `web.tsx`/`web.js`
@@ -864,8 +945,8 @@ directory's files, so these suites run from this directory (or
   Tailwind (host tokens inlined, `[data-theme=dark]` utilities, no palette); and
   the helper bundles a fixture plugin that imports `ui/` + `kit/` + `web.css`
   into one ES module whose only externals are `react*`.
-- `web-shadcn.test.ts` (6 tests) — the K2 migration contract: the chrome imports
-  `@/components/kit/{Btn,IconButton}` + `@/components/ui/{dropdown-menu,tooltip}`
+- `web-shadcn.test.ts` (6 tests) — the K2 migration contract: the plugin imports
+  `@/components/kit/{Btn,Dialog,Field,IconButton}` + `@/components/ui/{button,dropdown-menu,input,textarea,tooltip}`
   and `lucide-react`; no hand-written `<svg>`, no text glyph (`⚙`, `⟳`), no
   innerHTML in source *or* bundle; the toolbar carries no legacy `pi-kanban-btn`;
   every `IconButton` accessible name (`Project settings`, `Refresh`, `Filters and
@@ -873,12 +954,30 @@ directory's files, so these suites run from this directory (or
   source and the bundle; the plugin mounts its own Radix `TooltipProvider`
   around both contributions; the compiled sheet is injected into
   `<style data-plugin-css="pi-panel.kanban">` twice and `web.css`'s `@source`
-  list matches exactly the host components `web.tsx` imports; the compiled output
-  drives the utilities from host `var(--*)` (only Tailwind's own default theme
-  literals remain) and has no `.dark` root; the bundle's externals are `react*`
-  only; and the hand-written CSS rules of every migrated control (`.pi-kanban-action`,
-  `.pi-kanban-listmenu-btn`, `.pi-kanban-menu*`) are gone while the mobile
-  toolbar rules follow the kit button.
+  list covers every host component the plugin imports (plus the transitive
+  `ui/dialog` / `ui/label`); the compiled output drives the utilities from host
+  `var(--*)` (only Tailwind's own default theme literals remain) and has no
+  `.dark` root; the bundle's externals are `react*` only; and **the hand-written
+  CSS is down to the layout rules**: its line budget is enforced (≤ 200), the
+  old component rules (`.pi-kanban-card`, `.pi-kanban-col`, `.pi-kanban-rail`,
+  `.pi-kanban-md`, `.pi-kanban-btn`, `.pi-kanban-sheet-row`, `.pi-kanban-modal`,
+  `.pi-kanban-state-chip`, …) must not come back, and the layout rules that stay
+  (token block, keyframes, breakpoints, `keyboard-open`, the phone filters sheet,
+  reduced motion) must still be there.
+- In `ui.test.ts` the K2-B contracts replace the old CSS ones: the board layer
+  flip is a Tailwind variant (`bg-secondary dark:bg-card` / `bg-card dark:bg-secondary`),
+  the tone maps cover every `COLUMN_TONES` / `LABEL_TONES` value with host-token
+  utilities, the neutral dot is the host `--text-faint` (3:1 contrast math kept),
+  the new-item / project / confirm surfaces are `AppDialog` (marker classes
+  `pi-kanban-dialog-{new,project,confirm}`), a dirty form blocks outside-click
+  and × (`if (dirty) return;` in both form dialogs) while Escape is only
+  swallowed inside a field (the panel's window Escape handler still closes the
+  dialog otherwise — the pre-migration behaviour), the board drawer keeps its own
+  scrim guard, the detail drawer keeps its 232 px rail grid + hairline gradient and
+  the 880 px width, the phone layout rules are the `max-[820px]:*` utilities
+  (one-row toolbar order, snap, 44/40 px targets, full-screen drawer + fixed
+  bottom bar, 16 px iOS guard) and the `keyboard-open` / filters-sheet layout
+  rules stay in the CSS.
 
 Mobile verification (headless Chromium against the isolated 7794 daemon in
 `/tmp/kanban-ui-harness`): `node kanban-smoke.mjs` also runs a 390×844 portrait

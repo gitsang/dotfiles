@@ -45,11 +45,19 @@
 /* Only the host components this plugin actually renders are scanned: the
    vendored `ui/*` + `kit/*` files it imports (a class that is not listed here
    has no CSS in the bundle, so adding a shadcn component means adding its file
-   — `web-css.test.ts` checks the list against the plugin's imports). */
+   — `web-shadcn.test.ts` checks the list against the plugin's imports). The
+   list includes what the kit wrappers render themselves (`ui/button`,
+   `ui/dialog` via `AppDialog`, `ui/label` via `Field`). */
 @source "../../../pi-web/web/src/components/ui/button.tsx";
-@source "../../../pi-web/web/src/components/ui/tooltip.tsx";
+@source "../../../pi-web/web/src/components/ui/dialog.tsx";
 @source "../../../pi-web/web/src/components/ui/dropdown-menu.tsx";
+@source "../../../pi-web/web/src/components/ui/input.tsx";
+@source "../../../pi-web/web/src/components/ui/label.tsx";
+@source "../../../pi-web/web/src/components/ui/textarea.tsx";
+@source "../../../pi-web/web/src/components/ui/tooltip.tsx";
 @source "../../../pi-web/web/src/components/kit/Btn.tsx";
+@source "../../../pi-web/web/src/components/kit/Dialog.tsx";
+@source "../../../pi-web/web/src/components/kit/Field.tsx";
 @source "../../../pi-web/web/src/components/kit/IconButton.tsx";
 
 /* ------------------------------------------------------------------ */

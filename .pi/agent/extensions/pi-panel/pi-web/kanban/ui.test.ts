@@ -932,26 +932,39 @@ test("projectPatchFromForm keeps the repos fields the textarea does not show", (
 	assert.deepEqual(edited.repos, ["https://github.com/org/other", { path: "/home/me/src/b" }]);
 });
 
-test("every kanban drawer is a modal dialog (so the host Escape closes only the drawer)", () => {
+test("every kanban surface is a modal dialog (so the host Escape closes only it)", () => {
 	// the host's `escapeIsFree` only yields to `[aria-modal="true"]`, `.menu-pop`
 	// and text fields: without it Escape would leave the whole kanban main view
-	const source = readFileSync(join(import.meta.dirname, "web.tsx"), "utf8");
-	const drawers = source.match(/<div[^>]*className="pi-kanban-drawer"[^>]*>/g) ?? [];
-	assert.equal(drawers.length, 4, `expected 4 drawers, saw ${drawers.length}`);
-	for (const tag of drawers) {
-		assert.match(tag, /role="dialog"/, tag);
-		assert.match(tag, /aria-modal="true"/, tag);
+	const source = readSource("web.tsx");
+	// the two in-tree drawers (the detail drawer and its loading skeleton) are modals:
+	// each ROOT tag carries `role="dialog"` + `aria-modal="true"` itself (a tag is
+	// read across its newlines, so this is a real per-root assertion and not a count)
+	const roots = [...source.matchAll(/<div\b(?:(?!>).)*className="pi-kanban-drawer [^"]*"(?:(?!>).)*>/gs)].map((m) => m[0]);
+	assert.equal(roots.length, 2, `expected the detail drawer + its skeleton root, saw ${roots.length}`);
+	for (const tag of roots) {
+		const head = tag.replace(/\s+/g, " ").slice(0, 90);
+		assert.match(tag, /\brole="dialog"/, `a drawer root is missing role="dialog": ${head}`);
+		assert.match(tag, /\baria-modal="true"/, `a drawer root is missing aria-modal="true": ${head}`);
 	}
-	// the delete confirmation over the board is a modal dialog too (one of them)
-	const modals = source.match(/<div[^>]*className="pi-kanban-modal"[^>]*>/g) ?? [];
-	assert.equal(modals.length, 1, `expected 1 board modal, saw ${modals.length}`);
-	assert.match(modals[0], /role="dialog"/);
-	assert.match(modals[0], /aria-modal="true"/);
-	assert.match(modals[0], /aria-labelledby=/);
-	assert.match(source, /role="alert"/, "the inline drawer confirmation is announced");
+	// …and the file-wide count covers the two mobile sheets as well
+	for (const marker of ['role="dialog"', 'aria-modal="true"']) {
+		assert.ok(source.split(marker).length - 1 >= 4, `the drawer / sheet roots lost ${marker}`);
+	}
+	// the three forms + the delete confirmation are the kit `AppDialog`, which sets
+	// `role="dialog"` + an explicit `aria-modal="true"` on its content (Radix does
+	// not set aria-modal by itself — the host's Escape shield depends on it)
+	assert.equal(source.split("<AppDialog").length - 1, 3, "expected AppDialog for new-item, project and the delete confirm");
+	for (const marker of ["pi-kanban-dialog-new", "pi-kanban-dialog-project", "pi-kanban-dialog-confirm"]) {
+		assert.ok(source.includes(marker), `web.tsx lost ${marker}`);
+	}
+	assert.match(source, /titleId=\{CONFIRM_TITLE_ID\}/, "the confirm dialog keeps its labelled title");
+	assert.match(source, /descriptionId=\{CONFIRM_TEXT_ID\}/, "and its described text");
+	// the inline drawer confirmation is still announced
+	assert.ok(source.includes('role="alert"'), "the inline drawer confirmation is announced");
 	// the bundle built from web.tsx carries the same markers
-	const bundle = readFileSync(join(import.meta.dirname, "web.js"), "utf8");
+	const bundle = readSource("web.js");
 	assert.match(bundle, /aria-modal/);
+	assert.match(bundle, /pi-kanban-dialog-confirm/);
 });
 
 // ---------------------------------------------------------------------------
@@ -1649,27 +1662,39 @@ test("plugin CSS is theme-safe: host variables only, no hard-coded colours", () 
 	}
 });
 
-test("the board layer flip (canvas < column < card) is defined for both themes", () => {
+test("the board layer flip (canvas < column < card) reads the host palette in both themes", () => {
 	const css = extractCss();
-	const light = css.slice(css.indexOf(':root[data-theme="light"] .pi-kanban'));
-	assert.match(css, /--kb-col-bg: var\(--bg-elev\);/);
-	assert.match(css, /--kb-card-bg: var\(--bg-elev-2\);/);
-	// the light canvas is light and its elev layers go the other way, so they swap
-	assert.match(light, /--kb-col-bg: var\(--bg-elev-2\);/);
-	assert.match(light, /--kb-card-bg: var\(--bg-elev\);/);
-	// the columns sit on the canvas, the cards on the columns
+	const tsx = readSource("web.tsx");
+	// the canvas is the host canvas; the columns and the cards flip their elev layer
+	// between themes (`bg-card` is `--bg-elev`, `bg-secondary` is `--bg-elev-2`), so
+	// the light theme needs no plugin token: it is one Tailwind variant
 	assert.match(css, /\.pi-kanban\s*\{[^}]*background: var\(--bg\);/);
-	assert.match(css, /\.pi-kanban-col\s*\{[^}]*background: var\(--kb-col-bg\);/);
-	assert.match(css, /\.pi-kanban-card\s*\{[^}]*background: var\(--kb-card-bg\);/);
+	assert.match(tsx, /pi-kanban-col [^"`]*border bg-secondary[^"`]*dark:bg-card/, "the column surface flips");
+	assert.match(tsx, /pi-kanban-card [^"`]*border bg-card[^"`]*dark:bg-secondary/, "the card surface flips");
+	// the old per-theme layer tokens are gone (the flip is no longer CSS)
+	for (const gone of ["--kb-col-bg", "--kb-card-bg", "--kb-dot-dim"]) {
+		assert.equal(css.includes(gone), false, `${gone} is no longer a plugin token`);
+	}
+	// what the light theme still overrides is the shadows + the scrim (the host
+	// palette can not express those)
+	const light = css.slice(css.indexOf(':root[data-theme="light"] .pi-kanban'));
+	assert.ok(light.length > 0, "the light-theme override block is missing");
+	for (const match of light.matchAll(/^\s*(--kb-[a-z0-9-]+)\s*:/gm)) {
+		assert.ok(
+			["--kb-card-shadow", "--kb-card-shadow-hover", "--kb-scrim"].includes(match[1]),
+			`the light theme overrides ${match[1]}`,
+		);
+	}
 });
 
 test("the neutral dot clears 3:1 against the surfaces it sits on in both themes", () => {
+	const tsx = readSource("web.tsx");
 	const css = extractCss();
-	// the dot is a 6px non-text indicator, so it follows the host `--text-faint` in
-	// both themes instead of a lighter grey the palette can not guarantee
-	assert.match(css, /--kb-dot-dim: var\(--text-faint\);/);
-	const light = css.slice(css.indexOf(':root[data-theme="light"] .pi-kanban'));
-	assert.equal(/--kb-dot-dim\s*:/.test(light), false, "the light theme must not lighten the dot back");
+	// the dot is a non-text 6–8px indicator, so it follows the host `--text-faint`
+	// (`bg-faint`, bridged to `--color-faint`) in both themes instead of a lighter
+	// grey the palette can not guarantee; there is no plugin dot token left
+	assert.match(tsx, /dim: "bg-faint"/);
+	assert.equal(css.includes("--kb-dot-dim"), false, "the dot is a host token now");
 	// host token values from pi-web/web/src/styles.css (`--text-faint`, `--bg-elev`,
 	// `--bg-elev-2`, `--bg-active` in both theme blocks)
 	const themes = {
@@ -1684,68 +1709,92 @@ test("the neutral dot clears 3:1 against the surfaces it sits on in both themes"
 	}
 });
 
-test("the new-item drawer's column picker fills the field row (not the 72px label column)", () => {
-	const css = extractCss();
-	// `.pi-kanban-field > span` (0,1,1) outranks the generic `.pi-kanban-grow` (0,1,0),
-	// so the wrapper of the dot + select needs its own rule to claim the row
-	assert.match(css, /\.pi-kanban-field > span \{ flex: 0 0 72px;/);
-	assert.match(css, /\.pi-kanban-field > \.pi-kanban-status \{ flex: 1 1 auto; min-width: 0; \}/);
-	assert.match(
-		css,
-		/\.pi-kanban-field > \.pi-kanban-status > \.pi-kanban-status-select \{ flex: 1 1 auto; min-width: 0; \}/,
-	);
-	// the detail drawer's inline status picker is inside a `.pi-kanban-row`, never a
-	// field row: no rule may stretch it to 100% of its parent
-	assert.equal(/\.pi-kanban-status \{[^}]*[^a-z-]width:/.test(css), false, "the status wrapper keeps its intrinsic width");
-	assert.equal(/\.pi-kanban-status-select \{[^}]*[^a-z-]width:/.test(css), false, "the select keeps its intrinsic width");
+test("the new-item dialog is a kit AppDialog whose state picker keeps the list dot", () => {
 	const tsx = readSource("web.tsx");
-	assert.ok(
-		tsx.includes('<span className="pi-kanban-status pi-kanban-grow">'),
-		"the new-item drawer wraps its column select in the field-row status span",
+	// the form is a centred shadcn dialog (AppDialog) with kit Field/Input/Textarea
+	assert.ok(tsx.includes("<AppDialog"), "the new-item form is the kit dialog");
+	assert.ok(tsx.includes('title="New item"'), "with its title");
+	assert.ok(tsx.includes("pi-kanban-dialog-new"), "and its marker class");
+	for (const marker of [
+		'<Field label="Project"',
+		'<Field label="State"',
+		'<Field label="Title"',
+		'<Field label="Labels"',
+		'<Field label="Description"',
+	]) {
+		assert.ok(tsx.includes(marker), `the new-item dialog lost ${marker}`);
+	}
+	// the state select keeps its tone dot: an absolutely positioned dot inside the
+	// field and a select padded for it (no hand-written status wrapper rules)
+	assert.match(
+		tsx,
+		/pointer-events-none absolute left-\[9px\][\s\S]{0,160}<ToneDot tone=\{labelTone\(stateLabel\(status\)\)\} \/>[\s\S]{0,400}pi-kanban-status-select w-full pl-6/,
+		"the state select keeps the list dot inside its own field",
 	);
+	assert.equal(tsx.includes("pi-kanban-field"), false, "the hand-written field row is gone");
 });
 
 test("the stream indicator keeps its state readable when the label is hidden", () => {
 	const tsx = readSource("web.tsx");
-	const css = extractCss();
 	// below 640px the visible label is dropped, so the state word lives on the container
 	assert.ok(tsx.includes('aria-label={`Board stream: ${liveLabel}`}'), "the live dot carries an aria-label");
 	assert.ok(tsx.includes('role="status"'), "and announces state changes");
 	assert.ok(tsx.includes("title={`Board stream (SSE): ${liveLabel}`}"), "the tooltip names the state too");
-	const narrow = css.slice(css.indexOf("@media (max-width: 640px)"));
-	assert.match(narrow, /\.pi-kanban-live > span \{ display: none; \}/);
-});
-
-test("the scrim click never discards an unsaved drawer draft", () => {
-	const tsx = readSource("web.tsx");
-	// the parent only closes on a scrim click when the open drawer is clean
-	assert.match(tsx, /className="pi-kanban-scrim"[\s\S]{0,220}if \(!draftDirty\) setDetail\(null\)/);
-	// all three editable drawers report their draft state and clear it on unmount
-	assert.equal(tsx.split("onDirtyChange={setDraftDirty}").length - 1, 4, "every drawer passes onDirtyChange");
-	assert.equal(tsx.split("useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])").length - 1, 3);
-});
-
-test("every tone the model can return has a dot rule", () => {
-	const css = extractCss();
-	for (const tone of new Set([...COLUMN_TONES, ...LABEL_TONES])) {
-		assert.match(css, new RegExp(`\\.pi-kanban-col-dot\\[data-tone="${tone}"\\]`), `no column dot rule for ${tone}`);
-		assert.match(css, new RegExp(`\\.pi-kanban-label\\[data-tone="${tone}"\\]`), `no label dot rule for ${tone}`);
-		assert.match(css, new RegExp(`\\.pi-kanban-chip-btn\\[data-tone="${tone}"\\]`), `no drawer chip rule for ${tone}`);
-		// a scoped label chip colours its NAME segment with the label's tone
-		assert.match(
-			css,
-			new RegExp(`\\.pi-kanban-scoped\\[data-tone="${tone}"\\] > \\.pi-kanban-scoped-name`),
-			`no scoped chip rule for ${tone}`,
-		);
+	assert.match(tsx, /<span className="max-\[640px\]:hidden">\{liveLabel\}<\/span>/, "the label hides below 640px");
+	// the dot itself is a Tailwind utility per connection state
+	for (const state of ['liveState === "live"', 'liveState === "stale"']) {
+		assert.ok(tsx.includes(state), `the live dot lost its ${state} tone`);
 	}
 });
 
-test("plugin CSS carries the breakpoints, the touch targets and reduced motion", () => {
+test("a dirty draft survives the scrim click and the × — Escape is only swallowed inside a field", () => {
+	const tsx = readSource("web.tsx");
+	// the board drawer guards its own scrim
+	assert.match(tsx, /className="pi-kanban-scrim[\s\S]{0,220}if \(!draftDirty\) setDetail\(null\)/);
+	// both kit form dialogs refuse the dialog's OWN dismiss paths while the form is
+	// dirty: the outside click, the × button and the tooltip Escape all arrive as
+	// `onOpenChange(false)`
+	assert.equal(tsx.split("if (dirty) return;").length - 1, 2, "both form dialogs guard a dirty close");
+	// …but that guard does NOT cover Escape with focus outside a field: the panel's
+	// window-Escape handler (unchanged since before the shadcn migration) closes the
+	// open dialog unless the key came from a field, so a dirty draft can still be
+	// closed by Escape there. Both facts are asserted so neither drifts silently.
+	const panelEscape = tsx.slice(tsx.indexOf("// --- escape closes the drawer"), tsx.indexOf("// --- render ---"));
+	assert.ok(panelEscape.length > 0, "the panel's window Escape handler was not found");
+	assert.ok(panelEscape.includes("if (inField(event.target) || inField(document.activeElement)) return;"), "the panel Escape handler must still skip text fields");
+	assert.ok(panelEscape.includes("setDetail(null);"), "the panel Escape handler still closes the open dialog itself");
+	// the form dialogs rely on AppDialog's `ownsEscape` for the in-field rule
+	assert.ok(tsx.includes("if (dirty) return;"), "the dirty guard is the dialog's own dismiss path");
+	// every editable surface reports its draft state and clears it on unmount
+	assert.equal(tsx.split("onDirtyChange={setDraftDirty}").length - 1, 4, "every editable surface passes onDirtyChange");
+	assert.equal(tsx.split("useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])").length - 1, 3);
+});
+
+test("every tone the model can return has a dot utility and a text utility", () => {
+	const tsx = readSource("web.tsx");
+	const dotMap = /const TONE_DOT: Record<string, string> = \{([\s\S]*?)\n\};/.exec(tsx)?.[1] ?? "";
+	const textMap = /const TONE_TEXT: Record<string, string> = \{([\s\S]*?)\n\};/.exec(tsx)?.[1] ?? "";
+	for (const tone of new Set([...COLUMN_TONES, ...LABEL_TONES])) {
+		const dot = new RegExp(`\\b${tone}:\\s*"(bg-[^"]+)"`).exec(dotMap);
+		const text = new RegExp(`\\b${tone}:\\s*"(text-[^"]+)"`).exec(textMap);
+		assert.ok(dot !== null, `no dot utility for the ${tone} tone`);
+		assert.ok(text !== null, `no text utility for the ${tone} tone`);
+		// every tone colour is a host token: bridged (`bg-primary`) or a single
+		// `var(--x)` reference (`bg-[var(--blue)]`), never a literal
+		for (const value of [dot[1], text[1]]) {
+			assert.match(value, /^(bg|text)-(primary|warning|destructive|faint|muted-foreground|foreground)\b|^(bg|text)-\[var\(--[a-z-]+\)\]$/, `${tone}: ${value}`);
+		}
+	}
+	// the scoped label chip colours its NAME segment from the same map
+	assert.ok(tsx.includes("TONE_TEXT[tone]"), "the scoped chip name segment takes the tone text utility");
+	assert.ok(tsx.includes("TONE_DOT[tone]"), "the plain chip dot takes the tone dot utility");
+});
+
+test("the leftover CSS is layout only: breakpoints, the mobile sheet, reduced motion — no component styling", () => {
 	const css = extractCss();
-	assert.match(css, /\.pi-kanban-col-head/);
-	assert.match(css, /\.pi-kanban-col-dot\b/);
-	assert.match(css, /\.pi-kanban-col-actions\s*\{[^}]*opacity: 0;/);
-	assert.match(css, /\.pi-kanban-col:focus-within \.pi-kanban-col-actions\s*\{\s*opacity: 1;/);
+	const tsx = readSource("web.tsx");
+	const lines = css.trim().split("\n").length;
+	assert.ok(lines <= 200, `the hand-written CSS grew back: ${lines} lines (budget 200)`);
 	// the CSS breakpoints are exactly the ones the pure layout helpers compute
 	for (const width of [BOARD_BREAKPOINTS.wide, BOARD_BREAKPOINTS.mid, BOARD_BREAKPOINTS.narrow]) {
 		assert.match(css, new RegExp(`@media \\(max-width: ${width}px\\)`));
@@ -1754,26 +1803,69 @@ test("plugin CSS carries the breakpoints, the touch targets and reduced motion",
 	assert.match(css, new RegExp(`--kb-col-w: ${COLUMN_WIDTH_PX.mid}px`));
 	assert.match(css, new RegExp(`--kb-col-w: ${COLUMN_WIDTH_PX.narrow}px`));
 	assert.match(css, /--kb-col-w: min\(82vw, 320px\)/);
-	// 641–820px parks one column per swipe gently; a phone snaps hard (one column
-	// per flick) and a column may never be skipped
-	assert.match(css, /scroll-snap-type: x proximity/);
-	assert.match(css, /scroll-snap-type: x mandatory/);
-	assert.match(css, /scroll-snap-stop: always/);
-	// ≥44px touch targets below 820px (inputs/buttons/selects/column tabs)
-	const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
-	assert.ok(narrow.length > 0, "the 820px media query is missing");
-	assert.match(narrow, /height: 44px/);
-	assert.match(narrow, /\.pi-kanban-col-btn \{ width: 40px; height: 40px; \}/);
-	assert.match(narrow, /\.pi-kanban-col-actions \{ opacity: 1; \}/);
+	// the host's keyboard-open height and the phone bottom sheet are layout, so they
+	// stay CSS; the sheet keeps its animation
+	assert.match(css, /html\.keyboard-open \.pi-kanban-drawer \{ height: var\(--app-h\); \}/);
+	assert.match(css, /\.pi-kanban\[data-kanban-filters="open"\] \.pi-kanban-filters \{/);
+	assert.match(css, /@keyframes pi-kanban-sheet-in/);
+	assert.match(css, /@keyframes pi-kanban-pulse/);
+	// 641–820px parks one column per swipe gently; a phone snaps hard (one column per
+	// flick) and a column may never be skipped — Tailwind utilities on the board now
+	assert.ok(tsx.includes("max-[820px]:[scroll-snap-type:x_proximity]"), "the 641–820px snap is missing");
+	assert.ok(tsx.includes("max-[640px]:[scroll-snap-type:x_mandatory]"), "the phone snap is missing");
+	assert.ok(tsx.includes("max-[820px]:[scroll-snap-stop:always]"), "a column may be skipped");
+	// ≥40px touch targets on the phone: 44px controls and the 40px card furniture
+	assert.ok(tsx.includes("max-[820px]:h-11"), "no 44px touch target");
+	assert.ok(tsx.includes("max-[820px]:h-10"), "no 40px touch target");
+	assert.ok(tsx.includes('data-kit="icon-btn"') || css.includes('[data-kit="icon-btn"]'));
+	// reduced motion covers the board + the sheets
 	assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
 	assert.match(reduced, /\.pi-kanban-skel \{ animation: none; \}/);
+	assert.match(reduced, /\.pi-kanban-card\.dragging \{ transform: none; \}/);
+	// …and the migration really removed the component styling: none of the old
+	// component rules may come back (a regression here means a component fell back
+	// to hand-written CSS). The reduced-motion list is the one place that still
+	// names markers (it only turns transitions off).
+	const cssNoMotion = css.slice(0, css.indexOf("@media (prefers-reduced-motion"));
+	for (const gone of [
+		".pi-kanban-card {",
+		".pi-kanban-col {",
+		".pi-kanban-col-head",
+		".pi-kanban-drawer-head",
+		".pi-kanban-drawer-body",
+		".pi-kanban-article",
+		".pi-kanban-rail {",
+		".pi-kanban-rail-edit",
+		".pi-kanban-detail-title",
+		".pi-kanban-md ",
+		".pi-kanban-md-",
+		".pi-kanban-btn",
+		".pi-kanban-label",
+		".pi-kanban-chip-btn",
+		".pi-kanban-state-chip",
+		".pi-kanban-modal",
+		".pi-kanban-sheet ",
+		".pi-kanban-sheet-row",
+		".pi-kanban-pop ",
+		".pi-kanban-pop-opt",
+		".pi-kanban-bar ",
+		".pi-kanban-live",
+		".pi-kanban-empty",
+		".pi-kanban-notice",
+		".pi-kanban-composer",
+		".pi-kanban-comment",
+		".pi-kanban-filters >",
+		"scroll-snap-type",
+	]) {
+		if (gone === ".pi-kanban-filters >") continue; // the mobile sheet children keep layout rules
+		assert.equal(cssNoMotion.includes(gone), false, `the hand-written CSS still styles ${gone}`);
+	}
 });
 
-test("the detail drawer is an article + property rail, not a form (v2 contract)", () => {
+test("the detail drawer is an article + property rail built from Tailwind utilities (v2 contract)", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
-	const css = extractCss();
 	// markdown is rendered as React elements: there is no innerHTML surface at all
 	assert.equal(tsx.includes("dangerouslySetInnerHTML"), false, "web.tsx must not inject HTML");
 	assert.equal(bundle.includes("dangerouslySetInnerHTML"), false, "web.js must not inject HTML");
@@ -1781,31 +1873,32 @@ test("the detail drawer is an article + property rail, not a form (v2 contract)"
 	assert.ok(tsx.includes('rel="noopener noreferrer"'), "and never leak the opener");
 	assert.ok(tsx.includes("safeUrl("), "markdown URLs go through safeUrl");
 	// the rail column is 232px in both the grid and the hairline gradient
-	const body = css.slice(css.indexOf(".pi-kanban-detail-body {"));
-	assert.match(body, /grid-template-columns: minmax\(0, 1fr\) 232px;/);
-	assert.match(
-		body,
-		/linear-gradient\(to left, var\(--bg\) 232px, var\(--border\) 232px, var\(--border\) 233px, transparent 233px\)/,
-	);
-	// the detail drawer (and its loading skeleton) widen; the form dialogs stay 560px
-	assert.match(css, /--kb-drawer-w: 560px;/);
+	const body = /pi-kanban-detail-body ([^"`]+)"/.exec(tsx)?.[1] ?? "";
+	assert.ok(body.includes("grid-cols-[minmax(0,1fr)_232px]"), `the article/rail grid is missing: ${body}`);
 	assert.ok(
-		css.includes(
-			".pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 880px; }",
-		),
-		"the detail drawer and its skeleton share the 880px width",
+		body.includes("bg-[linear-gradient(to_left,var(--bg)_232px,var(--border)_232px,var(--border)_233px,transparent_233px)]"),
+		"the rail column keeps its surface + hairline",
 	);
-	const mid = css.slice(css.indexOf("@media (max-width: 1100px)"));
-	assert.match(mid, /\{ --kb-drawer-w: 780px; \}/);
-	assert.match(mid, /\{ --kb-drawer-w: 100%; \}/);
+	assert.ok(body.includes("max-[820px]:grid-cols-1"), "the rail stacks below 820px");
+	// the detail drawer (and its loading skeleton) widen to 880px; the form dialogs are
+	// the kit AppDialog (560px), the delete confirm 420px
+	assert.equal(tsx.split("[--kb-drawer-w:880px]").length - 1, 2, "the detail drawer + its skeleton share the 880px width");
+	assert.match(tsx, /pi-kanban-dialog-new [^"]*max-w-\[min\(560px/, "the new-item dialog is 560px");
+	assert.match(tsx, /pi-kanban-dialog-confirm [^"]*max-w-\[min\(420px/, "the delete confirm is 420px");
+	// the layout CSS keeps the 560px default and the 780px breakpoint of the drawer
+	const css = extractCss();
+	assert.match(css, /--kb-drawer-w: 560px;/);
+	const wide = css.slice(css.indexOf("@media (max-width: 1100px)"));
+	assert.match(wide, /\{ --kb-drawer-w: 780px; \}/);
 	// the rail never scrolls on its own (a scroll container would clip the popovers)
-	const rail = css.slice(css.indexOf(".pi-kanban-rail {"));
-	assert.equal(/overflow/.test(rail.slice(0, rail.indexOf("}"))), false, "the rail must not be a scroll container");
+	const rail = /const RAIL =\s*\n?\s*"([^"]+)"/.exec(tsx)?.[1] ?? "";
+	assert.ok(rail.includes("sticky top-0"), "the rail is sticky on a wide board");
+	assert.equal(/overflow-y|overflow-auto/.test(rail), false, "the rail must not be a scroll container");
+	// the drawer's vocabulary survives the migration (markers the e2e checks address)
 	for (const marker of [
 		"pi-kanban-detail-title",
 		"pi-kanban-title-input",
 		"pi-kanban-detail-meta",
-		"pi-kanban-archived",
 		"pi-kanban-desc-actions",
 		"pi-kanban-desc-empty",
 		"pi-kanban-desc-textarea",
@@ -1820,18 +1913,17 @@ test("the detail drawer is an article + property rail, not a form (v2 contract)"
 		"pi-kanban-md-brokenimg",
 		"pi-kanban-rail",
 		"pi-kanban-rail-summary",
-		"pi-kanban-rail-body",
+		"pi-kanban-rail-edit",
+		"pi-kanban-state-chip",
+		"pi-kanban-chip-btn",
 		"pi-kanban-editable",
 		"pi-kanban-inline-input",
 		"pi-kanban-pop",
 		"pi-kanban-pop-filter",
 		"pi-kanban-pop-opt",
-		"pi-kanban-composer",
-		"pi-kanban-composer-row",
-		"pi-kanban-pencil",
+		"pi-kanban-pop-foot",
 		"pi-kanban-dc-section",
-		"pi-kanban-comment-empty",
-		"pi-kanban-btn ghost",
+		"pi-kanban-comment",
 		"data-kb-field",
 		"data-kb-pop-toggle",
 		"aria-controls",
@@ -1840,12 +1932,15 @@ test("the detail drawer is an article + property rail, not a form (v2 contract)"
 		assert.ok(tsx.includes(marker), `web.tsx lost ${marker}`);
 		assert.ok(bundle.includes(marker), `web.js is stale (missing ${marker})`);
 	}
-	// the detail drawer's one permanent textarea is the comment composer; every
-	// other value is a display element until it is clicked
+	// the detail drawer's permanent textareas are the description editor + the
+	// comment composer; every other value is a display element until it is clicked.
+	// The kit dialogs moved to AppDialog, so the drawer holds the only <textarea>s.
 	const drawer = tsx.slice(tsx.indexOf("function ItemDrawer("), tsx.indexOf("// Drag helpers"));
 	assert.equal(drawer.includes("Save changes"), false, "the detail drawer has no always-visible save bar");
-	assert.equal((drawer.match(/<textarea/g) ?? []).length, 2, "only the description editor + comment composer");
-	assert.equal((drawer.match(/<input/g) ?? []).length, 9, "only the inline editors (title, filter, weight, start, due, parent, child, link)");
+	assert.equal((drawer.match(/<textarea/g) ?? []).length, 1, "only the description editor");
+	assert.equal((drawer.match(/<Textarea/g) ?? []).length, 1, "and the comment composer (shadcn Textarea)");
+	assert.equal((drawer.match(/<input/g) ?? []).length, 6, "the inline editors (title, filter, weight, start, due, parent)");
+	assert.equal((drawer.match(/<Input/g) ?? []).length, 3, "the child/link add-rows (shadcn Input)");
 });
 
 test("List Options: a Radix DropdownMenu of menuitemcheckbox rows that writes the project's board config", () => {
@@ -1915,31 +2010,17 @@ test("List Options: a Radix DropdownMenu of menuitemcheckbox rows that writes th
 	assert.ok(tsx.includes('data-kanban-sheet-row="show-open-list"'));
 	assert.ok(tsx.includes('data-kanban-sheet-row="show-closed-list"'));
 	assert.equal(tsx.includes('data-kanban-sheet-row="show-closed"'), false, "the old sheet row is gone");
-	// the state chips and the scoped label chips keep their own rules
-	for (const selector of [
-		".pi-kanban-scoped",
-		".pi-kanban-scoped-scope",
-		".pi-kanban-scoped-sep",
-		".pi-kanban-scoped-name",
-		".pi-kanban-state-chips",
-		".pi-kanban-state-chip",
-		".pi-kanban-state-chip[aria-pressed=\"true\"]",
-	]) {
-		assert.ok(css.includes(selector), `CSS lost ${selector}`);
-	}
-	// the menu's own rules are gone from the hand-written CSS: Tailwind + the
-	// vendored ui/dropdown-menu provide them now
-	for (const selector of [
-		".pi-kanban-listmenu {",
-		".pi-kanban-menu {",
-		".pi-kanban-menu-title",
-		".pi-kanban-menu-hint",
-	]) {
-		assert.equal(css.includes(selector), false, `the hand-written CSS still styles the menu (${selector})`);
-	}
-	// the two switches are 44px touch targets on a phone, and the sheet rows too
-	const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
-	assert.match(narrow, /\.pi-kanban-state-chip \{ height: 44px; padding: 0 12px; font-size: 13px; \}/);
+	// the state chips and scoped label chips are Tailwind now: the chip class
+	// constants carry the marker + the utilities (a 44px target on a phone)
+	assert.match(tsx, /const STATE_CHIP =\s*\n?\s*"pi-kanban-state-chip [^"]*aria-pressed:border-primary-border/, "the state chip keeps its pressed tone");
+	assert.ok(tsx.includes("max-[820px]:h-11"), "the state chips grow to 44px on a phone");
+	assert.ok(tsx.includes("pi-kanban-state-chips"), "the state chip group marker is gone");
+	assert.ok(tsx.includes("pi-kanban-chip-btn"), "web.tsx lost the drawer chip marker");
+	assert.ok(tsx.includes("isScopedLabel(label) ? \" gap-0 p-0\""), "the scoped chip keeps its dual-segment layout");
+	// the tone colours come from the maps, not from CSS rules
+	assert.equal(css.includes(".pi-kanban-scoped"), false, "the scoped chip CSS is gone");
+	// the sheet rows are 52px high on a phone (SHEET_ROW), the state chips 44px
+	assert.ok(tsx.includes("min-h-[52px]"), "the sheet rows keep their 52px touch height");
 	// reduced motion covers the migrated kit controls too
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
 	for (const selector of [".pi-kanban-state-chip", "[data-kit=\"icon-btn\"]"]) {
@@ -1951,32 +2032,39 @@ test("close/delete: the closed chip/actions/modal keep their own rules", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
 	const css = extractCss();
+	// the reduced-motion list is the only place a marker may still be named
+	const cssNoMotion = css.slice(0, css.indexOf("@media (prefers-reduced-motion"));
+	// the closed chip, the card's quick actions and the confirm surfaces are Tailwind
+	// utilities now; the CSS keeps no rule for any of them
 	for (const selector of [
 		".pi-kanban-closed-chip",
 		".pi-kanban-card-actions",
 		".pi-kanban-card-btn",
-		".pi-kanban-card-btn.danger",
 		".pi-kanban-modal",
-		".pi-kanban-modal-scrim",
-		".pi-kanban-modal-warn",
 		".pi-kanban-confirm",
 	]) {
-		assert.ok(css.includes(selector), `CSS lost ${selector}`);
+		assert.equal(cssNoMotion.includes(selector), false, `the hand-written CSS still styles ${selector}`);
+	}
+	// …but reduced motion still turns their transitions off
+	const motion = css.slice(css.indexOf("@media (prefers-reduced-motion"));
+	for (const selector of [".pi-kanban-closed-chip", ".pi-kanban-card-actions", ".pi-kanban-card-more"]) {
+		assert.ok(motion.includes(selector), `reduced motion ignores ${selector}`);
 	}
 	// the quick actions hide on hover devices, stay visible on touch and ≤ 820px
-	assert.match(css, /\.pi-kanban-card-actions \{[^}]*opacity: 0;/);
-	assert.match(css, /\.pi-kanban-card:hover \.pi-kanban-card-actions,\s*\n\.pi-kanban-card:focus-within \.pi-kanban-card-actions \{ opacity: 1; \}/);
-	const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
-	assert.match(narrow, /\.pi-kanban-card-actions \{ opacity: 1; \}/);
-	assert.match(narrow, /\.pi-kanban-card-btn \{ height: 40px; padding: 0 10px; font-size: 12px; \}/);
-	assert.match(narrow, /\.pi-kanban-closed-chip \{ height: 40px; padding: 0 10px; \}/);
-	const hoverNone = css.slice(css.indexOf("@media (hover: none)"));
-	assert.match(hoverNone, /\.pi-kanban-card-actions \{ opacity: 1; \}/);
-	// reduced motion covers the new transitions
-	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	for (const selector of [".pi-kanban-closed-chip", ".pi-kanban-card-actions", ".pi-kanban-card-btn"]) {
-		assert.ok(reduced.includes(selector), `reduced motion ignores ${selector}`);
-	}
+	assert.match(tsx, /pi-kanban-card-actions [^"]*opacity-0[^"]*group-focus-within\/card:opacity-100 group-hover\/card:opacity-100/, "hover-revealed card actions");
+	assert.ok(tsx.includes("max-[820px]:static max-[820px]:justify-end max-[820px]:opacity-100"), "the card actions become a row at ≤820px");
+	assert.ok(tsx.includes("[@media(hover:none)]:opacity-100"), "and stay visible on a touch screen");
+	assert.ok(tsx.includes("max-[820px]:h-10"), "the card actions are 40px tall on a phone");
+	// the card's quick actions are shadcn `Button`s (variant ghost, size xs) with the
+	// danger one on the destructive colours
+	assert.match(tsx, /<Button[^>]*variant="ghost"[^>]*size="xs"[\s\S]{0,900}Delete…/);
+	// the closed chip is a 40px target on a phone
+	assert.match(tsx, /pi-kanban-closed-chip [^"]*max-\[820px\]:h-10/, "the closed chip grows on a phone");
+	// the delete confirmation is the kit dialog with the warning colours
+	assert.ok(tsx.includes("pi-kanban-dialog-confirm"), "the confirm dialog marker is gone");
+	assert.ok(tsx.includes("border-warning-border bg-warning-soft"), "the confirm warning keeps the amber surface");
+	// the inline drawer confirmation keeps its alert role + destructive framing
+	assert.match(tsx, /pi-kanban-confirm [^"]*border-destructive-border bg-destructive-soft/, "the inline confirm keeps its surface");
 	// a closed item reads "closed" in the UI (the store/wire still says archived)
 	assert.equal(tsx.includes('title="closed (archived)"'), true);
 	// the card quick actions never open the drawer or start a drag
@@ -2003,40 +2091,32 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 	const bundle = readSource("web.js");
 	const markers = [
 		// interactions the board had before the redesign — none may disappear
-		"aria-modal", "pi-kanban-action", "pi-kanban-ghost", "pi-kanban-drop",
-		"data-kanban-column", "data-kanban-card", "data-kanban-detail", "data-kanban-new",
-		"data-kanban-project", "data-kanban-detail-loading",
+		"aria-modal", "pi-kanban-action", "pi-kanban-ghost",
+		"data-kanban-column", "data-kanban-card", "data-kanban-detail", "data-kanban-detail-loading",
 		"All projects", "New project", "Anyone", "Any label", "Retry",
 		"Claim", "Release", "Close this item", "Reopen this item",
 		"Assignees", "Labels", "Fields", "Description", "Children", "Links", "Comments", "History",
 		"pi-kanban-label-pool", "expectedRev", "project_delete", "project_create", "project_update",
 		"onPointerDown", "resolveDropTarget", "planListMove", "listDropPlan", "dropLineIndex", "pointermove",
-		// the redesign itself
-		"pi-kanban-chiprow", "pi-kanban-metarow", "pi-kanban-live", "pi-kanban-filter-chip",
-		"pi-kanban-resultcount", "pi-kanban-scrim", "pi-kanban-skel", "pi-kanban-details",
-		"pi-kanban-status-select", "pi-kanban-empty-icon", "pi-kanban-col-actions",
-		"pi-kanban-avatars", "pi-kanban-avatar", "pi-kanban-progress", "data-kanban-loading",
+		// the redesign itself (marker hooks the browser checks address)
+		"pi-kanban-live", "pi-kanban-filter-chip", "pi-kanban-resultcount", "pi-kanban-scrim",
+		"pi-kanban-skel", "pi-kanban-details", "pi-kanban-status-select", "pi-kanban-col-actions",
+		"data-kanban-loading", "pi-kanban-empty",
 		// close / delete: the +N closed chip, the card actions and the two delete
-		// confirmations (board modal + drawer inline)
-		"Delete…", "pi-kanban-closed-chip", "pi-kanban-card-actions", "pi-kanban-card-btn",
-		"pi-kanban-modal", "pi-kanban-modal-scrim", "pi-kanban-modal-title",
-		"pi-kanban-modal-text", "pi-kanban-modal-warn",
-		"pi-kanban-confirm", "pi-kanban-confirm-title", "pi-kanban-confirm-text",
-		"includeArchived", "closed (archived)", "Delete anyway",
+		// confirmations (kit dialog + drawer inline)
+		"Delete…", "pi-kanban-closed-chip", "pi-kanban-card-actions",
+		"pi-kanban-dialog-confirm", "pi-kanban-dialog-new", "pi-kanban-dialog-project",
+		"pi-kanban-confirm", "includeArchived", "closed (archived)", "Delete anyway",
 		// the GitLab board lists: List Options menu, scoped label chips, State chips
 		"data-kanban-list", "data-kanban-listoption", "pi-kanban-listmenu-btn", "pi-kanban-listmenu-content",
 		"List options", "Show Open list", "Show Closed list",
-		"pi-kanban-scoped", "pi-kanban-scoped-scope", "pi-kanban-scoped-sep", "pi-kanban-scoped-name",
 		"pi-kanban-state-chips", "pi-kanban-state-chip", "stateLabel", "labelScope", "labelName",
 		"show-open-list", "show-closed-list", "Move to ${chip.label}",
 		// the mobile board: one-row toolbar, column strip, bottom sheets, card `⋮`
-		"pi-kanban-sr", "pi-kanban-bar-break", "pi-kanban-filters",
+		"pi-kanban-bar-break", "pi-kanban-filters",
 		"pi-kanban-cols-nav", "pi-kanban-cols-tab", "pi-kanban-filterbtn",
-		"pi-kanban-filterbtn-badge", "pi-kanban-card-row", "pi-kanban-card-more",
-		"pi-kanban-sheet", "pi-kanban-sheet-scrim", "pi-kanban-sheet-grip",
-		"pi-kanban-sheet-head", "pi-kanban-sheet-title", "pi-kanban-sheet-sub",
-		"pi-kanban-sheet-body", "pi-kanban-sheet-label", "pi-kanban-sheet-sep",
-		"pi-kanban-sheet-row", "pi-kanban-sheet-foot",
+		"pi-kanban-card-row", "pi-kanban-card-more",
+		"pi-kanban-sheet", "pi-kanban-sheet-scrim", "pi-kanban-sheet-row",
 		"data-kanban-sheet", "data-kanban-layout", "data-kanban-filters",
 		"data-kb-wide-only", "data-kanban-sheet-row", "data-kanban-sheet-column",
 		"Move to", "Filters", "Filters and board tools", "Refresh board",
@@ -2070,6 +2150,20 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 	for (const selector of [".pi-kanban-action {", ".pi-kanban-listmenu-btn {", ".pi-kanban-menu {"]) {
 		assert.equal(css.includes(selector), false, `the hand-written CSS still styles a migrated control (${selector})`);
 	}
+	// K2-B: the board, the cards, the drawer, the sheets and the dialogs are on
+	// Tailwind + the kit as well — the kit pieces are imported by name and the
+	// hand-written CSS is down to the layout rules (asserted above)
+	for (const marker of [
+		"@/components/kit/Dialog",
+		"@/components/kit/Field",
+		"@/components/ui/input",
+		"@/components/ui/textarea",
+		"@/components/ui/button",
+	]) {
+		assert.ok(tsx.includes(marker), `web.tsx lost the host import ${marker}`);
+	}
+	assert.ok(tsx.includes("<AppDialog"), "the forms are the kit dialog");
+	assert.ok(css.includes("html.keyboard-open .pi-kanban-drawer"), "the layout CSS is gone (keyboard-open)");
 });
 
 // ---------------------------------------------------------------------------
@@ -2290,35 +2384,50 @@ test("moveTargets offers Open, the label lists and Closed — even the lists the
 
 test("the mobile board contract: one row toolbar, snap, tab strip, full-screen drawer, bottom bar", () => {
 	const css = extractCss();
+	const tsx = readSource("web.tsx");
 	const mobile = css.slice(css.indexOf("@media (max-width: 820px)"));
-	// 1. a single toolbar row: wide-only buttons (New project / ⚙ / ⟳) drop out
-	assert.match(mobile, /\.pi-kanban-bar \{ flex-wrap: nowrap;/);
-	assert.match(mobile, /\.pi-kanban-bar-break \{ display: none; \}/);
-	assert.match(mobile, /\.pi-kanban-bar \[data-kb-wide-only\] \{ display: none; \}/);
-	assert.match(mobile, /\.pi-kanban-project \{ order: 1;/);
-	assert.match(mobile, /\.pi-kanban-search \{ order: 2;/);
-	assert.match(mobile, /\.pi-kanban-filterbtn \{ order: 4;/);
+	// 1. a single toolbar row: wide-only buttons (New project / settings / refresh)
+	// drop out, the rest are ordered by utilities on the bar's children
+	assert.ok(tsx.includes("max-[820px]:flex-nowrap"), "the bar becomes one row on a phone");
+	assert.ok(tsx.includes("max-[820px]:hidden"), "the wide-only controls hide on a phone");
+	assert.match(tsx, /pi-kanban-bar-break [^"]*max-\[820px\]:hidden/, "the bar break is dropped");
+	assert.ok(tsx.includes("max-[820px]:order-1"), "the project select leads the phone row");
+	assert.ok(tsx.includes("max-[820px]:order-2"), "then the search");
+	assert.ok(tsx.includes("max-[820px]:order-3"), "then + New");
+	assert.ok(tsx.includes("max-[820px]:order-4"), "then the filters trigger");
+	assert.ok(tsx.includes("max-[820px]:order-5"), "and the live dot");
 	// 2. the column strip + the board's one-column-per-swipe snap
-	assert.match(mobile, /\.pi-kanban-cols-nav \{[\s\S]*?height: 45px;/);
-	assert.match(mobile, /\.pi-kanban-cols-tab \{[\s\S]*?min-height: 44px;/);
-	assert.match(mobile, /\.pi-kanban-col \{ scroll-snap-align: start; scroll-snap-stop: always; \}/);
-	// a phone snaps hard, a tablet gently (the proximity rule stays in the 820 block)
-	const phone = css.slice(css.indexOf("@media (max-width: 640px)"));
-	assert.match(phone, /scroll-snap-type: x mandatory/);
+	assert.match(tsx, /pi-kanban-cols-nav flex h-\[45px\]/, "the tab strip keeps its 45px height");
+	assert.match(tsx, /pi-kanban-cols-tab inline-flex min-h-\[44px\]/, "the tabs stay 44px tall");
+	assert.ok(tsx.includes("max-[820px]:[scroll-snap-stop:always]"), "a column may never be skipped");
+	assert.ok(tsx.includes("max-[640px]:[scroll-snap-type:x_mandatory]"), "a phone snaps hard");
+	assert.ok(tsx.includes("max-[820px]:[scroll-snap-type:x_proximity]"), "a tablet snaps gently");
 	// 3. thumb-sized cards + the `⋮` that opens the move sheet
-	assert.match(mobile, /\.pi-kanban-card \{ min-height: 64px; padding: 11px 12px; /);
-	assert.match(mobile, /\.pi-kanban-card-row \.pi-kanban-card-more \{ display: inline-flex; \}/);
+	assert.ok(tsx.includes("max-[820px]:min-h-12"), "the column head keeps its 48px touch height");
+	assert.match(tsx, /pi-kanban-card-more [^"]*hidden[^"]*max-\[820px\]:inline-flex/, "the ⋮ shows only on a phone");
+	assert.ok(tsx.includes("min-h-[64px]"), "the card keeps its thumb height on a phone");
 	// 4. the detail drawer is a full-screen sheet over the host header
-	assert.match(mobile, /\.pi-kanban-drawer \{[\s\S]*?position: fixed;[\s\S]*?height: 100dvh;/);
-	assert.match(mobile, /\.pi-kanban-detail-meta \{[\s\S]*?position: fixed;[\s\S]*?bottom: 0;/);
-	assert.match(mobile, /padding-bottom: calc\(96px \+ env\(safe-area-inset-bottom, 0px\)\);/);
-	// 5. the iOS zoom guard: the composer must win over `.pi-kanban-composer …`
-	assert.match(mobile, /\.pi-kanban-composer \.pi-kanban-textarea \{ font-size: 16px;/);
-	// 6. reading comfort
-	assert.match(mobile, /\.pi-kanban-md \.pi-kanban-md-p[\s\S]*?font-size: 15\.5px; line-height: 1\.65; \}/);
-	assert.match(mobile, /\.pi-kanban-comment-body \{ font-size: 15px; line-height: 1\.6; \}/);
+	assert.match(tsx, /pi-kanban-drawer [^"]*max-\[820px\]:fixed max-\[820px\]:inset-0 max-\[820px\]:h-\[100dvh\] max-\[820px\]:w-full/);
+	assert.match(tsx, /pi-kanban-detail-meta [^"]*max-\[820px\]:fixed max-\[820px\]:inset-x-0 max-\[820px\]:bottom-0/);
+	assert.ok(tsx.includes("max-[820px]:pb-[calc(96px+env(safe-area-inset-bottom,0px))]"), "the drawer body clears the bottom bar");
+	// 5. the iOS zoom guard: the inputs are 16px on a phone
+	assert.ok(tsx.includes("max-[820px]:text-base"), "no 16px iOS zoom guard");
+	assert.ok(tsx.includes("max-[820px]:h-11"), "no 44px phone control");
+	// 6. reading comfort: the markdown + comments grow on a phone
+	assert.ok(tsx.includes('const MD_PARA = "text-[13.5px] leading-[1.6] text-foreground max-[820px]:text-[15.5px] max-[820px]:leading-[1.65]"'));
 	// the rail group pencil is a real touch target as well (20px on a pointer device)
-	assert.match(mobile, /\.pi-kanban-rail-edit \{ opacity: 1; width: 44px; height: 44px; \}/);
+	// the rail pencils ASK for 44 px. The host's unlayered
+	// `@media (max-width: 820px) { [data-kit="icon-btn"] { width/height: 40px } }`
+	// rule wins over a `@layer utilities` class, so the kit IconButton renders 40 px
+	// on a phone — still on the 40 px floor, and 44 px before K2-B.
+	assert.match(
+		tsx,
+		/const RAIL_EDIT =\s*\n?\s*"pi-kanban-rail-edit [^"]*max-\[820px\]:size-11/,
+		"the rail pencils request the 44px utility (they render 40px: the host kit rule wins)",
+	);
+	// the kit class the host sizes: `IconButton` sets `data-kit="icon-btn"` (asserted
+	// on the kit source, not on the host stylesheet, which the shell owns)
+	assert.ok(tsx.includes("IconButton"), "the rail pencils are kit IconButtons");
 	// 7. the keyboard (`--app-h`) shrinks the sheet and lifts the bottom bar
 	assert.match(css, /html\.keyboard-open \.pi-kanban-drawer \{ height: var\(--app-h\); \}/);
 	assert.match(css, /html\.keyboard-open \.pi-kanban-detail-meta \{ bottom: calc\(100dvh - var\(--app-h\)\); \}/);
@@ -2326,13 +2435,12 @@ test("the mobile board contract: one row toolbar, snap, tab strip, full-screen d
 	assert.match(css, /@keyframes pi-kanban-sheet-in/);
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
 	assert.match(reduced, /\.pi-kanban-sheet \{ animation: none; \}/);
-	for (const selector of [".pi-kanban-cols-tab", ".pi-kanban-sheet-row", ".pi-kanban-card-more", ".pi-kanban-filterbtn"]) {
+	for (const selector of [".pi-kanban-cols-tab", ".pi-kanban-sheet-row", ".pi-kanban-card-more"]) {
 		assert.ok(reduced.includes(selector), `reduced motion ignores ${selector}`);
 	}
 	// 9. the wide board keeps its second row and gains no snap
-	assert.match(css, /\.pi-kanban-bar-break \{ flex: 0 0 100%; height: 3px; \}/);
-	const wide = css.slice(0, css.indexOf("@media (max-width: 820px)"));
-	assert.equal(/scroll-snap-type/.test(wide), false, "the wide board never snaps");
+	assert.match(tsx, /pi-kanban-bar-break h-\[3px\] flex-\[0_0_100%\]/, "the wide board keeps its two rows");
+	assert.equal(/scroll-snap-type/.test(mobile), false, "the snap lives in utilities, not in the layout CSS");
 	// 10. no new plugin-local token
 	assert.equal(css.includes("--kb-sheet"), false);
 });
@@ -2345,8 +2453,8 @@ test("the mobile board markup keeps one source of truth for the filters", () => 
 	// `⋮` is a sibling of the card (never a button inside a role="button" box)
 	const card = tsx.slice(tsx.indexOf("function Card("), tsx.indexOf("// New item form"));
 	assert.equal(card.includes("pi-kanban-card-more"), false);
-	assert.ok(tsx.includes('className="pi-kanban-card-row"'), "the card sits in a row wrapper");
-	assert.ok(tsx.includes('className="pi-kanban-card-more"'), "with the `⋮` beside it");
+	assert.ok(tsx.includes('className="pi-kanban-card-row relative min-w-0"'), "the card sits in a row wrapper");
+	assert.ok(tsx.includes('className="pi-kanban-card-more absolute top-1 right-1'), "with the `⋮` beside it");
 	// a touch pointer never starts the pointer drag; a long press opens the sheet
 	assert.ok(tsx.includes('if (event.pointerType === "touch")'), "touch is split off before the drag");
 	assert.ok(tsx.includes("LONG_PRESS_MS"), "a 450ms press opens the move sheet");
@@ -2354,18 +2462,23 @@ test("the mobile board markup keeps one source of truth for the filters", () => 
 	assert.match(tsx, /if \(Date\.now\(\) - longPressAtRef\.current < 600\) return;/);
 	// the sheets are modal dialogs, the column strip is a labelled group
 	assert.ok(tsx.includes('role={filtersOpen ? "dialog" : undefined}'), "the filters sheet is a dialog");
-	assert.ok(tsx.includes('className="pi-kanban-cols-nav" role="group" aria-label="Board columns"'));
-	assert.ok(tsx.includes('className="pi-kanban-card-more"\n\t\t\t\t\t\t\t\t\taria-haspopup="dialog"'));
+	assert.match(
+		tsx,
+		/className="pi-kanban-cols-nav flex h-\[45px\][\s\S]{0,300}role="group"[\s\S]{0,80}aria-label="Board columns"/,
+		"the column strip is a labelled group",
+	);
+	assert.ok(tsx.includes('aria-haspopup="dialog"'), "the ⋮ announces the move sheet");
 	assert.ok(tsx.includes("aria-live=\"polite\""), "the column position is announced");
 	// Escape belongs to the sheet, not to the drawer underneath: capture phase
 	assert.ok(tsx.includes("window.addEventListener(\"keydown\", onKeyDown, true)"), "a capturing Escape handler");
-	// the drawer never grew a 5th copy and no sheet borrows the drawer class
-	assert.equal((tsx.match(/<div[^>]*className="pi-kanban-drawer"[^>]*>/g) ?? []).length, 4);
+	// the drawer never grew a third copy and no sheet borrows the drawer class
+	assert.equal((tsx.match(/<div[^>]*className="pi-kanban-drawer /g) ?? []).length, 2, "the detail drawer + its skeleton");
 	assert.equal(tsx.includes("pi-kanban-drawer pi-kanban-sheet"), false);
-	// no new text field snuck into the sheets (drawer counts stay 9 / 2)
+	// no new text field snuck into the sheets (the drawer keeps its own fields)
 	const drawer = tsx.slice(tsx.indexOf("function ItemDrawer("), tsx.indexOf("// Drag helpers"));
-	assert.equal((drawer.match(/<textarea/g) ?? []).length, 2, "only the description editor + comment composer");
-	assert.equal((drawer.match(/<input/g) ?? []).length, 9, "no new input in the drawer");
+	assert.equal((drawer.match(/<textarea/g) ?? []).length, 1, "only the description editor");
+	assert.equal((drawer.match(/<Textarea/g) ?? []).length, 1, "and the comment composer");
+	assert.equal((drawer.match(/<input/g) ?? []).length, 6, "no new input in the drawer");
 });
 
 test("a touch long press opens the move sheet on RELEASE, never under the resting finger", () => {
@@ -2412,15 +2525,16 @@ test("the board renders lists: data-kanban-list, list names and the closed chip"
 	// and the full label name in its tooltip
 	assert.ok(tsx.includes("data-kanban-column={column.id}"), "the column keeps its list id");
 	assert.ok(tsx.includes("data-kanban-list={column.kind}"), "and names the list kind");
-	assert.ok(tsx.includes("<span className=\"pi-kanban-col-name\" title={column.label ?? column.name}>"));
-	assert.ok(tsx.includes("data-tone={listTone(column)}"), "the dot follows the list tone");
-	assert.ok(tsx.includes("${column.done ? \" done\" : \"\"}"), "a done list is the state-done/closed list");
+	assert.match(tsx, /<span\s*\n?\s*className=\{`[^`]*truncate text-xs font-bold[^`]*\$\{\s*column\.done \? "text-muted-foreground" : "text-foreground"\s*\}`?\}?\s*\n?\s*title=\{column\.label \?\? column\.name\}/, "the column head keeps the short name + full-label tooltip + done tone");
+	assert.ok(tsx.includes("<ToneDot tone={listTone(column)} />"), "the dot follows the list tone");
+	assert.ok(tsx.includes('column.done ? "text-muted-foreground" : "text-foreground"'), "a done list reads dimmer");
 	assert.ok(tsx.includes("column.kind === \"label\" && column.closed !== undefined && column.closed > 0 && !closedShown"));
 	assert.ok(tsx.includes("onClick={() => setClosedList(true)}"), "the +N closed chip opens the Closed list");
 	// the Closed list has no `+` (a new item is never born closed)
 	assert.ok(tsx.includes("{column.kind !== \"closed\" && ("), "no + on the Closed list");
 	// mobile column tabs use the list name + tone too
-	assert.ok(tsx.includes('className="pi-kanban-cols-tab"'));
+	assert.ok(tsx.includes("pi-kanban-cols-tab inline-flex min-h-[44px]"));
+	assert.ok(tsx.includes("<ToneDot tone={listTone(column)} />"));
 	assert.ok(bundle.includes("data-kanban-list"));
 	assert.ok(bundle.includes("listTone"));
 	// the list moved count reads "lists", not "columns"
@@ -2444,8 +2558,9 @@ test("the drawer picks the state with scoped chips, not a status select", () => 
 	// the old meta-row column select is gone; the rail owns the State group
 	assert.equal(drawer.includes("Move to column"), false, "the status select is gone");
 	assert.equal(drawer.includes("pi-kanban-status-select"), false, "and so is its class");
-	assert.ok(drawer.includes("<span className=\"pi-kanban-rail-label\">State</span>"), "the State group leads the rail");
-	assert.ok(drawer.includes('className="pi-kanban-state-chips" role="group" aria-label="State"'));
+	assert.match(drawer, /className="min-w-0 flex-\[1_1_auto\] text-\[10px\][^"]*">State<\/span>/, "the State group leads the rail");
+	assert.ok(drawer.includes('className="pi-kanban-state-chips flex min-w-0 flex-wrap items-center gap-1"'), "the chips are a labelled group");
+	assert.ok(drawer.includes('role="group" aria-label="State"'), "the State group is announced");
 	assert.ok(drawer.includes("aria-pressed={state === chip.name}"), "one chip is pressed: the derived state");
 	assert.ok(drawer.includes("actions.moveToList(chip.listId)"), "a click moves the card onto that state list");
 	assert.ok(drawer.includes("const state = statusOfItem(item);"), "the state is derived from the labels");
@@ -2457,20 +2572,21 @@ test("the drawer picks the state with scoped chips, not a status select", () => 
 		["todo", "doing", "idea", "done"],
 	);
 	// labels stay editable in the Labels group (scoped chips, mutually exclusive)
-	assert.ok(drawer.includes("labelChipClass(\"pi-kanban-chip-btn\", label)"), "scoped labels read as dual segments");
+	assert.ok(drawer.includes("isScopedLabel(label) ? \" gap-0 p-0\" : \"\""), "scoped labels read as dual segments");
+	assert.ok(drawer.includes("CHIP_BTN"), "the drawer chips share one class constant");
 	assert.ok(drawer.includes("toggleScopedValue(list, value)"), "picking state::doing drops state::todo");
 	assert.ok(drawer.includes("sortLabels("), "the state labels lead the pool");
 	assert.ok(tsx.includes("toggleScopedValue"), "toggleScopedValue");
 	// the card chips are scoped too
 	const card = tsx.slice(tsx.indexOf("function Card("), tsx.indexOf("// New item form"));
-	assert.ok(card.includes("labelChipClass(\"pi-kanban-label\", label)"));
-	assert.ok(card.includes("<LabelChipBody label={label} />"));
+	assert.ok(card.includes('isScopedLabel(label) ? " gap-0 p-0" : ""'), "the card chips use the same dual-segment layout");
+	assert.ok(card.includes("<LabelChipBody label={label} tone={labelTone(label)} />"));
 });
 
 test("the new-item drawer picks a State (4 built-in) and labels, preset from the list's +", () => {
 	const tsx = readSource("web.tsx");
 	const form = tsx.slice(tsx.indexOf("function NewItemForm("), tsx.indexOf("// Project dialog"));
-	assert.ok(form.includes("<span>State</span>"), "the column picker became a State picker");
+	assert.ok(form.includes('<Field label="State"'), "the column picker became a State picker");
 	assert.ok(form.includes("BUILT_IN_STATES.map((name) => ("), "the four built-in states");
 	assert.ok(form.includes("DEFAULT_STATE"), "defaulting to state::todo");
 	assert.ok(form.includes("aria-label=\"Labels\""), "and a labels field");
@@ -2483,11 +2599,11 @@ test("the new-item drawer picks a State (4 built-in) and labels, preset from the
 	assert.ok(tsx.includes("defaultState={newItemPreset.state}"));
 	assert.ok(tsx.includes("defaultLabels={newItemPreset.labels}"));
 	assert.ok(tsx.includes("onClick={() => openNewItem(column)}"), "the list header + passes the list");
-	// the drawer carries the state select styling for the field row, and no status
-	// select rules are left for the detail drawer
+	// the state picker keeps its own dot + padded select, and the detail drawer has
+	// no status select at all
 	const css = extractCss();
-	assert.equal(/\.pi-kanban-detail-meta \.pi-kanban-status-select/.test(css), false, "no detail status select rules");
-	assert.match(css, /\.pi-kanban-field > \.pi-kanban-status > \.pi-kanban-status-select \{ flex: 1 1 auto; min-width: 0; \}/);
+	assert.equal(css.includes("pi-kanban-status-select"), false, "no hand-written status select rules");
+	assert.ok(form.includes("pi-kanban-status-select w-full pl-6"), "the field-row state select pads for its dot");
 });
 
 test("the filters sheet carries the two List Options rows instead of a Show closed toggle", () => {
@@ -2522,7 +2638,7 @@ test("the move sheet lists every board list: Open, the label lists and Closed", 
 	assert.ok(sheet.includes("data-kanban-sheet-row=\"column\""), "the rows keep their marker");
 	assert.ok(sheet.includes("aria-current={target.current ? \"true\" : undefined}"), "the current list is marked");
 	assert.ok(sheet.includes("disabled={target.disabled}"), "and disabled");
-	assert.ok(sheet.includes("data-tone={listTone(target)}"), "each row carries its list dot");
+	assert.ok(sheet.includes("<ToneDot tone={listTone(target)} />"), "each row carries its list dot");
 	assert.ok(sheet.includes("data-kanban-list={target.kind}"));
 	assert.ok(tsx.includes("void moveFromSheet(item, target)"));
 	assert.ok(tsx.includes("const moved = await performMove(item, { list: target.id });"));

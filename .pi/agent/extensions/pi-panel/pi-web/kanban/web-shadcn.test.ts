@@ -71,7 +71,7 @@ test("the K2 chrome is built from the host kit / shadcn primitives with lucide i
 		assert.ok(TSX.includes(kitCall), `web.tsx lost the kit button ${kitCall.split("\n")[0]}`);
 	}
 	// …and the board toolbar carries none of the legacy `pi-kanban-btn` styling
-	const bar = TSX.slice(TSX.indexOf('className="pi-kanban-bar"'), TSX.indexOf('id="pi-kanban-filters"'));
+	const bar = TSX.slice(TSX.indexOf('className="pi-kanban-bar '), TSX.indexOf('id="pi-kanban-filters"'));
 	assert.ok(bar.length > 500, "the toolbar JSX was not found");
 	assert.equal(bar.includes("pi-kanban-btn"), false, "the toolbar still hand-styles a legacy button");
 	// the accessible names / tooltips survive the move to IconButton (its `label`
@@ -136,9 +136,14 @@ test("the plugin injects its compiled Tailwind sheet and every imported host com
 		const file = join(hostSrc, `${specifier}.tsx`);
 		return existsSync(file) && /className/.test(readFileSync(file, "utf8"));
 	});
-	assert.ok(rendered.length >= 4, `expected the kit + vendored components to be imported, got ${rendered.join(", ")}`);
+	assert.ok(rendered.length >= 8, `expected the kit + vendored components to be imported, got ${rendered.join(", ")}`);
 	for (const specifier of rendered) {
 		assert.ok(scanned.includes(specifier), `web.css does not scan ${specifier} — its utilities would be missing`);
+	}
+	// …and so are the host components the kit wrappers render themselves (a
+	// transitive dependency of `AppDialog` / `Field` would otherwise lose its CSS)
+	for (const transitive of ["components/ui/button", "components/ui/dialog", "components/ui/label"]) {
+		assert.ok(scanned.includes(transitive), `web.css does not scan ${transitive}`);
 	}
 	// …and every scanned file is a real host component
 	for (const specifier of scanned) {
@@ -211,10 +216,11 @@ test("the bundle stays one self-contained ES module: react* external, radix/luci
 	}
 });
 
-test("the migration removed the hand-written rules of every control it moved onto the kit", () => {
+test("the hand-written CSS is down to the plugin's layout rules", () => {
 	const css = legacyCss();
-	// the launcher: `.pi-kanban-action` is a marker class only now — the pill comes
-	// from `Btn` + Tailwind utilities in web.tsx
+	const lines = css.trim().split("\n").length;
+	assert.ok(lines <= 200, `the hand-written CSS grew back: ${lines} lines (budget 200)`);
+	// the launcher / toolbar / menu rules the first K2 pass deleted stay deleted
 	for (const selector of [
 		".pi-kanban-action {",
 		".pi-kanban-action:hover",
@@ -223,15 +229,60 @@ test("the migration removed the hand-written rules of every control it moved ont
 		".pi-kanban-listmenu-btn:hover",
 		".pi-kanban-listmenu-btn[aria-expanded=\"true\"]",
 	]) {
-		assert.equal(css.includes(selector), false, `the hand-written CSS still styles a migrated control (${selector})`);
+		assert.equal(css.includes(selector), false, `the hand-written CSS still styles ${selector}`);
 	}
-	// the legacy `.pi-kanban-btn` family stays for the drawer / dialogs / sheets the
-	// migration has not reached yet — those buttons are still hand-written
-	assert.ok(css.includes(".pi-kanban-btn {"), "the remaining hand-written buttons lost their base rule");
-	// the mobile toolbar rules follow the kit button instead of the legacy class
+	// K2-B removed the rest: the board, cards, columns, drawer, sheets and dialogs
+	// are Tailwind + the kit now, so none of their component rules may come back
+	const cssNoMotion = css.slice(0, css.indexOf("@media (prefers-reduced-motion"));
+	for (const selector of [
+		".pi-kanban-card ",
+		".pi-kanban-card:hover",
+		".pi-kanban-col ",
+		".pi-kanban-col-head",
+		".pi-kanban-bar ",
+		".pi-kanban-live",
+		".pi-kanban-drawer-head",
+		".pi-kanban-rail",
+		".pi-kanban-pop ",
+		".pi-kanban-md",
+		".pi-kanban-sheet-row",
+		".pi-kanban-modal",
+		".pi-kanban-notice",
+		".pi-kanban-empty",
+		".pi-kanban-editable",
+		".pi-kanban-state-chip",
+		".pi-kanban-btn",
+		".pi-kanban-label",
+	]) {
+		assert.equal(cssNoMotion.includes(selector), false, `the hand-written CSS still styles ${selector}`);
+	}
+	// what is left is the token block, the two keyframes, the breakpoint widths,
+	// the host keyboard-open height, the phone filters sheet and reduced motion
+	for (const kept of [
+		".pi-kanban {",
+		":root[data-theme=\"light\"] .pi-kanban {",
+		"@keyframes pi-kanban-pulse",
+		"@keyframes pi-kanban-sheet-in",
+		"@media (max-width: 1200px)",
+		"@media (max-width: 1100px)",
+		"@media (max-width: 900px)",
+		"@media (max-width: 820px)",
+		"@media (max-width: 640px)",
+		"@media (prefers-reduced-motion: reduce)",
+		"html.keyboard-open .pi-kanban-drawer",
+		".pi-kanban[data-kanban-filters=\"open\"] .pi-kanban-filters {",
+	]) {
+		assert.ok(css.includes(kept), `the layout CSS lost ${kept}`);
+	}
+	// the legacy button family is gone: every button is a kit `Btn` / `IconButton`
+	// or a shadcn `Button`, and no markup carries the old class any more
+	assert.equal(TSX.includes("pi-kanban-btn"), false, "the legacy pi-kanban-btn family is still in web.tsx");
+	assert.equal(BUNDLE.includes("pi-kanban-btn"), false, "the legacy pi-kanban-btn family is still in the bundle");
+	assert.equal(BUNDLE.includes("⚙") || BUNDLE.includes("⟳") || BUNDLE.includes("✕"), false, "a text glyph survived");
+	// the mobile toolbar order + the touch sizes are utilities on the controls now
 	const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
-	assert.ok(narrow.includes(".pi-kanban-bar > .pi-kanban-new-item { order: 3; flex: 0 0 auto; }"), "the mobile toolbar order");
-	assert.ok(narrow.includes('[data-kit="btn"]'), "the mobile sheet keeps the kit buttons at their own size");
-	// the kit's own touch target floor covers the migrated controls (host styles.css)
-	assert.ok(narrow.includes('[data-kit="btn"]') && narrow.includes('[data-kit="icon-btn"]'), "touch-action covers the kit controls");
+	assert.ok(TSX.includes("max-[820px]:order-1"), "the phone toolbar order is a utility");
+	assert.ok(TSX.includes("max-[820px]:h-11"), "the 44px phone controls are utilities");
+	assert.ok(TSX.includes("[data-kit=\"btn\"]") || narrow.includes("pi-kanban-filters"), "the sheet keeps its kit-button rule");
 });
+

@@ -56,6 +56,11 @@ import {
 	TriangleAlert,
 	X,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { AppDialog } from "@/components/kit/Dialog";
+import { Field } from "@/components/kit/Field";
 import { Btn } from "@/components/kit/Btn";
 import { IconButton } from "@/components/kit/IconButton";
 import { TOOLTIP_DELAY_MS } from "@/components/kit/model";
@@ -262,34 +267,148 @@ function labelsFromText(text: string): string[] {
 	return out;
 }
 
+// --- tone → utility maps ---------------------------------------------------
+/**
+ * `listTone`/`labelTone`/`columnTone` (ui.ts) stay the pure model; the palette
+ * is Tailwind utilities over the host tokens. A tone therefore has exactly one
+ * dot colour and one text colour, in both themes, with no per-tone CSS rule:
+ * `--blue` / `--purple` are not bridged into the `@theme` palette, so they are
+ * read straight from the host (`bg-[var(--blue)]`, one token, no fallback).
+ */
+const TONE_DOT: Record<string, string> = {
+	accent: "bg-primary",
+	amber: "bg-warning",
+	blue: "bg-[var(--blue)]",
+	purple: "bg-[var(--purple)]",
+	red: "bg-destructive",
+	dim: "bg-faint",
+};
+
+const TONE_TEXT: Record<string, string> = {
+	accent: "text-primary",
+	amber: "text-warning",
+	blue: "text-[var(--blue)]",
+	purple: "text-[var(--purple)]",
+	red: "text-destructive",
+	dim: "text-muted-foreground",
+};
+
+/** The 8px tone dot of a column head / state select / state chip. */
+function ToneDot({ tone, className = "" }: { tone: string; className?: string }) {
+	return (
+		<i
+			className={`size-2 shrink-0 rounded-full ${TONE_DOT[tone] ?? TONE_DOT.dim}${className.length > 0 ? ` ${className}` : ""}`}
+			aria-hidden="true"
+		/>
+	);
+}
+
+/** The inline status/error strip above the board (and inside the dialogs). */
+const NOTICE =
+	"flex min-w-0 flex-none items-center gap-1.5 mx-3 mt-2 rounded-sm border border-destructive-border bg-destructive-soft px-[9px] py-[7px] text-[11.5px] text-foreground [overflow-wrap:anywhere]";
+const NOTICE_INFO = "border-warning-border bg-warning-soft";
+const NOTICE_ICON = "inline-flex flex-none text-destructive-foreground";
+
+/** The drawer's inline editors and rail triggers (one look, one focus ring). */
+const EDITABLE =
+	"pi-kanban-editable flex w-full min-w-0 cursor-pointer items-center gap-1 -m-0.5 rounded-sm border border-transparent bg-transparent px-1 py-0.5 text-left text-xs text-muted-foreground transition-colors duration-100 hover:border-border hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary";
+const EDITABLE_HINT = "pi-kanban-editable-hint inline-flex flex-none text-faint opacity-0 group-hover/editable:opacity-100 group-focus-visible/editable:opacity-100";
+/** The single-line editor the drawer swaps in for an inline value. */
+const INLINE_INPUT =
+	"pi-kanban-inline-input h-[26px] w-full min-w-0 rounded-sm border border-primary-border bg-secondary px-1.5 text-xs text-foreground outline-none focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:h-10 max-[820px]:text-base";
+
+/** Drawer building blocks (one definition each, so every section reads the same). */
+const SECTION_TITLE =
+	"flex items-center gap-1.5 text-[10px] font-bold tracking-[0.06em] text-faint uppercase max-[820px]:text-[11px]";
+const LIST_ROW =
+	"flex min-w-0 items-center gap-1.5 rounded-sm border border-border bg-secondary px-2 py-1.5 text-[11.5px]";
+const PROGRESS = "h-[3px] w-16 flex-none overflow-hidden rounded-full bg-[var(--bg-active)]";
+const ROW = "flex min-w-0 flex-wrap items-center gap-1.5";
+const RAIL =
+	"pi-kanban-rail sticky top-0 flex min-w-0 flex-col gap-4 self-start px-3.5 pt-[22px] pb-6 text-xs max-[820px]:static max-[820px]:order-first max-[820px]:w-full max-[820px]:gap-0 max-[820px]:border-b max-[820px]:border-border max-[820px]:bg-background max-[820px]:p-0";
+const RAIL_SUMMARY =
+	"pi-kanban-rail-summary hidden min-h-11 w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent px-3.5 py-2.5 text-left text-[11px] font-bold tracking-[0.06em] text-faint uppercase before:text-[9px] before:content-['\\25B8'] aria-expanded:before:content-['\\25BE'] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:flex";
+const RAIL_BODY =
+	"flex min-w-0 flex-col gap-4 max-[820px]:min-h-[44px] max-[820px]:gap-3.5 max-[820px]:px-3.5 max-[820px]:pt-1 max-[820px]:pb-3.5";
+const RAIL_ROWS =
+	"grid grid-cols-[54px_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 max-[820px]:grid-cols-[64px_minmax(0,1fr)]";
+const RAIL_KEY = "text-[11.5px] text-faint max-[820px]:text-[12.5px]";
+const RAIL_EDIT =
+	"pi-kanban-rail-edit opacity-0 transition-[opacity,background-color,color] duration-100 group-focus-within/rail:opacity-100 group-hover/rail:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground max-[820px]:size-11 max-[820px]:opacity-100 [@media(hover:none)]:opacity-100";
+const DETAILS_SUMMARY =
+	"flex cursor-pointer list-none items-center gap-1.5 rounded-xs text-[10px] font-bold tracking-[0.06em] text-faint uppercase before:text-[9px] before:content-['\\25B8'] group-open/details:mb-1.5 group-open/details:before:content-['\\25BE'] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden";
+const STATE_CHIP =
+	"pi-kanban-state-chip inline-flex h-6 items-center gap-[5px] rounded-full border border-border bg-secondary px-2.5 text-[11px] font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-100 hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-60 aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary max-[820px]:h-11 max-[820px]:px-3 max-[820px]:text-[13px]";
+const CHIP_BTN =
+	"pi-kanban-chip-btn inline-flex h-[22px] max-w-full items-center gap-1 truncate rounded-full border border-transparent bg-[var(--bg-active)] px-[7px] text-[11px] text-muted-foreground hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[38px]";
+const DRAWER_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
+
+/** The bottom sheets (Move / filters) — same grip, head, rows and footer. */
+const SHEET =
+	"pi-kanban-sheet fixed inset-x-0 bottom-0 z-30 flex max-h-[82dvh] flex-col rounded-t-2xl border-t border-border bg-card pb-[env(safe-area-inset-bottom,0px)] shadow-[var(--shadow-pop)] animate-[pi-kanban-sheet-in_0.16s_ease-out]";
+const SHEET_SCRIM = "pi-kanban-sheet-scrim fixed inset-0 z-30 bg-[var(--kb-scrim)]";
+const SHEET_GRIP = "mx-auto mt-2 mb-0.5 h-1 w-9 rounded-full bg-input";
+const SHEET_HEAD = "flex min-w-0 flex-none items-center gap-2 border-b border-border pt-1 pr-2 pb-2 pl-3.5";
+const SHEET_TITLE = "min-w-0 flex-[1_1_auto] truncate text-sm font-bold text-foreground";
+const SHEET_SUB = "min-w-0 flex-[1_1_auto] truncate text-[11.5px] text-muted-foreground";
+const SHEET_BODY = "flex min-h-0 flex-[1_1_auto] flex-col gap-1.5 overflow-y-auto overscroll-contain px-2.5 pt-2.5 pb-3.5";
+const SHEET_LABEL = "px-1 pt-2 pb-0.5 text-[11px] font-bold tracking-[0.06em] text-faint uppercase";
+const SHEET_SEP = "my-1.5 h-px bg-border";
+const SHEET_ROW =
+	"flex min-h-[52px] w-full touch-manipulation items-center gap-2.5 rounded-sm border border-border bg-secondary px-3 text-left text-sm text-foreground transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-60 aria-current:border-primary-border aria-current:bg-primary-soft aria-current:font-semibold";
+const SHEET_FOOT = "flex flex-none items-center gap-2 border-t border-border px-2.5 py-2";
+/** The single-line fields inside the kit dialogs. */
+const DIALOG_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
+/** A native `<select>` in the toolbar / the new-item form. */
+const SELECT =
+	"h-[30px] min-w-0 max-w-full cursor-pointer rounded-sm border border-border bg-secondary px-2.5 text-xs text-foreground outline-none hover:border-input hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-11";
+
+/** The little count pill of a column head / column tab / sheet row. */
+function ColumnCount({ count, title }: { count: number; title?: string }) {
+	return (
+		<span
+			className="inline-flex h-4 min-w-4 flex-none items-center justify-center rounded-full bg-[var(--bg-active)] px-[5px] text-[10px] font-semibold text-muted-foreground tabular-nums"
+			title={title}
+		>
+			{count}
+		</span>
+	);
+}
+
+/** Label chip geometry (a `<span>` chip on a card, a `<button>` chip in a popover). */
+const LABEL_CHIP =
+	"pi-kanban-label inline-flex h-[18px] max-w-[130px] items-center gap-1 overflow-hidden rounded-full border-0 bg-[var(--bg-active)] px-[7px] pl-[5px] text-[10.5px] leading-none font-medium whitespace-nowrap text-muted-foreground";
+/** The same chip without a dot (`+2`, `closed`, …). */
+const LABEL_CHIP_PLAIN =
+	"pi-kanban-label pi-kanban-label-plain inline-flex h-[18px] max-w-[130px] items-center overflow-hidden rounded-full border-0 bg-[var(--bg-active)] px-[7px] text-[10.5px] leading-none font-medium whitespace-nowrap text-muted-foreground";
+
 /**
  * The body of one label chip. A SCOPED label (`state::doing`, `priority::high`)
  * reads GitLab style: a dim scope segment, the `::` separator and the name in
  * the label's tone; a plain label keeps its dot + text.
  */
-function LabelChipBody({ label }: { label: string }) {
+function LabelChipBody({ label, tone }: { label: string; tone: string }) {
 	if (!isScopedLabel(label)) {
 		return (
 			<>
-				<i className="dot" aria-hidden="true" />
+				<i className={`size-1.5 shrink-0 rounded-full ${TONE_DOT[tone] ?? TONE_DOT.dim}`} aria-hidden="true" />
 				{label}
 			</>
-			);
+		);
 	}
 	return (
 		<>
-			<span className="pi-kanban-scoped-scope">{labelScope(label)}</span>
-			<span className="pi-kanban-scoped-sep" aria-hidden="true">
+			<span className="flex-none pr-1 pl-[7px] font-medium text-muted-foreground">{labelScope(label)}</span>
+			<span className="flex-none text-faint" aria-hidden="true">
 				::
 			</span>
-			<span className="pi-kanban-scoped-name">{labelName(label)}</span>
+			<span
+				className={`min-w-0 flex-[0_1_auto] overflow-hidden pr-[7px] font-semibold text-ellipsis whitespace-nowrap ${TONE_TEXT[tone] ?? TONE_TEXT.dim}`}
+			>
+				{labelName(label)}
+			</span>
 		</>
 	);
-}
-
-/** The chip class of a label: scoped labels get the dual-segment layout. */
-function labelChipClass(base: string, label: string): string {
-	return `${base}${isScopedLabel(label) ? " pi-kanban-scoped" : ""}`;
 }
 
 /** Label popover / filter order: state labels first (board order), then the rest. */
@@ -313,24 +432,20 @@ function sortLabels(labels: readonly string[]): string[] {
 // ---------------------------------------------------------------------------
 
 const CSS = `
-/* ------------------------------------------------------------------ */
-/* Board shell + plugin-local tokens                                   */
-/* ------------------------------------------------------------------ */
-/* Everything colour-bearing comes from the host theme (var(--bg), var(--text), …)
-   so the board follows <html data-theme> with no JS. Only what the host palette
-   can not express lives here: the layer flip in the light theme (canvas → column
-   → card), the card shadows and the drawer scrim. */
+/* pi-panel.kanban — the plugin's own tokens plus the handful of layout rules
+   that Tailwind utilities can not express (media-query column / drawer widths,
+   the host's keyboard-open height, the mobile filters sheet, the two keyframes
+   and reduced motion). Every colour, spacing, radius, border and state is a
+   Tailwind utility in web.tsx; the compiled sheet from web.css carries the
+   host's tokens into them. Nothing here styles a component's appearance, so no
+   rule can shadow a utility. */
 .pi-kanban {
   --kb-col-w: 288px;
   --kb-radius-card: 8px;
   --kb-radius-col: 12px;
   --kb-drawer-w: 560px;
-  --kb-col-bg: var(--bg-elev);
-  --kb-card-bg: var(--bg-elev-2);
-  /* the neutral dot is a 6px non-text indicator: it has to clear 3:1 on the
-     column surface, so it tracks --text-faint (5.22:1 light, 4.83:1 dark)
-     rather than a lighter grey */
-  --kb-dot-dim: var(--text-faint);
+  /* the card shadows and the scrim are the only things the host palette can not
+     express as a token: both themes override them below */
   --kb-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
   --kb-card-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.35);
   --kb-scrim: rgba(4, 7, 10, 0.35);
@@ -348,1544 +463,32 @@ const CSS = `
   line-height: 1.45;
 }
 :root[data-theme="light"] .pi-kanban {
-  --kb-col-bg: var(--bg-elev-2);
-  --kb-card-bg: var(--bg-elev);
   --kb-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
   --kb-card-shadow-hover: 0 2px 8px rgba(15, 23, 42, 0.12);
   --kb-scrim: rgba(15, 23, 42, 0.28);
 }
-
-/* ------------------------------------------------------------------ */
-/* Toolbar (row 1: identity + actions, row 2: search + filters)        */
-/* ------------------------------------------------------------------ */
-.pi-kanban-bar {
-  flex: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
-}
-.pi-kanban-grow { flex: 1 1 auto; min-width: 0; }
-.pi-kanban-project,
-.pi-kanban-select,
-.pi-kanban-input,
-.pi-kanban-btn {
-  height: 30px;
-  min-width: 0;
-  max-width: 100%;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  outline: none;
-}
-.pi-kanban-select,
-.pi-kanban-input,
-.pi-kanban-btn { padding: 0 10px; }
-.pi-kanban-select { cursor: pointer; }
-.pi-kanban-project { padding: 0 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-.pi-kanban-project:hover,
-.pi-kanban-select:hover { border-color: var(--border-strong); background: var(--bg-hover); }
-.pi-kanban-project:focus-visible,
-.pi-kanban-select:focus-visible,
-.pi-kanban-input:focus-visible,
-.pi-kanban-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-input::placeholder { color: var(--text-faint); }
-.pi-kanban-input:focus,
-.pi-kanban-textarea:focus { border-color: var(--accent-border); }
-.pi-kanban-input[type="date"] { font-variant-numeric: tabular-nums; }
-.pi-kanban-textarea {
-  width: 100%;
-  min-height: 84px;
-  height: auto;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1.55;
-  resize: vertical;
-  outline: none;
-}
-.pi-kanban-textarea.pi-kanban-mono {
-  font-family: var(--mono);
-  font-size: 11.5px;
-  min-height: 92px;
-}
-.pi-kanban-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  color: var(--text-dim);
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.pi-kanban-btn:disabled { opacity: 0.55; cursor: default; }
-.pi-kanban-btn.icon { width: 30px; padding: 0; font-size: 13px; }
-.pi-kanban-btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 600;
-}
-.pi-kanban-btn.primary:hover:not(:disabled) {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
-  color: var(--accent-contrast);
-}
-.pi-kanban-btn.danger { color: var(--red-text); border-color: var(--red-border); }
-.pi-kanban-btn.danger:hover:not(:disabled) {
-  background: var(--red-soft);
-  border-color: var(--red-border-strong);
-  color: var(--red-text-strong);
-}
-.pi-kanban-search { width: 220px; flex: 0 1 220px; }
-.pi-kanban-filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.pi-kanban-filter-chip:hover { border-color: var(--accent); }
-.pi-kanban-filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-filter-chip .x { color: var(--text-dim); font-size: 10px; }
-.pi-kanban-resultcount {
-  font-size: 11px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.pi-kanban-live {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--text-faint);
-  white-space: nowrap;
-}
-.pi-kanban-live .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.pi-kanban-live.stale .dot { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
-.pi-kanban-live.err .dot { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
-
-/* ------------------------------------------------------------------ */
-/* Notices                                                             */
-/* ------------------------------------------------------------------ */
-.pi-kanban-notice {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 8px 12px 0;
-  padding: 7px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--red-border);
-  background: var(--red-soft);
-  color: var(--text);
-  font-size: 11.5px;
-  overflow-wrap: anywhere;
-}
-.pi-kanban-notice.info { border-color: var(--amber-border); background: var(--amber-soft); }
-.pi-kanban-notice-icon { display: inline-flex; flex: 0 0 auto; color: var(--red-text); }
-.pi-kanban-notice.info .pi-kanban-notice-icon { color: var(--amber); }
-
-/* ------------------------------------------------------------------ */
-/* Empty states                                                        */
-/* ------------------------------------------------------------------ */
-.pi-kanban-empty {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 32px 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  text-align: center;
-  color: var(--text-dim);
-}
-.pi-kanban-empty-icon { display: inline-flex; color: var(--text-faint); opacity: 0.75; }
-.pi-kanban-empty h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
-.pi-kanban-empty p { margin: 0; max-width: 46ch; }
-.pi-kanban-empty .pi-kanban-row { justify-content: center; }
-.pi-kanban-empty code {
-  font-family: var(--mono);
-  font-size: 11px;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--bg-active);
-  color: var(--text);
-}
-
-/* ------------------------------------------------------------------ */
-/* Board + columns                                                     */
-/* ------------------------------------------------------------------ */
-.pi-kanban-board {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  align-items: stretch;
-  gap: 10px;
-  padding: 12px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
-}
-.pi-kanban-col {
-  flex: 0 0 var(--kb-col-w);
-  max-width: var(--kb-col-w);
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--kb-radius-col);
-  background: var(--kb-col-bg);
-  transition: border-color 0.12s ease, box-shadow 0.12s ease;
-}
-.pi-kanban-col.drop { border-color: var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft); }
-.pi-kanban-col-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 9px 10px 7px;
-  min-width: 0;
-}
-.pi-kanban-col-dot {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--kb-dot-dim);
-}
-.pi-kanban-label[data-tone="accent"] > .dot,
-.pi-kanban-chip-btn[data-tone="accent"] > .dot,
-.pi-kanban-pop-opt[data-tone="accent"] > .dot,
-.pi-kanban-col-dot[data-tone="accent"] { background: var(--accent); }
-.pi-kanban-label[data-tone="amber"] > .dot,
-.pi-kanban-chip-btn[data-tone="amber"] > .dot,
-.pi-kanban-pop-opt[data-tone="amber"] > .dot,
-.pi-kanban-col-dot[data-tone="amber"] { background: var(--amber); }
-.pi-kanban-label[data-tone="blue"] > .dot,
-.pi-kanban-chip-btn[data-tone="blue"] > .dot,
-.pi-kanban-pop-opt[data-tone="blue"] > .dot,
-.pi-kanban-col-dot[data-tone="blue"] { background: var(--blue); }
-.pi-kanban-label[data-tone="purple"] > .dot,
-.pi-kanban-chip-btn[data-tone="purple"] > .dot,
-.pi-kanban-pop-opt[data-tone="purple"] > .dot,
-.pi-kanban-col-dot[data-tone="purple"] { background: var(--purple); }
-.pi-kanban-label[data-tone="red"] > .dot,
-.pi-kanban-chip-btn[data-tone="red"] > .dot,
-.pi-kanban-pop-opt[data-tone="red"] > .dot,
-.pi-kanban-col-dot[data-tone="red"] { background: var(--red); }
-.pi-kanban-label[data-tone="dim"] > .dot,
-.pi-kanban-chip-btn[data-tone="dim"] > .dot,
-.pi-kanban-pop-opt[data-tone="dim"] > .dot,
-.pi-kanban-col-dot[data-tone="dim"] { background: var(--kb-dot-dim); }
-.pi-kanban-col-name {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pi-kanban-col.done .pi-kanban-col-name { color: var(--text-dim); }
-.pi-kanban-col-count {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 16px;
-  min-width: 16px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--bg-active);
-  color: var(--text-dim);
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.pi-kanban-col-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-.pi-kanban-col:hover .pi-kanban-col-actions,
-.pi-kanban-col:focus-within .pi-kanban-col-actions { opacity: 1; }
-.pi-kanban-col-btn {
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-faint);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-col-btn:hover { background: var(--bg-hover); color: var(--text); }
-.pi-kanban-col-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* the +N closed chip: the closed items this label list hides while the Closed
-   list is off; clicking it opens the Closed list */
-.pi-kanban-closed-chip {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: var(--bg-active);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-closed-chip:hover { border-color: var(--border-strong); color: var(--text); }
-.pi-kanban-closed-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-col-items {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 8px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
-}
-.pi-kanban-col-empty {
-  margin: 2px 0;
-  padding: 14px 8px;
-  border: 1px dashed var(--border);
-  border-radius: var(--kb-radius-card);
-  color: var(--text-faint);
-  font-size: 11px;
-  text-align: center;
-}
-
-/* ------------------------------------------------------------------ */
-/* Skeleton (first board load)                                         */
-/* ------------------------------------------------------------------ */
-.pi-kanban-skel {
-  display: block;
-  border-radius: 4px;
-  background: var(--bg-active);
-  animation: pi-kanban-pulse 1.4s ease-in-out infinite;
-}
-.pi-kanban-card-skel { min-height: 66px; pointer-events: none; box-shadow: none; }
 @keyframes pi-kanban-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
-}
-
-/* ------------------------------------------------------------------ */
-/* Card                                                                */
-/* ------------------------------------------------------------------ */
-.pi-kanban-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 9px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--kb-radius-card);
-  background: var(--kb-card-bg);
-  box-shadow: var(--kb-card-shadow);
-  cursor: pointer;
-  user-select: none;
-  /* vertical scrolling keeps working on touch; a drag moves the card */
-  touch-action: pan-y;
-  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
-}
-.pi-kanban-card:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-  box-shadow: var(--kb-card-shadow-hover);
-}
-.pi-kanban-card.selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-soft), var(--kb-card-shadow);
-}
-.pi-kanban-card.dragging { opacity: 0.4; transform: rotate(1.5deg); }
-.pi-kanban-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* hover quick actions (Close/Reopen and Delete...) pinned to the card's
-   top-right corner on a pointer device (the top row keeps its right side
-   empty) and revealed on hover / focus-within. Below 820px they become the
-   card's own last row, always visible and 34px tall so a finger can hit them
-   — a card's centre therefore never lands on a button. They never steal the
-   card click or start a drag (stopPropagation). */
-.pi-kanban-card-actions {
-  position: absolute;
-  top: 5px;
-  right: 6px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-.pi-kanban-card:hover .pi-kanban-card-actions,
-.pi-kanban-card:focus-within .pi-kanban-card-actions { opacity: 1; }
-.pi-kanban-card-btn {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 5px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 10px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-card-btn:hover {
-  background: var(--bg-active);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.pi-kanban-card-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-card-btn.danger { color: var(--red-text); }
-.pi-kanban-card-btn.danger:hover {
-  background: var(--red-soft);
-  border-color: var(--red-border);
-  color: var(--red-text-strong);
-}
-.pi-kanban-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.pi-kanban-num {
-  flex: 0 0 auto;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  /* --text-dim, not --text-faint: the card hover surface (--bg-hover) drops
-     faint text under AA in the dark theme */
-  color: var(--text-dim);
-}
-.pi-kanban-card-title {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--text);
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.pi-kanban-card.done .pi-kanban-card-title { color: var(--text-dim); }
-.pi-kanban-chiprow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-.pi-kanban-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 18px;
-  padding: 0 7px 0 5px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--bg-active);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 10.5px;
-  font-weight: 500;
-  max-width: 130px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pi-kanban-label > .dot {
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--kb-dot-dim);
-}
-.pi-kanban-label.plain { padding: 0 7px; }
-button.pi-kanban-label { cursor: pointer; }
-button.pi-kanban-label:hover { color: var(--text); }
-.pi-kanban-label.mine { background: var(--accent-soft); color: var(--accent); }
-.pi-kanban-avatars { display: flex; align-items: center; margin-left: auto; }
-.pi-kanban-avatar {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 9px;
-  font-weight: 700;
-  font-style: normal;
-  color: var(--text-dim);
-  background: var(--bg-active);
-  border: 1px solid var(--kb-card-bg);
-  margin-left: -5px;
-}
-.pi-kanban-avatar:first-child { margin-left: 0; }
-.pi-kanban-avatar.mine { color: var(--accent); background: var(--accent-soft); }
-.pi-kanban-metarow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 10.5px;
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
-}
-.pi-kanban-metarow .item { display: inline-flex; align-items: center; gap: 3px; }
-.pi-kanban-metarow .item.overdue { color: var(--red-text); font-weight: 600; }
-.pi-kanban-metarow .item.today,
-.pi-kanban-metarow .item.soon { color: var(--amber); }
-.pi-kanban-metarow .item.muted { color: var(--text-dim); opacity: 0.85; }
-
-/* drag: insertion line + floating ghost */
-.pi-kanban-drop {
-  height: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.pi-kanban-ghost {
-  position: fixed;
-  z-index: 90;
-  pointer-events: none;
-  transform: translate(-50%, -50%) rotate(1deg);
-  max-width: 220px;
-  padding: 6px 9px;
-  border: 1px solid var(--accent);
-  border-radius: var(--kb-radius-card);
-  background: var(--bg-popover);
-  color: var(--text);
-  font-size: 12px;
-  box-shadow: var(--shadow-pop);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ------------------------------------------------------------------ */
-/* Drawer (item detail / new item / project dialog)                    */
-/* ------------------------------------------------------------------ */
-.pi-kanban-scrim { position: absolute; inset: 0; z-index: 15; background: var(--kb-scrim); }
-.pi-kanban-drawer {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 20;
-  width: min(var(--kb-drawer-w), 100%);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-elev);
-  border-left: 1px solid var(--border);
-  box-shadow: var(--shadow-sheet);
-}
-.pi-kanban-drawer-head {
-  flex: 0 0 auto;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  min-width: 0;
-}
-.pi-kanban-drawer-crumb {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-dim);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.pi-kanban-drawer-project { overflow: hidden; text-overflow: ellipsis; }
-.pi-kanban-drawer-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pi-kanban-drawer-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.pi-kanban-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.pi-kanban-section-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
-}
-.pi-kanban-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.pi-kanban-row.end { justify-content: flex-end; }
-.pi-kanban-field { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.pi-kanban-field > span { flex: 0 0 72px; color: var(--text-faint); font-size: 11px; }
-.pi-kanban-field > .pi-kanban-input,
-.pi-kanban-field > .pi-kanban-select { flex: 1 1 auto; min-width: 0; }
-/* the status picker wraps a dot + select: the wrapper, not the bare label span, is
-   the flex item here, so it has to claim the whole field row (72px would clip
-   the column name). Scoped to the field row: the detail drawer's inline status
-   picker keeps its intrinsic width. */
-.pi-kanban-field > .pi-kanban-status { flex: 1 1 auto; min-width: 0; }
-.pi-kanban-field > .pi-kanban-status > .pi-kanban-status-select { flex: 1 1 auto; min-width: 0; }
-.pi-kanban-status { position: relative; display: inline-flex; align-items: center; min-width: 0; }
-.pi-kanban-status > .pi-kanban-col-dot { position: absolute; left: 9px; pointer-events: none; }
-.pi-kanban-status > .caret { position: absolute; right: 8px; pointer-events: none; color: var(--text-faint); font-size: 9px; line-height: 1; }
-.pi-kanban-status-select { padding-left: 24px; }
-.pi-kanban-chiplist { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
-.pi-kanban-chip-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: var(--bg-active);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.pi-kanban-chip-btn > .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 999px; background: var(--kb-dot-dim); }
-.pi-kanban-chip-btn:hover { border-color: var(--border-strong); color: var(--text); }
-.pi-kanban-chip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-chip-btn .x { color: var(--text-faint); font-size: 10px; }
-.pi-kanban-chip-btn:hover .x { color: var(--red-text); }
-.pi-kanban-chip-btn.mine { background: var(--accent-soft); color: var(--accent); }
-/* scoped label chips, GitLab style: "state::doing" reads as a dim scope segment
-   (state), a separator and the name in the label's tone */
-.pi-kanban-scoped { padding: 0; gap: 0; overflow: hidden; }
-.pi-kanban-label.pi-kanban-scoped,
-.pi-kanban-chip-btn.pi-kanban-scoped { padding: 0; }
-.pi-kanban-scoped > .pi-kanban-scoped-scope {
-  flex: 0 0 auto;
-  padding: 0 4px 0 7px;
-  color: var(--text-dim);
-  font-weight: 500;
-}
-.pi-kanban-scoped > .pi-kanban-scoped-sep { flex: 0 0 auto; color: var(--text-faint); }
-.pi-kanban-scoped > .pi-kanban-scoped-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  padding: 0 7px 0 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-  color: var(--text-dim);
-}
-.pi-kanban-scoped[data-tone="accent"] > .pi-kanban-scoped-name { color: var(--accent); }
-.pi-kanban-scoped[data-tone="amber"] > .pi-kanban-scoped-name { color: var(--amber); }
-.pi-kanban-scoped[data-tone="blue"] > .pi-kanban-scoped-name { color: var(--blue); }
-.pi-kanban-scoped[data-tone="purple"] > .pi-kanban-scoped-name { color: var(--purple); }
-.pi-kanban-scoped[data-tone="red"] > .pi-kanban-scoped-name { color: var(--red); }
-.pi-kanban-scoped[data-tone="dim"] > .pi-kanban-scoped-name { color: var(--text-dim); }
-/* the State chips (the drawer's state picker): 4 built-in state labels, one of
-   them pressed, each with the dot of its board list */
-.pi-kanban-state-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
-.pi-kanban-state-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg-elev-2);
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-state-chip:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
-.pi-kanban-state-chip[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
-.pi-kanban-state-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-state-chip:disabled { opacity: 0.6; cursor: default; }
-.pi-kanban-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.pi-kanban-list-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 7px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
-  border: 1px solid var(--border);
-  font-size: 11.5px;
-  min-width: 0;
-}
-.pi-kanban-list-row.clickable { cursor: pointer; }
-.pi-kanban-list-row.clickable:hover { border-color: var(--border-strong); background: var(--bg-hover); }
-.pi-kanban-list-row .pi-kanban-grow {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pi-kanban-list-row .pi-kanban-btn { height: 24px; padding: 0 7px; font-size: 11px; }
-.pi-kanban-muted { color: var(--text-faint); font-size: 10.5px; }
-.pi-kanban-hint { color: var(--amber); font-size: 11px; }
-.pi-kanban-progress {
-  width: 64px;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--bg-active);
-  overflow: hidden;
-  flex: 0 0 auto;
-}
-.pi-kanban-progress > i { display: block; height: 100%; background: var(--accent); }
-.pi-kanban-comment { display: flex; gap: 10px; min-width: 0; padding-top: 12px; }
-.pi-kanban-comment + .pi-kanban-comment { border-top: 1px solid var(--border); }
-.pi-kanban-comment > .pi-kanban-avatar { margin-left: 0; flex: 0 0 auto; }
-.pi-kanban-comment-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
-.pi-kanban-comment-head { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--text-faint); min-width: 0; }
-.pi-kanban-comment-actor { color: var(--text); font-weight: 600; font-size: 12.5px; }
-.pi-kanban-comment-body { min-width: 0; }
-.pi-kanban-comment-empty { color: var(--text-faint); font-size: 12px; }
-.pi-kanban-avatar.lg { width: 24px; height: 24px; font-size: 11px; border: 0; }
-.pi-kanban-event {
-  display: flex;
-  gap: 5px;
-  font-size: 10.5px;
-  color: var(--text-faint);
-  min-width: 0;
-}
-.pi-kanban-event-actor { color: var(--text-dim); flex: 0 0 auto; }
-.pi-kanban-event-text { overflow-wrap: anywhere; min-width: 0; }
-.pi-kanban-details > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
-  cursor: pointer;
-  list-style: none;
-  border-radius: 4px;
-}
-.pi-kanban-details > summary::-webkit-details-marker { display: none; }
-.pi-kanban-details > summary::before { content: "\\25B8"; font-size: 9px; }
-.pi-kanban-details[open] > summary::before { content: "\\25BE"; }
-.pi-kanban-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pi-kanban-details[open] > summary { margin-bottom: 6px; }
-
-/* ------------------------------------------------------------------ */
-/* Detail drawer v2: article column + property rail                    */
-/* ------------------------------------------------------------------ */
-/* the new-item / project dialogs stay 560px wide (they are forms); only the
-   detail drawer and its loading skeleton widen — one line, because the
-   light-theme audit scans the CSS for line-leading --kb-* declarations */
-.pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 880px; }
-.pi-kanban-detail-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 232px;
-  align-items: start;
-  gap: 0;
-  padding: 0;
-  /* the rail column keeps its surface + hairline for the whole scroll height */
-  background: linear-gradient(to left, var(--bg) 232px, var(--border) 232px, var(--border) 233px, transparent 233px);
-}
-.pi-kanban-drawer-body.pi-kanban-detail-body { padding: 0; }
-.pi-kanban-article {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 22px 28px 32px;
-  font-size: 13px;
-  line-height: 1.55;
-}
-.pi-kanban-detail-h { margin: 0; max-width: 560px; min-width: 0; }
-.pi-kanban-detail-title {
-  display: block;
-  width: 100%;
-  padding: 2px 4px;
-  margin: -2px -4px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  font-family: inherit;
-  font-size: 20px;
-  line-height: 1.25;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: text;
-  transition: background 0.12s ease;
-}
-.pi-kanban-detail-title:hover { background: var(--bg-hover); }
-.pi-kanban-detail-title.empty { color: var(--text-faint); font-weight: 500; }
-.pi-kanban-title-input {
-  width: 100%;
-  max-width: 560px;
-  padding: 2px 6px;
-  margin: -2px -6px;
-  border: 1px solid var(--accent-border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 20px;
-  line-height: 1.25;
-  font-weight: 600;
-  outline: none;
-}
-.pi-kanban-title-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
-.pi-kanban-title-input::placeholder { color: var(--text-faint); }
-.pi-kanban-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -8px; }
-.pi-kanban-btn.ghost { height: 26px; padding: 0 8px; border-color: transparent; background: transparent; }
-.pi-kanban-btn.ghost:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--border);
-  color: var(--text);
-}
-.pi-kanban-btn.ghost.danger { color: var(--red-text); border-color: transparent; }
-.pi-kanban-btn.ghost.danger:hover:not(:disabled) {
-  background: var(--red-soft);
-  border-color: var(--red-border);
-  color: var(--red-text);
-}
-.pi-kanban-archived {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--bg-active);
-  color: var(--text-dim);
-  font-size: 10.5px;
-  font-weight: 600;
-}
-
-/* ---- delete confirmation: board modal + drawer inline ---- */
-.pi-kanban-modal-scrim { position: absolute; inset: 0; z-index: 40; background: var(--kb-scrim); }
-.pi-kanban-modal {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  z-index: 45;
-  transform: translate(-50%, -50%);
-  width: min(420px, calc(100% - 24px));
-  max-height: calc(100% - 24px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px 18px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--kb-radius-col);
-  background: var(--bg-elev);
-  color: var(--text);
-  box-shadow: var(--shadow-sheet);
-}
-.pi-kanban-modal:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pi-kanban-modal-title { margin: 0; font-size: 14px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
-.pi-kanban-modal-text { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-dim); overflow-wrap: anywhere; }
-.pi-kanban-modal-warn {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 7px 9px;
-  border: 1px solid var(--amber-border);
-  border-radius: var(--radius-sm);
-  background: var(--amber-soft);
-  color: var(--text);
-  font-size: 11.5px;
-  overflow-wrap: anywhere;
-}
-.pi-kanban-modal-warn .pi-kanban-notice-icon { color: var(--amber); }
-.pi-kanban-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 560px;
-  min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--red-border);
-  border-radius: var(--radius-sm);
-  background: var(--red-soft);
-}
-.pi-kanban-confirm-title { font-size: 12.5px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
-.pi-kanban-confirm-text { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-dim); overflow-wrap: anywhere; }
-
-/* ---- description block (rendered markdown, edit on demand) ---- */
-.pi-kanban-desc { position: relative; max-width: 560px; min-width: 0; }
-.pi-kanban-desc-actions {
-  position: absolute;
-  top: -4px;
-  right: 0;
-  display: flex;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-.pi-kanban-desc:hover .pi-kanban-desc-actions,
-.pi-kanban-desc:focus-within .pi-kanban-desc-actions { opacity: 1; }
-.pi-kanban-pencil {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev);
-  color: var(--text-faint);
-  cursor: pointer;
-}
-.pi-kanban-pencil:hover { color: var(--text); border-color: var(--border-strong); background: var(--bg-hover); }
-.pi-kanban-desc-empty {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 12px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-faint);
-  font-family: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-.pi-kanban-desc-empty:hover { border-color: var(--border-strong); color: var(--text-dim); }
-.pi-kanban-desc-textarea {
-  width: 100%;
-  min-height: 160px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--accent-border);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 13px;
-  line-height: 1.6;
-  resize: vertical;
-  outline: none;
-}
-.pi-kanban-desc-textarea:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
-.pi-kanban-desc-editrow { display: flex; align-items: center; gap: 6px; margin-top: 8px; min-width: 0; }
-
-/* ---- markdown (a small GFM subset rendered by web.tsx) ---- */
-.pi-kanban-md { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
-.pi-kanban-md .pi-kanban-md-p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text); }
-.pi-kanban-md .pi-kanban-md-h { margin: 0; font-weight: 600; line-height: 1.3; color: var(--text); }
-.pi-kanban-md .pi-kanban-md-h[data-level="1"] { font-size: 17px; }
-.pi-kanban-md .pi-kanban-md-h[data-level="2"] { font-size: 15.5px; }
-.pi-kanban-md .pi-kanban-md-h[data-level="3"] { font-size: 14.5px; }
-.pi-kanban-md .pi-kanban-md-h[data-level="4"],
-.pi-kanban-md .pi-kanban-md-h[data-level="5"],
-.pi-kanban-md .pi-kanban-md-h[data-level="6"] { font-size: 13.5px; }
-.pi-kanban-md .pi-kanban-md-code {
-  margin: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-x: auto;
-  white-space: pre;
-  tab-size: 2;
-}
-.pi-kanban-md .pi-kanban-md-code > code { border: 0; background: transparent; padding: 0; font-size: inherit; }
-.pi-kanban-md .pi-kanban-md-inline-code {
-  padding: 1px 4px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--bg-elev-2);
-  font-family: var(--mono);
-  font-size: 0.92em;
-  color: var(--text);
-}
-.pi-kanban-md .pi-kanban-md-ul,
-.pi-kanban-md .pi-kanban-md-ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
-.pi-kanban-md .pi-kanban-md-li { font-size: 13.5px; line-height: 1.6; color: var(--text); }
-.pi-kanban-md .pi-kanban-md-li[data-depth="1"] { margin-left: 16px; }
-.pi-kanban-md .pi-kanban-md-li[data-depth="2"] { margin-left: 32px; }
-.pi-kanban-md-task { display: inline-block; width: 13px; color: var(--text-faint); }
-.pi-kanban-md .pi-kanban-md-quote {
-  margin: 0;
-  padding: 2px 0 2px 11px;
-  border-left: 2px solid var(--border-strong);
-  color: var(--text-dim);
-  font-size: 13.5px;
-  line-height: 1.6;
-}
-.pi-kanban-md .pi-kanban-md-hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
-.pi-kanban-md .pi-kanban-md-img {
-  max-width: 100%;
-  height: auto;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  display: block;
-}
-.pi-kanban-md .pi-kanban-md-link { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
-.pi-kanban-md .pi-kanban-md-link:hover { color: var(--text); }
-.pi-kanban-md-brokenimg {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-faint);
-  font-size: 12px;
-}
-
-/* ---- article sections (children / links / comments / history) ---- */
-.pi-kanban-dc-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 560px; }
-/* the add-row buttons hug their text on the left instead of centring in the column */
-.pi-kanban-dc-section > .pi-kanban-btn.ghost { align-self: flex-start; }
-.pi-kanban-composer { display: flex; flex-direction: column; gap: 6px; max-width: 560px; min-width: 0; }
-.pi-kanban-composer-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
-.pi-kanban-composer .pi-kanban-textarea { min-height: 72px; font-size: 12.5px; }
-.pi-kanban-textarea::placeholder { color: var(--text-faint); }
-.pi-kanban-textarea:focus { border-color: var(--accent-border); box-shadow: 0 0 0 2px var(--accent-soft); }
-.pi-kanban-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
-
-/* ---- property rail ---- */
-.pi-kanban-rail {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-  padding: 22px 14px 24px;
-  font-size: 12px;
-}
-.pi-kanban-rail-summary { display: none; }
-.pi-kanban-rail-summary > .pi-kanban-muted {
-  margin-left: auto;
-  text-transform: none;
-  letter-spacing: 0;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pi-kanban-rail-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.pi-kanban-rail-group { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.pi-kanban-rail-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.pi-kanban-rail-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
-}
-.pi-kanban-rail-edit {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-faint);
-  opacity: 0;
-  cursor: pointer;
-  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-rail-group:hover .pi-kanban-rail-edit,
-.pi-kanban-rail-group:focus-within .pi-kanban-rail-edit { opacity: 1; }
-.pi-kanban-rail-edit:hover { background: var(--bg-hover); color: var(--text); }
-.pi-kanban-rail-rows { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 4px 6px; align-items: center; }
-.pi-kanban-rail-key { font-size: 11.5px; color: var(--text-faint); }
-.pi-kanban-editable {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  width: 100%;
-  padding: 2px 4px;
-  margin: -2px -4px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
-}
-.pi-kanban-editable:hover { background: var(--bg-hover); color: var(--text); border-color: var(--border); }
-.pi-kanban-editable > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pi-kanban-editable.due-overdue { color: var(--red-text); font-weight: 600; }
-.pi-kanban-editable.due-today,
-.pi-kanban-editable.due-soon { color: var(--amber); }
-.pi-kanban-editable.empty > span { color: var(--text-faint); border-bottom: 1px dashed var(--border-strong); }
-.pi-kanban-editable-hint { flex: 0 0 auto; display: inline-flex; color: var(--text-faint); opacity: 0; }
-.pi-kanban-editable:hover .pi-kanban-editable-hint,
-.pi-kanban-editable:focus-visible .pi-kanban-editable-hint { opacity: 1; color: var(--text); }
-.pi-kanban-inline-input {
-  width: 100%;
-  height: 26px;
-  padding: 0 6px;
-  min-width: 0;
-  border: 1px solid var(--accent-border);
-  border-radius: 6px;
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  outline: none;
-}
-.pi-kanban-inline-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
-.pi-kanban-rail-foot {
-  color: var(--text-faint);
-  font-size: 11px;
-  line-height: 1.6;
-  border-top: 1px solid var(--border);
-  padding-top: 10px;
-}
-
-/* ---- multi-select popover (assignees / labels) ---- */
-.pi-kanban-pop {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 30;
-  width: 260px;
-  max-width: min(300px, 82vw);
-  max-height: 300px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-popover);
-  box-shadow: var(--shadow-pop);
-}
-.pi-kanban-pop-filter {
-  width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  outline: none;
-}
-.pi-kanban-pop-filter:focus { border-color: var(--accent-border); }
-.pi-kanban-pop-opt {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 5px 7px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-.pi-kanban-pop-opt > .dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 999px; background: var(--kb-dot-dim); }
-.pi-kanban-pop-opt:hover { background: var(--bg-hover); color: var(--text); }
-.pi-kanban-pop-opt[aria-pressed="true"] { color: var(--text); }
-.pi-kanban-pop-check { flex: 0 0 auto; width: 12px; color: var(--accent); font-size: 10px; }
-/* sticky: with a long option list the popover scrolls, and Apply has to stay reachable */
-.pi-kanban-pop-foot {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-top: 4px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-popover);
-}
-.pi-kanban-pop-foot .pi-kanban-btn { height: 26px; }
-.pi-kanban-pop-opt > .pi-kanban-avatar { width: 14px; height: 14px; font-size: 8px; border: 0; margin-left: 0; }
-.pi-kanban-chip-btn > .pi-kanban-avatar { width: 14px; height: 14px; font-size: 8px; border: 0; }
-.pi-kanban-chip-btn:disabled { opacity: 0.55; cursor: default; }
-.pi-kanban-rail .pi-kanban-chip-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* ---- one focus ring for every inline editor + rail trigger ---- */
-.pi-kanban-detail-title:focus-visible,
-.pi-kanban-editable:focus-visible,
-.pi-kanban-rail-edit:focus-visible,
-.pi-kanban-pencil:focus-visible,
-.pi-kanban-desc-empty:focus-visible,
-.pi-kanban-pop-opt:focus-visible,
-.pi-kanban-pop-filter:focus-visible,
-.pi-kanban-title-input:focus-visible,
-.pi-kanban-inline-input:focus-visible,
-.pi-kanban-rail-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-
-/* ------------------------------------------------------------------ */
-/* Mobile board: column strip, bottom sheets, card "⋮", one-row toolbar */
-/* ------------------------------------------------------------------ */
-/* Everything here is the desktop default (hidden / inert). The ≤820 block
-   below turns it on, so a wide board renders exactly as it did before. */
-
-/* visually hidden, still announced (column position, a11y labels) */
-.pi-kanban-sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-
-/* forces the toolbar's second row on a wide board; hidden once the mobile
-   single-row toolbar takes over. A 3px tall break + the bar's 6px row gap = the
-   15px the separate second toolbar used to add (6 padding-top + 8 padding-bottom
-   + its 1px border), so the wide board keeps its exact chrome height */
-.pi-kanban-bar-break { flex: 0 0 100%; height: 3px; }
-
-/* the filters group: row 2 of the wide toolbar, the sheet body on a phone */
-.pi-kanban-filters {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-/* card row wrapper (holds the card + its mobile "⋮" button, so the button is
-   never nested inside the card's role="button" box) */
-.pi-kanban-card-row { position: relative; min-width: 0; }
-.pi-kanban-card-more {
-  display: none;
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 17px;
-  line-height: 1;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-card-more:active { background: var(--bg-hover); color: var(--text); }
-.pi-kanban-card-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-
-/* column tab strip + filter/tools trigger: mobile only */
-.pi-kanban-cols-nav { display: none; }
-.pi-kanban-filterbtn { display: none; }
-.pi-kanban-filterbtn-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 10px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-/* bottom sheets (filters / move): scrim, grip, head, rows, footer */
-.pi-kanban-sheet-scrim { position: fixed; inset: 0; z-index: 30; background: var(--kb-scrim); }
-.pi-kanban-sheet {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 31;
-  display: flex;
-  flex-direction: column;
-  max-height: 82dvh;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  border-top: 1px solid var(--border);
-  border-radius: 16px 16px 0 0;
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-pop);
-  animation: pi-kanban-sheet-in 0.16s ease-out;
 }
 @keyframes pi-kanban-sheet-in {
   from { transform: translateY(16px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
-.pi-kanban-sheet-grip { width: 36px; height: 4px; margin: 8px auto 2px; border-radius: 999px; background: var(--border-strong); }
-.pi-kanban-sheet-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 4px 8px 8px 14px;
-  border-bottom: 1px solid var(--border);
-}
-.pi-kanban-sheet-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pi-kanban-sheet-sub { flex: 1 1 auto; min-width: 0; font-size: 11.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pi-kanban-sheet-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 10px 14px;
-}
-.pi-kanban-sheet-label {
-  padding: 8px 4px 2px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
-}
-.pi-kanban-sheet-sep { height: 1px; margin: 6px 0; background: var(--border); }
-.pi-kanban-sheet-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 14px;
-  text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: background 0.12s ease, border-color 0.12s ease;
-}
-.pi-kanban-sheet-row:disabled { opacity: 0.6; cursor: default; }
-.pi-kanban-sheet-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-kanban-sheet-row[aria-current="true"] { border-color: var(--accent-border); background: var(--accent-soft); font-weight: 600; }
-.pi-kanban-sheet-row .pi-kanban-col-count { margin-left: auto; }
-.pi-kanban-sheet-row .check { margin-left: auto; color: var(--accent); font-size: 13px; }
-.pi-kanban-sheet-row.danger { border-color: var(--red-border); color: var(--red-text); }
-.pi-kanban-sheet-row.danger:active { background: var(--red-soft); }
-.pi-kanban-sheet-foot {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-top: 1px solid var(--border);
-}
 
-/* ------------------------------------------------------------------ */
-/* Responsive                                                          */
-/* ------------------------------------------------------------------ */
-@media (max-width: 1200px) {
-  .pi-kanban { --kb-col-w: 264px; }
-}
-@media (max-width: 900px) {
-  .pi-kanban { --kb-col-w: 240px; }
-}
-@media (max-width: 1100px) {
-  .pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 780px; }
-}
+/* column width per breakpoint (the board is horizontal, so this is a media
+   query and not a Tailwind step) */
+@media (max-width: 1200px) { .pi-kanban { --kb-col-w: 264px; } }
+@media (max-width: 1100px) { .pi-kanban-drawer { --kb-drawer-w: 780px; } }
+@media (max-width: 900px) { .pi-kanban { --kb-col-w: 240px; } }
 @media (max-width: 820px) {
-  .pi-kanban-drawer[data-kanban-detail], .pi-kanban-drawer[data-kanban-detail-loading] { --kb-drawer-w: 100%; }
-  .pi-kanban-detail-body { grid-template-columns: minmax(0, 1fr); background: none; }
-  .pi-kanban-article { padding: 16px 16px 24px; gap: 16px; }
-  .pi-kanban-detail-title,
-  .pi-kanban-title-input { font-size: 18px; }
-  .pi-kanban-rail {
-    position: static;
-    order: -1;
-    width: 100%;
-    padding: 0;
-    gap: 0;
-    background: var(--bg);
-    border-bottom: 1px solid var(--border);
-  }
-  .pi-kanban-rail-summary {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    min-height: 40px;
-    padding: 10px 14px;
-    border: 0;
-    background: transparent;
-    text-align: left;
-    font-family: inherit;
-    cursor: pointer;
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-faint);
-  }
-  .pi-kanban-rail-summary::before { content: "\\25B8"; font-size: 9px; }
-  .pi-kanban-rail-summary[aria-expanded="true"]::before { content: "\\25BE"; }
-  .pi-kanban-rail-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 14px 14px; }
-  /* a finger has to hit the pencil of a rail group too (20px on a pointer device) */
-  .pi-kanban-rail-edit { opacity: 1; width: 44px; height: 44px; }
-  .pi-kanban-textarea,
-  .pi-kanban-desc-textarea,
-  .pi-kanban-pop-filter,
-  .pi-kanban-inline-input { font-size: 16px; }
-  .pi-kanban-pop-filter,
-  .pi-kanban-inline-input { height: 40px; }
-  .pi-kanban-title-input { height: 40px; }
-  .pi-kanban-btn.ghost { height: 40px; }
-  .pi-kanban-desc-actions { opacity: 1; }
-  .pi-kanban-input,
-  .pi-kanban-textarea,
-  .pi-kanban-select,
-  .pi-kanban-project,
-  .pi-kanban-btn { height: 44px; }
-  .pi-kanban-input,
-  .pi-kanban-textarea { font-size: 16px; }
-  .pi-kanban-textarea { height: auto; }
-  .pi-kanban-btn { padding: 0 13px; }
-  .pi-kanban-btn.icon { width: 40px; padding: 0; }
-  .pi-kanban-filter-chip { height: 34px; padding: 0 10px; }
-  .pi-kanban-col-btn { width: 40px; height: 40px; }
-  .pi-kanban-col-actions { opacity: 1; }
-  .pi-kanban-closed-chip { height: 40px; padding: 0 10px; }
-  .pi-kanban-card-actions {
-    position: static;
-    justify-content: flex-end;
-    opacity: 1;
-  }
-  .pi-kanban-card-btn { height: 40px; padding: 0 10px; font-size: 12px; }
-  .pi-kanban-modal { width: calc(100% - 16px); max-height: calc(100% - 16px); padding: 14px; }
-  .pi-kanban-modal .pi-kanban-btn { flex: 1 1 auto; }
-  .pi-kanban-chip-btn { height: 38px; }
-  .pi-kanban-list-row .pi-kanban-btn { height: 40px; }
-  .pi-kanban-drawer-body { padding: 12px; }
-
-  /* ---------------- mobile board (≤820px) ---------------- */
   .pi-kanban { -webkit-tap-highlight-color: transparent; }
-
-  /* 1. one-row toolbar: project · search · + New · filters · live dot */
-  .pi-kanban-bar { flex-wrap: nowrap; gap: 6px; padding: 6px 10px; overflow: hidden; }
-  .pi-kanban-bar-break { display: none; }
-  .pi-kanban-bar [data-kb-wide-only] { display: none; }
-  .pi-kanban-project { order: 1; flex: 3 1 0; min-width: 0; }
-  .pi-kanban-search { order: 2; flex: 4 1 0; min-width: 0; width: auto; }
-  .pi-kanban-bar > .pi-kanban-new-item { order: 3; flex: 0 0 auto; }
-  .pi-kanban-filterbtn { order: 4; display: inline-flex; flex: 0 0 auto; gap: 4px; }
-  .pi-kanban-bar > .pi-kanban-live { order: 5; flex: 0 0 auto; }
-  /* the desktop spacer only exists to push the right-hand buttons apart */
-  .pi-kanban-bar > .pi-kanban-grow { display: none; }
-  /* the filters group is the very same DOM as the wide toolbar's row 2; on a
-     phone it only shows as a bottom sheet, so the two selects are never copied */
+  /* the phone keyboard shrinks the visual viewport: pi-web writes --app-h and
+     html.keyboard-open, and the drawer / its bottom bar follow */
+  html.keyboard-open .pi-kanban-drawer { height: var(--app-h); }
+  html.keyboard-open .pi-kanban-detail-meta { bottom: calc(100dvh - var(--app-h)); }
+  /* the filters group is row 2 of the wide toolbar and the bottom sheet on a
+     phone: the very same DOM, never a copy */
   .pi-kanban-filters { display: none; }
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters {
     display: flex;
@@ -1908,199 +511,40 @@ button.pi-kanban-label:hover { color: var(--text); }
     animation: pi-kanban-sheet-in 0.16s ease-out;
   }
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-sheet-foot {
-    /* the sheet scrolls; Clear filters / Done stay reachable at its foot */
     position: sticky;
     bottom: 0;
     margin: 0 -10px;
     padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px));
     background: var(--bg-elev);
   }
-  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-grow { display: none; }
-  /* inside the sheet the toolbar's own controls keep their real size instead of
-     stretching across the column */
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-sheet-label,
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-filter-chip,
-  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-btn,
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > [data-kit="btn"],
-  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-resultcount { align-self: flex-start; }
-
-  /* 2. column tab strip: jump to a column, follow a swipe */
-  .pi-kanban-cols-nav {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex: 0 0 auto;
-    height: 45px;
-    padding: 0 8px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg);
-    scrollbar-width: none;
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-resultcount {
+    align-self: flex-start;
   }
-  .pi-kanban-cols-nav::-webkit-scrollbar { display: none; }
-  .pi-kanban-cols-tab {
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 44px;
-    padding: 0 10px;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    color: var(--text-dim);
-    font-family: inherit;
-    font-size: 12.5px;
-    font-weight: 600;
-    white-space: nowrap;
-    cursor: pointer;
-    touch-action: manipulation;
-    transition: color 0.12s ease, border-color 0.12s ease;
-  }
-  .pi-kanban-cols-tab[aria-current="true"] { color: var(--text); border-bottom-color: var(--accent); }
-  .pi-kanban-cols-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-
-  /* 3. board: one column per swipe, no visible scrollbar */
-  .pi-kanban-board {
-    padding: 10px 8px 12px;
-    gap: 8px;
-    scroll-snap-type: x proximity;
-    scroll-padding-left: 8px;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-  }
-  .pi-kanban-board::-webkit-scrollbar { display: none; }
-  .pi-kanban-col { scroll-snap-align: start; scroll-snap-stop: always; }
-
-  /* 4. cards: thumb sized; the "⋮" button opens the move sheet */
-  .pi-kanban-card { min-height: 64px; padding: 11px 12px; gap: 6px; touch-action: pan-x pan-y; }
-  .pi-kanban-card-top,
-  .pi-kanban-card-title { padding-right: 34px; }
-  .pi-kanban-card-title { font-size: 14.5px; line-height: 1.4; -webkit-line-clamp: 3; }
-  .pi-kanban-num { font-size: 11.5px; }
-  .pi-kanban-metarow { font-size: 11.5px; gap: 9px; }
-  .pi-kanban-label { height: 20px; font-size: 11px; max-width: 46vw; }
-  .pi-kanban-card-row .pi-kanban-card-more { display: inline-flex; }
-  .pi-kanban-col-head { padding: 4px 6px 4px 10px; min-height: 48px; }
-  .pi-kanban-col-name { font-size: 13px; }
-  .pi-kanban-col-items { gap: 8px; }
-
-  /* 5. detail drawer: a real full-screen sheet + a fixed bottom action bar
-        (the bar is the existing ".pi-kanban-detail-meta" row — no DOM copy) */
-  .pi-kanban-drawer {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: auto;
-    height: 100dvh;
-    width: 100%;
-    border-left: 0;
-    padding-top: env(safe-area-inset-top, 0px);
-  }
-  html.keyboard-open .pi-kanban-drawer { height: var(--app-h); }
-  .pi-kanban-drawer-body.pi-kanban-detail-body {
-    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-    scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-  }
-  .pi-kanban-detail-meta {
-    flex-wrap: nowrap;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 41;
-    margin: 0;
-    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
-    background: var(--bg-elev);
-    border-top: 1px solid var(--border);
-  }
-  html.keyboard-open .pi-kanban-detail-meta { bottom: calc(100dvh - var(--app-h)); }
-  .pi-kanban-detail-meta .pi-kanban-btn.ghost {
-    flex: 0 0 auto;
-    height: 44px;
-    padding: 0 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-elev-2);
-  }
-  .pi-kanban-detail-meta .pi-kanban-btn.ghost.danger { border-color: var(--red-border); background: transparent; }
-  .pi-kanban-state-chip { height: 44px; padding: 0 12px; font-size: 13px; }
-  .pi-kanban-detail-meta > .pi-kanban-grow { display: none; }
-
-  /* 6. reading comfort */
-  .pi-kanban-detail-title { font-size: 19px; line-height: 1.25; }
-  .pi-kanban-md .pi-kanban-md-p,
-  .pi-kanban-md .pi-kanban-md-li,
-  .pi-kanban-md .pi-kanban-md-quote { font-size: 15.5px; line-height: 1.65; }
-  .pi-kanban-comment-body { font-size: 15px; line-height: 1.6; }
-  .pi-kanban-comment-actor { font-size: 13px; }
-  .pi-kanban-comment-head { font-size: 11.5px; }
-  .pi-kanban-section-title { font-size: 11px; }
-  .pi-kanban-rail-rows { grid-template-columns: 64px minmax(0, 1fr); }
-  .pi-kanban-rail-key { font-size: 12.5px; }
-  .pi-kanban-editable { min-height: 40px; font-size: 13.5px; }
-  .pi-kanban-rail-summary { min-height: 44px; }
-  .pi-kanban-md .pi-kanban-md-code { font-size: 13px; line-height: 1.55; }
-  /* the composer textarea loses to ".pi-kanban-composer .pi-kanban-textarea"
-     unless the selector is repeated here (iOS zoom guard: 16px, never 12.5) */
-  .pi-kanban-composer .pi-kanban-textarea { font-size: 16px; min-height: 88px; }
-
-  /* 7. everything tappable loses the 300ms delay and the tap highlight */
-  .pi-kanban-btn,
-  .pi-kanban [data-kit="btn"],
-  .pi-kanban [data-kit="icon-btn"],
-  .pi-kanban-input,
-  .pi-kanban-select,
-  .pi-kanban-project,
-  .pi-kanban-chip-btn,
-  .pi-kanban-filter-chip { touch-action: manipulation; }
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-sheet-foot > * { flex: 0 0 auto; }
 }
-@media (max-width: 640px) {
-  .pi-kanban { --kb-col-w: min(82vw, 320px); }
-  .pi-kanban-board { padding: 10px 8px; gap: 8px; scroll-snap-type: x mandatory; }
-  .pi-kanban-col { scroll-snap-align: start; }
-  .pi-kanban-bar { padding: 6px 8px; }
-  .pi-kanban-cols-nav { padding: 0 6px; }
-  .pi-kanban-card { padding: 10px; }
-  /* the connection state shrinks to its dot; the state word lives in the
-     container's aria-label/title so it stays readable on a narrow screen */
-  .pi-kanban-live > span { display: none; }
-  .pi-kanban-drawer { width: 100%; border-left: 0; }
-  .pi-kanban-article { padding: 14px 12px 20px; }
-  .pi-kanban-detail-meta { padding-left: 8px; padding-right: 8px; }
-}
-@media (hover: none) {
-  .pi-kanban-editable-hint,
-  .pi-kanban-desc-actions,
-  .pi-kanban-rail-edit { opacity: 1; }
-  .pi-kanban-card-actions { opacity: 1; }
-}
+@media (max-width: 640px) { .pi-kanban { --kb-col-w: min(82vw, 320px); } }
 @media (prefers-reduced-motion: reduce) {
   .pi-kanban-skel { animation: none; }
   .pi-kanban-card.dragging { transform: none; }
   .pi-kanban [data-kit="btn"],
   .pi-kanban [data-kit="icon-btn"],
-  .pi-kanban-btn,
   .pi-kanban-card,
   .pi-kanban-col,
-  .pi-kanban-col-actions,
-  .pi-kanban-col-btn,
-  .pi-kanban-closed-chip,
   .pi-kanban-card-actions,
-  .pi-kanban-card-btn,
-  .pi-kanban-detail-title,
-  .pi-kanban-desc-actions,
-  .pi-kanban-rail-edit,
-  .pi-kanban-editable,
-  .pi-kanban-editable-hint,
-  .pi-kanban-state-chip,
-  .pi-kanban [data-kit="icon-btn"] { transition: none; }
-  .pi-kanban-sheet { animation: none; }
+  .pi-kanban-card-more,
+  .pi-kanban-closed-chip,
   .pi-kanban-cols-tab,
   .pi-kanban-sheet-row,
-  .pi-kanban-card-more,
-  .pi-kanban-filterbtn { transition: none; }
+  .pi-kanban-state-chip,
+  .pi-kanban-editable,
+  .pi-kanban-editable-hint,
+  .pi-kanban-rail-edit,
+  .pi-kanban-detail-title,
+  .pi-kanban-desc-actions { transition: none; }
+  .pi-kanban-sheet { animation: none; }
 }
 `;
 
@@ -2178,7 +622,6 @@ function Card({
 	onDelete,
 }: CardProps) {
 	const due = dueState(item.dueDate, now);
-	const dueClass = due === "none" ? "" : done ? " muted" : due;
 	const assignees = item.assignees.slice(0, 3);
 	const extraAssignees = item.assignees.length - assignees.length;
 	const labels = item.labels.slice(0, 3);
@@ -2193,9 +636,14 @@ function Card({
 	const stopPress = (event: ReactPointerEvent<HTMLButtonElement>): void => {
 		event.stopPropagation();
 	};
+	// the card surface: canvas → column → card flips between themes, so the
+	// surface is `bg-card dark:bg-secondary` (light `--bg-elev`, dark `--bg-elev-2`)
+	const surface = selected
+		? "border-primary shadow-[0_0_0_1px_var(--accent-soft),var(--kb-card-shadow)]"
+		: "border-border shadow-[var(--kb-card-shadow)] hover:border-input hover:shadow-[var(--kb-card-shadow-hover)]";
 	return (
 		<div
-			className={`pi-kanban-card${selected ? " selected" : ""}${dragging ? " dragging" : ""}${done ? " done" : ""}`}
+			className={`pi-kanban-card group/card relative flex cursor-pointer flex-col gap-[5px] min-h-[64px] rounded-[var(--kb-radius-card)] border bg-card p-[9px_10px] text-left max-[820px]:p-3 transition-[background,border-color,box-shadow,transform] duration-100 select-none touch-pan-y hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary dark:bg-secondary ${surface}${dragging ? " dragging rotate-[1.5deg] opacity-40" : ""}`}
 			data-kanban-card={itemKeyOf(item.project, item.number)}
 			role="button"
 			tabIndex={0}
@@ -2205,85 +653,106 @@ function Card({
 			onPointerDown={(event) => onDragStart(event, item)}
 			onKeyDown={(event) => onKeyDown(event, item)}
 		>
-			<div className="pi-kanban-card-top">
-				<span className="pi-kanban-num">{showProject ? `${item.project}#${item.number}` : `#${item.number}`}</span>
+			<div className="flex min-w-0 items-center gap-1.5 max-[820px]:pr-[34px]">
+				<span className="pi-kanban-num flex-none font-mono text-[10.5px] text-muted-foreground">
+					{showProject ? `${item.project}#${item.number}` : `#${item.number}`}
+				</span>
 				{closed && (
-					<span className="pi-kanban-label plain" data-tone="dim" title="closed (archived)">
+					<span className={LABEL_CHIP_PLAIN} title="closed (archived)">
 						closed
 					</span>
 				)}
 			</div>
-			<span className="pi-kanban-card-title">{item.title}</span>
+			<span
+				className={`pi-kanban-card-title line-clamp-2 overflow-hidden text-[13px] leading-[1.35] font-semibold [overflow-wrap:anywhere] max-[820px]:pr-[34px] ${done ? "text-muted-foreground" : "text-foreground"}`}
+			>
+				{item.title}
+			</span>
 			{showChipRow && (
-				<div className="pi-kanban-chiprow">
+				<div className="flex min-w-0 flex-wrap items-center gap-1">
 					{labels.map((label) => (
 						<span
 							key={label}
-							className={labelChipClass("pi-kanban-label", label)}
-							data-tone={labelTone(label)}
+							className={`${LABEL_CHIP}${isScopedLabel(label) ? " gap-0 p-0" : ""}`}
 							title={label}
 						>
-							<LabelChipBody label={label} />
+							<LabelChipBody label={label} tone={labelTone(label)} />
 						</span>
 					))}
 					{extraLabels > 0 && (
-						<span
-							className="pi-kanban-label plain"
-							data-tone="dim"
-							title={item.labels.slice(3).join(", ")}
-						>
+						<span className={LABEL_CHIP_PLAIN} title={item.labels.slice(3).join(", ")}>
 							+{extraLabels}
 						</span>
 					)}
 					{assignees.length > 0 && (
-						<span className="pi-kanban-avatars" title={item.assignees.join(", ")}>
+						<span className="ml-auto flex items-center" title={item.assignees.join(", ")}>
 							{assignees.map((assignee) => (
 								<i
 									key={assignee}
-									className={`pi-kanban-avatar${assignee === meId ? " mine" : ""}`}
+									className={`inline-flex size-[18px] -ml-[5px] items-center justify-center rounded-full border border-card bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground not-italic first:ml-0 dark:border-secondary ${
+										assignee === meId ? "border-primary-soft bg-primary-soft text-primary" : ""
+									}`}
 								>
 									{avatarInitial(assignee)}
 								</i>
 							))}
-							{extraAssignees > 0 && <i className="pi-kanban-avatar">+{extraAssignees}</i>}
+							{extraAssignees > 0 && (
+								<i className="inline-flex size-[18px] -ml-[5px] items-center justify-center rounded-full border border-card bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground not-italic first:ml-0 dark:border-secondary">
+									+{extraAssignees}
+								</i>
+							)}
 						</span>
 					)}
 				</div>
 			)}
 			{showMetaRow && (
-				<div className="pi-kanban-metarow">
+				<div className="flex flex-wrap items-center gap-2 text-[10.5px] text-muted-foreground tabular-nums">
 					{due !== "none" && (
-						<span className={`item ${dueClass}`} title={`Due ${item.dueDate}`}>
+						<span
+							className={`inline-flex items-center gap-[3px] ${
+								done
+									? "text-muted-foreground opacity-85"
+									: due === "overdue"
+										? "font-semibold text-destructive-foreground"
+										: due === "today" || due === "soon"
+											? "text-warning"
+											: ""
+							}`}
+							title={`Due ${item.dueDate}`}
+						>
 							<Calendar size={11} />
 							{item.dueDate}
 						</span>
 					)}
 					{item.weight !== undefined && (
-						<span className="item" title={`weight ${item.weight}`}>
+						<span className="inline-flex items-center gap-[3px]" title={`weight ${item.weight}`}>
 							w{item.weight}
 						</span>
 					)}
 					{item.children.length > 0 && (
-						<span className="item" title={`${item.children.length} child item(s)`}>
+						<span className="inline-flex items-center gap-[3px]" title={`${item.children.length} child item(s)`}>
 							<CornerDownRight size={11} />
 							{item.children.length}
 						</span>
 					)}
 					{item.comments > 0 && (
-						<span className="item" title={`${item.comments} comment(s)`}>
+						<span className="inline-flex items-center gap-[3px]" title={`${item.comments} comment(s)`}>
 							<MessageSquare size={11} />
 							{item.comments}
 						</span>
 					)}
 				</div>
 			)}
-			<span className="pi-kanban-card-actions">
-				<button
+			{/* the quick actions sit in the card's top-right corner on a pointer device
+			    (revealed on hover / focus-within) and become the card's own last row at
+			    ≤820px, always visible and 40px tall so a finger can hit them */}
+			<span className="pi-kanban-card-actions absolute top-[5px] right-[6px] flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 max-[820px]:static max-[820px]:justify-end max-[820px]:opacity-100 [@media(hover:none)]:opacity-100">
+				<Button
 					type="button"
-					className="pi-kanban-card-btn"
-					title={
-						closed ? "Reopen — show it on the board again" : "Close — hide it from the board"
-					}
+					variant="ghost"
+					size="xs"
+					className="pi-kanban-card-btn h-[18px] gap-0 px-[5px] text-[10px] font-semibold text-muted-foreground hover:bg-[var(--bg-active)] hover:text-foreground max-[820px]:h-10 max-[820px]:px-2.5 max-[820px]:text-xs"
+					title={closed ? "Reopen — show it on the board again" : "Close — hide it from the board"}
 					aria-label={`${closed ? "Reopen" : "Close"} ${key}: ${item.title}`}
 					onPointerDown={stopPress}
 					onClick={(event) => {
@@ -2292,10 +761,12 @@ function Card({
 					}}
 				>
 					{closed ? "Reopen" : "Close"}
-				</button>
-				<button
+				</Button>
+				<Button
 					type="button"
-					className="pi-kanban-card-btn danger"
+					variant="ghost"
+					size="xs"
+					className="pi-kanban-card-btn pi-kanban-card-btn-danger h-[18px] gap-0 px-[5px] text-[10px] font-semibold text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground-strong max-[820px]:h-10 max-[820px]:px-2.5 max-[820px]:text-xs"
 					title="Delete this item for good…"
 					aria-label={`Delete ${key}: ${item.title}`}
 					onPointerDown={stopPress}
@@ -2305,7 +776,7 @@ function Card({
 					}}
 				>
 					Delete…
-				</button>
+				</Button>
 			</span>
 		</div>
 	);
@@ -2393,37 +864,47 @@ function NewItemForm({
 		});
 	};
 
+	const dirty = title.trim().length > 0 || description.trim().length > 0 || labelsText.trim().length > 0;
 	return (
-		<div
-			className="pi-kanban-drawer"
-			data-kanban-new=""
-			role="dialog"
-			aria-modal="true"
-			tabIndex={-1}
-		>
-			<div className="pi-kanban-drawer-head">
-				<span className="pi-kanban-drawer-title">New item</span>
-				<button
-					type="button"
-					className="pi-kanban-btn icon"
-					title="Cancel (Esc)"
-					aria-label="Cancel"
-					onClick={onCancel}
-				>
-					<X size={13} />
-				</button>
-			</div>
-			<div className="pi-kanban-drawer-body">
-				{payload.projects.length === 0 ? (
-					<div className="pi-kanban-muted">
-						No project yet — create one first, then add an item to it.
-					</div>
-				) : (
+		<AppDialog
+			open
+			busy={busy}
+			// a dirty draft is never discarded by Escape / an outside click / the ×
+			// button: Cancel (or Create) is the only way out while text is typed
+			onOpenChange={(next) => {
+				if (next) return;
+				if (dirty) return;
+				onCancel();
+			}}
+			title="New item"
+			titleId="pi-kanban-new-title"
+			closeLabel="Cancel"
+			className="pi-kanban-dialog pi-kanban-dialog-new max-h-[calc(100dvh-2rem)] w-full max-w-[min(560px,calc(100%-2rem))] overflow-y-auto sm:max-w-[560px]"
+			bodyClassName="flex min-w-0 flex-col gap-3"
+			footer={
+				payload.projects.length > 0 ? (
 					<>
-						<label className="pi-kanban-field">
-							<span>Project</span>
+						<Btn variant="outline" onClick={onCancel}>
+							Cancel
+						</Btn>
+						<Btn variant="default" disabled={busy} onClick={submit}>
+							{busy ? "Creating…" : "Create item"}
+						</Btn>
+					</>
+				) : undefined
+			}
+		>
+			{payload.projects.length === 0 ? (
+				<div className="text-[10.5px] text-faint">
+					No project yet — create one first, then add an item to it.
+				</div>
+			) : (
+				<>
+					<div className="flex min-w-0 items-center gap-2">
+						<Field label="Project" htmlFor="pi-kanban-new-project" className="min-w-0 flex-[1_1_0]">
 							<select
-								className="pi-kanban-select"
+								id="pi-kanban-new-project"
+								className={SELECT}
 								value={projectId}
 								onChange={(event: ChangeEvent<HTMLSelectElement>) => {
 									setProjectId(event.target.value);
@@ -2435,17 +916,15 @@ function NewItemForm({
 									</option>
 								))}
 							</select>
-						</label>
-						<label className="pi-kanban-field">
-							<span>State</span>
-							<span className="pi-kanban-status pi-kanban-grow">
-								<i
-									className="pi-kanban-col-dot"
-									data-tone={labelTone(stateLabel(status))}
-									aria-hidden="true"
-								/>
+						</Field>
+						<Field label="State" htmlFor="pi-kanban-new-state" className="min-w-0 flex-[1_1_0]">
+							<span className="relative inline-flex min-w-0 items-center">
+								<span className="pointer-events-none absolute left-[9px] flex">
+									<ToneDot tone={labelTone(stateLabel(status))} />
+								</span>
 								<select
-									className="pi-kanban-select pi-kanban-status-select"
+									id="pi-kanban-new-state"
+									className={`${SELECT} pi-kanban-status-select w-full pl-6`}
 									value={status}
 									title="State (state::* label)"
 									aria-label="State"
@@ -2458,55 +937,47 @@ function NewItemForm({
 									))}
 								</select>
 							</span>
-						</label>
-						<label className="pi-kanban-section">
-							<span className="pi-kanban-section-title">Title</span>
-							<input
-								className="pi-kanban-input"
-								value={title}
-								autoFocus
-								placeholder="What needs doing?"
-								onChange={(event: ChangeEvent<HTMLInputElement>) => setTitle(event.target.value)}
-								onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-									if (event.key === "Enter") {
-										event.preventDefault();
-										submit();
-									}
-								}}
-							/>
-						</label>
-						<label className="pi-kanban-section">
-							<span className="pi-kanban-section-title">Labels</span>
-							<input
-								className="pi-kanban-input"
-								value={labelsText}
-								placeholder="bug, web (comma separated)"
-								aria-label="Labels"
-								onChange={(event: ChangeEvent<HTMLInputElement>) => setLabelsText(event.target.value)}
-							/>
-						</label>
-						<label className="pi-kanban-section">
-							<span className="pi-kanban-section-title">Description</span>
-							<textarea
-								className="pi-kanban-textarea"
-								value={description}
-								placeholder="Optional details (markdown)"
-								onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value)}
-							/>
-						</label>
-						{error !== null && <div className="pi-kanban-hint">{error}</div>}
-						<div className="pi-kanban-row">
-							<button type="button" className="pi-kanban-btn primary" disabled={busy} onClick={submit}>
-								{busy ? "Creating…" : "Create item"}
-							</button>
-							<button type="button" className="pi-kanban-btn" onClick={onCancel}>
-								Cancel
-							</button>
-						</div>
-					</>
-				)}
-			</div>
-		</div>
+						</Field>
+					</div>
+					<Field label="Title" htmlFor="pi-kanban-new-title-input">
+						<Input
+							id="pi-kanban-new-title-input"
+							className={DIALOG_INPUT}
+							value={title}
+							autoFocus
+							placeholder="What needs doing?"
+							onChange={(event: ChangeEvent<HTMLInputElement>) => setTitle(event.target.value)}
+							onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+								if (event.key === "Enter") {
+									event.preventDefault();
+									submit();
+								}
+							}}
+						/>
+					</Field>
+					<Field label="Labels" htmlFor="pi-kanban-new-labels">
+						<Input
+							id="pi-kanban-new-labels"
+							className={DIALOG_INPUT}
+							value={labelsText}
+							placeholder="bug, web (comma separated)"
+							aria-label="Labels"
+							onChange={(event: ChangeEvent<HTMLInputElement>) => setLabelsText(event.target.value)}
+						/>
+					</Field>
+					<Field label="Description" htmlFor="pi-kanban-new-description">
+						<Textarea
+							id="pi-kanban-new-description"
+							className="min-h-20 resize-y text-xs max-[820px]:text-base"
+							value={description}
+							placeholder="Optional details (markdown)"
+							onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setDescription(event.target.value)}
+						/>
+					</Field>
+					{error !== null && <div className="text-[11px] text-warning">{error}</div>}
+				</>
+			)}
+		</AppDialog>
 	);
 }
 
@@ -2578,145 +1049,142 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 		if (failure !== null) setError(failure.error);
 	};
 
+	const dirty = projectFormDirty(base, values);
 	return (
-		<div
-			className="pi-kanban-drawer"
-			data-kanban-project={mode}
-			role="dialog"
-			aria-modal="true"
-			tabIndex={-1}
-		>
-			<div className="pi-kanban-drawer-head">
-				<span className="pi-kanban-drawer-title">
-					{mode === "new" ? "New project" : `Project ${project?.id ?? ""}`}
-				</span>
-				<button
-					type="button"
-					className="pi-kanban-btn icon"
-					title="Cancel (Esc)"
-					aria-label="Cancel"
-					onClick={onClose}
-				>
-					<X size={13} />
-				</button>
-			</div>
-			<div className="pi-kanban-drawer-body">
-				<label className="pi-kanban-field">
-					<span>Name</span>
-					<input
-						className="pi-kanban-input"
-						value={values.name}
-						autoFocus
-						placeholder="e.g. yvault"
-						onChange={(event: ChangeEvent<HTMLInputElement>) => set("name", event.target.value)}
-					/>
-				</label>
-				{mode === "new" && (
-					<label className="pi-kanban-field">
-						<span>Id</span>
-						<input
-							className="pi-kanban-input"
-							value={values.id}
-							placeholder="optional slug (default: from the name)"
-							onChange={(event: ChangeEvent<HTMLInputElement>) => set("id", event.target.value)}
-						/>
-						{projectIdPreview(values.id) !== "" && (
-							<span className="pi-kanban-muted">
-								{projectIdPreview(values.id) === values.id.trim()
-									? `saved as ${projectIdPreview(values.id)}`
-									: `will be saved as ${projectIdPreview(values.id)} (ids are lowercase slugs)`}
-							</span>
-						)}
-					</label>
-				)}
-				<label className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Description</span>
-					<textarea
-						className="pi-kanban-textarea"
-						value={values.description}
-						placeholder="Optional — what this project is about"
-						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("description", event.target.value)}
-					/>
-				</label>
-				<label className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Repositories ({PROJECTS_TEXT_HINT})</span>
-					<textarea
-						className="pi-kanban-textarea pi-kanban-mono"
-						value={values.repos}
-						placeholder="git@github.com:org/repo.git\n/home/me/src/repo"
-						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("repos", event.target.value)}
-					/>
-					<span className="pi-kanban-muted">
-						Informational only — shown here and handed to agents as context; it never decides
-						which project an item belongs to.
-					</span>
-				</label>
-				<label className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Local paths ({PROJECTS_TEXT_HINT})</span>
-					<textarea
-						className="pi-kanban-textarea pi-kanban-mono"
-						value={values.paths}
-						placeholder="/home/me/src/repo"
-						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("paths", event.target.value)}
-					/>
-				</label>
-				<label className="pi-kanban-section">
-					<span className="pi-kanban-section-title">Columns</span>
-					<textarea
-						className="pi-kanban-textarea pi-kanban-mono"
-						value={values.columns}
-						placeholder="doing | Doing | doing | open"
-						onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("columns", event.target.value)}
-					/>
-					<span className="pi-kanban-muted">
-						{PROJECTS_COLUMNS_HINT}; an empty list keeps the five defaults.
-					</span>
-				</label>
-				{error !== null && <div className="pi-kanban-hint">{error}</div>}
-				{confirm !== null && (
-					<div className="pi-kanban-notice" role="alert">
-						<span className="pi-kanban-notice-icon">
-							<TriangleAlert size={12} />
-						</span>
-						<span className="pi-kanban-grow">{confirm.message}</span>
-						<button
-							type="button"
-							className="pi-kanban-btn danger"
-							disabled={deleting}
-							onClick={() => void removeAnyway()}
-						>
-							Delete project ({confirm.items} item{confirm.items === 1 ? "" : "s"})
-						</button>
-						<button type="button" className="pi-kanban-btn" onClick={() => setConfirm(null)}>
-							Cancel
-						</button>
-					</div>
-				)}
-				<div className="pi-kanban-row">
-					<button
-						type="button"
-						className="pi-kanban-btn primary"
-						disabled={busy}
-						onClick={save}
-					>
-						{busy ? "Saving…" : mode === "new" ? "Create project" : "Save changes"}
-					</button>
+		<AppDialog
+			open
+			busy={busy}
+			onOpenChange={(next) => {
+				if (next) return;
+				if (dirty) return;
+				onClose();
+			}}
+			title={mode === "new" ? "New project" : `Project ${project?.id ?? ""}`}
+			titleId="pi-kanban-project-title"
+			closeLabel="Cancel"
+			className="pi-kanban-dialog pi-kanban-dialog-project max-h-[calc(100dvh-2rem)] w-full max-w-[min(560px,calc(100%-2rem))] overflow-y-auto sm:max-w-[560px]"
+			bodyClassName="flex min-w-0 flex-col gap-3"
+			footer={
+				<>
 					{mode === "edit" && onDelete !== undefined && (
-						<button
-							type="button"
-							className="pi-kanban-btn danger"
+						<Btn
+							variant="destructive"
+							className="mr-auto"
 							disabled={deleting || busy}
 							onClick={() => void remove()}
 						>
 							Delete project
-						</button>
+						</Btn>
 					)}
-					{projectFormDirty(base, values) && mode === "edit" && (
-						<span className="pi-kanban-muted">unsaved changes</span>
+					{dirty && mode === "edit" && (
+						<span className="mr-auto text-[10.5px] text-faint">unsaved changes</span>
 					)}
+					<Btn variant="outline" onClick={onClose}>
+						Cancel
+					</Btn>
+					<Btn variant="default" disabled={busy} onClick={save}>
+						{busy ? "Saving…" : mode === "new" ? "Create project" : "Save changes"}
+					</Btn>
+				</>
+			}
+		>
+			<Field label="Name" htmlFor="pi-kanban-project-name">
+				<Input
+					id="pi-kanban-project-name"
+					className={DIALOG_INPUT}
+					value={values.name}
+					autoFocus
+					placeholder="e.g. yvault"
+					onChange={(event: ChangeEvent<HTMLInputElement>) => set("name", event.target.value)}
+				/>
+			</Field>
+			{mode === "new" && (
+				<Field
+					label="Id"
+					htmlFor="pi-kanban-project-id"
+					hint={
+						projectIdPreview(values.id) === "" ? undefined : projectIdPreview(values.id) === values.id.trim() ? (
+							`saved as ${projectIdPreview(values.id)}`
+						) : (
+							`will be saved as ${projectIdPreview(values.id)} (ids are lowercase slugs)`
+						)
+					}
+				>
+					<Input
+						id="pi-kanban-project-id"
+						className={DIALOG_INPUT}
+						value={values.id}
+						placeholder="optional slug (default: from the name)"
+						onChange={(event: ChangeEvent<HTMLInputElement>) => set("id", event.target.value)}
+					/>
+				</Field>
+			)}
+			<Field label="Description" htmlFor="pi-kanban-project-description">
+				<Textarea
+					id="pi-kanban-project-description"
+					className="min-h-16 resize-y text-xs max-[820px]:text-base"
+					value={values.description}
+					placeholder="Optional — what this project is about"
+					onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("description", event.target.value)}
+				/>
+			</Field>
+			<Field
+				label={`Repositories (${PROJECTS_TEXT_HINT})`}
+				htmlFor="pi-kanban-project-repos"
+				hint="Informational only — shown here and handed to agents as context; it never decides which project an item belongs to."
+			>
+				<Textarea
+					id="pi-kanban-project-repos"
+					className="min-h-[92px] resize-y font-mono text-[11.5px]"
+					value={values.repos}
+					placeholder={"git@github.com:org/repo.git\n/home/me/src/repo"}
+					onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("repos", event.target.value)}
+				/>
+			</Field>
+			<Field
+				label={`Local paths (${PROJECTS_TEXT_HINT})`}
+				htmlFor="pi-kanban-project-paths"
+			>
+				<Textarea
+					id="pi-kanban-project-paths"
+					className="min-h-[92px] resize-y font-mono text-[11.5px]"
+					value={values.paths}
+					placeholder="/home/me/src/repo"
+					onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("paths", event.target.value)}
+				/>
+			</Field>
+			<Field
+				label="Columns"
+				htmlFor="pi-kanban-project-columns"
+				hint={`${PROJECTS_COLUMNS_HINT}; an empty list keeps the five defaults.`}
+			>
+				<Textarea
+					id="pi-kanban-project-columns"
+					className="min-h-[92px] resize-y font-mono text-[11.5px]"
+					value={values.columns}
+					placeholder="doing | Doing | doing | open"
+					onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("columns", event.target.value)}
+				/>
+			</Field>
+			{error !== null && <div className="text-[11px] text-warning">{error}</div>}
+			{confirm !== null && (
+				<div
+					className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-sm border border-warning-border bg-warning-soft px-[9px] py-[7px] text-[11.5px] text-foreground"
+					role="alert"
+				>
+					<span className="inline-flex flex-none text-warning">
+						<TriangleAlert size={12} />
+					</span>
+					<span className="min-w-0 flex-[1_1_auto]">{confirm.message}</span>
+					<Btn variant="destructive" disabled={deleting} onClick={() => void removeAnyway()}>
+						Delete project ({confirm.items} item{confirm.items === 1 ? "" : "s"})
+					</Btn>
+					<Btn variant="outline" onClick={() => setConfirm(null)}>
+						Cancel
+					</Btn>
 				</div>
-			</div>
-		</div>
+			)}
+		</AppDialog>
 	);
 }
 
@@ -2765,51 +1233,69 @@ function ConfirmDialog({
 		};
 	}, []);
 	return (
-		<>
-			<div className="pi-kanban-modal-scrim" aria-hidden="true" onClick={onCancel} />
-			<div
-				className="pi-kanban-modal"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby={CONFIRM_TITLE_ID}
-				aria-describedby={CONFIRM_TEXT_ID}
-				tabIndex={-1}
-			>
-				<h3 className="pi-kanban-modal-title" id={CONFIRM_TITLE_ID}>
-					{title}
-				</h3>
-				<p className="pi-kanban-modal-text" id={CONFIRM_TEXT_ID}>
-					{text}
-				</p>
-				{warning !== null && warning !== undefined && (
-					<div className="pi-kanban-modal-warn" role="alert">
-						<span className="pi-kanban-notice-icon">
-							<TriangleAlert size={12} />
-						</span>
-						<span className="pi-kanban-grow">{warning}</span>
-					</div>
-				)}
-				{error !== null && error !== undefined && (
-					<div className="pi-kanban-hint" role="alert">
-						{error}
-					</div>
-				)}
-				<div className="pi-kanban-row end">
-					<button type="button" className="pi-kanban-btn" ref={cancelRef} onClick={onCancel}>
+		<AppDialog
+			open
+			busy={busy}
+			onOpenChange={(next) => {
+				if (!next) onCancel();
+			}}
+			title={title}
+			description={text}
+			titleId={CONFIRM_TITLE_ID}
+			descriptionId={CONFIRM_TEXT_ID}
+			closeLabel="Cancel"
+			className="pi-kanban-dialog pi-kanban-dialog-confirm max-h-[calc(100dvh-2rem)] w-full max-w-[min(420px,calc(100%-2rem))] overflow-y-auto sm:max-w-[420px]"
+			bodyClassName="flex min-w-0 flex-col gap-2.5"
+			footer={
+				<>
+					<Btn variant="outline" autoFocus ref={cancelRef} onClick={onCancel}>
 						Cancel
-					</button>
-					<button type="button" className="pi-kanban-btn danger" disabled={busy} onClick={onConfirm}>
+					</Btn>
+					<Btn variant="destructive" disabled={busy} onClick={onConfirm}>
 						{busy ? "Deleting…" : confirmLabel}
-					</button>
+					</Btn>
+				</>
+			}
+		>
+			{warning !== null && warning !== undefined && (
+				<div
+					className="flex min-w-0 items-start gap-1.5 rounded-sm border border-warning-border bg-warning-soft px-[9px] py-[7px] text-[11.5px] text-foreground [overflow-wrap:anywhere]"
+					role="alert"
+				>
+					<span className="inline-flex flex-none text-warning">
+						<TriangleAlert size={12} />
+					</span>
+					<span className="min-w-0 flex-[1_1_auto]">{warning}</span>
 				</div>
-			</div>
-		</>
+			)}
+			{error !== null && error !== undefined && (
+				<div className="text-[11px] text-warning" role="alert">
+					{error}
+				</div>
+			)}
+		</AppDialog>
 	);
 }
 
 // ---------------------------------------------------------------------------
 // Markdown (the small GFM subset parsed by ui.ts, rendered as React elements)
 // ---------------------------------------------------------------------------
+
+/**
+ * The rendered-markdown typography. The container carries `pi-kanban-md` as a
+ * marker only: the host `web/src/styles.css` styles `.markdown *` from an
+ * *unlayered* rule, which would outrank every Tailwind utility inside it, so the
+ * plugin's markdown drops the host class and brings its own utilities.
+ */
+const MD_PARA = "text-[13.5px] leading-[1.6] text-foreground max-[820px]:text-[15.5px] max-[820px]:leading-[1.65]";
+const MD_HEADING_SIZE: Record<number, string> = {
+	1: "text-[17px]",
+	2: "text-[15.5px]",
+	3: "text-[14.5px]",
+	4: "text-[13.5px]",
+	5: "text-[13.5px]",
+	6: "text-[13.5px]",
+};
 
 function renderInline(spans: readonly MdInline[]): ReactNode[] {
 	return spans.map((span, index) => {
@@ -2820,7 +1306,10 @@ function renderInline(spans: readonly MdInline[]): ReactNode[] {
 				return <br key={index} />;
 			case "code":
 				return (
-					<code className="pi-kanban-md-inline-code" key={index}>
+					<code
+						className="pi-kanban-md-inline-code rounded-xs bg-secondary px-1 py-px font-mono text-[0.92em] text-foreground"
+						key={index}
+					>
 						{span.text}
 					</code>
 				);
@@ -2835,7 +1324,13 @@ function renderInline(spans: readonly MdInline[]): ReactNode[] {
 				const href = safeUrl(span.href);
 				if (href === null) return span.text;
 				return (
-					<a className="pi-kanban-md-link" href={href} target="_blank" rel="noopener noreferrer" key={index}>
+					<a
+						className="pi-kanban-md-link text-[var(--blue)] underline underline-offset-2 hover:text-foreground"
+						href={href}
+						target="_blank"
+						rel="noopener noreferrer"
+						key={index}
+					>
 						{span.text}
 					</a>
 				);
@@ -2850,11 +1345,15 @@ function MdImage({ alt, src }: { alt: string; src: string }) {
 	const [failed, setFailed] = useState(false);
 	const url = safeUrl(src);
 	if (url === null || failed) {
-		return <span className="pi-kanban-md-brokenimg">⚠ {alt || src}</span>;
+		return (
+			<span className="pi-kanban-md-brokenimg flex items-center gap-1.5 rounded-sm border border-dashed border-border px-2.5 py-2 text-xs text-faint">
+				⚠ {alt || src}
+			</span>
+		);
 	}
 	return (
 		<img
-			className="pi-kanban-md-img"
+			className="pi-kanban-md-img block h-auto max-w-full rounded-sm border border-border"
 			src={url}
 			alt={alt}
 			loading="lazy"
@@ -2868,7 +1367,7 @@ function renderMdBlock(block: MdBlock, index: number): ReactNode {
 	switch (block.kind) {
 		case "p":
 			return (
-				<p className="pi-kanban-md-p" key={index}>
+				<p className={`pi-kanban-md-p m-0 ${MD_PARA}`} key={index}>
 					{renderInline(block.spans)}
 				</p>
 			);
@@ -2880,46 +1379,62 @@ function renderMdBlock(block: MdBlock, index: number): ReactNode {
 				children?: ReactNode;
 			}>;
 			return (
-				<Tag className="pi-kanban-md-h" data-level={level} key={index}>
+				<Tag
+					className={`pi-kanban-md-h m-0 font-semibold leading-[1.3] text-foreground ${MD_HEADING_SIZE[level]}`}
+					data-level={level}
+					key={index}
+				>
 					{renderInline(block.spans)}
 				</Tag>
 			);
 		}
 		case "code":
 			return (
-				<pre className="pi-kanban-md-code" title={block.lang.length > 0 ? block.lang : undefined} key={index}>
+				<pre
+					className="pi-kanban-md-code m-0 overflow-x-auto rounded-sm border border-border bg-background px-[11px] py-[9px] font-mono text-xs leading-[1.5] whitespace-pre text-foreground [tab-size:2] max-[820px]:text-[13px] max-[820px]:leading-[1.55]"
+					title={block.lang.length > 0 ? block.lang : undefined}
+					key={index}
+				>
 					<code>{block.text}</code>
 				</pre>
 			);
 		case "list": {
 			const items = block.items.map((entry, itemIndex) => (
-				<li className="pi-kanban-md-li" data-depth={entry.depth} key={itemIndex}>
+				<li
+					className={`pi-kanban-md-li ${MD_PARA}`}
+					data-depth={entry.depth}
+					key={itemIndex}
+				>
 					{entry.task !== null && (
-						<span className="pi-kanban-md-task" aria-hidden="true">
+						<span className="inline-block w-[13px] text-faint" aria-hidden="true">
 							{entry.task ? "☑" : "☐"}
 						</span>
 					)}
 					{renderInline(entry.spans)}
 				</li>
 			));
+			const listClass = `flex flex-col gap-1 pl-5 ${block.ordered ? "list-decimal" : "list-disc"}`;
 			return block.ordered ? (
-				<ol className="pi-kanban-md-ol" start={block.start} key={index}>
+				<ol className={`pi-kanban-md-ol ml-0 ${listClass}`} start={block.start} key={index}>
 					{items}
 				</ol>
 			) : (
-				<ul className="pi-kanban-md-ul" key={index}>
+				<ul className={`pi-kanban-md-ul ml-0 ${listClass}`} key={index}>
 					{items}
 				</ul>
 			);
 		}
 		case "quote":
 			return (
-				<blockquote className="pi-kanban-md-quote" key={index}>
+				<blockquote
+					className={`pi-kanban-md-quote m-0 border-l-2 border-input py-0.5 pl-[11px] text-muted-foreground ${MD_PARA}`}
+					key={index}
+				>
 					{renderInline(block.spans)}
 				</blockquote>
 			);
 		case "hr":
-			return <hr className="pi-kanban-md-hr" key={index} />;
+			return <hr className="pi-kanban-md-hr my-1 border-0 border-t border-border" key={index} />;
 		case "image":
 			return <MdImage alt={block.alt} src={block.src} key={index} />;
 		default:
@@ -2930,7 +1445,11 @@ function renderMdBlock(block: MdBlock, index: number): ReactNode {
 /** Renders markdown as React elements: text is escaped by React, never innerHTML. */
 function Markdown({ text }: { text: string }) {
 	const blocks = useMemo(() => parseMarkdown(text), [text]);
-	return <div className="markdown pi-kanban-md">{blocks.map(renderMdBlock)}</div>;
+	return (
+		<div className="pi-kanban-md flex min-w-0 flex-col gap-2.5 [overflow-wrap:anywhere]">
+			{blocks.map(renderMdBlock)}
+		</div>
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -3116,14 +1635,13 @@ function ItemDrawer({
 	const progressPct = progress.total === 0 ? 0 : Math.round((progress.done / progress.total) * 100);
 	const showRailBody = wide || railOpen;
 	const dueKind = dueState(item.dueDate, now);
+	// the due-date tone of the rail row (the same colours the card's meta row uses)
 	const dueClass =
 		dueKind === "overdue"
-			? " due-overdue"
-			: dueKind === "today"
-				? " due-today"
-				: dueKind === "soon"
-					? " due-soon"
-					: "";
+			? " font-semibold text-destructive-foreground"
+			: dueKind === "today" || dueKind === "soon"
+				? " text-warning"
+				: "";
 	const railSummary = [
 		state.length > 0 ? stateTitle(state) : "",
 		item.assignees.length > 0 ? shortActor(item.assignees[0]) : "",
@@ -3290,7 +1808,7 @@ function ItemDrawer({
 		const popDirty = !sameMembers(popSel, current);
 		return (
 			<div
-				className="pi-kanban-pop"
+				className="pi-kanban-pop absolute top-[calc(100%+6px)] right-0 z-30 flex max-h-[300px] w-[260px] max-w-[min(300px,82vw)] flex-col gap-1 overflow-y-auto rounded-sm border border-input bg-popover p-1.5 shadow-[var(--shadow-pop)]"
 				id={`pi-kanban-pop-${field}`}
 				role="dialog"
 				aria-label={`Edit ${field}`}
@@ -3303,7 +1821,7 @@ function ItemDrawer({
 				}}
 			>
 				<input
-					className="pi-kanban-pop-filter"
+					className="pi-kanban-pop-filter h-7 w-full rounded-sm border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary-border max-[820px]:h-10 max-[820px]:text-base"
 					autoFocus
 					placeholder="Filter or add…"
 					aria-label={`Filter ${field}`}
@@ -3321,20 +1839,25 @@ function ItemDrawer({
 					<button
 						key={option}
 						type="button"
-						className="pi-kanban-pop-opt"
-						data-tone={field === "labels" ? labelTone(option) : undefined}
+						className="pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm border-0 bg-transparent px-[7px] py-[5px] text-left text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-pressed:text-foreground"
 						aria-pressed={popSel.includes(option)}
 						onClick={() => setPopSel(toggle(popSel, option))}
 					>
-						<span className="pi-kanban-pop-check" aria-hidden="true">
+						<span className="w-3 flex-none text-[10px] text-primary" aria-hidden="true">
 							{popSel.includes(option) ? "✓" : ""}
 						</span>
 						{field === "assignees" ? (
-							<i className="pi-kanban-avatar" aria-hidden="true">
+							<i
+								className="inline-flex size-3.5 flex-none items-center justify-center rounded-full bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground not-italic"
+								aria-hidden="true"
+							>
 								{avatarInitial(option)}
 							</i>
 						) : (
-							<i className="dot" data-tone={labelTone(option)} aria-hidden="true" />
+							<i
+								className={`size-1.5 flex-none rounded-full ${TONE_DOT[labelTone(option)] ?? TONE_DOT.dim}`}
+								aria-hidden="true"
+							/>
 						)}
 						{field === "assignees" ? shortActor(option) : option}
 					</button>
@@ -3342,23 +1865,23 @@ function ItemDrawer({
 				{canAdd && (
 					<button
 						type="button"
-						className="pi-kanban-pop-opt"
+						className="pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm border-0 bg-transparent px-[7px] py-[5px] text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-pressed:text-foreground"
 						aria-pressed={popSel.includes(query)}
 						onClick={() => setPopSel(toggle(popSel, query))}
 					>
-						<span className="pi-kanban-pop-check" aria-hidden="true">
+						<span className="w-3 flex-none text-[10px] text-primary" aria-hidden="true">
 							＋
 						</span>
 						Add “{query}”
 					</button>
 				)}
-				<div className="pi-kanban-pop-foot">
-					<button type="button" className="pi-kanban-btn primary" disabled={busy || !popDirty} onClick={applyPop}>
+				<div className="pi-kanban-pop-foot sticky bottom-0 flex items-center gap-1 border-t border-border bg-popover pt-1">
+					<Btn variant="default" size="sm" className="h-[26px]" disabled={busy || !popDirty} onClick={applyPop}>
 						Apply
-					</button>
-					<button type="button" className="pi-kanban-btn" onClick={closePop}>
+					</Btn>
+					<Btn variant="outline" size="sm" className="h-[26px]" onClick={closePop}>
 						Cancel
-					</button>
+					</Btn>
 				</div>
 				{field === "labels" && (
 					<datalist id="pi-kanban-label-pool">
@@ -3383,14 +1906,22 @@ function ItemDrawer({
 		) : (
 			<button
 				type="button"
-				className={`pi-kanban-editable${extra.className ?? ""}`}
+				className={`group/editable ${EDITABLE}${extra.className ?? ""}`}
 				data-kb-field={field}
 				title={extra.title ?? `Edit ${label}`}
 				aria-label={label}
 				onClick={() => beginEdit(field, value)}
 			>
-				<span>{text}</span>
-				<i className="pi-kanban-editable-hint" aria-hidden="true">
+				<span
+					className={
+						extra.className?.includes("empty") === true
+							? "truncate border-b border-dashed border-input text-faint"
+							: "truncate"
+					}
+				>
+					{text}
+				</span>
+				<i className={EDITABLE_HINT} aria-hidden="true">
 					<Pencil size={10} />
 				</i>
 			</button>
@@ -3399,44 +1930,32 @@ function ItemDrawer({
 	return (
 		<div
 			ref={rootRef}
-			className="pi-kanban-drawer"
+			className="pi-kanban-drawer absolute top-0 right-0 bottom-0 z-20 flex w-[min(var(--kb-drawer-w),100%)] flex-col border-l border-border bg-card shadow-[var(--shadow-sheet)] [--kb-drawer-w:880px] max-[820px]:fixed max-[820px]:inset-0 max-[820px]:h-[100dvh] max-[820px]:w-full max-[820px]:border-l-0 max-[820px]:pt-[env(safe-area-inset-top,0px)]"
 			data-kanban-detail={item.id}
 			role="dialog"
 			aria-modal="true"
 			tabIndex={-1}
 		>
-			<div className="pi-kanban-drawer-head">
-				<div className="pi-kanban-drawer-crumb">
-					<span className="pi-kanban-num">#{item.number}</span>
-					<span className="pi-kanban-drawer-project">{item.project}</span>
+			<div className="flex min-h-11 min-w-0 flex-none items-center gap-2 border-b border-border px-3 py-2.5">
+				<div className="flex min-w-0 flex-[1_1_auto] items-baseline gap-1.5 overflow-hidden text-xs whitespace-nowrap text-ellipsis text-muted-foreground">
+					<span className="flex-none font-mono text-[10.5px] text-muted-foreground">#{item.number}</span>
+					<span className="truncate">{item.project}</span>
 				</div>
-				<button
-					type="button"
-					className="pi-kanban-btn icon"
-					title="Reload from disk"
-					aria-label="Reload from disk"
+				<IconButton
+					label="Reload from disk"
+					icon={<RefreshCw />}
 					disabled={busy}
 					onClick={() => actions.reload()}
-				>
-					<RefreshCw size={11} />
-				</button>
-				<button
-					type="button"
-					className="pi-kanban-btn icon"
-					title="Close (Esc)"
-					aria-label="Close"
-					onClick={() => actions.close()}
-				>
-					<X size={13} />
-				</button>
+				/>
+				<IconButton label="Close" tooltip="Close (Esc)" icon={<X />} onClick={() => actions.close()} />
 			</div>
 
-			<div className="pi-kanban-drawer-body pi-kanban-detail-body">
-				<div className="pi-kanban-article">
-					<h2 className="pi-kanban-detail-h">
+			<div className="pi-kanban-drawer-body pi-kanban-detail-body grid grid-cols-[minmax(0,1fr)_232px] items-start gap-0 overflow-y-auto bg-[linear-gradient(to_left,var(--bg)_232px,var(--border)_232px,var(--border)_233px,transparent_233px)] p-0 max-[820px]:grid-cols-1 max-[820px]:bg-none max-[820px]:pb-[calc(96px+env(safe-area-inset-bottom,0px))]">
+				<div className="pi-kanban-article flex min-w-0 flex-col gap-[18px] px-7 pt-[22px] pb-8 text-[13px] leading-[1.55] max-[820px]:gap-4 max-[820px]:p-[16px_16px_24px] max-[640px]:p-[14px_12px_20px]">
+					<h2 className="m-0 max-w-[560px] min-w-0">
 						{edit === "title" ? (
 							<input
-								className="pi-kanban-title-input"
+								className="pi-kanban-title-input -m-0.5 w-full max-w-[560px] rounded-sm border border-primary-border bg-secondary px-1.5 py-0.5 text-xl leading-[1.25] font-semibold text-foreground outline-none placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:h-10 max-[820px]:text-[18px]"
 								autoFocus
 								aria-label="Title"
 								value={editDraft}
@@ -3456,7 +1975,9 @@ function ItemDrawer({
 						) : (
 							<button
 								type="button"
-								className={`pi-kanban-detail-title${item.title.length === 0 ? " empty" : ""}`}
+								className={`pi-kanban-detail-title block w-full -m-0.5 cursor-text rounded-sm border-0 bg-transparent p-0.5 text-left text-xl leading-[1.25] font-semibold tracking-[-0.01em] [overflow-wrap:anywhere] transition-colors duration-100 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:text-[18px] ${
+									item.title.length === 0 ? "font-medium text-faint" : "text-foreground"
+								}`}
 								data-kb-field="title"
 								title="Edit title"
 								onClick={() => beginEdit("title", item.title)}
@@ -3464,40 +1985,43 @@ function ItemDrawer({
 								{item.title || "(untitled)"}
 							</button>
 						)}
-						{formError !== null && edit === "title" && <span className="pi-kanban-hint">{formError}</span>}
+						{formError !== null && edit === "title" && <span className="text-[11px] text-warning">{formError}</span>}
 					</h2>
 
-					<div className="pi-kanban-detail-meta">
+					<div className="pi-kanban-detail-meta -mt-2 flex flex-wrap items-center gap-1.5 max-[820px]:fixed max-[820px]:inset-x-0 max-[820px]:bottom-0 max-[820px]:z-40 max-[820px]:m-0 max-[820px]:flex-nowrap max-[820px]:border-t max-[820px]:border-border max-[820px]:bg-card max-[820px]:px-2.5 max-[820px]:py-2 max-[820px]:pb-[calc(8px+env(safe-area-inset-bottom,0px))] max-[640px]:px-2">
 						{/* the state picker lives in the rail as State chips; this row keeps
 						    claim / close / delete (the mobile bottom action bar) */}
 						{mine ? (
-							<button
-								type="button"
-								className="pi-kanban-btn ghost"
+							<Btn
+								variant="ghost"
+								className="max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3"
 								disabled={busy}
 								onClick={() => actions.release()}
 							>
 								Release
-							</button>
+							</Btn>
 						) : (
-							<button
-								type="button"
-								className="pi-kanban-btn ghost"
+							<Btn
+								variant="ghost"
+								className="max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3"
 								disabled={busy}
 								onClick={() => actions.claim()}
 							>
 								Claim
-							</button>
+							</Btn>
 						)}
-						<span className="pi-kanban-grow" />
+						<span className="min-w-0 flex-[1_1_auto]" />
 						{item.archived === true && (
-							<span className="pi-kanban-archived" title="closed (archived)">
+							<span
+								className="inline-flex h-[22px] items-center rounded-full bg-[var(--bg-active)] px-[7px] text-[10.5px] font-semibold text-muted-foreground"
+								title="closed (archived)"
+							>
 								closed
 							</span>
 						)}
-						<button
-							type="button"
-							className="pi-kanban-btn ghost"
+						<Btn
+							variant="ghost"
+							className="max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3"
 							disabled={busy}
 							title={
 								item.archived === true
@@ -3507,61 +2031,51 @@ function ItemDrawer({
 							onClick={() => actions.setArchived(item.archived !== true)}
 						>
 							{item.archived === true ? "Reopen" : "Close"}
-						</button>
-						<button
-							type="button"
-							className="pi-kanban-btn ghost danger"
+						</Btn>
+						<Btn
+							variant="ghost"
+							className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3"
 							ref={deleteTriggerRef}
 							disabled={busy || deleting}
 							title="Delete this item for good…"
 							onClick={openDeleteConfirm}
 						>
 							Delete…
-						</button>
+						</Btn>
 					</div>
 
 					{confirmDelete && (
-						<div className="pi-kanban-confirm" role="alert">
-							<span className="pi-kanban-confirm-title">
+						<div
+							className="pi-kanban-confirm flex max-w-[560px] min-w-0 flex-col gap-2 rounded-sm border border-destructive-border bg-destructive-soft px-3 py-2.5"
+							role="alert"
+						>
+							<span className="text-[12.5px] font-bold text-foreground [overflow-wrap:anywhere]">
 								Delete #{item.number} “{item.title}” for good?
 							</span>
-							<p className="pi-kanban-confirm-text">
+							<p className="m-0 text-xs leading-[1.55] text-muted-foreground [overflow-wrap:anywhere]">
 								The item and its comments are deleted, and every child, link and reference to it
 								is cleaned up. This can not be undone.
 							</p>
 							{item.archived !== true && (
-								<p className="pi-kanban-hint">
-									Not closed yet — deleting it anyway sends force.
-								</p>
+								<p className="text-[11px] text-warning">Not closed yet — deleting it anyway sends force.</p>
 							)}
-							{deleteError !== null && <p className="pi-kanban-hint">{deleteError}</p>}
-							<div className="pi-kanban-row end">
-								<button
-									type="button"
-									className="pi-kanban-btn"
-									autoFocus
-									ref={cancelDeleteRef}
-									onClick={cancelDeleteConfirm}
-								>
+							{deleteError !== null && <p className="text-[11px] text-warning">{deleteError}</p>}
+							<div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+								<Btn variant="outline" autoFocus ref={cancelDeleteRef} onClick={cancelDeleteConfirm}>
 									Cancel
-								</button>
-								<button
-									type="button"
-									className="pi-kanban-btn danger"
-									disabled={busy || deleting}
-									onClick={() => void deleteNow()}
-								>
+								</Btn>
+								<Btn variant="destructive" disabled={busy || deleting} onClick={() => void deleteNow()}>
 									{deleting ? "Deleting…" : item.archived === true ? "Delete item" : "Delete anyway"}
-								</button>
+								</Btn>
 							</div>
 						</div>
 					)}
 
-					<div className="pi-kanban-desc">
+					<div className="pi-kanban-desc group/desc relative max-w-[560px] min-w-0">
 						{edit === "description" ? (
 							<>
 								<textarea
-									className="pi-kanban-desc-textarea"
+									className="pi-kanban-desc-textarea min-h-40 w-full resize-y rounded-sm border border-primary-border bg-secondary px-3 py-2.5 text-[13px] leading-[1.6] text-foreground outline-none placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:text-base"
 									autoFocus
 									aria-label="Description"
 									value={editDraft}
@@ -3577,34 +2091,36 @@ function ItemDrawer({
 										}
 									}}
 								/>
-								<div className="pi-kanban-desc-editrow">
-									<button type="button" className="pi-kanban-btn primary" disabled={busy} onClick={commitEdit}>
+								<div className="mt-2 flex min-w-0 items-center gap-1.5">
+									<Btn variant="default" disabled={busy} onClick={commitEdit}>
 										Save
-									</button>
-									<button type="button" className="pi-kanban-btn" disabled={busy} onClick={cancelEdit}>
+									</Btn>
+									<Btn variant="outline" disabled={busy} onClick={cancelEdit}>
 										Cancel
-									</button>
-									<span className="pi-kanban-muted">Ctrl+Enter saves · Esc cancels</span>
+									</Btn>
+									<span className="text-[10.5px] text-faint">Ctrl+Enter saves · Esc cancels</span>
 								</div>
 							</>
 						) : (
 							<>
-								<div className="pi-kanban-desc-actions">
-									<button
+								<div className="pi-kanban-desc-actions absolute -top-1 right-0 flex gap-1 opacity-0 transition-opacity duration-100 group-focus-within/desc:opacity-100 group-hover/desc:opacity-100 max-[820px]:opacity-100 [@media(hover:none)]:opacity-100">
+									<Button
 										type="button"
-										className="pi-kanban-pencil"
+										variant="ghost"
+										size="icon-xs"
+										className="size-6 rounded-sm border border-border bg-card text-faint hover:border-input hover:bg-accent hover:text-foreground"
 										data-kb-field="description"
 										title="Edit description"
 										aria-label="Edit description"
 										onClick={() => beginEdit("description", item.description ?? "")}
 									>
 										<Pencil size={11} />
-									</button>
+									</Button>
 								</div>
 								{item.description.trim().length === 0 ? (
 									<button
 										type="button"
-										className="pi-kanban-desc-empty"
+										className="pi-kanban-desc-empty flex w-full cursor-pointer items-center gap-[7px] rounded-sm border border-dashed border-border bg-transparent p-3 text-left text-[13px] text-faint hover:border-input hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:text-base"
 										onClick={() => beginEdit("description", "")}
 									>
 										<Pencil size={11} />
@@ -3617,55 +2133,56 @@ function ItemDrawer({
 						)}
 					</div>
 
-					<div className="pi-kanban-dc-section">
-						<span className="pi-kanban-section-title">
+					<div className="pi-kanban-dc-section flex max-w-[560px] min-w-0 flex-col gap-2">
+						<span className={SECTION_TITLE}>
 							Children
 							{progress.total > 0 && (
 								<>
-									<span className="pi-kanban-progress" title={`${progress.done}/${progress.total} done`}>
-										<i style={{ width: `${progressPct}%` }} />
+									<span className={PROGRESS} title={`${progress.done}/${progress.total} done`}>
+										<i className="block h-full bg-primary" style={{ width: `${progressPct}%` }} />
 									</span>
-									<span className="pi-kanban-muted">
+									<span className="text-[10.5px] text-faint">
 										{progress.done}/{progress.total}
 									</span>
 								</>
 							)}
 						</span>
 						{data.childItems.length === 0 ? (
-							<span className="pi-kanban-muted">No child items.</span>
+							<span className="text-[10.5px] text-faint">No child items.</span>
 						) : (
-							<div className="pi-kanban-list">
+							<div className="flex min-w-0 flex-col gap-1">
 								{data.childItems.map((child) => (
-									<div className="pi-kanban-list-row" key={child.number}>
-										<button
-											type="button"
-											className="pi-kanban-btn"
+									<div className={LIST_ROW} key={child.number}>
+										<Btn
+											variant="outline"
+											size="sm"
+											className="h-6 px-1.5 text-[11px]"
 											title="Open this item"
 											onClick={() => actions.openItem(item.project, child.number)}
 										>
 											#{child.number}
-										</button>
-										<span className="pi-kanban-grow" title={child.title}>
+										</Btn>
+										<span className="min-w-0 flex-[1_1_auto]" title={child.title}>
 											{child.title || "(untitled)"}
 										</span>
-										<span className="pi-kanban-muted">{child.status}</span>
-										<button
-											type="button"
-											className="pi-kanban-btn ghost danger"
-											title="Remove the parent link"
+										<span className="text-[10.5px] text-faint">{child.status}</span>
+										<IconButton
+											label={`Remove #${child.number} as a child`}
+											tooltip="Remove the parent link"
+											icon={<X size={12} />}
+											size="icon-sm"
+											className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground"
 											disabled={busy}
 											onClick={() => actions.removeChild(child.number)}
-										>
-											✕
-										</button>
+										/>
 									</div>
 								))}
 							</div>
 						)}
 						{adding === "child" ? (
-							<div className="pi-kanban-composer-row">
-								<input
-									className="pi-kanban-input"
+							<div className={`pi-kanban-composer-row ${ROW}`}>
+								<Input
+									className={DRAWER_INPUT}
 									autoFocus
 									value={childDraft}
 									placeholder="item # to adopt"
@@ -3684,83 +2201,81 @@ function ItemDrawer({
 										}
 									}}
 								/>
-								<button type="button" className="pi-kanban-btn" disabled={busy} onClick={addChild}>
+								<Btn variant="outline" disabled={busy} onClick={addChild}>
 									Add child
-								</button>
-								<button
-									type="button"
-									className="pi-kanban-btn ghost"
+								</Btn>
+								<Btn
+									variant="ghost"
 									onClick={() => {
 										setFormError(null);
 										setAdding(null);
 									}}
 								>
 									Cancel
-								</button>
-								{formError !== null && <span className="pi-kanban-hint">{formError}</span>}
+								</Btn>
+								{formError !== null && <span className="text-[11px] text-warning">{formError}</span>}
 							</div>
 						) : (
-							<button
-								type="button"
-								className="pi-kanban-btn ghost"
+							<Btn
+								variant="ghost"
+								className="self-start"
 								onClick={() => {
 									setFormError(null);
 									setAdding("child");
 								}}
 							>
 								+ Add child
-							</button>
+							</Btn>
 						)}
 					</div>
 
-					<div className="pi-kanban-dc-section">
-						<span className="pi-kanban-section-title">Links</span>
+					<div className="pi-kanban-dc-section flex max-w-[560px] min-w-0 flex-col gap-2">
+						<span className={SECTION_TITLE}>Links</span>
 						{item.links.length === 0 ? (
-							<span className="pi-kanban-muted">No linked items.</span>
+							<span className="text-[10.5px] text-faint">No linked items.</span>
 						) : (
-							<div className="pi-kanban-list">
+							<div className="flex min-w-0 flex-col gap-1">
 								{item.links.map((link) => (
-									<div className="pi-kanban-list-row" key={`${link.type}:${link.item}`}>
-										<span className="pi-kanban-label plain" data-tone="dim">
-											{link.type}
-										</span>
-										<button
-											type="button"
-											className="pi-kanban-btn"
+									<div className={LIST_ROW} key={`${link.type}:${link.item}`}>
+										<span className={LABEL_CHIP_PLAIN}>{link.type}</span>
+										<Btn
+											variant="outline"
+											size="sm"
+											className="h-6 px-1.5 text-[11px]"
 											title="Open the linked item"
 											onClick={() => actions.openItem(item.project, link.item)}
 										>
 											#{link.item}
-										</button>
-										<span className="pi-kanban-grow" title={link.title ?? ""}>
+										</Btn>
+										<span className="min-w-0 flex-[1_1_auto]" title={link.title ?? ""}>
 											{link.title ?? "(missing item)"}
 										</span>
-										{link.status !== undefined && <span className="pi-kanban-muted">{link.status}</span>}
-										<button
-											type="button"
-											className="pi-kanban-btn ghost danger"
-											title="Remove this link"
+										{link.status !== undefined && <span className="text-[10.5px] text-faint">{link.status}</span>}
+										<IconButton
+											label={`Remove the ${link.type} link to #${link.item}`}
+											tooltip="Remove this link"
+											icon={<X size={12} />}
+											size="icon-sm"
+											className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground"
 											disabled={busy}
 											onClick={() => actions.unlink(link.type, link.item)}
-										>
-											✕
-										</button>
+										/>
 									</div>
 								))}
 							</div>
 						)}
 						{adding === "link" ? (
-							<div className="pi-kanban-composer-row">
-								<input
-									className="pi-kanban-input"
+							<div className={`pi-kanban-composer-row ${ROW}`}>
+								<Input
+									className={DRAWER_INPUT}
 									value={linkType}
 									title="Link type (related, blocks, dup…)"
 									aria-label="Link type"
 									size={7}
 									onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkType(event.target.value)}
 								/>
-								<input
-									className="pi-kanban-input"
+								<Input
+									className={DRAWER_INPUT}
 									autoFocus
 									value={linkDraft}
 									placeholder="item #"
@@ -3779,61 +2294,67 @@ function ItemDrawer({
 										}
 									}}
 								/>
-								<button type="button" className="pi-kanban-btn" disabled={busy} onClick={addLink}>
+								<Btn variant="outline" disabled={busy} onClick={addLink}>
 									Link
-								</button>
-								<button
-									type="button"
-									className="pi-kanban-btn ghost"
+								</Btn>
+								<Btn
+									variant="ghost"
 									onClick={() => {
 										setFormError(null);
 										setAdding(null);
 									}}
 								>
 									Cancel
-								</button>
-								{formError !== null && <span className="pi-kanban-hint">{formError}</span>}
+								</Btn>
+								{formError !== null && <span className="text-[11px] text-warning">{formError}</span>}
 							</div>
 						) : (
-							<button
-								type="button"
-								className="pi-kanban-btn ghost"
+							<Btn
+								variant="ghost"
+								className="self-start"
 								onClick={() => {
 									setFormError(null);
 									setAdding("link");
 								}}
 							>
 								+ Link
-							</button>
+							</Btn>
 						)}
 					</div>
 
-					<div className="pi-kanban-dc-section">
-						<span className="pi-kanban-section-title">
+					<div className="pi-kanban-dc-section flex max-w-[560px] min-w-0 flex-col gap-2">
+						<span className={SECTION_TITLE}>
 							Comments
 							<span className="pi-kanban-col-count">{item.comments}</span>
 						</span>
 						{data.view.comments.length === 0 ? (
-							<span className="pi-kanban-comment-empty">No comments yet.</span>
+							<span className="text-xs text-faint">No comments yet.</span>
 						) : (
-							<div className="pi-kanban-list">
+							<div className="flex min-w-0 flex-col gap-1">
 								{data.view.comments.map((comment, index) => (
-									<div className="pi-kanban-comment" key={`${comment.ts}-${index}`}>
+									<div
+										className="pi-kanban-comment flex min-w-0 gap-2.5 border-t border-border pt-3 first:border-t-0"
+										key={`${comment.ts}-${index}`}
+									>
 										<i
-											className={`pi-kanban-avatar lg${comment.actor.id === meId ? " mine" : ""}`}
+											className={`inline-flex size-6 flex-none items-center justify-center rounded-full text-[11px] font-bold not-italic ${
+												comment.actor.id === meId
+													? "bg-primary-soft text-primary"
+													: "bg-[var(--bg-active)] text-muted-foreground"
+											}`}
 											title={comment.actor.id}
 											aria-hidden="true"
 										>
 											{avatarInitial(comment.actor.id)}
 										</i>
-										<div className="pi-kanban-comment-main">
-											<div className="pi-kanban-comment-head">
-												<span className="pi-kanban-comment-actor" title={comment.actor.id}>
+										<div className="flex min-w-0 flex-[1_1_auto] flex-col gap-1">
+											<div className="flex min-w-0 items-baseline gap-1.5 text-[11px] text-faint max-[820px]:text-[11.5px]">
+												<span className="text-[12.5px] font-semibold text-foreground max-[820px]:text-[13px]" title={comment.actor.id}>
 													{comment.actor.name}
 												</span>
 												<span title={isoDateTime(comment.ts)}>{formatAgo(comment.ts, now)}</span>
 											</div>
-											<div className="pi-kanban-comment-body">
+											<div className="min-w-0">
 												<Markdown text={comment.body} />
 											</div>
 										</div>
@@ -3841,9 +2362,9 @@ function ItemDrawer({
 								))}
 							</div>
 						)}
-						<div className="pi-kanban-composer">
-							<textarea
-								className="pi-kanban-textarea"
+						<div className="pi-kanban-composer flex max-w-[560px] min-w-0 flex-col gap-1.5">
+							<Textarea
+								className="min-h-[72px] resize-y text-[12.5px] max-[820px]:min-h-[88px] max-[820px]:text-base"
 								value={commentDraft}
 								aria-label="Comment"
 								placeholder="Write a comment… (Ctrl+Enter)"
@@ -3862,34 +2383,33 @@ function ItemDrawer({
 									}
 								}}
 							/>
-							<div className="pi-kanban-composer-row">
-								<button
-									type="button"
-									className="pi-kanban-btn primary"
+							<div className={`pi-kanban-composer-row ${ROW}`}>
+								<Btn
+									variant="default"
 									disabled={busy || commentDraft.trim().length === 0}
 									onClick={submitComment}
 								>
 									{busy ? "Commenting…" : "Comment"}
-								</button>
-								<span className="pi-kanban-muted">Ctrl+Enter sends</span>
+								</Btn>
+								<span className="text-[10.5px] text-faint">Ctrl+Enter sends</span>
 							</div>
 						</div>
 					</div>
 
-					<details className="pi-kanban-details pi-kanban-dc-section">
-						<summary>
+					<details className="pi-kanban-details group/details flex max-w-[560px] min-w-0 flex-col gap-2">
+						<summary className={DETAILS_SUMMARY}>
 							History
-							<span className="pi-kanban-muted">{events.length}</span>
+							<span className="text-[10.5px] text-faint">{events.length}</span>
 						</summary>
 						{events.length === 0 ? (
-							<span className="pi-kanban-muted">No history yet.</span>
+							<span className="text-[10.5px] text-faint">No history yet.</span>
 						) : (
 							events.map((event, index) => (
 								<div className="pi-kanban-event" key={`${event.ts}-${event.rev}-${index}`}>
-									<span className="pi-kanban-event-actor" title={event.actor.id}>
+									<span className="flex-none text-muted-foreground" title={event.actor.id}>
 										{event.actor.name}
 									</span>
-									<span className="pi-kanban-event-text">
+									<span className="min-w-0 [overflow-wrap:anywhere]">
 										{eventSummary(event)} · {formatAgo(event.ts, now)}
 									</span>
 								</div>
@@ -3898,28 +2418,28 @@ function ItemDrawer({
 					</details>
 				</div>
 
-				<div className="pi-kanban-rail">
+				<div className={RAIL}>
 					<button
 						type="button"
-						className="pi-kanban-rail-summary"
+						className={RAIL_SUMMARY}
 						aria-expanded={showRailBody}
 						onClick={() => setRailOpen((open) => !open)}
 					>
 						Properties
-						<span className="pi-kanban-muted">{railSummary}</span>
+						<span className="text-[10.5px] text-faint">{railSummary}</span>
 					</button>
 					{showRailBody && (
-						<div className="pi-kanban-rail-body">
-							<div className="pi-kanban-rail-group">
-								<div className="pi-kanban-rail-head">
-									<span className="pi-kanban-rail-label">State</span>
+						<div className={RAIL_BODY}>
+							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
+								<div className="flex min-w-0 items-center gap-1">
+									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">State</span>
 								</div>
-								<div className="pi-kanban-state-chips" role="group" aria-label="State">
+								<div className="pi-kanban-state-chips flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label="State">
 									{stateChips.map((chip) => (
 										<button
 											key={chip.name}
 											type="button"
-											className="pi-kanban-state-chip"
+											className={STATE_CHIP}
 											aria-pressed={state === chip.name}
 											disabled={busy || state === chip.name}
 											title={
@@ -3929,47 +2449,44 @@ function ItemDrawer({
 											}
 											onClick={() => actions.moveToList(chip.listId)}
 										>
-											<i
-												className="pi-kanban-col-dot"
-												data-tone={labelTone(chip.label)}
-												aria-hidden="true"
-											/>
+											<ToneDot tone={labelTone(chip.label)} />
 											{stateTitle(chip.name)}
 										</button>
 									))}
 								</div>
 							</div>
-							<div className="pi-kanban-rail-group">
-								<div className="pi-kanban-rail-head">
-									<span className="pi-kanban-rail-label">Assignees</span>
-									<button
-										type="button"
-										className="pi-kanban-rail-edit"
+							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
+								<div className="flex min-w-0 items-center gap-1">
+									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">Assignees</span>
+									<IconButton
+										label="Edit assignees"
+										icon={<Pencil />}
+										size="icon-sm"
+										className={RAIL_EDIT}
 										data-kb-field="assignees"
 										data-kb-pop-toggle="assignees"
-										aria-label="Edit assignees"
 										aria-haspopup="dialog"
 										aria-controls={pop === "assignees" ? "pi-kanban-pop-assignees" : undefined}
 										aria-expanded={pop === "assignees"}
-										title="Edit assignees"
 										onClick={() => openPop("assignees")}
-									>
-										<Pencil size={10} />
-									</button>
+									/>
 								</div>
-								<div className="pi-kanban-chiplist">
+								<div className="flex min-w-0 flex-wrap items-center gap-1">
 									{item.assignees.map((assignee) => (
 										<button
 											key={assignee}
 											type="button"
-											className={`pi-kanban-chip-btn${assignee === meId ? " mine" : ""}`}
+											className={`${CHIP_BTN}${assignee === meId ? " border-primary-border bg-primary-soft text-primary" : ""}`}
 											data-kb-pop-toggle="assignees"
 											title={`${assignee} — edit assignees`}
 											aria-haspopup="dialog"
 											aria-controls={pop === "assignees" ? "pi-kanban-pop-assignees" : undefined}
 											onClick={() => openPop("assignees")}
 										>
-											<i className="pi-kanban-avatar" aria-hidden="true">
+											<i
+												className="inline-flex size-3.5 flex-none items-center justify-center rounded-full bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground not-italic"
+												aria-hidden="true"
+											>
 												{avatarInitial(assignee)}
 											</i>
 											{shortActor(assignee)}
@@ -3978,7 +2495,7 @@ function ItemDrawer({
 									{item.assignees.length === 0 && (
 										<button
 											type="button"
-											className="pi-kanban-editable empty"
+											className={`${EDITABLE} empty`}
 											data-kb-pop-toggle="assignees"
 											aria-label="Assignees"
 											title="Edit assignees"
@@ -3993,44 +2510,41 @@ function ItemDrawer({
 								{pop === "assignees" && renderPop("assignees")}
 							</div>
 
-							<div className="pi-kanban-rail-group">
-								<div className="pi-kanban-rail-head">
-									<span className="pi-kanban-rail-label">Labels</span>
-									<button
-										type="button"
-										className="pi-kanban-rail-edit"
+							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
+								<div className="flex min-w-0 items-center gap-1">
+									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">Labels</span>
+									<IconButton
+										label="Edit labels"
+										icon={<Pencil />}
+										size="icon-sm"
+										className={RAIL_EDIT}
 										data-kb-field="labels"
 										data-kb-pop-toggle="labels"
-										aria-label="Edit labels"
 										aria-haspopup="dialog"
 										aria-controls={pop === "labels" ? "pi-kanban-pop-labels" : undefined}
 										aria-expanded={pop === "labels"}
-										title="Edit labels"
 										onClick={() => openPop("labels")}
-									>
-										<Pencil size={10} />
-									</button>
+									/>
 								</div>
-								<div className="pi-kanban-chiplist">
+								<div className="flex min-w-0 flex-wrap items-center gap-1">
 									{item.labels.map((label) => (
 										<button
 											key={label}
 											type="button"
-											className={labelChipClass("pi-kanban-chip-btn", label)}
-											data-tone={labelTone(label)}
+											className={`${CHIP_BTN}${isScopedLabel(label) ? " gap-0 p-0" : ""}`}
 											data-kb-pop-toggle="labels"
 											title={`${label} — edit labels`}
 											aria-haspopup="dialog"
 											aria-controls={pop === "labels" ? "pi-kanban-pop-labels" : undefined}
 											onClick={() => openPop("labels")}
 										>
-											<LabelChipBody label={label} />
+											<LabelChipBody label={label} tone={labelTone(label)} />
 										</button>
 									))}
 									{item.labels.length === 0 && (
 										<button
 											type="button"
-											className="pi-kanban-editable empty"
+											className={`${EDITABLE} empty`}
 											data-kb-pop-toggle="labels"
 											aria-label="Labels"
 											title="Edit labels"
@@ -4045,12 +2559,12 @@ function ItemDrawer({
 								{pop === "labels" && renderPop("labels")}
 							</div>
 
-							<div className="pi-kanban-rail-group">
-								<div className="pi-kanban-rail-head">
-									<span className="pi-kanban-rail-label">Fields</span>
+							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
+								<div className="flex min-w-0 items-center gap-1">
+									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">Fields</span>
 								</div>
-								<div className="pi-kanban-rail-rows">
-									<span className="pi-kanban-rail-key">Weight</span>
+								<div className={RAIL_ROWS}>
+									<span className={RAIL_KEY}>Weight</span>
 									{editableValue(
 										"weight",
 										"Weight",
@@ -4060,7 +2574,7 @@ function ItemDrawer({
 											className: item.weight === undefined ? " empty" : "",
 											input: (
 												<input
-													className="pi-kanban-inline-input"
+													className={INLINE_INPUT}
 													autoFocus
 													inputMode="decimal"
 													aria-label="Weight"
@@ -4081,12 +2595,12 @@ function ItemDrawer({
 											),
 										},
 									)}
-									<span className="pi-kanban-rail-key">Start</span>
+									<span className={RAIL_KEY}>Start</span>
 									{editableValue("startDate", "Start", item.startDate ?? "—", item.startDate ?? "", {
 										className: (item.startDate ?? "").length === 0 ? " empty" : "",
 										input: (
 											<input
-												className="pi-kanban-inline-input"
+												className={INLINE_INPUT}
 												autoFocus
 												type="date"
 												aria-label="Start date"
@@ -4105,7 +2619,7 @@ function ItemDrawer({
 											/>
 										),
 									})}
-									<span className="pi-kanban-rail-key">Due</span>
+									<span className={RAIL_KEY}>Due</span>
 									{editableValue("dueDate", "Due", dueLabel(item.dueDate, now), item.dueDate ?? "", {
 										className: dueClass,
 										title:
@@ -4114,7 +2628,7 @@ function ItemDrawer({
 												: `Edit the due date (${item.dueDate})`,
 										input: (
 											<input
-												className="pi-kanban-inline-input"
+												className={INLINE_INPUT}
 												autoFocus
 												type="date"
 												aria-label="Due date"
@@ -4133,10 +2647,10 @@ function ItemDrawer({
 											/>
 										),
 									})}
-									<span className="pi-kanban-rail-key">Parent</span>
+									<span className={RAIL_KEY}>Parent</span>
 									{edit === "parent" ? (
 										<input
-											className="pi-kanban-inline-input"
+											className={INLINE_INPUT}
 											autoFocus
 											inputMode="numeric"
 											aria-label="Parent item number"
@@ -4155,10 +2669,10 @@ function ItemDrawer({
 											}}
 										/>
 									) : data.parentItem !== null ? (
-										<div className="pi-kanban-composer-row">
+										<div className={`pi-kanban-composer-row ${ROW}`}>
 											<button
 												type="button"
-												className="pi-kanban-editable"
+												className={`group/editable ${EDITABLE}`}
 												data-kb-field="parent"
 												title="Open the parent item"
 												onClick={() => actions.openItem(item.project, data.parentItem!.number)}
@@ -4167,38 +2681,37 @@ function ItemDrawer({
 													#{data.parentItem.number} {data.parentItem.title || "(untitled)"}
 												</span>
 											</button>
-											<button
-												type="button"
-												className="pi-kanban-btn ghost danger"
-												title="Clear the parent"
+											<IconButton
+												label="Clear the parent"
+												icon={<X size={12} />}
+												size="icon-sm"
+												className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground"
 												disabled={busy}
 												onClick={() => actions.setParent(null)}
-											>
-												✕
-											</button>
+											/>
 										</div>
 									) : (
 										<button
 											type="button"
-											className="pi-kanban-editable empty"
+											className={`group/editable ${EDITABLE} empty`}
 											data-kb-field="parent"
 											aria-label="Parent"
 											title="Set a parent item"
 											onClick={() => beginEdit("parent", "")}
 										>
-											<span>—</span>
-											<i className="pi-kanban-editable-hint" aria-hidden="true">
+											<span className="text-faint">—</span>
+											<i className={EDITABLE_HINT} aria-hidden="true">
 												<Pencil size={10} />
 											</i>
 										</button>
 									)}
 								</div>
 								{formError !== null && edit !== null && edit !== "description" && edit !== "title" && (
-									<span className="pi-kanban-hint">{formError}</span>
+									<span className="text-[11px] text-warning">{formError}</span>
 								)}
 							</div>
 
-							<div className="pi-kanban-rail-foot">
+							<div className="border-t border-border pt-2.5 text-[11px] leading-[1.6] text-faint">
 								<div title={isoDateTime(item.updatedAt)}>
 									rev {item.rev} · updated {formatAgo(item.updatedAt, now)} by {item.updatedBy.name}
 								</div>
@@ -4291,33 +2804,45 @@ interface EmptyStateProps {
 /** The four empty screens (no projects / unknown project / no items / filtered out). */
 function EmptyState({ icon, title, children, action }: EmptyStateProps) {
 	return (
-		<div className="pi-kanban-empty">
-			<span className="pi-kanban-empty-icon" aria-hidden="true">
+		<div className="pi-kanban-empty flex min-h-0 flex-[1_1_auto] flex-col items-center justify-center gap-2 overflow-y-auto px-4 py-8 text-center text-muted-foreground [&_code]:rounded-sm [&_code]:bg-[var(--bg-active)] [&_code]:px-1 [&_code]:py-px [&_code]:font-mono [&_code]:text-[11px] [&_code]:text-foreground [&_h3]:m-0 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-foreground [&_p]:m-0 [&_p]:max-w-[46ch]">
+			<span className="inline-flex text-faint opacity-75" aria-hidden="true">
 				{icon}
 			</span>
 			<h3>{title}</h3>
 			{children}
-			{action !== undefined && <div className="pi-kanban-row">{action}</div>}
+			{action !== undefined && <div className="flex flex-wrap items-center justify-center gap-1.5">{action}</div>}
 		</div>
 	);
 }
 
 /** Five skeleton columns for the first board load (cards ≈ real card height). */
+const SKEL = "pi-kanban-skel block rounded-xs bg-[var(--bg-active)] animate-[pi-kanban-pulse_1.4s_ease-in-out_infinite]";
+
 function BoardSkeleton() {
 	return (
-		<div className="pi-kanban-board" data-kanban-loading="" aria-hidden="true">
+		<div
+			className="pi-kanban-board flex min-h-0 flex-[1_1_auto] items-stretch gap-2.5 overflow-x-auto overflow-y-hidden p-3 max-[820px]:gap-2 max-[820px]:p-[10px_8px_12px]"
+			data-kanban-loading=""
+			aria-hidden="true"
+		>
 			{[0, 1, 2, 3, 4].map((column) => (
-				<div className="pi-kanban-col" key={column}>
-					<div className="pi-kanban-col-head">
-						<i className="pi-kanban-col-dot" data-tone="dim" />
-						<span className="pi-kanban-skel" style={{ width: 64, height: 10 }} />
+				<div
+					className="pi-kanban-col flex max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_var(--kb-col-w)] flex-col rounded-xl border border-border bg-secondary dark:bg-card"
+					key={column}
+				>
+					<div className="flex min-w-0 flex-none items-center gap-[7px] p-[9px_10px_7px]">
+						<ToneDot tone="dim" />
+						<span className={SKEL} style={{ width: 64, height: 10 }} />
 					</div>
-					<div className="pi-kanban-col-items">
+					<div className="pi-kanban-col-items flex min-h-0 flex-[1_1_auto] flex-col gap-1.5 overflow-y-auto p-[0_8px_8px]">
 						{[0, 1, 2].map((card) => (
-							<div className="pi-kanban-card pi-kanban-card-skel" key={card}>
-								<span className="pi-kanban-skel" style={{ width: 36, height: 9 }} />
-								<span className="pi-kanban-skel" style={{ width: "85%", height: 11 }} />
-								<span className="pi-kanban-skel" style={{ width: "55%", height: 9 }} />
+							<div
+								className="pi-kanban-card pointer-events-none flex min-h-[66px] flex-col gap-[5px] rounded-[var(--kb-radius-card)] border border-border bg-card p-[9px_10px] shadow-none dark:bg-secondary"
+								key={card}
+							>
+								<span className={SKEL} style={{ width: 36, height: 9 }} />
+								<span className={SKEL} style={{ width: "85%", height: 11 }} />
+								<span className={SKEL} style={{ width: "55%", height: 9 }} />
 							</div>
 						))}
 					</div>
@@ -5341,20 +3866,16 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					icon={<Columns3 size={32} />}
 					title="Create your first project"
 					action={
-						<button
-							type="button"
-							className="pi-kanban-btn primary"
-							onClick={() => setDetail({ kind: "project-new" })}
-						>
+						<Btn variant="default" onClick={() => setDetail({ kind: "project-new" })}>
 							New project
-						</button>
+						</Btn>
 					}
 				>
 					<p>
 						A project is a logical project you name yourself (it may span several repos). Press{" "}
 						<b>New project</b> to create one.
 					</p>
-					<p className="pi-kanban-muted">
+					<p className="text-[10.5px] text-faint">
 						Agents can create one too: <code>/pi-panel:kanban project new &lt;name&gt;</code> or the{" "}
 						<code>project_new</code> tool action.
 					</p>
@@ -5367,9 +3888,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					icon={<TriangleAlert size={28} />}
 					title={`Unknown project \u201c${view.project ?? ""}\u201d`}
 					action={
-						<button type="button" className="pi-kanban-btn" onClick={() => setSelected("")}>
+						<Btn variant="outline" onClick={() => setSelected("")}>
 							Show all projects
-						</button>
+						</Btn>
 					}
 				>
 					<p>
@@ -5386,17 +3907,13 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					title={`All ${closed} item${closed === 1 ? "" : "s"} ${closed === 1 ? "is" : "are"} closed`}
 					action={
 						<>
-							<button
-								type="button"
-								className="pi-kanban-btn primary"
-								title={closedActionTitle}
-								onClick={() => setClosedList(true)}
-							>
+							<Btn variant="default" title={closedActionTitle} onClick={() => setClosedList(true)}>
 								{closedActionLabel}
-							</button>
-							<button type="button" className="pi-kanban-btn" onClick={() => openNewItem(null)}>
-								+ New
-							</button>
+							</Btn>
+							<Btn variant="outline" onClick={() => openNewItem(null)}>
+								<Plus size={13} />
+								New
+							</Btn>
 						</>
 					}
 				>
@@ -5417,9 +3934,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					icon={<Search size={28} />}
 					title="No items match your filters"
 					action={
-						<button type="button" className="pi-kanban-btn" onClick={clearFilters}>
+						<Btn variant="outline" onClick={clearFilters}>
 							Clear filters
-						</button>
+						</Btn>
 					}
 				>
 					<p>Nothing matched {parts.join(" · ")}.</p>
@@ -5432,18 +3949,14 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				title="No items yet"
 				action={
 					<>
-						<button type="button" className="pi-kanban-btn primary" onClick={() => openNewItem(null)}>
-							+ New
-						</button>
+						<Btn variant="default" onClick={() => openNewItem(null)}>
+							<Plus size={13} />
+							New
+						</Btn>
 						{!closedShown && (
-							<button
-								type="button"
-								className="pi-kanban-btn"
-								title={closedActionTitle}
-								onClick={() => setClosedList(true)}
-							>
+							<Btn variant="outline" title={closedActionTitle} onClick={() => setClosedList(true)}>
 								{closedActionLabel}
-							</button>
+							</Btn>
 						)}
 					</>
 				}
@@ -5458,7 +3971,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					) : null}
 					.
 				</p>
-				<p className="pi-kanban-muted">
+				<p className="text-[10.5px] text-faint">
 					Agents can add one too: <code>/pi-panel:kanban new --project &lt;id&gt; "title"</code>.
 				</p>
 			</EmptyState>
@@ -5474,32 +3987,42 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		return (
 			<>
 				{mobile && (
-					<div className="pi-kanban-cols-nav" role="group" aria-label="Board columns" ref={navRef}>
+					<div
+						className="pi-kanban-cols-nav flex h-[45px] flex-[0_0_auto] items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b border-border bg-background px-2 [scrollbar-width:none] max-[640px]:px-1.5"
+						role="group"
+						aria-label="Board columns"
+						ref={navRef}
+					>
 						{cols.map((column: BoardColumnView, index: number) => (
 							<button
 								type="button"
 								key={column.id}
-								className="pi-kanban-cols-tab"
+								className={`pi-kanban-cols-tab inline-flex min-h-[44px] flex-none items-center gap-1.5 border-0 border-b-2 border-transparent bg-transparent px-2.5 text-[12.5px] font-semibold whitespace-nowrap transition-colors duration-100 touch-manipulation focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary ${
+									index === activeColumn ? "border-primary text-foreground" : "text-muted-foreground"
+								}`}
 								aria-current={index === activeColumn ? "true" : undefined}
 								onClick={() => jumpToColumn(index)}
 							>
-								<i
-									className="pi-kanban-col-dot"
-									data-tone={listTone(column)}
-									aria-hidden="true"
-								/>
+								<ToneDot tone={listTone(column)} />
 								{column.name}
-								<span className="pi-kanban-col-count">{column.items.length}</span>
+								<ColumnCount count={column.items.length} />
 							</button>
 						))}
 					</div>
 				)}
 				{mobile && (
-					<span className="pi-kanban-sr" aria-live="polite">
+					<span
+						className="pi-kanban-sr absolute -m-px size-px overflow-hidden border-0 p-0 whitespace-nowrap [clip-path:inset(50%)]"
+						aria-live="polite"
+					>
 						{columnPositionLabel(activeColumn, cols.length, activeName)}
 					</span>
 				)}
-				<div className="pi-kanban-board" ref={boardRef} onScroll={mobile ? onBoardScroll : undefined}>
+				<div
+					className="pi-kanban-board flex min-h-0 flex-[1_1_auto] items-stretch gap-2.5 overflow-x-auto overflow-y-hidden p-3 [scrollbar-color:var(--scrollbar-thumb)_transparent] [scrollbar-width:thin] max-[820px]:gap-2 max-[820px]:p-[10px_8px_12px] max-[820px]:[scrollbar-width:none] max-[640px]:[scroll-snap-type:x_mandatory] max-[820px]:[scroll-snap-type:x_proximity] max-[820px]:[scroll-padding-left:8px] max-[820px]:[overscroll-behavior-x:contain]"
+					ref={boardRef}
+					onScroll={mobile ? onBoardScroll : undefined}
+				>
 					{cols.map((column: BoardColumnView, columnIndex: number) => {
 					const isTarget =
 						dragState !== null && dragState.target !== null && dragState.target.column === column.id;
@@ -5528,10 +4051,15 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						const key = itemKeyOf(item.project, item.number);
 						const isDragged = dragState !== null && dragState.key === key;
 						if (dropBefore === cardIndex) {
-							cardNodes.push(<div className="pi-kanban-drop" key={`drop-${column.id}`} />);
+							cardNodes.push(
+								<div
+									className="pi-kanban-drop h-0.5 rounded-xs bg-primary shadow-[0_0_0_3px_var(--accent-soft)]"
+									key={`drop-${column.id}`}
+								/>,
+							);
 						}
 						cardNodes.push(
-							<div className="pi-kanban-card-row" key={item.id}>
+							<div className="pi-kanban-card-row relative min-w-0" key={item.id}>
 								<Card
 									key={item.id}
 									item={item}
@@ -5584,7 +4112,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								    inside a role="button" box) and only shows ≤820px */}
 								<button
 									type="button"
-									className="pi-kanban-card-more"
+									className="pi-kanban-card-more absolute top-1 right-1 hidden size-10 items-center justify-center rounded-lg border-0 bg-transparent text-muted-foreground transition-colors duration-100 touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary active:bg-accent active:text-foreground max-[820px]:inline-flex"
 									aria-haspopup="dialog"
 									aria-label={`Actions for ${key}`}
 									title="Move or edit"
@@ -5599,7 +4127,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						);
 					}
 					if (dropBefore === column.items.length) {
-						cardNodes.push(<div className="pi-kanban-drop" key={`drop-${column.id}-end`} />);
+						cardNodes.push(
+							<div
+								className="pi-kanban-drop h-0.5 rounded-xs bg-primary shadow-[0_0_0_3px_var(--accent-soft)]"
+								key={`drop-${column.id}-end`}
+							/>,
+						);
 					}
 					// the `+N closed` chip: a project view opens its Closed list, the global
 					// overview shows the closed items inline — the tooltip says which
@@ -5614,23 +4147,26 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					return (
 						<div
 							key={column.id}
-							className={`pi-kanban-col${isTarget ? " drop" : ""}${column.done ? " done" : ""}`}
+							className={`pi-kanban-col group/col flex max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_var(--kb-col-w)] flex-col rounded-xl border bg-secondary transition-[border-color,box-shadow] duration-100 dark:bg-card max-[820px]:[scroll-snap-align:start] max-[820px]:[scroll-snap-stop:always] ${
+								isTarget ? "drop border-primary-border shadow-[0_0_0_2px_var(--accent-soft)]" : "border-border"
+							}`}
 							data-kanban-column={column.id}
 							data-kanban-list={column.kind}
 							data-active={mobile && columnIndex === activeColumn ? "true" : undefined}
 						>
-							<div className="pi-kanban-col-head">
-								<i className="pi-kanban-col-dot" data-tone={listTone(column)} aria-hidden="true" />
-								<span className="pi-kanban-col-name" title={column.label ?? column.name}>
+							<div className="flex min-w-0 flex-none items-center gap-[7px] p-[9px_10px_7px] max-[820px]:min-h-12 max-[820px]:p-[4px_6px_4px_10px]">
+								<ToneDot tone={listTone(column)} />
+								<span
+									className={`pi-kanban-col-name min-w-0 truncate text-xs font-bold tracking-[0.02em] max-[820px]:text-[13px] ${column.done ? "text-muted-foreground" : "text-foreground"}`}
+									title={column.label ?? column.name}
+								>
 									{column.name}
 								</span>
-								<span className="pi-kanban-col-count" title={`${column.items.length} item(s)`}>
-									{column.items.length}
-								</span>
+								<ColumnCount count={column.items.length} title={`${column.items.length} item(s)`} />
 								{column.kind === "label" && column.closed !== undefined && column.closed > 0 && !closedShown && (
 									<button
 										type="button"
-										className="pi-kanban-closed-chip"
+										className="pi-kanban-closed-chip inline-flex h-[18px] flex-none items-center rounded-full border border-transparent bg-[var(--bg-active)] px-1.5 text-[10px] font-semibold whitespace-nowrap text-muted-foreground tabular-nums transition-colors duration-100 hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-10 max-[820px]:px-2.5"
 										title={closedChipTitle}
 										aria-label={closedChipLabel}
 										onClick={() => setClosedList(true)}
@@ -5638,24 +4174,25 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 										+{column.closed} closed
 									</button>
 								)}
-								<span className="pi-kanban-col-actions">
+								<span className="pi-kanban-col-actions ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/col:opacity-100 group-hover/col:opacity-100 max-[820px]:opacity-100">
 									{column.kind !== "closed" && (
-										<button
-											type="button"
-											className="pi-kanban-col-btn"
-											title="Add item to this list"
-											aria-label={`Add item to ${column.name}`}
+										<IconButton
+											label={`Add item to ${column.name}`}
+											tooltip="Add item to this list"
+											icon={<Plus />}
+											size="icon-sm"
+											className="pi-kanban-col-btn text-faint hover:bg-accent hover:text-foreground"
 											onClick={() => openNewItem(column)}
-										>
-											<Plus size={13} />
-										</button>
+										/>
 									)}
 								</span>
 							</div>
-							<div className="pi-kanban-col-items">
+							<div className="pi-kanban-col-items flex min-h-0 flex-[1_1_auto] flex-col gap-1.5 overflow-y-auto p-[0_8px_8px] [scrollbar-color:var(--scrollbar-thumb)_transparent] [scrollbar-width:thin] max-[820px]:gap-2">
 								{cardNodes}
 								{column.items.length === 0 && !isTarget && (
-									<div className="pi-kanban-col-empty">No items</div>
+									<div className="my-0.5 rounded-[var(--kb-radius-card)] border border-dashed border-border px-2 py-3.5 text-center text-[11px] text-faint">
+										No items
+									</div>
 								)}
 							</div>
 						</div>
@@ -5675,10 +4212,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		>
 			<style data-plugin-css="pi-panel.kanban">{kanbanTw}</style>
 			<style>{CSS}</style>
-			{filtersOpen && <div className="pi-kanban-sheet-scrim" onClick={closeFilters} />}
-			<div className="pi-kanban-bar">
+			{filtersOpen && <div className={SHEET_SCRIM} onClick={closeFilters} />}
+			<div className="pi-kanban-bar flex min-w-0 flex-none flex-wrap items-center gap-1.5 border-b border-border bg-background px-3 py-2 max-[820px]:flex-nowrap max-[820px]:gap-1.5 max-[820px]:overflow-hidden max-[820px]:px-2.5 max-[820px]:py-1.5 max-[640px]:px-2">
 				<select
-					className="pi-kanban-select pi-kanban-project"
+					className={`pi-kanban-project ${SELECT} font-semibold text-[12.5px] max-[820px]:order-1 max-[820px]:flex-[3_1_0]`}
 					title="Board view"
 					aria-label="Board view"
 					value={selected}
@@ -5696,6 +4233,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				</select>
 				<Btn
 					variant="outline"
+					className="max-[820px]:hidden"
 					data-kb-wide-only
 					title="Create a new project"
 					onClick={() => setDetail({ kind: "project-new" })}
@@ -5706,23 +4244,33 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					<IconButton
 						label="Project settings"
 						icon={<Settings />}
+						className="max-[820px]:hidden"
 						data-kb-wide-only
 						onClick={() => setDetail({ kind: "project", project: payload.project as string })}
 					/>
 				)}
-				<span className="pi-kanban-grow" />
+				<span className="min-w-0 flex-[1_1_auto] max-[820px]:hidden" />
 				<span
-					className={`pi-kanban-live${liveState === "live" ? "" : ` ${liveState}`}`}
+					className={`pi-kanban-live inline-flex items-center gap-[5px] text-[11px] whitespace-nowrap text-faint max-[820px]:order-5 max-[820px]:flex-none`}
 					title={`Board stream (SSE): ${liveLabel}`}
 					role="status"
 					aria-label={`Board stream: ${liveLabel}`}
 				>
-					<i className="dot" aria-hidden="true" />
-					<span>{liveLabel}</span>
+					<i
+						className={`size-1.5 rounded-full ${
+							liveState === "live"
+								? "bg-primary shadow-[0_0_0_3px_var(--accent-soft)]"
+								: liveState === "stale"
+									? "bg-warning shadow-[0_0_0_3px_var(--amber-soft)]"
+									: "bg-destructive shadow-[0_0_0_3px_var(--red-soft)]"
+						}`}
+						aria-hidden="true"
+					/>
+					<span className="max-[640px]:hidden">{liveLabel}</span>
 				</span>
 				<Btn
 					variant="default"
-					className="pi-kanban-new-item"
+					className="pi-kanban-new-item max-[820px]:order-3 max-[820px]:flex-none"
 					title="Create a new item"
 					onClick={() => openNewItem(null)}
 				>
@@ -5736,7 +4284,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					<DropdownMenuTrigger asChild>
 						<IconButton
 							label="List options"
-							className="pi-kanban-listmenu-btn"
+							className="pi-kanban-listmenu-btn max-[820px]:hidden"
 							icon={<SlidersHorizontal />}
 							data-kb-wide-only
 						/>
@@ -5774,16 +4322,16 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				</DropdownMenu>
 				<IconButton
 					label="Refresh"
-					className="pi-kanban-refresh"
+					className="pi-kanban-refresh max-[820px]:hidden"
 					icon={<RefreshCw />}
 					data-kb-wide-only
 					onClick={() => void fetchBoard(genRef.current)}
 				/>
 				{/* a wide board wraps here: search + the filters group form row 2.
 				    A phone drops the break and orders the same children into one row. */}
-				<span className="pi-kanban-bar-break" aria-hidden="true" />
-				<input
-					className="pi-kanban-input pi-kanban-search"
+				<span className="pi-kanban-bar-break h-[3px] flex-[0_0_100%] max-[820px]:hidden" aria-hidden="true" />
+				<Input
+					className="pi-kanban-search h-[30px] w-[220px] flex-[0_1_220px] text-xs max-[820px]:order-2 max-[820px]:h-11 max-[820px]:w-auto max-[820px]:flex-[4_1_0] max-[820px]:text-base"
 					type="search"
 					placeholder="Search title or description…"
 					aria-label="Search items"
@@ -5792,7 +4340,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				/>
 				<IconButton
 					label="Filters and board tools"
-					className="pi-kanban-filterbtn"
+					className="pi-kanban-filterbtn hidden max-[820px]:order-4 max-[820px]:inline-flex max-[820px]:flex-none"
 					ref={filterBtnRef}
 					aria-haspopup="dialog"
 					aria-expanded={filtersOpen}
@@ -5801,14 +4349,16 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						<>
 							<Funnel />
 							{activeFilters > 0 && (
-								<span className="pi-kanban-filterbtn-badge">{activeFilters}</span>
+								<span className="inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground tabular-nums">
+									{activeFilters}
+								</span>
 							)}
 						</>
 					}
 					onClick={() => setFiltersOpen((open) => !open)}
 				/>
 				<div
-					className="pi-kanban-filters"
+					className="pi-kanban-filters flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-1.5"
 					id="pi-kanban-filters"
 					ref={filtersRef}
 					role={filtersOpen ? "dialog" : undefined}
@@ -5819,12 +4369,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				>
 					{filtersOpen && (
 						<>
-							<div className="pi-kanban-sheet-grip" aria-hidden="true" />
-							<div className="pi-kanban-sheet-head">
-								<span className="pi-kanban-sheet-title" id="pi-kanban-filters-title">
+							<div className={SHEET_GRIP} aria-hidden="true" />
+							<div className={SHEET_HEAD}>
+								<span className={SHEET_TITLE} id="pi-kanban-filters-title">
 									Filters
 								</span>
-								<span className="pi-kanban-sheet-sub">{liveLabel}</span>
+								<span className={SHEET_SUB}>{liveLabel}</span>
 								<IconButton
 									label="Close"
 									tooltip="Close (Esc)"
@@ -5834,9 +4384,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							</div>
 						</>
 					)}
-				{filtersOpen && <span className="pi-kanban-sheet-label">Assignee</span>}
+				{filtersOpen && <span className={SHEET_LABEL}>Assignee</span>}
 				<select
-					className="pi-kanban-select"
+					className={SELECT}
 					title="Filter by assignee"
 					aria-label="Filter by assignee"
 					value={assigneeFilter}
@@ -5849,9 +4399,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						</option>
 					))}
 				</select>
-				{filtersOpen && <span className="pi-kanban-sheet-label">Label</span>}
+				{filtersOpen && <span className={SHEET_LABEL}>Label</span>}
 				<select
-					className="pi-kanban-select"
+					className={SELECT}
 					title="Filter by label"
 					aria-label="Filter by label"
 					value={labelFilter}
@@ -5882,12 +4432,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				{assigneeFilter.length > 0 && (
 					<button
 						type="button"
-						className="pi-kanban-filter-chip"
+						className="pi-kanban-filter-chip inline-flex h-6 cursor-pointer items-center gap-[5px] rounded-full border border-primary-border bg-primary-soft px-2 text-[11px] font-semibold text-primary hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[34px] max-[820px]:px-2.5"
 						title={`Clear the assignee filter (${assigneeFilter})`}
 						onClick={() => setAssigneeFilter("")}
 					>
 						@{shortActor(assigneeFilter)}
-						<span className="x">
+						<span className="text-[10px] text-muted-foreground">
 							<X size={10} />
 						</span>
 					</button>
@@ -5895,12 +4445,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				{labelFilter.length > 0 && (
 					<button
 						type="button"
-						className="pi-kanban-filter-chip"
+						className="pi-kanban-filter-chip inline-flex h-6 cursor-pointer items-center gap-[5px] rounded-full border border-primary-border bg-primary-soft px-2 text-[11px] font-semibold text-primary hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[34px] max-[820px]:px-2.5"
 						title={`Clear the label filter (${labelFilter})`}
 						onClick={() => setLabelFilter("")}
 					>
 						#{labelFilter}
-						<span className="x">
+						<span className="text-[10px] text-muted-foreground">
 							<X size={10} />
 						</span>
 					</button>
@@ -5910,9 +4460,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						Clear
 					</Btn>
 				)}
-				<span className="pi-kanban-grow" />
+				<span className="min-w-0 flex-[1_1_auto]" />
 				{payload !== null && (
-					<span className="pi-kanban-resultcount" title={`${activeFilters} active filter(s)`}>
+					<span
+						className="pi-kanban-resultcount text-[11px] whitespace-nowrap text-faint tabular-nums"
+						title={`${activeFilters} active filter(s)`}
+					>
 						{boardItemCount(payload.board)} item{boardItemCount(payload.board) === 1 ? "" : "s"} ·{" "}
 						{payload.board.columns.length} list{payload.board.columns.length === 1 ? "" : "s"}
 					</span>
@@ -5921,11 +4474,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				    while open — the wide toolbar renders none of it */}
 				{filtersOpen && (
 					<>
-						<div className="pi-kanban-sheet-sep" />
-						<span className="pi-kanban-sheet-label">List options</span>
+						<div className={SHEET_SEP} />
+						<span className={SHEET_LABEL}>List options</span>
 						<button
 							type="button"
-							className="pi-kanban-sheet-row"
+							className={`${SHEET_ROW} pi-kanban-sheet-row`}
 							data-kanban-sheet-row="show-open-list"
 							role="checkbox"
 							aria-checked={listOptions.showOpenList}
@@ -5935,13 +4488,13 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							onClick={() => setOpenList(!listOptions.showOpenList)}
 						>
 							Show Open list
-							<span className="check" aria-hidden="true">
+							<span className="ml-auto text-[13px] text-primary" aria-hidden="true">
 								{listOptions.showOpenList ? "✓" : ""}
 							</span>
 						</button>
 						<button
 							type="button"
-							className="pi-kanban-sheet-row"
+							className={`${SHEET_ROW} pi-kanban-sheet-row`}
 							data-kanban-sheet-row="show-closed-list"
 							role="checkbox"
 							aria-checked={closedShown}
@@ -5951,13 +4504,13 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							onClick={() => setClosedList(!listOptions.showClosedList)}
 						>
 							Show Closed list
-							<span className="check" aria-hidden="true">
+							<span className="ml-auto text-[13px] text-primary" aria-hidden="true">
 								{closedShown ? "✓" : ""}
 							</span>
 						</button>
 						<button
 							type="button"
-							className="pi-kanban-sheet-row"
+							className={`${SHEET_ROW} pi-kanban-sheet-row`}
 							data-kanban-sheet-row="new-project"
 							onClick={() => {
 								setFiltersOpen(false);
@@ -5969,7 +4522,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						{payload?.project != null && (
 							<button
 								type="button"
-								className="pi-kanban-sheet-row"
+								className={`${SHEET_ROW} pi-kanban-sheet-row`}
 								data-kanban-sheet-row="project-settings"
 								onClick={() => {
 									const project = payload?.project;
@@ -5983,19 +4536,19 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						)}
 						<button
 							type="button"
-							className="pi-kanban-sheet-row"
+							className={`${SHEET_ROW} pi-kanban-sheet-row`}
 							data-kanban-sheet-row="refresh"
 							onClick={() => void fetchBoard(genRef.current)}
 						>
 							Refresh board
 						</button>
-						<div className="pi-kanban-sheet-foot">
+						<div className={SHEET_FOOT}>
 							{activeFilters > 0 && (
 								<Btn variant="ghost" onClick={clearFilters}>
 									Clear filters
 								</Btn>
 							)}
-							<span className="pi-kanban-grow" />
+							<span className="min-w-0 flex-[1_1_auto]" />
 							<Btn variant="default" onClick={closeFilters}>
 								Done
 							</Btn>
@@ -6006,11 +4559,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			</div>
 
 			{notice !== null && (
-				<div className="pi-kanban-notice" role="status">
-					<span className="pi-kanban-notice-icon">
+				<div className={NOTICE} role="status">
+					<span className={NOTICE_ICON}>
 						<TriangleAlert size={12} />
 					</span>
-					<span className="pi-kanban-grow">{notice}</span>
+					<span className="min-w-0 flex-[1_1_auto]">{notice}</span>
 					<IconButton
 						label="Dismiss"
 						className="pi-kanban-notice-dismiss"
@@ -6020,22 +4573,22 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				</div>
 			)}
 			{error !== null && (
-				<div className="pi-kanban-notice" role="alert">
-					<span className="pi-kanban-notice-icon">
+				<div className={NOTICE} role="alert">
+					<span className={NOTICE_ICON}>
 						<TriangleAlert size={12} />
 					</span>
-					<span className="pi-kanban-grow">{error}</span>
+					<span className="min-w-0 flex-[1_1_auto]">{error}</span>
 					<Btn variant="outline" className="pi-kanban-notice-retry" onClick={() => void fetchBoard(genRef.current)}>
 						Retry
 					</Btn>
 				</div>
 			)}
 			{payload !== null && payload.board.broken.length > 0 && (
-				<div className="pi-kanban-notice info" role="status">
-					<span className="pi-kanban-notice-icon">
+				<div className={`${NOTICE} ${NOTICE_INFO}`} role="status">
+					<span className={`${NOTICE_ICON} text-warning`}>
 						<TriangleAlert size={12} />
 					</span>
-					<span className="pi-kanban-grow">
+					<span className="min-w-0 flex-[1_1_auto]">
 						{payload.board.broken.length} item file(s) could not be parsed and were skipped
 					</span>
 				</div>
@@ -6055,7 +4608,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 
 			{drawerVisible && (
 				<div
-					className="pi-kanban-scrim"
+					className="pi-kanban-scrim absolute inset-0 z-[15] bg-[var(--kb-scrim)]"
 					aria-hidden="true"
 					onClick={() => {
 						if (!draftDirty) setDetail(null);
@@ -6176,38 +4729,29 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					/>
 				) : (
 					<div
-						className="pi-kanban-drawer"
+						className="pi-kanban-drawer absolute top-0 right-0 bottom-0 z-20 flex w-[min(var(--kb-drawer-w),100%)] flex-col border-l border-border bg-card shadow-[var(--shadow-sheet)] [--kb-drawer-w:880px] max-[820px]:fixed max-[820px]:inset-0 max-[820px]:h-[100dvh] max-[820px]:w-full max-[820px]:border-l-0 max-[820px]:pt-[env(safe-area-inset-top,0px)]"
 						data-kanban-detail-loading=""
 						role="dialog"
 						aria-modal="true"
 						tabIndex={-1}
 					>
-						<div className="pi-kanban-drawer-head">
-							<div className="pi-kanban-drawer-crumb">
-								<span className="pi-kanban-num">#{detail.number}</span>
-								<span className="pi-kanban-drawer-project">
-									{detail.project}
+						<div className="flex min-h-11 min-w-0 flex-none items-center gap-2 border-b border-border px-3 py-2.5">
+							<div className="flex min-w-0 flex-[1_1_auto] items-baseline gap-1.5 overflow-hidden text-xs whitespace-nowrap text-ellipsis text-muted-foreground">
+								<span className="flex-none font-mono text-[10.5px] text-muted-foreground">
+									#{detail.number}
 								</span>
+								<span className="truncate">{detail.project}</span>
 							</div>
-							<button
-								type="button"
-								className="pi-kanban-btn icon"
-								title="Close (Esc)"
-								aria-label="Close"
-								onClick={() => setDetail(null)}
-							>
-								<X size={13} />
-							</button>
+							<IconButton label="Close" tooltip="Close (Esc)" icon={<X />} onClick={() => setDetail(null)} />
 						</div>
-						<div className="pi-kanban-drawer-body pi-kanban-detail-body">
-							<div className="pi-kanban-article">
+						<div className="pi-kanban-drawer-body pi-kanban-detail-body grid grid-cols-[minmax(0,1fr)_232px] items-start gap-0 overflow-y-auto bg-[linear-gradient(to_left,var(--bg)_232px,var(--border)_232px,var(--border)_233px,transparent_233px)] p-0 max-[820px]:grid-cols-1 max-[820px]:bg-none">
+							<div className="pi-kanban-article flex min-w-0 flex-col gap-[18px] px-7 pt-[22px] pb-8 text-[13px] leading-[1.55] max-[820px]:gap-4 max-[820px]:p-[16px_16px_24px]">
 								{itemError !== null ? (
 									<>
-										<span className="pi-kanban-hint">{itemError}</span>
-										<div className="pi-kanban-row">
-											<button
-												type="button"
-												className="pi-kanban-btn"
+										<span className="text-[11px] text-warning">{itemError}</span>
+										<div className={`pi-kanban-composer-row ${ROW}`}>
+											<Btn
+												variant="outline"
 												onClick={() =>
 													void loadItem(
 														{ project: detail.project, number: detail.number },
@@ -6216,25 +4760,25 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 												}
 											>
 												Retry
-											</button>
+											</Btn>
 										</div>
 									</>
 								) : (
 									<>
-										<span className="pi-kanban-skel" style={{ width: "52%", height: 20 }} />
-										<span className="pi-kanban-skel" style={{ width: 120, height: 12 }} />
-										<span className="pi-kanban-skel" style={{ width: "100%", height: 10 }} />
-										<span className="pi-kanban-skel" style={{ width: "92%", height: 10 }} />
-										<span className="pi-kanban-skel" style={{ width: "70%", height: 10 }} />
+										<span className={SKEL} style={{ width: "52%", height: 20 }} />
+										<span className={SKEL} style={{ width: 120, height: 12 }} />
+										<span className={SKEL} style={{ width: "100%", height: 10 }} />
+										<span className={SKEL} style={{ width: "92%", height: 10 }} />
+										<span className={SKEL} style={{ width: "70%", height: 10 }} />
 									</>
 								)}
 							</div>
-							<div className="pi-kanban-rail">
-								<div className="pi-kanban-rail-body">
-									<span className="pi-kanban-skel" style={{ width: 70, height: 9 }} />
-									<span className="pi-kanban-skel" style={{ width: "100%", height: 14 }} />
-									<span className="pi-kanban-skel" style={{ width: 70, height: 9 }} />
-									<span className="pi-kanban-skel" style={{ width: "80%", height: 14 }} />
+							<div className={RAIL}>
+								<div className={RAIL_BODY}>
+									<span className={SKEL} style={{ width: 70, height: 9 }} />
+									<span className={SKEL} style={{ width: "100%", height: 14 }} />
+									<span className={SKEL} style={{ width: 70, height: 9 }} />
+									<span className={SKEL} style={{ width: "80%", height: 14 }} />
 								</div>
 							</div>
 						</div>
@@ -6257,9 +4801,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					const closed = item.archived === true;
 					return (
 						<>
-							<div className="pi-kanban-sheet-scrim" onClick={() => setSheet(null)} />
+							<div className={SHEET_SCRIM} onClick={() => setSheet(null)} />
 							<div
-								className="pi-kanban-sheet"
+								className={SHEET}
 								data-kanban-sheet="move"
 								role="dialog"
 								aria-modal="true"
@@ -6267,28 +4811,25 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								tabIndex={-1}
 								ref={sheetRef}
 							>
-								<div className="pi-kanban-sheet-grip" aria-hidden="true" />
-								<div className="pi-kanban-sheet-head">
-									<span className="pi-kanban-sheet-title">
+								<div className={SHEET_GRIP} aria-hidden="true" />
+								<div className={SHEET_HEAD}>
+									<span className={SHEET_TITLE}>
 										{key} · {item.title}
 									</span>
-									<button
-										type="button"
-										className="pi-kanban-btn icon"
-										title="Close (Esc)"
-										aria-label="Close"
+									<IconButton
+										label="Close"
+										tooltip="Close (Esc)"
+										icon={<X />}
 										onClick={() => setSheet(null)}
-									>
-										✕
-									</button>
+									/>
 								</div>
-								<div className="pi-kanban-sheet-body">
-									<span className="pi-kanban-sheet-label">Move to</span>
+								<div className={SHEET_BODY}>
+									<span className={SHEET_LABEL}>Move to</span>
 									{targets.map((target) => (
 										<button
 											type="button"
 											key={target.id}
-											className="pi-kanban-sheet-row"
+											className={`${SHEET_ROW} pi-kanban-sheet-row`}
 											data-kanban-sheet-row="column"
 											data-kanban-sheet-column={target.id}
 											data-kanban-list={target.kind}
@@ -6296,22 +4837,24 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 											disabled={target.disabled}
 											onClick={() => void moveFromSheet(item, target)}
 										>
-											<i className="pi-kanban-col-dot" data-tone={listTone(target)} aria-hidden="true" />
+											<ToneDot tone={listTone(target)} />
 											{target.name}
 											{target.count !== undefined && (
-												<span className="pi-kanban-col-count">{target.count}</span>
+												<span className="ml-auto">
+													<ColumnCount count={target.count} />
+												</span>
 											)}
 											{target.current && (
-												<span className="check" aria-hidden="true">
+												<span className="ml-auto text-[13px] text-primary" aria-hidden="true">
 													✓
 												</span>
 											)}
 										</button>
 									))}
-									<div className="pi-kanban-sheet-sep" />
+									<div className={SHEET_SEP} />
 									<button
 										type="button"
-										className="pi-kanban-sheet-row"
+										className={`${SHEET_ROW} pi-kanban-sheet-row`}
 										data-kanban-sheet-row="open"
 										onClick={() => {
 											setSheet(null);
@@ -6322,7 +4865,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 									</button>
 									<button
 										type="button"
-										className="pi-kanban-sheet-row"
+										className={`${SHEET_ROW} pi-kanban-sheet-row`}
 										data-kanban-sheet-row="archive"
 										onClick={() => {
 											setSheet(null);
@@ -6338,7 +4881,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 									</button>
 									<button
 										type="button"
-										className="pi-kanban-sheet-row danger"
+										className={`${SHEET_ROW} pi-kanban-sheet-row border-destructive-border text-destructive-foreground active:bg-destructive-soft`}
 										data-kanban-sheet-row="delete"
 										onClick={() => {
 											// the modal takes focus itself: do not hand it back to the `⋮`
@@ -6398,8 +4941,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				})()}
 
 			{drag !== null && drag.active && (
-				<div className="pi-kanban-ghost" style={{ left: drag.x, top: drag.y } as CSSProperties}>
-					<span className="pi-kanban-num">#{drag.number}</span> {drag.title}
+				<div
+					className="pi-kanban-ghost pointer-events-none fixed z-[90] max-w-[220px] -translate-x-1/2 -translate-y-1/2 rotate-1 overflow-hidden text-ellipsis whitespace-nowrap rounded-[var(--kb-radius-card)] border border-primary bg-popover px-[9px] py-1.5 text-xs text-foreground shadow-[var(--shadow-pop)]"
+					style={{ left: drag.x, top: drag.y } as CSSProperties}
+				>
+					<span className="flex-none font-mono text-[10.5px] text-muted-foreground">#{drag.number}</span> {drag.title}
 				</div>
 			)}
 		</div>
