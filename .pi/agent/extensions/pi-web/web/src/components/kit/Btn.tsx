@@ -1,6 +1,5 @@
 import * as React from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import type { KitSize, KitVariant } from "./model.ts";
 
 export { Button, buttonVariants };
@@ -41,7 +40,7 @@ export function Btn({
       size={size}
       asChild={asChild}
       data-kit="btn"
-      className={cn("kit-btn", className)}
+      className={className}
       {...rest}
     />
   );

@@ -351,113 +351,14 @@
   }
 }
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 13px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.2;
-  white-space: nowrap;
-  transition:
-    background 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease;
-}
-
-.btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--border-hover);
-}
-
-.btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 600;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
-}
-
-.btn-ghost {
-  background: transparent;
-  border-color: var(--border-strong);
-  color: var(--text-dim);
-}
-
-.btn-ghost:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--bg-hover);
-}
-
-.btn-danger-ghost {
-  background: transparent;
-  border-color: var(--red-border);
-  color: var(--red-text);
-}
-
-.btn-danger-ghost:hover:not(:disabled) {
-  background: var(--red-soft);
-  border-color: var(--red);
-  color: var(--red-text-strong);
-}
-
-.btn-block {
-  width: 100%;
-}
-
-.btn-sm {
-  padding: 5px 10px;
-  font-size: 12px;
-}
-
-/* Icon-only action buttons (send / stop): square, label kept for a11y only. */
-.btn-icon {
-  padding: 7px 9px;
-  min-width: 32px;
-}
-
-.btn-icon.btn-sm {
-  padding: 5px 7px;
-  min-width: 26px;
-}
-
-.icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-dim);
-  flex: 0 0 auto;
-}
-
-.icon-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-
 /* ------------------------------------------------------------------ */
 /* shadcn kit wrappers (Phase 1: IconButton / Btn / AppDialog / Field)  */
 /* ------------------------------------------------------------------ */
 /* The `radix-mira` preset is denser (`h-7` / `size-7` ≈ 28px) than the
    shell's pre-shadcn chrome (30px icon buttons, ~30px text buttons, ≥40px
    touch targets ≤820px). These unlayered rules win over the Tailwind
-   utilities on the kit components, so Phase 1 keeps the existing geometry
-   (the legacy `.btn` / `.icon-btn` rules stay for un-migrated spots until
-   the Phase 2 page migration settles the final density). */
+   utilities on the kit components, so the shell keeps its existing geometry
+   (the legacy `.btn` / `.icon-btn` rules were deleted in Phase 2c). */
 [data-kit="icon-btn"] {
   width: 30px;
   height: 30px;
@@ -465,21 +366,6 @@
 
 [data-kit="btn"] {
   min-height: 30px;
-}
-
-.kit-dialog-header {
-  position: relative;
-  padding-right: 32px;
-}
-
-.kit-dialog-close {
-  position: absolute;
-  top: 0;
-  right: 0;
-}
-
-.kit-dialog-body {
-  min-width: 0;
 }
 
 .kit-field {
@@ -525,13 +411,21 @@
   color: var(--accent);
 }
 
-/* Floating surfaces: Radix portals the tooltip / menu / popover content into
+/* Radix portals the dialog / tooltip / menu / popover content into
    `document.body`, where the preset's layered `z-50` utility loses to the
-   shell's unlayered layers (`.sidebar` 60, right-panel sheet 65,
-   `.modal-backdrop` 70, legacy `.toasts` 90). These unlayered rules win over
-   the utility, so a tooltip opened from inside a modal (Settings close,
-   Start CLI close, Import refresh/close) stays above the scrim and the card.
-   Sonner's toaster keeps its own higher z-index (it renders inline). */
+   shell's unlayered layers (drawer `.sidebar` 60, right-panel sheet 65,
+   hand-written `.modal-backdrop` 70). Dialogs (`AppDialog`) take the modal
+   layer itself — this is what the hand-written `.modal-backdrop` gave them, so
+   a dialog opened from the phone drawer covers the drawer — and the floating
+   tooltip / menu surfaces stay above every modal, so a tooltip opened from
+   inside a dialog (Settings close, Start CLI close, Import refresh/close) is
+   never clipped under the scrim. Sonner's toaster keeps its own higher
+   z-index (it renders inline). */
+[data-slot="dialog-overlay"],
+[data-slot="dialog-content"] {
+  z-index: 70;
+}
+
 [data-slot="tooltip-content"],
 [data-slot="dropdown-menu-content"],
 [data-slot="popover-content"] {
@@ -556,27 +450,6 @@
 
 .text-input:focus {
   border-color: var(--accent-strong);
-}
-
-/* `.chip` stays until Phase 2c: `StartCliDialog` (still hand-written) renders
-   `class="chip cwd-suggestion"` for its "Recent directories" pills, so the
-   pill box lives here (Tailwind's preflight would otherwise flatten the
-   `<button>` to padding/border 0 and `display: block`). `ToolCard`'s truncated
-   chip is a Tailwind token utility now, and the `.chip` ≤520px font tweak is
-   gone because `button.cwd-suggestion` already sets 11px. */
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text-dim);
-  font-size: 12px;
-  line-height: 1.2;
-  white-space: nowrap;
-  max-width: 240px;
 }
 
 .badge {
@@ -754,67 +627,10 @@
 /* ------------------------------------------------------------------ */
 /* Resizable column handles (sidebar + chat column)                    */
 /* ------------------------------------------------------------------ */
-
-.layout-resizer {
-  position: relative;
-  z-index: 20;
-  flex: 0 0 auto;
-  width: 9px;
-  min-width: 0;
-  cursor: col-resize;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  background: transparent;
-  outline: none;
-}
-
-/* Hairline that only shows on hover / focus / drag. */
-.layout-resizer::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 4px;
-  width: 1px;
-  background: var(--accent);
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-
-.layout-resizer:hover::before,
-.layout-resizer:focus-visible::before,
-.layout-resizer.dragging::before {
-  opacity: 1;
-}
-
-.layout-resizer:focus-visible {
-  background: var(--accent-soft);
-  border-radius: 3px;
-}
-
-/* Straddles the sidebar's right border without taking layout space. */
-.layout-resizer-sidebar {
-  margin: 0 -5px 0 -4px;
-}
-
-/* Centered chat column: the handle rides on the column's right edge. */
-.layout-resizer-chat {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 9px;
-  margin-left: -4px;
-  left: min(
-    calc((100% - var(--turn-nav-w)) / 2 + var(--chat-w) / 2),
-    calc(100% - var(--turn-nav-w))
-  );
-}
-
-.layout-resizer-chat::before {
-  top: 8px;
-  bottom: 8px;
-}
+/* The handle box, accent hairline, focus ring and the drag state are Tailwind
+   in `LayoutResizer.tsx` (`.layout-resizer` stays as the hook for the ≤900px
+   `display: none` rule below); what stays here is the body cursor guard while
+   a drag is in flight. */
 
 /* While a drag is in flight the cursor must not flicker over other content. */
 body.layout-resizing {
@@ -1275,8 +1091,14 @@ body.layout-resizing {
 }
 
 /* ------------------------------------------------------------------ */
-/* Modals, prompt dialog, toasts                                       */
+/* Hand-written modal layer (`ImportDialog`, migrated in Phase 2c-2)    */
 /* ------------------------------------------------------------------ */
+/* `SettingsDialog` and `StartCliDialog` moved onto the kit `AppDialog`
+   (Radix `Dialog` + Tailwind) in Phase 2c-1, which is why `.settings-*`, the
+   `.modal-card.settings-dialog` override, `.cwd-*` / `.chip` pills, the legacy
+   `.btn*` / `.icon-btn` / `.toasts` rules are gone. What stays here is exactly
+   what the last hand-written dialog (`ImportDialog.tsx`: `.modal-*`,
+   `.field*`, `.text-input`, `.badge*`, `.import-*`) still renders. */
 
 .modal-backdrop {
   position: fixed;
@@ -1377,37 +1199,6 @@ body.layout-resizing {
 
 .modal-card-wide {
   width: min(720px, 100%);
-}
-
-/* Start CLI dialog: recent directory chips */
-.cwd-suggestions {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.cwd-suggestion-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-button.cwd-suggestion {
-  cursor: pointer;
-  font-family: var(--mono);
-  font-size: 11px;
-}
-
-button.cwd-suggestion:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--border-strong);
-  background: var(--bg-hover);
-}
-
-button.cwd-suggestion.active {
-  color: var(--accent);
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
 }
 
 /* Import session dialog */
@@ -1565,316 +1356,11 @@ button.cwd-suggestion.active {
 /* ------------------------------------------------------------------ */
 /* Settings dialog (the one settings page)                             */
 /* ------------------------------------------------------------------ */
-
-/* Overrides the `.modal-card` padding/scroll so the head stays put, the nav
-   and the panel scroll independently inside a fixed-height card. */
-.modal-card.settings-dialog {
-  width: min(720px, 100%);
-  height: min(600px, calc(var(--app-h, 100dvh) - 32px));
-  max-height: none;
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-}
-
-.settings-head {
-  flex: 0 0 auto;
-  padding: 12px 12px 10px 16px;
-  border-bottom: 1px solid var(--border);
-}
-
-.settings-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  align-items: stretch;
-}
-
-.settings-nav {
-  flex: 0 0 auto;
-  width: 152px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 10px 8px;
-  border-right: 1px solid var(--border);
-  background: var(--bg-elev);
-}
-
-.settings-tab {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  min-height: 32px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-dim);
-  font-size: 12.5px;
-  font-weight: 500;
-  text-align: left;
-}
-
-.settings-tab:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--bg-hover);
-}
-
-.settings-tab.active {
-  color: var(--accent);
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
-
-.settings-panel {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 14px 16px 16px;
-  outline: none;
-}
-
-/* Inactive panels are `hidden`; the flex display above must not beat it. */
-.settings-panel[hidden] {
-  display: none;
-}
-
-.settings-panel:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--accent-strong);
-}
-
-.settings-panel-head {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.settings-panel-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.settings-panel-hint {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-/* One setting: title + current value, description, control. */
-.settings-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.settings-row-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.settings-row-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.settings-row-current {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--text-faint);
-  overflow-wrap: anywhere;
-}
-
-.settings-row-desc {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.settings-row-desc code,
-.settings-note code {
-  font-family: var(--mono);
-  font-size: 11px;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--code-inline-bg);
-  border: 1px solid var(--border);
-}
-
-.settings-row-control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-/* Appearance: three theme options (Auto / Dark / Light). */
-.settings-theme-options {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-}
-
-.settings-theme-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  text-align: left;
-}
-
-.settings-theme-option:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--bg-hover);
-}
-
-.settings-theme-option.active {
-  border-color: var(--accent-strong);
-  background: var(--accent-soft);
-}
-
-.settings-theme-option:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 1px;
-}
-
-.settings-theme-icon {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  color: var(--text-dim);
-}
-
-.settings-theme-option.active .settings-theme-icon {
-  color: var(--accent);
-}
-
-.settings-theme-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.settings-theme-label {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.settings-theme-hint {
-  color: var(--text-dim);
-  font-size: 11px;
-}
-
-.settings-theme-check {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  color: var(--accent);
-}
-
-/* Shortcuts: TUI baseline summary, per-action selects, reset footer. */
-.settings-tui-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
-}
-
-.settings-tui-label {
-  color: var(--text-dim);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.settings-tui-value {
-  color: var(--text-faint);
-  font-family: var(--mono);
-  font-size: 11px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.settings-select {
-  max-width: 100%;
-  min-width: 0;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 12px;
-}
-
-.settings-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.settings-note {
-  flex: 1 1 200px;
-  min-width: 0;
-  color: var(--text-faint);
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-
-/* Other: storage keys + read-only values. */
-.settings-key-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.settings-key {
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text-faint);
-  font-family: var(--mono);
-  font-size: 10.5px;
-}
-
-.settings-key.stored {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
+/* `SettingsDialog` + `Settings{Appearance,Shortcuts,Other,Row}` are
+   `AppDialog` + `Tabs` + `RadioGroup` + Tailwind now; every `.settings-*` rule
+   (and the `.modal-card.settings-dialog` override) was removed in Phase 2c.
+   The phone bottom sheet / horizontal tab row lives in the Tailwind `max-sm:`
+   classes on the dialog card and the tab list. */
 
 .prompt-card {
   width: min(520px, 100%);
@@ -1960,69 +1446,6 @@ button.cwd-suggestion.active {
   font-size: 11px;
   border-top: 1px solid var(--border);
   padding-top: 8px;
-}
-
-.toasts {
-  position: fixed;
-  right: 14px;
-  bottom: 14px;
-  z-index: 90;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: min(380px, calc(100vw - 28px));
-}
-
-.toast {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 10px 9px 12px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-popover);
-  color: var(--text);
-  font-size: 12.5px;
-  line-height: 1.45;
-  box-shadow: var(--shadow-pop);
-}
-
-.toast-error {
-  border-color: var(--red-border-strong);
-  background: var(--bg-error);
-  color: var(--red-text-strong);
-}
-
-.toast-info {
-  border-color: var(--accent-border);
-}
-
-.toast-success {
-  border-color: var(--accent-border);
-}
-
-.toast-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.toast-close {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-faint);
-}
-
-.toast-close:hover {
-  color: var(--text);
-  background: var(--bg-hover-overlay);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2261,7 +1684,6 @@ html.keyboard-open .chat-inner {
   }
 
   /* Touch targets: ≥40px for chrome, ≥44px for the composer's primary actions. */
-  .icon-btn,
   [data-kit="icon-btn"] {
     width: 40px;
     height: 40px;
@@ -2271,23 +1693,6 @@ html.keyboard-open .chat-inner {
     min-height: 40px;
   }
 
-  .btn {
-    min-height: 40px;
-    padding: 8px 13px;
-  }
-
-  .btn-sm {
-    min-height: 38px;
-    padding: 7px 11px;
-  }
-
-  .btn-icon,
-  .btn-icon.btn-sm {
-    min-width: 44px;
-    min-height: 44px;
-    padding: 8px;
-  }
-
   .composer-attach {
     width: 44px;
     height: 44px;
@@ -2295,7 +1700,7 @@ html.keyboard-open .chat-inner {
 
   /* The send button is the primary action on touch (Enter is bound to newline
      by the TUI keymap in ~/.pi/agent/keybindings.json); both composer actions
-     keep the 44px target the old `.btn-icon` rule gave them. */
+     keep a 44px target. */
   .composer-send {
     min-width: 48px;
     min-height: 44px;
@@ -2317,18 +1722,6 @@ html.keyboard-open .chat-inner {
     min-height: 40px;
   }
 
-  /* Settings dialog controls (the shortcuts editor is no longer hidden on
-     touch — it lives in the settings page now). */
-  .settings-theme-option,
-  .settings-select {
-    min-height: 40px;
-  }
-
-  .toast-close {
-    width: 30px;
-    height: 30px;
-  }
-
   .tool-head {
     min-height: 40px;
   }
@@ -2341,13 +1734,10 @@ html.keyboard-open .chat-inner {
     padding: 9px 10px;
   }
 
-  .import-row-actions .btn {
+  /* `ImportDialog` row actions are kit `Btn`s (`[data-kit="btn"]`); they keep
+     their compact 36px touch box until that dialog migrates in Phase 2c-2. */
+  .import-row-actions [data-kit="btn"] {
     min-height: 36px;
-  }
-
-  button.cwd-suggestion {
-    min-height: 36px;
-    padding: 6px 11px;
   }
 
   /* Safe-area insets (notch / home bar) — the shell is a fixed-height app. */
@@ -2379,16 +1769,13 @@ html.keyboard-open .chat-inner {
   .composer {
     padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
   }
-
-  .toasts {
-    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-  }
 }
 
-/* Touch devices: the settings page keeps its controls at the same ≥40px touch
-   targets (the shortcuts editor is no longer a popover that hides on phones).
-   Phones: modals become bottom sheets so the whole card is reachable with a
-   thumb and the on-screen keyboard does not hide its actions. */
+/* Phones: the hand-written modals still on the `.modal-*` layer (`ImportDialog`
+   until Phase 2c-2) become bottom sheets so the whole card is reachable with a
+   thumb and the on-screen keyboard does not hide its actions. The migrated
+   dialogs (`SettingsDialog`, `StartCliDialog`) carry the same sheet in Tailwind
+   `max-sm:` classes. */
 @media (max-width: 640px) {
   .modal-backdrop {
     align-items: flex-end;
@@ -2410,46 +1797,6 @@ html.keyboard-open .chat-inner {
     max-height: none;
     min-height: 35vh;
     flex: 1 1 auto;
-  }
-
-  /* Settings: a full-height bottom sheet with the section nav as a horizontal
-     tab row on top, so the panel keeps the whole width. */
-  .modal-card.settings-dialog {
-    width: 100%;
-    max-width: none;
-    height: calc(var(--app-h, 100dvh) - 12px);
-    max-height: none;
-    border-radius: 16px 16px 0 0;
-    border-left: none;
-    border-right: none;
-    border-bottom: none;
-    padding: 0 0 env(safe-area-inset-bottom, 0px);
-  }
-
-  .settings-body {
-    flex-direction: column;
-  }
-
-  .settings-nav {
-    width: auto;
-    flex-direction: row;
-    align-items: center;
-    gap: 4px;
-    padding: 8px 10px;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-    overflow-x: auto;
-  }
-
-  .settings-tab {
-    flex: 0 0 auto;
-    width: auto;
-    min-height: 40px;
-    padding: 8px 12px;
-  }
-
-  .settings-panel {
-    padding: 12px 14px 16px;
   }
 
   .import-switch {

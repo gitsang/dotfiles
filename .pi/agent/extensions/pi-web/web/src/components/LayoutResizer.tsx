@@ -7,9 +7,10 @@ import {
   type LayoutStyleTarget,
   type WidthBounds,
 } from "../layout.ts";
+import { cn } from "@/lib/utils";
 
 export interface LayoutResizerProps {
-  /** Which column this handle drives (class name hook + test id). */
+  /** Which column this handle drives (carried as `data-resizer` for the shell + tests). */
   kind: "sidebar" | "chat";
   /** Accessible name, e.g. "Resize sidebar". */
   label: string;
@@ -165,7 +166,20 @@ export function LayoutResizer({
   return (
     <div
       ref={ref}
-      className={`layout-resizer layout-resizer-${kind}`}
+      className={cn(
+        // `.layout-resizer` is the hook the ≤900px `display: none` rule keys on;
+        // the desktop box, hairline, focus ring and drag state are Tailwind on
+        // the accent tokens (the geometry variables stay in `styles.css`).
+        "layout-resizer relative z-20 w-[9px] min-w-0 flex-none cursor-col-resize touch-none bg-transparent outline-none select-none",
+        "before:absolute before:left-1 before:w-px before:bg-primary before:opacity-0 before:transition-opacity",
+        "hover:before:opacity-100 focus-visible:before:opacity-100 [&.dragging]:before:opacity-100",
+        "focus-visible:rounded-[3px] focus-visible:bg-primary-soft",
+        // Straddles the sidebar's right border without taking layout space, or
+        // rides on the centered chat column's right edge.
+        kind === "sidebar"
+          ? "layout-resizer-sidebar -mr-[5px] -ml-1 before:inset-y-0"
+          : "layout-resizer-chat absolute inset-y-0 -ml-1 before:inset-y-2 left-[min(calc((100%_-_var(--turn-nav-w))_/_2_+_var(--chat-w)_/_2),calc(100%_-_var(--turn-nav-w)))]",
+      )}
       role="separator"
       aria-orientation="vertical"
       aria-label={label}

@@ -21,20 +21,33 @@ export interface SettingsShortcutsProps {
   onReset: () => void;
 }
 
+/** Inline `<code>` chips inside the notes (`~/.pi/agent/keybindings.json`, `pi-web.keymap`). */
+const CODE_CLASS =
+  "[&_code]:rounded [&_code]:border [&_code]:border-border [&_code]:bg-[var(--code-inline-bg)] [&_code]:px-1 [&_code]:py-px [&_code]:font-mono [&_code]:text-[11px]";
+
+/** Native `<select>` styled with the shell tokens (keeps the OS picker + type-ahead). */
+const SELECT_CLASS =
+  "max-w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 max-[820px]:min-h-10";
+
 /**
  * Settings → Shortcuts: per-browser keyboard shortcut overrides. By default
  * every composer action follows the pi TUI keybindings
  * (`<agent-dir>/keybindings.json`, served by the daemon); picking a value here
  * overrides it for this browser only (`pi-web.keymap`).
+ *
+ * The rows keep a native `<select>` (the OS picker on touch, type-ahead and
+ * `Escape`-to-close on desktop — the dialog's Escape rule leaves the key to it),
+ * drawn with the shadcn tokens; the action's effective chords + source are the
+ * row's mono "keycap" (`SettingsRow` → `current`).
  */
 export function SettingsShortcuts({ keymap, onSetOverride, onReset }: SettingsShortcutsProps) {
   const anyOverride = hasShortcutOverride(keymap);
   const tuiSummary = tuiShortcutSummary(keymap);
   return (
     <>
-      <div className="settings-tui-summary">
-        <span className="settings-tui-label">TUI baseline</span>
-        <span className="settings-tui-value" title={tuiSummary}>
+      <div className="flex flex-col gap-0.5 rounded-md border border-border bg-secondary px-2.5 py-2">
+        <span className="text-[11px] font-semibold text-muted-foreground">TUI baseline</span>
+        <span className="font-mono text-[11px] leading-[1.45] break-words text-faint" title={tuiSummary}>
           {tuiSummary}
         </span>
       </div>
@@ -54,7 +67,7 @@ export function SettingsShortcuts({ keymap, onSetOverride, onReset }: SettingsSh
             current={`${formatChords(effective)} · ${shortcutSourceLabel(keymap, action)}`}
           >
             <select
-              className="settings-select"
+              className={SELECT_CLASS}
               value={value}
               aria-label={`${SHORTCUT_ACTION_LABELS[action]} shortcut`}
               onChange={(event) => {
@@ -75,8 +88,8 @@ export function SettingsShortcuts({ keymap, onSetOverride, onReset }: SettingsSh
           </SettingsRow>
         );
       })}
-      <div className="settings-foot">
-        <span className="settings-note">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-3">
+        <span className={`min-w-0 flex-[1_1_200px] text-[11.5px] leading-[1.45] text-faint ${CODE_CLASS}`}>
           “Follow TUI” reads <code>~/.pi/agent/keybindings.json</code>; a pick here overrides it for this browser only
           (<code>pi-web.keymap</code>) and never touches the TUI config.
         </span>

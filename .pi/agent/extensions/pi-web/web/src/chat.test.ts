@@ -271,15 +271,13 @@ test("stylesheet: the 2b rules are gone, the geometry / fold / mobile layer stay
     /\.turn-process-body\[hidden\],\s*\n\s*\.tool-body\[hidden\],\s*\n\s*\.msg-body-collapsed \{\s*display: none;/,
     "folded bodies hidden",
   );
-  // `.chip` stays: `StartCliDialog` (still hand-written, Phase 2c) renders
-  // `class="chip cwd-suggestion"` for its Recent-directories pills. Its box must
-  // stay byte-for-byte the pre-2b one, because Tailwind's preflight otherwise
-  // flattens the <button> (measured: padding 0 / border 0 / display block).
-  assert.match(
-    cleanCss,
-    /\n\.chip \{\n\s*display: inline-flex;\n\s*align-items: center;\n\s*gap: 5px;\n\s*padding: 4px 9px;\n\s*border-radius: 999px;\n\s*border: 1px solid var\(--border\);\n\s*background: var\(--bg-elev-2\);\n\s*color: var\(--text-dim\);\n\s*font-size: 12px;\n\s*line-height: 1\.2;\n\s*white-space: nowrap;\n\s*max-width: 240px;\n\}/,
-    "the .chip pill box (still used by StartCliDialog) must stay in the global layer",
-  );
+  // `.chip` is gone: Phase 2c-1 migrated `StartCliDialog`, its last user (the
+  // Recent-directories pills are shadcn `Button`s on the accent tokens now), so
+  // the hand-written pill box must not come back — Tailwind's preflight would
+  // otherwise flatten a bare `<button>` (measured: padding 0 / border 0 /
+  // display block).
+  assert.doesNotMatch(cleanCss, /\n\.chip \{/, "the retired .chip pill box must be gone");
+  assert.doesNotMatch(cleanCss, /button\.cwd-suggestion/, "the retired cwd suggestion pill must be gone");
   // the ≤480px drop of the `，点击展开` hint (it stays in aria-label / title).
   const phoneBlock = /@media \(max-width: 480px\) \{([\s\S]*?)\n\}/.exec(cleanCss);
   assert.ok(phoneBlock, "≤480px block");
@@ -574,16 +572,10 @@ test("un-migrated dialogs: every legacy class hook they still render has a rule 
   // hand-written dialogs / settings page are Phase 2c, so every static class
   // token they render must still resolve to a rule here. When Phase 2c migrates
   // one of these files it leaves this list and the check shrinks with it.
-  const UN_MIGRATED = [
-    "./components/StartCliDialog.tsx",
-    "./components/ImportDialog.tsx",
-    "./components/SettingsDialog.tsx",
-    "./components/SettingsAppearance.tsx",
-    "./components/SettingsShortcuts.tsx",
-    "./components/SettingsOther.tsx",
-    "./components/SettingsRow.tsx",
-    "./components/LayoutResizer.tsx",
-  ] as const;
+  // Phase 2c-1 migrated `StartCliDialog`, the settings page and `LayoutResizer`
+  // onto the kit/Tailwind; `ImportDialog` is the last hand-written dialog
+  // (Phase 2c-2), so it is the only file still guarded here.
+  const UN_MIGRATED = ["./components/ImportDialog.tsx"] as const;
   // Tokens rendered only as a modifier next to another class, or a pre-existing
   // dead name (identical in HEAD: `modal-error import-error`, no rule of its own).
   const ALLOW = new Set(["import-error"]);
@@ -614,7 +606,12 @@ test("un-migrated dialogs: every legacy class hook they still render has a rule 
       assert.ok(hasRule(token), `${path} renders .${token} but styles.css has no rule for it`);
     }
   }
-  // The specific phase-2b regression: StartCliDialog still renders the pill.
-  assert.match(read("./components/StartCliDialog.tsx"), /className=\{`chip cwd-suggestion\$\{/, "Start CLI chips are still .chip .cwd-suggestion");
-  assert.match(cleanCss, /\nbutton\.cwd-suggestion \{/);
+  // The specific phase-2b regression (a class rendered with no rule) must stay
+  // impossible: `ImportDialog` still renders `.text-input` / `.badge` / `.modal-*`,
+  // all of which resolve to rules above. Its Recent-directories sibling
+  // (`StartCliDialog`) migrated in 2c-1 and renders Tailwind only.
+  const startCli = code("./components/StartCliDialog.tsx");
+  assert.doesNotMatch(startCli, /className=\{`chip|\bchip\b|modal-card|text-input\b|cwd-suggestion/, "Start CLI is Tailwind + shadcn now");
+  assert.match(startCli, /from "@\/components\/ui\/button"/, "recent-directory pills are shadcn Buttons");
+  assert.match(cleanCss, /\n\.text-input \{/, "ImportDialog's .text-input rule stays until 2c-2");
 });

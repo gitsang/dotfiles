@@ -284,12 +284,16 @@ test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, p
   // sheet rule (position/inset/z-index) stays in the stylesheet.
   assert.doesNotMatch(cleanCss, /\.right-panel \{[^}]*flex: 0 0 clamp\(/, "hand-written right dock box removed (Tailwind now)");
   assert.doesNotMatch(cleanCss, /\.right-panel \{[^}]*border-left: 1px solid var\(--border\)/, "hand-written right dock border removed (Tailwind now)");
-  // Phase 1 note: toasts render through sonner now, but the legacy `.toast*`
-  // CSS stays until Phase 3 cleans `styles.css`. When that CSS is deleted,
-  // drop/replace these two assertions together (the sonner bridge uses
-  // `--bg-popover` via `ui/sonner.tsx`, which is asserted in `kit.test.ts`).
-  has(/\.toast\s*\{[^}]*background:\s*var\(--bg-popover\)/, "toast surface");
-  has(/\.toast-error\s*\{[^}]*background:\s*var\(--bg-error\)/, "error toast surface");
+  // Phase 2c: the legacy `.toast*` CSS is gone (sonner renders toasts inline
+  // through `ui/sonner.tsx`, which follows `data-theme`; `kit.test.ts` pins the
+  // bridge). The hand-written modal scrim stays for `ImportDialog` (2c-2).
+  assert.doesNotMatch(cleanCss, /\.toast\s*\{/, "legacy toast rule removed (sonner)");
+  assert.doesNotMatch(cleanCss, /\.toasts\s*\{/, "legacy toast container rule removed (sonner)");
+  assert.match(
+    readFileSync(new URL("./components/ui/sonner.tsx", import.meta.url), "utf8"),
+    /dataset\.theme|data-theme/,
+    "sonner follows the root data-theme",
+  );
   has(/\.modal-backdrop\s*\{[^}]*background:\s*var\(--scrim\)/, "modal scrim");
   // The sidebar surface moved to Tailwind (`bg-card` = `--bg-elev`); its
   // hand-written column box is gone (only the ≤820px drawer rule stays) and the
@@ -315,10 +319,14 @@ test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, p
   assert.match(toolCard, /bg-card/, "tool card keeps the elevated surface token");
   assert.match(turnNav, /bg-primary-soft text-primary/, "active turn chip keeps the accent-soft surface");
   assert.doesNotMatch(cleanCss, /\n\.turn-nav-item\.active\s*\{/, "hand-written turn nav active rule removed");
-  // Legacy button rules are Phase 3 cleanup: they are still in the stylesheet
-  // (nothing renders them any more — `kit.test.ts` pins that) and keep the
-  // accent pairing.
-  has(/\.btn-primary\s*\{[^}]*background:\s*var\(--accent\)/, "primary button");
+  // Phase 2c: the legacy `.btn*` / `.icon-btn` rules are gone — every button is
+  // a kit `Btn` / `IconButton` or a shadcn `Button` on the accent tokens the
+  // bridge maps (`--color-primary: var(--accent)`), which the Tailwind test
+  // above pins. Nothing may reintroduce the hand-written primitives.
+  assert.doesNotMatch(cleanCss, /\.btn-primary\s*\{/, "legacy .btn-primary rule removed");
+  assert.doesNotMatch(cleanCss, /\.btn-ghost\s*\{/, "legacy .btn-ghost rule removed");
+  assert.doesNotMatch(cleanCss, /\.icon-btn\s*\{/, "legacy .icon-btn rule removed");
+  assert.match(cleanCss, /--color-primary:\s*var\(--accent\)\s*;/, "primary button colour comes from the bridge");
 });
 
 test("index.html: early theme bootstrap runs before the bundle and matches theme.ts", () => {

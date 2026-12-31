@@ -47,6 +47,28 @@ export function tooltipEnabled(options: { coarsePointer: boolean; disabled?: boo
   return tooltip && !coarsePointer && !disabled;
 }
 
+/**
+ * Whether `document.activeElement` is a usable dialog opener.
+ *
+ * `AppDialog` captures the opener to return focus to it on close. The capture
+ * has to happen during render (before React commits the dialog subtree), so it
+ * must reject anything that is not a real opener:
+ *  - `body` / `html` (nothing was focused — restoring focus there is a no-op),
+ *  - anything already inside a dialog's content, e.g. a re-render after a child
+ *    `<Input autoFocus />` moved focus into the dialog (see
+ *    `StartCliDialog`), so a late render can never replace the real opener.
+ */
+export interface DialogOpenerCandidate {
+  tagName: string;
+  closest(selector: string): unknown;
+}
+
+export function isDialogOpener(active: DialogOpenerCandidate | null | undefined): boolean {
+  if (!active || typeof active.tagName !== "string") return false;
+  if (/^(body|html)$/i.test(active.tagName)) return false;
+  return !active.closest('[data-slot="dialog-content"]');
+}
+
 export type DialogDismissReason = "escape" | "outside" | "close";
 
 /**

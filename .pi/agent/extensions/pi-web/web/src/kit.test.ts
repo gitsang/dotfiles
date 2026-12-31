@@ -11,12 +11,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 
 import {
   TOOLTIP_DELAY_MS,
   dialogDismissAllowed,
   iconButtonAria,
+  isDialogOpener,
   tooltipEnabled,
 } from "./components/kit/model.ts";
 import { TOAST_DURATION_MS, toastDurationMs, toastKey, toastVariant } from "./toast.ts";
@@ -68,6 +69,26 @@ test("dialogDismissAllowed: every dismiss path is swallowed while busy", () => {
   }
 });
 
+test("isDialogOpener: body / html and anything inside a dialog never become the opener", () => {
+  const el = (tagName: string, insideDialog = false): { tagName: string; closest: (s: string) => unknown } => ({
+    tagName,
+    closest: (selector) => (insideDialog && selector === '[data-slot="dialog-content"]' ? {} : null),
+  });
+  // A real opener: the gear, the header `Start CLI` button, any control.
+  assert.equal(isDialogOpener(el("BUTTON")), true);
+  assert.equal(isDialogOpener(el("A")), true);
+  // Nothing focused → nothing to restore (focus would fall to <body> either way).
+  assert.equal(isDialogOpener(null), false);
+  assert.equal(isDialogOpener(undefined), false);
+  assert.equal(isDialogOpener(el("BODY")), false);
+  assert.equal(isDialogOpener(el("body")), false);
+  assert.equal(isDialogOpener(el("HTML")), false);
+  // A re-render after the dialog's own `<Input autoFocus />` moved focus in must
+  // not replace the opener with the dialog's field.
+  assert.equal(isDialogOpener(el("INPUT", true)), false);
+  assert.equal(isDialogOpener(el("BUTTON", true)), false);
+});
+
 test("toast model: kinds keep their durations and dedupe key", () => {
   assert.deepEqual(TOAST_DURATION_MS, { error: 6500, info: 3500, success: 3500 });
   assert.equal(toastDurationMs("error"), 6500);
@@ -88,34 +109,33 @@ test("toast model: kinds keep their durations and dedupe key", () => {
 // Icons: lucide-react only
 // ---------------------------------------------------------------------------
 
-test("Icons.tsx: thin lucide re-exports, legacy names kept, no hand-drawn SVG", () => {
-  const icons = componentSource("Icons.tsx");
-  assert.match(icons, /from "lucide-react"/, "Icons.tsx is a lucide re-export barrel");
-  assert.doesNotMatch(icons, /<svg|<path|<circle|<rect/i, "no hand-drawn SVG markup left");
-  // Every legacy export name stays available for un-migrated call sites.
-  for (const name of [
-    "MenuIcon",
-    "ChevronIcon",
-    "PlusIcon",
-    "ArrowDownIcon",
-    "SendIcon",
-    "StopIcon",
-    "PaperclipIcon",
-    "XIcon",
-    "LogoutIcon",
-    "RefreshIcon",
-    "AlertIcon",
-    "CheckIcon",
-    "OfflineIcon",
-    "SunIcon",
-    "MoonIcon",
-    "MonitorIcon",
-    "GearIcon",
-  ]) {
-    assert.match(icons, new RegExp(`\\b${name}\\b`), `Icons.tsx must still export ${name}`);
+test("Icons.tsx is retired: lucide-react is imported directly everywhere", () => {
+  // Phase 2c: the last call site (`SettingsAppearance`) imports lucide
+  // directly, so the shim is deleted instead of kept as an empty barrel.
+  assert.equal(existsSync(new URL("./components/Icons.tsx", import.meta.url)), false, "Icons.tsx deleted");
+  // Aliases that only ever existed in the shim (the other barrel names —
+  // `XIcon`, `CheckIcon`, `ArrowDownIcon`, `SunIcon`, … — are real lucide-react
+  // exports, so importing them from lucide directly is legitimate).
+  const shimOnlyNames = ["ChevronIcon", "StopIcon", "LogoutIcon", "RefreshIcon", "AlertIcon", "OfflineIcon", "GearIcon"];
+  for (const { path, source } of componentSources) {
+    assert.doesNotMatch(source, /from "\.\/Icons\.tsx"|from "\.\/Icons"|from "\.\.\/Icons"/, `${path} still imports the Icons shim`);
+    for (const name of shimOnlyNames) {
+      assert.ok(!new RegExp(`\\b${name}\\b`).test(source), `${path} still uses the shim-only icon alias ${name}`);
+    }
+    for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*"([^"]+)"/g)) {
+      const names = match[1].split(",").map((part) => part.trim().split(/\s+as\s+/)[0]);
+      const from = match[2];
+      // Any lucide import must use the current names, never a shim alias.
+      if (from === "lucide-react") {
+        assert.ok(!names.includes("GearIcon"), `${path} uses the shim name GearIcon`);
+      }
+    }
   }
-  // The chevron keeps the shared `.chevron` / `.open` rotation the CSS uses.
-  assert.match(icons, /cn\("chevron", open && "open", className\)/);
+  // The chevron rotation the fold heads / menu triggers use is still the shared
+  // `.chevron` / `.open` CSS hook, applied directly on the lucide icon.
+  const turnProcess = componentSource("TurnProcess.tsx");
+  assert.match(turnProcess, /import \{[^}]*\bChevronRight\b[^}]*\} from "lucide-react"/);
+  assert.match(turnProcess, /<ChevronRight className=\{cn\("chevron size-\[13px\]", open && "open"\)\} aria-hidden="true" \/>/);
 });
 
 test("no hand-drawn SVG and no raw colour in any host component", () => {
@@ -140,9 +160,38 @@ test("IconButton: shadcn Button + Radix Tooltip, mandatory aria-label, touch-saf
   assert.match(source, /tooltipEnabled\(\{ coarsePointer, disabled, tooltip: tooltip !== false \}\)/, "tooltip gating");
   assert.match(source, /useCoarsePointer\(\)/, "touch devices drop the tooltip");
   assert.match(source, /<TooltipTrigger asChild>/, "trigger composes with the Button");
-  assert.match(source, /<TooltipContent side=\{side\}/, "tooltip side is configurable");
+  assert.match(source, /<TooltipContent\s+side=\{side\}/, "tooltip side is configurable");
   assert.doesNotMatch(source, /\btitle=/, "no native title attribute (would double the tooltip)");
   assert.match(source, /label: string;/, "label is a required prop");
+
+  // S1 (Phase 2c): the tooltip is a **hover-only** affordance driven by
+  // `hoverOpen`. Radix opens a Tooltip on keyboard focus, which left a tooltip
+  // open after a dialog closed (focus returned to the gear) — its
+  // `DismissableLayer` then prevented the next Escape's default, so the shell
+  // needed two presses. Controlled `open` + no `onOpenChange` means Radix's
+  // own focus / pointer handlers cannot open it: only our pointer handlers do.
+  assert.match(source, /const \[hoverOpen, setHoverOpen\] = React\.useState\(false\)/, "hover state");
+  assert.match(source, /<Tooltip open=\{hoverOpen\}>/, "controlled Radix Tooltip (no internal open state)");
+  assert.doesNotMatch(source, /onOpenChange=/, "Radix handlers (focus) must not drive the open state");
+  assert.match(source, /onPointerEnter=\{\(event\) => \{/, "opens on pointer enter");
+  assert.match(source, /if \(!showTooltip \|\| event\.pointerType === "touch"\) return;/, "touch never opens it");
+  assert.match(source, /openTimerRef\.current = setTimeout\(\(\) => \{[\s\S]*?\}, TOOLTIP_DELAY_MS\);/, "keeps the shared tooltip delay");
+  for (const closer of ["onPointerLeave", "onPointerDown", "onClick"]) {
+    assert.ok(source.includes(`${closer}={(event) => {`), `${closer} closes the tooltip`);
+  }
+  assert.doesNotMatch(source, /onFocus=/, "keyboard focus never opens the tooltip");
+  // Inside a modal the tooltip is the top DismissableLayer and would swallow
+  // Escape: it forwards the key to the enclosing dialog instead.
+  assert.match(source, /const dialogEscape = useDialogEscape\(\);/, "reads the enclosing dialog's Escape forwarder");
+  assert.match(source, /onEscapeKeyDown=\{\(event\) => \{/, "tooltip content handles Escape");
+  // Escape always dismisses the hover tooltip (Radix's own `onDismiss` only
+  // calls `setOpen(false)`, a no-op while `open` is controlled by `hoverOpen`).
+  assert.match(source, /onEscapeKeyDown=\{\(event\) => \{\s+\/\/[^\n]*\n(?:\s+\/\/[^\n]*\n)*\s+setHoverOpen\(false\);/, "Escape closes the hover tooltip");
+  assert.match(source, /setHoverOpen\(false\);\s+\/\/[^\n]*\n(?:\s+\/\/[^\n]*\n)*\s+if \(!dialogEscape\) return;/, "outside a dialog Radix keeps handling the key");
+  assert.match(source, /event\.preventDefault\(\);\s+dialogEscape\.closeFromTooltip\(\);/, "closes the dialog on the same Escape inside a modal");
+  // Controlled open reports `data-state="instant-open"` (Radix only sets
+  // `delayed-open` for its own timer), so the fade/zoom classes cover it.
+  assert.match(source, /data-\[state=instant-open\]:animate-in data-\[state=instant-open\]:fade-in-0 data-\[state=instant-open\]:zoom-in-95/);
 });
 
 test("Btn: shadcn Button variants for the few real text actions", () => {
@@ -154,7 +203,7 @@ test("Btn: shadcn Button variants for the few real text actions", () => {
   assert.match(source, /data-kit="btn"/, "kit hit-box hook");
 });
 
-test("AppDialog: explicit aria-modal (Radix omits it), labelled/described, busy-safe close", () => {
+test("AppDialog: explicit aria-modal (Radix omits it), labelled/described, busy-safe dismiss + Escape rules", () => {
   const source = componentSource("kit/Dialog.tsx");
   assert.match(source, /from "@\/components\/ui\/dialog"/, "built on the shadcn Dialog");
   // Radix Dialog sets role="dialog" but NOT aria-modal; the shell's Escape
@@ -164,13 +213,22 @@ test("AppDialog: explicit aria-modal (Radix omits it), labelled/described, busy-
   assert.match(source, /aria-labelledby=\{titleId\}/);
   assert.match(source, /aria-describedby=\{descriptionId\}/);
   assert.match(source, /showCloseButton=\{false\}/, "close control is our IconButton");
-  // Every dismiss path (Escape, outside click, close button) respects `busy`.
-  assert.match(source, /dialogDismissAllowed\(\{ busy, reason: "escape" \}\)/);
-  assert.match(source, /dialogDismissAllowed\(\{ busy, reason: "outside" \}\)/);
-  assert.match(source, /dialogDismissAllowed\(\{ busy, reason: "close" \}\)/);
+  // Every dismiss path (Escape, outside click, close button, tooltip forward)
+  // is gated by `dialogDismissAllowed({ busy, reason })`.
+  assert.match(source, /const requestClose = React\.useCallback\(\s+\(reason: DialogDismissReason\) => \{\s+if \(dialogDismissAllowed\(\{ busy, reason \}\)\) onOpenChange\(false\);/, "one busy-gated close funnel");
+  assert.match(source, /closeFromTooltip: \(\) => requestClose\("escape"\)/, "tooltip Escape forwards through the same funnel");
+  assert.match(source, /if \(!next && !dialogDismissAllowed\(\{ busy, reason: "escape" \}\)\) return;/, "Radix dismiss path is busy-gated too");
+  assert.match(source, /dialogDismissAllowed\(\{ busy, reason: "outside" \}\)/, "outside click is busy-gated");
+  assert.match(source, /onClick=\{\(\) => requestClose\("close"\)\}/, "close button is busy-gated");
+  // Phase 2c: Escape never closes while a text field / native <select> owns it.
+  assert.match(source, /if \(ownsEscape\(event\.target\) \|\| !dialogDismissAllowed\(\{ busy, reason: "escape" \}\)\) \{\s+event\.preventDefault\(\);/, "input/select Escape rule");
+  assert.match(source, /const ESCAPE_OWNER = \/\^\(input\|textarea\|select\)\$\/i;/, "same element set the hand-written dialogs checked");
+  // The close control is the kit IconButton with a labelled tooltip.
   assert.match(source, /label=\{closeLabel\}/);
+  assert.match(source, /tooltip=\{`\$\{closeLabel\} \(Esc\)`\}/);
   assert.match(source, /icon=\{<X \/>\}/, "close icon is lucide X");
   assert.match(source, /import \{ X \} from "lucide-react"/);
+  assert.doesNotMatch(source, /FOCUSABLE_SELECTOR|addEventListener\("keydown"/, "focus trap + Escape come from Radix, not hand-written code");
 });
 
 test("KitMenu: Radix DropdownMenu keeps menu semantics + the onOpenChange contract", () => {
@@ -230,13 +288,25 @@ test("floating layers (tooltip / menu content) stack above every shell layer", (
     return Number(match[1]);
   };
   // Every host layer a tooltip can be opened over stays below the floating layer:
-  // sidebar drawer (60), right dock sheet (65), modal backdrop (70), legacy toasts (90).
+  // sidebar drawer (60), right dock sheet (65), modal layer (70: the hand-written
+  // `.modal-backdrop` for `ImportDialog` and — Phase 2c — the portaled Radix
+  // dialog overlay/content, which otherwise sat on the preset's `z-50` *under*
+  // the phone drawer). The legacy `.toasts` layer is gone (sonner renders toasts
+  // inline with its own z-index).
   const hostLayers: [string, RegExp][] = [
     ["sidebar drawer", /\.sidebar\s*\{[^}]*z-index:\s*(\d+)/],
     ["right dock sheet", /\.right-panel\s*\{[^}]*z-index:\s*(\d+)/],
     ["modal backdrop", /\.modal-backdrop\s*\{[^}]*z-index:\s*(\d+)/],
-    ["legacy toasts", /\.toasts\s*\{[^}]*z-index:\s*(\d+)/],
   ];
+  assert.doesNotMatch(css, /\.toasts\s*\{/, "legacy .toasts container rule removed (sonner)");
+  // `AppDialog` takes the modal layer, not the preset's layered `z-50`.
+  const dialogRule = /\[data-slot="dialog-overlay"\],\s*\n\[data-slot="dialog-content"\] \{\s*z-index:\s*(\d+);/.exec(css);
+  assert.ok(dialogRule, "dialog overlay/content z-index rule missing");
+  const dialogZ = Number(dialogRule[1]);
+  const drawerZ = zOf(/\.sidebar\s*\{[^}]*z-index:\s*(\d+)/, "sidebar drawer");
+  const dockZ = zOf(/\.right-panel\s*\{[^}]*z-index:\s*(\d+)/, "right dock sheet");
+  assert.ok(dialogZ > drawerZ && dialogZ > dockZ, `dialog z-index ${dialogZ} must beat the drawer ${drawerZ} and the dock sheet ${dockZ}`);
+  assert.ok(floatingZ > dialogZ, `tooltip z-index ${floatingZ} must beat the dialog layer ${dialogZ}`);
   for (const [label, pattern] of hostLayers) {
     const hostZ = zOf(pattern, label);
     assert.ok(floatingZ > hostZ, `floating z-index ${floatingZ} must beat ${label} z-index ${hostZ}`);
@@ -306,16 +376,21 @@ test("key click points use IconButton / Btn and no legacy .btn/.icon-btn classes
   assert.match(mainView, /<Btn/, "Back to session is a kit Btn");
   assert.match(mainView, /aria-label=\{MAIN_VIEW_BACK_LABEL\}/, "label contract kept");
 
+  for (const file of ["ImportDialog.tsx", "RightPanel.tsx"] as const) {
+    assert.match(componentSource(file), /<IconButton/, `${file} close control is an IconButton`);
+  }
   for (const [file, label] of [
-    ["SettingsDialog.tsx", "Close settings"],
-    ["StartCliDialog.tsx", "Close"],
     ["ImportDialog.tsx", "Close"],
     ["RightPanel.tsx", "Close panel"],
   ] as const) {
-    const source = componentSource(file);
-    assert.match(source, /<IconButton/, `${file} close control is an IconButton`);
-    assert.ok(source.includes(`label="${label}"`), `${file} close label is ${label}`);
+    assert.ok(componentSource(file).includes(`label="${label}"`), `${file} close label is ${label}`);
   }
+  // Phase 2c: the two migrated dialogs get their close IconButton from the kit
+  // `AppDialog`, which takes the accessible name as `closeLabel`.
+  assert.match(componentSource("SettingsDialog.tsx"), /<AppDialog/, "SettingsDialog uses AppDialog");
+  assert.match(componentSource("SettingsDialog.tsx"), /closeLabel="Close settings"/, "settings close label kept");
+  assert.match(componentSource("StartCliDialog.tsx"), /<AppDialog/, "StartCliDialog uses AppDialog");
+  assert.match(componentSource("StartCliDialog.tsx"), /closeLabel="Close"/, "start CLI close label kept");
   assert.match(componentSource("ImportDialog.tsx"), /label="Refresh saved sessions"/, "refresh is an icon button");
   assert.match(componentSource("ImportDialog.tsx"), /disabled=\{busy\}/, "busy still disables the icon buttons");
 

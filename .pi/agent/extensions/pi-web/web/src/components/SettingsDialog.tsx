@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { X } from "lucide-react";
-import { IconButton } from "./kit/IconButton.tsx";
+import { useEffect, useState } from "react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./kit/Tabs.tsx";
+import { AppDialog } from "./kit/Dialog.tsx";
 import { SettingsAppearance } from "./SettingsAppearance.tsx";
 import { SettingsShortcuts } from "./SettingsShortcuts.tsx";
 import { SettingsOther } from "./SettingsOther.tsx";
 import {
   DEFAULT_SETTINGS_GROUP,
   SETTINGS_GROUPS,
+  isSettingsGroupId,
   type SettingsGroupId,
 } from "../settings.ts";
 import type { KeyAction, ResolvedKeymap } from "../keymap.ts";
@@ -15,8 +15,59 @@ import type { LayoutPrefs } from "../layout.ts";
 import type { ResolvedTheme, ThemePref } from "../theme.ts";
 import type { ConnectionState } from "../types.ts";
 
-/** Elements the Tab trap cycles through inside the dialog. */
-const FOCUSABLE_SELECTOR = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+/** Same breakpoint as the Tailwind `max-sm:` sheet layout below (40rem). */
+const NARROW_TABS_QUERY = "(max-width: 639.98px)";
+
+/** True while the settings dialog is rendered as the phone bottom sheet. */
+function useNarrowTabs(): boolean {
+  const read = (): boolean =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(NARROW_TABS_QUERY).matches;
+  const [narrow, setNarrow] = useState(read);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(NARROW_TABS_QUERY);
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return narrow;
+}
+
+/** Dialog card box: fixed height, no card padding (the shell owns the rows). */
+const DIALOG_CLASS = [
+  "grid-rows-[auto_1fr] gap-0 overflow-hidden p-0",
+  "w-[min(720px,100%)] max-w-[calc(100%-2rem)] sm:max-w-[720px]",
+  "h-[min(600px,calc(var(--app-h,100dvh)-32px))]",
+  // ≤640px: full-height bottom sheet (the old `.modal-card.settings-dialog` rule).
+  "max-sm:top-auto max-sm:bottom-0 max-sm:h-[calc(var(--app-h,100dvh)-12px)]",
+  "max-sm:w-full max-sm:max-w-none max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none",
+].join(" ");
+
+/** Section nav: a vertical rail on desktop, a horizontal tab row on phones. */
+const TAB_LIST_CLASS = [
+  "w-[152px] flex-none flex-col items-stretch gap-0.5 rounded-none",
+  "border-r border-border bg-transparent p-2.5",
+  "max-sm:h-auto max-sm:w-full max-sm:flex-row max-sm:items-center max-sm:gap-1",
+  "max-sm:overflow-x-auto max-sm:border-r-0 max-sm:border-b max-sm:p-2",
+].join(" ");
+
+const TAB_CLASS = [
+  "min-h-8 justify-start gap-2 rounded-md px-2.5 py-1 text-[12.5px] font-medium",
+  "text-muted-foreground hover:bg-accent hover:text-foreground",
+  "data-active:border-primary-border data-active:bg-primary-soft data-active:text-primary",
+  "dark:text-muted-foreground dark:data-active:border-primary-border dark:data-active:bg-primary-soft",
+  "dark:data-active:text-primary max-sm:h-auto max-sm:min-h-10",
+].join(" ");
+
+/** Panel: the scroll container of one group (Radix hides the inactive ones). */
+const PANEL_CLASS = [
+  "flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto",
+  "px-4 pt-3.5 pb-4 outline-none data-[state=inactive]:hidden",
+  "focus-visible:shadow-[inset_0_0_0_1px_var(--accent-strong)] max-sm:px-3.5 max-sm:pt-3",
+].join(" ");
 
 export interface SettingsDialogProps {
   onClose: () => void;
@@ -49,11 +100,17 @@ export interface SettingsDialogProps {
  *  - **Other** — column widths reset (`pi-web.layout`), local storage keys and
  *    the read-only connection state.
  *
- * Modal behaviour: `role="dialog"` + `aria-modal="true"` (the shell's Escape
- * handlers check `[aria-modal="true"]`, so they never close the drawer / dock /
- * main view underneath this dialog), focus moves into the dialog on open and
- * back to the button that opened it on close, `Tab` cycles inside the dialog,
- * and `Escape` closes it (never while a text field or select owns the key).
+ * Modal behaviour comes from the kit `AppDialog` (Radix `Dialog`):
+ * `role="dialog"` + explicit `aria-modal="true"` (the shell's Escape handlers
+ * check `[aria-modal="true"]`, so they never close the drawer / dock / main
+ * view underneath), `aria-labelledby` → the `Settings` heading, focus moved in
+ * on open and back to the button that opened it on close, `Tab` trapped inside
+ * and `Escape` closing it (never while a text field or native `<select>` owns
+ * the key, and never while a hover tooltip is showing — the tooltip forwards
+ * `Escape` to the dialog instead of swallowing it).
+ *
+ * The three groups are shadcn/Radix `Tabs` (vertical tabs on desktop, the same
+ * tabs as a row inside the phone bottom sheet).
  */
 export function SettingsDialog({
   onClose,
@@ -69,158 +126,54 @@ export function SettingsDialog({
   offline = false,
 }: SettingsDialogProps) {
   const [group, setGroup] = useState<SettingsGroupId>(DEFAULT_SETTINGS_GROUP);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  const tabsRef = useRef<HTMLDivElement | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  // Focus moves into the dialog on open and returns to the button that opened
-  // it (sidebar gear / composer) when the dialog closes.
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.focus();
-    return () => {
-      if (opener && opener.isConnected) opener.focus();
-    };
-  }, []);
-
-  // Escape closes the dialog. A native `<select>` / text field keeps the key
-  // for itself (closing its own popup), and `defaultPrevented` means someone
-  // inside already handled it.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target as HTMLElement | null;
-      if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
-      event.preventDefault();
-      onCloseRef.current();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  /** Tab / Shift+Tab wrap inside the dialog instead of leaving it. */
-  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") return;
-    const root = dialogRef.current;
-    if (!root) return;
-    const focusables = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-      (node) => !node.hasAttribute("disabled") && node.tabIndex >= 0 && node.getClientRects().length > 0,
-    );
-    if (focusables.length === 0) {
-      event.preventDefault();
-      return;
-    }
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    const active = document.activeElement;
-    if (event.shiftKey) {
-      if (active === first || active === root) {
-        event.preventDefault();
-        last.focus();
-      }
-      return;
-    }
-    if (active === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
-
-  /** Arrow keys move between the section tabs (roving tabindex, no extra stops). */
-  const onTabListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const index = SETTINGS_GROUPS.findIndex((entry) => entry.id === group);
-    let next = -1;
-    if (event.key === "ArrowDown" || event.key === "ArrowRight") next = (index + 1) % SETTINGS_GROUPS.length;
-    else if (event.key === "ArrowUp" || event.key === "ArrowLeft")
-      next = (index - 1 + SETTINGS_GROUPS.length) % SETTINGS_GROUPS.length;
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = SETTINGS_GROUPS.length - 1;
-    if (next < 0) return;
-    event.preventDefault();
-    const id = SETTINGS_GROUPS[next].id;
-    setGroup(id);
-    tabsRef.current?.querySelector<HTMLButtonElement>(`#settings-tab-${id}`)?.focus();
-  };
+  const narrowTabs = useNarrowTabs();
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <div
-        className="modal-card modal-card-wide settings-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-dialog-title"
-        tabIndex={-1}
-        ref={dialogRef}
-        onKeyDown={onDialogKeyDown}
+    <AppDialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      titleId="settings-dialog-title"
+      title="Settings"
+      closeLabel="Close settings"
+      className={DIALOG_CLASS}
+      headerClassName="flex-none border-b border-border pt-3 pr-2.5 pb-2.5 pl-4"
+      bodyClassName="flex min-h-0 min-w-0 flex-col"
+    >
+      <Tabs
+        value={group}
+        onValueChange={(next) => {
+          if (isSettingsGroupId(next)) setGroup(next);
+        }}
+        orientation={narrowTabs ? "horizontal" : "vertical"}
+        className="flex min-h-0 min-w-0 flex-1 flex-row gap-0 max-sm:flex-col"
       >
-        <div className="modal-head settings-head">
-          <h2 id="settings-dialog-title" className="modal-title">
-            Settings
-          </h2>
-          <div className="modal-spacer" />
-          <IconButton
-            label="Close settings"
-            tooltip="Close settings (Esc)"
-            icon={<X />}
-            onClick={onClose}
-          />
-        </div>
-        <div className="settings-body">
-          <div
-            className="settings-nav"
-            role="tablist"
-            aria-orientation="vertical"
-            aria-label="Settings sections"
-            ref={tabsRef}
-            onKeyDown={onTabListKeyDown}
-          >
-            {SETTINGS_GROUPS.map((entry) => {
-              const active = entry.id === group;
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  role="tab"
-                  id={`settings-tab-${entry.id}`}
-                  className={`settings-tab${active ? " active" : ""}`}
-                  aria-selected={active}
-                  aria-controls={`settings-panel-${entry.id}`}
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => setGroup(entry.id)}
-                >
-                  {entry.label}
-                </button>
-              );
-            })}
-          </div>
+        <TabsList aria-label="Settings sections" className={TAB_LIST_CLASS}>
           {SETTINGS_GROUPS.map((entry) => (
-            <div
-              key={entry.id}
-              className="settings-panel"
-              role="tabpanel"
-              id={`settings-panel-${entry.id}`}
-              aria-labelledby={`settings-tab-${entry.id}`}
-              hidden={entry.id !== group}
-              tabIndex={0}
-            >
-              <div className="settings-panel-head">
-                <h3 className="settings-panel-title">{entry.label}</h3>
-                <p className="settings-panel-hint">{entry.hint}</p>
-              </div>
-              {entry.id === "appearance" && (
-                <SettingsAppearance theme={theme} resolved={resolvedTheme} onThemeChange={onThemeChange} />
-              )}
-              {entry.id === "shortcuts" && (
-                <SettingsShortcuts keymap={keymap} onSetOverride={onSetKeybindingOverride} onReset={onResetKeybindings} />
-              )}
-              {entry.id === "other" && (
-                <SettingsOther layout={layout} onResetLayout={onResetLayout} conn={conn} offline={offline} />
-              )}
-            </div>
+            <TabsTrigger key={entry.id} value={entry.id} className={TAB_CLASS}>
+              {entry.label}
+            </TabsTrigger>
           ))}
-        </div>
-      </div>
-    </div>
+        </TabsList>
+        {SETTINGS_GROUPS.map((entry) => (
+          <TabsContent key={entry.id} value={entry.id} className={PANEL_CLASS}>
+            <div className="flex flex-none flex-col gap-0.5">
+              <h3 className="text-[13px] font-semibold text-foreground">{entry.label}</h3>
+              <p className="text-xs leading-[1.45] text-muted-foreground">{entry.hint}</p>
+            </div>
+            {entry.id === "appearance" && (
+              <SettingsAppearance theme={theme} resolved={resolvedTheme} onThemeChange={onThemeChange} />
+            )}
+            {entry.id === "shortcuts" && (
+              <SettingsShortcuts keymap={keymap} onSetOverride={onSetKeybindingOverride} onReset={onResetKeybindings} />
+            )}
+            {entry.id === "other" && (
+              <SettingsOther layout={layout} onResetLayout={onResetLayout} conn={conn} offline={offline} />
+            )}
+          </TabsContent>
+        ))}
+      </Tabs>
+    </AppDialog>
   );
 }

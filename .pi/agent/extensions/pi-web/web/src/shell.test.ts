@@ -130,15 +130,22 @@ test("stylesheet: the migrated component rules are gone, the global layer stays"
       `styles.css still carries the migrated rule "${selector}"`,
     );
   }
-  // Keep the `.badge` / `.chip` / `.text-input` blocks: `ImportDialog` /
-  // `StartCliDialog` (`.chip cwd-suggestion` pills) / the settings page are still
-  // on them (Phase 2c). The `.brand*` rules did go away in Phase 2b with their
-  // last user (`ChatView`'s empty-state mark is Tailwind now) — pinned as
-  // removed below so they are never silently re-added.
-  for (const kept of [".badge {", ".chip {", ".text-input {"]) {
+  // Keep the `.badge` / `.text-input` blocks: `ImportDialog` (Phase 2c-2, the
+  // last hand-written dialog) still renders them. The `.chip` pill went away in
+  // Phase 2c-1 with its last user (`StartCliDialog`'s recent-directory chips are
+  // shadcn `Button`s now), as did the `.brand*` rules in Phase 2b — all pinned
+  // as removed below so they are never silently re-added.
+  for (const kept of [".badge {", ".text-input {"]) {
     assert.ok(cleanCss.includes(kept), `un-migrated component CSS "${kept}" must stay`);
   }
-  for (const gone2 of [".brand {", ".brand-mark {", ".brand-name {", ".chat-view {", ".chat-jump-latest {"]) {
+  for (const gone2 of [
+    ".brand {",
+    ".brand-mark {",
+    ".brand-name {",
+    ".chat-view {",
+    ".chat-jump-latest {",
+    ".chip {",
+  ]) {
     assert.ok(!cleanCss.includes(`\n${gone2}`), `migrated component CSS "${gone2}" must be gone`);
   }
 
@@ -167,9 +174,16 @@ test("stylesheet: the migrated component rules are gone, the global layer stays"
   }
   assert.match(safeArea, /padding-top: calc\(8px \+ env\(safe-area-inset-top, 0px\)\)/);
   assert.match(safeArea, /padding-bottom: env\(safe-area-inset-bottom, 0px\)/);
-  // The resizer geometry is Phase 2c: untouched.
-  assert.match(cleanCss, /\.layout-resizer \{[^}]*cursor: col-resize;/);
-  assert.match(cleanCss, /\.layout-resizer-chat \{[^}]*left: min\(/);
+  // The resizer box / hairline / chat-column geometry moved to Tailwind in
+  // `LayoutResizer.tsx` (Phase 2c); only the ≤900px `display: none` hook and the
+  // body cursor guard stay in the stylesheet.
+  const resizer = read("./components/LayoutResizer.tsx");
+  assert.match(resizer, /"layout-resizer relative z-20 w-\[9px\] min-w-0 flex-none cursor-col-resize touch-none\b/, "handle box is Tailwind");
+  assert.match(resizer, /left-\[min\(calc\(\(100%_-_var\(--turn-nav-w\)\)_\/_2_\+_var\(--chat-w\)_\/_2\),calc\(100%_-_var\(--turn-nav-w\)\)\)\]/, "chat handle rides the column edge");
+  assert.doesNotMatch(cleanCss, /\.layout-resizer \{[^}]*cursor: col-resize;/, "hand-written resizer box removed");
+  assert.doesNotMatch(cleanCss, /\.layout-resizer-chat \{[^}]*left: min\(/, "hand-written chat handle geometry removed");
+  assert.match(cleanCss, /body\.layout-resizing \{[^}]*cursor: col-resize;/, "drag cursor guard stays");
+  assert.match(cleanCss, /\.layout-resizer \{\s*display: none;/, "≤900px hides the handles");
 });
 
 test("sidebar: Tailwind column, plugin slots, footer + gear, no session-list DOM in the host", () => {

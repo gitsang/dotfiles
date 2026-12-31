@@ -289,35 +289,45 @@ test("App renders SettingsDialog with theme, keymap, layout and connection props
   assert.match(app, /const handleResetLayout = useCallback\(\(\) => \{\n    commitLayout\(\{ sidebarWidth: DEFAULT_SIDEBAR_WIDTH, chatWidth: DEFAULT_CHAT_WIDTH \}\);/);
 });
 
-test("SettingsDialog: modal dialog semantics, three groups, Escape / focus / tab handling", () => {
+test("SettingsDialog: AppDialog modal semantics, three Tabs groups, Escape / focus handling", () => {
   const dialog = read("./components/SettingsDialog.tsx");
-  assert.match(dialog, /role="dialog"/);
-  assert.match(dialog, /aria-modal="true"/);
-  assert.match(dialog, /aria-labelledby="settings-dialog-title"/);
-  assert.match(dialog, /id="settings-dialog-title"/);
-  assert.match(dialog, /role="tablist"/);
-  assert.match(dialog, /role="tab"/);
-  assert.match(dialog, /role="tabpanel"/);
-  // The three groups are the tabs from the pure settings model, and every group
-  // component is rendered.
-  assert.match(dialog, /SETTINGS_GROUPS\.map/);
-  assert.match(dialog, /entry\.id === "appearance" && \(\n\s+<SettingsAppearance/);
-  assert.match(dialog, /entry\.id === "shortcuts" && \(\n\s+<SettingsShortcuts/);
-  assert.match(dialog, /entry\.id === "other" && \(\n\s+<SettingsOther/);
-  // Escape closes the dialog (never from a text field / select, never when
-  // another handler already consumed the key).
-  assert.match(dialog, /if \(event\.key !== "Escape" \|\| event\.defaultPrevented\) return;/);
-  assert.match(dialog, /\/\^\(input\|textarea\|select\)\$\/i\.test\(target\.tagName\)\)\) return;/);
-  assert.match(dialog, /onCloseRef\.current\(\)/);
-  // Focus moves into the dialog on open and back to the opener on close.
-  assert.match(dialog, /const opener = document\.activeElement instanceof HTMLElement \? document\.activeElement : null;/);
-  assert.match(dialog, /dialogRef\.current\?\.focus\(\)/);
-  assert.match(dialog, /if \(opener && opener\.isConnected\) opener\.focus\(\)/);
-  // Tab wraps inside the dialog; arrow keys move between the tabs.
-  assert.match(dialog, /if \(event\.key !== "Tab"\) return;/);
-  assert.match(dialog, /last\.focus\(\)/);
-  assert.match(dialog, /first\.focus\(\)/);
-  assert.match(dialog, /event\.key === "ArrowDown" \|\| event\.key === "ArrowRight"/);
+  // Phase 2c: the modal shell is the kit `AppDialog` (Radix `Dialog`). It — not
+  // this file — carries `role="dialog"`, `aria-modal="true"` (the shell's
+  // Escape handlers key on `[aria-modal="true"]`), `aria-labelledby`,
+  // the focus trap and Escape (see `kit.test.ts` + `dialogs.test.ts`).
+  assert.match(dialog, /import \{ AppDialog \} from "\.\/kit\/Dialog\.tsx"/, "settings shell is the kit AppDialog");
+  assert.match(dialog, /<AppDialog\n\s+open\n/, "mounted dialogs are always open (App gates the mount)");
+  assert.match(dialog, /onOpenChange=\{\(next\) => \{\n\s+if \(!next\) onClose\(\);/, "Escape / close funnels into onClose");
+  assert.match(dialog, /titleId="settings-dialog-title"/, "aria-labelledby target");
+  assert.match(dialog, /title="Settings"/, "heading is the dialog title");
+  assert.match(dialog, /closeLabel="Close settings"/, "close icon button stays labelled");
+  // The three groups are shadcn/Radix `Tabs` driven by the pure settings model.
+  assert.match(dialog, /import \{ Tabs, TabsContent, TabsList, TabsTrigger \} from "\.\/kit\/Tabs\.tsx"/, "section nav is the shadcn Tabs wrapper");
+  assert.match(dialog, /<Tabs\n\s+value=\{group\}/, "controlled Tabs value");
+  assert.match(dialog, /if \(isSettingsGroupId\(next\)\) setGroup\(next\)/, "only known group ids are accepted");
+  assert.match(dialog, /orientation=\{narrowTabs \? "horizontal" : "vertical"\}/, "vertical rail on desktop, horizontal row on phones");
+  assert.match(dialog, /<TabsList aria-label="Settings sections"/, "tablist keeps its accessible name");
+  assert.match(dialog, /SETTINGS_GROUPS\.map/, "groups come from the pure settings model");
+  assert.match(dialog, /\{entry\.id === "appearance" && \(\n\s+<SettingsAppearance/);
+  assert.match(dialog, /\{entry\.id === "shortcuts" && \(\n\s+<SettingsShortcuts/);
+  assert.match(dialog, /\{entry\.id === "other" && \(\n\s+<SettingsOther/);
+  // `role="tab"`, `role="tabpanel"`, `aria-selected`, the tab/panel ids, the
+  // focus trap, `Tab` wrapping and the Escape handler are Radix's now: none of
+  // the hand-written trap / keydown / focus-restore code may come back.
+  const code = dialog.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  for (const legacy of [
+    /role="dialog"/,
+    /aria-modal/,
+    /role="tablist"/,
+    /role="tabpanel"/,
+    /FOCUSABLE_SELECTOR/,
+    /addEventListener\("keydown"/,
+    /onDialogKeyDown|onTabListKeyDown/,
+    /onCloseRef/,
+    /tabIndex=\{/,
+  ]) {
+    assert.doesNotMatch(code, legacy, `hand-written modal code came back: ${legacy}`);
+  }
   // Group components exist.
   for (const file of [
     "./components/SettingsAppearance.tsx",
@@ -329,37 +339,56 @@ test("SettingsDialog: modal dialog semantics, three groups, Escape / focus / tab
   }
 });
 
-test("settings groups: appearance theme picker, shortcut overrides, other prefs", () => {
+test("settings groups: appearance RadioGroup, shortcut overrides, other prefs", () => {
   const appearance = read("./components/SettingsAppearance.tsx");
-  assert.match(appearance, /role="radiogroup"/);
-  assert.match(appearance, /role="radio"/);
-  assert.match(appearance, /aria-checked=\{active\}/);
-  assert.match(appearance, /THEME_PREFS\.map/);
-  assert.match(appearance, /if \(!active\) onThemeChange\(pref\)/, "theme applies immediately, no Save button");
+  assert.match(appearance, /from "@\/components\/ui\/radio-group"/, "theme picker is a shadcn RadioGroup");
+  assert.match(appearance, /<RadioGroup\n\s+value=\{theme\}/, "controlled by the stored preference");
+  assert.match(appearance, /if \(!isThemePref\(next\) \|\| next === theme\) return;/, "only theme prefs, no-op on the active one");
+  assert.match(appearance, /onThemeChange\(next\)/, "theme applies immediately, no Save button");
+  assert.match(appearance, /THEME_PREFS\.map/, "options come from the pure theme model");
+  assert.match(appearance, /<RadioGroupItem id=\{`settings-theme-\$\{pref\}`\} value=\{pref\}/, "one radio item per pref");
+  assert.match(appearance, /aria-label="Theme"/, "radiogroup name");
+  assert.match(appearance, /import \{ Check, Monitor, Moon, Sun \} from "lucide-react"/, "lucide icons (no Icons.tsx shim)");
+  assert.doesNotMatch(appearance, /role="radiogroup"|role="radio"|aria-checked/, "ARIA comes from Radix RadioGroup");
+  assert.doesNotMatch(appearance, /settings-theme-option|Icons\.tsx/, "no legacy pill classes / icon shim");
 
   const shortcuts = read("./components/SettingsShortcuts.tsx");
   assert.match(shortcuts, /SHORTCUT_ACTIONS\.map/);
   assert.match(shortcuts, /Follow TUI \(\{formatChords\(keymap\.tui\[action\]\)\}\)/);
   assert.match(shortcuts, /<option value="\[\]">Unbound<\/option>/);
   assert.match(shortcuts, /onSetOverride\(action, parseShortcutSelectValue\(event\.target\.value\)\)/);
+  assert.match(shortcuts, /aria-label=\{`\$\{SHORTCUT_ACTION_LABELS\[action\]\} shortcut`\}/, "each select is named");
+  assert.match(shortcuts, /<select/, "native select keeps the OS picker / type-ahead");
+  assert.match(shortcuts, /<Btn/, "reset button is the kit Btn");
   assert.match(shortcuts, /Reset to TUI/);
   assert.match(shortcuts, /disabled=\{!anyOverride\}/);
+  assert.doesNotMatch(shortcuts, /settings-select|settings-tui|settings-foot|settings-note/, "no legacy settings class hooks");
 
   const other = read("./components/SettingsOther.tsx");
   assert.match(other, /title="Column widths"/);
+  assert.match(other, /<Btn/, "Reset layout is the kit Btn");
   assert.match(other, /Reset layout/);
   assert.match(other, /disabled=\{defaultLayout\}/);
   assert.match(other, /LOCAL_STORAGE_KEYS\.map/);
   assert.match(other, /storedPreferenceKeys\(settingsStorage\(\)\)/);
   assert.match(other, /title="Connection"/);
+  assert.match(other, /data-stored=\{present\}/, "stored keys are marked for styling/tests");
+  assert.doesNotMatch(other, /settings-key|settings-row/, "no legacy settings class hooks");
 
+  // `SettingsRow` keeps its prop contract; only the styling changed.
   const row = read("./components/SettingsRow.tsx");
-  assert.match(row, /className="settings-row-title"/);
-  assert.match(row, /className="settings-row-current"/);
-  assert.match(row, /className="settings-row-desc"/);
+  assert.match(row, /export interface SettingsRowProps/);
+  for (const prop of ["title: string;", "description?: ReactNode;", "current?: ReactNode;", "children?: ReactNode;"]) {
+    assert.ok(row.includes(prop), `SettingsRowProps keeps ${prop}`);
+  }
+  assert.match(row, /export function SettingsRow\(\{ title, description, current, children \}: SettingsRowProps\)/);
+  assert.match(row, /current !== undefined && \(/, "current is optional (read-only rows omit it)");
+  assert.match(row, /<h3 className="text-\[13px\] font-semibold text-foreground">\{title\}<\/h3>/);
+  assert.match(row, /font-mono text-\[11px\]/, "the current value keeps its mono keycap");
+  assert.doesNotMatch(row, /settings-row-title|settings-row-current|settings-row-desc/, "no legacy settings class hooks");
 });
 
-test("stylesheet: sidebar footer pin, settings dialog layout and mobile sheet", () => {
+test("stylesheet: sidebar footer pin, settings dialog is Tailwind + Tabs, no .settings-* rules left", () => {
   const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
   // No leftover theme/shortcut popover styling.
@@ -381,34 +410,55 @@ test("stylesheet: sidebar footer pin, settings dialog layout and mobile sheet", 
   assert.doesNotMatch(clean, /\.sidebar-settings-label/, "dead gear text-label rule removed");
   assert.match(clean, /\[data-kit="icon-btn"\]\s*\{\s*width:\s*30px;\s*height:\s*30px;\s*\}/, "desktop gear hit box is 30×30");
 
-  // Settings dialog overrides the modal card: fixed height, inner scrolling.
-  assert.match(
-    clean,
-    /\.modal-card\.settings-dialog\s*\{[^}]*height:\s*min\(600px,\s*calc\(var\(--app-h,\s*100dvh\)\s*-\s*32px\)\)\s*;[^}]*overflow:\s*hidden\s*;/,
-  );
-  assert.match(clean, /\.modal-card\.settings-dialog\s*\{[^}]*padding:\s*0\s*;/);
-  assert.match(clean, /\.settings-nav\s*\{[^}]*border-right:\s*1px solid var\(--border\)\s*;/);
-  assert.match(clean, /\.settings-panel\s*\{[^}]*overflow-y:\s*auto\s*;/);
-  // Inactive tabpanels are `hidden`; the flex display must not beat it.
-  assert.match(clean, /\.settings-panel\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
-  // Theme option active state uses the accent tokens (both palettes).
-  assert.match(clean, /\.settings-theme-option\.active\s*\{[^}]*background:\s*var\(--accent-soft\)\s*;/);
-  assert.match(clean, /\.settings-tab\.active\s*\{[^}]*color:\s*var\(--accent\)\s*;/);
+  // Phase 2c: the whole `.settings-*` block and the `.modal-card.settings-dialog`
+  // override are gone — the dialog is `AppDialog` + `Tabs` + Tailwind.
+  for (const selector of [
+    ".settings-dialog",
+    ".settings-head",
+    ".settings-body",
+    ".settings-nav",
+    ".settings-tab",
+    ".settings-panel",
+    ".settings-row",
+    ".settings-tui-summary",
+    ".settings-select",
+    ".settings-foot",
+    ".settings-note",
+    ".settings-key",
+    ".settings-theme-option",
+    ".settings-theme-icon",
+    ".settings-theme-check",
+  ]) {
+    assert.ok(!clean.includes(selector), `styles.css still carries the retired rule "${selector}"`);
+  }
 
-  // Phones: the settings dialog becomes a full-height bottom sheet with the
-  // section nav as a horizontal tab row.
-  const phones = /@media \(max-width: 640px\)\s*\{([\s\S]*)\n\}\s*$/.exec(clean);
-  assert.ok(phones, "≤640px block");
-  assert.match(phones[1], /\.modal-card\.settings-dialog\s*\{[^}]*height:\s*calc\(var\(--app-h,\s*100dvh\)\s*-\s*12px\)\s*;/);
-  assert.match(phones[1], /\.settings-body\s*\{[^}]*flex-direction:\s*column\s*;/);
-  assert.match(phones[1], /\.settings-nav\s*\{[^}]*flex-direction:\s*row\s*;/);
+  // The dialog card, the tab rail and the scrollable panel are Tailwind in
+  // `SettingsDialog.tsx`: fixed height + inner scrolling on desktop, the phone
+  // bottom sheet + horizontal tab row through `max-sm:` classes, the inactive
+  // Radix panel hidden by `data-[state=inactive]:hidden` (a plain `hidden`
+  // attribute would lose to `display: flex`).
+  const dialog = read("./components/SettingsDialog.tsx");
+  assert.match(dialog, /h-\[min\(600px,calc\(var\(--app-h,100dvh\)-32px\)\)\]/, "fixed card height");
+  assert.match(dialog, /grid-rows-\[auto_1fr\]/, "header + body rows");
+  assert.match(dialog, /overflow-hidden p-0/, "card padding/overflow owned by the shell");
+  assert.match(dialog, /w-\[min\(720px,100%\)\] max-w-\[calc\(100%-2rem\)\] sm:max-w-\[720px\]/, "720px card (beats the preset sm:max-w-sm)");
+  assert.match(dialog, /max-sm:top-auto max-sm:bottom-0 max-sm:h-\[calc\(var\(--app-h,100dvh\)-12px\)\]/, "phone bottom sheet");
+  assert.match(dialog, /max-sm:w-full max-sm:max-w-none max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none/);
+  assert.match(dialog, /border-r border-border bg-transparent p-2\.5/, "vertical section rail");
+  assert.match(dialog, /max-sm:flex-row max-sm:items-center/, "horizontal tab row on phones");
+  assert.match(dialog, /max-sm:overflow-x-auto/, "phone tab row scrolls");
+  assert.match(dialog, /overflow-y-auto/, "panel scrolls");
+  assert.match(dialog, /data-\[state=inactive\]:hidden/, "inactive panels hidden");
+  assert.match(dialog, /data-active:border-primary-border data-active:bg-primary-soft data-active:text-primary/, "active tab on the accent tokens");
+  assert.match(dialog, /max-sm:min-h-10/, "phone tab touch target ≥40px");
+  assert.match(dialog, /NARROW_TABS_QUERY = "\(max-width: 639\.98px\)"/, "same breakpoint as the max-sm: sheet");
 
-  // Touch targets: ≥40px for the gear button, tabs, theme options and selects.
-  const narrow = /@media \(max-width: 820px\)\s*\{([\s\S]*?)\n\}\n/.exec(clean);
-  assert.ok(narrow, "≤820px block");
-  assert.match(clean, /\.settings-theme-option,\s*\n\s*\.settings-select\s*\{[^}]*min-height:\s*40px\s*;/);
-  // The gear's ≥40px touch box comes from the kit icon-button rule inside the
-  // ≤820px touch block (the per-gear `.sidebar-settings-btn` override is gone).
+  // Touch targets ≤820px: the theme options, the shortcut selects and the kit
+  // buttons (gear included) stay ≥40px.
+  const appearance = read("./components/SettingsAppearance.tsx");
+  assert.match(appearance, /max-\[820px\]:min-h-10/, "theme options ≥40px on touch");
+  const shortcuts = read("./components/SettingsShortcuts.tsx");
+  assert.match(shortcuts, /max-\[820px\]:min-h-10/, "shortcut selects ≥40px on touch");
   assert.match(
     css,
     /@media \(max-width: 820px\) \{[\s\S]*?\/\* Touch targets: ≥40px[\s\S]*?\[data-kit="icon-btn"\]\s*\{\s*width:\s*40px;\s*height:\s*40px;\s*\}/,
