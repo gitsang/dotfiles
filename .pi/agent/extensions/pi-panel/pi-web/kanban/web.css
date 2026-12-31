@@ -1,0 +1,116 @@
+/* pi-panel.kanban — plugin Tailwind CSS v4 source.
+ *
+ * Built by `pi-web/scripts/build-plugin-web.mjs`: importing this file from
+ * `web.tsx` (`import css from "./web.css"`) makes the bundler compile it with
+ * the host's Tailwind (`pi-web/web/node_modules/tailwindcss`) and inline the
+ * resulting CSS string into `web.js`, which the plugin renders into its own
+ * `<style>` element. The plugin therefore stays a self-contained ES module: no
+ * stylesheet is fetched from the host, and `pi-web/web/src/styles.css` is never
+ * touched.
+ *
+ * Two rules make the compiled CSS host-aligned:
+ *
+ *  1. **`@theme inline` bridge only.** The plugin never declares a colour: the
+ *     block at the bottom points the shadcn semantic names (`--color-primary`,
+ *     `--color-border`, …) at the *host* palette (`--bg`, `--text`, `--accent`,
+ *     …, declared by `pi-web/web/src/styles.css` for both themes) and is a copy
+ *     of the host's own bridge (`web.css.test.ts` keeps them identical). `inline`
+ *     makes Tailwind substitute the value into each utility, so a class reads
+ *     `background-color: var(--bg-elev)` — the same token the hand-written CSS
+ *     used, with no fallback and no raw colour.
+ *  2. **`source(none)` + explicit `@source`.** The host has no vite root here, so
+ *     the implicit "scan the whole project" default would walk the plugin
+ *     directory (tests included). The two `@source` lines below name exactly what
+ *     is scanned: this plugin's `web.tsx` and the host-vendored shadcn/ui + kit
+ *     components it renders (their class strings live in the host's source).
+ *
+ * `dark:` follows the host: `data-theme` on `<html>` is pi-web's only theme
+ * switch (never a `.dark` class).
+ */
+
+@import "tailwindcss" source(none);
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* shadcn components use `dark:` — pi-web's source of truth is the root
+   `data-theme` attribute (host `web/src/styles.css` has the same variant). */
+@custom-variant dark (&:where([data-theme="dark"] *, [data-theme="dark"]));
+
+/* What Tailwind scans for candidate classes: the plugin's own markup plus the
+   host `ui/*` and `kit/*` components the board renders (their class strings
+   live in `pi-web/web/src`), so reusing them needs no per-component config.
+   `*.tsx` in this directory is the plugin's browser facet (`web.tsx` today, and
+   any file a page split adds later); the `.ts` modules and tests stay out. */
+@source "./*.tsx";
+@source "../../../pi-web/web/src/components/ui";
+@source "../../../pi-web/web/src/components/kit";
+
+/* ------------------------------------------------------------------ */
+/* Tailwind v4 ↔ pi-web token bridge                                   */
+/* ------------------------------------------------------------------ */
+/* A copy of the host's `@theme inline` block (`pi-web/web/src/styles.css`):
+ * every value is one pi-web palette token (`var(--bg)`, `--text`, `--accent`,
+ * …) or a step of the host `--radius` scale, so both themes stay driven by the
+ * host palette and the plugin ships no colour of its own. `web.css.test.ts`
+ * parses both files and fails when they drift apart.
+ *
+ * Note: `--color-accent` is the neutral hover fill, NOT pi-web's brand green
+ * (`--accent`): shadcn's `accent` is a subtle surface, `primary`/`ring` are the
+ * brand colour.
+ */
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-card: var(--bg-elev);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--bg-popover);
+  --color-popover-foreground: var(--text);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--accent-contrast);
+  --color-secondary: var(--bg-elev-2);
+  --color-secondary-foreground: var(--text);
+  --color-muted: var(--bg-elev-2);
+  --color-muted-foreground: var(--text-dim);
+  --color-accent: var(--bg-hover);
+  --color-accent-foreground: var(--text);
+  --color-destructive: var(--red);
+  --color-border: var(--border);
+  --color-input: var(--border-strong);
+  --color-ring: var(--accent);
+  --color-faint: var(--text-faint);
+  --color-primary-strong: var(--accent-strong);
+  --color-primary-soft: var(--accent-soft);
+  --color-primary-border: var(--accent-border);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--amber);
+  --color-warning-foreground: var(--amber-text);
+  --color-warning-soft: var(--amber-soft);
+  --color-warning-border: var(--amber-border);
+  --color-destructive-soft: var(--red-soft);
+  --color-destructive-border: var(--red-border);
+  --color-destructive-foreground: var(--red-text);
+  --color-destructive-foreground-strong: var(--red-text-strong);
+  --color-purple-soft: var(--purple-soft);
+  --color-code: var(--code-bg);
+  --color-scrim-strong: var(--scrim-strong);
+  --color-on-scrim: var(--text-on-scrim);
+  --color-sidebar: var(--bg-elev);
+  --color-sidebar-foreground: var(--text);
+  --color-sidebar-accent: var(--bg-hover);
+  --color-sidebar-accent-foreground: var(--text);
+  --color-sidebar-border: var(--border);
+  --color-sidebar-ring: var(--accent);
+  /* Typography: pi-web's system stacks (`--sans` / `--mono`) — no webfont. */
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+  --font-heading: var(--sans);
+  /* Radius scale off the host `--radius` (10px), same steps as the host. */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
