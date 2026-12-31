@@ -213,6 +213,12 @@ interface SessionRecord {
 const DEFAULT_LIVE_QUIT_TIMEOUT_MS = 5_000;
 /** How long the `switch_session` handoff may take before `switch_failed`. */
 const DEFAULT_SWITCH_TIMEOUT_MS = 15_000;
+/**
+ * Same-session `POST /api/sessions/:id/focus` calls within this window are
+ * deduplicated into one `web_focus` notification (double clicks, duplicate
+ * calls); a later click is another sign of attention and is sent again.
+ */
+export const WEB_FOCUS_DEDUPE_MS = 500;
 /** Default page size for `GET /api/sessions/importable?limit=`. */
 export const DEFAULT_IMPORTABLE_LIMIT = 50;
 /** Hard cap for `GET /api/sessions/importable?limit=`. */
@@ -318,6 +324,14 @@ export class SessionRegistry {
 	private readonly fullFallbacks = new Map<string, { entry: unknown; bytes: number }>();
 	private fullFallbackBytes = 0;
 	private cmdSeq = 0;
+	/**
+	 * The session the browser UI is looking at (`POST /api/sessions/:id/focus`),
+	 * or null. Process-wide: last interaction wins, there is one human. Kept
+	 * across `handleExtensionClose` so a pi that reloads and reconnects can still
+	 * be blurred when the browser moves away.
+	 */
+	private webFocusSessionId: string | null = null;
+	private webFocusAt = 0;
 
 	constructor(options: SessionRegistryOptions) {
 		this.log = options.log;
@@ -651,6 +665,10 @@ export class SessionRegistry {
 		this.broadcast(previousId, "handoff", { previousSessionId: previousId, sessionId: newId, reason });
 		this.closeSubscribers(previousId);
 		this.dropResumeBuffer(previousId);
+		if (this.webFocusSessionId === previousId) {
+			this.webFocusSessionId = null;
+			this.webFocusAt = 0;
+		}
 	}
 
 	handleSnapshot(conn: ExtensionConnection, snapshot: ExtensionSnapshot): void {
@@ -1547,6 +1565,56 @@ export class SessionRegistry {
 	}
 
 	// -----------------------------------------------------------------------
+	// Web focus
+	// -----------------------------------------------------------------------
+
+	/**
+	 * `POST /api/sessions/:id/focus`: the browser UI is now looking at session
+	 * `id`. Blurs the previously focused live session (if any) and notifies the
+	 * new target with a `web_focus` frame — a notification without `id`, so the
+	 * extension never answers it. `webFocusSessionId` only changes here, on a
+	 * handoff of that session, on `shutdown()` and on daemon restart.
+	 */
+	focusSession(id: string): { live: boolean; notified: boolean } {
+		const old = this.webFocusSessionId;
+		const target = this.live.get(id);
+		const conn = target?.conn;
+		if (target && conn && !conn.closed) {
+			// Blur first, then focus: two connections, two independent frames.
+			if (old && old !== id) this.sendWebFocus(this.live.get(old), false);
+			this.webFocusSessionId = id;
+			const now = this.now();
+			if (old === id && now - this.webFocusAt < WEB_FOCUS_DEDUPE_MS) return { live: true, notified: false };
+			this.webFocusAt = now;
+			const notified = this.sendWebFocus(target, true);
+			return { live: true, notified };
+		}
+		// Not connected (or unknown): the old session is blurred either way.
+		if (old && old !== id) {
+			this.sendWebFocus(this.live.get(old), false);
+			this.webFocusSessionId = null;
+			this.webFocusAt = 0;
+		}
+		if (target || this.isStartingPlaceholder(id)) return { live: false, notified: false };
+		throw new RegistryError("not_found");
+	}
+
+	/** True when `id` is listed as a `source: "starting"` placeholder (`startingSummary`). */
+	private isStartingPlaceholder(id: string): boolean {
+		for (const entry of this.starting.values()) {
+			if ((entry.expectedId ?? entry.label) === id) return true;
+		}
+		return false;
+	}
+
+	/** Sends one `web_focus` notification; false when the session cannot be reached. */
+	private sendWebFocus(record: SessionRecord | undefined, focused: boolean): boolean {
+		const conn = record?.conn;
+		if (!record || !conn || conn.closed) return false;
+		return conn.send({ type: "web_focus", sessionId: record.id, focused });
+	}
+
+	// -----------------------------------------------------------------------
 	// Commands
 	// -----------------------------------------------------------------------
 
@@ -1666,6 +1734,8 @@ export class SessionRegistry {
 		this.resumeInflight.clear();
 		this.fullFallbacks.clear();
 		this.fullFallbackBytes = 0;
+		this.webFocusSessionId = null;
+		this.webFocusAt = 0;
 	}
 }
 

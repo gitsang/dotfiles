@@ -41,6 +41,8 @@ interface FakeHostState {
 	launchToken: string | null;
 	switchSessionCalls: string[];
 	switchSessionImpl: (file: string) => Promise<SwitchSessionOutcome>;
+	webFocusCalls: boolean[];
+	webFocusError: Error | null;
 	/** Drop the host's `switchSession` hook entirely (older/minimal host). */
 	withoutSwitchSession: boolean;
 }
@@ -82,6 +84,8 @@ function createFakeHost(overrides: Partial<FakeHostState> = {}): { host: BridgeH
 		launchToken: null,
 		switchSessionCalls: [],
 		switchSessionImpl: async () => ({ ok: true }),
+		webFocusCalls: [],
+		webFocusError: null,
 		withoutSwitchSession: false,
 		...overrides,
 	};
@@ -134,6 +138,10 @@ function createFakeHost(overrides: Partial<FakeHostState> = {}): { host: BridgeH
 				state.switchSessionCalls.push(file);
 				return state.switchSessionImpl(file);
 			},
+		},
+		noteWebFocus: (focused: boolean) => {
+			state.webFocusCalls.push(focused);
+			if (state.webFocusError) throw state.webFocusError;
 		},
 	};
 	if (state.withoutSwitchSession) delete (host as { switchSession?: unknown }).switchSession;
@@ -978,4 +986,61 @@ test("emitSnapshot carries the queue mirror; stop() drops it and stops all frame
 	bridge.setQueue(["late"], []);
 	bridge.emitSnapshot("request");
 	assert.equal(frames.length, afterStop, "a stopped bridge sends nothing");
+});
+
+test("web_focus notifications reach noteWebFocus and are never answered", async () => {
+	const { host, state } = createFakeHost();
+	const { transport, frames } = createTransport();
+	const bridge = new SessionBridge({ host, transport });
+
+	// Notifications carry no `id`: they must be handled before the id check.
+	const focusFrames = await command(bridge, frames, { type: "web_focus", sessionId: "sess-1", focused: true });
+	assert.deepEqual(state.webFocusCalls, [true]);
+	assert.deepEqual(focusFrames, [], "a notification is never answered");
+
+	const blurFrames = await command(bridge, frames, { type: "web_focus", sessionId: "sess-1", focused: false });
+	assert.deepEqual(state.webFocusCalls, [true, false]);
+	assert.deepEqual(blurFrames, []);
+
+	// No sessionId at all: accepted (the daemon addresses this connection).
+	await bridge.handleMessage({ type: "web_focus", focused: true });
+	assert.deepEqual(state.webFocusCalls, [true, false, true]);
+	assert.equal(frames.filter((frame) => frame.type === "result").length, 0);
+});
+
+test("web_focus for another session, non-boolean focused, or after stop() is ignored", async () => {
+	const { host, state } = createFakeHost();
+	const { transport, frames } = createTransport();
+	const bridge = new SessionBridge({ host, transport });
+
+	await bridge.handleMessage({ type: "web_focus", sessionId: "other-session", focused: true });
+	await bridge.handleMessage({ type: "web_focus", sessionId: "sess-1", focused: "yes" });
+	await bridge.handleMessage({ type: "web_focus", sessionId: "sess-1" });
+	await bridge.handleMessage({ type: "web_focus", sessionId: 7, focused: true });
+	assert.deepEqual(state.webFocusCalls, []);
+	assert.deepEqual(frames, [], "ignored notifications stay silent");
+
+	bridge.stop();
+	await bridge.handleMessage({ type: "web_focus", sessionId: "sess-1", focused: true });
+	assert.deepEqual(state.webFocusCalls, [], "a stopped bridge ignores web evidence");
+});
+
+test("a throwing noteWebFocus host is contained (no result, no throw)", async () => {
+	const { host, state } = createFakeHost({ webFocusError: new Error("boom") });
+	const { transport, frames } = createTransport();
+	const bridge = new SessionBridge({ host, transport });
+
+	await bridge.handleMessage({ type: "web_focus", sessionId: "sess-1", focused: true });
+	assert.deepEqual(state.webFocusCalls, [true]);
+	assert.deepEqual(frames, []);
+});
+
+test("a host without noteWebFocus still accepts web_focus notifications", async () => {
+	const { host } = createFakeHost({ withoutSwitchSession: true });
+	delete (host as { noteWebFocus?: unknown }).noteWebFocus;
+	const { transport, frames } = createTransport();
+	const bridge = new SessionBridge({ host, transport });
+
+	await bridge.handleMessage({ type: "web_focus", sessionId: "sess-1", focused: true });
+	assert.deepEqual(frames, []);
 });

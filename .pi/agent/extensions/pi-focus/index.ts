@@ -14,9 +14,19 @@
  *     input listener
  *   - DEC 1004 ESC[I (focused), when the terminal reports it
  *
- * Explicit blur is only DEC 1004's ESC[O (unfocused). tmux pane/window state
- * is deliberately not used: it changes for reasons unrelated to this process
- * (other clients, scripts, other agents).
+ * Explicit blur is only DEC 1004's ESC[O (unfocused), and it only clears the
+ * *terminal* evidence. tmux pane/window state is deliberately not used: it
+ * changes for reasons unrelated to this process (other clients, scripts, other
+ * agents).
+ *
+ * A second evidence source is the pi-web browser UI: the pi-web extension
+ * forwards daemon `web_focus` notifications on channel "pi-focus:web" (payload
+ * `{ focused: boolean, sessionId?: string }`). Terminal and web evidence are
+ * tracked independently and composed with OR, so a blur only clears its own
+ * source; when the other source still reports focus the composite state stays
+ * focused and nothing is broadcast. Web evidence is ignored unless this
+ * extension is active (TUI) and, when both ids are known, the payload carries
+ * this session's id.
  *
  * Focus-in evidence is rebroadcast on every occurrence (not only on state
  * changes) so listeners can react to each sign of attention, e.g. clearing a
@@ -27,6 +37,11 @@
  *   channel: "pi-focus:change"
  *   payload: { focused: boolean }
  *
+ * Web evidence input channel (from the pi-web extension):
+ *
+ *   channel: "pi-focus:web"
+ *   payload: { focused: boolean, sessionId?: string }
+ *
  * Other extensions subscribe through pi.events and must not enable or consume
  * DEC 1004 themselves. Inside tmux, `set -g focus-events on` is required for
  * pane/window focus changes to be forwarded to the active application.
@@ -36,6 +51,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import * as piTui from "@earendil-works/pi-tui";
 
 const FOCUS_CHANNEL = "pi-focus:change";
+const WEB_EVIDENCE_CHANNEL = "pi-focus:web";
 
 const FOCUS_IN = "\x1b[I";
 const FOCUS_OUT = "\x1b[O";
@@ -52,9 +68,16 @@ function isTerminalReply(data: string): boolean {
 }
 
 let active = false;
-let focused = true;
+// Terminal evidence (DEC 1004 + stdin) and web evidence (pi-web) are tracked
+// separately; a blur only clears its own source.
+let termFocused = true;
+let webFocused = false;
+/** This session's id, used to reject web evidence addressed to another session. */
+let sessionId: string | null = null;
 let inputUnsub: (() => void) | null = null;
 let piUnsubs: Array<() => void> = [];
+
+const isFocused = (): boolean => termFocused || webFocused;
 
 function write1004(enable: boolean): void {
 	try { process.stdout.write(enable ? "\x1b[?1004h" : "\x1b[?1004l"); } catch { /* ignore */ }
@@ -80,13 +103,25 @@ function stop(): void {
 	piUnsubs = [];
 	if (active) write1004(false);
 	active = false;
+	webFocused = false;
+	sessionId = null;
 	// Reset the TUI cursor to the focused state when the session/listener stops.
 	syncTerminalFocused(true);
 }
 
+function readSessionId(ctx: ExtensionContext): string | null {
+	try {
+		const manager = (ctx as unknown as { sessionManager?: { getSessionId?: () => unknown } }).sessionManager;
+		const id = manager?.getSessionId?.();
+		return typeof id === "string" && id.length > 0 ? id : null;
+	} catch {
+		return null;
+	}
+}
+
 export default function (pi: ExtensionAPI): void {
 	const emitFocus = (): void => {
-		pi.events.emit(FOCUS_CHANNEL, { focused });
+		pi.events.emit(FOCUS_CHANNEL, { focused: isFocused() });
 	};
 
 	// Strong evidence that the user is attending this pane: always broadcast,
@@ -94,22 +129,60 @@ export default function (pi: ExtensionAPI): void {
 	// attention.
 	const attend = (): void => {
 		if (!active) return;
-		focused = true;
+		termFocused = true;
 		syncTerminalFocused(true);
 		emitFocus();
 	};
 
-	const setFocused = (next: boolean): void => {
+	// DEC 1004 focus-out: clears only the terminal evidence. Silent when web
+	// evidence keeps the composite state focused.
+	const blurTerminal = (): void => {
 		if (!active) return;
-		if (next === focused) return;
-		focused = next;
-		syncTerminalFocused(next);
+		if (!termFocused) return;
+		termFocused = false;
+		syncTerminalFocused(false);
+		if (!webFocused) emitFocus();
+	};
+
+	// Web evidence (pi-web): attention on this session in the browser. Always
+	// rebroadcast, so re-clicking the same session clears a `done` marker again.
+	// The terminal TUI focus state is deliberately left untouched.
+	const focusFromWeb = (): void => {
+		if (!active) return;
+		webFocused = true;
 		emitFocus();
 	};
 
+	// The browser moved away from this session: clears only the web evidence;
+	// silent while terminal evidence keeps the composite state focused.
+	const blurFromWeb = (): void => {
+		if (!active) return;
+		if (!webFocused) return;
+		webFocused = false;
+		if (!termFocused) emitFocus();
+	};
+
+	const handleWebEvidence = (data: unknown): void => {
+		if (!active) return;
+		if (typeof data !== "object" || data === null) return;
+		const focus = (data as { focused?: unknown }).focused;
+		if (typeof focus !== "boolean") return;
+		const id = (data as { sessionId?: unknown }).sessionId;
+		if (typeof id === "string" && id.length > 0 && sessionId && id !== sessionId) return;
+		if (focus) focusFromWeb();
+		else blurFromWeb();
+	};
+
+	try {
+		// Auto-unsubscribed by the loader when this extension is invalidated.
+		pi.events?.on?.(WEB_EVIDENCE_CHANNEL, handleWebEvidence);
+	} catch { /* ignore */ }
+
 	const start = (ctx: ExtensionContext): void => {
 		stop();
-		focused = true; // no evidence yet; DEC 1004 only reports changes.
+		termFocused = true; // no evidence yet; DEC 1004 only reports changes.
+		webFocused = false;
+		sessionId = readSessionId(ctx);
 		syncTerminalFocused(true);
 		active = ctx.mode === "tui";
 		if (!active) return;
@@ -120,7 +193,7 @@ export default function (pi: ExtensionAPI): void {
 				return { consume: true };
 			}
 			if (data === FOCUS_OUT) {
-				setFocused(false);
+				blurTerminal();
 				return { consume: true };
 			}
 			// Any other input reaching this pane's stdin (keys, paste, mouse)
@@ -152,7 +225,9 @@ export default function (pi: ExtensionAPI): void {
 			ctx.ui.notify(
 				[
 					`active: ${active}`,
-					`focused: ${focused}`,
+					`focused: ${isFocused()}`,
+					`terminal: ${termFocused} (DEC 1004 + stdin)`,
+					`web: ${webFocused} (${WEB_EVIDENCE_CHANNEL})`,
 					`channel: ${FOCUS_CHANNEL}`,
 					`${tmux}`,
 				].join("\n"),

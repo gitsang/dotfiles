@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { HistoryIndex } from "../src/history.ts";
 import { decodeEntryCursor } from "../src/entries.ts";
 import { NOOP_LOGGER } from "../src/log.ts";
-import { RegistryError, SessionRegistry, type SessionRegistryOptions } from "../src/sessions.ts";
+import { RegistryError, SessionRegistry, WEB_FOCUS_DEDUPE_MS, type SessionRegistryOptions } from "../src/sessions.ts";
 import type { ExtensionConnection, ExtensionHello } from "../src/extension-server.ts";
 import type { CommandResult, StreamSubscriber } from "../src/wire.ts";
 import { DEFAULT_COMMAND_TIMEOUT_MS, DEFAULT_SNAPSHOT_TAIL_ENTRIES, MAX_ENTRY_FULL_BYTES, MAX_SNAPSHOT_TAIL_ENTRIES } from "../src/wire.ts";
@@ -50,6 +50,8 @@ function fakeConn(options: FakeConnOptions = {}): ExtensionConnection & {
 	destroyed: boolean;
 	requests: Record<string, unknown>[];
 	timeouts: number[];
+	/** Every frame written to this connection (commands AND notifications). */
+	sent: unknown[];
 } {
 	const conn = {
 		id: Math.floor(Math.random() * 1e9),
@@ -61,7 +63,9 @@ function fakeConn(options: FakeConnOptions = {}): ExtensionConnection & {
 		destroyed: false,
 		requests: [] as Record<string, unknown>[],
 		timeouts: [] as number[],
-		send() {
+		sent: [] as unknown[],
+		send(frame: unknown) {
+			conn.sent.push(frame);
 			return true;
 		},
 		async request(command: Record<string, unknown> & { type: string }, timeoutMs?: number): Promise<CommandResult> {
@@ -83,6 +87,7 @@ function fakeConn(options: FakeConnOptions = {}): ExtensionConnection & {
 		destroyed: boolean;
 		requests: Record<string, unknown>[];
 		timeouts: number[];
+		sent: unknown[];
 	};
 }
 
@@ -2254,6 +2259,186 @@ test("queue wire event: seq, SSE frame, snapshot, snapshot overwrite and malform
 		// …and a snapshot without a queue field (older extension) degrades to the empty queue
 		ctx.registry.handleSnapshot(conn as any, snapshot(id, { reason: "request" }));
 		assert.deepEqual((await ctx.registry.getSession(id))!.snapshot.queue, { steering: [], followUp: [] });
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+// ---------------------------------------------------------------------------
+// Web focus (`POST /api/sessions/:id/focus` → `web_focus` notifications)
+// ---------------------------------------------------------------------------
+
+/** One ordered log shared by several connections, so blur-before-focus is observable. */
+function focusLog(): { log: { sessionId: string; frame: unknown }[]; conn(sessionId: string): ReturnType<typeof fakeConn> } {
+	const log: { sessionId: string; frame: unknown }[] = [];
+	return {
+		log,
+		conn(sessionId: string) {
+			const conn = fakeConn({ sessionId });
+			(conn as unknown as { send(frame: unknown): boolean }).send = (frame: unknown) => {
+				log.push({ sessionId, frame });
+				return true;
+			};
+			return conn;
+		},
+	};
+}
+
+test("focusSession notifies the target; moving A→B blurs A before focusing B", () => {
+	const ctx = makeRegistry();
+	const { log, conn } = focusLog();
+	try {
+		ctx.registry.handleHello(conn("A") as any, hello("A"));
+		ctx.registry.handleHello(conn("B") as any, hello("B"));
+
+		assert.deepEqual(ctx.registry.focusSession("A"), { live: true, notified: true });
+		assert.deepEqual(log, [{ sessionId: "A", frame: { type: "web_focus", sessionId: "A", focused: true } }]);
+
+		assert.deepEqual(ctx.registry.focusSession("B"), { live: true, notified: true });
+		assert.deepEqual(log, [
+			{ sessionId: "A", frame: { type: "web_focus", sessionId: "A", focused: true } },
+			// blur of the previous session comes first, then the focus of the new one
+			{ sessionId: "A", frame: { type: "web_focus", sessionId: "A", focused: false } },
+			{ sessionId: "B", frame: { type: "web_focus", sessionId: "B", focused: true } },
+		]);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("focusSession deduplicates the same session within the window and replays afterwards", () => {
+	const ctx = makeRegistry();
+	const { log, conn } = focusLog();
+	try {
+		ctx.registry.handleHello(conn("A") as any, hello("A"));
+
+		assert.deepEqual(ctx.registry.focusSession("A"), { live: true, notified: true });
+		// double click / duplicate call inside WEB_FOCUS_DEDUPE_MS: no second frame
+		ctx.setNow(1_750_000_000_000 + WEB_FOCUS_DEDUPE_MS - 1);
+		assert.deepEqual(ctx.registry.focusSession("A"), { live: true, notified: false });
+		assert.equal(log.length, 1);
+
+		// past the window the same session is a new sign of attention
+		ctx.setNow(1_750_000_000_000 + WEB_FOCUS_DEDUPE_MS);
+		assert.deepEqual(ctx.registry.focusSession("A"), { live: true, notified: true });
+		assert.equal(log.length, 2);
+		assert.deepEqual(log[1], { sessionId: "A", frame: { type: "web_focus", sessionId: "A", focused: true } });
+
+		// switching away and back re-notifies immediately (the window is per-run)
+		ctx.registry.handleHello(conn("B") as any, hello("B"));
+		ctx.setNow(1_750_000_000_000 + WEB_FOCUS_DEDUPE_MS + 10);
+		assert.deepEqual(ctx.registry.focusSession("B"), { live: true, notified: true });
+		ctx.setNow(1_750_000_000_000 + WEB_FOCUS_DEDUPE_MS + 20);
+		assert.deepEqual(ctx.registry.focusSession("A"), { live: true, notified: true });
+		assert.deepEqual(log.at(-1), { sessionId: "A", frame: { type: "web_focus", sessionId: "A", focused: true } });
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("focusSession on an unknown id is not_found (the old session is still blurred)", () => {
+	const ctx = makeRegistry();
+	const { log, conn } = focusLog();
+	try {
+		ctx.registry.handleHello(conn("A") as any, hello("A"));
+		ctx.registry.focusSession("A");
+		assert.throws(
+			() => ctx.registry.focusSession("nope"),
+			(error: unknown) => error instanceof RegistryError && error.code === "not_found",
+		);
+		assert.deepEqual(log.at(-1), { sessionId: "A", frame: { type: "web_focus", sessionId: "A", focused: false } });
+
+		// the pointer was cleared: focusing another live session does not blur A again
+		ctx.registry.handleHello(conn("B") as any, hello("B"));
+		assert.deepEqual(ctx.registry.focusSession("B"), { live: true, notified: true });
+		assert.equal(log.filter((entry) => (entry.frame as { focused: boolean }).focused === false).length, 1);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("focusSession on a starting placeholder blurs the old session and reports not live", async () => {
+	const fixture = launchFixture();
+	const { registry, root } = fixture;
+	const { log, conn } = focusLog();
+	try {
+		const home = join(root, "home");
+		const project = join(home, "proj");
+		mkdirSync(project, { recursive: true });
+		registry.handleHello(conn("A") as any, hello("A"));
+		assert.deepEqual(registry.focusSession("A"), { live: true, notified: true });
+
+		const pending = registry.startCli({ cwd: project }).catch((error: unknown) => error);
+		await waitForAsync(async () => (await registry.listSessions()).some((s) => s.source === "starting"));
+		const starting = (await registry.listSessions()).find((s) => s.source === "starting");
+		assert.ok(starting);
+
+		assert.deepEqual(registry.focusSession(starting.id), { live: false, notified: false });
+		assert.deepEqual(log.at(-1), { sessionId: "A", frame: { type: "web_focus", sessionId: "A", focused: false } });
+
+		// nothing is focused now: focusing C does not blur A a second time
+		registry.handleHello(conn("C") as any, hello("C"));
+		assert.deepEqual(registry.focusSession("C"), { live: true, notified: true });
+		assert.equal(log.filter((entry) => (entry.frame as { focused: boolean }).focused === false).length, 1);
+
+		// the placeholder still times out on its own (nothing focus-related changed)
+		const outcome = await pending;
+		assert.ok(outcome instanceof RegistryError && outcome.code === "launch_timeout");
+	} finally {
+		removeDir(root);
+	}
+});
+
+test("focusSession: a disconnected previous session does not break the move", () => {
+	const ctx = makeRegistry();
+	const { log, conn } = focusLog();
+	try {
+		const a = conn("A");
+		ctx.registry.handleHello(a as any, hello("A"));
+		assert.deepEqual(ctx.registry.focusSession("A"), { live: true, notified: true });
+		ctx.registry.handleExtensionClose(a as any);
+
+		ctx.registry.handleHello(conn("B") as any, hello("B"));
+		assert.deepEqual(ctx.registry.focusSession("B"), { live: true, notified: true });
+		// no blur frame: A has no connection left to receive it
+		assert.equal(log.length, 2);
+		assert.deepEqual(log.at(-1), { sessionId: "B", frame: { type: "web_focus", sessionId: "B", focused: true } });
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("focusSession: a handoff of the focused session clears the web focus pointer", () => {
+	const ctx = makeRegistry();
+	const { log, conn } = focusLog();
+	try {
+		ctx.registry.handleHello(conn("A") as any, hello("A"));
+		assert.deepEqual(ctx.registry.focusSession("A"), { live: true, notified: true });
+		// pi reloads / forks A into C: A is deleted and its connection destroyed
+		ctx.registry.handleHello(conn("C") as any, hello("C", {}, { previousSessionId: "A", reason: "reload" }));
+		log.length = 0;
+
+		// A comes back later; focusing C must not blur it because the pointer is gone
+		ctx.registry.handleHello(conn("A") as any, hello("A"));
+		assert.deepEqual(ctx.registry.focusSession("C"), { live: true, notified: true });
+		assert.deepEqual(log.filter((entry) => entry.sessionId === "A"), []);
+	} finally {
+		ctx.cleanup();
+	}
+});
+
+test("focusSession: shutdown clears the web focus pointer", async () => {
+	const ctx = makeRegistry();
+	const { log, conn } = focusLog();
+	try {
+		ctx.registry.handleHello(conn("A") as any, hello("A"));
+		ctx.registry.focusSession("A");
+		await ctx.registry.shutdown();
+		log.length = 0;
+
+		ctx.registry.handleHello(conn("B") as any, hello("B"));
+		assert.deepEqual(ctx.registry.focusSession("B"), { live: true, notified: true });
+		assert.deepEqual(log, [{ sessionId: "B", frame: { type: "web_focus", sessionId: "B", focused: true } }]);
 	} finally {
 		ctx.cleanup();
 	}

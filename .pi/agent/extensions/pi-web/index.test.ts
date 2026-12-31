@@ -39,6 +39,12 @@ interface FakePi {
 	/** Test hook: dispatch `/command args` through `registerCommand` handlers on sendUserMessage. */
 	autoDispatchCommands: boolean;
 	commandCtx: FakeCtx | null;
+	/** `pi.events` stub: records every emit and dispatches to `on` subscribers. */
+	events: {
+		emitted: { channel: string; data: unknown }[];
+		on(channel: string, handler: (data: unknown) => void): () => void;
+		emit(channel: string, data: unknown): void;
+	};
 	getCommands(): unknown;
 	on(event: string, handler: Handler): () => void;
 	registerCommand(name: string, def: any): void;
@@ -54,6 +60,25 @@ interface FakePi {
 function createFakePi(): FakePi {
 	const handlers = new Map<string, Handler[]>();
 	const commands = new Map<string, any>();
+	const eventHandlers = new Map<string, Array<(data: unknown) => void>>();
+	const events = {
+		emitted: [] as { channel: string; data: unknown }[],
+		on(channel: string, handler: (data: unknown) => void) {
+			const list = eventHandlers.get(channel) ?? [];
+			list.push(handler);
+			eventHandlers.set(channel, list);
+			return () => {
+				const current = eventHandlers.get(channel);
+				if (!current) return;
+				const index = current.indexOf(handler);
+				if (index >= 0) current.splice(index, 1);
+			};
+		},
+		emit(channel: string, data: unknown) {
+			events.emitted.push({ channel, data });
+			for (const handler of [...(eventHandlers.get(channel) ?? [])]) handler(data);
+		},
+	};
 	const pi: FakePi = {
 		handlers,
 		commands,
@@ -68,6 +93,7 @@ function createFakePi(): FakePi {
 		getCommandsCalls: 0,
 		autoDispatchCommands: false,
 		commandCtx: null,
+		events,
 		getCommands() {
 			pi.getCommandsCalls += 1;
 			if (pi.commandsError) throw pi.commandsError;
@@ -1372,4 +1398,46 @@ test("session_start resets the queue mirror", async (t) => {
 	await waitFor(() => framesOn(daemon, second.index).some((frame) => frame.type === "snapshot"));
 	const snapshot = framesOn(daemon, second.index).find((frame) => frame.type === "snapshot");
 	assert.deepEqual(snapshot?.queue, { steering: [], followUp: [] });
+});
+
+function webFocusEmissions(pi: FakePi): unknown[] {
+	return pi.events.emitted.filter((entry) => entry.channel === "pi-focus:web").map((entry) => entry.data);
+}
+
+test("daemon web_focus notifications are forwarded to pi-focus on pi-focus:web", async (t) => {
+	const { daemon, pi } = await startHarness(t);
+	await daemon.waitForConnection(1);
+	await daemon.waitForFrameType("snapshot");
+
+	// A notification: no `id`, and no `result` comes back.
+	daemon.send({ type: "web_focus", sessionId: "sess-index-1", focused: true });
+	await waitFor(() => webFocusEmissions(pi).length === 1);
+	assert.deepEqual(webFocusEmissions(pi), [{ focused: true, sessionId: "sess-index-1" }]);
+	assert.equal(daemon.recorded.some((entry) => entry.frame.type === "result"), false);
+
+	daemon.send({ type: "web_focus", sessionId: "sess-index-1", focused: false });
+	await waitFor(() => webFocusEmissions(pi).length === 2);
+	assert.deepEqual(webFocusEmissions(pi)[1], { focused: false, sessionId: "sess-index-1" });
+
+	// Evidence addressed to another session, and malformed frames, stay silent.
+	daemon.send({ type: "web_focus", sessionId: "another-session", focused: true });
+	daemon.send({ type: "web_focus", sessionId: "sess-index-1", focused: "yes" });
+	await delay(80);
+	assert.equal(webFocusEmissions(pi).length, 2);
+	assert.equal(daemon.recorded.some((entry) => entry.frame.type === "result"), false);
+});
+
+test("web_focus notifications are not forwarded after session_shutdown", async (t) => {
+	const { daemon, pi, ctx } = await startHarness(t);
+	const connection = await daemon.waitForConnection(1);
+	await daemon.waitForFrameType("snapshot");
+
+	daemon.send({ type: "web_focus", sessionId: "sess-index-1", focused: true });
+	await waitFor(() => webFocusEmissions(pi).length === 1);
+
+	await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+	await waitFor(() => connection.closed);
+	daemon.send({ type: "web_focus", sessionId: "sess-index-1", focused: false });
+	await delay(80);
+	assert.deepEqual(webFocusEmissions(pi), [{ focused: true, sessionId: "sess-index-1" }]);
 });

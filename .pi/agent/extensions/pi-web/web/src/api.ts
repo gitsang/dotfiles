@@ -305,6 +305,15 @@ export async function resumeInto(id: string, target: string): Promise<LaunchSess
   return parseLaunchResult(payload);
 }
 
+/**
+ * `POST /api/sessions/:id/focus` -> the browser UI is looking at this session.
+ * The only user-gesture report (see `focus.ts`); the daemon answers
+ * `{ ok, live, notified }`, which nothing here needs, so the body is ignored.
+ */
+export async function focusSession(sessionId: string): Promise<void> {
+  await request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/focus`, { method: "POST" });
+}
+
 // ---------------------------------------------------------------------------
 // Session commands (POST /api/sessions/:id/command)
 // ---------------------------------------------------------------------------

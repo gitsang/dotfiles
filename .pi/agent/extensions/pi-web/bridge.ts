@@ -109,6 +109,11 @@ export interface BridgeHost {
 	 * minimal host can omit it — the bridge then only dispatches the command.
 	 */
 	switchSession?(file: string): Promise<SwitchSessionOutcome>;
+	/**
+	 * Web focus evidence from a daemon `web_focus` notification (the browser UI
+	 * is (un)focused on this session). Optional so a minimal host can omit it.
+	 */
+	noteWebFocus?(focused: boolean): void;
 }
 
 
@@ -381,6 +386,13 @@ export class SessionBridge {
 				return;
 			}
 
+			// A notification, not a command: no `id`, never answered with a `result`.
+			// Handled before the `id` check below (which drops id-less frames).
+			if (type === "web_focus") {
+				this.handleWebFocus(raw);
+				return;
+			}
+
 			const id = raw.id;
 			if (typeof id !== "string" || id.length === 0) {
 				this.logger?.debug?.("ignoring daemon message without id", type);
@@ -400,6 +412,29 @@ export class SessionBridge {
 			if (isRecord(raw) && typeof raw.id === "string" && typeof raw.type === "string" && raw.type !== "result") {
 				this.sendResult(raw.id, raw.type, { ok: false, error: "internal_error" });
 			}
+		}
+	}
+
+	/**
+	 * `web_focus` notification: the browser UI is (un)focused on this session.
+	 * Forwarded to the host as focus evidence; never answered.
+	 */
+	private handleWebFocus(raw: Record<string, unknown>): void {
+		if (typeof raw.focused !== "boolean") {
+			this.logger?.warn?.("ignoring web_focus with a non-boolean focused flag");
+			return;
+		}
+		if (!this.active) return;
+		const sessionId = raw.sessionId;
+		if (sessionId !== undefined && typeof sessionId !== "string") {
+			this.logger?.warn?.("ignoring web_focus with an invalid sessionId");
+			return;
+		}
+		if (typeof sessionId === "string" && sessionId.length > 0 && sessionId !== this.sessionId) return;
+		try {
+			this.host.noteWebFocus?.(raw.focused);
+		} catch (error) {
+			this.logger?.warn?.("web focus handler failed", formatError(error));
 		}
 	}
 

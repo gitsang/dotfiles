@@ -210,6 +210,8 @@ SessionSummary:
   `404 { ok:false, error:"entry_not_found" }`; an entry above `MAX_ENTRY_FULL_BYTES = 16 MiB` →
   `413 { ok:false, error:"entry_too_large" }`. See Entry text cap below.
 - `DELETE /api/sessions/:id` — optional v1 (delete file via trash/rm only for non-live); may be omitted.
+- `POST /api/sessions/:id/focus` → `200 { ok:true, live:boolean, notified:boolean }`;
+  the browser UI is looking at this session (see *Web focus* below).
 
 SessionSnapshot (live sessions only):
 
@@ -566,6 +568,69 @@ Read-only: pi-web never sends `clear_queue` (the daemon has no such command) and
 - ~~**Idle auto-stop (P1)**~~ — **removed** (CLI Live only): pi processes are never stopped by
   the daemon on a timer, and `PI_WEB_IDLE_TIMEOUT_MS` / `DEFAULT_IDLE_TIMEOUT_MS` are gone.
 
+### Web focus (`POST /api/sessions/:id/focus`)
+
+The browser's **only** way to say "a human is looking at this session". The daemon keeps one
+process-wide `webFocusSessionId` (there is one human; the last interaction wins), moves it, and
+notifies the affected extensions with the `web_focus` notification of `PROTOCOL.md`
+(no `id`, never answered):
+
+- the previously focused live session (if any, and if it differs) gets
+  `{ type:"web_focus", sessionId, focused:false }` **first** —
+- then the target, when it is a connected live session, gets
+  `{ type:"web_focus", sessionId, focused:true }`.
+
+```
+POST /api/sessions/:id/focus      (no body; ignored if present)
+200 { ok:true, live:true,  notified:true }   target notified (frame written to its socket)
+200 { ok:true, live:true,  notified:false }  same session again within 500 ms (deduped), or the
+                                            frame could not be written (connection gone mid-call)
+200 { ok:true, live:false, notified:false }  target is a `source:"starting"` placeholder, or a live
+                                            record whose extension connection is closed/missing
+404 { ok:false, error:"not_found" }          unknown id
+405 { ok:false, error:"method_not_allowed" } non-POST
+```
+
+- **Dedupe**: repeating the call for the same session within
+  `WEB_FOCUS_DEDUPE_MS = 500` sends no frame (double clicks); past the window, or after moving
+  away and back, it is sent again — re-focusing an already focused session is another sign of
+  attention (it clears a `done` marker in `pi-status`).
+- Focusing an unknown/starting id still blurs the previously focused session and then clears the
+  pointer (nothing is web-focused afterwards); the unknown id itself still answers `404`.
+- The pointer is also cleared by a handoff of that session (`hello.handoff.previousSessionId`),
+  by `shutdown()` and by a daemon restart. A plain extension disconnect
+  (`handleExtensionClose`) **keeps** it, so a pi that reloads and reconnects is still blurred
+  when the browser moves away.
+- Nothing is broadcast to browsers: no SSE frame, no state change, no store write.
+- **Never inferred**: the daemon does not derive focus from `prompt`, `get_snapshot`, the
+  session stream or the 6 s poll, so plugin/automation prompts cannot clear a `done` marker.
+- **Known limits** (accepted for v1): the dedupe window is daemon-side and keyed on the session
+  id, so a pi that `/reload`s (reconnect inside 500 ms of the last focus of that session) can
+  have the next click deduped and never learn about it — harmless, the session simply stays
+  focused and the following click (>500 ms) still clears `done`; one process-wide pointer means
+  multiple browser tabs/clients follow the last interaction; the browser never sends a blur on
+  tab close/hide or page refresh (a stale `webFocused` only keeps that session composed as
+  focused — it never blocks a state transition or marks a session `done`).
+
+**Frontend trigger rules** (`web/src/focus.ts` `reportWebFocus(id, origin, send)` — it only
+reports when `origin === "user"` and the id is non-empty; failures are swallowed):
+
+| gesture | reported? | where |
+|---|---|---|
+| clicking a session in the sidebar (also the already-selected one, mobile drawer) | ✅ | `Sidebar` `onSelect` → `handleUserSelect` → `selectSession(id, "user")` |
+| a plugin's `ctx.host.openSession(id)` | ✅ | `openSessionForAgent` → `selectSession(id, "user")` |
+| the **Open** button of a `live` row in the import dialog | ✅ | `handleOpenImportableSession` → `selectSession(id, "user")` |
+| sending from the composer (Enter / send button, slash commands and `!` included) | ✅ | `handleSend` |
+| restoring `pi-web.selectedSession` on page load | ❌ | never calls `selectSession` |
+| handoff follow, Start CLI, import, resume-into, `/new`, live-elsewhere re-attach | ❌ | programmatic `selectSession(id)` |
+| SSE reconnect, `streamEpoch`, `/api/sessions` poll, snapshot/event frames | ❌ | no focus call |
+| tab hidden/visible, page refresh, closing the tab | ❌ | no blur is ever sent from the browser |
+
+The report is fire-and-forget (`void reportWebFocus(...)`) and happens **before** the
+`selectedRef.current === id` early return in `selectSession`, so clicking the current session
+counts again. `web/src/focus.test.ts` asserts this wiring against `App.tsx` (which call sites
+pass `"user"`) next to the pure `reportWebFocus` cases.
+
 ### CLI launcher (`tmux`)
 
 Every CLI session the daemon starts lives in the **shared tmux session `pi-web`**: one window per
@@ -838,7 +903,10 @@ plugin's panel in place of the whole session window; see `PIWEB_PLUGIN_SPEC.md`.
 The header owns
 **Start CLI** (`POST /api/cli`), **Import** (`GET /api/sessions/importable` →
 `POST /api/sessions/import` / `POST /api/sessions/:id/resume-into`) and **Close
-session** (`POST /api/sessions/:id/close`, live sessions only).
+session** (`POST /api/sessions/:id/close`, live sessions only). User gestures on a
+session (sidebar click, plugin `host.openSession`, sending a message) report web focus
+(`POST /api/sessions/:id/focus`, see *Web focus* above) so pi-focus can treat the
+browser as a second evidence source; programmatic selections and passive traffic do not.
 Plugin web facets are dynamically imported from `/api/plugins/:name/web/...` and register
 React components into host slots; bare `react` / `react/jsx-runtime` / `react-dom` /
 `react-dom/client` resolve through the document import map to the host's shared React

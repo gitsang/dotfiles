@@ -11,6 +11,8 @@
  *   commands      -> prompt, abort, set_model, set_thinking, compact,
  *                    get_snapshot, get_models, get_commands, new_session, reload,
  *                    quit, switch_session, set_session_name, ping
+ *   notifications -> web_focus (no `id`, no reply) → pi-focus evidence on the
+ *                    `pi-focus:web` event channel
  *   shutdown      -> record session handoff, close socket, clear footer status
  *
  * It never writes session files, never creates the socket directory, and never
@@ -24,6 +26,7 @@ import { registerPiWebCommands } from "./commands.ts";
 import { loadConfig } from "./config.ts";
 import { Connection, type ConnectionStatus } from "./connection.ts";
 import { storeHandoff, takeHandoff } from "./handoff.ts";
+import { emitWebFocusEvidence } from "./focus.ts";
 import { formatError, RingLogger } from "./log.ts";
 import { PendingQueueTracker, QUEUE_GRACE_MS, queuedMessageText } from "./queue.ts";
 import {
@@ -443,6 +446,10 @@ export default function piWebExtension(pi: ExtensionAPI): void {
 						reportSwitchOutcome({ ok: false, error: "send_failed", message: formatError(error) });
 					}
 				}),
+			// Daemon `web_focus` notification → pi-focus evidence on `pi-focus:web`.
+			noteWebFocus: (focused: boolean) => {
+				emitWebFocusEvidence(pi, sessionId, focused);
+			},
 		};
 
 		state.bridge = new SessionBridge({

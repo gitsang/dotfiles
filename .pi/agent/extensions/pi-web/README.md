@@ -18,6 +18,11 @@ The binding contract is [`PROTOCOL.md`](./PROTOCOL.md) (v1).
   `set_model`, `set_thinking`, `compact`, `get_snapshot`, `get_models`,
   `get_commands`, `set_session_name`, `new_session`, `reload`, `quit`,
   `switch_session`, `ping`.
+- Consumes daemon **notifications** (no `id`, never answered): `web_focus` —
+  the browser UI is (un)focused on this session — and forwards it as focus
+  evidence to the pi-focus extension over the `pi-focus:web` event channel
+  (`focus.ts`). Other extensions ignore the frame, and the terminal DEC 1004
+  focus state is untouched.
 - On `session_shutdown`: records a handoff for session replacement
   (`new|resume|fork|reload`), closes the socket and clears the footer status.
 - When the daemon launched this pi (tmux CLI launcher), `hello` echoes the
@@ -38,6 +43,7 @@ The binding contract is [`PROTOCOL.md`](./PROTOCOL.md) (v1).
 | `connection.ts` | UDS NDJSON client: framing, 64 MiB cap, backoff/reconnect |
 | `bridge.ts` | session bridge: hello/snapshot/events, command execution |
 | `handoff.ts` | process-wide session handoff store (`Symbol.for("pi-web.handoff")`) |
+| `focus.ts` | forwards daemon `web_focus` notifications to pi-focus (`pi-focus:web`) |
 | `commands.ts` | `/pi-web [status|reconnect|logs [n]]` + hidden internal commands |
 | `log.ts` | bounded in-memory ring logger (`RingLogger`, ~200 lines) |
 | `testing.ts` | shared test helpers (fake UDS daemon, `waitFor`) |

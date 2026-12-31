@@ -2327,3 +2327,87 @@ test("live message_end is capped on the SSE wire and queue frames reach the brow
 		await fix.cleanup();
 	}
 });
+
+// ---------------------------------------------------------------------------
+// Web focus: POST /api/sessions/:id/focus → `web_focus` notifications
+// ---------------------------------------------------------------------------
+
+/** Every `web_focus` notification frame this extension connection received. */
+function webFocusFrames(client: ExtensionClient): Record<string, unknown>[] {
+	return client.frames.filter((frame) => frame.type === "web_focus");
+}
+
+test("POST /api/sessions/:id/focus notifies the live extension and degrades safely", async () => {
+	const fix = await startFix();
+	try {
+		const ext = await openExtension(fix);
+		ext.send(extensionHello("focus-a"));
+		ext.send(extensionSnapshot("focus-a"));
+		await ext.waitForFrame((f) => f.type === "get_models");
+
+		const res = await fix.api("/api/sessions/focus-a/focus", { method: "POST" });
+		assert.equal(res.status, 200);
+		assert.deepEqual(res.json, { ok: true, live: true, notified: true });
+		await waitFor(() => webFocusFrames(ext).length === 1);
+		// a notification: no `id` (so the extension never answers it) and a boolean
+		assert.deepEqual(webFocusFrames(ext)[0], { type: "web_focus", sessionId: "focus-a", focused: true });
+		assert.equal(String(webFocusFrames(ext)[0].id), "undefined");
+
+		// only POST is allowed
+		const get = await fix.api("/api/sessions/focus-a/focus");
+		assert.equal(get.status, 405);
+		assert.equal(get.json.error, "method_not_allowed");
+
+		// unknown id → 404 (and the previously focused session is blurred)
+		const missing = await fix.api("/api/sessions/nope/focus", { method: "POST" });
+		assert.equal(missing.status, 404);
+		assert.equal(missing.json.error, "not_found");
+		await waitFor(() => webFocusFrames(ext).length === 2);
+		assert.deepEqual(webFocusFrames(ext)[1], { type: "web_focus", sessionId: "focus-a", focused: false });
+
+		// unauthenticated → 401 like every other /api/sessions route
+		const anonymous = await httpJson(`${fix.url}/api/sessions/focus-a/focus`, { method: "POST" });
+		assert.equal(anonymous.status, 401);
+	} finally {
+		await fix.cleanup();
+	}
+});
+
+test("POST /api/sessions/:id/focus: A→B blur-then-focus order and same-session dedupe", async () => {
+	const fix = await startFix();
+	try {
+		const extA = await openExtension(fix);
+		extA.send(extensionHello("focus-a"));
+		extA.send(extensionSnapshot("focus-a"));
+		await extA.waitForFrame((f) => f.type === "get_models");
+		const extB = await openExtension(fix);
+		extB.send(extensionHello("focus-b"));
+		extB.send(extensionSnapshot("focus-b"));
+		await extB.waitForFrame((f) => f.type === "get_models");
+
+		assert.equal((await fix.api("/api/sessions/focus-a/focus", { method: "POST" })).status, 200);
+		await waitFor(() => webFocusFrames(extA).length === 1);
+
+		const move = await fix.api("/api/sessions/focus-b/focus", { method: "POST" });
+		assert.equal(move.status, 200);
+		assert.deepEqual(move.json, { ok: true, live: true, notified: true });
+		await waitFor(() => webFocusFrames(extB).length === 1);
+		// order across the two connections: A was blurred before B was focused
+		assert.deepEqual(webFocusFrames(extA), [
+			{ type: "web_focus", sessionId: "focus-a", focused: true },
+			{ type: "web_focus", sessionId: "focus-a", focused: false },
+		]);
+		assert.deepEqual(webFocusFrames(extB), [{ type: "web_focus", sessionId: "focus-b", focused: true }]);
+
+		// same session within the dedupe window: ok, but no additional frame
+		const again = await fix.api("/api/sessions/focus-b/focus", { method: "POST" });
+		assert.equal(again.status, 200);
+		assert.equal(again.json.ok, true);
+		assert.equal(again.json.live, true);
+		assert.equal(again.json.notified, false);
+		await new Promise((resolvePromise) => setTimeout(resolvePromise, 120));
+		assert.equal(webFocusFrames(extB).length, 1);
+	} finally {
+		await fix.cleanup();
+	}
+});

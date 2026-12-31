@@ -13,6 +13,7 @@ import type {
   UiCommand,
 } from "./types.ts";
 import { guessHomeDir, isSelectableSession, uniqueCwds, type ActionResult } from "./launch.ts";
+import { reportWebFocus, type SessionSelectionOrigin } from "./focus.ts";
 import { IMPORTABLE_DIALOG_LIMIT } from "./importable.ts";
 import {
   appendLocalUserMessage,
@@ -585,11 +586,14 @@ export default function App() {
   }, [phase, refreshSessions]);
 
   const selectSession = useCallback(
-    (id: string | null) => {
+    (id: string | null, origin: SessionSelectionOrigin = "programmatic") => {
       setSidebarOpen(false);
       // Picking a session always comes back to the session window: the main view
       // is a takeover of that window, not a place to read a conversation.
       setMainViewId(null);
+      // Reported before the early return: clicking the already-selected session
+      // is another sign of attention (it clears a `done` marker again).
+      if (id) void reportWebFocus(id, origin, api.focusSession);
       if (selectedRef.current === id) return;
       // A cached conversation renders immediately; the stream then resumes from
       // its `seq` instead of downloading the whole history again.
@@ -599,6 +603,9 @@ export default function App() {
     },
     [],
   );
+
+  // The sidebar's `onSelect` is a user gesture, so it reports web focus.
+  const handleUserSelect = useCallback((id: string) => selectSession(id, "user"), [selectSession]);
 
   // --- plugins (web facets) ------------------------------------------------
   // Host actions used by `ctx.host.openSession` / `ctx.host.toast`; kept in
@@ -610,7 +617,8 @@ export default function App() {
       void (async () => {
         const target = await resolveAgentSession(sessions, agentId, refreshSessions);
         if (target) {
-          selectSession(target.id);
+          // A plugin's `ctx.host.openSession` runs inside a user click chain.
+          selectSession(target.id, "user");
           return;
         }
         pushToast(sessionNotFoundMessage(agentId), "error");
@@ -1127,7 +1135,8 @@ export default function App() {
   /** Opens a session directly from the import dialog (a row flagged `live`). */
   const handleOpenImportableSession = useCallback(
     (id: string) => {
-      selectSession(id);
+      // The row's "Open" button is a user click, so it reports web focus.
+      selectSession(id, "user");
       setImportOpen(false);
       void refreshSessions();
     },
@@ -1164,6 +1173,8 @@ export default function App() {
     async (text: string, deliverAs: DeliverAs | undefined, images: PromptImage[]): Promise<boolean> => {
       const id = selectedRef.current;
       if (!id) return false;
+      // Sending is a user gesture on this session (clears a `done` marker).
+      void reportWebFocus(id, "user", api.focusSession);
 
       // Built-in pi slash commands need the terminal UI in pi; the web maps the
       // ones a browser can execute onto daemon commands (and explains the rest).
@@ -1321,7 +1332,7 @@ export default function App() {
       <Sidebar
         sessions={sessions}
         selectedId={selectedId}
-        onSelect={selectSession}
+        onSelect={handleUserSelect}
         onToast={pushToast}
         onRefreshSessions={refreshSessions}
         onOpenSettings={openSettings}

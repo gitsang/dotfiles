@@ -593,6 +593,14 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
 					sendJson(res, 200, { ok: true, closed: result.closed });
 					return;
 				}
+				// `POST /api/sessions/:id/focus` — the browser UI is looking at this
+				// session (the only user-gesture report; see WEB_PROTOCOL.md).
+				if (action === "focus") {
+					if (method !== "POST") throw new HttpError(405, "method_not_allowed");
+					const result = options.registry.focusSession(id);
+					sendJson(res, 200, { ok: true, live: result.live, notified: result.notified });
+					return;
+				}
 				if (action === "resume-into") {
 					if (method !== "POST") throw new HttpError(405, "method_not_allowed");
 					const body = await readJsonBody(req);

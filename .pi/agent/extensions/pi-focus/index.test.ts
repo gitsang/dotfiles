@@ -28,23 +28,48 @@ const noHooks = hooksAvailable ? false : "node:module registerHooks unavailable"
 
 interface Harness {
 	emitted: Array<{ focused: boolean }>;
+	/** Texts passed to `ctx.ui.notify`. */
+	notifications: string[];
 	press(data: string): unknown;
+	/** Delivers `pi-focus:web` evidence, as the pi-web extension does. */
+	web(data: unknown): void;
 	lifecycle(name: string, event?: unknown): void;
 	sessionStart(): void;
 	shutdown(): void;
+	command(name: string, args?: string): Promise<unknown>;
 }
 
-function createHarness(): Harness {
+interface HarnessOptions {
+	/** Session id reported by `ctx.sessionManager.getSessionId()`. */
+	sessionId?: string;
+	mode?: string;
+}
+
+function createHarness(options: HarnessOptions = {}): Harness {
 	const emitted: Array<{ focused: boolean }> = [];
+	const notifications: string[] = [];
 	const lifecycle = new Map<string, Array<(event: unknown, ctx: unknown) => void>>();
 	const inputHandlers: Array<(data: string) => unknown> = [];
+	const channelHandlers = new Map<string, Array<(data: unknown) => void>>();
+	const commands = new Map<string, (args: string, ctx: unknown) => unknown>();
 	const events = {
 		on(name: string, handler: (data: unknown) => void) {
-			if (name !== "pi-focus:change") return () => {};
-			return () => {};
+			const list = channelHandlers.get(name) ?? [];
+			list.push(handler);
+			channelHandlers.set(name, list);
+			return () => {
+				const current = channelHandlers.get(name);
+				if (!current) return;
+				const index = current.indexOf(handler);
+				if (index >= 0) current.splice(index, 1);
+			};
 		},
 		emit(name: string, data: unknown) {
-			if (name === "pi-focus:change") emitted.push(data as { focused: boolean });
+			if (name === "pi-focus:change") {
+				emitted.push(data as { focused: boolean });
+				return;
+			}
+			for (const handler of [...(channelHandlers.get(name) ?? [])]) handler(data);
 		},
 	};
 	const pi = {
@@ -60,11 +85,16 @@ function createHarness(): Harness {
 				if (index >= 0) current.splice(index, 1);
 			};
 		},
-		registerCommand() {},
+		registerCommand(name: string, spec: { handler: (args: string, ctx: unknown) => unknown }) {
+			if (typeof spec?.handler === "function") commands.set(name, spec.handler);
+		},
 	};
 	const ctx = {
 		hasUI: true,
-		mode: "tui",
+		mode: options.mode ?? "tui",
+		sessionManager: {
+			getSessionId: () => options.sessionId,
+		},
 		ui: {
 			onTerminalInput(handler: (data: string) => unknown) {
 				inputHandlers.push(handler);
@@ -73,7 +103,9 @@ function createHarness(): Harness {
 					if (index >= 0) inputHandlers.splice(index, 1);
 				};
 			},
-			notify() {},
+			notify(text: string) {
+				notifications.push(String(text));
+			},
 		},
 	};
 	const fire = (name: string, event: unknown): void => {
@@ -93,6 +125,9 @@ function createHarness(): Harness {
 			for (const handler of [...inputHandlers]) last = handler(data);
 			return last;
 		},
+		web(data: unknown) {
+			events.emit("pi-focus:web", data);
+		},
 		lifecycle: fire,
 		sessionStart() {
 			fire("session_start", {});
@@ -100,6 +135,12 @@ function createHarness(): Harness {
 		shutdown() {
 			fire("session_shutdown", {});
 			restore();
+		},
+		notifications,
+		async command(name: string, args = "") {
+			const handler = commands.get(name);
+			if (!handler) throw new Error(`command not registered: ${name}`);
+			return handler(args, ctx);
 		},
 	};
 }
@@ -179,5 +220,127 @@ test("extension-sourced and rpc input is not user attention", { skip: noHooks },
 	assert.deepEqual(h.emitted, []);
 	h.lifecycle("user_bash", { command: "ls" });
 	assert.deepEqual(h.emitted, [{ focused: true }]);
+	h.shutdown();
+});
+
+test("web focus is rebroadcast on every click", { skip: noHooks }, () => {
+	const h = createHarness({ sessionId: "S1" });
+	h.sessionStart();
+	h.emitted.length = 0;
+	h.web({ focused: true, sessionId: "S1" });
+	assert.deepEqual(h.emitted, [{ focused: true }]);
+	// clicking the same session again is another sign of attention
+	h.web({ focused: true, sessionId: "S1" });
+	assert.equal(h.emitted.length, 2);
+	assert.ok(h.emitted.every((event) => event.focused));
+	h.shutdown();
+});
+
+test("terminal blur stays silent while web evidence keeps the session focused", { skip: noHooks }, () => {
+	const h = createHarness({ sessionId: "S1" });
+	h.sessionStart();
+	h.emitted.length = 0;
+	h.web({ focused: true, sessionId: "S1" });
+	assert.deepEqual(h.emitted, [{ focused: true }]);
+	// terminal loses focus, but the browser still shows this session
+	assert.deepEqual(h.press("\x1b[O"), { consume: true });
+	assert.equal(h.emitted.length, 1);
+	// only the web blur clears the composite state
+	h.web({ focused: false, sessionId: "S1" });
+	assert.deepEqual(h.emitted, [{ focused: true }, { focused: false }]);
+	// the terminal evidence was already cleared: another web blur is silent
+	h.web({ focused: false, sessionId: "S1" });
+	assert.equal(h.emitted.length, 2);
+	h.shutdown();
+});
+
+test("web blur stays silent while the terminal keeps focus", { skip: noHooks }, () => {
+	const h = createHarness({ sessionId: "S1" });
+	h.sessionStart();
+	h.emitted.length = 0;
+	assert.deepEqual(h.press("\x1b[O"), { consume: true });
+	assert.deepEqual(h.emitted, [{ focused: false }]);
+	h.web({ focused: true, sessionId: "S1" });
+	assert.deepEqual(h.emitted[1], { focused: true });
+	// terminal input is attention again, and keeps the state focused
+	h.press("k");
+	assert.equal(h.emitted.length, 3);
+	h.web({ focused: false, sessionId: "S1" });
+	assert.equal(h.emitted.length, 3);
+	h.shutdown();
+});
+
+test("web blur without any earlier web focus emits nothing", { skip: noHooks }, () => {
+	const h = createHarness({ sessionId: "S1" });
+	h.sessionStart();
+	h.emitted.length = 0;
+	h.web({ focused: false, sessionId: "S1" });
+	h.web({ focused: false });
+	assert.deepEqual(h.emitted, []);
+	// terminal focus is untouched by web blur
+	h.press("a");
+	assert.deepEqual(h.emitted, [{ focused: true }]);
+	h.shutdown();
+});
+
+test("web evidence is ignored unless this extension is active (TUI)", { skip: noHooks }, () => {
+	const nonTui = createHarness({ sessionId: "S1", mode: "print" });
+	// before session_start (no active listener yet): ignored
+	nonTui.web({ focused: true, sessionId: "S1" });
+	nonTui.sessionStart();
+	nonTui.emitted.length = 0;
+	nonTui.web({ focused: true, sessionId: "S1" });
+	assert.deepEqual(nonTui.emitted, []);
+	nonTui.shutdown();
+
+	// after session_shutdown: ignored as well
+	const tui = createHarness({ sessionId: "S1" });
+	tui.sessionStart();
+	tui.emitted.length = 0;
+	tui.shutdown();
+	tui.web({ focused: true, sessionId: "S1" });
+	assert.deepEqual(tui.emitted, []);
+});
+
+test("web evidence for another session id is ignored; matching or absent id is accepted", { skip: noHooks }, () => {
+	const h = createHarness({ sessionId: "S1" });
+	h.sessionStart();
+	h.emitted.length = 0;
+	h.web({ focused: true, sessionId: "OTHER" });
+	assert.deepEqual(h.emitted, []);
+	h.web({ focused: true, sessionId: "S1" });
+	assert.deepEqual(h.emitted, [{ focused: true }]);
+	h.web({ focused: true });
+	assert.equal(h.emitted.length, 2);
+	h.shutdown();
+});
+
+test("malformed web evidence is ignored", { skip: noHooks }, () => {
+	const h = createHarness({ sessionId: "S1" });
+	h.sessionStart();
+	h.emitted.length = 0;
+	h.web(undefined);
+	h.web(null);
+	h.web("focused");
+	h.web({});
+	h.web({ focused: "true" });
+	h.web({ focused: 1 });
+	assert.deepEqual(h.emitted, []);
+	h.shutdown();
+});
+
+test("/pi-focus reports terminal and web evidence separately", { skip: noHooks }, async () => {
+	const h = createHarness({ sessionId: "S1" });
+	h.sessionStart();
+	h.emitted.length = 0;
+	h.web({ focused: true, sessionId: "S1" });
+	h.press("\x1b[O");
+	assert.equal(h.emitted.length, 1);
+	await h.command("pi-focus");
+	const shown = h.notifications.at(-1) ?? "";
+	assert.match(shown, /^focused: true$/m);
+	assert.match(shown, /^terminal: false/m);
+	assert.match(shown, /^web: true/m);
+	assert.match(shown, /^channel: pi-focus:change$/m);
 	h.shutdown();
 });

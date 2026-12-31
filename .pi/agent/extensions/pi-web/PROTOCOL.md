@@ -211,6 +211,24 @@ Command replies:
 `data` may be present on an error result (`{ message }` is the only field v1 defines); both
 sides ignore unknown fields.
 
+## Notifications (daemon → extension)
+
+A notification has a `type` but **no `id`**, is never answered with a `result`, and is safe
+to ignore: an extension that does not know the type drops the frame (a frame without an
+`id` is ignored by `bridge.ts`). `proto` stays `1`.
+
+| notification | fields | behavior |
+|---|---|---|
+| `web_focus` | `sessionId?`, `focused` (boolean) | The browser UI is (un)focused on this session (`POST /api/sessions/:id/focus`, `WEB_PROTOCOL.md`). The extension forwards it as focus evidence to the pi-focus extension over the `pi-focus:web` event channel (`{ focused, sessionId? }`, see `focus.ts`). A non-boolean `focused`, a `sessionId` that is not this session, or a stopped session bridge → ignored. It never touches the terminal DEC 1004 state and never triggers a `result`. |
+
+```json
+{ "type": "web_focus", "sessionId": "<uuid>", "focused": true }
+{ "type": "web_focus", "sessionId": "<uuid>", "focused": false }
+```
+
+Only an explicit browser gesture produces it — the daemon never infers focus from `prompt`,
+`get_snapshot` or a stream request, so automated prompts cannot clear a `done` marker.
+
 ## Handoff across session replacement (`/new`, `/resume`, `/fork`, `/reload`)
 
 1. Old instance's `session_shutdown` sees `event.reason` in
@@ -226,6 +244,8 @@ sides ignore unknown fields.
 
 - `session_start`: load config, resolve socket, start connection.
 - `session_shutdown`: record handoff if applicable, close socket, clear footer status.
+- `web_focus` notification: forwarded to pi-focus on the `pi-focus:web` event channel
+  (no `result`, no session state change).
 - `session_info_changed`, `model_select`, `thinking_level_select`, `agent_start`,
   `agent_settled`: emit `state`.
 - `session_before_compact`: set `compaction { reason }` (state becomes `busy`)

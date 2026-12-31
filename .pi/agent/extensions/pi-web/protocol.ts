@@ -341,6 +341,24 @@ export type DaemonCommand =
 	| SwitchSessionCommand
 	| PingCommand;
 
+// ---------------------------------------------------------------------------
+// Daemon → extension (notifications; no `id`, never answered with a `result`)
+// ---------------------------------------------------------------------------
+
+/**
+ * The pi-web browser UI is (un)focused on this session — evidence for the
+ * pi-focus extension (see PROTOCOL.md "Notifications"). Notifications carry no
+ * `id` and are never answered; an older extension drops them because they have
+ * no `id`.
+ */
+export interface WebFocusMessage {
+	type: "web_focus";
+	sessionId?: string;
+	focused: boolean;
+}
+
+export type DaemonNotification = WebFocusMessage;
+
 /** Hidden internal commands dispatched through `pi.sendUserMessage(..., { expandPromptTemplates: true })`. */
 export const NEW_SESSION_INTERNAL_COMMAND = "pi-web-internal-new";
 export const RELOAD_INTERNAL_COMMAND = "pi-web-internal-reload";
