@@ -1543,9 +1543,9 @@ test("the kanban tool and both kanban commands are registered at load, outside t
 	assert.ok(panel, "pi-panel:kanban registered");
 	assert.equal(
 		panel.description,
-		"pi-panel:kanban: [open|board|new|claim|release|done|close|reopen|delete|move|comment|projects|project|sync]",
+		"pi-panel:kanban: [open|board|new|claim|release|done|close|reopen|delete|move|comment|projects|project|sync|lists|option|migrate]",
 	);
-	assert.equal(mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS), "usage: /pi-panel:kanban [open|board|new|claim|release|done|close|reopen|delete|move|comment|projects|project|sync]");
+	assert.equal(mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS), "usage: /pi-panel:kanban [open|board|new|claim|release|done|close|reopen|delete|move|comment|projects|project|sync|lists|option|migrate]");
 	const completions = panel.getArgumentCompletions;
 	assert.ok(completions, "pi-panel:kanban declares completions");
 	assert.deepEqual(completions(""), [...mod.KANBAN_SUBCOMMANDS].map((word: string) => ({ value: word, label: word })));
@@ -1703,12 +1703,12 @@ test("kanban board/new/claim/release/comment/done/move write as the human actor"
 	assert.equal(last()?.level, "warning");
 	assert.match(last()?.message ?? "", /new needs a title/);
 	await kanban.handler("move project#1 nowhere", ctx);
-	assert.match(last()?.message ?? "", /unknown status "nowhere" for project; columns: doing/);
+	assert.match(last()?.message ?? "", /unknown state or list "nowhere" for project; lists: open, state-doing/);
 	assert.equal(last()?.level, "warning");
 	await kanban.handler("comment project#1", ctx);
 	assert.match(last()?.message ?? "", /comment needs text/);
 	await kanban.handler("move project#1", ctx);
-	assert.match(last()?.message ?? "", /move needs a status/);
+	assert.match(last()?.message ?? "", /move needs a state or a list/);
 	await kanban.handler("claim", ctx);
 	assert.equal(last()?.level, "warning");
 });
@@ -1734,8 +1734,10 @@ test("kanban board prints the column table and the alias runs the same handler",
 	notifications.length = 0;
 	await alias?.handler("board", ctx);
 	const message = last()?.message ?? "";
-	assert.match(message, /^kanban project: 2 items \(doing 0, todo 2, planning 0, idea 0, done 0\)/);
-	assert.match(message, /todo \(2\):\n  project#1  Alpha\n  project#2  Beta/);
+	// 2 items, not 4: a card sits in Open AND in its state list
+	assert.match(message, /^kanban project: 2 items \(open 2, state-doing 0, state-todo 2, state-idea 0, state-done 0\)/);
+	assert.match(message, /Open \(2\):\n  project#1  Alpha  #state::todo\n  project#2  Beta  #state::todo/);
+	assert.match(message, /Todo \(2\):\n  project#1  Alpha  #state::todo\n  project#2  Beta  #state::todo/);
 	assert.equal(last()?.level, "info");
 
 	await kanban.handler("board --limit 1", ctx);
@@ -1780,10 +1782,10 @@ test("kanban close/reopen/delete run as the human actor and delete is guarded by
 	// the default board hides it and counts it; --closed shows it again
 	await kanban.handler("board", ctx);
 	assert.match(last()?.message ?? "", /^kanban project: 2 items/);
-	assert.match(last()?.message ?? "", /… 1 closed \(pass includeArchived: true\)/);
+	assert.match(last()?.message ?? "", /… 1 closed \(pass includeArchived: true, or show the Closed list\)/);
 	await kanban.handler("board --closed", ctx);
 	assert.match(last()?.message ?? "", /^kanban project: 3 items/);
-	assert.match(last()?.message ?? "", /project#1  Alpha  \(closed\)/);
+	assert.match(last()?.message ?? "", /project#1  Alpha  #state::todo  \(closed\)/);
 	// a trailing --closed works on `board` too
 	await kanban.handler("board project --closed", ctx);
 	assert.match(last()?.message ?? "", /^kanban project: 3 items/);
@@ -1845,10 +1847,10 @@ test("kanban -- force/--closed after `--` are escaped text, not flags", { skip: 
 	// board: `--closed` before `--` still counts, after `--` it is just text
 	await kanban.handler("board --closed project", ctx);
 	assert.match(last()?.message ?? "", /^kanban project: 2 items/);
-	assert.match(last()?.message ?? "", /project#1  Alpha  \(closed\)/);
+	assert.match(last()?.message ?? "", /project#1  Alpha  #state::todo  \(closed\)/);
 	await kanban.handler("board project -- --closed", ctx);
 	assert.match(last()?.message ?? "", /^kanban project: 1 item/);
-	assert.match(last()?.message ?? "", /… 1 closed \(pass includeArchived: true\)/);
+	assert.match(last()?.message ?? "", /… 1 closed \(pass includeArchived: true, or show the Closed list\)/);
 
 	// delete: `--force` after `--` does NOT force, so the open item is refused
 	await kanban.handler("delete project#2 -- --force", ctx);
@@ -2011,4 +2013,203 @@ test("kanban is disableable through the config and then says so", { skip: noHook
 		message: "kanban: disabled (kanban.enabled is false in the pi-panel config)",
 		level: "warning",
 	});
+});
+
+test("kanban lists / option / migrate and move onto a list run as the human actor", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const root = kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-lists" });
+	const last = (): { message: string; level: string } | undefined =>
+		notifications[notifications.length - 1];
+	const itemFile = (number: number): string => join(root, "boards", "project", "items", `${number}.json`);
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban);
+
+	await kanban.handler("project new Project --id project", ctx);
+	await kanban.handler("new --project project Alpha", ctx);
+	await kanban.handler("new --project project Beta", ctx);
+
+	// move takes a state short name, a state label, a list id or open/closed
+	await kanban.handler("move project#1 state::doing", ctx);
+	assert.equal(last()?.message, "kanban: project#1 → doing");
+	await kanban.handler("move project#1 state-idea", ctx);
+	assert.equal(last()?.message, "kanban: project#1 → idea");
+	await kanban.handler("move project#1 planning", ctx);
+	assert.equal(last()?.message, "kanban: project#1 → idea", "planning folds into idea");
+	await kanban.handler("move project#1 closed", ctx);
+	assert.match(last()?.message ?? "", /^kanban: project#1 → closed/);
+	assert.equal(JSON.parse(readFileSync(itemFile(1), "utf8")).archived, true);
+	assert.deepEqual(JSON.parse(readFileSync(itemFile(1), "utf8")).labels, ["state::idea"], "closing keeps the state label");
+	await kanban.handler("move project#1 open", ctx);
+	assert.match(last()?.message ?? "", /^kanban: project#1 → open — reopened \(reopened\)/);
+	assert.equal(JSON.parse(readFileSync(itemFile(1), "utf8")).archived, undefined);
+	await kanban.handler("move project#1 bogus", ctx);
+	assert.equal(last()?.level, "warning");
+	assert.match(last()?.message ?? "", /unknown state or list "bogus" for project; lists: open, state-doing/);
+
+	// lists: every board list with counts, the List Options and the deduplicated total
+	await kanban.handler("close project#1", ctx);
+	await kanban.handler("lists", ctx);
+	const lists = last()?.message ?? "";
+	assert.match(lists, /^kanban lists project: 2 items \(1 open, 1 closed\)/);
+	assert.match(lists, /List Options: showOpenList=true {2}showClosedList=false/);
+	assert.match(lists, /\n {2}open +Open +1 item\n/);
+	assert.match(lists, /\n {2}closed +Closed +1 item {2}\(hidden: showClosedList is false\)\n/);
+	assert.equal(last()?.level, "info");
+
+	// option: flip a List Option, persisted on the project board
+	await kanban.handler("option show-closed on", ctx);
+	assert.equal(last()?.message, "kanban: project project List Options: showOpenList=true showClosedList=true");
+	const projectsFile = JSON.parse(readFileSync(join(root, "projects.json"), "utf8")) as {
+		projects: Array<{ id: string; board: { showOpenList: boolean; showClosedList: boolean } }>;
+	};
+	assert.equal(projectsFile.projects[0]?.board.showClosedList, true);
+	assert.equal(projectsFile.projects[0]?.board.showOpenList, true);
+	// `--project` may also come after the two words
+	await kanban.handler("option show-open off --project project", ctx);
+	assert.equal(last()?.message, "kanban: project project List Options: showOpenList=false showClosedList=true");
+	await kanban.handler("option show-closed maybe", ctx);
+	assert.equal(last()?.level, "warning");
+	assert.match(last()?.message ?? "", /option needs show-open\|show-closed and on\|off/);
+
+	// the board now renders the Closed list and no Open list
+	await kanban.handler("board", ctx);
+	assert.match(last()?.message ?? "", /Closed \(1\):\n {2}project#1 {2}Alpha/);
+	assert.equal((last()?.message ?? "").includes("\nOpen ("), false);
+
+	// migrate: dry-run reports only, the real run is idempotent
+	await kanban.handler("migrate --dry-run", ctx);
+	assert.match(last()?.message ?? "", /^kanban migrate \(dry run\): 1 project, 0 items changed/);
+	assert.match(last()?.message ?? "", /already migrated — nothing was written/);
+	await kanban.handler("migrate", ctx);
+	assert.match(last()?.message ?? "", /^kanban migrate: 1 project, 0 items changed/);
+	assert.equal(last()?.level, "info");
+	await kanban.handler("migrate nope", ctx);
+	assert.equal(last()?.level, "warning");
+	assert.match(last()?.message ?? "", /no kanban project "nope"/);
+});
+
+test("kanban done moves to state::done without closing and the usage lists the new subcommands", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const root = kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-done" });
+	const last = (): { message: string; level: string } | undefined =>
+		notifications[notifications.length - 1];
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban);
+
+	await kanban.handler("project new Project --id project", ctx);
+	await kanban.handler("new --project project Alpha", ctx);
+	await kanban.handler("done project#1", ctx);
+	assert.equal(last()?.message, "kanban: project#1 → done");
+	const item = JSON.parse(readFileSync(join(root, "boards", "project", "items", "1.json"), "utf8")) as {
+		status: string;
+		labels: string[];
+		closedAt: number | null;
+		archived?: boolean;
+	};
+	assert.equal(item.status, "done");
+	assert.deepEqual(item.labels, ["state::done"]);
+	assert.equal(item.closedAt, null, "state::done is not a close");
+	assert.equal(item.archived, undefined);
+
+	const mod = getModule();
+	const usage = mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS);
+	for (const sub of ["lists", "option", "migrate"]) {
+		assert.ok(mod.KANBAN_SUBCOMMANDS.includes(sub), `KANBAN_SUBCOMMANDS lists ${sub}`);
+		assert.ok(usage.includes(sub), `usage names ${sub}`);
+	}
+});
+
+test("kanban migrate --dry-run counts leading or trailing, and `--` escapes it (F1)", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const root = kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-dryrun" });
+	const last = (): { message: string; level: string } | undefined =>
+		notifications[notifications.length - 1];
+	const boardDir = join(root, "boards", "demo");
+	const itemFile = join(boardDir, "items", "1.json");
+	const backups = join(root, "backups");
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban);
+
+	await kanban.handler("project new Demo --id demo", ctx);
+	// forge a legacy item (no state:: label) so a real migration has something to do
+	mkdirSync(join(boardDir, "items"), { recursive: true });
+	writeFileSync(
+		itemFile,
+		`${JSON.stringify({ v: 1, number: 1, project: "demo", title: "Legacy", description: "", status: "doing", order: 1048576, assignees: [], labels: ["old"], links: [], comments: 0, createdAt: 1, updatedAt: 1, closedAt: null, rev: 1 })}\n`,
+		"utf8",
+	);
+	const readItem = (): { labels: string[]; status: string; rev: number } =>
+		JSON.parse(readFileSync(itemFile, "utf8"));
+	const snapshot = (): string => readFileSync(itemFile, "utf8");
+
+	// trailing `--dry-run` after the project word: reports only, writes nothing, no backup
+	const before = snapshot();
+	await kanban.handler("migrate demo --dry-run", ctx);
+	assert.match(last()?.message ?? "", /^kanban migrate \(dry run\): 1 project, 1 item changed/);
+	assert.equal(last()?.level, "info");
+	assert.equal(snapshot(), before, "the trailing --dry-run wrote nothing");
+	assert.equal(existsSync(backups), false, "and took no backup");
+
+	// leading `--dry-run` behaves the same
+	await kanban.handler("migrate --dry-run demo", ctx);
+	assert.match(last()?.message ?? "", /^kanban migrate \(dry run\): 1 project, 1 item changed/);
+	assert.equal(snapshot(), before);
+	assert.equal(existsSync(backups), false);
+
+	// after `--` the flag is escaped text: this is a REAL migration of `demo`
+	await kanban.handler("migrate demo -- --dry-run", ctx);
+	assert.match(last()?.message ?? "", /^kanban migrate: 1 project, 1 item changed/);
+	assert.deepEqual(readItem().labels, ["old", "state::doing"], "the escaped --dry-run migrated for real");
+	assert.equal(existsSync(backups), true, "a real run backs the store up first");
+
+	// and a real run is idempotent: the second call reports nothing to do
+	await kanban.handler("migrate demo", ctx);
+	assert.match(last()?.message ?? "", /already migrated — nothing was written/);
+});
+
+test("kanban migrate --dry-run with a project flag after the words also stays a dry run", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const root = kanbanRoot(harness, t);
+	const cwd = kanbanProjectDir(harness);
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx, notifications } = createFakeCtx({ cwd, sessionId: "sess-kanban-dryrun2" });
+	const last = (): { message: string; level: string } | undefined =>
+		notifications[notifications.length - 1];
+	const kanban = pi.getCommand("pi-panel:kanban");
+	assert.ok(kanban);
+
+	await kanban.handler("project new Demo --id demo", ctx);
+	const itemFile = join(root, "boards", "demo", "items", "1.json");
+	mkdirSync(join(root, "boards", "demo", "items"), { recursive: true });
+	writeFileSync(
+		itemFile,
+		`${JSON.stringify({ v: 1, number: 1, project: "demo", title: "Legacy", description: "", status: "todo", order: 1048576, assignees: [], labels: [], links: [], comments: 0, createdAt: 1, updatedAt: 1, closedAt: null, rev: 1 })}\n`,
+		"utf8",
+	);
+	const before = readFileSync(itemFile, "utf8");
+	// `--dry-run` first, then the project: still a dry run (leading flag segment)
+	await kanban.handler("migrate --dry-run --project demo", ctx);
+	assert.match(last()?.message ?? "", /^kanban migrate \(dry run\): 1 project, 1 item changed/);
+	assert.equal(readFileSync(itemFile, "utf8"), before);
+	// flag order does not matter while only flags are given
+	await kanban.handler("migrate --project demo --dry-run", ctx);
+	assert.match(last()?.message ?? "", /^kanban migrate \(dry run\): 1 project, 1 item changed/);
+	assert.equal(readFileSync(itemFile, "utf8"), before);
+	// no `--dry-run` at all: the migration really runs
+	await kanban.handler("migrate --project demo", ctx);
+	assert.match(last()?.message ?? "", /^kanban migrate: 1 project, 1 item changed/);
+	assert.deepEqual(JSON.parse(readFileSync(itemFile, "utf8")).labels, ["state::todo"]);
 });

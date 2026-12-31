@@ -14,6 +14,7 @@ import {
 	cardTextLines,
 	clampTuiState,
 	clipToWidth,
+	columnMovePlan,
 	computeLayout,
 	decodeKeys,
 	detailBodyLines,
@@ -78,10 +79,24 @@ function card(number: number, title: string, extra: Partial<TuiCard> = {}): TuiC
 	};
 }
 
-function column(id: string, items: TuiCard[], done = false): TuiColumn {
+/**
+ * A label-list column. `id`/`name` stay the short state names so the layout and
+ * render tests keep their five-column fixture; the label is the real scoped one
+ * (`state::doing`), which is what a move onto the column writes.
+ */
+function column(
+	id: string,
+	items: TuiCard[],
+	done = false,
+	opts: { kind?: TuiColumn["kind"]; label?: string; name?: string } = {},
+): TuiColumn {
+	const kind = opts.kind ?? "label";
+	const label = opts.label ?? (kind === "label" ? `state::${id}` : undefined);
 	return {
 		id,
-		name: `${id.slice(0, 1).toUpperCase()}${id.slice(1)}`,
+		kind,
+		...(label !== undefined ? { label } : {}),
+		name: opts.name ?? `${id.slice(0, 1).toUpperCase()}${id.slice(1)}`,
 		canonical: id,
 		done,
 		items,
@@ -592,7 +607,7 @@ test("renderBoardText: plain text board for scripts", () => {
 	const text = renderBoardText(fiveColumnBoard());
 	assert.ok(text.startsWith("kanban demo: 5 items (doing 1, todo 2, planning 0, idea 1, done 1)"));
 	assert.ok(text.includes("demo#1  Alpha task  @agent:me  #ui"));
-	assert.ok(text.includes("done (1):"));
+	assert.ok(text.includes("Doing (1):"), "column headers use the list short name");
 	const limited = renderBoardText(fiveColumnBoard(), { limit: 1 });
 	assert.ok(limited.includes("… 1 more"));
 	assert.ok(renderBoardText({ all: true, project: undefined, columns: [], broken: 2 }).includes("broken: 2"));
@@ -674,7 +689,11 @@ test("hintFor switches per mode and stays short when narrow", () => {
 	assert.ok(hintFor(state, 60).length <= 60);
 	assert.ok(hintFor({ ...state, mode: "comment", draft: "hi" }, 120).includes("comment: hi"));
 	assert.ok(hintFor({ ...state, mode: "filter", draft: "x" }, 120).includes("/x"));
-	assert.ok(hintFor({ ...state, mode: "move", moveTarget: 2 }, 120).includes("column 3"));
+	assert.ok(hintFor({ ...state, mode: "move", moveTarget: 2 }, 120).includes("list 3"));
+	// the move hint names the whole 1..9 range (Open + 4 state lists + Closed = 6 lists)
+	assert.ok(hintFor({ ...state, mode: "move", moveTarget: 2 }, 120).includes("1..9"));
+	assert.ok(hintFor({ ...state, mode: "move", moveTarget: 2 }, 60).includes("1..9"));
+	assert.ok(hintFor({ ...state, mode: "move", moveTarget: 2 }, 60).length <= 60);
 	assert.ok(hintFor({ ...state, mode: "project" }, 120).includes("project"));
 });
 
@@ -888,7 +907,7 @@ test("H/L move the card one column left/right and stop at the edges", () => {
 	assert.ok(edge.state.message.includes("no column"));
 });
 
-test("move targets use ctx.targetStatus for the global view's canonical columns", () => {
+test("move targets use ctx.targetEffect for the global view's lists", () => {
 	const board: TuiBoard = {
 		all: true,
 		project: undefined,
@@ -899,7 +918,7 @@ test("move targets use ctx.targetStatus for the global view's canonical columns"
 		],
 	};
 	const ctx = ctxFor(board, {
-		targetStatus: (_card, target) => (target.canonical === "done" ? "shipped" : "in-progress"),
+		targetEffect: (_card, target) => ({ status: target.canonical === "done" ? "shipped" : "in-progress" }),
 	});
 	const state = clampTuiState(initialTuiState(), ctx);
 	const reduction = press(state, "L", ctx);
@@ -918,7 +937,7 @@ test("a move into a column the card's project does not have is refused with a me
 			column("todo", []),
 		],
 	};
-	const ctx = ctxFor(board, { targetStatus: () => undefined });
+	const ctx = ctxFor(board, { targetEffect: () => undefined });
 	const state = clampTuiState(initialTuiState(), ctx);
 	const reduction = press(state, "L", ctx);
 	assert.deepEqual(reduction.effects, []);
@@ -938,7 +957,7 @@ test("the unknown bucket is never a move target", () => {
 		broken: 0,
 		columns: [
 			column("doing", [card(1, "Alpha", { project: "demo", status: "weird" })]),
-			{ id: "unknown", name: "Unknown", canonical: "unknown", done: false, items: [] },
+			{ id: "unknown", kind: "label", name: "Unknown", canonical: "unknown", done: false, items: [] },
 		],
 	};
 	const ctx = ctxFor(board);
@@ -1219,18 +1238,18 @@ test("x closes an open card and reopens a closed one, always with the card's rev
 	assert.deepEqual(empty.effects, []);
 });
 
-test("C toggles showClosed and asks for a reload", () => {
+test("C toggles the local Closed list and asks for a reload", () => {
 	const ctx = ctxFor(fiveColumnBoard());
 	const on = press(initialTuiState(), "C", ctx);
-	assert.equal(on.state.showClosed, true);
+	assert.equal(on.state.showClosedList, true);
 	assert.deepEqual(on.effects, [{ type: "reload" }]);
 	const off = press(on.state, "C", ctx);
-	assert.equal(off.state.showClosed, false);
+	assert.equal(off.state.showClosedList, false);
 	assert.deepEqual(off.effects, [{ type: "reload" }]);
 	// `c` stays the comment key
 	const comment = press(initialTuiState(), "c", ctx);
 	assert.equal(comment.state.mode, "comment");
-	assert.equal(comment.state.showClosed, false);
+	assert.equal(comment.state.showClosedList, false);
 });
 
 test("X asks for a delete confirmation; y deletes with force + rev, Esc/n cancels", () => {
@@ -1334,7 +1353,7 @@ test("closed cards are marked in the card meta, the detail overlay, the columns 
 	const ctx = ctxFor(board, { width: 120, height: 30 });
 	const title = titleBarText(initialTuiState(), ctx);
 	assert.ok(title.includes("2 closed"), "title bar counts the hidden closed cards");
-	assert.ok(titleBarText({ ...initialTuiState(), showClosed: true }, ctx).includes("showing closed"));
+	assert.ok(titleBarText({ ...initialTuiState(), showClosedList: true }, ctx).includes("showing closed list"));
 	assert.equal(titleBarText(initialTuiState(), ctxFor(fiveColumnBoard())).includes("closed"), false);
 
 	const frame = renderFrame(clampTuiState(initialTuiState(), ctx), ctx).map(plain);
@@ -1355,9 +1374,188 @@ test("closed cards are marked in the card meta, the detail overlay, the columns 
 	assert.ok(textBoard.includes("… 3 closed"));
 });
 
-test("helpLines document x, X and C", () => {
+test("helpLines document x, X and C, fit 80x24 and name the lists", () => {
 	const help = helpLines().join("\n");
 	assert.ok(help.includes("close or reopen"));
 	assert.ok(help.includes("y confirms"));
-	assert.ok(help.includes("show closed cards"));
+	assert.ok(help.includes("show the closed list"));
+	assert.ok(help.includes("state::done"), "closing is separate from the state label");
+	// the Closed list is the 6th, so the jump keys go past 5
+	assert.ok(help.includes("1..9"), "help names the 1..9 jump keys");
+	assert.ok(help.includes("press 6"), "help says how to reach the Closed list");
+	for (const line of helpLines()) {
+		assert.ok(displayWidth(line) <= 80, `help line fits 80 cells: ${JSON.stringify(line)}`);
+	}
+	// the `?` overlay reserves a header and a footer row: 24 - 2 body rows
+	assert.ok(helpLines().length <= 22, `help is ${helpLines().length} lines, 22 fit 80x24`);
+});
+
+// ---------------------------------------------------------------------------
+// Board lists (Open / label lists / Closed) — phase 2
+// ---------------------------------------------------------------------------
+
+/** A realistic board view: Open + the four state lists, optionally Closed. */
+function listBoard(opts: { closed?: boolean } = {}): TuiBoard {
+	const doing = card(1, "Alpha task", { status: "doing", labels: ["ui", "state::doing"] });
+	const todo = card(2, "Beta task", { status: "todo", labels: ["state::todo"] });
+	const closed = card(3, "Gamma task", { status: "done", labels: ["state::done"], archived: true });
+	return {
+		all: false,
+		project: "demo",
+		broken: 0,
+		columns: [
+			column("open", opts.closed ? [doing, todo] : [doing, todo], false, { kind: "open", label: undefined, name: "Open" }),
+			column("state-doing", [doing], false, { label: "state::doing", name: "Doing" }),
+			column("state-todo", [todo], false, { label: "state::todo", name: "Todo" }),
+			...(opts.closed
+				? [column("closed", [closed], true, { kind: "closed", label: undefined, name: "Closed" })]
+				: []),
+		],
+	};
+}
+
+test("columnMovePlan maps a list to what a move writes: state, close/reopen or a label", () => {
+	const doing = column("state-doing", [], false, { label: "state::doing", name: "Doing" });
+	const priority = column("priority-high", [], false, { label: "priority::high", name: "High" });
+	const open = column("open", [], false, { kind: "open", label: undefined, name: "Open" });
+	const closed = column("closed", [], true, { kind: "closed", label: undefined, name: "Closed" });
+	const unknown = { id: "unknown", kind: "label" as const, name: "Unknown", canonical: "unknown", done: false, items: [] };
+	assert.deepEqual(columnMovePlan(doing), { status: "doing" });
+	assert.deepEqual(columnMovePlan(priority), { label: "priority::high" });
+	assert.deepEqual(columnMovePlan(open), { archived: false });
+	assert.deepEqual(columnMovePlan(closed), { archived: true });
+	assert.equal(columnMovePlan(unknown), undefined, "the unknown bucket is not a list");
+});
+
+test("moving onto a state list emits a move; onto Closed/Open it emits an archive (close/reopen)", () => {
+	// focus Open: #1 is selected there
+	const ctx = ctxFor(listBoard());
+	let state = clampTuiState(initialTuiState(), ctx);
+	state = press(state, "m", ctx).state;
+	state = press(state, "3", ctx).state; // Todo
+	const toState = press(state, "\r", ctx);
+	assert.deepEqual(toState.effects, [
+		{ type: "move", project: "demo", number: 1, status: "todo", expectedRev: 1 },
+	]);
+	// moving onto the column of the card's own state is a no-op message
+	const already = press(press(state, "2", ctx).state, "\r", ctx);
+	assert.deepEqual(already.effects, [], "the same column as the card's state is a no-op");
+	assert.ok(already.state.message.includes("already in Doing"), already.state.message);
+
+	// Closed is not on the board: the global/board toggle is what shows it, but a
+	// board that renders it moves the card there with an archive (close)
+	const closedBoard = listBoard({ closed: true });
+	const closedCtx = ctxFor(closedBoard);
+	let closedState = clampTuiState(initialTuiState(), closedCtx);
+	closedState = press(closedState, "4", closedCtx).state; // focus Closed (index 3)
+	closedState = press(closedState, "g", closedCtx).state; // #3 (already closed)
+	// H steps left onto Todo (index 2): a state move, which reopens the card
+	assert.deepEqual(press(closedState, "H", closedCtx).effects, [
+		{ type: "move", project: "demo", number: 3, status: "todo", expectedRev: 1 },
+	], "moving a closed card onto a state list reopens it via the state move");
+	// and from the Open column: closing lands it in the Closed list
+	let openState = clampTuiState(initialTuiState(), closedCtx);
+	openState = press(openState, "m", closedCtx).state;
+	openState = press(openState, "4", closedCtx).state; // Closed
+	assert.deepEqual(press(openState, "\r", closedCtx).effects, [
+		{ type: "archive", project: "demo", number: 1, archived: true, expectedRev: 1 },
+	]);
+	// a closed card moved onto Open reopens (archive archived:false)
+	let reopen = clampTuiState(initialTuiState(), closedCtx);
+	reopen = press(reopen, "4", closedCtx).state; // focus Closed
+	reopen = press(reopen, "g", closedCtx).state; // #3, archived
+	assert.deepEqual(press(reopen, "m", closedCtx).state.moveTarget, 3);
+	const openTarget = press(press(reopen, "m", closedCtx).state, "1", closedCtx).state;
+	assert.deepEqual(press(openTarget, "\r", closedCtx).effects, [
+		{ type: "archive", project: "demo", number: 3, archived: false, expectedRev: 1 },
+	]);
+	// a non-state label list emits a move-list effect
+	const labelled = ctxFor({
+		...listBoard(),
+		columns: [
+			...listBoard().columns,
+			column("priority-high", [], false, { label: "priority::high", name: "High" }),
+		],
+	});
+	let labelState = press(clampTuiState(initialTuiState(), labelled), "m", labelled).state;
+	labelState = press(labelState, "4", labelled).state; // High
+	assert.deepEqual(press(labelState, "\r", labelled).effects, [
+		{ type: "move-list", project: "demo", number: 1, label: "priority::high", expectedRev: 1 },
+	]);
+});
+
+test("already-in messages cover Open and Closed, not just states", () => {
+	const ctx = ctxFor(listBoard({ closed: true }));
+	// #1 is in Open already: moving it onto Open does nothing
+	let state = clampTuiState(initialTuiState(), ctx);
+	state = press(state, "m", ctx).state;
+	const sameOpen = press(state, "\r", ctx);
+	assert.deepEqual(sameOpen.effects, []);
+	assert.ok(sameOpen.state.message.includes("already in Open"), sameOpen.state.message);
+	// #3 is closed: Open is not where it is, Closed is
+	let closedState = clampTuiState(initialTuiState(), ctx);
+	closedState = press(closedState, "4", ctx).state;
+	closedState = press(closedState, "g", ctx).state;
+	const onClosed = press(closedState, "m", ctx).state;
+	const sameClosed = press(press(onClosed, "4", ctx).state, "\r", ctx);
+	assert.deepEqual(sameClosed.effects, []);
+	assert.ok(sameClosed.state.message.includes("already in Closed"), sameClosed.state.message);
+});
+
+test("tuiBoardFromView keeps the list kind and label; C shows the Closed column", () => {
+	const view: BoardView = {
+		all: false,
+		project: "demo",
+		broken: [],
+		listOptions: { showOpenList: true, showClosedList: true },
+		columns: [
+			{ id: "open", kind: "open", name: "Open", canonical: "open", done: false, items: [itemViewFixture().item] },
+			{
+				id: "state-todo",
+				kind: "label",
+				name: "Todo",
+				label: "state::todo",
+				canonical: "todo",
+				done: false,
+				items: [],
+			},
+			{ id: "closed", kind: "closed", name: "Closed", canonical: "closed", done: true, items: [] },
+		],
+	};
+	const board = tuiBoardFromView(view);
+	assert.deepEqual(
+		board.columns.map((entry) => [entry.id, entry.kind, entry.label ?? null, entry.name, entry.done]),
+		[
+			["open", "open", null, "Open", false],
+			["state-todo", "label", "state::todo", "Todo", false],
+			["closed", "closed", null, "Closed", true],
+		],
+	);
+	const ctx = ctxFor(board, { width: 120, height: 30 });
+	const text = expectFrame(clampTuiState(initialTuiState(), ctx), ctx).map(plain);
+	assert.ok(text[1]?.includes("Open · 1"), text[1]);
+	assert.ok(text[1]?.includes("Todo · 0"), text[1]);
+	assert.ok(text[1]?.includes("✓ Closed · 0"), text[1]);
+	// the state label is not repeated as a card chip (the column names the state)
+	let openState = clampTuiState(initialTuiState(), ctx);
+	const filtered = filteredColumns(ctx.board, "");
+	assert.equal(cardMetaParts({ ...card(1, "x", { labels: ["ui", "state::doing"] }) }, "agent:me")[0], "#ui");
+	assert.equal(filtered[0]?.kind, "open");
+	// the Closed column header is the done one, Open is not
+	assert.equal(board.columns[0]?.done, false);
+	assert.equal(board.columns[2]?.done, true);
+	openState = { ...openState, showClosedList: true };
+	assert.ok(titleBarText(openState, ctx).includes("showing closed list"));
+});
+
+test("renderBoardText counts a card once across Open and its state list", () => {
+	const text = renderBoardText(listBoard({ closed: true }));
+	// 3 cards, not 6 rows: #1 is in Open and Doing, #3 in Closed
+	assert.ok(text.startsWith("kanban demo: 3 items (open 2, state-doing 1, state-todo 1, closed 1)"), text);
+	assert.ok(text.includes("Open (2):"));
+	assert.ok(text.includes("Doing (1):"));
+	assert.ok(text.includes("Closed (1):"));
+	assert.ok(text.includes("demo#3  Gamma task  #state::done  (closed)"));
+	// the state label stays visible in the plain text (labels are the source of truth)
+	assert.ok(text.includes("demo#1  Alpha task  #ui #state::doing"));
 });

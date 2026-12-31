@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { boardPaths } from "./io.ts";
-import { createProject } from "./projects.ts";
+import { createProject, updateProject } from "./projects.ts";
 import {
 	addComment,
 	archiveItem,
@@ -13,6 +13,7 @@ import {
 	linkItems,
 	listEvents,
 	moveItem,
+	moveItemToList,
 	setParent,
 	updateItem,
 } from "./store.ts";
@@ -57,7 +58,18 @@ function itemNumbers(column: { items: Array<{ number: number }> } | undefined): 
 	return (column?.items ?? []).map((item) => item.number);
 }
 
-test("boardView groups by the board's columns and sorts each column by order", () => {
+type View = ReturnType<typeof boardView>;
+
+/** Every item number a view shows, de-duplicated (Open + label list repeat items). */
+function shownNumbers(view: View): number[] {
+	return [...new Set(view.columns.flatMap((column) => column.items.map((item) => item.id)))].sort();
+}
+
+function numbers(view: View): number[] {
+	return view.columns.flatMap((column) => column.items.map((item) => item.number)).sort((a, b) => a - b);
+}
+
+test("boardView renders [Open] + label lists (Doing, Todo, Idea, Done) and sorts each list by order", () => {
 	const root = makeRoot();
 	const a = create(root, "demo", "first");
 	const b = create(root, "demo", "second");
@@ -69,51 +81,330 @@ test("boardView groups by the board's columns and sorts each column by order", (
 	const view = boardView({ dir: root, project: "demo" });
 	assert.equal(view.all, false);
 	assert.equal(view.project, "demo");
-	assert.deepEqual(columnIds(view.columns), ["doing", "todo", "planning", "idea", "done"]);
-	assert.deepEqual(itemNumbers(view.columns.find((column) => column.id === "todo")), [b.number, a.number]);
-	assert.deepEqual(itemNumbers(view.columns.find((column) => column.id === "doing")), [doing.number]);
-	assert.deepEqual(itemNumbers(view.columns.find((column) => column.id === "done")), []);
-	assert.deepEqual(view.broken, []);
+	assert.deepEqual(columnIds(view.columns), [
+		"open",
+		"state-doing",
+		"state-todo",
+		"state-idea",
+		"state-done",
+	]);
+	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: false });
+	const byId = new Map(view.columns.map((column) => [column.id, column]));
+
+	// the Open list holds every non-archived item; the label lists hold their state
+	assert.deepEqual(itemNumbers(byId.get("open")), [b.number, a.number, doing.number]);
+	assert.deepEqual(itemNumbers(byId.get("state-todo")), [b.number, a.number]);
+	assert.deepEqual(itemNumbers(byId.get("state-doing")), [doing.number]);
+	assert.deepEqual(itemNumbers(byId.get("state-done")), []);
+	assert.deepEqual(itemNumbers(byId.get("state-idea")), []);
+
+	// one item is in the Open list AND its state list (GitLab behaviour)
+	assert.equal(itemNumbers(byId.get("open")).includes(a.number), true);
+	assert.equal(itemNumbers(byId.get("state-todo")).includes(a.number), true);
+
+	// the column shape
+	const todo = byId.get("state-todo");
+	assert.equal(todo?.kind, "label");
+	assert.equal(todo?.name, "Todo");
+	assert.equal(todo?.label, "state::todo");
+	assert.equal(todo?.canonical, "todo");
+	assert.equal(todo?.done, false);
+	const open = byId.get("open");
+	assert.equal(open?.kind, "open");
+	assert.equal(open?.name, "Open");
+	assert.equal(open?.canonical, "open");
+	assert.equal(open?.done, false);
+	assert.equal("label" in (open ?? {}), false);
+	assert.equal(byId.get("state-done")?.done, true, "the state::done list is a done list");
+
 	// items carry the external id and derived children/links summaries
-	const viewItem = view.columns[1].items[0];
+	const viewItem = byId.get("state-todo")?.items[0] as { id: string; children: number[]; links: unknown[] };
 	assert.equal(viewItem.id, `demo#${b.number}`);
 	assert.deepEqual(viewItem.children, []);
 	assert.deepEqual(viewItem.links, []);
+	assert.deepEqual(view.broken, []);
 
 	// no project and no `all`: an empty shell, never a throw
 	assert.deepEqual(boardView({ dir: root }).columns, []);
+	assert.deepEqual(boardView({ dir: root }).listOptions, { showOpenList: true, showClosedList: false });
 });
 
-test("boardView puts items whose status names no column in a trailing unknown bucket", () => {
+test("boardView shows the Closed list on request and hides Open when asked", () => {
 	const root = makeRoot();
-	const known = create(root, "demo", "known");
-	const unknownA = create(root, "demo", "blocked one", { status: "blocked" });
-	const unknownB = create(root, "demo", "blocked two", { status: "waiting" });
+	const open = create(root, "demo", "open one");
+	const closed = create(root, "demo", "closed one", { status: "done" });
+	archiveItem(root, "demo", closed.number, { actor: ACTOR });
 
+	const withClosed = boardView({ dir: root, project: "demo", showClosedList: true });
+	assert.deepEqual(columnIds(withClosed.columns), [
+		"open",
+		"state-doing",
+		"state-todo",
+		"state-idea",
+		"state-done",
+		"closed",
+	]);
+	assert.deepEqual(withClosed.listOptions, { showOpenList: true, showClosedList: true });
+	const closedColumn = withClosed.columns.at(-1);
+	assert.equal(closedColumn?.kind, "closed");
+	assert.equal(closedColumn?.name, "Closed");
+	assert.equal(closedColumn?.canonical, "closed");
+	assert.equal(closedColumn?.done, true);
+	assert.deepEqual(itemNumbers(closedColumn), [closed.number], "the Closed list holds archived items");
+	// the label list keeps only the open item, the archived one is in Closed
+	assert.deepEqual(itemNumbers(withClosed.columns.find((column) => column.id === "state-done")), []);
+	assert.deepEqual(itemNumbers(withClosed.columns.find((column) => column.id === "state-todo")), [open.number]);
+
+	// with Closed shown nothing is counted as hidden
+	assert.equal(
+		withClosed.columns.some((column) => "closed" in column),
+		false,
+		"no hidden-closed counts while the Closed list is visible",
+	);
+
+	const noOpen = boardView({ dir: root, project: "demo", showOpenList: false });
+	assert.deepEqual(columnIds(noOpen.columns), ["state-doing", "state-todo", "state-idea", "state-done"]);
+	assert.deepEqual(noOpen.listOptions, { showOpenList: false, showClosedList: false });
+});
+
+test("boardView overlays the project's List Options and an explicit override wins", () => {
+	const root = makeRoot();
+	createProject({ id: "demo", name: "Demo" }, root);
+	create(root, "demo", "one");
+	// persisted: Closed list on, Open list off
+	const patched = updateProject("demo", { board: { showOpenList: false, showClosedList: true } }, root);
+	assert.equal(patched.ok, true);
+
+	const fromConfig = boardView({ dir: root, project: "demo" });
+	assert.deepEqual(columnIds(fromConfig.columns), [
+		"state-doing",
+		"state-todo",
+		"state-idea",
+		"state-done",
+		"closed",
+	]);
+	assert.deepEqual(fromConfig.listOptions, { showOpenList: false, showClosedList: true });
+
+	// the per-render override wins over the stored config
+	const overridden = boardView({ dir: root, project: "demo", showOpenList: true, showClosedList: false });
+	assert.deepEqual(columnIds(overridden.columns), [
+		"open",
+		"state-doing",
+		"state-todo",
+		"state-idea",
+		"state-done",
+	]);
+	assert.deepEqual(overridden.listOptions, { showOpenList: true, showClosedList: false });
+});
+
+test("boardView counts the hidden closed items per label list, filtered by the other filters", () => {
+	const root = makeRoot();
+	const open = create(root, "demo", "open one", { labels: ["ui"] });
+	const closedA = create(root, "demo", "closed one", { labels: ["ui"] });
+	const closedB = create(root, "demo", "closed two", { labels: ["docs"] });
+	claimItem(root, "demo", closedA.number, { actor: "agent:alice" });
+	archiveItem(root, "demo", closedA.number, { actor: ACTOR });
+	archiveItem(root, "demo", closedB.number, { actor: ACTOR });
+
+	const byId = (view: View, id: string) => view.columns.find((column) => column.id === id);
 	const view = boardView({ dir: root, project: "demo" });
-	assert.deepEqual(columnIds(view.columns), ["doing", "todo", "planning", "idea", "done", "unknown"]);
-	const bucket = view.columns.at(-1);
-	assert.equal(bucket?.id, "unknown");
-	assert.equal(bucket?.done, false);
-	assert.deepEqual(itemNumbers(bucket as { items: Array<{ number: number }> }), [
-		unknownA.number,
-		unknownB.number,
-	]);
-	// the original status survives; nothing is dropped or rewritten
-	assert.equal(bucket?.items[0].status, "blocked");
-	assert.equal(bucket?.items[1].status, "waiting");
-	assert.deepEqual(itemNumbers(view.columns.find((column) => column.id === "todo")), [known.number]);
+	assert.deepEqual(itemNumbers(byId(view, "state-todo")), [open.number], "closed items stay hidden");
+	assert.equal(byId(view, "state-todo")?.closed, 2);
+	assert.equal("closed" in (byId(view, "state-doing") ?? {}), false, "an empty count is omitted");
+	assert.equal("closed" in (byId(view, "open") ?? {}), false, "the Open list never counts hidden items");
 
-	// with every status declared the bucket does not appear at all
-	moveItem(root, "demo", unknownA.number, "todo", { actor: ACTOR });
-	moveItem(root, "demo", unknownB.number, "todo", { actor: ACTOR });
-	assert.deepEqual(columnIds(boardView({ dir: root, project: "demo" }).columns), [
-		"doing",
-		"todo",
-		"planning",
-		"idea",
-		"done",
+	// includeArchived shows them in the label lists too and stops counting them as hidden
+	const shown = boardView({ dir: root, project: "demo", filter: { includeArchived: true } });
+	assert.deepEqual(shown.columns.find((column) => column.id === "state-todo")?.items.map((i) => i.number), [
+		open.number,
+		closedA.number,
+		closedB.number,
 	]);
+	assert.equal("closed" in (byId(shown, "state-todo") ?? {}), false);
+	// an archived item is never in the Open list, even with includeArchived
+	assert.deepEqual(itemNumbers(byId(shown, "open")), [open.number]);
+
+	// the count honours every other filter
+	assert.equal(byId(boardView({ dir: root, project: "demo", filter: { label: "ui" } }), "state-todo")?.closed, 1);
+	assert.equal(
+		byId(boardView({ dir: root, project: "demo", filter: { assignee: "agent:alice" } }), "state-todo")?.closed,
+		1,
+	);
+	const doingFilter = boardView({ dir: root, project: "demo", filter: { status: "doing" } });
+	assert.equal(
+		"closed" in (byId(doingFilter, "state-todo") ?? {}),
+		false,
+		"a state filter excludes the hidden todo items from the count too",
+	);
+	assert.equal(
+		byId(boardView({ dir: root, project: "demo", filter: { q: "closed two" } }), "state-todo")?.closed,
+		1,
+	);
+	assert.equal(
+		"closed" in (byId(boardView({ dir: root, project: "demo", filter: { q: "nothing" } }), "state-todo") ?? {}),
+		false,
+	);
+});
+
+test("boardView filters by assignee, label (full/short), state, text and archive state", () => {
+	const root = makeRoot();
+	createProject({ id: "demo", name: "Demo" }, root);
+	const one = create(root, "demo", "Fix login bug", {
+		description: "session expires too early",
+		labels: ["bug"],
+		status: "doing",
+	});
+	const two = create(root, "demo", "Write docs", { labels: ["docs"] });
+	const three = create(root, "demo", "Ship it", { labels: ["bug"], status: "done" });
+	claimItem(root, "demo", one.number, { actor: "agent:alice" });
+	claimItem(root, "demo", two.number, { actor: "agent:bob" });
+	archiveItem(root, "demo", two.number, { actor: ACTOR });
+
+	// archived items are hidden by default
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo" })), [
+		`demo#${one.number}`,
+		`demo#${three.number}`,
+	]);
+	assert.deepEqual(
+		shownNumbers(boardView({ dir: root, project: "demo", filter: { includeArchived: true } })),
+		[`demo#${one.number}`, `demo#${two.number}`, `demo#${three.number}`],
+	);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { assignee: "agent:alice" } })), [
+		`demo#${one.number}`,
+	]);
+	assert.deepEqual(
+		shownNumbers(
+			boardView({ dir: root, project: "demo", filter: { assignee: "agent:bob", includeArchived: true } }),
+		),
+		[`demo#${two.number}`],
+	);
+	// label filter: the full label
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "bug" } })), [
+		`demo#${one.number}`,
+		`demo#${three.number}`,
+	]);
+	// label filter: a state label full name and its short name
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "state::doing" } })), [
+		`demo#${one.number}`,
+	]);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "doing" } })), [
+		`demo#${one.number}`,
+	]);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "planning" } })), []);
+	// status filter: state name and state label
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { status: "done" } })), [
+		`demo#${three.number}`,
+	]);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { status: "state::done" } })), [
+		`demo#${three.number}`,
+	]);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { status: "doing" } })), [
+		`demo#${one.number}`,
+	]);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { status: "blocked" } })), []);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { q: "LOGIN" } })), [
+		`demo#${one.number}`,
+	]);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { q: "expires" } })), [
+		`demo#${one.number}`,
+	]);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { q: "nothing here" } })), []);
+	// combined filters intersect
+	assert.deepEqual(
+		shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "bug", status: "doing", q: "bug" } })),
+		[`demo#${one.number}`],
+	);
+});
+
+test("boardView renders a custom board's lists and drops items that match no visible list", () => {
+	const root = makeRoot();
+	createProject(
+		{
+			id: "custom",
+			name: "Custom",
+			board: {
+				lists: ["state::doing", "state::done", "priority::high"],
+				showOpenList: false,
+				showClosedList: false,
+			},
+		},
+		root,
+	);
+	const doing = create(root, "custom", "doing item", { status: "doing" });
+	const high = create(root, "custom", "high priority", { status: "done", labels: ["priority::high"] });
+	const todo = create(root, "custom", "todo item");
+
+	const view = boardView({ dir: root, project: "custom" });
+	assert.deepEqual(columnIds(view.columns), ["state-doing", "state-done", "priority-high"]);
+	const byId = new Map(view.columns.map((column) => [column.id, column]));
+	assert.deepEqual(itemNumbers(byId.get("state-doing")), [doing.number]);
+	assert.deepEqual(itemNumbers(byId.get("state-done")), [high.number]);
+	assert.deepEqual(itemNumbers(byId.get("priority-high")), [high.number], "a non-state label list");
+	assert.equal(byId.get("priority-high")?.kind, "label");
+	assert.equal(byId.get("priority-high")?.label, "priority::high");
+	assert.equal(byId.get("priority-high")?.name, "High");
+	assert.equal(byId.get("priority-high")?.canonical, "high");
+	assert.equal(byId.get("priority-high")?.done, false);
+	// the todo item matches no visible list (Open is off) — it is simply not rendered
+	assert.equal(shownNumbers(view).includes(`custom#${todo.number}`), false);
+});
+
+test("boardView still files un-migrated legacy items (no state label) by their status", () => {
+	const root = makeRoot();
+	const paths = boardPaths(root, "legacy");
+	mkdirSync(paths.itemsDir, { recursive: true });
+	writeFileSync(
+		join(paths.itemsDir, "1.json"),
+		JSON.stringify({ title: "legacy todo", status: "todo", order: 1048576 }),
+	);
+	writeFileSync(
+		join(paths.itemsDir, "2.json"),
+		JSON.stringify({ title: "legacy planning", status: "planning", order: 2097152 }),
+	);
+	writeFileSync(
+		join(paths.itemsDir, "3.json"),
+		JSON.stringify({ title: "legacy weird", status: "nowhere", order: 3145728 }),
+	);
+
+	const view = boardView({ dir: root, project: "legacy" });
+	const byId = new Map(view.columns.map((column) => [column.id, column]));
+	// every legacy item is in the Open list
+	assert.deepEqual(itemNumbers(byId.get("open")), [1, 2, 3]);
+	// a legacy status still lands in its state list
+	assert.deepEqual(itemNumbers(byId.get("state-todo")), [1]);
+	// the legacy `planning` status folds into state::idea
+	assert.deepEqual(itemNumbers(byId.get("state-idea")), [2]);
+	// an unknown status matches no state list (it only shows up in Open)
+	assert.equal(shownNumbers(view).includes("legacy#3"), true);
+	// the status filter uses the same fallback
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "legacy", filter: { status: "planning" } })), [
+		"legacy#2",
+	]);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "legacy", filter: { status: "nowhere" } })), [
+		"legacy#3",
+	]);
+});
+
+test("boardView reads a hand-written uppercase state label as its lowercase state", () => {
+	const root = makeRoot();
+	const paths = boardPaths(root, "caps");
+	mkdirSync(paths.itemsDir, { recursive: true });
+	writeFileSync(
+		join(paths.itemsDir, "1.json"),
+		JSON.stringify({ title: "upper done", status: "Done", labels: ["state::Done"], order: 1048576 }),
+	);
+	const view = boardView({ dir: root, project: "caps" });
+	const byId = new Map(view.columns.map((column) => [column.id, column]));
+	assert.deepEqual(itemNumbers(byId.get("state-done")), [1], "state::Done files under the done list");
+	assert.equal(byId.get("state-done")?.done, true);
+	assert.deepEqual(itemNumbers(byId.get("open")), [1]);
+	// the status filter matches the normalised state
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "caps", filter: { status: "done" } })), [
+		"caps#1",
+	]);
+	// and the item's state is reported lowercased
+	assert.equal(byId.get("state-done")?.items[0]?.status, "Done", "the stored mirror is reported as it is");
+	assert.equal(boardStats({ dir: root, project: "caps" }).byColumn.done, 1);
 });
 
 test("boardView reports broken item files but still renders the rest", () => {
@@ -123,146 +414,174 @@ test("boardView reports broken item files but still renders the rest", () => {
 	const view = boardView({ dir: root, project: "demo" });
 	assert.equal(view.broken.length, 1);
 	assert.equal(view.broken[0].number, 9);
-	assert.deepEqual(itemNumbers(view.columns.find((column) => column.id === "todo")), [good.number]);
+	assert.deepEqual(itemNumbers(view.columns.find((column) => column.id === "state-todo")), [good.number]);
 });
 
-test("boardView filters by assignee, label, status (raw or canonical), text and archive state", () => {
+test("global overview groups by list id, orders groups and keeps one entry per list", () => {
 	const root = makeRoot();
-	createProject(
-		{
-			id: "demo",
-			name: "Demo",
-			columns: [
-				{ id: "doing", name: "Doing", canonical: "doing", done: false },
-				{ id: "shipping", name: "Shipping", canonical: "done", done: true },
-			],
-		},
-		root,
-	);
-	const one = create(root, "demo", "Fix login bug", {
-		description: "session expires too early",
-		labels: ["bug"],
-		status: "doing",
-	});
-	const two = create(root, "demo", "Write docs", { labels: ["docs"] });
-	const three = create(root, "demo", "Ship it", { labels: ["bug"], status: "shipping" });
-	claimItem(root, "demo", one.number, { actor: "agent:alice" });
-	claimItem(root, "demo", two.number, { actor: "agent:bob" });
-	archiveItem(root, "demo", two.number, { actor: ACTOR });
-
-	const numbers = (view: ReturnType<typeof boardView>): number[] =>
-		view.columns.flatMap((column) => column.items.map((item) => item.number)).sort((a, b) => a - b);
-
-	// archived items are hidden by default
-	assert.deepEqual(numbers(boardView({ dir: root, project: "demo" })), [one.number, three.number]);
-	assert.deepEqual(
-		numbers(boardView({ dir: root, project: "demo", filter: { includeArchived: true } })),
-		[one.number, two.number, three.number],
-	);
-	assert.deepEqual(
-		numbers(boardView({ dir: root, project: "demo", filter: { assignee: "agent:alice" } })),
-		[one.number],
-	);
-	assert.deepEqual(
-		numbers(boardView({ dir: root, project: "demo", filter: { assignee: "agent:bob", includeArchived: true } })),
-		[two.number],
-	);
-	assert.deepEqual(
-		numbers(boardView({ dir: root, project: "demo", filter: { label: "bug" } })),
-		[one.number, three.number],
-	);
-	assert.deepEqual(
-		numbers(boardView({ dir: root, project: "demo", filter: { status: "shipping" } })),
-		[three.number],
-	);
-	// the canonical column id finds the project-specific column too
-	assert.deepEqual(
-		numbers(boardView({ dir: root, project: "demo", filter: { status: "done" } })),
-		[three.number],
-	);
-	assert.deepEqual(
-		numbers(boardView({ dir: root, project: "demo", filter: { status: "doing" } })),
-		[one.number],
-	);
-	assert.deepEqual(numbers(boardView({ dir: root, project: "demo", filter: { q: "LOGIN" } })), [one.number]);
-	assert.deepEqual(numbers(boardView({ dir: root, project: "demo", filter: { q: "expires" } })), [one.number]);
-	assert.deepEqual(numbers(boardView({ dir: root, project: "demo", filter: { q: "nothing here" } })), []);
-	// combined filters intersect
-	assert.deepEqual(
-		numbers(boardView({ dir: root, project: "demo", filter: { label: "bug", status: "doing", q: "bug" } })),
-		[one.number],
-	);
-});
-
-test("global overview groups by canonical column, appends project columns, and orders ties", () => {
-	const root = makeRoot();
-	createProject({ id: "alpha", name: "Alpha", columns: undefined }, root);
+	createProject({ id: "alpha", name: "Alpha" }, root);
 	createProject(
 		{
 			id: "beta",
 			name: "Beta",
-			columns: [
-				{ id: "backlog", name: "Backlog", canonical: "todo", done: false },
-				{ id: "shipping", name: "Shipping", canonical: "done", done: true },
-				{ id: "blocked", name: "Blocked", canonical: "blocked", done: false },
-			],
+			board: { lists: ["state::todo", "state::done", "priority::high", "state::blocked"] },
 		},
 		root,
 	);
 
-	const alphaTodo = create(root, "alpha", "alpha todo"); // order 1×STEP
+	const alphaTodo = create(root, "alpha", "alpha todo");
 	const alphaDoing = create(root, "alpha", "alpha doing", { status: "doing" });
-	const betaBacklog = create(root, "beta", "beta backlog");
-	const betaShip = create(root, "beta", "beta shipped", { status: "shipping" });
-	const betaBlocked = create(root, "beta", "beta blocked", { status: "blocked" });
-	const betaUnknown = create(root, "beta", "beta weird", { status: "nowhere" });
+	const betaTodo = create(root, "beta", "beta todo");
+	const betaDone = create(root, "beta", "beta done", { status: "done" });
+	const betaHigh = create(root, "beta", "beta high", { status: "todo", labels: ["priority::high"] });
 
 	const view = boardView({ dir: root, all: true });
 	assert.equal(view.all, true);
-	// canonical columns first (in board order), then the project-specific one, then unknown
-	assert.deepEqual(columnIds(view.columns), ["doing", "todo", "done", "blocked", "unknown"]);
+	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: false });
+	// open first, then the built-in state order, then discovered lists, (closed last when shown)
+	assert.deepEqual(columnIds(view.columns), [
+		"open",
+		"state-doing",
+		"state-todo",
+		"state-done",
+		"priority-high",
+	]);
 	const byId = new Map(view.columns.map((column) => [column.id, column]));
 	assert.deepEqual(
-		byId.get("todo")?.items.map((item) => item.id),
-		[`alpha#${alphaTodo.number}`, `beta#${betaBacklog.number}`],
-		"a canonical column merges boards, ordered by project registration",
+		byId.get("open")?.items.map((item) => item.id),
+		[
+			`alpha#${alphaTodo.number}`,
+			`alpha#${alphaDoing.number}`,
+			`beta#${betaTodo.number}`,
+			`beta#${betaDone.number}`,
+			`beta#${betaHigh.number}`,
+		],
+		"the Open group merges every board; equal orders break by project then number",
 	);
 	assert.deepEqual(
-		byId.get("done")?.items.map((item) => item.id),
-		[`beta#${betaShip.number}`],
-		"beta's `shipping` column is grouped under canonical `done`",
+		byId.get("state-todo")?.items.map((item) => item.id),
+		[`alpha#${alphaTodo.number}`, `beta#${betaTodo.number}`, `beta#${betaHigh.number}`],
+		"a shared list id merges boards, ordered by project registration",
 	);
-	assert.equal(byId.get("done")?.done, true);
-	assert.deepEqual(
-		byId.get("doing")?.items.map((item) => item.id),
-		[`alpha#${alphaDoing.number}`],
-	);
-	assert.deepEqual(
-		byId.get("blocked")?.items.map((item) => item.id),
-		[`beta#${betaBlocked.number}`],
-	);
-	assert.equal(byId.get("blocked")?.canonical, "blocked");
-	assert.deepEqual(
-		byId.get("unknown")?.items.map((item) => item.id),
-		[`beta#${betaUnknown.number}`],
-	);
-	assert.equal(byId.get("unknown")?.items[0].status, "nowhere");
-	// ordering inside a global column: order, then project registration order, then number
-	const globalTodo = byId.get("todo")?.items ?? [];
-	assert.ok((globalTodo[0].order ?? 0) <= (globalTodo[1].order ?? 0));
+	assert.deepEqual(byId.get("state-doing")?.items.map((item) => item.id), [`alpha#${alphaDoing.number}`]);
+	assert.deepEqual(byId.get("state-done")?.items.map((item) => item.id), [`beta#${betaDone.number}`]);
+	assert.equal(byId.get("state-done")?.done, true);
+	assert.deepEqual(byId.get("priority-high")?.items.map((item) => item.id), [`beta#${betaHigh.number}`]);
+	assert.equal(byId.get("priority-high")?.label, "priority::high");
+	// an empty group is dropped: neither board has an idea list
+	assert.equal(byId.has("state-idea"), false);
+	assert.equal(byId.has("closed"), false, "the Closed group only exists when a board shows it");
 	assert.deepEqual(view.broken, []);
 
-	// an archived item disappears from the overview too
+	// an archived item disappears from the overview when Closed is hidden
 	archiveItem(root, "alpha", alphaDoing.number, { actor: ACTOR });
-	assert.deepEqual(columnIds(boardView({ dir: root, all: true }).columns), ["todo", "done", "blocked", "unknown"]);
+	const afterArchive = boardView({ dir: root, all: true });
+	assert.equal(afterArchive.columns.some((column) => column.kind === "closed"), false);
+	assert.equal(
+		afterArchive.columns
+			.flatMap((column) => column.items.map((item) => item.id))
+			.includes(`alpha#${alphaDoing.number}`),
+		false,
+	);
 	// and filters apply per board
 	assert.deepEqual(
 		boardView({ dir: root, all: true, filter: { status: "done" } }).columns.map((column) => [
 			column.id,
 			column.items.map((item) => item.id),
 		]),
-		[["done", [`beta#${betaShip.number}`]]],
+		[
+			["open", [`beta#${betaDone.number}`]],
+			["state-done", [`beta#${betaDone.number}`]],
+		],
 	);
+});
+
+test("the global overview reports hidden closed counts and shows the Closed group on request", () => {
+	const root = makeRoot();
+	createProject({ id: "alpha", name: "Alpha" }, root);
+	createProject({ id: "beta", name: "Beta", board: { lists: ["state::todo", "state::done"] } }, root);
+	const alphaOpen = create(root, "alpha", "alpha open");
+	const alphaClosed = create(root, "alpha", "alpha closed");
+	const betaClosed = create(root, "beta", "beta closed", { status: "done" });
+	archiveItem(root, "alpha", alphaClosed.number, { actor: ACTOR });
+	archiveItem(root, "beta", betaClosed.number, { actor: ACTOR });
+
+	const view = boardView({ dir: root, all: true });
+	const todo = view.columns.find((column) => column.id === "state-todo");
+	assert.deepEqual(todo?.items.map((item) => item.number), [alphaOpen.number]);
+	assert.equal(todo?.closed, 1, "alpha's hidden todo item is counted on the todo group");
+	assert.equal(
+		view.columns.some((column) => column.id === "state-done"),
+		false,
+		"a group whose only item is hidden keeps no visible entries",
+	);
+
+	const withClosed = boardView({ dir: root, all: true, showClosedList: true });
+	assert.deepEqual(withClosed.listOptions, { showOpenList: true, showClosedList: true });
+	const closed = withClosed.columns.find((column) => column.id === "closed");
+	assert.equal(closed?.kind, "closed");
+	assert.deepEqual(
+		closed?.items.map((item) => item.id),
+		[`beta#${betaClosed.number}`, `alpha#${alphaClosed.number}`],
+		"the Closed group holds every archived item, ordered by order then project then number",
+	);
+
+	const withArchived = boardView({ dir: root, all: true, filter: { includeArchived: true } });
+	const done = withArchived.columns.find((column) => column.id === "state-done");
+	assert.deepEqual(done?.items.map((item) => item.number), [betaClosed.number]);
+	assert.equal("closed" in (done ?? {}), false);
+});
+
+test("global overview: one project showing Closed pulls every project's archived items into the Closed group", () => {
+	const root = makeRoot();
+	// alpha keeps the default (showClosedList: false), beta turns it on
+	createProject({ id: "alpha", name: "Alpha" }, root);
+	createProject(
+		{ id: "beta", name: "Beta", board: { lists: ["state::todo", "state::done"], showClosedList: true } },
+		root,
+	);
+	const alphaOpen = create(root, "alpha", "alpha open");
+	const alphaClosed = create(root, "alpha", "alpha closed");
+	const betaOpen = create(root, "beta", "beta open");
+	archiveItem(root, "alpha", alphaClosed.number, { actor: ACTOR });
+
+	const view = boardView({ dir: root, all: true });
+	// the union List Options: one project shows the Closed list, so the overview does
+	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: true });
+	assert.deepEqual(columnIds(view.columns), ["open", "state-todo", "closed"]);
+	const closed = view.columns.find((column) => column.id === "closed");
+	assert.equal(closed?.kind, "closed");
+	assert.deepEqual(
+		closed?.items.map((item) => item.id),
+		[`alpha#${alphaClosed.number}`],
+		"alpha's archived item is NOT lost: it lands in the overview's Closed group",
+	);
+	assert.equal(
+		closed?.closed,
+		undefined,
+		"no hidden count while the Closed group is rendered",
+	);
+	// the archived item is out of Open and out of its label list, as everywhere else
+	assert.deepEqual(
+		view.columns.find((column) => column.id === "open")?.items.map((item) => item.id),
+		[`alpha#${alphaOpen.number}`, `beta#${betaOpen.number}`],
+	);
+	assert.deepEqual(
+		view.columns.find((column) => column.id === "state-todo")?.items.map((item) => item.id),
+		[`alpha#${alphaOpen.number}`, `beta#${betaOpen.number}`],
+	);
+	// alpha's own board still hides its Closed list and counts the hidden item
+	const alphaBoard = boardView({ dir: root, project: "alpha" });
+	assert.deepEqual(alphaBoard.listOptions, { showOpenList: true, showClosedList: false });
+	assert.equal(alphaBoard.columns.some((column) => column.kind === "closed"), false);
+	assert.equal(alphaBoard.columns.find((column) => column.id === "state-todo")?.closed, 1);
+
+	// with every project hiding it, the archived item is hidden and counted as before
+	updateProject("beta", { board: { showClosedList: false } }, root);
+	const hidden = boardView({ dir: root, all: true });
+	assert.deepEqual(hidden.listOptions, { showOpenList: true, showClosedList: false });
+	assert.equal(hidden.columns.some((column) => column.kind === "closed"), false);
+	assert.equal(hidden.columns.find((column) => column.id === "state-todo")?.closed, 1);
 });
 
 test("itemView carries children, link summaries, comments and the events tail", () => {
@@ -320,46 +639,47 @@ test("itemView carries children, link summaries, comments and the events tail", 
 	assert.equal(itemView("demo", 0, { dir: root }), null);
 });
 
-test("boardStats counts items per canonical column and reports archives and broken files", () => {
+test("boardStats counts items per state and reports archives and broken files", () => {
 	const root = makeRoot();
 	createProject(
 		{
 			id: "one",
 			name: "One",
-			columns: [
-				{ id: "doing", name: "Doing", canonical: "doing", done: false },
-				{ id: "shipping", name: "Shipping", canonical: "done", done: true },
-			],
+			board: { lists: ["state::doing", "state::done"] },
 		},
 		root,
 	);
 	createProject({ id: "two", name: "Two" }, root);
-	const a = create(root, "one", "a", { status: "doing" });
-	create(root, "one", "b", { status: "shipping" });
-	create(root, "one", "c", { status: "nowhere" });
+	create(root, "one", "a", { status: "doing" });
+	create(root, "one", "b", { status: "done" });
 	create(root, "two", "d");
 	const archived = create(root, "two", "e");
 	archiveItem(root, "two", archived.number, { actor: ACTOR });
+	// a legacy item with no state label counts as `unknown`
+	const legacyPaths = boardPaths(root, "two");
+	writeFileSync(
+		join(legacyPaths.itemsDir, "9.json"),
+		JSON.stringify({ title: "legacy without state", status: "", order: 1048576 }),
+	);
 	writeFileSync(join(boardPaths(root, "one").itemsDir, "77.json"), "not json");
-	void a;
 
 	const all = boardStats({ dir: root });
 	assert.equal(all.projects, 2);
-	assert.equal(all.items, 5);
+	assert.equal(all.items, 5, "readable items only; the broken file is reported separately");
 	assert.equal(all.archived, 1);
 	assert.equal(all.broken, 1);
-	assert.deepEqual(all.byColumn, { doing: 1, done: 1, unknown: 1, todo: 2 });
+	assert.deepEqual(all.byColumn, { doing: 1, done: 1, todo: 2, unknown: 1 });
 	assert.deepEqual(all.byProject.one, {
-		items: 3,
+		items: 2,
 		archived: 0,
 		broken: 1,
-		byColumn: { doing: 1, done: 1, unknown: 1 },
+		byColumn: { doing: 1, done: 1 },
 	});
 	assert.deepEqual(all.byProject.two, {
-		items: 2,
+		items: 3,
 		archived: 1,
 		broken: 0,
-		byColumn: { todo: 2 },
+		byColumn: { todo: 2, unknown: 1 },
 	});
 
 	const single = boardStats({ dir: root, project: "one" });
@@ -371,69 +691,26 @@ test("boardStats counts items per canonical column and reports archives and brok
 	assert.equal(ghost.items, 0);
 });
 
-test("boardView reports the hidden closed (archived) count per column, filtered by the other filters", () => {
+test("boardView shows an item in the Open list and its state list, and moves update both", () => {
 	const root = makeRoot();
-	const open = create(root, "demo", "open one", { labels: ["ui"] });
-	const closedA = create(root, "demo", "closed one", { labels: ["ui"] });
-	const closedB = create(root, "demo", "closed two", { labels: ["docs"] });
-	claimItem(root, "demo", closedA.number, { actor: "agent:alice" });
-	archiveItem(root, "demo", closedA.number, { actor: ACTOR });
-	archiveItem(root, "demo", closedB.number, { actor: ACTOR });
+	const item = create(root, "demo", "mover");
+	const before = boardView({ dir: root, project: "demo" });
+	assert.deepEqual(itemNumbers(before.columns.find((column) => column.id === "state-todo")), [item.number]);
+	assert.equal(itemNumbers(before.columns.find((column) => column.id === "state-doing")).length, 0);
 
-	const byId = (view: ReturnType<typeof boardView>, id: string) =>
-		view.columns.find((column) => column.id === id);
-	const view = boardView({ dir: root, project: "demo" });
-	assert.deepEqual(itemNumbers(byId(view, "todo")), [open.number], "closed items stay hidden");
-	assert.equal(byId(view, "todo")?.closed, 2);
-	assert.equal("closed" in (byId(view, "doing") ?? {}), false, "an empty count is omitted from the payload");
+	const moved = moveItemToList(root, "demo", item.number, { label: "state::doing" }, { actor: ACTOR });
+	assert.equal(moved.ok, true);
+	const after = boardView({ dir: root, project: "demo" });
+	assert.deepEqual(itemNumbers(after.columns.find((column) => column.id === "state-todo")), []);
+	assert.deepEqual(itemNumbers(after.columns.find((column) => column.id === "state-doing")), [item.number]);
+	assert.deepEqual(itemNumbers(after.columns.find((column) => column.id === "open")), [item.number]);
 
-	// includeArchived shows them and stops counting them as hidden
-	const shown = boardView({ dir: root, project: "demo", filter: { includeArchived: true } });
-	assert.deepEqual(itemNumbers(byId(shown, "todo")), [open.number, closedA.number, closedB.number]);
-	assert.equal("closed" in (byId(shown, "todo") ?? {}), false);
-
-	// the count honours every other filter
-	assert.equal(byId(boardView({ dir: root, project: "demo", filter: { label: "ui" } }), "todo")?.closed, 1);
-	assert.equal(byId(boardView({ dir: root, project: "demo", filter: { assignee: "agent:alice" } }), "todo")?.closed, 1);
-	const doingFilter = boardView({ dir: root, project: "demo", filter: { status: "doing" } });
-	assert.equal(
-		"closed" in (byId(doingFilter, "todo") ?? {}),
-		false,
-		"a status filter excludes the hidden todo items from the count too",
-	);
-	assert.equal(byId(boardView({ dir: root, project: "demo", filter: { q: "closed two" } }), "todo")?.closed, 1);
-	assert.equal("closed" in (byId(boardView({ dir: root, project: "demo", filter: { q: "nothing" } }), "todo") ?? {}), false);
-});
-
-test("the global overview reports hidden closed counts per canonical column", () => {
-	const root = makeRoot();
-	createProject({ id: "alpha", name: "Alpha", columns: undefined }, root);
-	createProject(
-		{
-			id: "beta",
-			name: "Beta",
-			columns: [
-				{ id: "backlog", name: "Backlog", canonical: "todo", done: false },
-				{ id: "shipping", name: "Shipping", canonical: "done", done: true },
-			],
-		},
-		root,
-	);
-	const alphaTodo = create(root, "alpha", "alpha todo");
-	const alphaClosed = create(root, "alpha", "alpha closed");
-	const betaClosed = create(root, "beta", "beta closed", { status: "shipping" });
-	archiveItem(root, "alpha", alphaClosed.number, { actor: ACTOR });
-	archiveItem(root, "beta", betaClosed.number, { actor: ACTOR });
-	void alphaTodo;
-
-	const view = boardView({ dir: root, all: true });
-	const todo = view.columns.find((column) => column.id === "todo");
-	assert.equal(todo?.closed, 1, "the canonical todo group counts alpha's hidden item");
-	// the done group has no visible item at all, so the group (and its count) stays out
-	assert.equal(view.columns.some((column) => column.id === "done"), false);
-
-	const withArchived = boardView({ dir: root, all: true, filter: { includeArchived: true } });
-	const done = withArchived.columns.find((column) => column.id === "done");
-	assert.deepEqual(done?.items.map((item) => item.number), [betaClosed.number]);
-	assert.equal("closed" in (done ?? {}), false);
+	// closing moves it out of the label list and the Open list into closed-count / Closed list
+	const closed = moveItemToList(root, "demo", item.number, { archived: true }, { actor: ACTOR });
+	assert.equal(closed.ok, true);
+	const closedView = boardView({ dir: root, project: "demo" });
+	assert.deepEqual(itemNumbers(closedView.columns.find((column) => column.id === "open")), []);
+	assert.deepEqual(itemNumbers(closedView.columns.find((column) => column.id === "state-doing")), []);
+	const withClosed = boardView({ dir: root, project: "demo", showClosedList: true });
+	assert.deepEqual(itemNumbers(withClosed.columns.find((column) => column.id === "closed")), [item.number]);
 });

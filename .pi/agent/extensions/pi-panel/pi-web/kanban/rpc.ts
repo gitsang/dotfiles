@@ -13,18 +13,25 @@
  *
  * Methods (all take a JSON object):
  *   board    { scope?, project?, filter? }         -> board payload
+ *              (board.listOptions = the project's board config; the global
+ *              overview reports the union of every project's)
  *   projects {}                                    -> { projects, actor }
  *   project_create { name, id?, description?, repos?, paths?, columns?, labels? }
  *                                                  -> { project }
  *   project_update { project, patch }              -> { project }
+ *              (patch.board = partial `{lists?, showOpenList?, showClosedList?}`)
  *   project_delete { project, force? }             -> { project, items, trashed }
- *   item     { project, number }                   -> { view, childItems, parentItem, columns }
+ *   item     { project, number }                   -> { view, childItems, parentItem,
+ *              columns (deprecated), lists, boardColumns, listOptions }
  *   create   { project, title, description?, status?, order?, assignees?, labels?,
  *              weight?, startDate?, dueDate?, parent? } -> { item }
- *              (the project must be registered: items never inherit one from a cwd)
+ *              (the project must be registered: items never inherit one from a cwd;
+ *              a `state::*` label in `labels` wins over `status`, default state::todo)
  *   update   { project, number, patch, base?, expectedRev? }     -> { item }
- *   move     { project, number, status, order?, base?, expectedRev? } -> { item }
- *              (status must be a column of the project's board)
+ *   move     { project, number, list|status, order?, base?, expectedRev? } -> { item }
+ *              (`list` = a board list: `state-doing`, `state::doing`, `doing`,
+ *              `open`, `closed`; `status` is the state alias — exactly one of the
+ *              two may be passed)
  *   claim / release { project, number, base?, expectedRev? }     -> { item }
  *   comment  { project, number, body, base?, expectedRev? }      -> { item, comment }
  *   link     { project, number, type?, item, … }                 -> { item }
@@ -35,19 +42,30 @@
  */
 import {
 	PROJECT_ID_PATTERN,
+	boardConfigFromColumns,
+	defaultBoardConfig,
 	errorMessage,
 	finiteNumber,
 	humanActor,
 	isPlainObject,
+	isStateLabel,
+	labelName,
+	listForId,
 	nonEmptyString,
 	nonNegativeInt,
+	normalizeBoardConfig,
+	normalizeStateName,
 	positiveInt,
+	stateLabel,
+	visibleLists,
+	type BoardConfig,
+	type BoardList,
 	type KanbanActor,
 	type KanbanItem,
 	type KanbanProject,
 	type StoreFailure,
 } from "../../kanban/model.ts";
-import { countProjectItems, createProject, deleteProject, listProjects, updateProject } from "../../kanban/projects.ts";
+import { countProjectItems, createProject, deleteProject, findProject, listProjects, updateProject } from "../../kanban/projects.ts";
 import {
 	boardView,
 	itemView,
@@ -64,7 +82,7 @@ import {
 	deleteItem,
 	linkItems,
 	listItems,
-	moveItem,
+	moveItemToList,
 	releaseItem,
 	setParent,
 	unlinkItems,
@@ -73,6 +91,8 @@ import {
 	type CreateItemInput,
 	type DeleteItemOptions,
 	type ItemPatch,
+	type MoveOptions,
+	type MoveToListInput,
 	type MutationOptions,
 } from "../../kanban/store.ts";
 
@@ -167,6 +187,39 @@ function concurrencyOf(input: Record<string, unknown>): MutationOptions | null {
 
 const EXPECTED_REV_ERROR = "expectedRev must be a non-negative integer";
 
+const DEFAULT_LIST_OPTIONS = { showOpenList: true, showClosedList: false } as const;
+
+/**
+ * The board config a project's board renders from: the registered project's
+ * `board`, or (for a board no registry entry knows) the config its legacy
+ * `columns` map onto. Mirrors `boardConfigFor` in `kanban/query.ts`.
+ */
+function boardConfigOf(root: string, projectId: string): BoardConfig {
+	const project = findProject(root, projectId);
+	if (project) return normalizeBoardConfig(project.board, defaultBoardConfig());
+	return boardConfigFromColumns(boardColumns(root, projectId));
+}
+
+/** Short canonical name of a list: `state::doing` → `doing`, `open` → `open`. */
+function canonicalOfList(list: BoardList): string {
+	if (list.kind !== "label") return list.id;
+	const name = labelName(list.label ?? "");
+	return name.length > 0 ? name : list.id;
+}
+
+/** True for the Closed list and for the `state::done` label list. */
+/**
+ * True for the Closed list and for the `state::done` label list — `state::Done`
+ * reads as done too, the same liberal rule `isDoneList` in `kanban/query.ts`
+ * uses for the board view (so `item.boardColumns[].done` and the column's `done`
+ * flag never disagree).
+ */
+function isDoneList(list: BoardList): boolean {
+	if (list.kind === "closed") return true;
+	if (list.kind !== "label") return false;
+	return isStateLabel(list.label ?? "") && labelName(list.label ?? "").toLowerCase() === "done";
+}
+
 function projectIdOf(input: Record<string, unknown>): string | null {
 	const raw = nonEmptyString(input.project);
 	if (!raw || !PROJECT_ID_PATTERN.test(raw)) return null;
@@ -236,7 +289,13 @@ function boardHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcR
 			? boardView({ dir: deps.root, all: true, filter, projects })
 			: project !== null && known
 				? boardView({ dir: deps.root, project, filter, projects })
-				: { all: false, ...(project !== null ? { project } : {}), columns: [], broken: [] };
+				: {
+						all: false,
+						...(project !== null ? { project } : {}),
+						columns: [],
+						broken: [],
+						listOptions: { ...DEFAULT_LIST_OPTIONS },
+					};
 	const scopedProjects = scope === "all" ? projects.map((entry) => entry.id) : project && known ? [project] : [];
 	const pools = poolsOf(deps.root, projects, scopedProjects, filter);
 	return {
@@ -244,6 +303,9 @@ function boardHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcR
 		scope,
 		project,
 		board,
+		// the List Options the board was rendered with (also on `board.listOptions`;
+		// repeated here so a client can read them without digging into the view)
+		listOptions: board.listOptions,
 		projects,
 		labels: pools.labels,
 		assignees: pools.assignees,
@@ -261,7 +323,7 @@ function projectsHandler(_input: Record<string, unknown>, deps: KanbanRpcDeps): 
 }
 
 /** The project fields a `project_update` patch may carry. */
-const PROJECT_PATCH_FIELDS = ["name", "description", "repos", "paths", "columns", "labels"] as const;
+const PROJECT_PATCH_FIELDS = ["name", "description", "repos", "paths", "columns", "board", "labels"] as const;
 
 function projectCreateHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
 	const name = nonEmptyString(input.name);
@@ -292,7 +354,7 @@ function projectUpdateHandler(input: Record<string, unknown>, deps: KanbanRpcDep
 		}
 	}
 	if (Object.keys(patch).length === 0) {
-		return badInput("patch must carry at least one of name, description, repos, paths, columns, labels");
+		return badInput("patch must carry at least one of name, description, repos, paths, columns, board, labels");
 	}
 	const result = updateProject(project, patch, deps.root);
 	return result.ok ? { ok: true, project: result.project } : failureOf(result.error);
@@ -324,13 +386,25 @@ function itemHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcRe
 		const found = byNumber.get(target);
 		return { number: target, title: found?.title ?? "", status: found?.status ?? "" };
 	};
-	const parentNumber = view.item.parent;
+const parentNumber = view.item.parent;
+	// the board's lists (Open? + label lists + Closed?), what the drawer, the
+	// State chips and the new-item form need; `columns` stays as the deprecated
+	// legacy view of the board's state/custom columns
+	const config = boardConfigOf(deps.root, project);
+	const lists: BoardList[] = visibleLists(config);
 	return {
 		ok: true,
 		view,
 		childItems: view.children.map(summarize),
 		parentItem: parentNumber === undefined ? null : summarize(parentNumber),
 		columns: boardColumns(deps.root, project),
+		lists,
+		boardColumns: lists.map((list) => ({
+			...list,
+			canonical: canonicalOfList(list),
+			done: isDoneList(list),
+		})),
+		listOptions: { showOpenList: config.showOpenList, showClosedList: config.showClosedList },
 		actor: actorOf(deps),
 	};
 }
@@ -400,20 +474,39 @@ function moveHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcRe
 	const number = positiveInt(input.number);
 	if (number === undefined) return badInput("number must be a positive integer");
 	const status = nonEmptyString(input.status);
-	if (!status) return badInput("status is required");
-	const columns = boardColumns(deps.root, project).map((column) => column.id);
-	if (!columns.includes(status)) {
-		return badInput(`unknown status "${status}" for ${project}; columns: ${columns.join(", ")}`);
+	const listId = nonEmptyString(input.list);
+	if (status !== undefined && listId !== undefined) {
+		return badInput("pass either status or list, not both");
 	}
+	if (status === undefined && listId === undefined) return badInput("status or list is required");
 	const concurrency = concurrencyOf(input);
 	if (concurrency === null) return badInput(EXPECTED_REV_ERROR);
 	const order = finiteNumber(input.order);
-	const result = moveItem(deps.root, project, number, status, {
-		actor: actorOf(deps),
-		...(order !== undefined ? { order } : {}),
-		...concurrency,
-	});
-	return result.ok ? { ok: true, item: result.item } : failureOf(result.error);
+	const options: MoveOptions = { actor: actorOf(deps), ...concurrency };
+	const move: MoveToListInput = {};
+	if (order !== undefined) move.order = order;
+	if (status !== undefined) {
+		// `status` is the state alias: `doing` / `state::doing` / `planning` → the state label
+		const name = normalizeStateName(status);
+		if (name === undefined) {
+			return badInput(`unknown status "${status}" for ${project}: not a state name`);
+		}
+		move.label = stateLabel(name);
+	} else {
+		const config = boardConfigOf(deps.root, project);
+		const target = listForId(config, listId as string);
+		if (target === undefined) {
+			const known = visibleLists(config, { showOpenList: true, showClosedList: true }).map((list) => list.id);
+			return badInput(`unknown list "${listId}" for ${project}; lists: ${known.join(", ")}`);
+		}
+		if (target.kind === "closed") move.archived = true;
+		else if (target.kind === "open") move.archived = false;
+		else move.label = target.label;
+	}
+	const result = moveItemToList(deps.root, project, number, move, options);
+	return result.ok
+		? { ok: true, item: result.item, ...(result.note === undefined ? {} : { note: result.note }) }
+		: failureOf(result.error);
 }
 
 function claimHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {

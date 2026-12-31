@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
@@ -257,7 +257,24 @@ test("applyTuiEffect: claim / release / comment / move write through the real st
 	const move = applyTuiEffect(root, { type: "move", project: "demo", number: 1, status: "done", expectedRev: rev }, AGENT);
 	assert.equal(move.ok, true);
 	assert.equal(getItem(root, "demo", 1)?.status, "done");
-	assert.notEqual(getItem(root, "demo", 1)?.closedAt, null, "landing in a done column closes the item");
+	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::done"], "the state is the state:: label");
+	assert.equal(
+		getItem(root, "demo", 1)?.closedAt,
+		null,
+		"state::done is a state, not a close: closedAt stays null",
+	);
+	assert.equal(getItem(root, "demo", 1)?.archived, undefined);
+
+	// move-list applies another scope's label (and leaves the state alone)
+	const moved = applyTuiEffect(
+		root,
+		{ type: "move-list", project: "demo", number: 1, label: "priority::high", expectedRev: (getItem(root, "demo", 1)?.rev ?? 0) },
+		AGENT,
+	);
+	assert.equal(moved.ok, true, moved.message);
+	assert.match(moved.message, /^moved #1 → priority::high/);
+	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::done", "priority::high"]);
+	assert.equal(getItem(root, "demo", 1)?.status, "done");
 });
 
 test("applyTuiEffect: a stale expectedRev is a conflict — one-line message, reload, no write", () => {
@@ -328,14 +345,16 @@ test("TUI keys drive real store writes: m+column+Enter moves, a claims, c commen
 		state = clampTuiState(state, ctx);
 		return reduction.effects;
 	};
-	// focus Doing, move #1 to Todo (column 2) via move mode
+	// the board renders Open, Doing, Todo, Idea, Done: #1 is selected in Open and
+	// move mode column 3 is Todo (state-todo)
 	assert.deepEqual(run("m"), []);
-	assert.deepEqual(run("2"), []);
+	assert.deepEqual(run("3"), []);
 	const moveEffects = run("\r");
 	assert.equal(moveEffects[0]?.type, "move");
 	assert.equal(getItem(root, "demo", 1)?.status, "todo");
-	// focus Todo and select the moved card (#1 lands at the column tail)
-	run("2");
+	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::todo"], "mutually exclusive state label");
+	// focus Todo (column 3) and select the moved card (#1 lands at the column tail)
+	run("3");
 	run("G");
 	assert.deepEqual(run("a").map((effect) => effect.type), ["claim"]);
 	assert.deepEqual(getItem(root, "demo", 1)?.assignees, [AGENT.id]);
@@ -383,10 +402,10 @@ test("main board: prints the plain-text board of --project, --all and the only p
 	const project = fakeMainStreams();
 	assert.equal(await main(["board", "--store", root, "--project", "demo"], project.streams), 0);
 	const text = project.out();
-	assert.ok(text.includes("kanban Demo: 3 items"), text);
-	assert.ok(text.includes("doing (1):"));
-	assert.ok(text.includes("demo#1  Alpha task  #ui"));
-	assert.ok(text.includes("todo (1):"));
+	assert.ok(text.includes("kanban Demo: 3 items (open 3, state-doing 1, state-todo 1, state-idea 1, state-done 0)"), text);
+	assert.ok(text.includes("Doing (1):"), text);
+	assert.ok(text.includes("demo#1  Alpha task  #ui #state::doing"), text);
+	assert.ok(text.includes("Todo (1):"), text);
 
 	// no --project: the only registered project is used
 	const only = fakeMainStreams();
@@ -533,6 +552,20 @@ class FakeOutput {
 	plain(): string {
 		return this.text().replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\x1b\[/g, "");
 	}
+}
+
+/** Wait out a throttled board reload (`TUI_RELOAD_MIN_GAP_MS` is 100 ms). */
+async function settle(): Promise<void> {
+	await new Promise((resolve) => setTimeout(resolve, 160));
+}
+
+/** Everything painted since chunk `mark`, with the cursor/attribute escapes stripped. */
+function paintedSince(output: FakeOutput, mark: number): string {
+	return output.chunks
+		.slice(mark)
+		.join("")
+		.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+		.replace(/\x1b\[/g, "");
 }
 
 async function waitFor(what: string, predicate: () => boolean, timeoutMs = 3000): Promise<void> {
@@ -746,7 +779,7 @@ test("board --closed lists closed items that the default board hides", async () 
 	const withClosed = await runMain(["board", "--project", "demo", "--closed"]);
 	assert.equal(withClosed.code, 0, withClosed.stderr);
 	assert.ok(withClosed.stdout.includes("Alpha task"), withClosed.stdout);
-	assert.ok(withClosed.stdout.includes("demo#1  Alpha task  #ui  (closed)"), withClosed.stdout);
+	assert.ok(withClosed.stdout.includes("demo#1  Alpha task  #ui #state::doing  (closed)"), withClosed.stdout);
 	assert.equal(withClosed.stdout.includes("closed (press C"), false, "the count line is gone once the items are shown");
 });
 
@@ -796,7 +829,7 @@ test("applyTuiEffect: archive and delete write through the store and report ever
 	assert.equal(gone.reload, false);
 });
 
-test("runKanbanTui: x closes and reopens a card, C shows closed cards, X+y deletes and X+Esc cancels", async () => {
+test("runKanbanTui: x closes and reopens a card, C shows the Closed list, X+y deletes and X+Esc cancels", async () => {
 	const { root } = seedStore();
 	const input = new FakeInput();
 	const output = new FakeOutput(120, 40);
@@ -807,32 +840,38 @@ test("runKanbanTui: x closes and reopens a card, C shows closed cards, X+y delet
 		actor: AGENT,
 		streams: { input, output },
 	});
-	const lastChunk = (): string =>
-		(output.chunks.at(-1) ?? "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\x1b\[/g, "");
 	await waitFor("first frame", () => output.plain().includes("Alpha task"));
 
-	// x closes the selected card (#1, the focused doing column) and it leaves the board;
-	// the title bar chip proves the reload with the closed count landed
+	// the board renders the lists Open, Doing, Todo, Idea, Done — the first column
+	// is Open, so #1 is the selected card
+	await waitFor("open column", () => output.plain().includes("Open"));
 	await input.send("x");
 	await waitFor("close write", () => getItem(root, "demo", 1)?.archived === true);
 	await waitFor("close message", () => output.plain().includes("closed #1"));
 	await waitFor("closed chip", () => output.plain().includes("1 closed"));
+	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::doing"], "closing keeps the labels");
 
-	// C asks the query for closed items too: the closed card comes back on the board
+	// C renders the Closed list for this session only (the List Option is untouched)
 	await input.send("C");
-	await waitFor("closed card visible", () =>
-		output.plain().split("showing closed").slice(-1)[0]?.includes("Alpha task") === true,
-	);
+	await waitFor("showing closed list", () => output.plain().includes("showing closed list"));
+	// the reload is throttled (100 ms): let it land before keys that need the new columns
+	await settle();
+	// six lists do not fit at once (5 max): jump to the Closed column (key 6)
+	const mark = output.chunks.length;
+	await input.send("6");
+	await waitFor("closed card visible", () => paintedSince(output, mark).includes("Alpha task"));
+	assert.equal(getItem(root, "demo", 1)?.archived, true, "the local toggle wrote nothing");
 
-	// x on the closed card reopens it; the repainted card row loses its `closed` marker
+	// x on the closed card reopens it (the archive flag, labels untouched)
 	await input.send("x");
 	await waitFor("reopen write", () => getItem(root, "demo", 1)?.archived === undefined);
-	await waitFor("reopen landed", () => {
-		const last = lastChunk();
-		return last.includes("#ui") && !last.includes("closed");
-	});
 	await waitFor("reopen message", () => output.plain().includes("reopened #1"));
+	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::doing"]);
+	await settle();
 
+	// back to Doing (column 2), where the reopened card is the only one
+	await input.send("2");
+	await input.send("g");
 	// X asks first (and calls out that an open card is being deleted); Esc cancels
 	await input.send("X");
 	await waitFor("delete prompt", () => output.plain().includes("y confirm"));
@@ -856,4 +895,168 @@ test("runKanbanTui: x closes and reopens a card, C shows closed cards, X+y delet
 	assert.notEqual(getItem(root, "demo", 2), null);
 	await input.send("q");
 	assert.equal(await run, 0);
+});
+
+// ---------------------------------------------------------------------------
+// lists / migrate (phase 2)
+// ---------------------------------------------------------------------------
+
+test("parseKanbanCliArgs: lists and migrate parse, --dry-run is a flag and the usage names them", () => {
+	const lists = parseKanbanCliArgs(["lists", "--store", "/tmp/k", "--project", "demo"]);
+	assert.equal(lists.error, undefined);
+	assert.equal(lists.command, "lists");
+	assert.equal(lists.project, "demo");
+	const migrate = parseKanbanCliArgs(["migrate", "--store=/tmp/k", "--dry-run"]);
+	assert.equal(migrate.error, undefined);
+	assert.equal(migrate.command, "migrate");
+	assert.equal(migrate.dryRun, true);
+	assert.equal(parseKanbanCliArgs(["migrate", "--all"]).all, true);
+	assert.equal(parseKanbanCliArgs(["migrate"]).dryRun, false);
+	for (const word of ["lists", "migrate", "--dry-run", "C show closed list (local)"]) {
+		assert.ok(KANBAN_CLI_USAGE.includes(word), `usage mentions ${word}`);
+	}
+});
+
+test("main lists: prints every board list, the List Options and the counts, deduplicated", async () => {
+	const { root } = seedStore();
+	const runMain = async (argv: string[]): Promise<{ stdout: string; stderr: string; code: number }> => {
+		const out: string[] = [];
+		const err: string[] = [];
+		const code = await main(argv, {
+			stdout: { write: (chunk: string) => out.push(chunk) },
+			stderr: { write: (chunk: string) => err.push(chunk) },
+			stdin: { isTTY: false } as TuiIo,
+			env: { PI_KANBAN_DIR: root, USER: "tester" },
+		});
+		return { stdout: out.join(""), stderr: err.join(""), code };
+	};
+	assert.equal(archiveItem(root, "demo", 1, { actor: ACTOR }).ok, true);
+
+	const project = await runMain(["lists", "--project", "demo"]);
+	assert.equal(project.code, 0, project.stderr);
+	const text = project.stdout;
+	// 3 items, not 6: a card sits in Open and in its state list
+	assert.ok(text.includes("kanban lists Demo: 3 items (2 open, 1 closed)"), text);
+	assert.ok(text.includes("List Options: showOpenList=true  showClosedList=false"), text);
+	assert.ok(text.includes("\n  Open    2 items\n"), text);
+	assert.ok(text.includes("\n  Doing   0 items  (+1 closed)\n"), text);
+	assert.ok(text.includes("\n  Todo    1 item\n"), text);
+	assert.ok(text.includes("\n  Closed  1 item  (hidden: showClosedList is false)\n"), text);
+	assert.equal(text.includes("Alpha task"), false, "lists prints counts, not items");
+
+	const all = await runMain(["lists", "--all"]);
+	assert.equal(all.code, 0, all.stderr);
+	assert.ok(all.stdout.includes("kanban lists all projects: 3 items (2 open, 1 closed)"), all.stdout);
+
+	const unknown = await runMain(["lists", "--project", "nope"]);
+	assert.equal(unknown.code, EXIT_USAGE);
+	assert.match(unknown.stderr, /unknown kanban project "nope"/);
+});
+
+test("main migrate: dry-run reports, the real run migrates and a second run writes nothing", async () => {
+	const { root } = seedStore();
+	const runMain = async (argv: string[]): Promise<{ stdout: string; stderr: string; code: number }> => {
+		const out: string[] = [];
+		const err: string[] = [];
+		const code = await main(argv, {
+			stdout: { write: (chunk: string) => out.push(chunk) },
+			stderr: { write: (chunk: string) => err.push(chunk) },
+			stdin: { isTTY: false } as TuiIo,
+			env: { PI_KANBAN_DIR: root, USER: "tester" },
+		});
+		return { stdout: out.join(""), stderr: err.join(""), code };
+	};
+	// forge an old-style item: no state:: label, only the legacy status
+	const itemFile = join(root, "boards", "demo", "items", "1.json");
+	const raw = JSON.parse(readFileSync(itemFile, "utf8")) as { status: string; labels: string[] };
+	raw.labels = ["ui"];
+	writeFileSync(itemFile, `${JSON.stringify(raw, null, 2)}\n`, "utf8");
+
+	const dry = await runMain(["migrate", "--project", "demo", "--dry-run"]);
+	assert.equal(dry.code, 0, dry.stderr);
+	assert.match(dry.stdout, /^kanban migrate \(dry run\): 1 project, 1 item changed/);
+	assert.equal(JSON.parse(readFileSync(itemFile, "utf8")).labels.includes("state::doing"), false);
+
+	const migrated = await runMain(["migrate", "--project", "demo"]);
+	assert.equal(migrated.code, 0, migrated.stderr);
+	assert.match(migrated.stdout, /^kanban migrate: 1 project, 1 item changed/);
+	assert.match(migrated.stdout, /backup: /);
+	const after = JSON.parse(readFileSync(itemFile, "utf8")) as { status: string; labels: string[] };
+	assert.deepEqual(after.labels, ["ui", "state::doing"]);
+	assert.equal(after.status, "doing");
+
+	const again = await runMain(["migrate"]);
+	assert.equal(again.code, 0, again.stderr);
+	assert.match(again.stdout, /^kanban migrate: 1 project, 0 items changed/);
+	assert.match(again.stdout, /already migrated — nothing was written/);
+
+	const unknown = await runMain(["migrate", "--project", "nope"]);
+	assert.notEqual(unknown.code, 0);
+	assert.match(unknown.stderr, /unknown kanban project "nope"/);
+});
+
+test("the TUI moves a card onto the Closed and Open lists (archive effects) through the real store", async () => {
+	const { root, cwd } = seedStore();
+	const ctx = contextOf(root, "demo", cwd);
+	let state = clampTuiState(initialTuiState(), ctx);
+	// the demo board renders Open, Doing, Todo, Idea, Done: set showClosedList and
+	// re-read the view so Closed is one of the columns
+	state = { ...state, showClosedList: true };
+	const closedView = boardView({ dir: root, project: "demo", showClosedList: true });
+	const closedCtx: TuiContext = { ...ctx, board: tuiBoardFromView(closedView) };
+	const run = (input: string, current: TuiContext): TuiEffect[] => {
+		const reduction = reduceKey(state, keyOf(input), current);
+		state = clampTuiState(reduction.state, current);
+		return reduction.effects;
+	};
+	assert.deepEqual(
+		closedCtx.board.columns.map((column) => column.id),
+		["open", "state-doing", "state-todo", "state-idea", "state-done", "closed"],
+	);
+
+	// #1 (Open column, selected) → Closed (column 6) closes it
+	run("m", closedCtx);
+	run("6", closedCtx);
+	const closeEffects = run("\r", closedCtx);
+	assert.deepEqual(closeEffects, [
+		{ type: "archive", project: "demo", number: 1, archived: true, expectedRev: 1 },
+	]);
+	const closed = applyTuiEffect(root, closeEffects[0] as TuiEffect, AGENT);
+	assert.equal(closed.ok, true, closed.message);
+	assert.equal(getItem(root, "demo", 1)?.archived, true);
+	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::doing"], "closing keeps the labels");
+
+	// re-read: the closed card is in the Closed column only; moving it onto Open reopens it
+	const nextView = boardView({ dir: root, project: "demo", showClosedList: true });
+	const nextCtx: TuiContext = { ...ctx, board: tuiBoardFromView(nextView) };
+	state = clampTuiState({ ...state, focusCol: 5, selected: [0, 0, 0, 0, 0, 0] }, nextCtx);
+	run("m", nextCtx);
+	run("1", nextCtx);
+	const reopenEffects = run("\r", nextCtx);
+	assert.deepEqual(reopenEffects, [
+		{ type: "archive", project: "demo", number: 1, archived: false, expectedRev: 2 },
+	]);
+	const reopened = applyTuiEffect(root, reopenEffects[0] as TuiEffect, AGENT);
+	assert.equal(reopened.ok, true, reopened.message);
+	assert.equal(getItem(root, "demo", 1)?.archived, undefined);
+	assert.equal(getItem(root, "demo", 1)?.closedAt, null);
+});
+
+test("the TUI's reopen note: moving a closed card onto a state list says it reopened", () => {
+	const { root } = seedStore();
+	assert.equal(archiveItem(root, "demo", 1, { actor: ACTOR }).ok, true);
+	const item = getItem(root, "demo", 1);
+	assert.equal(item?.archived, true);
+	const outcome = applyTuiEffect(
+		root,
+		{ type: "move", project: "demo", number: 1, status: "done", expectedRev: item?.rev ?? 0 },
+		AGENT,
+	);
+	assert.equal(outcome.ok, true, outcome.message);
+	assert.match(outcome.message, /^moved #1 → done/);
+	assert.match(outcome.message, /reopened/, "the store's note (it left the Closed list) is on the message");
+	const moved = getItem(root, "demo", 1);
+	assert.equal(moved?.archived, undefined);
+	assert.equal(moved?.status, "done");
+	assert.equal(moved?.closedAt, null);
 });

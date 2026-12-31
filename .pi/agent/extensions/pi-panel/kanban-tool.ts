@@ -24,9 +24,16 @@ import type { JsonValue } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
 import { loadKanbanConfig, type ResolvedKanbanConfig } from "./kanban/config.ts";
 import { resolveKanbanDir } from "./kanban/io.ts";
+import { BOARD_MIGRATION_VERSION, migrateAllBoards, migrateBoard, type MigrationReport } from "./kanban/migrate.ts";
 import {
+	defaultBoardConfig,
 	fail,
+	isStateLabel,
+	itemInList,
 	itemKey,
+	listForId,
+	normalizeBoardConfig,
+	normalizeStateName,
 	nonEmptyString,
 	nonNegativeInt,
 	ok,
@@ -34,6 +41,12 @@ import {
 	positiveInt,
 	resolveActor,
 	errorMessage,
+	statusOf,
+	statusOfLabels,
+	visibleLists,
+	type BoardConfig,
+	type BoardList,
+	type BoardListKind,
 	type Fail,
 	type ItemLink,
 	type KanbanActor,
@@ -45,6 +58,7 @@ import {
 import {
 	createProject,
 	deleteProject,
+	findProject,
 	listProjects,
 	resolveColumns,
 	updateProject,
@@ -59,11 +73,11 @@ import {
 import {
 	addComment,
 	archiveItem,
-	boardColumns,
 	claimItem,
 	deleteItem,
 	linkItems,
 	moveItem,
+	moveItemToList,
 	readBoardItems,
 	rebuildDerived,
 	releaseItem,
@@ -74,6 +88,7 @@ import {
 	listEvents,
 	getItem,
 	type ItemPatch,
+	type MoveToListInput,
 	type MutationOptions,
 } from "./kanban/store.ts";
 
@@ -103,6 +118,8 @@ export const KANBAN_TOOL_ACTIONS = [
 	"project_delete",
 	"events",
 	"sync",
+	"lists",
+	"migrate",
 ] as const;
 export type KanbanToolAction = (typeof KANBAN_TOOL_ACTIONS)[number];
 
@@ -123,7 +140,7 @@ export const kanbanToolParameters = Type.Object({
 	project: Type.Optional(
 		Type.String({
 			description:
-				'project id (see projects). Required by new, project_update, project_delete and any action whose `id` is a bare number; board/list/events/sync fall back to the only project, else all projects.',
+				'project id (see projects). Required by new, project_update, project_delete and any action whose `id` is a bare number; board/list/lists/events/sync fall back to the only project, else all projects.',
 		}),
 	),
 	id: Type.Optional(
@@ -149,11 +166,35 @@ export const kanbanToolParameters = Type.Object({
 	force: Type.Optional(
 		Type.Boolean({
 			description:
-				'project_delete: delete even when the board still holds items (its board moves to boards/.trash/). delete: delete an item that is not closed yet (default false: an open item is refused).',
+				'project_delete: delete even when the board still holds items (its board moves to boards/.trash/). delete: delete an item that is not in the Closed list yet (default false: an open item is refused — close it first).',
 		}),
 	),
 	status: Type.Optional(
-		Type.String({ description: "new/update/move: column id of the board (see board)." }),
+		Type.String({
+			description:
+				"new/update/move: the item's state — a `state::*` scoped label (state::doing) or its short name (todo/doing/idea/done; `planning` is an alias of idea). The state IS a scoped label: state::* labels are mutually exclusive, setting one replaces the previous one. When `labels` is given too, the state:: label wins. `status` and `list` are exclusive on move. On `move` a closed item is reopened (moving onto a state list takes it out of the Closed list; the reply carries a note) — to change the state of a closed item without reopening it use `update { status }`.",
+		}),
+	),
+	list: Type.Optional(
+		Type.String({
+			description:
+				"move: the board list to move the item to — a list id (state-doing, open, closed), a label (state::doing, priority::high) or a short state name (doing). `open` reopens the item and `closed` closes it (the archive flag, labels untouched); a state:: list replaces the state label and reopens a closed item (moving out of Closed onto a state list); another label list applies that label. Pass `list` OR `status`, never both.",
+		}),
+	),
+	showOpenList: Type.Optional(
+		Type.Boolean({
+			description:
+				"project_update: the project board's `Show Open list` List Option (the leftmost list: every non-archived item). Defaults to true.",
+		}),
+	),
+	showClosedList: Type.Optional(
+		Type.Boolean({
+			description:
+				"project_update: the project board's `Show Closed list` List Option (the rightmost list: every closed/archived item). Defaults to false — closed items are then only counted (`N closed`).",
+		}),
+	),
+	dryRun: Type.Optional(
+		Type.Boolean({ description: "migrate: report what would change without writing anything (default false)." }),
 	),
 	title: Type.Optional(Type.String({ description: "new (required): the item's title; update: renames it." })),
 	description: Type.Optional(
@@ -166,7 +207,10 @@ export const kanbanToolParameters = Type.Object({
 		}),
 	),
 	labels: Type.Optional(
-		Type.Array(Type.String(), { description: "new/update: replace the item's label list; project_*: the project's label pool." }),
+		Type.Array(Type.String(), {
+			description:
+				"new/update: replace the item's label list. Scoped labels (scope::name) are mutually exclusive — state::doing replaces state::todo; the state::* label IS the item's state (status is derived from it, and with a `status` given too the label wins). project_*: the project's label pool.",
+		}),
 	),
 	weight: Type.Optional(Type.Number({ description: "new/update: a finite weight for ordering." })),
 	startDate: Type.Optional(Type.String({ description: "new/update: start day (YYYY-MM-DD)." })),
@@ -179,7 +223,7 @@ export const kanbanToolParameters = Type.Object({
 	archived: Type.Optional(
 		Type.Boolean({
 			description:
-				"archive: true archives the item (default), false restores it (the same `archived` flag close/reopen set).",
+				"archive: true closes the item (the Closed list; default), false reopens it (Open list). Close is separate from the state: it keeps the labels and only sets the archive flag + closedAt; moving to state::done never closes an item.",
 		}),
 	),
 	links: Type.Optional(
@@ -191,7 +235,7 @@ export const kanbanToolParameters = Type.Object({
 			{ description: `${LINKS_DESCRIPTION}.` },
 		),
 	),
-	order: Type.Optional(Type.Number({ description: "new/move/update: position inside the column." })),
+	order: Type.Optional(Type.Number({ description: "new/move/update: position inside the target list." })),
 	base: Type.Optional(
 		Type.Object({}, {
 			additionalProperties: true,
@@ -202,12 +246,15 @@ export const kanbanToolParameters = Type.Object({
 	expectedRev: Type.Optional(
 		Type.Integer({ description: "optimistic guard: the item's rev you read; refused (conflict) when it moved." }),
 	),
-	scope: Type.Optional(stringEnum(["project", "all"] as const, 'board/list/events/sync: "project" (default) or "all".')),
+	scope: Type.Optional(stringEnum(["project", "all"] as const, 'board/list/lists/events/sync: "project" (default) or "all".')),
 	includeArchived: Type.Optional(
-		Type.Boolean({ description: "board/list: include closed (archived) items (default false: only open items are shown)." }),
+		Type.Boolean({
+			description:
+				"board/list: also show closed (archived) items in the label lists (default false: closed items belong to the Closed list, which is hidden unless the board's showClosedList is on).",
+		}),
 	),
 	limit: Type.Optional(
-		Type.Integer({ description: "board: items per column; list/events: how many (0 = all). Defaults: 20/50/20." }),
+		Type.Integer({ description: "board: items per list; list/events: how many (0 = all). Defaults: 20/50/20." }),
 	),
 });
 
@@ -413,22 +460,32 @@ function resolveTarget(
 	return resolveItemTarget(ctx, params.id, { project: params.project });
 }
 
-/** The board's columns as ids, for status validation and error messages. */
-function columnIds(root: string, project: string): string[] {
-	return boardColumns(root, project).map((column) => column.id);
+/** The board config of a project (defaults when the project is not registered). */
+function boardConfigOf(root: string, project: string): BoardConfig {
+	return normalizeBoardConfig(findProject(root, project)?.board, defaultBoardConfig());
 }
 
-function requireStatus(root: string, project: string, status: unknown): StoreResult<{ status: string }> {
-	const wanted = nonEmptyString(status);
-	if (wanted === undefined) return fail("invalid", "this action needs `status` (a column id)");
-	const columns = columnIds(root, project);
-	if (!columns.includes(wanted)) {
+/**
+ * `status` on new/update/move: a state name (`doing`, `state::doing`, or the
+ * legacy alias `planning` → `idea`). Whether the board knows that state is the
+ * store's call (`unknown state …; state labels: …`).
+ */
+function requireState(status: unknown): StoreResult<{ state: string }> {
+	const raw = nonEmptyString(status);
+	if (raw === undefined) {
 		return fail(
 			"invalid",
-			`unknown status "${wanted}" for ${project}; columns: ${columns.join(", ")}`,
+			"this action needs `status` (a state name: todo, doing, idea, done, or a state:: label)",
 		);
 	}
-	return ok({ status: wanted });
+	const state = normalizeStateName(raw);
+	if (state === undefined) {
+		return fail(
+			"invalid",
+			`status must be a state name (todo, doing, idea, done), a state:: label or the alias planning, got "${raw}"`,
+		);
+	}
+	return ok({ state });
 }
 
 function resolveProjectFor(
@@ -548,15 +605,20 @@ function clipText(text: string, max: number): string {
 	return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 }
 
+/** The items of a board view, one entry per `project#number` (a card is in Open AND its state list). */
 function boardItemCount(view: BoardView): number {
-	let total = 0;
-	for (const column of view.columns) total += column.items.length;
-	return total;
+	const seen = new Set<string>();
+	for (const column of view.columns) for (const item of column.items) seen.add(item.id);
+	return seen.size;
 }
 
 /**
- * The board as a compact table: one header line per column with its count and
- * one line per item. Shared by the tool's `board` action and `/pi-panel:kanban board`.
+ * The board as a compact table: one header line per list with its count and one
+ * line per item. Lists are the board lists in render order — `Open`, the label
+ * lists (`Doing`, `Todo`, …) and `Closed` — named by their short name; a card
+ * shows up in Open and in its state list (the GitLab behaviour), so the total is
+ * counted once per `project#number`. Shared by the tool's `board` action and
+ * `/pi-panel:kanban board`.
  */
 export function renderBoardText(view: BoardView, opts: { limit?: number; title?: string } = {}): string {
 	const limit = clampLimit(opts.limit, 20);
@@ -568,12 +630,12 @@ export function renderBoardText(view: BoardView, opts: { limit?: number; title?:
 	];
 	if (view.columns.length === 0) lines.push("  (no columns — is the project registered?)");
 	for (const column of view.columns) {
-		lines.push(`${column.id} (${column.items.length}):`);
+		lines.push(`${column.name} (${column.items.length}):`);
 		const shown = limit > 0 ? column.items.slice(0, limit) : column.items;
 		for (const item of shown) lines.push(`  ${itemLine(item, { showStatus: false })}`);
 		if (shown.length < column.items.length) lines.push(`  … ${column.items.length - shown.length} more`);
 		if (column.closed !== undefined && column.closed > 0) {
-			lines.push(`  … ${column.closed} closed (pass includeArchived: true)`);
+			lines.push(`  … ${column.closed} closed (pass includeArchived: true, or show the Closed list)`);
 		}
 	}
 	if (view.broken.length > 0) {
@@ -591,6 +653,21 @@ function formatTime(ts: number): string {
 // Actions
 // ---------------------------------------------------------------------------
 
+/** One board list as the tool reports it: its kind, name, label and items. */
+function columnDetails(column: BoardView["columns"][number], limit: number): Record<string, unknown> {
+	return {
+		id: column.id,
+		kind: column.kind,
+		name: column.name,
+		...(column.label !== undefined ? { label: column.label } : {}),
+		canonical: column.canonical,
+		done: column.done,
+		count: column.items.length,
+		...(column.closed !== undefined ? { closed: column.closed } : {}),
+		items: (limit > 0 ? column.items.slice(0, limit) : column.items).map(summarizeItem),
+	};
+}
+
 function boardAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
 	const filter: BoardFilter = {};
 	if (params.includeArchived === true) filter.includeArchived = true;
@@ -605,19 +682,11 @@ function boardAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToo
 	const { root, target } = resolved;
 	if (target.all) {
 		const view = boardView({ dir: root, all: true, filter });
-		const columnsOut = view.columns.map((column) => ({
-			id: column.id,
-			name: column.name,
-			canonical: column.canonical,
-			done: column.done,
-			count: column.items.length,
-			...(column.closed !== undefined ? { closed: column.closed } : {}),
-			items: (limit > 0 ? column.items.slice(0, limit) : column.items).map(summarizeItem),
-		}));
 		return toolOk(renderBoardText(view, { limit, title: "all projects" }), {
 			scope: "all",
 			directory: root,
-			columns: columnsOut,
+			columns: view.columns.map((column) => columnDetails(column, limit)),
+			listOptions: view.listOptions,
 			broken: view.broken,
 		});
 	}
@@ -627,15 +696,8 @@ function boardAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToo
 		scope: "project",
 		project,
 		directory: root,
-		columns: view.columns.map((column) => ({
-			id: column.id,
-			name: column.name,
-			canonical: column.canonical,
-			done: column.done,
-			count: column.items.length,
-			...(column.closed !== undefined ? { closed: column.closed } : {}),
-			items: (limit > 0 ? column.items.slice(0, limit) : column.items).map(summarizeItem),
-		})),
+		columns: view.columns.map((column) => columnDetails(column, limit)),
+		listOptions: view.listOptions,
 		broken: view.broken,
 	});
 }
@@ -657,8 +719,16 @@ function listAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTool
 	const view = target.all
 		? boardView({ dir: root, all: true, filter })
 		: boardView({ dir: root, project: project as string, filter });
+	// a card sits in Open AND in its state list: the flat list counts it once
+	const seen = new Set<string>();
 	const all: KanbanItemView[] = [];
-	for (const column of view.columns) all.push(...column.items);
+	for (const column of view.columns) {
+		for (const item of column.items) {
+			if (seen.has(item.id)) continue;
+			seen.add(item.id);
+			all.push(item);
+		}
+	}
 	const shown = limit > 0 ? all.slice(0, limit) : all;
 	const lines = [`kanban list ${scope === "all" ? "all projects" : project}: ${all.length} item${all.length === 1 ? "" : "s"}`];
 	for (const item of shown) lines.push(`  ${itemLine(item)}`);
@@ -682,6 +752,9 @@ function showAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTool
 	const lines: string[] = [item.id];
 	lines.push(`title: ${item.title}`);
 	lines.push(`status: ${item.status}  order: ${item.order}  rev: ${item.rev}`);
+	if (statusOfLabels(item.labels, undefined).length === 0) {
+		lines.push("state: (no state:: label — only in the Open list)");
+	}
 	if (item.assignees.length > 0) lines.push(`assignees: ${item.assignees.join(", ")}`);
 	if (item.labels.length > 0) lines.push(`labels: ${item.labels.join(", ")}`);
 	if (item.weight !== undefined) lines.push(`weight: ${item.weight}`);
@@ -718,6 +791,7 @@ function showAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTool
 	return toolOk(lines.join("\n"), {
 		item: {
 			...summarizeItem(item),
+			state: statusOf(item),
 			description: item.description,
 			participants: item.participants,
 			closedAt: item.closedAt,
@@ -751,7 +825,7 @@ function newAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolR
 	if (!resolved.ok) return toolFailFromStore(resolved);
 	const { root, project } = resolved;
 	if (params.status !== undefined) {
-		const checked = requireStatus(root, project, params.status);
+		const checked = requireState(params.status);
 		if (!checked.ok) return toolFailFromStore(checked);
 	}
 	const links = linksOf(params);
@@ -788,10 +862,12 @@ function newAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolR
 	);
 	if (!created.ok) return toolFailFromStore(created);
 	const item = created.item;
-	return toolOk(
-		`created ${itemKey(item.project, item.number)} in ${item.status}: ${clipText(item.title, 96)}`,
-		{ item: summarizeItem(item) },
-	);
+	const note = created.note;
+	const head = `created ${itemKey(item.project, item.number)} in ${item.status}: ${clipText(item.title, 96)}`;
+	return toolOk(note !== undefined ? `${head}\nnote: ${note}` : head, {
+		item: summarizeItem(item),
+		...(note !== undefined ? { note } : {}),
+	});
 }
 
 /** `links` reduced to the store's ItemLink shape (type defaults to "relates"); null = malformed. */
@@ -827,9 +903,9 @@ function updateAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTo
 	if (params.title !== undefined) patch.title = params.title;
 	if (params.description !== undefined) patch.description = params.description;
 	if (params.status !== undefined) {
-		const checked = requireStatus(root, project, params.status);
+		const checked = requireState(params.status);
 		if (!checked.ok) return toolFailFromStore(checked);
-		patch.status = checked.status;
+		patch.status = checked.state;
 	}
 	if (params.order !== undefined) patch.order = params.order;
 	if (params.assignees !== undefined) patch.assignees = params.assignees;
@@ -849,27 +925,85 @@ function updateAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTo
 	});
 	if (!updated.ok) return toolFailFromStore(updated);
 	const item = updated.item;
-	return toolOk(
-		`updated ${itemKey(item.project, item.number)} (rev ${item.rev}): ${Object.keys(patch).join(", ")}`,
-		{ item: summarizeItem(item) },
-	);
+	const note = updated.note;
+	const head = `updated ${itemKey(item.project, item.number)} (rev ${item.rev}): ${Object.keys(patch).join(", ")}`;
+	return toolOk(note !== undefined ? `${head}\nnote: ${note}` : head, {
+		item: summarizeItem(item),
+		...(note !== undefined ? { note } : {}),
+	});
+}
+
+/** Where a move onto `list` landed, as the one-word destination in the reply. */
+function destinationOf(list: BoardList, item: KanbanItem): string {
+	if (list.kind === "label") return isStateLabel(list.label ?? "") ? statusOf(item) : list.id;
+	return list.id;
+}
+
+/** The list ids a move can name: Open, the board's label lists, Closed. */
+function listIdsText(config: BoardConfig): string {
+	return visibleLists(config, { showOpenList: true, showClosedList: true })
+		.map((list) => list.id)
+		.join(", ");
 }
 
 function moveAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
 	const resolved = resolveTarget(ctx, params);
 	if (!resolved.ok) return toolFailFromStore(resolved);
 	const { root, project, number, actor } = resolved.target;
-	const checked = requireStatus(root, project, params.status);
-	if (!checked.ok) return toolFailFromStore(checked);
-	const moved = moveItem(root, project, number, checked.status, {
+	const hasList = params.list !== undefined;
+	const hasStatus = params.status !== undefined;
+	if (hasList && hasStatus) {
+		return toolFail(
+			"invalid_request",
+			"move takes `status` (a state) or `list` (a list id/label), not both — they name the same destination",
+		);
+	}
+	if (!hasList && !hasStatus) {
+		return toolFail(
+			"invalid_request",
+			"move needs `status` (todo, doing, idea, done, or a state:: label) or `list` (open, closed, state-doing, …)",
+		);
+	}
+	const opts = {
 		actor,
 		...(params.order !== undefined ? { order: params.order } : {}),
 		...concurrencyOptions(params),
-	});
+	};
+	let moved: StoreResult<{ item: KanbanItem; note?: string }>;
+	let targetList: BoardList | undefined;
+	if (hasStatus) {
+		const checked = requireState(params.status);
+		if (!checked.ok) return toolFailFromStore(checked);
+		moved = moveItem(root, project, number, checked.state, opts);
+	} else {
+		const config = boardConfigOf(root, project);
+		const wanted = nonEmptyString(params.list);
+		if (wanted === undefined) {
+			return toolFail("invalid_request", "list must be a non-empty list id, label or state name");
+		}
+		const list = listForId(config, wanted);
+		if (!list) {
+			return toolFail(
+				"invalid_request",
+				`unknown list "${wanted}" for ${project}; lists: ${listIdsText(config)}`,
+			);
+		}
+		targetList = list;
+		const input: MoveToListInput = {};
+		if (list.kind === "closed") input.archived = true;
+		else if (list.kind === "open") input.archived = false;
+		else if (list.label !== undefined) input.label = list.label;
+		if (params.order !== undefined) input.order = params.order;
+		moved = moveItemToList(root, project, number, input, opts);
+	}
 	if (!moved.ok) return toolFailFromStore(moved);
 	const item = moved.item;
-	return toolOk(`moved ${itemKey(item.project, item.number)} to ${item.status} (rev ${item.rev})`, {
+	const note = moved.note;
+	const target = targetList !== undefined ? destinationOf(targetList, item) : statusOf(item);
+	const head = `moved ${itemKey(item.project, item.number)} to ${target} (rev ${item.rev})`;
+	return toolOk(note !== undefined ? `${head}\nnote: ${note}` : head, {
 		item: summarizeItem(item),
+		...(note !== undefined ? { note } : {}),
 	});
 }
 
@@ -1096,15 +1230,31 @@ function deleteAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTo
 	});
 }
 
+/** The label lists of a project's board (the implicit Open/Closed are not in `board.lists`). */
+function projectLists(project: KanbanProject): BoardList[] {
+	return visibleLists(normalizeBoardConfig(project.board, defaultBoardConfig()), {
+		showOpenList: false,
+		showClosedList: false,
+	});
+}
+
 /** One project as the tool reports it (text line + structured details). */
 function projectSummary(root: string, project: KanbanProject): Record<string, unknown> {
 	const columns = resolveColumns(project).map((column) => column.id);
 	const { items, broken } = readBoardItems(root, project.id);
+	const board = normalizeBoardConfig(project.board, defaultBoardConfig());
 	return {
 		id: project.id,
 		name: project.name,
 		...(project.description ? { description: project.description } : {}),
 		columns,
+		lists: projectLists(project).map((list) => ({
+			id: list.id,
+			kind: list.kind,
+			...(list.label !== undefined ? { label: list.label } : {}),
+			name: list.name,
+		})),
+		listOptions: { showOpenList: board.showOpenList, showClosedList: board.showClosedList },
 		paths: [...project.paths],
 		repos: project.repos.map((repo) => ({ ...repo })),
 		labels: [...project.labels],
@@ -1128,6 +1278,8 @@ function projectsAction(_params: KanbanToolParams, ctx: ExtensionContext): Kanba
 			`${project.id}: ${project.name} — ${items.length} item${items.length === 1 ? "" : "s"}${broken.length > 0 ? `, ${broken.length} broken` : ""}`,
 		);
 		if (project.description) lines.push(`    about: ${project.description}`);
+		const board = normalizeBoardConfig(project.board, defaultBoardConfig());
+		lines.push(`    lists: ${visibleLists(board, { showOpenList: true, showClosedList: true }).map((list) => list.id).join(", ")}`);
 		lines.push(`    columns: ${columns.join(", ")}`);
 		if (project.paths.length > 0) lines.push(`    paths: ${project.paths.join(", ")}`);
 		for (const repo of project.repos) {
@@ -1196,10 +1348,26 @@ function projectUpdateAction(params: KanbanToolParams, ctx: ExtensionContext): K
 	if (params.repos !== undefined) patch.repos = params.repos;
 	if (params.paths !== undefined) patch.paths = params.paths;
 	if (params.labels !== undefined) patch.labels = params.labels;
+	// the List Options live on the project's board config; a partial board patch
+	// keeps the lists (and the other toggle) as they are
+	const boardPatch: Record<string, unknown> = {};
+	if (params.showOpenList !== undefined) {
+		if (typeof params.showOpenList !== "boolean") {
+			return toolFail("invalid_request", "showOpenList must be a boolean");
+		}
+		boardPatch.showOpenList = params.showOpenList;
+	}
+	if (params.showClosedList !== undefined) {
+		if (typeof params.showClosedList !== "boolean") {
+			return toolFail("invalid_request", "showClosedList must be a boolean");
+		}
+		boardPatch.showClosedList = params.showClosedList;
+	}
+	if (Object.keys(boardPatch).length > 0) patch.board = boardPatch;
 	if (Object.keys(patch).length === 0) {
 		return toolFail(
 			"invalid_request",
-			"project_update needs at least one of name, description, repos, paths, labels",
+			"project_update needs at least one of name, description, repos, paths, labels, showOpenList, showClosedList",
 		);
 	}
 	const updated = updateProject(target, patch, root);
@@ -1287,6 +1455,228 @@ function syncAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTool
 	});
 }
 
+/** One board list as `lists` reports it: its count, and whether the board renders it. */
+interface ListEntry {
+	id: string;
+	kind: BoardListKind;
+	name: string;
+	label?: string;
+	/** items the board shows in this list (a card sits in Open AND in its state list) */
+	count: number;
+	/** closed (archived) items belonging to this label list, hidden while the Closed list is off */
+	closed?: number;
+	/** false when a List Option hides this list */
+	visible: boolean;
+	hiddenBy?: "showOpenList" | "showClosedList";
+}
+
+interface ListsSummary {
+	scope: "project" | "all";
+	project?: string;
+	/** every item once (`project#number` deduplicated), not the sum of the list counts */
+	total: number;
+	open: number;
+	closed: number;
+	showOpenList: boolean;
+	showClosedList: boolean;
+	lists: ListEntry[];
+}
+
+/**
+ * The counts of one list over one board, the way the board view renders it:
+ * Open = every non-archived item, Closed = every archived item, a label list =
+ * the non-archived items carrying the label (archived ones are only counted in
+ * `closed` while the Closed list is hidden, exactly like `BoardColumnView`).
+ */
+function listCounts(
+	list: BoardList,
+	items: readonly KanbanItem[],
+	showClosedList: boolean,
+): { count: number; closed: number } {
+	let count = 0;
+	let closed = 0;
+	for (const item of items) {
+		if (!itemInList(item, list)) continue;
+		const archived = item.archived === true;
+		// the Closed list holds every archived item; Open only ever holds open ones
+		if (list.kind === "closed") count += 1;
+		else if (!archived) count += 1;
+		else if (list.kind === "label" && !showClosedList) closed += 1;
+	}
+	return { count, closed };
+}
+
+/** Every list of one board (Open + label lists + Closed) with its count and visibility. */
+function projectListsSummary(root: string, projectId: string): ListsSummary {
+	const config = boardConfigOf(root, projectId);
+	const { items } = readBoardItems(root, projectId);
+	const visibleIds = new Set(visibleLists(config).map((list) => list.id));
+	const lists: ListEntry[] = visibleLists(config, { showOpenList: true, showClosedList: true }).map((list) => {
+		const counts = listCounts(list, items, config.showClosedList);
+		const entry: ListEntry = {
+			id: list.id,
+			kind: list.kind,
+			name: list.name,
+			count: counts.count,
+			visible: visibleIds.has(list.id),
+		};
+		if (list.label !== undefined) entry.label = list.label;
+		if (counts.closed > 0) entry.closed = counts.closed;
+		if (!entry.visible) entry.hiddenBy = list.kind === "open" ? "showOpenList" : "showClosedList";
+		return entry;
+	});
+	const closed = items.filter((item) => item.archived === true).length;
+	return {
+		scope: "project",
+		project: projectId,
+		total: items.length,
+		open: items.length - closed,
+		closed,
+		showOpenList: config.showOpenList,
+		showClosedList: config.showClosedList,
+		lists,
+	};
+}
+
+/** The same across every registered project, grouped by list id (Open first, Closed last). */
+function allListsSummary(root: string): ListsSummary {
+	const entries = new Map<string, ListEntry>();
+	const discovery: string[] = [];
+	let total = 0;
+	let open = 0;
+	let closed = 0;
+	const projects = listProjects(root);
+	// the overview's List Options are the union over the projects, and its counts
+	// follow that union (one shared Closed group), exactly like `boardView({ all })`
+	const configs = projects.map((project) => normalizeBoardConfig(project.board, defaultBoardConfig()));
+	const showOpenList = configs.some((config) => config.showOpenList);
+	const showClosedList = configs.some((config) => config.showClosedList);
+	for (let index = 0; index < projects.length; index += 1) {
+		const project = projects[index];
+		const config = configs[index];
+		const visibleIds = new Set(visibleLists(config).map((list) => list.id));
+		const { items } = readBoardItems(root, project.id);
+		const archived = items.filter((item) => item.archived === true).length;
+		total += items.length;
+		closed += archived;
+		open += items.length - archived;
+		for (const list of visibleLists(config, { showOpenList: true, showClosedList: true })) {
+			let entry = entries.get(list.id);
+			if (!entry) {
+				entry = { id: list.id, kind: list.kind, name: list.name, count: 0, visible: false };
+				if (list.label !== undefined) entry.label = list.label;
+				entries.set(list.id, entry);
+				discovery.push(list.id);
+			}
+			const counts = listCounts(list, items, showClosedList);
+			entry.count += counts.count;
+			if (counts.closed > 0) entry.closed = (entry.closed ?? 0) + counts.closed;
+			if (visibleIds.has(list.id)) entry.visible = true;
+		}
+	}
+	const rank = (entry: ListEntry): number => {
+		if (entry.kind === "open") return -1;
+		if (entry.kind === "closed") return Number.MAX_SAFE_INTEGER;
+		return discovery.indexOf(entry.id);
+	};
+	const lists = [...entries.values()].sort((a, b) => rank(a) - rank(b));
+	for (const entry of lists) {
+		if (entry.kind === "closed" && showClosedList) entry.visible = true;
+		if (entry.visible) continue;
+		entry.hiddenBy = entry.kind === "open" ? "showOpenList" : "showClosedList";
+	}
+	return { scope: "all", total, open, closed, showOpenList, showClosedList, lists };
+}
+
+function renderListsText(summary: ListsSummary): string {
+	const title = summary.scope === "all" ? "all projects" : (summary.project ?? "board");
+	const lines: string[] = [
+		`kanban lists ${title}: ${summary.total} item${summary.total === 1 ? "" : "s"} (${summary.open} open, ${summary.closed} closed)`,
+		`List Options: showOpenList=${summary.showOpenList}  showClosedList=${summary.showClosedList}`,
+	];
+	const idWidth = Math.max(4, ...summary.lists.map((list) => list.id.length));
+	const nameWidth = Math.max(4, ...summary.lists.map((list) => list.name.length));
+	if (summary.lists.length === 0) lines.push("  (no lists — is the project registered?)");
+	for (const list of summary.lists) {
+		const hidden = list.visible ? "" : `  (hidden: ${list.hiddenBy ?? "showClosedList"} is false)`;
+		const more = list.closed !== undefined && list.closed > 0 ? `  (+${list.closed} closed)` : "";
+		lines.push(
+			`  ${list.id.padEnd(idWidth)}  ${list.name.padEnd(nameWidth)}  ${list.count} item${list.count === 1 ? "" : "s"}${more}${hidden}`,
+		);
+	}
+	lines.push("move an item into a list with: { action: \"move\", id, list: <list id> }");
+	return lines.join("\n");
+}
+
+/** `lists`: every board list (Open + label lists + Closed) with counts and the List Options. */
+function listsAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+	const resolved = resolveView(ctx, params);
+	if (!resolved.ok) return toolFailFromStore(resolved);
+	const { root, target } = resolved;
+	const summary = target.all ? allListsSummary(root) : projectListsSummary(root, target.project as string);
+	return toolOk(renderListsText(summary), {
+		scope: summary.scope,
+		...(summary.project !== undefined ? { project: summary.project } : {}),
+		directory: root,
+		total: summary.total,
+		open: summary.open,
+		closed: summary.closed,
+		showOpenList: summary.showOpenList,
+		showClosedList: summary.showClosedList,
+		lists: summary.lists,
+	});
+}
+
+/**
+ * `migrate`: bring the store up to the board-list shape (the `state::*` labels
+ * and the `board` config). Idempotent; `dryRun` reports only; `project` narrows
+ * it to one board, otherwise every registered project is migrated.
+ */
+function migrateAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+	const config = sessionKanbanConfig(ctx);
+	const root = resolveKanbanDir(config.directory);
+	const dryRun = params.dryRun === true;
+	const project = nonEmptyString(params.project);
+	let report: MigrationReport;
+	if (project !== undefined) {
+		const single = migrateBoard(root, project, { dryRun });
+		if (!single.ok) return toolFailFromStore(single);
+		const entry = single.report;
+		report = {
+			version: BOARD_MIGRATION_VERSION,
+			root,
+			projects: [entry],
+			itemsChanged: entry.itemsChanged,
+			skipped: entry.skipped,
+			dryRun,
+			backup: entry.backup,
+		};
+	} else {
+		const all = migrateAllBoards(root, { dryRun });
+		if (!all.ok) return toolFailFromStore(all);
+		report = all.report;
+	}
+	const lines: string[] = [
+		`kanban migrate${dryRun ? " (dry run)" : ""}: ${report.projects.length} project${report.projects.length === 1 ? "" : "s"}, ${report.itemsChanged} item${report.itemsChanged === 1 ? "" : "s"} changed${report.skipped > 0 ? `, ${report.skipped} skipped` : ""}`,
+	];
+	if (report.backup !== null) lines.push(`backup: ${report.backup}`);
+	for (const entry of report.projects) {
+		const bits: string[] = [];
+		if (entry.boardAdded) bits.push("board added");
+		if (entry.labelsAdded.length > 0) {
+			bits.push(`+${entry.labelsAdded.length} label${entry.labelsAdded.length === 1 ? "" : "s"}`);
+		}
+		bits.push(`${entry.itemsChanged} item${entry.itemsChanged === 1 ? "" : "s"} changed`);
+		if (entry.skipped > 0) bits.push(`${entry.skipped} skipped`);
+		lines.push(`  ${entry.project}: ${bits.join(", ")}`);
+	}
+	const untouched = report.projects.every(
+		(entry) => entry.itemsChanged === 0 && !entry.boardAdded && entry.labelsAdded.length === 0,
+	);
+	if (untouched && report.projects.length > 0) lines.push("  (already migrated — nothing was written)");
+	return toolOk(lines.join("\n"), { report, dryRun });
+}
+
 const ACTION_HANDLERS: Record<
 	KanbanToolAction,
 	(params: KanbanToolParams, ctx: ExtensionContext) => KanbanToolResult
@@ -1313,6 +1703,8 @@ const ACTION_HANDLERS: Record<
 	project_delete: projectDeleteAction,
 	events: eventsAction,
 	sync: syncAction,
+	lists: listsAction,
+	migrate: migrateAction,
 };
 
 /** Run one tool call; never throws — every failure comes back structured. */
@@ -1353,17 +1745,20 @@ export const KANBAN_TOOL_SPEC: ToolDefinition<typeof kanbanToolParameters, Kanba
 	description: [
 		"Work on the shared kanban boards (~/.pi/agent/kanban): one board per registered project, items with an id \"<project>#<number>\".",
 		"A project is a logical project a human registered (it may span several repos) — name it explicitly, never rely on a cwd.",
-		"board: the board (or every project with scope all) as columns with counts and titles; without `project` it shows the only project, else every project. list: a flat item list. show: one item with its description, comments and events.",
-		"new: create an item in `project` (required; title; status/description/labels/assignees/parent/links optional). update: patch fields. move: change column (status). claim: become an assignee; release: give it up.",
-		"comment: append a comment (message). link/unlink: relate items ({ type, item }). parent: set or clear the parent. archive: archive or restore (archived).",
-		"close: hide a finished item (the `archived` flag — it leaves the default board, nothing is lost); reopen: bring a closed item back. delete: remove an item for good — only once it is closed, or with force: true; its child parent and incoming links are cleared, its number is never reused and its history stays in events.",
-		"projects: list the registered projects (id, name, repos, paths, columns, item counts). project_new: create one (name; id/description/repos/paths optional). project_update: patch name/description/repos/paths/labels. project_delete: delete a project (force moves a non-empty board to boards/.trash/).",
-		"events: what changed on the board. sync: local-only repair (no remote in v1).",
+		"State vs board: an item's state is a `state::*` scoped label (state::todo, state::doing, state::idea, state::done — mutually exclusive; `planning` is an alias of idea) and `status` is its derived mirror; the state can also be read/set as a `status` name. A board renders lists: the Open list (every non-closed item), one label list per `board.lists` entry (Doing, Todo, Idea, Done), and the Closed list (every closed item) when the project's `showClosedList` List Option is on — so one card shows up in Open AND in its state list. Close is separate from the state: `archived` + `closedAt` move an item to the Closed list and never change its labels (state::done does not close).",
+		"board: the board (or every project with scope all) as lists with counts and titles; without `project` it shows the only project, else every project. list: a flat item list (a card counted once). lists: every list of a board with its count, and the List Options (showOpenList / showClosedList). show: one item with its description, comments and events.",
+		"new: create an item in `project` (required; title; status/labels/description/assignees/parent/links optional; without a state it lands in state::todo). update: patch fields (the way to change a closed item's state without reopening it). move: change the list — `status` (a state name) or `list` (open, closed, state-doing, …; exactly one of them); moving onto a state list reopens a closed item, `closed`/`open` close/reopen it and keep the state. claim: become an assignee; release: give it up.",
+		"comment: append a comment (message). link/unlink: relate items ({ type, item }). parent: set or clear the parent. archive: close or reopen (archived).",
+		"close: move the item to the Closed list (the `archived` flag — it keeps its labels, nothing is lost); reopen: bring a closed item back to the Open list. delete: remove an item for good — only once it is closed, or with force: true; its child parent and incoming links are cleared, its number is never reused and its history stays in events.",
+		"projects: list the registered projects (id, name, repos, paths, lists, columns, item counts). project_new: create one (name; id/description/repos/paths optional). project_update: patch name/description/repos/paths/labels, and the List Options showOpenList / showClosedList. project_delete: delete a project (force moves a non-empty board to boards/.trash/).",
+		"events: what changed on the board. sync: local-only repair (no remote in v1). migrate: bring an old store up to the board-list shape (adds the state labels and the board config); idempotent, reports what it changed, `dryRun` writes nothing, `project` narrows it to one board.",
 		"Concurrency: pass `expectedRev` (the rev you read) or `base` to get a `conflict` instead of overwriting a peer's change; on conflict re-read with show and retry.",
 	].join("\n"),
-	promptSnippet: "Kanban boards: board/list/show, new/update/move, claim/release, comment, link, parent, close/reopen, delete, archive",
+	promptSnippet:
+		"Kanban boards: board/lists/list/show, new/update/move, claim/release, comment, link, parent, close/reopen, delete, archive",
 	promptGuidelines: [
 		"Use kanban to track work that outlives one session (new → move → claim → comment). Read the item with show before update/move and pass expectedRev when the item may be shared.",
+		"The state of an item is its state::* label (state::doing etc.), never a column: set it with `move { status }` / `move { list }` / `update { labels }`; `lists` shows the board's lists and List Options, `closed` closes and `open` reopens without touching the state. `move` onto a state list also reopens a closed item — use `update { status }` when it must stay closed.",
 	],
 	parameters: kanbanToolParameters,
 	outputSchema: Type.Object({ ok: Type.Boolean() }, { additionalProperties: true }),

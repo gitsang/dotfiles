@@ -5,6 +5,8 @@
  *
  *   tui      --store DIR [--project ID | --all] [--actor REF]   interactive TUI
  *   board    --store DIR [--project ID | --all] [--limit N] [--closed]  plain-text board
+ *   lists    --store DIR [--project ID | --all]                 the board's lists + List Options
+ *   migrate  --store DIR [--project ID | --all] [--dry-run]     the board-list migration
  *   rebuild  --store DIR [--project ID | --all]                 rebuildDerived
  *
  * The view is chosen explicitly: `--project` (must be registered) or `--all`;
@@ -16,25 +18,50 @@
  * (titles, descriptions, labels, dates, links) stays in the web panel or
  * `/pi-panel:kanban new`.
  *
+ * The TUI renders the board lists (Open, the label lists Doing/Todo/Idea/Done,
+ * and Closed) and moves onto them: a `state::*` list sets the state label, the
+ * Closed/Open lists close/reopen (`archive`), another label list applies that
+ * label (`move-list`). `C` shows the Closed list for this session only — the
+ * project's `Show Closed list` List Option is not touched (that is `lists`,
+ * `/kanban option show-closed on` or the web board's List Options menu).
+ *
  * This module owns everything the pure `kanban-tui.ts` may not touch: raw mode
  * + the alternate screen (restored on every exit path), SIGINT/SIGTERM/SIGWINCH
  * handling, `watchBoard` reloads, the store writes (with `expectedRev` and
  * one-line conflict recovery) and the row-diff repaint throttle. It imports
  * no pi host module, so `node kanban-cli.ts` runs outside pi (the popup does).
  */
-import { listProjects } from "./kanban/projects.ts";
+import { findProject, listProjects } from "./kanban/projects.ts";
 import { resolveKanbanDir } from "./kanban/io.ts";
-import { agentActor, humanActor, nonNegativeInt, type KanbanActor } from "./kanban/model.ts";
+import {
+	BOARD_MIGRATION_VERSION,
+	migrateAllBoards,
+	migrateBoard,
+	type MigrationReport,
+} from "./kanban/migrate.ts";
+import {
+	UNKNOWN_COLUMN_ID,
+	agentActor,
+	defaultBoardConfig,
+	humanActor,
+	isStateLabel,
+	labelName,
+	listForId,
+	nonNegativeInt,
+	normalizeBoardConfig,
+	visibleLists,
+	type KanbanActor,
+} from "./kanban/model.ts";
 import { pathToFileURL } from "node:url";
 import { boardView, itemView } from "./kanban/query.ts";
 import {
 	addComment,
 	archiveItem,
-	boardColumns,
 	claimItem,
 	deleteItem,
 	getItem,
 	moveItem,
+	moveItemToList,
 	rebuildDerived,
 	releaseItem,
 } from "./kanban/store.ts";
@@ -43,6 +70,7 @@ import {
 	TUI_ESC_FLUSH_MS,
 	TUI_RELOAD_MIN_GAP_MS,
 	clampTuiState,
+	columnMovePlan,
 	decodeKeys,
 	detailFromItemView,
 	initialTuiState,
@@ -59,6 +87,7 @@ import {
 	type TuiDetail,
 	type TuiEffect,
 	type TuiKey,
+	type TuiMovePlan,
 	type TuiProjectRef,
 	type TuiState,
 } from "./kanban-tui.ts";
@@ -68,24 +97,29 @@ export const KANBAN_CLI_USAGE = `usage: kanban-cli.ts <command> [options]
   tui      [--store DIR] [--project ID | --all] [--actor REF]
            interactive board (tmux popup); needs a TTY
   board    [--store DIR] [--project ID | --all] [--limit N] [--closed]
-           print the board as plain text
+           print the board as plain text (lists: Open, Doing/Todo/Idea/Done, Closed)
+  lists    [--store DIR] [--project ID | --all]
+           print the board's lists with counts and the List Options
+  migrate  [--store DIR] [--project ID | --all] [--dry-run]
+           add the state::* labels and the board config (idempotent, backs up)
   rebuild  [--store DIR] [--project ID | --all]
            rebuild derived fields (participants, comment counts)
 
   --store DIR   kanban root (default ~/.pi/agent/kanban, or PI_KANBAN_DIR)
   --project ID  one board; omitted = the only project, else all projects
   --all         every registered project in one global board
-  --closed      board: also list closed (archived) items
+  --closed      board: also list closed (archived) items inline in the label lists
+  --dry-run     migrate: report what would change without writing anything
   --actor REF   actor for writes ("agent:<callsign>", "human:<user>");
                 default PI_TELECOM_CALLSIGN, else human:$USER
 
   TUI keys: m move  a claim  u release  c comment  x close/reopen  X delete (y confirms)
-            C show closed  ⏎ detail  p project  / filter  ? help  q quit
+            C show closed list (local)  ⏎ detail  p project  / filter  ? help  q quit
 `;
 
 export const EXIT_USAGE = 2;
 
-export type KanbanCliCommand = "tui" | "board" | "rebuild" | "help";
+export type KanbanCliCommand = "tui" | "board" | "lists" | "migrate" | "rebuild" | "help";
 
 export interface KanbanCliArgs {
 	command: KanbanCliCommand;
@@ -94,6 +128,8 @@ export interface KanbanCliArgs {
 	all: boolean;
 	/** `--closed`: `board` also lists closed (archived) items */
 	closed: boolean;
+	/** `--dry-run`: `migrate` reports what would change without writing */
+	dryRun: boolean;
 	limit?: number;
 	actor?: string;
 	/** set when the argv was unusable (main prints usage and exits EXIT_USAGE) */
@@ -102,7 +138,7 @@ export interface KanbanCliArgs {
 
 /** Parse argv. Pure: no env, no fs — the caller resolves the store default. */
 export function parseKanbanCliArgs(argv: readonly string[]): KanbanCliArgs {
-	const args: KanbanCliArgs = { command: "help", all: false, closed: false };
+	const args: KanbanCliArgs = { command: "help", all: false, closed: false, dryRun: false };
 	const words: string[] = [];
 	for (let index = 0; index < argv.length; index += 1) {
 		const token = argv[index] ?? "";
@@ -121,6 +157,10 @@ export function parseKanbanCliArgs(argv: readonly string[]): KanbanCliArgs {
 		}
 		if (token === "--closed") {
 			args.closed = true;
+			continue;
+		}
+		if (token === "--dry-run") {
+			args.dryRun = true;
 			continue;
 		}
 		if (token === "--store" || token === "-s") {
@@ -182,7 +222,14 @@ export function parseKanbanCliArgs(argv: readonly string[]): KanbanCliArgs {
 		args.command = "help";
 		return args;
 	}
-	if (command === "tui" || command === "board" || command === "rebuild" || command === "help") {
+	if (
+		command === "tui" ||
+		command === "board" ||
+		command === "lists" ||
+		command === "migrate" ||
+		command === "rebuild" ||
+		command === "help"
+	) {
 		args.command = command;
 		return args;
 	}
@@ -284,6 +331,17 @@ export function applyTuiEffect(root: string, effect: TuiEffect, actor: KanbanAct
 			});
 			return writeOutcome(result, `moved #${effect.number} → ${effect.status}`);
 		}
+		case "move-list": {
+			const result = moveItemToList(
+				root,
+				effect.project,
+				effect.number,
+				{ label: effect.label },
+				{ actor: actor.id, expectedRev: effect.expectedRev },
+			);
+			const name = isStateLabel(effect.label) ? labelName(effect.label) : effect.label;
+			return writeOutcome(result, `moved #${effect.number} → ${name}`);
+		}
 		case "claim": {
 			const result = claimItem(root, effect.project, effect.number, {
 				actor: actor.id,
@@ -330,10 +388,15 @@ export function applyTuiEffect(root: string, effect: TuiEffect, actor: KanbanAct
 }
 
 function writeOutcome(
-	result: { ok: true } | { ok: false; error: { code: string; message: string } },
+	result: { ok: true; note?: string } | { ok: false; error: { code: string; message: string } },
 	successMessage: string,
 ): EffectOutcome {
-	if (result.ok) return { ok: true, message: successMessage, reload: true };
+	if (result.ok) {
+		// the store explains a side effect (e.g. "moved out of the Closed list onto a
+		// state list (reopened)") — keep it on the same one-line message
+		const note = typeof result.note === "string" && result.note.length > 0 ? ` — ${result.note}` : "";
+		return { ok: true, message: `${successMessage}${note}`, reload: true };
+	}
 	const error = result.error;
 	if (error.code === "conflict") {
 		return { ok: false, message: `conflict: ${error.message} — reloaded`, reload: true };
@@ -387,17 +450,23 @@ function writeTo(stream: TuiIo, chunk: string): void {
 }
 
 /**
- * The status a global-view move writes: the card's own project column for that
- * canonical group (`shipping` for the `done` group). A project that has no
- * column for the group cannot receive the card, so the move is refused.
+ * What a global-view move writes: the card's OWN project's list for the group
+ * (`listForId` on that project's board config — `state-doing` → its
+ * `state::doing` list, `closed` → close, `open` → reopen, another label list →
+ * that label). A project whose board has no such list cannot receive the card,
+ * so the move is refused.
  */
-function globalTargetStatus(root: string): (card: TuiCard, column: TuiColumn) => string | undefined {
+function globalTargetEffect(root: string): (card: TuiCard, column: TuiColumn) => TuiMovePlan | undefined {
 	return (card, column) => {
-		const columns = boardColumns(root, card.project);
-		const direct = columns.find((entry) => entry.id === column.id);
-		if (direct) return direct.id;
-		const byCanonical = columns.find((entry) => entry.canonical === column.canonical);
-		return byCanonical?.id;
+		if (column.id === UNKNOWN_COLUMN_ID) return undefined;
+		const config = normalizeBoardConfig(findProject(root, card.project)?.board, defaultBoardConfig());
+		const list = listForId(config, column.id);
+		if (!list) return undefined;
+		if (list.kind === "closed") return { archived: true };
+		if (list.kind === "open") return { archived: false };
+		const label = list.label ?? "";
+		if (label.length === 0) return undefined;
+		return isStateLabel(label) ? { status: labelName(label) } : { label };
 	};
 }
 
@@ -443,7 +512,9 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 		actorId: options.actor.id,
 		width: size.width,
 		height: size.height,
-		...(view.all ? { targetStatus: globalTargetStatus(root) } : {}),
+		...(view.all
+			? { targetEffect: globalTargetEffect(root) }
+			: { targetEffect: (_card: TuiCard, column: TuiColumn) => columnMovePlan(column) }),
 	};
 	let lastLines: string[] = [];
 	let stopped = false;
@@ -487,17 +558,19 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 	const reloadBoard = (reason: "initial" | "watch" | "manual" | "write" | "view"): void => {
 		if (stopped) return;
 		lastReloadAt = Date.now();
-		const filter = state.showClosed ? { includeArchived: true } : undefined;
+		// `C` is a local override: it renders (or hides) the Closed list for this
+		// session only — the project's `Show Closed list` List Option is untouched
+		const showClosedList = state.showClosedList;
 		const view2 = boardView(
 			view.all
-				? { dir: root, all: true, ...(filter !== undefined ? { filter } : {}) }
-				: { dir: root, project: view.project as string, ...(filter !== undefined ? { filter } : {}) },
+				? { dir: root, all: true, showClosedList }
+				: { dir: root, project: view.project as string, showClosedList },
 		);
 		ctx.board = tuiBoardFromView(view2);
 		ctx.projects = projectRefs();
-		ctx.targetStatus = view.all
-			? globalTargetStatus(root)
-			: (_card, column) => column.id;
+		ctx.targetEffect = view.all
+			? globalTargetEffect(root)
+			: (_card, column) => columnMovePlan(column);
 		if (reason === "manual") state = { ...state, status: "reloaded", message: "" };
 		if (state.mode === "detail" && state.detail !== undefined) {
 			const detail = loadDetail(root, state.detail.item.project, state.detail.item.number);
@@ -707,6 +780,81 @@ function defaultStreams(): CliMainStreams {
 	};
 }
 
+/**
+ * The `lists` report: the board's lists (Open + label lists + Closed) with the
+ * counts the board itself renders (an archived item is counted as `+N closed`
+ * while the Closed list is hidden), the List Options and the total counted once
+ * per `project#number`.
+ */
+export function listsText(root: string, view: CliView): string {
+	const projects = listProjects(root);
+	const configs = view.all
+		? projects.map((project) => normalizeBoardConfig(project.board, defaultBoardConfig()))
+		: [normalizeBoardConfig(findProject(root, view.project ?? "")?.board, defaultBoardConfig())];
+	const visibleIds = new Set<string>();
+	let showOpenList = false;
+	let showClosedList = false;
+	for (const config of configs) {
+		showOpenList = showOpenList || config.showOpenList;
+		showClosedList = showClosedList || config.showClosedList;
+		for (const list of visibleLists(config)) visibleIds.add(list.id);
+	}
+	const target = view.all ? { dir: root, all: true } : { dir: root, project: view.project as string };
+	// `full` lists every list with the board's own counts; `actual` is what the
+	// board renders right now (its `closed` chips are the hidden archived items)
+	const full = boardView({ ...target, showOpenList: true, showClosedList: true });
+	const actual = boardView(target);
+	const actualById = new Map(actual.columns.map((column) => [column.id, column] as const));
+	const seen = new Set<string>();
+	for (const column of full.columns) for (const item of column.items) seen.add(item.id);
+	const open = full.columns.find((column) => column.kind === "open")?.items.length ?? 0;
+	const closed = full.columns.find((column) => column.kind === "closed")?.items.length ?? 0;
+	const label = view.all
+		? "all projects"
+		: (projects.find((project) => project.id === view.project)?.name ?? view.project ?? "board");
+	const total = seen.size;
+	const lines: string[] = [
+		`kanban lists ${label}: ${total} item${total === 1 ? "" : "s"} (${open} open, ${closed} closed)`,
+		`List Options: showOpenList=${showOpenList}  showClosedList=${showClosedList}`,
+	];
+	if (full.columns.length === 0) lines.push("  (no lists — is the project registered?)");
+	const nameWidth = Math.max(4, ...full.columns.map((column) => column.name.length));
+	for (const column of full.columns) {
+		const hidden = visibleIds.has(column.id)
+			? ""
+			: `  (hidden: ${column.kind === "open" ? "showOpenList" : "showClosedList"} is false)`;
+		const chip = actualById.get(column.id)?.closed ?? 0;
+		const more = chip > 0 ? `  (+${chip} closed)` : "";
+		lines.push(
+			`  ${column.name.padEnd(nameWidth)}  ${column.items.length} item${column.items.length === 1 ? "" : "s"}${more}${hidden}`,
+		);
+	}
+	return lines.join("\n");
+}
+
+/** The `migrate` report: what the board-list migration changed (or would change). */
+export function migrationText(report: MigrationReport): string {
+	const lines: string[] = [
+		`kanban migrate${report.dryRun ? " (dry run)" : ""}: ${report.projects.length} project${report.projects.length === 1 ? "" : "s"}, ${report.itemsChanged} item${report.itemsChanged === 1 ? "" : "s"} changed${report.skipped > 0 ? `, ${report.skipped} skipped` : ""}`,
+	];
+	if (report.backup !== null) lines.push(`backup: ${report.backup}`);
+	for (const project of report.projects) {
+		const bits: string[] = [];
+		if (project.boardAdded) bits.push("board added");
+		if (project.labelsAdded.length > 0) {
+			bits.push(`+${project.labelsAdded.length} label${project.labelsAdded.length === 1 ? "" : "s"}`);
+		}
+		bits.push(`${project.itemsChanged} item${project.itemsChanged === 1 ? "" : "s"} changed`);
+		if (project.skipped > 0) bits.push(`${project.skipped} skipped`);
+		lines.push(`  ${project.project}: ${bits.join(", ")}`);
+	}
+	const untouched = report.projects.every(
+		(project) => project.itemsChanged === 0 && !project.boardAdded && project.labelsAdded.length === 0,
+	);
+	if (untouched && report.projects.length > 0) lines.push("  (already migrated — nothing was written)");
+	return lines.join("\n");
+}
+
 export async function main(argv: readonly string[], streams: CliMainStreams = defaultStreams()): Promise<number> {
 	const args = parseKanbanCliArgs(argv);
 	if (args.error !== undefined) {
@@ -748,6 +896,51 @@ export async function main(argv: readonly string[], streams: CliMainStreams = de
 			`${renderBoardText(board, { label: name, ...(args.limit !== undefined ? { limit: args.limit } : {}) })}\n`,
 		);
 		if (resolved.note !== undefined) streams.stderr.write(`kanban: ${resolved.note}\n`);
+		return 0;
+	}
+
+	if (args.command === "lists") {
+		if (resolved.unknownProject === true) {
+			streams.stderr.write(`kanban: ${resolved.note ?? "unknown project"}\n`);
+			return EXIT_USAGE;
+		}
+		streams.stdout.write(`${listsText(root, resolved.view)}\n`);
+		if (resolved.note !== undefined) streams.stderr.write(`kanban: ${resolved.note}\n`);
+		return 0;
+	}
+
+	if (args.command === "migrate") {
+		if (resolved.unknownProject === true) {
+			streams.stderr.write(`kanban: ${resolved.note ?? "unknown project"}\n`);
+			return EXIT_USAGE;
+		}
+		const dryRun = args.dryRun;
+		let report: MigrationReport;
+		if (resolved.view.all) {
+			const all = migrateAllBoards(root, { dryRun });
+			if (!all.ok) {
+				streams.stderr.write(`kanban: migrate: ${all.error.message}\n`);
+				return 1;
+			}
+			report = all.report;
+		} else {
+			const single = migrateBoard(root, resolved.view.project as string, { dryRun });
+			if (!single.ok) {
+				streams.stderr.write(`kanban: migrate ${resolved.view.project}: ${single.error.message}\n`);
+				return 1;
+			}
+			const entry = single.report;
+			report = {
+				version: BOARD_MIGRATION_VERSION,
+				root,
+				projects: [entry],
+				itemsChanged: entry.itemsChanged,
+				skipped: entry.skipped,
+				dryRun,
+				backup: entry.backup,
+			};
+		}
+		streams.stdout.write(`${migrationText(report)}\n`);
 		return 0;
 	}
 

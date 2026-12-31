@@ -8,21 +8,26 @@ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 * the browser) AND by `node --test`, so it must stay free of Node and DOM
 * imports. It carries:
 *   - the wire types the server facet returns (`board` / `item` payloads);
+*   - the scoped-label / board-list helpers used to render the board (lists,
+*     state labels, drop plans) — mirrors of the pure functions in
+*     `kanban/model.ts`;
 *   - the column/order math used for drag-and-drop drops (the store owns the
 *     real re-spacing, this only picks a float `order` for the drop point);
 *   - due-date state, relative time formatting, the item form <-> patch diff
 *     and the event-line summary shown in the detail drawer.
 *
-* `ORDER_STEP` / `DEFAULT_COLUMNS` mirror `kanban/model.ts` (that module
-* imports `node:os`, so the browser bundle can not import it); `ui.test.ts`
-* keeps the two in sync.
+* `ORDER_STEP` / `DEFAULT_COLUMNS` / `DEFAULT_STATE_LABELS` /
+* `DEFAULT_BOARD_LISTS` mirror `kanban/model.ts` (that module imports
+* `node:os`, so the browser bundle can not import it); `ui.test.ts` keeps the
+* two in sync.
 */
 /** Contribution id of the `main` view (replaces the session window); `sidebar.actions` toggles it. */
 const KANBAN_PANEL_ID = "pi-panel.kanban";
 /** Must match `ORDER_STEP` in `kanban/model.ts`. */
 const ORDER_STEP = 1048576;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-/** Must match `defaultColumns()` in `kanban/model.ts`. */
+/** Must match `defaultColumns()` in `kanban/model.ts`. @deprecated since the
+* board renders lists; kept for legacy `columns` payloads and their tests. */
 const DEFAULT_COLUMNS = [
 	{
 		id: "doing",
@@ -55,6 +60,192 @@ const DEFAULT_COLUMNS = [
 		done: true
 	}
 ];
+const STATE_SCOPE = "state";
+/** Must match `STATE_LABELS` in `kanban/model.ts`: the four built-in state labels. */
+const DEFAULT_STATE_LABELS = [
+	"state::todo",
+	"state::doing",
+	"state::idea",
+	"state::done"
+];
+/** State a new item lands in when the caller names none. */
+const DEFAULT_STATE = "todo";
+/** Legacy `status` spellings that fold into a state (read-only compatibility). */
+const LEGACY_STATE_ALIASES = { planning: "idea" };
+/** The two implicit lists that are not backed by a label. */
+const OPEN_LIST_ID = "open";
+const CLOSED_LIST_ID = "closed";
+const OPEN_LIST = {
+	id: OPEN_LIST_ID,
+	kind: "open",
+	name: "Open"
+};
+const CLOSED_LIST = {
+	id: CLOSED_LIST_ID,
+	kind: "closed",
+	name: "Closed"
+};
+/** The default List Options: Open shown, Closed hidden (GitLab's defaults). */
+const DEFAULT_LIST_OPTIONS = {
+	showOpenList: true,
+	showClosedList: false
+};
+/** The List Options a board payload carries (`board.listOptions`, else the
+* top-level mirror the `board` RPC also sends). */
+function listOptionsOf(payload) {
+	return payload?.board?.listOptions ?? payload?.listOptions ?? { ...DEFAULT_LIST_OPTIONS };
+}
+function labelScope(label) {
+	const value = typeof label === "string" ? label.trim() : "";
+	const at = value.indexOf("::");
+	if (at < 0) return void 0;
+	const scope = value.slice(0, at).trim();
+	const name = value.slice(at + 2).trim();
+	if (scope.length === 0 || name.length === 0) return void 0;
+	return scope;
+}
+/** `"state::doing"` → `"doing"`; an unscoped label is returned as is. */
+function labelName(label) {
+	const value = typeof label === "string" ? label.trim() : "";
+	const at = value.indexOf("::");
+	if (at < 0) return value;
+	const scope = value.slice(0, at).trim();
+	const name = value.slice(at + 2).trim();
+	return scope.length === 0 || name.length === 0 ? value : name;
+}
+function isScopedLabel(label) {
+	return labelScope(label) !== void 0;
+}
+function isStateLabel(label) {
+	return labelScope(label)?.toLowerCase() === STATE_SCOPE;
+}
+/** `"doing"` → `"state::doing"`; the value is lowercased like the kernel's
+* `stateLabel`, and a label already carrying the state scope is normalised to it. */
+function stateLabel(name) {
+	const value = (typeof name === "string" ? name : "").trim();
+	if (value.length === 0) return "";
+	const scope = labelScope(value);
+	if (scope !== void 0) return scope.toLowerCase() === "state" ? `${STATE_SCOPE}::${labelName(value).toLowerCase()}` : value;
+	return `${STATE_SCOPE}::${value.toLowerCase()}`;
+}
+/** Loose state name: trimmed, lowercased, `state::` stripped, legacy aliases applied. */
+function normalizeStateName(value) {
+	const raw = (typeof value === "string" ? value : "").trim().toLowerCase();
+	if (raw.length === 0) return void 0;
+	let name = raw;
+	const at = raw.indexOf("::");
+	if (at >= 0) {
+		if (raw.slice(0, at).trim() !== "state") return void 0;
+		name = raw.slice(at + 2).trim();
+	}
+	if (name.length === 0) return void 0;
+	return LEGACY_STATE_ALIASES[name] ?? name;
+}
+/**
+* Add `next` and drop every other label of the same scope (scoped labels are
+* mutually exclusive; the scope is compared case-insensitively). A `state::*`
+* label is stored in its canonical lowercase form (`state::Doing` →
+* `state::doing`), other scopes keep the spelling they were given. Idempotent:
+* the same call twice yields the same list. An unscoped `next` is simply
+* appended when missing. Mirrors `withScopedLabel` in `kanban/model.ts`.
+*/
+function withScopedLabel(labels, next) {
+	const raw = typeof next === "string" ? next.trim() : "";
+	if (raw.length === 0) return [...labels];
+	const scope = labelScope(raw)?.toLowerCase();
+	if (scope === void 0) return labels.includes(raw) ? [...labels] : [...labels, raw];
+	const value = scope === "state" ? stateLabel(raw) : raw;
+	const out = [];
+	let placed = false;
+	for (const label of labels) {
+		if (labelScope(label)?.toLowerCase() !== scope) {
+			out.push(label);
+			continue;
+		}
+		if (!placed) {
+			out.push(value);
+			placed = true;
+		}
+	}
+	if (!placed) out.push(value);
+	return out;
+}
+/**
+* The state an item's labels name: the first `state::*` label's short name
+* (lowercased, so a hand-written `state::Doing` still reads as `doing`; an
+* explicit `state::planning` stays `planning` because the legacy alias is NOT
+* applied here), else the legacy `fallbackStatus` (aliases applied), else `""`.
+* Mirrors `statusOfLabels` in `kanban/model.ts`.
+*/
+function statusOfLabels(labels, fallbackStatus) {
+	for (const label of labels ?? []) {
+		const value = typeof label === "string" ? label : "";
+		if (!isStateLabel(value)) continue;
+		return labelName(value).toLowerCase();
+	}
+	return normalizeStateName(typeof fallbackStatus === "string" ? fallbackStatus : "") ?? "";
+}
+/** The state of an item: the `state::*` label first, legacy `status` as fallback. */
+function statusOfItem(item) {
+	return statusOfLabels(item.labels ?? [], item.status);
+}
+/** Display name of a list: the label's short name capitalised, `Open` / `Closed`. */
+function listName(list) {
+	if (list.kind === "open") return "Open";
+	if (list.kind === "closed") return "Closed";
+	const name = labelName(list.label ?? "");
+	if (name.length === 0) return "List";
+	return name.charAt(0).toUpperCase() + name.slice(1);
+}
+/**
+* Resolve one list by id (`state-doing`), label (`state::doing`), short name
+* (`doing`) or state alias (`planning` → the idea list). `open`/`closed` always
+* resolve, whether or not the board shows them.
+*/
+function listForId(lists, id) {
+	const wanted = typeof id === "string" ? id.trim() : "";
+	if (wanted.length === 0) return void 0;
+	const candidates = [
+		{ ...OPEN_LIST },
+		...(lists ?? []).filter((list) => list.kind === "label").map((list) => ({
+			...list,
+			name: list.name ?? listName(list)
+		})),
+		{ ...CLOSED_LIST }
+	];
+	const needle = wanted.toLowerCase();
+	const wantedState = normalizeStateName(wanted);
+	for (const list of candidates) {
+		if (list.id === wanted || list.id.toLowerCase() === needle) return list;
+		if (list.kind !== "label" || list.label === void 0) continue;
+		if (list.label === wanted || list.label.toLowerCase() === needle) return list;
+		if (labelName(list.label).toLowerCase() === needle) return list;
+		if (wantedState !== void 0 && isStateLabel(list.label) && wantedState === normalizeStateName(labelName(list.label))) return list;
+	}
+}
+/** The label lists of a project's board (empty for an unknown project). */
+function projectBoardLists(project) {
+	return (project?.board?.lists ?? []).filter((list) => list.kind === "label").map((list) => ({
+		...list,
+		name: list.name ?? listName(list)
+	}));
+}
+/** Whether an item belongs in a list (Open = not archived, Closed = archived, label = carries it). */
+function itemInList(item, list) {
+	if (list.kind === "open") return item.archived !== true;
+	if (list.kind === "closed") return item.archived === true;
+	const label = (list.label ?? "").trim();
+	if (label.length === 0) return false;
+	if ((item.labels ?? []).includes(label)) return true;
+	if (isStateLabel(label)) return stateLabel(statusOfItem(item)).toLowerCase() === label.toLowerCase();
+	return false;
+}
+/** The labels an item has after being moved into `target`: a label list applies
+* its label (same-scope exclusivity), Open/Closed leave the labels alone. */
+function listMoveLabels(labels, target) {
+	if (target.kind !== "label") return [...labels];
+	return withScopedLabel(labels, target.label ?? "");
+}
 /** Ascending `order`, item number breaking ties — mirrors `compareItems` in model.ts. */
 function compareOrder(a, b) {
 	if (a.order !== b.order) return a.order < b.order ? -1 : 1;
@@ -78,57 +269,65 @@ function insertionOrder(items, index) {
 	if (at >= items.length) return items[items.length - 1].order + ORDER_STEP;
 	return (items[at - 1].order + items[at].order) / 2;
 }
-/**
-* The column id an item must be moved to so it lands in `targetColumnId`.
-* A board column is addressed by its own id, the global view by its canonical
-* group id (`done` in every board); `unknown` (items whose status names no
-* column) is never a valid target.
-*/
-function columnDropStatus(columns, targetColumnId) {
-	if (targetColumnId.length === 0 || targetColumnId === "unknown") return null;
-	if (columns.some((column) => column.id === targetColumnId)) return targetColumnId;
-	const byCanonical = columns.find((column) => column.canonical === targetColumnId);
-	return byCanonical ? byCanonical.id : null;
+function sameLabelSet(a, b) {
+	return a.length === b.length && a.every((entry) => b.includes(entry));
 }
 /**
-* Turn a drop point (`targetColumn` + `index` inside that column's rendered
-* cards) into the `move` call to send.
+* Turn a drop onto a board LIST into the `move` call to send: the list decides
+* the labels (a state list replaces the state label of its scope and reopens a
+* closed item) or the archive state (Open reopens, Closed closes), and the
+* drop index picks the float `order` inside the target list.
 *
 * Project view: a real insertion — the order is computed from the target
-* column's cards without the dragged one, so intra-column drops work.
-* Global view: cards of several boards share one column, so their `order`
-* values are unrelated; a drop only changes the column and the item goes to
-* the tail of its own project's column (`order` omitted).
+* column's cards without the dragged one, so intra-list drops work.
+* Global view: cards of several boards share a column, so their `order` values
+* are unrelated; a drop only changes the list and the item goes to the tail of
+* its own project's list (`order` omitted).
 */
-function planMove(args) {
-	const status = columnDropStatus(args.projectColumns, args.targetColumn);
-	if (status === null) return {
+function planListMove(args) {
+	const target = args.targetList;
+	if (target.kind === "label" && (target.label ?? "").trim().length === 0) return {
 		ok: false,
-		error: `no column "${args.targetColumn}" on this board`
+		error: "the target list names no label"
 	};
-	if (args.scope === "all") {
-		if (status === args.item.status) return {
-			ok: true,
-			status,
-			noop: true
-		};
-		return {
-			ok: true,
-			status,
-			noop: false
-		};
-	}
-	const order = insertionOrder(sortByOrder(args.columnItems.filter((entry) => !(entry.project === args.item.project && entry.number === args.item.number))), args.index);
-	if (status === args.item.status && order === args.item.order) return {
+	const currentLabels = [...args.item.labels ?? []];
+	const nextLabels = listMoveLabels(currentLabels, target);
+	const labelsChanged = !sameLabelSet(nextLabels, currentLabels);
+	const isArchived = args.item.archived === true;
+	const stateList = target.kind === "label" && isStateLabel(target.label ?? "");
+	const wantArchived = target.kind === "closed" ? true : (target.kind === "open" || stateList) && isArchived ? false : void 0;
+	const archivedChanged = wantArchived !== void 0 && wantArchived !== isArchived;
+	const order = args.scope === "all" ? void 0 : insertionOrder(sortByOrder(args.columnItems.filter((entry) => !(entry.project === args.item.project && entry.number === args.item.number))), args.index);
+	const orderChanged = order !== void 0 && order !== args.item.order;
+	if (!labelsChanged && !archivedChanged && !orderChanged) return {
 		ok: true,
-		status,
-		order,
+		...order === void 0 ? {} : { order },
 		noop: true
 	};
-	return {
+	const plan = {
 		ok: true,
-		status,
-		order,
+		noop: false
+	};
+	if (labelsChanged) plan.labels = nextLabels;
+	if (archivedChanged) plan.archived = wantArchived;
+	if (order !== void 0) plan.order = order;
+	return plan;
+}
+/** What moving an item onto `targetListId` changes, or null when that list is unknown. */
+function listDropPlan(lists, targetListId, item) {
+	const target = listForId(lists, targetListId);
+	if (target === void 0) return null;
+	const currentLabels = [...item.labels ?? []];
+	const nextLabels = listMoveLabels(currentLabels, target);
+	const labelsChanged = !sameLabelSet(nextLabels, currentLabels);
+	const isArchived = item.archived === true;
+	const stateList = target.kind === "label" && isStateLabel(target.label ?? "");
+	const wantArchived = target.kind === "closed" ? true : (target.kind === "open" || stateList) && isArchived ? false : void 0;
+	const archivedChanged = wantArchived !== void 0 && wantArchived !== isArchived;
+	if (!labelsChanged && !archivedChanged) return { noop: true };
+	return {
+		...labelsChanged ? { labels: nextLabels } : {},
+		...archivedChanged ? { archived: wantArchived } : {},
 		noop: false
 	};
 }
@@ -136,7 +335,6 @@ function planMove(args) {
 * Where the drag insertion line goes inside a column's rendered cards: the
 * index of the card the line is drawn *before*, or `keys.length` to append at
 * the tail. `null` when the column is not the drop target.
-*
 * `dropIndex` counts the cards WITHOUT the dragged one (that is what
 * `resolveDropTarget` measures), while the line is rendered into the list that
 * still contains the dragged card — hence the skip.
@@ -169,11 +367,6 @@ function itemKeyOf(project, number) {
 function slugifyProjectId(value) {
 	const slug = value.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "");
 	return slug.length > 0 ? slug : "project";
-}
-/** The columns a project's board resolves to (falls back to the five defaults). */
-function projectColumns(project) {
-	const columns = project?.columns ?? [];
-	return columns.length > 0 ? columns : [...DEFAULT_COLUMNS];
 }
 const PROJECTS_TEXT_HINT = "one per line";
 const PROJECTS_COLUMNS_HINT = "id | Name | canonical | done — one column per line";
@@ -415,6 +608,16 @@ const CANONICAL_TONE = {
 	done: "accent",
 	blocked: "red"
 };
+/** The four built-in state labels keep the board's state colours (`state::idea` is
+* the old planning/idea slot, so it reads purple like the planning column did). */
+const STATE_TONE = {
+	todo: "blue",
+	doing: "amber",
+	planning: "purple",
+	idea: "purple",
+	done: "accent",
+	blocked: "red"
+};
 /** FNV-1a 32-bit: stable across runs/platforms (no locale, no `Math.random`). */
 function hash32(value) {
 	let hash = 0x811c9dc5;
@@ -435,11 +638,30 @@ function columnTone(column) {
 	if (byCanonical !== void 0) return byCanonical;
 	return COLUMN_TONES[hash32(column.id) % COLUMN_TONES.length];
 }
-/** The dot tone of a label chip; the string is trimmed and lowercased first. */
+/** The dot tone of a label chip; the string is trimmed and lowercased first. A
+* `state::*` label takes its state colour (so a state chip matches its list dot). */
 function labelTone(label) {
 	const key = label.trim().toLowerCase();
 	if (key.length === 0) return "dim";
+	if (isStateLabel(key)) {
+		const tone = STATE_TONE[labelName(key)];
+		if (tone !== void 0) return tone;
+	}
 	return LABEL_TONES[hash32(key) % LABEL_TONES.length];
+}
+/**
+* The dot tone of a board list: Open is blue, Closed is dim, a `state::*` list
+* takes its state colour and any other label list hashes like a label. Also
+* accepts a legacy `{id, canonical}` column shape.
+*/
+function listTone(list) {
+	if (list.kind === "open") return "blue";
+	if (list.kind === "closed") return "dim";
+	if (list.kind === "label") return labelTone(list.label ?? "");
+	return columnTone({
+		id: list.id ?? "",
+		...list.canonical === void 0 ? {} : { canonical: list.canonical }
+	});
 }
 /** Viewport breakpoints of the board media queries (px). */
 const BOARD_BREAKPOINTS = {
@@ -484,13 +706,19 @@ function activeFilterCount(filters) {
 function hasActiveFilters(filters) {
 	return activeFilterCount(filters) > 0;
 }
-/** Items rendered on a board view (the toolbar result count). */
+/**
+* Items rendered on a board view (the toolbar item count). A board renders
+* lists, and an item sits in the Open list AND in its `state::*` list at the
+* same time (GitLab behaviour), so the cards are de-duplicated by `project#number`.
+*/
 function boardItemCount(board) {
-	return board.columns.reduce((total, column) => total + column.items.length, 0);
+	const seen = /* @__PURE__ */ new Set();
+	for (const column of board.columns) for (const item of column.items) seen.add(typeof item.project === "string" && typeof item.number === "number" ? itemKeyOf(item.project, item.number) : item.id);
+	return seen.size;
 }
 /**
 * Items hidden because they are closed (archived), counted across the columns
-* the payload carries. The project view keeps every declared column, so this
+* the payload carries. The project view keeps every declared list, so this
 * is the real number there; the global overview drops empty columns, so a
 * board whose items are *all* closed reports 0 here.
 */
@@ -511,7 +739,7 @@ function closedCountOf(board) {
 * `all-closed` comes before "no items yet": when every item that would show is
 * just closed, "No items yet" would be a lie — the payload counts them
 * (`columns[].closed`, computed among the items matching the other filters), so
-* the board can say so and offer to show them.
+* the board can say so and offer to show the Closed list.
 */
 function emptyStateOf(payload, filters = EMPTY_FILTERS) {
 	const columns = payload.board.columns;
@@ -533,11 +761,28 @@ function avatarInitial(idOrName) {
 	const first = [...shortActor(idOrName)][0];
 	return first === void 0 ? "?" : first.toUpperCase();
 }
-function childProgress(childItems, columns) {
-	const done = new Set(columns.filter((column) => column.done).map((column) => column.id));
-	const closedCanonical = new Set(columns.filter((column) => column.done).map((column) => column.canonical));
+/**
+* How many child items are finished. `status` is the child's derived state
+* (`state::*` label first, legacy `status` as fallback); the state `done` counts
+* as finished on its own, so a legacy custom board with a renamed done column
+* (`shipped` / canonical `done`) keeps working too.
+*/
+function childProgress(childItems, columns = DEFAULT_COLUMNS) {
+	const done = /* @__PURE__ */ new Set([
+		"done",
+		"state::done",
+		"state-done"
+	]);
+	for (const column of columns) {
+		if (column.done !== true) continue;
+		done.add(column.id);
+		if (column.canonical !== void 0) done.add(column.canonical);
+	}
 	let finished = 0;
-	for (const child of childItems) if (done.has(child.status) || closedCanonical.has(child.status)) finished += 1;
+	for (const child of childItems) {
+		const state = normalizeStateName(child.status) ?? child.status;
+		if (done.has(child.status) || done.has(state)) finished += 1;
+	}
 	return {
 		done: finished,
 		total: childItems.length
@@ -579,9 +824,31 @@ function dueLabel(dueDate, now = Date.now()) {
 	if (state === "overdue") return `${Math.max(1, -days)}d overdue`;
 	return `in ${Math.max(1, days)}d`;
 }
-/** Toggle one value in a multi-select (the assignee / label popovers). */
+/** Toggle one value in a multi-select (the assignee popover, plain labels). */
 function toggleValue(list, value) {
 	return list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value];
+}
+/**
+* Toggle one value in a LABEL multi-select: a scoped label (`state::doing`,
+* `priority::high`) is mutually exclusive with the other labels of its scope, so
+* picking `state::doing` drops `state::todo` (and picking it again removes it).
+* Scope comparison and `state::*` canonicalisation are `withScopedLabel`'s
+* (`state::Doing` and `state::doing` are the same label). An unscoped label
+* needs no group toggling — same as `toggleValue`.
+*/
+function toggleScopedValue(list, value) {
+	const raw = value.trim();
+	const scope = labelScope(raw)?.toLowerCase();
+	if (scope === void 0) return toggleValue(list, value);
+	const canonical = scope === "state" ? stateLabel(raw) : raw;
+	const same = (a, b) => {
+		const left = labelScope(a)?.toLowerCase();
+		const right = labelScope(b)?.toLowerCase();
+		if (left !== void 0 && right !== void 0) return left === right && labelName(a).toLowerCase() === labelName(b).toLowerCase();
+		return a === b;
+	};
+	if (list.some((entry) => same(entry, canonical))) return list.filter((entry) => !same(entry, canonical));
+	return withScopedLabel(list, canonical);
 }
 /** Lines past this are dropped: a description is never a novel. */
 const MD_MAX_LINES = 2e3;
@@ -939,25 +1206,40 @@ function columnPositionLabel(index, columnCount, name) {
 	return `${trimmed.length > 0 ? `${trimmed} — ` : ""}column ${position} of ${count}`;
 }
 /**
-* The columns the move sheet lists: board column order, the `unknown` bucket
-* skipped, each resolved to the status the `move` RPC expects (the project view
-* addresses a column by its id, the global view by its canonical group — the
-* same resolution `columnDropStatus` does for a drag).
+* The lists the move sheet offers: the same order the board renders
+* (`[Open] + label lists + [Closed]`). Open and Closed are always offered, even
+* while the board does not show them as a column (that is the point of a move
+* sheet: close a card from a board whose Closed list is hidden).
 */
 function moveTargets(args) {
-	const targets = [];
-	for (const column of args.columns) {
-		if (column.id === "unknown") continue;
-		const status = columnDropStatus(args.projectColumns, column.id);
-		targets.push({
-			id: column.id,
-			name: column.name,
-			done: column.done,
-			current: status !== null && status === args.itemStatus,
-			status
-		});
+	const out = [];
+	const counts = /* @__PURE__ */ new Map();
+	for (const column of args.board?.columns ?? []) counts.set(column.id, column.items.length);
+	const lists = [
+		{ ...OPEN_LIST },
+		...(args.lists ?? []).filter((list) => list.kind === "label").map((list) => ({
+			...list,
+			name: list.name ?? listName(list)
+		})),
+		{ ...CLOSED_LIST }
+	];
+	for (const list of lists) {
+		const archived = args.item.archived === true;
+		const current = itemInList(args.item, list) && !(archived && list.kind !== "closed");
+		const empty = list.kind === "label" && (list.label ?? "").trim().length === 0;
+		const count = counts.get(list.id);
+		const target = {
+			id: list.id,
+			name: list.name,
+			kind: list.kind,
+			current,
+			disabled: current || empty
+		};
+		if (list.label !== void 0) target.label = list.label;
+		if (count !== void 0) target.count = count;
+		out.push(target);
 	}
-	return targets;
+	return out;
 }
 // pi-web/kanban/web.tsx
 /**
@@ -1020,10 +1302,66 @@ function errorText(error) {
 		return "unknown error";
 	}
 }
-function defaultStatusFor(columns) {
-	const todo = columns.find((column) => column.id === "todo");
-	if (todo) return todo.id;
-	return columns.find((column) => !column.done)?.id ?? columns[0]?.id ?? "todo";
+/** `doing` → `Doing` (the label a state chip / a select option reads). */
+function stateTitle(name) {
+	const trimmed = name.trim();
+	return trimmed.length === 0 ? "" : trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+/** Comma / newline separated labels from a text field (trimmed, de-duplicated). */
+function labelsFromText(text) {
+	const out = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const raw of text.split(/[,\n]/)) {
+		const label = raw.trim();
+		if (label.length === 0 || seen.has(label)) continue;
+		seen.add(label);
+		out.push(label);
+	}
+	return out;
+}
+/**
+* The body of one label chip. A SCOPED label (`state::doing`, `priority::high`)
+* reads GitLab style: a dim scope segment, the `::` separator and the name in
+* the label's tone; a plain label keeps its dot + text.
+*/
+function LabelChipBody({ label }) {
+	if (!isScopedLabel(label)) return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("i", {
+		className: "dot",
+		"aria-hidden": "true"
+	}), label] });
+	return /* @__PURE__ */ jsxs(Fragment, { children: [
+		/* @__PURE__ */ jsx("span", {
+			className: "pi-kanban-scoped-scope",
+			children: labelScope(label)
+		}),
+		/* @__PURE__ */ jsx("span", {
+			className: "pi-kanban-scoped-sep",
+			"aria-hidden": "true",
+			children: "::"
+		}),
+		/* @__PURE__ */ jsx("span", {
+			className: "pi-kanban-scoped-name",
+			children: labelName(label)
+		})
+	] });
+}
+/** The chip class of a label: scoped labels get the dual-segment layout. */
+function labelChipClass(base, label) {
+	return `${base}${isScopedLabel(label) ? " pi-kanban-scoped" : ""}`;
+}
+/** Label popover / filter order: state labels first (board order), then the rest. */
+function sortLabels(labels) {
+	const stateOrder = DEFAULT_STATE_LABELS.map((label) => label.toLowerCase());
+	const rank = (label) => {
+		if (!isStateLabel(label)) return 2;
+		return stateOrder.indexOf(label.toLowerCase()) < 0 ? 1 : 0;
+	};
+	return [...labels].sort((a, b) => {
+		const byRank = rank(a) - rank(b);
+		if (byRank !== 0) return byRank;
+		if (rank(a) === 0) return stateOrder.indexOf(a.toLowerCase()) - stateOrder.indexOf(b.toLowerCase());
+		return a.localeCompare(b);
+	});
 }
 function Glyph({ children, size = 11 }) {
 	return /* @__PURE__ */ jsx("svg", {
@@ -1124,6 +1462,30 @@ function MoreIcon({ size = 15 }) {
 				cx: "12",
 				cy: "18.5",
 				r: "1.2"
+			})
+		]
+	});
+}
+/** The List Options launcher: three sliders (GitLab's board config wrench). */
+function OptionsIcon({ size = 13 }) {
+	return /* @__PURE__ */ jsxs(Glyph, {
+		size,
+		children: [
+			/* @__PURE__ */ jsx("path", { d: "M4 7h10M18 7h2M4 12h4M12 12h8M4 17h8M16 17h4" }),
+			/* @__PURE__ */ jsx("circle", {
+				cx: "16",
+				cy: "7",
+				r: "1.7"
+			}),
+			/* @__PURE__ */ jsx("circle", {
+				cx: "10",
+				cy: "12",
+				r: "1.7"
+			}),
+			/* @__PURE__ */ jsx("circle", {
+				cx: "14",
+				cy: "17",
+				r: "1.7"
 			})
 		]
 	});
@@ -1314,18 +1676,78 @@ const CSS = `
 .pi-kanban-filter-chip:hover { border-color: var(--accent); }
 .pi-kanban-filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pi-kanban-filter-chip .x { color: var(--text-dim); font-size: 10px; }
-/* the Show closed toggle: a toolbar button whose pressed state is the accent
-   pill the filter chips use (host tokens only, so it follows the theme) */
-.pi-kanban-toggle[aria-pressed="true"] {
-  color: var(--accent);
+/* the List Options menu (GitLab's board config): an options button + a role="menu"
+   panel of menuitemcheckbox rows (Show Open list / Show Closed list) */
+.pi-kanban-listmenu { position: relative; display: inline-flex; }
+.pi-kanban-listmenu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-listmenu-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text); }
+.pi-kanban-listmenu-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pi-kanban-listmenu-btn[aria-expanded="true"] {
   border-color: var(--accent-border);
   background: var(--accent-soft);
-}
-.pi-kanban-toggle[aria-pressed="true"]:hover:not(:disabled) {
   color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-soft);
 }
+.pi-kanban-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 36;
+  min-width: 196px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-popover);
+  box-shadow: var(--shadow-pop);
+}
+.pi-kanban-menu-title {
+  padding: 4px 8px 2px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+.pi-kanban-menuitem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-menuitem:hover:not([aria-disabled="true"]) { background: var(--bg-hover); color: var(--text); }
+.pi-kanban-menuitem:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.pi-kanban-menuitem[aria-checked="true"] { color: var(--text); }
+.pi-kanban-menuitem[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+.pi-kanban-menu-check { flex: 0 0 auto; width: 12px; color: var(--accent); font-size: 10px; }
+.pi-kanban-menu-hint { padding: 2px 8px 4px; font-size: 10.5px; line-height: 1.5; color: var(--text-faint); }
 .pi-kanban-resultcount {
   font-size: 11px;
   color: var(--text-faint);
@@ -1520,7 +1942,8 @@ const CSS = `
 }
 .pi-kanban-col-btn:hover { background: var(--bg-hover); color: var(--text); }
 .pi-kanban-col-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* the +N closed chip: the closed items this column hides while Show closed is off */
+/* the +N closed chip: the closed items this label list hides while the Closed
+   list is off; clicking it opens the Closed list */
 .pi-kanban-closed-chip {
   flex: 0 0 auto;
   display: inline-flex;
@@ -1875,6 +2298,62 @@ button.pi-kanban-label:hover { color: var(--text); }
 .pi-kanban-chip-btn .x { color: var(--text-faint); font-size: 10px; }
 .pi-kanban-chip-btn:hover .x { color: var(--red-text); }
 .pi-kanban-chip-btn.mine { background: var(--accent-soft); color: var(--accent); }
+/* scoped label chips, GitLab style: "state::doing" reads as a dim scope segment
+   (state), a separator and the name in the label's tone */
+.pi-kanban-scoped { padding: 0; gap: 0; overflow: hidden; }
+.pi-kanban-label.pi-kanban-scoped,
+.pi-kanban-chip-btn.pi-kanban-scoped { padding: 0; }
+.pi-kanban-scoped > .pi-kanban-scoped-scope {
+  flex: 0 0 auto;
+  padding: 0 4px 0 7px;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+.pi-kanban-scoped > .pi-kanban-scoped-sep { flex: 0 0 auto; color: var(--text-faint); }
+.pi-kanban-scoped > .pi-kanban-scoped-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 7px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.pi-kanban-scoped[data-tone="accent"] > .pi-kanban-scoped-name { color: var(--accent); }
+.pi-kanban-scoped[data-tone="amber"] > .pi-kanban-scoped-name { color: var(--amber); }
+.pi-kanban-scoped[data-tone="blue"] > .pi-kanban-scoped-name { color: var(--blue); }
+.pi-kanban-scoped[data-tone="purple"] > .pi-kanban-scoped-name { color: var(--purple); }
+.pi-kanban-scoped[data-tone="red"] > .pi-kanban-scoped-name { color: var(--red); }
+.pi-kanban-scoped[data-tone="dim"] > .pi-kanban-scoped-name { color: var(--text-dim); }
+/* the State chips (the drawer's state picker): 4 built-in state labels, one of
+   them pressed, each with the dot of its board list */
+.pi-kanban-state-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.pi-kanban-state-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.pi-kanban-state-chip:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
+.pi-kanban-state-chip[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.pi-kanban-state-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pi-kanban-state-chip:disabled { opacity: 0.6; cursor: default; }
 .pi-kanban-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .pi-kanban-list-row {
   display: flex;
@@ -2009,21 +2488,6 @@ button.pi-kanban-label:hover { color: var(--text); }
 .pi-kanban-title-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
 .pi-kanban-title-input::placeholder { color: var(--text-faint); }
 .pi-kanban-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: -8px; }
-.pi-kanban-detail-meta .pi-kanban-status-select {
-  appearance: none;
-  height: 26px;
-  padding: 0 22px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg-elev-2);
-  color: var(--text-dim);
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-  outline: none;
-  transition: border-color 0.12s ease, color 0.12s ease;
-}
-.pi-kanban-detail-meta .pi-kanban-status-select:hover { border-color: var(--border-strong); color: var(--text); }
 .pi-kanban-btn.ghost { height: 26px; padding: 0 8px; border-color: transparent; background: transparent; }
 .pi-kanban-btn.ghost:hover:not(:disabled) {
   background: var(--bg-hover);
@@ -2650,7 +3114,6 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-desc-textarea,
   .pi-kanban-pop-filter,
   .pi-kanban-inline-input { font-size: 16px; }
-  .pi-kanban-detail-meta .pi-kanban-status-select,
   .pi-kanban-pop-filter,
   .pi-kanban-inline-input { height: 40px; }
   .pi-kanban-title-input { height: 40px; }
@@ -2727,8 +3190,7 @@ button.pi-kanban-label:hover { color: var(--text); }
     padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px));
     background: var(--bg-elev);
   }
-  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-grow,
-  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-toggle { display: none; }
+  .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-grow { display: none; }
   /* inside the sheet the toolbar's own controls keep their real size instead of
      stretching across the column */
   .pi-kanban[data-kanban-filters="open"] .pi-kanban-filters > .pi-kanban-filter-chip,
@@ -2837,8 +3299,7 @@ button.pi-kanban-label:hover { color: var(--text); }
     background: var(--bg-elev-2);
   }
   .pi-kanban-detail-meta .pi-kanban-btn.ghost.danger { border-color: var(--red-border); background: transparent; }
-  .pi-kanban-detail-meta .pi-kanban-status-select { height: 44px; padding: 0 30px 0 26px; font-size: 13.5px; flex: 1 1 auto; min-width: 0; }
-  .pi-kanban-detail-meta .pi-kanban-status { flex: 1 1 auto; min-width: 0; }
+  .pi-kanban-state-chip { height: 44px; padding: 0 12px; font-size: 13px; }
   .pi-kanban-detail-meta > .pi-kanban-grow { display: none; }
 
   /* 6. reading comfort */
@@ -2903,7 +3364,10 @@ button.pi-kanban-label:hover { color: var(--text); }
   .pi-kanban-desc-actions,
   .pi-kanban-rail-edit,
   .pi-kanban-editable,
-  .pi-kanban-editable-hint { transition: none; }
+  .pi-kanban-editable-hint,
+  .pi-kanban-listmenu-btn,
+  .pi-kanban-menuitem,
+  .pi-kanban-state-chip { transition: none; }
   .pi-kanban-sheet { animation: none; }
   .pi-kanban-cols-tab,
   .pi-kanban-sheet-row,
@@ -2966,11 +3430,11 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 			showChipRow && /* @__PURE__ */ jsxs("div", {
 				className: "pi-kanban-chiprow",
 				children: [
-					labels.map((label) => /* @__PURE__ */ jsxs("span", {
-						className: "pi-kanban-label",
+					labels.map((label) => /* @__PURE__ */ jsx("span", {
+						className: labelChipClass("pi-kanban-label", label),
 						"data-tone": labelTone(label),
 						title: label,
-						children: [/* @__PURE__ */ jsx("i", { className: "dot" }), label]
+						children: /* @__PURE__ */ jsx(LabelChipBody, { label })
 					}, label)),
 					extraLabels > 0 && /* @__PURE__ */ jsxs("span", {
 						className: "pi-kanban-label plain",
@@ -3045,23 +3509,25 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 		]
 	});
 }
-function NewItemForm({ payload, busy, defaultProject, defaultStatus, onCreate, onCancel, onDirtyChange }) {
+/** The states the new-item form offers: the four built-in state labels. */
+const BUILT_IN_STATES = DEFAULT_STATE_LABELS.map((label) => labelName(label));
+function NewItemForm({ payload, busy, defaultProject, defaultState, defaultLabels, onCreate, onCancel, onDirtyChange }) {
 	const initialProject = defaultProject.length > 0 && payload.projects.some((project) => project.id === defaultProject) ? defaultProject : payload.project ?? payload.projects[0]?.id ?? "";
 	const [projectId, setProjectId] = useState(initialProject);
 	const [status, setStatus] = useState(() => {
-		const initial = projectColumns(payload.projects.find((project) => project.id === initialProject));
-		return defaultStatus !== void 0 && initial.some((column) => column.id === defaultStatus) ? defaultStatus : defaultStatusFor(initial);
+		const wanted = defaultState === void 0 ? void 0 : normalizeStateName(defaultState);
+		return wanted !== void 0 && BUILT_IN_STATES.includes(wanted) ? wanted : DEFAULT_STATE;
 	});
+	const [labelsText, setLabelsText] = useState(() => (defaultLabels ?? []).join(", "));
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
-	const columns = projectColumns(payload.projects.find((project) => project.id === projectId));
-	const statusColumn = columns.find((column) => column.id === status);
 	const [error, setError] = useState(null);
 	useEffect(() => {
-		onDirtyChange?.(title.trim().length > 0 || description.trim().length > 0);
+		onDirtyChange?.(title.trim().length > 0 || description.trim().length > 0 || labelsText.trim().length > 0);
 	}, [
 		title,
 		description,
+		labelsText,
 		onDirtyChange
 	]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -3075,11 +3541,15 @@ function NewItemForm({ payload, busy, defaultProject, defaultStatus, onCreate, o
 			return;
 		}
 		setError(null);
+		const parsed = labelsFromText(labelsText);
+		const stateLabels = parsed.filter((label) => isStateLabel(label));
+		const chosenState = stateLabels.length > 0 ? labelName(stateLabels[stateLabels.length - 1]) : status;
 		onCreate({
 			project: projectId,
 			title: title.trim(),
 			description,
-			status
+			status: chosenState,
+			labels: parsed.filter((label) => !isStateLabel(label))
 		});
 	};
 	return /* @__PURE__ */ jsxs("div", {
@@ -3113,10 +3583,7 @@ function NewItemForm({ payload, busy, defaultProject, defaultStatus, onCreate, o
 						className: "pi-kanban-select",
 						value: projectId,
 						onChange: (event) => {
-							const next = event.target.value;
-							setProjectId(next);
-							const nextColumns = projectColumns(payload.projects.find((project) => project.id === next));
-							setStatus(defaultStatusFor(nextColumns));
+							setProjectId(event.target.value);
 						},
 						children: payload.projects.map((project) => /* @__PURE__ */ jsx("option", {
 							value: project.id,
@@ -3126,20 +3593,22 @@ function NewItemForm({ payload, busy, defaultProject, defaultStatus, onCreate, o
 				}),
 				/* @__PURE__ */ jsxs("label", {
 					className: "pi-kanban-field",
-					children: [/* @__PURE__ */ jsx("span", { children: "Column" }), /* @__PURE__ */ jsxs("span", {
+					children: [/* @__PURE__ */ jsx("span", { children: "State" }), /* @__PURE__ */ jsxs("span", {
 						className: "pi-kanban-status pi-kanban-grow",
 						children: [/* @__PURE__ */ jsx("i", {
 							className: "pi-kanban-col-dot",
-							"data-tone": statusColumn === void 0 ? "dim" : columnTone(statusColumn),
+							"data-tone": labelTone(stateLabel(status)),
 							"aria-hidden": "true"
 						}), /* @__PURE__ */ jsx("select", {
 							className: "pi-kanban-select pi-kanban-status-select",
 							value: status,
+							title: "State (state::* label)",
+							"aria-label": "State",
 							onChange: (event) => setStatus(event.target.value),
-							children: columns.map((column) => /* @__PURE__ */ jsx("option", {
-								value: column.id,
-								children: column.name
-							}, column.id))
+							children: BUILT_IN_STATES.map((name) => /* @__PURE__ */ jsx("option", {
+								value: name,
+								children: stateTitle(name)
+							}, name))
 						})]
 					})]
 				}),
@@ -3160,6 +3629,19 @@ function NewItemForm({ payload, busy, defaultProject, defaultStatus, onCreate, o
 								submit();
 							}
 						}
+					})]
+				}),
+				/* @__PURE__ */ jsxs("label", {
+					className: "pi-kanban-section",
+					children: [/* @__PURE__ */ jsx("span", {
+						className: "pi-kanban-section-title",
+						children: "Labels"
+					}), /* @__PURE__ */ jsx("input", {
+						className: "pi-kanban-input",
+						value: labelsText,
+						placeholder: "bug, web (comma separated)",
+						"aria-label": "Labels",
+						onChange: (event) => setLabelsText(event.target.value)
 					})]
 				}),
 				/* @__PURE__ */ jsxs("label", {
@@ -3693,17 +4175,27 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 		returnFocusRef.current = null;
 		rootRef.current?.querySelector(`[data-kb-field="${field}"]`)?.focus();
 	}, [edit, pop]);
-	const columns = data.columns.length > 0 ? data.columns : projectColumns(void 0);
-	const statusColumn = columns.find((column) => column.id === item.status);
+	const state = statusOfItem(item);
+	const stateChips = useMemo(() => {
+		const boardNames = data.lists.filter((list) => list.kind === "label" && isStateLabel(list.label ?? "")).map((list) => labelName(list.label));
+		return [.../* @__PURE__ */ new Set([...boardNames, ...DEFAULT_STATE_LABELS.map((label) => labelName(label))])].map((name) => {
+			const list = data.lists.find((entry) => entry.kind === "label" && entry.label === stateLabel(name));
+			return {
+				name,
+				label: stateLabel(name),
+				listId: list?.id ?? `state-${name}`
+			};
+		});
+	}, [data.lists]);
 	const mine = item.assignees.includes(meId);
 	const events = useMemo(() => [...data.view.events].reverse(), [data.view.events]);
-	const progress = useMemo(() => childProgress(data.childItems, columns), [data.childItems, columns]);
+	const progress = useMemo(() => childProgress(data.childItems, data.boardColumns), [data.childItems, data.boardColumns]);
 	const progressPct = progress.total === 0 ? 0 : Math.round(progress.done / progress.total * 100);
 	const showRailBody = wide || railOpen;
 	const dueKind = dueState(item.dueDate, now);
 	const dueClass = dueKind === "overdue" ? " due-overdue" : dueKind === "today" ? " due-today" : dueKind === "soon" ? " due-soon" : "";
 	const railSummary = [
-		statusColumn?.name ?? item.status,
+		state.length > 0 ? stateTitle(state) : "",
 		item.assignees.length > 0 ? shortActor(item.assignees[0]) : "",
 		item.labels.length > 0 ? `${item.labels.length} label${item.labels.length === 1 ? "" : "s"}` : ""
 	].filter((part) => part.length > 0).join(" · ");
@@ -3837,7 +4329,8 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 		const pool = field === "assignees" ? assigneePool : labelPool;
 		const current = field === "assignees" ? item.assignees : item.labels;
 		const query = popQuery.trim();
-		const all = [.../* @__PURE__ */ new Set([...pool, ...current])];
+		const all = field === "labels" ? sortLabels([.../* @__PURE__ */ new Set([...pool, ...current])]) : [.../* @__PURE__ */ new Set([...pool, ...current])];
+		const toggle = (list, value) => field === "labels" ? toggleScopedValue(list, value) : toggleValue(list, value);
 		const options = all.filter((option) => query.length === 0 ? true : option.toLowerCase().includes(query.toLowerCase()));
 		const canAdd = query.length > 0 && !all.includes(query);
 		const popDirty = !sameMembers(popSel, current);
@@ -3865,7 +4358,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					onKeyDown: (event) => {
 						if (event.key === "Enter" && query.length > 0) {
 							event.preventDefault();
-							setPopSel(toggleValue(popSel, query));
+							setPopSel(toggle(popSel, query));
 						}
 					}
 				}),
@@ -3874,7 +4367,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					className: "pi-kanban-pop-opt",
 					"data-tone": field === "labels" ? labelTone(option) : void 0,
 					"aria-pressed": popSel.includes(option),
-					onClick: () => setPopSel(toggleValue(popSel, option)),
+					onClick: () => setPopSel(toggle(popSel, option)),
 					children: [
 						/* @__PURE__ */ jsx("span", {
 							className: "pi-kanban-pop-check",
@@ -3897,7 +4390,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					type: "button",
 					className: "pi-kanban-pop-opt",
 					"aria-pressed": popSel.includes(query),
-					onClick: () => setPopSel(toggleValue(popSel, query)),
+					onClick: () => setPopSel(toggle(popSel, query)),
 					children: [
 						/* @__PURE__ */ jsx("span", {
 							className: "pi-kanban-pop-check",
@@ -4021,36 +4514,6 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					/* @__PURE__ */ jsxs("div", {
 						className: "pi-kanban-detail-meta",
 						children: [
-							/* @__PURE__ */ jsxs("span", {
-								className: "pi-kanban-status",
-								children: [
-									/* @__PURE__ */ jsx("i", {
-										className: "pi-kanban-col-dot",
-										"data-tone": statusColumn === void 0 ? "red" : columnTone(statusColumn),
-										"aria-hidden": "true"
-									}),
-									/* @__PURE__ */ jsxs("select", {
-										className: "pi-kanban-select pi-kanban-status-select",
-										value: item.status,
-										title: "Move to column",
-										"aria-label": "Move to column",
-										disabled: busy,
-										onChange: (event) => actions.move(event.target.value),
-										children: [columns.every((column) => column.id !== item.status) && /* @__PURE__ */ jsxs("option", {
-											value: item.status,
-											children: [item.status, " (unknown column)"]
-										}), columns.map((column) => /* @__PURE__ */ jsx("option", {
-											value: column.id,
-											children: column.name
-										}, column.id))]
-									}),
-									/* @__PURE__ */ jsx("span", {
-										className: "caret",
-										"aria-hidden": "true",
-										children: "▾"
-									})
-								]
-							}),
 							mine ? /* @__PURE__ */ jsx("button", {
 								type: "button",
 								className: "pi-kanban-btn ghost",
@@ -4530,6 +4993,33 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					children: [
 						/* @__PURE__ */ jsxs("div", {
 							className: "pi-kanban-rail-group",
+							children: [/* @__PURE__ */ jsx("div", {
+								className: "pi-kanban-rail-head",
+								children: /* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-rail-label",
+									children: "State"
+								})
+							}), /* @__PURE__ */ jsx("div", {
+								className: "pi-kanban-state-chips",
+								role: "group",
+								"aria-label": "State",
+								children: stateChips.map((chip) => /* @__PURE__ */ jsxs("button", {
+									type: "button",
+									className: "pi-kanban-state-chip",
+									"aria-pressed": state === chip.name,
+									disabled: busy || state === chip.name,
+									title: state === chip.name ? `${chip.label} — current state` : `Move to ${chip.label}`,
+									onClick: () => actions.moveToList(chip.listId),
+									children: [/* @__PURE__ */ jsx("i", {
+										className: "pi-kanban-col-dot",
+										"data-tone": labelTone(chip.label),
+										"aria-hidden": "true"
+									}), stateTitle(chip.name)]
+								}, chip.name))
+							})]
+						}),
+						/* @__PURE__ */ jsxs("div", {
+							className: "pi-kanban-rail-group",
 							children: [
 								/* @__PURE__ */ jsxs("div", {
 									className: "pi-kanban-rail-head",
@@ -4604,19 +5094,16 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 								}),
 								/* @__PURE__ */ jsxs("div", {
 									className: "pi-kanban-chiplist",
-									children: [item.labels.map((label) => /* @__PURE__ */ jsxs("button", {
+									children: [item.labels.map((label) => /* @__PURE__ */ jsx("button", {
 										type: "button",
-										className: "pi-kanban-chip-btn",
+										className: labelChipClass("pi-kanban-chip-btn", label),
 										"data-tone": labelTone(label),
 										"data-kb-pop-toggle": "labels",
 										title: `${label} — edit labels`,
 										"aria-haspopup": "dialog",
 										"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
 										onClick: () => openPop("labels"),
-										children: [/* @__PURE__ */ jsx("i", {
-											className: "dot",
-											"aria-hidden": "true"
-										}), label]
+										children: /* @__PURE__ */ jsx(LabelChipBody, { label })
 									}, label)), item.labels.length === 0 && /* @__PURE__ */ jsx("button", {
 										type: "button",
 										className: "pi-kanban-editable empty",
@@ -4974,7 +5461,8 @@ function KanbanPanel({ plugin, host }) {
 	const [q, setQ] = useState("");
 	const [assigneeFilter, setAssigneeFilter] = useState("");
 	const [labelFilter, setLabelFilter] = useState("");
-	const [showClosed, setShowClosed] = useState(false);
+	const [showClosedLocal, setShowClosedLocal] = useState(false);
+	const [listMenuOpen, setListMenuOpen] = useState(false);
 	const [payload, setPayload] = useState(null);
 	const [error, setError] = useState(null);
 	const [notice, setNotice] = useState(null);
@@ -4984,8 +5472,11 @@ function KanbanPanel({ plugin, host }) {
 	const [cardDeleteError, setCardDeleteError] = useState(null);
 	const [confirmInDrawer, setConfirmInDrawer] = useState(false);
 	const [draftDirty, setDraftDirty] = useState(false);
-	/** column preselected by a column header `+` (empty = `defaultStatusFor`) */
-	const [newItemColumn, setNewItemColumn] = useState("");
+	/** state + labels preselected by a list header `+` (a state/label list) */
+	const [newItemPreset, setNewItemPreset] = useState({
+		state: DEFAULT_STATE,
+		labels: []
+	});
 	const [itemData, setItemData] = useState(null);
 	const [itemError, setItemError] = useState(null);
 	const [form, setForm] = useState(null);
@@ -5000,6 +5491,8 @@ function KanbanPanel({ plugin, host }) {
 	/** the filters sheet (the toolbar's row 2 shown as a bottom sheet) */
 	const [filtersOpen, setFiltersOpen] = useState(false);
 	const boardRef = useRef(null);
+	const listMenuRef = useRef(null);
+	const listMenuBtnRef = useRef(null);
 	const sheetRef = useRef(null);
 	const navRef = useRef(null);
 	const filtersRef = useRef(null);
@@ -5067,7 +5560,7 @@ function KanbanPanel({ plugin, host }) {
 		if (q.length > 0) filter.q = q;
 		if (assigneeFilter.length > 0) filter.assignee = assigneeFilter;
 		if (labelFilter.length > 0) filter.label = labelFilter;
-		if (showClosed) filter.includeArchived = true;
+		if (showClosedLocal && selected.length === 0) filter.includeArchived = true;
 		if (Object.keys(filter).length > 0) params.filter = filter;
 		return params;
 	}, [
@@ -5075,7 +5568,7 @@ function KanbanPanel({ plugin, host }) {
 		q,
 		assigneeFilter,
 		labelFilter,
-		showClosed
+		showClosedLocal
 	]);
 	const fetchBoard = useCallback(async (generation) => {
 		const reply = await call("board", boardParams);
@@ -5100,7 +5593,7 @@ function KanbanPanel({ plugin, host }) {
 		if (q.length > 0) query.q = q;
 		if (assigneeFilter.length > 0) query.assignee = assigneeFilter;
 		if (labelFilter.length > 0) query.label = labelFilter;
-		if (showClosed) query.includeArchived = "1";
+		if (showClosedLocal && selected.length === 0) query.includeArchived = "1";
 		const connection = plugin.events.open("board", query);
 		const off = connection.on("board", (data) => {
 			if (generation !== genRef.current) return;
@@ -5120,7 +5613,7 @@ function KanbanPanel({ plugin, host }) {
 		q,
 		assigneeFilter,
 		labelFilter,
-		showClosed,
+		showClosedLocal,
 		plugin,
 		fetchBoard
 	]);
@@ -5231,12 +5724,37 @@ function KanbanPanel({ plugin, host }) {
 		const params = {
 			project: item.project,
 			number: item.number,
-			status: plan.status,
 			expectedRev: item.rev
 		};
+		if (plan.list !== void 0) params.list = plan.list;
+		else if (plan.status !== void 0) params.status = plan.status;
+		else return false;
 		if (plan.order !== void 0) params.order = plan.order;
 		return await run("move", params, { conflictReload: true }) !== null;
 	}, [run]);
+	/**
+	* The List Options write: a project view persists the board config (so the
+	* next load, another browser and the CLI agree — `projects.json` is watched,
+	* so the SSE stream pushes the new frame by itself), the global overview has
+	* no board to write and toggles its local closed fallback.
+	*/
+	const setClosedList = useCallback((next) => {
+		if (selected.length > 0) {
+			run("project_update", {
+				project: selected,
+				patch: { board: { showClosedList: next } }
+			});
+			return;
+		}
+		setShowClosedLocal(next);
+	}, [run, selected]);
+	const setOpenList = useCallback((next) => {
+		if (selected.length === 0) return;
+		run("project_update", {
+			project: selected,
+			patch: { board: { showOpenList: next } }
+		});
+	}, [run, selected]);
 	/**
 	* Delete an item for good through the `delete` RPC. A closed item goes as it
 	* is; anything else sends `force: true` (the confirmations say so first).
@@ -5312,25 +5830,32 @@ function KanbanPanel({ plugin, host }) {
 			if (dropTarget === null) return;
 			const item = findItemInBoard(view.board, current.project, current.number);
 			if (item === null) return;
-			const columnItems = (view.board.columns.find((entry) => entry.id === dropTarget.column)?.items ?? []).map((entry) => ({
+			const column = view.board.columns.find((entry) => entry.id === dropTarget.column);
+			if (column === void 0) {
+				const text = `no list "${dropTarget.column}" on this board`;
+				setNotice(text);
+				hostRef.current.toast(text, "error");
+				return;
+			}
+			const columnItems = column.items.map((entry) => ({
 				project: entry.project,
 				number: entry.number,
 				status: entry.status,
 				order: entry.order
 			}));
-			const project = view.projects.find((entry) => entry.id === item.project);
-			const plan = planMove({
+			const plan = planListMove({
 				scope: view.scope,
 				item: {
 					project: item.project,
 					number: item.number,
 					status: item.status,
-					order: item.order
+					order: item.order,
+					labels: item.labels,
+					...item.archived === true ? { archived: true } : {}
 				},
-				targetColumn: dropTarget.column,
+				targetList: column,
 				index: dropTarget.index,
-				columnItems,
-				projectColumns: projectColumns(project)
+				columnItems
 			});
 			if (!plan.ok) {
 				setNotice(plan.error);
@@ -5338,7 +5863,10 @@ function KanbanPanel({ plugin, host }) {
 				return;
 			}
 			if (plan.noop) return;
-			performMove(item, plan);
+			performMove(item, {
+				list: column.id,
+				...plan.order === void 0 ? {} : { order: plan.order }
+			});
 		};
 		const onCancel = () => {
 			const current = dragRef.current;
@@ -5442,23 +5970,22 @@ function KanbanPanel({ plugin, host }) {
 		const view = payloadRef.current;
 		if (view === null) return;
 		const columns = view.board.columns.filter((column) => column.id !== "unknown");
-		const statusColumn = columns.findIndex((column) => column.id === item.status);
-		const currentIndex = statusColumn >= 0 ? statusColumn : columns.findIndex((column) => {
-			return columnDropStatus(projectColumns(view.projects.find((entry) => entry.id === item.project)), column.id) === item.status;
-		});
+		if (columns.length === 0) return;
+		let currentIndex = columns.findIndex((column) => column.kind === "label" && itemInList(item, column));
+		if (currentIndex < 0) currentIndex = columns.findIndex((column) => itemInList(item, column));
 		const nextIndex = Math.max(0, Math.min(columns.length - 1, (currentIndex < 0 ? 0 : currentIndex) + delta));
 		const target = columns[nextIndex];
 		if (target === void 0 || nextIndex === currentIndex) return;
-		const status = columnDropStatus(projectColumns(view.projects.find((entry) => entry.id === item.project)), target.id);
-		if (status === null) {
-			setNotice(`no column "${target.id}" on this board`);
+		const plan = listDropPlan(columns, target.id, item);
+		if (plan === null) {
+			setNotice(`no list "${target.id}" on this board`);
 			return;
 		}
-		if (status === item.status) return;
+		if (plan.noop) return;
 		const key = itemKeyOf(item.project, item.number);
 		const card = boardRef.current?.querySelector(`[data-kanban-card="${key}"]`);
 		const hadFocus = card !== null && card !== void 0 && document.activeElement === card;
-		performMove(item, { status }).then(() => {
+		performMove(item, { list: target.id }).then(() => {
 			if (!hadFocus) return;
 			const refocus = () => {
 				const active = document.activeElement;
@@ -5494,7 +6021,7 @@ function KanbanPanel({ plugin, host }) {
 			openItem,
 			setForm: () => {},
 			save: () => {},
-			move: () => {},
+			moveToList: () => {},
 			setAssignees: () => {},
 			setLabels: () => {},
 			setParent: () => {},
@@ -5533,9 +6060,8 @@ function KanbanPanel({ plugin, host }) {
 					expectedRev: item.rev
 				}, { conflictReload: true });
 			},
-			move: (status) => {
-				if (status === item.status) return;
-				performMove(item, { status });
+			moveToList: (listId) => {
+				performMove(item, { list: listId });
 			},
 			setAssignees: (next) => {
 				run("update", {
@@ -5655,8 +6181,36 @@ function KanbanPanel({ plugin, host }) {
 		cardDelete,
 		confirmInDrawer
 	]);
+	useEffect(() => {
+		if (!listMenuOpen) return;
+		const onDown = (event) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			if (listMenuRef.current !== null && listMenuRef.current.contains(target)) return;
+			setListMenuOpen(false);
+		};
+		const onKeyDown = (event) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopPropagation();
+			setListMenuOpen(false);
+			listMenuBtnRef.current?.focus();
+		};
+		document.addEventListener("pointerdown", onDown, true);
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			document.removeEventListener("pointerdown", onDown, true);
+			window.removeEventListener("keydown", onKeyDown, true);
+		};
+	}, [listMenuOpen]);
 	const meId = payload?.actor.id ?? "";
 	const projects = payload?.projects ?? [];
+	const listOptions = listOptionsOf(payload);
+	const globalView = selected.length === 0;
+	/** the Closed list is showing (or, in the global view, the local fallback is on) */
+	const closedShown = listOptions.showClosedList || globalView && showClosedLocal;
+	const closedActionLabel = globalView ? "Show closed items" : "Show Closed list";
+	const closedActionTitle = globalView ? "Global view: shows closed items in every list — select a project to use its Closed list" : "Show the Closed list";
 	const filters = useMemo(() => ({
 		q,
 		assignee: assigneeFilter,
@@ -5667,6 +6221,9 @@ function KanbanPanel({ plugin, host }) {
 		labelFilter
 	]);
 	const activeFilters = activeFilterCount(filters);
+	const sortedLabelPool = useMemo(() => sortLabels(payload?.labels ?? []), [payload]);
+	const stateLabelOptions = sortedLabelPool.filter((label) => isStateLabel(label));
+	const plainLabelOptions = sortedLabelPool.filter((label) => !isStateLabel(label));
 	const stale = payload !== null && now - lastPushRef.current > STALE_AFTER_MS;
 	const liveState = error !== null ? "err" : stale ? "stale" : "live";
 	const liveLabel = liveState === "err" ? "offline" : liveState === "stale" ? "reconnecting" : "live";
@@ -5715,14 +6272,16 @@ function KanbanPanel({ plugin, host }) {
 		});
 	}, []);
 	/** move an item from the sheet: the same `move` RPC as a drag, then toast + follow */
-	const moveFromSheet = useCallback(async (item, target, targetIndex) => {
-		if (target.status === null || target.current) return;
+	const moveFromSheet = useCallback(async (item, target) => {
+		if (target.disabled || target.current) return;
 		const key = itemKeyOf(item.project, item.number);
-		if (!await performMove(item, { status: target.status })) return;
+		if (!await performMove(item, { list: target.id })) return;
 		sheetTriggerRef.current = null;
 		setSheet(null);
 		hostRef.current.toast(`${key} → ${target.name}`, "success");
-		jumpToColumn(targetIndex);
+		const targetIndex = (payloadRef.current?.board.columns ?? []).findIndex((column) => column.id === target.id);
+		if (targetIndex >= 0) jumpToColumn(targetIndex);
+		if (targetIndex < 0) return;
 		window.requestAnimationFrame(() => {
 			const tabs = navRef.current?.querySelectorAll(".pi-kanban-cols-tab");
 			if (tabs === void 0 || tabs.length === 0) return;
@@ -5784,9 +6343,19 @@ function KanbanPanel({ plugin, host }) {
 		pressCancelRef.current?.();
 		if (scrollFrameRef.current !== 0) window.cancelAnimationFrame(scrollFrameRef.current);
 	}, []);
-	/** open the new-item drawer, optionally with a column preselected (column `+`) */
+	/** open the new-item drawer, optionally preset from a list header `+` */
 	const openNewItem = (column) => {
-		setNewItemColumn(column);
+		let state = DEFAULT_STATE;
+		let labels = [];
+		if (column !== void 0 && column !== null && column.kind === "label") {
+			const label = column.label ?? "";
+			if (isStateLabel(label)) state = labelName(label);
+			else if (label.length > 0) labels = [label];
+		}
+		setNewItemPreset({
+			state,
+			labels
+		});
 		setDetail({ kind: "new" });
 	};
 	const renderEmpty = (view, kind) => {
@@ -5839,15 +6408,16 @@ function KanbanPanel({ plugin, host }) {
 				action: /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("button", {
 					type: "button",
 					className: "pi-kanban-btn primary",
-					onClick: () => setShowClosed(true),
-					children: "Show closed"
+					title: closedActionTitle,
+					onClick: () => setClosedList(true),
+					children: closedActionLabel
 				}), /* @__PURE__ */ jsx("button", {
 					type: "button",
 					className: "pi-kanban-btn",
-					onClick: () => openNewItem(""),
+					onClick: () => openNewItem(null),
 					children: "+ New"
 				})] }),
-				children: /* @__PURE__ */ jsx("p", { children: "Closed items are hidden by default. Show them to reopen one, or keep them as the record of what was done." })
+				children: /* @__PURE__ */ jsx("p", { children: "Closed items live in the Closed list, which the board hides by default. Show it to reopen one, or keep them as the record of what was done." })
 			});
 		}
 		if (kind === "no-matches") {
@@ -5877,13 +6447,14 @@ function KanbanPanel({ plugin, host }) {
 			action: /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("button", {
 				type: "button",
 				className: "pi-kanban-btn primary",
-				onClick: () => openNewItem(""),
+				onClick: () => openNewItem(null),
 				children: "+ New"
-			}), !showClosed && /* @__PURE__ */ jsx("button", {
+			}), !closedShown && /* @__PURE__ */ jsx("button", {
 				type: "button",
 				className: "pi-kanban-btn",
-				onClick: () => setShowClosed(true),
-				children: "Show closed"
+				title: closedActionTitle,
+				onClick: () => setClosedList(true),
+				children: closedActionLabel
 			})] }),
 			children: [/* @__PURE__ */ jsxs("p", { children: [
 				"Press ",
@@ -5925,7 +6496,7 @@ function KanbanPanel({ plugin, host }) {
 					children: [
 						/* @__PURE__ */ jsx("i", {
 							className: "pi-kanban-col-dot",
-							"data-tone": columnTone(column),
+							"data-tone": listTone(column),
 							"aria-hidden": "true"
 						}),
 						column.name,
@@ -6021,21 +6592,26 @@ function KanbanPanel({ plugin, host }) {
 						}, item.id));
 					}
 					if (dropBefore === column.items.length) cardNodes.push(/* @__PURE__ */ jsx("div", { className: "pi-kanban-drop" }, `drop-${column.id}-end`));
+					const closedCount = column.closed ?? 0;
+					const closedItems = `${closedCount} closed item${closedCount === 1 ? "" : "s"}`;
+					const closedChipTitle = globalView ? `${closedItems} in ${column.name} — a global view shows them inline` : `${closedItems} in the Closed list — show it`;
+					const closedChipLabel = globalView ? `Show ${closedItems} of ${column.name} (global view)` : `Show the Closed list (${closedItems} in ${column.name})`;
 					return /* @__PURE__ */ jsxs("div", {
 						className: `pi-kanban-col${isTarget ? " drop" : ""}${column.done ? " done" : ""}`,
 						"data-kanban-column": column.id,
+						"data-kanban-list": column.kind,
 						"data-active": mobile && columnIndex === activeColumn ? "true" : void 0,
 						children: [/* @__PURE__ */ jsxs("div", {
 							className: "pi-kanban-col-head",
 							children: [
 								/* @__PURE__ */ jsx("i", {
 									className: "pi-kanban-col-dot",
-									"data-tone": columnTone(column),
+									"data-tone": listTone(column),
 									"aria-hidden": "true"
 								}),
 								/* @__PURE__ */ jsx("span", {
 									className: "pi-kanban-col-name",
-									title: column.name,
+									title: column.label ?? column.name,
 									children: column.name
 								}),
 								/* @__PURE__ */ jsx("span", {
@@ -6043,12 +6619,12 @@ function KanbanPanel({ plugin, host }) {
 									title: `${column.items.length} item(s)`,
 									children: column.items.length
 								}),
-								column.closed !== void 0 && column.closed > 0 && !showClosed && /* @__PURE__ */ jsxs("button", {
+								column.kind === "label" && column.closed !== void 0 && column.closed > 0 && !closedShown && /* @__PURE__ */ jsxs("button", {
 									type: "button",
 									className: "pi-kanban-closed-chip",
-									title: `${column.closed} closed item${column.closed === 1 ? "" : "s"} hidden — show them`,
-									"aria-label": `Show ${column.closed} closed item${column.closed === 1 ? "" : "s"} in ${column.name}`,
-									onClick: () => setShowClosed(true),
+									title: closedChipTitle,
+									"aria-label": closedChipLabel,
+									onClick: () => setClosedList(true),
 									children: [
 										"+",
 										column.closed,
@@ -6057,12 +6633,12 @@ function KanbanPanel({ plugin, host }) {
 								}),
 								/* @__PURE__ */ jsx("span", {
 									className: "pi-kanban-col-actions",
-									children: /* @__PURE__ */ jsx("button", {
+									children: column.kind !== "closed" && /* @__PURE__ */ jsx("button", {
 										type: "button",
 										className: "pi-kanban-col-btn",
-										title: "Add item to this column",
+										title: "Add item to this list",
 										"aria-label": `Add item to ${column.name}`,
-										onClick: () => openNewItem(column.id),
+										onClick: () => openNewItem(column),
 										children: /* @__PURE__ */ jsx(PlusIcon, {})
 									})
 								})
@@ -6148,8 +6724,76 @@ function KanbanPanel({ plugin, host }) {
 						type: "button",
 						className: "pi-kanban-btn primary",
 						title: "Create a new item",
-						onClick: () => openNewItem(""),
+						onClick: () => openNewItem(null),
 						children: "+ New"
+					}),
+					/* @__PURE__ */ jsxs("span", {
+						className: "pi-kanban-listmenu",
+						ref: listMenuRef,
+						"data-kb-wide-only": true,
+						children: [/* @__PURE__ */ jsx("button", {
+							type: "button",
+							className: "pi-kanban-listmenu-btn",
+							ref: listMenuBtnRef,
+							title: "List options",
+							"aria-label": "List options",
+							"aria-haspopup": "menu",
+							"aria-expanded": listMenuOpen,
+							"aria-controls": listMenuOpen ? "pi-kanban-listmenu" : void 0,
+							onClick: () => setListMenuOpen((open) => !open),
+							children: /* @__PURE__ */ jsx(OptionsIcon, {})
+						}), listMenuOpen && /* @__PURE__ */ jsxs("div", {
+							className: "pi-kanban-menu",
+							id: "pi-kanban-listmenu",
+							role: "menu",
+							"aria-label": "List options",
+							children: [
+								/* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-menu-title",
+									children: "List options"
+								}),
+								/* @__PURE__ */ jsxs("button", {
+									type: "button",
+									className: "pi-kanban-menuitem",
+									role: "menuitemcheckbox",
+									"aria-checked": listOptions.showOpenList,
+									"aria-disabled": globalView ? "true" : void 0,
+									"data-kanban-listoption": "show-open-list",
+									onClick: () => {
+										if (globalView) return;
+										setListMenuOpen(false);
+										setOpenList(!listOptions.showOpenList);
+									},
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "pi-kanban-menu-check",
+										"aria-hidden": "true",
+										children: listOptions.showOpenList ? "✓" : ""
+									}), "Show Open list"]
+								}),
+								/* @__PURE__ */ jsxs("button", {
+									type: "button",
+									className: "pi-kanban-menuitem",
+									role: "menuitemcheckbox",
+									"aria-checked": listOptions.showClosedList,
+									"aria-disabled": globalView ? "true" : void 0,
+									"data-kanban-listoption": "show-closed-list",
+									onClick: () => {
+										if (globalView) return;
+										setListMenuOpen(false);
+										setClosedList(!listOptions.showClosedList);
+									},
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "pi-kanban-menu-check",
+										"aria-hidden": "true",
+										children: listOptions.showClosedList ? "✓" : ""
+									}), "Show Closed list"]
+								}),
+								globalView && /* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-menu-hint",
+									children: "List options belong to a project — select a project to change them."
+								})
+							]
+						})]
 					}),
 					/* @__PURE__ */ jsx("button", {
 						type: "button",
@@ -6250,13 +6894,26 @@ function KanbanPanel({ plugin, host }) {
 								"aria-label": "Filter by label",
 								value: labelFilter,
 								onChange: (event) => setLabelFilter(event.target.value),
-								children: [/* @__PURE__ */ jsx("option", {
-									value: "",
-									children: "Any label"
-								}), (payload?.labels ?? []).map((label) => /* @__PURE__ */ jsx("option", {
-									value: label,
-									children: label
-								}, label))]
+								children: [
+									/* @__PURE__ */ jsx("option", {
+										value: "",
+										children: "Any label"
+									}),
+									stateLabelOptions.length > 0 && /* @__PURE__ */ jsx("optgroup", {
+										label: "State",
+										children: stateLabelOptions.map((label) => /* @__PURE__ */ jsx("option", {
+											value: label,
+											children: label
+										}, label))
+									}),
+									plainLabelOptions.length > 0 && /* @__PURE__ */ jsx("optgroup", {
+										label: "Labels",
+										children: plainLabelOptions.map((label) => /* @__PURE__ */ jsx("option", {
+											value: label,
+											children: label
+										}, label))
+									})
+								]
 							}),
 							assigneeFilter.length > 0 && /* @__PURE__ */ jsxs("button", {
 								type: "button",
@@ -6293,14 +6950,6 @@ function KanbanPanel({ plugin, host }) {
 								onClick: clearFilters,
 								children: "Clear"
 							}),
-							/* @__PURE__ */ jsx("button", {
-								type: "button",
-								className: "pi-kanban-btn pi-kanban-toggle",
-								"aria-pressed": showClosed,
-								title: showClosed ? "Hide closed items" : "Show closed items",
-								onClick: () => setShowClosed((open) => !open),
-								children: "Show closed"
-							}),
 							/* @__PURE__ */ jsx("span", { className: "pi-kanban-grow" }),
 							payload !== null && /* @__PURE__ */ jsxs("span", {
 								className: "pi-kanban-resultcount",
@@ -6312,22 +6961,46 @@ function KanbanPanel({ plugin, host }) {
 									" ·",
 									" ",
 									payload.board.columns.length,
-									" column",
+									" list",
 									payload.board.columns.length === 1 ? "" : "s"
 								]
 							}),
 							filtersOpen && /* @__PURE__ */ jsxs(Fragment, { children: [
 								/* @__PURE__ */ jsx("div", { className: "pi-kanban-sheet-sep" }),
+								/* @__PURE__ */ jsx("span", {
+									className: "pi-kanban-sheet-label",
+									children: "List options"
+								}),
 								/* @__PURE__ */ jsxs("button", {
 									type: "button",
 									className: "pi-kanban-sheet-row",
-									"data-kanban-sheet-row": "show-closed",
-									"aria-pressed": showClosed,
-									onClick: () => setShowClosed((open) => !open),
-									children: [showClosed ? "Hide closed items" : "Show closed items", /* @__PURE__ */ jsx("span", {
+									"data-kanban-sheet-row": "show-open-list",
+									role: "checkbox",
+									"aria-checked": listOptions.showOpenList,
+									"aria-disabled": globalView ? "true" : void 0,
+									disabled: globalView,
+									title: globalView ? "Select a project to change its lists" : "Show the Open list",
+									onClick: () => setOpenList(!listOptions.showOpenList),
+									children: ["Show Open list", /* @__PURE__ */ jsx("span", {
 										className: "check",
 										"aria-hidden": "true",
-										children: showClosed ? "✓" : ""
+										children: listOptions.showOpenList ? "✓" : ""
+									})]
+								}),
+								/* @__PURE__ */ jsxs("button", {
+									type: "button",
+									className: "pi-kanban-sheet-row",
+									"data-kanban-sheet-row": "show-closed-list",
+									role: "checkbox",
+									"aria-checked": closedShown,
+									"aria-disabled": globalView ? "true" : void 0,
+									disabled: globalView,
+									title: globalView ? "Select a project to change its lists" : "Show the Closed list",
+									onClick: () => setClosedList(!listOptions.showClosedList),
+									children: ["Show Closed list", /* @__PURE__ */ jsx("span", {
+										className: "check",
+										"aria-hidden": "true",
+										children: closedShown ? "✓" : ""
 									})]
 								}),
 								/* @__PURE__ */ jsx("button", {
@@ -6454,16 +7127,19 @@ function KanbanPanel({ plugin, host }) {
 				payload,
 				busy,
 				onDirtyChange: setDraftDirty,
-				defaultStatus: newItemColumn,
+				defaultState: newItemPreset.state,
+				defaultLabels: newItemPreset.labels,
 				defaultProject: (payload.project ?? "").length > 0 ? payload.project : payload.projects.length === 1 ? payload.projects[0].id : "",
 				onCancel: () => setDetail(null),
 				onCreate: (input) => {
-					run("create", {
+					const params = {
 						project: input.project,
 						title: input.title,
 						description: input.description,
 						status: input.status
-					}).then((reply) => {
+					};
+					if (input.labels.length > 0) params.labels = input.labels;
+					run("create", params).then((reply) => {
 						if (reply === null) return;
 						const created = reply.item;
 						setDetail(null);
@@ -6659,12 +7335,10 @@ function KanbanPanel({ plugin, host }) {
 				const item = findItemInBoard(payload.board, sheet.project, sheet.number);
 				if (item === null) return null;
 				const key = itemKeyOf(item.project, item.number);
-				const project = payload.projects.find((entry) => entry.id === item.project);
-				const columns = payload.board.columns;
 				const targets = moveTargets({
-					itemStatus: item.status,
-					columns,
-					projectColumns: projectColumns(project)
+					item,
+					lists: projectBoardLists(payload.projects.find((entry) => entry.id === item.project)),
+					board: payload.board
 				});
 				const closed = item.archived === true;
 				return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("div", {
@@ -6708,35 +7382,33 @@ function KanbanPanel({ plugin, host }) {
 									className: "pi-kanban-sheet-label",
 									children: "Move to"
 								}),
-								targets.map((target) => {
-									const column = columns.find((entry) => entry.id === target.id);
-									return /* @__PURE__ */ jsxs("button", {
-										type: "button",
-										className: "pi-kanban-sheet-row",
-										"data-kanban-sheet-row": "column",
-										"data-kanban-sheet-column": target.id,
-										"aria-current": target.current ? "true" : void 0,
-										disabled: target.current || target.status === null,
-										onClick: () => void moveFromSheet(item, target, columns.findIndex((entry) => entry.id === target.id)),
-										children: [
-											/* @__PURE__ */ jsx("i", {
-												className: "pi-kanban-col-dot",
-												"data-tone": columnTone(column ?? { id: target.id }),
-												"aria-hidden": "true"
-											}),
-											target.name,
-											/* @__PURE__ */ jsx("span", {
-												className: "pi-kanban-col-count",
-												children: column?.items.length ?? 0
-											}),
-											target.current && /* @__PURE__ */ jsx("span", {
-												className: "check",
-												"aria-hidden": "true",
-												children: "✓"
-											})
-										]
-									}, target.id);
-								}),
+								targets.map((target) => /* @__PURE__ */ jsxs("button", {
+									type: "button",
+									className: "pi-kanban-sheet-row",
+									"data-kanban-sheet-row": "column",
+									"data-kanban-sheet-column": target.id,
+									"data-kanban-list": target.kind,
+									"aria-current": target.current ? "true" : void 0,
+									disabled: target.disabled,
+									onClick: () => void moveFromSheet(item, target),
+									children: [
+										/* @__PURE__ */ jsx("i", {
+											className: "pi-kanban-col-dot",
+											"data-tone": listTone(target),
+											"aria-hidden": "true"
+										}),
+										target.name,
+										target.count !== void 0 && /* @__PURE__ */ jsx("span", {
+											className: "pi-kanban-col-count",
+											children: target.count
+										}),
+										target.current && /* @__PURE__ */ jsx("span", {
+											className: "check",
+											"aria-hidden": "true",
+											children: "✓"
+										})
+									]
+								}, target.id)),
 								/* @__PURE__ */ jsx("div", { className: "pi-kanban-sheet-sep" }),
 								/* @__PURE__ */ jsx("button", {
 									type: "button",

@@ -24,7 +24,13 @@
  * focus column is marked with `▶` in addition to inverse video, so the
  * highlight never relies on colour alone.
  */
-import { UNKNOWN_COLUMN_ID } from "./kanban/model.ts";
+import {
+	UNKNOWN_COLUMN_ID,
+	isStateLabel,
+	labelName,
+	statusOf,
+	type BoardListKind,
+} from "./kanban/model.ts";
 import type { BoardView, ItemView, KanbanItemView } from "./kanban/query.ts";
 
 // ---------------------------------------------------------------------------
@@ -208,12 +214,20 @@ export interface TuiCard {
 }
 
 export interface TuiColumn {
+	/** list id: `open`, `closed`, `state-doing`, `priority-high` */
 	id: string;
+	/** a label list, or one of the implicit Open / Closed lists */
+	kind: BoardListKind;
+	/** label full name (`state::doing`); only on a label list */
+	label?: string;
+	/** short display name (`Open`, `Closed`, `Doing`, …) */
 	name: string;
+	/** short canonical name (`open`, `closed`, `todo`, `doing`, …) */
 	canonical: string;
+	/** true for the Closed list and for the `state::done` list */
 	done: boolean;
 	items: TuiCard[];
-	/** items hidden because they are closed (archived), matching the other filters */
+	/** closed (archived) items belonging to this label list, hidden while the Closed list is off */
 	closed?: number;
 }
 
@@ -262,6 +276,8 @@ export function tuiBoardFromView(view: BoardView): TuiBoard {
 		all: view.all,
 		columns: view.columns.map((column) => ({
 			id: column.id,
+			kind: column.kind,
+			...(column.label !== undefined ? { label: column.label } : {}),
 			name: column.name,
 			canonical: column.canonical,
 			done: column.done,
@@ -419,8 +435,12 @@ export interface TuiState {
 	message: string;
 	/** title-bar status chip (`live`, `reloaded`, `global view`, …) */
 	status: string;
-	/** `C`: ask the query layer for closed (archived) items too */
-	showClosed: boolean;
+	/**
+	 * `C`: render the Closed list (every closed/archived item) for this session.
+	 * A local toggle — it never writes the project's `showClosedList` List Option
+	 * (that one is `/kanban option show-closed on` or the web board's menu).
+	 */
+	showClosedList: boolean;
 	/** pending delete confirmation while `mode === "confirm"` */
 	confirm?: TuiConfirm;
 	detail?: TuiDetail;
@@ -439,9 +459,24 @@ export function initialTuiState(opts: { filter?: string; status?: string } = {})
 		projectCursor: 0,
 		message: "",
 		status: opts.status ?? "live",
-		showClosed: false,
+		showClosedList: false,
 		detailScroll: 0,
 	};
+}
+
+/**
+ * What moving a card into a list writes: a state (`status`, the short state
+ * name), a close/reopen (`archived`) or another label (`label`). Exactly one is
+ * set; `undefined` (from `targetEffect`) means the card's project has no such
+ * list and the move is refused.
+ */
+export interface TuiMovePlan {
+	/** state short name (`doing`) → a `move` effect */
+	status?: string;
+	/** true = close, false = reopen → an `archive` effect */
+	archived?: boolean;
+	/** a non-state scoped/unscoped label (`priority::high`) → a `move-list` effect */
+	label?: string;
 }
 
 export interface TuiContext {
@@ -452,12 +487,29 @@ export interface TuiContext {
 	width: number;
 	height: number;
 	/**
-	 * Status to write when a card is moved into `column`. The default is the
-	 * column id, which is right for a single board; the global view resolves the
-	 * card's own project column for the canonical group instead and returns
-	 * `undefined` when that project has no such column (the move is refused).
+	 * What moving `card` into `column` writes. Omitted (the single-board TUI) it
+	 * is the column itself (`columnMovePlan`); the global view resolves the
+	 * card's own project's list for the group via `listForId` and returns
+	 * `undefined` when that project has no such list (the move is refused).
 	 */
-	targetStatus?: (card: TuiCard, column: TuiColumn) => string | undefined;
+	targetEffect?: (card: TuiCard, column: TuiColumn) => TuiMovePlan | undefined;
+}
+
+/**
+ * The move plan of a rendered column: a `state::*` list sets the state, the
+ * Closed/Open lists close/reopen the card, any other label list applies its
+ * label. The `unknown` bucket is not a list at all.
+ */
+export function columnMovePlan(column: TuiColumn): TuiMovePlan | undefined {
+	if (column.id === UNKNOWN_COLUMN_ID) return undefined;
+	if (column.kind === "closed") return { archived: true };
+	if (column.kind === "open") return { archived: false };
+	if (column.kind === "label") {
+		const label = column.label ?? "";
+		if (label.length === 0) return undefined;
+		return isStateLabel(label) ? { status: labelName(label) } : { label };
+	}
+	return undefined;
 }
 
 export interface TuiRenderContext extends TuiContext {
@@ -672,6 +724,7 @@ export type TuiEffect =
 	| { type: "view"; all: boolean; project?: string }
 	| { type: "open-detail"; project: string; number: number }
 	| { type: "move"; project: string; number: number; status: string; expectedRev: number }
+	| { type: "move-list"; project: string; number: number; label: string; expectedRev: number }
 	| { type: "claim"; project: string; number: number; expectedRev: number }
 	| { type: "release"; project: string; number: number; expectedRev: number }
 	| { type: "comment"; project: string; number: number; body: string; expectedRev: number }
@@ -692,18 +745,45 @@ function moveCardEffect(
 ): { effect?: TuiEffect; message?: string } {
 	if (!target) return { message: "no column there" };
 	if (target.id === UNKNOWN_COLUMN_ID) return { message: "can not move into the unknown bucket" };
-	const status = ctx.targetStatus ? ctx.targetStatus(card, target) : target.id;
-	if (status === undefined) return { message: `${card.project} has no ${target.canonical} column` };
-	if (status === card.status) return { message: `already in ${target.name}` };
-	return {
-		effect: {
-			type: "move",
-			project: card.project,
-			number: card.number,
-			status,
-			expectedRev: card.rev,
-		},
-	};
+	const plan = ctx.targetEffect ? ctx.targetEffect(card, target) : columnMovePlan(target);
+	if (plan === undefined) return { message: `${card.project} has no ${target.canonical} column` };
+	if (plan.status !== undefined) {
+		if (statusOf(card) === plan.status) return { message: `already in ${target.name}` };
+		return {
+			effect: {
+				type: "move",
+				project: card.project,
+				number: card.number,
+				status: plan.status,
+				expectedRev: card.rev,
+			},
+		};
+	}
+	if (plan.archived !== undefined) {
+		if ((card.archived === true) === plan.archived) return { message: `already in ${target.name}` };
+		return {
+			effect: {
+				type: "archive",
+				project: card.project,
+				number: card.number,
+				archived: plan.archived,
+				expectedRev: card.rev,
+			},
+		};
+	}
+	if (plan.label !== undefined) {
+		if (card.labels.includes(plan.label)) return { message: `already in ${target.name}` };
+		return {
+			effect: {
+				type: "move-list",
+				project: card.project,
+				number: card.number,
+				label: plan.label,
+				expectedRev: card.rev,
+			},
+		};
+	}
+	return { message: `${card.project} has no ${target.canonical} column` };
 }
 
 function selectDelta(state: TuiState, ctx: TuiContext, delta: number): TuiState {
@@ -885,7 +965,7 @@ function reduceNormal(state: TuiState, key: TuiKey, ch: string, ctx: TuiContext)
 	}
 	if (ch === "C") {
 		return {
-			state: { ...state, showClosed: !state.showClosed, message: "" },
+			state: { ...state, showClosedList: !state.showClosedList, message: "" },
 			effects: [{ type: "reload" }],
 		};
 	}
@@ -1121,9 +1201,12 @@ export function cardMetaParts(card: TuiCard, actorId: string): string[] {
 		const extra = card.assignees.length - 1;
 		parts.push(`${TUI_GLYPHS.assignee} ${label}${extra > 0 ? `+${extra}` : ""}`);
 	}
-	if (card.labels.length > 0) {
-		const extra = card.labels.length - 1;
-		parts.push(`#${card.labels[0]}${extra > 0 ? `+${extra}` : ""}`);
+	// the state lives in a state::* label and is already named by the column, so
+	// the meta chip only shows the other labels (the detail overlay lists them all)
+	const labels = card.labels.filter((label) => !isStateLabel(label));
+	if (labels.length > 0) {
+		const extra = labels.length - 1;
+		parts.push(`#${labels[0]}${extra > 0 ? `+${extra}` : ""}`);
 	}
 	if (card.children.length > 0) parts.push(`${TUI_GLYPHS.child} ${card.children.length}`);
 	return parts;
@@ -1243,7 +1326,7 @@ export function titleBarText(state: TuiState, ctx: TuiContext): string {
 	chips.push(view);
 	const closedTotal = ctx.board.columns.reduce((sum, column) => sum + (column.closed ?? 0), 0);
 	if (closedTotal > 0) chips.push(`${closedTotal} closed`);
-	if (state.showClosed) chips.push("showing closed");
+	if (state.showClosedList) chips.push("showing closed list");
 	const filter = effectiveFilter(state).trim();
 	if (filter.length > 0) chips.push(`/${filter}`);
 	if (state.message.length > 0) chips.push(state.message);
@@ -1259,8 +1342,8 @@ export function hintFor(state: TuiState, width: number): string {
 			const target = state.moveTarget;
 			const short = width < 80;
 			return short
-				? ` move → col ${target + 1}  (1..5/hl ⏎ Esc)`
-				: ` move to column ${target + 1}  ·  1..5 / h l select  ·  ⏎ confirm  ·  Esc cancel`;
+				? ` move → col ${target + 1}  (1..9/hl ⏎ Esc)`
+				: ` move to list ${target + 1}  ·  1..9 / h l select  ·  ⏎ confirm  ·  Esc cancel`;
 		}
 		case "comment":
 			return ` comment: ${state.draft}▏  ·  ⏎ submit  ·  Esc cancel`;
@@ -1277,14 +1360,19 @@ export function hintFor(state: TuiState, width: number): string {
 		default:
 			return width < 80
 				? " hjkl m a c x X C ⏎ ? q quit"
-				: " hjkl m move a claim c cmt x close X delete C closed ⏎ detail ? help q quit";
+				: " hjkl m move a claim c cmt x close X delete C closed list ⏎ detail ? help q quit";
 	}
 }
 
 /** Plain-text board for `kanban-cli.ts board` (non-interactive boards/scripts). */
 export function renderBoardText(board: TuiBoard, opts: { label?: string; limit?: number } = {}): string {
 	const limit = opts.limit !== undefined && Number.isFinite(opts.limit) ? Math.trunc(opts.limit) : 20;
-	const total = board.columns.reduce((sum, column) => sum + column.items.length, 0);
+	// a card sits in Open AND in its state list: count it once per project#number
+	const seen = new Set<string>();
+	for (const column of board.columns) {
+		for (const card of column.items) seen.add(`${card.project}#${card.number}`);
+	}
+	const total = seen.size;
 	const label = opts.label ?? (board.all ? "all projects" : (board.project ?? "board"));
 	const counts = board.columns.map((column) => `${column.id} ${column.items.length}`);
 	const lines: string[] = [
@@ -1292,7 +1380,7 @@ export function renderBoardText(board: TuiBoard, opts: { label?: string; limit?:
 	];
 	if (board.columns.length === 0) lines.push("  (no columns — create or pick a project?)");
 	for (const column of board.columns) {
-		lines.push(`${column.id} (${column.items.length}):`);
+		lines.push(`${column.name} (${column.items.length}):`);
 		const shown = limit > 0 ? column.items.slice(0, limit) : column.items;
 		for (const card of shown) {
 			const parts: string[] = [`${card.project}#${card.number}`, clipToWidth(card.title.replace(/\s+/g, " "), 96)];
@@ -1386,37 +1474,35 @@ export function detailBodyLines(detail: TuiDetail, width: number): string[] {
 	return lines;
 }
 
-/** Static help text (also the `?` overlay body). */
+/**
+ * Static help text (also the `?` overlay body). Kept to 22 lines so the whole
+ * keymap fits an 80x24 screen (the overlay reserves one header and one footer
+ * row, so 24 - 2 body rows are readable without scrolling).
+ */
 export function helpLines(): string[] {
 	return [
 		" kanban TUI — move / claim / comment / close / delete",
 		"",
 		" navigation",
-		"   h l ← →      focus column            1..5     jump to column",
+		"   h l ← →      focus column            1..9     jump to list",
 		"   j k ↓ ↑      select card              g / G    first / last card",
 		"   PgUp PgDn    page inside column       z        zoom focused column",
 		"   ⏎            detail overlay           ?        this help",
 		"",
 		" actions",
-		"   m            move mode: 1..5 / h l pick a column, ⏎ confirm, Esc cancels",
-		"   H / L        move the card one column left / right",
-		"   a            claim    (adds you to assignees)",
-		"   u            release  (removes you from assignees)",
+		"   m            move mode: 1..9 / h l pick a list, ⏎ confirm, Esc cancels",
+		"   H / L        move the card one list left / right",
+		"   a / u        claim / release (assignees)",
 		"   c            comment  (single line: ⏎ submit, Esc cancel, backspace edits)",
-		"   x / X / C    close or reopen  /  delete it (y confirms)  /  show closed cards",
+		"   x / X / C    close or reopen / delete it (y confirms) / show the closed list",
 		"",
 		" board",
-		"   p            switch project (global view included)",
-		"   /            filter across columns (Esc or empty ⏎ clears)",
+		"   p            switch project           /        filter (Esc clears)",
 		"   r            reload from disk         q / Ctrl-C   quit",
-		"",
-		" Esc never quits: it cancels an input, closes a layer or clears the filter.",
-		" Long text (title, description, labels, dates, links) is read-only here:",
-		"   edit in the web panel, or run /pi-panel:kanban new --project <id> <title>.",
-		" Move / claim / close / delete write to the store with optimistic rev checks;",
-		"   a conflict shows one line and reloads the item.",
-		"",
-		" Esc / q close help",
+		"   Lists: Open + the label lists (Doing/Todo/Idea/Done) + Closed; C toggles",
+		"     the Closed list locally (the last list: press 6); closing is separate",
+		"     from state::done. Esc never quits; long text is edited in web or /kanban.",
+		"   Writes use rev checks; a conflict shows one line and reloads the item.",
 	];
 }
 

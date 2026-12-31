@@ -1,38 +1,54 @@
 /**
  * kanban/query — read models over the store: the per-board column view, the
  * global overview across boards, one item with its comments/events/children,
- * and a small stats summary. Everything here is read-only and lock-free.
+ * and a small stats summary. Everything here is read-only and lock-free (a read
+ * path NEVER writes, so no migration can be triggered from here).
  *
- * Grouping rules:
- *   board view  — the board's own columns in declared order (meta.json), then an
- *                 `unknown` bucket when some item's status names no column; the
- *                 item keeps its original status, nothing is dropped.
- *   global view — items of every registered project grouped by the CANONICAL
- *                 column id, canonical columns first (doing, todo, planning,
- *                 idea, done), project-specific canonicals appended after them,
- *                 the `unknown` bucket last. A project-specific column that maps
- *                 to a canonical one (`shipping` → `done`) lands in that group.
- * Inside one column items sort by `order` (global view ties break by project
- * registration order, then item number). Archived items are hidden unless
- * `filter.includeArchived` asks for them.
+ * Grouping rules (GitLab-style board lists):
+ *   board view  — the lists the board renders, in order: `[Open] + label lists +
+ *                 [Closed]` (`visibleLists`: Open = every non-archived item,
+ *                 Closed = every archived item, a label list = the items with
+ *                 that label / state label). ONE ITEM MAY APPEAR IN SEVERAL
+ *                 LISTS (Open + its `state::*` list) — that is the intended
+ *                 GitLab behaviour, so consumers counting items must de-duplicate
+ *                 by `project#number`. Archived items are only in the Closed
+ *                 list, unless `filter.includeArchived` asks for them (then they
+ *                 also land in the label lists they match).
+ *   global view — items of every registered project grouped by LIST ID (`open`,
+ *                 `state-doing`, `state-todo`, `state-idea`, `state-done`, then
+ *                 discovered list ids, then `closed`). Empty groups are dropped.
+ * Inside one list items sort by `order` (global view ties break by project
+ * registration order, then item number).
  *
  * `children` is never stored on an item — it is the reverse lookup of `parent`
  * over the board's items, computed here so all writers agree on it.
  */
+import { findProject, listProjects } from "./projects.ts";
 import { resolveKanbanDir } from "./io.ts";
 import {
-	CANONICAL_COLUMN_ORDER,
+	CLOSED_LIST_ID,
+	STATE_SCOPE,
 	UNKNOWN_COLUMN_ID,
-	canonicalForStatus,
+	boardConfigFromColumns,
 	compareItems,
+	defaultBoardConfig,
+	itemInList,
 	itemKey,
-	type ColumnDef,
+	labelMatches,
+	labelName,
+	labelScope,
+	normalizeBoardConfig,
+	normalizeStateName,
+	statusOf,
+	visibleLists,
+	type BoardConfig,
+	type BoardList,
+	type BoardListKind,
 	type KanbanComment,
 	type KanbanEvent,
 	type KanbanItem,
 	type KanbanProject,
 } from "./model.ts";
-import { listProjects } from "./projects.ts";
 import {
 	boardColumns,
 	getItem,
@@ -45,13 +61,13 @@ import {
 export interface BoardFilter {
 	/** actor id in `assignees` (e.g. `agent:pi-extension-2`) */
 	assignee?: string;
-	/** exact label */
+	/** exact label (`state::doing`, `bug`) or a state / state short name (`doing`, `planning`) */
 	label?: string;
-	/** item status, or the canonical column it maps to */
+	/** state name (`doing`, `done`, `state::doing`); an alias like `planning` folds into `idea` */
 	status?: string;
 	/** case-insensitive substring of the title or the description */
 	q?: string;
-	/** archived items are hidden unless this is true */
+	/** archived items are shown (in the label lists too) unless this stays false */
 	includeArchived?: boolean;
 }
 
@@ -73,16 +89,30 @@ export interface KanbanItemView extends Omit<KanbanItem, "links"> {
 }
 
 export interface BoardColumnView {
+	/** list id (`open`, `closed`, `state-doing`, `priority-high`) */
 	id: string;
+	/** label list vs the implicit Open / Closed lists */
+	kind: BoardListKind;
+	/** short display name (`Open`, `Closed`, `Doing`, `Todo`, …) */
 	name: string;
+	/** label full name (`state::doing`); only on a label list */
+	label?: string;
+	/** short canonical name (`todo`, `doing`, `open`, `closed`, `high`) */
 	canonical: string;
+	/** true for the Closed list and for the `state::done` list */
 	done: boolean;
 	items: KanbanItemView[];
 	/**
-	 * items of this column hidden because they are archived (closed), counted
-	 * among those that match every OTHER filter; omitted when zero
+	 * archived items that belong to this label list but are hidden because the
+	 * Closed list is not shown, counted among the items matching every OTHER
+	 * filter; omitted when zero
 	 */
 	closed?: number;
+}
+
+export interface BoardListOptions {
+	showOpenList: boolean;
+	showClosedList: boolean;
 }
 
 export interface BoardView {
@@ -93,6 +123,8 @@ export interface BoardView {
 	columns: BoardColumnView[];
 	/** item files that could not be parsed (they are skipped, never fatal) */
 	broken: BrokenItemRecord[];
+	/** the List Options the view was rendered with (project config or override) */
+	listOptions: BoardListOptions;
 }
 
 export interface BoardViewOptions {
@@ -105,6 +137,10 @@ export interface BoardViewOptions {
 	filter?: BoardFilter;
 	/** use this registry instead of reading `projects.json` */
 	projects?: readonly KanbanProject[];
+	/** override the project's `showOpenList` for this render (TUI toggle) */
+	showOpenList?: boolean;
+	/** override the project's `showClosedList` for this render (TUI toggle) */
+	showClosedList?: boolean;
 }
 
 export interface ItemView {
@@ -125,6 +161,11 @@ export interface ItemViewOptions {
 
 export const ITEM_VIEW_COMMENTS_MAX = 200;
 export const ITEM_VIEW_EVENTS_TAIL = 20;
+
+/** Board order of the built-in state list ids, used to rank global groups. */
+const BUILTIN_LIST_IDS: readonly string[] = defaultBoardConfig().lists.map((list) => list.id);
+
+const DEFAULT_LIST_OPTIONS: BoardListOptions = { showOpenList: true, showClosedList: false };
 
 // ---------------------------------------------------------------------------
 // Item views
@@ -179,21 +220,18 @@ function toItemView(projectId: string, item: KanbanItem, indexes: Indexes): Kanb
 // ---------------------------------------------------------------------------
 
 /**
- * Every filter except the archive gate: archived (closed) items are hidden
- * unless `filter.includeArchived` is true, and the board views apply that gate
- * themselves so they can still count the items they hide.
+ * Every filter except the archive gate (the board views apply that gate
+ * themselves so they can still count the items they hide): `status` matches the
+ * item's state (`statusOf`: state label first, legacy `status` as fallback),
+ * `label` matches a full label or a state short name.
  */
-function matchesFilterFields(
-	item: KanbanItem,
-	columns: readonly ColumnDef[],
-	filter: BoardFilter | undefined,
-): boolean {
+function matchesFilterFields(item: KanbanItem, filter: BoardFilter | undefined): boolean {
 	if (!filter) return true;
 	if (filter.assignee !== undefined && !item.assignees.includes(filter.assignee)) return false;
-	if (filter.label !== undefined && !item.labels.includes(filter.label)) return false;
+	if (filter.label !== undefined && !labelMatches(item.labels, filter.label, item.status)) return false;
 	if (filter.status !== undefined) {
-		const wanted = filter.status;
-		if (item.status !== wanted && canonicalForStatus(columns, item.status) !== wanted) return false;
+		const wanted = normalizeStateName(filter.status);
+		if (wanted === undefined || statusOf(item) !== wanted) return false;
 	}
 	if (filter.q !== undefined) {
 		const needle = filter.q.trim().toLowerCase();
@@ -206,71 +244,92 @@ function matchesFilterFields(
 }
 
 // ---------------------------------------------------------------------------
+// Board lists
+// ---------------------------------------------------------------------------
+
+function canonicalForList(list: BoardList): string {
+	if (list.kind !== "label") return list.id;
+	const name = labelName(list.label ?? "");
+	return name.length > 0 ? name : list.id;
+}
+
+function isDoneList(list: BoardList): boolean {
+	if (list.kind === "closed") return true;
+	if (list.kind !== "label") return false;
+	// `state::done`, whatever the spelling (`state::Done` reads as done too)
+	const label = list.label ?? "";
+	return labelScope(label)?.toLowerCase() === STATE_SCOPE && labelName(label).toLowerCase() === "done";
+}
+
+/** One board's resolved list config (registered project → its board, else derived from columns). */
+function boardConfigFor(root: string, projectId: string, project: KanbanProject | null): BoardConfig {
+	if (project) return normalizeBoardConfig(project.board, defaultBoardConfig());
+	return boardConfigFromColumns(boardColumns(root, projectId));
+}
+
+// ---------------------------------------------------------------------------
 // Board view
 // ---------------------------------------------------------------------------
 
-/** One board (or, with `all: true`, the global overview) as a column-grouped view. */
+/** One board (or, with `all: true`, the global overview) as a list-grouped view. */
 export function boardView(opts: BoardViewOptions = {}): BoardView {
 	const root = resolveKanbanDir(opts.dir);
 	if (opts.all === true && !opts.project) return globalBoardView(root, opts);
-	if (!opts.project) return { all: false, columns: [], broken: [] };
-	return singleBoardView(root, opts.project, opts.filter);
+	if (!opts.project) return { all: false, columns: [], broken: [], listOptions: { ...DEFAULT_LIST_OPTIONS } };
+	return singleBoardView(root, opts.project, opts);
 }
 
-function singleBoardView(root: string, projectId: string, filter?: BoardFilter): BoardView {
-	const columns = boardColumns(root, projectId);
+function singleBoardView(root: string, projectId: string, opts: BoardViewOptions): BoardView {
+	const project = findProject(root, projectId) ?? null;
+	const config = boardConfigFor(root, projectId, project);
+	const override = { showOpenList: opts.showOpenList, showClosedList: opts.showClosedList };
+	const lists = visibleLists(config, override);
+	const showClosedList = opts.showClosedList ?? config.showClosedList;
+	const listOptions: BoardListOptions = {
+		showOpenList: opts.showOpenList ?? config.showOpenList,
+		showClosedList,
+	};
 	const { items, broken } = readBoardItems(root, projectId);
 	const indexes = buildIndexes(projectId, items);
-	const viewColumns: BoardColumnView[] = columns.map((column) => ({
-		id: column.id,
-		name: column.name,
-		canonical: column.canonical,
-		done: column.done,
-		items: [],
-	}));
+	const viewColumns: BoardColumnView[] = lists.map((list) => {
+		const column: BoardColumnView = {
+			id: list.id,
+			kind: list.kind,
+			name: list.name,
+			canonical: canonicalForList(list),
+			done: isDoneList(list),
+			items: [],
+		};
+		if (list.label !== undefined) column.label = list.label;
+		return column;
+	});
 	const buckets = new Map<string, KanbanItemView[]>();
-	for (const column of columns) buckets.set(column.id, []);
-	const unknown: KanbanItemView[] = [];
-	const closedByStatus = new Map<string, number>();
+	for (const column of viewColumns) buckets.set(column.id, []);
+	const hiddenClosed = new Map<string, number>();
 	for (const item of items) {
-		if (!matchesFilterFields(item, columns, filter)) continue;
-		// archived items are hidden by default, with or without a filter
-		if (filter?.includeArchived !== true && item.archived === true) {
-			closedByStatus.set(item.status, (closedByStatus.get(item.status) ?? 0) + 1);
-			continue;
+		if (!matchesFilterFields(item, opts.filter)) continue;
+		const archived = item.archived === true;
+		for (const list of lists) {
+			if (!itemInList(item, list)) continue;
+			if (archived && list.kind !== "closed" && opts.filter?.includeArchived !== true) {
+				// an archived item belongs in the Closed list; a label list only counts it
+				// (while the Closed list is hidden) so `+N closed` can offer the way in
+				if (list.kind === "label" && !showClosedList) {
+					hiddenClosed.set(list.id, (hiddenClosed.get(list.id) ?? 0) + 1);
+				}
+				continue;
+			}
+			buckets.get(list.id)?.push(toItemView(projectId, item, indexes));
 		}
-		const view = toItemView(projectId, item, indexes);
-		const bucket = buckets.get(item.status);
-		if (bucket) bucket.push(view);
-		else unknown.push(view);
 	}
 	for (const column of viewColumns) {
 		const bucket = buckets.get(column.id) ?? [];
 		bucket.sort((a, b) => compareItems(a, b));
 		column.items = bucket;
-		const closed = closedByStatus.get(column.id) ?? 0;
+		const closed = hiddenClosed.get(column.id) ?? 0;
 		if (closed > 0) column.closed = closed;
 	}
-	if (unknown.length > 0) {
-		unknown.sort((a, b) => {
-			if (a.status !== b.status) return a.status < b.status ? -1 : 1;
-			return compareItems(a, b);
-		});
-		const unknownColumn: BoardColumnView = {
-			id: UNKNOWN_COLUMN_ID,
-			name: "Unknown",
-			canonical: UNKNOWN_COLUMN_ID,
-			done: false,
-			items: unknown,
-		};
-		let unknownClosed = 0;
-		for (const [status, count] of closedByStatus) {
-			if (!columns.some((column) => column.id === status)) unknownClosed += count;
-		}
-		if (unknownClosed > 0) unknownColumn.closed = unknownClosed;
-		viewColumns.push(unknownColumn);
-	}
-	return { all: false, project: projectId, columns: viewColumns, broken };
+	return { all: false, project: projectId, columns: viewColumns, broken, listOptions };
 }
 
 interface GlobalEntry {
@@ -280,7 +339,9 @@ interface GlobalEntry {
 
 interface GlobalGroup {
 	id: string;
+	kind: BoardListKind;
 	name: string;
+	label?: string;
 	canonical: string;
 	done: boolean;
 	entries: GlobalEntry[];
@@ -288,60 +349,79 @@ interface GlobalGroup {
 
 function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 	const projects = opts.projects ?? listProjects(root);
+	const configs = projects.map((project) => normalizeBoardConfig(project.board, defaultBoardConfig()));
+	// The overview's List Options are the union over the projects (`showOpenList`
+	// off only when every project hides it, `showClosedList` on as soon as one
+	// shows it), and EVERY project is bucketed with that same union: with the
+	// Closed group rendered, an archived item of a project whose own
+	// `showClosedList` is false lands in that group instead of vanishing (the
+	// single-board view of that project still hides it and counts `+N closed`).
+	const showClosed = opts.showClosedList ?? configs.some((config) => config.showClosedList);
+	const override = { showOpenList: opts.showOpenList, showClosedList: showClosed };
+	const listsByProject = configs.map((config) => visibleLists(config, override));
+	const listOptions: BoardListOptions = {
+		showOpenList: listsByProject.some((lists) => lists.some((list) => list.kind === "open")),
+		showClosedList: showClosed,
+	};
 	const groups = new Map<string, GlobalGroup>();
 	const discovery: string[] = [];
-	const register = (id: string, name: string, canonical: string, done: boolean): GlobalGroup => {
-		const existing = groups.get(id);
-		if (existing) {
-			if (done) existing.done = true;
-			return existing;
-		}
-		const group: GlobalGroup = { id, name, canonical, done, entries: [] };
-		groups.set(id, group);
-		discovery.push(id);
+	const register = (list: BoardList): GlobalGroup => {
+		const existing = groups.get(list.id);
+		if (existing) return existing;
+		const group: GlobalGroup = {
+			id: list.id,
+			kind: list.kind,
+			name: list.name,
+			canonical: canonicalForList(list),
+			done: isDoneList(list),
+			entries: [],
+		};
+		if (list.label !== undefined) group.label = list.label;
+		groups.set(list.id, group);
+		discovery.push(list.id);
 		return group;
 	};
-
-	const unknown = register(UNKNOWN_COLUMN_ID, "Unknown", UNKNOWN_COLUMN_ID, false);
-	const closedByGroup = new Map<string, number>();
-	const broken: BrokenItemRecord[] = [];
-	// canonical columns first, in board order, named after the first board that has them
-	for (const canonical of CANONICAL_COLUMN_ORDER) {
-		for (const project of projects) {
-			const column = boardColumns(root, project.id).find((entry) => entry.canonical === canonical);
-			if (!column) continue;
-			register(canonical, column.name, canonical, column.done);
-		}
+	// open first, then the label lists as the projects declare them, closed last
+	for (const lists of listsByProject) {
+		for (const list of lists) if (list.kind === "open") register(list);
 	}
+	for (const lists of listsByProject) {
+		for (const list of lists) if (list.kind === "label") register(list);
+	}
+	if (showClosed) register({ id: CLOSED_LIST_ID, kind: "closed", name: "Closed" });
+
+	const hiddenByGroup = new Map<string, number>();
+	const broken: BrokenItemRecord[] = [];
 	for (let projectIndex = 0; projectIndex < projects.length; projectIndex += 1) {
 		const project = projects[projectIndex];
-		const columns = boardColumns(root, project.id);
+		const lists = listsByProject[projectIndex];
 		const { items, broken: projectBroken } = readBoardItems(root, project.id);
 		broken.push(...projectBroken);
-		// project-specific canonical columns are appended after the canonical ones
-		for (const column of columns) {
-			if (CANONICAL_COLUMN_ORDER.includes(column.canonical)) continue;
-			register(column.canonical, column.name, column.canonical, column.done);
-		}
 		const indexes = buildIndexes(project.id, items);
 		for (const item of items) {
-			if (!matchesFilterFields(item, columns, opts.filter)) continue;
-			const declared = columns.some((column) => column.id === item.status);
-			const group = declared ? groups.get(canonicalForStatus(columns, item.status)) ?? unknown : unknown;
-			if (opts.filter?.includeArchived !== true && item.archived === true) {
-				closedByGroup.set(group.id, (closedByGroup.get(group.id) ?? 0) + 1);
-				continue;
+			if (!matchesFilterFields(item, opts.filter)) continue;
+			const archived = item.archived === true;
+			for (const list of lists) {
+				if (!itemInList(item, list)) continue;
+				if (archived && list.kind !== "closed" && opts.filter?.includeArchived !== true) {
+					if (list.kind === "label" && !showClosed) {
+						hiddenByGroup.set(list.id, (hiddenByGroup.get(list.id) ?? 0) + 1);
+					}
+					continue;
+				}
+				const group = groups.get(list.id);
+				if (!group) continue;
+				group.entries.push({ item: toItemView(project.id, item, indexes), projectIndex });
 			}
-			const view = toItemView(project.id, item, indexes);
-			group.entries.push({ item: view, projectIndex });
 		}
 	}
 
 	const orderRank = (group: GlobalGroup): number => {
-		if (group.id === UNKNOWN_COLUMN_ID) return Number.MAX_SAFE_INTEGER;
-		const canonicalIndex = CANONICAL_COLUMN_ORDER.indexOf(group.id);
-		if (canonicalIndex >= 0) return canonicalIndex;
-		return CANONICAL_COLUMN_ORDER.length + discovery.indexOf(group.id);
+		if (group.kind === "open") return -1;
+		if (group.kind === "closed") return Number.MAX_SAFE_INTEGER;
+		const builtin = BUILTIN_LIST_IDS.indexOf(group.id);
+		if (builtin >= 0) return builtin;
+		return BUILTIN_LIST_IDS.length + discovery.indexOf(group.id);
 	};
 	const columns: BoardColumnView[] = [];
 	for (const id of discovery) {
@@ -355,12 +435,14 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 		});
 		const column: BoardColumnView = {
 			id: group.id,
+			kind: group.kind,
 			name: group.name,
 			canonical: group.canonical,
 			done: group.done,
 			items: entries.map((entry) => entry.item),
 		};
-		const closed = closedByGroup.get(group.id) ?? 0;
+		if (group.label !== undefined) column.label = group.label;
+		const closed = hiddenByGroup.get(group.id) ?? 0;
 		if (closed > 0) column.closed = closed;
 		columns.push(column);
 	}
@@ -369,7 +451,7 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 		const right = orderRank(groups.get(b.id) as GlobalGroup);
 		return left - right;
 	});
-	return { all: true, columns, broken };
+	return { all: true, columns, broken, listOptions };
 }
 
 // ---------------------------------------------------------------------------
@@ -423,13 +505,14 @@ function stubProject(id: string): KanbanProject {
 		repos: [],
 		paths: [],
 		columns: [],
+		board: defaultBoardConfig(),
 		labels: [],
 		createdAt: 0,
 		updatedAt: 0,
 	};
 }
 
-/** Counts per board / canonical column for one project or the whole store. */
+/** Counts per board / state (the item's state short name; no state → `unknown`). */
 export function boardStats(opts: { dir?: string; project?: string } = {}): BoardStats {
 	const root = resolveKanbanDir(opts.dir);
 	const registered = listProjects(root);
@@ -445,12 +528,11 @@ export function boardStats(opts: { dir?: string; project?: string } = {}): Board
 		byProject: {},
 	};
 	for (const project of projects) {
-		const columns = boardColumns(root, project.id);
 		const { items, broken } = readBoardItems(root, project.id);
 		const entry: ProjectStats = { items: items.length, archived: 0, broken: broken.length, byColumn: {} };
 		for (const item of items) {
-			const declared = columns.some((column) => column.id === item.status);
-			const bucket = declared ? canonicalForStatus(columns, item.status) : UNKNOWN_COLUMN_ID;
+			const state = statusOf(item);
+			const bucket = state.length > 0 ? state : UNKNOWN_COLUMN_ID;
 			entry.byColumn[bucket] = (entry.byColumn[bucket] ?? 0) + 1;
 			stats.byColumn[bucket] = (stats.byColumn[bucket] ?? 0) + 1;
 			if (item.archived === true) {

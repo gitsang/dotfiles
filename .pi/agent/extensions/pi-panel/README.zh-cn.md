@@ -182,7 +182,7 @@ Usage:
 
 ```
 ~/.pi/agent/kanban/
-  projects.json                                项目注册表（id、name、paths/repos、columns、labels）
+  projects.json                                项目注册表（id、name、paths/repos、columns、labels、board）
   boards/.trash/<id>-<ts>[-N]/                被删项目里还有 item 的 board（名字被占用时加 `-2`、`-3`… 后缀）
   boards/<projectId>/meta.json                 {v, columns, labels, nextNumber}
   boards/<projectId>/items/<number>.json       一条一个文件（tmp + rename 原子写）
@@ -194,38 +194,73 @@ Usage:
 
 入口：
 
-- `/pi-panel:kanban`（以及顶层别名 `/kanban`）：`open [project]`（tmux popup TUI）、`board [project|--all] [--closed]`（纯文本）、`new --project <id> <title…>`、`claim <id>`、`release <id>`、`done <id>`、`close <id>`（关闭 = archive：从默认看板隐藏）、`reopen <id>`、`delete <id> [--force]`（未关闭的条目必须加 `--force`）、`move <id> <status>`、`comment <id> <text…>`、`projects`（列出注册表）、`project [list|new <name> [--id <id>] [--desc <text>] [--repo <url|path>]… [--path <dir>]…|update <id> [--name <n>] [--desc <text>] [--repo …]… [--path …]…|delete <id> [--force]]`、`sync`。`<id>` 为 `<project>#<number>`，裸数字必须配 `--project`；写入使用人类 actor（`human:$USER`）。flag（`--project`/`-p`、`--all`、`--limit`、`--closed`、`--force`）只在子命令后的前置参数段解析（`--closed` / `--force` 也可以跟在 id/项目后面，如 `delete <id> --force`、`board <project> --closed`）：遇到第一个非 flag 词即停止并当作自由文本，`--` 显式结束 flag 段（`new --project p -- a title --all`），因此标题或评论正文里的 `--all` / `--project x` 会原样保留。显式 `--project` 优先于 `--all`（与工具、RPC、web 面板一致）。
-- `kanban` 工具（面向模型）：`board`、`list`、`show`、`new`、`update`、`move`、`claim`、`release`、`comment`、`link`、`unlink`、`parent`、`archive`（archived: true/false）、`close` / `reopen`（同一个字段，换成对人友好的说法）、`delete`（未关闭的条目要 `force: true`）、`projects`、`project_new`、`project_update`、`project_delete`、`events`、`sync`。项目一律显式指名（`project`）；`board`/`list`/`events`/`sync` 不传时，若恰有一个项目就用它，否则用所有项目的全局总览。写入 actor 依次取 `PI_TELECOM_CALLSIGN` → 会话名 → `agent:<id8>`。
-- tmux popup 简版 TUI：`kanban-cli.ts tui --store <dir> [--project <id> | --all]`，由 `kanban-popup.ts` 用 `tmux display-popup -E -B -w 90% -h 90%` 打开。它读看板，并且只做移动 / 认领 / 评论 / 关闭 / 重新打开 / 删除（`x`、`X` + `y` 确认）—— 长文编辑回 web 面板。
+- `/pi-panel:kanban`（以及顶层别名 `/kanban`）：`open [project]`（tmux popup TUI）、`board [project|--all] [--closed]`（纯文本）、`new --project <id> <title…>`、`claim <id>`、`release <id>`、`done <id>`、`close <id>`（关闭 = archive：从默认看板隐藏）、`reopen <id>`、`delete <id> [--force]`（未关闭的条目必须加 `--force`）、`move <id> <状态|list>`（状态：`doing`、`state::doing`、`state-doing`，`planning` → `idea`；或 list：`open`、`closed`、任意 `<list id>`；**状态**移动会把已关闭条目带出 Closed list，提示里写 `… — moved out of the Closed list onto a state list (reopened)`）、`comment <id> <text…>`、`lists [project|--all]`（列出每个 board list 的计数 + List Options）、`projects`（列出注册表）、`project [list|new <name> [--id <id>] [--desc <text>] [--repo <url|path>]… [--path <dir>]…|update <id> [--name <n>] [--desc <text>] [--repo …]… [--path …]…|delete <id> [--force]]`、`option <show-open|show-closed> <on|off> [--project <id>]`（写项目 board 的 List Option）、`migrate [project] [--dry-run]`、`sync`。`<id>` 为 `<project>#<number>`，裸数字必须配 `--project`；写入使用人类 actor（`human:$USER`）。flag（`--project`/`-p`、`--all`、`--limit`、`--closed`、`--force`、`--dry-run`）只在子命令后的前置参数段解析（`--closed` / `--force` / `--dry-run` 也可以跟在 id/项目后面，如 `delete <id> --force`、`board <project> --closed`、`migrate <project> --dry-run`）：遇到第一个非 flag 词即停止并当作自由文本，`--` 显式结束 flag 段（`new --project p -- a title --all`），因此标题或评论正文里的 `--all` / `--project x` 会原样保留。显式 `--project` 优先于 `--all`（与工具、RPC、web 面板一致）。
+- `kanban` 工具（面向模型）：`board`、`lists`、`list`、`show`、`new`、`update`、`move`、`claim`、`release`、`comment`、`link`、`unlink`、`parent`、`archive`（archived: true/false）、`close` / `reopen`（同一个字段，换成对人友好的说法）、`delete`（未关闭的条目要 `force: true`）、`projects`、`project_new`、`project_update`（含 List Options `showOpenList`/`showClosedList`）、`project_delete`、`events`、`sync`、`migrate`（可带 `dryRun`，或只迁一个 `project`）。`move` 接受 `status`（状态名）**或** `list`（`open`/`closed`/`state-doing`/`state::doing`…），两者互斥；`new`/`update` 既可以用 `status` 也可以用 `state::*` label 给状态（都给了以 label 为准，回复里会说明）；`lists` 打印每个 list 的计数与 List Options；`board`/`list` 对「同时在 Open 和它的状态 list 里」的卡片按 `project#number` 去重。项目一律显式指名（`project`）；`board`/`lists`/`list`/`events`/`sync` 不传时，若恰有一个项目就用它，否则用所有项目的全局总览。写入 actor 依次取 `PI_TELECOM_CALLSIGN` → 会话名 → `agent:<id8>`。
+- tmux popup 简版 TUI：`kanban-cli.ts tui --store <dir> [--project <id> | --all]`，由 `kanban-popup.ts` 用 `tmux display-popup -E -B -w 90% -h 90%` 打开。它渲染看板的 **list**（Open、label list Doing/Todo/Idea/Done、Closed），并且只做移动 / 认领 / 评论 / 关闭 / 重新打开 / 删除（`x`、`X` + `y` 确认）—— 长文编辑回 web 面板。移到 `state::*` list 写对应的状态 label（并把已关闭的卡带出 Closed list —— store 的 “reopened” note 会显示在消息行），移到 Closed/Open 是关闭/重开（`archive`），移到其它 label list 则贴上那个 label（`move-list`）。
 - web 面板：`pi-web/kanban/` 通过 HTTP/SSE 提供同一份存储的看板；看板是 pi-web 的**主视图**（main view）—— 点 web 侧栏的 `Kanban` 按钮后它直接替掉会话窗口（顶部 Header + 聊天区 + 输入框），`Back to session` / `Esc` / 选中某个会话都会回到会话窗口。面板里的每个抽屉（条目详情、新建条目、新建/设置项目）都是 `role="dialog" aria-modal="true"` 的对话框，打开时把焦点拿进抽屉；因此抽屉打开时 `Esc` 只关抽屉（宿主 Escape 会给 `[aria-modal="true"]` 让路，不会退出整个看板视图）。看板本体是两行工具条（项目选择 + 实时连接点 + `+ New`/`⟳`；搜索 + assignee/label 过滤与可点的过滤 chip + 结果计数）加一个横向滚动的列区（列宽 288/264/240 px，≤ 640 px 时 `min(82vw, 320px)`）和右侧详情抽屉（≥ 1100 px 880 px、821–1099 px 780 px、≤ 820 px 满宽）；所有颜色取宿主主题变量，因此随 pi-web 的 Auto/Dark/Light 设置自动切换（详见 `pi-web/kanban/README.md`）。 移动端（≤ 820 px）：工具条收成单行（项目选择 + 搜索 + `+ New` + 筛选按钮，点开是底部 sheet，里面是同一份 assignee/label 选择、`Clear`、`Show closed items`、`New project` / `Project settings` / `Refresh board`），看板上方多了一条列 tab 条（`aria-current`、点击跳列、跟着横滑走），手机上一次一列（`x mandatory` + `scroll-snap-stop: always`），卡片加大并带一个 `⋮` 打开**移动 sheet**（触屏不再走指针拖拽，长按 450 ms 同效），详情抽屉变成固定全屏 sheet、原有 meta 行变成底部固定操作栏（状态、Claim/Release、`Close`/`Reopen`、`Delete…`，44 px 触点、`100dvh` + 安全区 + `--app-h` 键盘抬升、16 px 评论框）。
-- `kanban-cli.ts board [--project ID | --all] [--closed]` 输出纯文本看板（脚本 / 非 TTY；`--closed` 同时列出已关闭条目）；`kanban-cli.ts rebuild` 跑 `rebuildDerived`（participants、评论计数）。
+- `kanban-cli.ts board [--project ID | --all] [--closed]` 输出纯文本看板（脚本 / 非 TTY；列头用 list 短名 `Open (N):` / `Doing (N):` / … / `Closed (N):`，表头的总数对「同时在 Open 和状态 list 里」的卡片只算一次；`--closed` 把已关闭条目内联列出）；`kanban-cli.ts lists [--project ID | --all]` 输出各 list 的计数与 List Options；`kanban-cli.ts migrate [--project ID | --all] [--dry-run]` 跑 board list 迁移；`kanban-cli.ts rebuild` 跑 `rebuildDerived`（participants、评论计数）。
+
+### 状态与 board list
+
+条目的**状态**是 `labels` 里的 scoped label：`state::todo`、`state::doing`、`state::idea`、`state::done`（`STATE_LABELS`，会 seed 进每个项目的 label 候选池）。`state::*` label **互斥** —— 写一个就替换掉上一个（`withScopedLabel`），所以每个条目恰好带一个状态 label。旧的 `status` 字段保留为**派生镜像**（`statusOf(item)`：优先 `state::*` label，没有时回退到旧的 `status`，兼容迁移前的数据），并且所有入口仍然接受它（工具 `status`、`/kanban move`、RPC、web）：`normalizeStateName` 会去掉 `state::` 前缀，并把旧别名 `planning` 归到 `idea`。`state::done` 只是状态 —— **不会**关闭条目，改状态也永远不会动 `closedAt`。状态名一律规范成小写：写 `state::Doing` 实际存 `state::doing`（手工写成 `state::Doing` 的条目文件读出来也是 `doing`，`filter.status: "done"` 和 `state::done` 列照样命中），而显式写的 `state::planning` label 保留名字 `planning` —— `planning` → `idea` 这个别名只作用于旧的 `status` 输入。
+
+**关闭是另一条轴。** `archived`（Closed list）与 `closedAt`（关闭时间，重开后置回 `null`）只由 close/reopen 写：`archiveItem`、`moveItemToList({ archived })`、`updateItem({ archived })`、工具的 `close`/`reopen`/`archive`、`/kanban close|reopen`、RPC 的 `archive`、TUI 的 `x`。关闭**保留 labels**（已关闭的卡身上还挂着 `state::doing`）。
+
+**board** 渲染的是 *list*，顺序如下：
+
+| list | kind | 成员 | 说明 |
+| --- | --- | --- | --- |
+| `Open` | `open` | 所有未关闭条目 | 最左；`showOpenList`，默认 **true** |
+| `board.lists` 每项一个 | `label` | 带该 label 的条目（`state::*` list 则按条目状态判定，旧 `status` 兜底） | 默认 board 是 `state-doing`、`state-todo`、`state-idea`、`state-done`（list id `state-doing`、label `state::doing`、显示名 `Doing`） |
+| `Closed` | `closed` | 所有已关闭条目 | 最右；`showClosedList`，默认 **false** |
+
+**同一张卡会同时出现在多个 list 里**（照 GitLab 的行为）：Open **和**它的 `state::*` list 各出现一次。所以凡是计数的地方都按 `project#number` 去重 —— 工具 `board` 表头、`lists`、`list` 动作、TUI/CLI 的纯文本看板。`board.lists` 里也可以放别的 scope 的 label（`priority::high` → list id `priority-high`）：移到这种列只贴那个 label、不动状态，它也不是状态列。
+
+两个总数回答两个问题：`board` 表头（`kanban demo: 2 items (…)`）数的是**本视图渲染出来的卡片** —— 已去重，被本视图隐藏的已关闭条目不算在内（板上条目全关掉时会打印 `0 items`）；而 `lists` 打印 `N items (O open, C closed)` —— 板上的全部条目，含已关闭的。
+
+**把已关闭条目移到 `state::*` list 会把它重新打开（reopen）。** `moveItemToList` 把状态 label 当作「从 Closed 拖到状态 list」（未显式给 `archived` 时为 `false`）并返回一条 note，工具（`note: moved out of the Closed list onto a state list (reopened)`）、`/kanban move`（`… → doing — moved out of the Closed list …`）和 TUI 的消息都会显示它。这就是「从 Closed 拖出来」的手势；`move { list: "open" }`、`reopen` 以及 TUI 对已关闭卡按 `x` 是只重开不动状态，`move { list: "closed" }` / `close` / `x` 是只关闭不动状态。想改已关闭条目的状态而**保持关闭**，请用 patch：工具 `update { status: "doing" }`（或 `update { labels: ["state::doing"] }`），它只换 label，不碰 `archived`/`closedAt`。
+
+board 配置存在 `projects.json` 的每个项目里：`board: { lists: [{ id, kind: "label", label }], showOpenList, showClosedList, migratedAt? }`。旧的 `columns` 数组**保留但已废弃** —— 仍然照写、新代码不再读它，这样旧的 `web.js`、旧 TUI 进程或外部脚本都还能用；两者冲突时以 `board` 为准。`updateProject(id, { board })` 做部分合并，所以 `{ showClosedList: true }` 不会重置 lists。这两个布尔值就是 board 的 **List Options**：`List Options: showOpenList=… showClosedList=…`（工具 `lists`、`kanban-cli.ts lists`）、`project_update { showOpenList/showClosedList }`、`/kanban option <show-open|show-closed> <on|off> [--project <id>]`，以及 web 看板的 List Options 菜单（见 `pi-web/kanban/README.md`）。`boardView({ showOpenList?, showClosedList? })` 可以对单次渲染覆盖它们 —— TUI 的 `C` 就是这么做的。**全局总览**（`scope: "all"` / TUI 的全局视图）取各项目 List Options 的并集，并用同一个并集给每个项目分桶：只要有一个项目显示 Closed list，总览就渲染**一个** `Closed` 组（排最后），装着每个项目的所有已关闭条目 —— 所以 `showClosedList` 为 false 的项目的已关闭条目也会出现在那里（它自己的单板视图仍然隐藏它们并计 `+N closed`）；所有项目都不显示时，总览照旧隐藏已关闭条目、在 label 组上以 `closed` 计数。
+
+### 迁移（`status` → `state::*` + board 配置）
+
+`kanban/migrate.ts`（`BOARD_MIGRATION_VERSION = 2`）把旧 store 幂等地升到上面的形状：
+
+1. **注册表**（持 `projects.lock`）：把 4 个 `state::*` label seed 进 `project.labels`，由 `columns` 推导 `board`（`doing` → `state-doing`、`todo` → `state-todo`、`planning` → `state-idea`、`idea` → `state-idea`、`done` → `state-done`，合并去重），打上 `board.migratedAt`，`columns` 原样保留。没有变化就不写盘；
+2. **每个 board**（持看板锁）：没有 `state::*` label 的条目补上 `state::<status>`（`planning` → `state::idea`，无 status → `state::todo`）；已经有 `state::*` 的条目以 label 为准、只刷新 `status` 镜像；`rev + 1`、`updatedAt` 不动，每个被改的条目追加一条 `update` 事件，评论和其它所有字段逐字节不变（解析失败的条目文件计入 `skipped`、原样留着）；
+3. **一次备份**，在第一次写之前落到 `<root>/backups/pre-migrate-<ts>/`（`projects.json` + 整个 `boards/` 树）；回滚就是把这个目录拷回根目录。`backup: false` 跳过备份，`dryRun` 完全不写盘；
+4. **幂等**：第二次跑报 `0 items changed`、不建备份、不写任何文件。
+
+触发点（全部幂等）：工具的 `migrate` 动作（`{ dryRun }`，或带 `{ project }` 只迁一个 board）、`/kanban migrate [project] [--dry-run]`、`kanban-cli.ts migrate [--project ID | --all] [--dry-run]`，以及 `initStore(dir)` —— 它 best-effort 调 `migrateAllBoards(root, { backup: false })`（锁被占用或 `projects.json` 读不出来都不影响 init），让 CLI / 测试入口落到已迁移的 store 上。**读路径永不迁移**：`boardView`/`boardStats`/`itemView` 保持无锁只读、不写盘；没有状态 label 的旧条目依然会出现在 Open 以及它 `status` 对应的 `state::*` list 里。
+
+本阶段上线时真实 store 的只读快照：5 个项目、**67 条**，`status` done 47 / todo 14 / doing 4 / idea 2（其中两条旧 `planning` 归入 `idea`），**12 条 archived（已关闭）** —— 迁移后每条恰好一个 `state::*` label，`projects.json` 每个项目多出 `board`、`columns` 保持不变，再跑一次不写任何文件。
 
 ### popup 简版 TUI
 
-布局分档：`W ≥ 100` 卡片 2 行（标题 + `● 2 ◐ me`）、`80 ≤ W < 100` 单行卡、`W < 80` 单行卡且只显示 `focus ± 1` 三列；`z` 把 focus 列放大到全宽。列等宽 —— `colW = floor((W - 4) / 5)`，尾列吃余数 —— 每列独立滚动，溢出时末尾显示 `⋮ +N`。标题条依次是 项目 · 视图（project/global）· `N closed` / `showing closed` chip · `/filter` chip · 提示消息 · 状态；focus 列头反显**且**带 `▶` 标记，选中卡带 `▸`，不单靠颜色区分。只用单宽 glyph（✓ ● ◐ ○ ▶ ▸ · ✎ ⧉ ⋮ …）。彩色模式下，列间那一格空格换成暗色 `│` 竖线，非 focus 列头是粗体列名 + 弱化计数（done 列整体压暗），未选中卡的第二行 meta 压暗 —— 只改样式：可见文本与每格宽度与无色帧逐字节一致。
+布局分档：`W ≥ 100` 卡片 2 行（标题 + `● 2 ◐ me`）、`80 ≤ W < 100` 单行卡、`W < 80` 单行卡且只显示 `focus ± 1` 三列；`z` 把 focus 列放大到全宽。列等宽 —— `colW = floor((W - 4) / 5)`，尾列吃余数 —— 每列独立滚动，溢出时末尾显示 `⋮ +N`。标题条依次是 项目 · 视图（project/global）· `N closed` / `showing closed list` chip · `/filter` chip · 提示消息 · 状态；focus 列头反显**且**带 `▶` 标记，选中卡带 `▸`，不单靠颜色区分。只用单宽 glyph（✓ ● ◐ ○ ▶ ▸ · ✎ ⧉ ⋮ …）。彩色模式下，列间那一格空格换成暗色 `│` 竖线，非 focus 列头是粗体列名 + 弱化计数（done 列整体压暗），未选中卡的第二行 meta 压暗 —— 只改样式：可见文本与每格宽度与无色帧逐字节一致。
 
 | 键 | 动作 |
 | --- | --- |
 | `q` / `Ctrl-C` | 退出（`Esc` 永不退出：只取消输入、关闭覆盖层或清过滤） |
-| `h` `l` `←` `→`、`1..5` | 换列 / 直跳某列 |
+| `h` `l` `←` `→`、`1..9` | 换列 / 直跳某列（默认 board 是 Open、Doing、Todo、Idea、Done，按 `C` 后 Closed 是第 6 个） |
 | `j` `k` `↓` `↑`、`g` `G`、`PgUp` `PgDn` | 选卡、列首/列尾、翻页 |
 | `⏎` | 详情覆盖层（只读：status、assignees、labels、weight、dates、parent/children、links、description 前几行、评论、最近 events、`✎ edit in web`） |
-| `m` 后按 `1..5` / `h l`、`⏎`、`Esc` | 移动模式：选目标列、确认、取消 |
-| `H` / `L` | 把卡左/右移一列 |
+| `m` 后按 `1..9` / `h l`、`⏎`、`Esc` | 移动模式：选目标 list、确认、取消 |
+| `H` / `L` | 把卡左/右移一个 list |
 | `a` / `u` | 认领（`assignees += actor`）/ 取消认领 |
 | `c` | 单行评论（`⏎` 提交、`Esc` 取消、退格编辑） |
 | `x` | 关闭选中的卡（`archived: true`）；已经是关闭状态时则重新打开（`archived: false`） |
 | `X` 再 `y` | 真删除该卡；`Esc`/`n`/其它键取消。未关闭的卡会在确认提示里标出 `(not closed — delete anyway)`，写入带 `force: true` + `expectedRev`（按两次键即明确确认） |
-| `C` | 显示已关闭的卡（开关）：带 `includeArchived: true` 重读看板 |
+| `C` | 显示 Closed list（**本次会话本地开关**）：带 `showClosedList: true` 重读看板。它绝不写项目的 `Show Closed list` List Option；Closed list 排在最后 —— 六个 list 一次最多显示五个，所以按 `6` 跳到它 |
 | `p` | 切项目覆盖层（含全局视图） |
 | `/` | 跨列实时过滤（`Esc` 或空 `⏎` 清除） |
-| `r` / `z` / `?` | 重载 / 放大 focus 列 / 帮助覆盖层 |
+| `r` / `z` / `?` | 重载 / 放大 focus 列 / 帮助覆盖层（键位表在 80×24 下完整可见） |
 
 写操作走 store 并带 `expectedRev`：冲突时给一行提示并重载该 item，不崩。`watchBoard`（30 ms 去抖，重载节流 100 ms）让看板在别的 agent 或 web 面板编辑时保持实时；重绘按行 diff（`paintTuiFrame`，绝不使用 `\x1b[2J`）。TUI 不占用 `Ctrl-b` / `Ctrl-s` / `Ctrl-z` / `Home` / `End` / `Ctrl-Shift-方向键`（tmux 绑定），单独的 `Esc` 会在 30 ms 后冲刷，因此 `escape-time` 非 0 也能用。它需要 TTY：非 TTY 会打印提示并以 2 退出（请用 `kanban-cli.ts board`）。
 
 ### 关闭（close = archived）与真删除（delete）
 
-**关闭就是 `archived`。** `close`/`reopen`、工具的 `archive { archived: true|false }`、RPC 的 `archive`、TUI 的 `x`、`/kanban close|reopen` 都是给 item 写同一个 `archived` 字段 —— 关闭不是第二个隐藏标志，`closedAt`（进入 done 列的时间）跟它无关。关闭后条目仍在磁盘上，评论与事件都保留，只是从所有默认看板视图里消失（`boardView` 在 `filter.includeArchived` 为 true 之前都过滤 archived），用 `reopen` / `C` / `--closed` / `includeArchived: true` 随时找回。列视图另外带 `closed: N` —— 该列因关闭被隐藏、且满足其余过滤条件的条目数（为 0 时省略字段）；工具里显示成 `… N closed (pass includeArchived: true)`，TUI/CLI 里是列头/列尾的计数。
+**关闭就是 `archived` + `closedAt`。** `close`/`reopen`、工具的 `archive { archived: true|false }` 与 `move { list: "closed" | "open" }`、RPC 的 `archive`、TUI 的 `x`、`/kanban close|reopen` 都是给 item 写同一个 `archived` 字段并打上 `closedAt`（关闭时间；重开时清回 `null`）—— 关闭不是第二个隐藏标志，而且与状态无关：关闭保留 labels，`state::done` 也绝不关闭条目。关闭后条目仍在磁盘上，评论、事件和 labels 都保留，只是退出 Open list 和所有 label list，住进 **Closed** list —— 只有项目的 `showClosedList` List Option 打开时看板才渲染它（TUI 的 `C` 是本次会话本地打开，`--closed` / `includeArchived: true` 则按老方式把已关闭条目内联进 label list）。用 `reopen` / `open` / `includeArchived: true` 随时找回。label/open 列视图另外带 `closed: N` —— 该列因关闭被隐藏、且满足其余过滤条件的条目数（为 0 时省略字段，Closed list 已显示时也没有）；工具里显示成 `… N closed (pass includeArchived: true, or show the Closed list)`，TUI/CLI 里是列头/列尾的计数。
 
 **删除是真删，并且有守卫。** `deleteItem(root, project, number, { force?, expectedRev?, base?, actor? })`（工具 `delete`、`/kanban delete`、TUI `X`+`y`）会删掉 `items/<n>.json` 和两段评论文件（`comments/<n>.jsonl` 及轮转后的 `comments/<n>.1.jsonl`）。整个过程在板锁内按以下顺序完成：
 
@@ -238,7 +273,7 @@ Usage:
 
 删一个不存在的条目（或重复删除）是 `not-found`，不会幂等地返回 ok。`items/<n>.json` 存在但解析不出来时返回 `not-found` 并在消息里点名该文件 —— 读不出来的数据**绝不** `rmSync`，留给人工处理。板锁被占用是 `lock`，什么都不删。步骤之间崩溃只会留下两种残留：「引用已清、条目还在」（可重试）或「条目已删、引用短暂悬空」（各渲染端本来就容忍 link/parent 目标缺失），两种都可读、都可恢复。
 
-本阶段的已知限制：（1）全局总览只给「仍有至少一个可见条目」的列上报 `closed` 计数 —— 整列都被关闭时该列根本不在 payload 里，因此其隐藏计数在全局视图不显示（单板视图始终上报）；（2）store 层的 `linkItems` 仍允许链到已不存在的编号（只有工具的 `link` 动作会校验目标存在），所以删除之后、手里已有该编号的调用者仍可能写出悬空 link —— 被清理条目上的 `rev` bump 会让持有旧 rev 的客户端先撞 `conflict`，各渲染端本就容忍 link 目标缺失。
+本阶段的已知限制：（1）全局总览只给「仍有至少一个可见条目」的列上报 `closed` 计数 —— 整列都被关闭时该列根本不在 payload 里，因此其隐藏计数在全局视图不显示（单板视图始终上报）；（2）store 层的 `linkItems` 仍允许链到已不存在的编号（只有工具的 `link` 动作会校验目标存在），所以删除之后、手里已有该编号的调用者仍可能写出悬空 link —— 被清理条目上的 `rev` bump 会让持有旧 rev 的客户端先撞 `conflict`，各渲染端本就容忍 link 目标缺失；（3）同时处在 Open 和状态 list 的卡片是「一个条目、两个 list」—— 移走不会让它从另一个 list 消失，`order` 也是条目级单值，所以它两处的排序位置相同；（4）唯一的旧别名是 `status`/状态**输入**上的 `planning` → `idea`；显式写的 `state::planning` **label** 保留名字 `planning`（想要五态板就在 `board.lists` 里加一条），`state::done` 是真正的状态 label、从来不是别名；（5）没有批量编辑（多选 + 批量贴 label/关闭），没有列重排/增删列的 UI（那是 `projects.json` 的 `board.lists` 与 `updateProject({ board })`），label 也没有自定义颜色 —— scoped chip 的颜色是哈希出来的 `labelTone`。
 
 项目是**用户自己维护的逻辑项目**：一个项目可以跨多个仓库（例如 `yvault-factory`、`yvault-factory-apps`、`yvault-cd` 同属 `yvault` 这一个项目），并且不再有任何自动登记 —— 已去掉 cwd → 项目（realpath 最长前缀 / git 仓库 / remote 归一化）与 `ensureProject` 自动注册。`~/.pi/agent/kanban/projects.json` 里每个项目声明 `name`、可选 `description`、`columns`（`{id, name, canonical, done}` —— 默认五列 doing/todo/planning/idea/done，`canonical` 把项目私有列归到全局列，例如 `shipping → done`）、`labels` 候选池，以及 `repos`/`paths`。`repos`/`paths` 仅作信息（展示给用户、给 agent 当上下文参考），**不参与 item 归属**：`item.project` 永远显式传入，`create`/`new` 不传项目直接报 `invalid_request: project is required`。
 
@@ -289,12 +324,12 @@ Usage:
 
 ## 测试
 
-在本目录执行 `node --test *.test.ts` 即可跑完整测试套件（约 360 个测试，含 CLI、守护进程与 node 查看器的子进程集成测试）。`sidebar-state.test.ts` 覆盖共享状态文件，`sidebar-daemon.test.ts` 覆盖守护进程协议/帧/锁/空闲退出，`sidebar-viewer.test.ts` 覆盖 node 查看器（滚动、焦点、stale/重连、回退），`sidebar-cli-daemon.test.ts` 覆盖 CLI 集成（画家的 `go build`、守护进程监管、`status`、`close-all`、本地模式共享折叠状态、node 查看器回退），`kanban-tui.test.ts` 覆盖 popup TUI 的纯逻辑（60/80/100/120 × 24/40 的布局分档、列溢出、按键解码、reducer 状态机及其 effects、close/delete 确认与 show-closed、详情/帮助/项目覆盖层、帧 diff），`kanban-cli.test.ts` 覆盖其外层 CLI（argv 解析含 popup 启动器的 argv、actor/视图解析、effect → store 写入与真实冲突、`board --closed`/`rebuild`/非 TTY 退出码、用假 TTY 流驱动的交互循环含 `x`/`C`/`X`+`y`/`X`+`Esc`）。看板存储/查询/工具测试在 `kanban/*.test.ts`（`node --test kanban/*.test.ts`）。
+在本目录执行 `node --test *.test.ts` 即可跑完整测试套件（约 360 个测试，含 CLI、守护进程与 node 查看器的子进程集成测试）。`sidebar-state.test.ts` 覆盖共享状态文件，`sidebar-daemon.test.ts` 覆盖守护进程协议/帧/锁/空闲退出，`sidebar-viewer.test.ts` 覆盖 node 查看器（滚动、焦点、stale/重连、回退），`sidebar-cli-daemon.test.ts` 覆盖 CLI 集成（画家的 `go build`、守护进程监管、`status`、`close-all`、本地模式共享折叠状态、node 查看器回退），`kanban-tui.test.ts` 覆盖 popup TUI 的纯逻辑（60/80/100/120 × 24/40 的布局分档、列溢出、按键解码、reducer 状态机及其 effects、close/delete 确认与 `C` 本地 Closed list、`columnMovePlan`（state/close/open/label 四种目标列）、详情/帮助/项目覆盖层、帧 diff），`kanban-cli.test.ts` 覆盖其外层 CLI（argv 解析含 popup 启动器的 argv、actor/视图解析、effect → store 写入与真实冲突（含 `move-list`）、`board --closed`/`lists`/`migrate`/`rebuild`/非 TTY 退出码、用假 TTY 流驱动的交互循环含 `x`/`C`/`X`+`y`/`X`+`Esc`）。看板存储/查询/工具测试在 `kanban/*.test.ts`（`node --test kanban/*.test.ts`）。
 
 ## 说明
 
 - 这里的一切都由 TUI 驱动：非 TUI 会话（`hasUI=false` 或 `mode !== "tui"`）不发布任何内容、不触碰存储，也不执行任何 tmux 命令。
 - 卡片内容跟随 `~/.pi/agent/pi-status.json` 里 pi-status 的 `render` 配置。
 - 改完配置或代码后执行 `/pi-panel:sidebar reload`（重置渲染配置缓存并重启面板与渲染器守护进程）或 `/reload`。
-- `sidebar-cli.ts status --store <dir>` 用一行输出渲染器守护进程的锁 pid、存活状态、socket 路径与共享折叠状态的版本。
+- `sidebar-cli.ts status --store <dir>` 用一行输出渲染器守护进程的锁 pid、存活状态、socket 路径、共享折叠状态的版本与代码状态（`code=ok|stale|-`）。
 - tmux 用户：点击需要 `set -g mouse on`，焦点状态需要 `set -g focus-events on`。

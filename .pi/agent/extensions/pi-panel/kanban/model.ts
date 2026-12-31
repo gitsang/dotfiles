@@ -78,7 +78,7 @@ export interface ColumnDef {
 	name: string;
 	/** board-wide column this column belongs to (`done` in every board) */
 	canonical: string;
-	/** true when landing in this column closes the item (`closedAt`) */
+	/** the board's done column (kept for old readers; `board.lists` and `state::done` decide the board) */
 	done: boolean;
 }
 
@@ -98,7 +98,10 @@ export interface KanbanProject {
 	repos: RepoRef[];
 	/** local directories belonging to this project — informational only */
 	paths: string[];
+	/** @deprecated the board's columns now live in `board.lists`; kept for old readers */
 	columns: ColumnDef[];
+	/** board lists (label lists + Open/Closed toggles) — the authoritative column config */
+	board: BoardConfig;
 	/** candidate label pool offered by the UI */
 	labels: string[];
 	createdAt: number;
@@ -116,6 +119,8 @@ export interface BoardMeta {
 	labels: string[];
 	/** number handed to the next created item; bumped inside the board lock */
 	nextNumber: number;
+	/** set by the board migration (`migrate.ts`); absent on a never-migrated board */
+	migratedAt?: number;
 }
 
 export interface ItemLink {
@@ -130,7 +135,7 @@ export interface KanbanItem {
 	title: string;
 	/** markdown body */
 	description: string;
-	/** column id; an item whose status names no column is still kept as is */
+	/** derived mirror of the item's `state::*` label (`statusOf`); "" when it has none */
 	status: string;
 	/** float position inside the column (ascending) */
 	order: number;
@@ -148,7 +153,10 @@ export interface KanbanItem {
 	createdAt: number;
 	updatedBy: KanbanActor;
 	updatedAt: number;
-	/** set while the item sits in a done column, cleared when it leaves one */
+	/**
+	 * when the item was closed (moved to the Closed list), cleared again by a
+	 * reopen — NOT the time it entered `state::done`: a state change never touches it
+	 */
 	closedAt: number | null;
 	rev: number;
 	archived?: boolean;
@@ -522,6 +530,466 @@ export function defaultStatusFor(columns: readonly ColumnDef[]): string {
 }
 
 // ---------------------------------------------------------------------------
+// Scoped labels (`state::doing`) and board lists
+// ---------------------------------------------------------------------------
+
+/** The label scope that carries an item's state. */
+export const STATE_SCOPE = "state";
+/** The four built-in state labels, seeded into every project's label pool. */
+export const STATE_LABELS = ["state::todo", "state::doing", "state::idea", "state::done"] as const;
+/** State a new item lands in when the caller names none. */
+export const DEFAULT_STATE = "todo";
+/** Legacy `status` spellings that fold into a state (read-only compatibility). */
+export const LEGACY_STATE_ALIASES: Record<string, string> = { planning: "idea" };
+
+/** The two implicit board lists that are not backed by a label. */
+export const OPEN_LIST_ID = "open";
+export const CLOSED_LIST_ID = "closed";
+
+function splitScopedLabel(label: string): { scope: string; name: string } | undefined {
+	const value = typeof label === "string" ? label.trim() : "";
+	const at = value.indexOf("::");
+	if (at < 0) return undefined;
+	const scope = value.slice(0, at).trim();
+	const name = value.slice(at + 2).trim();
+	if (scope.length === 0 || name.length === 0) return undefined;
+	return { scope, name };
+}
+
+/** `"state::doing"` → `"state"`; undefined for an unscoped label. */
+export function labelScope(label: string): string | undefined {
+	return splitScopedLabel(label)?.scope;
+}
+
+/** `"state::doing"` → `"doing"`; an unscoped label is returned as is. */
+export function labelName(label: string): string {
+	const value = typeof label === "string" ? label.trim() : "";
+	const parts = splitScopedLabel(value);
+	return parts ? parts.name : value;
+}
+
+export function isScopedLabel(label: string): boolean {
+	return splitScopedLabel(label) !== undefined;
+}
+
+/**
+ * Canonical spelling of a state label: lowercase scope and name
+ * (`state::Doing` → `state::doing`). Another scope is left alone.
+ */
+function canonicalStateLabel(parts: { scope: string; name: string }): string {
+	return `${parts.scope.toLowerCase()}::${parts.name.toLowerCase()}`;
+}
+
+/**
+ * `"doing"` → `"state::doing"`; a label already carrying the state scope is
+ * canonicalised (`state::Doing` → `state::doing`), another scope is returned as is.
+ */
+export function stateLabel(name: string): string {
+	const value = (typeof name === "string" ? name : "").trim();
+	if (value.length === 0) return "";
+	const parts = splitScopedLabel(value);
+	if (parts) return parts.scope.toLowerCase() === STATE_SCOPE ? canonicalStateLabel(parts) : value;
+	return `${STATE_SCOPE}::${value.toLowerCase()}`;
+}
+
+/**
+ * A state name from loose input: trimmed, lowercased, `state::` stripped and the
+ * legacy aliases applied (`planning` → `idea`). A scoped label of ANOTHER scope
+ * is not a state name (`priority::high` → undefined).
+ */
+export function normalizeStateName(value: string): string | undefined {
+	const raw = (typeof value === "string" ? value : "").trim().toLowerCase();
+	if (raw.length === 0) return undefined;
+	let name = raw;
+	const at = raw.indexOf("::");
+	if (at >= 0) {
+		const scope = raw.slice(0, at).trim();
+		if (scope !== STATE_SCOPE) return undefined;
+		name = raw.slice(at + 2).trim();
+	}
+	if (name.length === 0) return undefined;
+	return LEGACY_STATE_ALIASES[name] ?? name;
+}
+
+/**
+ * Add `next` and drop every other label of the same scope (scoped labels are
+ * mutually exclusive; the scope is compared case-insensitively). A `state::*`
+ * label is stored in its canonical lowercase form (`state::Doing` →
+ * `state::doing`), other scopes keep the spelling they were given. Idempotent:
+ * the same call twice yields the same list. An unscoped `next` is simply
+ * appended when missing.
+ */
+export function withScopedLabel(labels: readonly string[], next: string): string[] {
+	const raw = typeof next === "string" ? next.trim() : "";
+	if (raw.length === 0) return [...labels];
+	const parts = splitScopedLabel(raw);
+	if (!parts) {
+		return labels.includes(raw) ? [...labels] : [...labels, raw];
+	}
+	const scope = parts.scope.toLowerCase();
+	const value = scope === STATE_SCOPE ? canonicalStateLabel(parts) : raw;
+	const out: string[] = [];
+	let placed = false;
+	for (const label of labels) {
+		if (labelScope(label)?.toLowerCase() !== scope) {
+			out.push(label);
+			continue;
+		}
+		if (!placed) {
+			out.push(value);
+			placed = true;
+		}
+	}
+	if (!placed) out.push(value);
+	return out;
+}
+
+/** Every label of `scope` removed (an unscoped/empty scope is a no-op). */
+export function withoutScopedLabel(labels: readonly string[], scope: string): string[] {
+	const wanted = typeof scope === "string" ? scope.trim().toLowerCase() : "";
+	if (wanted.length === 0) return [...labels];
+	return labels.filter((label) => labelScope(label)?.toLowerCase() !== wanted);
+}
+
+/**
+ * The state an item's labels name: the first `state::*` label's short name
+ * (lowercased, so a hand-written `state::Doing` still reads as `doing` and
+ * matches filters — the legacy `planning` alias is NOT applied here, an explicit
+ * `state::planning` label stays `planning`), else the legacy `fallbackStatus`
+ * (aliases applied), else `""`.
+ */
+export function statusOfLabels(labels: readonly string[], fallbackStatus?: string): string {
+	for (const label of labels ?? []) {
+		const parts = splitScopedLabel(typeof label === "string" ? label : "");
+		if (!parts || parts.scope.toLowerCase() !== STATE_SCOPE) continue;
+		return parts.name.toLowerCase();
+	}
+	return normalizeStateName(typeof fallbackStatus === "string" ? fallbackStatus : "") ?? "";
+}
+
+/** The state of an item: `state::*` label first, legacy `status` as fallback. */
+export function statusOf(item: Pick<KanbanItem, "labels" | "status">): string {
+	return statusOfLabels(item.labels ?? [], item.status);
+}
+
+/** True for a label that names a state (full name or its short state name). */
+export function isStateLabel(label: string): boolean {
+	return labelScope(label)?.toLowerCase() === STATE_SCOPE;
+}
+
+export type BoardListKind = "label" | "open" | "closed";
+
+export interface BoardList {
+	/** list id: `state-doing` | `open` | `closed` | `priority-high` */
+	id: string;
+	kind: BoardListKind;
+	/** label full name (`state::doing`); only for `kind === "label"` */
+	label?: string;
+	/** derived display name (`Doing`, `Open`, `Closed`) — never persisted */
+	name: string;
+}
+
+export interface BoardConfig {
+	/** the label-backed lists, in board order (Open/Closed are implicit) */
+	lists: BoardList[];
+	/** render the Open list (leftmost): every non-archived item */
+	showOpenList: boolean;
+	/** render the Closed list (rightmost): every archived item */
+	showClosedList: boolean;
+	/** stamped by the board migration; absent on a never-migrated project */
+	migratedAt?: number;
+}
+
+/** Board order of the four built-in state list labels. */
+const DEFAULT_BOARD_LIST_LABELS: readonly string[] = [
+	"state::doing",
+	"state::todo",
+	"state::idea",
+	"state::done",
+];
+
+function openList(): BoardList {
+	return { id: OPEN_LIST_ID, kind: "open", name: "Open" };
+}
+
+function closedList(): BoardList {
+	return { id: CLOSED_LIST_ID, kind: "closed", name: "Closed" };
+}
+
+/**
+ * List id for a label: `state::doing` → `state-doing`. `open`/`closed` are
+ * reserved (and `taken` holds the ids already handed out); a collision appends
+ * `-2`, `-3`, …
+ */
+export function listIdForLabel(label: string, taken?: Iterable<string>): string {
+	const raw = (typeof label === "string" ? label : "").trim().toLowerCase();
+	const slug = raw
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 32)
+		.replace(/-+$/g, "");
+	const base = slug.length > 0 ? slug : "list";
+	const used = new Set<string>([OPEN_LIST_ID, CLOSED_LIST_ID]);
+	for (const id of taken ?? []) used.add(id);
+	if (!used.has(base)) return base;
+	for (let suffix = 2; suffix < 1000; suffix += 1) {
+		const trimmed = base.slice(0, Math.max(1, 40 - String(suffix).length - 1)).replace(/-+$/g, "");
+		const candidate = `${trimmed}-${suffix}`;
+		if (!used.has(candidate)) return candidate;
+	}
+	return `${base.slice(0, 24)}-${Date.now().toString(36)}`;
+}
+
+/** Display name of a list: the label's short name capitalised, `Open` / `Closed`. */
+export function listName(list: Pick<BoardList, "kind" | "label">): string {
+	if (list.kind === "open") return "Open";
+	if (list.kind === "closed") return "Closed";
+	const name = labelName(list.label ?? "");
+	if (name.length === 0) return "List";
+	return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function labelBoardList(label: string, taken?: Iterable<string>, id?: string): BoardList {
+	const value = label.trim();
+	return {
+		id: id ?? listIdForLabel(value, taken),
+		kind: "label",
+		label: value,
+		name: listName({ kind: "label", label: value }),
+	};
+}
+
+/** Label lists for `labels`, in order, de-duplicated by label with unique ids. */
+function buildLabelLists(labels: readonly string[]): BoardList[] {
+	const taken = new Set<string>();
+	const seen = new Set<string>();
+	const out: BoardList[] = [];
+	for (const raw of labels) {
+		const label = (typeof raw === "string" ? raw : "").trim();
+		if (label.length === 0 || label.length > LABEL_MAX_CHARS) continue;
+		if (seen.has(label)) continue;
+		seen.add(label);
+		const list = labelBoardList(label, taken);
+		taken.add(list.id);
+		out.push(list);
+	}
+	return out;
+}
+
+/** The default board: `Doing, Todo, Idea, Done` lists, Open shown, Closed hidden. */
+export function defaultBoardConfig(): BoardConfig {
+	return {
+		lists: buildLabelLists(DEFAULT_BOARD_LIST_LABELS),
+		showOpenList: true,
+		showClosedList: false,
+	};
+}
+
+/**
+ * The board config a legacy `columns[]` declaration maps onto: one state label
+ * list per column, in column order, `planning` folded into `state::idea` and
+ * duplicates merged. Empty/invalid columns fall back to the default board.
+ */
+export function boardConfigFromColumns(columns: readonly ColumnDef[]): BoardConfig {
+	const labels: string[] = [];
+	for (const column of columns ?? []) {
+		const source = nonEmptyString(column?.canonical) ?? nonEmptyString(column?.id);
+		if (!source) continue;
+		const name = normalizeStateName(source);
+		if (!name) continue;
+		labels.push(stateLabel(name));
+	}
+	const lists = buildLabelLists(labels);
+	if (lists.length === 0) return defaultBoardConfig();
+	return { lists, showOpenList: true, showClosedList: false };
+}
+
+/** Lenient label-list parser: invalid entries are dropped one by one. */
+function normalizeBoardLists(value: unknown): BoardList[] {
+	if (!Array.isArray(value)) return [];
+	const taken = new Set<string>();
+	const seen = new Set<string>();
+	const out: BoardList[] = [];
+	for (const entry of value) {
+		let label: string | undefined;
+		let wantedId: string | undefined;
+		if (typeof entry === "string") {
+			label = nonEmptyString(entry);
+		} else if (isPlainObject(entry)) {
+			if (entry.kind !== undefined && entry.kind !== "label") continue;
+			label = nonEmptyString(entry.label) ?? nonEmptyString(entry.id);
+			wantedId = nonEmptyString(entry.id);
+		}
+		if (!label || label.length > LABEL_MAX_CHARS) continue;
+		if (seen.has(label)) continue;
+		seen.add(label);
+		const id = wantedId && COLUMN_ID_PATTERN.test(wantedId) && !taken.has(wantedId) && wantedId !== OPEN_LIST_ID && wantedId !== CLOSED_LIST_ID
+			? wantedId
+			: undefined;
+		const list = labelBoardList(label, taken, id);
+		taken.add(list.id);
+		out.push(list);
+	}
+	return out;
+}
+
+/**
+ * Lenient board config parser. Missing/invalid fields fall back to `fallback`
+ * (the default board when omitted), which makes this the merge used by partial
+ * `board` patches too.
+ */
+export function normalizeBoardConfig(value: unknown, fallback?: BoardConfig): BoardConfig {
+	const base = fallback ?? defaultBoardConfig();
+	if (!isPlainObject(value)) return cloneBoardConfig(base);
+	const lists = Array.isArray(value.lists) ? normalizeBoardLists(value.lists) : [];
+	const config: BoardConfig = {
+		lists: lists.length > 0 ? lists : base.lists.map((list) => ({ ...list })),
+		showOpenList: typeof value.showOpenList === "boolean" ? value.showOpenList : base.showOpenList,
+		showClosedList: typeof value.showClosedList === "boolean" ? value.showClosedList : base.showClosedList,
+	};
+	const migratedAt = finiteNumber(value.migratedAt) ?? base.migratedAt;
+	if (migratedAt !== undefined) config.migratedAt = Math.trunc(migratedAt);
+	return config;
+}
+
+function cloneBoardConfig(config: BoardConfig): BoardConfig {
+	const out: BoardConfig = {
+		lists: (config.lists ?? []).map((list) => ({ ...list })),
+		showOpenList: config.showOpenList !== false,
+		showClosedList: config.showClosedList === true,
+	};
+	if (config.migratedAt !== undefined) out.migratedAt = config.migratedAt;
+	return out;
+}
+
+/** The persisted shape of a board config: `{lists: [{id, kind, label}], showOpenList, showClosedList, migratedAt?}`. */
+export function serializeBoardConfig(config: BoardConfig): Record<string, unknown> {
+	const out: Record<string, unknown> = {
+		lists: (config?.lists ?? [])
+			.filter((list) => list.kind === "label")
+			.map((list) => {
+				const entry: Record<string, unknown> = { id: list.id, kind: "label" };
+				if (list.label !== undefined) entry.label = list.label;
+				return entry;
+			}),
+		showOpenList: config?.showOpenList !== false,
+		showClosedList: config?.showClosedList === true,
+	};
+	if (config?.migratedAt !== undefined) out.migratedAt = config.migratedAt;
+	return out;
+}
+
+/** The lists rendered for a board, in order: `[Open] + label lists + [Closed]`. */
+export function visibleLists(
+	config: BoardConfig,
+	override?: { showOpenList?: boolean; showClosedList?: boolean },
+): BoardList[] {
+	const showOpen = override?.showOpenList ?? config?.showOpenList ?? true;
+	const showClosed = override?.showClosedList ?? config?.showClosedList ?? false;
+	const out: BoardList[] = [];
+	if (showOpen) out.push(openList());
+	for (const list of config?.lists ?? []) {
+		if (list.kind !== "label") continue;
+		out.push({ ...list, name: list.name ?? listName(list) });
+	}
+	if (showClosed) out.push(closedList());
+	return out;
+}
+
+/**
+ * Resolve one list by id (`state-doing`), label full name (`state::doing`), short
+ * label name (`doing`) or state alias (`planning` → the idea list). `open` and
+ * `closed` always resolve, whether or not the board shows them.
+ */
+export function listForId(
+	config: BoardConfig | readonly BoardList[] | null | undefined,
+	id: string,
+): BoardList | undefined {
+	const wanted = typeof id === "string" ? id.trim() : "";
+	if (wanted.length === 0) return undefined;
+	const lists: readonly BoardList[] = Array.isArray(config)
+		? config
+		: ((config as BoardConfig | null | undefined)?.lists ?? []);
+	const candidates: BoardList[] = [openList(), ...lists.filter((list) => list.kind === "label"), closedList()];
+	const needle = wanted.toLowerCase();
+	const wantedState = normalizeStateName(wanted);
+	for (const list of candidates) {
+		const name = list.name ?? listName(list);
+		if (list.id === wanted || list.id.toLowerCase() === needle) return { ...list, name };
+		if (list.kind !== "label" || list.label === undefined) continue;
+		if (list.label === wanted || list.label.toLowerCase() === needle) return { ...list, name };
+		if (labelName(list.label).toLowerCase() === needle) return { ...list, name };
+		if (
+			wantedState !== undefined &&
+			labelScope(list.label)?.toLowerCase() === STATE_SCOPE &&
+			wantedState === normalizeStateName(labelName(list.label))
+		) {
+			return { ...list, name };
+		}
+	}
+	return undefined;
+}
+
+/** The label lists of a project's board (empty for an unknown project). */
+export function boardListsFor(project: KanbanProject | null | undefined): BoardList[] {
+	const lists = project?.board?.lists ?? [];
+	return lists
+		.filter((list) => list.kind === "label")
+		.map((list) => ({ ...list, name: list.name ?? listName(list) }));
+}
+
+/**
+ * Whether an item belongs in a list: Open = every non-archived item, Closed =
+ * every archived item, a label list = the items carrying that label (or, for a
+ * `state::*` list, whose state — label first, legacy `status` as fallback — is
+ * that state). An item can be in several lists at once (Open + its state list).
+ */
+export function itemInList(
+	item: Pick<KanbanItem, "labels" | "status" | "archived">,
+	list: BoardList,
+): boolean {
+	if (list.kind === "open") return item.archived !== true;
+	if (list.kind === "closed") return item.archived === true;
+	const label = (list.label ?? "").trim();
+	if (label.length === 0) return false;
+	if ((item.labels ?? []).includes(label)) return true;
+	if (labelScope(label)?.toLowerCase() === STATE_SCOPE) {
+		return stateLabel(statusOf(item)).toLowerCase() === label.toLowerCase();
+	}
+	return false;
+}
+
+/**
+ * The labels an item has after it is moved into `target`: a label list applies
+ * its label (same-scope exclusivity for scoped labels), Open/Closed leave the
+ * labels alone.
+ */
+export function listMoveLabels(labels: readonly string[], target: BoardList): string[] {
+	if (target.kind !== "label") return [...labels];
+	return withScopedLabel(labels, target.label ?? "");
+}
+
+/**
+ * Does `wanted` select these labels? Either the full label is present, or it is
+ * a state name / short state label (`doing`, `state::doing`, `planning`) whose
+ * state matches the item's state (label first, legacy `status` as fallback).
+ */
+export function labelMatches(
+	labels: readonly string[],
+	wanted: string,
+	fallbackStatus?: string,
+): boolean {
+	const value = (typeof wanted === "string" ? wanted : "").trim();
+	if (value.length === 0) return false;
+	if ((labels ?? []).includes(value)) return true;
+	const state = normalizeStateName(value);
+	if (state === undefined) return false;
+	const current = statusOfLabels(labels, fallbackStatus);
+	if (current.length === 0) return false;
+	return current.toLowerCase() === state || normalizeStateName(current) === state;
+}
+
+// ---------------------------------------------------------------------------
 // Ordering
 // ---------------------------------------------------------------------------
 
@@ -621,8 +1089,8 @@ export function normalizeBoardMeta(value: unknown, fallback: BoardMetaFallback =
 		? normalizeStringList(value.labels, { maxItems: 128, maxChars: LABEL_MAX_CHARS })
 		: [];
 	const nextNumber = isPlainObject(value) ? positiveInt(value.nextNumber) : undefined;
-	return {
-		v: KANBAN_VERSION,
+	const meta: BoardMeta = {
+		v: Math.max(KANBAN_VERSION, isPlainObject(value) ? nonNegativeInt(value.v) ?? 0 : 0),
 		columns: columns.length > 0 ? columns : fallbackColumns.length > 0 ? fallbackColumns : defaultColumns(),
 		labels:
 			labels.length > 0
@@ -630,6 +1098,9 @@ export function normalizeBoardMeta(value: unknown, fallback: BoardMetaFallback =
 				: normalizeStringList(fallback.labels, { maxItems: 128, maxChars: LABEL_MAX_CHARS }),
 		nextNumber: nextNumber ?? positiveInt(fallback.nextNumber) ?? 1,
 	};
+	const migratedAt = isPlainObject(value) ? finiteNumber(value.migratedAt) : undefined;
+	if (migratedAt !== undefined) meta.migratedAt = Math.trunc(migratedAt);
+	return meta;
 }
 
 /**
@@ -645,12 +1116,15 @@ export function normalizeProject(value: unknown, now = 0): KanbanProject | null 
 	const description = nonEmptyString(value.description);
 	const paths = normalizeStringList(value.paths, { maxItems: 64, maxChars: 4096 });
 	const columns = normalizeColumns(value.columns);
+	const resolved = columns.length > 0 ? columns : defaultColumns();
 	const project: KanbanProject = {
 		id,
 		name,
 		repos: normalizeRepoRefs(value.repos),
 		paths,
-		columns: columns.length > 0 ? columns : defaultColumns(),
+		columns: resolved,
+		// a project written before board lists existed derives them from its columns
+		board: value.board === undefined ? boardConfigFromColumns(resolved) : normalizeBoardConfig(value.board),
 		labels: normalizeStringList(value.labels, { maxItems: 128, maxChars: LABEL_MAX_CHARS }),
 		createdAt: finiteNumber(value.createdAt) ?? now,
 		updatedAt: finiteNumber(value.updatedAt) ?? finiteNumber(value.createdAt) ?? now,

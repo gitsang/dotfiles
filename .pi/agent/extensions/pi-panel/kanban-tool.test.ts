@@ -8,7 +8,7 @@
  * a small plain-object stub as the fallback when there is no pi install.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,6 +58,7 @@ const registered = registerHooks({
 	},
 });
 const tool = await import("./kanban-tool.ts");
+const { boardView } = await import("./kanban/query.ts");
 
 after(() => {
 	registered?.deregister?.();
@@ -328,7 +329,10 @@ test("new validates its input and accepts the optional fields", (t) => {
 
 	const badStatus = run(ctx, { action: "new", project: "project", title: "x", status: "nope" });
 	assert.equal(errorOf(badStatus).code, "invalid_request");
-	assert.match(errorOf(badStatus).message, /unknown status "nope".*columns: doing/);
+	assert.match(
+		errorOf(badStatus).message,
+		/unknown state "nope"; state labels: state::todo, state::doing, state::idea, state::done/,
+	);
 
 	const first = run(ctx, { action: "new", project: "project", title: "Parent", status: "todo" });
 	const parent = (first.details.item as { number: number }).number;
@@ -346,7 +350,8 @@ test("new validates its input and accepts the optional fields", (t) => {
 	});
 	assert.equal(second.isError, undefined, text(second));
 	const item = second.details.item as Record<string, unknown>;
-	assert.deepEqual(item.labels, ["kanban", "p3"]);
+	assert.deepEqual(item.labels, ["kanban", "p3", "state::todo"], "a new item gets the default state::todo label");
+	assert.equal(item.status, "todo", "and status mirrors the state label");
 	assert.equal(item.weight, 2);
 	assert.equal(item.startDate, "2025-01-01");
 	assert.equal(item.dueDate, "2025-01-05");
@@ -397,28 +402,44 @@ test("board and list render columns, hide archived items and honour scope and li
 	run(ctx, { action: "archive", id: "project#3" });
 
 	const board = run(ctx, { action: "board" });
-	assert.match(text(board), /^kanban project: 2 items \(doing 1, todo 1, planning 0, idea 0, done 0\)/);
-	assert.match(text(board), /doing \(1\):\n  project#1  One/);
-	assert.match(text(board), /todo \(1\):\n  project#2  Two/);
-	const columns = board.details.columns as Array<{ id: string; count: number; items: Array<{ id: string }> }>;
-	assert.deepEqual(columns.map((column) => [column.id, column.count]), [
-		["doing", 1],
-		["todo", 1],
-		["planning", 0],
-		["idea", 0],
-		["done", 0],
-	]);
+	assert.match(
+		text(board),
+		/^kanban project: 2 items \(open 2, state-doing 1, state-todo 1, state-idea 0, state-done 0\)/,
+	);
+	// column headers use the list short names, the header counts the list ids
+	assert.match(text(board), /Open \(2\):\n  project#1  One/);
+	assert.match(text(board), /Doing \(1\):\n  project#1  One/);
+	assert.match(text(board), /Todo \(1\):\n  project#2  Two/);
+	const columns = board.details.columns as Array<{
+		id: string;
+		kind: string;
+		label?: string;
+		count: number;
+		items: Array<{ id: string }>;
+	}>;
+	assert.deepEqual(
+		columns.map((column) => [column.id, column.kind, column.count]),
+		[
+			["open", "open", 2],
+			["state-doing", "label", 1],
+			["state-todo", "label", 1],
+			["state-idea", "label", 0],
+			["state-done", "label", 0],
+		],
+	);
+	assert.equal(columns[1]?.label, "state::doing");
+	assert.deepEqual(board.details.listOptions, { showOpenList: true, showClosedList: false });
 
 	const withArchived = run(ctx, { action: "board", includeArchived: true });
-	assert.match(text(withArchived), /todo \(2\)/);
-	assert.match(text(withArchived), /project#3  Three  \(closed\)/);
+	assert.match(text(withArchived), /Todo \(2\)/);
+	assert.match(text(withArchived), /project#3  Three  #state::todo  \(closed\)/);
 
 	const limited = run(ctx, { action: "board", limit: 1 });
 	assert.equal((limited.details.columns as Array<{ items: unknown[] }>)[0].items.length, 1);
 
 	const list = run(ctx, { action: "list" });
 	assert.match(text(list), /^kanban list project: 2 items/);
-	assert.equal((list.details.items as unknown[]).length, 2);
+	assert.equal((list.details.items as unknown[]).length, 2, "a card in Open and its state list is listed once");
 	const todo = run(ctx, { action: "list", status: "todo" });
 	assert.match(text(todo), /^kanban list project: 1 item/);
 	const crossed = run(ctx, { action: "list", status: "done" });
@@ -504,7 +525,7 @@ test("update patches fields and refuses a stale expectedRev with the current ite
 	assert.equal(errorOf(badStatus).code, "invalid_request");
 });
 
-test("move changes the column, validates it and stamps closedAt in a done column", (t) => {
+test("move changes the state, validates it and never closes an item", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
 	useProject(ctx);
@@ -516,7 +537,10 @@ test("move changes the column, validates it and stamps closedAt in a done column
 
 	const unknown = run(ctx, { action: "move", id: "project#1", status: "shipping" });
 	assert.equal(errorOf(unknown).code, "invalid_request");
-	assert.match(errorOf(unknown).message, /columns: doing, todo, planning, idea, done/);
+	assert.match(
+		errorOf(unknown).message,
+		/state labels: state::todo, state::doing, state::idea, state::done/,
+	);
 
 	const moved = run(ctx, { action: "move", id: "project#1", status: "todo" });
 	assert.equal(moved.isError, undefined, text(moved));
@@ -525,8 +549,20 @@ test("move changes the column, validates it and stamps closedAt in a done column
 	const done = run(ctx, { action: "move", id: "project#1", status: "done" });
 	assert.equal(done.isError, undefined, text(done));
 	assert.equal((done.details.item as { status: string }).status, "done");
+	assert.deepEqual((done.details.item as { labels: string[] }).labels, ["state::done"]);
 	const shown = run(ctx, { action: "show", id: "project#1" });
-	assert.equal((shown.details.item as { closedAt: number | null }).closedAt !== null, true);
+	assert.equal(
+		(shown.details.item as { closedAt: number | null }).closedAt,
+		null,
+		"state::done is a state, not a close: closedAt stays null",
+	);
+	assert.equal((shown.details.item as { archived?: boolean }).archived, undefined);
+
+	// planning is an alias of idea and replaces the state label (state:: labels are exclusive)
+	const planned = run(ctx, { action: "move", id: "project#1", status: "planning" });
+	assert.equal(planned.isError, undefined, text(planned));
+	assert.deepEqual((planned.details.item as { labels: string[] }).labels, ["state::idea"]);
+	assert.equal((planned.details.item as { status: string }).status, "idea");
 
 	const stale = run(ctx, { action: "move", id: "project#1", status: "todo", expectedRev: 1 });
 	assert.equal(errorOf(stale).code, "conflict");
@@ -966,16 +1002,16 @@ test("close hides the item, reopen restores it and the board counts the closed o
 
 	const board = run(ctx, { action: "board" });
 	assert.match(text(board), /^kanban project: 0 items/);
-	assert.match(text(board), /done \(0\):\n  … 1 closed \(pass includeArchived: true\)/);
+	assert.match(text(board), /Done \(0\):\n  … 1 closed \(pass includeArchived: true, or show the Closed list\)/);
 	const columns = board.details.columns as Array<{ id: string; closed?: number }>;
-	assert.equal(columns.find((column) => column.id === "done")?.closed, 1);
-	assert.equal("closed" in (columns.find((column) => column.id === "todo") ?? {}), false);
+	assert.equal(columns.find((column) => column.id === "state-done")?.closed, 1);
+	assert.equal("closed" in (columns.find((column) => column.id === "state-todo") ?? {}), false);
 	const list = run(ctx, { action: "list" });
 	assert.match(text(list), /0 items/);
 
 	// includeArchived brings it back, marked as closed
 	const shownBoard = run(ctx, { action: "board", includeArchived: true });
-	assert.match(text(shownBoard), /project#1  Done thing  \(closed\)/);
+	assert.match(text(shownBoard), /project#1  Done thing  #state::done  \(closed\)/);
 	const shown = run(ctx, { action: "show", id: "project#1" });
 	assert.match(text(shown), /closed: true/);
 
@@ -1051,4 +1087,521 @@ test("delete with force removes an open item directly; expectedRev conflicts and
 	// the number is not reused
 	const next = run(ctx, { action: "new", project: "project", title: "Second" });
 	assert.equal((next.details.item as { id: string }).id, "project#2");
+});
+
+// ---------------------------------------------------------------------------
+// scoped state labels, board lists and the migration (phase 2)
+// ---------------------------------------------------------------------------
+
+test("new and update derive the state from labels and keep scoped labels exclusive", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx);
+
+	// a new item without a state lands in state::todo
+	const plain = run(ctx, { action: "new", project: "project", title: "Plain" });
+	assert.equal(plain.isError, undefined, text(plain));
+	assert.equal((plain.details.item as { status: string }).status, "todo");
+	assert.deepEqual((plain.details.item as { labels: string[] }).labels, ["state::todo"]);
+	assert.match(text(plain), /^created project#1 in todo: Plain/);
+
+	// a state:: label in `labels` is the state (status is derived from it)
+	const labelled = run(ctx, { action: "new", project: "project", title: "Labelled", labels: ["bug", "state::doing"] });
+	assert.equal(labelled.isError, undefined, text(labelled));
+	assert.equal((labelled.details.item as { status: string }).status, "doing");
+	assert.deepEqual((labelled.details.item as { labels: string[] }).labels, ["bug", "state::doing"]);
+
+	// labels win over status, and the reply says so
+	const both = run(ctx, {
+		action: "new",
+		project: "project",
+		title: "Both",
+		status: "done",
+		labels: ["state::idea"],
+	});
+	assert.equal(both.isError, undefined, text(both));
+	assert.equal((both.details.item as { status: string }).status, "idea");
+	assert.match(text(both), /state:: label wins over status/);
+	assert.match(String(both.details.note ?? ""), /state:: label wins over status/);
+
+	// two state labels: the last one wins (scoped labels are exclusive)
+	const exclusive = run(ctx, {
+		action: "new",
+		project: "project",
+		title: "Exclusive",
+		labels: ["state::todo", "state::done"],
+	});
+	assert.equal(exclusive.isError, undefined, text(exclusive));
+	assert.deepEqual((exclusive.details.item as { labels: string[] }).labels, ["state::done"]);
+	assert.equal((exclusive.details.item as { status: string }).status, "done");
+	assert.match(text(exclusive), /scoped labels are exclusive/);
+
+	// update: labels replace the state label, status follows
+	const updated = run(ctx, { action: "update", id: "project#1", labels: ["state::doing", "x"] });
+	assert.equal(updated.isError, undefined, text(updated));
+	assert.deepEqual((updated.details.item as { labels: string[] }).labels, ["state::doing", "x"]);
+	assert.equal((updated.details.item as { status: string }).status, "doing");
+	// an explicit status patch swaps the state label (mutually exclusive)
+	const moved = run(ctx, { action: "update", id: "project#1", status: "planning" });
+	assert.equal(moved.isError, undefined, text(moved));
+	assert.deepEqual((moved.details.item as { labels: string[] }).labels, ["state::idea", "x"]);
+	assert.equal((moved.details.item as { status: string }).status, "idea");
+});
+
+test("move takes a state or a list: open/closed close and reopen, state lists swap the state label", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Movable", status: "doing", labels: ["ui"] });
+
+	// status and list are exclusive
+	const both = run(ctx, { action: "move", id: "project#1", status: "todo", list: "state-todo" });
+	assert.equal(errorOf(both).code, "invalid_request");
+	assert.match(errorOf(both).message, /not both/);
+
+	// an unknown list names the lists the board has
+	const unknown = run(ctx, { action: "move", id: "project#1", list: "nope" });
+	assert.equal(errorOf(unknown).code, "invalid_request");
+	assert.match(errorOf(unknown).message, /unknown list "nope" for project; lists: open, state-doing, state-todo, state-idea, state-done, closed/);
+
+	// list id, label full name and short state name all resolve to the state list
+	const byList = run(ctx, { action: "move", id: "project#1", list: "state-idea" });
+	assert.equal(byList.isError, undefined, text(byList));
+	assert.match(text(byList), /^moved project#1 to idea \(rev 2\)/);
+	assert.deepEqual((byList.details.item as { labels: string[] }).labels, ["ui", "state::idea"]);
+
+	const byLabel = run(ctx, { action: "move", id: "project#1", list: "state::doing" });
+	assert.equal(byLabel.isError, undefined, text(byLabel));
+	assert.deepEqual((byLabel.details.item as { labels: string[] }).labels, ["ui", "state::doing"]);
+
+	const byShort = run(ctx, { action: "move", id: "project#1", list: "todo" });
+	assert.equal(byShort.isError, undefined, text(byShort));
+	assert.match(text(byShort), /^moved project#1 to todo/);
+
+	// list: closed closes (archived + closedAt), labels untouched
+	const closed = run(ctx, { action: "move", id: "project#1", list: "closed" });
+	assert.equal(closed.isError, undefined, text(closed));
+	assert.match(text(closed), /^moved project#1 to closed \(rev 5\)/);
+	assert.equal((closed.details.item as { archived?: boolean }).archived, true);
+	assert.deepEqual((closed.details.item as { labels: string[] }).labels, ["ui", "state::todo"], "close keeps the labels");
+
+	// list: open reopens without touching the state
+	const opened = run(ctx, { action: "move", id: "project#1", list: "open" });
+	assert.equal(opened.isError, undefined, text(opened));
+	assert.match(text(opened), /^moved project#1 to open \(rev 6\)/);
+	assert.equal((opened.details.item as { archived?: boolean }).archived, undefined);
+	assert.deepEqual((opened.details.item as { labels: string[] }).labels, ["ui", "state::todo"]);
+
+	// moving a closed card back onto a state list reopens it (the kernel says so)
+	run(ctx, { action: "move", id: "project#1", list: "closed" });
+	const reopen = run(ctx, { action: "move", id: "project#1", list: "state-doing" });
+	assert.equal(reopen.isError, undefined, text(reopen));
+	assert.equal((reopen.details.item as { archived?: boolean }).archived, undefined);
+	assert.match(text(reopen), /reopened/);
+});
+
+test("move { list } onto another scope's label list applies that label and keeps the state", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx, "project");
+	// give the board a priority::high list next to the state lists
+	const patched = run(ctx, {
+		action: "project_update",
+		project: "project",
+		labels: ["state::todo", "state::doing", "state::idea", "state::done", "priority::high"],
+	});
+	assert.equal(patched.isError, undefined, text(patched));
+	// register the list through the board config (the tool exposes the List Options only)
+	const projectsFile = join(harness.kanbanDir, "projects.json");
+	const raw = JSON.parse(readFileSync(projectsFile, "utf8")) as {
+		projects: Array<{ id: string; board: { lists: Array<{ id: string; kind: string; label?: string }> } }>;
+	};
+	const project = raw.projects.find((entry) => entry.id === "project");
+	assert.ok(project);
+	project.board.lists.push({ id: "priority-high", kind: "label", label: "priority::high" });
+	writeFileSync(projectsFile, `${JSON.stringify(raw, null, 2)}\n`, "utf8");
+
+	run(ctx, { action: "new", project: "project", title: "Prioritised", status: "doing" });
+	const moved = run(ctx, { action: "move", id: "project#1", list: "priority-high" });
+	assert.equal(moved.isError, undefined, text(moved));
+	assert.match(text(moved), /^moved project#1 to priority-high/);
+	const item = moved.details.item as { labels: string[]; status: string };
+	assert.deepEqual(item.labels, ["state::doing", "priority::high"]);
+	assert.equal(item.status, "doing", "a non-state list leaves the state alone");
+});
+
+test("lists reports every board list, the List Options and the counts, deduplicated", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx, "project", "Project");
+	run(ctx, { action: "new", project: "project", title: "One", status: "doing" });
+	run(ctx, { action: "new", project: "project", title: "Two", status: "todo" });
+	run(ctx, { action: "new", project: "project", title: "Three", status: "todo" });
+	run(ctx, { action: "close", id: "project#3" });
+
+	const lists = run(ctx, { action: "lists" });
+	assert.equal(lists.isError, undefined, text(lists));
+	// 3 items, not 5: a card in Open and its state list is counted once
+	assert.match(text(lists), /^kanban lists project: 3 items \(2 open, 1 closed\)/);
+	assert.match(text(lists), /List Options: showOpenList=true {2}showClosedList=false/);
+	assert.match(text(lists), /\n {2}open +Open +2 items\n/);
+	assert.match(text(lists), /\n {2}state-doing +Doing +1 item\n/);
+	assert.match(text(lists), /\n {2}state-todo +Todo +1 item {2}\(\+1 closed\)\n/);
+	assert.match(text(lists), /\n {2}closed +Closed +1 item {2}\(hidden: showClosedList is false\)\n/);
+	assert.match(text(lists), /move an item into a list with: \{ action: "move", id, list: <list id> \}/);
+	const details = lists.details as {
+		total: number;
+		open: number;
+		closed: number;
+		showOpenList: boolean;
+		showClosedList: boolean;
+		lists: Array<{ id: string; kind: string; count: number; closed?: number; visible: boolean; hiddenBy?: string }>;
+	};
+	assert.equal(details.total, 3);
+	assert.equal(details.open, 2);
+	assert.equal(details.closed, 1);
+	assert.equal(details.showOpenList, true);
+	assert.equal(details.showClosedList, false);
+	assert.deepEqual(
+		details.lists.map((list) => [list.id, list.kind, list.count, list.visible]),
+		[
+			["open", "open", 2, true],
+			["state-doing", "label", 1, true],
+			["state-todo", "label", 1, true],
+			["state-idea", "label", 0, true],
+			["state-done", "label", 0, true],
+			["closed", "closed", 1, false],
+		],
+	);
+	assert.equal(details.lists.find((list) => list.id === "closed")?.hiddenBy, "showClosedList");
+	assert.equal(details.lists.find((list) => list.id === "state-todo")?.closed, 1, "the archived card is counted, not listed");
+
+	// the global view groups by list id across projects
+	useProject(ctx, "second", "Second");
+	run(ctx, { action: "new", project: "second", title: "Elsewhere", status: "doing" });
+	const all = run(ctx, { action: "lists", scope: "all" });
+	assert.equal(all.isError, undefined, text(all));
+	assert.match(text(all), /^kanban lists all projects: 4 items \(3 open, 1 closed\)/);
+	const allDetails = all.details as { lists: Array<{ id: string; count: number }> };
+	assert.deepEqual(
+		allDetails.lists.map((list) => [list.id, list.count]),
+		[
+			["open", 3],
+			["state-doing", 2],
+			["state-todo", 1],
+			["state-idea", 0],
+			["state-done", 0],
+			["closed", 1],
+		],
+	);
+});
+
+test("project_update turns the List Options on and off, and the board follows them", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx, "project", "Project");
+	run(ctx, { action: "new", project: "project", title: "Closed one", status: "done" });
+	run(ctx, { action: "close", id: "project#1" });
+
+	const before = run(ctx, { action: "board", project: "project" });
+	assert.deepEqual(before.details.listOptions, { showOpenList: true, showClosedList: false });
+	assert.equal((before.details.columns as Array<{ id: string }>).some((column) => column.id === "closed"), false);
+
+	const updated = run(ctx, { action: "project_update", project: "project", showClosedList: true });
+	assert.equal(updated.isError, undefined, text(updated));
+	const summary = updated.details.project as {
+		listOptions: { showOpenList: boolean; showClosedList: boolean };
+		lists: Array<{ id: string; label?: string; name: string }>;
+		columns: string[];
+	};
+	assert.deepEqual(summary.listOptions, { showOpenList: true, showClosedList: true });
+	assert.deepEqual(summary.lists.map((list) => list.id), ["state-doing", "state-todo", "state-idea", "state-done"]);
+	assert.equal(summary.lists[0]?.label, "state::doing");
+	assert.equal(summary.lists[0]?.name, "Doing");
+	assert.deepEqual(summary.columns, ["doing", "todo", "planning", "idea", "done"], "columns stay for old readers");
+
+	const after = run(ctx, { action: "board", project: "project" });
+	assert.deepEqual(after.details.listOptions, { showOpenList: true, showClosedList: true });
+	assert.match(text(after), /Closed \(1\):\n  project#1  Closed one  #state::done  \(closed\)/);
+	assert.match(text(after), /^kanban project: 1 item \(open 0, state-doing 0, state-todo 0, state-idea 0, state-done 0, closed 1\)/);
+
+	const noOpen = run(ctx, {
+		action: "project_update",
+		project: "project",
+		showOpenList: false,
+		showClosedList: false,
+	});
+	assert.equal(noOpen.isError, undefined, text(noOpen));
+	const noOpenBoard = run(ctx, { action: "board", project: "project" });
+	assert.deepEqual(noOpenBoard.details.listOptions, { showOpenList: false, showClosedList: false });
+	assert.deepEqual(
+		(noOpenBoard.details.columns as Array<{ id: string }>).map((column) => column.id),
+		["state-doing", "state-todo", "state-idea", "state-done"],
+	);
+	const lists = run(ctx, { action: "lists", project: "project" });
+	assert.match(text(lists), /\n {2}open +Open +0 items {2}\(hidden: showOpenList is false\)\n/);
+});
+
+test("migrate brings an old store to the board-list shape, is idempotent and honours dryRun", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	const root = harness.kanbanDir;
+	const board = join(root, "boards", "old");
+	mkdirSync(join(board, "items"), { recursive: true });
+	writeFileSync(
+		join(root, "projects.json"),
+		`${JSON.stringify({
+			v: 1,
+			projects: [
+				{
+					id: "old",
+					name: "Old",
+					repos: [],
+					paths: [],
+					columns: [
+						{ id: "doing", name: "Doing", canonical: "doing" },
+						{ id: "todo", name: "Todo", canonical: "todo" },
+						{ id: "planning", name: "Planning", canonical: "planning" },
+						{ id: "idea", name: "Idea", canonical: "idea" },
+						{ id: "done", name: "Done", canonical: "done", done: true },
+					],
+					labels: [],
+					createdAt: 1,
+					updatedAt: 1,
+				},
+			],
+		})}\n`,
+		"utf8",
+	);
+	writeFileSync(
+		join(board, "meta.json"),
+		`${JSON.stringify({ v: 1, labels: [], nextNumber: 3 })}\n`,
+		"utf8",
+	);
+	const legacy = (number: number, title: string, status: string) => ({
+		v: 1,
+		number,
+		project: "old",
+		title,
+		description: "",
+		status,
+		order: number * 1024,
+		assignees: [],
+		participants: [],
+		labels: ["legacy"],
+		links: [],
+		comments: 0,
+		createdBy: { id: "human:old", kind: "human", name: "old" },
+		createdAt: 1000,
+		updatedBy: { id: "human:old", kind: "human", name: "old" },
+		updatedAt: 1000,
+		closedAt: null,
+		rev: 1,
+	});
+	writeFileSync(join(board, "items", "1.json"), `${JSON.stringify(legacy(1, "Doing one", "doing"))}\n`, "utf8");
+	writeFileSync(join(board, "items", "2.json"), `${JSON.stringify(legacy(2, "Planned one", "planning"))}\n`, "utf8");
+
+	// dryRun reports what would change and writes nothing
+	const dry = run(ctx, { action: "migrate", dryRun: true });
+	assert.equal(dry.isError, undefined, text(dry));
+	assert.match(text(dry), /^kanban migrate \(dry run\): 1 project, 2 items changed/);
+	assert.equal((dry.details.report as { dryRun: boolean }).dryRun, true);
+	assert.equal(JSON.parse(readFileSync(join(board, "items", "1.json"), "utf8")).labels.includes("state::doing"), false);
+	assert.equal(existsSync(join(root, "backups")), false);
+
+	// the real run migrates the registry, the meta and every item, and takes a backup
+	const migrated = run(ctx, { action: "migrate" });
+	assert.equal(migrated.isError, undefined, text(migrated));
+	const report = migrated.details.report as {
+		itemsChanged: number;
+		backup: string | null;
+		projects: Array<{ project: string; labelsAdded: string[]; itemsChanged: number; boardAdded: boolean }>;
+	};
+	assert.equal(report.itemsChanged, 2);
+	assert.equal(report.projects[0]?.project, "old");
+	assert.equal(report.projects[0]?.boardAdded, true);
+	assert.deepEqual(report.projects[0]?.labelsAdded, ["state::todo", "state::doing", "state::idea", "state::done"]);
+	assert.equal(report.backup !== null && existsSync(report.backup), true);
+	assert.match(text(migrated), /backup: /);
+	const first = JSON.parse(readFileSync(join(board, "items", "1.json"), "utf8")) as { labels: string[]; status: string };
+	assert.deepEqual(first.labels, ["legacy", "state::doing"]);
+	assert.equal(first.status, "doing");
+	const second = JSON.parse(readFileSync(join(board, "items", "2.json"), "utf8")) as { labels: string[]; status: string };
+	assert.deepEqual(second.labels, ["legacy", "state::idea"], "planning folds into state::idea");
+	assert.equal(second.status, "idea");
+	const registry = JSON.parse(readFileSync(join(root, "projects.json"), "utf8")) as {
+		projects: Array<{ columns: unknown[]; labels: string[]; board: { lists: Array<{ id: string; label?: string }>; showOpenList: boolean; showClosedList: boolean } }>;
+	};
+	assert.deepEqual(registry.projects[0]?.labels, ["state::todo", "state::doing", "state::idea", "state::done"]);
+	assert.equal(registry.projects[0]?.columns.length, 5, "columns stays for old readers");
+	assert.deepEqual(registry.projects[0]?.board.lists.map((list) => list.label), [
+		"state::doing",
+		"state::todo",
+		"state::idea",
+		"state::done",
+	]);
+	assert.equal(registry.projects[0]?.board.showOpenList, true);
+	assert.equal(registry.projects[0]?.board.showClosedList, false);
+
+	// a second run writes nothing and takes no new backup
+	const again = run(ctx, { action: "migrate" });
+	assert.equal(again.isError, undefined, text(again));
+	const againReport = again.details.report as { itemsChanged: number; backup: string | null };
+	assert.equal(againReport.itemsChanged, 0);
+	assert.equal(againReport.backup, null);
+	assert.match(text(again), /already migrated — nothing was written/);
+});
+
+test("show marks an item that has no state:: label; the board still lists it in Open", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx, "project", "Project");
+	const board = join(harness.kanbanDir, "boards", "project");
+	mkdirSync(join(board, "items"), { recursive: true });
+	writeFileSync(
+		join(board, "items", "1.json"),
+		`${JSON.stringify({
+			v: 1,
+			number: 1,
+			project: "project",
+			title: "No state",
+			description: "",
+			status: "",
+			order: 1024,
+			assignees: [],
+			labels: ["legacy"],
+			links: [],
+			comments: 0,
+			createdAt: 1000,
+			updatedAt: 1000,
+			closedAt: null,
+			rev: 1,
+		})}\n`,
+		"utf8",
+	);
+
+	const shown = run(ctx, { action: "show", id: "project#1" });
+	assert.equal(shown.isError, undefined, text(shown));
+	assert.match(text(shown), /state: \(no state:: label — only in the Open list\)/);
+	assert.equal((shown.details.item as { state: string }).state, "");
+
+	const listed = run(ctx, { action: "board", project: "project" });
+	assert.match(text(listed), /^kanban project: 1 item \(open 1, state-doing 0, state-todo 0, state-idea 0, state-done 0\)/);
+	assert.match(text(listed), /Open \(1\):\n  project#1  No state  #legacy/);
+});
+
+test("renderBoardText counts a card once across Open and its state list", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx, "project", "Project");
+	run(ctx, { action: "new", project: "project", title: "Alpha", status: "doing" });
+	run(ctx, { action: "new", project: "project", title: "Beta", status: "todo" });
+	const view = boardView({ dir: harness.kanbanDir, project: "project" });
+	const rendered = tool!.renderBoardText(view, { title: "project" });
+	assert.match(rendered, /^kanban project: 2 items \(open 2, state-doing 1, state-todo 1, state-idea 0, state-done 0\)/);
+	assert.equal((rendered.match(/project#1 {2}Alpha/g) ?? []).length, 2, "Alpha is in Open and in Doing");
+	assert.match(rendered, /\nOpen \(2\):\n  project#1 {2}Alpha/);
+	assert.match(rendered, /\nDoing \(1\):\n  project#1 {2}Alpha/);
+	// the same text is what the board action returns
+	const boardText = text(run(ctx, { action: "board", project: "project" }));
+	assert.equal(boardText, rendered);
+});
+
+test("moving a closed item onto a state list reopens it (noted); update { status } keeps it closed", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx);
+	run(ctx, { action: "new", project: "project", title: "Closed one", status: "doing" });
+	run(ctx, { action: "close", id: "project#1" });
+	assert.equal((run(ctx, { action: "show", id: "project#1" }).details.item as { archived?: boolean }).archived, true);
+
+	// `move { status }` onto a state reopens (the kernel default for a state label) and says so
+	const moved = run(ctx, { action: "move", id: "project#1", status: "done" });
+	assert.equal(moved.isError, undefined, text(moved));
+	assert.match(text(moved), /^moved project#1 to done \(rev \d+\)/);
+	assert.match(text(moved), /moved out of the Closed list onto a state list \(reopened\)/);
+	assert.match(String(moved.details.note ?? ""), /reopened/);
+	const afterMove = run(ctx, { action: "show", id: "project#1" }).details.item as {
+		archived?: boolean;
+		closedAt: number | null;
+		status: string;
+	};
+	assert.equal(afterMove.archived, undefined, "the state move took it out of the Closed list");
+	assert.equal(afterMove.closedAt, null);
+	assert.equal(afterMove.status, "done");
+
+	// `move { list }` onto a state list does the same, with the same note
+	run(ctx, { action: "close", id: "project#1" });
+	const byList = run(ctx, { action: "move", id: "project#1", list: "state-doing" });
+	assert.equal(byList.isError, undefined, text(byList));
+	assert.match(text(byList), /reopened/);
+	assert.equal((byList.details.item as { archived?: boolean }).archived, undefined);
+
+	// `update { status }` / `update { labels }` change the state and KEEP the item closed
+	run(ctx, { action: "close", id: "project#1" });
+	const updated = run(ctx, { action: "update", id: "project#1", status: "idea" });
+	assert.equal(updated.isError, undefined, text(updated));
+	const afterUpdate = run(ctx, { action: "show", id: "project#1" }).details.item as {
+		archived?: boolean;
+		closedAt: number | null;
+		status: string;
+	};
+	assert.equal(afterUpdate.status, "idea");
+	assert.equal(afterUpdate.archived, true, "update keeps the item in the Closed list");
+	assert.notEqual(afterUpdate.closedAt, null, "and keeps its close time");
+	// the same through labels
+	const labelled = run(ctx, { action: "update", id: "project#1", labels: ["state::todo"] });
+	assert.equal(labelled.isError, undefined, text(labelled));
+	assert.equal((labelled.details.item as { archived?: boolean }).archived, true);
+	assert.equal((labelled.details.item as { status: string }).status, "todo");
+});
+
+test("a mixed-case state label is stored canonical and still drives status and filters", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx);
+	const created = run(ctx, { action: "new", project: "project", title: "Caps", labels: ["state::Doing"] });
+	assert.equal(created.isError, undefined, text(created));
+	assert.deepEqual((created.details.item as { labels: string[] }).labels, ["state::doing"]);
+	assert.equal((created.details.item as { status: string }).status, "doing");
+	const listed = run(ctx, { action: "list", status: "doing" });
+	assert.match(text(listed), /^kanban list project: 1 item/);
+	assert.equal((listed.details.items as unknown[]).length, 1);
+	assert.match(text(run(ctx, { action: "board", project: "project" })), /Doing \(1\):\n {2}project#1 {2}Caps/);
+	// an explicit state::planning label keeps the name planning (no legacy alias on labels)
+	const planned = run(ctx, { action: "update", id: "project#1", labels: ["state::planning"] });
+	assert.equal(planned.isError, undefined, text(planned));
+	assert.deepEqual((planned.details.item as { labels: string[] }).labels, ["state::planning"]);
+	assert.equal((planned.details.item as { status: string }).status, "planning");
+});
+
+test("lists (scope all) follows the overview's union List Options: one shared Closed list", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx, "alpha", "Alpha");
+	useProject(ctx, "beta", "Beta");
+	run(ctx, { action: "new", project: "alpha", title: "Alpha open" });
+	run(ctx, { action: "new", project: "alpha", title: "Alpha closed" });
+	run(ctx, { action: "close", id: "alpha#2" });
+	run(ctx, { action: "new", project: "beta", title: "Beta open" });
+
+	// neither project shows Closed: the archived item is hidden and counted
+	const hidden = run(ctx, { action: "lists", scope: "all" });
+	assert.equal(hidden.isError, undefined, text(hidden));
+	assert.match(text(hidden), /List Options: showOpenList=true {2}showClosedList=false/);
+	const hiddenClosed = (hidden.details.lists as Array<{ id: string; visible: boolean; hiddenBy?: string }>).find(
+		(list) => list.id === "closed",
+	);
+	assert.equal(hiddenClosed?.visible, false);
+	assert.equal(hiddenClosed?.hiddenBy, "showClosedList");
+
+	// beta turns its Closed list on: the overview shows ONE Closed list for everyone
+	const patched = run(ctx, { action: "project_update", project: "beta", showClosedList: true });
+	assert.equal(patched.isError, undefined, text(patched));
+	const shown = run(ctx, { action: "lists", scope: "all" });
+	assert.match(text(shown), /List Options: showOpenList=true {2}showClosedList=true/);
+	const lists = shown.details.lists as Array<{ id: string; visible: boolean; count: number; closed?: number }>;
+	assert.equal(lists.find((list) => list.id === "closed")?.visible, true);
+	assert.equal(lists.find((list) => list.id === "closed")?.count, 1, "alpha's archived item is in the shared Closed list");
+	assert.equal(lists.find((list) => list.id === "state-todo")?.closed, undefined, "and is no longer a hidden chip");
 });

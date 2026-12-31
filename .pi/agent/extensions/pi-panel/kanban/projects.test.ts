@@ -28,7 +28,7 @@ import {
 	updateProject,
 	writeProjectsFile,
 } from "./projects.ts";
-import { defaultColumns, type KanbanProject } from "./model.ts";
+import { defaultBoardConfig, defaultColumns, type KanbanProject } from "./model.ts";
 import { boardPaths, projectsFilePath, projectsLockPath, resolveKanbanDir, sleepSync } from "./io.ts";
 import { readBoardItems } from "./store.ts";
 
@@ -57,6 +57,7 @@ function project(id: string, overrides: Partial<KanbanProject> = {}): KanbanProj
 		repos: [],
 		paths: [],
 		columns: defaultColumns(),
+		board: defaultBoardConfig(),
 		labels: [],
 		createdAt: 1,
 		updatedAt: 1,
@@ -157,8 +158,28 @@ test("createProject registers a project with name, id, repos, paths, columns and
 		{ path: canonicalDir(workspace) },
 	]);
 	assert.deepEqual(created.project.paths, [canonicalDir(workspace)]);
-	assert.deepEqual(created.project.labels, ["bug", "feat"]);
+	// the four built-in state labels are seeded ahead of the caller's labels
+	assert.deepEqual(created.project.labels, [
+		"state::todo",
+		"state::doing",
+		"state::idea",
+		"state::done",
+		"bug",
+		"feat",
+	]);
 	assert.deepEqual(created.project.columns, defaultColumns());
+	// a project created without columns gets the default board: Doing, Todo, Idea, Done
+	assert.deepEqual(
+		created.project.board.lists.map((list) => [list.id, list.label, list.name]),
+		[
+			["state-doing", "state::doing", "Doing"],
+			["state-todo", "state::todo", "Todo"],
+			["state-idea", "state::idea", "Idea"],
+			["state-done", "state::done", "Done"],
+		],
+	);
+	assert.equal(created.project.board.showOpenList, true);
+	assert.equal(created.project.board.showClosedList, false);
 	assert.equal(created.project.createdAt, 1000);
 	assert.equal(created.project.updatedAt, 1000);
 
@@ -286,6 +307,125 @@ test("updateProject patches only the fields it is given, without churn", () => {
 	const before = readFileSync(projectsFilePath(store), "utf8");
 	const noop = updateProject("yvault", { name: "Yvault family", now: 9999 }, store);
 	assert.equal(noop.ok === true && noop.project.updatedAt, 5000);
+	assert.equal(readFileSync(projectsFilePath(store), "utf8"), before);
+});
+
+test("createProject seeds the state labels and derives the board from the columns", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	const legacy = createProject(
+		{
+			name: "Custom",
+			labels: ["bug", "state::bug"],
+			columns: [
+				{ id: "backlog", name: "Backlog", canonical: "todo", done: false },
+				{ id: "shipping", name: "Shipping", canonical: "done", done: true },
+			],
+		},
+		store,
+	);
+	assert.equal(legacy.ok, true);
+	assert.ok(legacy.ok);
+	assert.deepEqual(legacy.project.labels, [
+		"state::todo",
+		"state::doing",
+		"state::idea",
+		"state::done",
+		"bug",
+		"state::bug",
+	]);
+	// the board lists follow the declared columns (canonical todo/done -> state labels)
+	assert.deepEqual(
+		legacy.project.board.lists.map((list) => list.id),
+		["state-todo", "state-done"],
+	);
+	assert.equal(legacy.project.board.showOpenList, true);
+	assert.equal(legacy.project.board.showClosedList, false);
+
+	// an explicit board wins over the derived one
+	const explicit = createProject(
+		{
+			name: "Explicit",
+			board: {
+				lists: ["state::done", "priority::high"],
+				showOpenList: false,
+				showClosedList: true,
+			},
+		},
+		store,
+	);
+	assert.equal(explicit.ok, true);
+	assert.ok(explicit.ok);
+	assert.deepEqual(
+		explicit.project.board.lists.map((list) => [list.id, list.label, list.name]),
+		[
+			["state-done", "state::done", "Done"],
+			["priority-high", "priority::high", "High"],
+		],
+	);
+	assert.equal(explicit.project.board.showOpenList, false);
+	assert.equal(explicit.project.board.showClosedList, true);
+});
+
+test("updateProject patches `board` without resetting the rest, and keeps `columns`", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	createProject(
+		{
+			name: "Boardy",
+			id: "boardy",
+			board: { lists: ["state::doing", "state::done", "priority::high"], showOpenList: true },
+			now: 1000,
+		},
+		store,
+	);
+
+	// a partial board patch keeps the lists it does not mention
+	const closed = updateProject("boardy", { board: { showClosedList: true }, now: 2000 }, store);
+	assert.equal(closed.ok, true);
+	assert.ok(closed.ok);
+	assert.equal(closed.project.board.showClosedList, true);
+	assert.equal(closed.project.board.showOpenList, true);
+	assert.deepEqual(
+		closed.project.board.lists.map((list) => list.label),
+		["state::doing", "state::done", "priority::high"],
+	);
+	assert.deepEqual(closed.project.columns, defaultColumns(), "columns stay untouched");
+
+	// a `board` patch may replace the lists; ids are stable, names are derived in memory
+	const relisted = updateProject(
+		"boardy",
+		{ board: { lists: ["state::idea", "state::todo"] }, now: 3000 },
+		store,
+	);
+	assert.equal(relisted.ok, true);
+	assert.ok(relisted.ok);
+	assert.deepEqual(
+		relisted.project.board.lists.map((list) => [list.id, list.name]),
+		[
+			["state-idea", "Idea"],
+			["state-todo", "Todo"],
+		],
+	);
+	assert.equal(relisted.project.board.showClosedList, true, "an untouched flag keeps its value");
+
+	// the persisted board only stores {id, kind, label?} plus the flags
+	const onDisk = JSON.parse(readFileSync(projectsFilePath(store), "utf8")).projects[0].board;
+	assert.deepEqual(onDisk, {
+		lists: [
+			{ id: "state-idea", kind: "label", label: "state::idea" },
+			{ id: "state-todo", kind: "label", label: "state::todo" },
+		],
+		showOpenList: true,
+		showClosedList: true,
+	});
+	assert.deepEqual(onDisk.lists.some((list: Record<string, unknown>) => "name" in list), false);
+
+	// a board patch that changes nothing does not rewrite the file
+	const before = readFileSync(projectsFilePath(store), "utf8");
+	const noop = updateProject("boardy", { board: { showClosedList: true, showOpenList: true }, now: 9999 }, store);
+	assert.equal(noop.ok, true);
+	assert.equal(noop.ok === true && noop.project.updatedAt, 3000);
 	assert.equal(readFileSync(projectsFilePath(store), "utf8"), before);
 });
 

@@ -55,7 +55,7 @@ test("every advertised method is dispatched (nothing falls through to unknown-me
 	assert.deepEqual(unknown, { ok: false, code: "unknown-method", error: "unknown method: nope" });
 });
 
-test("board: project scope returns the board's columns, pools, projects and actor", () => {
+test("board: project scope returns the board's lists, pools, projects and actor", () => {
 	const root = makeRoot();
 	register(root, "alpha", []);
 	const first = createItem(root, "alpha", "First task", { labels: ["web"], assignees: ["agent:bob"] });
@@ -67,18 +67,45 @@ test("board: project scope returns the board's columns, pools, projects and acto
 	assert.equal(payload.project, "alpha");
 	assert.equal(payload.actor.id, "human:tester");
 	assert.equal(payload.actor.kind, "human");
+	// the board renders LISTS: Open + the state label lists (`state-todo`, …), Closed hidden
 	assert.deepEqual(
-		payload.board.columns.map((column: any) => column.id),
-		["doing", "todo", "planning", "idea", "done"],
+		payload.board.columns.map((column: any) => [column.id, column.kind]),
+		[
+			["open", "open"],
+			["state-doing", "label"],
+			["state-todo", "label"],
+			["state-idea", "label"],
+			["state-done", "label"],
+		],
 	);
-	const todo = payload.board.columns.find((column: any) => column.id === "todo");
+	assert.deepEqual(payload.board.listOptions, { showOpenList: true, showClosedList: false });
+	assert.deepEqual(payload.listOptions, payload.board.listOptions);
+	const todo = payload.board.columns.find((column: any) => column.id === "state-todo");
+	assert.equal(todo.name, "Todo");
+	assert.equal(todo.label, "state::todo");
+	assert.equal(todo.canonical, "todo");
 	assert.deepEqual(
 		todo.items.map((item: any) => item.number),
 		[first.number],
-		"only the todo item is in the todo column",
+		"only the todo item is in the Todo list",
 	);
 	assert.equal(todo.items[0].id, `alpha#${first.number}`);
-	assert.deepEqual(payload.labels, ["web"]);
+	// the Open list holds every open item: one item can sit in two lists at once
+	const open = payload.board.columns.find((column: any) => column.id === "open");
+	assert.deepEqual(
+		open.items.map((item: any) => item.title).sort(),
+		["First task", "Second task"],
+	);
+	// `columns` is still the (deprecated) state/custom column list
+	assert.deepEqual(
+		payload.board.columns.filter((column: any) => column.kind === "label").map((column: any) => column.canonical),
+		["doing", "todo", "idea", "done"],
+	);
+	assert.deepEqual(
+		payload.labels,
+		["state::doing", "state::done", "state::idea", "state::todo", "web"],
+		"the pool carries the seeded state labels plus the ones in use",
+	);
 	assert.deepEqual(payload.assignees, ["agent:bob"]);
 	assert.equal(payload.projects.length, 1);
 	assert.equal("current" in payload, false, "no cwd-derived current project any more");
@@ -100,7 +127,7 @@ test("board: no project registered yet yields an empty global board, not a failu
 	assert.deepEqual(asked.board.columns, []);
 });
 
-test("board: global scope groups every registered project by canonical column", () => {
+test("board: global scope groups every registered project by list id", () => {
 	const root = makeRoot();
 	register(root, "alpha");
 	register(root, "beta");
@@ -112,10 +139,19 @@ test("board: global scope groups every registered project by canonical column", 
 	assert.equal(payload.scope, "all");
 	assert.equal(payload.project, null);
 	assert.equal(payload.board.all, true);
-	const doing = payload.board.columns.find((column: any) => column.id === "doing");
+	// the global overview drops the empty lists and groups by LIST ID
+	assert.deepEqual(
+		payload.board.columns.map((column: any) => column.id),
+		["open", "state-doing", "state-todo"],
+	);
+	const doing = payload.board.columns.find((column: any) => column.id === "state-doing");
+	assert.equal(doing.kind, "label");
+	assert.equal(doing.name, "Doing");
 	assert.equal(doing.items.length, 1);
 	assert.equal(doing.items[0].number, betaDoing.number);
 	assert.equal(doing.items[0].project, "beta");
+	// `listOptions` is the union of every project's board config
+	assert.deepEqual(payload.board.listOptions, { showOpenList: true, showClosedList: false });
 });
 
 test("board: filters narrow items but keep the full label/assignee pools", () => {
@@ -124,17 +160,27 @@ test("board: filters narrow items but keep the full label/assignee pools", () =>
 	createItem(root, "alpha", "Fix the frobnicator", { labels: ["bug"], assignees: ["agent:bob"] });
 	createItem(root, "alpha", "Write docs", { labels: ["docs"], assignees: ["agent:alice"] });
 
+	const unique = (board: any) => [
+		...new Set(board.columns.flatMap((column: any) => column.items.map((item: any) => item.title))),
+	];
 	const search = call(root, "board", { project: "alpha", filter: { q: "frob" } });
-	const titles = search.board.columns.flatMap((column: any) => column.items.map((item: any) => item.title));
-	assert.deepEqual(titles, ["Fix the frobnicator"]);
-	assert.deepEqual(search.labels, ["bug", "docs"]);
+	assert.deepEqual(unique(search.board), ["Fix the frobnicator"]);
+	assert.deepEqual(search.labels, [
+		"bug",
+		"docs",
+		"state::doing",
+		"state::done",
+		"state::idea",
+		"state::todo",
+	]);
 	assert.deepEqual(search.assignees, ["agent:alice", "agent:bob"]);
 
 	const byAssignee = call(root, "board", { project: "alpha", filter: { assignee: "agent:alice" } });
-	const aliceTitles = byAssignee.board.columns.flatMap((column: any) =>
-		column.items.map((item: any) => item.title),
-	);
-	assert.deepEqual(aliceTitles, ["Write docs"]);
+	assert.deepEqual(unique(byAssignee.board), ["Write docs"]);
+
+	// the label filter matches a state short name as well as a label
+	const byState = call(root, "board", { project: "alpha", filter: { label: "todo" } });
+	assert.deepEqual(unique(byState.board), ["Fix the frobnicator", "Write docs"].sort());
 });
 
 test("parseFilter drops junk and caps the search text", () => {
@@ -265,17 +311,24 @@ test("board: an explicit project selects that board, no project means the global
 	const payload = call(root, "board", { project: "repo" });
 	assert.equal(payload.scope, "project");
 	assert.equal(payload.project, "repo");
-	const items = payload.board.columns.flatMap((column: any) => column.items);
+	const items = new Set(
+		payload.board.columns.flatMap((column: any) => column.items.map((item: any) => item.title)),
+	);
+	assert.deepEqual([...items], ["In the repo project"]);
+	// the item sits in the Open list AND in its state list
 	assert.deepEqual(
-		items.map((item: any) => item.title),
-		["In the repo project"],
+		payload.board.columns.filter((column: any) => column.items.length > 0).map((column: any) => column.id),
+		["open", "state-todo"],
 	);
 
 	const global = call(root, "board", {});
 	assert.equal(global.scope, "all");
 	assert.equal(global.project, null);
 	assert.equal(global.board.all, true);
-	assert.equal(global.board.columns.flatMap((column: any) => column.items).length, 1);
+	assert.equal(
+		new Set(global.board.columns.flatMap((column: any) => column.items.map((item: any) => item.id))).size,
+		1,
+	);
 });
 
 test("item: returns the view with children, parent summary, columns and events", () => {
@@ -430,11 +483,15 @@ test("move: status + order, and a stale rev conflicts", () => {
 	assert.equal(moved.ok, true);
 	assert.equal(moved.item.status, "todo");
 	assert.equal(moved.item.order < first.order, true);
+	assert.equal(moved.item.labels.includes("state::todo"), true);
 
 	const toDone = call(root, "move", { project: "alpha", number: first.number, status: "done" });
 	assert.equal(toDone.ok, true);
 	assert.equal(toDone.item.status, "done");
-	assert.equal(typeof toDone.item.closedAt, "number");
+	assert.deepEqual(toDone.item.labels, ["state::done"]);
+	// `closedAt` / `archived` are close semantics: reaching `state::done` never closes
+	assert.equal(toDone.item.closedAt, null);
+	assert.equal(toDone.item.archived, undefined);
 
 	const stale = call(root, "move", {
 		project: "alpha",
@@ -459,7 +516,7 @@ test("move: an item dropped before the first entry lands first, before the tail 
 	call(root, "move", { project: "alpha", number: c.number, status: "todo", order: a.order - 1048576 });
 	call(root, "move", { project: "alpha", number: a.number, status: "todo", order: b.order + 1048576 });
 	const payload = call(root, "board", { project: "alpha" });
-	const todo = payload.board.columns.find((column: any) => column.id === "todo");
+	const todo = payload.board.columns.find((column: any) => column.id === "state-todo");
 	assert.deepEqual(
 		todo.items.map((item: any) => item.title),
 		["C", "B", "A"],
@@ -586,15 +643,29 @@ test("archive: hides the item from the board and can be undone", () => {
 	assert.deepEqual(
 		hidden.board.columns.flatMap((column: any) => column.items),
 		[],
+		"a closed item lives in the Closed list, which the board hides by default",
 	);
+	// the Closed list is the way in: `showClosedList` adds it as the last column
+	const withClosedList = call(root, "board", {
+		project: "alpha",
+		filter: { includeArchived: false },
+	});
+	assert.deepEqual(withClosedList.board.listOptions, { showOpenList: true, showClosedList: false });
 	const withArchived = call(root, "board", { project: "alpha", filter: { includeArchived: true } });
-	assert.equal(withArchived.board.columns.flatMap((column: any) => column.items).length, 1);
+	assert.equal(
+		withArchived.board.columns.flatMap((column: any) => column.items).length,
+		1,
+		"includeArchived folds the closed items back into the label list",
+	);
 
 	const restored = call(root, "archive", { project: "alpha", number: item.number, archived: false });
 	assert.equal(restored.ok, true);
 	assert.equal(restored.item.archived, undefined);
 	const visible = call(root, "board", { project: "alpha" });
-	assert.equal(visible.board.columns.flatMap((column: any) => column.items).length, 1);
+	assert.deepEqual(
+		visible.board.columns.filter((column: any) => column.items.length > 0).map((column: any) => column.id),
+		["open", "state-todo"],
+	);
 });
 
 test("delete: refuses an item that is not closed, force deletes it anyway", () => {
@@ -845,7 +916,7 @@ test("malformed params never throw (they fail as invalid or are treated as empty
 	assert.equal(listProjects(root).some((project) => project.id === "other"), false);
 });
 
-test("move: the target status must be a column of the project's board", () => {
+test("move: the target status must be a state, the list must be on the board", () => {
 	const root = makeRoot();
 	register(root, "alpha");
 	const item = createItem(root, "alpha", "Move me");
@@ -853,12 +924,13 @@ test("move: the target status must be a column of the project's board", () => {
 	const refused = call(root, "move", { project: "alpha", number: item.number, status: "nope" });
 	assert.equal(refused.ok, false);
 	assert.equal(refused.code, "invalid");
-	assert.match(refused.error, /unknown status "nope" for alpha; columns: doing, todo, planning, idea, done/);
+	assert.match(refused.error, /unknown state/);
+	assert.match(refused.error, /state::todo, state::doing, state::idea, state::done/);
 	const unchanged = call(root, "item", { project: "alpha", number: item.number });
 	assert.equal(unchanged.view.item.status, "todo");
 	assert.equal(unchanged.view.item.rev, item.rev);
 
-	// a project's own columns are what counts, not the five defaults
+	// a project's own board lists are what `list` resolves against
 	const custom = createProject(
 		{
 			id: "beta",
@@ -869,12 +941,23 @@ test("move: the target status must be a column of the project's board", () => {
 	);
 	assert.equal(custom.ok, true);
 	const betaItem = createItem(root, "beta", "Custom board item");
-	const badDefault = call(root, "move", { project: "beta", number: betaItem.number, status: "todo" });
-	assert.equal(badDefault.ok, false);
-	assert.equal(badDefault.code, "invalid");
-	assert.match(badDefault.error, /unknown status "todo" for beta; columns: backlog/);
-	const good = call(root, "move", { project: "beta", number: betaItem.number, status: "backlog" });
-	assert.equal(good.ok, true);
+	const betaBoard = call(root, "board", { project: "beta" });
+	assert.deepEqual(
+		betaBoard.board.columns.map((column: any) => column.id),
+		["open", "state-todo"],
+		"the board config is derived from the project's columns",
+	);
+	const good = call(root, "move", { project: "beta", number: betaItem.number, list: "state-todo" });
+	assert.equal(good.ok, true, JSON.stringify(good));
+	// the legacy column id is still a `status` alias for that state
+	const byAlias = call(root, "move", { project: "beta", number: betaItem.number, status: "backlog" });
+	assert.equal(byAlias.ok, true, JSON.stringify(byAlias));
+	assert.equal(byAlias.item.status, "backlog");
+	const offBoard = call(root, "move", { project: "beta", number: betaItem.number, list: "state-doing" });
+	assert.equal(offBoard.ok, false);
+	assert.equal(offBoard.code, "invalid");
+	assert.match(offBoard.error, /unknown list "state-doing" for beta/);
+	assert.match(offBoard.error, /open, state-todo, closed/);
 });
 
 test("expectedRev: an explicit non-integer is invalid instead of being ignored", () => {
@@ -911,4 +994,263 @@ test("expectedRev: an explicit non-integer is invalid instead of being ignored",
 	});
 	assert.equal(ok.ok, true);
 	assert.equal(ok.item.rev, item.rev + 1);
+});
+
+// ---------------------------------------------------------------------------
+// Board lists: List Options, `move { list }`, labels on create, `item` lists
+// ---------------------------------------------------------------------------
+
+test("item: returns the board's lists, boardColumns and List Options", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const created = createItem(root, "alpha", "With lists", { status: "doing" });
+
+	const payload = call(root, "item", { project: "alpha", number: created.number });
+	assert.equal(payload.ok, true);
+	assert.deepEqual(
+		payload.lists.map((list: any) => [list.id, list.kind, list.label ?? null, list.name]),
+		[
+			["open", "open", null, "Open"],
+			["state-doing", "label", "state::doing", "Doing"],
+			["state-todo", "label", "state::todo", "Todo"],
+			["state-idea", "label", "state::idea", "Idea"],
+			["state-done", "label", "state::done", "Done"],
+		],
+		"Closed is hidden by default, so the item view lists no Closed column",
+	);
+	assert.deepEqual(
+		payload.boardColumns.map((column: any) => [column.id, column.canonical, column.done]),
+		[
+			["open", "open", false],
+			["state-doing", "doing", false],
+			["state-todo", "todo", false],
+			["state-idea", "idea", false],
+			["state-done", "done", true],
+		],
+	);
+	assert.deepEqual(payload.listOptions, { showOpenList: true, showClosedList: false });
+	// the deprecated legacy columns of the same board are still there
+	assert.deepEqual(
+		payload.columns.map((column: any) => column.id),
+		["doing", "todo", "planning", "idea", "done"],
+	);
+});
+
+test("project_update: patch.board writes the List Options and the label lists", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const before = call(root, "board", { project: "alpha" });
+	assert.deepEqual(before.board.listOptions, { showOpenList: true, showClosedList: false });
+
+	const shown = call(root, "project_update", {
+		project: "alpha",
+		patch: { board: { showClosedList: true } },
+	});
+	assert.equal(shown.ok, true);
+	// a partial board patch merges onto the stored board: the lists survive
+	assert.equal(shown.project.board.showClosedList, true);
+	assert.equal(shown.project.board.showOpenList, true);
+	assert.deepEqual(
+		shown.project.board.lists.map((list: any) => list.id),
+		["state-doing", "state-todo", "state-idea", "state-done"],
+	);
+	// persisted on disk (projects.json is what the SSE watcher watches)
+	const onDisk = listProjects(root).find((project) => project.id === "alpha");
+	assert.equal(onDisk?.board.showClosedList, true);
+
+	const after = call(root, "board", { project: "alpha" });
+	assert.deepEqual(after.board.listOptions, { showOpenList: true, showClosedList: true });
+	assert.deepEqual(
+		after.board.columns.map((column: any) => column.id),
+		["open", "state-doing", "state-todo", "state-idea", "state-done", "closed"],
+	);
+
+	// a closed item lands in the Closed list, labels untouched
+	const item = createItem(root, "alpha", "Old");
+	call(root, "archive", { project: "alpha", number: item.number });
+	const board = call(root, "board", { project: "alpha" });
+	const closedColumn = board.board.columns.find((column: any) => column.id === "closed");
+	assert.equal(closedColumn.kind, "closed");
+	assert.equal(closedColumn.done, true);
+	assert.deepEqual(
+		closedColumn.items.map((entry: any) => entry.number),
+		[item.number],
+	);
+	assert.deepEqual(closedColumn.items[0].labels, ["state::todo"]);
+
+	// hiding both implicit lists leaves the label lists, counting the hidden closed
+	const hidden = call(root, "project_update", {
+		project: "alpha",
+		patch: { board: { showOpenList: false, showClosedList: false } },
+	});
+	assert.equal(hidden.ok, true);
+	const hiddenBoard = call(root, "board", { project: "alpha" });
+	assert.deepEqual(hiddenBoard.board.listOptions, { showOpenList: false, showClosedList: false });
+	assert.deepEqual(
+		hiddenBoard.board.columns.map((column: any) => column.id),
+		["state-doing", "state-todo", "state-idea", "state-done"],
+	);
+	assert.equal(hiddenBoard.board.columns.find((column: any) => column.id === "state-todo").closed, 1);
+
+	// an unrelated patch field never resets the board config
+	const renamed = call(root, "project_update", { project: "alpha", patch: { name: "Alpha 2" } });
+	assert.equal(renamed.ok, true);
+	assert.deepEqual(renamed.project.board, hidden.project.board);
+});
+
+test("move: list targets — a state list, a label list, Open and Closed", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const patched = call(root, "project_update", {
+		project: "alpha",
+		patch: {
+			board: {
+				lists: [
+					{ id: "state-doing", kind: "label", label: "state::doing" },
+					{ id: "state-todo", kind: "label", label: "state::todo" },
+					{ id: "state-idea", kind: "label", label: "state::idea" },
+					{ id: "state-done", kind: "label", label: "state::done" },
+					{ id: "priority-high", kind: "label", label: "priority::high" },
+				],
+			},
+		},
+	});
+	assert.equal(patched.ok, true);
+	const item = createItem(root, "alpha", "Card");
+
+	// a state list replaces the state label (same scope, exclusive) and mirrors status
+	const doing = call(root, "move", { project: "alpha", number: item.number, list: "state-doing" });
+	assert.equal(doing.ok, true);
+	assert.deepEqual(doing.item.labels, ["state::doing"]);
+	assert.equal(doing.item.status, "doing");
+	assert.equal(doing.item.closedAt, null);
+
+	// a label list of another scope adds its label and leaves the state alone
+	const high = call(root, "move", { project: "alpha", number: item.number, list: "priority-high" });
+	assert.equal(high.ok, true);
+	assert.deepEqual(high.item.labels, ["state::doing", "priority::high"]);
+	assert.equal(high.item.status, "doing");
+
+	// …and resolves by its full label name too (noop: the item is already in it)
+	const sameList = call(root, "move", { project: "alpha", number: item.number, list: "priority::high" });
+	assert.equal(sameList.ok, true);
+	assert.equal(sameList.item.rev, high.item.rev);
+
+	// Closed = close: archived + closedAt, labels kept
+	const closed = call(root, "move", { project: "alpha", number: item.number, list: "closed" });
+	assert.equal(closed.ok, true);
+	assert.equal(closed.item.archived, true);
+	assert.equal(typeof closed.item.closedAt, "number");
+	assert.deepEqual(closed.item.labels, ["state::doing", "priority::high"]);
+
+	// Open = reopen: archived gone, labels kept
+	const reopened = call(root, "move", { project: "alpha", number: item.number, list: "open" });
+	assert.equal(reopened.ok, true);
+	assert.equal(reopened.item.archived, undefined);
+	assert.equal(reopened.item.closedAt, null);
+	assert.deepEqual(reopened.item.labels, ["state::doing", "priority::high"]);
+
+	// moving a closed card onto a state list reopens it (it left the Closed list)
+	call(root, "move", { project: "alpha", number: item.number, list: "closed" });
+	const back = call(root, "move", { project: "alpha", number: item.number, list: "state-idea" });
+	assert.equal(back.ok, true);
+	assert.equal(back.item.archived, undefined);
+	assert.deepEqual(back.item.labels, ["state::idea", "priority::high"]);
+	assert.equal(back.item.status, "idea");
+	assert.equal(typeof back.note, "string");
+
+	// the legacy `status` alias still names a state (and `planning` folds into idea)
+	const planned = call(root, "move", { project: "alpha", number: item.number, status: "planning" });
+	assert.equal(planned.ok, true);
+	assert.equal(planned.item.status, "idea");
+	assert.deepEqual(planned.item.labels, ["state::idea", "priority::high"]);
+
+	// a drop that changes nothing is a no-op (no rev bump)
+	const noop = call(root, "move", { project: "alpha", number: item.number, list: "state-idea" });
+	assert.equal(noop.ok, true);
+	assert.equal(noop.item.rev, planned.item.rev);
+
+	// exactly one of `list` / `status`
+	const both = call(root, "move", { project: "alpha", number: item.number, list: "closed", status: "todo" });
+	assert.equal(both.ok, false);
+	assert.equal(both.code, "invalid");
+	assert.match(both.error, /either status or list/);
+	const neither = call(root, "move", { project: "alpha", number: item.number });
+	assert.equal(neither.ok, false);
+	assert.equal(neither.code, "invalid");
+	// an unknown list is refused with the board's lists
+	const unknown = call(root, "move", { project: "alpha", number: item.number, list: "nope" });
+	assert.equal(unknown.ok, false);
+	assert.match(unknown.error, /unknown list "nope" for alpha/);
+
+	// and a stale rev conflicts, the list id included
+	const stale = call(root, "move", {
+		project: "alpha",
+		number: item.number,
+		list: "closed",
+		expectedRev: item.rev,
+	});
+	assert.equal(stale.ok, false);
+	assert.equal(stale.code, "conflict");
+});
+
+test("create: a state label in `labels` wins over `status`, default is state::todo", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const plain = createItem(root, "alpha", "Plain");
+	assert.deepEqual(plain.labels, ["state::todo"]);
+	assert.equal(plain.status, "todo");
+
+	const byLabel = createItem(root, "alpha", "By label", { labels: ["state::done", "web"] });
+	assert.deepEqual(byLabel.labels, ["state::done", "web"]);
+	assert.equal(byLabel.status, "done");
+	assert.equal(byLabel.closedAt, null, "state::done never closes an item");
+
+	// both: the state label wins (and the store says so)
+	const both = call(root, "create", {
+		project: "alpha",
+		title: "Both",
+		status: "todo",
+		labels: ["state::doing"],
+	});
+	assert.equal(both.ok, true);
+	assert.equal(both.item.status, "doing");
+	assert.deepEqual(both.item.labels, ["state::doing"]);
+});
+
+test("item: a hand-written `state::Done` list reads as done, like the board view", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const patched = call(root, "project_update", {
+		project: "alpha",
+		patch: {
+			board: {
+				lists: [
+					{ id: "state-doing", kind: "label", label: "state::doing" },
+					{ id: "state-todo", kind: "label", label: "state::todo" },
+					{ id: "state-done", kind: "label", label: "State::Done" },
+				],
+			},
+		},
+	});
+	assert.equal(patched.ok, true, JSON.stringify(patched));
+	const item = createItem(root, "alpha", "Done-ish", { labels: ["state::done"] });
+
+	const payload = call(root, "item", { project: "alpha", number: item.number });
+	assert.equal(payload.ok, true);
+	const doneColumn = payload.boardColumns.find((column: any) => column.id === "state-done");
+	assert.equal(doneColumn.label, "State::Done");
+	assert.equal(doneColumn.done, true, "`State::Done` is the done list, whatever its spelling");
+	// the board view agrees with the item payload
+	const board = call(root, "board", { project: "alpha" });
+	const viewColumn = board.board.columns.find((column: any) => column.id === "state-done");
+	assert.equal(viewColumn.done, true);
+	assert.equal(viewColumn.done, doneColumn.done);
+	// a state list that is NOT done stays not-done, and the Closed list is always done
+	assert.equal(payload.boardColumns.find((column: any) => column.id === "state-todo").done, false);
+	assert.equal(payload.boardColumns.find((column: any) => column.id === "open").done, false);
+	const closed = call(root, "project_update", { project: "alpha", patch: { board: { showClosedList: true } } });
+	assert.equal(closed.ok, true);
+	const withClosed = call(root, "item", { project: "alpha", number: item.number });
+	assert.equal(withClosed.boardColumns.find((column: any) => column.id === "closed").done, true);
 });

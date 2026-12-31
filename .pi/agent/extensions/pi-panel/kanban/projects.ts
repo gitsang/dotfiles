@@ -35,15 +35,20 @@ import {
 	writeJsonAtomic,
 } from "./io.ts";
 import {
+	STATE_LABELS,
+	boardConfigFromColumns,
+	defaultBoardConfig,
 	defaultColumns,
 	emptyProjectsFile,
 	errorMessage,
 	fail,
+	normalizeBoardConfig,
 	normalizeColumns,
 	normalizeProjectsFile,
 	normalizeRepoRefs,
 	nonEmptyString,
 	ok,
+	serializeBoardConfig,
 	slugifyProjectId,
 	type ColumnDef,
 	type KanbanProject,
@@ -216,8 +221,27 @@ export function writeProjectsFile(root: string, file: ProjectsFile): void {
 	const normalized = normalizeProjectsFile({ v: file.v, projects: file.projects });
 	writeJsonAtomic(projectsFilePath(resolveKanbanDir(root)), {
 		v: normalized.v,
-		projects: normalized.projects,
+		projects: normalized.projects.map(serializeProject),
 	});
+}
+
+/**
+ * The persisted shape of one project: the normalised record with the derived
+ * list `name`s of its board stripped, so `projects.json` only stores
+ * `{id, kind, label?}` per list. `writeProjectsFile` and the migration compare
+ * through this function, which keeps a re-write a no-op.
+ */
+export function serializeProject(project: KanbanProject): Record<string, unknown> {
+	const out: Record<string, unknown> = { id: project.id, name: project.name };
+	if (project.description !== undefined) out.description = project.description;
+	out.repos = project.repos;
+	out.paths = project.paths;
+	out.columns = project.columns;
+	out.board = serializeBoardConfig(project.board ?? defaultBoardConfig());
+	out.labels = project.labels;
+	out.createdAt = project.createdAt;
+	out.updatedAt = project.updatedAt;
+	return out;
 }
 
 export function findProject(root: string | undefined, projectId: string): KanbanProject | undefined {
@@ -249,6 +273,8 @@ export interface CreateProjectInput {
 	/** informational: local directories of this project */
 	paths?: readonly string[];
 	columns?: readonly ColumnDef[];
+	/** board lists + Open/Closed toggles; omit to derive it from `columns` */
+	board?: unknown;
 	labels?: readonly string[];
 	/** clock override for tests */
 	now?: number;
@@ -288,7 +314,12 @@ export function createProject(
 				repos,
 				paths,
 				columns: columns.length > 0 ? columns : defaultColumns(),
-				labels,
+				board:
+					input.board === undefined
+						? boardConfigFromColumns(columns.length > 0 ? columns : defaultColumns())
+						: normalizeBoardConfig(input.board),
+				// the four built-in state labels are always part of the pool
+				labels: cleanLabels([...STATE_LABELS, ...labels]),
 				createdAt: now,
 				updatedAt: now,
 			};
@@ -311,6 +342,8 @@ export interface UpdateProjectPatch {
 	paths?: readonly string[];
 	/** replaces the board's columns (empty = the five defaults) */
 	columns?: readonly ColumnDef[];
+	/** patches the board config (`lists` / `showOpenList` / `showClosedList`); absent fields keep their value */
+	board?: unknown;
 	/** replaces the label pool */
 	labels?: readonly string[];
 	/** clock override for tests */
@@ -355,6 +388,9 @@ export function updateProject(
 				const columns = normalizeColumns(raw.columns);
 				next.columns = columns.length > 0 ? columns : defaultColumns();
 			}
+			// `board` is the authoritative column config: a partial patch (e.g. just
+			// `{showClosedList: true}`) merges onto the stored board instead of resetting it.
+			if (raw.board !== undefined) next.board = normalizeBoardConfig(raw.board, existing.board);
 			if (raw.labels !== undefined) next.labels = cleanLabels(raw.labels);
 
 			const changed =

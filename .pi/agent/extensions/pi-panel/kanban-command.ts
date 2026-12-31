@@ -4,52 +4,86 @@
  *
  *   open [project]          the kanban TUI in a tmux popup (board text when
  *                           there is no tmux or no TUI)
- *   board [project|--all] [--closed]  the board as a compact table (column counts + titles);
- *                           `--closed` also lists the closed (= archived) items
- *   new --project <id> <title…>  create an item (human actor, `$USER`)
+ *   board [project|--all] [--closed]  the board as a compact table (list counts + titles);
+ *                           `--closed` also lists the closed (= archived) items inline
+ *   lists [project|--all]   the board's lists (Open + label lists + Closed) with counts
+ *                           and the List Options (showOpenList / showClosedList)
+ *   new --project <id> <title…>  create an item (human actor, `$USER`; state::todo)
  *   claim <id>              become an assignee
  *   release <id>            give the item up
- *   done <id>               move the item to the board's done column
- *   move <id> <status>      move the item to another column
+ *   done <id>               move the item to state::done (reopens a closed item)
+ *   move <id> <state|list>  move the item: a state (doing / state::doing / state-doing,
+ *                           planning → idea) or a list (open, closed, <list id>).
+ *                           Moving onto a state list takes a closed item OUT of the
+ *                           Closed list (it reopens, and the notice says so); `open`
+ *                           reopens and `closed` closes without touching the state
  *   comment <id> <text…>    append a comment
- *   close <id>              close the item (the `archived` flag: it leaves the default board)
- *   reopen <id>             reopen a closed item
+ *   close <id>              close the item (the `archived` flag: it leaves the Open list
+ *                           and the label lists, and lands in the Closed list)
+ *   reopen <id>             reopen a closed item (back in the Open list)
  *   delete <id> [--force]   delete an item for good (a non-closed item needs --force)
- *   projects                list the registered projects (id, name, repos, …)
+ *   projects                list the registered projects (id, name, repos, lists, …)
  *   project new <name> [--id <id>] [--desc <text>] [--repo <url|path>]… [--path <dir>]…
  *   project update <id> [--name <n>] [--desc <text>] [--repo …]… [--path …]…
  *   project delete <id> [--force]   (a non-empty board needs --force and is moved to boards/.trash/)
+ *   option <show-open|show-closed> <on|off> [--project <id>]
+ *                           flip one of the project board's List Options
+ *   migrate [--project <id>] [--dry-run]
+ *                           bring the store to the board-list shape (state::* labels +
+ *                           board config); idempotent, `--dry-run` reports only
  *   sync                    local-only repair (no remote sync in v1)
+ *
+ * An item's state is a `state::*` scoped label (`state::todo`/`state::doing`/
+ * `state::idea`/`state::done`, mutually exclusive; `planning` folds into
+ * `idea`) and `status` is its derived mirror. The board renders lists: the Open
+ * list, one list per label list in the project's board config, and the Closed
+ * list — close is separate from the state (`archived`/`closedAt`), so closing
+ * keeps the state label and `state::done` never closes.
  *
  * A kanban project is a logical project a human maintains: there is no cwd →
  * project fallback, so `new` (and an item id given as a bare number) names its
  * project explicitly.
  *
- * Flags (`--project`/`-p`, `--all`, `--limit`, `--closed`, `--force`) are read
- * ONLY in the leading segment right after the subcommand: the first non-flag
- * word starts the free text (a title or comment body keeps everything, `--all`
- * included), and `--` ends the flag segment explicitly (`new --project p -- a
- * --all title`).
+ * Flags (`--project`/`-p`, `--all`, `--limit`, `--closed`, `--force`,
+ * `--dry-run`) are read ONLY in the leading segment right after the
+ * subcommand: the first non-flag word starts the free text (a title or comment
+ * body keeps everything, `--all` included), and `--` ends the flag segment
+ * explicitly (`new --project p -- a --all title`). The commands whose only
+ * words are ids ALSO read a boolean flag trailing after them (`hasFlag`):
+ * `delete <id> --force`, `board <project> --closed`, `migrate <project>
+ * --dry-run` (after a `--` they are escaped text again). `option` also accepts
+ * `--project` after its two words.
  *
  * `<id>` is `"<project>#<number>"` or a bare number (which needs `--project`).
- * Reads (`board`/`projects`/`sync`/the `open` fallback) reuse the tool's own
- * renderers so the model and the human see the same text; every write uses the
- * human actor (`resolveActor({}, "human")` → `human:$USER`), never the agent's
- * callsign. Failures are readable notifications, never thrown at the UI.
+ * Reads (`board`/`lists`/`projects`/`sync`/the `open` fallback) reuse the tool's
+ * own renderers so the model and the human see the same text; every write uses
+ * the human actor (`resolveActor({}, "human")` → `human:$USER`), never the
+ * agent's callsign. Failures are readable notifications, never thrown at the UI.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveKanbanDir } from "./kanban/io.ts";
-import { humanActor, itemKey, nonEmptyString } from "./kanban/model.ts";
-import { createProject, deleteProject, listProjects, updateProject } from "./kanban/projects.ts";
+import {
+	defaultBoardConfig,
+	humanActor,
+	isStateLabel,
+	itemKey,
+	listForId,
+	nonEmptyString,
+	normalizeBoardConfig,
+	statusOf,
+	type BoardList,
+} from "./kanban/model.ts";
+import { createProject, deleteProject, findProject, listProjects, updateProject } from "./kanban/projects.ts";
 import {
 	addComment,
 	archiveItem,
-	boardColumns,
 	createItem,
 	deleteItem,
 	moveItem,
+	moveItemToList,
 	claimItem,
 	releaseItem,
+	type MoveToListInput,
 } from "./kanban/store.ts";
 import { openKanbanPopup } from "./kanban-popup.ts";
 import {
@@ -77,6 +111,9 @@ export const KANBAN_SUBCOMMANDS = [
 	"projects",
 	"project",
 	"sync",
+	"lists",
+	"option",
+	"migrate",
 ] as const;
 export type KanbanSubcommand = (typeof KANBAN_SUBCOMMANDS)[number];
 
@@ -100,6 +137,8 @@ interface ParsedArgs {
 	closed: boolean;
 	/** `--force`: delete an item that is not closed yet */
 	force: boolean;
+	/** `--dry-run`: `migrate` reports what would change without writing */
+	dryRun: boolean;
 }
 
 interface WordToken {
@@ -126,7 +165,7 @@ function wordTokens(input: string): WordToken[] {
 function parseRest(rest: string): ParsedArgs {
 	const trimmed = rest.trim();
 	const tokens = wordTokens(trimmed);
-	const parsed: ParsedArgs = { words: [], text: "", all: false, closed: false, force: false };
+	const parsed: ParsedArgs = { words: [], text: "", all: false, closed: false, force: false, dryRun: false };
 	let index = 0;
 	for (; index < tokens.length; index += 1) {
 		const token = tokens[index].value;
@@ -144,6 +183,10 @@ function parseRest(rest: string): ParsedArgs {
 		}
 		if (token === "--force") {
 			parsed.force = true;
+			continue;
+		}
+		if (token === "--dry-run") {
+			parsed.dryRun = true;
 			continue;
 		}
 		if (token === "--project" || token === "-p") {
@@ -188,14 +231,16 @@ function runTool(ctx: ExtensionContext, params: Partial<KanbanToolParams>): Kanb
 
 /**
  * True when a boolean flag was given: parsed from the leading flag segment, or
- * trailing after the positional words (the commands whose only positional is an
- * item id or a project id also accept `delete <id> --force`, `board demo --closed`).
- * A `--` in the free text ends the scan, so `delete <id> -- --force` and
- * `board <project> -- --closed` are escaped text, not flags.
+ * trailing after the positional words (the commands whose positionals are only
+ * item/project ids also accept `delete <id> --force`, `board demo --closed`,
+ * `migrate demo --dry-run`). A `--` in the free text ends the scan, so
+ * `delete <id> -- --force`, `board <project> -- --closed` and
+ * `migrate <project> -- --dry-run` are escaped text, not flags.
  */
-function hasFlag(args: ParsedArgs, flag: "--closed" | "--force"): boolean {
+function hasFlag(args: ParsedArgs, flag: "--closed" | "--force" | "--dry-run"): boolean {
 	if (flag === "--closed" && args.closed) return true;
 	if (flag === "--force" && args.force) return true;
+	if (flag === "--dry-run" && args.dryRun) return true;
 	const escape = args.words.indexOf("--");
 	const scanned = escape === -1 ? args.words : args.words.slice(0, escape);
 	return scanned.includes(flag);
@@ -239,6 +284,7 @@ function openCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 			all: false,
 			closed: false,
 			force: false,
+			dryRun: false,
 			...(target !== undefined ? { project: target } : {}),
 		});
 	if (!isTui(ctx)) {
@@ -360,54 +406,77 @@ function releaseCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	);
 }
 
-/** Move to `status`, validating it against the board's columns first. */
-function moveTo(
+/** The board config of a project, as the command side sees it. */
+function boardConfigFor(root: string, project: string) {
+	return normalizeBoardConfig(findProject(root, project)?.board, defaultBoardConfig());
+}
+
+/** Every list id a `move` may name (Open, the label lists, Closed), for the warning. */
+function listIdsFor(root: string, project: string): string {
+	return ["open", ...boardConfigFor(root, project).lists.map((list) => list.id), "closed"].join(", ");
+}
+
+/** Move one item onto a board list (state list, other label list, Open or Closed). */
+function moveToList(
 	ctx: ExtensionContext,
 	target: { root: string; project: string; number: number },
-	status: string,
+	list: BoardList,
 ): void {
-	const columns = boardColumns(target.root, target.project);
-	const column = columns.find((entry) => entry.id === status);
-	if (!column) {
-		notice(
-			ctx,
-			`kanban: unknown status "${status}" for ${target.project}; columns: ${columns.map((entry) => entry.id).join(", ")}`,
-			"warning",
-		);
-		return;
-	}
-	const moved = moveItem(target.root, target.project, target.number, column.id, { actor: humanActor() });
+	const input: MoveToListInput = {};
+	if (list.kind === "closed") input.archived = true;
+	else if (list.kind === "open") input.archived = false;
+	else if (list.label !== undefined) input.label = list.label;
+	const moved = moveItemToList(target.root, target.project, target.number, input, { actor: humanActor() });
 	if (!moved.ok) {
 		notice(ctx, `kanban: ${moved.error.message}`, "warning");
 		return;
 	}
 	const item = moved.item;
-	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → ${item.status}`, "info");
+	const destination = list.kind === "label" && isStateLabel(list.label ?? "") ? statusOf(item) : list.id;
+	const note = moved.note !== undefined ? ` — ${moved.note}` : "";
+	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → ${destination}${note}`, "info");
 }
 
+/**
+ * `move <id> <state|list>`: a state short name (`doing`), a state label
+ * (`state::doing`), a list id (`state-doing`) or one of the implicit lists
+ * (`open`, `closed`). `planning` folds into `idea`.
+ */
+function moveCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const wanted = args.words[1];
+	if (wanted === undefined) {
+		notice(
+			ctx,
+			"kanban: move needs a state or a list — /pi-panel:kanban move <id> <doing|state::doing|state-doing|open|closed>",
+			"warning",
+		);
+		return;
+	}
+	const target = targetOf(args, ctx);
+	if (!target) return;
+	const list = listForId(boardConfigFor(target.root, target.project), wanted);
+	if (!list) {
+		notice(
+			ctx,
+			`kanban: unknown state or list "${wanted}" for ${target.project}; lists: ${listIdsFor(target.root, target.project)}`,
+			"warning",
+		);
+		return;
+	}
+	moveToList(ctx, target, list);
+}
+
+/** `done <id>`: the `state::done` state label (the same as `move <id> state-done`). */
 function doneCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	const target = targetOf(args, ctx);
 	if (!target) return;
-	const columns = boardColumns(target.root, target.project);
-	const done = columns.find((column) => column.done === true)
-		?? columns.find((column) => column.canonical === "done")
-		?? columns.find((column) => column.id === "done");
-	if (!done) {
-		notice(ctx, `kanban: board ${target.project} has no done column`, "warning");
+	const moved = moveItem(target.root, target.project, target.number, "done", { actor: humanActor() });
+	if (!moved.ok) {
+		notice(ctx, `kanban: ${moved.error.message}`, "warning");
 		return;
 	}
-	moveTo(ctx, target, done.id);
-}
-
-function moveCommand(args: ParsedArgs, ctx: ExtensionContext): void {
-	const status = args.words[1];
-	if (status === undefined) {
-		notice(ctx, "kanban: move needs a status — /pi-panel:kanban move <id> <status>", "warning");
-		return;
-	}
-	const target = targetOf(args, ctx);
-	if (!target) return;
-	moveTo(ctx, target, status);
+	const item = moved.item;
+	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → ${statusOf(item)}`, "info");
 }
 
 function commentCommand(args: ParsedArgs, ctx: ExtensionContext): void {
@@ -431,6 +500,102 @@ function commentCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 		`kanban: commented on ${itemKey(item.project, item.number)} (${item.comments} comment${item.comments === 1 ? "" : "s"})`,
 		"info",
 	);
+}
+
+/** `lists [project|--all]`: the board's lists, their counts and the List Options. */
+function listsCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	notifyToolResult(ctx, runTool(ctx, taskParams(args, { action: "lists" })));
+}
+
+/**
+ * `option <show-open|show-closed> <on|off> [--project <id>]`: flip one of the
+ * project board's List Options (`Show Open list` / `Show Closed list`) and
+ * write it to `projects.json`. The project may also come after the two words.
+ */
+function optionCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const words = [...args.words];
+	let project = args.project;
+	for (let index = 0; index < words.length; index += 1) {
+		const word = words[index] ?? "";
+		if (word === "--project" || word === "-p") {
+			const value = words[index + 1];
+			if (value !== undefined && !value.startsWith("-")) {
+				project = value;
+				words.splice(index, 2);
+				index -= 1;
+			}
+			continue;
+		}
+		if (word.startsWith("--project=")) {
+			const value = word.slice("--project=".length);
+			if (value.length > 0) project = value;
+			words.splice(index, 1);
+			index -= 1;
+		}
+	}
+	const option = (words[0] ?? "").toLowerCase().replace(/_/g, "-");
+	const onoff = (words[1] ?? "").toLowerCase();
+	const field =
+		option === "show-open" || option === "showopen"
+			? "showOpenList"
+			: option === "show-closed" || option === "showclosed"
+				? "showClosedList"
+				: undefined;
+	if (field === undefined || (onoff !== "on" && onoff !== "off")) {
+		notice(
+			ctx,
+			"kanban: option needs show-open|show-closed and on|off — /pi-panel:kanban option <show-open|show-closed> <on|off> [--project <id>]",
+			"warning",
+		);
+		return;
+	}
+	const config = sessionKanbanConfig(ctx);
+	const root = resolveKanbanDir(config.directory);
+	let id = nonEmptyString(project);
+	if (id === undefined) {
+		const projects = listProjects(root);
+		if (projects.length === 1) id = projects[0].id;
+		else {
+			notice(
+				ctx,
+				projects.length === 0
+					? "kanban: option needs --project <id> — no projects yet"
+					: `kanban: option needs --project <id> — projects: ${projects.map((entry) => entry.id).join(", ")}`,
+				"warning",
+			);
+			return;
+		}
+	}
+	const wanted = onoff === "on";
+	const updated = updateProject(
+		id,
+		{ board: field === "showOpenList" ? { showOpenList: wanted } : { showClosedList: wanted } },
+		root,
+	);
+	if (!updated.ok) {
+		notice(ctx, `kanban: ${updated.error.message}`, "warning");
+		return;
+	}
+	const board = updated.project.board;
+	notice(
+		ctx,
+		`kanban: project ${updated.project.id} List Options: showOpenList=${board.showOpenList} showClosedList=${board.showClosedList}`,
+		"info",
+	);
+}
+
+/**
+ * `migrate [project] [--dry-run]`: the board-list migration (idempotent, backs
+ * up first). `--dry-run` counts leading (`migrate --dry-run demo`) or trailing
+ * (`migrate demo --dry-run`) — a positional project word ends the flag segment,
+ * so a trailing flag has to be read here too; after `--` it is escaped text.
+ */
+function migrateCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const params: Partial<KanbanToolParams> = { action: "migrate" };
+	const project = args.project ?? args.words[0];
+	if (project !== undefined) params.project = project;
+	if (hasFlag(args, "--dry-run")) params.dryRun = true;
+	notifyToolResult(ctx, runTool(ctx, params));
 }
 
 function projectsCommand(ctx: ExtensionContext): void {
@@ -751,6 +916,15 @@ export function runKanbanCommand(sub: string, rest: string, ctx: ExtensionContex
 			return;
 		case "sync":
 			syncCommand(args, ctx);
+			return;
+		case "lists":
+			listsCommand(args, ctx);
+			return;
+		case "option":
+			optionCommand(args, ctx);
+			return;
+		case "migrate":
+			migrateCommand(args, ctx);
 			return;
 		default:
 			notice(ctx, `kanban: unknown subcommand "${sub}"`, "warning");

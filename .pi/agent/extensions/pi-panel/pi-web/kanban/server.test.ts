@@ -109,6 +109,18 @@ function useTempKanbanRoot(root: string): void {
 	mkdirSync(join(root, "agent"), { recursive: true });
 }
 
+/**
+ * The rendered cards of a board view, de-duplicated: an item sits in the Open
+ * list AND in its `state::*` list at the same time (GitLab behaviour).
+ */
+function cardsOf(board: any): any[] {
+	const byId = new Map<string, any>();
+	for (const column of board.board.columns) {
+		for (const item of column.items) byId.set(item.id, item);
+	}
+	return [...byId.values()];
+}
+
 test("resolveKanbanDeps picks the kanban root and the human actor", () => {
 	const root = makeRoot();
 	const previousKanban = process.env.PI_KANBAN_DIR;
@@ -189,7 +201,7 @@ test("activate registers every RPC method plus the board stream and disposes the
 		createItem(root, "alpha", { title: "Via store" });
 		const board = host.rpc.get("board")?.({ project: "alpha" }) as any;
 		assert.equal(board.ok, true);
-		assert.equal(board.board.columns.flatMap((column: any) => column.items).length, 1);
+		assert.equal(cardsOf(board).length, 1);
 		const created = host.rpc.get("create")?.({ project: "alpha", title: "Via rpc" }) as any;
 		assert.equal(created.ok, true);
 		const bad = host.rpc.get("create")?.({ project: "alpha", title: "" }) as any;
@@ -220,7 +232,8 @@ test("board stream: initial frame, push on change, deduped when nothing changed"
 		assert.equal(initial.ok, true);
 		assert.equal(initial.project, "alpha");
 		assert.equal(initial.board.all, false);
-		assert.equal(initial.board.columns.flatMap((column: any) => column.items).length, 1);
+		assert.equal(cardsOf(initial).length, 1);
+		assert.deepEqual(initial.board.listOptions, { showOpenList: true, showClosedList: false });
 
 		// a store write on the watched board wakes the stream with a new frame
 		const updated = updateItem(
@@ -234,10 +247,25 @@ test("board stream: initial frame, push on change, deduped when nothing changed"
 		await waitFor(() => client.frames.length >= 2);
 		const pushed = client.frames[1];
 		assert.equal(pushed.seq, 2);
+		assert.equal(cardsOf(pushed)[0].title, "Renamed elsewhere");
+
+		// a List Options change is a `projects.json` write: the registry watcher wakes
+		// the stream, so the new Closed column arrives without a reload
+		const patched = host.rpc.get("project_update")?.({
+			project: "alpha",
+			patch: { board: { showClosedList: true } },
+		}) as any;
+		assert.equal(patched.ok, true);
+		await waitFor(() => client.frames.length >= 3);
+		const withClosed = client.frames[2];
+		assert.equal(withClosed.seq, 3);
+		assert.deepEqual(withClosed.board.listOptions, { showOpenList: true, showClosedList: true });
 		assert.equal(
-			pushed.board.columns.flatMap((column: any) => column.items)[0].title,
-			"Renamed elsewhere",
+			withClosed.board.columns.at(-1).id,
+			"closed",
+			"the Closed list is the last column of the pushed frame",
 		);
+		const settledFrames = client.frames.length;
 
 		// rewriting the same bytes changes nothing: no frame is sent
 		const paths = boardPaths(root, "alpha");
@@ -247,6 +275,7 @@ test("board stream: initial frame, push on change, deduped when nothing changed"
 		writeFileSync(itemFile, sameBytes);
 		await new Promise((resolve) => setTimeout(resolve, 250));
 		assert.equal(client.frames.length, settled, "a change that leaves the payload identical sends no frame");
+		assert.equal(settledFrames, 3);
 
 		// closing the client stops the stream and releases the watchers
 		client.close();
@@ -278,10 +307,10 @@ test("board stream: a client that connects for the global view hears about every
 
 		createItem(root, "beta", { title: "Beta item" }, { actor: "agent:other" });
 		await waitFor(() => client.frames.length >= 2);
-		const titles = client.frames[1].board.columns.flatMap((column: any) =>
-			column.items.map((item: any) => item.title),
-		);
-		assert.deepEqual(titles.sort(), ["Alpha item", "Beta item"]);
+		const pushedTitles = cardsOf(client.frames[1])
+			.map((item: any) => item.title)
+			.sort();
+		assert.deepEqual(pushedTitles, ["Alpha item", "Beta item"]);
 	} finally {
 		client.close();
 		dispose();
