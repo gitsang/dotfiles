@@ -209,44 +209,87 @@ Browser ES module with React 19 externalized (the host resolves `react` and
   different running counts;
 - highlights the card matching `host.selectedSession.id` / pid (`.selected`);
   shows `Loading agents…` until the first frame and `No active agents` when
-  empty; ships scoped `.pi-panel-*` CSS that uses **host tokens only** — plain
-  `var(--token)` with no `var(--x, <dark fallback>)` (the host always defines
-  the palette, and a fallback would win over the light theme), zero colour
-  literals, the host accent focus ring (`outline: 2px solid var(--accent)`), the
-  host `--radius-sm` card radius and the host `--sans` stack; the ≤820px block
-  gives its controls the host touch sizes (40px rows, 44px cards) since the
-  sidebar is a drawer at that width. No global
-  selectors, no `document.body` mutation.
+  empty.
+
+The chrome is **shadcn/ui + Tailwind + lucide** (the same migration the kanban
+facet went through, Phase K1/K2); the plugin ships its own compiled Tailwind
+sheet and the host stylesheet is never touched.
+
+| surface | component |
+|---|---|
+| section / head / list column / group containers | Tailwind utilities over the host token bridge |
+| agent card | shadcn `Card` (`size="sm"`, `role="button"` + `tabIndex` + Enter/Space) |
+| header count, card chips (model / thinking / ext / branch), group count | shadcn `Badge` (the card chips keep the item's own pi-status RGB as `color`, fill = 13 % currentColor) |
+| lead (`Bots`) group fold, per-card subagent fold | `Collapsible` + `CollapsibleTrigger asChild` + `Button` (two independent folds — never an `Accordion`) |
+| fold triggers, subagent rows, `all N` / `tmux only` scope switch | shadcn `Button` (`ghost`/`outline`, `size="xs"`, `rounded-full` for the scope pill) |
+| rule between the lead group and the flat list | `Separator` (non-decorative → keeps `role="separator"`) |
+| context progress bar | `Progress` (52×5px, `--bg-active` track, the item's colour on the indicator via a `--ctxbar` variable on the root, `aria-valuenow` stated by the plugin because `ui/progress` keeps `value` for the transform and does not forward it to the Radix root) |
+| `Loading agents…` / `No active agents` | `Empty` + `EmptyDescription` |
+| icons (metrics, branch, orchestrate, fold chevrons) | `lucide-react` (no hand-written `<svg>`, no text glyphs) |
+
+**What stays hand-written (whitelist — no shadcn equivalent):**
+
+- the **DOM-fit algorithm** (`fitLineDom` / `fitHeadDom` + `CardLine`): hide whole
+  items lowest-priority-first until a line fits. Its `data-fit-item` /
+  `data-fit-badge` / `data-fit-side` / `data-priority` markers and the `cwd`
+  class (`visibleWidthOf` reads them, not CSS) are unchanged; only the styling
+  moved to utilities. `LINE_GAP_PX = 3` mirrors the `gap-[3px]` / `gap-x-[3px]`
+  utilities on the line and its sides;
+- the **state-dot shapes + rhythm**: `gen` a solid 1.5px `--blue` ring spinning
+  at 0.8 s, `waiting` a **dashed** 1.5px `--purple` ring spinning at 1.2 s
+  (shape *and* rhythm differ, not colour alone), `done` a filled `--accent` dot,
+  plus the running/subagent pulse. The two `@keyframes` and the
+  `prefers-reduced-motion` switch stay in the plugin's own `<style>`;
+- the **self-scrolling agent column** (`overflow-y-auto`): never a `ScrollArea` —
+  the fit measurement reads `clientWidth` / `getBoundingClientRect()` of the
+  boxes inside it.
+
+`const CSS` is down from 510 lines to the two keyframes + the reduced-motion
+block (14 lines, budget 80, `web-style.test.ts`); every colour, spacing, radius
+and breakpoint is a Tailwind utility over `web.css`, whose `@theme inline` block
+is a verbatim mirror of the host bridge (`pi-web/web/src/styles.css`, 52
+declarations) so the facet still ships **no colour of its own** — no
+`var(--x, <fallback>)`, no hex/rgb literal, `dark:` keyed on `[data-theme="dark"]`.
+The host accent focus ring survives as the shadcn `Button`
+`focus-visible:ring-2` + the card's `focus-visible:outline-2
+focus-visible:outline-solid focus-visible:outline-offset-1
+focus-visible:outline-primary`, the card radius is the host `--radius-sm`, the
+type the host `--sans` stack, and the ≤820px drawer keeps the host touch sizes
+(`max-[820px]:min-h-10` rows / `min-h-11` cards). No global selectors, no
+`document.body` mutation.
 
 ### Rebuild `web.js`
 
-After editing `web.tsx`, rebuild with pi-web's helper (Rolldown, from
-`pi-web/web/node_modules`). **Run it from the extensions root** — Rolldown
+After editing `web.tsx` **or `web.css`**, rebuild with pi-web's helper (Rolldown,
+from `pi-web/web/node_modules`). **Run it from the extensions root** — Rolldown
 labels each inlined module with a cwd-relative comment, so another cwd produces
 different bytes for identical sources:
 
 ```bash
 cd /home/sang/.pi/agent/extensions && \
 node pi-web/scripts/build-plugin-web.mjs pi-panel/pi-web
-# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/web.js (50485 bytes)
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/web.js (195675 bytes)
 ```
 
-(The committed file was built from that cwd: 50485 bytes, md5
-`610f5d62ef4db20f951686198fcd1d3a`. Rebuilding twice from the same cwd is
-byte-identical; rebuilding from `~` produces the same size but different module
-comments, so keep the cwd fixed when checking `git diff`.)
+(The committed file was built from that cwd: 195675 bytes, md5
+`6d557c96c7b953f1a4359703d5c5ec36`. Rebuilding twice from the same cwd is byte-identical; rebuilding
+from `~` produces the same size but different module comments, so keep the cwd
+fixed when checking `git diff`.)
 
 The helper externalizes `react`, `react/jsx-runtime`, `react-dom` and
 `react-dom/client`; `web.js` is the built ESM bundle that the manifest points
-at and must stay in the repository alongside `web.tsx`. `web.tsx` may import
-local modules (`./tree.ts`); Rolldown inlines them into the bundle.
+at and must stay in the repository alongside `web.tsx` **and `web.css`** — the
+sheet is compiled at build time and inlined into the bundle, so both tracked
+files are part of the same change. `web.tsx` may import local modules
+(`./tree.ts`) and host components (`@/components/ui/*`); Rolldown inlines them
+into the bundle.
 
 ## Tests
 
 ```bash
 cd /home/sang/.pi/agent/extensions/pi-panel/pi-web && node --test
 # or one file at a time: node --test server.test.ts / node --test tree.test.ts /
-#                        node --test web-style.test.ts
+#                        node --test web-style.test.ts / node --test web-shadcn.test.ts
 ```
 
 `tree.test.ts` covers the pure list module (recency ordering / state + pid
@@ -263,19 +306,34 @@ that the header counts (`1 running · 1 waiting`), the card order
 effectiveRecordState` for every (state, renderState) combination, the
 `piState` card item's own `state` field and the card title (a renamed session
 titles the same on tmux and web) all agree; `web-style.test.ts` is the style
-contract of this facet: the `const CSS` block of `web.tsx` is checked against
-the host stylesheet (`pi-web/web/src/styles.css`) — every `var(--token)` is
-declared by the host, no `var(--x, <fallback>)`, no colour literal, the host
-accent focus ring on every control, `--radius-sm` / `--sans` geometry, the
-≤820px 40/44px touch block — and the same checks run on the built `web.js` so a
-stale bundle fails.
+contract of this facet, rewritten for the shadcn sheet: `web.css` as a Tailwind
+v4 source (host imports, `data-theme` dark variant, `source(none)` + explicit
+`@source`, the `@theme inline` bridge mirroring `pi-web/web/src/styles.css`
+verbatim, no colour of its own), the **compiled** sheet
+(`compilePluginCss`) carrying the host-token utilities, the ring/outline and
+the ≤820px 40/44px touch sizes, the retained `const CSS` being only the
+keyframes + reduced motion (≤80 lines, no rule outside them), and the built
+`web.js` carrying the same sheet and markers (a stale bundle fails);
+`web-shadcn.test.ts` is the migration contract (the same six checks as
+`kanban/web-shadcn.test.ts`): the chrome really renders the host's shadcn
+primitives with lucide icons (no `<svg>`, no innerHTML, no text glyphs), every
+interactive element is a real control (no bare `div` + `onClick`, the fold heads
+are `CollapsibleTrigger asChild` + `Button`, the card keeps `role="button"` +
+`tabIndex` + Enter/Space, no tooltip ships without a provider), the compiled
+sheet is injected into `<style data-plugin-css="pi-panel.sidebar">` and its
+`@source` list matches the actual host imports, the hand-written CSS stays
+whitelisted while the DOM-fit markers / state-dot shapes / self-scrolling
+column / SSE + collapse-RPC behaviour survive, and the bundle stays one
+self-contained ES module (`react*` external, radix/lucide/cn bundled).
 
 ## Files
 
 - `plugin.json` — manifest (`piWeb.api: ^1`, `server: server.ts`, `web: web.js`)
 - `server.ts` — server facet (pi-status store read + sidebar-ui state + SSE/RPC)
 - `web.tsx` — browser facet source (React component + slot registration)
-- `web-style.test.ts` — style contract (host tokens only, focus ring, touch sizes, bundle in sync)
+- `web.css` — the plugin's Tailwind v4 sheet (host token bridge mirror + the `@source` list of the host `ui/*` components it renders); compiled into `web.js` by the build helper
+- `web-style.test.ts` — style contract (web.css bridge/source + compiled-sheet utilities, ring, touch sizes, legacy-CSS budget, bundle in sync)
+- `web-shadcn.test.ts` — shadcn migration contract (host primitives + lucide, real controls, `data-plugin-css` injection, `@source` ↔ import alignment, whitelist survivals, self-contained bundle)
 - `tree.ts` — pure sidebar-list model: recency ordering (`compareAgentsByRecency`), lead (bot) split + `sidebarSections` (lead group + one flat list, no directory grouping), lead-group fold state + `pi-web.sidebarTree`, `cardTitle` (the card title rule shared with the tmux card body)
 - `../lead.ts` — the generic `lead` card-flag reader shared with the tmux sidebar (inlined into `web.js` by Rolldown)
 - `web.js` — built browser facet (ESM, shared React external)

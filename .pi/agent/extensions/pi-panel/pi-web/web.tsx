@@ -7,9 +7,51 @@
  * chips, context progress bar, native subagent rows) instead of terminal text.
  * Collapse clicks map to the shared `toggle` RPC; opening an agent (or one of
  * its subagents) delegates to the host session navigation.
+ *
+ * The chrome is Tailwind + the host's vendored shadcn/ui primitives (`Card`,
+ * `Button`, `Badge`, `Collapsible`, `Separator`, `Progress`, `Empty`) with
+ * lucide icons; only `react`, this directory's `./tree.ts`, the `cn` class
+ * merger and the host `@/components/ui/*` modules it renders are imported (the
+ * host provides React through its import map; the build helper externalizes
+ * it). `./web.css` is the plugin's Tailwind v4 sheet: the bundler compiles it
+ * with the host's Tailwind and inlines it as a string (see
+ * `pi-web/scripts/build-plugin-web.mjs`), so the sidebar renders its own
+ * styles into `<style data-plugin-css="pi-panel.sidebar">` and the host
+ * stylesheet is never touched.
+ *
+ * What stays hand-written (the "no shadcn equivalent" whitelist): the DOM-fit
+ * algorithm (`fitLineDom` / `fitHeadDom`: hide whole items lowest-priority-
+ * first until a line fits — its `data-fit-*` / `data-priority` markers and the
+ * `cwd` class are read by that code, not by CSS), the state-dot shapes/rhythm
+ * (gen solid ring, waiting dashed purple ring, subagent pulse — the keyframes
+ * live in `const CSS` below), and the self-scrolling agent column (an
+ * `overflow-y-auto` box, never a `ScrollArea`: the fit measurement reads
+ * `clientWidth` of boxes inside it).
  */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, CSSProperties, ReactNode } from "react";
+import { cn } from "cn";
+import {
+	ArrowDown,
+	ArrowUp,
+	Calendar,
+	ChevronRight,
+	CircleDollarSign,
+	Clock,
+	Database,
+	Gauge,
+	GitBranch,
+	Workflow,
+	Zap,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { Progress } from "@/components/ui/progress";
+import { Separator } from "@/components/ui/separator";
+import sidebarTw from "./web.css";
 import {
 	agentRenderState,
 	cardTitle,
@@ -178,517 +220,31 @@ const METRIC_LABELS: Record<string, string> = {
 	tpsAvg: "speed",
 };
 const SKIPPED_EXT_KEYS = new Set(["pi-title"]);
-/** Must match the CSS column-gap of .pi-panel-line and .pi-panel-line-left/right. */
+/** Must match the `gap-[3px]` utility on `.pi-panel-line` and `.pi-panel-line-left/right`. */
 const LINE_GAP_PX = 3;
 
+/**
+ * What Tailwind utilities can not express: the two keyframes the state dots
+ * animate with, plus the reduced-motion switch that turns them off. Every
+ * colour, spacing, radius, border and layout rule of the facet is a utility in
+ * this file over the compiled sheet `web.css` ships (`<style
+ * data-plugin-css="pi-panel.sidebar">`); nothing here styles a component's
+ * appearance, so no unlayered rule can shadow a utility.
+ */
 const CSS = `
-.pi-panel-section {
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  /* The host's sidebar.left slot is a full-height flex column; fill it and let
-     .pi-panel-agents scroll instead of capping the section at half the viewport. */
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: none;
-  background: var(--bg-elev);
-  color: var(--text);
-  font-family: var(--sans);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.pi-panel-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--border);
-  min-width: 0;
-}
-.pi-panel-title {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-}
-.pi-panel-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--bg-active);
-  color: var(--text-dim);
-  font-size: 10.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.pi-panel-running {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--accent);
-  font-size: 10.5px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.pi-panel-running-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: pi-panel-pulse 1.2s ease-in-out infinite;
-}
-.pi-panel-running-waiting { color: var(--purple); }
-.pi-panel-head-spacer { flex: 1 1 auto; }
-.pi-panel-scope {
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-faint);
-  border-radius: 999px;
-  padding: 1px 6px;
-  font-size: 10px;
-  line-height: 1.4;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.pi-panel-scope:hover {
-  color: var(--text);
-  background: var(--bg-hover);
-}
-/* Focus ring: the same accent outline the host shadcn buttons (--ring =
-   --accent) and the kanban facet use, so keyboard focus is visible here too. */
-.pi-panel-scope:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.pi-panel-agents {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 4px 5px 7px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-/* one list section: the collapsible lead group, or the flat list of the rest */
-.pi-panel-group {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-/* rule between the lead (bot-flagged) group and the flat agent list below */
-.pi-panel-divider {
-  flex: 0 0 auto;
-  border-top: 1px solid var(--border);
-  margin: 3px 2px;
-}
-.pi-panel-group-toggle {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  min-width: 0;
-  padding: 2px 3px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-dim);
-  font-family: inherit;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-align: left;
-  cursor: pointer;
-}
-.pi-panel-group-toggle:hover,
-.pi-panel-group-toggle:focus-visible {
-  color: var(--text);
-  background: var(--bg-hover);
-}
-.pi-panel-group-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pi-panel-group-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pi-panel-group-count {
-  flex: 0 0 auto;
-  color: var(--text-faint);
-  font-size: 10px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.pi-panel-group-agents {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  /* indent + guide rail: the lead group's cards read as its children */
-  margin-left: 4px;
-  padding-left: 6px;
-  border-left: 1px solid var(--border);
-}
-.pi-panel-card {
-  border: 1px solid transparent;
-  /* host --radius-sm (7px) — the same radius the sidebar's kit buttons use */
-  border-radius: var(--radius-sm);
-  padding: 4px 6px 5px;
-  cursor: pointer;
-  min-width: 0;
-  outline: none;
-  transition: background 0.12s ease, border-color 0.12s ease;
-}
-.pi-panel-card:hover,
-.pi-panel-card:focus-visible {
-  background: var(--bg-hover);
-}
-.pi-panel-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.pi-panel-card.selected {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
-}
-.pi-panel-card-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  min-height: 20px;
-  overflow: hidden;
-}
-.pi-panel-state-dot {
-  flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-.pi-panel-card.state-gen .pi-panel-state-dot {
-  width: 9px;
-  height: 9px;
-  background: transparent;
-  border: 1.5px solid var(--blue);
-  border-top-color: transparent;
-  animation: pi-panel-spin 0.8s linear infinite;
-}
-.pi-panel-card.state-done .pi-panel-state-dot {
-  background: var(--accent);
-}
-/* waiting = main session is not generating, but this session still has an
-   in-flight subagent. Same ring shape as gen, dashed and slower, in purple so
-   it is distinguishable by shape + rhythm and not by color alone. */
-.pi-panel-card.state-waiting .pi-panel-state-dot {
-  width: 9px;
-  height: 9px;
-  background: transparent;
-  border: 1.5px dashed var(--purple);
-  border-top-color: transparent;
-  animation: pi-panel-spin 1.2s linear infinite;
-}
-.pi-panel-agent-title {
-  flex: 1 1 auto;
-  min-width: 44px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-  font-size: 12px;
-}
-.pi-panel-badges {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 1px;
-  overflow: visible;
-}
-.pi-panel-chip-icon {
-  display: inline-flex;
-  align-items: center;
-  margin-right: 2px;
-}
-.pi-panel-chip-icon svg { width: 10px; height: 10px; display: block; }
-.pi-panel-chip {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: 1px;
-  overflow: visible;
-  white-space: nowrap;
-  padding: 0 3px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 1.55;
-  background: color-mix(in srgb, currentColor 13%, transparent);
-}
-.pi-panel-chip.model {
-  font-family: var(--mono);
-  font-weight: 400;
-  letter-spacing: -0.02em;
-}
-.pi-panel-chip.ext {
-  text-transform: none;
-}
-.pi-panel-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 2px;
-  min-width: 0;
-}
-.pi-panel-line {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-.pi-panel-line-left,
-.pi-panel-line-right {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 1px 3px;
-  min-width: 0;
-  overflow: hidden;
-}
-.pi-panel-line-left {
-  flex: 1 1 0;
-  min-width: 0;
-}
-.pi-panel-line-right {
-  flex: 0 0 auto;
-  margin-left: auto;
-  justify-content: flex-end;
-}
-.pi-panel-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
-  line-height: 1.5;
-  min-width: 0;
-  flex: 0 0 auto;
-}
-.pi-panel-item-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 11px;
-  height: 11px;
-  flex: 0 0 auto;
-  opacity: 0.72;
-}
-.pi-panel-item-icon svg {
-  width: 11px;
-  height: 11px;
-  display: block;
-}
-.pi-panel-item.metric {
-  background: color-mix(in srgb, var(--bg-active) 65%, transparent);
-  border-radius: 4px;
-  padding: 0 2px;
-  gap: 1px;
-}
-.pi-panel-item-label {
-  font-size: 9.5px;
-  opacity: 0.55;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  font-weight: 600;
-}
-.pi-panel-item.cwd {
-  display: block;
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;
-  text-align: left;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--text-dim) !important;
-}
-.pi-panel-item.cwd > bdi {
-  direction: ltr;
-  unicode-bidi: isolate;
-}
-.pi-panel-item.literal {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  opacity: 0.65;
-}
-.pi-panel-item.estimated { font-style: italic; }
-.pi-panel-ctxbar {
-  display: inline-flex;
-  align-items: center;
-  width: 52px;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--bg-active);
-  overflow: hidden;
-  flex: 0 0 auto;
-  vertical-align: middle;
-}
-.pi-panel-ctxbar-fill {
-  height: 100%;
-  border-radius: 999px;
-  min-width: 0;
-}
-.pi-panel-subagents {
-  margin-top: 3px;
-  padding-top: 2px;
-  border-top: 1px dashed var(--border);
-}
-.pi-panel-sub-toggle {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  padding: 2px 1px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-dim);
-  font-size: 10.5px;
-  text-align: left;
-  cursor: pointer;
-}
-.pi-panel-sub-toggle:hover { color: var(--text); background: var(--bg-hover); }
-.pi-panel-sub-toggle:focus-visible {
-  color: var(--text);
-  background: var(--bg-hover);
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.pi-panel-chevron {
-  display: inline-block;
-  font-size: 9px;
-  line-height: 1;
-  transition: transform 0.12s ease;
-  transform: rotate(0deg);
-}
-.pi-panel-chevron.open { transform: rotate(90deg); }
-.pi-panel-sub-running {
-  color: var(--accent);
-  font-size: 10px;
-}
-.pi-panel-sub-waiting {
-  color: var(--purple);
-  font-size: 10px;
-}
-.pi-panel-sub-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 1px 0 1px 11px;
-}
-.pi-panel-sub-row {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  padding: 1px 3px;
-  border-radius: 4px;
-  font-size: 10.5px;
-  color: var(--text-dim);
-  cursor: pointer;
-}
-.pi-panel-sub-row:hover { background: var(--bg-hover); color: var(--text); }
-.pi-panel-sub-dot {
-  flex: 0 0 auto;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-.pi-panel-sub-row.status-running .pi-panel-sub-dot {
-  background: var(--blue);
-  animation: pi-panel-pulse 1.2s ease-in-out infinite;
-}
-.pi-panel-sub-row.status-queued .pi-panel-sub-dot { background: var(--amber); }
-.pi-panel-sub-row.status-completed .pi-panel-sub-dot { background: var(--accent); }
-.pi-panel-sub-row.status-error .pi-panel-sub-dot,
-.pi-panel-sub-row.status-failed .pi-panel-sub-dot,
-.pi-panel-sub-row.status-aborted .pi-panel-sub-dot,
-.pi-panel-sub-row.status-stopped .pi-panel-sub-dot { background: var(--red); }
-.pi-panel-sub-type {
-  flex: 0 0 auto;
-  color: var(--amber);
-  font-size: 10px;
-  font-weight: 500;
-}
-.pi-panel-sub-desc {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-}
-.pi-panel-sub-meta {
-  flex: 0 0 auto;
-  color: var(--text-faint);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-.pi-panel-sub-more {
-  padding: 1px 3px;
-  color: var(--text-faint);
-  font-size: 10px;
-  font-style: italic;
-}
-.pi-panel-empty {
-  padding: 12px 10px;
-  color: var(--text-dim);
-  font-size: 11.5px;
-  text-align: center;
-}
-.pi-panel-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-@media (prefers-reduced-motion: reduce) {
-  .pi-panel-card.state-gen .pi-panel-state-dot,
-  .pi-panel-card.state-waiting .pi-panel-state-dot,
-  .pi-panel-running-dot,
-  .pi-panel-sub-row.status-running .pi-panel-sub-dot { animation: none; }
-}
-/* Touch targets: the sidebar column is a drawer below 820px (the same
-   breakpoint as the host sidebar drawer and its 40px kit targets), so the
-   compact rows step up to >=40px and a card to >=44px there. */
-@media (max-width: 820px) {
-  .pi-panel-scope,
-  .pi-panel-group-toggle,
-  .pi-panel-sub-toggle,
-  .pi-panel-sub-row { min-height: 40px; }
-  .pi-panel-card { min-height: 44px; }
-}
 @keyframes pi-panel-spin { to { transform: rotate(360deg); } }
 @keyframes pi-panel-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.4; transform: scale(0.75); }
+}
+/* The shapes + rhythm of the state dots are the whitelisted hand-drawn bit
+   (shape AND rhythm differ per state, not colour alone); reduced motion turns
+   the three animations and the chevron rotation off. */
+@media (prefers-reduced-motion: reduce) {
+  .pi-panel-state-dot,
+  .pi-panel-running-dot,
+  .pi-panel-sub-dot,
+  .pi-panel-chevron { animation: none; transition: none; }
 }
 `;
 
@@ -770,163 +326,149 @@ function itemTitle(item: WebCardItem): string {
 	return item.text;
 }
 
-const SVG_PROPS = {
-	viewBox: "0 0 16 16",
-	fill: "none",
-	stroke: "currentColor",
-	strokeWidth: 1.4,
-	strokeLinecap: "round" as const,
-	strokeLinejoin: "round" as const,
-	"aria-hidden": true,
-};
-
+/**
+ * The metric rows' icons. Lucide (the host's icon set) replaced the hand-written
+ * SVG glyphs this facet used to ship; the size/opacity wrappers around them are
+ * Tailwind utilities at the call site.
+ */
 function metricIcon(key: string): ReactNode | null {
 	switch (key) {
 		case "tokIn":
-			return (
-				<svg {...SVG_PROPS}>
-					<path d="M8 2.5v8" />
-					<path d="m5 7.5 3 3 3-3" />
-					<path d="M3 13.5h10" />
-				</svg>
-			);
+			return <ArrowDown size={11} />;
 		case "tokOut":
-			return (
-				<svg {...SVG_PROPS}>
-					<path d="M8 13.5v-8" />
-					<path d="m5 8.5 3-3 3 3" />
-					<path d="M3 2.5h10" />
-				</svg>
-			);
+			return <ArrowUp size={11} />;
 		case "cacheR":
 		case "cacheW":
 		case "cacheHit":
-			return (
-				<svg {...SVG_PROPS}>
-					<ellipse cx="8" cy="4" rx="4.5" ry="2" />
-					<path d="M3.5 4v4c0 1.1 2 2 4.5 2s4.5-.9 4.5-2V4" />
-					<path d="M3.5 8v4c0 1.1 2 2 4.5 2s4.5-.9 4.5-2V8" />
-				</svg>
-			);
+			return <Database size={11} />;
 		case "cost":
 		case "todayCost":
-			return (
-				<svg {...SVG_PROPS}>
-					<circle cx="8" cy="8" r="5.5" />
-					<path d="M9.4 5.6c-.4-.4-.9-.6-1.5-.6-1 0-1.8.6-1.8 1.4 0 .8.7 1.1 1.7 1.4.9.3 1.7.6 1.7 1.4s-.8 1.4-1.8 1.4c-.7 0-1.3-.2-1.8-.7" />
-					<path d="M8 3.7v8.6" />
-				</svg>
-			);
+			return <CircleDollarSign size={11} />;
 		case "todayTok":
-			return (
-				<svg {...SVG_PROPS}>
-					<rect x="2.5" y="4" width="11" height="9" rx="1.5" />
-					<path d="M2.5 7h11M5.5 2.5v3M10.5 2.5v3" />
-				</svg>
-			);
+			return <Calendar size={11} />;
 		case "elapsed":
 		case "elapsedBreakdown":
-			return (
-				<svg {...SVG_PROPS}>
-					<circle cx="8" cy="8" r="5.5" />
-					<path d="M8 4.7V8l2.1 1.3" />
-				</svg>
-			);
+			return <Clock size={11} />;
 		case "ttft":
 		case "ttftAvg":
-			return (
-				<svg {...SVG_PROPS}>
-					<path d="M9 1.7 3.8 8.8H8l-.9 5.5 5.1-7.1H8z" />
-				</svg>
-			);
+			return <Zap size={11} />;
 		case "tps":
 		case "tpsAvg":
-			return (
-				<svg {...SVG_PROPS}>
-					<path d="M2.7 11.2a5.8 5.8 0 1 1 10.6 0" />
-					<path d="M8 8.3 10.4 5.9" />
-					<circle cx="8" cy="8.3" r="1" />
-				</svg>
-			);
+			return <Gauge size={11} />;
 		default:
 			return null;
 	}
 }
 
+/** The leading icon of a chip (branch row, orchestrate ext-status badge). */
 function branchIcon(): ReactNode {
-	return (
-		<svg {...SVG_PROPS}>
-			<circle cx="4" cy="3.5" r="1.4" />
-			<circle cx="4" cy="12.5" r="1.4" />
-			<circle cx="12" cy="5.2" r="1.4" />
-			<path d="M4 4.9v6.2M12 6.6c0 2.3-3.7 2.5-8 2.4" />
-		</svg>
-	);
+	return <GitBranch size={10} />;
 }
 
 function orchestrateIcon(): ReactNode {
-	return (
-		<svg {...SVG_PROPS}>
-			<circle cx="8" cy="8" r="2.1" />
-			<path d="M8 2.3v1.5M8 12.2v1.5M2.3 8h1.5M12.2 8h1.5M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1" />
-		</svg>
-	);
+	return <Workflow size={10} />;
 }
 
 function fitItemProps(item: WebCardItem): { "data-fit-item": string; "data-priority": number } {
 	return { "data-fit-item": "1", "data-priority": item.priority };
 }
 
+/**
+ * A card row item (was the `.pi-panel-item` CSS family). `data-fit-item` /
+ * `data-priority` and the `cwd` class are the DOM-fit algorithm's markers
+ * (`fitLineDom` / `visibleWidthOf`), not styling hooks: they stay on the same
+ * elements while the look moves to utilities.
+ */
+function itemClasses(item: WebCardItem): string {
+	// The cwd item is the one flexible row: it ellipsizes from the left
+	// (`direction: rtl` + `text-align: left` + an ltr `<bdi>`), matching the
+	// terminal card's `truncate: "start"`. `fitLineDom` leaves it out of the
+	// width budget.
+	if (item.source === "session.cwd") {
+		return [
+			"pi-panel-item cwd",
+			"block min-w-0 max-w-full flex-1 basis-0 overflow-hidden text-ellipsis whitespace-nowrap text-left",
+			"font-mono text-[10.5px] text-muted-foreground [direction:rtl]",
+		].join(" ");
+	}
+	const parts = [
+		"pi-panel-item",
+		"inline-flex min-w-0 shrink-0 items-center gap-px whitespace-nowrap leading-[1.5] tabular-nums",
+	];
+	if (item.source === "literal") {
+		parts.push("literal text-[10px] font-normal uppercase tracking-[0.04em] opacity-65");
+	} else if (METRIC_LABELS[item.key] !== undefined || item.source.startsWith("usage.")) {
+		parts.push("metric rounded-[4px] bg-[color-mix(in_srgb,var(--bg-active)_65%,transparent)] px-0.5 text-[11px]");
+	} else {
+		parts.push("text-[11px]");
+	}
+	if (item.estimated) parts.push("estimated italic");
+	return parts.join(" ");
+}
+
+/**
+ * A card chip: the shadcn `Badge` wearing the item's own palette colour (the
+ * pi-status card model gives every item an RGB; the fill is a 13% tint of it)
+ * and rounded to a pill. Height/leading/padding mirror the old chip rule so the
+ * DOM-fit width budget is unchanged.
+ */
+const CHIP_UTIL =
+	"pi-panel-chip h-auto w-fit shrink-0 gap-px overflow-visible rounded-full border-0 bg-[color-mix(in_srgb,currentColor_13%,transparent)] px-[3px] py-0 leading-[1.55] font-medium text-current";
+
+/** The chip's leading icon box (`[&>svg]` sizing next to the 10px glyph). */
+const CHIP_ICON_UTIL = "pi-panel-chip-icon mr-px inline-flex shrink-0 items-center";
+
 function renderItem(item: WebCardItem, key: string): ReactNode {
 	const color = cssColor(item.color);
 	const style: CSSProperties = { color };
-	const classNameParts = ["pi-panel-item"];
-	if (item.source === "session.cwd") classNameParts.push("cwd");
-	else if (item.source === "literal") classNameParts.push("literal");
-	else if (METRIC_LABELS[item.key] !== undefined || item.source.startsWith("usage.")) classNameParts.push("metric");
-	if (item.estimated) classNameParts.push("estimated");
 	if (item.bar !== undefined) {
+		// Context usage: shadcn `Progress` with the old 52×5px geometry, the host
+		// `--bg-active` track and the item's colour on the indicator (a CSS
+		// variable on the root, read by the indicator utility — `Progress` owns
+		// the indicator element, so the colour can not be an inline style).
 		const pct = item.bar.percent;
 		const clamped = pct === null || !Number.isFinite(pct) ? 0 : Math.max(0, Math.min(100, pct));
 		return (
-			<span
+			<Progress
 				key={key}
-				className="pi-panel-ctxbar"
+				value={clamped}
+				// `ui/progress` keeps `value` for the indicator transform and never
+				// forwards it to the Radix root (which would stay `indeterminate`), so
+				// the ARIA value is stated here: a labelled progressbar with its number.
+				aria-valuenow={Math.round(clamped)}
+				aria-label="context usage"
 				title={pct === null ? "context usage: ?" : `context ${Math.round(clamped)}%${item.estimated ? " (estimated)" : ""}`}
+				className="pi-panel-ctxbar h-[5px] w-[52px] shrink-0 overflow-hidden rounded-full bg-[var(--bg-active)] [&_[data-slot=progress-indicator]]:bg-[var(--ctxbar)]"
+				style={{ "--ctxbar": color } as CSSProperties}
 				{...fitItemProps(item)}
-			>
-				<span
-					className="pi-panel-ctxbar-fill"
-					style={{ width: `${clamped}%`, background: color }}
-				/>
-			</span>
+			/>
 		);
 	}
 	if (item.source === "session.cwd") {
 		return (
 			<span
 				key={key}
-				className={classNameParts.join(" ")}
+				className={itemClasses(item)}
 				data-source={item.source}
 				title={itemTitle(item)}
 				{...fitItemProps(item)}
 			>
-				<bdi dir="ltr">{item.text}</bdi>
+				<bdi dir="ltr" className="[direction:ltr] [unicode-bidi:isolate]">{item.text}</bdi>
 			</span>
 		);
 	}
 	if (item.source === "footer.branch") {
 		return (
-			<span
+			<Badge
 				key={key}
-				className="pi-panel-chip branch"
+				className={cn(CHIP_UTIL, "branch")}
 				style={{ color }}
 				title={itemTitle(item)}
 				{...fitItemProps(item)}
 			>
-				<span className="pi-panel-chip-icon">{branchIcon()}</span>
+				<span className={CHIP_ICON_UTIL} aria-hidden="true">{branchIcon()}</span>
 				{item.text}
-			</span>
+			</Badge>
 		);
 	}
 	const label = METRIC_LABELS[item.key];
@@ -935,15 +477,15 @@ function renderItem(item: WebCardItem, key: string): ReactNode {
 		return (
 			<span
 				key={key}
-				className={classNameParts.join(" ")}
+				className={itemClasses(item)}
 				data-source={item.source}
 				title={`${label}: ${item.text}`}
 				style={style}
 				{...fitItemProps(item)}
 			>
 				{icon !== null
-					? <span className="pi-panel-item-icon" aria-label={label}>{icon}</span>
-					: <span className="pi-panel-item-label">{label}</span>}
+					? <span className="pi-panel-item-icon inline-flex size-[11px] shrink-0 items-center justify-center opacity-72" aria-hidden="true">{icon}</span>
+					: <span className="pi-panel-item-label text-[9.5px] font-semibold uppercase tracking-[0.03em] opacity-55">{label}</span>}
 				<span>{item.text}</span>
 			</span>
 		);
@@ -951,7 +493,7 @@ function renderItem(item: WebCardItem, key: string): ReactNode {
 	return (
 		<span
 			key={key}
-			className={classNameParts.join(" ")}
+			className={itemClasses(item)}
 			data-source={item.source}
 			title={itemTitle(item)}
 			style={style}
@@ -964,27 +506,29 @@ function renderItem(item: WebCardItem, key: string): ReactNode {
 
 function renderBadge(item: WebCardItem, key: string, placement: "header" | "item" = "header"): ReactNode {
 	const color = cssColor(item.color);
-	const classes = ["pi-panel-chip"];
-	if (item.source === "model.id") classes.push("model");
-	else if (item.source === "ext-status") classes.push("ext");
-	const text = item.text;
 	const icon = item.source === "ext-status" && item.extKey === "orchestrate" ? orchestrateIcon() : null;
+	// `data-fit-badge` (header, measured by `fitHeadDom`) or `data-fit-item`
+	// (inside a card line, measured by `fitLineDom`) lands on the Badge itself.
 	const fitProps = placement === "header"
 		? { "data-fit-badge": "1", "data-priority": item.priority }
 		: { "data-fit-item": "1", "data-priority": item.priority };
 	return (
-		<span
+		<Badge
 			key={key}
-			className={classes.join(" ")}
+			className={cn(
+				CHIP_UTIL,
+				item.source === "model.id" && "model font-mono font-normal tracking-[-0.02em]",
+				item.source === "ext-status" && "ext",
+			)}
 			style={{ color }}
 			title={itemTitle(item)}
 			{...fitProps}
 		>
 			{icon !== null
-				? <span className="pi-panel-chip-icon" aria-label="orchestrate">{icon}</span>
+				? <span className={CHIP_ICON_UTIL} aria-label="orchestrate">{icon}</span>
 				: null}
-			{text}
-		</span>
+			{item.text}
+		</Badge>
 	);
 }
 
@@ -1125,6 +669,17 @@ function fitHeadDom(node: HTMLElement): void {
 	}
 }
 
+/**
+ * One card line: two nowrap flex sides whose `gap-[3px]` column gap is the
+ * `LINE_GAP_PX` the fit budget adds per item and per side (`fitLineDom`), so
+ * the measured widths and the CSS agree. `data-fit-side` marks a side and the
+ * `pi-panel-line*` classes stay as hooks.
+ */
+const LINE_UTIL = "pi-panel-line flex min-w-0 flex-nowrap items-center gap-[3px] overflow-hidden";
+const LINE_SIDE_UTIL = "flex min-w-0 flex-nowrap items-center gap-x-[3px] gap-y-px overflow-hidden";
+const LINE_SIDE_LEFT_UTIL = cn("pi-panel-line-left", LINE_SIDE_UTIL, "flex-1 basis-0");
+const LINE_SIDE_RIGHT_UTIL = cn("pi-panel-line-right", LINE_SIDE_UTIL, "ml-auto flex-none justify-end");
+
 function CardLine({ line, renderInline }: {
 	line: WebCardLine;
 	renderInline: (item: WebCardItem, itemIndex: number) => ReactNode;
@@ -1146,22 +701,22 @@ function CardLine({ line, renderInline }: {
 	}, [line]);
 	if (line.full !== undefined) {
 		return (
-			<div className="pi-panel-line" ref={ref}>
-				<div className="pi-panel-line-left" data-fit-side="1">
+			<div className={LINE_UTIL} ref={ref}>
+				<div className={LINE_SIDE_LEFT_UTIL} data-fit-side="1">
 					{line.full.map(renderInline)}
 				</div>
 			</div>
 		);
 	}
 	return (
-		<div className="pi-panel-line" ref={ref}>
+		<div className={LINE_UTIL} ref={ref}>
 			{line.left !== undefined && line.left.length > 0 && (
-				<div className="pi-panel-line-left" data-fit-side="1">
+				<div className={LINE_SIDE_LEFT_UTIL} data-fit-side="1">
 					{line.left.map(renderInline)}
 				</div>
 			)}
 			{line.right !== undefined && line.right.length > 0 && (
-				<div className="pi-panel-line-right" data-fit-side="1">
+				<div className={LINE_SIDE_RIGHT_UTIL} data-fit-side="1">
 					{line.right.map(renderInline)}
 				</div>
 			)}
@@ -1185,6 +740,75 @@ const STATE_LABEL: Record<RenderState, string> = {
 	waiting: "waiting for subagents",
 	done: "done",
 };
+
+/**
+ * The state dot's shape + rhythm (the whitelisted hand-drawn bit): `idle` a
+ * faint filled dot, `gen` a solid 1.5px ring in `--blue` spinning at 0.8s,
+ * `waiting` a **dashed** 1.5px ring in `--purple` spinning at 1.2s (shape and
+ * rhythm differ from `gen`, not colour alone), `done` a filled `--accent` dot.
+ * The keyframes live in `const CSS` below; `prefers-reduced-motion` turns them
+ * off there.
+ */
+function stateDotClasses(state: RenderState): string {
+	return cn(
+		"pi-panel-state-dot size-[7px] shrink-0 rounded-full",
+		state === "idle" && "bg-faint",
+		state === "done" && "bg-primary",
+		state === "gen" && "size-[9px] border-[1.5px] border-solid border-[var(--blue)] border-t-transparent bg-transparent animate-[pi-panel-spin_0.8s_linear_infinite]",
+		state === "waiting" && "size-[9px] border-[1.5px] border-dashed border-[var(--purple)] border-t-transparent bg-transparent animate-[pi-panel-spin_1.2s_linear_infinite]",
+	);
+}
+
+/**
+ * Subagent status dot tones (were the `.pi-panel-sub-row.status-*` rules):
+ * running = `--blue` pulsing, queued = `--amber`, completed = `--accent`,
+ * error/failed/aborted/stopped = `--red`; anything else stays the faint dot.
+ */
+const SUB_DOT_TONE: Record<string, string> = {
+	running: "bg-[var(--blue)] animate-[pi-panel-pulse_1.2s_ease-in-out_infinite]",
+	queued: "bg-warning",
+	completed: "bg-primary",
+	error: "bg-destructive",
+	failed: "bg-destructive",
+	aborted: "bg-destructive",
+	stopped: "bg-destructive",
+};
+
+/** Card head: 6px gaps, 20px min height, clipped so `fitHeadDom` can measure. */
+const CARD_HEAD_UTIL = "pi-panel-card-head flex min-h-5 min-w-0 items-center gap-1.5 overflow-hidden";
+/** Wrapper around the hoisted chips (lead group before the title, badges after). */
+const BADGES_UTIL = "pi-panel-badges inline-flex shrink-0 flex-nowrap items-center gap-px overflow-visible";
+/** The card title: ellipsizes, never below 44px so a badge can not crowd it out. */
+const AGENT_TITLE_UTIL = "pi-panel-agent-title min-w-11 flex-1 truncate text-xs font-medium";
+
+/**
+ * A fold head inside a card (`Subagents · N · R running`): shadcn `Button`
+ * (`ghost`, `xs`) as the `CollapsibleTrigger` child, keeping the sidebar's
+ * 5px gap, 10.5px label and the ≤820px 40px touch target. `aria-expanded`
+ * comes from Radix — the ghost variant would tint an expanded head, so that
+ * state keeps the plain transparent look and only hover/focus fills it.
+ */
+const SUB_TOGGLE_UTIL = cn(
+	"border-0 pi-panel-sub-toggle h-auto min-h-0 w-full justify-start gap-[5px] rounded-[4px] px-px py-0.5 text-[10.5px] font-normal text-muted-foreground",
+	"hover:bg-accent hover:text-foreground dark:hover:bg-accent",
+	"aria-expanded:bg-transparent aria-expanded:text-muted-foreground",
+	"max-[820px]:min-h-10",
+);
+
+/**
+ * A subagent row: shadcn `Button` (`ghost`, `xs`) — a real `<button>` now, so
+ * the row is reachable and activatable from the keyboard (the bare `onClick`
+ * row it replaced had no role and no tabIndex). `subagentRowIndent` still sets
+ * the depth-relative left padding inline; `status-*` stays as the tone hook.
+ */
+const SUB_ROW_UTIL = cn(
+	"border-0 pi-panel-sub-row h-auto min-h-0 w-full justify-start gap-[5px] rounded-[4px] px-[3px] py-px text-[10.5px] font-normal text-muted-foreground",
+	"hover:bg-accent hover:text-foreground dark:hover:bg-accent",
+	"max-[820px]:min-h-10",
+);
+
+/** The subagent list (`CollapsibleContent`): 11px indent, 1px rows. */
+const SUB_LIST_UTIL = "pi-panel-sub-list flex flex-col gap-px py-px pl-[11px]";
 
 function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentCardProps) {
 	const view = useMemo(() => cardView(agent), [agent]);
@@ -1226,12 +850,8 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 		itemIsBadge(item) ? renderBadge(item, `i-${itemIndex}`, "item") : renderItem(item, `i-${itemIndex}`);
 
 	return (
-		<div
-			className={[
-				"pi-panel-card",
-				`state-${cardState}`,
-				selected ? "selected" : "",
-			].filter((part) => part.length > 0).join(" ")}
+		<Card
+			size="sm"
 			role="button"
 			tabIndex={0}
 			onClick={() => onOpen(agent.agentId)}
@@ -1242,79 +862,167 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 				}
 			}}
 			title={agent.cwd !== undefined ? `${view.title}\n${agent.cwd}` : view.title}
+			className={cn(
+				"pi-panel-card",
+				`state-${cardState}`,
+				// shadcn `Card`, shifted back onto the sidebar's dense geometry: no
+				// ring, the host `--radius-sm` (Card's `rounded-lg` is the dialog
+				// step), 6/4/5px padding, 12px text at the sidebar's 1.45 leading and
+				// no inner gap. The card stays a `div role="button"` (it nests the
+				// subagent trigger and rows), so its keyboard ring is the sidebar's
+				// 2px accent outline rather than a Button's `focus-visible:ring`.
+				"min-w-0 cursor-pointer gap-0 rounded-sm bg-card px-1.5 pt-1 pb-[5px] text-xs leading-[1.45] outline-none ring-0 transition-colors",
+				// ≤820px: the sidebar column is the host drawer, where a card is a 44px touch target.
+				"max-[820px]:min-h-11",
+				"hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-primary",
+				// Selected: the host accent tint + border (the old color-mix pair).
+				selected && "selected bg-primary-soft ring-1 ring-primary-border",
+			)}
 		>
-			<div className="pi-panel-card-head" ref={headRef}>
-				<span className="pi-panel-state-dot" aria-hidden="true" />
-				<span className="pi-panel-sr-only">{STATE_LABEL[cardState]}</span>
+			<div className={CARD_HEAD_UTIL} ref={headRef}>
+				<span aria-hidden="true" className={stateDotClasses(cardState)} />
+				<span className="pi-panel-sr-only sr-only">{STATE_LABEL[cardState]}</span>
 				{view.lead.length > 0 && (
-					<span className="pi-panel-badges">
+					<span className={BADGES_UTIL}>
 						{view.lead.map((item, index) => renderBadge(item, `lead-${index}`, "header"))}
 					</span>
 				)}
-				<span className="pi-panel-agent-title">{view.title}</span>
+				<span className={AGENT_TITLE_UTIL}>{view.title}</span>
 				{view.badges.length > 0 && (
-					<span className="pi-panel-badges">
+					<span className={BADGES_UTIL}>
 						{view.badges.map((item, index) => renderBadge(item, `badge-${index}`, "header"))}
 					</span>
 				)}
 			</div>
 			{view.lines.length > 0 && (
-				<div className="pi-panel-lines">
+				<div className="pi-panel-lines mt-0.5 flex min-w-0 flex-col gap-0.5">
 					{view.lines.map((line, index) => (
 						<CardLine key={index} line={line} renderInline={renderInline} />
 					))}
 				</div>
 			)}
 			{subagents.length > 0 && (
-				<div className="pi-panel-subagents">
-					<button
-						type="button"
-						className="pi-panel-sub-toggle"
-						onClick={(event) => {
-							event.stopPropagation();
-							onToggle(agent.agentId);
-						}}
-					>
-						<span className={`pi-panel-chevron ${collapsed ? "" : "open"}`}>▸</span>
-						<span>Subagents · {subagents.length}</span>
-						{runningSubagents > 0 && (
-							<span className="pi-panel-sub-running">{runningSubagents} running</span>
-						)}
-					</button>
-					{!collapsed && (
-						<div className="pi-panel-sub-list">
-							{shownSubagents.map((sub) => (
-								<div
-									key={sub.id}
-									className={`pi-panel-sub-row status-${sub.status}`}
-									title={sub.description ?? sub.type ?? sub.id}
-									data-subagent-session={sub.sessionId}
-									// Nested subagents (depth > 1) indent one step further, like the tmux sidebar.
-									style={{ paddingLeft: `${subagentRowIndent(sub.depth)}px` }}
-									onClick={(event) => {
-										event.stopPropagation();
-										onOpen(sub.sessionId ?? agent.agentId);
-									}}
-								>
-									<span className="pi-panel-sub-dot" aria-hidden="true" />
-									<span className="pi-panel-sub-type">{sub.type ?? "agent"}</span>
-									<span className="pi-panel-sub-desc">{sub.description ?? sub.id}</span>
-									{sub.tokens !== undefined && sub.tokens > 0 && (
-										<span className="pi-panel-sub-meta">{formatTokens(sub.tokens)}</span>
-									)}
-									<span className="pi-panel-sub-meta">{subagentDuration(sub, now)}</span>
-								</div>
-							))}
-							{hiddenSubagents > 0 && (
-								<div className="pi-panel-sub-more">+{hiddenSubagents} more</div>
+				<Collapsible
+					open={!collapsed}
+					onOpenChange={() => onToggle(agent.agentId)}
+					className="pi-panel-subagents mt-[3px] border-t border-dashed border-border pt-0.5"
+				>
+					<CollapsibleTrigger asChild>
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							className={SUB_TOGGLE_UTIL}
+							// The trigger toggles through the Collapsible root (`onOpenChange`
+							// = the shared `toggle` RPC); the click must not reach the card.
+							onClick={(event) => event.stopPropagation()}
+						>
+							<ChevronRight
+								aria-hidden="true"
+								className={cn(
+									"pi-panel-chevron size-3 shrink-0 transition-transform",
+									!collapsed && "rotate-90",
+								)}
+							/>
+							<span>Subagents · {subagents.length}</span>
+							{runningSubagents > 0 && (
+								<span className="pi-panel-sub-running text-[10px] text-primary">{runningSubagents} running</span>
 							)}
-						</div>
-					)}
-				</div>
+						</Button>
+					</CollapsibleTrigger>
+					<CollapsibleContent className={SUB_LIST_UTIL}>
+						{shownSubagents.map((sub) => (
+							<Button
+								key={sub.id}
+								type="button"
+								variant="ghost"
+								size="xs"
+								className={cn(SUB_ROW_UTIL, `status-${sub.status}`)}
+								title={sub.description ?? sub.type ?? sub.id}
+								data-subagent-session={sub.sessionId}
+								// Nested subagents (depth > 1) indent one step further, like the tmux sidebar.
+								style={{ paddingLeft: `${subagentRowIndent(sub.depth)}px` }}
+								onClick={(event) => {
+									event.stopPropagation();
+									onOpen(sub.sessionId ?? agent.agentId);
+								}}
+							>
+								<span
+									aria-hidden="true"
+									className={cn(
+										"pi-panel-sub-dot size-[5px] shrink-0 rounded-full",
+										SUB_DOT_TONE[sub.status] ?? "bg-faint",
+									)}
+								/>
+								<span className="pi-panel-sub-type text-[10px] font-medium text-warning">{sub.type ?? "agent"}</span>
+								<span className="pi-panel-sub-desc min-w-0 flex-1 truncate text-foreground">{sub.description ?? sub.id}</span>
+								{sub.tokens !== undefined && sub.tokens > 0 && (
+									<span className="pi-panel-sub-meta shrink-0 text-[10px] tabular-nums text-faint">{formatTokens(sub.tokens)}</span>
+								)}
+								<span className="pi-panel-sub-meta shrink-0 text-[10px] tabular-nums text-faint">{subagentDuration(sub, now)}</span>
+							</Button>
+						))}
+						{hiddenSubagents > 0 && (
+							<div className="pi-panel-sub-more px-[3px] py-px text-[10px] italic text-faint">+{hiddenSubagents} more</div>
+						)}
+					</CollapsibleContent>
+				</Collapsible>
 			)}
-		</div>
+		</Card>
 	);
 }
+
+
+/**
+ * The section root: the host's `sidebar.left` slot is a full-height flex
+ * column, so the facet fills it (`flex-1 min-h-0`) and the agent column scrolls
+ * instead of the page. `pi-panel-section` stays as the slot hook; the surface is
+ * `--bg-elev` (= shadcn `card`), `--sans` (the bridge's `font-sans`) and the
+ * sidebar's 12px/1.45 type.
+ */
+const SECTION_UTIL = cn(
+	"pi-panel-section flex min-h-0 flex-1 flex-col border-t border-border bg-card",
+	"font-sans text-xs leading-[1.45] text-card-foreground",
+);
+
+/**
+ * The self-scrolling agent column. Not a shadcn `ScrollArea`: the DOM-fit
+ * measurement reads `clientWidth` / `getBoundingClientRect().width` of the
+ * boxes inside it, and a ScrollArea's viewport wrapper would add a layer the
+ * fit code does not expect (and changes the scrollbar behaviour the sidebar
+ * shares with the tmux pane's list).
+ */
+const AGENTS_UTIL = "pi-panel-agents flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto px-[5px] pt-1 pb-[7px]";
+
+/** One list section: the collapsible lead group, or the flat list of the rest. */
+const GROUP_UTIL = "pi-panel-group flex min-w-0 flex-col gap-px";
+/** The lead group's cards behind their indent + guide rail. */
+const GROUP_AGENTS_UTIL = "pi-panel-group-agents ml-1 flex min-w-0 flex-col gap-px border-l border-border pl-1.5";
+
+/**
+ * The lead group's fold head: shadcn `Button` (`ghost`, `xs`) as the
+ * `CollapsibleTrigger` child. `aria-expanded` comes from Radix — the ghost
+ * variant would tint an expanded head, so that state keeps the plain look and
+ * only hover/focus fills it.
+ */
+const GROUP_TOGGLE_UTIL = cn(
+	"border-0 pi-panel-group-toggle h-auto min-h-0 w-full justify-start gap-[5px] rounded-[4px] px-[3px] py-0.5 text-[10.5px] font-semibold tracking-[0.02em] text-muted-foreground",
+	"hover:bg-accent hover:text-foreground dark:hover:bg-accent",
+	"aria-expanded:bg-transparent aria-expanded:text-muted-foreground",
+	"max-[820px]:min-h-10",
+);
+
+/**
+ * The `all N` / `tmux only` scope switch: shadcn `Button` (`outline`, `xs`)
+ * rounded to the pill the header had, transparent on the dark fill the outline
+ * variant adds, and 40px tall in the ≤820px drawer (the sidebar is a touch
+ * drawer there).
+ */
+const SCOPE_UTIL = cn(
+	"pi-panel-scope h-[18px] rounded-full px-1.5 text-[10px] leading-[1.4] font-normal text-faint dark:bg-transparent",
+	"hover:bg-accent hover:text-foreground",
+	"max-[820px]:min-h-10",
+);
 
 export function Sidebar({ plugin, host }: SlotProps) {
 	const [frame, setFrame] = useState<AgentsFrame | null>(null);
@@ -1417,9 +1125,17 @@ export function Sidebar({ plugin, host }: SlotProps) {
 
 	let body: ReactNode;
 	if (frame === null) {
-		body = <div className="pi-panel-empty">Loading agents…</div>;
+		body = (
+			<Empty className="pi-panel-empty flex-none gap-1 p-3">
+				<EmptyDescription className="text-[11.5px]">Loading agents…</EmptyDescription>
+			</Empty>
+		);
 	} else if (frame.agents.length === 0) {
-		body = <div className="pi-panel-empty">No active agents</div>;
+		body = (
+			<Empty className="pi-panel-empty flex-none gap-1 p-3">
+				<EmptyDescription className="text-[11.5px]">No active agents</EmptyDescription>
+			</Empty>
+		);
 	} else {
 		// Same shape as the tmux sidebar: a flat list of agent cards in the sidebar's
 		// own recency order, with the agents whose card model carries a `lead` item
@@ -1445,81 +1161,128 @@ export function Sidebar({ plugin, host }: SlotProps) {
 					/>
 				);
 			});
+			// The rule between the lead (bot-flagged) group and the flat list below:
+			// a shadcn `Separator` (non-decorative, so it keeps `role="separator"`).
+			const divider = section.dividerBefore
+				? <Separator decorative={false} className="pi-panel-divider mx-0.5 my-[3px]" />
+				: null;
+			if (!foldable) {
+				return (
+					<Fragment key={section.key}>
+						{divider}
+						<div className={GROUP_UTIL} data-group={section.key}>
+							{cards}
+						</div>
+					</Fragment>
+				);
+			}
+			// The lead group is an independent fold (not an Accordion: nothing here
+			// is mutually exclusive). `open`/`onOpenChange` drive the browser-local
+			// `treeStorage` state; Radix owns the trigger's `aria-expanded`.
 			return (
 				<Fragment key={section.key}>
-					{section.dividerBefore && <div className="pi-panel-divider" role="separator" />}
-					<div className="pi-panel-group" data-group={section.key}>
-						{foldable && (
-							<button
+					{divider}
+					<Collapsible
+						open={!groupCollapsed}
+						onOpenChange={() => handleGroupToggle(section.key)}
+						className={GROUP_UTIL}
+						data-group={section.key}
+					>
+						<CollapsibleTrigger asChild>
+							<Button
 								type="button"
-								className="pi-panel-group-toggle"
-								aria-expanded={!groupCollapsed}
+								variant="ghost"
+								size="xs"
+								className={GROUP_TOGGLE_UTIL}
 								title={section.label}
-								onClick={() => handleGroupToggle(section.key)}
 							>
-								<span className={`pi-panel-chevron ${groupCollapsed ? "" : "open"}`}>▸</span>
-								<span className="pi-panel-group-name">{section.label}</span>
-								<span className="pi-panel-group-count">{section.agents.length}</span>
+								<ChevronRight
+									aria-hidden="true"
+									className={cn(
+										"pi-panel-chevron size-3 shrink-0 transition-transform",
+										!groupCollapsed && "rotate-90",
+									)}
+								/>
+								<span className="pi-panel-group-name min-w-0 flex-[0_1_auto] truncate">{section.label}</span>
+								<span className="pi-panel-group-count flex-none text-[10px] font-medium tabular-nums text-faint">
+									{section.agents.length}
+								</span>
 								{section.running > 0 && (
-									<span className="pi-panel-sub-running">{section.running} running</span>
+									<span className="pi-panel-sub-running text-[10px] text-primary">{section.running} running</span>
 								)}
 								{section.waiting > 0 && (
-									<span className="pi-panel-sub-waiting">{section.waiting} waiting</span>
+									<span className="pi-panel-sub-waiting text-[10px] text-[var(--purple)]">{section.waiting} waiting</span>
 								)}
-							</button>
-						)}
-						{!groupCollapsed &&
-							(foldable ? <div className="pi-panel-group-agents">{cards}</div> : cards)}
-					</div>
+							</Button>
+						</CollapsibleTrigger>
+						<CollapsibleContent className={GROUP_AGENTS_UTIL}>{cards}</CollapsibleContent>
+					</Collapsible>
 				</Fragment>
 			);
 		});
 	}
 
 	return (
-		<div className="pi-panel-section">
+		<div className={SECTION_UTIL}>
+			<style data-plugin-css="pi-panel.sidebar">{sidebarTw}</style>
 			<style>{CSS}</style>
-			<div className="pi-panel-head">
-				<span className="pi-panel-title">Pi agents</span>
-				<span className="pi-panel-count">{totalAgents}</span>
+			<div className="pi-panel-head flex min-w-0 shrink-0 items-center gap-1.5 border-b border-border px-2.5 py-[7px]">
+				<span className="pi-panel-title text-xs font-semibold tracking-[0.01em] whitespace-nowrap">Pi agents</span>
+				<Badge
+					variant="secondary"
+					className="pi-panel-count h-[18px] min-w-[18px] justify-center bg-[var(--bg-active)] px-[5px] py-0 text-[10.5px] font-semibold tabular-nums text-muted-foreground"
+				>
+					{totalAgents}
+				</Badge>
 				{genCount > 0 && (
-					<span className="pi-panel-running">
-						<span className="pi-panel-running-dot" aria-hidden="true" />
+					<span className="pi-panel-running inline-flex items-center gap-1 text-[10.5px] font-medium whitespace-nowrap text-primary">
+						<span
+							aria-hidden="true"
+							className="pi-panel-running-dot size-1.5 shrink-0 rounded-full bg-current animate-[pi-panel-pulse_1.2s_ease-in-out_infinite]"
+						/>
 						{genCount} running
 					</span>
 				)}
 				{waitingCount > 0 && (
-					<span className="pi-panel-running pi-panel-running-waiting">
-						<span className="pi-panel-running-dot" aria-hidden="true" />
+					<span className="pi-panel-running pi-panel-running-waiting inline-flex items-center gap-1 text-[10.5px] font-medium whitespace-nowrap text-[var(--purple)]">
+						<span
+							aria-hidden="true"
+							className="pi-panel-running-dot size-1.5 shrink-0 rounded-full bg-current animate-[pi-panel-pulse_1.2s_ease-in-out_infinite]"
+						/>
 						{waitingCount} waiting
 					</span>
 				)}
-				<span className="pi-panel-head-spacer" />
+				<span className="pi-panel-head-spacer flex-1" />
 				{showAllToggle && (
-					<button
+					<Button
 						type="button"
-						className="pi-panel-scope"
+						variant="outline"
+						size="xs"
+						className={SCOPE_UTIL}
 						title={`Showing active tmux scope (${totalAgents} of ${storeCount} live pi-status records)`}
 						onClick={() => setScopeMode("all")}
 					>
 						all {storeCount}
-					</button>
+					</Button>
 				)}
 				{showTmuxToggle && (
-					<button
+					<Button
 						type="button"
-						className="pi-panel-scope"
+						variant="outline"
+						size="xs"
+						className={SCOPE_UTIL}
 						title="Show only the active tmux server, like the tmux sidebar"
 						onClick={() => setScopeMode("auto")}
 					>
 						tmux only
-					</button>
+					</Button>
 				)}
 			</div>
-			<div className="pi-panel-agents">{body}</div>
+			<div className={AGENTS_UTIL}>{body}</div>
 		</div>
 	);
 }
+
 
 export async function activate(ctx: PluginWebContext): Promise<() => void> {
 	const dispose = ctx.slots.register("sidebar.left", { id: "pi-panel.sidebar", order: 50 }, Sidebar);
