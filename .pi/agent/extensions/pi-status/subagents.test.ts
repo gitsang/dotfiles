@@ -662,6 +662,151 @@ test("snapshot prunes terminal records by keepCompletedMs", (t) => {
 	assert.equal(tracker.activeCount(), 2);
 });
 
+test("the default retention is 10 s, matching pi-subagents' widget retention", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 0;
+	const { bus, tracker } = createTracker(t, { now: () => now });
+	tracker.subscribe();
+	bus.emit(
+		"subagents:completed",
+		agentInfo({ id: "done-1", status: "completed", startedAt: 0, completedAt: 0, durationMs: 0 }),
+	);
+
+	// Elapsed exactly keepCompletedMs (10_000) → kept, the boundary stays strict `>`.
+	now = 10_000;
+	t.mock.timers.tick(10_000);
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["done-1"]);
+
+	// One ms later the expiry timer prunes it, with no event in between.
+	now = 10_001;
+	t.mock.timers.tick(1);
+	assert.deepEqual(tracker.snapshot(), []);
+});
+
+test("the expiry timer prunes a terminal record and notifies once, with no event", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 1_000_000;
+	const { bus, tracker } = createTracker(t, { now: () => now, keepCompletedMs: 1000 });
+	let changes = 0;
+	tracker.onChange(() => {
+		changes += 1;
+	});
+	tracker.subscribe();
+	bus.emit(
+		"subagents:completed",
+		agentInfo({ id: "done-1", status: "completed", startedAt: now - 5000, completedAt: now, durationMs: 100 }),
+	);
+	assert.equal(changes, 1);
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["done-1"]);
+
+	// Move both clocks to the first expired ms (`isExpired` is a strict `>`).
+	now += 1001;
+	t.mock.timers.tick(1001);
+	assert.deepEqual(tracker.snapshot(), [], "expired on its own, no event needed");
+	assert.equal(changes, 2, "expiry notifies once");
+
+	// Nothing left to expire: further ticks neither loop nor notify again.
+	t.mock.timers.tick(60_000);
+	assert.equal(changes, 2);
+});
+
+test("the expiry timer is armed for the earliest terminal expiry, once per record", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 1_000_000;
+	const { bus, tracker } = createTracker(t, { now: () => now, keepCompletedMs: 1000 });
+	let changes = 0;
+	tracker.onChange(() => {
+		changes += 1;
+	});
+	tracker.subscribe();
+	bus.emit(
+		"subagents:completed",
+		agentInfo({ id: "early", status: "completed", startedAt: now - 5000, completedAt: now, durationMs: 10 }),
+	);
+	bus.emit(
+		"subagents:completed",
+		agentInfo({ id: "late", status: "completed", startedAt: now - 5000, completedAt: now + 500, durationMs: 10 }),
+	);
+	assert.equal(changes, 2);
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["early", "late"]);
+
+	now += 1001;
+	t.mock.timers.tick(1001);
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["late"], "only the earliest record expired");
+	assert.equal(changes, 3);
+
+	now += 501;
+	t.mock.timers.tick(501);
+	assert.deepEqual(tracker.snapshot(), []);
+	assert.equal(changes, 4);
+});
+
+test("dispose clears the expiry timer", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 0;
+	const { bus, tracker } = createTracker(t, { now: () => now, keepCompletedMs: 1000 });
+	let changes = 0;
+	tracker.onChange(() => {
+		changes += 1;
+	});
+	tracker.subscribe();
+	bus.emit(
+		"subagents:completed",
+		agentInfo({ id: "done-1", status: "completed", startedAt: 0, completedAt: 0, durationMs: 0 }),
+	);
+	assert.equal(changes, 1);
+	tracker.dispose();
+	now += 10_000;
+	t.mock.timers.tick(10_000);
+	assert.equal(changes, 1, "a disposed tracker never notifies from the expiry timer");
+});
+
+test("the expiry timer is not re-armed forever when the injected clock is frozen", (t) => {
+	// `now` stays 0 while the fake timer clock advances (the pattern most file
+	// source tests use). The prune must follow the armed deadline, otherwise it
+	// prunes nothing, notifies again and re-arms the same deadline forever.
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const { bus, tracker } = createTracker(t, { now: () => 0, keepCompletedMs: 1000 });
+	let changes = 0;
+	tracker.onChange(() => {
+		changes += 1;
+	});
+	tracker.subscribe();
+	bus.emit(
+		"subagents:completed",
+		agentInfo({ id: "done-1", status: "completed", startedAt: 0, completedAt: 0, durationMs: 0 }),
+	);
+	assert.equal(changes, 1);
+
+	t.mock.timers.tick(1001);
+	assert.equal(changes, 2, "one expiry notification");
+	assert.equal(tracker.snapshot().length, 0, "the expired record is gone from the map, not only filtered");
+
+	// Further ticks change nothing: nothing is left to expire.
+	t.mock.timers.tick(60_000);
+	assert.equal(changes, 2, "no notify loop on a frozen clock");
+});
+
+test("live records are never expired by the expiry timer", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let now = 0;
+	const { bus, tracker } = createTracker(t, { now: () => now, keepCompletedMs: 10 });
+	let changes = 0;
+	tracker.onChange(() => {
+		changes += 1;
+	});
+	tracker.subscribe();
+	bus.emit("subagents:started", agentInfo({ id: "live", status: "running", startedAt: 0, durationMs: 0 }));
+	bus.emit("subagents:started", agentInfo({ id: "queued", status: "queued", startedAt: 0, durationMs: 0 }));
+	bus.emit("subagents:steered", agentInfo({ id: "steered", status: "steered", startedAt: 0, durationMs: 0 }));
+	const changesAfterEmit = changes;
+	now += 10_000;
+	t.mock.timers.tick(10_000);
+	assert.deepEqual(tracker.snapshot().map((r) => r.id), ["live", "queued", "steered"]);
+	assert.equal(tracker.activeCount(), 2);
+	assert.equal(changes, changesAfterEmit, "live records arm no expiry timer");
+});
+
 test("snapshot caps at maxRecords keeping the newest, sorted ascending", (t) => {
 	const { bus, tracker } = createTracker(t, { now: () => 0, maxRecords: 2 });
 	tracker.subscribe();

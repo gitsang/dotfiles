@@ -60,7 +60,7 @@ import {
 	setRenderState,
 } from "./render.ts";
 import { SubagentBusyMonitor, DEFAULT_BUSY_POLL_MS, DEFAULT_BUSY_STALE_MS } from "./subagent-busy.ts";
-import { SubagentTracker } from "./subagents.ts";
+import { DEFAULT_KEEP_COMPLETED_MS, SubagentTracker } from "./subagents.ts";
 import { TmuxStatusSink, type TmuxSinkConfig } from "./tmux.ts";
 import { detectWorktree } from "./worktree.ts";
 
@@ -106,6 +106,8 @@ interface RawSubagentsConfig {
 	busyExitDelayMs?: number;
 	/** a run whose status has not been updated for this long stops counting as busy; default 15 min */
 	busyStaleMs?: number;
+	/** how long a finished subagent row stays in the sidebar record (ms); 0 = drop it at once; default 10000 (pi-subagents' widget retention) */
+	keepCompletedMs?: number;
 }
 
 export interface PiStatusConfig {
@@ -131,6 +133,7 @@ export interface ResolvedConfig {
 		busyPollMs: number;
 		busyExitDelayMs: number;
 		busyStaleMs: number;
+		keepCompletedMs: number;
 	};
 }
 
@@ -151,6 +154,7 @@ export const DEFAULTS: ResolvedConfig = {
 		busyPollMs: DEFAULT_BUSY_POLL_MS,
 		busyExitDelayMs: DEFAULT_BUSY_EXIT_DELAY_MS,
 		busyStaleMs: DEFAULT_BUSY_STALE_MS,
+		keepCompletedMs: DEFAULT_KEEP_COMPLETED_MS,
 	},
 };
 
@@ -329,6 +333,7 @@ export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
 	const busyPollMs = raw.subagents?.busyPollMs;
 	const busyExitDelayMs = raw.subagents?.busyExitDelayMs;
 	const busyStaleMs = raw.subagents?.busyStaleMs;
+	const keepCompletedMs = raw.subagents?.keepCompletedMs;
 	return {
 		enabled: raw.enabled ?? DEFAULTS.enabled,
 		store: {
@@ -353,6 +358,7 @@ export function resolveConfig(raw: PiStatusConfig): ResolvedConfig {
 			busyPollMs: positiveNumberOr(busyPollMs, DEFAULTS.subagents.busyPollMs),
 			busyExitDelayMs: nonNegativeNumberOr(busyExitDelayMs, DEFAULTS.subagents.busyExitDelayMs),
 			busyStaleMs: positiveNumberOr(busyStaleMs, DEFAULTS.subagents.busyStaleMs),
+			keepCompletedMs: nonNegativeNumberOr(keepCompletedMs, DEFAULTS.subagents.keepCompletedMs),
 		},
 	};
 }
@@ -508,6 +514,9 @@ export default function (pi: ExtensionAPI): void {
 			},
 			...(cfg.subagents.asyncRoots.length > 0 ? { asyncRoots: cfg.subagents.asyncRoots } : {}),
 			sessionId: ctx.sessionManager.getSessionFile?.() ?? undefined,
+			// Same retention window as the pi-subagents TUI widget's job list, so
+			// the sidebar's subagent section shows the set the TUI shows.
+			keepCompletedMs: cfg.subagents.keepCompletedMs,
 		});
 		// Tracker changes are the earliest signal a subagent started or ended, so
 		// refresh the busy scan right away instead of waiting out the poll.

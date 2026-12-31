@@ -584,6 +584,9 @@ test("DEFAULTS and resolveConfig expose data, tmux-sink and subagents config", {
 		busyPollMs: 1000,
 		busyExitDelayMs: 1200,
 		busyStaleMs: 900000,
+		// The sidebar's subagent retention equals pi-subagents' TUI widget
+		// retention (`completionRetentionMs` = 10 s), so both show one set.
+		keepCompletedMs: 10000,
 	});
 	assert.ok(Array.isArray(resolved.subagents.asyncRoots));
 	assert.ok(resolved.subagents.asyncRoots.length > 0);
@@ -636,22 +639,37 @@ test("resolveConfig validates the subagent busy keys: defaults on, junk falls ba
 	assert.equal(defaults.busyPollMs, 1000);
 	assert.equal(defaults.busyExitDelayMs, 1200);
 	assert.equal(defaults.busyStaleMs, 900000);
+	assert.equal(defaults.keepCompletedMs, 10000, "a finished subagent lingers 10 s, like the pi-subagents TUI widget");
 
 	const off = resolveConfig({
-		subagents: { busyOnRunning: false, busyPollMs: 50, busyExitDelayMs: 0, busyStaleMs: 1000 },
+		subagents: { busyOnRunning: false, busyPollMs: 50, busyExitDelayMs: 0, busyStaleMs: 1000, keepCompletedMs: 0 },
 	}).subagents;
 	assert.equal(off.busyOnRunning, false);
 	assert.equal(off.busyPollMs, 50);
 	assert.equal(off.busyExitDelayMs, 0, "0 is a valid value (disables the exit linger)");
 	assert.equal(off.busyStaleMs, 1000);
+	assert.equal(off.keepCompletedMs, 0, "0 is a valid value (drop a finished row at once)");
+
+	const longer = resolveConfig({ subagents: { asyncRoots: [], keepCompletedMs: 60000 } }).subagents;
+	assert.equal(longer.keepCompletedMs, 60000);
 
 	const junk = resolveConfig({
-		subagents: { busyOnRunning: "yes", busyPollMs: -1, busyExitDelayMs: -5, busyStaleMs: "soon" } as never,
+		subagents: {
+			busyOnRunning: "yes",
+			busyPollMs: -1,
+			busyExitDelayMs: -5,
+			busyStaleMs: "soon",
+			keepCompletedMs: -5,
+		} as never,
 	}).subagents;
 	assert.equal(junk.busyOnRunning, true, "non-boolean falls back to the default");
 	assert.equal(junk.busyPollMs, 1000);
 	assert.equal(junk.busyExitDelayMs, 1200, "a negative exit delay falls back to the default");
 	assert.equal(junk.busyStaleMs, 900000);
+	assert.equal(junk.keepCompletedMs, 10000, "a negative retention falls back to the default");
+
+	const junkString = resolveConfig({ subagents: { asyncRoots: [], keepCompletedMs: "soon" } as never }).subagents;
+	assert.equal(junkString.keepCompletedMs, 10000, "a non-numeric retention falls back to the default");
 });
 
 test("normalizeConfigLayer maps legacy flat fields to the tmux block", { skip: noHooks }, () => {
@@ -1006,6 +1024,73 @@ test("subagent changes publish after the 200 ms debounce and coalesce", { skip: 
 	);
 	assert.equal(coalesced[0].status, "completed");
 	assert.equal(coalesced[1].status, "queued");
+});
+
+test("a finished subagent leaves the record on its own after keepCompletedMs; the state stays done", { skip: noHooks }, async (t) => {
+	const harness = createHarness(t);
+	const workDir = join(harness.root, "work");
+	mkdirSync(workDir, { recursive: true });
+	writeEnvConfig(harness.agentDir, {
+		store: { directory: harness.storeDir },
+		// 1500 ms: long enough that the "just finished" publish (200 ms debounce)
+		// lands and is asserted with slack, short enough for the expiry publish to
+		// be awaited below.
+		subagents: { asyncRoots: [], keepCompletedMs: 1500 },
+	});
+	const pi = createFakePi();
+	getExtension()(pi);
+	const { ctx } = createFakeCtx({
+		cwd: workDir,
+		sessionId: "sess-expire",
+		sessionName: "expire",
+	});
+	harness.shutdown(pi, ctx);
+	startSession(pi, ctx, harness.agentDir);
+
+	// Settle the main session first, so the record's drawn state is `done` and
+	// cannot be confused with the subagent-busy `waiting` state.
+	pi.emitLifecycle("agent_start", {}, ctx);
+	pi.emitLifecycle("agent_settled", {}, ctx);
+	assert.equal(readRecord(harness.storeDir)?.renderState, "done");
+
+	const t0 = Date.now();
+	pi.events.emit("subagents:created", {
+		id: "e1",
+		type: "worker",
+		description: "one shot",
+		status: "running",
+		depth: 1,
+		startedAt: t0,
+	});
+	await delay(350);
+	assert.deepEqual(subagentsOf(readRecord(harness.storeDir)).map((agent) => agent.id), ["e1"]);
+
+	pi.events.emit("subagents:completed", {
+		id: "e1",
+		type: "worker",
+		description: "one shot",
+		status: "completed",
+		depth: 1,
+		startedAt: t0,
+		completedAt: Date.now(),
+		durationMs: 100,
+	});
+	await delay(350);
+	assert.deepEqual(
+		subagentsOf(readRecord(harness.storeDir)).map((agent) => agent.status),
+		["completed"],
+		"a just-finished row is still published",
+	);
+
+	// No other event arrives in between: the expiry timer alone republishes the
+	// record without the expired row (1500 ms retention + 200 ms publish
+	// debounce). Without it the row used to stay in the store — and in both
+	// sidebars — until the next session event.
+	await delay(2000);
+	const expired = readRecord(harness.storeDir);
+	assert.ok(expired, "record still published");
+	assert.deepEqual(subagentsOf(expired), [], "the expired subagent row is gone");
+	assert.equal(expired.renderState, "done", "an expired subagent is not a busy one");
 });
 
 test("session_shutdown disposes the subagent tracker listeners", { skip: noHooks }, (t) => {

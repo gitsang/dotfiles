@@ -191,7 +191,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - `cwd` —— 会话工作目录。
 - `title` —— 会话名（为空时省略）。
 - `worktree` —— 来自 `detectWorktree(cwd)` 的 `{ root, name, branch?, linked }`。
-- `subagents` —— `{ id, type, description, status, depth, parentAgentId?, workflowId?, startedAt, completedAt?, durationMs, tokens?, error? }` 数组。
+- `subagents` —— `{ id, type, description, status, depth, parentAgentId?, workflowId?, startedAt, completedAt?, durationMs, tokens?, error? }` 数组：tracker 当前的窗口，即在跑的行加上仍在 `subagents.keepCompletedMs` 窗口内的已结束行（默认 10 秒，与 pi-subagents 自己 TUI widget 的已完成保留时间一致），按 `startedAt` 升序排列、最多 50 条。两个侧边栏（pi-panel tmux 侧栏与 pi-panel web）渲染的就是这个数组，所以一个完成的 run 在窗口过去后会自己离开记录、也离开两侧的子代理区（tracker 会在最早的到期时刻重新发布，无需其它事件）。
 - `usage` —— `{ input, output, cacheRead, cacheWrite, cost, total }`；没有任何用量时省略。
 - `context` —— `{ tokens, window, percent }`；宿主不上报时省略。
 - `renderState` —— 派生显示状态（`idle` | `gen` | `waiting` | `done`）。pi-status 与 `state` 一起写（`deriveRenderState(state, subagentBusy)`）：turn 在跑时是 `gen`，主会话没在生成但本会话还有 in-flight 子代理时是 `waiting`，其余等于主状态。**`state` 永远不会变成 `waiting`** —— 原因与读取规则见上节「状态模型」；读取方遇到缺失的 `renderState` 必须回落到 `state`，非法值在读取时被丢弃（记录保留，`state` 仍然权威）。
@@ -256,6 +256,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - `subagents.busyPollMs` —— 默认 `1000`：子代理忙态扫描的轮询间隔。状态文件按 mtime + size 缓存，每次轮询只解析发生变化的文件；超过 `busyStaleMs` 未更新的文件不读取直接跳过。tracker 变化（子代理事件）与 `agent_settled` 也会立刻触发一次扫描，因此通常不用等轮询就会翻转。
 - `subagents.busyExitDelayMs` —— 默认 `1200`（`>= 0`，`0` 关闭）：退出侧 linger。进入忙态后，观测不到 in-flight run 时仍保持忙态这么久才翻转回来，避免顺序型 workflow（上一个 run 结束几百毫秒后就起下一个）或一次读盘失败把图标闪回 `done`。进入侧从不延迟。
 - `subagents.busyStaleMs` —— 默认 `900000`（15 分钟）：状态文件超过这么久没更新时该次运行不再计入忙态，因此被遗弃的 run（runner 被杀、临时目录被清、workflow 的宿主 pid 比 run 活得久）不会把图标永久卡在 busy。
+- `subagents.keepCompletedMs` —— 默认 `10000`（10 秒，`>= 0`；`0` 表示完成即消失）：已结束的子代理行在发布的 `subagents` 记录里保留多久，两个侧边栏（pi-panel tmux 侧栏、pi-panel pi-web）渲染的就是它。默认值等于 pi-subagents TUI widget 的已完成保留时间（其 `async-job-tracker` 里的 `completionRetentionMs = 10 s`），因此侧边栏子代理区显示的是与 pi TUI `Async agents` widget 同一集合：running/queued 行加上刚刚完成的 run。旧行为是 10 分钟窗口，侧边栏会把最近十分钟内完成的 run 全部列出（`Subagents · 8 · 2 running`），而 TUI 只显示 widget 里还剩的两行。调大可以保留更久，代价就是与 TUI 不同步。到期由 tracker 里的单个定时器驱动：它删除过期的已结束记录并通知监听者，pi-status 随之重发记录，因此空闲会话不会再把陈旧的已完成行留在磁盘上。只有终态会过期 —— `queued`、`running`、`steered` 永不因超时而丢弃；`waiting` 状态不受影响（见 `subagents.busyOnRunning`）。
 - `render.{lines,modules,focus}` —— 渲染库读取的渲染配置（见「渲染配置」）；随扩展发布的 `config.json` 不含 `render` 键。
 
 footer 的行覆盖（只有 `lines`）放在 `~/.pi/agent/pi-statusline.json`；侧边栏放在 `~/.pi/agent/pi-panel.json`。带注释的模板见 `config.example.json`。

@@ -17,7 +17,7 @@ export interface SubagentEventBus {
 }
 
 export interface SubagentTrackerOptions {
-	/** retention window for terminal records; default 10 minutes */
+	/** retention window for terminal records; default 10 s (pi-subagents' widget retention) */
 	keepCompletedMs?: number;
 	/** maximum number of records a snapshot returns; default 50 */
 	maxRecords?: number;
@@ -48,7 +48,17 @@ const LIFECYCLE_CHANNELS = [
 const READY_CHANNEL = "subagents:ready";
 const LIST_REQUEST_CHANNEL = "subagents:rpc:list";
 const TERMINAL_STATUSES = new Set(["completed", "failed", "error", "aborted", "stopped"]);
-const DEFAULT_KEEP_COMPLETED_MS = 10 * 60 * 1000;
+/**
+ * Retention window for terminal records, in ms. It mirrors the finished-job
+ * retention of the pi-subagents TUI widget (`completionRetentionMs = 10 s` in
+ * its `src/runs/background/async-job-tracker.js`), because the sidebar's
+ * subagent section is a projection of that widget's job list: with a 10-minute
+ * window the sidebar listed every run that had finished in the last ten minutes
+ * (`Subagents · 8 · 2 running`) while the pi TUI showed only the two rows still
+ * in the widget. Override with pi-status's `subagents.keepCompletedMs`
+ * (0 = drop a row as soon as it finishes).
+ */
+export const DEFAULT_KEEP_COMPLETED_MS = 10 * 1000;
 const DEFAULT_MAX_RECORDS = 50;
 const BACKFILL_TIMEOUT_MS = 2000;
 const HARD_CAP_FACTOR = 2;
@@ -156,6 +166,8 @@ export class SubagentTracker {
 	private readonly maxRecords: number;
 	private subscribed = false;
 	private disposed = false;
+	/** single timer armed for the earliest terminal-record expiry */
+	private expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(events: SubagentEventBus, options?: SubagentTrackerOptions) {
 		this.events = events;
@@ -322,6 +334,10 @@ export class SubagentTracker {
 		}
 		this.unsubscribers.length = 0;
 		this.ranks.clear();
+		if (this.expiryTimer !== undefined) {
+			clearTimeout(this.expiryTimer);
+			this.expiryTimer = undefined;
+		}
 		for (const pending of [...this.pending]) {
 			pending.finish();
 		}
@@ -412,6 +428,54 @@ export class SubagentTracker {
 	}
 
 	/**
+	 * Arm one timer for the earliest terminal-record expiry. `snapshot()` already
+	 * filters expired rows on read, but nothing would ever publish that filtered
+	 * view: pi-status republishes only on tracker/state events, so the last
+	 * finished row of an idle session stayed in the store record — and in every
+	 * sidebar — until some later event. One timer for the earliest expiry is
+	 * enough: the callback prunes what expired and notifies, which republishes.
+	 */
+	private scheduleExpiry(): void {
+		if (this.expiryTimer !== undefined) {
+			clearTimeout(this.expiryTimer);
+			this.expiryTimer = undefined;
+		}
+		if (this.disposed) return;
+		const now = this.now();
+		let next: number | undefined;
+		for (const record of this.records.values()) {
+			if (!isTerminalStatus(record.status)) continue;
+			if (this.isExpired(record, now)) continue;
+			// `isExpired` uses a strict `>`, so this is the first expired ms.
+			const at = (record.completedAt ?? record.startedAt) + this.keepCompletedMs + 1;
+			if (next === undefined || at < next) next = at;
+		}
+		if (next === undefined) return;
+		this.expiryTimer = setTimeout(() => {
+			this.expiryTimer = undefined;
+			// Prune against the armed deadline, not a fresh clock reading: the timer
+			// fires at or after `next`, so everything due at `next` is expired even
+			// when an injected test clock has not moved (that would otherwise prune
+			// nothing and re-arm the same deadline forever).
+			this.pruneExpired(Math.max(this.now(), next));
+			// notify() re-arms the timer for the next expiry and tells the
+			// publisher that the record changed; with nothing expired and nothing
+			// left to expire it neither loops nor notifies again.
+			this.notify();
+		}, Math.max(1, next - now));
+		this.expiryTimer.unref?.();
+	}
+
+	/** Delete the terminal records whose retention window has passed at `now`. */
+	private pruneExpired(now: number = this.now()): void {
+		for (const record of [...this.records.values()]) {
+			if (!this.isExpired(record, now)) continue;
+			this.records.delete(record.id);
+			this.ranks.delete(record.id);
+		}
+	}
+
+	/**
 	 * Bound the internal map without ever dropping a live record. Expired
 	 * terminal records go first, then the oldest terminal records; queued,
 	 * running and steered records are never evicted, so the map can exceed
@@ -457,6 +521,10 @@ export class SubagentTracker {
 	}
 
 	private notify(): void {
+		// Every record change funnels through here (lifecycle events, source
+		// ingest, backfill), and each one can move the earliest expiry, so the
+		// expiry timer is armed from this single point.
+		this.scheduleExpiry();
 		for (const listener of [...this.changeListeners]) {
 			try {
 				listener();
