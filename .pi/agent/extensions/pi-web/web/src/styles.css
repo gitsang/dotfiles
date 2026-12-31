@@ -413,10 +413,10 @@
 
 /* Radix portals the dialog / tooltip / menu / popover content into
    `document.body`, where the preset's layered `z-50` utility loses to the
-   shell's unlayered layers (drawer `.sidebar` 60, right-panel sheet 65,
-   hand-written `.modal-backdrop` 70). Dialogs (`AppDialog`) take the modal
-   layer itself — this is what the hand-written `.modal-backdrop` gave them, so
-   a dialog opened from the phone drawer covers the drawer — and the floating
+   shell's unlayered layers (drawer `.sidebar` 60, right-panel sheet 65).
+   Dialogs (`AppDialog` — every dialog of the shell since Phase 2c-2, the
+   `.modal-backdrop` layer is gone) take the modal layer 70 themselves, so a
+   dialog opened from the phone drawer covers the drawer — and the floating
    tooltip / menu surfaces stay above every modal, so a tooltip opened from
    inside a dialog (Settings close, Start CLI close, Import refresh/close) is
    never clipped under the scrim. Sonner's toaster keeps its own higher
@@ -432,64 +432,10 @@
   z-index: 100;
 }
 
-.text-input {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13px;
-  outline: none;
-  transition: border-color 0.12s ease;
-}
-
-.text-input::placeholder {
-  color: var(--text-faint);
-}
-
-.text-input:focus {
-  border-color: var(--accent-strong);
-}
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text-dim);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.35;
-  white-space: nowrap;
-  text-transform: lowercase;
-}
-
-.badge-sm {
-  padding: 1px 6px;
-  font-size: 10px;
-}
-
-.badge[class*="source-live"] {
-  color: var(--success);
-  border-color: var(--accent-border);
-  background: var(--success-soft);
-}
-
-.badge[class*="source-starting"] {
-  color: var(--amber);
-  border-color: var(--amber-border);
-  background: var(--amber-soft);
-}
-
-.badge.source-foreign {
-  color: var(--red-text);
-  border-color: var(--red-border);
-  background: var(--red-soft);
-}
+/* The hand-written text field (`.text-input`) and pill (`.badge*`) rules are
+   gone (Phase 2c-2): every field is a shadcn `Input` / `Textarea` and every
+   badge is the shadcn `Badge` painted with the status tokens the bridge maps
+   below. */
 
 /* The header / sidebar chrome moved to shadcn `Badge` + Tailwind tone classes
    (Phase 2a): the old `.state-indicator*`, `.conn-warn` and `.status-dot*`
@@ -854,210 +800,10 @@ body.layout-resizing {
    is the 16px-on-phones hook, and `.composer-row` is a sampling selector with
    no rule of its own (see `chat.test.ts` → SAMPLING_HOOKS). */
 
-/* ------------------------------------------------------------------ */
-/* Plugin surfaces (header, widgets, footer, status bar, notices)      */
-/* ------------------------------------------------------------------ */
-
-.surface {
-  flex: 0 0 auto;
-  font-family: var(--mono);
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--text-dim);
-  min-width: 0;
-}
-
-.surface-inner {
-  max-width: var(--chat-w);
-  margin: 0 auto;
-  padding: 0 20px;
-}
-
-.surface-pre {
-  margin: 0 auto;
-  white-space: pre;
-  overflow-x: auto;
-  overflow-y: hidden;
-  font-family: var(--mono);
-  font-size: inherit;
-  line-height: inherit;
-  tab-size: 2;
-}
-
-.surface-header {
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-elev);
-  padding: 6px 0;
-  color: var(--text);
-}
-
-.surface-widgets {
-  background: transparent;
-  padding: 6px 14px 0;
-}
-
-.surface-widgets-belowEditor {
-  padding: 0 14px 4px;
-}
-
-.surface-widgets .surface-inner {
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.surface-widget {
-  margin: 0;
-  padding: 6px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  color: var(--text);
-}
-
-.surface-widgets-belowEditor .surface-widget {
-  border-color: var(--border);
-  background: var(--bg-elev-2);
-}
-
-.surface-footer {
-  padding: 4px 14px 2px;
-  color: var(--text-dim);
-}
-
-.surface-footer .surface-inner {
-  padding: 0;
-}
-
-.surface-statusbar {
-  border-top: 1px solid var(--border);
-  padding: 4px 14px 6px;
-  font-family: var(--sans);
-  font-size: 11.5px;
-  color: var(--text-dim);
-}
-
-.surface-status-inner {
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  min-width: 0;
-}
-
-.surface-status {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.surface-status-key {
-  color: var(--text-faint);
-  flex: 0 0 auto;
-}
-
-.surface-status-colon {
-  color: var(--text-faint);
-  flex: 0 0 auto;
-}
-
-.surface-status-text {
-  color: var(--text);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-size: 11px;
-}
-
-/* Transient `notice` stack: floats above the composer, overlaying the chat tail */
-.surface-notices {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: var(--chat-w);
-  margin: 0 auto;
-  padding: 0 14px 8px;
-  pointer-events: none;
-}
-
-.surface-notice {
-  pointer-events: auto;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 7px 8px 7px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-popover);
-  color: var(--text);
-  font-size: 12.5px;
-  line-height: 1.45;
-  box-shadow: var(--shadow-pop);
-}
-
-.surface-notice.notice-info {
-  border-color: var(--accent-border);
-}
-
-.surface-notice.notice-warning {
-  border-color: var(--amber-border);
-  background: var(--amber-soft);
-  color: var(--amber-text);
-}
-
-.surface-notice.notice-error {
-  border-color: var(--red-border-strong);
-  background: var(--bg-error);
-  color: var(--red-text-strong);
-}
-
-.notice-level {
-  flex: 0 0 auto;
-  font-size: 10px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  padding-top: 2px;
-  opacity: 0.75;
-}
-
-.notice-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.notice-close {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: inherit;
-  opacity: 0.7;
-}
-
-.notice-close:hover {
-  opacity: 1;
-  background: var(--bg-hover-overlay);
-}
+/* Plugin surfaces: `.surface*` / `.notice-*` (the pre-shadcn host chrome for
+   header / widget / status / notice slots) had no host, plugin or doc user left
+   and were removed in Phase 2c-2 — plugins style their own DOM with the tokens
+   documented in PIWEB_PLUGIN_SPEC.md. The composer hooks below stay. */
 
 /* Pending queue strip: steer/follow-up messages pi has queued but not delivered
    yet (extension-side mirror, WEB_PROTOCOL.md "Pending queue"). */
@@ -1091,361 +837,18 @@ body.layout-resizing {
 }
 
 /* ------------------------------------------------------------------ */
-/* Hand-written modal layer (`ImportDialog`, migrated in Phase 2c-2)    */
+/* Import dialog (the last hand-written dialog, migrated in Phase 2c-2) */
 /* ------------------------------------------------------------------ */
-/* `SettingsDialog` and `StartCliDialog` moved onto the kit `AppDialog`
-   (Radix `Dialog` + Tailwind) in Phase 2c-1, which is why `.settings-*`, the
-   `.modal-card.settings-dialog` override, `.cwd-*` / `.chip` pills, the legacy
-   `.btn*` / `.icon-btn` / `.toasts` rules are gone. What stays here is exactly
-   what the last hand-written dialog (`ImportDialog.tsx`: `.modal-*`,
-   `.field*`, `.text-input`, `.badge*`, `.import-*`) still renders. */
-
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: var(--scrim);
-  backdrop-filter: blur(2px);
-}
-
-.modal-card {
-  width: min(460px, 100%);
-  max-height: min(86vh, 720px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
-  border-radius: 13px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-pop);
-}
-
-.modal-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.modal-spacer {
-  flex: 1 1 auto;
-}
-
-.modal-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.modal-text {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: 13px;
-}
-
-.modal-text code {
-  font-family: var(--mono);
-  font-size: 12px;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--code-inline-bg);
-  border: 1px solid var(--border);
-}
-
-.modal-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 4px;
-  flex-wrap: wrap;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.field-label {
-  color: var(--text-dim);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.field-hint {
-  color: var(--text-faint);
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-
-.modal-error {
-  padding: 7px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--red-border);
-  background: var(--bg-error);
-  color: var(--red-text);
-  font-size: 12.5px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.modal-card-wide {
-  width: min(720px, 100%);
-}
-
-/* Import session dialog */
-.import-dialog {
-  overflow: hidden;
-}
-
-.import-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.import-search {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.import-loading {
-  color: var(--text-dim);
-}
-
-.import-list {
-  flex: 1 1 auto;
-  min-height: 120px;
-  max-height: min(46vh, 420px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 2px;
-}
-
-.import-empty {
-  padding: 22px 10px;
-  color: var(--text-faint);
-  font-size: 12.5px;
-  text-align: center;
-}
-
-.import-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.import-group-head {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
-  padding: 2px 4px;
-  color: var(--text-dim);
-  font-size: 11.5px;
-}
-
-.import-group-name {
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.import-group-cwd {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--text-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.import-group-count {
-  flex: 0 0 auto;
-  color: var(--text-faint);
-  font-size: 10.5px;
-}
-
-.import-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
-  cursor: pointer;
-}
-
-.import-row:hover {
-  border-color: var(--border-strong);
-}
-
-.import-row.selected {
-  border-color: var(--accent-strong);
-  background: var(--bg-hover);
-}
-
-.import-row-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.import-row-title {
-  font-size: 13px;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.import-row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
-.import-row-id {
-  font-family: var(--mono);
-}
-
-.import-row-actions {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.import-switch {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.import-switch-field {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.import-count {
-  color: var(--text-faint);
-  font-size: 11.5px;
-}
-
-/* ------------------------------------------------------------------ */
-/* Settings dialog (the one settings page)                             */
-/* ------------------------------------------------------------------ */
-/* `SettingsDialog` + `Settings{Appearance,Shortcuts,Other,Row}` are
-   `AppDialog` + `Tabs` + `RadioGroup` + Tailwind now; every `.settings-*` rule
-   (and the `.modal-card.settings-dialog` override) was removed in Phase 2c.
-   The phone bottom sheet / horizontal tab row lives in the Tailwind `max-sm:`
-   classes on the dialog card and the tab list. */
-
-.prompt-card {
-  width: min(520px, 100%);
-}
-
-.prompt-kind {
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-
-.prompt-queued {
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  color: var(--text-faint);
-  font-size: 10.5px;
-}
-
-.prompt-message {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.prompt-options {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-.prompt-option {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font-size: 13px;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-.prompt-option:hover:not(:disabled) {
-  border-color: var(--accent-strong);
-  background: var(--bg-hover);
-}
-
-.prompt-empty {
-  color: var(--text-faint);
-  font-size: 12.5px;
-  padding: 4px 0;
-}
-
-.prompt-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.prompt-editor {
-  resize: vertical;
-  min-height: 140px;
-  font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-.prompt-hint {
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
-.prompt-foot {
-  color: var(--text-faint);
-  font-size: 11px;
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
+/* `ImportDialog` + `ImportableRow` + `ImportTree` render the kit `AppDialog` and
+   Tailwind now, so the `.modal-*`, `.field*`, `.text-input`, `.badge*` and
+   `.import-*` rules this section used to carry — and the unused `.prompt-*`
+   plugin-surface rules — are gone. The one rule that stays is the custom
+   property the tree rows read for their indentation
+   (`paddingInlineStart: calc(6px + N * var(--import-tree-indent))`, narrower on
+   phones — see the ≤640px block); every colour and box of the dialog is
+   Tailwind + the token bridge. */
+.import-tree {
+  --import-tree-indent: 14px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1501,27 +904,6 @@ body.layout-resizing {
     padding: 8px 10px;
   }
 
-  .surface-inner {
-    padding: 0 12px;
-  }
-
-  .surface-widgets .surface-inner,
-  .surface-footer .surface-inner,
-  .surface-status-inner {
-    padding-left: 0;
-    padding-right: 0;
-  }
-
-  .surface-widgets,
-  .surface-footer,
-  .surface-statusbar {
-    padding-left: 10px;
-    padding-right: 10px;
-  }
-
-  .surface-notices {
-    padding: 0 10px 6px;
-  }
 
   .command-desc {
     display: none;
@@ -1534,10 +916,6 @@ body.layout-resizing {
   .main-header h1 {
     font-size: 13.5px;
   }
-
-  .modal-card {
-    padding: 13px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1548,6 +926,13 @@ body.layout-resizing {
   .spinner,
   .animate-spin {
     animation: none;
+  }
+
+  /* Chevron rotations (fold heads, menus, the import tree) snap instead of
+     animating. */
+  .chevron,
+  .kit-menu-chevron {
+    transition: none;
   }
 }
 
@@ -1678,7 +1063,6 @@ html.keyboard-open .chat-inner {
      the composer, every dialog field and the shadcn `Input` (login, model
      filter, …) at 16px on the narrow layout. */
   .composer-input,
-  .text-input,
   [data-slot="input"] {
     font-size: 16px;
   }
@@ -1730,16 +1114,6 @@ html.keyboard-open .chat-inner {
     padding: 6px 12px 6px 9px;
   }
 
-  .import-row {
-    padding: 9px 10px;
-  }
-
-  /* `ImportDialog` row actions are kit `Btn`s (`[data-kit="btn"]`); they keep
-     their compact 36px touch box until that dialog migrates in Phase 2c-2. */
-  .import-row-actions [data-kit="btn"] {
-    min-height: 36px;
-  }
-
   /* Safe-area insets (notch / home bar) — the shell is a fixed-height app. */
   .main-header {
     padding-top: calc(8px + env(safe-area-inset-top, 0px));
@@ -1771,36 +1145,13 @@ html.keyboard-open .chat-inner {
   }
 }
 
-/* Phones: the hand-written modals still on the `.modal-*` layer (`ImportDialog`
-   until Phase 2c-2) become bottom sheets so the whole card is reachable with a
-   thumb and the on-screen keyboard does not hide its actions. The migrated
-   dialogs (`SettingsDialog`, `StartCliDialog`) carry the same sheet in Tailwind
-   `max-sm:` classes. */
+/* Phones: every dialog (`SettingsDialog`, `StartCliDialog`, `ImportDialog`) carries
+   its bottom sheet in Tailwind `max-sm:` classes now; what stays here is the
+   import tree's tighter indentation (deep paths keep a readable label at 390px)
+   and the jump-to-latest pill. */
 @media (max-width: 640px) {
-  .modal-backdrop {
-    align-items: flex-end;
-    padding: 0;
-  }
-
-  .modal-card {
-    width: 100%;
-    max-width: none;
-    max-height: calc(var(--app-h, 100dvh) - 12px);
-    border-radius: 16px 16px 0 0;
-    border-left: none;
-    border-right: none;
-    border-bottom: none;
-    padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .import-dialog .import-list {
-    max-height: none;
-    min-height: 35vh;
-    flex: 1 1 auto;
-  }
-
-  .import-switch {
-    flex-wrap: wrap;
+  .import-tree {
+    --import-tree-indent: 10px;
   }
 
   .chat-jump-latest {

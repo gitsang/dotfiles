@@ -288,17 +288,16 @@ test("floating layers (tooltip / menu content) stack above every shell layer", (
     return Number(match[1]);
   };
   // Every host layer a tooltip can be opened over stays below the floating layer:
-  // sidebar drawer (60), right dock sheet (65), modal layer (70: the hand-written
-  // `.modal-backdrop` for `ImportDialog` and — Phase 2c — the portaled Radix
-  // dialog overlay/content, which otherwise sat on the preset's `z-50` *under*
-  // the phone drawer). The legacy `.toasts` layer is gone (sonner renders toasts
-  // inline with its own z-index).
+  // sidebar drawer (60), right dock sheet (65), modal layer (70: the portaled
+  // Radix dialog overlay/content `AppDialog` renders — the hand-written
+  // `.modal-backdrop` of `ImportDialog` is gone since Phase 2c-2). The legacy
+  // `.toasts` layer is gone (sonner renders toasts inline with its own z-index).
   const hostLayers: [string, RegExp][] = [
     ["sidebar drawer", /\.sidebar\s*\{[^}]*z-index:\s*(\d+)/],
     ["right dock sheet", /\.right-panel\s*\{[^}]*z-index:\s*(\d+)/],
-    ["modal backdrop", /\.modal-backdrop\s*\{[^}]*z-index:\s*(\d+)/],
   ];
   assert.doesNotMatch(css, /\.toasts\s*\{/, "legacy .toasts container rule removed (sonner)");
+  assert.doesNotMatch(css, /\.modal-backdrop\s*\{/, "hand-written .modal-backdrop layer removed (AppDialog now)");
   // `AppDialog` takes the modal layer, not the preset's layered `z-50`.
   const dialogRule = /\[data-slot="dialog-overlay"\],\s*\n\[data-slot="dialog-content"\] \{\s*z-index:\s*(\d+);/.exec(css);
   assert.ok(dialogRule, "dialog overlay/content z-index rule missing");
@@ -377,20 +376,17 @@ test("key click points use IconButton / Btn and no legacy .btn/.icon-btn classes
   assert.match(mainView, /aria-label=\{MAIN_VIEW_BACK_LABEL\}/, "label contract kept");
 
   for (const file of ["ImportDialog.tsx", "RightPanel.tsx"] as const) {
-    assert.match(componentSource(file), /<IconButton/, `${file} close control is an IconButton`);
+    assert.match(componentSource(file), /<IconButton/, `${file} has an icon-button action`);
   }
-  for (const [file, label] of [
-    ["ImportDialog.tsx", "Close"],
-    ["RightPanel.tsx", "Close panel"],
-  ] as const) {
-    assert.ok(componentSource(file).includes(`label="${label}"`), `${file} close label is ${label}`);
-  }
-  // Phase 2c: the two migrated dialogs get their close IconButton from the kit
+  assert.ok(componentSource("RightPanel.tsx").includes('label="Close panel"'), "RightPanel close label is Close panel");
+  // Phase 2c: the three dialogs get their close IconButton from the kit
   // `AppDialog`, which takes the accessible name as `closeLabel`.
   assert.match(componentSource("SettingsDialog.tsx"), /<AppDialog/, "SettingsDialog uses AppDialog");
   assert.match(componentSource("SettingsDialog.tsx"), /closeLabel="Close settings"/, "settings close label kept");
   assert.match(componentSource("StartCliDialog.tsx"), /<AppDialog/, "StartCliDialog uses AppDialog");
   assert.match(componentSource("StartCliDialog.tsx"), /closeLabel="Close"/, "start CLI close label kept");
+  assert.match(componentSource("ImportDialog.tsx"), /<AppDialog/, "ImportDialog uses AppDialog (2c-2)");
+  assert.match(componentSource("ImportDialog.tsx"), /closeLabel="Close"/, "import close label kept");
   assert.match(componentSource("ImportDialog.tsx"), /label="Refresh saved sessions"/, "refresh is an icon button");
   assert.match(componentSource("ImportDialog.tsx"), /disabled=\{busy\}/, "busy still disables the icon buttons");
 

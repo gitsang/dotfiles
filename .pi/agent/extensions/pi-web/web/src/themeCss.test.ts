@@ -286,7 +286,8 @@ test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, p
   assert.doesNotMatch(cleanCss, /\.right-panel \{[^}]*border-left: 1px solid var\(--border\)/, "hand-written right dock border removed (Tailwind now)");
   // Phase 2c: the legacy `.toast*` CSS is gone (sonner renders toasts inline
   // through `ui/sonner.tsx`, which follows `data-theme`; `kit.test.ts` pins the
-  // bridge). The hand-written modal scrim stays for `ImportDialog` (2c-2).
+  // bridge). Phase 2c-2 removed the hand-written `.modal-backdrop` scrim as well
+  // (checked below).
   assert.doesNotMatch(cleanCss, /\.toast\s*\{/, "legacy toast rule removed (sonner)");
   assert.doesNotMatch(cleanCss, /\.toasts\s*\{/, "legacy toast container rule removed (sonner)");
   assert.match(
@@ -294,7 +295,13 @@ test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, p
     /dataset\.theme|data-theme/,
     "sonner follows the root data-theme",
   );
-  has(/\.modal-backdrop\s*\{[^}]*background:\s*var\(--scrim\)/, "modal scrim");
+  // Phase 2c-2: the hand-written `.modal-backdrop` scrim is gone — every dialog
+  // (including `ImportDialog`, the last one) is the kit `AppDialog`, whose Radix
+  // overlay + content take the modal layer (`[data-slot="dialog-overlay"]`,
+  // z-index 70 below). The `--scrim` token still backs the drawer backdrop.
+  assert.doesNotMatch(cleanCss, /\.modal-backdrop\s*\{/, "hand-written modal scrim rule removed (AppDialog / Radix overlay now)");
+  assert.match(cleanCss, /\.sidebar-backdrop\s*\{[^}]*background:\s*var\(--scrim\)/, "drawer scrim on the scrim token");
+  has(/\[data-slot="dialog-overlay"\],\s*\n\[data-slot="dialog-content"\] \{\s*z-index:\s*70;/, "dialog overlay/content modal layer");
   // The sidebar surface moved to Tailwind (`bg-card` = `--bg-elev`); its
   // hand-written column box is gone (only the ≤820px drawer rule stays) and the
   // component carries the token utility.

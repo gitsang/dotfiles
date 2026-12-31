@@ -285,7 +285,7 @@ test("stylesheet: the 2b rules are gone, the geometry / fold / mobile layer stay
 
   // --- mobile / touch layer -------------------------------------------------
   const narrow = cleanCss.slice(cleanCss.indexOf("@media (max-width: 820px)"));
-  assert.match(narrow, /\.composer-input,\s*\n\s*\.text-input,\s*\n\s*\[data-slot="input"\] \{\s*font-size: 16px;/);
+  assert.match(narrow, /\.composer-input,\s*\n\s*\[data-slot="input"\] \{\s*font-size: 16px;/);
   assert.match(narrow, /\.composer-send \{[^}]*min-width: 48px;[^}]*min-height: 44px;/);
   assert.match(narrow, /\.composer-stop \{[^}]*width: 44px;[^}]*height: 44px;/);
   assert.match(narrow, /\.chat-jump-latest \{[^}]*min-width: 44px;[^}]*height: 44px;/);
@@ -566,52 +566,84 @@ test("ImageGrid: lazy thumbnails in new-tab links on host tokens", () => {
   assert.match(grid, /border-border bg-card/);
 });
 
-test("un-migrated dialogs: every legacy class hook they still render has a rule in styles.css", () => {
+test("no un-migrated dialog is left: ImportDialog is Tailwind + shadcn and its legacy CSS is gone", () => {
   // Regression guard for the class of bug the reviewer caught with `.chip`
-  // (Phase 2b deleted it while `StartCliDialog` still rendered it): the
-  // hand-written dialogs / settings page are Phase 2c, so every static class
-  // token they render must still resolve to a rule here. When Phase 2c migrates
-  // one of these files it leaves this list and the check shrinks with it.
-  // Phase 2c-1 migrated `StartCliDialog`, the settings page and `LayoutResizer`
-  // onto the kit/Tailwind; `ImportDialog` is the last hand-written dialog
-  // (Phase 2c-2), so it is the only file still guarded here.
-  const UN_MIGRATED = ["./components/ImportDialog.tsx"] as const;
-  // Tokens rendered only as a modifier next to another class, or a pre-existing
-  // dead name (identical in HEAD: `modal-error import-error`, no rule of its own).
-  const ALLOW = new Set(["import-error"]);
-  const hasRule = (token: string): boolean =>
-    new RegExp(`\\.${token}(?=[\\s,{:.\\[]|\\b)`).test(cleanCss) ||
-    // compound state hooks like `.import-row.selected` / `.badge.source-foreign`
-    new RegExp(`\\.${token}\\b`).test(cleanCss);
-  const dynamic = /^(?:active|selected|stored|present|source-live|source-foreign)$/;
-  for (const path of UN_MIGRATED) {
-    let source: string;
-    try {
-      source = code(path);
-    } catch {
-      continue; // migrated in Phase 2c: nothing left to guard
-    }
-    const tokens = new Set<string>();
-    for (const match of source.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)) {
-      const raw = (match[1] ?? match[2] ?? "").replace(/\$\{[^}]*\}/g, " ");
-      for (const token of raw.split(/\s+/)) {
-        if (/^[a-z][a-z0-9-]*$/.test(token)) tokens.add(token);
-      }
-    }
-    for (const token of tokens) {
-      if (ALLOW.has(token)) continue;
-      // Dynamic modifiers (`active`, `selected`, `source-live`, …) only ever
-      // appear together with a base class that carries the rule.
-      if (dynamic.test(token)) continue;
-      assert.ok(hasRule(token), `${path} renders .${token} but styles.css has no rule for it`);
-    }
+  // (Phase 2b deleted it while `StartCliDialog` still rendered it): every static
+  // class token a hand-written dialog rendered had to resolve to a rule here.
+  // Phase 2c-1 migrated `StartCliDialog`, the settings page and `LayoutResizer`;
+  // Phase 2c-2 migrated the last hand-written dialog (`ImportDialog.tsx` plus the
+  // new `ImportableRow` / `ImportTree`), so `UN_MIGRATED` is empty — no dialog is
+  // un-migrated any more and the retired rules must be gone for good.
+  const UN_MIGRATED: readonly string[] = [];
+  assert.equal(UN_MIGRATED.length, 0, "every dialog is on the kit / shadcn now");
+  for (const selector of [
+    ".modal-backdrop {",
+    ".modal-card {",
+    ".modal-head {",
+    ".modal-title {",
+    ".modal-text {",
+    ".modal-spacer {",
+    ".modal-actions {",
+    ".modal-error {",
+    ".modal-card-wide {",
+    ".field {",
+    ".field-label {",
+    ".field-hint {",
+    ".text-input {",
+    ".badge {",
+    ".badge-sm {",
+    '.badge[class*="source-live"] {',
+    '.badge[class*="source-starting"] {',
+    ".badge.source-foreign {",
+    ".import-dialog {",
+    ".import-toolbar {",
+    ".import-search {",
+    ".import-list {",
+    ".import-empty {",
+    ".import-group {",
+    ".import-group-head {",
+    ".import-row {",
+    ".import-row:hover {",
+    ".import-row.selected {",
+    ".import-row-main {",
+    ".import-row-actions {",
+    ".import-switch {",
+    ".import-count {",
+  ]) {
+    assert.ok(!cleanCss.includes(selector), `retired hand-written dialog rule "${selector}" must be gone`);
   }
-  // The specific phase-2b regression (a class rendered with no rule) must stay
-  // impossible: `ImportDialog` still renders `.text-input` / `.badge` / `.modal-*`,
-  // all of which resolve to rules above. Its Recent-directories sibling
-  // (`StartCliDialog`) migrated in 2c-1 and renders Tailwind only.
+  // No component may render the retired hooks again. The six `import-row*` names
+  // survive as sampling hooks only (`importDialog.test.ts` pins that set); they
+  // have no stylesheet rule any more.
+  for (const path of [
+    "./components/ImportDialog.tsx",
+    "./components/ImportableRow.tsx",
+    "./components/ImportTree.tsx",
+  ]) {
+    const source = code(path);
+    for (const legacy of [
+      "modal-backdrop",
+      "modal-card",
+      "modal-error",
+      "text-input",
+      "badge",
+      "import-dialog",
+      "import-list",
+      "import-switch",
+      "field-label",
+      "field-hint",
+    ]) {
+      assert.doesNotMatch(
+        source,
+        new RegExp(`["\`\\s]${legacy}["\`\\s]`),
+        `${path} still renders the retired .${legacy} class`,
+      );
+    }
+    // Search hits are rendered as <mark> text nodes, never injected as HTML.
+    assert.doesNotMatch(source, /dangerouslySetInnerHTML/, `${path} renders no raw HTML`);
+  }
+  // `StartCliDialog` (2c-1) stays Tailwind + shadcn as well.
   const startCli = code("./components/StartCliDialog.tsx");
   assert.doesNotMatch(startCli, /className=\{`chip|\bchip\b|modal-card|text-input\b|cwd-suggestion/, "Start CLI is Tailwind + shadcn now");
   assert.match(startCli, /from "@\/components\/ui\/button"/, "recent-directory pills are shadcn Buttons");
-  assert.match(cleanCss, /\n\.text-input \{/, "ImportDialog's .text-input rule stays until 2c-2");
 });

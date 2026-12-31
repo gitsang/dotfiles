@@ -163,20 +163,62 @@ daemon is bound to.
   **Import**; loads `GET /api/sessions/importable?q=&limit=200` (debounced
   250ms search; metadata only — title, id, `messageCount`, size, relative
   `updatedAt`, cwd — **no message preview**, a preview column can be added on
-  top of the rows later). Rows are grouped by `cwd` (newest group first, newest
-  row first) and show a status chip: `live (pid N)` for a session connected to
-  this daemon (**Open** opens it directly), `running (pid N)` for a session held
-  by another pi process (`foreign`), nothing for a disk-only session. Per row
-  **Import** → `POST /api/sessions/import { id }` (resumes the session file in a
-  new tmux CLI window; button shows `Starting…`; on success the live session is
-  selected). Clicking a non-live row selects it and reveals the **Resume into a
-  live CLI** footer: pick a live CLI target (only `live` sessions are offered)
-  → **Switch session** → `POST /api/sessions/:id/resume-into { target }`
-  (`switch_session` + `hello.handoff`; the switched-to session is selected).
-  Failures are shown inline (e.g. `already_live` + `pid` → “already running in a
+  top of the rows later). It renders the **kit `AppDialog`** (`role="dialog"` +
+  `aria-modal="true"`, `aria-labelledby`, focus trapped inside and returned to
+  the opener — the header **Import** button — on close; `Escape`, outside click
+  and the close button all close it, never while an import/switch is in flight,
+  and never from the search box, which owns the key) and offers two projections
+  of the same loaded rows, switchable in the toolbar (`List` / `Tree`
+  `ToggleGroup`, **not persisted**: every open starts on the list view):
+  - **List** — rows grouped by `cwd` (newest group first, newest row first,
+    `groupImportableByCwd`, raw `cwd` keys kept).
+  - **Tree** — the **file tree view** (`components/ImportTree.tsx` +
+    `components/ImportableRow.tsx` + the pure `src/sessionTree.ts`): a directory
+    tree built from each session's `cwd`, common prefixes collapsed
+    (`a` → `a/b/c` becomes one node), the home directory folded to `~` (first
+    root) and rows without a `cwd` bucketed under `(no cwd)` (always last), a
+    relative `cwd` under `(relative)`, Windows drive paths under `C:`. The tree
+    normalises paths lexically (trailing `/`, `..`, duplicate separators — so
+    `/a/b/` and `/a/b` merge here, unlike the list groups; symlinks and case are
+    not resolved and the home guess is the `/home/<u>` · `/Users/<u>` · `/root`
+    heuristic from `launch.ts`). Two lexical limits worth knowing: a `cwd` that
+    literally starts with `~` (`~`, `~/x` — the daemon never expands it) forms
+    its **own** `~` root next to the guessed home's `~` (deliberately not
+    merged), and a real directory named `~` under `/` (`/~`, `/~/x`) is labelled
+    `/~` so it can never be mistaken for the home root. Every node's sessions are
+    ordered newest first (id tiebreak), nested nodes and collapsed chains
+    included. Top-level nodes are expanded by default
+    (`DEFAULT_EXPANDED_DEPTH = 0`); folder rows are `<button role="treeitem">`
+    with `aria-expanded` / `aria-level` / `aria-posinset` / `aria-setsize` and a
+    subtree count badge (the tooltip explains own vs total), session rows are
+    `role="treeitem"` + `aria-selected`. One roving tab stop over the visible
+    rows: `ArrowUp/Down` move, `Home/End` jump, `ArrowRight` expands a folder
+    (then enters its first child), `ArrowLeft` collapses it (or jumps to the
+    parent), `Enter`/`Space` toggles a folder or selects a session
+    (`treeNavTarget`). A non-empty search expands the whole tree and highlights
+    the literal hit (`highlightParts` → `<mark>`, no HTML injection); clearing
+    it restores the user's expand/collapse overrides. Indentation is
+    `6px + level * var(--import-tree-indent)` (14px desktop, 10px ≤640px, level
+    capped at 6) so deep paths stay readable at 390px.
+  Both views share the selection (looked up in the loaded rows, so it survives
+  a view switch and shows the **Resume into a live CLI** footer), the in-flight
+  action state and the error banner. Rows show a status chip: `live (pid N)` for
+  a session connected to this daemon (**Open** opens it directly), `running
+  (pid N)` for a session held by another pi process (`foreign`, **Import**
+  disabled), nothing for a disk-only session. Per row **Import** →
+  `POST /api/sessions/import { id }` (resumes the session file in a new tmux CLI
+  window; button shows `Starting…`; on success the live session is selected).
+  Clicking a non-live row selects it and reveals the **Resume into a live CLI**
+  footer: pick a live CLI target (only `live` sessions are offered) → **Switch
+  session** → `POST /api/sessions/:id/resume-into { target }` (`switch_session` +
+  `hello.handoff`; the switched-to session is selected). Failures are shown
+  inline (`role="alert"`, e.g. `already_live` + `pid` → “already running in a
   terminal pi process (pid N)…”), and the list is refreshed so the row flags
-  catch up. Pure filter/sort/group/row-status/action-state helpers live in
-  `src/importable.ts`.
+  catch up. When the daemon returns the full 200-row cap the footer adds
+  “Showing the 200 most recent sessions — refine the search.”. Empty states
+  (loading / no match / nothing on disk) are shared by both views. Pure
+  filter/sort/group/row-status/action-state helpers live in `src/importable.ts`,
+  the tree model in `src/sessionTree.ts`.
 - **Starting placeholders (`source: "starting"`)**: while a launch is in flight
   the daemon lists a placeholder (`live:false`, `launchToken`, no stream: `GET
   /api/sessions/:id` 404s). If selected (e.g. the imported session id), the
@@ -816,7 +858,7 @@ facets. The browser loads only the web facet.
 | `SessionSummary` / `SessionSnapshot` / `UiCommand` / events types | `src/types.ts` |
 | `GET /api/sessions` (live + starting only; poll 6s, 20s while the stream is open, paused while hidden) | `src/api.ts` (`listSessions`), `src/App.tsx`, `src/lifecycle.ts`, `src/plugins/session.ts` |
 | `POST /api/cli { cwd }` (Start CLI dialog) | `src/api.ts` (`startCli`), `src/components/StartCliDialog.tsx`, `src/launch.ts`, `src/App.tsx` |
-| `GET /api/sessions/importable?q=&limit=` + `POST /api/sessions/import { id }` + `POST /api/sessions/:id/resume-into { target }` (Import dialog) | `src/api.ts`, `src/importable.ts`, `src/components/ImportDialog.tsx`, `src/App.tsx` |
+| `GET /api/sessions/importable?q=&limit=` + `POST /api/sessions/import { id }` + `POST /api/sessions/:id/resume-into { target }` (Import dialog) | `src/api.ts`, `src/importable.ts`, `src/sessionTree.ts`, `src/components/ImportDialog.tsx`, `ImportableRow.tsx`, `ImportTree.tsx`, `src/App.tsx` |
 | `POST /api/sessions/:id/close` (Header Close session) | `src/api.ts` (`closeSession`), `src/App.tsx`, `src/components/Header.tsx` |
 | `GET /api/sessions/:id/commands` + slash menu / `expandPromptTemplates` | `src/api.ts` (`getSessionCommands`), `src/commands.ts`, `src/App.tsx`, `src/components/Composer.tsx` |
 | `GET /api/sessions/:id/stream` (snapshot → events → session → ping) | `src/api.ts` (`openSessionStream`), `src/App.tsx` effect |
@@ -865,6 +907,12 @@ web/
     commands.ts            pure: slash-command matching / completion / isSlashPrompt
     launch.ts              pure: Start CLI cwd validation/suggestions/home guess, starting-placeholder rules
     importable.ts          pure: import dialog filter/sort/group-by-cwd, row status (live/foreign/idle), action state machine
+    sessionTree.ts         pure: import dialog file-tree view — cwd parsing/normalising (`~`/home,
+                           `/`-named-`~`, Windows, UNC/relative), directory tree with collapsed
+                           single-child chains (`~` first, `(no cwd)` last), per-node newest-first
+                           session order, flat rows with aria-posinset/setsize, expansion overrides,
+                           literal search highlighting, roving-tabindex keyboard model
+                           (`treeNavTarget`), indent cap
     layout.ts              pure: sidebar / chat column widths — bounds, clamp, drag + keyboard
                            math, `pi-web.layout` persistence, `--sidebar-w` / `--chat-w` CSS vars
     theme.ts               pure: Auto/Dark/Light preference (`pi-web.theme`), parse/resolve/read/
@@ -893,6 +941,14 @@ web/
     format.test.ts         node:test — formatting + stripAnsi helpers
     launch.test.ts         node:test — cwd validation/suggestions, home guess, starting placeholder rules
     importable.test.ts     node:test — import filter/sort/group, row status, import/switch state machine
+    sessionTree.test.ts    node:test — import file-tree model: cwd parsing (home/~, `/~`, Windows,
+                           UNC/relative, `..`), chain collapsing, ordering (nested + collapsed nodes
+                           included), flatten + posinset/setsize, expansion overrides, highlightParts
+                           (literal, regex-safe), treeNavTarget keys, indent cap
+    importDialog.test.ts   node:test — Import dialog contract: AppDialog/Input/ToggleGroup/kit Btn,
+                           list + tree views, ARIA tree item set, roving tabindex wiring, <mark>
+                           highlights (no raw HTML), row status actions, empty states, 200-row hint,
+                           sampling-only import-* hooks and the removed legacy CSS
     plugins.test.ts        node:test — slot registry: declared slots, register/order/dispose/
                            unknown/duplicate, title, selectContributions (`only`),
                            resolveAgentSession (cached hit / refresh-then-retry / still missing,
@@ -938,7 +994,9 @@ web/
       Composer.tsx         textarea, slash-command menu, vertical toolbar (attach, model, thinking, Send/Stop), image attachments
       Selectors.tsx        ModelMenu and ThinkingMenu used by the composer toolbar
       StartCliDialog.tsx   cwd dialog + recent-directory chips for POST /api/cli
-      ImportDialog.tsx     import/switch dialog for GET /api/sessions/importable + POST /import + /resume-into
+      ImportDialog.tsx     import/switch dialog (AppDialog): search, List/Tree view toggle, Resume-into footer
+      ImportableRow.tsx    shared session row (list option / tree item): live Open, foreign disabled, Import
+      ImportTree.tsx       file-tree view: role=tree, folder/session treeitems, roving tabindex keyboard
       Menu.tsx             minimal dropdown (model/thinking selectors): "right: 0"
                            `.menu-pop` clamped into the viewport before paint
       Toasts.tsx           error/info toasts
@@ -961,7 +1019,7 @@ Dependencies: `react`, `react-dom` (UI), `marked` (Markdown), `dompurify`
 npm test                                    # node --test src/*.test.ts
 node --test src/*.test.ts
 # or one file at a time, e.g.
-node --test src/entries.test.ts src/stream.test.ts src/queue.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts src/settings.test.ts
+node --test src/entries.test.ts src/stream.test.ts src/queue.test.ts src/fulloutput.test.ts src/cache.test.ts src/api.test.ts src/format.test.ts src/commands.test.ts src/plugins.test.ts src/keymap.test.ts src/drafts.test.ts src/layout.test.ts src/turns.test.ts src/collapse.test.ts src/launch.test.ts src/importable.test.ts src/sessionTree.test.ts src/importDialog.test.ts src/lifecycle.test.ts src/viewport.test.ts src/summaryCache.test.ts src/theme.test.ts src/themeCss.test.ts src/popover.test.ts src/settings.test.ts
 npm run typecheck
 npm run build
 ```
@@ -998,7 +1056,13 @@ placement, anchors at the left edge / wide popovers near the right edge are
 clamped to the 10px viewport margin),
 the CLI launch helpers (cwd validation/hints, directory suggestions, home
 guess, starting-placeholder rules), the import dialog helpers (filter, sort,
-cwd grouping, live/foreign/idle row status, import/switch state machine) and
+cwd grouping, live/foreign/idle row status, import/switch state machine), the
+import file-tree model (cwd parsing/normalising, collapsed chains, `~` first /
+`(no cwd)` last ordering, flat rows with `aria-posinset`/`aria-setsize`,
+expansion overrides, literal `<mark>` highlighting, `treeNavTarget` keyboard
+moves, indent cap) and its component contract (AppDialog shell, list + tree
+views, ARIA tree item set, roving tabindex, sampling-only `import-*` hooks, the
+removed `.modal-*`/`.field*`/`.text-input`/`.badge*`/`.import-*` CSS), and
 the plugin slot registry
 (declared slots/register/order/dispose/undeclared slot/duplicate id/stable
 snapshots/title/`selectContributions` for the `only` filter), and (mobile &

@@ -347,7 +347,8 @@ flowchart TD
         S6 --> S7["selectSession(new id), refreshSessions, toast"]
     end
     subgraph SG2["Import"]
-        I1["'Import' button"] --> I2["ImportDialog:<br/>GET /api/sessions/importable?q&amp;limit<br/>(250 ms debounce, limit 200)"]
+        I1["'Import' button"] --> I2["ImportDialog (AppDialog):<br/>GET /api/sessions/importable?q&amp;limit<br/>(250 ms debounce, limit 200;<br/>List / Tree view toggle — not persisted)"]
+        I2 --> I2b["List: groupImportableByCwd<br/>Tree: buildSessionTree (sessionTree.ts)<br/>collapsed chains, ~ first, (no cwd) last,<br/>roving tabindex + arrow keys, search forces expansion"]
         I2 --> I3{"row action"}
         I3 -->|"live row: Open"| I4["selectSession(row.id)"]
         I3 -->|"Import"| I5["POST /api/sessions/import { id }<br/>→ new tmux CLI window running<br/>`pi --session &lt;file&gt;` (a fresh pi process;<br/>no handoff — that belongs to resume-into)"]
@@ -431,9 +432,11 @@ Layout rules (`web/src/styles.css`):
   the backdrop tap, a selection or `Escape`).
 - `@media (max-width: 560px)`: the turn rail is hidden entirely
   (`--turn-nav-w: 0`).
-- `@media (max-width: 640px)`: modals (Start CLI / Import) become bottom sheets
-  (`align-items: flex-end`, full width, `max-height: calc(var(--app-h, 100dvh) - 12px)`),
-  the import list fills the remaining height and scrolls.
+- `@media (max-width: 640px)`: every dialog (Settings / Start CLI / Import) is a
+  bottom sheet through Tailwind `max-sm:` classes (`bottom-0`, full width,
+  `height: calc(var(--app-h, 100dvh) - 12px)`), the import list/tree fills the
+  remaining height and scrolls, and the import tree tightens its indent
+  (`--import-tree-indent: 10px`).
 - Touch targets: `.icon-btn` 40×40, `.btn` min-height 40, `.composer-attach`
   44×44, `.composer-send` min-width 48, `.chat-jump-latest` 44×44, `.tool-head`
   min-height 40, `.menu-item` min-height 40.

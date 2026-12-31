@@ -130,14 +130,11 @@ test("stylesheet: the migrated component rules are gone, the global layer stays"
       `styles.css still carries the migrated rule "${selector}"`,
     );
   }
-  // Keep the `.badge` / `.text-input` blocks: `ImportDialog` (Phase 2c-2, the
-  // last hand-written dialog) still renders them. The `.chip` pill went away in
-  // Phase 2c-1 with its last user (`StartCliDialog`'s recent-directory chips are
-  // shadcn `Button`s now), as did the `.brand*` rules in Phase 2b — all pinned
-  // as removed below so they are never silently re-added.
-  for (const kept of [".badge {", ".text-input {"]) {
-    assert.ok(cleanCss.includes(kept), `un-migrated component CSS "${kept}" must stay`);
-  }
+  // Phase 2c-1 removed the `.chip` pill with its last user (`StartCliDialog`'s
+  // recent-directory chips are shadcn `Button`s), Phase 2b the `.brand*` rules
+  // and Phase 2c-2 the `.badge*` / `.text-input` blocks of the last hand-written
+  // dialog (`ImportDialog` is on `AppDialog` + Tailwind now) — all pinned as
+  // removed below so they are never silently re-added.
   for (const gone2 of [
     ".brand {",
     ".brand-mark {",
@@ -145,6 +142,11 @@ test("stylesheet: the migrated component rules are gone, the global layer stays"
     ".chat-view {",
     ".chat-jump-latest {",
     ".chip {",
+    ".badge {",
+    ".badge-sm {",
+    ".text-input {",
+    ".modal-backdrop {",
+    ".modal-card {",
   ]) {
     assert.ok(!cleanCss.includes(`\n${gone2}`), `migrated component CSS "${gone2}" must be gone`);
   }

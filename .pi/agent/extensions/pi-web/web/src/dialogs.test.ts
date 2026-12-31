@@ -12,8 +12,9 @@
  *  - `LayoutResizer` keeps its pointer/keyboard logic verbatim and only moved
  *    its visuals onto Tailwind + the accent tokens.
  *  - `styles.css` lost the legacy `.btn*` / `.icon-btn` / `.toast*` / `.chip` /
- *    `.settings-*` / `.cwd-*` rules while the hand-written `.modal-*` layer
- *    `ImportDialog` still renders (Phase 2c-2) stays.
+ *    `.settings-*` / `.cwd-*` rules (Phase 2c-1) and the hand-written
+ *    `.modal-*` / `.field*` / `.text-input` / `.badge*` / `.import-*` layer
+ *    (Phase 2c-2, when `ImportDialog` moved onto `AppDialog`).
  */
 
 import { test } from "node:test";
@@ -289,26 +290,32 @@ test("LayoutResizer: pointer/keyboard logic verbatim, visuals Tailwind on the ac
 // Modal wiring + S1
 // ---------------------------------------------------------------------------
 
-test("modal wiring: AppDialog's aria-modal, the shell Escape shield and the un-migrated ImportDialog", () => {
+test("modal wiring: AppDialog's aria-modal, the shell Escape shield and every dialog on the kit shell", () => {
   const app = code("./App.tsx");
   // The shell still backs off while a modal is open...
   assert.match(app, /return !document\.querySelector\('\[role="menu"\], \[aria-modal="true"\]'\);/, "escapeIsFree shield");
   assert.match(app, /if \(document\.querySelector\('\[aria-modal="true"\], \[role="menu"\]'\)\) return;/, "Ctrl+, shield");
-  // ...because both migrated dialogs render it through the kit `AppDialog`,
-  // which sets `aria-modal="true"` explicitly (Radix omits it).
+  // ...because every dialog renders it through the kit `AppDialog`, which sets
+  // `aria-modal="true"` explicitly (Radix omits it).
   const kitDialog = code("./components/kit/Dialog.tsx");
   assert.match(kitDialog, /aria-modal="true"/, "AppDialog sets aria-modal explicitly");
   assert.match(kitDialog, /role="dialog"/);
-  for (const file of ["./components/SettingsDialog.tsx", "./components/StartCliDialog.tsx"]) {
+  for (const file of [
+    "./components/SettingsDialog.tsx",
+    "./components/StartCliDialog.tsx",
+    "./components/ImportDialog.tsx",
+  ]) {
     const source = code(file);
     assert.match(source, /<AppDialog/, `${file} renders AppDialog`);
     assert.doesNotMatch(source, /DialogTrigger|aria-modal|role="dialog"/, `${file} does not hand-roll the modal shell`);
   }
-  // `ImportDialog` is still the hand-written modal until 2c-2 and stays compatible.
+  // Phase 2c-2: `ImportDialog` (the last hand-written dialog) is on the kit
+  // shell too — its heading/close/busy contract is unchanged.
   const importDialog = code("./components/ImportDialog.tsx");
-  assert.match(importDialog, /role="dialog"/, "ImportDialog still sets role=dialog");
-  assert.match(importDialog, /aria-modal="true"/, "ImportDialog still sets aria-modal=true");
-  assert.match(importDialog, /aria-labelledby="import-dialog-title"/);
+  assert.match(importDialog, /titleId="import-dialog-title"/, "aria-labelledby target kept");
+  assert.match(importDialog, /closeLabel="Close"/, "close icon button label kept");
+  assert.match(importDialog, /busy=\{busy\}/, "busy locks Escape / outside / close while importing or switching");
+  assert.match(importDialog, /onOpenChange=\{\(next\) => \{\s+if \(!next\) onClose\(\);/, "close funnels into onClose");
   assert.equal(existsSync(new URL("./components/ImportDialog.tsx", import.meta.url)), true);
   // App still mounts the three dialogs the same way (settings gated on state,
   // Start CLI / Import unmounted when closed).
@@ -345,8 +352,13 @@ test("S1: hover-only tooltips forward Escape to the enclosing dialog", () => {
   assert.match(iconButton, /event\.preventDefault\(\);\s+dialogEscape\.closeFromTooltip\(\);/, "inside a modal the dialog closes on the same press");
   // Touch / disabled / opted-out keep their old behaviour: no tooltip root.
   assert.match(iconButton, /if \(!showTooltip\) return button;/);
-  // Both migrated dialogs' close controls are IconButtons inside the provider.
-  for (const file of ["./components/SettingsDialog.tsx", "./components/StartCliDialog.tsx"]) {
+  // Both migrated dialogs' close controls are IconButtons inside the provider
+  // (`ImportDialog` joins them in 2c-2).
+  for (const file of [
+    "./components/SettingsDialog.tsx",
+    "./components/StartCliDialog.tsx",
+    "./components/ImportDialog.tsx",
+  ]) {
     assert.match(code(file), /<AppDialog/, `${file} is inside the provider`);
   }
 });
@@ -421,10 +433,12 @@ test("stylesheet: legacy primitives + dialog rules removed, ImportDialog's layer
   assert.doesNotMatch(cleanCss, /\.btn-icon/, "no .btn-icon touch rule");
   assert.doesNotMatch(cleanCss, /\.toast-close/, "no .toast-close touch rule");
 
-  // `ImportDialog` (Phase 2c-2) still renders the hand-written modal layer, so
-  // every rule it needs must stay until then — and its kit buttons keep the
-  // compact 36px mobile box.
-  for (const kept of [
+  // Phase 2c-2: `ImportDialog` migrated as well, so the hand-written modal
+  // layer it used to render is gone — every `.modal-*` / `.field*` /
+  // `.text-input` / `.badge*` / `.import-*` rule and the compact 36px row-button
+  // override with it. What stays for the import dialog is the tree indent
+  // custom property (14px desktop / 10px ≤640px).
+  for (const gone of [
     ".modal-backdrop {",
     ".modal-card {",
     ".modal-head {",
@@ -442,11 +456,20 @@ test("stylesheet: legacy primitives + dialog rules removed, ImportDialog's layer
     ".badge.source-foreign {",
     ".import-dialog {",
     ".import-list {",
+    ".import-row {",
+    ".import-row.selected {",
+    ".import-switch {",
   ]) {
-    assert.ok(cleanCss.includes(kept), `ImportDialog's rule "${kept}" must stay until 2c-2`);
+    assert.ok(!cleanCss.includes(gone), `ImportDialog's retired rule "${gone}" must be gone`);
   }
-  assert.match(cleanCss, /\.import-row-actions \[data-kit="btn"\] \{\s*min-height: 36px;/, "ImportDialog's compact row buttons");
-  assert.match(cleanCss, /@media \(max-width: 640px\) \{[\s\S]*?\.modal-backdrop \{\s*align-items: flex-end;/, "ImportDialog's phone sheet stays");
+  assert.doesNotMatch(cleanCss, /\.import-row-actions \[data-kit="btn"\]/, "the 36px row-button touch override is gone (≥40px now)");
+  assert.doesNotMatch(cleanCss, /@media \(max-width: 640px\) \{[\s\S]*?\.modal-backdrop \{/, "the hand-written phone sheet is gone (Tailwind max-sm: now)");
+  assert.match(cleanCss, /\n\.import-tree \{\s*--import-tree-indent: 14px;\s*\}/, "tree indent custom property (desktop)");
+  assert.match(
+    cleanCss,
+    /@media \(max-width: 640px\) \{[\s\S]*?\.import-tree \{\s*--import-tree-indent: 10px;\s*\}/,
+    "tree indent steps down on phones",
+  );
 
   // Dead kit class names (`kit-btn`, `kit-icon-btn`, `kit-dialog*` — no CSS rule
   // anywhere) were dropped from the kit JSX in Phase 2c; the real hooks are the
