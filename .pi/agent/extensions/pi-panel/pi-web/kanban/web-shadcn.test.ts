@@ -53,7 +53,26 @@ function hostImports(): string[] {
 
 test("the K2 chrome is built from the host kit / shadcn primitives with lucide icons", () => {
 	// kit + vendored primitives, imported by path (the bundle inlines them)
-	for (const specifier of ["@/components/kit/Btn", "@/components/kit/IconButton", "@/components/ui/dropdown-menu", "@/components/ui/tooltip"]) {
+	for (const specifier of [
+		"@/components/kit/Btn",
+		"@/components/kit/IconButton",
+		"@/components/ui/dropdown-menu",
+		"@/components/ui/tooltip",
+		// K3: the last hand-written controls
+		"@/components/ui/avatar",
+		"@/components/ui/badge",
+		"@/components/ui/card",
+		"@/components/ui/checkbox",
+		"@/components/ui/collapsible",
+		"@/components/ui/command",
+		"@/components/ui/empty",
+		"@/components/ui/popover",
+		"@/components/ui/progress",
+		"@/components/ui/select",
+		"@/components/ui/sheet",
+		"@/components/ui/skeleton",
+		"@/components/ui/toggle",
+	]) {
 		assert.ok(TSX.includes(`from "${specifier}"`), `web.tsx must import ${specifier}`);
 	}
 	assert.ok(/import\s*\{[^}]*\}\s*from\s*"lucide-react"/.test(TSX), "icons come from lucide-react");
@@ -62,9 +81,16 @@ test("the K2 chrome is built from the host kit / shadcn primitives with lucide i
 	// component (markdown images are `<img>`, never `<svg>`)
 	assert.equal(TSX.includes("<svg"), false, "web.tsx must not hand-write an <svg> icon");
 	assert.equal(TSX.includes("function Glyph"), false, "the hand-written glyph helper is gone");
-	// markdown stays React-element rendering: no innerHTML surface in source or bundle
+	// markdown stays React-element rendering: no innerHTML surface in source or bundle.
+	// The bundle's single `dangerouslySetInnerHTML` is the vendored Radix `Select`
+	// injecting its own constant hidden-scrollbar `<style>` (no interpolation).
 	assert.equal(TSX.includes("dangerouslySetInnerHTML"), false, "web.tsx must not inject HTML");
-	assert.equal(BUNDLE.includes("dangerouslySetInnerHTML"), false, "web.js must not inject HTML");
+	assert.equal([...BUNDLE.matchAll(/dangerouslySetInnerHTML/g)].length, 1, "web.js must not inject HTML");
+	assert.match(
+		BUNDLE,
+		/dangerouslySetInnerHTML: \{ __html: `\[data-radix-select-viewport\]\{[^`$]*\}` \}/,
+		"the only innerHTML use in web.js is Radix Select's scrollbar style",
+	);
 
 	// the launcher + the toolbar actions are the kit components, not <button className=…>
 	for (const kitCall of ["<Btn\n\t\t\t\tvariant=\"outline\"", "<IconButton", "<Btn\n\t\t\t\t\tvariant=\"default\""]) {
@@ -137,12 +163,20 @@ test("the plugin injects its compiled Tailwind sheet and every imported host com
 		return existsSync(file) && /className/.test(readFileSync(file, "utf8"));
 	});
 	assert.ok(rendered.length >= 8, `expected the kit + vendored components to be imported, got ${rendered.join(", ")}`);
+	// K3: every primitive the migration reached is both imported and scanned
+	assert.ok(rendered.length >= 21, `expected the K3 primitives to be imported too, got ${rendered.length}`);
 	for (const specifier of rendered) {
 		assert.ok(scanned.includes(specifier), `web.css does not scan ${specifier} — its utilities would be missing`);
 	}
-	// …and so are the host components the kit wrappers render themselves (a
-	// transitive dependency of `AppDialog` / `Field` would otherwise lose its CSS)
-	for (const transitive of ["components/ui/button", "components/ui/dialog", "components/ui/label"]) {
+	// …and so are the host components the kit wrappers and the shadcn
+	// compositions render themselves (a transitive dependency of `AppDialog` /
+	// `Field` / `Command` / `Sheet` would otherwise lose its CSS)
+	for (const transitive of [
+		"components/ui/button",
+		"components/ui/dialog",
+		"components/ui/input-group",
+		"components/ui/label",
+	]) {
 		assert.ok(scanned.includes(transitive), `web.css does not scan ${transitive}`);
 	}
 	// …and every scanned file is a real host component
@@ -214,12 +248,28 @@ test("the bundle stays one self-contained ES module: react* external, radix/luci
 	for (const hook of ["pi-kanban-action", "pi-kanban-filterbtn", "pi-kanban-listmenu-btn"]) {
 		assert.ok(BUNDLE.includes(hook), `web.js lost the marker ${hook}`);
 	}
+	// …including the K3 controls: the card's own Button, the two Collapsible
+	// triggers, the Command option rows, the closed-chip Badge and the move sheet
+	for (const hook of [
+		"pi-kanban-card-open",
+		"pi-kanban-details-summary",
+		"pi-kanban-rail-summary",
+		"pi-kanban-pop-opt",
+		"pi-kanban-closed-chip",
+		"pi-kanban-sheet-row",
+	]) {
+		assert.ok(BUNDLE.includes(hook), `web.js lost the K3 marker ${hook}`);
+	}
+	// the vendored primitives really ship inside the bundle (not fetched at runtime)
+	for (const slot of ['data-slot": "select-trigger', 'data-slot": "command-item', 'data-slot": "sheet-content', 'data-slot": "collapsible-trigger']) {
+		assert.ok(BUNDLE.includes(slot) || BUNDLE.includes(slot.replace(/ /g, "")), `web.js is missing the bundled ${slot}`);
+	}
 });
 
 test("the hand-written CSS is down to the plugin's layout rules", () => {
 	const css = legacyCss();
 	const lines = css.trim().split("\n").length;
-	assert.ok(lines <= 200, `the hand-written CSS grew back: ${lines} lines (budget 200)`);
+	assert.ok(lines <= 120, `the hand-written CSS grew back: ${lines} lines (budget 120)`);
 	// the launcher / toolbar / menu rules the first K2 pass deleted stay deleted
 	for (const selector of [
 		".pi-kanban-action {",

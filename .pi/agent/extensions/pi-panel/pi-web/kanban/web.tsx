@@ -42,6 +42,7 @@ import type {
 import kanbanTw from "./web.css";
 import {
 	Calendar,
+	ChevronRight,
 	Columns3,
 	CornerDownRight,
 	EllipsisVertical,
@@ -56,9 +57,37 @@ import {
 	TriangleAlert,
 	X,
 } from "lucide-react";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import {
+	Empty,
+	EmptyContent,
+	EmptyDescription,
+	EmptyHeader,
+	EmptyMedia,
+	EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { Progress } from "@/components/ui/progress";
+import {
+	Select,
+	SelectContent,
+	SelectGroup,
+	SelectItem,
+	SelectLabel,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { Toggle } from "@/components/ui/toggle";
 import { AppDialog } from "@/components/kit/Dialog";
 import { Field } from "@/components/kit/Field";
 import { Btn } from "@/components/kit/Btn";
@@ -224,6 +253,14 @@ const LONG_PRESS_SLOP_PX = 8;
 /** the media query that switches the board to its mobile layout */
 const MOBILE_QUERY = "(max-width: 820px)";
 
+/**
+ * Radix `Select.Item` refuses an empty value, so the "no filter" rows of the
+ * board view / assignee / label selects carry a sentinel that maps back to the
+ * empty string the board state uses (`selected === ""` = the global board).
+ */
+const SELECT_ALL_PROJECTS = "__all-projects__";
+const SELECT_ANY = "__any__";
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -327,7 +364,7 @@ const ROW = "flex min-w-0 flex-wrap items-center gap-1.5";
 const RAIL =
 	"pi-kanban-rail sticky top-0 flex min-w-0 flex-col gap-4 self-start px-3.5 pt-[22px] pb-6 text-xs max-[820px]:static max-[820px]:order-first max-[820px]:w-full max-[820px]:gap-0 max-[820px]:border-b max-[820px]:border-border max-[820px]:bg-background max-[820px]:p-0";
 const RAIL_SUMMARY =
-	"pi-kanban-rail-summary hidden min-h-11 w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent px-3.5 py-2.5 text-left text-[11px] font-bold tracking-[0.06em] text-faint uppercase before:text-[9px] before:content-['\\25B8'] aria-expanded:before:content-['\\25BE'] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:flex";
+	"pi-kanban-rail-summary hidden min-h-11 w-full items-center justify-start gap-1.5 rounded-none border-0 bg-transparent px-3.5 py-2.5 text-left text-[11px] font-bold tracking-[0.06em] text-faint uppercase hover:bg-transparent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:flex";
 const RAIL_BODY =
 	"flex min-w-0 flex-col gap-4 max-[820px]:min-h-[44px] max-[820px]:gap-3.5 max-[820px]:px-3.5 max-[820px]:pt-1 max-[820px]:pb-3.5";
 const RAIL_ROWS =
@@ -336,16 +373,14 @@ const RAIL_KEY = "text-[11.5px] text-faint max-[820px]:text-[12.5px]";
 const RAIL_EDIT =
 	"pi-kanban-rail-edit opacity-0 transition-[opacity,background-color,color] duration-100 group-focus-within/rail:opacity-100 group-hover/rail:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground max-[820px]:size-11 max-[820px]:opacity-100 [@media(hover:none)]:opacity-100";
 const DETAILS_SUMMARY =
-	"flex cursor-pointer list-none items-center gap-1.5 rounded-xs text-[10px] font-bold tracking-[0.06em] text-faint uppercase before:text-[9px] before:content-['\\25B8'] group-open/details:mb-1.5 group-open/details:before:content-['\\25BE'] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden";
+	"pi-kanban-details-summary w-full items-center justify-start gap-1.5 rounded-xs px-0 py-0 text-[10px] font-bold tracking-[0.06em] text-faint uppercase hover:bg-transparent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
 const STATE_CHIP =
 	"pi-kanban-state-chip inline-flex h-6 items-center gap-[5px] rounded-full border border-border bg-secondary px-2.5 text-[11px] font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-100 hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-60 aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary max-[820px]:h-11 max-[820px]:px-3 max-[820px]:text-[13px]";
 const CHIP_BTN =
 	"pi-kanban-chip-btn inline-flex h-[22px] max-w-full items-center gap-1 truncate rounded-full border border-transparent bg-[var(--bg-active)] px-[7px] text-[11px] text-muted-foreground hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[38px]";
 const DRAWER_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
 
-/** The bottom sheets (Move / filters) — same grip, head, rows and footer. */
-const SHEET =
-	"pi-kanban-sheet fixed inset-x-0 bottom-0 z-30 flex max-h-[82dvh] flex-col rounded-t-2xl border-t border-border bg-card pb-[env(safe-area-inset-bottom,0px)] shadow-[var(--shadow-pop)] animate-[pi-kanban-sheet-in_0.16s_ease-out]";
+/** The bottom sheet (filters, move) — same grip, head, rows and footer. */
 const SHEET_SCRIM = "pi-kanban-sheet-scrim fixed inset-0 z-30 bg-[var(--kb-scrim)]";
 const SHEET_GRIP = "mx-auto mt-2 mb-0.5 h-1 w-9 rounded-full bg-input";
 const SHEET_HEAD = "flex min-w-0 flex-none items-center gap-2 border-b border-border pt-1 pr-2 pb-2 pl-3.5";
@@ -359,19 +394,20 @@ const SHEET_ROW =
 const SHEET_FOOT = "flex flex-none items-center gap-2 border-t border-border px-2.5 py-2";
 /** The single-line fields inside the kit dialogs. */
 const DIALOG_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
-/** A native `<select>` in the toolbar / the new-item form. */
-const SELECT =
-	"h-[30px] min-w-0 max-w-full cursor-pointer rounded-sm border border-border bg-secondary px-2.5 text-xs text-foreground outline-none hover:border-input hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-11";
+/** A shadcn `Select` trigger in the toolbar / the new-item form. */
+const SELECT_TRIGGER =
+	"h-[30px] min-w-0 max-w-full cursor-pointer rounded-sm border border-border bg-secondary px-2.5 text-xs text-foreground hover:border-input hover:bg-accent max-[820px]:h-11 max-[820px]:text-base";
 
 /** The little count pill of a column head / column tab / sheet row. */
 function ColumnCount({ count, title }: { count: number; title?: string }) {
 	return (
-		<span
-			className="inline-flex h-4 min-w-4 flex-none items-center justify-center rounded-full bg-[var(--bg-active)] px-[5px] text-[10px] font-semibold text-muted-foreground tabular-nums"
+		<Badge
+			variant="secondary"
+			className="h-4 min-w-4 flex-none justify-center rounded-full border-0 bg-[var(--bg-active)] px-[5px] py-0 text-[10px] font-semibold text-muted-foreground tabular-nums"
 			title={title}
 		>
 			{count}
-		</span>
+		</Badge>
 	);
 }
 
@@ -600,14 +636,14 @@ interface CardProps {
 	now: number;
 	onOpen(item: KanbanItemView): void;
 	onDragStart(event: ReactPointerEvent<HTMLDivElement>, item: KanbanItemView): void;
-	onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>, item: KanbanItemView): void;
+	onKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, item: KanbanItemView): void;
 	/** close (or reopen, when `item.archived`) without opening the drawer */
 	onClose(item: KanbanItemView): void;
 	/** ask for the delete confirmation of this card */
 	onDelete(item: KanbanItemView): void;
 }
 
-function Card({
+function BoardCard({
 	item,
 	done,
 	selected,
@@ -631,8 +667,8 @@ function Card({
 		due !== "none" || item.weight !== undefined || item.children.length > 0 || item.comments > 0;
 	const key = itemKeyOf(item.project, item.number);
 	const closed = item.archived === true;
-	// the card is a `role="button"`: a press on one of its quick actions must
-	// neither open the drawer nor start a drag
+	// a press on one of the card's quick actions must neither open the drawer
+	// nor start a drag
 	const stopPress = (event: ReactPointerEvent<HTMLButtonElement>): void => {
 		event.stopPropagation();
 	};
@@ -642,64 +678,88 @@ function Card({
 		? "border-primary shadow-[0_0_0_1px_var(--accent-soft),var(--kb-card-shadow)]"
 		: "border-border shadow-[var(--kb-card-shadow)] hover:border-input hover:shadow-[var(--kb-card-shadow-hover)]";
 	return (
-		<div
-			className={`pi-kanban-card group/card relative flex cursor-pointer flex-col gap-[5px] min-h-[64px] rounded-[var(--kb-radius-card)] border bg-card p-[9px_10px] text-left max-[820px]:p-3 transition-[background,border-color,box-shadow,transform] duration-100 select-none touch-pan-y hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary dark:bg-secondary ${surface}${dragging ? " dragging rotate-[1.5deg] opacity-40" : ""}`}
+		<Card
+			className={`pi-kanban-card group/card relative flex cursor-pointer flex-col gap-[5px] min-h-[64px] rounded-[var(--kb-radius-card)] border bg-card p-[9px_10px] ring-0 text-left max-[820px]:p-3 transition-[background,border-color,box-shadow,transform] duration-100 select-none touch-pan-y hover:bg-accent dark:bg-secondary ${surface}${dragging ? " dragging rotate-[1.5deg] opacity-40" : ""}`}
 			data-kanban-card={itemKeyOf(item.project, item.number)}
-			role="button"
-			tabIndex={0}
-			aria-label={`${itemKeyOf(item.project, item.number)} ${item.title}`}
-			title="Drag to move · Enter to open · h/l to move between columns"
 			onClick={() => onOpen(item)}
 			onPointerDown={(event) => onDragStart(event, item)}
-			onKeyDown={(event) => onKeyDown(event, item)}
 		>
 			<div className="flex min-w-0 items-center gap-1.5 max-[820px]:pr-[34px]">
 				<span className="pi-kanban-num flex-none font-mono text-[10.5px] text-muted-foreground">
 					{showProject ? `${item.project}#${item.number}` : `#${item.number}`}
 				</span>
 				{closed && (
-					<span className={LABEL_CHIP_PLAIN} title="closed (archived)">
+					<Badge variant="secondary" className={LABEL_CHIP_PLAIN} title="closed (archived)">
 						closed
-					</span>
+					</Badge>
 				)}
 			</div>
-			<span
-				className={`pi-kanban-card-title line-clamp-2 overflow-hidden text-[13px] leading-[1.35] font-semibold [overflow-wrap:anywhere] max-[820px]:pr-[34px] ${done ? "text-muted-foreground" : "text-foreground"}`}
+			{/* the card's own control: a real `Button` (never a `role="button"` box with
+			    buttons nested inside it), so Enter/Space open the drawer and h/l walk
+			    the lists without a nested-interactive a11y hole */}
+			<Button
+				type="button"
+				variant="ghost"
+				className="pi-kanban-card-open h-auto w-full min-w-0 cursor-pointer justify-start gap-0 whitespace-normal rounded-sm border-0 bg-transparent p-0 text-left font-semibold hover:bg-transparent dark:hover:bg-transparent"
+				aria-label={`${key} ${item.title}`}
+				title="Drag to move · Enter to open · h/l to move between columns"
+				onClick={(event) => {
+					event.stopPropagation();
+					onOpen(item);
+				}}
+				onKeyDown={(event) => onKeyDown(event, item)}
 			>
-				{item.title}
-			</span>
+				<span
+					className={`pi-kanban-card-title line-clamp-2 overflow-hidden text-[13px] leading-[1.35] font-semibold whitespace-normal [overflow-wrap:anywhere] max-[820px]:pr-[34px] ${done ? "text-muted-foreground" : "text-foreground"}`}
+				>
+					{item.title}
+				</span>
+			</Button>
 			{showChipRow && (
 				<div className="flex min-w-0 flex-wrap items-center gap-1">
 					{labels.map((label) => (
-						<span
+						<Badge
 							key={label}
+							variant="secondary"
 							className={`${LABEL_CHIP}${isScopedLabel(label) ? " gap-0 p-0" : ""}`}
 							title={label}
 						>
 							<LabelChipBody label={label} tone={labelTone(label)} />
-						</span>
+						</Badge>
 					))}
 					{extraLabels > 0 && (
-						<span className={LABEL_CHIP_PLAIN} title={item.labels.slice(3).join(", ")}>
+						<Badge
+							variant="secondary"
+							className={LABEL_CHIP_PLAIN}
+							title={item.labels.slice(3).join(", ")}
+						>
 							+{extraLabels}
-						</span>
+						</Badge>
 					)}
 					{assignees.length > 0 && (
 						<span className="ml-auto flex items-center" title={item.assignees.join(", ")}>
 							{assignees.map((assignee) => (
-								<i
+								<Avatar
 									key={assignee}
-									className={`inline-flex size-[18px] -ml-[5px] items-center justify-center rounded-full border border-card bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground not-italic first:ml-0 dark:border-secondary ${
-										assignee === meId ? "border-primary-soft bg-primary-soft text-primary" : ""
+									className={`size-[18px] -ml-[5px] border border-card first:ml-0 after:hidden dark:border-secondary ${
+										assignee === meId ? "border-primary-soft bg-primary-soft" : ""
 									}`}
 								>
-									{avatarInitial(assignee)}
-								</i>
+									<AvatarFallback
+										className={`bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground ${
+											assignee === meId ? "bg-primary-soft text-primary" : ""
+										}`}
+									>
+										{avatarInitial(assignee)}
+									</AvatarFallback>
+								</Avatar>
 							))}
 							{extraAssignees > 0 && (
-								<i className="inline-flex size-[18px] -ml-[5px] items-center justify-center rounded-full border border-card bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground not-italic first:ml-0 dark:border-secondary">
-									+{extraAssignees}
-								</i>
+								<Avatar className="size-[18px] -ml-[5px] border border-card first:ml-0 after:hidden dark:border-secondary">
+									<AvatarFallback className="bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground">
+										+{extraAssignees}
+									</AvatarFallback>
+								</Avatar>
 							)}
 						</span>
 					)}
@@ -778,7 +838,7 @@ function Card({
 					Delete…
 				</Button>
 			</span>
-		</div>
+		</Card>
 	);
 }
 
@@ -902,40 +962,49 @@ function NewItemForm({
 				<>
 					<div className="flex min-w-0 items-center gap-2">
 						<Field label="Project" htmlFor="pi-kanban-new-project" className="min-w-0 flex-[1_1_0]">
-							<select
-								id="pi-kanban-new-project"
-								className={SELECT}
-								value={projectId}
-								onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-									setProjectId(event.target.value);
-								}}
-							>
-								{payload.projects.map((project) => (
-									<option key={project.id} value={project.id}>
-										{project.name}
-									</option>
-								))}
-							</select>
+							<Select value={projectId} onValueChange={setProjectId}>
+								<SelectTrigger
+									id="pi-kanban-new-project"
+									className={`${SELECT_TRIGGER} w-full`}
+									aria-label="Project"
+								>
+									<SelectValue placeholder="Select a project" />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectGroup>
+										{payload.projects.map((project) => (
+											<SelectItem key={project.id} value={project.id}>
+												{project.name}
+											</SelectItem>
+										))}
+									</SelectGroup>
+								</SelectContent>
+							</Select>
 						</Field>
 						<Field label="State" htmlFor="pi-kanban-new-state" className="min-w-0 flex-[1_1_0]">
 							<span className="relative inline-flex min-w-0 items-center">
-								<span className="pointer-events-none absolute left-[9px] flex">
+								<span className="pointer-events-none absolute left-[9px] z-10 flex">
 									<ToneDot tone={labelTone(stateLabel(status))} />
 								</span>
-								<select
-									id="pi-kanban-new-state"
-									className={`${SELECT} pi-kanban-status-select w-full pl-6`}
-									value={status}
-									title="State (state::* label)"
-									aria-label="State"
-									onChange={(event: ChangeEvent<HTMLSelectElement>) => setStatus(event.target.value)}
-								>
-									{BUILT_IN_STATES.map((name) => (
-										<option key={name} value={name}>
-											{stateTitle(name)}
-										</option>
-									))}
-								</select>
+								<Select value={status} onValueChange={setStatus}>
+									<SelectTrigger
+										id="pi-kanban-new-state"
+										className={`pi-kanban-status-select w-full pl-6 ${SELECT_TRIGGER}`}
+										title="State (state::* label)"
+										aria-label="State"
+									>
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectGroup>
+											{BUILT_IN_STATES.map((name) => (
+												<SelectItem key={name} value={name}>
+													{stateTitle(name)}
+												</SelectItem>
+											))}
+										</SelectGroup>
+									</SelectContent>
+								</Select>
 							</span>
 						</Field>
 					</div>
@@ -1521,7 +1590,6 @@ function ItemDrawer({
 	// the drawer is a modal dialog: focus moves into it on open, so Escape
 	// belongs to the drawer (and not to the host's "leave the main view").
 	const rootRef = useRef<HTMLDivElement | null>(null);
-	const popRef = useRef<HTMLDivElement | null>(null);
 	useEffect(() => {
 		rootRef.current?.focus();
 	}, []);
@@ -1590,21 +1658,9 @@ function ItemDrawer({
 		return () => query.removeEventListener("change", sync);
 	}, []);
 
-	// a click outside the popover (and outside its own trigger) closes it
-	useEffect(() => {
-		if (pop === null) return;
-		const onDown = (event: globalThis.PointerEvent): void => {
-			const target = event.target;
-			if (!(target instanceof Element)) return;
-			if (popRef.current !== null && popRef.current.contains(target)) return;
-			if (target.closest("[data-kb-pop-toggle]") !== null) return;
-			returnFocusRef.current = pop;
-			setPop(null);
-		};
-		document.addEventListener("pointerdown", onDown, true);
-		return () => document.removeEventListener("pointerdown", onDown, true);
-	}, [pop]);
-
+	// the popovers dismiss themselves: Radix `Popover` owns the outside click and
+	// Escape (a click on one of the pop-over triggers is let through so the
+	// trigger's own toggle wins), and the effect below hands focus back
 	// once an editor closes, focus goes back to the value it was opened from
 	useEffect(() => {
 		if (edit !== null || pop !== null || returnFocusRef.current === null) return;
@@ -1807,12 +1863,23 @@ function ItemDrawer({
 		const canAdd = query.length > 0 && !all.includes(query);
 		const popDirty = !sameMembers(popSel, current);
 		return (
-			<div
-				className="pi-kanban-pop absolute top-[calc(100%+6px)] right-0 z-30 flex max-h-[300px] w-[260px] max-w-[min(300px,82vw)] flex-col gap-1 overflow-y-auto rounded-sm border border-input bg-popover p-1.5 shadow-[var(--shadow-pop)]"
+			<PopoverContent
 				id={`pi-kanban-pop-${field}`}
+				align="end"
+				side="bottom"
+				sideOffset={6}
 				role="dialog"
 				aria-label={`Edit ${field}`}
-				ref={popRef}
+				className="pi-kanban-pop w-[260px] max-w-[min(300px,82vw)] gap-1 rounded-sm border border-input bg-popover p-1.5 shadow-[var(--shadow-pop)]"
+				onCloseAutoFocus={(event) => event.preventDefault()}
+				onInteractOutside={(event) => {
+					// a click on one of the popover's own triggers is not "outside": the
+					// trigger toggles the popover itself (openPop), so let it through
+					const target = event.target;
+					if (target instanceof Element && target.closest("[data-kb-pop-toggle]") !== null) {
+						event.preventDefault();
+					}
+				}}
 				onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
 					if (event.key !== "Escape") return;
 					event.preventDefault();
@@ -1820,69 +1887,67 @@ function ItemDrawer({
 					closePop();
 				}}
 			>
-				<input
-					className="pi-kanban-pop-filter h-7 w-full rounded-sm border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary-border max-[820px]:h-10 max-[820px]:text-base"
-					autoFocus
-					placeholder="Filter or add…"
-					aria-label={`Filter ${field}`}
-					list={field === "labels" ? "pi-kanban-label-pool" : undefined}
-					value={popQuery}
-					onChange={(event: ChangeEvent<HTMLInputElement>) => setPopQuery(event.target.value)}
-					onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-						if (event.key === "Enter" && query.length > 0) {
+				<Command shouldFilter={false} className="rounded-sm bg-popover p-0 text-xs text-popover-foreground">
+					<CommandInput
+						className="pi-kanban-pop-filter h-7 w-full border-0 bg-transparent px-0 text-xs text-foreground"
+						autoFocus
+						placeholder="Filter or add…"
+						aria-label={`Filter ${field}`}
+						list={field === "labels" ? "pi-kanban-label-pool" : undefined}
+						value={popQuery}
+						onValueChange={setPopQuery}
+						onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+							// Enter toggles the typed value itself (adding it when it is new);
+							// cmdk's own Enter selection is skipped because the default is prevented
+							if (event.key !== "Enter" || query.length === 0) return;
 							event.preventDefault();
 							setPopSel(toggle(popSel, query));
-						}
-					}}
-				/>
-				{options.map((option) => (
-					<button
-						key={option}
-						type="button"
-						className="pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm border-0 bg-transparent px-[7px] py-[5px] text-left text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-pressed:text-foreground"
-						aria-pressed={popSel.includes(option)}
-						onClick={() => setPopSel(toggle(popSel, option))}
-					>
-						<span className="w-3 flex-none text-[10px] text-primary" aria-hidden="true">
-							{popSel.includes(option) ? "✓" : ""}
-						</span>
-						{field === "assignees" ? (
-							<i
-								className="inline-flex size-3.5 flex-none items-center justify-center rounded-full bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground not-italic"
-								aria-hidden="true"
+						}}
+					/>
+					<CommandList className="pi-kanban-pop-list max-h-[200px]">
+						{options.map((option) => (
+							<CommandItem
+								key={option}
+								value={option}
+								className="pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm px-[7px] py-[5px] text-left text-xs text-muted-foreground aria-selected:text-foreground"
+								data-checked={popSel.includes(option) ? "true" : "false"}
+								onSelect={() => setPopSel(toggle(popSel, option))}
 							>
-								{avatarInitial(option)}
-							</i>
-						) : (
-							<i
-								className={`size-1.5 flex-none rounded-full ${TONE_DOT[labelTone(option)] ?? TONE_DOT.dim}`}
-								aria-hidden="true"
-							/>
+								{field === "assignees" ? (
+									<Avatar className="size-3.5 flex-none after:hidden">
+										<AvatarFallback className="bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground">
+											{avatarInitial(option)}
+										</AvatarFallback>
+									</Avatar>
+								) : (
+									<i
+										className={`size-1.5 flex-none rounded-full ${TONE_DOT[labelTone(option)] ?? TONE_DOT.dim}`}
+										aria-hidden="true"
+									/>
+								)}
+								{field === "assignees" ? shortActor(option) : option}
+							</CommandItem>
+						))}
+						{canAdd && (
+							<CommandItem
+								value={`add:${query}`}
+								className="pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm px-[7px] py-[5px] text-left text-xs text-muted-foreground aria-selected:text-foreground"
+								data-checked={popSel.includes(query) ? "true" : "false"}
+								onSelect={() => setPopSel(toggle(popSel, query))}
+							>
+								＋ Add “{query}”
+							</CommandItem>
 						)}
-						{field === "assignees" ? shortActor(option) : option}
-					</button>
-				))}
-				{canAdd && (
-					<button
-						type="button"
-						className="pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm border-0 bg-transparent px-[7px] py-[5px] text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-pressed:text-foreground"
-						aria-pressed={popSel.includes(query)}
-						onClick={() => setPopSel(toggle(popSel, query))}
-					>
-						<span className="w-3 flex-none text-[10px] text-primary" aria-hidden="true">
-							＋
-						</span>
-						Add “{query}”
-					</button>
-				)}
-				<div className="pi-kanban-pop-foot sticky bottom-0 flex items-center gap-1 border-t border-border bg-popover pt-1">
-					<Btn variant="default" size="sm" className="h-[26px]" disabled={busy || !popDirty} onClick={applyPop}>
-						Apply
-					</Btn>
-					<Btn variant="outline" size="sm" className="h-[26px]" onClick={closePop}>
-						Cancel
-					</Btn>
-				</div>
+					</CommandList>
+					<div className="pi-kanban-pop-foot sticky bottom-0 flex items-center gap-1 border-t border-border bg-popover pt-1">
+						<Btn variant="default" size="sm" className="h-[26px]" disabled={busy || !popDirty} onClick={applyPop}>
+							Apply
+						</Btn>
+						<Btn variant="outline" size="sm" className="h-[26px]" onClick={closePop}>
+							Cancel
+						</Btn>
+					</div>
+				</Command>
 				{field === "labels" && (
 					<datalist id="pi-kanban-label-pool">
 						{pool.map((label) => (
@@ -1890,9 +1955,37 @@ function ItemDrawer({
 						))}
 					</datalist>
 				)}
-			</div>
+			</PopoverContent>
 		);
 	};
+
+	/**
+	 * One rail group (Assignees / Labels) with its edit popover: the pencil and
+	 * every chip open the same `Popover` (anchored to the group); its content is
+	 * `renderPop(field)`, portaled to `document.body` — which is why the popover
+	 * reads host tokens only (the plugin's `--kb-*` live on `.pi-kanban`).
+	 */
+	const railSection = (field: DrawerPop, title: string, edit: ReactNode, chips: ReactNode): ReactNode => (
+		<Popover
+			open={pop === field}
+			onOpenChange={(open) => {
+				if (!open) closePop();
+			}}
+		>
+			<PopoverAnchor asChild>
+				<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
+					<div className="flex min-w-0 items-center gap-1">
+						<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">
+							{title}
+						</span>
+						{edit}
+					</div>
+					<div className="flex min-w-0 flex-wrap items-center gap-1">{chips}</div>
+				</div>
+			</PopoverAnchor>
+			{renderPop(field)}
+		</Popover>
+	);
 
 	const editableValue = (
 		field: DrawerEdit,
@@ -1954,8 +2047,8 @@ function ItemDrawer({
 				<div className="pi-kanban-article flex min-w-0 flex-col gap-[18px] px-7 pt-[22px] pb-8 text-[13px] leading-[1.55] max-[820px]:gap-4 max-[820px]:p-[16px_16px_24px] max-[640px]:p-[14px_12px_20px]">
 					<h2 className="m-0 max-w-[560px] min-w-0">
 						{edit === "title" ? (
-							<input
-								className="pi-kanban-title-input -m-0.5 w-full max-w-[560px] rounded-sm border border-primary-border bg-secondary px-1.5 py-0.5 text-xl leading-[1.25] font-semibold text-foreground outline-none placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:h-10 max-[820px]:text-[18px]"
+							<Input
+								className="pi-kanban-title-input -m-0.5 h-auto w-full max-w-[560px] rounded-sm border border-primary-border bg-secondary px-1.5 py-0.5 text-xl leading-[1.25] font-semibold text-foreground placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:h-10 max-[820px]:text-[18px]"
 								autoFocus
 								aria-label="Title"
 								value={editDraft}
@@ -2012,12 +2105,13 @@ function ItemDrawer({
 						)}
 						<span className="min-w-0 flex-[1_1_auto]" />
 						{item.archived === true && (
-							<span
-								className="inline-flex h-[22px] items-center rounded-full bg-[var(--bg-active)] px-[7px] text-[10.5px] font-semibold text-muted-foreground"
+							<Badge
+								variant="secondary"
+								className="h-[22px] flex-none rounded-full border-0 bg-[var(--bg-active)] px-[7px] py-0 text-[10.5px] font-semibold text-muted-foreground"
 								title="closed (archived)"
 							>
 								closed
-							</span>
+							</Badge>
 						)}
 						<Btn
 							variant="ghost"
@@ -2074,8 +2168,8 @@ function ItemDrawer({
 					<div className="pi-kanban-desc group/desc relative max-w-[560px] min-w-0">
 						{edit === "description" ? (
 							<>
-								<textarea
-									className="pi-kanban-desc-textarea min-h-40 w-full resize-y rounded-sm border border-primary-border bg-secondary px-3 py-2.5 text-[13px] leading-[1.6] text-foreground outline-none placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:text-base"
+								<Textarea
+									className="pi-kanban-desc-textarea field-sizing-fixed min-h-40 w-full resize-y rounded-sm border border-primary-border bg-secondary px-3 py-2.5 text-[13px] leading-[1.6] text-foreground placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:text-base"
 									autoFocus
 									aria-label="Description"
 									value={editDraft}
@@ -2134,19 +2228,22 @@ function ItemDrawer({
 					</div>
 
 					<div className="pi-kanban-dc-section flex max-w-[560px] min-w-0 flex-col gap-2">
-						<span className={SECTION_TITLE}>
+						<div className={SECTION_TITLE}>
 							Children
 							{progress.total > 0 && (
 								<>
-									<span className={PROGRESS} title={`${progress.done}/${progress.total} done`}>
-										<i className="block h-full bg-primary" style={{ width: `${progressPct}%` }} />
-									</span>
+									<Progress
+										className={`${PROGRESS} [&>[data-slot=progress-indicator]]:bg-primary`}
+										value={progressPct}
+										title={`${progress.done}/${progress.total} done`}
+										aria-label={`${progress.done} of ${progress.total} children done`}
+									/>
 									<span className="text-[10.5px] text-faint">
 										{progress.done}/{progress.total}
 									</span>
 								</>
 							)}
-						</span>
+						</div>
 						{data.childItems.length === 0 ? (
 							<span className="text-[10.5px] text-faint">No child items.</span>
 						) : (
@@ -2237,7 +2334,9 @@ function ItemDrawer({
 							<div className="flex min-w-0 flex-col gap-1">
 								{item.links.map((link) => (
 									<div className={LIST_ROW} key={`${link.type}:${link.item}`}>
-										<span className={LABEL_CHIP_PLAIN}>{link.type}</span>
+										<Badge variant="secondary" className={LABEL_CHIP_PLAIN}>
+											{link.type}
+										</Badge>
 										<Btn
 											variant="outline"
 											size="sm"
@@ -2325,7 +2424,12 @@ function ItemDrawer({
 					<div className="pi-kanban-dc-section flex max-w-[560px] min-w-0 flex-col gap-2">
 						<span className={SECTION_TITLE}>
 							Comments
-							<span className="pi-kanban-col-count">{item.comments}</span>
+							<Badge
+								variant="secondary"
+								className="pi-kanban-col-count h-4 min-w-4 flex-none justify-center rounded-full border-0 bg-[var(--bg-active)] px-[5px] py-0 text-[10px] font-semibold text-muted-foreground tabular-nums"
+							>
+								{item.comments}
+							</Badge>
 						</span>
 						{data.view.comments.length === 0 ? (
 							<span className="text-xs text-faint">No comments yet.</span>
@@ -2336,17 +2440,17 @@ function ItemDrawer({
 										className="pi-kanban-comment flex min-w-0 gap-2.5 border-t border-border pt-3 first:border-t-0"
 										key={`${comment.ts}-${index}`}
 									>
-										<i
-											className={`inline-flex size-6 flex-none items-center justify-center rounded-full text-[11px] font-bold not-italic ${
-												comment.actor.id === meId
-													? "bg-primary-soft text-primary"
-													: "bg-[var(--bg-active)] text-muted-foreground"
-											}`}
-											title={comment.actor.id}
-											aria-hidden="true"
-										>
-											{avatarInitial(comment.actor.id)}
-										</i>
+										<Avatar className="size-6 flex-none after:hidden" title={comment.actor.id}>
+											<AvatarFallback
+												className={`text-[11px] font-bold ${
+													comment.actor.id === meId
+														? "bg-primary-soft text-primary"
+														: "bg-[var(--bg-active)] text-muted-foreground"
+												}`}
+											>
+												{avatarInitial(comment.actor.id)}
+											</AvatarFallback>
+										</Avatar>
 										<div className="flex min-w-0 flex-[1_1_auto] flex-col gap-1">
 											<div className="flex min-w-0 items-baseline gap-1.5 text-[11px] text-faint max-[820px]:text-[11.5px]">
 												<span className="text-[12.5px] font-semibold text-foreground max-[820px]:text-[13px]" title={comment.actor.id}>
@@ -2396,82 +2500,102 @@ function ItemDrawer({
 						</div>
 					</div>
 
-					<details className="pi-kanban-details group/details flex max-w-[560px] min-w-0 flex-col gap-2">
-						<summary className={DETAILS_SUMMARY}>
-							History
-							<span className="text-[10.5px] text-faint">{events.length}</span>
-						</summary>
-						{events.length === 0 ? (
-							<span className="text-[10.5px] text-faint">No history yet.</span>
-						) : (
-							events.map((event, index) => (
-								<div className="pi-kanban-event" key={`${event.ts}-${event.rev}-${index}`}>
-									<span className="flex-none text-muted-foreground" title={event.actor.id}>
-										{event.actor.name}
-									</span>
-									<span className="min-w-0 [overflow-wrap:anywhere]">
-										{eventSummary(event)} · {formatAgo(event.ts, now)}
-									</span>
-								</div>
-							))
-						)}
-					</details>
+					<Collapsible className="pi-kanban-details group/details flex max-w-[560px] min-w-0 flex-col gap-2">
+						<CollapsibleTrigger asChild>
+							<Button
+								type="button"
+								variant="ghost"
+								size="xs"
+								className={DETAILS_SUMMARY}
+							>
+								<ChevronRight
+									className="size-3 transition-transform duration-100 group-data-[state=open]/details:rotate-90"
+									aria-hidden="true"
+								/>
+								History
+								<span className="text-[10.5px] text-faint normal-case">{events.length}</span>
+							</Button>
+						</CollapsibleTrigger>
+						<CollapsibleContent className="flex min-w-0 flex-col gap-1">
+							{events.length === 0 ? (
+								<span className="text-[10.5px] text-faint">No history yet.</span>
+							) : (
+								events.map((event, index) => (
+									<div className="pi-kanban-event flex min-w-0 gap-1.5" key={`${event.ts}-${event.rev}-${index}`}>
+										<span className="flex-none text-muted-foreground" title={event.actor.id}>
+											{event.actor.name}
+										</span>
+										<span className="min-w-0 [overflow-wrap:anywhere]">
+											{eventSummary(event)} · {formatAgo(event.ts, now)}
+										</span>
+									</div>
+								))
+							)}
+						</CollapsibleContent>
+					</Collapsible>
 				</div>
 
 				<div className={RAIL}>
-					<button
-						type="button"
-						className={RAIL_SUMMARY}
-						aria-expanded={showRailBody}
-						onClick={() => setRailOpen((open) => !open)}
+					{/* the rail is a permanent column above 820px and collapses below it; the
+					    trigger is the shadcn `Collapsible` + `Button` (Radix supplies
+					    `aria-expanded` / `aria-controls` / `data-state`) */}
+					<Collapsible
+						className="group/railprops flex min-w-0 flex-col"
+						open={showRailBody}
+						onOpenChange={(next) => setRailOpen(next)}
 					>
-						Properties
-						<span className="text-[10.5px] text-faint">{railSummary}</span>
-					</button>
-					{showRailBody && (
-						<div className={RAIL_BODY}>
+						<CollapsibleTrigger asChild>
+							<Button type="button" variant="ghost" size="xs" className={RAIL_SUMMARY}>
+								<ChevronRight
+									className="size-3 transition-transform duration-100 group-data-[state=open]/railprops:rotate-90"
+									aria-hidden="true"
+								/>
+								Properties
+								<span className="text-[10.5px] text-faint normal-case">{railSummary}</span>
+							</Button>
+						</CollapsibleTrigger>
+						<CollapsibleContent className={RAIL_BODY}>
 							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
 								<div className="flex min-w-0 items-center gap-1">
 									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">State</span>
 								</div>
 								<div className="pi-kanban-state-chips flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label="State">
 									{stateChips.map((chip) => (
-										<button
+										<Toggle
 											key={chip.name}
-											type="button"
-											className={STATE_CHIP}
-											aria-pressed={state === chip.name}
+											size="sm"
+											pressed={state === chip.name}
 											disabled={busy || state === chip.name}
+											className={STATE_CHIP}
 											title={
 												state === chip.name
 													? `${chip.label} — current state`
 													: `Move to ${chip.label}`
 											}
-											onClick={() => actions.moveToList(chip.listId)}
+											onPressedChange={() => actions.moveToList(chip.listId)}
 										>
 											<ToneDot tone={labelTone(chip.label)} />
 											{stateTitle(chip.name)}
-										</button>
+										</Toggle>
 									))}
 								</div>
 							</div>
-							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
-								<div className="flex min-w-0 items-center gap-1">
-									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">Assignees</span>
-									<IconButton
-										label="Edit assignees"
-										icon={<Pencil />}
-										size="icon-sm"
-										className={RAIL_EDIT}
-										data-kb-field="assignees"
-										data-kb-pop-toggle="assignees"
-										aria-haspopup="dialog"
-										aria-controls={pop === "assignees" ? "pi-kanban-pop-assignees" : undefined}
-										aria-expanded={pop === "assignees"}
-										onClick={() => openPop("assignees")}
-									/>
-								</div>
-								<div className="flex min-w-0 flex-wrap items-center gap-1">
+							{railSection(
+								"assignees",
+								"Assignees",
+								<IconButton
+									label="Edit assignees"
+									icon={<Pencil />}
+									size="icon-sm"
+									className={RAIL_EDIT}
+									data-kb-field="assignees"
+									data-kb-pop-toggle="assignees"
+									aria-haspopup="dialog"
+									aria-controls={pop === "assignees" ? "pi-kanban-pop-assignees" : undefined}
+									aria-expanded={pop === "assignees"}
+									onClick={() => openPop("assignees")}
+								/>,
+								<>
 									{item.assignees.map((assignee) => (
 										<button
 											key={assignee}
@@ -2483,12 +2607,11 @@ function ItemDrawer({
 											aria-controls={pop === "assignees" ? "pi-kanban-pop-assignees" : undefined}
 											onClick={() => openPop("assignees")}
 										>
-											<i
-												className="inline-flex size-3.5 flex-none items-center justify-center rounded-full bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground not-italic"
-												aria-hidden="true"
-											>
-												{avatarInitial(assignee)}
-											</i>
+											<Avatar className="size-3.5 flex-none after:hidden">
+												<AvatarFallback className="bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground">
+													{avatarInitial(assignee)}
+												</AvatarFallback>
+											</Avatar>
 											{shortActor(assignee)}
 										</button>
 									))}
@@ -2506,27 +2629,25 @@ function ItemDrawer({
 											<span>—</span>
 										</button>
 									)}
-								</div>
-								{pop === "assignees" && renderPop("assignees")}
-							</div>
+								</>,
+							)}
 
-							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
-								<div className="flex min-w-0 items-center gap-1">
-									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">Labels</span>
-									<IconButton
-										label="Edit labels"
-										icon={<Pencil />}
-										size="icon-sm"
-										className={RAIL_EDIT}
-										data-kb-field="labels"
-										data-kb-pop-toggle="labels"
-										aria-haspopup="dialog"
-										aria-controls={pop === "labels" ? "pi-kanban-pop-labels" : undefined}
-										aria-expanded={pop === "labels"}
-										onClick={() => openPop("labels")}
-									/>
-								</div>
-								<div className="flex min-w-0 flex-wrap items-center gap-1">
+							{railSection(
+								"labels",
+								"Labels",
+								<IconButton
+									label="Edit labels"
+									icon={<Pencil />}
+									size="icon-sm"
+									className={RAIL_EDIT}
+									data-kb-field="labels"
+									data-kb-pop-toggle="labels"
+									aria-haspopup="dialog"
+									aria-controls={pop === "labels" ? "pi-kanban-pop-labels" : undefined}
+									aria-expanded={pop === "labels"}
+									onClick={() => openPop("labels")}
+								/>,
+								<>
 									{item.labels.map((label) => (
 										<button
 											key={label}
@@ -2555,9 +2676,8 @@ function ItemDrawer({
 											<span>—</span>
 										</button>
 									)}
-								</div>
-								{pop === "labels" && renderPop("labels")}
-							</div>
+								</>,
+							)}
 
 							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
 								<div className="flex min-w-0 items-center gap-1">
@@ -2573,7 +2693,7 @@ function ItemDrawer({
 										{
 											className: item.weight === undefined ? " empty" : "",
 											input: (
-												<input
+												<Input
 													className={INLINE_INPUT}
 													autoFocus
 													inputMode="decimal"
@@ -2599,7 +2719,7 @@ function ItemDrawer({
 									{editableValue("startDate", "Start", item.startDate ?? "—", item.startDate ?? "", {
 										className: (item.startDate ?? "").length === 0 ? " empty" : "",
 										input: (
-											<input
+											<Input
 												className={INLINE_INPUT}
 												autoFocus
 												type="date"
@@ -2627,7 +2747,7 @@ function ItemDrawer({
 												? "Edit the due date"
 												: `Edit the due date (${item.dueDate})`,
 										input: (
-											<input
+											<Input
 												className={INLINE_INPUT}
 												autoFocus
 												type="date"
@@ -2649,7 +2769,7 @@ function ItemDrawer({
 									})}
 									<span className={RAIL_KEY}>Parent</span>
 									{edit === "parent" ? (
-										<input
+										<Input
 											className={INLINE_INPUT}
 											autoFocus
 											inputMode="numeric"
@@ -2719,8 +2839,8 @@ function ItemDrawer({
 									created {formatAgo(item.createdAt, now)} by {item.createdBy.name}
 								</div>
 							</div>
-						</div>
-					)}
+						</CollapsibleContent>
+					</Collapsible>
 				</div>
 			</div>
 		</div>
@@ -2804,14 +2924,18 @@ interface EmptyStateProps {
 /** The four empty screens (no projects / unknown project / no items / filtered out). */
 function EmptyState({ icon, title, children, action }: EmptyStateProps) {
 	return (
-		<div className="pi-kanban-empty flex min-h-0 flex-[1_1_auto] flex-col items-center justify-center gap-2 overflow-y-auto px-4 py-8 text-center text-muted-foreground [&_code]:rounded-sm [&_code]:bg-[var(--bg-active)] [&_code]:px-1 [&_code]:py-px [&_code]:font-mono [&_code]:text-[11px] [&_code]:text-foreground [&_h3]:m-0 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-foreground [&_p]:m-0 [&_p]:max-w-[46ch]">
-			<span className="inline-flex text-faint opacity-75" aria-hidden="true">
-				{icon}
-			</span>
-			<h3>{title}</h3>
-			{children}
-			{action !== undefined && <div className="flex flex-wrap items-center justify-center gap-1.5">{action}</div>}
-		</div>
+		<Empty className="pi-kanban-empty min-h-0 flex-[1_1_auto] justify-center gap-2 overflow-y-auto px-4 py-8 text-muted-foreground [&_code]:rounded-sm [&_code]:bg-[var(--bg-active)] [&_code]:px-1 [&_code]:py-px [&_code]:font-mono [&_code]:text-[11px] [&_code]:text-foreground [&_p]:m-0 [&_p]:max-w-[46ch]">
+			<EmptyHeader className="max-w-none gap-2">
+				<EmptyMedia className="mb-0 text-faint opacity-75" aria-hidden="true">
+					{icon}
+				</EmptyMedia>
+				<EmptyTitle className="font-semibold text-foreground">{title}</EmptyTitle>
+				<EmptyDescription className="flex flex-col items-center gap-2 text-[13px] leading-[1.5]">{children}</EmptyDescription>
+			</EmptyHeader>
+			{action !== undefined && (
+				<EmptyContent className="max-w-none flex-row flex-wrap justify-center gap-1.5">{action}</EmptyContent>
+			)}
+		</Empty>
 	);
 }
 
@@ -2832,7 +2956,7 @@ function BoardSkeleton() {
 				>
 					<div className="flex min-w-0 flex-none items-center gap-[7px] p-[9px_10px_7px]">
 						<ToneDot tone="dim" />
-						<span className={SKEL} style={{ width: 64, height: 10 }} />
+						<Skeleton className={SKEL} style={{ width: 64, height: 10 }} />
 					</div>
 					<div className="pi-kanban-col-items flex min-h-0 flex-[1_1_auto] flex-col gap-1.5 overflow-y-auto p-[0_8px_8px]">
 						{[0, 1, 2].map((card) => (
@@ -2840,9 +2964,9 @@ function BoardSkeleton() {
 								className="pi-kanban-card pointer-events-none flex min-h-[66px] flex-col gap-[5px] rounded-[var(--kb-radius-card)] border border-border bg-card p-[9px_10px] shadow-none dark:bg-secondary"
 								key={card}
 							>
-								<span className={SKEL} style={{ width: 36, height: 9 }} />
-								<span className={SKEL} style={{ width: "85%", height: 11 }} />
-								<span className={SKEL} style={{ width: "55%", height: 9 }} />
+								<Skeleton className={SKEL} style={{ width: 36, height: 9 }} />
+								<Skeleton className={SKEL} style={{ width: "85%", height: 11 }} />
+								<Skeleton className={SKEL} style={{ width: "55%", height: 9 }} />
 							</div>
 						))}
 					</div>
@@ -3499,8 +3623,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			}
 			if (plan.noop) return;
 			const key = itemKeyOf(item.project, item.number);
-			const card = boardRef.current?.querySelector<HTMLElement>(`[data-kanban-card="${key}"]`);
-			const hadFocus = card !== null && card !== undefined && document.activeElement === card;
+			// the card's focusable control is its title `Button` (the card root is draggable
+			// only — a `Card`, never a `role="button"` box)
+			const cardOpen = (): HTMLElement | null | undefined =>
+				boardRef.current?.querySelector<HTMLElement>(`[data-kanban-card="${key}"] .pi-kanban-card-open`);
+			const hadFocus = cardOpen() === document.activeElement;
 			void performMove(item, { list: target.id }).then(() => {
 				if (!hadFocus) return;
 				// the card re-renders inside the target list: keep keyboard focus on it
@@ -3509,9 +3636,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					const free =
 						active === null ||
 						active === document.body ||
-						(active instanceof HTMLElement && active.dataset.kanbanCard !== undefined);
+						(active instanceof HTMLElement && active.classList.contains("pi-kanban-card-open"));
 					if (!free) return;
-					boardRef.current?.querySelector<HTMLElement>(`[data-kanban-card="${key}"]`)?.focus();
+					cardOpen()?.focus();
 				};
 				refocus();
 				setTimeout(refocus, 200);
@@ -4060,7 +4187,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						}
 						cardNodes.push(
 							<div className="pi-kanban-card-row relative min-w-0" key={item.id}>
-								<Card
+								<BoardCard
 									key={item.id}
 									item={item}
 								done={column.done}
@@ -4109,20 +4236,18 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								}}
 							/>
 								{/* the card's `⋮` is a SIBLING of the card (never a button
-								    inside a role="button" box) and only shows ≤820px */}
-								<button
-									type="button"
-									className="pi-kanban-card-more absolute top-1 right-1 hidden size-10 items-center justify-center rounded-lg border-0 bg-transparent text-muted-foreground transition-colors duration-100 touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary active:bg-accent active:text-foreground max-[820px]:inline-flex"
+								    inside the card's own control) and only shows ≤820px */}
+								<IconButton
+									label={`Actions for ${key}`}
+									tooltip="Move or edit"
+									icon={<EllipsisVertical />}
+									className="pi-kanban-card-more absolute top-1 right-1 hidden size-10 text-muted-foreground touch-manipulation max-[820px]:inline-flex"
 									aria-haspopup="dialog"
-									aria-label={`Actions for ${key}`}
-									title="Move or edit"
 									onClick={(event) => {
 										sheetTriggerRef.current = event.currentTarget;
 										setSheet({ project: item.project, number: item.number });
 									}}
-								>
-									<EllipsisVertical size={15} />
-								</button>
+								/>
 							</div>,
 						);
 					}
@@ -4164,15 +4289,20 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								</span>
 								<ColumnCount count={column.items.length} title={`${column.items.length} item(s)`} />
 								{column.kind === "label" && column.closed !== undefined && column.closed > 0 && !closedShown && (
-									<button
-										type="button"
-										className="pi-kanban-closed-chip inline-flex h-[18px] flex-none items-center rounded-full border border-transparent bg-[var(--bg-active)] px-1.5 text-[10px] font-semibold whitespace-nowrap text-muted-foreground tabular-nums transition-colors duration-100 hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-10 max-[820px]:px-2.5"
-										title={closedChipTitle}
-										aria-label={closedChipLabel}
-										onClick={() => setClosedList(true)}
+									<Badge
+										asChild
+										variant="secondary"
+										className="pi-kanban-closed-chip h-[18px] flex-none border-transparent bg-[var(--bg-active)] px-1.5 py-0 text-[10px] font-semibold whitespace-nowrap text-muted-foreground tabular-nums hover:border-input hover:text-foreground max-[820px]:h-10 max-[820px]:px-2.5"
 									>
-										+{column.closed} closed
-									</button>
+										<button
+											type="button"
+											title={closedChipTitle}
+											aria-label={closedChipLabel}
+											onClick={() => setClosedList(true)}
+										>
+											+{column.closed} closed
+										</button>
+									</Badge>
 								)}
 								<span className="pi-kanban-col-actions ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/col:opacity-100 group-hover/col:opacity-100 max-[820px]:opacity-100">
 									{column.kind !== "closed" && (
@@ -4214,23 +4344,31 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			<style>{CSS}</style>
 			{filtersOpen && <div className={SHEET_SCRIM} onClick={closeFilters} />}
 			<div className="pi-kanban-bar flex min-w-0 flex-none flex-wrap items-center gap-1.5 border-b border-border bg-background px-3 py-2 max-[820px]:flex-nowrap max-[820px]:gap-1.5 max-[820px]:overflow-hidden max-[820px]:px-2.5 max-[820px]:py-1.5 max-[640px]:px-2">
-				<select
-					className={`pi-kanban-project ${SELECT} font-semibold text-[12.5px] max-[820px]:order-1 max-[820px]:flex-[3_1_0]`}
-					title="Board view"
-					aria-label="Board view"
-					value={selected}
-					onChange={(event: ChangeEvent<HTMLSelectElement>) => setSelected(event.target.value)}
+				<Select
+					value={selected.length === 0 ? SELECT_ALL_PROJECTS : selected}
+					onValueChange={(next) => setSelected(next === SELECT_ALL_PROJECTS ? "" : next)}
 				>
-					<option value="">All projects</option>
-					{projects.map((project: KanbanProject) => (
-						<option key={project.id} value={project.id}>
-							{project.name}
-						</option>
-					))}
-					{selected.length > 0 && !projects.some((project) => project.id === selected) && (
-						<option value={selected}>{selected} (unknown)</option>
-					)}
-				</select>
+					<SelectTrigger
+						className={`pi-kanban-project ${SELECT_TRIGGER} font-semibold text-[12.5px] max-[820px]:order-1 max-[820px]:flex-[3_1_0]`}
+						title="Board view"
+						aria-label="Board view"
+					>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						<SelectGroup>
+							<SelectItem value={SELECT_ALL_PROJECTS}>All projects</SelectItem>
+							{projects.map((project: KanbanProject) => (
+								<SelectItem key={project.id} value={project.id}>
+									{project.name}
+								</SelectItem>
+							))}
+							{selected.length > 0 && !projects.some((project) => project.id === selected) && (
+								<SelectItem value={selected}>{selected} (unknown)</SelectItem>
+							)}
+						</SelectGroup>
+					</SelectContent>
+				</Select>
 				<Btn
 					variant="outline"
 					className="max-[820px]:hidden"
@@ -4385,50 +4523,68 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						</>
 					)}
 				{filtersOpen && <span className={SHEET_LABEL}>Assignee</span>}
-				<select
-					className={SELECT}
-					title="Filter by assignee"
-					aria-label="Filter by assignee"
-					value={assigneeFilter}
-					onChange={(event: ChangeEvent<HTMLSelectElement>) => setAssigneeFilter(event.target.value)}
+				<Select
+					value={assigneeFilter.length === 0 ? SELECT_ANY : assigneeFilter}
+					onValueChange={(next) => setAssigneeFilter(next === SELECT_ANY ? "" : next)}
 				>
-					<option value="">Anyone</option>
-					{(payload?.assignees ?? []).map((assignee) => (
-						<option key={assignee} value={assignee}>
-							{shortActor(assignee)}
-						</option>
-					))}
-				</select>
+					<SelectTrigger
+						className={SELECT_TRIGGER}
+						title="Filter by assignee"
+						aria-label="Filter by assignee"
+					>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						<SelectGroup>
+							<SelectItem value={SELECT_ANY}>Anyone</SelectItem>
+							{(payload?.assignees ?? []).map((assignee) => (
+								<SelectItem key={assignee} value={assignee}>
+									{shortActor(assignee)}
+								</SelectItem>
+							))}
+						</SelectGroup>
+					</SelectContent>
+				</Select>
 				{filtersOpen && <span className={SHEET_LABEL}>Label</span>}
-				<select
-					className={SELECT}
-					title="Filter by label"
-					aria-label="Filter by label"
-					value={labelFilter}
-					onChange={(event: ChangeEvent<HTMLSelectElement>) => setLabelFilter(event.target.value)}
+				<Select
+					value={labelFilter.length === 0 ? SELECT_ANY : labelFilter}
+					onValueChange={(next) => setLabelFilter(next === SELECT_ANY ? "" : next)}
 				>
-					<option value="">Any label</option>
-					{/* the state labels lead (they are what the board is grouped by), the
-					    rest follow alphabetically; a `state::*` option needs its full name */}
-					{stateLabelOptions.length > 0 && (
-						<optgroup label="State">
-							{stateLabelOptions.map((label) => (
-								<option key={label} value={label}>
-									{label}
-								</option>
-							))}
-						</optgroup>
-					)}
-					{plainLabelOptions.length > 0 && (
-						<optgroup label="Labels">
-							{plainLabelOptions.map((label) => (
-								<option key={label} value={label}>
-									{label}
-								</option>
-							))}
-						</optgroup>
-					)}
-				</select>
+					<SelectTrigger
+						className={SELECT_TRIGGER}
+						title="Filter by label"
+						aria-label="Filter by label"
+					>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						<SelectGroup>
+							<SelectItem value={SELECT_ANY}>Any label</SelectItem>
+						</SelectGroup>
+						{/* the state labels lead (they are what the board is grouped by), the
+						    rest follow alphabetically; a `state::*` label needs its full name */}
+						{stateLabelOptions.length > 0 && (
+							<SelectGroup>
+								<SelectLabel>State</SelectLabel>
+								{stateLabelOptions.map((label) => (
+									<SelectItem key={label} value={label}>
+										{label}
+									</SelectItem>
+								))}
+							</SelectGroup>
+						)}
+						{plainLabelOptions.length > 0 && (
+							<SelectGroup>
+								<SelectLabel>Labels</SelectLabel>
+								{plainLabelOptions.map((label) => (
+									<SelectItem key={label} value={label}>
+										{label}
+									</SelectItem>
+								))}
+							</SelectGroup>
+						)}
+					</SelectContent>
+				</Select>
 				{assigneeFilter.length > 0 && (
 					<button
 						type="button"
@@ -4476,38 +4632,32 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					<>
 						<div className={SHEET_SEP} />
 						<span className={SHEET_LABEL}>List options</span>
-						<button
-							type="button"
-							className={`${SHEET_ROW} pi-kanban-sheet-row`}
+						<label
+							className={`${SHEET_ROW} pi-kanban-sheet-row cursor-pointer`}
 							data-kanban-sheet-row="show-open-list"
-							role="checkbox"
-							aria-checked={listOptions.showOpenList}
-							aria-disabled={globalView ? "true" : undefined}
-							disabled={globalView}
 							title={globalView ? "Select a project to change its lists" : "Show the Open list"}
-							onClick={() => setOpenList(!listOptions.showOpenList)}
 						>
+							<Checkbox
+								checked={listOptions.showOpenList}
+								disabled={globalView}
+								aria-label="Show Open list"
+								onCheckedChange={() => setOpenList(!listOptions.showOpenList)}
+							/>
 							Show Open list
-							<span className="ml-auto text-[13px] text-primary" aria-hidden="true">
-								{listOptions.showOpenList ? "✓" : ""}
-							</span>
-						</button>
-						<button
-							type="button"
-							className={`${SHEET_ROW} pi-kanban-sheet-row`}
+						</label>
+						<label
+							className={`${SHEET_ROW} pi-kanban-sheet-row cursor-pointer`}
 							data-kanban-sheet-row="show-closed-list"
-							role="checkbox"
-							aria-checked={closedShown}
-							aria-disabled={globalView ? "true" : undefined}
-							disabled={globalView}
 							title={globalView ? "Select a project to change its lists" : "Show the Closed list"}
-							onClick={() => setClosedList(!listOptions.showClosedList)}
 						>
+							<Checkbox
+								checked={closedShown}
+								disabled={globalView}
+								aria-label="Show Closed list"
+								onCheckedChange={() => setClosedList(!listOptions.showClosedList)}
+							/>
 							Show Closed list
-							<span className="ml-auto text-[13px] text-primary" aria-hidden="true">
-								{closedShown ? "✓" : ""}
-							</span>
-						</button>
+						</label>
 						<button
 							type="button"
 							className={`${SHEET_ROW} pi-kanban-sheet-row`}
@@ -4765,20 +4915,20 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 									</>
 								) : (
 									<>
-										<span className={SKEL} style={{ width: "52%", height: 20 }} />
-										<span className={SKEL} style={{ width: 120, height: 12 }} />
-										<span className={SKEL} style={{ width: "100%", height: 10 }} />
-										<span className={SKEL} style={{ width: "92%", height: 10 }} />
-										<span className={SKEL} style={{ width: "70%", height: 10 }} />
+										<Skeleton className={SKEL} style={{ width: "52%", height: 20 }} />
+										<Skeleton className={SKEL} style={{ width: 120, height: 12 }} />
+										<Skeleton className={SKEL} style={{ width: "100%", height: 10 }} />
+										<Skeleton className={SKEL} style={{ width: "92%", height: 10 }} />
+										<Skeleton className={SKEL} style={{ width: "70%", height: 10 }} />
 									</>
 								)}
 							</div>
 							<div className={RAIL}>
 								<div className={RAIL_BODY}>
-									<span className={SKEL} style={{ width: 70, height: 9 }} />
-									<span className={SKEL} style={{ width: "100%", height: 14 }} />
-									<span className={SKEL} style={{ width: 70, height: 9 }} />
-									<span className={SKEL} style={{ width: "80%", height: 14 }} />
+									<Skeleton className={SKEL} style={{ width: 70, height: 9 }} />
+									<Skeleton className={SKEL} style={{ width: "100%", height: 14 }} />
+									<Skeleton className={SKEL} style={{ width: 70, height: 9 }} />
+									<Skeleton className={SKEL} style={{ width: "80%", height: 14 }} />
 								</div>
 							</div>
 						</div>
@@ -4800,16 +4950,22 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					});
 					const closed = item.archived === true;
 					return (
-						<>
-							<div className={SHEET_SCRIM} onClick={() => setSheet(null)} />
-							<div
-								className={SHEET}
+						<Sheet
+							open
+							onOpenChange={(next) => {
+								if (!next) setSheet(null);
+							}}
+						>
+							<SheetContent
+								side="bottom"
+								showCloseButton={false}
+								className="pi-kanban-sheet pi-kanban-move-sheet max-h-[82dvh] gap-0 rounded-t-2xl border-t border-border bg-card p-0 pb-[env(safe-area-inset-bottom,0px)] shadow-[var(--shadow-pop)]"
 								data-kanban-sheet="move"
-								role="dialog"
 								aria-modal="true"
 								aria-label={`Move ${key}`}
 								tabIndex={-1}
 								ref={sheetRef}
+								onCloseAutoFocus={(event) => event.preventDefault()}
 							>
 								<div className={SHEET_GRIP} aria-hidden="true" />
 								<div className={SHEET_HEAD}>
@@ -4894,8 +5050,8 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 										Delete…
 									</button>
 								</div>
-							</div>
-						</>
+							</SheetContent>
+						</Sheet>
 					);
 				})()}
 

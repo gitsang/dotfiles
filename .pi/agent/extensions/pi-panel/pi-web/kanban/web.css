@@ -46,14 +46,29 @@
    vendored `ui/*` + `kit/*` files it imports (a class that is not listed here
    has no CSS in the bundle, so adding a shadcn component means adding its file
    — `web-shadcn.test.ts` checks the list against the plugin's imports). The
-   list includes what the kit wrappers render themselves (`ui/button`,
-   `ui/dialog` via `AppDialog`, `ui/label` via `Field`). */
+   list includes what the kit wrappers and the shadcn compositions render
+   themselves (`ui/button`, `ui/dialog`, `ui/label` via `Field`, `ui/input-group`
+   via `Command`, …). */
+@source "../../../pi-web/web/src/components/ui/avatar.tsx";
+@source "../../../pi-web/web/src/components/ui/badge.tsx";
 @source "../../../pi-web/web/src/components/ui/button.tsx";
+@source "../../../pi-web/web/src/components/ui/card.tsx";
+@source "../../../pi-web/web/src/components/ui/checkbox.tsx";
+@source "../../../pi-web/web/src/components/ui/collapsible.tsx";
+@source "../../../pi-web/web/src/components/ui/command.tsx";
 @source "../../../pi-web/web/src/components/ui/dialog.tsx";
 @source "../../../pi-web/web/src/components/ui/dropdown-menu.tsx";
+@source "../../../pi-web/web/src/components/ui/empty.tsx";
+@source "../../../pi-web/web/src/components/ui/input-group.tsx";
 @source "../../../pi-web/web/src/components/ui/input.tsx";
 @source "../../../pi-web/web/src/components/ui/label.tsx";
+@source "../../../pi-web/web/src/components/ui/popover.tsx";
+@source "../../../pi-web/web/src/components/ui/progress.tsx";
+@source "../../../pi-web/web/src/components/ui/select.tsx";
+@source "../../../pi-web/web/src/components/ui/sheet.tsx";
+@source "../../../pi-web/web/src/components/ui/skeleton.tsx";
 @source "../../../pi-web/web/src/components/ui/textarea.tsx";
+@source "../../../pi-web/web/src/components/ui/toggle.tsx";
 @source "../../../pi-web/web/src/components/ui/tooltip.tsx";
 @source "../../../pi-web/web/src/components/kit/Btn.tsx";
 @source "../../../pi-web/web/src/components/kit/Dialog.tsx";

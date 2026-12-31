@@ -946,9 +946,33 @@ test("every kanban surface is a modal dialog (so the host Escape closes only it)
 		assert.match(tag, /\brole="dialog"/, `a drawer root is missing role="dialog": ${head}`);
 		assert.match(tag, /\baria-modal="true"/, `a drawer root is missing aria-modal="true": ${head}`);
 	}
-	// …and the file-wide count covers the two mobile sheets as well
+	// …and the two mobile sheets are shadcn primitives now: the move sheet is a
+	// Radix `Sheet` (`SheetContent` renders `role="dialog"`) and still carries the
+	// explicit `aria-modal="true"` the host's Escape shield looks for; the
+	// Assignees / Labels popover is a Radix `Popover` whose content is given
+	// `role="dialog"` + a name
+	assert.ok(source.includes('from "@/components/ui/sheet"'), "the move sheet is the shadcn Sheet");
+	assert.match(
+		source,
+		/<SheetContent\b(?:(?!>).)*data-kanban-sheet="move"(?:(?!>).)*aria-modal="true"/s,
+		"the move sheet keeps aria-modal + its data hook",
+	);
+	assert.ok(source.includes('from "@/components/ui/popover"'), "the rail popovers are the shadcn Popover");
+	assert.match(
+		source,
+		/<PopoverContent\b(?:(?!>).)*role="dialog"(?:(?!>).)*aria-label=\{`Edit \$\{field\}`\}/s,
+		"the popover content is a named dialog",
+	);
+	// count REAL attributes only: `role="dialog"` / `aria-modal="true"` also appear in
+	// the prose comments further down this file (`// … role="dialog" aria-modal="true" …`)
+	// and a comment must never satisfy this threshold. Whole-line `//` comments are
+	// stripped first (a trailing comment could only over-count, never hide a missing
+	// attribute); what remains are the three real sites asserted above — the detail
+	// drawer + its loading skeleton roots, plus the rail popovers' `PopoverContent`
+	// (`role="dialog"`) and the `SheetContent` move sheet (`aria-modal="true"`).
+	const attrSource = source.replace(/^\s*\/\/.*$/gm, "");
 	for (const marker of ['role="dialog"', 'aria-modal="true"']) {
-		assert.ok(source.split(marker).length - 1 >= 4, `the drawer / sheet roots lost ${marker}`);
+		assert.ok(attrSource.split(marker).length - 1 >= 3, `the drawer / sheet roots lost ${marker}`);
 	}
 	// the three forms + the delete confirmation are the kit `AppDialog`, which sets
 	// `role="dialog"` + an explicit `aria-modal="true"` on its content (Radix does
@@ -1866,9 +1890,17 @@ test("the leftover CSS is layout only: breakpoints, the mobile sheet, reduced mo
 test("the detail drawer is an article + property rail built from Tailwind utilities (v2 contract)", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
-	// markdown is rendered as React elements: there is no innerHTML surface at all
+	// markdown is rendered as React elements: there is no innerHTML surface at all.
+	// (The bundle's one `dangerouslySetInnerHTML` is Radix's `Select` injecting its
+	// own constant hidden-scrollbar `<style>` — no interpolation, no app markup.)
 	assert.equal(tsx.includes("dangerouslySetInnerHTML"), false, "web.tsx must not inject HTML");
-	assert.equal(bundle.includes("dangerouslySetInnerHTML"), false, "web.js must not inject HTML");
+	const innerHtml = [...bundle.matchAll(/dangerouslySetInnerHTML/g)].length;
+	assert.equal(innerHtml, 1, "the only innerHTML surface left in the bundle is Radix Select's style tag");
+	assert.match(
+		bundle,
+		/dangerouslySetInnerHTML: \{ __html: `\[data-radix-select-viewport\]\{[^`$]*\}` \}/,
+		"the bundle's innerHTML use is the vendored Radix Select scrollbar style (a constant)",
+	);
 	assert.ok(tsx.includes('target="_blank"'), "markdown links open in a new tab");
 	assert.ok(tsx.includes('rel="noopener noreferrer"'), "and never leak the opener");
 	assert.ok(tsx.includes("safeUrl("), "markdown URLs go through safeUrl");
@@ -1934,15 +1966,120 @@ test("the detail drawer is an article + property rail built from Tailwind utilit
 	}
 	// the detail drawer's permanent textareas are the description editor + the
 	// comment composer; every other value is a display element until it is clicked.
-	// The kit dialogs moved to AppDialog, so the drawer holds the only <textarea>s.
+	// Both are the shadcn `Textarea` now — no bare `<textarea>`/`<input>` is left in
+	// the drawer: the inline editors (title, weight, start, due, parent) and the
+	// child / link add-rows are the shadcn `Input`, and the popover's filter field is
+	// the `CommandInput` of the shadcn `Command`.
 	const drawer = tsx.slice(tsx.indexOf("function ItemDrawer("), tsx.indexOf("// Drag helpers"));
 	assert.equal(drawer.includes("Save changes"), false, "the detail drawer has no always-visible save bar");
-	assert.equal((drawer.match(/<textarea/g) ?? []).length, 1, "only the description editor");
-	assert.equal((drawer.match(/<Textarea/g) ?? []).length, 1, "and the comment composer (shadcn Textarea)");
-	assert.equal((drawer.match(/<input/g) ?? []).length, 6, "the inline editors (title, filter, weight, start, due, parent)");
-	assert.equal((drawer.match(/<Input/g) ?? []).length, 3, "the child/link add-rows (shadcn Input)");
+	assert.equal((drawer.match(/<textarea/g) ?? []).length, 0, "no bare <textarea> left in the drawer");
+	assert.equal((drawer.match(/<Textarea/g) ?? []).length, 2, "the description editor + the comment composer (shadcn Textarea)");
+	assert.equal((drawer.match(/<input/g) ?? []).length, 0, "no bare <input> left in the drawer");
+	assert.equal((drawer.match(/<Input/g) ?? []).length, 8, "title, weight, start, due, parent + the child/link add-rows (shadcn Input)");
+	assert.equal((drawer.match(/<CommandInput/g) ?? []).length, 1, "the popover filter is the shadcn Command input");
+	for (const marker of ["<Input", "<Textarea", "<Command", "<Popover", "<Collapsible", "<Toggle", "<Progress", "<Avatar"]) {
+		assert.ok(drawer.includes(marker), `the drawer lost the shadcn primitive ${marker}`);
+	}
 });
 
+test("K3: the last hand-written controls are the shadcn primitives, not self-drawn ARIA", () => {
+	const tsx = readSource("web.tsx");
+	const bundle = readSource("web.js");
+	const css = extractCss();
+	// every primitive the K3 pass reached is imported by path from the host (the
+	// bundle inlines them; `web-shadcn.test.ts` checks the @source list covers them)
+	for (const specifier of [
+		"@/components/ui/avatar",
+		"@/components/ui/badge",
+		"@/components/ui/card",
+		"@/components/ui/checkbox",
+		"@/components/ui/collapsible",
+		"@/components/ui/command",
+		"@/components/ui/empty",
+		"@/components/ui/popover",
+		"@/components/ui/progress",
+		"@/components/ui/select",
+		"@/components/ui/sheet",
+		"@/components/ui/skeleton",
+		"@/components/ui/toggle",
+	]) {
+		assert.ok(tsx.includes(`from "${specifier}"`), `web.tsx must import ${specifier}`);
+	}
+	// no hand-written form control / hand-written ARIA is left in the facet
+	// (comments are stripped: the prose explains what was replaced)
+	const code = tsx.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+	for (const legacy of ["<select", "<details", "<summary", 'role="checkbox"', 'role="button"']) {
+		assert.equal(code.includes(legacy), false, `web.tsx still hand-writes ${legacy}`);
+	}
+	assert.equal(tsx.includes("<svg"), false, "web.tsx must not hand-write an <svg> icon");
+	// 1. Collapsible: the History fold and the ≤820px Properties fold are Radix
+	assert.equal((tsx.match(/<Collapsible\b/g) ?? []).length, 2, "History + the rail fold are Collapsibles");
+	assert.equal((tsx.match(/<CollapsibleTrigger asChild>/g) ?? []).length, 2, "both triggers are asChild Buttons");
+	assert.equal((tsx.match(/<CollapsibleContent/g) ?? []).length, 2, "both bodies are CollapsibleContent");
+	assert.ok(tsx.includes('className="pi-kanban-details group/details flex'), "the History fold keeps its marker");
+	assert.match(
+		tsx,
+		/const RAIL_SUMMARY =\s*\n?\s*"pi-kanban-rail-summary hidden min-h-11 w-full/,
+		"the rail fold trigger keeps its marker + 44px target",
+	);
+	assert.ok(tsx.includes("group-data-[state=open]/details:rotate-90"), "the History chevron rotates on data-state");
+	// 2. chips: the label chips are Badges, the state chips are Toggles
+	assert.ok(tsx.includes("function ColumnCount"), "the count pill helper stays");
+	assert.match(tsx, /<Badge\s+variant="secondary"\s+className=\{LABEL_CHIP_PLAIN\}/s, "the plain chips are Badges");
+	assert.ok(tsx.includes('import { Toggle } from "@/components/ui/toggle"'), "the state chips are shadcn Toggle");
+	assert.ok(bundle.includes("pi-kanban-state-chip"), "the state chip marker survives bundling");
+	// 3. the five selects are the shadcn Select (sentinel for the empty option)
+	assert.equal((tsx.match(/<SelectTrigger/g) ?? []).length, 5, "five SelectTriggers (new-item project/state, board view, assignee, label)");
+	assert.equal((tsx.match(/<SelectContent/g) ?? []).length, 5, "each select has its content");
+	assert.equal((tsx.match(/<SelectGroup>/g) ?? []).length, 7, "project / state / board view / assignee groups + the label filter's Any / State / Labels groups");
+	assert.equal((tsx.match(/<SelectLabel>/g) ?? []).length, 2, "the label filter keeps its State / Labels group headings");
+	// 4. the drawer's inputs / textareas are the shadcn Input / Textarea
+	assert.ok(tsx.includes("import { Input } from \"@/components/ui/input\""), "the drawer fields are shadcn Input");
+	assert.equal((tsx.match(/<input/g) ?? []).length, 0, "no bare <input> anywhere in the facet");
+	assert.equal((tsx.match(/<textarea/g) ?? []).length, 0, "no bare <textarea> anywhere in the facet");
+	// 5. the rail popovers are Popover + Command (cmdk) with the marker set
+	assert.equal((tsx.match(/<Popover\b/g) ?? []).length, 1, "one Popover component is rendered per rail group");
+	assert.ok(tsx.includes('import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command"'), "the option list is shadcn Command");
+	assert.ok(tsx.includes("shouldFilter={false}"), "the popover filters itself (the query drives the options)");
+	assert.match(tsx, /<CommandInput\b(?:(?!>).)*className="pi-kanban-pop-filter /s, "the filter field keeps its marker");
+	assert.equal((tsx.match(/className="pi-kanban-pop-opt /g) ?? []).length, 2, "both the option rows and the Add row are CommandItems");
+	assert.ok(tsx.includes("data-checked={popSel.includes(option)"), "selection rides cmdk's data-checked (the shadcn CheckIcon)");
+	assert.ok(tsx.includes("onSelect={() => setPopSel(toggle(popSel, option))}"), "clicking a CommandItem toggles the selection");
+	assert.ok(tsx.includes("onInteractOutside"), "a click on the popover's own trigger is let through");
+	// 6. the card is a Card whose own control is a real Button (no nested buttons)
+	assert.match(tsx, /<Card\s+className=\{`pi-kanban-card /s, "the card surface is the shadcn Card");
+	assert.match(tsx, /<Button\s+type="button"\s+variant="ghost"\s+className="pi-kanban-card-open /s, "the card's title row is a Button");
+	assert.ok(tsx.includes("aria-label={`${key} ${item.title}`}"), "the card control keeps its accessible name");
+	assert.ok(tsx.includes("onKeyDown={(event) => onKeyDown(event, item)}"), "the card control owns the keyboard");
+	assert.equal((tsx.match(/<Card\b/g) ?? []).length, 1, "only the board card is a Card");
+	// 7. skeleton / progress / avatar / empty
+	assert.equal((tsx.match(/<Skeleton className=\{SKEL\}/g) ?? []).length, 13, "every skeleton bar is the shadcn Skeleton");
+	assert.ok(tsx.includes('animate-[pi-kanban-pulse_1.4s_ease-in-out_infinite]'), "the skeleton keeps its own pulse keyframes");
+	assert.ok(tsx.includes("<Progress"), "the child progress is the shadcn Progress");
+	assert.ok(tsx.includes("value={progressPct}"), "the progress is driven by the done/total ratio");
+	assert.ok(tsx.includes("title={`${progress.done}/${progress.total} done`}"), "the progress keeps its done/total tooltip");
+	assert.ok(tsx.includes("aria-label={`${progress.done} of ${progress.total} children done`}"), "and names its value (the vendored Progress drops Radix's aria-valuenow)");
+	assert.ok(tsx.includes(`className={\`\${PROGRESS} [&>[data-slot=progress-indicator]]:bg-primary\`}`), "the progress keeps its 3px track + primary fill");
+	assert.match(tsx, /<Empty className="pi-kanban-empty /, "the empty screens are the shadcn Empty");
+	assert.equal((tsx.match(/<EmptyTitle /g) ?? []).length, 1, "one EmptyTitle inside the shared EmptyState");
+	assert.equal((tsx.match(/EmptyState\b/g) ?? []).length >= 6, true, "all empty screens still render through EmptyState");
+	for (const text of ["Create your first project", "Unknown project", "No items match your filters", "No items yet"]) {
+		assert.ok(tsx.includes(text), `the empty screen copy is gone: ${text}`);
+	}
+	// 8. the move sheet is the shadcn Sheet (side=bottom); the filters sheet rows use Checkbox
+	assert.match(tsx, /<Sheet\s+open\s+onOpenChange=/s, "the move sheet is a controlled Radix Sheet");
+	assert.match(tsx, /<SheetContent\s+side="bottom"\s+showCloseButton={false}\s+className="pi-kanban-sheet /s, "the sheet is bottom-anchored with its own close button");
+	assert.ok(tsx.includes("max-h-[82dvh]"), "the sheet keeps its 82dvh cap");
+	assert.ok(tsx.includes("pb-[env(safe-area-inset-bottom,0px)]"), "and clears the safe area");
+	assert.ok(tsx.includes("onCloseAutoFocus={(event) => event.preventDefault()}"), "the plugin owns the focus hand-back");
+	// 9. the `⋮` is the kit IconButton and the `+N closed` chip a Badge
+	assert.match(tsx, /<Badge\s+asChild\s+variant="secondary"\s+className="pi-kanban-closed-chip /s, "the closed chip is a Badge");
+	// the hand-written CSS did not grow back: layout only, under the 120-line budget
+	const lines = css.trim().split("\n").length;
+	assert.ok(lines <= 120, `the hand-written CSS grew back: ${lines} lines (budget 120)`);
+	assert.equal(css.includes("pi-kanban-details"), false, "the History fold needs no hand-written rule");
+	assert.equal(css.includes("pi-kanban-pop"), false, "the popover needs no hand-written rule");
+});
 test("List Options: a Radix DropdownMenu of menuitemcheckbox rows that writes the project's board config", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
@@ -2450,11 +2587,17 @@ test("the mobile board markup keeps one source of truth for the filters", () => 
 	// the two filter selects are rendered once — the sheet is the same DOM
 	assert.equal(tsx.split('aria-label="Filter by assignee"').length - 1, 1);
 	assert.equal(tsx.split('aria-label="Filter by label"').length - 1, 1);
-	// `⋮` is a sibling of the card (never a button inside a role="button" box)
-	const card = tsx.slice(tsx.indexOf("function Card("), tsx.indexOf("// New item form"));
+	// `⋮` is a sibling of the card (never nested in the card's own control) and is the
+	// kit `IconButton` (lucide `EllipsisVertical`)
+	const card = tsx.slice(tsx.indexOf("function BoardCard("), tsx.indexOf("// New item form"));
 	assert.equal(card.includes("pi-kanban-card-more"), false);
 	assert.ok(tsx.includes('className="pi-kanban-card-row relative min-w-0"'), "the card sits in a row wrapper");
 	assert.ok(tsx.includes('className="pi-kanban-card-more absolute top-1 right-1'), "with the `⋮` beside it");
+	assert.match(
+		tsx,
+		/<IconButton\s+label=\{`Actions for \$\{key\}`\}[\s\S]{0,300}?icon=\{<EllipsisVertical \/>\}[\s\S]{0,200}?className="pi-kanban-card-more /,
+		"the ⋮ is the kit IconButton with a lucide icon",
+	);
 	// a touch pointer never starts the pointer drag; a long press opens the sheet
 	assert.ok(tsx.includes('if (event.pointerType === "touch")'), "touch is split off before the drag");
 	assert.ok(tsx.includes("LONG_PRESS_MS"), "a 450ms press opens the move sheet");
@@ -2476,9 +2619,10 @@ test("the mobile board markup keeps one source of truth for the filters", () => 
 	assert.equal(tsx.includes("pi-kanban-drawer pi-kanban-sheet"), false);
 	// no new text field snuck into the sheets (the drawer keeps its own fields)
 	const drawer = tsx.slice(tsx.indexOf("function ItemDrawer("), tsx.indexOf("// Drag helpers"));
-	assert.equal((drawer.match(/<textarea/g) ?? []).length, 1, "only the description editor");
-	assert.equal((drawer.match(/<Textarea/g) ?? []).length, 1, "and the comment composer");
-	assert.equal((drawer.match(/<input/g) ?? []).length, 6, "no new input in the drawer");
+	assert.equal((drawer.match(/<textarea/g) ?? []).length, 0, "no bare <textarea> in the drawer");
+	assert.equal((drawer.match(/<Textarea/g) ?? []).length, 2, "the description editor + the comment composer");
+	assert.equal((drawer.match(/<input/g) ?? []).length, 0, "no bare <input> in the drawer");
+	assert.equal((drawer.match(/<Input/g) ?? []).length, 8, "the drawer's inline editors are shadcn Inputs");
 });
 
 test("a touch long press opens the move sheet on RELEASE, never under the resting finger", () => {
@@ -2561,8 +2705,12 @@ test("the drawer picks the state with scoped chips, not a status select", () => 
 	assert.match(drawer, /className="min-w-0 flex-\[1_1_auto\] text-\[10px\][^"]*">State<\/span>/, "the State group leads the rail");
 	assert.ok(drawer.includes('className="pi-kanban-state-chips flex min-w-0 flex-wrap items-center gap-1"'), "the chips are a labelled group");
 	assert.ok(drawer.includes('role="group" aria-label="State"'), "the State group is announced");
-	assert.ok(drawer.includes("aria-pressed={state === chip.name}"), "one chip is pressed: the derived state");
-	assert.ok(drawer.includes("actions.moveToList(chip.listId)"), "a click moves the card onto that state list");
+	// the chips are the shadcn `Toggle` (Radix supplies `aria-pressed` / `data-state`);
+	// `pressed` carries the derived state and the current chip is disabled
+	assert.match(drawer, /<Toggle\b(?:(?!>).)*pressed=\{state === chip\.name\}/s, "one chip is pressed: the derived state");
+	assert.ok(drawer.includes("disabled={busy || state === chip.name}"), "the current state chip is disabled");
+	assert.ok(drawer.includes("onPressedChange={() => actions.moveToList(chip.listId)}"), "a click moves the card onto that state list");
+	assert.ok(tsx.includes('import { Toggle } from "@/components/ui/toggle"'), "the state chips are shadcn Toggle");
 	assert.ok(drawer.includes("const state = statusOfItem(item);"), "the state is derived from the labels");
 	assert.ok(bundle.includes("pi-kanban-state-chip"));
 	assert.ok(bundle.includes("statusOfItem"));
@@ -2578,9 +2726,13 @@ test("the drawer picks the state with scoped chips, not a status select", () => 
 	assert.ok(drawer.includes("sortLabels("), "the state labels lead the pool");
 	assert.ok(tsx.includes("toggleScopedValue"), "toggleScopedValue");
 	// the card chips are scoped too
-	const card = tsx.slice(tsx.indexOf("function Card("), tsx.indexOf("// New item form"));
+	const card = tsx.slice(tsx.indexOf("function BoardCard("), tsx.indexOf("// New item form"));
 	assert.ok(card.includes('isScopedLabel(label) ? " gap-0 p-0" : ""'), "the card chips use the same dual-segment layout");
 	assert.ok(card.includes("<LabelChipBody label={label} tone={labelTone(label)} />"));
+	// …and every label chip is the shadcn `Badge` (the scoped dual segment + the
+	// tone dot stay inside it)
+	assert.match(card, /<Badge\b(?:(?!>).)*className=\{`\$\{LABEL_CHIP\}/s, "the card label chips are Badges");
+	assert.ok(drawer.includes("<Badge"), "the drawer chips are Badges");
 });
 
 test("the new-item drawer picks a State (4 built-in) and labels, preset from the list's +", () => {
@@ -2604,20 +2756,41 @@ test("the new-item drawer picks a State (4 built-in) and labels, preset from the
 	const css = extractCss();
 	assert.equal(css.includes("pi-kanban-status-select"), false, "no hand-written status select rules");
 	assert.ok(form.includes("pi-kanban-status-select w-full pl-6"), "the field-row state select pads for its dot");
+	// both pickers are the shadcn `Select`: an empty value is not a legal Radix item,
+	// so the board view / filters carry a sentinel that maps back to the board state
+	for (const marker of [
+		"SelectTrigger",
+		"<SelectTrigger",
+		"<SelectValue",
+		"<SelectContent",
+		"<SelectItem",
+	]) {
+		assert.ok(form.includes(marker), `the new-item form lost the shadcn Select piece ${marker}`);
+	}
+	assert.ok(tsx.includes('from "@/components/ui/select"'), "the board imports the shadcn Select");
+	assert.equal(tsx.includes("<select"), false, "no native <select> is left in the board");
+	assert.equal(tsx.includes("<option value=\"\">"), false, "an empty Select value would throw in Radix");
+	for (const sentinel of ["SELECT_ALL_PROJECTS", "SELECT_ANY"]) {
+		assert.ok(tsx.includes(sentinel), `the sentinel ${sentinel} for the empty option is missing`);
+	}
 });
 
 test("the filters sheet carries the two List Options rows instead of a Show closed toggle", () => {
 	const tsx = readSource("web.tsx");
 	const sheet = tsx.slice(tsx.indexOf("data-kanban-sheet-row=\"show-open-list\""), tsx.indexOf("data-kanban-sheet-row=\"new-project\""));
-	assert.ok(sheet.includes('role="checkbox"'), "the sheet rows are checkboxes");
-	assert.ok(sheet.includes('aria-checked={listOptions.showOpenList}'), "Open row reflects the board config");
-	assert.ok(sheet.includes('aria-checked={closedShown}'), "Closed row reflects the Closed list state");
-	assert.ok(sheet.includes('disabled={globalView}'), "the global overview can not change a project's lists");
-	assert.ok(sheet.includes("onClick={() => setOpenList(!listOptions.showOpenList)}"));
-	assert.ok(sheet.includes("onClick={() => setClosedList(!listOptions.showClosedList)}"));
+	// the rows are `<label>`s around the shadcn `Checkbox` (the hand-written
+	// `role="checkbox"` button with its `✓` glyph is gone; Radix owns the ARIA)
+	assert.equal(tsx.includes('role="checkbox"'), false, "no hand-written checkbox role");
+	assert.ok(tsx.includes('import { Checkbox } from "@/components/ui/checkbox"'), "the sheet rows are shadcn Checkboxes");
+	assert.equal((sheet.match(/<Checkbox/g) ?? []).length, 2, "both List Options rows carry a Checkbox");
+	assert.ok(sheet.includes("checked={listOptions.showOpenList}"), "Open row reflects the board config");
+	assert.ok(sheet.includes("checked={closedShown}"), "Closed row reflects the Closed list state");
+	assert.equal((sheet.match(/disabled=\{globalView\}/g) ?? []).length, 2, "the global overview can not change a project's lists");
+	assert.ok(sheet.includes("onCheckedChange={() => setOpenList(!listOptions.showOpenList)}"));
+	assert.ok(sheet.includes("onCheckedChange={() => setClosedList(!listOptions.showClosedList)}"));
 	// the label filter groups state labels first: a state label is what the board groups by
-	assert.ok(tsx.includes('<optgroup label="State">'));
-	assert.ok(tsx.includes('<optgroup label="Labels">'));
+	assert.ok(tsx.includes("<SelectLabel>State</SelectLabel>"));
+	assert.ok(tsx.includes("<SelectLabel>Labels</SelectLabel>"));
 	assert.ok(tsx.includes("const stateLabelOptions = sortedLabelPool.filter((label) => isStateLabel(label));"));
 });
 

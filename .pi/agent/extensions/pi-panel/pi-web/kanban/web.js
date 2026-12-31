@@ -2,8 +2,9 @@ import * as React from "react";
 import { createContext, createElement, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import * as ReactDOM from "react-dom";
+import { flushSync } from "react-dom";
 // \0pi-web-plugin-css:/home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.css?plugin-css
-var web_default = "/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */\n@layer properties{@supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))){:root,:host{--shimmer-angle:20deg}*,:before,:after,::backdrop{--tw-translate-x:0;--tw-translate-y:0;--tw-translate-z:0;--tw-rotate-x:initial;--tw-rotate-y:initial;--tw-rotate-z:initial;--tw-skew-x:initial;--tw-skew-y:initial;--tw-pan-x:initial;--tw-pan-y:initial;--tw-pinch-zoom:initial;--tw-border-style:solid;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-ordinal:initial;--tw-slashed-zero:initial;--tw-numeric-figure:initial;--tw-numeric-spacing:initial;--tw-numeric-fraction:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-outline-style:solid;--tw-blur:initial;--tw-brightness:initial;--tw-contrast:initial;--tw-grayscale:initial;--tw-hue-rotate:initial;--tw-invert:initial;--tw-opacity:initial;--tw-saturate:initial;--tw-sepia:initial;--tw-drop-shadow:initial;--tw-drop-shadow-color:initial;--tw-drop-shadow-alpha:100%;--tw-drop-shadow-size:initial;--tw-duration:initial;--tw-content:\"\";--tw-backdrop-blur:initial;--tw-backdrop-brightness:initial;--tw-backdrop-contrast:initial;--tw-backdrop-grayscale:initial;--tw-backdrop-hue-rotate:initial;--tw-backdrop-invert:initial;--tw-backdrop-opacity:initial;--tw-backdrop-saturate:initial;--tw-backdrop-sepia:initial;--tw-animation-delay:0s;--tw-animation-direction:normal;--tw-animation-duration:initial;--tw-animation-fill-mode:none;--tw-animation-iteration-count:1;--tw-enter-blur:initial;--tw-enter-opacity:1;--tw-enter-rotate:0deg;--tw-enter-scale:1;--tw-enter-translate-x:0;--tw-enter-translate-y:0;--tw-exit-blur:initial;--tw-exit-opacity:1;--tw-exit-rotate:0deg;--tw-exit-scale:1;--tw-exit-translate-x:0;--tw-exit-translate-y:0;--scroll-fade-t:0px;--scroll-fade-b:0px;--scroll-fade-s:0px;--scroll-fade-e:0px;--scroll-fade-mask:initial;--shimmer-image:initial;--shimmer-text-fill:initial}}}@layer theme{:root,:host{--color-black:#000;--spacing:.25rem;--container-xs:20rem;--container-sm:24rem;--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.875rem;--text-sm--line-height:calc(1.25 / .875);--text-base:1rem;--text-base--line-height:calc(1.5 / 1);--text-xl:1.25rem;--text-xl--line-height:calc(1.75 / 1.25);--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;--tracking-widest:.1em;--leading-relaxed:1.625;--radius-xs:.125rem;--blur-xs:4px;--default-transition-duration:.15s;--default-transition-timing-function:cubic-bezier(.4, 0, .2, 1);--default-font-family:var(--sans);--default-mono-font-family:var(--mono)}}@layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}::file-selector-button{box-sizing:border-box;border:0 solid;margin:0;padding:0}html,:host{-webkit-text-size-adjust:100%;tab-size:4;line-height:1.5;font-family:var(--default-font-family,-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\");font-feature-settings:var(--default-font-feature-settings,normal);font-variation-settings:var(--default-font-variation-settings,normal);-webkit-tap-highlight-color:transparent}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,samp,pre{font-family:var(--default-mono-font-family,ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace);font-feature-settings:var(--default-mono-font-feature-settings,normal);font-variation-settings:var(--default-mono-font-variation-settings,normal);font-size:1em}small{font-size:80%}sub,sup{vertical-align:baseline;font-size:75%;line-height:0;position:relative}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}:-moz-focusring:where(:not(iframe)){outline:auto}progress{vertical-align:baseline}summary{display:list-item}ol,ul,menu{list-style:none}img,svg,video,canvas,audio,iframe,embed,object{vertical-align:middle;display:block}img,video{max-width:100%;height:auto}button,input,select,optgroup,textarea{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}:where(select:is([multiple],[size])) optgroup{font-weight:bolder}:where(select:is([multiple],[size])) optgroup option{padding-inline-start:20px}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not ((-webkit-appearance:-apple-pay-button))) or (contain-intrinsic-size:1px){::placeholder{color:currentColor}@supports (color:color-mix(in lab, red, red)){::placeholder{color:color-mix(in oklab, currentcolor 50%, transparent)}}}textarea{resize:vertical}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit{padding-block:0}::-webkit-datetime-edit-year-field{padding-block:0}::-webkit-datetime-edit-month-field{padding-block:0}::-webkit-datetime-edit-day-field{padding-block:0}::-webkit-datetime-edit-hour-field{padding-block:0}::-webkit-datetime-edit-minute-field{padding-block:0}::-webkit-datetime-edit-second-field{padding-block:0}::-webkit-datetime-edit-millisecond-field{padding-block:0}::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]){appearance:button}::file-selector-button{appearance:button}::-webkit-inner-spin-button{height:auto}::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}}@layer components;@layer utilities{.pointer-events-none{pointer-events:none}.visible{visibility:visible}.sr-only{clip-path:inset(50%);white-space:nowrap;border-width:0;width:1px;height:1px;margin:-1px;padding:0;position:absolute;overflow:hidden}.absolute{position:absolute}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0}.inset-x-0{inset-inline:0}.-top-1{top:calc(var(--spacing) * -1)}.top-0{top:0}.top-1{top:var(--spacing)}.top-1\\/2{top:50%}.top-2{top:calc(var(--spacing) * 2)}.top-\\[5px\\]{top:5px}.top-\\[calc\\(100\\%\\+6px\\)\\]{top:calc(100% + 6px)}.right-0{right:0}.right-1{right:var(--spacing)}.right-2{right:calc(var(--spacing) * 2)}.right-\\[6px\\]{right:6px}.bottom-0{bottom:0}.left-1\\/2{left:50%}.left-\\[9px\\]{left:9px}.isolate{isolation:isolate}.z-20{z-index:20}.z-30{z-index:30}.z-50{z-index:50}.z-\\[15\\]{z-index:15}.z-\\[90\\]{z-index:90}.container{width:100%}@media (min-width:40rem){.container{max-width:40rem}}@media (min-width:48rem){.container{max-width:48rem}}@media (min-width:64rem){.container{max-width:64rem}}@media (min-width:80rem){.container{max-width:80rem}}@media (min-width:96rem){.container{max-width:96rem}}.-m-0\\.5{margin:calc(var(--spacing) * -.5)}.-m-px{margin:-1px}.m-0{margin:0}.-mx-1{margin-inline:calc(var(--spacing) * -1)}.mx-3{margin-inline:calc(var(--spacing) * 3)}.mx-auto{margin-inline:auto}.my-0\\.5{margin-block:calc(var(--spacing) * .5)}.my-1{margin-block:var(--spacing)}.my-1\\.5{margin-block:calc(var(--spacing) * 1.5)}.-mt-2{margin-top:calc(var(--spacing) * -2)}.mt-2{margin-top:calc(var(--spacing) * 2)}.mr-auto{margin-right:auto}.mb-0\\.5{margin-bottom:calc(var(--spacing) * .5)}.-ml-\\[5px\\]{margin-left:-5px}.ml-0{margin-left:0}.ml-auto{margin-left:auto}.line-clamp-2{-webkit-line-clamp:2;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}.block{display:block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.inline{display:inline}.inline-block{display:inline-block}.inline-flex{display:inline-flex}.field-sizing-content{field-sizing:content}.size-1\\.5{width:calc(var(--spacing) * 1.5);height:calc(var(--spacing) * 1.5)}.size-2{width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}.size-2\\.5{width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.size-3\\.5{width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.size-5{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}.size-6{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.size-7{width:calc(var(--spacing) * 7);height:calc(var(--spacing) * 7)}.size-8{width:calc(var(--spacing) * 8);height:calc(var(--spacing) * 8)}.size-10{width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}.size-\\[18px\\]{width:18px;height:18px}.size-px{width:1px;height:1px}.h-0\\.5{height:calc(var(--spacing) * .5)}.h-1{height:var(--spacing)}.h-4{height:calc(var(--spacing) * 4)}.h-5{height:calc(var(--spacing) * 5)}.h-6{height:calc(var(--spacing) * 6)}.h-7{height:calc(var(--spacing) * 7)}.h-8{height:calc(var(--spacing) * 8)}.h-\\[3px\\]{height:3px}.h-\\[17px\\]{height:17px}.h-\\[18px\\]{height:18px}.h-\\[22px\\]{height:22px}.h-\\[26px\\]{height:26px}.h-\\[30px\\]{height:30px}.h-\\[45px\\]{height:45px}.h-auto{height:auto}.h-full{height:100%}.h-px{height:1px}.max-h-\\(--radix-dropdown-menu-content-available-height\\){max-height:var(--radix-dropdown-menu-content-available-height)}.max-h-\\[82dvh\\]{max-height:82dvh}.max-h-\\[300px\\]{max-height:300px}.max-h-\\[calc\\(100dvh-2rem\\)\\]{max-height:calc(100dvh - 2rem)}.min-h-0{min-height:0}.min-h-7{min-height:calc(var(--spacing) * 7)}.min-h-11{min-height:calc(var(--spacing) * 11)}.min-h-16{min-height:calc(var(--spacing) * 16)}.min-h-20{min-height:calc(var(--spacing) * 20)}.min-h-40{min-height:calc(var(--spacing) * 40)}.min-h-\\[44px\\]{min-height:44px}.min-h-\\[52px\\]{min-height:52px}.min-h-\\[64px\\]{min-height:64px}.min-h-\\[66px\\]{min-height:66px}.min-h-\\[72px\\]{min-height:72px}.min-h-\\[92px\\]{min-height:92px}.w-\\(--radix-dropdown-menu-trigger-width\\){width:var(--radix-dropdown-menu-trigger-width)}.w-3{width:calc(var(--spacing) * 3)}.w-9{width:calc(var(--spacing) * 9)}.w-16{width:calc(var(--spacing) * 16)}.w-\\[13px\\]{width:13px}.w-\\[220px\\]{width:220px}.w-\\[260px\\]{width:260px}.w-\\[min\\(var\\(--kb-drawer-w\\)\\,100\\%\\)\\]{width:min(var(--kb-drawer-w), 100%)}.w-auto{width:auto}.w-fit{width:fit-content}.w-full{width:100%}.max-w-\\[130px\\]{max-width:130px}.max-w-\\[220px\\]{max-width:220px}.max-w-\\[560px\\]{max-width:560px}.max-w-\\[calc\\(100\\%-2rem\\)\\]{max-width:calc(100% - 2rem)}.max-w-\\[min\\(300px\\,82vw\\)\\]{max-width:min(300px,82vw)}.max-w-\\[min\\(420px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(420px,100% - 2rem)}.max-w-\\[min\\(560px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(560px,100% - 2rem)}.max-w-\\[var\\(--kb-col-w\\)\\]{max-width:var(--kb-col-w)}.max-w-full{max-width:100%}.max-w-xs{max-width:var(--container-xs)}.min-w-0{min-width:0}.min-w-4{min-width:calc(var(--spacing) * 4)}.min-w-32{min-width:calc(var(--spacing) * 32)}.min-w-\\[17px\\]{min-width:17px}.min-w-\\[196px\\]{min-width:196px}.flex-1{flex:1}.flex-\\[0_0_100\\%\\]{flex:0 0 100%}.flex-\\[0_0_auto\\]{flex:none}.flex-\\[0_0_var\\(--kb-col-w\\)\\]{flex:0 0 var(--kb-col-w)}.flex-\\[0_1_220px\\]{flex:0 220px}.flex-\\[0_1_auto\\]{flex:0 auto}.flex-\\[1_1_0\\]{flex:1 1 0}.flex-\\[1_1_auto\\]{flex:auto}.flex-none{flex:none}.shrink-0{flex-shrink:0}.origin-\\(--radix-dropdown-menu-content-transform-origin\\){transform-origin:var(--radix-dropdown-menu-content-transform-origin)}.origin-\\(--radix-tooltip-content-transform-origin\\){transform-origin:var(--radix-tooltip-content-transform-origin)}.-translate-x-1\\/2{--tw-translate-x:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-y-1\\/2{--tw-translate-y:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.translate-y-\\[calc\\(-50\\%_-_2px\\)\\]{--tw-translate-y:calc(-50% - 2px);translate:var(--tw-translate-x) var(--tw-translate-y)}.rotate-1{rotate:1deg}.rotate-45{rotate:45deg}.rotate-\\[1\\.5deg\\]{rotate:1.5deg}.transform{transform:var(--tw-rotate-x, ) var(--tw-rotate-y, ) var(--tw-rotate-z, ) var(--tw-skew-x, ) var(--tw-skew-y, )}.animate-\\[pi-kanban-pulse_1\\.4s_ease-in-out_infinite\\]{animation:1.4s ease-in-out infinite pi-kanban-pulse}.animate-\\[pi-kanban-sheet-in_0\\.16s_ease-out\\]{animation:.16s ease-out pi-kanban-sheet-in}.cursor-default{cursor:default}.cursor-pointer{cursor:pointer}.cursor-text{cursor:text}.touch-pan-y{--tw-pan-y:pan-y;touch-action:var(--tw-pan-x, ) var(--tw-pan-y, ) var(--tw-pinch-zoom, )}.touch-manipulation{touch-action:manipulation}.resize-none{resize:none}.resize-y{resize:vertical}.\\[scrollbar-width\\:none\\]{scrollbar-width:none}.\\[scrollbar-width\\:thin\\]{scrollbar-width:thin}.\\[scrollbar-color\\:var\\(--scrollbar-thumb\\)_transparent\\]{scrollbar-color:var(--scrollbar-thumb) transparent}.list-decimal{list-style-type:decimal}.list-disc{list-style-type:disc}.list-none{list-style-type:none}.grid-cols-\\[54px_minmax\\(0\\,1fr\\)\\]{grid-template-columns:54px minmax(0,1fr)}.grid-cols-\\[minmax\\(0\\,1fr\\)_232px\\]{grid-template-columns:minmax(0,1fr) 232px}.flex-col{flex-direction:column}.flex-col-reverse{flex-direction:column-reverse}.flex-wrap{flex-wrap:wrap}.items-baseline{align-items:baseline}.items-center{align-items:center}.items-start{align-items:flex-start}.items-stretch{align-items:stretch}.justify-center{justify-content:center}.justify-end{justify-content:flex-end}.gap-0{gap:0}.gap-0\\.5{gap:calc(var(--spacing) * .5)}.gap-1{gap:var(--spacing)}.gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.gap-2{gap:calc(var(--spacing) * 2)}.gap-2\\.5{gap:calc(var(--spacing) * 2.5)}.gap-3{gap:calc(var(--spacing) * 3)}.gap-4{gap:calc(var(--spacing) * 4)}.gap-\\[3px\\]{gap:3px}.gap-\\[5px\\]{gap:5px}.gap-\\[7px\\]{gap:7px}.gap-\\[18px\\]{gap:18px}.gap-x-1\\.5{column-gap:calc(var(--spacing) * 1.5)}.gap-y-1{row-gap:var(--spacing)}.self-start{align-self:flex-start}.truncate{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-x-hidden{overflow-x:hidden}.overflow-y-auto{overflow-y:auto}.overflow-y-hidden{overflow-y:hidden}.overscroll-contain{overscroll-behavior:contain}.rounded-\\[2px\\]{border-radius:2px}.rounded-\\[var\\(--kb-radius-card\\)\\]{border-radius:var(--kb-radius-card)}.rounded-full{border-radius:2147483647px}.rounded-lg{border-radius:var(--radius)}.rounded-md{border-radius:calc(var(--radius) * .8)}.rounded-sm{border-radius:calc(var(--radius) * .6)}.rounded-xl{border-radius:calc(var(--radius) * 1.4)}.rounded-xs{border-radius:var(--radius-xs)}.rounded-t-2xl{border-top-left-radius:calc(var(--radius) * 1.8);border-top-right-radius:calc(var(--radius) * 1.8)}.border{border-style:var(--tw-border-style);border-width:1px}.border-0{border-style:var(--tw-border-style);border-width:0}.border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.border-b-2{border-bottom-style:var(--tw-border-style);border-bottom-width:2px}.border-l{border-left-style:var(--tw-border-style);border-left-width:1px}.border-l-2{border-left-style:var(--tw-border-style);border-left-width:2px}.border-dashed{--tw-border-style:dashed;border-style:dashed}.border-border{border-color:var(--border)}.border-card{border-color:var(--bg-elev)}.border-destructive-border{border-color:var(--red-border)}.border-input{border-color:var(--border-strong)}.border-primary{border-color:var(--accent)}.border-primary-border{border-color:var(--accent-border)}.border-primary-soft{border-color:var(--accent-soft)}.border-transparent{border-color:#0000}.border-warning-border{border-color:var(--amber-border)}.bg-\\[var\\(--bg-active\\)\\]{background-color:var(--bg-active)}.bg-\\[var\\(--blue\\)\\]{background-color:var(--blue)}.bg-\\[var\\(--kb-scrim\\)\\]{background-color:var(--kb-scrim)}.bg-\\[var\\(--purple\\)\\]{background-color:var(--purple)}.bg-background{background-color:var(--bg)}.bg-black\\/80{background-color:#000c}@supports (color:color-mix(in lab, red, red)){.bg-black\\/80{background-color:color-mix(in oklab, var(--color-black) 80%, transparent)}}.bg-border,.bg-border\\/50{background-color:var(--border)}@supports (color:color-mix(in lab, red, red)){.bg-border\\/50{background-color:color-mix(in oklab, var(--border) 50%, transparent)}}.bg-card{background-color:var(--bg-elev)}.bg-destructive{background-color:var(--red)}.bg-destructive-soft{background-color:var(--red-soft)}.bg-destructive\\/10{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.bg-destructive\\/10{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.bg-faint{background-color:var(--text-faint)}.bg-foreground{background-color:var(--text)}.bg-input,.bg-input\\/20{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.bg-input\\/20{background-color:color-mix(in oklab, var(--border-strong) 20%, transparent)}}.bg-popover{background-color:var(--bg-popover)}.bg-primary{background-color:var(--accent)}.bg-primary-soft{background-color:var(--accent-soft)}.bg-secondary{background-color:var(--bg-elev-2)}.bg-transparent{background-color:#0000}.bg-warning{background-color:var(--amber)}.bg-warning-soft{background-color:var(--amber-soft)}.bg-\\[linear-gradient\\(to_left\\,var\\(--bg\\)_232px\\,var\\(--border\\)_232px\\,var\\(--border\\)_233px\\,transparent_233px\\)\\]{background-image:linear-gradient(to left,var(--bg) 232px,var(--border) 232px,var(--border) 233px,transparent 233px)}.bg-clip-padding{background-clip:padding-box}.fill-foreground{fill:var(--text)}.p-0{padding:0}.p-0\\.5{padding:calc(var(--spacing) * .5)}.p-1{padding:var(--spacing)}.p-1\\.5{padding:calc(var(--spacing) * 1.5)}.p-3{padding:calc(var(--spacing) * 3)}.p-4{padding:calc(var(--spacing) * 4)}.p-\\[0_8px_8px\\]{padding:0 8px 8px}.p-\\[9px_10px\\]{padding:9px 10px}.p-\\[9px_10px_7px\\]{padding:9px 10px 7px}.px-1{padding-inline:var(--spacing)}.px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-3{padding-inline:calc(var(--spacing) * 3)}.px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.px-4{padding-inline:calc(var(--spacing) * 4)}.px-7{padding-inline:calc(var(--spacing) * 7)}.px-\\[5px\\]{padding-inline:5px}.px-\\[7px\\]{padding-inline:7px}.px-\\[9px\\]{padding-inline:9px}.px-\\[11px\\]{padding-inline:11px}.py-0\\.5{padding-block:calc(var(--spacing) * .5)}.py-1{padding-block:var(--spacing)}.py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.py-2{padding-block:calc(var(--spacing) * 2)}.py-2\\.5{padding-block:calc(var(--spacing) * 2.5)}.py-3\\.5{padding-block:calc(var(--spacing) * 3.5)}.py-8{padding-block:calc(var(--spacing) * 8)}.py-\\[5px\\]{padding-block:5px}.py-\\[7px\\]{padding-block:7px}.py-\\[9px\\]{padding-block:9px}.py-px{padding-block:1px}.pt-1{padding-top:var(--spacing)}.pt-2{padding-top:calc(var(--spacing) * 2)}.pt-2\\.5{padding-top:calc(var(--spacing) * 2.5)}.pt-3{padding-top:calc(var(--spacing) * 3)}.pt-\\[22px\\]{padding-top:22px}.pr-1{padding-right:var(--spacing)}.pr-2{padding-right:calc(var(--spacing) * 2)}.pr-8{padding-right:calc(var(--spacing) * 8)}.pr-\\[7px\\]{padding-right:7px}.pb-0\\.5{padding-bottom:calc(var(--spacing) * .5)}.pb-1\\.5{padding-bottom:calc(var(--spacing) * 1.5)}.pb-2{padding-bottom:calc(var(--spacing) * 2)}.pb-3\\.5{padding-bottom:calc(var(--spacing) * 3.5)}.pb-6{padding-bottom:calc(var(--spacing) * 6)}.pb-8{padding-bottom:calc(var(--spacing) * 8)}.pb-\\[env\\(safe-area-inset-bottom\\,0px\\)\\]{padding-bottom:env(safe-area-inset-bottom,0px)}.pl-2{padding-left:calc(var(--spacing) * 2)}.pl-3\\.5{padding-left:calc(var(--spacing) * 3.5)}.pl-5{padding-left:calc(var(--spacing) * 5)}.pl-6{padding-left:calc(var(--spacing) * 6)}.pl-\\[5px\\]{padding-left:5px}.pl-\\[7px\\]{padding-left:7px}.pl-\\[11px\\]{padding-left:11px}.text-center{text-align:center}.text-left{text-align:left}.font-heading{font-family:var(--sans)}.font-mono{font-family:var(--mono)}.text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.text-xs\\/relaxed{font-size:var(--text-xs);line-height:var(--leading-relaxed)}.text-\\[0\\.92em\\]{font-size:.92em}.text-\\[0\\.625rem\\]{font-size:.625rem}.text-\\[8px\\]{font-size:8px}.text-\\[9px\\]{font-size:9px}.text-\\[10\\.5px\\]{font-size:10.5px}.text-\\[10px\\]{font-size:10px}.text-\\[11\\.5px\\]{font-size:11.5px}.text-\\[11px\\]{font-size:11px}.text-\\[12\\.5px\\]{font-size:12.5px}.text-\\[13\\.5px\\]{font-size:13.5px}.text-\\[13px\\]{font-size:13px}.text-\\[14\\.5px\\]{font-size:14.5px}.text-\\[15\\.5px\\]{font-size:15.5px}.text-\\[15px\\]{font-size:15px}.text-\\[17px\\]{font-size:17px}.leading-\\[1\\.3\\]{--tw-leading:1.3;line-height:1.3}.leading-\\[1\\.5\\]{--tw-leading:1.5;line-height:1.5}.leading-\\[1\\.6\\]{--tw-leading:1.6;line-height:1.6}.leading-\\[1\\.25\\]{--tw-leading:1.25;line-height:1.25}.leading-\\[1\\.35\\]{--tw-leading:1.35;line-height:1.35}.leading-\\[1\\.55\\]{--tw-leading:1.55;line-height:1.55}.leading-none{--tw-leading:1;line-height:1}.font-bold{--tw-font-weight:var(--font-weight-bold);font-weight:var(--font-weight-bold)}.font-medium{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.font-semibold{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.tracking-\\[-0\\.01em\\]{--tw-tracking:-.01em;letter-spacing:-.01em}.tracking-\\[0\\.02em\\]{--tw-tracking:.02em;letter-spacing:.02em}.tracking-\\[0\\.06em\\]{--tw-tracking:.06em;letter-spacing:.06em}.tracking-widest{--tw-tracking:var(--tracking-widest);letter-spacing:var(--tracking-widest)}.\\[overflow-wrap\\:anywhere\\]{overflow-wrap:anywhere}.break-words{overflow-wrap:break-word}.text-ellipsis{text-overflow:ellipsis}.whitespace-nowrap{white-space:nowrap}.whitespace-pre{white-space:pre}.\\[tab-size\\:2\\]{tab-size:2}.text-\\[var\\(--blue\\)\\]{color:var(--blue)}.text-\\[var\\(--purple\\)\\]{color:var(--purple)}.text-background{color:var(--bg)}.text-destructive{color:var(--red)}.text-destructive-foreground{color:var(--red-text)}.text-faint{color:var(--text-faint)}.text-foreground{color:var(--text)}.text-muted-foreground{color:var(--text-dim)}.text-popover-foreground{color:var(--text)}.text-primary{color:var(--accent)}.text-primary-foreground{color:var(--accent-contrast)}.text-secondary-foreground{color:var(--text)}.text-warning{color:var(--amber)}.lowercase{text-transform:lowercase}.uppercase{text-transform:uppercase}.not-italic{font-style:normal}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, )}.underline{text-decoration-line:underline}.underline-offset-2{text-underline-offset:2px}.underline-offset-4{text-underline-offset:4px}.opacity-0{opacity:0}.opacity-40{opacity:.4}.opacity-75{opacity:.75}.opacity-85{opacity:.85}.shadow{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_1px_var\\(--accent-soft\\)\\,var\\(--kb-card-shadow\\)\\]{--tw-shadow:0 0 0 1px var(--tw-shadow-color,var(--accent-soft)), var(--kb-card-shadow);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_2px_var\\(--accent-soft\\)\\]{--tw-shadow:0 0 0 2px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--accent-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--amber-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--amber-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--red-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--red-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--kb-card-shadow\\)\\]{--tw-shadow:var(--kb-card-shadow);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--shadow-pop\\)\\]{--tw-shadow:var(--shadow-pop);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--shadow-sheet\\)\\]{--tw-shadow:var(--shadow-sheet);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px var(--tw-shadow-color,#0000001a), 0 2px 4px -2px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-none{--tw-shadow:0 0 #0000;box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring,.ring-1{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-foreground\\/10{--tw-ring-color:var(--text)}@supports (color:color-mix(in lab, red, red)){.ring-foreground\\/10{--tw-ring-color:color-mix(in oklab, var(--text) 10%, transparent)}}.outline-hidden{--tw-outline-style:none;outline-style:none}@media (forced-colors:active){.outline-hidden{outline-offset:2px;outline:2px solid #0000}}.outline{outline-style:var(--tw-outline-style);outline-width:1px}.blur{--tw-blur:blur(8px);filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.filter{filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.transition{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to,opacity,box-shadow,transform,translate,scale,rotate,filter,-webkit-backdrop-filter,backdrop-filter,display,content-visibility,overlay,pointer-events;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[background\\,border-color\\,box-shadow\\,transform\\]{transition-property:background,border-color,box-shadow,transform;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[border-color\\,box-shadow\\]{transition-property:border-color,box-shadow;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[opacity\\,background-color\\,color\\]{transition-property:opacity,background-color,color;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-all{transition-property:all;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-colors{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-opacity{transition-property:opacity;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.duration-100{--tw-duration:.1s;transition-duration:.1s}.outline-none{--tw-outline-style:none;outline-style:none}.select-none{-webkit-user-select:none;user-select:none}.\\[--kb-drawer-w\\:880px\\]{--kb-drawer-w:880px}.\\[clip-path\\:inset\\(50\\%\\)\\]{clip-path:inset(50%)}.running{animation-play-state:running}:is(:where(.group\\/details):is([open],:popover-open,:open) .group-open\\/details\\:mb-1\\.5){margin-bottom:calc(var(--spacing) * 1.5)}:is(:where(.group\\/card):focus-within .group-focus-within\\/card\\:opacity-100),:is(:where(.group\\/col):focus-within .group-focus-within\\/col\\:opacity-100),:is(:where(.group\\/desc):focus-within .group-focus-within\\/desc\\:opacity-100),:is(:where(.group\\/rail):focus-within .group-focus-within\\/rail\\:opacity-100){opacity:1}@media (hover:hover){:is(:where(.group\\/card):hover .group-hover\\/card\\:opacity-100),:is(:where(.group\\/col):hover .group-hover\\/col\\:opacity-100),:is(:where(.group\\/desc):hover .group-hover\\/desc\\:opacity-100),:is(:where(.group\\/editable):hover .group-hover\\/editable\\:opacity-100),:is(:where(.group\\/rail):hover .group-hover\\/rail\\:opacity-100){opacity:1}}:is(:where(.group\\/dropdown-menu-item):focus .group-focus\\/dropdown-menu-item\\:text-accent-foreground){color:var(--text)}:is(:where(.group\\/editable):focus-visible .group-focus-visible\\/editable\\:opacity-100){opacity:1}:is(:where(.group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\:pointer-events-none){pointer-events:none}:is(:where(.group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\:opacity-50){opacity:.5}:is(:where(.peer):disabled~.peer-disabled\\:cursor-not-allowed){cursor:not-allowed}:is(:where(.peer):disabled~.peer-disabled\\:opacity-50){opacity:.5}.file\\:inline-flex::file-selector-button{display:inline-flex}.file\\:h-6::file-selector-button{height:calc(var(--spacing) * 6)}.file\\:border-0::file-selector-button{border-style:var(--tw-border-style);border-width:0}.file\\:bg-transparent::file-selector-button{background-color:#0000}.file\\:text-xs\\/relaxed::file-selector-button{font-size:var(--text-xs);line-height:var(--leading-relaxed)}.file\\:font-medium::file-selector-button{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.file\\:text-foreground::file-selector-button{color:var(--text)}.placeholder\\:text-faint::placeholder{color:var(--text-faint)}.placeholder\\:text-muted-foreground::placeholder{color:var(--text-dim)}.before\\:text-\\[9px\\]:before{content:var(--tw-content);font-size:9px}.before\\:content-\\[\\'\\\\\\\\25B8\\'\\]:before{--tw-content:\"\\\\25B8\";content:var(--tw-content)}:is(:where(.group\\/details):is([open],:popover-open,:open) .group-open\\/details\\:before\\:content-\\[\\'\\\\\\\\25BE\\'\\]):before{--tw-content:\"\\\\25BE\";content:var(--tw-content)}.first\\:ml-0:first-child{margin-left:0}.first\\:border-t-0:first-child{border-top-style:var(--tw-border-style);border-top-width:0}@media (hover:hover){.hover\\:border-border:hover{border-color:var(--border)}.hover\\:border-input:hover{border-color:var(--border-strong)}.hover\\:border-primary:hover{border-color:var(--accent)}.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:var(--secondary)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:color-mix(in oklch,var(--secondary),var(--foreground) 5%)}}.hover\\:bg-\\[var\\(--bg-active\\)\\]:hover{background-color:var(--bg-active)}.hover\\:bg-accent:hover{background-color:var(--bg-hover)}.hover\\:bg-destructive-soft:hover{background-color:var(--red-soft)}.hover\\:bg-destructive\\/20:hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-destructive\\/20:hover{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.hover\\:bg-input\\/50:hover{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-input\\/50:hover{background-color:color-mix(in oklab, var(--border-strong) 50%, transparent)}}.hover\\:bg-muted:hover{background-color:var(--bg-elev-2)}.hover\\:bg-primary\\/80:hover{background-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-primary\\/80:hover{background-color:color-mix(in oklab, var(--accent) 80%, transparent)}}.hover\\:text-destructive-foreground:hover{color:var(--red-text)}.hover\\:text-destructive-foreground-strong:hover{color:var(--red-text-strong)}.hover\\:text-foreground:hover{color:var(--text)}.hover\\:text-muted-foreground:hover{color:var(--text-dim)}.hover\\:underline:hover{text-decoration-line:underline}.hover\\:shadow-\\[var\\(--kb-card-shadow-hover\\)\\]:hover{--tw-shadow:var(--kb-card-shadow-hover);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}}.focus\\:border-primary-border:focus{border-color:var(--accent-border)}.focus\\:bg-accent:focus{background-color:var(--bg-hover)}.focus\\:text-accent-foreground:focus{color:var(--text)}.focus\\:shadow-\\[0_0_0_2px_var\\(--accent-soft\\)\\]:focus{--tw-shadow:0 0 0 2px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(.focus\\:\\*\\*\\:text-accent-foreground:focus *),:is(.not-data-\\[variant\\=destructive\\]\\:focus\\:\\*\\*\\:text-accent-foreground:not([data-variant=destructive]):focus *){color:var(--text)}.focus-visible\\:border-destructive\\/40:focus-visible{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:border-destructive\\/40:focus-visible{border-color:color-mix(in oklab, var(--red) 40%, transparent)}}.focus-visible\\:border-ring:focus-visible{border-color:var(--accent)}.focus-visible\\:opacity-100:focus-visible{opacity:1}.focus-visible\\:ring-2:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:color-mix(in oklab, var(--accent) 30%, transparent)}}.focus-visible\\:outline-2:focus-visible{outline-style:var(--tw-outline-style);outline-width:2px}.focus-visible\\:-outline-offset-2:focus-visible{outline-offset:calc(2px * -1)}.focus-visible\\:outline-offset-1:focus-visible{outline-offset:1px}.focus-visible\\:outline-offset-2:focus-visible{outline-offset:2px}.focus-visible\\:outline-primary:focus-visible{outline-color:var(--accent)}.active\\:bg-accent:active{background-color:var(--bg-hover)}.active\\:bg-destructive-soft:active{background-color:var(--red-soft)}.active\\:text-foreground:active{color:var(--text)}.active\\:not-aria-\\[haspopup\\]\\:translate-y-px:active:not([aria-haspopup]){--tw-translate-y:1px;translate:var(--tw-translate-x) var(--tw-translate-y)}.disabled\\:pointer-events-none:disabled{pointer-events:none}.disabled\\:cursor-not-allowed:disabled{cursor:not-allowed}.disabled\\:opacity-50:disabled{opacity:.5}.disabled\\:opacity-60:disabled{opacity:.6}.has-data-\\[icon\\=inline-end\\]\\:pr-1\\.5:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-end\\]\\:pr-2:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 2)}.has-data-\\[icon\\=inline-start\\]\\:pl-1\\.5:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-start\\]\\:pl-2:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 2)}.has-data-\\[slot\\=kbd\\]\\:pr-1\\.5:has([data-slot=kbd]){padding-right:calc(var(--spacing) * 1.5)}.aria-current\\:border-primary-border[aria-current=true]{border-color:var(--accent-border)}.aria-current\\:bg-primary-soft[aria-current=true]{background-color:var(--accent-soft)}.aria-current\\:font-semibold[aria-current=true]{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.aria-expanded\\:bg-muted[aria-expanded=true],.aria-expanded\\:bg-secondary[aria-expanded=true]{background-color:var(--bg-elev-2)}.aria-expanded\\:text-foreground[aria-expanded=true],.aria-expanded\\:text-secondary-foreground[aria-expanded=true]{color:var(--text)}.aria-expanded\\:before\\:content-\\[\\'\\\\\\\\25BE\\'\\][aria-expanded=true]:before{--tw-content:\"\\\\25BE\";content:var(--tw-content)}.aria-invalid\\:border-destructive[aria-invalid=true]{border-color:var(--red)}.aria-invalid\\:ring-2[aria-invalid=true]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.aria-pressed\\:border-primary-border[aria-pressed=true]{border-color:var(--accent-border)}.aria-pressed\\:bg-primary-soft[aria-pressed=true]{background-color:var(--accent-soft)}.aria-pressed\\:text-foreground[aria-pressed=true]{color:var(--text)}.aria-pressed\\:text-primary[aria-pressed=true]{color:var(--accent)}.data-inset\\:pl-7\\.5[data-inset]{padding-left:calc(var(--spacing) * 7.5)}.data-\\[side\\=bottom\\]\\:slide-in-from-top-2[data-side=bottom]{--tw-enter-translate-y:calc(2 * var(--spacing) * -1)}.data-\\[side\\=left\\]\\:slide-in-from-right-2[data-side=left]{--tw-enter-translate-x:calc(2 * var(--spacing))}.data-\\[side\\=right\\]\\:slide-in-from-left-2[data-side=right]{--tw-enter-translate-x:calc(2 * var(--spacing) * -1)}.data-\\[side\\=top\\]\\:slide-in-from-bottom-2[data-side=top]{--tw-enter-translate-y:calc(2 * var(--spacing))}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:relative *)[data-slot=kbd]{position:relative}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:isolate *)[data-slot=kbd]{isolation:isolate}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:z-50 *)[data-slot=kbd]{z-index:50}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:rounded-sm *)[data-slot=kbd]{border-radius:calc(var(--radius) * .6)}.data-\\[state\\=closed\\]\\:overflow-hidden[data-state=closed]{overflow:hidden}.data-\\[state\\=delayed-open\\]\\:animate-in[data-state=delayed-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=delayed-open\\]\\:fade-in-0[data-state=delayed-open]{--tw-enter-opacity:0}.data-\\[state\\=delayed-open\\]\\:zoom-in-95[data-state=delayed-open]{--tw-enter-scale:.95}.data-\\[state\\=instant-open\\]\\:animate-in[data-state=instant-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=instant-open\\]\\:fade-in-0[data-state=instant-open]{--tw-enter-opacity:0}.data-\\[state\\=instant-open\\]\\:zoom-in-95[data-state=instant-open]{--tw-enter-scale:.95}.data-\\[variant\\=destructive\\]\\:text-destructive[data-variant=destructive]{color:var(--red)}.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.data-\\[variant\\=destructive\\]\\:focus\\:text-destructive[data-variant=destructive]:focus{color:var(--red)}@supports ((-webkit-backdrop-filter:var(--tw)) or (backdrop-filter:var(--tw))){.supports-backdrop-filter\\:backdrop-blur-xs{--tw-backdrop-blur:blur(var(--blur-xs));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}}@media not all and (min-width:820px){.max-\\[820px\\]\\:fixed{position:fixed}.max-\\[820px\\]\\:static{position:static}.max-\\[820px\\]\\:inset-0{inset:0}.max-\\[820px\\]\\:inset-x-0{inset-inline:0}.max-\\[820px\\]\\:bottom-0{bottom:0}.max-\\[820px\\]\\:z-40{z-index:40}.max-\\[820px\\]\\:order-1{order:1}.max-\\[820px\\]\\:order-2{order:2}.max-\\[820px\\]\\:order-3{order:3}.max-\\[820px\\]\\:order-4{order:4}.max-\\[820px\\]\\:order-5{order:5}.max-\\[820px\\]\\:order-first{order:-9999}.max-\\[820px\\]\\:m-0{margin:0}.max-\\[820px\\]\\:flex{display:flex}.max-\\[820px\\]\\:hidden{display:none}.max-\\[820px\\]\\:inline-flex{display:inline-flex}.max-\\[820px\\]\\:size-11{width:calc(var(--spacing) * 11);height:calc(var(--spacing) * 11)}.max-\\[820px\\]\\:h-10{height:calc(var(--spacing) * 10)}.max-\\[820px\\]\\:h-11{height:calc(var(--spacing) * 11)}.max-\\[820px\\]\\:h-\\[34px\\]{height:34px}.max-\\[820px\\]\\:h-\\[38px\\]{height:38px}.max-\\[820px\\]\\:h-\\[100dvh\\]{height:100dvh}.max-\\[820px\\]\\:min-h-12{min-height:calc(var(--spacing) * 12)}.max-\\[820px\\]\\:min-h-\\[44px\\]{min-height:44px}.max-\\[820px\\]\\:min-h-\\[88px\\]{min-height:88px}.max-\\[820px\\]\\:w-auto{width:auto}.max-\\[820px\\]\\:w-full{width:100%}.max-\\[820px\\]\\:flex-\\[3_1_0\\]{flex:3 1 0}.max-\\[820px\\]\\:flex-\\[4_1_0\\]{flex:4 1 0}.max-\\[820px\\]\\:flex-none{flex:none}.max-\\[820px\\]\\:\\[scroll-snap-type\\:x_proximity\\]{scroll-snap-type:x proximity}.max-\\[820px\\]\\:\\[scroll-snap-align\\:start\\]{scroll-snap-align:start}.max-\\[820px\\]\\:\\[scroll-snap-stop\\:always\\]{scroll-snap-stop:always}.max-\\[820px\\]\\:\\[scroll-padding-left\\:8px\\]{scroll-padding-left:8px}.max-\\[820px\\]\\:\\[scrollbar-width\\:none\\]{scrollbar-width:none}.max-\\[820px\\]\\:grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.max-\\[820px\\]\\:grid-cols-\\[64px_minmax\\(0\\,1fr\\)\\]{grid-template-columns:64px minmax(0,1fr)}.max-\\[820px\\]\\:flex-nowrap{flex-wrap:nowrap}.max-\\[820px\\]\\:justify-end{justify-content:flex-end}.max-\\[820px\\]\\:gap-0{gap:0}.max-\\[820px\\]\\:gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.max-\\[820px\\]\\:gap-2{gap:calc(var(--spacing) * 2)}.max-\\[820px\\]\\:gap-3\\.5{gap:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:gap-4{gap:calc(var(--spacing) * 4)}.max-\\[820px\\]\\:overflow-hidden{overflow:hidden}.max-\\[820px\\]\\:\\[overscroll-behavior-x\\:contain\\]{overscroll-behavior-x:contain}.max-\\[820px\\]\\:border{border-style:var(--tw-border-style);border-width:1px}.max-\\[820px\\]\\:border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.max-\\[820px\\]\\:border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.max-\\[820px\\]\\:border-l-0{border-left-style:var(--tw-border-style);border-left-width:0}.max-\\[820px\\]\\:border-border{border-color:var(--border)}.max-\\[820px\\]\\:bg-background{background-color:var(--bg)}.max-\\[820px\\]\\:bg-card{background-color:var(--bg-elev)}.max-\\[820px\\]\\:bg-secondary{background-color:var(--bg-elev-2)}.max-\\[820px\\]\\:bg-none{background-image:none}.max-\\[820px\\]\\:p-0{padding:0}.max-\\[820px\\]\\:p-3{padding:calc(var(--spacing) * 3)}.max-\\[820px\\]\\:p-\\[4px_6px_4px_10px\\]{padding:4px 6px 4px 10px}.max-\\[820px\\]\\:p-\\[10px_8px_12px\\]{padding:10px 8px 12px}.max-\\[820px\\]\\:p-\\[16px_16px_24px\\]{padding:16px 16px 24px}.max-\\[820px\\]\\:px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.max-\\[820px\\]\\:px-3{padding-inline:calc(var(--spacing) * 3)}.max-\\[820px\\]\\:px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.max-\\[820px\\]\\:py-2{padding-block:calc(var(--spacing) * 2)}.max-\\[820px\\]\\:pt-1{padding-top:var(--spacing)}.max-\\[820px\\]\\:pt-\\[env\\(safe-area-inset-top\\,0px\\)\\]{padding-top:env(safe-area-inset-top,0px)}.max-\\[820px\\]\\:pr-\\[34px\\]{padding-right:34px}.max-\\[820px\\]\\:pb-3\\.5{padding-bottom:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:pb-\\[calc\\(8px\\+env\\(safe-area-inset-bottom\\,0px\\)\\)\\]{padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}.max-\\[820px\\]\\:pb-\\[calc\\(96px\\+env\\(safe-area-inset-bottom\\,0px\\)\\)\\]{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}.max-\\[820px\\]\\:text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.max-\\[820px\\]\\:text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.max-\\[820px\\]\\:text-\\[11\\.5px\\]{font-size:11.5px}.max-\\[820px\\]\\:text-\\[11px\\]{font-size:11px}.max-\\[820px\\]\\:text-\\[12\\.5px\\]{font-size:12.5px}.max-\\[820px\\]\\:text-\\[13px\\]{font-size:13px}.max-\\[820px\\]\\:text-\\[15\\.5px\\]{font-size:15.5px}.max-\\[820px\\]\\:text-\\[18px\\]{font-size:18px}.max-\\[820px\\]\\:leading-\\[1\\.55\\]{--tw-leading:1.55;line-height:1.55}.max-\\[820px\\]\\:leading-\\[1\\.65\\]{--tw-leading:1.65;line-height:1.65}.max-\\[820px\\]\\:opacity-100{opacity:1}}@media not all and (min-width:640px){.max-\\[640px\\]\\:hidden{display:none}.max-\\[640px\\]\\:\\[scroll-snap-type\\:x_mandatory\\]{scroll-snap-type:x mandatory}.max-\\[640px\\]\\:p-\\[14px_12px_20px\\]{padding:14px 12px 20px}.max-\\[640px\\]\\:px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.max-\\[640px\\]\\:px-2{padding-inline:calc(var(--spacing) * 2)}}@media (min-width:40rem){.sm\\:max-w-\\[420px\\]{max-width:420px}.sm\\:max-w-\\[560px\\]{max-width:560px}.sm\\:max-w-sm{max-width:var(--container-sm)}.sm\\:flex-row{flex-direction:row}.sm\\:justify-end{justify-content:flex-end}}@media (min-width:48rem){.md\\:text-xs\\/relaxed{font-size:var(--text-xs);line-height:var(--leading-relaxed)}}.dark\\:border-secondary:where([data-theme=dark] *,[data-theme=dark]){border-color:var(--bg-elev-2)}.dark\\:bg-card:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--bg-elev)}.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--border-strong) 30%, transparent)}}.dark\\:bg-secondary:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--bg-elev-2)}@media (hover:hover){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--red) 30%, transparent)}}.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--bg-elev-2)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--bg-elev-2) 50%, transparent)}}}.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:color-mix(in oklab, var(--red) 50%, transparent)}}.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.data-open\\:animate-in:where([data-state=open]),.data-open\\:animate-in:where([data-open]:not([data-open=false])){animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-open\\:bg-accent:where([data-state=open]),.data-open\\:bg-accent:where([data-open]:not([data-open=false])){background-color:var(--bg-hover)}.data-open\\:text-accent-foreground:where([data-state=open]),.data-open\\:text-accent-foreground:where([data-open]:not([data-open=false])){color:var(--text)}.data-open\\:fade-in-0:where([data-state=open]),.data-open\\:fade-in-0:where([data-open]:not([data-open=false])){--tw-enter-opacity:0}.data-open\\:zoom-in-95:where([data-state=open]),.data-open\\:zoom-in-95:where([data-open]:not([data-open=false])){--tw-enter-scale:.95}.data-closed\\:animate-out:where([data-state=closed]),.data-closed\\:animate-out:where([data-closed]:not([data-closed=false])){animation:exit var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-closed\\:fade-out-0:where([data-state=closed]),.data-closed\\:fade-out-0:where([data-closed]:not([data-closed=false])){--tw-exit-opacity:0}.data-closed\\:zoom-out-95:where([data-state=closed]),.data-closed\\:zoom-out-95:where([data-closed]:not([data-closed=false])){--tw-exit-scale:.95}.data-disabled\\:pointer-events-none:where([data-disabled=true]),.data-disabled\\:pointer-events-none:where([data-disabled]:not([data-disabled=false])){pointer-events:none}.data-disabled\\:opacity-50:where([data-disabled=true]),.data-disabled\\:opacity-50:where([data-disabled]:not([data-disabled=false])){opacity:.5}.\\[\\&_code\\]\\:rounded-sm code{border-radius:calc(var(--radius) * .6)}.\\[\\&_code\\]\\:bg-\\[var\\(--bg-active\\)\\] code{background-color:var(--bg-active)}.\\[\\&_code\\]\\:px-1 code{padding-inline:var(--spacing)}.\\[\\&_code\\]\\:py-px code{padding-block:1px}.\\[\\&_code\\]\\:font-mono code{font-family:var(--mono)}.\\[\\&_code\\]\\:text-\\[11px\\] code{font-size:11px}.\\[\\&_code\\]\\:text-foreground code{color:var(--text)}.\\[\\&_h3\\]\\:m-0 h3{margin:0}.\\[\\&_h3\\]\\:text-sm h3{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.\\[\\&_h3\\]\\:font-semibold h3{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.\\[\\&_h3\\]\\:text-foreground h3{color:var(--text)}.\\[\\&_p\\]\\:m-0 p{margin:0}.\\[\\&_p\\]\\:max-w-\\[46ch\\] p{max-width:46ch}.\\[\\&_svg\\]\\:pointer-events-none svg{pointer-events:none}.\\[\\&_svg\\]\\:shrink-0 svg{flex-shrink:0}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-2\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3 svg:not([class*=size-]){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-4 svg:not([class*=size-]){width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}.\\[\\&\\:\\:-webkit-details-marker\\]\\:hidden::-webkit-details-marker{display:none}:is(.\\*\\:\\[a\\]\\:underline>*):is(a){text-decoration-line:underline}:is(.\\*\\:\\[a\\]\\:underline-offset-3>*):is(a){text-underline-offset:3px}@media (hover:hover){:is(.\\*\\:\\[a\\]\\:hover\\:text-foreground>*):is(a):hover{color:var(--text)}}:is(.data-\\[variant\\=destructive\\]\\:\\*\\:\\[svg\\]\\:text-destructive[data-variant=destructive]>*):is(svg){color:var(--red)}@media (hover:none){.\\[\\@media\\(hover\\:none\\)\\]\\:opacity-100{opacity:1}}}@property --tw-animation-delay{syntax:\"*\";inherits:false;initial-value:0s}@property --tw-animation-direction{syntax:\"*\";inherits:false;initial-value:normal}@property --tw-animation-duration{syntax:\"*\";inherits:false}@property --tw-animation-fill-mode{syntax:\"*\";inherits:false;initial-value:none}@property --tw-animation-iteration-count{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-blur{syntax:\"*\";inherits:false}@property --tw-enter-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-enter-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-enter-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-enter-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-blur{syntax:\"*\";inherits:false}@property --tw-exit-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-exit-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-exit-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-exit-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-t{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-b{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-s{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-e{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-mask{syntax:\"*\";inherits:false}@property --shimmer-angle{syntax:\"<angle>\";inherits:true;initial-value:20deg}@property --shimmer-image{syntax:\"*\";inherits:false}@property --shimmer-text-fill{syntax:\"*\";inherits:false}@media (prefers-reduced-motion:reduce){.shimmer{-webkit-text-fill-color:currentColor;background-image:none;animation:none}}@property --tw-translate-x{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-y{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-z{syntax:\"*\";inherits:false;initial-value:0}@property --tw-rotate-x{syntax:\"*\";inherits:false}@property --tw-rotate-y{syntax:\"*\";inherits:false}@property --tw-rotate-z{syntax:\"*\";inherits:false}@property --tw-skew-x{syntax:\"*\";inherits:false}@property --tw-skew-y{syntax:\"*\";inherits:false}@property --tw-pan-x{syntax:\"*\";inherits:false}@property --tw-pan-y{syntax:\"*\";inherits:false}@property --tw-pinch-zoom{syntax:\"*\";inherits:false}@property --tw-border-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-leading{syntax:\"*\";inherits:false}@property --tw-font-weight{syntax:\"*\";inherits:false}@property --tw-tracking{syntax:\"*\";inherits:false}@property --tw-ordinal{syntax:\"*\";inherits:false}@property --tw-slashed-zero{syntax:\"*\";inherits:false}@property --tw-numeric-figure{syntax:\"*\";inherits:false}@property --tw-numeric-spacing{syntax:\"*\";inherits:false}@property --tw-numeric-fraction{syntax:\"*\";inherits:false}@property --tw-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-shadow-color{syntax:\"*\";inherits:false}@property --tw-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-inset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-shadow-color{syntax:\"*\";inherits:false}@property --tw-inset-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-ring-color{syntax:\"*\";inherits:false}@property --tw-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-ring-color{syntax:\"*\";inherits:false}@property --tw-inset-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-ring-inset{syntax:\"*\";inherits:false}@property --tw-ring-offset-width{syntax:\"<length>\";inherits:false;initial-value:0}@property --tw-ring-offset-color{syntax:\"*\";inherits:false;initial-value:#fff}@property --tw-ring-offset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-outline-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-blur{syntax:\"*\";inherits:false}@property --tw-brightness{syntax:\"*\";inherits:false}@property --tw-contrast{syntax:\"*\";inherits:false}@property --tw-grayscale{syntax:\"*\";inherits:false}@property --tw-hue-rotate{syntax:\"*\";inherits:false}@property --tw-invert{syntax:\"*\";inherits:false}@property --tw-opacity{syntax:\"*\";inherits:false}@property --tw-saturate{syntax:\"*\";inherits:false}@property --tw-sepia{syntax:\"*\";inherits:false}@property --tw-drop-shadow{syntax:\"*\";inherits:false}@property --tw-drop-shadow-color{syntax:\"*\";inherits:false}@property --tw-drop-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-drop-shadow-size{syntax:\"*\";inherits:false}@property --tw-duration{syntax:\"*\";inherits:false}@property --tw-content{syntax:\"*\";inherits:false;initial-value:\"\"}@property --tw-backdrop-blur{syntax:\"*\";inherits:false}@property --tw-backdrop-brightness{syntax:\"*\";inherits:false}@property --tw-backdrop-contrast{syntax:\"*\";inherits:false}@property --tw-backdrop-grayscale{syntax:\"*\";inherits:false}@property --tw-backdrop-hue-rotate{syntax:\"*\";inherits:false}@property --tw-backdrop-invert{syntax:\"*\";inherits:false}@property --tw-backdrop-opacity{syntax:\"*\";inherits:false}@property --tw-backdrop-saturate{syntax:\"*\";inherits:false}@property --tw-backdrop-sepia{syntax:\"*\";inherits:false}@keyframes enter{0%{opacity:var(--tw-enter-opacity,1);transform:translate3d(var(--tw-enter-translate-x,0), var(--tw-enter-translate-y,0), 0) scale3d(var(--tw-enter-scale,1), var(--tw-enter-scale,1), var(--tw-enter-scale,1)) rotate(var(--tw-enter-rotate,0));filter:blur(var(--tw-enter-blur))}}@keyframes exit{to{opacity:var(--tw-exit-opacity,1);transform:translate3d(var(--tw-exit-translate-x,0), var(--tw-exit-translate-y,0), 0) scale3d(var(--tw-exit-scale,1), var(--tw-exit-scale,1), var(--tw-exit-scale,1)) rotate(var(--tw-exit-rotate,0));filter:blur(var(--tw-exit-blur))}}";
+var web_default = "/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */\n@layer properties{@supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))){:root,:host{--shimmer-angle:20deg}*,:before,:after,::backdrop{--tw-translate-x:0;--tw-translate-y:0;--tw-translate-z:0;--tw-rotate-x:initial;--tw-rotate-y:initial;--tw-rotate-z:initial;--tw-skew-x:initial;--tw-skew-y:initial;--tw-pan-x:initial;--tw-pan-y:initial;--tw-pinch-zoom:initial;--tw-space-x-reverse:0;--tw-border-style:solid;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-ordinal:initial;--tw-slashed-zero:initial;--tw-numeric-figure:initial;--tw-numeric-spacing:initial;--tw-numeric-fraction:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-outline-style:solid;--tw-blur:initial;--tw-brightness:initial;--tw-contrast:initial;--tw-grayscale:initial;--tw-hue-rotate:initial;--tw-invert:initial;--tw-opacity:initial;--tw-saturate:initial;--tw-sepia:initial;--tw-drop-shadow:initial;--tw-drop-shadow-color:initial;--tw-drop-shadow-alpha:100%;--tw-drop-shadow-size:initial;--tw-duration:initial;--tw-ease:initial;--tw-content:\"\";--tw-backdrop-blur:initial;--tw-backdrop-brightness:initial;--tw-backdrop-contrast:initial;--tw-backdrop-grayscale:initial;--tw-backdrop-hue-rotate:initial;--tw-backdrop-invert:initial;--tw-backdrop-opacity:initial;--tw-backdrop-saturate:initial;--tw-backdrop-sepia:initial;--tw-animation-delay:0s;--tw-animation-direction:normal;--tw-animation-duration:initial;--tw-animation-fill-mode:none;--tw-animation-iteration-count:1;--tw-enter-blur:initial;--tw-enter-opacity:1;--tw-enter-rotate:0deg;--tw-enter-scale:1;--tw-enter-translate-x:0;--tw-enter-translate-y:0;--tw-exit-blur:initial;--tw-exit-opacity:1;--tw-exit-rotate:0deg;--tw-exit-scale:1;--tw-exit-translate-x:0;--tw-exit-translate-y:0;--scroll-fade-t:0px;--scroll-fade-b:0px;--scroll-fade-s:0px;--scroll-fade-e:0px;--scroll-fade-mask:initial;--shimmer-image:initial;--shimmer-text-fill:initial}}}@layer theme{:root,:host{--color-black:#000;--spacing:.25rem;--container-xs:20rem;--container-sm:24rem;--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.875rem;--text-sm--line-height:calc(1.25 / .875);--text-base:1rem;--text-base--line-height:calc(1.5 / 1);--text-xl:1.25rem;--text-xl--line-height:calc(1.75 / 1.25);--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;--tracking-tight:-.025em;--tracking-widest:.1em;--leading-relaxed:1.625;--radius-xs:.125rem;--radius-sm:calc(var(--radius) * .6);--radius-md:calc(var(--radius) * .8);--ease-in-out:cubic-bezier(.4, 0, .2, 1);--animate-pulse:pulse 2s cubic-bezier(.4, 0, .6, 1) infinite;--blur-xs:4px;--default-transition-duration:.15s;--default-transition-timing-function:cubic-bezier(.4, 0, .2, 1);--default-font-family:var(--sans);--default-mono-font-family:var(--mono)}}@layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}::file-selector-button{box-sizing:border-box;border:0 solid;margin:0;padding:0}html,:host{-webkit-text-size-adjust:100%;tab-size:4;line-height:1.5;font-family:var(--default-font-family,-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\");font-feature-settings:var(--default-font-feature-settings,normal);font-variation-settings:var(--default-font-variation-settings,normal);-webkit-tap-highlight-color:transparent}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,samp,pre{font-family:var(--default-mono-font-family,ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace);font-feature-settings:var(--default-mono-font-feature-settings,normal);font-variation-settings:var(--default-mono-font-variation-settings,normal);font-size:1em}small{font-size:80%}sub,sup{vertical-align:baseline;font-size:75%;line-height:0;position:relative}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}:-moz-focusring:where(:not(iframe)){outline:auto}progress{vertical-align:baseline}summary{display:list-item}ol,ul,menu{list-style:none}img,svg,video,canvas,audio,iframe,embed,object{vertical-align:middle;display:block}img,video{max-width:100%;height:auto}button,input,select,optgroup,textarea{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}:where(select:is([multiple],[size])) optgroup{font-weight:bolder}:where(select:is([multiple],[size])) optgroup option{padding-inline-start:20px}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not ((-webkit-appearance:-apple-pay-button))) or (contain-intrinsic-size:1px){::placeholder{color:currentColor}@supports (color:color-mix(in lab, red, red)){::placeholder{color:color-mix(in oklab, currentcolor 50%, transparent)}}}textarea{resize:vertical}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit{padding-block:0}::-webkit-datetime-edit-year-field{padding-block:0}::-webkit-datetime-edit-month-field{padding-block:0}::-webkit-datetime-edit-day-field{padding-block:0}::-webkit-datetime-edit-hour-field{padding-block:0}::-webkit-datetime-edit-minute-field{padding-block:0}::-webkit-datetime-edit-second-field{padding-block:0}::-webkit-datetime-edit-millisecond-field{padding-block:0}::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]){appearance:button}::file-selector-button{appearance:button}::-webkit-inner-spin-button{height:auto}::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}}@layer components;@layer utilities{.\\@container\\/card-header{container:card-header/inline-size}.pointer-events-none{pointer-events:none}.visible{visibility:visible}.sr-only{clip-path:inset(50%);white-space:nowrap;border-width:0;width:1px;height:1px;margin:-1px;padding:0;position:absolute;overflow:hidden}.absolute{position:absolute}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0}.-top-1{top:calc(var(--spacing) * -1)}.top-0{top:0}.top-1{top:var(--spacing)}.top-1\\/2{top:50%}.top-1\\/3{top:33.3333%}.top-2{top:calc(var(--spacing) * 2)}.top-4{top:calc(var(--spacing) * 4)}.top-\\[5px\\]{top:5px}.right-0{right:0}.right-1{right:var(--spacing)}.right-2{right:calc(var(--spacing) * 2)}.right-4{right:calc(var(--spacing) * 4)}.right-\\[6px\\]{right:6px}.bottom-0{bottom:0}.left-1\\/2{left:50%}.left-\\[9px\\]{left:9px}.isolate{isolation:isolate}.z-10{z-index:10}.z-20{z-index:20}.z-30{z-index:30}.z-50{z-index:50}.z-\\[15\\]{z-index:15}.z-\\[90\\]{z-index:90}.order-first{order:-9999}.order-last{order:9999}.col-start-2{grid-column-start:2}.row-span-2{grid-row:span 2/span 2}.row-start-1{grid-row-start:1}.container{width:100%}@media (min-width:40rem){.container{max-width:40rem}}@media (min-width:48rem){.container{max-width:48rem}}@media (min-width:64rem){.container{max-width:64rem}}@media (min-width:80rem){.container{max-width:80rem}}@media (min-width:96rem){.container{max-width:96rem}}.-m-0\\.5{margin:calc(var(--spacing) * -.5)}.-m-px{margin:-1px}.m-0{margin:0}.-mx-1{margin-inline:calc(var(--spacing) * -1)}.mx-3{margin-inline:calc(var(--spacing) * 3)}.mx-auto{margin-inline:auto}.my-0\\.5{margin-block:calc(var(--spacing) * .5)}.my-1{margin-block:var(--spacing)}.my-1\\.5{margin-block:calc(var(--spacing) * 1.5)}.-mt-2{margin-top:calc(var(--spacing) * -2)}.mt-2{margin-top:calc(var(--spacing) * 2)}.mt-auto{margin-top:auto}.mr-auto{margin-right:auto}.mb-0{margin-bottom:0}.mb-0\\.5{margin-bottom:calc(var(--spacing) * .5)}.mb-2{margin-bottom:calc(var(--spacing) * 2)}.-ml-\\[5px\\]{margin-left:-5px}.ml-0{margin-left:0}.ml-auto{margin-left:auto}.no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}.no-scrollbar::-webkit-scrollbar{display:none}.line-clamp-2{-webkit-line-clamp:2;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}.block{display:block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.inline{display:inline}.inline-block{display:inline-block}.inline-flex{display:inline-flex}.field-sizing-content{field-sizing:content}.field-sizing-fixed{field-sizing:fixed}.aspect-square{aspect-ratio:1}.size-1\\.5{width:calc(var(--spacing) * 1.5);height:calc(var(--spacing) * 1.5)}.size-2{width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}.size-2\\.5{width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.size-3{width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.size-3\\.5{width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.size-4{width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}.size-5{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}.size-6{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.size-7{width:calc(var(--spacing) * 7);height:calc(var(--spacing) * 7)}.size-8{width:calc(var(--spacing) * 8);height:calc(var(--spacing) * 8)}.size-10{width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}.size-\\[18px\\]{width:18px;height:18px}.size-full{width:100%;height:100%}.size-px{width:1px;height:1px}.h-0\\.5{height:calc(var(--spacing) * .5)}.h-1{height:var(--spacing)}.h-4{height:calc(var(--spacing) * 4)}.h-5{height:calc(var(--spacing) * 5)}.h-6{height:calc(var(--spacing) * 6)}.h-7{height:calc(var(--spacing) * 7)}.h-8{height:calc(var(--spacing) * 8)}.h-8\\!{height:calc(var(--spacing) * 8)!important}.h-\\[3px\\]{height:3px}.h-\\[17px\\]{height:17px}.h-\\[18px\\]{height:18px}.h-\\[22px\\]{height:22px}.h-\\[26px\\]{height:26px}.h-\\[30px\\]{height:30px}.h-\\[45px\\]{height:45px}.h-auto{height:auto}.h-px{height:1px}.max-h-\\(--radix-dropdown-menu-content-available-height\\){max-height:var(--radix-dropdown-menu-content-available-height)}.max-h-\\(--radix-select-content-available-height\\){max-height:var(--radix-select-content-available-height)}.max-h-72{max-height:calc(var(--spacing) * 72)}.max-h-\\[82dvh\\]{max-height:82dvh}.max-h-\\[200px\\]{max-height:200px}.max-h-\\[calc\\(100dvh-2rem\\)\\]{max-height:calc(100dvh - 2rem)}.min-h-0{min-height:0}.min-h-7{min-height:calc(var(--spacing) * 7)}.min-h-11{min-height:calc(var(--spacing) * 11)}.min-h-16{min-height:calc(var(--spacing) * 16)}.min-h-20{min-height:calc(var(--spacing) * 20)}.min-h-40{min-height:calc(var(--spacing) * 40)}.min-h-\\[44px\\]{min-height:44px}.min-h-\\[52px\\]{min-height:52px}.min-h-\\[64px\\]{min-height:64px}.min-h-\\[66px\\]{min-height:66px}.min-h-\\[72px\\]{min-height:72px}.min-h-\\[92px\\]{min-height:92px}.w-\\(--radix-dropdown-menu-trigger-width\\){width:var(--radix-dropdown-menu-trigger-width)}.w-9{width:calc(var(--spacing) * 9)}.w-16{width:calc(var(--spacing) * 16)}.w-72{width:calc(var(--spacing) * 72)}.w-\\[13px\\]{width:13px}.w-\\[220px\\]{width:220px}.w-\\[260px\\]{width:260px}.w-\\[min\\(var\\(--kb-drawer-w\\)\\,100\\%\\)\\]{width:min(var(--kb-drawer-w), 100%)}.w-auto{width:auto}.w-fit{width:fit-content}.w-full{width:100%}.max-w-\\[130px\\]{max-width:130px}.max-w-\\[220px\\]{max-width:220px}.max-w-\\[560px\\]{max-width:560px}.max-w-\\[calc\\(100\\%-2rem\\)\\]{max-width:calc(100% - 2rem)}.max-w-\\[min\\(300px\\,82vw\\)\\]{max-width:min(300px,82vw)}.max-w-\\[min\\(420px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(420px,100% - 2rem)}.max-w-\\[min\\(560px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(560px,100% - 2rem)}.max-w-\\[var\\(--kb-col-w\\)\\]{max-width:var(--kb-col-w)}.max-w-full{max-width:100%}.max-w-none{max-width:none}.max-w-sm{max-width:var(--container-sm)}.max-w-xs{max-width:var(--container-xs)}.min-w-0{min-width:0}.min-w-4{min-width:calc(var(--spacing) * 4)}.min-w-6{min-width:calc(var(--spacing) * 6)}.min-w-7{min-width:calc(var(--spacing) * 7)}.min-w-8{min-width:calc(var(--spacing) * 8)}.min-w-32{min-width:calc(var(--spacing) * 32)}.min-w-\\[17px\\]{min-width:17px}.min-w-\\[196px\\]{min-width:196px}.flex-1{flex:1}.flex-\\[0_0_100\\%\\]{flex:0 0 100%}.flex-\\[0_0_auto\\]{flex:none}.flex-\\[0_0_var\\(--kb-col-w\\)\\]{flex:0 0 var(--kb-col-w)}.flex-\\[0_1_220px\\]{flex:0 220px}.flex-\\[0_1_auto\\]{flex:0 auto}.flex-\\[1_1_0\\]{flex:1 1 0}.flex-\\[1_1_auto\\]{flex:auto}.flex-none{flex:none}.shrink-0{flex-shrink:0}.origin-\\(--radix-dropdown-menu-content-transform-origin\\){transform-origin:var(--radix-dropdown-menu-content-transform-origin)}.origin-\\(--radix-popover-content-transform-origin\\){transform-origin:var(--radix-popover-content-transform-origin)}.origin-\\(--radix-select-content-transform-origin\\){transform-origin:var(--radix-select-content-transform-origin)}.origin-\\(--radix-tooltip-content-transform-origin\\){transform-origin:var(--radix-tooltip-content-transform-origin)}.-translate-x-1\\/2{--tw-translate-x:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-y-1\\/2{--tw-translate-y:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.translate-y-0{--tw-translate-y:0px;translate:var(--tw-translate-x) var(--tw-translate-y)}.translate-y-\\[calc\\(-50\\%_-_2px\\)\\]{--tw-translate-y:calc(-50% - 2px);translate:var(--tw-translate-x) var(--tw-translate-y)}.rotate-1{rotate:1deg}.rotate-45{rotate:45deg}.rotate-\\[1\\.5deg\\]{rotate:1.5deg}.transform{transform:var(--tw-rotate-x, ) var(--tw-rotate-y, ) var(--tw-rotate-z, ) var(--tw-skew-x, ) var(--tw-skew-y, )}.animate-\\[pi-kanban-pulse_1\\.4s_ease-in-out_infinite\\]{animation:1.4s ease-in-out infinite pi-kanban-pulse}.animate-pulse{animation:var(--animate-pulse)}.cursor-default{cursor:default}.cursor-pointer{cursor:pointer}.cursor-text{cursor:text}.touch-pan-y{--tw-pan-y:pan-y;touch-action:var(--tw-pan-x, ) var(--tw-pan-y, ) var(--tw-pinch-zoom, )}.touch-manipulation{touch-action:manipulation}.resize-none{resize:none}.resize-y{resize:vertical}.scroll-my-1{scroll-margin-block:var(--spacing)}.scroll-py-1{scroll-padding-block:var(--spacing)}.\\[scrollbar-width\\:none\\]{scrollbar-width:none}.\\[scrollbar-width\\:thin\\]{scrollbar-width:thin}.\\[scrollbar-color\\:var\\(--scrollbar-thumb\\)_transparent\\]{scrollbar-color:var(--scrollbar-thumb) transparent}.list-decimal{list-style-type:decimal}.list-disc{list-style-type:disc}.auto-rows-min{grid-auto-rows:min-content}.grid-cols-\\[54px_minmax\\(0\\,1fr\\)\\]{grid-template-columns:54px minmax(0,1fr)}.grid-cols-\\[minmax\\(0\\,1fr\\)_232px\\]{grid-template-columns:minmax(0,1fr) 232px}.flex-col{flex-direction:column}.flex-col-reverse{flex-direction:column-reverse}.flex-row{flex-direction:row}.flex-wrap{flex-wrap:wrap}.place-content-center{place-content:center}.items-baseline{align-items:baseline}.items-center{align-items:center}.items-start{align-items:flex-start}.items-stretch{align-items:stretch}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.justify-end{justify-content:flex-end}.justify-start{justify-content:flex-start}.gap-\\(--card-spacing\\){gap:var(--card-spacing)}.gap-0{gap:0}.gap-0\\.5{gap:calc(var(--spacing) * .5)}.gap-1{gap:var(--spacing)}.gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.gap-2{gap:calc(var(--spacing) * 2)}.gap-2\\.5{gap:calc(var(--spacing) * 2.5)}.gap-3{gap:calc(var(--spacing) * 3)}.gap-4{gap:calc(var(--spacing) * 4)}.gap-\\[3px\\]{gap:3px}.gap-\\[5px\\]{gap:5px}.gap-\\[7px\\]{gap:7px}.gap-\\[18px\\]{gap:18px}.gap-x-1\\.5{column-gap:calc(var(--spacing) * 1.5)}:where(.-space-x-2>:not(:last-child)){--tw-space-x-reverse:0;margin-inline-start:calc(calc(var(--spacing) * -2) * var(--tw-space-x-reverse));margin-inline-end:calc(calc(var(--spacing) * -2) * calc(1 - var(--tw-space-x-reverse)))}.gap-y-1{row-gap:var(--spacing)}.self-start{align-self:flex-start}.justify-self-end{justify-self:flex-end}.truncate{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-x-hidden{overflow-x:hidden}.overflow-y-auto{overflow-y:auto}.overflow-y-hidden{overflow-y:hidden}.overscroll-contain{overscroll-behavior:contain}.rounded-\\[2px\\]{border-radius:2px}.rounded-\\[4px\\]{border-radius:4px}.rounded-\\[calc\\(var\\(--radius-sm\\)-2px\\)\\]{border-radius:calc(var(--radius-sm) - 2px)}.rounded-\\[min\\(var\\(--radius-md\\)\\,8px\\)\\]{border-radius:min(var(--radius-md), 8px)}.rounded-\\[var\\(--kb-radius-card\\)\\]{border-radius:var(--kb-radius-card)}.rounded-full{border-radius:2147483647px}.rounded-lg{border-radius:var(--radius)}.rounded-md{border-radius:calc(var(--radius) * .8)}.rounded-none{border-radius:0}.rounded-sm{border-radius:calc(var(--radius) * .6)}.rounded-xl{border-radius:calc(var(--radius) * 1.4)}.rounded-xl\\!{border-radius:calc(var(--radius) * 1.4)!important}.rounded-xs{border-radius:var(--radius-xs)}.rounded-t-2xl{border-top-left-radius:calc(var(--radius) * 1.8);border-top-right-radius:calc(var(--radius) * 1.8)}.rounded-t-lg{border-top-left-radius:var(--radius);border-top-right-radius:var(--radius)}.rounded-b-lg{border-bottom-right-radius:var(--radius);border-bottom-left-radius:var(--radius)}.border{border-style:var(--tw-border-style);border-width:1px}.border-0{border-style:var(--tw-border-style);border-width:0}.border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.border-b-2{border-bottom-style:var(--tw-border-style);border-bottom-width:2px}.border-l{border-left-style:var(--tw-border-style);border-left-width:1px}.border-l-2{border-left-style:var(--tw-border-style);border-left-width:2px}.border-dashed{--tw-border-style:dashed;border-style:dashed}.border-border{border-color:var(--border)}.border-card{border-color:var(--bg-elev)}.border-destructive-border{border-color:var(--red-border)}.border-input{border-color:var(--border-strong)}.border-primary{border-color:var(--accent)}.border-primary-border{border-color:var(--accent-border)}.border-primary-soft{border-color:var(--accent-soft)}.border-transparent{border-color:#0000}.border-warning-border{border-color:var(--amber-border)}.bg-\\[var\\(--bg-active\\)\\]{background-color:var(--bg-active)}.bg-\\[var\\(--blue\\)\\]{background-color:var(--blue)}.bg-\\[var\\(--kb-scrim\\)\\]{background-color:var(--kb-scrim)}.bg-\\[var\\(--purple\\)\\]{background-color:var(--purple)}.bg-background{background-color:var(--bg)}.bg-black\\/80{background-color:#000c}@supports (color:color-mix(in lab, red, red)){.bg-black\\/80{background-color:color-mix(in oklab, var(--color-black) 80%, transparent)}}.bg-border,.bg-border\\/50{background-color:var(--border)}@supports (color:color-mix(in lab, red, red)){.bg-border\\/50{background-color:color-mix(in oklab, var(--border) 50%, transparent)}}.bg-card{background-color:var(--bg-elev)}.bg-destructive{background-color:var(--red)}.bg-destructive-soft{background-color:var(--red-soft)}.bg-destructive\\/10{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.bg-destructive\\/10{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.bg-faint{background-color:var(--text-faint)}.bg-foreground{background-color:var(--text)}.bg-input,.bg-input\\/20{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.bg-input\\/20{background-color:color-mix(in oklab, var(--border-strong) 20%, transparent)}}.bg-muted{background-color:var(--bg-elev-2)}.bg-popover{background-color:var(--bg-popover)}.bg-primary{background-color:var(--accent)}.bg-primary-soft{background-color:var(--accent-soft)}.bg-secondary{background-color:var(--bg-elev-2)}.bg-transparent{background-color:#0000}.bg-warning{background-color:var(--amber)}.bg-warning-soft{background-color:var(--amber-soft)}.bg-\\[linear-gradient\\(to_left\\,var\\(--bg\\)_232px\\,var\\(--border\\)_232px\\,var\\(--border\\)_233px\\,transparent_233px\\)\\]{background-image:linear-gradient(to left,var(--bg) 232px,var(--border) 232px,var(--border) 233px,transparent 233px)}.bg-clip-padding{background-clip:padding-box}.fill-foreground{fill:var(--text)}.object-cover{object-fit:cover}.p-0{padding:0}.p-0\\.5{padding:calc(var(--spacing) * .5)}.p-1{padding:var(--spacing)}.p-1\\.5{padding:calc(var(--spacing) * 1.5)}.p-2\\.5{padding:calc(var(--spacing) * 2.5)}.p-3{padding:calc(var(--spacing) * 3)}.p-4{padding:calc(var(--spacing) * 4)}.p-6{padding:calc(var(--spacing) * 6)}.p-\\[0_8px_8px\\]{padding:0 8px 8px}.p-\\[9px_10px\\]{padding:9px 10px}.p-\\[9px_10px_7px\\]{padding:9px 10px 7px}.px-\\(--card-spacing\\){padding-inline:var(--card-spacing)}.px-0{padding-inline:0}.px-1{padding-inline:var(--spacing)}.px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-3{padding-inline:calc(var(--spacing) * 3)}.px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.px-4{padding-inline:calc(var(--spacing) * 4)}.px-7{padding-inline:calc(var(--spacing) * 7)}.px-\\[5px\\]{padding-inline:5px}.px-\\[7px\\]{padding-inline:7px}.px-\\[9px\\]{padding-inline:9px}.px-\\[11px\\]{padding-inline:11px}.py-\\(--card-spacing\\){padding-block:var(--card-spacing)}.py-0{padding-block:0}.py-0\\.5{padding-block:calc(var(--spacing) * .5)}.py-1{padding-block:var(--spacing)}.py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.py-2{padding-block:calc(var(--spacing) * 2)}.py-2\\.5{padding-block:calc(var(--spacing) * 2.5)}.py-3\\.5{padding-block:calc(var(--spacing) * 3.5)}.py-6{padding-block:calc(var(--spacing) * 6)}.py-8{padding-block:calc(var(--spacing) * 8)}.py-\\[5px\\]{padding-block:5px}.py-\\[7px\\]{padding-block:7px}.py-\\[9px\\]{padding-block:9px}.py-px{padding-block:1px}.pt-1{padding-top:var(--spacing)}.pt-2{padding-top:calc(var(--spacing) * 2)}.pt-2\\.5{padding-top:calc(var(--spacing) * 2.5)}.pt-3{padding-top:calc(var(--spacing) * 3)}.pt-\\[22px\\]{padding-top:22px}.pr-1{padding-right:var(--spacing)}.pr-2{padding-right:calc(var(--spacing) * 2)}.pr-8{padding-right:calc(var(--spacing) * 8)}.pr-\\[7px\\]{padding-right:7px}.pb-0{padding-bottom:0}.pb-0\\.5{padding-bottom:calc(var(--spacing) * .5)}.pb-1\\.5{padding-bottom:calc(var(--spacing) * 1.5)}.pb-2{padding-bottom:calc(var(--spacing) * 2)}.pb-3\\.5{padding-bottom:calc(var(--spacing) * 3.5)}.pb-6{padding-bottom:calc(var(--spacing) * 6)}.pb-8{padding-bottom:calc(var(--spacing) * 8)}.pb-\\[env\\(safe-area-inset-bottom\\,0px\\)\\]{padding-bottom:env(safe-area-inset-bottom,0px)}.pl-2{padding-left:calc(var(--spacing) * 2)}.pl-3\\.5{padding-left:calc(var(--spacing) * 3.5)}.pl-5{padding-left:calc(var(--spacing) * 5)}.pl-6{padding-left:calc(var(--spacing) * 6)}.pl-\\[5px\\]{padding-left:5px}.pl-\\[7px\\]{padding-left:7px}.pl-\\[11px\\]{padding-left:11px}.text-center{text-align:center}.text-left{text-align:left}.font-heading{font-family:var(--sans)}.font-mono{font-family:var(--mono)}.text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.text-xs\\/relaxed{font-size:var(--text-xs);line-height:var(--leading-relaxed)}.text-\\[0\\.92em\\]{font-size:.92em}.text-\\[0\\.625rem\\]{font-size:.625rem}.text-\\[8px\\]{font-size:8px}.text-\\[9px\\]{font-size:9px}.text-\\[10\\.5px\\]{font-size:10.5px}.text-\\[10px\\]{font-size:10px}.text-\\[11\\.5px\\]{font-size:11.5px}.text-\\[11px\\]{font-size:11px}.text-\\[12\\.5px\\]{font-size:12.5px}.text-\\[13\\.5px\\]{font-size:13.5px}.text-\\[13px\\]{font-size:13px}.text-\\[14\\.5px\\]{font-size:14.5px}.text-\\[15\\.5px\\]{font-size:15.5px}.text-\\[15px\\]{font-size:15px}.text-\\[17px\\]{font-size:17px}.leading-\\[1\\.3\\]{--tw-leading:1.3;line-height:1.3}.leading-\\[1\\.5\\]{--tw-leading:1.5;line-height:1.5}.leading-\\[1\\.6\\]{--tw-leading:1.6;line-height:1.6}.leading-\\[1\\.25\\]{--tw-leading:1.25;line-height:1.25}.leading-\\[1\\.35\\]{--tw-leading:1.35;line-height:1.35}.leading-\\[1\\.55\\]{--tw-leading:1.55;line-height:1.55}.leading-none{--tw-leading:1;line-height:1}.font-bold{--tw-font-weight:var(--font-weight-bold);font-weight:var(--font-weight-bold)}.font-medium{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.font-semibold{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.tracking-\\[-0\\.01em\\]{--tw-tracking:-.01em;letter-spacing:-.01em}.tracking-\\[0\\.02em\\]{--tw-tracking:.02em;letter-spacing:.02em}.tracking-\\[0\\.06em\\]{--tw-tracking:.06em;letter-spacing:.06em}.tracking-tight{--tw-tracking:var(--tracking-tight);letter-spacing:var(--tracking-tight)}.tracking-widest{--tw-tracking:var(--tracking-widest);letter-spacing:var(--tracking-widest)}.text-balance{text-wrap:balance}.\\[overflow-wrap\\:anywhere\\]{overflow-wrap:anywhere}.break-words{overflow-wrap:break-word}.text-ellipsis{text-overflow:ellipsis}.whitespace-normal{white-space:normal}.whitespace-nowrap{white-space:nowrap}.whitespace-pre{white-space:pre}.\\[tab-size\\:2\\]{tab-size:2}.text-\\[var\\(--blue\\)\\]{color:var(--blue)}.text-\\[var\\(--purple\\)\\]{color:var(--purple)}.text-background{color:var(--bg)}.text-card-foreground{color:var(--text)}.text-current{color:currentColor}.text-destructive{color:var(--red)}.text-destructive-foreground{color:var(--red-text)}.text-faint{color:var(--text-faint)}.text-foreground{color:var(--text)}.text-muted-foreground{color:var(--text-dim)}.text-popover-foreground{color:var(--text)}.text-primary{color:var(--accent)}.text-primary-foreground{color:var(--accent-contrast)}.text-secondary-foreground{color:var(--text)}.text-warning{color:var(--amber)}.lowercase{text-transform:lowercase}.normal-case{text-transform:none}.uppercase{text-transform:uppercase}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, )}.underline{text-decoration-line:underline}.underline-offset-2{text-underline-offset:2px}.underline-offset-4{text-underline-offset:4px}.opacity-0{opacity:0}.opacity-40{opacity:.4}.opacity-50{opacity:.5}.opacity-75{opacity:.75}.opacity-85{opacity:.85}.bg-blend-color{background-blend-mode:color}.shadow{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_1px_var\\(--accent-soft\\)\\,var\\(--kb-card-shadow\\)\\]{--tw-shadow:0 0 0 1px var(--tw-shadow-color,var(--accent-soft)), var(--kb-card-shadow);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_2px_var\\(--accent-soft\\)\\]{--tw-shadow:0 0 0 2px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--accent-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--amber-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--amber-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--red-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--red-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--kb-card-shadow\\)\\]{--tw-shadow:var(--kb-card-shadow);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--shadow-pop\\)\\]{--tw-shadow:var(--shadow-pop);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--shadow-sheet\\)\\]{--tw-shadow:var(--shadow-sheet);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px var(--tw-shadow-color,#0000001a), 0 4px 6px -4px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px var(--tw-shadow-color,#0000001a), 0 2px 4px -2px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-none{--tw-shadow:0 0 #0000;box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-0{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-1{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-2{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-background{--tw-ring-color:var(--bg)}.ring-foreground\\/10{--tw-ring-color:var(--text)}@supports (color:color-mix(in lab, red, red)){.ring-foreground\\/10{--tw-ring-color:color-mix(in oklab, var(--text) 10%, transparent)}}.outline-hidden{--tw-outline-style:none;outline-style:none}@media (forced-colors:active){.outline-hidden{outline-offset:2px;outline:2px solid #0000}}.outline{outline-style:var(--tw-outline-style);outline-width:1px}.blur{--tw-blur:blur(8px);filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.filter{filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.transition{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to,opacity,box-shadow,transform,translate,scale,rotate,filter,-webkit-backdrop-filter,backdrop-filter,display,content-visibility,overlay,pointer-events;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[background\\,border-color\\,box-shadow\\,transform\\]{transition-property:background,border-color,box-shadow,transform;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[border-color\\,box-shadow\\]{transition-property:border-color,box-shadow;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[opacity\\,background-color\\,color\\]{transition-property:opacity,background-color,color;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-all{transition-property:all;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-colors{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-opacity{transition-property:opacity;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-shadow{transition-property:box-shadow;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-transform{transition-property:transform,translate,scale,rotate;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-none{transition-property:none}.duration-100{--tw-duration:.1s;transition-duration:.1s}.duration-200{--tw-duration:.2s;transition-duration:.2s}.ease-in-out{--tw-ease:var(--ease-in-out);transition-timing-function:var(--ease-in-out)}.outline-none{--tw-outline-style:none;outline-style:none}.select-none{-webkit-user-select:none;user-select:none}.\\[--card-spacing\\:--spacing\\(4\\)\\]{--card-spacing:calc(var(--spacing) * 4)}.\\[--kb-drawer-w\\:880px\\]{--kb-drawer-w:880px}.\\[clip-path\\:inset\\(50\\%\\)\\]{clip-path:inset(50%)}.running{animation-play-state:running}:is(:where(.group\\/card):focus-within .group-focus-within\\/card\\:opacity-100),:is(:where(.group\\/col):focus-within .group-focus-within\\/col\\:opacity-100),:is(:where(.group\\/desc):focus-within .group-focus-within\\/desc\\:opacity-100),:is(:where(.group\\/rail):focus-within .group-focus-within\\/rail\\:opacity-100){opacity:1}@media (hover:hover){:is(:where(.group\\/card):hover .group-hover\\/card\\:opacity-100),:is(:where(.group\\/col):hover .group-hover\\/col\\:opacity-100),:is(:where(.group\\/desc):hover .group-hover\\/desc\\:opacity-100),:is(:where(.group\\/editable):hover .group-hover\\/editable\\:opacity-100),:is(:where(.group\\/rail):hover .group-hover\\/rail\\:opacity-100){opacity:1}}:is(:where(.group\\/dropdown-menu-item):focus .group-focus\\/dropdown-menu-item\\:text-accent-foreground){color:var(--text)}:is(:where(.group\\/editable):focus-visible .group-focus-visible\\/editable\\:opacity-100){opacity:1}:is(:where(.group\\/field):has(:disabled) .group-has-disabled\\/field\\:opacity-50){opacity:.5}:is(:where(.group\\/avatar-group):has([data-size=lg]) .group-has-data-\\[size\\=lg\\]\\/avatar-group\\:size-10){width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}:is(:where(.group\\/avatar-group):has([data-size=sm]) .group-has-data-\\[size\\=sm\\]\\/avatar-group\\:size-6){width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}:is(:where(.group\\/command-item):has([data-slot=command-shortcut]) .group-has-data-\\[slot\\=command-shortcut\\]\\/command-item\\:hidden){display:none}:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:ring-0){--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:not-data-checked\\:border-input):not(:where([data-state=checked]),:where([data-checked]:not([data-checked=false]))){border-color:var(--border-strong)}:is(:where(.group\\/input-group):has(>input) .group-has-\\[\\>input\\]\\/input-group\\:pt-2){padding-top:calc(var(--spacing) * 2)}:is(:where(.group\\/input-group):has(>input) .group-has-\\[\\>input\\]\\/input-group\\:pb-2){padding-bottom:calc(var(--spacing) * 2)}:is(:where(.group\\/command-item)[data-checked=true] .group-data-\\[checked\\=true\\]\\/command-item\\:opacity-100){opacity:1}:is(:where(.group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\:pointer-events-none){pointer-events:none}:is(:where(.group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\:opacity-50),:is(:where(.group\\/input-group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\/input-group\\:opacity-50){opacity:.5}:is(:where(.group\\/avatar)[data-size=default] .group-data-\\[size\\=default\\]\\/avatar\\:size-2\\.5){width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}:is(:where(.group\\/avatar)[data-size=lg] .group-data-\\[size\\=lg\\]\\/avatar\\:size-3){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}:is(:where(.group\\/avatar)[data-size=sm] .group-data-\\[size\\=sm\\]\\/avatar\\:size-2){width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}:is(:where(.group\\/avatar)[data-size=sm] .group-data-\\[size\\=sm\\]\\/avatar\\:text-xs){font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}:is(:where(.group\\/details)[data-state=open] .group-data-\\[state\\=open\\]\\/details\\:rotate-90),:is(:where(.group\\/railprops)[data-state=open] .group-data-\\[state\\=open\\]\\/railprops\\:rotate-90){rotate:90deg}:is(:where(.group\\/command-item):where([data-selected=true]) .group-data-selected\\/command-item\\:text-foreground){color:var(--text)}:is(:where(.peer):disabled~.peer-disabled\\:cursor-not-allowed){cursor:not-allowed}:is(:where(.peer):disabled~.peer-disabled\\:opacity-50){opacity:.5}.file\\:inline-flex::file-selector-button{display:inline-flex}.file\\:h-6::file-selector-button{height:calc(var(--spacing) * 6)}.file\\:border-0::file-selector-button{border-style:var(--tw-border-style);border-width:0}.file\\:bg-transparent::file-selector-button{background-color:#0000}.file\\:text-xs\\/relaxed::file-selector-button{font-size:var(--text-xs);line-height:var(--leading-relaxed)}.file\\:font-medium::file-selector-button{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.file\\:text-foreground::file-selector-button{color:var(--text)}.placeholder\\:text-faint::placeholder{color:var(--text-faint)}.placeholder\\:text-muted-foreground::placeholder{color:var(--text-dim)}.after\\:absolute:after{content:var(--tw-content);position:absolute}.after\\:inset-0:after{content:var(--tw-content);inset:0}.after\\:-inset-x-3:after{content:var(--tw-content);inset-inline:calc(var(--spacing) * -3)}.after\\:-inset-y-2:after{content:var(--tw-content);inset-block:calc(var(--spacing) * -2)}.after\\:hidden:after{content:var(--tw-content);display:none}.after\\:rounded-full:after{content:var(--tw-content);border-radius:2147483647px}.after\\:border:after{content:var(--tw-content);border-style:var(--tw-border-style);border-width:1px}.after\\:border-border:after{content:var(--tw-content);border-color:var(--border)}.after\\:mix-blend-darken:after{content:var(--tw-content);mix-blend-mode:darken}.first\\:ml-0:first-child{margin-left:0}.first\\:border-t-0:first-child{border-top-style:var(--tw-border-style);border-top-width:0}@media (hover:hover){.hover\\:border-border:hover{border-color:var(--border)}.hover\\:border-input:hover{border-color:var(--border-strong)}.hover\\:border-primary:hover{border-color:var(--accent)}.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:var(--secondary)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:color-mix(in oklch,var(--secondary),var(--foreground) 5%)}}.hover\\:bg-\\[var\\(--bg-active\\)\\]:hover{background-color:var(--bg-active)}.hover\\:bg-accent:hover{background-color:var(--bg-hover)}.hover\\:bg-destructive-soft:hover{background-color:var(--red-soft)}.hover\\:bg-destructive\\/20:hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-destructive\\/20:hover{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.hover\\:bg-input\\/50:hover{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-input\\/50:hover{background-color:color-mix(in oklab, var(--border-strong) 50%, transparent)}}.hover\\:bg-muted:hover{background-color:var(--bg-elev-2)}.hover\\:bg-primary\\/80:hover{background-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-primary\\/80:hover{background-color:color-mix(in oklab, var(--accent) 80%, transparent)}}.hover\\:bg-transparent:hover{background-color:#0000}.hover\\:text-destructive-foreground:hover{color:var(--red-text)}.hover\\:text-destructive-foreground-strong:hover{color:var(--red-text-strong)}.hover\\:text-foreground:hover{color:var(--text)}.hover\\:text-muted-foreground:hover{color:var(--text-dim)}.hover\\:underline:hover{text-decoration-line:underline}.hover\\:shadow-\\[var\\(--kb-card-shadow-hover\\)\\]:hover{--tw-shadow:var(--kb-card-shadow-hover);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}}.focus\\:bg-accent:focus{background-color:var(--bg-hover)}.focus\\:text-accent-foreground:focus{color:var(--text)}.focus\\:shadow-\\[0_0_0_2px_var\\(--accent-soft\\)\\]:focus{--tw-shadow:0 0 0 2px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(.focus\\:\\*\\*\\:text-accent-foreground:focus *),:is(.not-data-\\[variant\\=destructive\\]\\:focus\\:\\*\\*\\:text-accent-foreground:not([data-variant=destructive]):focus *){color:var(--text)}.focus-visible\\:border-destructive\\/40:focus-visible{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:border-destructive\\/40:focus-visible{border-color:color-mix(in oklab, var(--red) 40%, transparent)}}.focus-visible\\:border-ring:focus-visible{border-color:var(--accent)}.focus-visible\\:opacity-100:focus-visible{opacity:1}.focus-visible\\:ring-0:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-2:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-\\[3px\\]:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(3px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:color-mix(in oklab, var(--accent) 30%, transparent)}}.focus-visible\\:ring-ring\\/50:focus-visible{--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-ring\\/50:focus-visible{--tw-ring-color:color-mix(in oklab, var(--accent) 50%, transparent)}}.focus-visible\\:outline-2:focus-visible{outline-style:var(--tw-outline-style);outline-width:2px}.focus-visible\\:-outline-offset-2:focus-visible{outline-offset:calc(2px * -1)}.focus-visible\\:outline-offset-1:focus-visible{outline-offset:1px}.focus-visible\\:outline-offset-2:focus-visible{outline-offset:2px}.focus-visible\\:outline-primary:focus-visible{outline-color:var(--accent)}.active\\:bg-destructive-soft:active{background-color:var(--red-soft)}.active\\:not-aria-\\[haspopup\\]\\:translate-y-px:active:not([aria-haspopup]){--tw-translate-y:1px;translate:var(--tw-translate-x) var(--tw-translate-y)}.disabled\\:pointer-events-none:disabled{pointer-events:none}.disabled\\:cursor-not-allowed:disabled{cursor:not-allowed}.disabled\\:opacity-50:disabled{opacity:.5}.disabled\\:opacity-60:disabled{opacity:.6}:where([data-slot=combobox-content]) .in-data-\\[slot\\=combobox-content\\]\\:focus-within\\:border-inherit:focus-within{border-color:inherit}:where([data-slot=combobox-content]) .in-data-\\[slot\\=combobox-content\\]\\:focus-within\\:ring-0:focus-within{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:where([data-slot=dialog-content]) .in-data-\\[slot\\=dialog-content\\]\\:rounded-md,.has-data-\\[align\\=block-end\\]\\:rounded-md:has([data-align=block-end]),.has-data-\\[align\\=block-start\\]\\:rounded-md:has([data-align=block-start]){border-radius:calc(var(--radius) * .8)}.has-data-\\[icon\\=inline-end\\]\\:pr-1\\.5:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-end\\]\\:pr-2:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 2)}.has-data-\\[icon\\=inline-start\\]\\:pl-1\\.5:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-start\\]\\:pl-2:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 2)}.has-data-\\[slot\\=card-action\\]\\:grid-cols-\\[1fr_auto\\]:has([data-slot=card-action]){grid-template-columns:1fr auto}.has-data-\\[slot\\=card-description\\]\\:grid-rows-\\[auto_auto\\]:has([data-slot=card-description]){grid-template-rows:auto auto}.has-data-\\[slot\\=kbd\\]\\:pr-1\\.5:has([data-slot=kbd]){padding-right:calc(var(--spacing) * 1.5)}.has-\\[textarea\\]\\:rounded-md:has(:is(textarea)){border-radius:calc(var(--radius) * .8)}.has-\\[\\>\\[data-align\\=block-end\\]\\]\\:h-auto:has(>[data-align=block-end]){height:auto}.has-\\[\\>\\[data-align\\=block-end\\]\\]\\:flex-col:has(>[data-align=block-end]){flex-direction:column}.has-\\[\\>\\[data-align\\=block-start\\]\\]\\:h-auto:has(>[data-align=block-start]){height:auto}.has-\\[\\>\\[data-align\\=block-start\\]\\]\\:flex-col:has(>[data-align=block-start]){flex-direction:column}.has-\\[\\>button\\]\\:mr-\\[-0\\.275rem\\]:has(>button){margin-right:-.275rem}.has-\\[\\>button\\]\\:ml-\\[-0\\.275rem\\]:has(>button){margin-left:-.275rem}.has-\\[\\>img\\:first-child\\]\\:pt-0:has(>img:first-child){padding-top:0}.has-\\[\\>kbd\\]\\:mr-\\[-0\\.275rem\\]:has(>kbd){margin-right:-.275rem}.has-\\[\\>kbd\\]\\:ml-\\[-0\\.275rem\\]:has(>kbd){margin-left:-.275rem}.has-\\[\\>svg\\]\\:p-0:has(>svg){padding:0}.has-\\[\\>textarea\\]\\:h-auto:has(>textarea){height:auto}.aria-current\\:border-primary-border[aria-current=true]{border-color:var(--accent-border)}.aria-current\\:bg-primary-soft[aria-current=true]{background-color:var(--accent-soft)}.aria-current\\:font-semibold[aria-current=true]{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.aria-expanded\\:bg-muted[aria-expanded=true],.aria-expanded\\:bg-secondary[aria-expanded=true]{background-color:var(--bg-elev-2)}.aria-expanded\\:text-foreground[aria-expanded=true],.aria-expanded\\:text-secondary-foreground[aria-expanded=true]{color:var(--text)}.aria-invalid\\:border-destructive[aria-invalid=true]{border-color:var(--red)}.aria-invalid\\:ring-0[aria-invalid=true]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.aria-invalid\\:ring-2[aria-invalid=true]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.aria-invalid\\:aria-checked\\:border-primary[aria-invalid=true][aria-checked=true]{border-color:var(--accent)}.aria-pressed\\:border-primary-border[aria-pressed=true]{border-color:var(--accent-border)}.aria-pressed\\:bg-muted[aria-pressed=true]{background-color:var(--bg-elev-2)}.aria-pressed\\:bg-primary-soft[aria-pressed=true]{background-color:var(--accent-soft)}.aria-pressed\\:text-primary[aria-pressed=true]{color:var(--accent)}.aria-selected\\:text-foreground[aria-selected=true]{color:var(--text)}.data-inset\\:pl-7\\.5[data-inset]{padding-left:calc(var(--spacing) * 7.5)}.data-placeholder\\:text-muted-foreground[data-placeholder]{color:var(--text-dim)}.data-\\[align-trigger\\=true\\]\\:animate-none[data-align-trigger=true]{animation:none}.data-\\[disabled\\=true\\]\\:pointer-events-none[data-disabled=true]{pointer-events:none}.data-\\[disabled\\=true\\]\\:opacity-50[data-disabled=true]{opacity:.5}.data-\\[position\\=popper\\]\\:h-\\(--radix-select-trigger-height\\)[data-position=popper]{height:var(--radix-select-trigger-height)}.data-\\[position\\=popper\\]\\:w-full[data-position=popper]{width:100%}.data-\\[position\\=popper\\]\\:min-w-\\(--radix-select-trigger-width\\)[data-position=popper]{min-width:var(--radix-select-trigger-width)}.data-\\[side\\=bottom\\]\\:inset-x-0[data-side=bottom]{inset-inline:0}.data-\\[side\\=bottom\\]\\:bottom-0[data-side=bottom]{bottom:0}.data-\\[side\\=bottom\\]\\:h-auto[data-side=bottom]{height:auto}.data-\\[side\\=bottom\\]\\:translate-y-1[data-side=bottom]{--tw-translate-y:var(--spacing);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=bottom\\]\\:border-t[data-side=bottom]{border-top-style:var(--tw-border-style);border-top-width:1px}.data-\\[side\\=bottom\\]\\:slide-in-from-top-2[data-side=bottom]{--tw-enter-translate-y:calc(2 * var(--spacing) * -1)}.data-\\[side\\=left\\]\\:inset-y-0[data-side=left]{inset-block:0}.data-\\[side\\=left\\]\\:left-0[data-side=left]{left:0}.data-\\[side\\=left\\]\\:h-full[data-side=left]{height:100%}.data-\\[side\\=left\\]\\:w-3\\/4[data-side=left]{width:75%}.data-\\[side\\=left\\]\\:-translate-x-1[data-side=left]{--tw-translate-x:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=left\\]\\:border-r[data-side=left]{border-right-style:var(--tw-border-style);border-right-width:1px}.data-\\[side\\=left\\]\\:slide-in-from-right-2[data-side=left]{--tw-enter-translate-x:calc(2 * var(--spacing))}.data-\\[side\\=right\\]\\:inset-y-0[data-side=right]{inset-block:0}.data-\\[side\\=right\\]\\:right-0[data-side=right]{right:0}.data-\\[side\\=right\\]\\:h-full[data-side=right]{height:100%}.data-\\[side\\=right\\]\\:w-3\\/4[data-side=right]{width:75%}.data-\\[side\\=right\\]\\:translate-x-1[data-side=right]{--tw-translate-x:var(--spacing);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=right\\]\\:border-l[data-side=right]{border-left-style:var(--tw-border-style);border-left-width:1px}.data-\\[side\\=right\\]\\:slide-in-from-left-2[data-side=right]{--tw-enter-translate-x:calc(2 * var(--spacing) * -1)}.data-\\[side\\=top\\]\\:inset-x-0[data-side=top]{inset-inline:0}.data-\\[side\\=top\\]\\:top-0[data-side=top]{top:0}.data-\\[side\\=top\\]\\:h-auto[data-side=top]{height:auto}.data-\\[side\\=top\\]\\:-translate-y-1[data-side=top]{--tw-translate-y:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=top\\]\\:border-b[data-side=top]{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.data-\\[side\\=top\\]\\:slide-in-from-bottom-2[data-side=top]{--tw-enter-translate-y:calc(2 * var(--spacing))}.data-\\[size\\=default\\]\\:h-7[data-size=default]{height:calc(var(--spacing) * 7)}.data-\\[size\\=lg\\]\\:size-10[data-size=lg]{width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}.data-\\[size\\=sm\\]\\:size-6[data-size=sm]{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.data-\\[size\\=sm\\]\\:h-6[data-size=sm]{height:calc(var(--spacing) * 6)}.data-\\[size\\=sm\\]\\:\\[--card-spacing\\:--spacing\\(3\\)\\][data-size=sm]{--card-spacing:calc(var(--spacing) * 3)}:is(.\\*\\:data-\\[slot\\=avatar\\]\\:ring-2>*)[data-slot=avatar]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(.\\*\\:data-\\[slot\\=avatar\\]\\:ring-background>*)[data-slot=avatar]{--tw-ring-color:var(--bg)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:relative *)[data-slot=kbd]{position:relative}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:isolate *)[data-slot=kbd]{isolation:isolate}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:z-50 *)[data-slot=kbd]{z-index:50}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:rounded-\\[calc\\(var\\(--radius-sm\\)-2px\\)\\] *)[data-slot=kbd]{border-radius:calc(var(--radius-sm) - 2px)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:rounded-sm *)[data-slot=kbd]{border-radius:calc(var(--radius) * .6)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:bg-muted-foreground\\/10 *)[data-slot=kbd]{background-color:var(--text-dim)}@supports (color:color-mix(in lab, red, red)){:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:bg-muted-foreground\\/10 *)[data-slot=kbd]{background-color:color-mix(in oklab, var(--text-dim) 10%, transparent)}}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:px-1 *)[data-slot=kbd]{padding-inline:var(--spacing)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:text-\\[0\\.625rem\\] *)[data-slot=kbd]{font-size:.625rem}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:line-clamp-1>*)[data-slot=select-value]{-webkit-line-clamp:1;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:flex>*)[data-slot=select-value]{display:flex}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:items-center>*)[data-slot=select-value]{align-items:center}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:gap-1\\.5>*)[data-slot=select-value]{gap:calc(var(--spacing) * 1.5)}.data-\\[state\\=closed\\]\\:overflow-hidden[data-state=closed]{overflow:hidden}.data-\\[state\\=delayed-open\\]\\:animate-in[data-state=delayed-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=delayed-open\\]\\:fade-in-0[data-state=delayed-open]{--tw-enter-opacity:0}.data-\\[state\\=delayed-open\\]\\:zoom-in-95[data-state=delayed-open]{--tw-enter-scale:.95}.data-\\[state\\=instant-open\\]\\:animate-in[data-state=instant-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=instant-open\\]\\:fade-in-0[data-state=instant-open]{--tw-enter-opacity:0}.data-\\[state\\=instant-open\\]\\:zoom-in-95[data-state=instant-open]{--tw-enter-scale:.95}.data-\\[state\\=on\\]\\:bg-muted[data-state=on]{background-color:var(--bg-elev-2)}.data-\\[variant\\=destructive\\]\\:text-destructive[data-variant=destructive]{color:var(--red)}.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.data-\\[variant\\=destructive\\]\\:focus\\:text-destructive[data-variant=destructive]:focus{color:var(--red)}@supports ((-webkit-backdrop-filter:var(--tw)) or (backdrop-filter:var(--tw))){.supports-backdrop-filter\\:backdrop-blur-xs{--tw-backdrop-blur:blur(var(--blur-xs));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}}@media not all and (min-width:820px){.max-\\[820px\\]\\:fixed{position:fixed}.max-\\[820px\\]\\:static{position:static}.max-\\[820px\\]\\:inset-0{inset:0}.max-\\[820px\\]\\:inset-x-0{inset-inline:0}.max-\\[820px\\]\\:bottom-0{bottom:0}.max-\\[820px\\]\\:z-40{z-index:40}.max-\\[820px\\]\\:order-1{order:1}.max-\\[820px\\]\\:order-2{order:2}.max-\\[820px\\]\\:order-3{order:3}.max-\\[820px\\]\\:order-4{order:4}.max-\\[820px\\]\\:order-5{order:5}.max-\\[820px\\]\\:order-first{order:-9999}.max-\\[820px\\]\\:m-0{margin:0}.max-\\[820px\\]\\:flex{display:flex}.max-\\[820px\\]\\:hidden{display:none}.max-\\[820px\\]\\:inline-flex{display:inline-flex}.max-\\[820px\\]\\:size-11{width:calc(var(--spacing) * 11);height:calc(var(--spacing) * 11)}.max-\\[820px\\]\\:h-10{height:calc(var(--spacing) * 10)}.max-\\[820px\\]\\:h-11{height:calc(var(--spacing) * 11)}.max-\\[820px\\]\\:h-\\[34px\\]{height:34px}.max-\\[820px\\]\\:h-\\[38px\\]{height:38px}.max-\\[820px\\]\\:h-\\[100dvh\\]{height:100dvh}.max-\\[820px\\]\\:min-h-12{min-height:calc(var(--spacing) * 12)}.max-\\[820px\\]\\:min-h-\\[44px\\]{min-height:44px}.max-\\[820px\\]\\:min-h-\\[88px\\]{min-height:88px}.max-\\[820px\\]\\:w-auto{width:auto}.max-\\[820px\\]\\:w-full{width:100%}.max-\\[820px\\]\\:flex-\\[3_1_0\\]{flex:3 1 0}.max-\\[820px\\]\\:flex-\\[4_1_0\\]{flex:4 1 0}.max-\\[820px\\]\\:flex-none{flex:none}.max-\\[820px\\]\\:\\[scroll-snap-type\\:x_proximity\\]{scroll-snap-type:x proximity}.max-\\[820px\\]\\:\\[scroll-snap-align\\:start\\]{scroll-snap-align:start}.max-\\[820px\\]\\:\\[scroll-snap-stop\\:always\\]{scroll-snap-stop:always}.max-\\[820px\\]\\:\\[scroll-padding-left\\:8px\\]{scroll-padding-left:8px}.max-\\[820px\\]\\:\\[scrollbar-width\\:none\\]{scrollbar-width:none}.max-\\[820px\\]\\:grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.max-\\[820px\\]\\:grid-cols-\\[64px_minmax\\(0\\,1fr\\)\\]{grid-template-columns:64px minmax(0,1fr)}.max-\\[820px\\]\\:flex-nowrap{flex-wrap:nowrap}.max-\\[820px\\]\\:justify-end{justify-content:flex-end}.max-\\[820px\\]\\:gap-0{gap:0}.max-\\[820px\\]\\:gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.max-\\[820px\\]\\:gap-2{gap:calc(var(--spacing) * 2)}.max-\\[820px\\]\\:gap-3\\.5{gap:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:gap-4{gap:calc(var(--spacing) * 4)}.max-\\[820px\\]\\:overflow-hidden{overflow:hidden}.max-\\[820px\\]\\:\\[overscroll-behavior-x\\:contain\\]{overscroll-behavior-x:contain}.max-\\[820px\\]\\:border{border-style:var(--tw-border-style);border-width:1px}.max-\\[820px\\]\\:border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.max-\\[820px\\]\\:border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.max-\\[820px\\]\\:border-l-0{border-left-style:var(--tw-border-style);border-left-width:0}.max-\\[820px\\]\\:border-border{border-color:var(--border)}.max-\\[820px\\]\\:bg-background{background-color:var(--bg)}.max-\\[820px\\]\\:bg-card{background-color:var(--bg-elev)}.max-\\[820px\\]\\:bg-secondary{background-color:var(--bg-elev-2)}.max-\\[820px\\]\\:bg-none{background-image:none}.max-\\[820px\\]\\:p-0{padding:0}.max-\\[820px\\]\\:p-3{padding:calc(var(--spacing) * 3)}.max-\\[820px\\]\\:p-\\[4px_6px_4px_10px\\]{padding:4px 6px 4px 10px}.max-\\[820px\\]\\:p-\\[10px_8px_12px\\]{padding:10px 8px 12px}.max-\\[820px\\]\\:p-\\[16px_16px_24px\\]{padding:16px 16px 24px}.max-\\[820px\\]\\:px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.max-\\[820px\\]\\:px-3{padding-inline:calc(var(--spacing) * 3)}.max-\\[820px\\]\\:px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.max-\\[820px\\]\\:py-2{padding-block:calc(var(--spacing) * 2)}.max-\\[820px\\]\\:pt-1{padding-top:var(--spacing)}.max-\\[820px\\]\\:pt-\\[env\\(safe-area-inset-top\\,0px\\)\\]{padding-top:env(safe-area-inset-top,0px)}.max-\\[820px\\]\\:pr-\\[34px\\]{padding-right:34px}.max-\\[820px\\]\\:pb-3\\.5{padding-bottom:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:pb-\\[calc\\(8px\\+env\\(safe-area-inset-bottom\\,0px\\)\\)\\]{padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}.max-\\[820px\\]\\:pb-\\[calc\\(96px\\+env\\(safe-area-inset-bottom\\,0px\\)\\)\\]{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}.max-\\[820px\\]\\:text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.max-\\[820px\\]\\:text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.max-\\[820px\\]\\:text-\\[11\\.5px\\]{font-size:11.5px}.max-\\[820px\\]\\:text-\\[11px\\]{font-size:11px}.max-\\[820px\\]\\:text-\\[12\\.5px\\]{font-size:12.5px}.max-\\[820px\\]\\:text-\\[13px\\]{font-size:13px}.max-\\[820px\\]\\:text-\\[15\\.5px\\]{font-size:15.5px}.max-\\[820px\\]\\:text-\\[18px\\]{font-size:18px}.max-\\[820px\\]\\:leading-\\[1\\.55\\]{--tw-leading:1.55;line-height:1.55}.max-\\[820px\\]\\:leading-\\[1\\.65\\]{--tw-leading:1.65;line-height:1.65}.max-\\[820px\\]\\:opacity-100{opacity:1}}@media not all and (min-width:640px){.max-\\[640px\\]\\:hidden{display:none}.max-\\[640px\\]\\:\\[scroll-snap-type\\:x_mandatory\\]{scroll-snap-type:x mandatory}.max-\\[640px\\]\\:p-\\[14px_12px_20px\\]{padding:14px 12px 20px}.max-\\[640px\\]\\:px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.max-\\[640px\\]\\:px-2{padding-inline:calc(var(--spacing) * 2)}}@media (min-width:40rem){.sm\\:max-w-\\[420px\\]{max-width:420px}.sm\\:max-w-\\[560px\\]{max-width:560px}.sm\\:max-w-sm{max-width:var(--container-sm)}.sm\\:flex-row{flex-direction:row}.sm\\:justify-end{justify-content:flex-end}.data-\\[side\\=left\\]\\:sm\\:max-w-sm[data-side=left],.data-\\[side\\=right\\]\\:sm\\:max-w-sm[data-side=right]{max-width:var(--container-sm)}}@media (min-width:48rem){.md\\:text-xs\\/relaxed{font-size:var(--text-xs);line-height:var(--leading-relaxed)}}.dark\\:border-secondary:where([data-theme=dark] *,[data-theme=dark]){border-color:var(--bg-elev-2)}.dark\\:bg-card:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--bg-elev)}.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--border-strong) 30%, transparent)}}.dark\\:bg-secondary:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--bg-elev-2)}.dark\\:bg-transparent:where([data-theme=dark] *,[data-theme=dark]){background-color:#0000}.dark\\:after\\:mix-blend-lighten:where([data-theme=dark] *,[data-theme=dark]):after{content:var(--tw-content);mix-blend-mode:lighten}@media (hover:hover){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--red) 30%, transparent)}}.dark\\:hover\\:bg-input\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-input\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--border-strong) 50%, transparent)}}.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--bg-elev-2)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--bg-elev-2) 50%, transparent)}}.dark\\:hover\\:bg-transparent:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:#0000}}.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:color-mix(in oklab, var(--red) 50%, transparent)}}.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.data-open\\:animate-in:where([data-state=open]),.data-open\\:animate-in:where([data-open]:not([data-open=false])){animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-open\\:bg-accent:where([data-state=open]),.data-open\\:bg-accent:where([data-open]:not([data-open=false])){background-color:var(--bg-hover)}.data-open\\:text-accent-foreground:where([data-state=open]),.data-open\\:text-accent-foreground:where([data-open]:not([data-open=false])){color:var(--text)}.data-open\\:fade-in-0:where([data-state=open]),.data-open\\:fade-in-0:where([data-open]:not([data-open=false])){--tw-enter-opacity:0}.data-open\\:zoom-in-95:where([data-state=open]),.data-open\\:zoom-in-95:where([data-open]:not([data-open=false])){--tw-enter-scale:.95}.data-\\[side\\=bottom\\]\\:data-open\\:slide-in-from-bottom-10[data-side=bottom]:where([data-state=open]),.data-\\[side\\=bottom\\]\\:data-open\\:slide-in-from-bottom-10[data-side=bottom]:where([data-open]:not([data-open=false])){--tw-enter-translate-y:calc(.1 * 100%)}.data-\\[side\\=left\\]\\:data-open\\:slide-in-from-left-10[data-side=left]:where([data-state=open]),.data-\\[side\\=left\\]\\:data-open\\:slide-in-from-left-10[data-side=left]:where([data-open]:not([data-open=false])){--tw-enter-translate-x:calc(.1 * -100%)}.data-\\[side\\=right\\]\\:data-open\\:slide-in-from-right-10[data-side=right]:where([data-state=open]),.data-\\[side\\=right\\]\\:data-open\\:slide-in-from-right-10[data-side=right]:where([data-open]:not([data-open=false])){--tw-enter-translate-x:calc(.1 * 100%)}.data-\\[side\\=top\\]\\:data-open\\:slide-in-from-top-10[data-side=top]:where([data-state=open]),.data-\\[side\\=top\\]\\:data-open\\:slide-in-from-top-10[data-side=top]:where([data-open]:not([data-open=false])){--tw-enter-translate-y:calc(.1 * -100%)}.data-closed\\:animate-out:where([data-state=closed]),.data-closed\\:animate-out:where([data-closed]:not([data-closed=false])){animation:exit var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-closed\\:fade-out-0:where([data-state=closed]),.data-closed\\:fade-out-0:where([data-closed]:not([data-closed=false])){--tw-exit-opacity:0}.data-closed\\:zoom-out-95:where([data-state=closed]),.data-closed\\:zoom-out-95:where([data-closed]:not([data-closed=false])){--tw-exit-scale:.95}.data-\\[side\\=bottom\\]\\:data-closed\\:slide-out-to-bottom-10[data-side=bottom]:where([data-state=closed]),.data-\\[side\\=bottom\\]\\:data-closed\\:slide-out-to-bottom-10[data-side=bottom]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-y:calc(.1 * 100%)}.data-\\[side\\=left\\]\\:data-closed\\:slide-out-to-left-10[data-side=left]:where([data-state=closed]),.data-\\[side\\=left\\]\\:data-closed\\:slide-out-to-left-10[data-side=left]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-x:calc(.1 * -100%)}.data-\\[side\\=right\\]\\:data-closed\\:slide-out-to-right-10[data-side=right]:where([data-state=closed]),.data-\\[side\\=right\\]\\:data-closed\\:slide-out-to-right-10[data-side=right]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-x:calc(.1 * 100%)}.data-\\[side\\=top\\]\\:data-closed\\:slide-out-to-top-10[data-side=top]:where([data-state=closed]),.data-\\[side\\=top\\]\\:data-closed\\:slide-out-to-top-10[data-side=top]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-y:calc(.1 * -100%)}.data-checked\\:border-primary:where([data-state=checked]),.data-checked\\:border-primary:where([data-checked]:not([data-checked=false])){border-color:var(--accent)}.data-checked\\:bg-primary:where([data-state=checked]),.data-checked\\:bg-primary:where([data-checked]:not([data-checked=false])){background-color:var(--accent)}.data-checked\\:text-primary-foreground:where([data-state=checked]),.data-checked\\:text-primary-foreground:where([data-checked]:not([data-checked=false])){color:var(--accent-contrast)}:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:data-checked\\:border-primary):where([data-state=checked]),:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:data-checked\\:border-primary):where([data-checked]:not([data-checked=false])){border-color:var(--accent)}.dark\\:data-checked\\:bg-primary:where([data-theme=dark] *,[data-theme=dark]):where([data-state=checked]),.dark\\:data-checked\\:bg-primary:where([data-theme=dark] *,[data-theme=dark]):where([data-checked]:not([data-checked=false])){background-color:var(--accent)}.data-selected\\:bg-muted:where([data-selected=true]){background-color:var(--bg-elev-2)}.data-selected\\:text-foreground:where([data-selected=true]){color:var(--text)}.data-disabled\\:pointer-events-none:where([data-disabled=true]),.data-disabled\\:pointer-events-none:where([data-disabled]:not([data-disabled=false])){pointer-events:none}.data-disabled\\:opacity-50:where([data-disabled=true]),.data-disabled\\:opacity-50:where([data-disabled]:not([data-disabled=false])){opacity:.5}.\\[\\&_code\\]\\:rounded-sm code{border-radius:calc(var(--radius) * .6)}.\\[\\&_code\\]\\:bg-\\[var\\(--bg-active\\)\\] code{background-color:var(--bg-active)}.\\[\\&_code\\]\\:px-1 code{padding-inline:var(--spacing)}.\\[\\&_code\\]\\:py-px code{padding-block:1px}.\\[\\&_code\\]\\:font-mono code{font-family:var(--mono)}.\\[\\&_code\\]\\:text-\\[11px\\] code{font-size:11px}.\\[\\&_code\\]\\:text-foreground code{color:var(--text)}.\\[\\&_p\\]\\:m-0 p{margin:0}.\\[\\&_p\\]\\:max-w-\\[46ch\\] p{max-width:46ch}.\\[\\&_svg\\]\\:pointer-events-none svg{pointer-events:none}.\\[\\&_svg\\]\\:shrink-0 svg{flex-shrink:0}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-2\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3 svg:not([class*=size-]){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-4 svg:not([class*=size-]){width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}.\\[\\.border-b\\]\\:pb-\\(--card-spacing\\).border-b{padding-bottom:var(--card-spacing)}.\\[\\.border-b\\]\\:pb-2.border-b{padding-bottom:calc(var(--spacing) * 2)}.\\[\\.border-t\\]\\:pt-\\(--card-spacing\\).border-t{padding-top:var(--card-spacing)}.\\[\\.border-t\\]\\:pt-2.border-t{padding-top:calc(var(--spacing) * 2)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:px-2\\.5 *)[cmdk-group-heading]{padding-inline:calc(var(--spacing) * 2.5)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:py-1\\.5 *)[cmdk-group-heading]{padding-block:calc(var(--spacing) * 1.5)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:text-xs *)[cmdk-group-heading]{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:font-medium *)[cmdk-group-heading]{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:text-muted-foreground *)[cmdk-group-heading]{color:var(--text-dim)}:is(.\\*\\:\\[a\\]\\:underline>*):is(a){text-decoration-line:underline}:is(.\\*\\:\\[a\\]\\:underline-offset-3>*):is(a){text-underline-offset:3px}@media (hover:hover){.\\[a\\]\\:hover\\:bg-destructive\\/20:is(a):hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.\\[a\\]\\:hover\\:bg-destructive\\/20:is(a):hover{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.\\[a\\]\\:hover\\:bg-muted:is(a):hover{background-color:var(--bg-elev-2)}.\\[a\\]\\:hover\\:bg-primary\\/80:is(a):hover{background-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.\\[a\\]\\:hover\\:bg-primary\\/80:is(a):hover{background-color:color-mix(in oklab, var(--accent) 80%, transparent)}}.\\[a\\]\\:hover\\:bg-secondary\\/80:is(a):hover{background-color:var(--bg-elev-2)}@supports (color:color-mix(in lab, red, red)){.\\[a\\]\\:hover\\:bg-secondary\\/80:is(a):hover{background-color:color-mix(in oklab, var(--bg-elev-2) 80%, transparent)}}.\\[a\\]\\:hover\\:text-muted-foreground:is(a):hover{color:var(--text-dim)}:is(.\\*\\:\\[a\\]\\:hover\\:text-foreground>*):is(a):hover{color:var(--text)}}:is(.\\*\\:\\[img\\:first-child\\]\\:rounded-t-lg>*):is(img:first-child){border-top-left-radius:var(--radius);border-top-right-radius:var(--radius)}:is(.\\*\\:\\[img\\:last-child\\]\\:rounded-b-lg>*):is(img:last-child){border-bottom-right-radius:var(--radius);border-bottom-left-radius:var(--radius)}:is(.\\*\\:\\[span\\]\\:last\\:flex>*):is(span):last-child{display:flex}:is(.\\*\\:\\[span\\]\\:last\\:items-center>*):is(span):last-child{align-items:center}:is(.\\*\\:\\[span\\]\\:last\\:gap-2>*):is(span):last-child{gap:calc(var(--spacing) * 2)}:is(.data-\\[variant\\=destructive\\]\\:\\*\\:\\[svg\\]\\:text-destructive[data-variant=destructive]>*):is(svg){color:var(--red)}:is(.data-selected\\:\\*\\:\\[svg\\]\\:text-foreground:where([data-selected=true])>*):is(svg){color:var(--text)}.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:border-ring:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){border-color:var(--accent)}.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:ring-2:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:ring-ring\\/30:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:ring-ring\\/30:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){--tw-ring-color:color-mix(in oklab, var(--accent) 30%, transparent)}}.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:border-destructive:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){border-color:var(--red)}.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-2:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/20:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/20:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.dark\\:has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.\\[\\&\\>\\[data-slot\\=progress-indicator\\]\\]\\:bg-primary>[data-slot=progress-indicator]{background-color:var(--accent)}.\\[\\&\\>a\\]\\:underline>a{text-decoration-line:underline}.\\[\\&\\>a\\]\\:underline-offset-4>a{text-underline-offset:4px}.\\[\\&\\>a\\:hover\\]\\:text-primary>a:hover{color:var(--accent)}.has-\\[\\>\\[data-align\\=block-end\\]\\]\\:\\[\\&\\>input\\]\\:pt-3:has(>[data-align=block-end])>input{padding-top:calc(var(--spacing) * 3)}.has-\\[\\>\\[data-align\\=block-start\\]\\]\\:\\[\\&\\>input\\]\\:pb-3:has(>[data-align=block-start])>input{padding-bottom:calc(var(--spacing) * 3)}.has-\\[\\>\\[data-align\\=inline-end\\]\\]\\:\\[\\&\\>input\\]\\:pr-1\\.5:has(>[data-align=inline-end])>input{padding-right:calc(var(--spacing) * 1.5)}.has-\\[\\>\\[data-align\\=inline-start\\]\\]\\:\\[\\&\\>input\\]\\:pl-1\\.5:has(>[data-align=inline-start])>input{padding-left:calc(var(--spacing) * 1.5)}.\\[\\&\\>svg\\]\\:pointer-events-none>svg{pointer-events:none}.\\[\\&\\>svg\\]\\:size-2\\.5\\!>svg{width:calc(var(--spacing) * 2.5)!important;height:calc(var(--spacing) * 2.5)!important}.\\[\\&\\>svg\\]\\:size-3\\.5>svg{width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.\\[\\&\\>svg\\]\\:size-4>svg{width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}:is(:where(.group\\/avatar-group):has([data-size=lg]) .group-has-data-\\[size\\=lg\\]\\/avatar-group\\:\\[\\&\\>svg\\]\\:size-5)>svg{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}:is(:where(.group\\/avatar-group):has([data-size=sm]) .group-has-data-\\[size\\=sm\\]\\/avatar-group\\:\\[\\&\\>svg\\]\\:size-3)>svg{width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}:is(:where(.group\\/avatar)[data-size=default] .group-data-\\[size\\=default\\]\\/avatar\\:\\[\\&\\>svg\\]\\:size-2)>svg,:is(:where(.group\\/avatar)[data-size=lg] .group-data-\\[size\\=lg\\]\\/avatar\\:\\[\\&\\>svg\\]\\:size-2)>svg{width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}:is(:where(.group\\/avatar)[data-size=sm] .group-data-\\[size\\=sm\\]\\/avatar\\:\\[\\&\\>svg\\]\\:hidden)>svg{display:none}.\\[\\&\\>svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3>svg:not([class*=size-]){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.\\[\\&\\>svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3\\.5>svg:not([class*=size-]){width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}@media (hover:none){.\\[\\@media\\(hover\\:none\\)\\]\\:opacity-100{opacity:1}}}@property --tw-animation-delay{syntax:\"*\";inherits:false;initial-value:0s}@property --tw-animation-direction{syntax:\"*\";inherits:false;initial-value:normal}@property --tw-animation-duration{syntax:\"*\";inherits:false}@property --tw-animation-fill-mode{syntax:\"*\";inherits:false;initial-value:none}@property --tw-animation-iteration-count{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-blur{syntax:\"*\";inherits:false}@property --tw-enter-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-enter-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-enter-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-enter-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-blur{syntax:\"*\";inherits:false}@property --tw-exit-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-exit-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-exit-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-exit-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-t{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-b{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-s{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-e{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-mask{syntax:\"*\";inherits:false}@property --shimmer-angle{syntax:\"<angle>\";inherits:true;initial-value:20deg}@property --shimmer-image{syntax:\"*\";inherits:false}@property --shimmer-text-fill{syntax:\"*\";inherits:false}@media (prefers-reduced-motion:reduce){.shimmer{-webkit-text-fill-color:currentColor;background-image:none;animation:none}}@property --tw-translate-x{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-y{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-z{syntax:\"*\";inherits:false;initial-value:0}@property --tw-rotate-x{syntax:\"*\";inherits:false}@property --tw-rotate-y{syntax:\"*\";inherits:false}@property --tw-rotate-z{syntax:\"*\";inherits:false}@property --tw-skew-x{syntax:\"*\";inherits:false}@property --tw-skew-y{syntax:\"*\";inherits:false}@property --tw-pan-x{syntax:\"*\";inherits:false}@property --tw-pan-y{syntax:\"*\";inherits:false}@property --tw-pinch-zoom{syntax:\"*\";inherits:false}@property --tw-space-x-reverse{syntax:\"*\";inherits:false;initial-value:0}@property --tw-border-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-leading{syntax:\"*\";inherits:false}@property --tw-font-weight{syntax:\"*\";inherits:false}@property --tw-tracking{syntax:\"*\";inherits:false}@property --tw-ordinal{syntax:\"*\";inherits:false}@property --tw-slashed-zero{syntax:\"*\";inherits:false}@property --tw-numeric-figure{syntax:\"*\";inherits:false}@property --tw-numeric-spacing{syntax:\"*\";inherits:false}@property --tw-numeric-fraction{syntax:\"*\";inherits:false}@property --tw-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-shadow-color{syntax:\"*\";inherits:false}@property --tw-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-inset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-shadow-color{syntax:\"*\";inherits:false}@property --tw-inset-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-ring-color{syntax:\"*\";inherits:false}@property --tw-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-ring-color{syntax:\"*\";inherits:false}@property --tw-inset-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-ring-inset{syntax:\"*\";inherits:false}@property --tw-ring-offset-width{syntax:\"<length>\";inherits:false;initial-value:0}@property --tw-ring-offset-color{syntax:\"*\";inherits:false;initial-value:#fff}@property --tw-ring-offset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-outline-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-blur{syntax:\"*\";inherits:false}@property --tw-brightness{syntax:\"*\";inherits:false}@property --tw-contrast{syntax:\"*\";inherits:false}@property --tw-grayscale{syntax:\"*\";inherits:false}@property --tw-hue-rotate{syntax:\"*\";inherits:false}@property --tw-invert{syntax:\"*\";inherits:false}@property --tw-opacity{syntax:\"*\";inherits:false}@property --tw-saturate{syntax:\"*\";inherits:false}@property --tw-sepia{syntax:\"*\";inherits:false}@property --tw-drop-shadow{syntax:\"*\";inherits:false}@property --tw-drop-shadow-color{syntax:\"*\";inherits:false}@property --tw-drop-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-drop-shadow-size{syntax:\"*\";inherits:false}@property --tw-duration{syntax:\"*\";inherits:false}@property --tw-ease{syntax:\"*\";inherits:false}@property --tw-content{syntax:\"*\";inherits:false;initial-value:\"\"}@property --tw-backdrop-blur{syntax:\"*\";inherits:false}@property --tw-backdrop-brightness{syntax:\"*\";inherits:false}@property --tw-backdrop-contrast{syntax:\"*\";inherits:false}@property --tw-backdrop-grayscale{syntax:\"*\";inherits:false}@property --tw-backdrop-hue-rotate{syntax:\"*\";inherits:false}@property --tw-backdrop-invert{syntax:\"*\";inherits:false}@property --tw-backdrop-opacity{syntax:\"*\";inherits:false}@property --tw-backdrop-saturate{syntax:\"*\";inherits:false}@property --tw-backdrop-sepia{syntax:\"*\";inherits:false}@keyframes pulse{50%{opacity:.5}}@keyframes enter{0%{opacity:var(--tw-enter-opacity,1);transform:translate3d(var(--tw-enter-translate-x,0), var(--tw-enter-translate-y,0), 0) scale3d(var(--tw-enter-scale,1), var(--tw-enter-scale,1), var(--tw-enter-scale,1)) rotate(var(--tw-enter-rotate,0));filter:blur(var(--tw-enter-blur))}}@keyframes exit{to{opacity:var(--tw-exit-opacity,1);transform:translate3d(var(--tw-exit-translate-x,0), var(--tw-exit-translate-y,0), 0) scale3d(var(--tw-exit-scale,1), var(--tw-exit-scale,1), var(--tw-exit-scale,1)) rotate(var(--tw-exit-rotate,0));filter:blur(var(--tw-exit-blur))}}";
 // node_modules/lucide-react/dist/esm/shared/src/utils/toKebabCase.mjs
 const toKebabCase = (value) => {
 	if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) return value;
@@ -178,7 +179,7 @@ function createLucideIcon(iconDataOrName, iconNode = [], aliases = []) {
 	return Component;
 }
 // node_modules/lucide-react/dist/esm/icons/calendar.mjs
-const __iconData$14 = {
+const __iconData$17 = {
 	name: "calendar",
 	size: 24,
 	node: [
@@ -204,10 +205,10 @@ const __iconData$14 = {
 		}]
 	]
 };
-__iconData$14.node;
-const Calendar = createLucideIcon(__iconData$14);
+__iconData$17.node;
+const Calendar = createLucideIcon(__iconData$17);
 // node_modules/lucide-react/dist/esm/icons/check.mjs
-const __iconData$13 = {
+const __iconData$16 = {
 	name: "check",
 	size: 24,
 	node: [["path", {
@@ -215,8 +216,41 @@ const __iconData$13 = {
 		key: "1gmf2c"
 	}]]
 };
+__iconData$16.node;
+const Check = createLucideIcon(__iconData$16);
+// node_modules/lucide-react/dist/esm/icons/chevron-down.mjs
+const __iconData$15 = {
+	name: "chevron-down",
+	size: 24,
+	node: [["path", {
+		d: "m6 9 6 6 6-6",
+		key: "qrunsl"
+	}]]
+};
+__iconData$15.node;
+const ChevronDown = createLucideIcon(__iconData$15);
+// node_modules/lucide-react/dist/esm/icons/chevron-right.mjs
+const __iconData$14 = {
+	name: "chevron-right",
+	size: 24,
+	node: [["path", {
+		d: "m9 18 6-6-6-6",
+		key: "mthhwq"
+	}]]
+};
+__iconData$14.node;
+const ChevronRight = createLucideIcon(__iconData$14);
+// node_modules/lucide-react/dist/esm/icons/chevron-up.mjs
+const __iconData$13 = {
+	name: "chevron-up",
+	size: 24,
+	node: [["path", {
+		d: "m18 15-6-6-6 6",
+		key: "153udz"
+	}]]
+};
 __iconData$13.node;
-const Check = createLucideIcon(__iconData$13);
+const ChevronUp = createLucideIcon(__iconData$13);
 // node_modules/lucide-react/dist/esm/icons/columns-3.mjs
 const __iconData$12 = {
 	name: "columns-3",
@@ -473,79 +507,12 @@ const __iconData = {
 	}]]
 };
 __iconData.node;
-const X = createLucideIcon(__iconData);
-// node_modules/clsx/dist/clsx.mjs
-function r(e) {
-	var t, f, n = "";
-	if ("string" == typeof e || "number" == typeof e) n += e;
-	else if ("object" == typeof e) if (Array.isArray(e)) {
-		var o = e.length;
-		for (t = 0; t < o; t++) e[t] && (f = r(e[t])) && (n && (n += " "), n += f);
-	} else for (f in e) e[f] && (n && (n += " "), n += f);
-	return n;
-}
-function clsx() {
-	for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
-	return n;
-}
-// node_modules/class-variance-authority/dist/index.mjs
-/**
-* Copyright 2022 Joe Bell. All rights reserved.
-*
-* This file is licensed to you under the Apache License, Version 2.0
-* (the "License"); you may not use this file except in compliance with the
-* License. You may obtain a copy of the License at
-*
-*   http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
-* WARRANTIES OR REPRESENTATIONS OF ANY KIND, either express or implied. See the
-* License for the specific language governing permissions and limitations under
-* the License.
-*/ const falsyToString = (value) => typeof value === "boolean" ? `${value}` : value === 0 ? "0" : value;
-const cx = clsx;
-const cva = (base, config) => (props) => {
-	var _config_compoundVariants;
-	if ((config === null || config === void 0 ? void 0 : config.variants) == null) return cx(base, props === null || props === void 0 ? void 0 : props.class, props === null || props === void 0 ? void 0 : props.className);
-	const { variants, defaultVariants } = config;
-	const getVariantClassNames = Object.keys(variants).map((variant) => {
-		const variantProp = props === null || props === void 0 ? void 0 : props[variant];
-		const defaultVariantProp = defaultVariants === null || defaultVariants === void 0 ? void 0 : defaultVariants[variant];
-		if (variantProp === null) return null;
-		const variantKey = falsyToString(variantProp) || falsyToString(defaultVariantProp);
-		return variants[variant][variantKey];
-	});
-	const propsWithoutUndefined = props && Object.entries(props).reduce((acc, param) => {
-		let [key, value] = param;
-		if (value === void 0) return acc;
-		acc[key] = value;
-		return acc;
-	}, {});
-	const getCompoundVariantClassNames = config === null || config === void 0 ? void 0 : (_config_compoundVariants = config.compoundVariants) === null || _config_compoundVariants === void 0 ? void 0 : _config_compoundVariants.reduce((acc, param) => {
-		let { class: cvClass, className: cvClassName, ...compoundVariantOptions } = param;
-		return Object.entries(compoundVariantOptions).every((param) => {
-			let [key, value] = param;
-			return Array.isArray(value) ? value.includes({
-				...defaultVariants,
-				...propsWithoutUndefined
-			}[key]) : {
-				...defaultVariants,
-				...propsWithoutUndefined
-			}[key] === value;
-		}) ? [
-			...acc,
-			cvClass,
-			cvClassName
-		] : acc;
-	}, []);
-	return cx(base, getVariantClassNames, getCompoundVariantClassNames, props === null || props === void 0 ? void 0 : props.class, props === null || props === void 0 ? void 0 : props.className);
-};
+const X$1 = createLucideIcon(__iconData);
 // node_modules/cn/dist/tables.js
-const P = 48;
-const U = (s, o = 0) => {
+const P$1 = 48;
+const U$1 = (s, o = 0) => {
 	const out = new Int32Array(s.length);
-	for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) - P - o;
+	for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) - P$1 - o;
 	return out;
 };
 const PS = (counts) => {
@@ -557,7 +524,7 @@ const DZ = (s) => {
 	const out = new Int32Array(s.length);
 	let a = 0;
 	for (let i = 0; i < s.length; i++) {
-		const z = s.charCodeAt(i) - P;
+		const z = s.charCodeAt(i) - P$1;
 		a += z >>> 1 ^ -(z & 1);
 		out[i] = a;
 	}
@@ -565,8 +532,8 @@ const DZ = (s) => {
 };
 const GROUP_COUNT = 384;
 const customValidatorNames = [];
-const edgeStart = PS(U("E0500002005282000000002000150000020021820000011200000003022202000300004200120000200420001200021200301200010400162000010000220021010:2192001200220012000220012000200200200400010200040000000000400200108200110100000022010313000162002000020020012020080213000228200000000082000000000120002000120020020040101020300130001001010"));
-const labelStart = PS(U(":11111111211111119311546544411119731869:671397415686432441111111111161114151214313433415:78311132233313187211117221449443411141111151152226611131111112212518142224214215421421542142424242516171151615616347111111111197911327451111111111111111111113134714133513411111311111111111111111111112444411111342312715245411117:3"));
+const edgeStart = PS(U$1("E0500002005282000000002000150000020021820000011200000003022202000300004200120000200420001200021200301200010400162000010000220021010:2192001200220012000220012000200200200400010200040000000000400200108200110100000022010313000162002000020020012020080213000228200000000082000000000120002000120020020040101020300130001001010"));
+const labelStart = PS(U$1(":11111111211111119311546544411119731869:671397415686432441111111111161114151214313433415:78311132233313187211117221449443411141111151152226611131111112212518142224214215421421542142424242516171151615616347111111111197911327451111111111111111111113134714133513411111311111111111111111111112444411111342312715245411117:3"));
 const labelText = "@containerabcdefghinlmoprstunderlineviawzccentlignnimatespectuto-colsrowsaglorightnessckdrop-sisbcontrastfiltergrayscalehue-rotateinvertopacityslurrightnessaturateepia-coniclinearpositionradialsizeockurrderttom-belrstxyespacing-xyaretoursorlnt-umnsendspantartainentrasteividerop-shadowurationcorationlay-xyasendillexontromlter-featuresstretchapr-xyayscaleidow-colsrowsue-rotatedentlinesetvert-beringsxyeshadoweiadingftnest-clamp-imageabein-lrstxyskx--b-coniclpositionrsizet-x-y-fromto-fromto-inearfromto-fromto-adialfromto-fromtofromtofromtofromtoblockhinlinew-screenesblockhinlinewbjectpacityrutlinederigin-offsetbelrstxyesrspective-originaceholderioghtng-offsettateundedw-xyz-belrstlreseslr-endspantartaturatecepiahizekewpace-taleroll-xyz-barmpbelrstxyesbelrstxyes-thumbrackadowrink-xyxyartrokeabextora-shadowpckingnsformitionlate-xyz-offsetill-changeoom";
 const edgeTarget = (() => {
 	const N = edgeStart.length - 1;
@@ -591,10 +558,10 @@ const edgeTarget = (() => {
 	}
 	return out;
 })();
-const nodeGroup = U("02000000000000900<=0?000B000F00F00ŏI0J0LNPRTVX0000]_a00000000000000000000000rst0000000zŏ00000000000ŏ0000000ŏ00000000000000000000000000000000000000000000000000000000000000Ë000000000000000000000Þ000000000000000000ð0000000ø0ùúûüýþÿĀāĂăĄąĆ000000000000000000000000000000000000000000ħ0ĨĪ00000000000000000000ļĽ00000Ŭ000000", 1);
-const vlistPat = PS(U("123333359346463635126536711576"));
-const vlistOps = U("93203242332583253248325D>E?F@03263243255B:032523853:0325B:8GA032542H<C=12727B:0328432553;D>E?3257D>032585:0325B:;0328B:032");
-const vlistRef = U("012113445661666666789111:5;;;;;;;;444;;;:62999<1161=62>>?61:21@ABCD4446996:64E:::;:?::64:F114GHHIHHHHIHH1HH1HH1HHHHHH::EEJ4444::EE4444441691;644444114244444:;K6666555555555555555999666664444444444444444444444226?6:66644L9M?D:111::::6DE199");
+const nodeGroup = U$1("02000000000000900<=0?000B000F00F00ŏI0J0LNPRTVX0000]_a00000000000000000000000rst0000000zŏ00000000000ŏ0000000ŏ00000000000000000000000000000000000000000000000000000000000000Ë000000000000000000000Þ000000000000000000ð0000000ø0ùúûüýþÿĀāĂăĄąĆ000000000000000000000000000000000000000000ħ0ĨĪ00000000000000000000ļĽ00000Ŭ000000", 1);
+const vlistPat = PS(U$1("123333359346463635126536711576"));
+const vlistOps = U$1("93203242332583253248325D>E?F@03263243255B:032523853:0325B:8GA032542H<C=12727B:0328432553;D>E?3257D>032585:0325B:;0328B:032");
+const vlistRef = U$1("012113445661666666789111:5;;;;;;;;444;;;:62999<1161=62>>?61:21@ABCD4446996:64E:::;:?::64:F114GHHIHHHHIHH1HH1HH1HHHHHH::EEJ4444::EE4444441691;644444114244444:;K6666555555555555555999666664444444444444444444444226?6:66644L9M?D:111::::6DE199");
 const vlistGroup = DZ("020200202020020020020020020020200200200200200200200002020202001003040106000200200200200200200200200200200200200200200200200200200200200200200200200200200200020020020020020020002020200202002002002002002002002002002020002002020020200220200200200200200200200200200200020020020000200020002000200200200020020020002000200200200020020202002020202000200200020022000200200020020002002000200220002002000200W0Z00020020002002020002002000200g0j0002002000200200020020002002000200200020020002000200002000002002002002002000200020000200002002002002002002002020020020200200200200200200200200202020020020020020020020020002002002020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020020002002002002002002000200200200200200200200200200020202020002000200020002002002002000020200200");
 const nodeVlist = (() => {
 	const out = (/* @__PURE__ */ new Int32Array(319)).fill(-1);
@@ -637,11 +604,11 @@ const poolOffsets = /* @__PURE__ */ new Int32Array(1022);
 	}
 }
 const adjGid = DZ("0b2N:222@R>F@286¦2@H2D266226FB22B2>BD\\6N22222Z222D222p");
-const adjStart = PS(U("1::24444432:442:44:44>222222:44:4421322511111311111114"));
+const adjStart = PS(U$1("1::24444432:442:44:44>222222:44:4421322511111311111114"));
 const adjTgt = DZ("24A;33N=C@H4A;33N=C@<27;83:;8393NQ:3NQʰ222ˉºŴŽ2R2=18cƴÅŇ=cĞÛC1ƈǝȈ:ħ25=11D3A@4=<1;1DEr25;11B3?<6;:371BCn9@7=<8192>2E121@9@EHE@9>2T25511<398454131<=V25511<398454131<=ƧNž2Đå242L222290000f22500ɛ000ǘ222");
-const patGid = U("ĳ");
-const patTgt = U("");
-const postfixLookupGroups = U("1");
+const patGid = U$1("ĳ");
+const patTgt = U$1("");
+const postfixLookupGroups = U$1("1");
 var tables_generated_default = {
 	GROUP_COUNT,
 	customValidatorNames,
@@ -1704,8 +1671,8 @@ const instance = /* @__PURE__ */ createEngine(tables_generated_default);
 const cn = /* @__PURE__ */ wrapClsx(instance.mergeString, instance);
 instance.merge;
 // node_modules/@radix-ui/react-compose-refs/dist/index.mjs
-var __defProp$31 = Object.defineProperty;
-var __name$31 = (target, value) => __defProp$31(target, "name", {
+var __defProp$42 = Object.defineProperty;
+var __name$42 = (target, value) => __defProp$42(target, "name", {
 	value,
 	configurable: true
 });
@@ -1713,7 +1680,7 @@ function setRef$1(ref, value) {
 	if (typeof ref === "function") return ref(value);
 	else if (ref !== null && ref !== void 0) ref.current = value;
 }
-__name$31(setRef$1, "setRef");
+__name$42(setRef$1, "setRef");
 function composeRefs(...refs) {
 	return (node) => {
 		let hasCleanup = false;
@@ -1731,14 +1698,14 @@ function composeRefs(...refs) {
 		};
 	};
 }
-__name$31(composeRefs, "composeRefs");
+__name$42(composeRefs, "composeRefs");
 function useComposedRefs(...refs) {
 	return React.useCallback(composeRefs(...refs), refs);
 }
-__name$31(useComposedRefs, "useComposedRefs");
+__name$42(useComposedRefs, "useComposedRefs");
 // node_modules/@radix-ui/utils/dist/aria.mjs
-var __defProp$30 = Object.defineProperty;
-var __name$30 = (target, value) => __defProp$30(target, "name", {
+var __defProp$41 = Object.defineProperty;
+var __name$41 = (target, value) => __defProp$41(target, "name", {
 	value,
 	configurable: true
 });
@@ -1750,24 +1717,24 @@ function concatAriaDescribedby(...values) {
 	}
 	return ids.size > 0 ? Array.from(ids).join(" ") : void 0;
 }
-__name$30(concatAriaDescribedby, "concatAriaDescribedby");
+__name$41(concatAriaDescribedby, "concatAriaDescribedby");
 // node_modules/@radix-ui/utils/dist/type-checking.mjs
-var __defProp$29 = Object.defineProperty;
-var __name$29 = (target, value) => __defProp$29(target, "name", {
+var __defProp$40 = Object.defineProperty;
+var __name$40 = (target, value) => __defProp$40(target, "name", {
 	value,
 	configurable: true
 });
-function isFunction$1(value) {
+function isFunction$3(value) {
 	return !(!value || "[object Function]" !== {}.toString.call(value));
 }
-__name$29(isFunction$1, "isFunction");
+__name$40(isFunction$3, "isFunction");
 function isPromiseLike(value) {
 	return typeof value === "object" && value !== null && "then" in value;
 }
-__name$29(isPromiseLike, "isPromiseLike");
+__name$40(isPromiseLike, "isPromiseLike");
 // node_modules/@radix-ui/utils/dist/react.mjs
-var __defProp$28 = Object.defineProperty;
-var __name$28 = (target, value) => __defProp$28(target, "name", {
+var __defProp$39 = Object.defineProperty;
+var __name$39 = (target, value) => __defProp$39(target, "name", {
 	value,
 	configurable: true
 });
@@ -1776,20 +1743,20 @@ var REACT_LAZY_TYPE = Symbol.for("react.lazy");
 function isLazyComponent(element) {
 	return element != null && typeof element === "object" && "$$typeof" in element && element.$$typeof === REACT_LAZY_TYPE && "_payload" in element && isPromiseLike(element._payload);
 }
-__name$28(isLazyComponent, "isLazyComponent");
+__name$39(isLazyComponent, "isLazyComponent");
 function whenMouse(handler) {
 	return (event) => event.pointerType === "mouse" ? handler(event) : void 0;
 }
-__name$28(whenMouse, "whenMouse");
+__name$39(whenMouse, "whenMouse");
 function useUnwrappedLazy(value) {
 	let unwrapped = value;
 	while (isLazyComponent(unwrapped) && typeof use$1 === "function") unwrapped = use$1(unwrapped._payload);
 	return unwrapped;
 }
-__name$28(useUnwrappedLazy, "useUnwrappedLazy");
+__name$39(useUnwrappedLazy, "useUnwrappedLazy");
 // node_modules/@radix-ui/react-slot/dist/index.mjs
-var __defProp$27 = Object.defineProperty;
-var __name$27 = (target, value) => __defProp$27(target, "name", {
+var __defProp$38 = Object.defineProperty;
+var __name$38 = (target, value) => __defProp$38(target, "name", {
 	value,
 	configurable: true
 });
@@ -1827,18 +1794,18 @@ function createSlot(ownerName) {
 	Slot2.displayName = `${ownerName}.Slot`;
 	return Slot2;
 }
-__name$27(createSlot, "createSlot");
-var Slot$2 = /* @__PURE__ */ createSlot("Slot");
+__name$38(createSlot, "createSlot");
+var Slot$4 = /* @__PURE__ */ createSlot("Slot");
 var SLOTTABLE_IDENTIFIER = Symbol.for("radix.slottable");
 // @__NO_SIDE_EFFECTS__
 function createSlottable(ownerName) {
-	const Slottable2 = /* @__PURE__ */ __name$27((props) => "child" in props ? props.children(props.child) : props.children, "Slottable");
+	const Slottable2 = /* @__PURE__ */ __name$38((props) => "child" in props ? props.children(props.child) : props.children, "Slottable");
 	Slottable2.displayName = `${ownerName}.Slottable`;
 	Slottable2.__radixId = SLOTTABLE_IDENTIFIER;
 	return Slottable2;
 }
-__name$27(createSlottable, "createSlottable");
-var getSlottableElementFromSlottable = /* @__PURE__ */ __name$27((slottable, child) => {
+__name$38(createSlottable, "createSlottable");
+var getSlottableElementFromSlottable = /* @__PURE__ */ __name$38((slottable, child) => {
 	if ("child" in slottable.props) {
 		if (!React.isValidElement(child)) return null;
 		return React.cloneElement(child, void 0, slottable.props.children(child.props.children));
@@ -1869,7 +1836,7 @@ function mergeProps(slotProps, childProps) {
 		...overrideProps
 	};
 }
-__name$27(mergeProps, "mergeProps");
+__name$38(mergeProps, "mergeProps");
 function getElementRef$1(element) {
 	let getter = Object.getOwnPropertyDescriptor(element.props, "ref")?.get;
 	let mayWarn = getter && "isReactWarning" in getter && getter.isReactWarning;
@@ -1879,20 +1846,20 @@ function getElementRef$1(element) {
 	if (mayWarn) return element.props.ref;
 	return element.props.ref || element.ref;
 }
-__name$27(getElementRef$1, "getElementRef");
+__name$38(getElementRef$1, "getElementRef");
 function isSlottable(child) {
 	return React.isValidElement(child) && typeof child.type === "function" && "__radixId" in child.type && child.type.__radixId === SLOTTABLE_IDENTIFIER;
 }
-__name$27(isSlottable, "isSlottable");
-var createSlotError = /* @__PURE__ */ __name$27((ownerName) => {
+__name$38(isSlottable, "isSlottable");
+var createSlotError = /* @__PURE__ */ __name$38((ownerName) => {
 	return `${ownerName} failed to slot onto its children. Expected a single React element child or \`Slottable\`.`;
 }, "createSlotError");
-var createSlottableError = /* @__PURE__ */ __name$27((ownerName) => {
+var createSlottableError = /* @__PURE__ */ __name$38((ownerName) => {
 	return `${ownerName} failed to slot onto its \`Slottable\`. Expected \`Slottable\` to receive a single React element child.`;
 }, "createSlottableError");
 // node_modules/@radix-ui/react-primitive/dist/index.mjs
-var __defProp$26 = Object.defineProperty;
-var __name$26 = (target, value) => __defProp$26(target, "name", {
+var __defProp$37 = Object.defineProperty;
+var __name$37 = (target, value) => __defProp$37(target, "name", {
 	value,
 	configurable: true
 });
@@ -1934,10 +1901,10 @@ var Primitive = [
 function dispatchDiscreteCustomEvent(target, event) {
 	if (target) ReactDOM.flushSync(() => target.dispatchEvent(event));
 }
-__name$26(dispatchDiscreteCustomEvent, "dispatchDiscreteCustomEvent");
+__name$37(dispatchDiscreteCustomEvent, "dispatchDiscreteCustomEvent");
 // node_modules/@radix-ui/react-visually-hidden/dist/index.mjs
-var __defProp$25 = Object.defineProperty;
-var __name$25 = (target, value) => __defProp$25(target, "name", {
+var __defProp$36 = Object.defineProperty;
+var __name$36 = (target, value) => __defProp$36(target, "name", {
 	value,
 	configurable: true
 });
@@ -1953,7 +1920,7 @@ var VISUALLY_HIDDEN_STYLES = Object.freeze({
 	whiteSpace: "nowrap",
 	wordWrap: "normal"
 });
-var VisuallyHidden = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$25(function VisuallyHidden2(props, forwardedRef) {
+var VisuallyHidden = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$36(function VisuallyHidden2(props, forwardedRef) {
 	return /* @__PURE__ */ jsx(Primitive.span, {
 		...props,
 		ref: forwardedRef,
@@ -1964,8 +1931,8 @@ var VisuallyHidden = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$25(
 	});
 }, "VisuallyHidden"));
 // node_modules/@radix-ui/react-context/dist/index.mjs
-var __defProp$24 = Object.defineProperty;
-var __name$24 = (target, value) => __defProp$24(target, "name", {
+var __defProp$35 = Object.defineProperty;
+var __name$35 = (target, value) => __defProp$35(target, "name", {
 	value,
 	configurable: true
 });
@@ -1973,7 +1940,7 @@ var __name$24 = (target, value) => __defProp$24(target, "name", {
 function createContext2(rootComponentName, defaultContext) {
 	const Context = React.createContext(defaultContext);
 	Context.displayName = rootComponentName + "Context";
-	const Provider = /* @__PURE__ */ __name$24((props) => {
+	const Provider = /* @__PURE__ */ __name$35((props) => {
 		const { children, ...context } = props;
 		const value = React.useMemo(() => context, Object.values(context));
 		return /* @__PURE__ */ jsx(Context.Provider, {
@@ -1990,10 +1957,10 @@ function createContext2(rootComponentName, defaultContext) {
 		if (optional) return void 0;
 		throw new Error(`\`${consumerName}\` must be used within \`${rootComponentName}\``);
 	}
-	__name$24(useContext2, "useContext");
+	__name$35(useContext2, "useContext");
 	return [Provider, useContext2];
 }
-__name$24(createContext2, "createContext");
+__name$35(createContext2, "createContext");
 // @__NO_SIDE_EFFECTS__
 function createContextScope(scopeName, createContextScopeDeps = []) {
 	let defaultContexts = [];
@@ -2002,7 +1969,7 @@ function createContextScope(scopeName, createContextScopeDeps = []) {
 		BaseContext.displayName = rootComponentName + "Context";
 		const index = defaultContexts.length;
 		defaultContexts = [...defaultContexts, defaultContext];
-		const Provider = /* @__PURE__ */ __name$24((props) => {
+		const Provider = /* @__PURE__ */ __name$35((props) => {
 			const { scope, children, ...context } = props;
 			const Context = scope?.[scopeName]?.[index] || BaseContext;
 			const value = React.useMemo(() => context, Object.values(context));
@@ -2021,15 +1988,15 @@ function createContextScope(scopeName, createContextScopeDeps = []) {
 			if (optional) return void 0;
 			throw new Error(`\`${consumerName}\` must be used within \`${rootComponentName}\``);
 		}
-		__name$24(useContext2, "useContext");
+		__name$35(useContext2, "useContext");
 		return [Provider, useContext2];
 	}
-	__name$24(createContext3, "createContext");
-	const createScope = /* @__PURE__ */ __name$24(() => {
+	__name$35(createContext3, "createContext");
+	const createScope = /* @__PURE__ */ __name$35(() => {
 		const scopeContexts = defaultContexts.map((defaultContext) => {
 			return React.createContext(defaultContext);
 		});
-		return /* @__PURE__ */ __name$24(function useScope(scope) {
+		return /* @__PURE__ */ __name$35(function useScope(scope) {
 			const contexts = scope?.[scopeName] || scopeContexts;
 			return React.useMemo(() => ({ [`__scope${scopeName}`]: {
 				...scope,
@@ -2040,16 +2007,16 @@ function createContextScope(scopeName, createContextScopeDeps = []) {
 	createScope.scopeName = scopeName;
 	return [createContext3, composeContextScopes(createScope, ...createContextScopeDeps)];
 }
-__name$24(createContextScope, "createContextScope");
+__name$35(createContextScope, "createContextScope");
 function composeContextScopes(...scopes) {
 	const baseScope = scopes[0];
 	if (scopes.length === 1) return baseScope;
-	const createScope = /* @__PURE__ */ __name$24(() => {
+	const createScope = /* @__PURE__ */ __name$35(() => {
 		const scopeHooks = scopes.map((createScope2) => ({
 			useScope: createScope2(),
 			scopeName: createScope2.scopeName
 		}));
-		return /* @__PURE__ */ __name$24(function useComposedScopes(overrideScopes) {
+		return /* @__PURE__ */ __name$35(function useComposedScopes(overrideScopes) {
 			const nextScopes = scopeHooks.reduce((nextScopes2, { useScope, scopeName }) => {
 				const currentScope = useScope(overrideScopes)[`__scope${scopeName}`];
 				return {
@@ -2063,14 +2030,14 @@ function composeContextScopes(...scopes) {
 	createScope.scopeName = baseScope.scopeName;
 	return createScope;
 }
-__name$24(composeContextScopes, "composeContextScopes");
+__name$35(composeContextScopes, "composeContextScopes");
 // node_modules/@radix-ui/utils/dist/can-use-dom.mjs
 var canUseDOM = !!(typeof window !== "undefined" && window.document && window.document.createElement);
 // node_modules/@radix-ui/react-use-layout-effect/dist/index.mjs
-var useLayoutEffect2 = canUseDOM ? React.useLayoutEffect : () => {};
+var useLayoutEffect2$1 = canUseDOM ? React.useLayoutEffect : () => {};
 // node_modules/@radix-ui/react-collection/dist/index.mjs
-var __defProp$23 = Object.defineProperty;
-var __name$23 = (target, value) => __defProp$23(target, "name", {
+var __defProp$34 = Object.defineProperty;
+var __name$34 = (target, value) => __defProp$34(target, "name", {
 	value,
 	configurable: true
 });
@@ -2082,7 +2049,7 @@ function createCollection(name) {
 		collectionRef: { current: null },
 		itemMap: /* @__PURE__ */ new Map()
 	});
-	const CollectionProvider = /* @__PURE__ */ __name$23((props) => {
+	const CollectionProvider = /* @__PURE__ */ __name$34((props) => {
 		const { scope, children } = props;
 		const ref = React.useRef(null);
 		const itemMap = React.useRef(/* @__PURE__ */ new Map()).current;
@@ -2136,7 +2103,7 @@ function createCollection(name) {
 			return Array.from(context.itemMap.values()).sort((a, b) => orderedNodes.indexOf(a.ref.current) - orderedNodes.indexOf(b.ref.current));
 		}, [context.collectionRef, context.itemMap]);
 	}
-	__name$23(useCollection, "useCollection");
+	__name$34(useCollection, "useCollection");
 	return [
 		{
 			Provider: CollectionProvider,
@@ -2147,10 +2114,10 @@ function createCollection(name) {
 		createCollectionScope
 	];
 }
-__name$23(createCollection, "createCollection");
+__name$34(createCollection, "createCollection");
 var OrderedDict = class _OrderedDict extends Map {
 	static {
-		__name$23(this, "OrderedDict");
+		__name$34(this, "OrderedDict");
 	}
 	#keyCache = null;
 	constructor(entries) {
@@ -2434,18 +2401,18 @@ function at(array, index) {
 	const actualIndex = toSafeIndex(array, index);
 	return actualIndex === -1 ? void 0 : array[actualIndex];
 }
-__name$23(at, "at");
+__name$34(at, "at");
 function toSafeIndex(array, index) {
 	const length = array.length;
 	const relativeIndex = toSafeInteger(index);
 	const actualIndex = relativeIndex >= 0 ? relativeIndex : length + relativeIndex;
 	return actualIndex < 0 || actualIndex >= length ? -1 : actualIndex;
 }
-__name$23(toSafeIndex, "toSafeIndex");
+__name$34(toSafeIndex, "toSafeIndex");
 function toSafeInteger(number) {
 	return number !== number || number === 0 ? 0 : Math.trunc(number);
 }
-__name$23(toSafeInteger, "toSafeInteger");
+__name$34(toSafeInteger, "toSafeInteger");
 // @__NO_SIDE_EFFECTS__
 function createCollection2(name) {
 	const PROVIDER_NAME = name + "CollectionProvider";
@@ -2454,14 +2421,14 @@ function createCollection2(name) {
 	CollectionStableContextProvider.displayName = name + "CollectionStableContextProvider";
 	const [CollectionStatefulContextProvider, useStatefulCollectionContext] = createCollectionContext(PROVIDER_NAME);
 	CollectionStatefulContextProvider.displayName = name + "CollectionStatefulContextProvider";
-	const CollectionProvider = /* @__PURE__ */ __name$23(({ state, ...props }) => {
+	const CollectionProvider = /* @__PURE__ */ __name$34(({ state, ...props }) => {
 		return state ? /* @__PURE__ */ jsx(CollectionProviderImpl, {
 			...props,
 			state
 		}) : /* @__PURE__ */ jsx(CollectionInit, { ...props });
 	}, "CollectionProvider");
 	CollectionProvider.displayName = PROVIDER_NAME;
-	const CollectionInit = /* @__PURE__ */ __name$23((props) => {
+	const CollectionInit = /* @__PURE__ */ __name$34((props) => {
 		const state = useInitCollection();
 		return /* @__PURE__ */ jsx(CollectionProviderImpl, {
 			...props,
@@ -2469,7 +2436,7 @@ function createCollection2(name) {
 		});
 	}, "CollectionInit");
 	CollectionInit.displayName = name + "CollectionInit";
-	const CollectionProviderImpl = /* @__PURE__ */ __name$23((props) => {
+	const CollectionProviderImpl = /* @__PURE__ */ __name$34((props) => {
 		const { scope, children, state } = props;
 		const ref = React.useRef(null);
 		const [collectionElement, setCollectionElement] = React.useState(null);
@@ -2518,7 +2485,7 @@ function createCollection2(name) {
 		const { collection } = useStatefulCollectionContext(COLLECTION_SLOT_NAME, scope);
 		const { setCollection } = context;
 		const composedRefs = useComposedRefs(forwardedRef, context.collectionElementRef);
-		useLayoutEffect2(() => {
+		useLayoutEffect2$1(() => {
 			if (!isInDocumentOrder(collection)) setCollection(toDocumentOrder);
 		});
 		return /* @__PURE__ */ jsx(CollectionSlotImpl, {
@@ -2545,7 +2512,7 @@ function createCollection2(name) {
 			});
 			else if (ref.current) registry.delete(ref.current);
 		}, [registryRef]), ref);
-		useLayoutEffect2(() => {
+		useLayoutEffect2$1(() => {
 			const node = ref.current;
 			const registry = registryRef.current;
 			if (node && registry.has(node)) registry.set(node, {
@@ -2595,17 +2562,17 @@ function createCollection2(name) {
 	function useInitCollection() {
 		return React.useState(new OrderedDict());
 	}
-	__name$23(useInitCollection, "useInitCollection");
+	__name$34(useInitCollection, "useInitCollection");
 	function useCollection(scope) {
 		const { collection } = useStatefulCollectionContext(name + "CollectionConsumer", scope);
 		return collection;
 	}
-	__name$23(useCollection, "useCollection");
+	__name$34(useCollection, "useCollection");
 	function useGetCollection(scope) {
 		const { getCollection } = useStableCollectionContext(name + "CollectionConsumer", scope);
 		return getCollection;
 	}
-	__name$23(useGetCollection, "useGetCollection");
+	__name$34(useGetCollection, "useGetCollection");
 	return [{
 		Provider: CollectionProvider,
 		Slot: CollectionSlot,
@@ -2617,7 +2584,7 @@ function createCollection2(name) {
 		useInitCollection
 	}];
 }
-__name$23(createCollection2, "createCollection");
+__name$34(createCollection2, "createCollection");
 function shallowEqual(a, b) {
 	if (a === b) return true;
 	if (typeof a !== "object" || typeof b !== "object") return false;
@@ -2631,11 +2598,11 @@ function shallowEqual(a, b) {
 	}
 	return true;
 }
-__name$23(shallowEqual, "shallowEqual");
+__name$34(shallowEqual, "shallowEqual");
 function isElementPreceding(a, b) {
 	return !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_PRECEDING);
 }
-__name$23(isElementPreceding, "isElementPreceding");
+__name$34(isElementPreceding, "isElementPreceding");
 function isInDocumentOrder(dict) {
 	let previous;
 	for (const element of dict.keys()) {
@@ -2647,16 +2614,16 @@ function isInDocumentOrder(dict) {
 	}
 	return true;
 }
-__name$23(isInDocumentOrder, "isInDocumentOrder");
+__name$34(isInDocumentOrder, "isInDocumentOrder");
 function sortByDocumentPosition(a, b) {
 	return !a[1].element || !b[1].element ? 0 : isElementPreceding(a[1].element, b[1].element) ? -1 : 1;
 }
-__name$23(sortByDocumentPosition, "sortByDocumentPosition");
+__name$34(sortByDocumentPosition, "sortByDocumentPosition");
 function toDocumentOrder(map) {
 	const sorted = map.toSorted(sortByDocumentPosition);
 	return sorted.some(([key], index) => map.keyAt(index) !== key) ? sorted : map;
 }
-__name$23(toDocumentOrder, "toDocumentOrder");
+__name$34(toDocumentOrder, "toDocumentOrder");
 function getChildListObserver(callback) {
 	return new MutationObserver((mutationsList) => {
 		for (const mutation of mutationsList) if (mutation.type === "childList") {
@@ -2665,35 +2632,35 @@ function getChildListObserver(callback) {
 		}
 	});
 }
-__name$23(getChildListObserver, "getChildListObserver");
+__name$34(getChildListObserver, "getChildListObserver");
 // node_modules/@radix-ui/utils/dist/dom.mjs
-var __defProp$22 = Object.defineProperty;
-var __name$22 = (target, value) => __defProp$22(target, "name", {
+var __defProp$33 = Object.defineProperty;
+var __name$33 = (target, value) => __defProp$33(target, "name", {
 	value,
 	configurable: true
 });
 function composeEventHandlers(originalEventHandler, ourEventHandler, { checkForDefaultPrevented = true } = {}) {
-	return /* @__PURE__ */ __name$22(function handleEvent(event) {
+	return /* @__PURE__ */ __name$33(function handleEvent(event) {
 		originalEventHandler?.(event);
 		if (checkForDefaultPrevented === false || !event || !event.defaultPrevented) return ourEventHandler?.(event);
 	}, "handleEvent");
 }
-__name$22(composeEventHandlers, "composeEventHandlers");
+__name$33(composeEventHandlers, "composeEventHandlers");
 function isDocument(node) {
 	return node.nodeType === Node.DOCUMENT_NODE;
 }
-__name$22(isDocument, "isDocument");
+__name$33(isDocument, "isDocument");
 function getOwnerWindow(element) {
 	if (!canUseDOM) throw new Error("Cannot access window outside of the DOM");
 	return getOwnerDocument(element).defaultView ?? window;
 }
-__name$22(getOwnerWindow, "getOwnerWindow");
+__name$33(getOwnerWindow, "getOwnerWindow");
 function getOwnerDocument(element) {
 	if (!canUseDOM) throw new Error("Cannot access document outside of the DOM");
 	if (element && isDocument(element)) return element;
 	return element?.ownerDocument ?? document;
 }
-__name$22(getOwnerDocument, "getOwnerDocument");
+__name$33(getOwnerDocument, "getOwnerDocument");
 function getActiveElement(node, activeDescendant = false) {
 	const { activeElement } = getOwnerDocument(node);
 	if (!activeElement?.nodeName) return null;
@@ -2707,44 +2674,44 @@ function getActiveElement(node, activeDescendant = false) {
 	}
 	return activeElement;
 }
-__name$22(getActiveElement, "getActiveElement");
+__name$33(getActiveElement, "getActiveElement");
 function isDocumentOrShadowRoot(node) {
 	return node.nodeType === Node.DOCUMENT_NODE || node.nodeType === Node.DOCUMENT_FRAGMENT_NODE && "activeElement" in node;
 }
-__name$22(isDocumentOrShadowRoot, "isDocumentOrShadowRoot");
+__name$33(isDocumentOrShadowRoot, "isDocumentOrShadowRoot");
 function getRootActiveElement(node) {
 	const ownerDocument = getOwnerDocument(node);
 	const rootNode = node.getRootNode();
 	if (isDocumentOrShadowRoot(rootNode)) return rootNode.activeElement ?? ownerDocument.activeElement;
 	return ownerDocument.activeElement;
 }
-__name$22(getRootActiveElement, "getRootActiveElement");
+__name$33(getRootActiveElement, "getRootActiveElement");
 function isFrame(element) {
 	return element.tagName === "IFRAME";
 }
-__name$22(isFrame, "isFrame");
-function getTabbableCandidates(container, { acceptNode, position } = {}) {
+__name$33(isFrame, "isFrame");
+function getTabbableCandidates$1(container, { acceptNode, position } = {}) {
 	const nodes = [];
 	const document2 = getOwnerDocument(container);
 	const isUntabbableRadio = createUntabbableRadioCheck();
-	const walker = document2.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, { acceptNode: /* @__PURE__ */ __name$22((node) => {
+	const walker = document2.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, { acceptNode: /* @__PURE__ */ __name$33((node) => {
 		if (node === position) return NodeFilter.FILTER_ACCEPT;
 		return acceptNode ? acceptNode(node) : isTabbableCandidate(node) && !isUntabbableRadio(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
 	}, "acceptNode") });
 	while (walker.nextNode()) nodes.push(walker.currentNode);
 	return nodes;
 }
-__name$22(getTabbableCandidates, "getTabbableCandidates");
+__name$33(getTabbableCandidates$1, "getTabbableCandidates");
 function getNextTabbableCandidates(candidates, element) {
 	const nextCandidates = candidates.slice(candidates.findIndex((candidate) => candidate === element) + 1);
 	if (!element || !isRadioInputElement(element)) return nextCandidates;
 	return nextCandidates.filter((candidate) => !isRadioInputElement(candidate) || candidate.checked || !isInSameRadioGroup(candidate, element));
 }
-__name$22(getNextTabbableCandidates, "getNextTabbableCandidates");
+__name$33(getNextTabbableCandidates, "getNextTabbableCandidates");
 function createUntabbableRadioCheck() {
 	const skippedRadios = /* @__PURE__ */ new Set();
 	const visitedRadios = /* @__PURE__ */ new Set();
-	return /* @__PURE__ */ __name$22(function isUntabbableRadio(element) {
+	return /* @__PURE__ */ __name$33(function isUntabbableRadio(element) {
 		if (isRadioInputElement(element) && !visitedRadios.has(element)) {
 			const radioGroup = getRadioGroup(element);
 			const checkedRadio = radioGroup.find((radio) => radio.checked && isTabbableCandidate(radio) && isVisible(radio) && !radio.closest("[inert]"));
@@ -2756,64 +2723,64 @@ function createUntabbableRadioCheck() {
 		return skippedRadios.has(element);
 	}, "isUntabbableRadio");
 }
-__name$22(createUntabbableRadioCheck, "createUntabbableRadioCheck");
+__name$33(createUntabbableRadioCheck, "createUntabbableRadioCheck");
 function isInSameRadioGroup(element, otherElement) {
 	if (!isRadioInputElement(element) || !isRadioInputElement(otherElement)) return false;
 	if (element === otherElement) return true;
 	return element.name !== "" && element.name === otherElement.name && element.form === otherElement.form && element.getRootNode() === otherElement.getRootNode();
 }
-__name$22(isInSameRadioGroup, "isInSameRadioGroup");
+__name$33(isInSameRadioGroup, "isInSameRadioGroup");
 function getRadioGroup(radio) {
 	if (!radio.name) return [radio];
 	const rootNode = radio.getRootNode();
 	return Array.from(rootNode.querySelectorAll("input[type=\"radio\"]")).filter((otherRadio) => isInSameRadioGroup(otherRadio, radio));
 }
-__name$22(getRadioGroup, "getRadioGroup");
+__name$33(getRadioGroup, "getRadioGroup");
 function isNode$1(target) {
 	return target != null && typeof target.nodeType === "number";
 }
-__name$22(isNode$1, "isNode");
+__name$33(isNode$1, "isNode");
 function isShadowRoot$1(node) {
 	return node.nodeType === Node.DOCUMENT_FRAGMENT_NODE && "host" in node;
 }
-__name$22(isShadowRoot$1, "isShadowRoot");
+__name$33(isShadowRoot$1, "isShadowRoot");
 function isDOMElement(node) {
 	return node.nodeType === Node.ELEMENT_NODE;
 }
-__name$22(isDOMElement, "isDOMElement");
+__name$33(isDOMElement, "isDOMElement");
 function isHTMLElement$1(element) {
 	return "offsetParent" in element;
 }
-__name$22(isHTMLElement$1, "isHTMLElement");
+__name$33(isHTMLElement$1, "isHTMLElement");
 function isSVGElement(element) {
 	return "ownerSVGElement" in element;
 }
-__name$22(isSVGElement, "isSVGElement");
+__name$33(isSVGElement, "isSVGElement");
 function isHTMLOrSVGElement(element) {
 	return "offsetParent" in element || "ownerSVGElement" in element;
 }
-__name$22(isHTMLOrSVGElement, "isHTMLOrSVGElement");
+__name$33(isHTMLOrSVGElement, "isHTMLOrSVGElement");
 function isFormElement(element) {
 	return element?.tagName === "FORM";
 }
-__name$22(isFormElement, "isFormElement");
+__name$33(isFormElement, "isFormElement");
 function addFormResetListener(form, onReset) {
 	const ownerWindow = getOwnerWindow(form);
 	let pendingReset = null;
-	const handleReset = /* @__PURE__ */ __name$22((event) => {
+	const handleReset = /* @__PURE__ */ __name$33((event) => {
 		pendingReset?.settle();
 		const eventPath = event.composedPath();
 		const lastTarget = eventPath[eventPath.length - 1];
-		const discard = /* @__PURE__ */ __name$22(() => {
+		const discard = /* @__PURE__ */ __name$33(() => {
 			pendingReset = null;
 			lastTarget?.removeEventListener("reset", handlePathEnd);
 			ownerWindow.clearTimeout(timerId);
 		}, "discard");
-		const settle = /* @__PURE__ */ __name$22(() => {
+		const settle = /* @__PURE__ */ __name$33(() => {
 			discard();
 			if (!event.defaultPrevented) onReset(event);
 		}, "settle");
-		const handlePathEnd = /* @__PURE__ */ __name$22((endEvent) => {
+		const handlePathEnd = /* @__PURE__ */ __name$33((endEvent) => {
 			if (endEvent === event) settle();
 		}, "handlePathEnd");
 		lastTarget?.addEventListener("reset", handlePathEnd);
@@ -2829,19 +2796,19 @@ function addFormResetListener(form, onReset) {
 		pendingReset?.discard();
 	};
 }
-__name$22(addFormResetListener, "addFormResetListener");
+__name$33(addFormResetListener, "addFormResetListener");
 function isInputElement(element) {
 	return element.tagName === "INPUT";
 }
-__name$22(isInputElement, "isInputElement");
+__name$33(isInputElement, "isInputElement");
 function isRadioInputElement(element) {
 	return element.tagName === "INPUT" && element.type === "radio";
 }
-__name$22(isRadioInputElement, "isRadioInputElement");
+__name$33(isRadioInputElement, "isRadioInputElement");
 function isFieldsetDisabled(element) {
 	return getFieldsets(element).some((fieldset) => fieldset.disabled);
 }
-__name$22(isFieldsetDisabled, "isFieldsetDisabled");
+__name$33(isFieldsetDisabled, "isFieldsetDisabled");
 function getFieldsets(element) {
 	const fieldsets = [];
 	let fieldset = element?.closest("fieldset");
@@ -2851,27 +2818,27 @@ function getFieldsets(element) {
 	}
 	return fieldsets;
 }
-__name$22(getFieldsets, "getFieldsets");
+__name$33(getFieldsets, "getFieldsets");
 function isTabbableCandidate(element) {
 	const isHiddenInput = isInputElement(element) && element.type === "hidden";
 	if (element.disabled || element.matches(":disabled") || element.hidden || isHiddenInput) return false;
 	return element.tabIndex >= 0;
 }
-__name$22(isTabbableCandidate, "isTabbableCandidate");
+__name$33(isTabbableCandidate, "isTabbableCandidate");
 function getTabbableEdges(container) {
-	const candidates = getTabbableCandidates(container);
+	const candidates = getTabbableCandidates$1(container);
 	return [findVisible(candidates, container), findVisible(candidates.reverse(), container)];
 }
-__name$22(getTabbableEdges, "getTabbableEdges");
+__name$33(getTabbableEdges, "getTabbableEdges");
 function findVisible(elements, container) {
 	const canUseCheckVisibility = typeof container.checkVisibility === "function" && container.checkVisibility({ checkVisibilityCSS: true });
 	for (const element of elements) if (!(canUseCheckVisibility ? !element.checkVisibility({ checkVisibilityCSS: true }) : isHidden(element, { upTo: container }))) return element;
 }
-__name$22(findVisible, "findVisible");
+__name$33(findVisible, "findVisible");
 function isVisible(element) {
 	return element.checkVisibility?.({ checkVisibilityCSS: true }) ?? !isHidden(element, {});
 }
-__name$22(isVisible, "isVisible");
+__name$33(isVisible, "isVisible");
 function isHidden(node, { upTo }) {
 	const ownerWindow = getOwnerWindow(node);
 	if (ownerWindow.getComputedStyle(node).visibility === "hidden") return true;
@@ -2882,24 +2849,24 @@ function isHidden(node, { upTo }) {
 	}
 	return false;
 }
-__name$22(isHidden, "isHidden");
+__name$33(isHidden, "isHidden");
 function getRadixDataAttributes(component, part) {
 	return { [`data-radix-${component + "-" + part}`]: "" };
 }
-__name$22(getRadixDataAttributes, "getRadixDataAttributes");
+__name$33(getRadixDataAttributes, "getRadixDataAttributes");
 function queryRadixElement(component, part, element) {
 	if (!element) return null;
 	return element.querySelector(`[data-radix-${component}-${part}]`);
 }
-__name$22(queryRadixElement, "queryRadixElement");
+__name$33(queryRadixElement, "queryRadixElement");
 function closestRadixElement(component, part, element) {
 	if (!element) return null;
 	return element.closest(`[data-radix-${component}-${part}]`);
 }
-__name$22(closestRadixElement, "closestRadixElement");
+__name$33(closestRadixElement, "closestRadixElement");
 // node_modules/@radix-ui/react-use-effect-event/dist/index.mjs
-var __defProp$21 = Object.defineProperty;
-var __name$21 = (target, value) => __defProp$21(target, "name", {
+var __defProp$32 = Object.defineProperty;
+var __name$32 = (target, value) => __defProp$32(target, "name", {
 	value,
 	configurable: true
 });
@@ -2913,20 +2880,20 @@ function useEffectEvent(callback) {
 	if (typeof useReactInsertionEffect$1 === "function") useReactInsertionEffect$1(() => {
 		ref.current = callback;
 	});
-	else useLayoutEffect2(() => {
+	else useLayoutEffect2$1(() => {
 		ref.current = callback;
 	});
 	return React.useMemo(() => ((...args) => ref.current?.(...args)), []);
 }
-__name$21(useEffectEvent, "useEffectEvent");
+__name$32(useEffectEvent, "useEffectEvent");
 // node_modules/@radix-ui/react-use-controllable-state/dist/index.mjs
-var __defProp$20 = Object.defineProperty;
-var __name$20 = (target, value) => __defProp$20(target, "name", {
+var __defProp$31 = Object.defineProperty;
+var __name$31 = (target, value) => __defProp$31(target, "name", {
 	value,
 	configurable: true
 });
-var useInsertionEffect$1 = React[" useInsertionEffect ".trim().toString()] || useLayoutEffect2;
-function useControllableState({ prop, defaultProp, onChange = /* @__PURE__ */ __name$20(() => {}, "onChange"), caller }) {
+var useInsertionEffect$1 = React[" useInsertionEffect ".trim().toString()] || useLayoutEffect2$1;
+function useControllableState({ prop, defaultProp, onChange = /* @__PURE__ */ __name$31(() => {}, "onChange"), caller }) {
 	const [uncontrolledProp, setUncontrolledProp, onChangeRef] = useUncontrolledState({
 		defaultProp,
 		onChange
@@ -2934,7 +2901,7 @@ function useControllableState({ prop, defaultProp, onChange = /* @__PURE__ */ __
 	const isControlled = prop !== void 0;
 	return [isControlled ? prop : uncontrolledProp, React.useCallback((nextValue) => {
 		if (isControlled) {
-			const value2 = isFunction(nextValue) ? nextValue(prop) : nextValue;
+			const value2 = isFunction$2(nextValue) ? nextValue(prop) : nextValue;
 			if (value2 !== prop) onChangeRef.current?.(value2);
 		} else setUncontrolledProp(nextValue);
 	}, [
@@ -2944,7 +2911,7 @@ function useControllableState({ prop, defaultProp, onChange = /* @__PURE__ */ __
 		onChangeRef
 	])];
 }
-__name$20(useControllableState, "useControllableState");
+__name$31(useControllableState, "useControllableState");
 function useUncontrolledState({ defaultProp, onChange }) {
 	const [value, setValue] = React.useState(defaultProp);
 	const prevValueRef = React.useRef(value);
@@ -2964,11 +2931,11 @@ function useUncontrolledState({ defaultProp, onChange }) {
 		onChangeRef
 	];
 }
-__name$20(useUncontrolledState, "useUncontrolledState");
-function isFunction(value) {
+__name$31(useUncontrolledState, "useUncontrolledState");
+function isFunction$2(value) {
 	return typeof value === "function";
 }
-__name$20(isFunction, "isFunction");
+__name$31(isFunction$2, "isFunction");
 var SYNC_STATE = Symbol("RADIX:SYNC_STATE");
 function useControllableStateReducer(reducer, userArgs, initialArg, init) {
 	const { prop: controlledState, defaultProp, onChange: onChangeProp, caller } = userArgs;
@@ -3019,10 +2986,10 @@ function useControllableStateReducer(reducer, userArgs, initialArg, init) {
 	]);
 	return [state, dispatch];
 }
-__name$20(useControllableStateReducer, "useControllableStateReducer");
+__name$31(useControllableStateReducer, "useControllableStateReducer");
 // node_modules/@radix-ui/react-presence/dist/index.mjs
-var __defProp$19 = Object.defineProperty;
-var __name$19 = (target, value) => __defProp$19(target, "name", {
+var __defProp$30 = Object.defineProperty;
+var __name$30 = (target, value) => __defProp$30(target, "name", {
 	value,
 	configurable: true
 });
@@ -3037,8 +3004,8 @@ function useStateMachine(initialState, machine) {
 		}
 	}, [machine])];
 }
-__name$19(useStateMachine, "useStateMachine");
-var Presence = /* @__PURE__ */ __name$19((props) => {
+__name$30(useStateMachine, "useStateMachine");
+var Presence = /* @__PURE__ */ __name$30((props) => {
 	const { present, children } = props;
 	const presence = usePresence(present);
 	const child = typeof children === "function" ? children({ present: presence.isPresent }) : React.Children.only(children);
@@ -3064,7 +3031,7 @@ function usePresence(present) {
 	const prevAnimationNameRef = React.useRef("none");
 	const mountAnimationNameRef = React.useRef(void 0);
 	const [state, send] = useStateMachine(present ? "mounted" : "unmounted", PRESENCE_MACHINE);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		mountedRef.current = true;
 		if (!animationCleanupRef.current) send("ANIMATION_END");
 		return () => {
@@ -3077,7 +3044,7 @@ function usePresence(present) {
 			mountAnimationNameRef.current = void 0;
 		} else prevAnimationNameRef.current = "none";
 	}, [state]);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		const styles = stylesRef.current;
 		const wasPresent = prevPresentRef.current;
 		if (wasPresent !== present) {
@@ -3096,14 +3063,14 @@ function usePresence(present) {
 		let timeoutId;
 		let restoreFillMode;
 		const ownerWindow = getOwnerWindow(node);
-		const handleAnimationEnd = /* @__PURE__ */ __name$19((event) => {
+		const handleAnimationEnd = /* @__PURE__ */ __name$30((event) => {
 			const isCurrentAnimation = getAnimationName(stylesRef.current).includes(CSS.escape(event.animationName));
 			if (event.target === node && isCurrentAnimation) {
 				send("ANIMATION_END");
 				if (!prevPresentRef.current) {
 					if (!restoreFillMode) {
 						const originalFillMode = node.style.animationFillMode;
-						restoreFillMode = /* @__PURE__ */ __name$19(() => {
+						restoreFillMode = /* @__PURE__ */ __name$30(() => {
 							if (node.style.animationFillMode === "forwards") node.style.animationFillMode = originalFillMode;
 						}, "restoreFillMode");
 					}
@@ -3116,7 +3083,7 @@ function usePresence(present) {
 				}
 			}
 		}, "handleAnimationEnd");
-		const handleAnimationStart = /* @__PURE__ */ __name$19((event) => {
+		const handleAnimationStart = /* @__PURE__ */ __name$30((event) => {
 			if (event.target === node) prevAnimationNameRef.current = getAnimationName(stylesRef.current);
 		}, "handleAnimationStart");
 		node.addEventListener("animationstart", handleAnimationStart);
@@ -3149,12 +3116,12 @@ function usePresence(present) {
 		}, [send, subscribeToAnimation])
 	};
 }
-__name$19(usePresence, "usePresence");
+__name$30(usePresence, "usePresence");
 function setRef(ref, value) {
 	if (typeof ref === "function") return ref(value);
 	else if (ref !== null && ref !== void 0) ref.current = value;
 }
-__name$19(setRef, "setRef");
+__name$30(setRef, "setRef");
 function useStableComposedRefs(...refs) {
 	const refsRef = React.useRef(refs);
 	refsRef.current = refs;
@@ -3184,11 +3151,11 @@ function useStableComposedRefs(...refs) {
 		};
 	}, []);
 }
-__name$19(useStableComposedRefs, "useStableComposedRefs");
+__name$30(useStableComposedRefs, "useStableComposedRefs");
 function getAnimationName(styles) {
 	return styles?.animationName || "none";
 }
-__name$19(getAnimationName, "getAnimationName");
+__name$30(getAnimationName, "getAnimationName");
 function getElementRef(element) {
 	let getter = Object.getOwnPropertyDescriptor(element.props, "ref")?.get;
 	let mayWarn = getter && "isReactWarning" in getter && getter.isReactWarning;
@@ -3198,10 +3165,10 @@ function getElementRef(element) {
 	if (mayWarn) return element.props.ref;
 	return element.props.ref || element.ref;
 }
-__name$19(getElementRef, "getElementRef");
+__name$30(getElementRef, "getElementRef");
 // node_modules/@radix-ui/react-id/dist/index.mjs
-var __defProp$18 = Object.defineProperty;
-var __name$18 = (target, value) => __defProp$18(target, "name", {
+var __defProp$29 = Object.defineProperty;
+var __name$29 = (target, value) => __defProp$29(target, "name", {
 	value,
 	configurable: true
 });
@@ -3211,35 +3178,177 @@ function useIdModern(deterministicId) {
 	const id = useReactId();
 	return deterministicId || `radix-${id}`;
 }
-__name$18(useIdModern, "useIdModern");
+__name$29(useIdModern, "useIdModern");
 function useIdLegacy(deterministicId) {
 	const [id, setId] = React.useState(void 0);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		if (!deterministicId) setId((reactId) => reactId ?? String(count++));
 	}, [deterministicId]);
 	return deterministicId || (id ? `radix-${id}` : "");
 }
-__name$18(useIdLegacy, "useIdLegacy");
+__name$29(useIdLegacy, "useIdLegacy");
 var useId = typeof useReactId === "function" ? useIdModern : useIdLegacy;
-// node_modules/@radix-ui/react-direction/dist/index.mjs
-var __defProp$17 = Object.defineProperty;
-var __name$17 = (target, value) => __defProp$17(target, "name", {
+// node_modules/@radix-ui/react-collapsible/dist/index.mjs
+var __defProp$28 = Object.defineProperty;
+var __name$28 = (target, value) => __defProp$28(target, "name", {
 	value,
 	configurable: true
 });
-var Direction$1 = {
+var COLLAPSIBLE_NAME = "Collapsible";
+var [createCollapsibleContext, createCollapsibleScope] = /* @__PURE__ */ createContextScope(COLLAPSIBLE_NAME);
+var [CollapsibleProvider, useCollapsibleContext] = createCollapsibleContext(COLLAPSIBLE_NAME);
+var Collapsible$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$28(function Collapsible2(props, forwardedRef) {
+	const { __scopeCollapsible, open: openProp, defaultOpen, disabled, onOpenChange, ...collapsibleProps } = props;
+	const [open, setOpen] = useControllableState({
+		prop: openProp,
+		defaultProp: defaultOpen ?? false,
+		onChange: onOpenChange,
+		caller: COLLAPSIBLE_NAME
+	});
+	return /* @__PURE__ */ jsx(CollapsibleProvider, {
+		scope: __scopeCollapsible,
+		disabled,
+		contentId: useId(),
+		open,
+		onOpenToggle: React.useCallback(() => setOpen((prevOpen) => !prevOpen), [setOpen]),
+		children: /* @__PURE__ */ jsx(Primitive.div, {
+			"data-state": getState$3(open),
+			"data-disabled": disabled ? "" : void 0,
+			...collapsibleProps,
+			ref: forwardedRef
+		})
+	});
+}, "Collapsible"));
+var TRIGGER_NAME$4 = "CollapsibleTrigger";
+var CollapsibleTrigger$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$28(function CollapsibleTrigger2(props, forwardedRef) {
+	const { __scopeCollapsible, ...triggerProps } = props;
+	const context = useCollapsibleContext(TRIGGER_NAME$4, __scopeCollapsible);
+	return /* @__PURE__ */ jsx(Primitive.button, {
+		type: "button",
+		"aria-controls": context.open ? context.contentId : void 0,
+		"aria-expanded": context.open || false,
+		"data-state": getState$3(context.open),
+		"data-disabled": context.disabled ? "" : void 0,
+		disabled: context.disabled,
+		...triggerProps,
+		ref: forwardedRef,
+		onClick: composeEventHandlers(props.onClick, context.onOpenToggle)
+	});
+}, "CollapsibleTrigger"));
+var CONTENT_NAME$7 = "CollapsibleContent";
+var contentDimensions = {
+	"--radix-collapsible-content-height": "var(--radix-collapsible-measured-height)",
+	"--radix-collapsible-content-width": "var(--radix-collapsible-measured-width)"
+};
+var CollapsibleContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$28(function CollapsibleContent2(props, forwardedRef) {
+	const { forceMount, ...contentProps } = props;
+	const context = useCollapsibleContext(CONTENT_NAME$7, props.__scopeCollapsible);
+	return /* @__PURE__ */ jsx(Presence, {
+		present: forceMount || context.open,
+		children: ({ present }) => /* @__PURE__ */ jsx(CollapsibleContentImpl, {
+			...contentProps,
+			ref: forwardedRef,
+			present
+		})
+	});
+}, "CollapsibleContent"));
+var CollapsibleContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$28(function CollapsibleContentImpl2(props, forwardedRef) {
+	const { __scopeCollapsible, present, children, ...contentProps } = props;
+	const context = useCollapsibleContext(CONTENT_NAME$7, __scopeCollapsible);
+	const [isPresent, setIsPresent] = React.useState(present);
+	const ref = React.useRef(null);
+	const composedRefs = useComposedRefs(forwardedRef, ref);
+	const heightRef = React.useRef(void 0);
+	const height = heightRef.current;
+	const widthRef = React.useRef(void 0);
+	const width = widthRef.current;
+	const isOpen = context.open || isPresent;
+	const isMountAnimationPreventedRef = React.useRef(isOpen);
+	const originalStylesRef = React.useRef(void 0);
+	const hasExitPlayedRef = React.useRef(false);
+	React.useEffect(() => {
+		const rAF = requestAnimationFrame(() => isMountAnimationPreventedRef.current = false);
+		return () => {
+			cancelAnimationFrame(rAF);
+			isMountAnimationPreventedRef.current = true;
+		};
+	}, []);
+	useLayoutEffect2$1(() => {
+		const node = ref.current;
+		if (node) {
+			hasExitPlayedRef.current = !present && heightRef.current !== void 0 && getRunningAnimations(node).every((animation) => animation.currentTime);
+			originalStylesRef.current = originalStylesRef.current || {
+				transitionDuration: node.style.transitionDuration,
+				animationName: node.style.animationName
+			};
+			node.style.transitionDuration = "0s";
+			node.style.animationName = "none";
+			const { style } = node;
+			const defaults = heightRef.current === void 0 ? Object.entries(contentDimensions).filter(([property, value]) => style.getPropertyValue(property) === value) : [];
+			for (const [property] of defaults) style.removeProperty(property);
+			const rect = node.getBoundingClientRect();
+			heightRef.current = rect.height;
+			widthRef.current = rect.width;
+			style.setProperty("--radix-collapsible-measured-height", `${rect.height}px`);
+			style.setProperty("--radix-collapsible-measured-width", `${rect.width}px`);
+			for (const [property, value] of defaults) style.setProperty(property, value);
+			if (!isMountAnimationPreventedRef.current) {
+				node.style.transitionDuration = originalStylesRef.current.transitionDuration;
+				node.style.animationName = originalStylesRef.current.animationName;
+			}
+		}
+	}, [context.open, present]);
+	useLayoutEffect2$1(() => {
+		if (ref.current && isPresent !== present) setIsPresent(present);
+	}, [isPresent, present]);
+	useLayoutEffect2$1(() => {
+		if (!isOpen && hasExitPlayedRef.current) {
+			for (const animation of getRunningAnimations(ref.current)) if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+		}
+	}, [isOpen]);
+	return /* @__PURE__ */ jsx(Primitive.div, {
+		"data-state": getState$3(context.open),
+		"data-disabled": context.disabled ? "" : void 0,
+		id: context.contentId,
+		hidden: !isOpen,
+		...contentProps,
+		ref: composedRefs,
+		style: {
+			...contentDimensions,
+			[`--radix-collapsible-measured-height`]: height !== void 0 ? `${height}px` : void 0,
+			[`--radix-collapsible-measured-width`]: width !== void 0 ? `${width}px` : void 0,
+			...props.style
+		},
+		children: isOpen && children
+	});
+}, "CollapsibleContentImpl"));
+function getState$3(open) {
+	return open ? "open" : "closed";
+}
+__name$28(getState$3, "getState");
+function getRunningAnimations(node) {
+	return (node?.getAnimations?.() ?? []).filter((animation) => "animationName" in animation && animation.playState === "running");
+}
+__name$28(getRunningAnimations, "getRunningAnimations");
+// node_modules/@radix-ui/react-direction/dist/index.mjs
+var __defProp$27 = Object.defineProperty;
+var __name$27 = (target, value) => __defProp$27(target, "name", {
+	value,
+	configurable: true
+});
+var Direction$2 = {
 	LTR: "ltr",
 	RTL: "rtl"
 };
 var DirectionContext = React.createContext(void 0);
 function useDirection(localDir) {
 	const globalDir = React.useContext(DirectionContext);
-	return localDir || globalDir || Direction$1.LTR;
+	return localDir || globalDir || Direction$2.LTR;
 }
-__name$17(useDirection, "useDirection");
+__name$27(useDirection, "useDirection");
 // node_modules/@radix-ui/react-use-callback-ref/dist/index.mjs
-var __defProp$16 = Object.defineProperty;
-var __name$16 = (target, value) => __defProp$16(target, "name", {
+var __defProp$26 = Object.defineProperty;
+var __name$26 = (target, value) => __defProp$26(target, "name", {
 	value,
 	configurable: true
 });
@@ -3249,20 +3358,20 @@ function useCallbackRef$1(callback) {
 	if (typeof useReactInsertionEffect === "function") useReactInsertionEffect(() => {
 		callbackRef.current = callback;
 	});
-	else useLayoutEffect2(() => {
+	else useLayoutEffect2$1(() => {
 		callbackRef.current = callback;
 	});
 	return React.useMemo(() => ((...args) => callbackRef.current?.(...args)), []);
 }
-__name$16(useCallbackRef$1, "useCallbackRef");
+__name$26(useCallbackRef$1, "useCallbackRef");
 // node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs
-var __defProp$15 = Object.defineProperty;
-var __name$15 = (target, value) => __defProp$15(target, "name", {
+var __defProp$25 = Object.defineProperty;
+var __name$25 = (target, value) => __defProp$25(target, "name", {
 	value,
 	configurable: true
 });
 var [createDismissableLayerProviderContext, createDismissableLayerScope] = /* @__PURE__ */ createContextScope("DismissableLayer");
-var [DismissableLayerProviderContextProvider, useDismissableLayerProviderContext] = createDismissableLayerProviderContext("DismissableLayerProvider", { onInertElementsAdded: /* @__PURE__ */ __name$15(() => void 0, "onInertElementsAdded") });
+var [DismissableLayerProviderContextProvider, useDismissableLayerProviderContext] = createDismissableLayerProviderContext("DismissableLayerProvider", { onInertElementsAdded: /* @__PURE__ */ __name$25(() => void 0, "onInertElementsAdded") });
 var CONTEXT_UPDATE = "dismissableLayer.update";
 var POINTER_DOWN_OUTSIDE = "dismissableLayer.pointerDownOutside";
 var FOCUS_OUTSIDE = "dismissableLayer.focusOutside";
@@ -3277,7 +3386,7 @@ var DismissableLayerContext = React.createContext({
 });
 var ParentLayerContext = React.createContext(null);
 var bodyPointerEventsObserver = null;
-var DismissableLayer = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$15(function DismissableLayer2(props, forwardedRef) {
+var DismissableLayer = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$25(function DismissableLayer2(props, forwardedRef) {
 	const { disableOutsidePointerEvents = false, deferPointerDownOutside = false, onEscapeKeyDown, onPointerDownOutside, onFocusOutside, onInteractOutside, onDismiss, __scopeDismissableLayer, ...layerProps } = props;
 	const context = React.useContext(DismissableLayerContext);
 	const parentLayerRef = React.useContext(ParentLayerContext);
@@ -3388,7 +3497,7 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$1
 		};
 	}, [node, context]);
 	React.useEffect(() => {
-		const handleUpdate = /* @__PURE__ */ __name$15(() => force({}), "handleUpdate");
+		const handleUpdate = /* @__PURE__ */ __name$25(() => force({}), "handleUpdate");
 		document.addEventListener(CONTEXT_UPDATE, handleUpdate);
 		return () => {
 			document.removeEventListener(CONTEXT_UPDATE, handleUpdate);
@@ -3422,7 +3531,7 @@ function addLayer(context, layer, parentLayerRef) {
 	context.layers.clear();
 	for (const orderedLayer of layers) context.layers.add(orderedLayer);
 }
-__name$15(addLayer, "addLayer");
+__name$25(addLayer, "addLayer");
 function isInsideAncestorLayer(parentLayerRefs, parentLayerRef, target) {
 	let ancestorLayer = parentLayerRef?.current;
 	while (ancestorLayer) {
@@ -3431,7 +3540,7 @@ function isInsideAncestorLayer(parentLayerRefs, parentLayerRef, target) {
 	}
 	return false;
 }
-__name$15(isInsideAncestorLayer, "isInsideAncestorLayer");
+__name$25(isInsideAncestorLayer, "isInsideAncestorLayer");
 function isNestedLayer(parentLayerRefs, layer, ancestorLayer) {
 	let parentLayer = parentLayerRefs.get(layer)?.current;
 	while (parentLayer) {
@@ -3440,8 +3549,26 @@ function isNestedLayer(parentLayerRefs, layer, ancestorLayer) {
 	}
 	return false;
 }
-__name$15(isNestedLayer, "isNestedLayer");
-var NOOP_CLICK_LISTENER_FOR_IOS_SAFARI_TAPS = /* @__PURE__ */ __name$15(() => {}, "NOOP_CLICK_LISTENER_FOR_IOS_SAFARI_TAPS");
+__name$25(isNestedLayer, "isNestedLayer");
+var DismissableLayerBranch = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$25(function DismissableLayerBranch2(props, forwardedRef) {
+	const context = React.useContext(DismissableLayerContext);
+	const ref = React.useRef(null);
+	const composedRefs = useComposedRefs(forwardedRef, ref);
+	React.useEffect(() => {
+		const node = ref.current;
+		if (node) {
+			context.branches.add(node);
+			return () => {
+				context.branches.delete(node);
+			};
+		}
+	}, [context.branches]);
+	return /* @__PURE__ */ jsx(Primitive.div, {
+		...props,
+		ref: composedRefs
+	});
+}, "DismissableLayerBranch"));
+var NOOP_CLICK_LISTENER_FOR_IOS_SAFARI_TAPS = /* @__PURE__ */ __name$25(() => {}, "NOOP_CLICK_LISTENER_FOR_IOS_SAFARI_TAPS");
 function useDismissableLayerSurface() {
 	const context = React.useContext(DismissableLayerContext);
 	const [node, setNode] = React.useState(null);
@@ -3456,8 +3583,8 @@ function useDismissableLayerSurface() {
 	}, [node, context.dismissableSurfaces]);
 	return setNode;
 }
-__name$15(useDismissableLayerSurface, "useDismissableLayerSurface");
-var IS_TRUE = /* @__PURE__ */ __name$15(() => true, "IS_TRUE");
+__name$25(useDismissableLayerSurface, "useDismissableLayerSurface");
+var IS_TRUE = /* @__PURE__ */ __name$25(() => true, "IS_TRUE");
 function usePointerDownOutside(onPointerDownOutside, args) {
 	const { ownerDocument: ownerDocumentProp, deferPointerDownOutside = false, isDeferredPointerDownOutsideRef, dismissableSurfaces, shouldHandlePointerDownOutside = IS_TRUE } = args;
 	const handlePointerDownOutside = useCallbackRef$1(onPointerDownOutside);
@@ -3476,11 +3603,11 @@ function usePointerDownOutside(onPointerDownOutside, args) {
 			isDeferredPointerDownOutsideRef.current = false;
 			interceptedOutsideInteractionEventsRef.current.clear();
 		}
-		__name$15(resetOutsideInteraction, "resetOutsideInteraction");
+		__name$25(resetOutsideInteraction, "resetOutsideInteraction");
 		function isOutsideInteractionIntercepted() {
 			return Array.from(interceptedOutsideInteractionEventsRef.current.values()).some(Boolean);
 		}
-		__name$15(isOutsideInteractionIntercepted, "isOutsideInteractionIntercepted");
+		__name$25(isOutsideInteractionIntercepted, "isOutsideInteractionIntercepted");
 		function handleInteractionCapture(event) {
 			if (!isPointerDownOutsideRef.current) return;
 			if (![...dismissableSurfaces].some((surface) => isEventWithinElement(event, surface))) interceptedOutsideInteractionEventsRef.current.set(event.type, true);
@@ -3492,12 +3619,12 @@ function usePointerDownOutside(onPointerDownOutside, args) {
 				timers.add(timerId2);
 			}
 		}
-		__name$15(handleInteractionCapture, "handleInteractionCapture");
+		__name$25(handleInteractionCapture, "handleInteractionCapture");
 		function handleInteractionBubble(event) {
 			if (isPointerDownOutsideRef.current) interceptedOutsideInteractionEventsRef.current.set(event.type, false);
 		}
-		__name$15(handleInteractionBubble, "handleInteractionBubble");
-		const handlePointerDown = /* @__PURE__ */ __name$15((event) => {
+		__name$25(handleInteractionBubble, "handleInteractionBubble");
+		const handlePointerDown = /* @__PURE__ */ __name$25((event) => {
 			if ((event.composedPath()[0] ?? event.target) && !isPointerInsideReactTreeRef.current) {
 				let handleAndDispatchPointerDownOutsideEvent2 = function() {
 					ownerDocument.removeEventListener("click", handleClickRef.current);
@@ -3505,7 +3632,7 @@ function usePointerDownOutside(onPointerDownOutside, args) {
 					resetOutsideInteraction();
 					if (!wasOutsideInteractionIntercepted) handleAndDispatchCustomEvent(POINTER_DOWN_OUTSIDE, handlePointerDownOutside, eventDetail, { discrete: true });
 				};
-				__name$15(handleAndDispatchPointerDownOutsideEvent2, "handleAndDispatchPointerDownOutsideEvent");
+				__name$25(handleAndDispatchPointerDownOutsideEvent2, "handleAndDispatchPointerDownOutsideEvent");
 				if (!shouldHandlePointerDownOutside(event)) {
 					ownerDocument.removeEventListener("click", handleClickRef.current);
 					resetOutsideInteraction();
@@ -3538,7 +3665,7 @@ function usePointerDownOutside(onPointerDownOutside, args) {
 			}
 			isPointerInsideReactTreeRef.current = false;
 		}, "handlePointerDown");
-		const handlePointerCancel = /* @__PURE__ */ __name$15((event) => {
+		const handlePointerCancel = /* @__PURE__ */ __name$25((event) => {
 			if (!isPointerDownOutsideRef.current || event.pointerId !== outsidePointerId) return;
 			ownerDocument.removeEventListener("click", handleClickRef.current);
 			resetOutsideInteraction();
@@ -3581,9 +3708,9 @@ function usePointerDownOutside(onPointerDownOutside, args) {
 		dismissableSurfaces,
 		shouldHandlePointerDownOutside
 	]);
-	return { onPointerDownCapture: /* @__PURE__ */ __name$15(() => isPointerInsideReactTreeRef.current = true, "onPointerDownCapture") };
+	return { onPointerDownCapture: /* @__PURE__ */ __name$25(() => isPointerInsideReactTreeRef.current = true, "onPointerDownCapture") };
 }
-__name$15(usePointerDownOutside, "usePointerDownOutside");
+__name$25(usePointerDownOutside, "usePointerDownOutside");
 function useFocusOutside(onFocusOutside, ownerDocumentProp) {
 	const handleFocusOutside = useCallbackRef$1(onFocusOutside);
 	const isFocusInsideReactTreeRef = React.useRef(false);
@@ -3592,18 +3719,18 @@ function useFocusOutside(onFocusOutside, ownerDocumentProp) {
 		const ownerDocument = ownerDocumentProp ?? getOwnerDocument(null);
 		const ownerWindow = getOwnerWindow(ownerDocument);
 		let clearLastFocusedTimer;
-		const handleFocus = /* @__PURE__ */ __name$15((event) => {
+		const handleFocus = /* @__PURE__ */ __name$25((event) => {
 			if (event.target && !isFocusInsideReactTreeRef.current && event.target !== lastFocusedBeforeWindowBlurRef.current) handleAndDispatchCustomEvent(FOCUS_OUTSIDE, handleFocusOutside, { originalEvent: event }, { discrete: false });
 		}, "handleFocus");
 		ownerDocument.addEventListener("focusin", handleFocus);
-		const handleWindowBlur = /* @__PURE__ */ __name$15(() => {
+		const handleWindowBlur = /* @__PURE__ */ __name$25(() => {
 			if (clearLastFocusedTimer !== void 0) {
 				ownerWindow.clearTimeout(clearLastFocusedTimer);
 				clearLastFocusedTimer = void 0;
 			}
 			lastFocusedBeforeWindowBlurRef.current = ownerDocument.activeElement;
 		}, "handleWindowBlur");
-		const handleWindowFocus = /* @__PURE__ */ __name$15(() => {
+		const handleWindowFocus = /* @__PURE__ */ __name$25(() => {
 			if (clearLastFocusedTimer !== void 0) ownerWindow.clearTimeout(clearLastFocusedTimer);
 			clearLastFocusedTimer = ownerWindow.setTimeout(() => {
 				lastFocusedBeforeWindowBlurRef.current = null;
@@ -3621,22 +3748,22 @@ function useFocusOutside(onFocusOutside, ownerDocumentProp) {
 		};
 	}, [ownerDocumentProp, handleFocusOutside]);
 	return {
-		onFocusCapture: /* @__PURE__ */ __name$15(() => isFocusInsideReactTreeRef.current = true, "onFocusCapture"),
-		onBlurCapture: /* @__PURE__ */ __name$15(() => isFocusInsideReactTreeRef.current = false, "onBlurCapture")
+		onFocusCapture: /* @__PURE__ */ __name$25(() => isFocusInsideReactTreeRef.current = true, "onFocusCapture"),
+		onBlurCapture: /* @__PURE__ */ __name$25(() => isFocusInsideReactTreeRef.current = false, "onBlurCapture")
 	};
 }
-__name$15(useFocusOutside, "useFocusOutside");
+__name$25(useFocusOutside, "useFocusOutside");
 function isEventWithinElement(event, element) {
 	const path = event.composedPath();
 	if (path.length > 0) return path.includes(element);
 	return isNode$1(event.target) && element.contains(event.target);
 }
-__name$15(isEventWithinElement, "isEventWithinElement");
+__name$25(isEventWithinElement, "isEventWithinElement");
 function dispatchUpdate() {
 	const event = new CustomEvent(CONTEXT_UPDATE);
 	document.dispatchEvent(event);
 }
-__name$15(dispatchUpdate, "dispatchUpdate");
+__name$25(dispatchUpdate, "dispatchUpdate");
 function handleAndDispatchCustomEvent(name, handler, detail, { discrete }) {
 	const target = detail.originalEvent.target;
 	const event = new CustomEvent(name, {
@@ -3648,7 +3775,7 @@ function handleAndDispatchCustomEvent(name, handler, detail, { discrete }) {
 	if (discrete) dispatchDiscreteCustomEvent(target, event);
 	else target.dispatchEvent(event);
 }
-__name$15(handleAndDispatchCustomEvent, "handleAndDispatchCustomEvent");
+__name$25(handleAndDispatchCustomEvent, "handleAndDispatchCustomEvent");
 function observeBodyPointerEvents(ownerDocument, context) {
 	const body = ownerDocument.body;
 	const observer = new MutationObserver((mutations) => {
@@ -3662,19 +3789,19 @@ function observeBodyPointerEvents(ownerDocument, context) {
 	observer.observe(body, { childList: true });
 	return observer;
 }
-__name$15(observeBodyPointerEvents, "observeBodyPointerEvents");
+__name$25(observeBodyPointerEvents, "observeBodyPointerEvents");
 function isAnyElement(node) {
 	const view = node.ownerDocument?.defaultView;
 	return view ? node instanceof view.Element : node instanceof Element;
 }
-__name$15(isAnyElement, "isAnyElement");
+__name$25(isAnyElement, "isAnyElement");
 function isStylableElement(node) {
 	return "style" in node && node.style != null && typeof node.style === "object";
 }
-__name$15(isStylableElement, "isStylableElement");
+__name$25(isStylableElement, "isStylableElement");
 // node_modules/@radix-ui/utils/dist/array.mjs
-var __defProp$14 = Object.defineProperty;
-var __name$14 = (target, value) => __defProp$14(target, "name", {
+var __defProp$24 = Object.defineProperty;
+var __name$24 = (target, value) => __defProp$24(target, "name", {
 	value,
 	configurable: true
 });
@@ -3684,7 +3811,7 @@ function arrayRemove(array, item) {
 	if (index !== -1) copy.splice(index, 1);
 	return copy;
 }
-__name$14(arrayRemove, "arrayRemove");
+__name$24(arrayRemove, "arrayRemove");
 function arrayInsert(array, item, index) {
 	return [
 		...array.slice(0, index),
@@ -3692,15 +3819,15 @@ function arrayInsert(array, item, index) {
 		...array.slice(index)
 	];
 }
-__name$14(arrayInsert, "arrayInsert");
+__name$24(arrayInsert, "arrayInsert");
 function wrapArray(array, index) {
 	if (!Number.isInteger(index) || index < 0) return [...array];
 	return array.map((_, r) => array[(index + r) % array.length]);
 }
-__name$14(wrapArray, "wrapArray");
+__name$24(wrapArray, "wrapArray");
 // node_modules/@radix-ui/react-focus-scope/dist/index.mjs
-var __defProp$13 = Object.defineProperty;
-var __name$13 = (target, value) => __defProp$13(target, "name", {
+var __defProp$23 = Object.defineProperty;
+var __name$23 = (target, value) => __defProp$23(target, "name", {
 	value,
 	configurable: true
 });
@@ -3714,7 +3841,7 @@ var ParentFocusScopeContext = React.createContext(null);
 ParentFocusScopeContext.displayName = "ParentFocusScopeContext";
 var TabBoundaryContext = React.createContext(null);
 TabBoundaryContext.displayName = "FocusScopeTabBoundaryContext";
-var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(function FocusScope2(props, forwardedRef) {
+var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$23(function FocusScope2(props, forwardedRef) {
 	const { loop = false, trapped = false, branches, onMountAutoFocus: onMountAutoFocusProp, onUnmountAutoFocus: onUnmountAutoFocusProp, ...scopeProps } = props;
 	const [container, setContainer] = React.useState(null);
 	const onMountAutoFocus = useCallbackRef$1(onMountAutoFocusProp);
@@ -3760,7 +3887,7 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(func
 				isRestoringFocus = false;
 			}
 		}
-		__name$13(restoreFocus, "restoreFocus");
+		__name$23(restoreFocus, "restoreFocus");
 		const eventsHandledInRoot = /* @__PURE__ */ new WeakSet();
 		function handleFocusIn(event) {
 			eventsHandledInRoot.add(event);
@@ -3769,14 +3896,14 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(func
 			if (isTargetInScope(target)) lastFocusedElementRef.current = target;
 			else restoreFocus();
 		}
-		__name$13(handleFocusIn, "handleFocusIn");
+		__name$23(handleFocusIn, "handleFocusIn");
 		function handleFocusOut(event) {
 			if (focusScope.paused || !container) return;
 			const relatedTarget = event.relatedTarget;
 			if (relatedTarget === null) return;
 			if (!isTargetInScope(relatedTarget)) restoreFocus();
 		}
-		__name$13(handleFocusOut, "handleFocusOut");
+		__name$23(handleFocusOut, "handleFocusOut");
 		function handleMutations(mutations) {
 			if (!container) return;
 			if (getRootActiveElement(container) !== getOwnerDocument(container).body) return;
@@ -3786,11 +3913,11 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(func
 				return;
 			}
 		}
-		__name$13(handleMutations, "handleMutations");
+		__name$23(handleMutations, "handleMutations");
 		function handleDocumentFocusIn(event) {
 			if (!eventsHandledInRoot.has(event)) handleFocusIn(event);
 		}
-		__name$13(handleDocumentFocusIn, "handleDocumentFocusIn");
+		__name$23(handleDocumentFocusIn, "handleDocumentFocusIn");
 		const rootNode = getRootNode(container);
 		const ownerDocument = getOwnerDocument(container);
 		rootNode.addEventListener("focusin", handleFocusIn);
@@ -3822,7 +3949,7 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(func
 			for (const mountNestedScope of mountState.pendingNestedMounts) mountNestedScope({ focusedElementBeforeMount });
 			mountState.pendingNestedMounts.clear();
 		}
-		__name$13(mount, "mount");
+		__name$23(mount, "mount");
 		function mountFocusScope(container2, focusedElementBeforeMount, isMountingWithParent) {
 			window.clearTimeout(unmountTimerRef.current);
 			unmountTimerRef.current = void 0;
@@ -3835,7 +3962,7 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(func
 				container2.addEventListener(AUTOFOCUS_ON_MOUNT, onMountAutoFocus);
 				container2.dispatchEvent(mountEvent);
 				if (!mountEvent.defaultPrevented) {
-					focusFirst$2(removeLinks(getTabbableCandidates(container2)), { select: true });
+					focusFirst$2(removeLinks(getTabbableCandidates$1(container2)), { select: true });
 					if (getRootActiveElement(container2) === focusedElement && !container2.contains(focusedElement)) focus(container2);
 				}
 			}
@@ -3845,20 +3972,20 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(func
 			if (isMountingWithParent && !isTargetInScope(getRootActiveElement(container2))) {
 				focusScopesStack.remove(focusScope);
 				focusScope.pause();
-				const activate = /* @__PURE__ */ __name$13(() => {
+				const activate = /* @__PURE__ */ __name$23(() => {
 					stopWaitingForFocus?.();
 					focusScope.resume();
 					focusScopesStack.add(focusScope);
 				}, "activate");
-				const handleFocusOut = /* @__PURE__ */ __name$13((event) => {
+				const handleFocusOut = /* @__PURE__ */ __name$23((event) => {
 					if (isTargetInScope(event.relatedTarget)) activate();
 				}, "handleFocusOut");
-				const handleFocusIn = /* @__PURE__ */ __name$13((event) => {
+				const handleFocusIn = /* @__PURE__ */ __name$23((event) => {
 					if (isTargetInScope(event.target)) activate();
 				}, "handleFocusIn");
 				rootNode.addEventListener("focusout", handleFocusOut, { capture: true });
 				rootNode.addEventListener("focusin", handleFocusIn, { capture: true });
-				stopWaitingForFocus = /* @__PURE__ */ __name$13(() => {
+				stopWaitingForFocus = /* @__PURE__ */ __name$23(() => {
 					rootNode.removeEventListener("focusout", handleFocusOut, { capture: true });
 					rootNode.removeEventListener("focusin", handleFocusIn, { capture: true });
 					stopWaitingForFocus = void 0;
@@ -3879,7 +4006,7 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(func
 				}, 0);
 			};
 		}
-		__name$13(mountFocusScope, "mountFocusScope");
+		__name$23(mountFocusScope, "mountFocusScope");
 		if (parentMountState && !parentMountState.isMounted) parentMountState.pendingNestedMounts.add(mount);
 		else mount();
 		return () => {
@@ -3912,7 +4039,7 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(func
 				const oppositeEdge = event.shiftKey ? last : first;
 				let isAtEdge = focusedElement === edge;
 				if (!isAtEdge && container2.contains(focusedElement) && (isRadioInputElement(focusedElement) || isRadioInputElement(edge))) {
-					const candidates = getTabbableCandidates(container2, { position: focusedElement });
+					const candidates = getTabbableCandidates$1(container2, { position: focusedElement });
 					const nextCandidates = getNextTabbableCandidates(event.shiftKey ? candidates.reverse() : candidates, focusedElement).filter(isVisible);
 					const [nextCandidate] = nextCandidates;
 					if (!nextCandidate) isAtEdge = isRadioInputElement(focusedElement);
@@ -3951,7 +4078,7 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$13(func
 function useFocusScopeTabBoundary() {
 	return React.useContext(TabBoundaryContext);
 }
-__name$13(useFocusScopeTabBoundary, "useFocusScopeTabBoundary");
+__name$23(useFocusScopeTabBoundary, "useFocusScopeTabBoundary");
 var FocusScopeBranchContext = React.createContext(null);
 function FocusScopeBranchProvider({ registry, children }) {
 	if (!registry) return children;
@@ -3960,18 +4087,18 @@ function FocusScopeBranchProvider({ registry, children }) {
 		children
 	});
 }
-__name$13(FocusScopeBranchProvider, "FocusScopeBranchProvider");
+__name$23(FocusScopeBranchProvider, "FocusScopeBranchProvider");
 function useFocusScopeBranchRegistry() {
 	const [nodes, setNodes] = React.useState([]);
 	return {
 		nodes,
 		registry: React.useMemo(() => ({
-			add: /* @__PURE__ */ __name$13((node) => setNodes((prev) => prev.includes(node) ? prev : [...prev, node]), "add"),
-			remove: /* @__PURE__ */ __name$13((node) => setNodes((prev) => prev.filter((current) => current !== node)), "remove")
+			add: /* @__PURE__ */ __name$23((node) => setNodes((prev) => prev.includes(node) ? prev : [...prev, node]), "add"),
+			remove: /* @__PURE__ */ __name$23((node) => setNodes((prev) => prev.filter((current) => current !== node)), "remove")
 		}), [])
 	};
 }
-__name$13(useFocusScopeBranchRegistry, "useFocusScopeBranchRegistry");
+__name$23(useFocusScopeBranchRegistry, "useFocusScopeBranchRegistry");
 function useFocusScopeBranch(node) {
 	const registry = React.useContext(FocusScopeBranchContext);
 	React.useEffect(() => {
@@ -3980,7 +4107,7 @@ function useFocusScopeBranch(node) {
 		return () => registry.remove(node);
 	}, [node, registry]);
 }
-__name$13(useFocusScopeBranch, "useFocusScopeBranch");
+__name$23(useFocusScopeBranch, "useFocusScopeBranch");
 function focusFirst$2(candidates, { select = false } = {}) {
 	const [firstCandidate] = candidates;
 	if (!firstCandidate) return;
@@ -3990,24 +4117,24 @@ function focusFirst$2(candidates, { select = false } = {}) {
 		if (getRootActiveElement(candidate) !== previouslyFocusedElement) return;
 	}
 }
-__name$13(focusFirst$2, "focusFirst");
+__name$23(focusFirst$2, "focusFirst");
 function isRestOfRadioGroup(nextCandidates, candidates) {
 	const [nextCandidate] = nextCandidates;
 	if (!nextCandidate) return false;
 	const radioGroup = candidates.filter((candidate) => isInSameRadioGroup(candidate, nextCandidate));
 	return radioGroup.length > nextCandidates.length && nextCandidates.every((candidate) => radioGroup.includes(candidate));
 }
-__name$13(isRestOfRadioGroup, "isRestOfRadioGroup");
+__name$23(isRestOfRadioGroup, "isRestOfRadioGroup");
 function getRootNode(node) {
 	const rootNode = node.getRootNode();
 	if (rootNode.nodeType === rootNode.DOCUMENT_FRAGMENT_NODE && "host" in rootNode) return rootNode;
 	return getOwnerDocument(node);
 }
-__name$13(getRootNode, "getRootNode");
+__name$23(getRootNode, "getRootNode");
 function isSelectableInput(element) {
 	return element.tagName === "INPUT" && typeof element.select === "function";
 }
-__name$13(isSelectableInput, "isSelectableInput");
+__name$23(isSelectableInput, "isSelectableInput");
 function focus(element, { select = false, preventScroll = true } = {}) {
 	if (element && element.focus) {
 		const previouslyFocusedElement = getRootActiveElement(element);
@@ -4015,7 +4142,7 @@ function focus(element, { select = false, preventScroll = true } = {}) {
 		if (element !== previouslyFocusedElement && isSelectableInput(element) && select) element.select();
 	}
 }
-__name$13(focus, "focus");
+__name$23(focus, "focus");
 var focusScopesStack = createFocusScopesStack();
 function createFocusScopesStack() {
 	let stack = [];
@@ -4032,19 +4159,19 @@ function createFocusScopesStack() {
 		}
 	};
 }
-__name$13(createFocusScopesStack, "createFocusScopesStack");
+__name$23(createFocusScopesStack, "createFocusScopesStack");
 function removeLinks(items) {
 	return items.filter((item) => item.tagName !== "A");
 }
-__name$13(removeLinks, "removeLinks");
+__name$23(removeLinks, "removeLinks");
 // node_modules/@radix-ui/react-portal/dist/index.mjs
-var __defProp$12 = Object.defineProperty;
-var __name$12 = (target, value) => __defProp$12(target, "name", {
+var __defProp$22 = Object.defineProperty;
+var __name$22 = (target, value) => __defProp$22(target, "name", {
 	value,
 	configurable: true
 });
 var PortalContext = React.createContext(null);
-var Portal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$12(function Portal2(props, forwardedRef) {
+var Portal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$22(function Portal2(props, forwardedRef) {
 	const { container: containerProp, ...portalProps } = props;
 	const contextContainer = React.useContext(PortalContext);
 	const registry = React.useContext(PortalRegistryContext);
@@ -4067,7 +4194,7 @@ function PortalRegistryProvider({ registry, children }) {
 		children
 	});
 }
-__name$12(PortalRegistryProvider, "PortalRegistryProvider");
+__name$22(PortalRegistryProvider, "PortalRegistryProvider");
 function usePortalRegistry() {
 	const parentRegistry = React.useContext(PortalRegistryContext);
 	const [registry] = React.useState(() => {
@@ -4103,31 +4230,31 @@ function usePortalRegistry() {
 	});
 	return registry;
 }
-__name$12(usePortalRegistry, "usePortalRegistry");
+__name$22(usePortalRegistry, "usePortalRegistry");
 function notifySubscription(subscription, element) {
 	const cleanup = subscription.listener(element);
 	if (cleanup) subscription.cleanups.set(element, cleanup);
 }
-__name$12(notifySubscription, "notifySubscription");
-var useSyncExternalStore = React[" useSyncExternalStore ".trim().toString()];
+__name$22(notifySubscription, "notifySubscription");
+var useSyncExternalStore$1 = React[" useSyncExternalStore ".trim().toString()];
 function subscribe$1() {
 	return () => {};
 }
-__name$12(subscribe$1, "subscribe");
+__name$22(subscribe$1, "subscribe");
 function useIsHydratedModern$1() {
-	return useSyncExternalStore(subscribe$1, () => true, () => false);
+	return useSyncExternalStore$1(subscribe$1, () => true, () => false);
 }
-__name$12(useIsHydratedModern$1, "useIsHydratedModern");
+__name$22(useIsHydratedModern$1, "useIsHydratedModern");
 function useIsHydratedLegacy() {
 	const [isHydrated, setIsHydrated] = React.useState(false);
-	useLayoutEffect2(() => setIsHydrated(true), []);
+	useLayoutEffect2$1(() => setIsHydrated(true), []);
 	return isHydrated;
 }
-__name$12(useIsHydratedLegacy, "useIsHydratedLegacy");
-var useIsHydrated$1 = typeof useSyncExternalStore === "function" ? useIsHydratedModern$1 : useIsHydratedLegacy;
+__name$22(useIsHydratedLegacy, "useIsHydratedLegacy");
+var useIsHydrated$1 = typeof useSyncExternalStore$1 === "function" ? useIsHydratedModern$1 : useIsHydratedLegacy;
 // node_modules/@radix-ui/react-focus-guards/dist/index.mjs
-var __defProp$11 = Object.defineProperty;
-var __name$11 = (target, value) => __defProp$11(target, "name", {
+var __defProp$21 = Object.defineProperty;
+var __name$21 = (target, value) => __defProp$21(target, "name", {
 	value,
 	configurable: true
 });
@@ -4136,7 +4263,7 @@ function FocusGuards(props) {
 	useFocusGuards();
 	return props.children;
 }
-__name$11(FocusGuards, "FocusGuards");
+__name$21(FocusGuards, "FocusGuards");
 function useFocusGuards(ownerDocument) {
 	React.useEffect(() => {
 		if (ownerDocument === null) return;
@@ -4165,7 +4292,7 @@ function useFocusGuards(ownerDocument) {
 		};
 	}, [ownerDocument]);
 }
-__name$11(useFocusGuards, "useFocusGuards");
+__name$21(useFocusGuards, "useFocusGuards");
 function createFocusGuard(ownerDocument) {
 	const element = ownerDocument.createElement("span");
 	element.setAttribute("data-radix-focus-guard", "");
@@ -4176,7 +4303,7 @@ function createFocusGuard(ownerDocument) {
 	element.style.pointerEvents = "none";
 	return element;
 }
-__name$11(createFocusGuard, "createFocusGuard");
+__name$21(createFocusGuard, "createFocusGuard");
 // node_modules/tslib/tslib.es6.mjs
 var __assign = function() {
 	__assign = Object.assign || function __assign(t) {
@@ -4867,8 +4994,8 @@ var ReactRemoveScroll = React.forwardRef(function(props, ref) {
 });
 ReactRemoveScroll.classNames = RemoveScroll.classNames;
 // node_modules/@radix-ui/utils/dist/aria-hidden.mjs
-var __defProp$10 = Object.defineProperty;
-var __name$10 = (target, value) => __defProp$10(target, "name", {
+var __defProp$20 = Object.defineProperty;
+var __name$20 = (target, value) => __defProp$20(target, "name", {
 	value,
 	configurable: true
 });
@@ -4893,17 +5020,17 @@ function notifyExcludedElementMounted(element) {
 		composed: true
 	}));
 }
-__name$10(notifyExcludedElementMounted, "notifyExcludedElementMounted");
+__name$20(notifyExcludedElementMounted, "notifyExcludedElementMounted");
 function notifyExcludedElementUnmounting(element) {
 	dispatchEvent(element, new Event(EXCLUDED_ELEMENT_UNMOUNT_EVENT, {
 		bubbles: true,
 		composed: true
 	}));
 }
-__name$10(notifyExcludedElementUnmounting, "notifyExcludedElementUnmounting");
+__name$20(notifyExcludedElementUnmounting, "notifyExcludedElementUnmounting");
 var nativeDom;
 function getNativeDomMembers() {
-	const getNativeGetter = /* @__PURE__ */ __name$10((prototype, name) => Object.getOwnPropertyDescriptor(prototype, name).get, "getNativeGetter");
+	const getNativeGetter = /* @__PURE__ */ __name$20((prototype, name) => Object.getOwnPropertyDescriptor(prototype, name).get, "getNativeGetter");
 	return {
 		nodeType: getNativeGetter(Node.prototype, "nodeType"),
 		parentNode: getNativeGetter(Node.prototype, "parentNode"),
@@ -4923,63 +5050,63 @@ function getNativeDomMembers() {
 		dispatchEvent: EventTarget.prototype.dispatchEvent
 	};
 }
-__name$10(getNativeDomMembers, "getNativeDomMembers");
+__name$20(getNativeDomMembers, "getNativeDomMembers");
 function getNativeDom() {
 	nativeDom ??= getNativeDomMembers();
 	return nativeDom;
 }
-__name$10(getNativeDom, "getNativeDom");
+__name$20(getNativeDom, "getNativeDom");
 function isElement$1(node) {
 	return getNativeDom().nodeType.call(node) === Node.ELEMENT_NODE;
 }
-__name$10(isElement$1, "isElement");
+__name$20(isElement$1, "isElement");
 function getParentNode$1(node) {
 	return getNativeDom().parentNode.call(node);
 }
-__name$10(getParentNode$1, "getParentNode");
+__name$20(getParentNode$1, "getParentNode");
 function getParentElement(node) {
 	return getNativeDom().parentElement.call(node);
 }
-__name$10(getParentElement, "getParentElement");
+__name$20(getParentElement, "getParentElement");
 function isConnected(node) {
 	return getNativeDom().isConnected.call(node);
 }
-__name$10(isConnected, "isConnected");
+__name$20(isConnected, "isConnected");
 function contains(node, other) {
 	return getNativeDom().contains.call(node, other);
 }
-__name$10(contains, "contains");
+__name$20(contains, "contains");
 function getLocalName(element) {
 	return getNativeDom().localName.call(element);
 }
-__name$10(getLocalName, "getLocalName");
+__name$20(getLocalName, "getLocalName");
 function getFirstElementChild(parent) {
 	return isElement$1(parent) ? getNativeDom().firstElementChild.call(parent) : parent.firstElementChild;
 }
-__name$10(getFirstElementChild, "getFirstElementChild");
+__name$20(getFirstElementChild, "getFirstElementChild");
 function getNextElementSibling(element) {
 	return getNativeDom().nextElementSibling.call(element);
 }
-__name$10(getNextElementSibling, "getNextElementSibling");
+__name$20(getNextElementSibling, "getNextElementSibling");
 function getAttribute(element, name) {
 	return getNativeDom().getAttribute.call(element, name);
 }
-__name$10(getAttribute, "getAttribute");
+__name$20(getAttribute, "getAttribute");
 function setAttribute(element, name, value) {
 	getNativeDom().setAttribute.call(element, name, value);
 }
-__name$10(setAttribute, "setAttribute");
+__name$20(setAttribute, "setAttribute");
 function removeAttribute(element, name) {
 	getNativeDom().removeAttribute.call(element, name);
 }
-__name$10(removeAttribute, "removeAttribute");
+__name$20(removeAttribute, "removeAttribute");
 function querySelectorAll(parent, selectors) {
 	return isElement$1(parent) ? getNativeDom().querySelectorAll.call(parent, selectors) : parent.querySelectorAll(selectors);
 }
-__name$10(querySelectorAll, "querySelectorAll");
+__name$20(querySelectorAll, "querySelectorAll");
 function getRenderingSlots(root) {
 	const renderingSlots = [];
-	const addIfRendering = /* @__PURE__ */ __name$10((slot) => {
+	const addIfRendering = /* @__PURE__ */ __name$20((slot) => {
 		if ("assignedNodes" in slot && typeof slot.assignedNodes === "function" && slot.assignedNodes().length > 0) renderingSlots.push(slot);
 	}, "addIfRendering");
 	if (isElement$1(root) && getLocalName(root) === "slot") addIfRendering(root);
@@ -4989,40 +5116,40 @@ function getRenderingSlots(root) {
 	}
 	return renderingSlots;
 }
-__name$10(getRenderingSlots, "getRenderingSlots");
+__name$20(getRenderingSlots, "getRenderingSlots");
 function addEventListener(target, type, listener) {
 	getNativeDom().addEventListener.call(target, type, listener);
 }
-__name$10(addEventListener, "addEventListener");
+__name$20(addEventListener, "addEventListener");
 function removeEventListener(target, type, listener) {
 	getNativeDom().removeEventListener.call(target, type, listener);
 }
-__name$10(removeEventListener, "removeEventListener");
+__name$20(removeEventListener, "removeEventListener");
 function dispatchEvent(target, event) {
 	getNativeDom().dispatchEvent.call(target, event);
 }
-__name$10(dispatchEvent, "dispatchEvent");
+__name$20(dispatchEvent, "dispatchEvent");
 function getContainingShadowRoot(node) {
 	const parent = getParentNode$1(node);
 	if (!parent) return null;
 	if (getNativeDom().nodeType.call(parent) === Node.DOCUMENT_FRAGMENT_NODE) return parent.host ? parent : null;
 	return getContainingShadowRoot(parent);
 }
-__name$10(getContainingShadowRoot, "getContainingShadowRoot");
+__name$20(getContainingShadowRoot, "getContainingShadowRoot");
 function unwrapHost(node) {
 	return getContainingShadowRoot(node)?.host ?? null;
 }
-__name$10(unwrapHost, "unwrapHost");
+__name$20(unwrapHost, "unwrapHost");
 function getEventTarget(event) {
 	return event.composedPath()[0] ?? event.target;
 }
-__name$10(getEventTarget, "getEventTarget");
+__name$20(getEventTarget, "getEventTarget");
 function getComposedParentElement$1(node) {
 	const parent = getParentNode$1(node);
 	if (parent && getNativeDom().nodeType.call(parent) === Node.DOCUMENT_FRAGMENT_NODE) return parent.host ?? null;
 	return getParentElement(node);
 }
-__name$10(getComposedParentElement$1, "getComposedParentElement");
+__name$20(getComposedParentElement$1, "getComposedParentElement");
 function getCorrectedTarget(parent, target) {
 	let current = target;
 	while (current) {
@@ -5031,7 +5158,7 @@ function getCorrectedTarget(parent, target) {
 	}
 	return null;
 }
-__name$10(getCorrectedTarget, "getCorrectedTarget");
+__name$20(getCorrectedTarget, "getCorrectedTarget");
 function getShadowRootsBetween(parent, target) {
 	const roots = [];
 	let current = target;
@@ -5043,7 +5170,7 @@ function getShadowRootsBetween(parent, target) {
 	}
 	return roots;
 }
-__name$10(getShadowRootsBetween, "getShadowRootsBetween");
+__name$20(getShadowRootsBetween, "getShadowRootsBetween");
 function correctTargets(parent, targets) {
 	const correctedTargets = /* @__PURE__ */ new Map();
 	for (const target of targets) {
@@ -5052,7 +5179,7 @@ function correctTargets(parent, targets) {
 	}
 	return correctedTargets;
 }
-__name$10(correctTargets, "correctTargets");
+__name$20(correctTargets, "correctTargets");
 function applyAttributeToOthers(originalTargets, parentNode, markerName, controlAttribute) {
 	const targets = correctTargets(parentNode, originalTargets);
 	const markerCounter = markerMap.get(markerName) ?? /* @__PURE__ */ new WeakMap();
@@ -5079,7 +5206,7 @@ function applyAttributeToOthers(originalTargets, parentNode, markerName, control
 	lockCount++;
 	addEventListener(parentNode, EXCLUDED_ELEMENT_MOUNT_EVENT, handleExcludedElementMount);
 	addEventListener(parentNode, EXCLUDED_ELEMENT_UNMOUNT_EVENT, handleExcludedElementUnmount);
-	return Object.assign(/* @__PURE__ */ __name$10(() => {
+	return Object.assign(/* @__PURE__ */ __name$20(() => {
 		isReleased = true;
 		removeEventListener(parentNode, EXCLUDED_ELEMENT_MOUNT_EVENT, handleExcludedElementMount);
 		removeEventListener(parentNode, EXCLUDED_ELEMENT_UNMOUNT_EVENT, handleExcludedElementUnmount);
@@ -5236,33 +5363,33 @@ function applyAttributeToOthers(originalTargets, parentNode, markerName, control
 		}
 	}
 }
-__name$10(applyAttributeToOthers, "applyAttributeToOthers");
+__name$20(applyAttributeToOthers, "applyAttributeToOthers");
 function hideOthers(originalTargets, parentNode, markerName = "data-aria-hidden") {
 	return applyAttributeToOthers(originalTargets, parentNode, markerName, "aria-hidden");
 }
-__name$10(hideOthers, "hideOthers");
+__name$20(hideOthers, "hideOthers");
 function inertOthers(originalTargets, parentNode, markerName = "data-inert-ed") {
 	return applyAttributeToOthers(originalTargets, parentNode, markerName, "inert");
 }
-__name$10(inertOthers, "inertOthers");
+__name$20(inertOthers, "inertOthers");
 function supportsInert() {
 	return typeof HTMLElement !== "undefined" && HTMLElement.prototype.hasOwnProperty("inert");
 }
-__name$10(supportsInert, "supportsInert");
+__name$20(supportsInert, "supportsInert");
 function suppressOthers(originalTargets, parentNode, markerName = "data-suppressed") {
 	return (supportsInert() ? inertOthers : hideOthers)(originalTargets, parentNode, markerName);
 }
-__name$10(suppressOthers, "suppressOthers");
+__name$20(suppressOthers, "suppressOthers");
 // node_modules/@radix-ui/react-dialog/dist/index.mjs
-var __defProp$9 = Object.defineProperty;
-var __name$9 = (target, value) => __defProp$9(target, "name", {
+var __defProp$19 = Object.defineProperty;
+var __name$19 = (target, value) => __defProp$19(target, "name", {
 	value,
 	configurable: true
 });
 var DIALOG_NAME = "Dialog";
 var [createDialogContext, createDialogScope] = /* @__PURE__ */ createContextScope(DIALOG_NAME);
 var [DialogProvider, useDialogContext] = createDialogContext(DIALOG_NAME);
-var Dialog$1 = /* @__PURE__ */ __name$9((props) => {
+var Dialog$1 = /* @__PURE__ */ __name$19((props) => {
 	const { __scopeDialog, children, open: openProp, defaultOpen, onOpenChange, modal = true } = props;
 	const triggerRef = React.useRef(null);
 	const contentRef = React.useRef(null);
@@ -5304,12 +5431,12 @@ var Dialog$1 = /* @__PURE__ */ __name$9((props) => {
 		children
 	});
 }, "Dialog");
-var PORTAL_NAME$2 = "DialogPortal";
-var [PortalProvider$2, usePortalContext$2] = createDialogContext(PORTAL_NAME$2, { forceMount: void 0 });
-var DialogPortal$1 = /* @__PURE__ */ __name$9((props) => {
+var PORTAL_NAME$3 = "DialogPortal";
+var [PortalProvider$4, usePortalContext$4] = createDialogContext(PORTAL_NAME$3, { forceMount: void 0 });
+var DialogPortal$1 = /* @__PURE__ */ __name$19((props) => {
 	const { __scopeDialog, forceMount, children, container } = props;
-	const context = useDialogContext(PORTAL_NAME$2, __scopeDialog);
-	return /* @__PURE__ */ jsx(PortalProvider$2, {
+	const context = useDialogContext(PORTAL_NAME$3, __scopeDialog);
+	return /* @__PURE__ */ jsx(PortalProvider$4, {
 		scope: __scopeDialog,
 		forceMount,
 		children: React.Children.map(children, (child) => /* @__PURE__ */ jsx(Presence, {
@@ -5323,8 +5450,8 @@ var DialogPortal$1 = /* @__PURE__ */ __name$9((props) => {
 	});
 }, "DialogPortal");
 var OVERLAY_NAME = "DialogOverlay";
-var DialogOverlay$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function DialogOverlay2(props, forwardedRef) {
-	const portalContext = usePortalContext$2(OVERLAY_NAME, props.__scopeDialog);
+var DialogOverlay$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$19(function DialogOverlay2(props, forwardedRef) {
+	const portalContext = usePortalContext$4(OVERLAY_NAME, props.__scopeDialog);
 	const { forceMount = portalContext.forceMount, ...overlayProps } = props;
 	const context = useDialogContext(OVERLAY_NAME, props.__scopeDialog);
 	return context.modal ? /* @__PURE__ */ jsx(Presence, {
@@ -5335,9 +5462,9 @@ var DialogOverlay$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(
 		})
 	}) : null;
 }, "DialogOverlay"));
-var Slot$1 = /* @__PURE__ */ createSlot("DialogOverlay.RemoveScroll");
+var Slot$3 = /* @__PURE__ */ createSlot("DialogOverlay.RemoveScroll");
 var activeShadowDialogOverlays = [];
-var DialogOverlayImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function DialogOverlayImpl2(props, forwardedRef) {
+var DialogOverlayImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$19(function DialogOverlayImpl2(props, forwardedRef) {
 	const { __scopeDialog, ...overlayProps } = props;
 	const context = useDialogContext(OVERLAY_NAME, __scopeDialog);
 	const registerDismissableSurface = useDismissableLayerSurface();
@@ -5371,12 +5498,12 @@ var DialogOverlayImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$
 		const cleanups = [];
 		for (const [shadowRoot, rootShards] of shardsByShadowRoot) {
 			let lastTouch = null;
-			const findMatchingShard = /* @__PURE__ */ __name$9((event, target) => {
+			const findMatchingShard = /* @__PURE__ */ __name$19((event, target) => {
 				const path = event.composedPath();
 				return rootShards.find((node) => path.includes(node) || node.contains(target));
 			}, "findMatchingShard");
-			const isTopmostOverlay = /* @__PURE__ */ __name$9(() => overlayTokenRef.current !== null && activeShadowDialogOverlays[activeShadowDialogOverlays.length - 1] === overlayTokenRef.current, "isTopmostOverlay");
-			const handleWheel = /* @__PURE__ */ __name$9((event) => {
+			const isTopmostOverlay = /* @__PURE__ */ __name$19(() => overlayTokenRef.current !== null && activeShadowDialogOverlays[activeShadowDialogOverlays.length - 1] === overlayTokenRef.current, "isTopmostOverlay");
+			const handleWheel = /* @__PURE__ */ __name$19((event) => {
 				if (!isTopmostOverlay()) return;
 				const wheelEvent = event;
 				const target = wheelEvent.composedPath()[0] ?? wheelEvent.target;
@@ -5385,14 +5512,14 @@ var DialogOverlayImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$
 				if (!shard) return;
 				if (wheelEvent.ctrlKey || canScrollInDirection(target, shard, wheelEvent.deltaX, wheelEvent.deltaY)) wheelEvent.stopPropagation();
 			}, "handleWheel");
-			const handleTouchStart = /* @__PURE__ */ __name$9((event) => {
+			const handleTouchStart = /* @__PURE__ */ __name$19((event) => {
 				const touch = event.touches[0];
 				lastTouch = touch ? {
 					x: touch.clientX,
 					y: touch.clientY
 				} : null;
 			}, "handleTouchStart");
-			const handleTouchMove = /* @__PURE__ */ __name$9((event) => {
+			const handleTouchMove = /* @__PURE__ */ __name$19((event) => {
 				if (!isTopmostOverlay()) return;
 				const touchEvent = event;
 				const target = touchEvent.composedPath()[0] ?? touchEvent.target;
@@ -5432,11 +5559,11 @@ var DialogOverlayImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$
 		context.open
 	]);
 	return /* @__PURE__ */ jsx(ReactRemoveScroll, {
-		as: Slot$1,
+		as: Slot$3,
 		allowPinchZoom: true,
 		shards: React.useMemo(() => [context.contentRef, ...context.branchNodes.map((node) => ({ current: node }))], [context.contentRef, context.branchNodes]),
 		children: /* @__PURE__ */ jsx(Primitive.div, {
-			"data-state": getState(context.open),
+			"data-state": getState$2(context.open),
 			...overlayProps,
 			ref: composedRefs,
 			style: {
@@ -5446,11 +5573,11 @@ var DialogOverlayImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$
 		})
 	});
 }, "DialogOverlayImpl"));
-var CONTENT_NAME$4 = "DialogContent";
-var DialogContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function DialogContent2(props, forwardedRef) {
-	const portalContext = usePortalContext$2(CONTENT_NAME$4, props.__scopeDialog);
+var CONTENT_NAME$6 = "DialogContent";
+var DialogContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$19(function DialogContent2(props, forwardedRef) {
+	const portalContext = usePortalContext$4(CONTENT_NAME$6, props.__scopeDialog);
 	const { forceMount = portalContext.forceMount, ...contentProps } = props;
-	const context = useDialogContext(CONTENT_NAME$4, props.__scopeDialog);
+	const context = useDialogContext(CONTENT_NAME$6, props.__scopeDialog);
 	return /* @__PURE__ */ jsx(Presence, {
 		present: forceMount || context.open,
 		children: context.modal ? /* @__PURE__ */ jsx(DialogContentModal, {
@@ -5462,8 +5589,8 @@ var DialogContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(
 		})
 	});
 }, "DialogContent"));
-var DialogContentModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function DialogContentModal2(props, forwardedRef) {
-	const context = useDialogContext(CONTENT_NAME$4, props.__scopeDialog);
+var DialogContentModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$19(function DialogContentModal2(props, forwardedRef) {
+	const context = useDialogContext(CONTENT_NAME$6, props.__scopeDialog);
 	const contentRef = React.useRef(null);
 	const composedRefs = useComposedRefs(forwardedRef, context.contentRef, context.onContentChange, contentRef);
 	const portalRegistry = usePortalRegistry();
@@ -5503,8 +5630,8 @@ var DialogContentModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name
 		})
 	});
 }, "DialogContentModal"));
-var DialogContentNonModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function DialogContentNonModal2(props, forwardedRef) {
-	const context = useDialogContext(CONTENT_NAME$4, props.__scopeDialog);
+var DialogContentNonModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$19(function DialogContentNonModal2(props, forwardedRef) {
+	const context = useDialogContext(CONTENT_NAME$6, props.__scopeDialog);
 	const hasInteractedOutsideRef = React.useRef(false);
 	const hasPointerDownOutsideRef = React.useRef(false);
 	return /* @__PURE__ */ jsx(DialogContentImpl, {
@@ -5533,14 +5660,14 @@ var DialogContentNonModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __n
 		}
 	});
 }, "DialogContentNonModal"));
-var DialogContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function DialogContentImpl2(props, forwardedRef) {
+var DialogContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$19(function DialogContentImpl2(props, forwardedRef) {
 	const { __scopeDialog, trapFocus, onOpenAutoFocus, onCloseAutoFocus, "aria-describedby": ariaDescribedby, children, id: idProp, ...contentProps } = props;
-	const context = useDialogContext(CONTENT_NAME$4, __scopeDialog);
+	const context = useDialogContext(CONTENT_NAME$6, __scopeDialog);
 	const [content, setContent] = React.useState(null);
 	const composedRefs = useComposedRefs(forwardedRef, setContent);
 	useFocusGuards(content ? getOwnerDocument(content) : null);
 	const { setContentId } = context;
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		setContentId(toValidId(idProp) || void 0);
 		return () => setContentId(void 0);
 	}, [idProp, setContentId]);
@@ -5558,7 +5685,7 @@ var DialogContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$
 				id: context.contentId,
 				"aria-labelledby": context.titlePresent ? context.titleId : void 0,
 				"aria-describedby": context.descriptionPresent ? concatAriaDescribedby(ariaDescribedby, ...context.descriptionIds) : ariaDescribedby,
-				"data-state": getState(context.open),
+				"data-state": getState$2(context.open),
 				...contentProps,
 				ref: composedRefs,
 				deferPointerDownOutside: true,
@@ -5568,15 +5695,15 @@ var DialogContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$
 		})
 	});
 }, "DialogContentImpl"));
-var DialogTitle$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function DialogTitle2(props, forwardedRef) {
+var DialogTitle$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$19(function DialogTitle2(props, forwardedRef) {
 	const { __scopeDialog, id: idProp, ...titleProps } = props;
 	const context = useDialogContext("DialogTitle", __scopeDialog);
 	const { setTitleCount, setTitleId } = context;
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		setTitleCount((count) => count + 1);
 		return () => setTitleCount((count) => count - 1);
 	}, [setTitleCount]);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		setTitleId(toValidId(idProp) || void 0);
 		return () => setTitleId(void 0);
 	}, [idProp, setTitleId]);
@@ -5586,12 +5713,12 @@ var DialogTitle$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(fu
 		ref: forwardedRef
 	});
 }, "DialogTitle"));
-var DialogDescription$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function DialogDescription2(props, forwardedRef) {
+var DialogDescription$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$19(function DialogDescription2(props, forwardedRef) {
 	const { __scopeDialog, id: idProp, ...descriptionProps } = props;
 	const { setDescriptionIds } = useDialogContext("DialogDescription", __scopeDialog);
 	const generatedId = useId();
 	const id = toValidId(idProp) || generatedId;
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		setDescriptionIds((descriptionIds) => {
 			if (descriptionIds.has(id)) return descriptionIds;
 			const newDescriptionIds = new Set(descriptionIds);
@@ -5613,7 +5740,7 @@ var DialogDescription$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __nam
 	});
 }, "DialogDescription"));
 var CLOSE_NAME = "DialogClose";
-var DialogClose = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function DialogClose2(props, forwardedRef) {
+var DialogClose = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$19(function DialogClose2(props, forwardedRef) {
 	const { __scopeDialog, ...closeProps } = props;
 	const context = useDialogContext(CLOSE_NAME, __scopeDialog);
 	return /* @__PURE__ */ jsx(Primitive.button, {
@@ -5623,25 +5750,25 @@ var DialogClose = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(func
 		onClick: composeEventHandlers(props.onClick, () => context.onOpenChange(false))
 	});
 }, "DialogClose"));
-function getState(open) {
+function getState$2(open) {
 	return open ? "open" : "closed";
 }
-__name$9(getState, "getState");
+__name$19(getState$2, "getState");
 function toValidId(value) {
 	if (typeof value === "number") return String(value);
 	return value;
 }
-__name$9(toValidId, "toValidId");
+__name$19(toValidId, "toValidId");
 function isScrollableOverflow(overflow) {
 	return overflow === "auto" || overflow === "scroll" || overflow === "overlay";
 }
-__name$9(isScrollableOverflow, "isScrollableOverflow");
+__name$19(isScrollableOverflow, "isScrollableOverflow");
 function getComposedParentElement(node) {
 	if (node.parentElement) return node.parentElement;
 	const parent = node.parentNode;
 	return parent && isShadowRoot$1(parent) ? parent.host : null;
 }
-__name$9(getComposedParentElement, "getComposedParentElement");
+__name$19(getComposedParentElement, "getComposedParentElement");
 function canScrollInDirection(target, boundary, deltaX, deltaY) {
 	let current = isDOMElement(target) ? target : getComposedParentElement(target);
 	while (current) {
@@ -5665,10 +5792,196 @@ function canScrollInDirection(target, boundary, deltaX, deltaY) {
 	}
 	return false;
 }
-__name$9(canScrollInDirection, "canScrollInDirection");
+__name$19(canScrollInDirection, "canScrollInDirection");
+// node_modules/@radix-ui/react-avatar/dist/index.mjs
+var __defProp$18 = Object.defineProperty;
+var __name$18 = (target, value) => __defProp$18(target, "name", {
+	value,
+	configurable: true
+});
+var AVATAR_NAME = "Avatar";
+var [createAvatarContext, createAvatarScope] = /* @__PURE__ */ createContextScope(AVATAR_NAME);
+var ImageLoadingStatus = {
+	Idle: "idle",
+	Loading: "loading",
+	Loaded: "loaded",
+	Error: "error"
+};
+var STATIC_IMAGE_COUNT_STATE = [0, () => void 0];
+var [AvatarProvider, useAvatarContext] = createAvatarContext(AVATAR_NAME);
+var Avatar$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$18(function Avatar2(props, forwardedRef) {
+	const { __scopeAvatar, ...avatarProps } = props;
+	const [imageLoadingStatus, setImageLoadingStatus] = React.useState(ImageLoadingStatus.Idle);
+	const [imageCount, setImageCount] = useImageCount();
+	return /* @__PURE__ */ jsx(AvatarProvider, {
+		scope: __scopeAvatar,
+		imageLoadingStatus,
+		setImageLoadingStatus,
+		imageCount,
+		setImageCount,
+		children: /* @__PURE__ */ jsx(Primitive.span, {
+			...avatarProps,
+			ref: forwardedRef
+		})
+	});
+}, "Avatar"));
+var FALLBACK_NAME = "AvatarFallback";
+var AvatarFallback$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$18(function AvatarFallback2(props, forwardedRef) {
+	const { __scopeAvatar, delayMs, ...fallbackProps } = props;
+	const context = useAvatarContext(FALLBACK_NAME, __scopeAvatar);
+	const [canRender, setCanRender] = React.useState(delayMs === void 0);
+	React.useEffect(() => {
+		if (delayMs !== void 0) {
+			const timerId = window.setTimeout(() => setCanRender(true), delayMs);
+			return () => window.clearTimeout(timerId);
+		}
+	}, [delayMs]);
+	return canRender && context.imageLoadingStatus !== ImageLoadingStatus.Loaded ? /* @__PURE__ */ jsx(Primitive.span, {
+		...fallbackProps,
+		ref: forwardedRef
+	}) : null;
+}, "AvatarFallback"));
+function useImageLoadingStatus(src, { loadingStatus, setLoadingStatus, referrerPolicy, crossOrigin }) {
+	useLayoutEffect2$1(() => {
+		if (!src) {
+			setLoadingStatus(ImageLoadingStatus.Error);
+			return;
+		}
+		const image = new window.Image();
+		const handleLoad = /* @__PURE__ */ __name$18((event) => {
+			setLoadingStatus(getImageLoadingStatus(event.currentTarget));
+		}, "handleLoad");
+		const handleError = /* @__PURE__ */ __name$18(() => setLoadingStatus(ImageLoadingStatus.Error), "handleError");
+		image.addEventListener("load", handleLoad);
+		image.addEventListener("error", handleError);
+		if (referrerPolicy) image.referrerPolicy = referrerPolicy;
+		image.crossOrigin = crossOrigin ?? null;
+		image.src = src;
+		setLoadingStatus(getImageLoadingStatus(image));
+		return () => {
+			image.removeEventListener("load", handleLoad);
+			image.removeEventListener("error", handleError);
+			setLoadingStatus(ImageLoadingStatus.Idle);
+		};
+	}, [
+		src,
+		crossOrigin,
+		referrerPolicy,
+		setLoadingStatus
+	]);
+	return loadingStatus;
+}
+__name$18(useImageLoadingStatus, "useImageLoadingStatus");
+function getImageLoadingStatus(image) {
+	return image.complete ? image.naturalWidth > 0 ? ImageLoadingStatus.Loaded : ImageLoadingStatus.Error : ImageLoadingStatus.Loading;
+}
+__name$18(getImageLoadingStatus, "getImageLoadingStatus");
+function useImageCount() {
+	return STATIC_IMAGE_COUNT_STATE;
+}
+__name$18(useImageCount, "useImageCount");
+function useUpdateImageCount(setImageCount) {}
+__name$18(useUpdateImageCount, "useUpdateImageCount");
+// node_modules/@radix-ui/utils/dist/react/use-fieldset-disabled/use-fieldset-disabled-legacy.mjs
+var __defProp$17 = Object.defineProperty;
+var __name$17 = (target, value) => __defProp$17(target, "name", {
+	value,
+	configurable: true
+});
+var useLayoutEffect2 = canUseDOM ? React.useLayoutEffect : () => {};
+function useFieldsetDisabled$2(element) {
+	const [isDisabled, setIsDisabled] = React.useState(false);
+	const isCurrentlyDisabled = isFieldsetDisabled(element);
+	if (isCurrentlyDisabled !== isDisabled) setIsDisabled(isCurrentlyDisabled);
+	useLayoutEffect2(() => {
+		const isDisabledAfterCommit = isFieldsetDisabled(element);
+		if (isDisabledAfterCommit !== isDisabled) setIsDisabled(isDisabledAfterCommit);
+	});
+	useLayoutEffect2(() => {
+		const fieldsets = getFieldsets(element);
+		if (fieldsets.length === 0) return;
+		const observer = new MutationObserver(() => {
+			const isDisabledAfterChange = isFieldsetDisabled(element);
+			if (isDisabledAfterChange !== isDisabled) setIsDisabled(isDisabledAfterChange);
+		});
+		for (const fieldset of fieldsets) observer.observe(fieldset, {
+			attributes: true,
+			attributeFilter: ["disabled"]
+		});
+		return () => observer.disconnect();
+	}, [element, isDisabled]);
+	return isDisabled;
+}
+__name$17(useFieldsetDisabled$2, "useFieldsetDisabled");
+// node_modules/@radix-ui/utils/dist/react/use-fieldset-disabled/use-fieldset-disabled-modern.mjs
+var __defProp$16 = Object.defineProperty;
+var __name$16 = (target, value) => __defProp$16(target, "name", {
+	value,
+	configurable: true
+});
+var useSyncExternalStore = React[" useSyncExternalStore ".trim().toString()];
+function useFieldsetDisabled$1(element) {
+	return useSyncExternalStore(React.useCallback((onChange) => {
+		const observer = new MutationObserver(onChange);
+		for (const fieldset of getFieldsets(element)) observer.observe(fieldset, {
+			attributes: true,
+			attributeFilter: ["disabled"]
+		});
+		return () => observer.disconnect();
+	}, [element]), () => isFieldsetDisabled(element), () => false);
+}
+__name$16(useFieldsetDisabled$1, "useFieldsetDisabled");
+// node_modules/@radix-ui/utils/dist/react/use-fieldset-disabled.mjs
+var useFieldsetDisabled = typeof React[" useSyncExternalStore ".trim().toString()] === "function" ? useFieldsetDisabled$1 : useFieldsetDisabled$2;
+// node_modules/@radix-ui/utils/dist/react/use-sync-after-form-reset.mjs
+var __defProp$15 = Object.defineProperty;
+var __name$15 = (target, value) => __defProp$15(target, "name", {
+	value,
+	configurable: true
+});
+function useSyncAfterFormReset(control, form, syncControl) {
+	const [resetCount, setResetCount] = React.useState(0);
+	const lastResetCountRef = React.useRef(0);
+	const renderedResetCountRef = React.useRef(0);
+	React.useEffect(() => {
+		renderedResetCountRef.current = resetCount;
+	}, [resetCount]);
+	React.useEffect(() => {
+		const associatedForm = (control && "current" in control ? control.current : control)?.form;
+		if (!associatedForm) return;
+		let timerId;
+		const handleReset = /* @__PURE__ */ __name$15(() => {
+			lastResetCountRef.current += 1;
+			setResetCount(lastResetCountRef.current);
+			queueMicrotask(syncControl);
+			window.clearTimeout(timerId);
+			timerId = window.setTimeout(() => {
+				timerId = void 0;
+				syncControl();
+			});
+		}, "handleReset");
+		const handleSubmit = /* @__PURE__ */ __name$15(() => {
+			if (!(timerId !== void 0)) return;
+			flushSync(() => void 0);
+			if (renderedResetCountRef.current === lastResetCountRef.current) syncControl();
+		}, "handleSubmit");
+		const removeResetListener = addFormResetListener(associatedForm, handleReset);
+		associatedForm.addEventListener("submit", handleSubmit, { capture: true });
+		return () => {
+			removeResetListener();
+			associatedForm.removeEventListener("submit", handleSubmit, { capture: true });
+			window.clearTimeout(timerId);
+		};
+	}, [
+		control,
+		form,
+		syncControl
+	]);
+}
+__name$15(useSyncAfterFormReset, "useSyncAfterFormReset");
 // node_modules/@radix-ui/react-use-is-hydrated/dist/index.mjs
-var __defProp$8 = Object.defineProperty;
-var __name$8 = (target, value) => __defProp$8(target, "name", {
+var __defProp$14 = Object.defineProperty;
+var __name$14 = (target, value) => __defProp$14(target, "name", {
 	value,
 	configurable: true
 });
@@ -5683,26 +5996,26 @@ function useIsHydrated() {
 	}, []);
 	return isHydrated;
 }
-__name$8(useIsHydrated, "useIsHydrated");
+__name$14(useIsHydrated, "useIsHydrated");
 var useReactSyncExternalStore = React[" useSyncExternalStore ".trim().toString()];
 function subscribe() {
 	return () => {};
 }
-__name$8(subscribe, "subscribe");
+__name$14(subscribe, "subscribe");
 function useIsHydratedModern() {
 	return useReactSyncExternalStore(subscribe, () => true, () => false);
 }
-__name$8(useIsHydratedModern, "useIsHydratedModern");
+__name$14(useIsHydratedModern, "useIsHydratedModern");
 var useIsHydrated2 = typeof useReactSyncExternalStore === "function" ? useIsHydratedModern : useIsHydrated;
 // node_modules/@radix-ui/react-use-size/dist/index.mjs
-var __defProp$7 = Object.defineProperty;
-var __name$7 = (target, value) => __defProp$7(target, "name", {
+var __defProp$13 = Object.defineProperty;
+var __name$13 = (target, value) => __defProp$13(target, "name", {
 	value,
 	configurable: true
 });
 function useSize(element) {
 	const [size, setSize] = React.useState(void 0);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		if (element) {
 			const initialWidth = element.offsetWidth;
 			const initialHeight = element.offsetHeight;
@@ -5751,7 +6064,217 @@ function useSize(element) {
 	}, [element]);
 	return size;
 }
-__name$7(useSize, "useSize");
+__name$13(useSize, "useSize");
+// node_modules/@radix-ui/react-checkbox/dist/index.mjs
+var __defProp$12 = Object.defineProperty;
+var __name$12 = (target, value) => __defProp$12(target, "name", {
+	value,
+	configurable: true
+});
+var CHECKBOX_NAME = "Checkbox";
+var [createCheckboxContext, createCheckboxScope] = /* @__PURE__ */ createContextScope(CHECKBOX_NAME);
+var [CheckboxProviderImpl, useCheckboxContext] = createCheckboxContext(CHECKBOX_NAME);
+function CheckboxProvider(props) {
+	const { __scopeCheckbox, checked: checkedProp, children, defaultChecked, disabled: disabledProp, form, name, onCheckedChange, required, value = "on", internal_do_not_use_render } = props;
+	const [checked, setChecked] = useControllableState({
+		prop: checkedProp,
+		defaultProp: defaultChecked ?? false,
+		onChange: onCheckedChange,
+		caller: CHECKBOX_NAME
+	});
+	const [initialChecked] = React.useState(checked);
+	const resetChecked = checkedProp === void 0 ? defaultChecked ?? false : initialChecked;
+	const [control, setControl] = React.useState(null);
+	const isFieldsetDisabled = useFieldsetDisabled(control);
+	const disabled = disabledProp || isFieldsetDisabled;
+	const [bubbleInput, setBubbleInput] = React.useState(null);
+	const [userClick, setUserClick] = React.useState(null);
+	const isHydrated = useIsHydrated2();
+	const context = {
+		checked,
+		disabled,
+		setChecked,
+		control,
+		setControl,
+		name,
+		form,
+		value,
+		userClick,
+		onUserClick: setUserClick,
+		required,
+		resetChecked,
+		isFormControl: control ? !!form || !!control.closest("form") : !isHydrated,
+		bubbleInput,
+		setBubbleInput
+	};
+	return /* @__PURE__ */ jsx(CheckboxProviderImpl, {
+		scope: __scopeCheckbox,
+		...context,
+		children: isFunction$1(internal_do_not_use_render) ? internal_do_not_use_render(context) : children
+	});
+}
+__name$12(CheckboxProvider, "CheckboxProvider");
+var TRIGGER_NAME$3 = "CheckboxTrigger";
+var CheckboxTrigger = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$12(function CheckboxTrigger2({ __scopeCheckbox, onKeyDown, onClick, ...checkboxProps }, forwardedRef) {
+	const { control, value, disabled, checked, required, form, setControl, setChecked, onUserClick, isFormControl, bubbleInput, resetChecked } = useCheckboxContext(TRIGGER_NAME$3, __scopeCheckbox);
+	const composedRefs = useComposedRefs(forwardedRef, setControl);
+	const handleReset = useCallbackRef$1(() => setChecked(resetChecked));
+	React.useEffect(() => {
+		const associatedForm = bubbleInput ? bubbleInput.form : control?.form;
+		if (associatedForm) return addFormResetListener(associatedForm, handleReset);
+	}, [
+		bubbleInput,
+		control,
+		form,
+		handleReset
+	]);
+	return /* @__PURE__ */ jsx(Primitive.button, {
+		type: "button",
+		role: "checkbox",
+		"aria-checked": isIndeterminate$1(checked) ? "mixed" : checked,
+		"aria-required": required,
+		"data-state": getState$1(checked),
+		"data-disabled": disabled ? "" : void 0,
+		disabled,
+		value,
+		...checkboxProps,
+		ref: composedRefs,
+		onKeyDown: composeEventHandlers(onKeyDown, (event) => {
+			if (event.key === "Enter") event.preventDefault();
+		}),
+		onClick: composeEventHandlers(onClick, (event) => {
+			const hasConsumerStoppedPropagation = event.isPropagationStopped();
+			onUserClick({
+				requestedChecked: isIndeterminate$1(checked) ? true : !checked,
+				hasConsumerStoppedPropagation
+			});
+			setChecked((prevChecked) => isIndeterminate$1(prevChecked) ? true : !prevChecked);
+			if (bubbleInput && isFormControl) {
+				if (!hasConsumerStoppedPropagation) event.stopPropagation();
+			}
+		})
+	});
+}, "CheckboxTrigger"));
+var Checkbox$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$12(function Checkbox2(props, forwardedRef) {
+	const { __scopeCheckbox, name, checked, defaultChecked, required, disabled, value, onCheckedChange, form, ...checkboxProps } = props;
+	return /* @__PURE__ */ jsx(CheckboxProvider, {
+		__scopeCheckbox,
+		checked,
+		defaultChecked,
+		disabled,
+		required,
+		onCheckedChange,
+		name,
+		form,
+		value,
+		internal_do_not_use_render: ({ isFormControl }) => /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(CheckboxTrigger, {
+			...checkboxProps,
+			ref: forwardedRef,
+			__scopeCheckbox
+		}), isFormControl && /* @__PURE__ */ jsx(CheckboxBubbleInput, { __scopeCheckbox })] })
+	});
+}, "Checkbox"));
+var INDICATOR_NAME$1 = "CheckboxIndicator";
+var CheckboxIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$12(function CheckboxIndicator2(props, forwardedRef) {
+	const { __scopeCheckbox, forceMount, ...indicatorProps } = props;
+	const context = useCheckboxContext(INDICATOR_NAME$1, __scopeCheckbox);
+	return /* @__PURE__ */ jsx(Presence, {
+		present: forceMount || isIndeterminate$1(context.checked) || context.checked === true,
+		children: /* @__PURE__ */ jsx(Primitive.span, {
+			"data-state": getState$1(context.checked),
+			"data-disabled": context.disabled ? "" : void 0,
+			...indicatorProps,
+			ref: forwardedRef,
+			style: {
+				pointerEvents: "none",
+				...props.style
+			}
+		})
+	});
+}, "CheckboxIndicator"));
+var BUBBLE_INPUT_NAME$1 = "CheckboxBubbleInput";
+var CheckboxBubbleInput = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$12(function CheckboxBubbleInput2({ __scopeCheckbox, onClick, ...props }, forwardedRef) {
+	const { control, userClick, checked, resetChecked, required, disabled, name, value, form, bubbleInput, setBubbleInput } = useCheckboxContext(BUBBLE_INPUT_NAME$1, __scopeCheckbox);
+	const composedRefs = useComposedRefs(forwardedRef, setBubbleInput);
+	const controlSize = useSize(control);
+	const shouldStopClickPropagationRef = React.useRef(false);
+	const prevCheckedRef = React.useRef(checked);
+	const handledUserClickRef = React.useRef(userClick);
+	const pendingUserClickRef = React.useRef(null);
+	React.useEffect(() => {
+		const input = bubbleInput;
+		if (!input) return;
+		const inputProto = getOwnerWindow(input).HTMLInputElement.prototype;
+		const setChecked = Object.getOwnPropertyDescriptor(inputProto, "checked").set;
+		if (!setChecked) return;
+		const checkedChanged = prevCheckedRef.current !== checked;
+		prevCheckedRef.current = checked;
+		const isNewUserClick = userClick !== null && userClick !== handledUserClickRef.current;
+		handledUserClickRef.current = userClick;
+		if (isNewUserClick) {
+			pendingUserClickRef.current = checkedChanged ? null : userClick;
+			if (checkedChanged) {
+				input.indeterminate = isIndeterminate$1(checked);
+				setChecked.call(input, isIndeterminate$1(checked) ? false : checked);
+			}
+			input.dispatchEvent(new Event("click", { bubbles: !userClick.hasConsumerStoppedPropagation }));
+		} else if (checkedChanged) {
+			const pendingUserClick = pendingUserClickRef.current;
+			pendingUserClickRef.current = null;
+			const isPendingUserChange = pendingUserClick?.requestedChecked === checked;
+			shouldStopClickPropagationRef.current = true;
+			input.indeterminate = isIndeterminate$1(checked);
+			setChecked.call(input, isIndeterminate$1(checked) ? false : checked);
+			input.dispatchEvent(new Event("click", { bubbles: !(isPendingUserChange && pendingUserClick.hasConsumerStoppedPropagation) }));
+			shouldStopClickPropagationRef.current = false;
+		}
+	}, [
+		bubbleInput,
+		checked,
+		userClick
+	]);
+	useSyncAfterFormReset(bubbleInput, form, useCallbackRef$1(() => {
+		if (bubbleInput) bubbleInput.checked = isIndeterminate$1(checked) ? false : checked;
+	}));
+	const defaultChecked = bubbleInput ? resetChecked : checked;
+	return /* @__PURE__ */ jsx(Primitive.input, {
+		type: "checkbox",
+		"aria-hidden": true,
+		defaultChecked: isIndeterminate$1(defaultChecked) ? false : defaultChecked,
+		required,
+		disabled,
+		name,
+		value,
+		form,
+		...props,
+		tabIndex: -1,
+		ref: composedRefs,
+		onClick: composeEventHandlers(onClick, (event) => {
+			if (shouldStopClickPropagationRef.current) event.stopPropagation();
+		}),
+		style: {
+			...props.style,
+			...controlSize,
+			position: "absolute",
+			pointerEvents: "none",
+			opacity: 0,
+			margin: 0,
+			transform: "translateX(-100%)"
+		}
+	});
+}, "CheckboxBubbleInput"));
+function isFunction$1(value) {
+	return typeof value === "function";
+}
+__name$12(isFunction$1, "isFunction");
+function isIndeterminate$1(checked) {
+	return checked === "indeterminate";
+}
+__name$12(isIndeterminate$1, "isIndeterminate");
+function getState$1(checked) {
+	return isIndeterminate$1(checked) ? "indeterminate" : checked ? "checked" : "unchecked";
+}
+__name$12(getState$1, "getState");
 // node_modules/@floating-ui/utils/dist/floating-ui.utils.mjs
 /**
 * Custom positioning reference element.
@@ -5777,7 +6300,7 @@ const oppositeSideMap = {
 	bottom: "top",
 	top: "bottom"
 };
-function clamp(start, value, end) {
+function clamp$1(start, value, end) {
 	return max(start, min(value, end));
 }
 function evaluate(value, param) {
@@ -6032,7 +6555,7 @@ const arrow$3 = (options) => ({
 		const maxPadding = min(paddingObject[maxProp], largestPossiblePadding);
 		const max = clientSize - arrowDimensions[length] - maxPadding;
 		const center = clientSize / 2 - arrowDimensions[length] / 2 + centerToReference;
-		const offset = clamp(minPadding, center, max);
+		const offset = clamp$1(minPadding, center, max);
 		const shouldAddOffset = !middlewareData.arrow && getAlignment(placement) != null && center !== offset && rects.reference[length] / 2 - (center < minPadding ? minPadding : maxPadding) - arrowDimensions[length] / 2 < 0;
 		const alignmentOffset = shouldAddOffset ? center < minPadding ? center - minPadding : center - max : 0;
 		return {
@@ -6227,7 +6750,7 @@ const shift$1 = function(options) {
 			const mainAxis = getOppositeAxis(crossAxis);
 			let mainAxisCoord = state[mainAxis];
 			let crossAxisCoord = state[crossAxis];
-			const clampCoord = (axis, coord) => clamp(coord + overflow[axis === "y" ? "top" : "left"], coord, coord - overflow[axis === "y" ? "bottom" : "right"]);
+			const clampCoord = (axis, coord) => clamp$1(coord + overflow[axis === "y" ? "top" : "left"], coord, coord - overflow[axis === "y" ? "bottom" : "right"]);
 			if (checkMainAxis) mainAxisCoord = clampCoord(mainAxis, mainAxisCoord);
 			if (checkCrossAxis) crossAxisCoord = clampCoord(crossAxis, crossAxisCoord);
 			const limitedCoords = limiter.fn({
@@ -6834,7 +7357,7 @@ function observeMove(element, onMove, ancestorResize) {
 		const insetLeft = floor(left);
 		const options = {
 			rootMargin: -insetTop + "px " + -insetRight + "px " + -insetBottom + "px " + -insetLeft + "px",
-			threshold: clamp(0, threshold, 1) || 1
+			threshold: clamp$1(0, threshold, 1) || 1
 		};
 		let isFirstUpdate = true;
 		function handleObserve(entries) {
@@ -7283,12 +7806,12 @@ const hide = /* #__PURE__ */ reactive(hide$2);
 */
 const arrow = /* #__PURE__ */ reactive(arrow$1);
 // node_modules/@radix-ui/react-arrow/dist/index.mjs
-var __defProp$6 = Object.defineProperty;
-var __name$6 = (target, value) => __defProp$6(target, "name", {
+var __defProp$11 = Object.defineProperty;
+var __name$11 = (target, value) => __defProp$11(target, "name", {
 	value,
 	configurable: true
 });
-var Arrow = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$6(function Arrow2(props, forwardedRef) {
+var Arrow = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$11(function Arrow2(props, forwardedRef) {
 	const { children, width = 10, height = 5, ...arrowProps } = props;
 	return /* @__PURE__ */ jsx(Primitive.svg, {
 		...arrowProps,
@@ -7301,8 +7824,8 @@ var Arrow = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$6(function A
 	});
 }, "Arrow"));
 // node_modules/@radix-ui/react-popper/dist/index.mjs
-var __defProp$5 = Object.defineProperty;
-var __name$5 = (target, value) => __defProp$5(target, "name", {
+var __defProp$10 = Object.defineProperty;
+var __name$10 = (target, value) => __defProp$10(target, "name", {
 	value,
 	configurable: true
 });
@@ -7321,7 +7844,7 @@ var UpdatePositionStrategy = {
 var POPPER_NAME = "Popper";
 var [createPopperContext, createPopperScope] = /* @__PURE__ */ createContextScope(POPPER_NAME);
 var [PopperProvider, usePopperContext] = createPopperContext(POPPER_NAME);
-var Popper = /* @__PURE__ */ __name$5((props) => {
+var Popper = /* @__PURE__ */ __name$10((props) => {
 	const { __scopePopper, children } = props;
 	const anchorRef = React.useRef(null);
 	const [anchorChangeListeners] = React.useState(() => /* @__PURE__ */ new Set());
@@ -7346,10 +7869,10 @@ var Popper = /* @__PURE__ */ __name$5((props) => {
 		children
 	});
 }, "Popper");
-var ANCHOR_NAME = "PopperAnchor";
-var PopperAnchor = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(function PopperAnchor2(props, forwardedRef) {
+var ANCHOR_NAME$1 = "PopperAnchor";
+var PopperAnchor = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$10(function PopperAnchor2(props, forwardedRef) {
 	const { __scopePopper, virtualRef, ...anchorProps } = props;
-	const context = usePopperContext(ANCHOR_NAME, __scopePopper);
+	const context = usePopperContext(ANCHOR_NAME$1, __scopePopper);
 	const ref = React.useRef(null);
 	const onAnchorChange = context.onAnchorChange;
 	const composedRefs = useComposedRefs(forwardedRef, React.useCallback((node) => {
@@ -7370,14 +7893,14 @@ var PopperAnchor = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(fun
 		ref: composedRefs
 	});
 }, "PopperAnchor"));
-var CONTENT_NAME$3 = "PopperContent";
-var [PopperContentProvider, useContentContext] = createPopperContext(CONTENT_NAME$3);
-var PopperContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(function PopperContent2(props, forwardedRef) {
+var CONTENT_NAME$5 = "PopperContent";
+var [PopperContentProvider, useContentContext] = createPopperContext(CONTENT_NAME$5);
+var PopperContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$10(function PopperContent2(props, forwardedRef) {
 	const { __scopePopper, side = "bottom", sideOffset = 0, align = "center", alignOffset = 0, arrowPadding = 0, avoidCollisions = true, collisionBoundary = [], collisionPadding: collisionPaddingProp = 0, collisionStrategy = CollisionStrategy.Flip, sticky = Sticky.Partial, hideWhenDetached = false, updatePositionStrategy = UpdatePositionStrategy.Optimized, onPlaced, ...contentProps } = props;
-	const context = usePopperContext(CONTENT_NAME$3, __scopePopper);
+	const context = usePopperContext(CONTENT_NAME$5, __scopePopper);
 	const [anchor, setAnchor] = React.useState(null);
 	const { anchorRef, subscribeToAnchorChange } = context;
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		setAnchor(anchorRef.current);
 		return subscribeToAnchorChange(setAnchor);
 	}, [anchorRef, subscribeToAnchorChange]);
@@ -7405,7 +7928,7 @@ var PopperContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(fu
 	const { refs, floatingStyles, placement, isPositioned, middlewareData, update } = useFloating({
 		strategy: "fixed",
 		placement: desiredPlacement,
-		whileElementsMounted: /* @__PURE__ */ __name$5((...args) => {
+		whileElementsMounted: /* @__PURE__ */ __name$10((...args) => {
 			return autoUpdate(...args, { animationFrame: updatePositionStrategy === UpdatePositionStrategy.Always });
 		}, "whileElementsMounted"),
 		elements: { reference: anchor },
@@ -7423,7 +7946,7 @@ var PopperContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(fu
 			avoidCollisions && collisionStrategy === CollisionStrategy.Flip && flip({ ...detectOverflowOptions }),
 			size({
 				...detectOverflowOptions,
-				apply: /* @__PURE__ */ __name$5(({ elements, rects, availableWidth, availableHeight }) => {
+				apply: /* @__PURE__ */ __name$10(({ elements, rects, availableWidth, availableHeight }) => {
 					const { width: anchorWidth, height: anchorHeight } = rects.reference;
 					const contentStyle = elements.floating.style;
 					contentStyle.setProperty("--radix-popper-available-width", `${availableWidth}px`);
@@ -7451,14 +7974,14 @@ var PopperContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(fu
 		]
 	});
 	const setPlacementState = context.setPlacementState;
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		setPlacementState(placement);
 		return () => {
 			setPlacementState(void 0);
 		};
 	}, [placement, setPlacementState]);
 	const prevDirRef = React.useRef(props.dir);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		if (prevDirRef.current !== props.dir) {
 			prevDirRef.current = props.dir;
 			update();
@@ -7466,14 +7989,14 @@ var PopperContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(fu
 	}, [props.dir, update]);
 	const [placedSide, placedAlign] = getSideAndAlignFromPlacement(placement);
 	const handlePlaced = useCallbackRef$1(onPlaced);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		if (isPositioned) handlePlaced?.();
 	}, [isPositioned, handlePlaced]);
 	const arrowX = middlewareData.arrow?.x;
 	const arrowY = middlewareData.arrow?.y;
 	const cannotCenterArrow = middlewareData.arrow?.centerOffset !== 0;
 	const [contentZIndex, setContentZIndex] = React.useState();
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		if (content) setContentZIndex(getOwnerWindow(content).getComputedStyle(content).zIndex);
 	}, [content]);
 	return /* @__PURE__ */ jsx("div", {
@@ -7519,7 +8042,7 @@ var OPPOSITE_SIDE = {
 	bottom: "top",
 	left: "right"
 };
-var PopperArrow = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(function PopperArrow2(props, forwardedRef) {
+var PopperArrow = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$10(function PopperArrow2(props, forwardedRef) {
 	const { __scopePopper, ...arrowProps } = props;
 	const contentContext = useContentContext(ARROW_NAME, __scopePopper);
 	const baseSide = OPPOSITE_SIDE[contentContext.placedSide];
@@ -7557,8 +8080,8 @@ var PopperArrow = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$5(func
 function isNotNull(value) {
 	return value !== null;
 }
-__name$5(isNotNull, "isNotNull");
-var transformOrigin = /* @__PURE__ */ __name$5((options) => ({
+__name$10(isNotNull, "isNotNull");
+var transformOrigin = /* @__PURE__ */ __name$10((options) => ({
 	name: "transformOrigin",
 	options,
 	async fn(data) {
@@ -7606,10 +8129,10 @@ function getSideAndAlignFromPlacement(placement) {
 	const [side, align = "center"] = placement.split("-");
 	return [side, align];
 }
-__name$5(getSideAndAlignFromPlacement, "getSideAndAlignFromPlacement");
+__name$10(getSideAndAlignFromPlacement, "getSideAndAlignFromPlacement");
 // node_modules/@radix-ui/react-roving-focus/dist/index.mjs
-var __defProp$4 = Object.defineProperty;
-var __name$4 = (target, value) => __defProp$4(target, "name", {
+var __defProp$9 = Object.defineProperty;
+var __name$9 = (target, value) => __defProp$9(target, "name", {
 	value,
 	configurable: true
 });
@@ -7619,21 +8142,21 @@ var EVENT_OPTIONS = {
 	cancelable: true
 };
 var GROUP_NAME = "RovingFocusGroup";
-var [Collection$1, useCollection$1, createCollectionScope$1] = /* @__PURE__ */ createCollection(GROUP_NAME);
-var [createRovingFocusGroupContext, createRovingFocusGroupScope] = /* @__PURE__ */ createContextScope(GROUP_NAME, [createCollectionScope$1]);
+var [Collection$2, useCollection$2, createCollectionScope$2] = /* @__PURE__ */ createCollection(GROUP_NAME);
+var [createRovingFocusGroupContext, createRovingFocusGroupScope] = /* @__PURE__ */ createContextScope(GROUP_NAME, [createCollectionScope$2]);
 var Orientation = {
 	Vertical: "vertical",
 	Horizontal: "horizontal"
 };
-var Direction = {
+var Direction$1 = {
 	LTR: "ltr",
 	RTL: "rtl"
 };
 var [RovingFocusProvider, useRovingFocusContext] = createRovingFocusGroupContext(GROUP_NAME);
-var RovingFocusGroup = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function RovingFocusGroup2(props, forwardedRef) {
-	return /* @__PURE__ */ jsx(Collection$1.Provider, {
+var RovingFocusGroup = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function RovingFocusGroup2(props, forwardedRef) {
+	return /* @__PURE__ */ jsx(Collection$2.Provider, {
 		scope: props.__scopeRovingFocusGroup,
-		children: /* @__PURE__ */ jsx(Collection$1.Slot, {
+		children: /* @__PURE__ */ jsx(Collection$2.Slot, {
 			scope: props.__scopeRovingFocusGroup,
 			children: /* @__PURE__ */ jsx(RovingFocusGroupImpl, {
 				...props,
@@ -7642,7 +8165,7 @@ var RovingFocusGroup = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4
 		})
 	});
 }, "RovingFocusGroup"));
-var RovingFocusGroupImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function RovingFocusGroupImpl2(props, forwardedRef) {
+var RovingFocusGroupImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function RovingFocusGroupImpl2(props, forwardedRef) {
 	const { __scopeRovingFocusGroup, orientation, loop = false, dir, currentTabStopId: currentTabStopIdProp, defaultCurrentTabStopId, onCurrentTabStopIdChange, onEntryFocus, preventScrollOnEntryFocus = false, ...groupProps } = props;
 	const ref = React.useRef(null);
 	const composedRefs = useComposedRefs(forwardedRef, ref);
@@ -7655,7 +8178,7 @@ var RovingFocusGroupImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __na
 	});
 	const [isTabbingBackOut, setIsTabbingBackOut] = React.useState(false);
 	const handleEntryFocus = useCallbackRef$1(onEntryFocus);
-	const getItems = useCollection$1(__scopeRovingFocusGroup);
+	const getItems = useCollection$2(__scopeRovingFocusGroup);
 	const isClickFocusRef = React.useRef(false);
 	const isFocusedWhileDocumentBlurredRef = React.useRef(false);
 	const [focusableItemsCount, setFocusableItemsCount] = React.useState(0);
@@ -7663,7 +8186,7 @@ var RovingFocusGroupImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __na
 	const pendingTimersRef = React.useRef(/* @__PURE__ */ new Set());
 	const focusMoveCountRef = React.useRef(0);
 	const loopRef = React.useRef(loop);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		loopRef.current = loop;
 	}, [loop]);
 	const clearPendingFocusMoves = React.useCallback(() => {
@@ -7731,7 +8254,7 @@ var RovingFocusGroupImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __na
 		const node = ref.current;
 		if (node) {
 			const ownerWindow = getOwnerWindow(node);
-			const handleWindowFocus = /* @__PURE__ */ __name$4(() => {
+			const handleWindowFocus = /* @__PURE__ */ __name$9(() => {
 				if (getRootActiveElement(node) !== node) isFocusedWhileDocumentBlurredRef.current = false;
 			}, "handleWindowFocus");
 			ownerWindow.addEventListener("focus", handleWindowFocus);
@@ -7794,16 +8317,16 @@ var RovingFocusGroupImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __na
 		})
 	});
 }, "RovingFocusGroupImpl"));
-var ITEM_NAME$1 = "RovingFocusGroupItem";
-var RovingFocusGroupItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function RovingFocusGroupItem2(props, forwardedRef) {
+var ITEM_NAME$2 = "RovingFocusGroupItem";
+var RovingFocusGroupItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$9(function RovingFocusGroupItem2(props, forwardedRef) {
 	const { __scopeRovingFocusGroup, focusable = true, active = false, tabStopId, onRovingFocus, children, ...itemProps } = props;
 	const autoId = useId();
 	const id = tabStopId || autoId;
-	const context = useRovingFocusContext(ITEM_NAME$1, __scopeRovingFocusGroup);
+	const context = useRovingFocusContext(ITEM_NAME$2, __scopeRovingFocusGroup);
 	const isCurrentTabStop = context.currentTabStopId === id;
 	const { onFocusableItemAdd, onFocusableItemRemove, currentTabStopId } = context;
 	const isHydrated = useIsHydrated2();
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		if (!isHydrated || !focusable) return;
 		onFocusableItemAdd();
 		return () => onFocusableItemRemove();
@@ -7823,7 +8346,7 @@ var RovingFocusGroupItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __na
 		onFocusableItemAdd,
 		onFocusableItemRemove
 	]);
-	return /* @__PURE__ */ jsx(Collection$1.ItemSlot, {
+	return /* @__PURE__ */ jsx(Collection$2.ItemSlot, {
 		scope: __scopeRovingFocusGroup,
 		id,
 		focusable,
@@ -7875,28 +8398,28 @@ var MAP_KEY_TO_FOCUS_INTENT = {
 	End: "last"
 };
 function getDirectionAwareKey(key, dir) {
-	if (dir !== Direction.RTL) return key;
+	if (dir !== Direction$1.RTL) return key;
 	return key === "ArrowLeft" ? "ArrowRight" : key === "ArrowRight" ? "ArrowLeft" : key;
 }
-__name$4(getDirectionAwareKey, "getDirectionAwareKey");
+__name$9(getDirectionAwareKey, "getDirectionAwareKey");
 function getFocusIntent(event, orientation, dir) {
 	const key = getDirectionAwareKey(event.key, dir);
 	if (orientation === Orientation.Vertical && ["ArrowLeft", "ArrowRight"].includes(key)) return;
 	if (orientation === Orientation.Horizontal && ["ArrowUp", "ArrowDown"].includes(key)) return;
 	return MAP_KEY_TO_FOCUS_INTENT[key];
 }
-__name$4(getFocusIntent, "getFocusIntent");
+__name$9(getFocusIntent, "getFocusIntent");
 function getFocusableNodes(items) {
 	return items.filter((item) => item.focusable).map((item) => item.ref.current).filter((node) => node !== null);
 }
-__name$4(getFocusableNodes, "getFocusableNodes");
+__name$9(getFocusableNodes, "getFocusableNodes");
 function getDirectionalCandidates(focusableNodes, intent, currentNode, loop) {
 	const orderedNodes = intent === "prev" ? [...focusableNodes].reverse() : focusableNodes;
 	const currentIndex = orderedNodes.indexOf(currentNode);
 	if (currentIndex === -1) return null;
 	return loop ? wrapArray(orderedNodes, currentIndex + 1) : orderedNodes.slice(currentIndex + 1);
 }
-__name$4(getDirectionalCandidates, "getDirectionalCandidates");
+__name$9(getDirectionalCandidates, "getDirectionalCandidates");
 function focusFirst$1(candidates, preventScroll = false, onBeforeCandidateFocus) {
 	for (const candidate of candidates) {
 		const previouslyFocusedElement = getRootActiveElement(candidate);
@@ -7911,14 +8434,14 @@ function focusFirst$1(candidates, preventScroll = false, onBeforeCandidateFocus)
 	}
 	return false;
 }
-__name$4(focusFirst$1, "focusFirst");
+__name$9(focusFirst$1, "focusFirst");
 // node_modules/@radix-ui/react-menu/dist/index.mjs
-var __defProp$3 = Object.defineProperty;
-var __name$3 = (target, value) => __defProp$3(target, "name", {
+var __defProp$8 = Object.defineProperty;
+var __name$8 = (target, value) => __defProp$8(target, "name", {
 	value,
 	configurable: true
 });
-var SELECTION_KEYS = ["Enter", " "];
+var SELECTION_KEYS$1 = ["Enter", " "];
 var FIRST_KEYS = [
 	"ArrowDown",
 	"PageUp",
@@ -7930,21 +8453,21 @@ var LAST_KEYS = [
 	"End"
 ];
 var FIRST_LAST_KEYS = [...FIRST_KEYS, ...LAST_KEYS];
-[...SELECTION_KEYS], [...SELECTION_KEYS];
+[...SELECTION_KEYS$1], [...SELECTION_KEYS$1];
 var MENU_NAME = "Menu";
-var [Collection, useCollection, createCollectionScope] = /* @__PURE__ */ createCollection(MENU_NAME);
+var [Collection$1, useCollection$1, createCollectionScope$1] = /* @__PURE__ */ createCollection(MENU_NAME);
 var [createMenuContext, createMenuScope] = /* @__PURE__ */ createContextScope(MENU_NAME, [
-	createCollectionScope,
+	createCollectionScope$1,
 	createPopperScope,
 	createRovingFocusGroupScope
 ]);
-var usePopperScope$1 = createPopperScope();
+var usePopperScope$3 = createPopperScope();
 var useRovingFocusGroupScope = createRovingFocusGroupScope();
 var [MenuProvider, useMenuContext] = createMenuContext(MENU_NAME);
 var [MenuRootProvider, useMenuRootContext] = createMenuContext(MENU_NAME);
-var Menu = /* @__PURE__ */ __name$3((props) => {
+var Menu = /* @__PURE__ */ __name$8((props) => {
 	const { __scopeMenu, open = false, children, dir, onOpenChange, modal = true } = props;
-	const popperScope = usePopperScope$1(__scopeMenu);
+	const popperScope = usePopperScope$3(__scopeMenu);
 	const [content, setContent] = React.useState(null);
 	const [anchor, setAnchor] = React.useState(null);
 	const isUsingKeyboardRef = React.useRef(false);
@@ -7957,8 +8480,8 @@ var Menu = /* @__PURE__ */ __name$3((props) => {
 		lastOwnerDocumentRef.current = ownerDocument;
 		const ownerDocuments = /* @__PURE__ */ new Set([ownerDocument]);
 		if (anchor) ownerDocuments.add(getOwnerDocument(anchor));
-		const handlePointer = /* @__PURE__ */ __name$3(() => isUsingKeyboardRef.current = false, "handlePointer");
-		const handleKeyDown = /* @__PURE__ */ __name$3(() => {
+		const handlePointer = /* @__PURE__ */ __name$8(() => isUsingKeyboardRef.current = false, "handlePointer");
+		const handleKeyDown = /* @__PURE__ */ __name$8(() => {
 			isUsingKeyboardRef.current = true;
 			for (const doc of ownerDocuments) {
 				doc.addEventListener("pointerdown", handlePointer, {
@@ -7995,7 +8518,7 @@ var Menu = /* @__PURE__ */ __name$3((props) => {
 	React.useEffect(() => {
 		if (!open) return;
 		const ownerWindow = getOwnerWindow(content);
-		const handleBlur = /* @__PURE__ */ __name$3(() => handleOpenChange(false), "handleBlur");
+		const handleBlur = /* @__PURE__ */ __name$8(() => handleOpenChange(false), "handleBlur");
 		ownerWindow.addEventListener("blur", handleBlur);
 		return () => ownerWindow.removeEventListener("blur", handleBlur);
 	}, [
@@ -8023,10 +8546,10 @@ var Menu = /* @__PURE__ */ __name$3((props) => {
 		})
 	});
 }, "Menu");
-var MenuAnchor = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuAnchor2(props, forwardedRef) {
+var MenuAnchor = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuAnchor2(props, forwardedRef) {
 	const { __scopeMenu, ...anchorProps } = props;
 	const context = useMenuContext(MENU_NAME, __scopeMenu);
-	const popperScope = usePopperScope$1(__scopeMenu);
+	const popperScope = usePopperScope$3(__scopeMenu);
 	const composedRefs = useComposedRefs(forwardedRef, context.onAnchorChange);
 	return /* @__PURE__ */ jsx(PopperAnchor, {
 		...popperScope,
@@ -8034,12 +8557,12 @@ var MenuAnchor = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(funct
 		ref: composedRefs
 	});
 }, "MenuAnchor"));
-var PORTAL_NAME$1 = "MenuPortal";
-var [PortalProvider$1, usePortalContext$1] = createMenuContext(PORTAL_NAME$1, { forceMount: void 0 });
-var MenuPortal = /* @__PURE__ */ __name$3((props) => {
+var PORTAL_NAME$2 = "MenuPortal";
+var [PortalProvider$3, usePortalContext$3] = createMenuContext(PORTAL_NAME$2, { forceMount: void 0 });
+var MenuPortal = /* @__PURE__ */ __name$8((props) => {
 	const { __scopeMenu, forceMount, children, container } = props;
-	const context = useMenuContext(PORTAL_NAME$1, __scopeMenu);
-	return /* @__PURE__ */ jsx(PortalProvider$1, {
+	const context = useMenuContext(PORTAL_NAME$2, __scopeMenu);
+	return /* @__PURE__ */ jsx(PortalProvider$3, {
 		scope: __scopeMenu,
 		forceMount,
 		children: /* @__PURE__ */ jsx(Presence, {
@@ -8052,18 +8575,18 @@ var MenuPortal = /* @__PURE__ */ __name$3((props) => {
 		})
 	});
 }, "MenuPortal");
-var CONTENT_NAME$2 = "MenuContent";
-var [MenuContentProvider, useMenuContentContext] = createMenuContext(CONTENT_NAME$2);
-var MenuContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuContent2(props, forwardedRef) {
-	const portalContext = usePortalContext$1(CONTENT_NAME$2, props.__scopeMenu);
+var CONTENT_NAME$4 = "MenuContent";
+var [MenuContentProvider, useMenuContentContext] = createMenuContext(CONTENT_NAME$4);
+var MenuContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuContent2(props, forwardedRef) {
+	const portalContext = usePortalContext$3(CONTENT_NAME$4, props.__scopeMenu);
 	const { forceMount = portalContext.forceMount, ...contentProps } = props;
-	const context = useMenuContext(CONTENT_NAME$2, props.__scopeMenu);
-	const rootContext = useMenuRootContext(CONTENT_NAME$2, props.__scopeMenu);
-	return /* @__PURE__ */ jsx(Collection.Provider, {
+	const context = useMenuContext(CONTENT_NAME$4, props.__scopeMenu);
+	const rootContext = useMenuRootContext(CONTENT_NAME$4, props.__scopeMenu);
+	return /* @__PURE__ */ jsx(Collection$1.Provider, {
 		scope: props.__scopeMenu,
 		children: /* @__PURE__ */ jsx(Presence, {
 			present: forceMount || context.open,
-			children: /* @__PURE__ */ jsx(Collection.Slot, {
+			children: /* @__PURE__ */ jsx(Collection$1.Slot, {
 				scope: props.__scopeMenu,
 				children: rootContext.modal ? /* @__PURE__ */ jsx(MenuRootContentModal, {
 					...contentProps,
@@ -8076,8 +8599,8 @@ var MenuContent = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(func
 		})
 	});
 }, "MenuContent"));
-var MenuRootContentModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuRootContentModal2(props, forwardedRef) {
-	const context = useMenuContext(CONTENT_NAME$2, props.__scopeMenu);
+var MenuRootContentModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuRootContentModal2(props, forwardedRef) {
+	const context = useMenuContext(CONTENT_NAME$4, props.__scopeMenu);
 	const ref = React.useRef(null);
 	const composedRefs = useComposedRefs(forwardedRef, ref);
 	const portalRegistry = usePortalRegistry();
@@ -8109,8 +8632,8 @@ var MenuRootContentModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __na
 		})
 	});
 }, "MenuRootContentModal"));
-var MenuRootContentNonModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuRootContentNonModal2(props, forwardedRef) {
-	const context = useMenuContext(CONTENT_NAME$2, props.__scopeMenu);
+var MenuRootContentNonModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuRootContentNonModal2(props, forwardedRef) {
+	const context = useMenuContext(CONTENT_NAME$4, props.__scopeMenu);
 	return /* @__PURE__ */ jsx(MenuContentImpl, {
 		...props,
 		ref: forwardedRef,
@@ -8120,14 +8643,14 @@ var MenuRootContentNonModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ _
 		onDismiss: () => context.onOpenChange(false)
 	});
 }, "MenuRootContentNonModal"));
-var Slot = /* @__PURE__ */ createSlot("MenuContent.ScrollLock");
-var MenuContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuContentImpl2(props, forwardedRef) {
+var Slot$2 = /* @__PURE__ */ createSlot("MenuContent.ScrollLock");
+var MenuContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuContentImpl2(props, forwardedRef) {
 	const { __scopeMenu, loop = false, trapFocus, onOpenAutoFocus, onCloseAutoFocus, disableOutsidePointerEvents, onEntryFocus, onEscapeKeyDown, onPointerDownOutside, onFocusOutside, onInteractOutside, onDismiss, disableOutsideScroll, ...contentProps } = props;
-	const context = useMenuContext(CONTENT_NAME$2, __scopeMenu);
-	const rootContext = useMenuRootContext(CONTENT_NAME$2, __scopeMenu);
-	const popperScope = usePopperScope$1(__scopeMenu);
+	const context = useMenuContext(CONTENT_NAME$4, __scopeMenu);
+	const rootContext = useMenuRootContext(CONTENT_NAME$4, __scopeMenu);
+	const popperScope = usePopperScope$3(__scopeMenu);
 	const rovingFocusGroupScope = useRovingFocusGroupScope(__scopeMenu);
-	const getItems = useCollection(__scopeMenu);
+	const getItems = useCollection$1(__scopeMenu);
 	const [currentItemId, setCurrentItemId] = React.useState(null);
 	const contentRef = React.useRef(null);
 	const [branchNode, setBranchNode] = React.useState(null);
@@ -8150,11 +8673,11 @@ var MenuContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(
 	]);
 	const ScrollLockWrapper = disableOutsideScroll ? ReactRemoveScroll : React.Fragment;
 	const scrollLockWrapperProps = disableOutsideScroll ? {
-		as: Slot,
+		as: Slot$2,
 		allowPinchZoom: true,
 		shards
 	} : void 0;
-	const handleTypeaheadSearch = /* @__PURE__ */ __name$3((key) => {
+	const handleTypeaheadSearch = /* @__PURE__ */ __name$8((key) => {
 		const search = searchRef.current + key;
 		const items = getItems().filter((item) => !item.disabled);
 		const currentItem = contentRef.current ? getRootActiveElement(contentRef.current) : getOwnerDocument(null).activeElement;
@@ -8166,7 +8689,7 @@ var MenuContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(
 			window.clearTimeout(timerRef.current);
 			if (value !== "") timerRef.current = window.setTimeout(() => updateSearch(""), 1e3);
 		}
-		__name$3(updateSearch, "updateSearch");
+		__name$8(updateSearch, "updateSearch");
 		updateSearch(search);
 		if (newItem) setTimeout(() => newItem.focus());
 	}, "handleTypeaheadSearch");
@@ -8385,23 +8908,23 @@ var MenuContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(
 		})
 	});
 }, "MenuContentImpl"));
-var MenuLabel = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuLabel2(props, forwardedRef) {
+var MenuLabel = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuLabel2(props, forwardedRef) {
 	const { __scopeMenu, ...labelProps } = props;
 	return /* @__PURE__ */ jsx(Primitive.div, {
 		...labelProps,
 		ref: forwardedRef
 	});
 }, "MenuLabel"));
-var ITEM_NAME = "MenuItem";
+var ITEM_NAME$1 = "MenuItem";
 var ITEM_SELECT = "menu.itemSelect";
-var MenuItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuItem2(props, forwardedRef) {
+var MenuItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuItem2(props, forwardedRef) {
 	const { disabled = false, onSelect, ...itemProps } = props;
 	const ref = React.useRef(null);
-	const rootContext = useMenuRootContext(ITEM_NAME, props.__scopeMenu);
-	const contentContext = useMenuContentContext(ITEM_NAME, props.__scopeMenu);
+	const rootContext = useMenuRootContext(ITEM_NAME$1, props.__scopeMenu);
+	const contentContext = useMenuContentContext(ITEM_NAME$1, props.__scopeMenu);
 	const composedRefs = useComposedRefs(forwardedRef, ref);
 	const isPointerDownRef = React.useRef(false);
-	const handleSelect = /* @__PURE__ */ __name$3(() => {
+	const handleSelect = /* @__PURE__ */ __name$8(() => {
 		const menuItem = ref.current;
 		if (!disabled && menuItem) {
 			const itemSelectEvent = new CustomEvent(ITEM_SELECT, {
@@ -8429,16 +8952,16 @@ var MenuItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(functio
 		onKeyDown: composeEventHandlers(props.onKeyDown, (event) => {
 			if (disabled || event.target !== event.currentTarget) return;
 			if (contentContext.searchRef.current !== "" && event.key === " ") return;
-			if (SELECTION_KEYS.includes(event.key)) {
+			if (SELECTION_KEYS$1.includes(event.key)) {
 				event.currentTarget.click();
 				event.preventDefault();
 			}
 		})
 	});
 }, "MenuItem"));
-var MenuItemImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuItemImpl2(props, forwardedRef) {
+var MenuItemImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuItemImpl2(props, forwardedRef) {
 	const { __scopeMenu, disabled = false, textValue, ...itemProps } = props;
-	const contentContext = useMenuContentContext(ITEM_NAME, __scopeMenu);
+	const contentContext = useMenuContentContext(ITEM_NAME$1, __scopeMenu);
 	const rovingFocusGroupScope = useRovingFocusGroupScope(__scopeMenu);
 	const ref = React.useRef(null);
 	const composedRefs = useComposedRefs(forwardedRef, ref);
@@ -8448,7 +8971,7 @@ var MenuItemImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(fun
 		const menuItem = ref.current;
 		if (menuItem) setTextContent((menuItem.textContent ?? "").trim());
 	}, [itemProps.children]);
-	return /* @__PURE__ */ jsx(Collection.ItemSlot, {
+	return /* @__PURE__ */ jsx(Collection$1.ItemSlot, {
 		scope: __scopeMenu,
 		disabled,
 		textValue: textValue ?? textContent,
@@ -8479,7 +9002,7 @@ var MenuItemImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(fun
 		})
 	});
 }, "MenuItemImpl"));
-var MenuCheckboxItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuCheckboxItem2(props, forwardedRef) {
+var MenuCheckboxItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuCheckboxItem2(props, forwardedRef) {
 	const { checked = false, onCheckedChange, ...checkboxItemProps } = props;
 	return /* @__PURE__ */ jsx(ItemIndicatorProvider, {
 		scope: props.__scopeMenu,
@@ -8496,13 +9019,13 @@ var MenuCheckboxItem = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3
 }, "MenuCheckboxItem"));
 var [RadioGroupProvider, useRadioGroupContext] = createMenuContext("MenuRadioGroup", {
 	value: void 0,
-	onValueChange: /* @__PURE__ */ __name$3(() => {}, "onValueChange")
+	onValueChange: /* @__PURE__ */ __name$8(() => {}, "onValueChange")
 });
-var ITEM_INDICATOR_NAME = "MenuItemIndicator";
-var [ItemIndicatorProvider, useItemIndicatorContext] = createMenuContext(ITEM_INDICATOR_NAME, { checked: false });
-var MenuItemIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function MenuItemIndicator2(props, forwardedRef) {
+var ITEM_INDICATOR_NAME$1 = "MenuItemIndicator";
+var [ItemIndicatorProvider, useItemIndicatorContext] = createMenuContext(ITEM_INDICATOR_NAME$1, { checked: false });
+var MenuItemIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$8(function MenuItemIndicator2(props, forwardedRef) {
 	const { __scopeMenu, forceMount, ...itemIndicatorProps } = props;
-	const indicatorContext = useItemIndicatorContext(ITEM_INDICATOR_NAME, __scopeMenu);
+	const indicatorContext = useItemIndicatorContext(ITEM_INDICATOR_NAME$1, __scopeMenu);
 	return /* @__PURE__ */ jsx(Presence, {
 		present: forceMount || isIndeterminate(indicatorContext.checked) || indicatorContext.checked === true,
 		children: /* @__PURE__ */ jsx(Primitive.span, {
@@ -8516,15 +9039,15 @@ var [MenuSubProvider, useMenuSubContext] = createMenuContext("MenuSub");
 function getOpenState(open) {
 	return open ? "open" : "closed";
 }
-__name$3(getOpenState, "getOpenState");
+__name$8(getOpenState, "getOpenState");
 function isIndeterminate(checked) {
 	return checked === "indeterminate";
 }
-__name$3(isIndeterminate, "isIndeterminate");
+__name$8(isIndeterminate, "isIndeterminate");
 function getCheckedState(checked) {
 	return isIndeterminate(checked) ? "indeterminate" : checked ? "checked" : "unchecked";
 }
-__name$3(getCheckedState, "getCheckedState");
+__name$8(getCheckedState, "getCheckedState");
 function focusFirst(candidates) {
 	for (const candidate of candidates) {
 		const PREVIOUSLY_FOCUSED_ELEMENT = getRootActiveElement(candidate);
@@ -8533,7 +9056,7 @@ function focusFirst(candidates) {
 		if (getRootActiveElement(candidate) !== PREVIOUSLY_FOCUSED_ELEMENT) return;
 	}
 }
-__name$3(focusFirst, "focusFirst");
+__name$8(focusFirst, "focusFirst");
 function getNextMatch(values, search, currentMatch) {
 	const normalizedSearch = search.length > 1 && Array.from(search).every((char) => char === search[0]) ? search[0] : search;
 	const currentMatchIndex = currentMatch ? values.indexOf(currentMatch) : -1;
@@ -8542,7 +9065,7 @@ function getNextMatch(values, search, currentMatch) {
 	const nextMatch = wrappedValues.find((value) => value.toLowerCase().startsWith(normalizedSearch.toLowerCase()));
 	return nextMatch !== currentMatch ? nextMatch : void 0;
 }
-__name$3(getNextMatch, "getNextMatch");
+__name$8(getNextMatch, "getNextMatch");
 function isPointInPolygon$1(point, polygon) {
 	const { x, y } = point;
 	let inside = false;
@@ -8557,7 +9080,7 @@ function isPointInPolygon$1(point, polygon) {
 	}
 	return inside;
 }
-__name$3(isPointInPolygon$1, "isPointInPolygon");
+__name$8(isPointInPolygon$1, "isPointInPolygon");
 function isPointerInGraceArea(event, area) {
 	if (!area) return false;
 	return isPointInPolygon$1({
@@ -8565,10 +9088,10 @@ function isPointerInGraceArea(event, area) {
 		y: event.clientY
 	}, area);
 }
-__name$3(isPointerInGraceArea, "isPointerInGraceArea");
+__name$8(isPointerInGraceArea, "isPointerInGraceArea");
 // node_modules/@radix-ui/react-dropdown-menu/dist/index.mjs
-var __defProp$2 = Object.defineProperty;
-var __name$2 = (target, value) => __defProp$2(target, "name", {
+var __defProp$7 = Object.defineProperty;
+var __name$7 = (target, value) => __defProp$7(target, "name", {
 	value,
 	configurable: true
 });
@@ -8576,7 +9099,7 @@ var DROPDOWN_MENU_NAME = "DropdownMenu";
 var [createDropdownMenuContext, createDropdownMenuScope] = /* @__PURE__ */ createContextScope(DROPDOWN_MENU_NAME, [createMenuScope]);
 var useMenuScope = createMenuScope();
 var [DropdownMenuProvider, useDropdownMenuContext] = createDropdownMenuContext(DROPDOWN_MENU_NAME);
-var DropdownMenu$1 = /* @__PURE__ */ __name$2((props) => {
+var DropdownMenu$1 = /* @__PURE__ */ __name$7((props) => {
 	const { __scopeDropdownMenu, children, dir, open: openProp, defaultOpen, onOpenChange, modal = true } = props;
 	const menuScope = useMenuScope(__scopeDropdownMenu);
 	const triggerRef = React.useRef(null);
@@ -8605,10 +9128,10 @@ var DropdownMenu$1 = /* @__PURE__ */ __name$2((props) => {
 		})
 	});
 }, "DropdownMenu");
-var TRIGGER_NAME$1 = "DropdownMenuTrigger";
-var DropdownMenuTrigger$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function DropdownMenuTrigger2(props, forwardedRef) {
+var TRIGGER_NAME$2 = "DropdownMenuTrigger";
+var DropdownMenuTrigger$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$7(function DropdownMenuTrigger2(props, forwardedRef) {
 	const { __scopeDropdownMenu, disabled = false, ...triggerProps } = props;
-	const context = useDropdownMenuContext(TRIGGER_NAME$1, __scopeDropdownMenu);
+	const context = useDropdownMenuContext(TRIGGER_NAME$2, __scopeDropdownMenu);
 	const menuScope = useMenuScope(__scopeDropdownMenu);
 	const composedRefs = useComposedRefs(forwardedRef, context.triggerRef);
 	return /* @__PURE__ */ jsx(MenuAnchor, {
@@ -8644,7 +9167,7 @@ var DropdownMenuTrigger$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __n
 		})
 	});
 }, "DropdownMenuTrigger"));
-var DropdownMenuPortal = /* @__PURE__ */ __name$2((props) => {
+var DropdownMenuPortal = /* @__PURE__ */ __name$7((props) => {
 	const { __scopeDropdownMenu, ...portalProps } = props;
 	const menuScope = useMenuScope(__scopeDropdownMenu);
 	return /* @__PURE__ */ jsx(MenuPortal, {
@@ -8652,10 +9175,10 @@ var DropdownMenuPortal = /* @__PURE__ */ __name$2((props) => {
 		...portalProps
 	});
 }, "DropdownMenuPortal");
-var CONTENT_NAME$1 = "DropdownMenuContent";
-var DropdownMenuContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function DropdownMenuContent2(props, forwardedRef) {
+var CONTENT_NAME$3 = "DropdownMenuContent";
+var DropdownMenuContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$7(function DropdownMenuContent2(props, forwardedRef) {
 	const { __scopeDropdownMenu, ...contentProps } = props;
-	const context = useDropdownMenuContext(CONTENT_NAME$1, __scopeDropdownMenu);
+	const context = useDropdownMenuContext(CONTENT_NAME$3, __scopeDropdownMenu);
 	const menuScope = useMenuScope(__scopeDropdownMenu);
 	const hasInteractedOutsideRef = React.useRef(false);
 	React.useEffect(() => {
@@ -8692,7 +9215,7 @@ var DropdownMenuContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __n
 		}
 	});
 }, "DropdownMenuContent"));
-var DropdownMenuLabel$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function DropdownMenuLabel2(props, forwardedRef) {
+var DropdownMenuLabel$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$7(function DropdownMenuLabel2(props, forwardedRef) {
 	const { __scopeDropdownMenu, ...labelProps } = props;
 	const menuScope = useMenuScope(__scopeDropdownMenu);
 	return /* @__PURE__ */ jsx(MenuLabel, {
@@ -8701,7 +9224,7 @@ var DropdownMenuLabel$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __nam
 		ref: forwardedRef
 	});
 }, "DropdownMenuLabel"));
-var DropdownMenuCheckboxItem$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function DropdownMenuCheckboxItem2(props, forwardedRef) {
+var DropdownMenuCheckboxItem$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$7(function DropdownMenuCheckboxItem2(props, forwardedRef) {
 	const { __scopeDropdownMenu, ...checkboxItemProps } = props;
 	const menuScope = useMenuScope(__scopeDropdownMenu);
 	return /* @__PURE__ */ jsx(MenuCheckboxItem, {
@@ -8710,7 +9233,7 @@ var DropdownMenuCheckboxItem$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ *
 		ref: forwardedRef
 	});
 }, "DropdownMenuCheckboxItem"));
-var DropdownMenuItemIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function DropdownMenuItemIndicator2(props, forwardedRef) {
+var DropdownMenuItemIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$7(function DropdownMenuItemIndicator2(props, forwardedRef) {
 	const { __scopeDropdownMenu, ...itemIndicatorProps } = props;
 	const menuScope = useMenuScope(__scopeDropdownMenu);
 	return /* @__PURE__ */ jsx(MenuItemIndicator, {
@@ -8720,12 +9243,12 @@ var DropdownMenuItemIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */
 	});
 }, "DropdownMenuItemIndicator"));
 // node_modules/@radix-ui/react-label/dist/index.mjs
-var __defProp$1 = Object.defineProperty;
-var __name$1 = (target, value) => __defProp$1(target, "name", {
+var __defProp$6 = Object.defineProperty;
+var __name$6 = (target, value) => __defProp$6(target, "name", {
 	value,
 	configurable: true
 });
-var Label$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$1(function Label2(props, forwardedRef) {
+var Label$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$6(function Label2(props, forwardedRef) {
 	return /* @__PURE__ */ jsx(Primitive.label, {
 		...props,
 		ref: forwardedRef,
@@ -8736,6 +9259,1763 @@ var Label$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$1(function
 		}
 	});
 }, "Label"));
+// node_modules/@radix-ui/utils/dist/math.mjs
+var __defProp$5 = Object.defineProperty;
+var __name$5 = (target, value) => __defProp$5(target, "name", {
+	value,
+	configurable: true
+});
+function rectEquals(rect1, rect2) {
+	return rect1.width === rect2.width && rect1.height === rect2.height && rect1.top === rect2.top && rect1.right === rect2.right && rect1.bottom === rect2.bottom && rect1.left === rect2.left;
+}
+__name$5(rectEquals, "rectEquals");
+function clamp(value, [min, max]) {
+	return Math.min(max, Math.max(min, value));
+}
+__name$5(clamp, "clamp");
+// node_modules/@radix-ui/react-popover/dist/index.mjs
+var __defProp$4 = Object.defineProperty;
+var __name$4 = (target, value) => __defProp$4(target, "name", {
+	value,
+	configurable: true
+});
+var POPOVER_NAME = "Popover";
+var [createPopoverContext, createPopoverScope] = /* @__PURE__ */ createContextScope(POPOVER_NAME, [createPopperScope]);
+var usePopperScope$2 = createPopperScope();
+var [PopoverProvider, usePopoverContext] = createPopoverContext(POPOVER_NAME);
+var Popover$1 = /* @__PURE__ */ __name$4((props) => {
+	const { __scopePopover, children, open: openProp, defaultOpen, onOpenChange, modal = false } = props;
+	const popperScope = usePopperScope$2(__scopePopover);
+	const triggerRef = React.useRef(null);
+	const contentRef = React.useRef(null);
+	const focusProxyRef = React.useRef(null);
+	const beforeGuardRef = React.useRef(null);
+	const afterGuardRef = React.useRef(null);
+	const restoreContentTabOrderRef = React.useRef(() => {});
+	const [hasCustomAnchor, setHasCustomAnchor] = React.useState(false);
+	const [hasFocusProxy, setHasFocusProxy] = React.useState(false);
+	const [titleCount, setTitleCount] = React.useState(0);
+	const [descriptionCount, setDescriptionCount] = React.useState(0);
+	const [open, setOpen] = useControllableState({
+		prop: openProp,
+		defaultProp: defaultOpen ?? false,
+		onChange: onOpenChange,
+		caller: POPOVER_NAME
+	});
+	return /* @__PURE__ */ jsx(Popper, {
+		...popperScope,
+		children: /* @__PURE__ */ jsx(PopoverProvider, {
+			scope: __scopePopover,
+			contentId: useId(),
+			titleId: useId(),
+			descriptionId: useId(),
+			titlePresent: titleCount > 0,
+			descriptionPresent: descriptionCount > 0,
+			setTitleCount,
+			setDescriptionCount,
+			triggerRef,
+			contentRef,
+			focusProxyRef,
+			beforeGuardRef,
+			afterGuardRef,
+			open,
+			onOpenChange: setOpen,
+			onOpenToggle: React.useCallback(() => setOpen((prevOpen) => !prevOpen), [setOpen]),
+			hasCustomAnchor,
+			onCustomAnchorAdd: React.useCallback(() => setHasCustomAnchor(true), []),
+			onCustomAnchorRemove: React.useCallback(() => setHasCustomAnchor(false), []),
+			hasFocusProxy,
+			onFocusProxyAdd: React.useCallback(() => setHasFocusProxy(true), []),
+			onFocusProxyRemove: React.useCallback(() => setHasFocusProxy(false), []),
+			onContentTabOrderRemove: React.useCallback(() => {
+				const content = contentRef.current;
+				if (content) {
+					restoreContentTabOrderRef.current();
+					const guards = [beforeGuardRef.current, afterGuardRef.current].filter((guard) => guard !== null);
+					restoreContentTabOrderRef.current = removeFromTabOrder([...getTabbableCandidates(content, { includeUncheckedRadios: true }), ...guards]);
+				}
+			}, []),
+			onContentTabOrderRestore: React.useCallback(() => {
+				restoreContentTabOrderRef.current();
+				restoreContentTabOrderRef.current = () => {};
+			}, []),
+			modal,
+			children
+		})
+	});
+}, "Popover");
+var ANCHOR_NAME = "PopoverAnchor";
+var PopoverAnchor$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function PopoverAnchor2(props, forwardedRef) {
+	const { __scopePopover, ...anchorProps } = props;
+	const context = usePopoverContext(ANCHOR_NAME, __scopePopover);
+	const popperScope = usePopperScope$2(__scopePopover);
+	const { onCustomAnchorAdd, onCustomAnchorRemove } = context;
+	React.useEffect(() => {
+		onCustomAnchorAdd();
+		return () => onCustomAnchorRemove();
+	}, [onCustomAnchorAdd, onCustomAnchorRemove]);
+	return /* @__PURE__ */ jsx(PopperAnchor, {
+		...popperScope,
+		...anchorProps,
+		ref: forwardedRef
+	});
+}, "PopoverAnchor"));
+var PORTAL_NAME$1 = "PopoverPortal";
+var [PortalProvider$2, usePortalContext$2] = createPopoverContext(PORTAL_NAME$1, { forceMount: void 0 });
+var PopoverPortal = /* @__PURE__ */ __name$4((props) => {
+	const { __scopePopover, forceMount, children, container } = props;
+	const context = usePopoverContext(PORTAL_NAME$1, __scopePopover);
+	return /* @__PURE__ */ jsx(PortalProvider$2, {
+		scope: __scopePopover,
+		forceMount,
+		children: /* @__PURE__ */ jsx(Presence, {
+			present: forceMount || context.open,
+			children: /* @__PURE__ */ jsx(Portal, {
+				asChild: true,
+				container,
+				children
+			})
+		})
+	});
+}, "PopoverPortal");
+var CONTENT_NAME$2 = "PopoverContent";
+var PopoverContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function PopoverContent2(props, forwardedRef) {
+	const portalContext = usePortalContext$2(CONTENT_NAME$2, props.__scopePopover);
+	const { forceMount = portalContext.forceMount, ...contentProps } = props;
+	const context = usePopoverContext(CONTENT_NAME$2, props.__scopePopover);
+	return /* @__PURE__ */ jsx(Presence, {
+		present: forceMount || context.open,
+		children: context.modal ? /* @__PURE__ */ jsx(PopoverContentModal, {
+			...contentProps,
+			ref: forwardedRef
+		}) : /* @__PURE__ */ jsx(PopoverContentNonModal, {
+			...contentProps,
+			ref: forwardedRef
+		})
+	});
+}, "PopoverContent"));
+var Slot$1 = /* @__PURE__ */ createSlot("PopoverContent.RemoveScroll");
+var PopoverContentModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function PopoverContentModal2(props, forwardedRef) {
+	const context = usePopoverContext(CONTENT_NAME$2, props.__scopePopover);
+	const contentRef = React.useRef(null);
+	const [content, setContent] = React.useState(null);
+	const composedRefs = useComposedRefs(forwardedRef, contentRef, setContent);
+	const isRightClickOutsideRef = React.useRef(false);
+	useFocusGuards(content ? getOwnerDocument(content) : null);
+	const { nodes: branchNodes, registry: branchRegistry } = useFocusScopeBranchRegistry();
+	const portalRegistry = usePortalRegistry();
+	React.useEffect(() => {
+		const content2 = contentRef.current;
+		if (content2) {
+			const ownerDocument = getOwnerDocument(content2);
+			const portalledElements = [...portalRegistry.elements].filter((element) => getOwnerDocument(element) === ownerDocument);
+			const hiddenOthers = hideOthers(/* @__PURE__ */ new Set([content2, ...portalledElements]), ownerDocument.body);
+			const unsubscribe = portalRegistry.subscribe((element) => {
+				if (getOwnerDocument(element) === ownerDocument) return hiddenOthers.keep(element);
+			});
+			return () => {
+				unsubscribe();
+				hiddenOthers();
+			};
+		}
+	}, [portalRegistry]);
+	return /* @__PURE__ */ jsx(PortalRegistryProvider, {
+		registry: portalRegistry,
+		children: /* @__PURE__ */ jsx(ReactRemoveScroll, {
+			as: Slot$1,
+			allowPinchZoom: true,
+			shards: React.useMemo(() => [contentRef, ...branchNodes.map((node) => ({ current: node }))], [contentRef, branchNodes]),
+			children: /* @__PURE__ */ jsx(PopoverContentImpl, {
+				...props,
+				ref: composedRefs,
+				branchNodes,
+				branchRegistry,
+				trapFocus: context.open,
+				disableOutsidePointerEvents: true,
+				onCloseAutoFocus: composeEventHandlers(props.onCloseAutoFocus, (event) => {
+					event.preventDefault();
+					if (!isRightClickOutsideRef.current) context.triggerRef.current?.focus();
+				}),
+				onPointerDownOutside: composeEventHandlers(props.onPointerDownOutside, (event) => {
+					const originalEvent = event.detail.originalEvent;
+					const ctrlLeftClick = originalEvent.button === 0 && originalEvent.ctrlKey === true;
+					const isRightClick = originalEvent.button === 2 || ctrlLeftClick;
+					isRightClickOutsideRef.current = isRightClick;
+				}, { checkForDefaultPrevented: false }),
+				onFocusOutside: composeEventHandlers(props.onFocusOutside, (event) => event.preventDefault(), { checkForDefaultPrevented: false })
+			})
+		})
+	});
+}, "PopoverContentModal"));
+var PopoverContentNonModal = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function PopoverContentNonModal2(props, forwardedRef) {
+	const context = usePopoverContext(CONTENT_NAME$2, props.__scopePopover);
+	const hasInteractedOutsideRef = React.useRef(false);
+	const hasPointerDownOutsideRef = React.useRef(false);
+	React.useEffect(() => {
+		if (context.open) {
+			hasInteractedOutsideRef.current = false;
+			hasPointerDownOutsideRef.current = false;
+		}
+	}, [context.open]);
+	const followsTriggerTabOrder = props.loopFocus === false && context.open;
+	const tabBoundary = useFocusScopeTabBoundary();
+	const blurTimerRef = React.useRef(0);
+	const { onFocusProxyAdd, onFocusProxyRemove, onContentTabOrderRemove, onContentTabOrderRestore } = context;
+	React.useEffect(() => {
+		if (followsTriggerTabOrder) {
+			onFocusProxyAdd();
+			return () => onFocusProxyRemove();
+		}
+	}, [
+		followsTriggerTabOrder,
+		onFocusProxyAdd,
+		onFocusProxyRemove
+	]);
+	React.useEffect(() => {
+		if (followsTriggerTabOrder && context.open) return () => {
+			window.clearTimeout(blurTimerRef.current);
+			onContentTabOrderRestore();
+		};
+	}, [
+		followsTriggerTabOrder,
+		context.open,
+		onContentTabOrderRestore
+	]);
+	function isTabOrderNode(node) {
+		return node === context.focusProxyRef.current || node === context.beforeGuardRef.current || node === context.afterGuardRef.current || isNode$1(node) && !!context.contentRef.current?.contains(node);
+	}
+	__name$4(isTabOrderNode, "isTabOrderNode");
+	return /* @__PURE__ */ jsxs(Fragment, { children: [
+		followsTriggerTabOrder && context.open && /* @__PURE__ */ jsx(DismissableLayerBranch, {
+			asChild: true,
+			children: /* @__PURE__ */ jsx(VisuallyHidden, {
+				"aria-hidden": true,
+				tabIndex: 0,
+				"data-radix-popover-focus-sentinel": "before",
+				ref: context.beforeGuardRef,
+				onFocus: (event) => {
+					if (isInTabOrder(event.currentTarget)) {
+						context.triggerRef.current?.focus();
+						onContentTabOrderRemove();
+					}
+				}
+			})
+		}),
+		/* @__PURE__ */ jsx(PopoverContentImpl, {
+			...props,
+			ref: forwardedRef,
+			trapFocus: false,
+			disableOutsidePointerEvents: false,
+			onOpenAutoFocus: composeEventHandlers(props.onOpenAutoFocus, (event) => {
+				const content = event.currentTarget;
+				const isFocusOutside = !content.contains(getRootActiveElement(content));
+				if (followsTriggerTabOrder && event.defaultPrevented && isFocusOutside) onContentTabOrderRemove();
+			}, { checkForDefaultPrevented: false }),
+			onFocusCapture: composeEventHandlers(props.onFocusCapture, () => {
+				if (followsTriggerTabOrder) {
+					window.clearTimeout(blurTimerRef.current);
+					onContentTabOrderRestore();
+				}
+			}),
+			onBlurCapture: composeEventHandlers(props.onBlurCapture, (event) => {
+				if (!followsTriggerTabOrder || isTabOrderNode(event.relatedTarget)) return;
+				if (event.relatedTarget) {
+					onContentTabOrderRemove();
+					return;
+				}
+				const content = event.currentTarget;
+				window.clearTimeout(blurTimerRef.current);
+				blurTimerRef.current = window.setTimeout(() => {
+					if (!content.contains(getRootActiveElement(content))) onContentTabOrderRemove();
+				}, 0);
+			}),
+			onKeyDown: composeEventHandlers(props.onKeyDown, (event) => {
+				const content = context.contentRef.current;
+				const focusProxy = context.focusProxyRef.current;
+				if (!(event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey) || !followsTriggerTabOrder || !content || !focusProxy) return;
+				const target = event.target;
+				let isLast = getTabbableCandidates(content).reverse().find(isVisible) === target;
+				if (!isLast && isRadioInputElement(target)) {
+					const candidates = getTabbableCandidates(content, { position: target });
+					isLast = candidates.includes(target) && !getNextTabbableCandidates(candidates, target).some(isVisible);
+				}
+				if (!isLast || isFrame(target)) return;
+				const next = getCandidatesAfter(focusProxy, content, tabBoundary, { wrap: false }).find((candidate) => isVisible(candidate) && !candidate.closest("[inert]"));
+				if (next && isFrame(next) && !next.contentDocument) {
+					focusProxy.focus();
+					onContentTabOrderRemove();
+				}
+			}),
+			onCloseAutoFocus: (event) => {
+				props.onCloseAutoFocus?.(event);
+				if (!event.defaultPrevented) {
+					if (!hasInteractedOutsideRef.current) context.triggerRef.current?.focus();
+					event.preventDefault();
+				}
+				hasInteractedOutsideRef.current = false;
+				hasPointerDownOutsideRef.current = false;
+			},
+			onInteractOutside: (event) => {
+				props.onInteractOutside?.(event);
+				const target = event.target;
+				const targetIsTrigger = context.triggerRef.current?.contains(target);
+				const isTabOrderFocusOnTrigger = followsTriggerTabOrder && targetIsTrigger && event.detail.originalEvent.type === "focusin";
+				const isTriggerPress = targetIsTrigger && event.detail.originalEvent.type === "pointerdown";
+				if (!event.defaultPrevented && !isTabOrderFocusOnTrigger && !isTriggerPress) {
+					hasInteractedOutsideRef.current = true;
+					if (event.detail.originalEvent.type === "pointerdown") hasPointerDownOutsideRef.current = true;
+				}
+				if (followsTriggerTabOrder && event.detail.originalEvent.type === "focusin") onContentTabOrderRemove();
+				if (targetIsTrigger) event.preventDefault();
+				if (event.detail.originalEvent.type === "focusin" && hasPointerDownOutsideRef.current) event.preventDefault();
+			}
+		}),
+		followsTriggerTabOrder && context.open && /* @__PURE__ */ jsx(DismissableLayerBranch, {
+			asChild: true,
+			children: /* @__PURE__ */ jsx(VisuallyHidden, {
+				"aria-hidden": true,
+				tabIndex: 0,
+				"data-radix-popover-focus-sentinel": "after",
+				ref: context.afterGuardRef,
+				onFocus: (event) => {
+					const content = context.contentRef.current;
+					const element = context.focusProxyRef.current ?? context.triggerRef.current;
+					if (!content || !element || !isInTabOrder(event.currentTarget)) return;
+					if (!focusCandidates(getCandidatesAfter(element, content, tabBoundary), "forward")) event.currentTarget.blur();
+					onContentTabOrderRemove();
+				}
+			})
+		})
+	] });
+}, "PopoverContentNonModal"));
+var PopoverContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$4(function PopoverContentImpl2(props, forwardedRef) {
+	const { __scopePopover, trapFocus, loopFocus = true, onOpenAutoFocus, onCloseAutoFocus, disableOutsidePointerEvents, onEscapeKeyDown, onPointerDownOutside, onFocusOutside, onInteractOutside, "aria-describedby": ariaDescribedby, branchNodes, branchRegistry, ...contentProps } = props;
+	const context = usePopoverContext(CONTENT_NAME$2, __scopePopover);
+	const popperScope = usePopperScope$2(__scopePopover);
+	const [contentNode, setContentNode] = React.useState(null);
+	const composedRefs = useComposedRefs(forwardedRef, setContentNode, context.contentRef);
+	useFocusScopeBranch(contentNode);
+	return /* @__PURE__ */ jsx(FocusScopeBranchProvider, {
+		registry: branchRegistry,
+		children: /* @__PURE__ */ jsx(FocusScope, {
+			asChild: true,
+			loop: trapFocus || loopFocus,
+			trapped: trapFocus,
+			branches: branchNodes,
+			onMountAutoFocus: onOpenAutoFocus,
+			onUnmountAutoFocus: onCloseAutoFocus,
+			children: /* @__PURE__ */ jsx(DismissableLayer, {
+				asChild: true,
+				disableOutsidePointerEvents,
+				onInteractOutside,
+				onEscapeKeyDown,
+				onPointerDownOutside,
+				onFocusOutside,
+				onDismiss: () => context.onOpenChange(false),
+				deferPointerDownOutside: true,
+				children: /* @__PURE__ */ jsx(PopperContent, {
+					"data-state": getState(context.open),
+					role: "dialog",
+					id: context.contentId,
+					"aria-labelledby": context.titlePresent ? context.titleId : void 0,
+					"aria-describedby": context.descriptionPresent ? concatAriaDescribedby(ariaDescribedby, context.descriptionId) : ariaDescribedby,
+					...popperScope,
+					...contentProps,
+					ref: composedRefs,
+					style: {
+						...contentProps.style,
+						"--radix-popover-content-transform-origin": "var(--radix-popper-transform-origin)",
+						"--radix-popover-content-available-width": "var(--radix-popper-available-width)",
+						"--radix-popover-content-available-height": "var(--radix-popper-available-height)",
+						"--radix-popover-trigger-width": "var(--radix-popper-anchor-width)",
+						"--radix-popover-trigger-height": "var(--radix-popper-anchor-height)"
+					}
+				})
+			})
+		})
+	});
+}, "PopoverContentImpl"));
+function getState(open) {
+	return open ? "open" : "closed";
+}
+__name$4(getState, "getState");
+function removeFromTabOrder(elements) {
+	const tabIndexAttributes = new Map(elements.map((element) => [element, element.getAttribute("tabindex")]));
+	for (const element of elements) element.setAttribute("tabindex", "-1");
+	return () => {
+		for (const [element, tabIndex] of tabIndexAttributes) if (tabIndex === null) element.removeAttribute("tabindex");
+		else element.setAttribute("tabindex", tabIndex);
+	};
+}
+__name$4(removeFromTabOrder, "removeFromTabOrder");
+function isInTabOrder(guard) {
+	return guard.tabIndex >= 0;
+}
+__name$4(isInTabOrder, "isInTabOrder");
+function getTabbableCandidates(container, { position, skippedElements = [], includeUncheckedRadios = false } = {}) {
+	const candidates = [];
+	const isUntabbableRadio = createUntabbableRadioCheck();
+	function addCandidatesInside(parent) {
+		for (const element of getRenderedChildren(parent)) {
+			if (isTabbableCandidate(element) && (includeUncheckedRadios || !isUntabbableRadio(element)) || element === position) candidates.push(element);
+			if ((!element.shadowRoot || Number(element.getAttribute("tabindex")) >= 0) && !skippedElements.includes(element)) addCandidatesInside(element);
+		}
+	}
+	__name$4(addCandidatesInside, "addCandidatesInside");
+	addCandidatesInside(container);
+	return candidates;
+}
+__name$4(getTabbableCandidates, "getTabbableCandidates");
+function getRenderedChildren(parent) {
+	if ("assignedElements" in parent) {
+		const assignedElements = parent.assignedElements();
+		if (assignedElements.length > 0) return assignedElements;
+	}
+	return Array.from(("shadowRoot" in parent && parent.shadowRoot || parent).children);
+}
+__name$4(getRenderedChildren, "getRenderedChildren");
+function getShadowHost(node) {
+	const rootNode = node.getRootNode();
+	return "host" in rootNode ? rootNode.host : null;
+}
+__name$4(getShadowHost, "getShadowHost");
+function containsNode(parent, node) {
+	let current = node;
+	while (current && !parent.contains(current)) current = getShadowHost(current);
+	return current !== null;
+}
+__name$4(containsNode, "containsNode");
+function focusCandidates(candidates, direction) {
+	return (direction === "forward" ? candidates : [...candidates].reverse()).some((candidate) => {
+		if (!isVisible(candidate)) return false;
+		const previouslyFocusedElement = getRootActiveElement(candidate);
+		candidate.focus();
+		if (getRootActiveElement(candidate) === previouslyFocusedElement) return false;
+		const frameBody = isFrame(candidate) ? candidate.contentDocument?.body : null;
+		if (frameBody) focusCandidates(getTabbableCandidates(frameBody), direction);
+		return true;
+	});
+}
+__name$4(focusCandidates, "focusCandidates");
+function getCandidatesAfter(element, content, tabBoundary, { wrap = true } = {}) {
+	const candidatesAfter = [];
+	const skippedElements = [content];
+	let position = element;
+	while (true) {
+		const host = getShadowHost(position);
+		const boundary = tabBoundary?.contains(position) ? tabBoundary : null;
+		const container = host ? position.getRootNode() : getOwnerDocument(element).body;
+		const candidates = getTabbableCandidates(boundary ?? container, {
+			position,
+			skippedElements
+		});
+		candidatesAfter.push(...candidates.slice(candidates.indexOf(position) + 1));
+		if (boundary) {
+			if (wrap) candidatesAfter.push(...getTabbableCandidates(boundary, { skippedElements: [content] }));
+			break;
+		}
+		if (!host) break;
+		position = host;
+		skippedElements.push(host);
+	}
+	return candidatesAfter.filter((candidate) => {
+		const sentinel = candidate.getAttribute("data-radix-popover-focus-sentinel");
+		if (sentinel === null) return candidate !== content;
+		const guardedElement = candidate.previousElementSibling;
+		return sentinel === "after" && !!guardedElement && containsNode(guardedElement, element);
+	});
+}
+__name$4(getCandidatesAfter, "getCandidatesAfter");
+// node_modules/@radix-ui/react-progress/dist/index.mjs
+var __defProp$3 = Object.defineProperty;
+var __name$3 = (target, value) => __defProp$3(target, "name", {
+	value,
+	configurable: true
+});
+var PROGRESS_NAME = "Progress";
+var DEFAULT_MAX = 100;
+var [createProgressContext, createProgressScope] = /* @__PURE__ */ createContextScope(PROGRESS_NAME);
+var [ProgressProvider, useProgressContext] = createProgressContext(PROGRESS_NAME);
+var Progress$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function Progress2(props, forwardedRef) {
+	const { __scopeProgress, value: valueProp = null, max: maxProp, getValueLabel = defaultGetValueLabel, ...progressProps } = props;
+	if ((maxProp || maxProp === 0) && !isValidMaxNumber(maxProp)) console.error(getInvalidMaxError(`${maxProp}`, "Progress"));
+	const max = isValidMaxNumber(maxProp) ? maxProp : DEFAULT_MAX;
+	if (valueProp !== null && !isValidValueNumber(valueProp, max)) console.error(getInvalidValueError(`${valueProp}`, "Progress"));
+	const value = isValidValueNumber(valueProp, max) ? valueProp : null;
+	const valueLabel = isNumber(value) ? getValueLabel(value, max) : void 0;
+	return /* @__PURE__ */ jsx(ProgressProvider, {
+		scope: __scopeProgress,
+		value,
+		max,
+		children: /* @__PURE__ */ jsx(Primitive.div, {
+			"aria-valuemax": max,
+			"aria-valuemin": 0,
+			"aria-valuenow": isNumber(value) ? value : void 0,
+			"aria-valuetext": valueLabel,
+			role: "progressbar",
+			"data-state": getProgressState(value, max),
+			"data-value": value ?? void 0,
+			"data-max": max,
+			...progressProps,
+			ref: forwardedRef
+		})
+	});
+}, "Progress"));
+var INDICATOR_NAME = "ProgressIndicator";
+var ProgressIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$3(function ProgressIndicator2(props, forwardedRef) {
+	const { __scopeProgress, ...indicatorProps } = props;
+	const context = useProgressContext(INDICATOR_NAME, __scopeProgress);
+	return /* @__PURE__ */ jsx(Primitive.div, {
+		"data-state": getProgressState(context.value, context.max),
+		"data-value": context.value ?? void 0,
+		"data-max": context.max,
+		...indicatorProps,
+		ref: forwardedRef
+	});
+}, "ProgressIndicator"));
+function defaultGetValueLabel(value, max) {
+	return `${Math.round(value / max * 100)}%`;
+}
+__name$3(defaultGetValueLabel, "defaultGetValueLabel");
+function getProgressState(value, maxValue) {
+	return value == null ? "indeterminate" : value === maxValue ? "complete" : "loading";
+}
+__name$3(getProgressState, "getProgressState");
+function isNumber(value) {
+	return typeof value === "number";
+}
+__name$3(isNumber, "isNumber");
+function isValidMaxNumber(max) {
+	return isNumber(max) && !isNaN(max) && max > 0;
+}
+__name$3(isValidMaxNumber, "isValidMaxNumber");
+function isValidValueNumber(value, max) {
+	return isNumber(value) && !isNaN(value) && value <= max && value >= 0;
+}
+__name$3(isValidValueNumber, "isValidValueNumber");
+function getInvalidMaxError(propValue, componentName) {
+	return `Invalid prop \`max\` of value \`${propValue}\` supplied to \`${componentName}\`. Only numbers greater than 0 are valid max values. Defaulting to \`${DEFAULT_MAX}\`.`;
+}
+__name$3(getInvalidMaxError, "getInvalidMaxError");
+function getInvalidValueError(propValue, componentName) {
+	return `Invalid prop \`value\` of value \`${propValue}\` supplied to \`${componentName}\`. The \`value\` prop must be:
+  - a positive number
+  - less than the value passed to \`max\` (or ${DEFAULT_MAX} if no \`max\` prop is set)
+  - \`null\` or \`undefined\` if the progress is indeterminate.
+
+Defaulting to \`null\`.`;
+}
+__name$3(getInvalidValueError, "getInvalidValueError");
+// node_modules/@radix-ui/react-select/dist/index.mjs
+var __defProp$2 = Object.defineProperty;
+var __name$2 = (target, value) => __defProp$2(target, "name", {
+	value,
+	configurable: true
+});
+var Position = {
+	ItemAligned: "item-aligned",
+	Popper: "popper"
+};
+var Direction = {
+	LTR: "ltr",
+	RTL: "rtl"
+};
+var OPEN_KEYS = [
+	" ",
+	"Enter",
+	"ArrowUp",
+	"ArrowDown"
+];
+var SELECTION_KEYS = [" ", "Enter"];
+var SELECT_NAME = "Select";
+var [Collection, useCollection, createCollectionScope] = /* @__PURE__ */ createCollection(SELECT_NAME);
+var [createSelectContext, createSelectScope] = /* @__PURE__ */ createContextScope(SELECT_NAME, [createCollectionScope, createPopperScope]);
+var usePopperScope$1 = createPopperScope();
+var [SelectProviderImpl, useSelectContext] = createSelectContext(SELECT_NAME);
+var [SelectNativeOptionsProvider, useSelectNativeOptionsContext] = createSelectContext(SELECT_NAME);
+function SelectProvider(props) {
+	const { __scopeSelect, children, open: openProp, defaultOpen, onOpenChange, value: valueProp, defaultValue, onValueChange, dir, name, autoComplete, disabled: disabledProp, required, form, internal_do_not_use_render } = props;
+	const popperScope = usePopperScope$1(__scopeSelect);
+	const [trigger, setTrigger] = React.useState(null);
+	const isFieldsetDisabled = useFieldsetDisabled(trigger);
+	const disabled = disabledProp || isFieldsetDisabled;
+	const [valueNode, setValueNode] = React.useState(null);
+	const [valueNodeHasChildren, setValueNodeHasChildren] = React.useState(false);
+	const direction = useDirection(dir);
+	const [open, setOpen] = useControllableState({
+		prop: openProp,
+		defaultProp: defaultOpen ?? false,
+		onChange: onOpenChange,
+		caller: SELECT_NAME
+	});
+	const [value, setValue] = useControllableState({
+		prop: valueProp,
+		defaultProp: defaultValue,
+		onChange: onValueChange,
+		caller: SELECT_NAME
+	});
+	const triggerPointerDownPosRef = React.useRef(null);
+	const hasConsumerStoppedPropagationRef = React.useRef(false);
+	const [userSelection, setUserSelection] = React.useState(null);
+	const handleUserSelect = React.useCallback((nextValue) => {
+		setUserSelection({
+			value: nextValue,
+			hasConsumerStoppedPropagation: hasConsumerStoppedPropagationRef.current
+		});
+		setValue(nextValue);
+	}, [setValue]);
+	const [initialValue] = React.useState(value);
+	const resetValue = valueProp === void 0 ? defaultValue : initialValue;
+	const handleReset = useCallbackRef$1(() => setValue(resetValue));
+	React.useEffect(() => {
+		const associatedForm = form && trigger ? getOwnerDocument(trigger).getElementById(form) : trigger?.form;
+		if (isFormElement(associatedForm)) return addFormResetListener(associatedForm, handleReset);
+	}, [
+		form,
+		trigger,
+		handleReset
+	]);
+	const isFormControl = trigger ? !!form || !!trigger.closest("form") : true;
+	const [nativeOptionsSet, setNativeOptionsSet] = React.useState(/* @__PURE__ */ new Set());
+	const contentId = useId();
+	const nativeSelectKey = Array.from(nativeOptionsSet).map((option) => option.props.value).join(";");
+	const handleNativeOptionAdd = React.useCallback((option) => {
+		setNativeOptionsSet((prev) => new Set(prev).add(option));
+	}, []);
+	const handleNativeOptionRemove = React.useCallback((option) => {
+		setNativeOptionsSet((prev) => {
+			const optionsSet = new Set(prev);
+			optionsSet.delete(option);
+			return optionsSet;
+		});
+	}, []);
+	const context = {
+		required,
+		trigger,
+		onTriggerChange: setTrigger,
+		valueNode,
+		onValueNodeChange: setValueNode,
+		valueNodeHasChildren,
+		onValueNodeHasChildrenChange: setValueNodeHasChildren,
+		contentId,
+		value,
+		resetValue,
+		onValueChange: setValue,
+		hasConsumerStoppedPropagationRef,
+		userSelection,
+		onUserSelect: handleUserSelect,
+		open,
+		onOpenChange: setOpen,
+		dir: direction,
+		triggerPointerDownPosRef,
+		disabled,
+		name,
+		autoComplete,
+		form,
+		nativeOptions: nativeOptionsSet,
+		nativeSelectKey,
+		isFormControl
+	};
+	return /* @__PURE__ */ jsx(Popper, {
+		...popperScope,
+		children: /* @__PURE__ */ jsx(SelectProviderImpl, {
+			scope: __scopeSelect,
+			...context,
+			children: /* @__PURE__ */ jsx(Collection.Provider, {
+				scope: __scopeSelect,
+				children: /* @__PURE__ */ jsx(SelectNativeOptionsProvider, {
+					scope: __scopeSelect,
+					onNativeOptionAdd: handleNativeOptionAdd,
+					onNativeOptionRemove: handleNativeOptionRemove,
+					children: isFunction(internal_do_not_use_render) ? internal_do_not_use_render(context) : children
+				})
+			})
+		})
+	});
+}
+__name$2(SelectProvider, "SelectProvider");
+var Select$1 = /* @__PURE__ */ __name$2((props) => {
+	const { __scopeSelect, children, ...providerProps } = props;
+	return /* @__PURE__ */ jsx(SelectProvider, {
+		__scopeSelect,
+		...providerProps,
+		internal_do_not_use_render: ({ isFormControl }) => /* @__PURE__ */ jsxs(Fragment, { children: [children, isFormControl ? /* @__PURE__ */ jsx(SelectBubbleInput, { __scopeSelect }) : null] })
+	});
+}, "Select");
+var TRIGGER_NAME$1 = "SelectTrigger";
+var SelectTrigger$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectTrigger2(props, forwardedRef) {
+	const { __scopeSelect, disabled = false, ...triggerProps } = props;
+	const popperScope = usePopperScope$1(__scopeSelect);
+	const context = useSelectContext(TRIGGER_NAME$1, __scopeSelect);
+	const isDisabled = context.disabled || disabled;
+	const composedRefs = useComposedRefs(forwardedRef, context.onTriggerChange);
+	const getItems = useCollection(__scopeSelect);
+	const pointerTypeRef = React.useRef("touch");
+	const [searchRef, handleTypeaheadSearch, resetTypeahead] = useTypeaheadSearch((search) => {
+		const enabledItems = getItems().filter((item) => !item.disabled);
+		const nextItem = findNextItem(enabledItems, search, enabledItems.find((item) => item.value === context.value));
+		if (nextItem !== void 0) context.onUserSelect(nextItem.value);
+	});
+	const handleOpen = /* @__PURE__ */ __name$2((pointerEvent) => {
+		if (!isDisabled) {
+			context.onOpenChange(true);
+			resetTypeahead();
+		}
+		if (pointerEvent) context.triggerPointerDownPosRef.current = {
+			x: Math.round(pointerEvent.pageX),
+			y: Math.round(pointerEvent.pageY)
+		};
+	}, "handleOpen");
+	return /* @__PURE__ */ jsx(PopperAnchor, {
+		asChild: true,
+		...popperScope,
+		children: /* @__PURE__ */ jsx(Primitive.button, {
+			type: "button",
+			role: "combobox",
+			"aria-controls": context.open ? context.contentId : void 0,
+			"aria-expanded": context.open,
+			"aria-required": context.required,
+			"aria-autocomplete": "none",
+			dir: context.dir,
+			"data-state": context.open ? "open" : "closed",
+			disabled: isDisabled,
+			"data-disabled": isDisabled ? "" : void 0,
+			"data-placeholder": shouldShowPlaceholder(context.value) ? "" : void 0,
+			...triggerProps,
+			ref: composedRefs,
+			onClick: composeEventHandlers(triggerProps.onClick, (event) => {
+				event.currentTarget.focus();
+				if (pointerTypeRef.current !== "mouse" && !context.open) handleOpen();
+			}),
+			onPointerDown: composeEventHandlers(triggerProps.onPointerDown, (event) => {
+				pointerTypeRef.current = event.pointerType;
+				const target = event.target;
+				if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+				if (event.button === 0 && event.ctrlKey === false && event.pointerType === "mouse") {
+					handleOpen(event);
+					event.preventDefault();
+				}
+			}),
+			onKeyDown: composeEventHandlers(triggerProps.onKeyDown, (event) => {
+				const isTypingAhead = searchRef.current !== "";
+				if (!(event.ctrlKey || event.altKey || event.metaKey) && event.key.length === 1) {
+					context.hasConsumerStoppedPropagationRef.current = event.isPropagationStopped();
+					handleTypeaheadSearch(event.key);
+				}
+				if (isTypingAhead && event.key === " ") return;
+				if (OPEN_KEYS.includes(event.key)) {
+					handleOpen();
+					event.preventDefault();
+				}
+			})
+		})
+	});
+}, "SelectTrigger"));
+var VALUE_NAME = "SelectValue";
+var SelectValue$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectValue2(props, forwardedRef) {
+	const { __scopeSelect, className, style, children, placeholder = "", ...valueProps } = props;
+	const context = useSelectContext(VALUE_NAME, __scopeSelect);
+	const { onValueNodeHasChildrenChange } = context;
+	const hasChildren = children !== void 0;
+	const composedRefs = useComposedRefs(forwardedRef, context.onValueNodeChange);
+	useLayoutEffect2$1(() => {
+		onValueNodeHasChildrenChange(hasChildren);
+	}, [onValueNodeHasChildrenChange, hasChildren]);
+	const showPlaceholder = shouldShowPlaceholder(context.value);
+	return /* @__PURE__ */ jsx(Primitive.span, {
+		...valueProps,
+		asChild: showPlaceholder ? false : valueProps.asChild,
+		ref: composedRefs,
+		style: { pointerEvents: "none" },
+		children: /* @__PURE__ */ jsx(React.Fragment, { children: showPlaceholder ? placeholder : children }, showPlaceholder ? "placeholder" : "value")
+	});
+}, "SelectValue"));
+var SelectIcon = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectIcon2(props, forwardedRef) {
+	const { __scopeSelect, children, ...iconProps } = props;
+	return /* @__PURE__ */ jsx(Primitive.span, {
+		"aria-hidden": true,
+		...iconProps,
+		ref: forwardedRef,
+		children: children || "▼"
+	});
+}, "SelectIcon"));
+var [PortalProvider$1, usePortalContext$1] = createSelectContext("SelectPortal", { forceMount: void 0 });
+var SelectPortal = /* @__PURE__ */ __name$2((props) => {
+	const { __scopeSelect, forceMount, ...portalProps } = props;
+	return /* @__PURE__ */ jsx(PortalProvider$1, {
+		scope: props.__scopeSelect,
+		forceMount,
+		children: /* @__PURE__ */ jsx(Portal, {
+			asChild: true,
+			...portalProps
+		})
+	});
+}, "SelectPortal");
+var CONTENT_NAME$1 = "SelectContent";
+var SelectContent$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectContent2(props, forwardedRef) {
+	const portalContext = usePortalContext$1(CONTENT_NAME$1, props.__scopeSelect);
+	const { forceMount = portalContext.forceMount, ...contentProps } = props;
+	const context = useSelectContext(CONTENT_NAME$1, props.__scopeSelect);
+	const [fragment, setFragment] = React.useState();
+	useLayoutEffect2$1(() => {
+		setFragment(new DocumentFragment());
+	}, []);
+	return /* @__PURE__ */ jsx(Presence, {
+		present: forceMount || context.open,
+		children: ({ present }) => present ? /* @__PURE__ */ jsx(SelectContentImpl, {
+			...contentProps,
+			ref: forwardedRef
+		}) : /* @__PURE__ */ jsx(SelectContentFragment, {
+			...contentProps,
+			fragment
+		})
+	});
+}, "SelectContent"));
+var SelectContentFragment = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectContentFragment2(props, forwardedRef) {
+	const { __scopeSelect, children, fragment } = props;
+	if (!fragment) return null;
+	return ReactDOM.createPortal(/* @__PURE__ */ jsx(SelectContentProvider, {
+		scope: __scopeSelect,
+		children: /* @__PURE__ */ jsx(Collection.Slot, {
+			scope: __scopeSelect,
+			children: /* @__PURE__ */ jsx("div", {
+				ref: forwardedRef,
+				children
+			})
+		})
+	}), fragment);
+}, "SelectContentFragment"));
+var CONTENT_MARGIN = 10;
+var [SelectContentProvider, useSelectContentContext] = createSelectContext(CONTENT_NAME$1);
+var Slot = /* @__PURE__ */ createSlot("SelectContent.RemoveScroll");
+var SelectContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectContentImpl2(props, forwardedRef) {
+	const { __scopeSelect } = props;
+	const { position = Position.ItemAligned, onCloseAutoFocus, onEscapeKeyDown, onPointerDownOutside, side, sideOffset, align, alignOffset, arrowPadding, collisionBoundary, collisionPadding, collisionStrategy, sticky, hideWhenDetached, avoidCollisions, ...contentProps } = props;
+	const context = useSelectContext(CONTENT_NAME$1, __scopeSelect);
+	const [content, setContent] = React.useState(null);
+	const [viewport, setViewport] = React.useState(null);
+	const composedRefs = useComposedRefs(forwardedRef, setContent);
+	const [selectedItem, setSelectedItem] = React.useState(null);
+	const [selectedItemText, setSelectedItemText] = React.useState(null);
+	const getItems = useCollection(__scopeSelect);
+	const [placementCount, setPlacementCount] = React.useState(0);
+	const isPositioned = placementCount > 0;
+	const handlePlaced = React.useCallback(() => {
+		setPlacementCount((count) => count + 1);
+	}, []);
+	const firstValidItemFoundRef = React.useRef(false);
+	const firstItemFoundRef = React.useRef(false);
+	const firstItemTextFoundRef = React.useRef(false);
+	const portalRegistry = usePortalRegistry();
+	useFocusGuards(content ? getOwnerDocument(content) : null);
+	const focusFirst = React.useCallback((candidates) => {
+		const [firstItem, ...restItems] = getItems().map((item) => item.ref.current);
+		const [lastItem] = restItems.slice(-1);
+		for (const candidate of candidates) {
+			if (!candidate) continue;
+			const PREVIOUSLY_FOCUSED_ELEMENT = getRootActiveElement(candidate);
+			if (candidate === PREVIOUSLY_FOCUSED_ELEMENT) return;
+			candidate.scrollIntoView({ block: "nearest" });
+			if (candidate === firstItem && viewport) viewport.scrollTop = 0;
+			if (candidate === lastItem && viewport) viewport.scrollTop = viewport.scrollHeight;
+			candidate.focus();
+			if (getRootActiveElement(candidate) !== PREVIOUSLY_FOCUSED_ELEMENT) return;
+		}
+	}, [getItems, viewport]);
+	const focusSelectedItem = React.useCallback(() => focusFirst([selectedItem, content]), [
+		focusFirst,
+		selectedItem,
+		content
+	]);
+	React.useEffect(() => {
+		if (isPositioned) focusSelectedItem();
+	}, [isPositioned, focusSelectedItem]);
+	React.useEffect(() => {
+		if (content && isPositioned) {
+			const ownerDocument = getOwnerDocument(content);
+			const portalledElements = [...portalRegistry.elements].filter((element) => getOwnerDocument(element) === ownerDocument);
+			const hiddenOthers = hideOthers(/* @__PURE__ */ new Set([content, ...portalledElements]), ownerDocument.body);
+			const unsubscribe = portalRegistry.subscribe((element) => {
+				if (getOwnerDocument(element) === ownerDocument) return hiddenOthers.keep(element);
+			});
+			return () => {
+				unsubscribe();
+				hiddenOthers();
+			};
+		}
+	}, [
+		content,
+		isPositioned,
+		portalRegistry
+	]);
+	const { onOpenChange, trigger, triggerPointerDownPosRef } = context;
+	React.useEffect(() => {
+		if (content) {
+			const ownerDocuments = /* @__PURE__ */ new Set([getOwnerDocument(content), getOwnerDocument(trigger)]);
+			let pointerMoveDelta = {
+				x: 0,
+				y: 0
+			};
+			const handlePointerMove = /* @__PURE__ */ __name$2((event) => {
+				pointerMoveDelta = {
+					x: Math.abs(Math.round(event.pageX) - (triggerPointerDownPosRef.current?.x ?? 0)),
+					y: Math.abs(Math.round(event.pageY) - (triggerPointerDownPosRef.current?.y ?? 0))
+				};
+			}, "handlePointerMove");
+			const handlePointerUp = /* @__PURE__ */ __name$2((event) => {
+				if (pointerMoveDelta.x <= 10 && pointerMoveDelta.y <= 10) event.preventDefault();
+				else if (!event.composedPath().includes(content)) onOpenChange(false);
+				for (const ownerDocument of ownerDocuments) {
+					ownerDocument.removeEventListener("pointermove", handlePointerMove);
+					ownerDocument.removeEventListener("pointerup", handlePointerUp, { capture: true });
+				}
+				triggerPointerDownPosRef.current = null;
+			}, "handlePointerUp");
+			if (triggerPointerDownPosRef.current !== null) for (const ownerDocument of ownerDocuments) {
+				ownerDocument.addEventListener("pointermove", handlePointerMove);
+				ownerDocument.addEventListener("pointerup", handlePointerUp, {
+					capture: true,
+					once: true
+				});
+			}
+			return () => {
+				for (const ownerDocument of ownerDocuments) {
+					ownerDocument.removeEventListener("pointermove", handlePointerMove);
+					ownerDocument.removeEventListener("pointerup", handlePointerUp, { capture: true });
+				}
+			};
+		}
+	}, [
+		content,
+		trigger,
+		onOpenChange,
+		triggerPointerDownPosRef
+	]);
+	React.useEffect(() => {
+		const ownerWindow = getOwnerWindow(content);
+		const close = /* @__PURE__ */ __name$2(() => onOpenChange(false), "close");
+		ownerWindow.addEventListener("blur", close);
+		ownerWindow.addEventListener("resize", close);
+		return () => {
+			ownerWindow.removeEventListener("blur", close);
+			ownerWindow.removeEventListener("resize", close);
+		};
+	}, [content, onOpenChange]);
+	const cancelPendingOutsidePressRef = React.useRef(null);
+	React.useEffect(() => {
+		return () => cancelPendingOutsidePressRef.current?.();
+	}, []);
+	const releasedInsidePointerIdRef = React.useRef(null);
+	React.useEffect(() => {
+		if (content) {
+			const ownerDocument = getOwnerDocument(content);
+			const handlePointerUp = /* @__PURE__ */ __name$2((event) => {
+				releasedInsidePointerIdRef.current = isReleaseInsideContent(event, content) ? event.pointerId : null;
+			}, "handlePointerUp");
+			ownerDocument.addEventListener("pointerup", handlePointerUp, { capture: true });
+			return () => {
+				ownerDocument.removeEventListener("pointerup", handlePointerUp, { capture: true });
+			};
+		}
+	}, [content]);
+	const handlePointerDownOutside = /* @__PURE__ */ __name$2((event) => {
+		onPointerDownOutside?.(event);
+		if (event.defaultPrevented || !content) return;
+		const pointerDownEvent = event.detail.originalEvent;
+		if (pointerDownEvent.button !== 0) return;
+		if (pointerDownEvent.pointerType === "touch" || pointerDownEvent.pointerType === "pen") {
+			if (releasedInsidePointerIdRef.current === pointerDownEvent.pointerId) event.preventDefault();
+			return;
+		}
+		event.preventDefault();
+		cancelPendingOutsidePressRef.current?.();
+		const ownerDocument = getOwnerDocument(content);
+		const handlePointerUp = /* @__PURE__ */ __name$2((pointerUpEvent) => {
+			if (pointerUpEvent.pointerId !== pointerDownEvent.pointerId) return;
+			cancelPendingOutsidePress();
+			if (isReleaseInsideContent(pointerUpEvent, content)) pointerUpEvent.preventDefault();
+			else onOpenChange(false);
+		}, "handlePointerUp");
+		const handlePointerCancel = /* @__PURE__ */ __name$2((pointerCancelEvent) => {
+			if (pointerCancelEvent.pointerId === pointerDownEvent.pointerId) cancelPendingOutsidePress();
+		}, "handlePointerCancel");
+		function cancelPendingOutsidePress() {
+			ownerDocument.removeEventListener("pointerup", handlePointerUp, { capture: true });
+			ownerDocument.removeEventListener("pointercancel", handlePointerCancel, { capture: true });
+			cancelPendingOutsidePressRef.current = null;
+		}
+		__name$2(cancelPendingOutsidePress, "cancelPendingOutsidePress");
+		ownerDocument.addEventListener("pointerup", handlePointerUp, { capture: true });
+		ownerDocument.addEventListener("pointercancel", handlePointerCancel, { capture: true });
+		cancelPendingOutsidePressRef.current = cancelPendingOutsidePress;
+	}, "handlePointerDownOutside");
+	const [searchRef, handleTypeaheadSearch] = useTypeaheadSearch((search) => {
+		const enabledItems = getItems().filter((item) => !item.disabled);
+		const activeElement = content ? getRootActiveElement(content) : null;
+		const nextItem = findNextItem(enabledItems, search, enabledItems.find((item) => item.ref.current === activeElement));
+		if (nextItem) setTimeout(() => nextItem.ref.current?.focus());
+	});
+	const itemRefCallback = React.useCallback((node, value, disabled) => {
+		const isFirstItem = !firstItemFoundRef.current;
+		if (isFirstItem) firstItemFoundRef.current = true;
+		const isFirstValidItem = !firstValidItemFoundRef.current && !disabled;
+		if (context.value !== void 0 && context.value === value || isFirstValidItem) {
+			setSelectedItem(node);
+			if (isFirstValidItem) firstValidItemFoundRef.current = true;
+		} else if (isFirstItem) setSelectedItem(node);
+	}, [context.value]);
+	const handleItemLeave = React.useCallback(() => content?.focus(), [content]);
+	const itemTextRefCallback = React.useCallback((node, value, disabled) => {
+		if (!node) return;
+		const isFirstItem = !firstItemTextFoundRef.current;
+		if (isFirstItem) firstItemTextFoundRef.current = true;
+		const isFirstValidItem = !firstValidItemFoundRef.current && !disabled;
+		if (context.value !== void 0 && context.value === value || isFirstValidItem) setSelectedItemText(node);
+		else if (isFirstItem) setSelectedItemText(node);
+	}, [context.value]);
+	const SelectPosition = position === Position.Popper ? SelectPopperPosition : SelectItemAlignedPosition;
+	const popperContentProps = SelectPosition === SelectPopperPosition ? {
+		side,
+		sideOffset,
+		align,
+		alignOffset,
+		arrowPadding,
+		collisionBoundary,
+		collisionPadding,
+		collisionStrategy,
+		sticky,
+		hideWhenDetached,
+		avoidCollisions
+	} : {};
+	return /* @__PURE__ */ jsx(SelectContentProvider, {
+		scope: __scopeSelect,
+		content,
+		viewport,
+		onViewportChange: setViewport,
+		itemRefCallback,
+		selectedItem,
+		onItemLeave: handleItemLeave,
+		itemTextRefCallback,
+		focusSelectedItem,
+		selectedItemText,
+		position,
+		isPositioned,
+		placementCount,
+		searchRef,
+		children: /* @__PURE__ */ jsx(PortalRegistryProvider, {
+			registry: portalRegistry,
+			children: /* @__PURE__ */ jsx(ReactRemoveScroll, {
+				as: Slot,
+				allowPinchZoom: true,
+				children: /* @__PURE__ */ jsx(FocusScope, {
+					asChild: true,
+					trapped: context.open,
+					onMountAutoFocus: (event) => {
+						event.preventDefault();
+					},
+					onUnmountAutoFocus: composeEventHandlers(onCloseAutoFocus, (event) => {
+						context.trigger?.focus({ preventScroll: true });
+						event.preventDefault();
+					}),
+					children: /* @__PURE__ */ jsx(DismissableLayer, {
+						asChild: true,
+						disableOutsidePointerEvents: true,
+						onEscapeKeyDown,
+						onPointerDownOutside: handlePointerDownOutside,
+						onFocusOutside: (event) => event.preventDefault(),
+						onDismiss: () => context.onOpenChange(false),
+						children: /* @__PURE__ */ jsx(SelectPosition, {
+							role: "listbox",
+							id: context.contentId,
+							"data-state": context.open ? "open" : "closed",
+							dir: context.dir,
+							onContextMenu: (event) => event.preventDefault(),
+							...contentProps,
+							...popperContentProps,
+							onPlaced: handlePlaced,
+							ref: composedRefs,
+							style: {
+								display: "flex",
+								flexDirection: "column",
+								outline: "none",
+								...contentProps.style
+							},
+							onKeyDown: composeEventHandlers(contentProps.onKeyDown, (event) => {
+								const isModifierKey = event.ctrlKey || event.altKey || event.metaKey;
+								if (event.key === "Tab") event.preventDefault();
+								if (!isModifierKey && event.key.length === 1) handleTypeaheadSearch(event.key);
+								if ([
+									"ArrowUp",
+									"ArrowDown",
+									"Home",
+									"End"
+								].includes(event.key)) {
+									let candidateNodes = getItems().filter((item) => !item.disabled).map((item) => item.ref.current);
+									if (["ArrowUp", "End"].includes(event.key)) candidateNodes = candidateNodes.slice().reverse();
+									if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+										const currentElement = event.target;
+										const currentIndex = candidateNodes.indexOf(currentElement);
+										candidateNodes = candidateNodes.slice(currentIndex + 1);
+									}
+									setTimeout(() => focusFirst(candidateNodes));
+									event.preventDefault();
+								}
+							})
+						})
+					})
+				})
+			})
+		})
+	});
+}, "SelectContentImpl"));
+var SelectItemAlignedPosition = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectItemAlignedPosition2(props, forwardedRef) {
+	const { __scopeSelect, onPlaced, ...popperProps } = props;
+	const context = useSelectContext(CONTENT_NAME$1, __scopeSelect);
+	const contentContext = useSelectContentContext(CONTENT_NAME$1, __scopeSelect);
+	const [contentWrapper, setContentWrapper] = React.useState(null);
+	const [content, setContent] = React.useState(null);
+	const composedRefs = useComposedRefs(forwardedRef, setContent);
+	const getItems = useCollection(__scopeSelect);
+	const shouldExpandOnScrollRef = React.useRef(false);
+	const shouldRepositionRef = React.useRef(true);
+	const { viewport, selectedItem, selectedItemText, focusSelectedItem } = contentContext;
+	const position = React.useCallback(() => {
+		if (context.trigger && context.valueNode && contentWrapper && content && viewport) {
+			const ownerWindow = getOwnerWindow(content);
+			const zoom = getCSSZoom(contentWrapper);
+			const viewportWidth = ownerWindow.innerWidth / zoom;
+			const triggerRect = context.trigger.getBoundingClientRect();
+			const contentRect = content.getBoundingClientRect();
+			const applyHorizontalPosition = /* @__PURE__ */ __name$2((leftOrRight, minContentWidth) => {
+				const contentWidth = Math.max(minContentWidth, contentRect.width / zoom);
+				const maxEdge = viewportWidth - CONTENT_MARGIN;
+				const clamped = clamp(leftOrRight, [CONTENT_MARGIN, Math.max(CONTENT_MARGIN, maxEdge - contentWidth)]);
+				contentWrapper.style.minWidth = minContentWidth + "px";
+				if (context.dir !== Direction.RTL) contentWrapper.style.left = clamped + "px";
+				else contentWrapper.style.right = clamped + "px";
+			}, "applyHorizontalPosition");
+			if (!selectedItem || !selectedItemText) {
+				if (getItems().length === 0) {
+					const minContentWidth = triggerRect.width / zoom;
+					applyHorizontalPosition(context.dir !== Direction.RTL ? triggerRect.left / zoom : viewportWidth - triggerRect.right / zoom, minContentWidth);
+					const availableHeight2 = ownerWindow.innerHeight / zoom - CONTENT_MARGIN * 2;
+					const top = clamp(triggerRect.top / zoom - CONTENT_MARGIN, [0, Math.max(0, availableHeight2 - contentRect.height / zoom)]);
+					contentWrapper.style.bottom = "";
+					contentWrapper.style.top = top + "px";
+					contentWrapper.style.height = "";
+					contentWrapper.style.minHeight = "";
+					contentWrapper.style.margin = `${CONTENT_MARGIN}px 0`;
+					contentWrapper.style.maxHeight = availableHeight2 + "px";
+					onPlaced?.();
+				}
+				return;
+			}
+			const valueNodeRect = context.valueNode.getBoundingClientRect();
+			const itemTextRect = selectedItemText.getBoundingClientRect();
+			if (context.dir !== Direction.RTL) {
+				const itemTextOffset = itemTextRect.left - contentRect.left;
+				const left = (valueNodeRect.left - itemTextOffset) / zoom;
+				const leftDelta = triggerRect.left / zoom - left;
+				applyHorizontalPosition(left, triggerRect.width / zoom + leftDelta);
+			} else {
+				const itemTextOffset = contentRect.right - itemTextRect.right;
+				const right = viewportWidth - (valueNodeRect.right + itemTextOffset) / zoom;
+				const rightDelta = viewportWidth - triggerRect.right / zoom - right;
+				applyHorizontalPosition(right, triggerRect.width / zoom + rightDelta);
+			}
+			const items = getItems();
+			const availableHeight = ownerWindow.innerHeight / zoom - CONTENT_MARGIN * 2;
+			const itemsHeight = viewport.scrollHeight;
+			const contentStyles = ownerWindow.getComputedStyle(content);
+			const contentBorderTopWidth = parseFloat(contentStyles.borderTopWidth) || 0;
+			const contentPaddingTop = parseFloat(contentStyles.paddingTop) || 0;
+			const contentBorderBottomWidth = parseFloat(contentStyles.borderBottomWidth) || 0;
+			const contentPaddingBottom = parseFloat(contentStyles.paddingBottom) || 0;
+			const fullContentHeight = contentBorderTopWidth + contentPaddingTop + itemsHeight + contentPaddingBottom + contentBorderBottomWidth;
+			const minContentHeight = Math.min(selectedItem.offsetHeight * 5, fullContentHeight);
+			const viewportStyles = ownerWindow.getComputedStyle(viewport);
+			const viewportPaddingTop = parseFloat(viewportStyles.paddingTop) || 0;
+			const viewportPaddingBottom = parseFloat(viewportStyles.paddingBottom) || 0;
+			const topEdgeToTriggerMiddle = (triggerRect.top + triggerRect.height / 2) / zoom - CONTENT_MARGIN;
+			const triggerMiddleToBottomEdge = availableHeight - topEdgeToTriggerMiddle;
+			const selectedItemHalfHeight = selectedItem.offsetHeight / 2;
+			const itemOffsetMiddle = selectedItem.offsetTop + selectedItemHalfHeight;
+			const contentTopToItemMiddle = contentBorderTopWidth + contentPaddingTop + itemOffsetMiddle;
+			const itemMiddleToContentBottom = fullContentHeight - contentTopToItemMiddle;
+			if (contentTopToItemMiddle <= topEdgeToTriggerMiddle) {
+				const isLastItem = items.length > 0 && selectedItem === items[items.length - 1].ref.current;
+				contentWrapper.style.top = "";
+				contentWrapper.style.bottom = "0px";
+				const viewportOffsetBottom = content.clientHeight - viewport.offsetTop - viewport.offsetHeight;
+				const height = contentTopToItemMiddle + Math.max(triggerMiddleToBottomEdge, selectedItemHalfHeight + (isLastItem ? viewportPaddingBottom : 0) + viewportOffsetBottom + contentBorderBottomWidth);
+				contentWrapper.style.height = height + "px";
+			} else {
+				const isFirstItem = items.length > 0 && selectedItem === items[0].ref.current;
+				contentWrapper.style.bottom = "";
+				contentWrapper.style.top = "0px";
+				const height = Math.max(topEdgeToTriggerMiddle, contentBorderTopWidth + viewport.offsetTop + (isFirstItem ? viewportPaddingTop : 0) + selectedItemHalfHeight) + itemMiddleToContentBottom;
+				contentWrapper.style.height = height + "px";
+				viewport.scrollTop = contentTopToItemMiddle - topEdgeToTriggerMiddle + viewport.offsetTop;
+			}
+			contentWrapper.style.margin = `${CONTENT_MARGIN}px 0`;
+			contentWrapper.style.minHeight = minContentHeight + "px";
+			contentWrapper.style.maxHeight = availableHeight + "px";
+			onPlaced?.();
+			requestAnimationFrame(() => shouldExpandOnScrollRef.current = true);
+		}
+	}, [
+		getItems,
+		context.trigger,
+		context.valueNode,
+		contentWrapper,
+		content,
+		viewport,
+		selectedItem,
+		selectedItemText,
+		context.dir,
+		onPlaced
+	]);
+	useLayoutEffect2$1(() => position(), [position]);
+	const [contentZIndex, setContentZIndex] = React.useState();
+	useLayoutEffect2$1(() => {
+		if (content) setContentZIndex(getOwnerWindow(content).getComputedStyle(content).zIndex);
+	}, [content]);
+	const handleScrollButtonChange = React.useCallback((node) => {
+		if (node && shouldRepositionRef.current === true) {
+			position();
+			focusSelectedItem?.();
+			shouldRepositionRef.current = false;
+		}
+	}, [position, focusSelectedItem]);
+	return /* @__PURE__ */ jsx(SelectViewportProvider, {
+		scope: __scopeSelect,
+		contentWrapper,
+		shouldExpandOnScrollRef,
+		onScrollButtonChange: handleScrollButtonChange,
+		children: /* @__PURE__ */ jsx("div", {
+			ref: setContentWrapper,
+			style: {
+				display: "flex",
+				flexDirection: "column",
+				position: "fixed",
+				zIndex: contentZIndex
+			},
+			children: /* @__PURE__ */ jsx(Primitive.div, {
+				...popperProps,
+				ref: composedRefs,
+				style: {
+					boxSizing: "border-box",
+					maxHeight: "100%",
+					...popperProps.style
+				}
+			})
+		})
+	});
+}, "SelectItemAlignedPosition"));
+var SelectPopperPosition = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectPopperPosition2(props, forwardedRef) {
+	const { __scopeSelect, align = "start", collisionPadding = CONTENT_MARGIN, ...popperProps } = props;
+	const popperScope = usePopperScope$1(__scopeSelect);
+	return /* @__PURE__ */ jsx(PopperContent, {
+		...popperScope,
+		...popperProps,
+		ref: forwardedRef,
+		align,
+		collisionPadding,
+		style: {
+			boxSizing: "border-box",
+			...popperProps.style,
+			"--radix-select-content-transform-origin": "var(--radix-popper-transform-origin)",
+			"--radix-select-content-available-width": "var(--radix-popper-available-width)",
+			"--radix-select-content-available-height": "var(--radix-popper-available-height)",
+			"--radix-select-trigger-width": "var(--radix-popper-anchor-width)",
+			"--radix-select-trigger-height": "var(--radix-popper-anchor-height)"
+		}
+	});
+}, "SelectPopperPosition"));
+var [SelectViewportProvider, useSelectViewportContext] = createSelectContext(CONTENT_NAME$1, {});
+var VIEWPORT_NAME = "SelectViewport";
+var SelectViewport = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectViewport2(props, forwardedRef) {
+	const { __scopeSelect, nonce, ...viewportProps } = props;
+	const contentContext = useSelectContentContext(VIEWPORT_NAME, __scopeSelect);
+	const viewportContext = useSelectViewportContext(VIEWPORT_NAME, __scopeSelect);
+	const composedRefs = useComposedRefs(forwardedRef, contentContext.onViewportChange);
+	const prevScrollTopRef = React.useRef(0);
+	return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("style", {
+		dangerouslySetInnerHTML: { __html: `[data-radix-select-viewport]{scrollbar-width:none;-ms-overflow-style:none;-webkit-overflow-scrolling:touch;}[data-radix-select-viewport]::-webkit-scrollbar{display:none}` },
+		nonce
+	}), /* @__PURE__ */ jsx(Collection.Slot, {
+		scope: __scopeSelect,
+		children: /* @__PURE__ */ jsx(Primitive.div, {
+			"data-radix-select-viewport": "",
+			role: "presentation",
+			...viewportProps,
+			ref: composedRefs,
+			style: {
+				position: "relative",
+				flex: 1,
+				overflowX: "hidden",
+				overflowY: "auto",
+				...viewportProps.style
+			},
+			onScroll: composeEventHandlers(viewportProps.onScroll, (event) => {
+				const viewport = event.currentTarget;
+				const { contentWrapper, shouldExpandOnScrollRef } = viewportContext;
+				if (shouldExpandOnScrollRef?.current && contentWrapper) {
+					const scrolledBy = Math.abs(prevScrollTopRef.current - viewport.scrollTop);
+					if (scrolledBy > 0) {
+						const zoom = getCSSZoom(contentWrapper);
+						const availableHeight = getOwnerWindow(contentWrapper).innerHeight / zoom - CONTENT_MARGIN * 2;
+						const cssMinHeight = parseFloat(contentWrapper.style.minHeight);
+						const cssHeight = parseFloat(contentWrapper.style.height);
+						const prevHeight = Math.max(cssMinHeight, cssHeight);
+						if (prevHeight < availableHeight) {
+							const nextHeight = prevHeight + scrolledBy;
+							const clampedNextHeight = Math.min(availableHeight, nextHeight);
+							const heightDiff = nextHeight - clampedNextHeight;
+							contentWrapper.style.height = clampedNextHeight + "px";
+							if (contentWrapper.style.bottom === "0px") {
+								viewport.scrollTop = heightDiff > 0 ? heightDiff : 0;
+								contentWrapper.style.justifyContent = "flex-end";
+							}
+						}
+					}
+				}
+				prevScrollTopRef.current = viewport.scrollTop;
+			})
+		})
+	})] });
+}, "SelectViewport"));
+var [SelectGroupContextProvider, useSelectGroupContext] = createSelectContext("SelectGroup");
+var SelectGroup$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectGroup2(props, forwardedRef) {
+	const { __scopeSelect, ...groupProps } = props;
+	const groupId = useId();
+	return /* @__PURE__ */ jsx(SelectGroupContextProvider, {
+		scope: __scopeSelect,
+		id: groupId,
+		children: /* @__PURE__ */ jsx(Primitive.div, {
+			role: "group",
+			"aria-labelledby": groupId,
+			...groupProps,
+			ref: forwardedRef
+		})
+	});
+}, "SelectGroup"));
+var LABEL_NAME = "SelectLabel";
+var SelectLabel$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectLabel2(props, forwardedRef) {
+	const { __scopeSelect, ...labelProps } = props;
+	const groupContext = useSelectGroupContext(LABEL_NAME, __scopeSelect);
+	return /* @__PURE__ */ jsx(Primitive.div, {
+		id: groupContext.id,
+		...labelProps,
+		ref: forwardedRef
+	});
+}, "SelectLabel"));
+var ITEM_NAME = "SelectItem";
+var [SelectItemContextProvider, useSelectItemContext] = createSelectContext(ITEM_NAME);
+var SelectItem$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectItem2(props, forwardedRef) {
+	const { __scopeSelect, value, disabled: disabledProp = false, textValue: textValueProp, ...itemProps } = props;
+	const context = useSelectContext(ITEM_NAME, __scopeSelect);
+	const disabled = disabledProp || context.disabled === true;
+	const contentContext = useSelectContentContext(ITEM_NAME, __scopeSelect);
+	const isSelected = context.value === value;
+	const [textValue, setTextValue] = React.useState(textValueProp ?? "");
+	const [isFocused, setIsFocused] = React.useState(false);
+	const composedRefs = useComposedRefs(forwardedRef, useCallbackRef$1((node) => contentContext.itemRefCallback?.(node, value, disabled)));
+	const textId = useId();
+	const pointerTypeRef = React.useRef("touch");
+	function handleSelect(event) {
+		context.hasConsumerStoppedPropagationRef.current = event.isPropagationStopped();
+		context.onUserSelect(value);
+		context.onOpenChange(false);
+	}
+	__name$2(handleSelect, "handleSelect");
+	return /* @__PURE__ */ jsx(SelectItemContextProvider, {
+		scope: __scopeSelect,
+		value,
+		disabled,
+		textId,
+		isSelected,
+		onItemTextChange: React.useCallback((node) => {
+			setTextValue((prevTextValue) => prevTextValue || (node?.textContent ?? "").trim());
+		}, []),
+		children: /* @__PURE__ */ jsx(Collection.ItemSlot, {
+			scope: __scopeSelect,
+			value,
+			disabled,
+			textValue,
+			children: /* @__PURE__ */ jsx(Primitive.div, {
+				role: "option",
+				"aria-labelledby": textId,
+				"data-highlighted": isFocused ? "" : void 0,
+				"aria-selected": isSelected && isFocused,
+				"data-state": isSelected ? "checked" : "unchecked",
+				"aria-disabled": disabled || void 0,
+				"data-disabled": disabled ? "" : void 0,
+				tabIndex: disabled ? void 0 : -1,
+				...itemProps,
+				ref: composedRefs,
+				onFocus: composeEventHandlers(itemProps.onFocus, () => setIsFocused(true)),
+				onBlur: composeEventHandlers(itemProps.onBlur, () => setIsFocused(false)),
+				onClick: composeEventHandlers(itemProps.onClick, (event) => {
+					if (disabled) return;
+					if (pointerTypeRef.current !== "mouse") handleSelect(event);
+				}),
+				onPointerUp: composeEventHandlers(itemProps.onPointerUp, (event) => {
+					if (disabled) return;
+					if (pointerTypeRef.current === "mouse") handleSelect(event);
+				}),
+				onPointerDown: composeEventHandlers(itemProps.onPointerDown, (event) => {
+					pointerTypeRef.current = event.pointerType;
+				}),
+				onPointerMove: composeEventHandlers(itemProps.onPointerMove, (event) => {
+					pointerTypeRef.current = event.pointerType;
+					if (disabled) contentContext.onItemLeave?.();
+					else if (pointerTypeRef.current === "mouse") event.currentTarget.focus({ preventScroll: true });
+				}),
+				onPointerLeave: composeEventHandlers(itemProps.onPointerLeave, (event) => {
+					if (event.currentTarget === getRootActiveElement(event.currentTarget)) contentContext.onItemLeave?.();
+				}),
+				onKeyDown: composeEventHandlers(itemProps.onKeyDown, (event) => {
+					if (disabled || event.target !== event.currentTarget) return;
+					if (contentContext.searchRef?.current !== "" && event.key === " ") return;
+					if (SELECTION_KEYS.includes(event.key)) handleSelect(event);
+					if (event.key === " ") event.preventDefault();
+				})
+			})
+		})
+	});
+}, "SelectItem"));
+var ITEM_TEXT_NAME = "SelectItemText";
+var SelectItemText = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectItemText2(props, forwardedRef) {
+	const { __scopeSelect, className, style, ...itemTextProps } = props;
+	const context = useSelectContext(ITEM_TEXT_NAME, __scopeSelect);
+	const contentContext = useSelectContentContext(ITEM_TEXT_NAME, __scopeSelect);
+	const itemContext = useSelectItemContext(ITEM_TEXT_NAME, __scopeSelect);
+	const nativeOptionsContext = useSelectNativeOptionsContext(ITEM_TEXT_NAME, __scopeSelect);
+	const [itemTextNode, setItemTextNode] = React.useState(null);
+	const handleItemTextRefCallback = useCallbackRef$1((node) => contentContext.itemTextRefCallback?.(node, itemContext.value, itemContext.disabled));
+	const composedRefs = useComposedRefs(forwardedRef, setItemTextNode, itemContext.onItemTextChange, handleItemTextRefCallback);
+	const textContent = itemTextNode?.textContent;
+	const nativeOption = React.useMemo(() => /* @__PURE__ */ jsx("option", {
+		value: itemContext.value,
+		disabled: itemContext.disabled,
+		children: textContent
+	}, itemContext.value), [
+		itemContext.disabled,
+		itemContext.value,
+		textContent
+	]);
+	const { onNativeOptionAdd, onNativeOptionRemove } = nativeOptionsContext;
+	useLayoutEffect2$1(() => {
+		onNativeOptionAdd(nativeOption);
+		return () => onNativeOptionRemove(nativeOption);
+	}, [
+		onNativeOptionAdd,
+		onNativeOptionRemove,
+		nativeOption
+	]);
+	return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(Primitive.span, {
+		id: itemContext.textId,
+		...itemTextProps,
+		ref: composedRefs
+	}), itemContext.isSelected && context.valueNode && !context.valueNodeHasChildren && !shouldShowPlaceholder(context.value) ? ReactDOM.createPortal(itemTextProps.children, context.valueNode) : null] });
+}, "SelectItemText"));
+var ITEM_INDICATOR_NAME = "SelectItemIndicator";
+var SelectItemIndicator = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectItemIndicator2(props, forwardedRef) {
+	const { __scopeSelect, ...itemIndicatorProps } = props;
+	return useSelectItemContext(ITEM_INDICATOR_NAME, __scopeSelect).isSelected ? /* @__PURE__ */ jsx(Primitive.span, {
+		"aria-hidden": true,
+		...itemIndicatorProps,
+		ref: forwardedRef
+	}) : null;
+}, "SelectItemIndicator"));
+var SCROLL_UP_BUTTON_NAME = "SelectScrollUpButton";
+var SelectScrollUpButton$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectScrollUpButton2(props, forwardedRef) {
+	const contentContext = useSelectContentContext(SCROLL_UP_BUTTON_NAME, props.__scopeSelect);
+	const viewportContext = useSelectViewportContext(SCROLL_UP_BUTTON_NAME, props.__scopeSelect);
+	const canScrollUp = useScrollButton(contentContext, props.__scopeSelect, "up");
+	const composedRefs = useComposedRefs(forwardedRef, viewportContext.onScrollButtonChange);
+	return canScrollUp ? /* @__PURE__ */ jsx(SelectScrollButtonImpl, {
+		...props,
+		ref: composedRefs,
+		onAutoScroll: () => {
+			const { viewport, selectedItem } = contentContext;
+			if (viewport && selectedItem) viewport.scrollTop = viewport.scrollTop - selectedItem.offsetHeight;
+		}
+	}) : null;
+}, "SelectScrollUpButton"));
+var SCROLL_DOWN_BUTTON_NAME = "SelectScrollDownButton";
+var SelectScrollDownButton$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectScrollDownButton2(props, forwardedRef) {
+	const contentContext = useSelectContentContext(SCROLL_DOWN_BUTTON_NAME, props.__scopeSelect);
+	const viewportContext = useSelectViewportContext(SCROLL_DOWN_BUTTON_NAME, props.__scopeSelect);
+	const canScrollDown = useScrollButton(contentContext, props.__scopeSelect, "down");
+	const composedRefs = useComposedRefs(forwardedRef, viewportContext.onScrollButtonChange);
+	return canScrollDown ? /* @__PURE__ */ jsx(SelectScrollButtonImpl, {
+		...props,
+		ref: composedRefs,
+		onAutoScroll: () => {
+			const { viewport, selectedItem } = contentContext;
+			if (viewport && selectedItem) viewport.scrollTop = viewport.scrollTop + selectedItem.offsetHeight;
+		}
+	}) : null;
+}, "SelectScrollDownButton"));
+function useScrollButton({ viewport, isPositioned, placementCount }, scope, direction) {
+	const [canScroll, setCanScroll] = React.useState(false);
+	const previousHeightRef = React.useRef(0);
+	const getItems = useCollection(scope);
+	useLayoutEffect2$1(() => {
+		if (viewport && isPositioned) {
+			let wasScrollable = false;
+			const handleScroll = /* @__PURE__ */ __name$2(() => {
+				const scrollable = direction === "up" ? viewport.scrollTop > 0 : Math.ceil(viewport.scrollTop) < viewport.scrollHeight - viewport.clientHeight;
+				if (scrollable && !wasScrollable) previousHeightRef.current = viewport.getBoundingClientRect().height;
+				wasScrollable = scrollable;
+				setCanScroll(scrollable);
+			}, "handleScroll");
+			handleScroll();
+			viewport.addEventListener("scroll", handleScroll);
+			return () => viewport.removeEventListener("scroll", handleScroll);
+		}
+	}, [
+		viewport,
+		isPositioned,
+		placementCount,
+		direction
+	]);
+	useLayoutEffect2$1(() => {
+		if (canScroll && viewport) {
+			const activeElement = getRootActiveElement(viewport);
+			const item = getItems().find((item2) => item2.ref.current === activeElement)?.ref.current;
+			if (item) {
+				const itemBottom = item.getBoundingClientRect().bottom;
+				const viewportRect = viewport.getBoundingClientRect();
+				const previousBottom = viewportRect.top + previousHeightRef.current;
+				if (itemBottom > viewportRect.bottom && itemBottom < previousBottom + 1) item.scrollIntoView({ block: "nearest" });
+			}
+		}
+	}, [
+		canScroll,
+		viewport,
+		getItems
+	]);
+	return canScroll;
+}
+__name$2(useScrollButton, "useScrollButton");
+var SelectScrollButtonImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectScrollButtonImpl2(props, forwardedRef) {
+	const { __scopeSelect, onAutoScroll, ...scrollIndicatorProps } = props;
+	const contentContext = useSelectContentContext("SelectScrollButton", __scopeSelect);
+	const autoScrollTimerRef = React.useRef(null);
+	const clearAutoScrollTimer = React.useCallback(() => {
+		if (autoScrollTimerRef.current !== null) {
+			window.clearInterval(autoScrollTimerRef.current);
+			autoScrollTimerRef.current = null;
+		}
+	}, []);
+	React.useEffect(() => {
+		return () => clearAutoScrollTimer();
+	}, [clearAutoScrollTimer]);
+	return /* @__PURE__ */ jsx(Primitive.div, {
+		"aria-hidden": true,
+		...scrollIndicatorProps,
+		ref: forwardedRef,
+		style: {
+			flexShrink: 0,
+			...scrollIndicatorProps.style
+		},
+		onPointerDown: composeEventHandlers(scrollIndicatorProps.onPointerDown, () => {
+			if (autoScrollTimerRef.current === null) autoScrollTimerRef.current = window.setInterval(onAutoScroll, 50);
+		}),
+		onPointerMove: composeEventHandlers(scrollIndicatorProps.onPointerMove, () => {
+			contentContext.onItemLeave?.();
+			if (autoScrollTimerRef.current === null) autoScrollTimerRef.current = window.setInterval(onAutoScroll, 50);
+		}),
+		onPointerLeave: composeEventHandlers(scrollIndicatorProps.onPointerLeave, () => {
+			clearAutoScrollTimer();
+		})
+	});
+}, "SelectScrollButtonImpl"));
+var BUBBLE_INPUT_NAME = "SelectBubbleInput";
+var SelectBubbleInput = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$2(function SelectBubbleInput2({ __scopeSelect, ...props }, forwardedRef) {
+	const context = useSelectContext(BUBBLE_INPUT_NAME, __scopeSelect);
+	const { value, onValueChange, required, disabled, name, autoComplete, form, userSelection } = context;
+	const { resetValue, nativeOptions, nativeSelectKey } = context;
+	const ref = React.useRef(null);
+	const composedRefs = useComposedRefs(forwardedRef, ref);
+	const selectValue = value ?? "";
+	const prevValueRef = React.useRef(selectValue);
+	const handleReset = useCallbackRef$1(() => {
+		const select = ref.current;
+		if (!select) return;
+		const resetSelectValue = resetValue ?? "";
+		for (const option of Array.from(select.options)) option.defaultSelected = option.value === resetSelectValue;
+	});
+	React.useEffect(() => {
+		const associatedForm = ref.current?.form;
+		if (!associatedForm) return;
+		return addFormResetListener(associatedForm, handleReset);
+	}, [form, handleReset]);
+	useSyncAfterFormReset(ref, form, useCallbackRef$1(() => {
+		const select = ref.current;
+		if (select) select.value = selectValue;
+	}));
+	const handledUserSelectionRef = React.useRef(userSelection);
+	const isDispatchingUserSelectionRef = React.useRef(false);
+	const hasEmptyValueOption = Array.from(nativeOptions).some((option) => (option.props.value ?? "") === "");
+	React.useEffect(() => {
+		const select = ref.current;
+		if (!select) return;
+		const selectProto = getOwnerWindow(select).HTMLSelectElement.prototype;
+		const setValue = Object.getOwnPropertyDescriptor(selectProto, "value").set;
+		const isNewUserSelection = userSelection !== null && userSelection !== handledUserSelectionRef.current;
+		handledUserSelectionRef.current = userSelection;
+		const valueChanged = prevValueRef.current !== selectValue;
+		prevValueRef.current = selectValue;
+		const isUserInteraction = isNewUserSelection && valueChanged;
+		if (isNewUserSelection && !valueChanged && userSelection.value !== selectValue && !userSelection.hasConsumerStoppedPropagation && setValue) {
+			isDispatchingUserSelectionRef.current = true;
+			try {
+				setValue.call(select, userSelection.value);
+				select.dispatchEvent(new Event("change", { bubbles: true }));
+			} finally {
+				isDispatchingUserSelectionRef.current = false;
+				setValue.call(select, selectValue);
+			}
+			return;
+		}
+		const bubbles = isUserInteraction && !userSelection.hasConsumerStoppedPropagation;
+		if (valueChanged && setValue) {
+			const event = new Event("change", { bubbles });
+			setValue.call(select, selectValue);
+			select.dispatchEvent(event);
+		}
+	}, [selectValue, userSelection]);
+	return /* @__PURE__ */ jsxs(Primitive.select, {
+		"aria-hidden": true,
+		required,
+		tabIndex: -1,
+		name,
+		autoComplete,
+		disabled,
+		form,
+		onChange: (event) => {
+			if (!isDispatchingUserSelectionRef.current) onValueChange(event.target.value);
+		},
+		...props,
+		style: {
+			...VISUALLY_HIDDEN_STYLES,
+			...props.style
+		},
+		ref: composedRefs,
+		defaultValue: selectValue,
+		children: [shouldShowPlaceholder(value) && !hasEmptyValueOption ? /* @__PURE__ */ jsx("option", { value: "" }) : null, Array.from(nativeOptions)]
+	}, nativeSelectKey);
+}, "SelectBubbleInput"));
+function isFunction(value) {
+	return typeof value === "function";
+}
+__name$2(isFunction, "isFunction");
+function shouldShowPlaceholder(value) {
+	return value === "" || value === void 0;
+}
+__name$2(shouldShowPlaceholder, "shouldShowPlaceholder");
+function isReleaseInsideContent(event, content) {
+	if (event.composedPath().includes(content)) return true;
+	let root = getOwnerDocument(content);
+	let previousHit = null;
+	while (root && typeof root.elementFromPoint === "function") {
+		const hit = root.elementFromPoint(event.clientX, event.clientY);
+		if (!hit || hit === previousHit) break;
+		if (content.contains(hit)) return true;
+		previousHit = hit;
+		root = hit.shadowRoot;
+	}
+	return false;
+}
+__name$2(isReleaseInsideContent, "isReleaseInsideContent");
+function useTypeaheadSearch(onSearchChange) {
+	const handleSearchChange = useCallbackRef$1(onSearchChange);
+	const searchRef = React.useRef("");
+	const timerRef = React.useRef(0);
+	const handleTypeaheadSearch = React.useCallback((key) => {
+		const search = searchRef.current + key;
+		handleSearchChange(search);
+		function updateSearch(value) {
+			searchRef.current = value;
+			window.clearTimeout(timerRef.current);
+			if (value !== "") timerRef.current = window.setTimeout(() => updateSearch(""), 1e3);
+		}
+		__name$2(updateSearch, "updateSearch");
+		updateSearch(search);
+	}, [handleSearchChange]);
+	const resetTypeahead = React.useCallback(() => {
+		searchRef.current = "";
+		window.clearTimeout(timerRef.current);
+	}, []);
+	React.useEffect(() => {
+		return () => window.clearTimeout(timerRef.current);
+	}, []);
+	return [
+		searchRef,
+		handleTypeaheadSearch,
+		resetTypeahead
+	];
+}
+__name$2(useTypeaheadSearch, "useTypeaheadSearch");
+function findNextItem(items, search, currentItem) {
+	const normalizedSearch = search.length > 1 && Array.from(search).every((char) => char === search[0]) ? search[0] : search;
+	const currentItemIndex = currentItem ? items.indexOf(currentItem) : -1;
+	let wrappedItems = wrapArray(items, Math.max(currentItemIndex, 0));
+	if (normalizedSearch.length === 1) wrappedItems = wrappedItems.filter((v) => v !== currentItem);
+	const nextItem = wrappedItems.find((item) => item.textValue.toLowerCase().startsWith(normalizedSearch.toLowerCase()));
+	return nextItem !== currentItem ? nextItem : void 0;
+}
+__name$2(findNextItem, "findNextItem");
+function getCSSZoom(element) {
+	if (typeof element.currentCSSZoom === "number" && element.currentCSSZoom > 0) return element.currentCSSZoom;
+	let zoom = 1;
+	let current = element;
+	while (current) {
+		const rawZoom = getOwnerWindow(current).getComputedStyle(current).zoom;
+		if (rawZoom && rawZoom !== "normal") {
+			const parsed = parseFloat(rawZoom);
+			if (Number.isFinite(parsed) && parsed > 0) zoom *= rawZoom.trim().endsWith("%") ? parsed / 100 : parsed;
+		}
+		if (current.parentElement) current = current.parentElement;
+		else {
+			const root = current.getRootNode();
+			current = isShadowRoot$1(root) ? root.host : null;
+		}
+	}
+	return zoom;
+}
+__name$2(getCSSZoom, "getCSSZoom");
+// node_modules/@radix-ui/react-toggle/dist/index.mjs
+var __defProp$1 = Object.defineProperty;
+var __name$1 = (target, value) => __defProp$1(target, "name", {
+	value,
+	configurable: true
+});
+var NAME = "Toggle";
+var Toggle$1 = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name$1(function Toggle2(props, forwardedRef) {
+	const { pressed: pressedProp, defaultPressed, onPressedChange, ...buttonProps } = props;
+	const [pressed, setPressed] = useControllableState({
+		prop: pressedProp,
+		onChange: onPressedChange,
+		defaultProp: defaultPressed ?? false,
+		caller: NAME
+	});
+	return /* @__PURE__ */ jsx(Primitive.button, {
+		type: "button",
+		"aria-pressed": pressed,
+		"data-state": pressed ? "on" : "off",
+		"data-disabled": props.disabled ? "" : void 0,
+		...buttonProps,
+		ref: forwardedRef,
+		onClick: composeEventHandlers(props.onClick, () => {
+			if (!props.disabled) setPressed(!pressed);
+		})
+	});
+}, "Toggle"));
 // node_modules/@radix-ui/react-tooltip/dist/index.mjs
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", {
@@ -8781,7 +11061,7 @@ var TooltipProvider$1 = /* @__PURE__ */ __name((props) => {
 	const isPointerInTransitRef = React.useRef(false);
 	const skipDelayTimerRef = React.useRef(0);
 	const skipDelayDurationRef = React.useRef(skipDelayDuration);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		skipDelayDurationRef.current = skipDelayDuration;
 	}, [skipDelayDuration]);
 	React.useEffect(() => {
@@ -8843,11 +11123,11 @@ var Tooltip$1 = /* @__PURE__ */ __name((props) => {
 	});
 	const isOpenRequestedRef = React.useRef(false);
 	const contentIdRef = React.useRef(contentId);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		contentIdRef.current = contentId;
 	}, [contentId]);
 	const { onOpen: onProviderOpen, onClose: onProviderClose } = providerContext;
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		if (!open || !isOpenRequestedRef.current) return;
 		isOpenRequestedRef.current = false;
 		onProviderOpen();
@@ -9076,7 +11356,7 @@ var TooltipContentHoverable = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ _
 	const { triggerRef, subscribeToTriggerChange, onClose } = context;
 	const content = ref.current;
 	const [trigger, setTrigger] = React.useState(null);
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		setTrigger(triggerRef.current);
 		return subscribeToTriggerChange(setTrigger);
 	}, [triggerRef, subscribeToTriggerChange]);
@@ -9233,7 +11513,7 @@ var TooltipContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name
 		onClose
 	]);
 	const { setContentId } = context;
-	useLayoutEffect2(() => {
+	useLayoutEffect2$1(() => {
 		setContentId(idProp);
 		return () => {
 			setContentId(void 0);
@@ -9439,6 +11719,109 @@ function getHullPresorted(points) {
 	else return upperHull.concat(lowerHull);
 }
 __name(getHullPresorted, "getHullPresorted");
+// ../pi-web/web/src/components/ui/avatar.tsx
+function Avatar({ className, size = "default", ...props }) {
+	return /* @__PURE__ */ jsx(Avatar$1, {
+		"data-slot": "avatar",
+		"data-size": size,
+		className: cn("group/avatar relative flex size-8 shrink-0 rounded-full select-none after:absolute after:inset-0 after:rounded-full after:border after:border-border after:mix-blend-darken data-[size=lg]:size-10 data-[size=sm]:size-6 dark:after:mix-blend-lighten", className),
+		...props
+	});
+}
+function AvatarFallback({ className, ...props }) {
+	return /* @__PURE__ */ jsx(AvatarFallback$1, {
+		"data-slot": "avatar-fallback",
+		className: cn("flex size-full items-center justify-center rounded-full bg-muted text-sm text-muted-foreground group-data-[size=sm]/avatar:text-xs", className),
+		...props
+	});
+}
+// node_modules/clsx/dist/clsx.mjs
+function r(e) {
+	var t, f, n = "";
+	if ("string" == typeof e || "number" == typeof e) n += e;
+	else if ("object" == typeof e) if (Array.isArray(e)) {
+		var o = e.length;
+		for (t = 0; t < o; t++) e[t] && (f = r(e[t])) && (n && (n += " "), n += f);
+	} else for (f in e) e[f] && (n && (n += " "), n += f);
+	return n;
+}
+function clsx() {
+	for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
+	return n;
+}
+// node_modules/class-variance-authority/dist/index.mjs
+/**
+* Copyright 2022 Joe Bell. All rights reserved.
+*
+* This file is licensed to you under the Apache License, Version 2.0
+* (the "License"); you may not use this file except in compliance with the
+* License. You may obtain a copy of the License at
+*
+*   http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+* WARRANTIES OR REPRESENTATIONS OF ANY KIND, either express or implied. See the
+* License for the specific language governing permissions and limitations under
+* the License.
+*/ const falsyToString = (value) => typeof value === "boolean" ? `${value}` : value === 0 ? "0" : value;
+const cx = clsx;
+const cva = (base, config) => (props) => {
+	var _config_compoundVariants;
+	if ((config === null || config === void 0 ? void 0 : config.variants) == null) return cx(base, props === null || props === void 0 ? void 0 : props.class, props === null || props === void 0 ? void 0 : props.className);
+	const { variants, defaultVariants } = config;
+	const getVariantClassNames = Object.keys(variants).map((variant) => {
+		const variantProp = props === null || props === void 0 ? void 0 : props[variant];
+		const defaultVariantProp = defaultVariants === null || defaultVariants === void 0 ? void 0 : defaultVariants[variant];
+		if (variantProp === null) return null;
+		const variantKey = falsyToString(variantProp) || falsyToString(defaultVariantProp);
+		return variants[variant][variantKey];
+	});
+	const propsWithoutUndefined = props && Object.entries(props).reduce((acc, param) => {
+		let [key, value] = param;
+		if (value === void 0) return acc;
+		acc[key] = value;
+		return acc;
+	}, {});
+	const getCompoundVariantClassNames = config === null || config === void 0 ? void 0 : (_config_compoundVariants = config.compoundVariants) === null || _config_compoundVariants === void 0 ? void 0 : _config_compoundVariants.reduce((acc, param) => {
+		let { class: cvClass, className: cvClassName, ...compoundVariantOptions } = param;
+		return Object.entries(compoundVariantOptions).every((param) => {
+			let [key, value] = param;
+			return Array.isArray(value) ? value.includes({
+				...defaultVariants,
+				...propsWithoutUndefined
+			}[key]) : {
+				...defaultVariants,
+				...propsWithoutUndefined
+			}[key] === value;
+		}) ? [
+			...acc,
+			cvClass,
+			cvClassName
+		] : acc;
+	}, []);
+	return cx(base, getVariantClassNames, getCompoundVariantClassNames, props === null || props === void 0 ? void 0 : props.class, props === null || props === void 0 ? void 0 : props.className);
+};
+// ../pi-web/web/src/components/ui/badge.tsx
+const badgeVariants = cva("group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-[0.625rem] font-medium whitespace-nowrap transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-2.5!", {
+	variants: { variant: {
+		default: "bg-primary text-primary-foreground [a]:hover:bg-primary/80",
+		secondary: "bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80",
+		destructive: "bg-destructive/10 text-destructive focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:focus-visible:ring-destructive/40 [a]:hover:bg-destructive/20",
+		outline: "border-border bg-input/20 text-foreground dark:bg-input/30 [a]:hover:bg-muted [a]:hover:text-muted-foreground",
+		ghost: "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
+		link: "text-primary underline-offset-4 hover:underline"
+	} },
+	defaultVariants: { variant: "default" }
+});
+function Badge({ className, variant = "default", asChild = false, ...props }) {
+	return /* @__PURE__ */ jsx(asChild ? Slot$4 : "span", {
+		"data-slot": "badge",
+		"data-variant": variant,
+		className: cn(badgeVariants({ variant }), className),
+		...props
+	});
+}
 // ../pi-web/web/src/components/ui/button.tsx
 const buttonVariants = cva("group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-xs/relaxed font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4", {
 	variants: {
@@ -9467,7 +11850,7 @@ const buttonVariants = cva("group/button inline-flex shrink-0 items-center justi
 	}
 });
 function Button({ className, variant = "default", size = "default", asChild = false, ...props }) {
-	return /* @__PURE__ */ jsx(asChild ? Slot$2 : "button", {
+	return /* @__PURE__ */ jsx(asChild ? Slot$4 : "button", {
 		"data-slot": "button",
 		"data-variant": variant,
 		"data-size": size,
@@ -9479,23 +11862,511 @@ function Button({ className, variant = "default", size = "default", asChild = fa
 		...props
 	});
 }
-// ../pi-web/web/src/components/ui/input.tsx
-function Input({ className, type, ...props }) {
-	return /* @__PURE__ */ jsx("input", {
-		type,
-		"data-slot": "input",
-		className: cn("h-7 w-full min-w-0 rounded-md border border-input bg-input/20 px-2 py-0.5 text-sm transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-xs/relaxed file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 md:text-xs/relaxed dark:bg-input/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40", className),
+// ../pi-web/web/src/components/ui/card.tsx
+function Card({ className, size = "default", ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "card",
+		"data-size": size,
+		className: cn("group/card flex flex-col gap-(--card-spacing) overflow-hidden rounded-lg bg-card py-(--card-spacing) text-xs/relaxed text-card-foreground ring-1 ring-foreground/10 [--card-spacing:--spacing(4)] has-[>img:first-child]:pt-0 data-[size=sm]:[--card-spacing:--spacing(3)] *:[img:first-child]:rounded-t-lg *:[img:last-child]:rounded-b-lg", className),
 		...props
 	});
 }
-// ../pi-web/web/src/components/ui/textarea.tsx
-function Textarea({ className, ...props }) {
-	return /* @__PURE__ */ jsx("textarea", {
-		"data-slot": "textarea",
-		className: cn("flex field-sizing-content min-h-16 w-full resize-none rounded-md border border-input bg-input/20 px-2 py-2 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 md:text-xs/relaxed dark:bg-input/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40", className),
+// ../pi-web/web/src/components/ui/checkbox.tsx
+function Checkbox({ className, ...props }) {
+	return /* @__PURE__ */ jsx(Checkbox$1, {
+		"data-slot": "checkbox",
+		className: cn("peer relative flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input transition-shadow outline-none group-has-disabled/field:opacity-50 group-has-[:focus-visible]/field-label:ring-0 group-has-[:focus-visible]/field-label:not-data-checked:border-input after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 aria-invalid:aria-checked:border-primary dark:bg-input/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground group-has-[:focus-visible]/field-label:data-checked:border-primary dark:data-checked:bg-primary", className),
+		...props,
+		children: /* @__PURE__ */ jsx(CheckboxIndicator, {
+			"data-slot": "checkbox-indicator",
+			className: "grid place-content-center text-current transition-none [&>svg]:size-3.5",
+			children: /* @__PURE__ */ jsx(Check, {})
+		})
+	});
+}
+// ../pi-web/web/src/components/ui/collapsible.tsx
+function Collapsible({ ...props }) {
+	return /* @__PURE__ */ jsx(Collapsible$1, {
+		"data-slot": "collapsible",
 		...props
 	});
 }
+function CollapsibleTrigger({ ...props }) {
+	return /* @__PURE__ */ jsx(CollapsibleTrigger$1, {
+		"data-slot": "collapsible-trigger",
+		...props
+	});
+}
+function CollapsibleContent({ ...props }) {
+	return /* @__PURE__ */ jsx(CollapsibleContent$1, {
+		"data-slot": "collapsible-content",
+		...props
+	});
+}
+// node_modules/cmdk/dist/chunk-NZJY6EH4.mjs
+var U = 1, Y$1 = .9, H = .8, J = .17, p = .1, u = .999, $ = .9999;
+var k$1 = .99, m = /[\\\/_+.#"@\[\(\{&]/, B$1 = /[\\\/_+.#"@\[\(\{&]/g, K$1 = /[\s-]/, X = /[\s-]/g;
+function G(_, C, h, P, A, f, O) {
+	if (f === C.length) return A === _.length ? U : k$1;
+	var T = `${A},${f}`;
+	if (O[T] !== void 0) return O[T];
+	for (var L = P.charAt(f), c = h.indexOf(L, A), S = 0, E, N, R, M; c >= 0;) E = G(_, C, h, P, c + 1, f + 1, O), E > S && (c === A ? E *= U : m.test(_.charAt(c - 1)) ? (E *= H, R = _.slice(A, c - 1).match(B$1), R && A > 0 && (E *= Math.pow(u, R.length))) : K$1.test(_.charAt(c - 1)) ? (E *= Y$1, M = _.slice(A, c - 1).match(X), M && A > 0 && (E *= Math.pow(u, M.length))) : (E *= J, A > 0 && (E *= Math.pow(u, c - A))), _.charAt(c) !== C.charAt(f) && (E *= $)), (E < p && h.charAt(c - 1) === P.charAt(f + 1) || P.charAt(f + 1) === P.charAt(f) && h.charAt(c - 1) !== P.charAt(f)) && (N = G(_, C, h, P, c + 1, f + 2, O), N * p > E && (E = N * p)), E > S && (S = E), c = h.indexOf(L, c + 1);
+	return O[T] = S, S;
+}
+function D(_) {
+	return _.toLowerCase().replace(X, " ");
+}
+function W(_, C, h) {
+	return _ = h && h.length > 0 ? `${_ + " " + h.join(" ")}` : _, G(_, C, D(_), D(C), 0, 0, {});
+}
+// node_modules/cmdk/dist/index.mjs
+var N = "[cmdk-group=\"\"]", Y = "[cmdk-group-items=\"\"]", be = "[cmdk-group-heading=\"\"]", le = "[cmdk-item=\"\"]", ce = `${le}:not([aria-disabled="true"])`, Z = "cmdk-item-select", T = "data-value", Re = (r, o, n) => W(r, o, n), ue = React.createContext(void 0), K = () => React.useContext(ue), de = React.createContext(void 0), ee = () => React.useContext(de), fe = React.createContext(void 0), me = React.forwardRef((r, o) => {
+	let n = L(() => {
+		var e, a;
+		return {
+			search: "",
+			value: (a = (e = r.value) != null ? e : r.defaultValue) != null ? a : "",
+			selectedItemId: void 0,
+			filtered: {
+				count: 0,
+				items: /* @__PURE__ */ new Map(),
+				groups: /* @__PURE__ */ new Set()
+			}
+		};
+	}), u = L(() => /* @__PURE__ */ new Set()), c = L(() => /* @__PURE__ */ new Map()), d = L(() => /* @__PURE__ */ new Map()), f = L(() => /* @__PURE__ */ new Set()), p = pe(r), { label: b, children: m, value: R, onValueChange: x, filter: C, shouldFilter: S, loop: A, disablePointerSelection: ge = !1, vimBindings: j = !0, ...O } = r, $ = useId(), q = useId(), _ = useId(), I = React.useRef(null), v = ke();
+	k(() => {
+		if (R !== void 0) {
+			let e = R.trim();
+			n.current.value = e, E.emit();
+		}
+	}, [R]), k(() => {
+		v(6, ne);
+	}, []);
+	let E = React.useMemo(() => ({
+		subscribe: (e) => (f.current.add(e), () => f.current.delete(e)),
+		snapshot: () => n.current,
+		setState: (e, a, s) => {
+			var i, l, g, y;
+			if (!Object.is(n.current[e], a)) {
+				if (n.current[e] = a, e === "search") J(), z(), v(1, W);
+				else if (e === "value") {
+					if (document.activeElement.hasAttribute("cmdk-input") || document.activeElement.hasAttribute("cmdk-root")) {
+						let h = document.getElementById(_);
+						h ? h.focus() : (i = document.getElementById($)) == null || i.focus();
+					}
+					if (v(7, () => {
+						var h;
+						n.current.selectedItemId = (h = M()) == null ? void 0 : h.id, E.emit();
+					}), s || v(5, ne), ((l = p.current) == null ? void 0 : l.value) !== void 0) {
+						let h = a != null ? a : "";
+						(y = (g = p.current).onValueChange) == null || y.call(g, h);
+						return;
+					}
+				}
+				E.emit();
+			}
+		},
+		emit: () => {
+			f.current.forEach((e) => e());
+		}
+	}), []), U = React.useMemo(() => ({
+		value: (e, a, s) => {
+			var i;
+			a !== ((i = d.current.get(e)) == null ? void 0 : i.value) && (d.current.set(e, {
+				value: a,
+				keywords: s
+			}), n.current.filtered.items.set(e, te(a, s)), v(2, () => {
+				z(), E.emit();
+			}));
+		},
+		item: (e, a) => (u.current.add(e), a && (c.current.has(a) ? c.current.get(a).add(e) : c.current.set(a, /* @__PURE__ */ new Set([e]))), v(3, () => {
+			J(), z(), n.current.value || W(), E.emit();
+		}), () => {
+			d.current.delete(e), u.current.delete(e), n.current.filtered.items.delete(e);
+			let s = M();
+			v(4, () => {
+				J(), (s == null ? void 0 : s.getAttribute("id")) === e && W(), E.emit();
+			});
+		}),
+		group: (e) => (c.current.has(e) || c.current.set(e, /* @__PURE__ */ new Set()), () => {
+			d.current.delete(e), c.current.delete(e);
+		}),
+		filter: () => p.current.shouldFilter,
+		label: b || r["aria-label"],
+		getDisablePointerSelection: () => p.current.disablePointerSelection,
+		listId: $,
+		inputId: _,
+		labelId: q,
+		listInnerRef: I
+	}), []);
+	function te(e, a) {
+		var i, l;
+		let s = (l = (i = p.current) == null ? void 0 : i.filter) != null ? l : Re;
+		return e ? s(e, n.current.search, a) : 0;
+	}
+	function z() {
+		if (!n.current.search || p.current.shouldFilter === !1) return;
+		let e = n.current.filtered.items, a = [];
+		n.current.filtered.groups.forEach((i) => {
+			let l = c.current.get(i), g = 0;
+			l.forEach((y) => {
+				let h = e.get(y);
+				g = Math.max(h, g);
+			}), a.push([i, g]);
+		});
+		let s = I.current;
+		V().sort((i, l) => {
+			var h, F;
+			let g = i.getAttribute("id"), y = l.getAttribute("id");
+			return ((h = e.get(y)) != null ? h : 0) - ((F = e.get(g)) != null ? F : 0);
+		}).forEach((i) => {
+			let l = i.closest(Y);
+			l ? l.appendChild(i.parentElement === l ? i : i.closest(`${Y} > *`)) : s.appendChild(i.parentElement === s ? i : i.closest(`${Y} > *`));
+		}), a.sort((i, l) => l[1] - i[1]).forEach((i) => {
+			var g;
+			let l = (g = I.current) == null ? void 0 : g.querySelector(`${N}[${T}="${encodeURIComponent(i[0])}"]`);
+			l?.parentElement.appendChild(l);
+		});
+	}
+	function W() {
+		let e = V().find((s) => s.getAttribute("aria-disabled") !== "true"), a = e == null ? void 0 : e.getAttribute(T);
+		E.setState("value", a || void 0);
+	}
+	function J() {
+		var a, s, i, l;
+		if (!n.current.search || p.current.shouldFilter === !1) {
+			n.current.filtered.count = u.current.size;
+			return;
+		}
+		n.current.filtered.groups = /* @__PURE__ */ new Set();
+		let e = 0;
+		for (let g of u.current) {
+			let F = te((s = (a = d.current.get(g)) == null ? void 0 : a.value) != null ? s : "", (l = (i = d.current.get(g)) == null ? void 0 : i.keywords) != null ? l : []);
+			n.current.filtered.items.set(g, F), F > 0 && e++;
+		}
+		for (let [g, y] of c.current) for (let h of y) if (n.current.filtered.items.get(h) > 0) {
+			n.current.filtered.groups.add(g);
+			break;
+		}
+		n.current.filtered.count = e;
+	}
+	function ne() {
+		var a, s, i;
+		let e = M();
+		e && (((a = e.parentElement) == null ? void 0 : a.firstChild) === e && ((i = (s = e.closest(N)) == null ? void 0 : s.querySelector(be)) == null || i.scrollIntoView({ block: "nearest" })), e.scrollIntoView({ block: "nearest" }));
+	}
+	function M() {
+		var e;
+		return (e = I.current) == null ? void 0 : e.querySelector(`${le}[aria-selected="true"]`);
+	}
+	function V() {
+		var e;
+		return Array.from(((e = I.current) == null ? void 0 : e.querySelectorAll(ce)) || []);
+	}
+	function X(e) {
+		let s = V()[e];
+		s && E.setState("value", s.getAttribute(T));
+	}
+	function Q(e) {
+		var g;
+		let a = M(), s = V(), i = s.findIndex((y) => y === a), l = s[i + e];
+		(g = p.current) != null && g.loop && (l = i + e < 0 ? s[s.length - 1] : i + e === s.length ? s[0] : s[i + e]), l && E.setState("value", l.getAttribute(T));
+	}
+	function re(e) {
+		let a = M(), s = a == null ? void 0 : a.closest(N), i;
+		for (; s && !i;) s = e > 0 ? we(s, N) : De(s, N), i = s == null ? void 0 : s.querySelector(ce);
+		i ? E.setState("value", i.getAttribute(T)) : Q(e);
+	}
+	let oe = () => X(V().length - 1), ie = (e) => {
+		e.preventDefault(), e.metaKey ? oe() : e.altKey ? re(1) : Q(1);
+	}, se = (e) => {
+		e.preventDefault(), e.metaKey ? X(0) : e.altKey ? re(-1) : Q(-1);
+	};
+	return React.createElement(Primitive.div, {
+		ref: o,
+		tabIndex: -1,
+		...O,
+		"cmdk-root": "",
+		onKeyDown: (e) => {
+			var s;
+			(s = O.onKeyDown) == null || s.call(O, e);
+			let a = e.nativeEvent.isComposing || e.keyCode === 229;
+			if (!(e.defaultPrevented || a)) switch (e.key) {
+				case "n":
+				case "j":
+					j && e.ctrlKey && ie(e);
+					break;
+				case "ArrowDown":
+					ie(e);
+					break;
+				case "p":
+				case "k":
+					j && e.ctrlKey && se(e);
+					break;
+				case "ArrowUp":
+					se(e);
+					break;
+				case "Home":
+					e.preventDefault(), X(0);
+					break;
+				case "End":
+					e.preventDefault(), oe();
+					break;
+				case "Enter": {
+					e.preventDefault();
+					let i = M();
+					if (i) {
+						let l = new Event(Z);
+						i.dispatchEvent(l);
+					}
+				}
+			}
+		}
+	}, React.createElement("label", {
+		"cmdk-label": "",
+		htmlFor: U.inputId,
+		id: U.labelId,
+		style: Te
+	}, b), B(r, (e) => React.createElement(de.Provider, { value: E }, React.createElement(ue.Provider, { value: U }, e))));
+}), he = React.forwardRef((r, o) => {
+	var _, I;
+	let n = useId(), u = React.useRef(null), c = React.useContext(fe), d = K(), f = pe(r), p = (I = (_ = f.current) == null ? void 0 : _.forceMount) != null ? I : c == null ? void 0 : c.forceMount;
+	k(() => {
+		if (!p) return d.item(n, c == null ? void 0 : c.id);
+	}, [p]);
+	let b = ve(n, u, [
+		r.value,
+		r.children,
+		u
+	], r.keywords), m = ee(), R = P((v) => v.value && v.value === b.current), x = P((v) => p || d.filter() === !1 ? !0 : v.search ? v.filtered.items.get(n) > 0 : !0);
+	React.useEffect(() => {
+		let v = u.current;
+		if (!(!v || r.disabled)) return v.addEventListener(Z, C), () => v.removeEventListener(Z, C);
+	}, [
+		x,
+		r.onSelect,
+		r.disabled
+	]);
+	function C() {
+		var v, E;
+		S(), (E = (v = f.current).onSelect) == null || E.call(v, b.current);
+	}
+	function S() {
+		m.setState("value", b.current, !0);
+	}
+	if (!x) return null;
+	let { disabled: A, value: ge, onSelect: j, forceMount: O, keywords: $, ...q } = r;
+	return React.createElement(Primitive.div, {
+		ref: composeRefs(u, o),
+		...q,
+		id: n,
+		"cmdk-item": "",
+		role: "option",
+		"aria-disabled": !!A,
+		"aria-selected": !!R,
+		"data-disabled": !!A,
+		"data-selected": !!R,
+		onPointerMove: A || d.getDisablePointerSelection() ? void 0 : S,
+		onClick: A ? void 0 : C
+	}, r.children);
+}), Ee = React.forwardRef((r, o) => {
+	let { heading: n, children: u, forceMount: c, ...d } = r, f = useId(), p = React.useRef(null), b = React.useRef(null), m = useId(), R = K(), x = P((S) => c || R.filter() === !1 ? !0 : S.search ? S.filtered.groups.has(f) : !0);
+	k(() => R.group(f), []), ve(f, p, [
+		r.value,
+		r.heading,
+		b
+	]);
+	let C = React.useMemo(() => ({
+		id: f,
+		forceMount: c
+	}), [c]);
+	return React.createElement(Primitive.div, {
+		ref: composeRefs(p, o),
+		...d,
+		"cmdk-group": "",
+		role: "presentation",
+		hidden: x ? void 0 : !0
+	}, n && React.createElement("div", {
+		ref: b,
+		"cmdk-group-heading": "",
+		"aria-hidden": !0,
+		id: m
+	}, n), B(r, (S) => React.createElement("div", {
+		"cmdk-group-items": "",
+		role: "group",
+		"aria-labelledby": n ? m : void 0
+	}, React.createElement(fe.Provider, { value: C }, S))));
+}), ye = React.forwardRef((r, o) => {
+	let { alwaysRender: n, ...u } = r, c = React.useRef(null), d = P((f) => !f.search);
+	return !n && !d ? null : React.createElement(Primitive.div, {
+		ref: composeRefs(c, o),
+		...u,
+		"cmdk-separator": "",
+		role: "separator"
+	});
+}), Se = React.forwardRef((r, o) => {
+	let { onValueChange: n, ...u } = r, c = r.value != null, d = ee(), f = P((m) => m.search), p = P((m) => m.selectedItemId), b = K();
+	return React.useEffect(() => {
+		r.value != null && d.setState("search", r.value);
+	}, [r.value]), React.createElement(Primitive.input, {
+		ref: o,
+		...u,
+		"cmdk-input": "",
+		autoComplete: "off",
+		autoCorrect: "off",
+		spellCheck: !1,
+		"aria-autocomplete": "list",
+		role: "combobox",
+		"aria-expanded": !0,
+		"aria-controls": b.listId,
+		"aria-labelledby": b.labelId,
+		"aria-activedescendant": p,
+		id: b.inputId,
+		type: "text",
+		value: c ? r.value : f,
+		onChange: (m) => {
+			c || d.setState("search", m.target.value), n?.(m.target.value);
+		}
+	});
+}), Ce = React.forwardRef((r, o) => {
+	let { children: n, label: u = "Suggestions", ...c } = r, d = React.useRef(null), f = React.useRef(null), p = P((m) => m.selectedItemId), b = K();
+	return React.useEffect(() => {
+		if (f.current && d.current) {
+			let m = f.current, R = d.current, x, C = new ResizeObserver(() => {
+				x = requestAnimationFrame(() => {
+					let S = m.offsetHeight;
+					R.style.setProperty("--cmdk-list-height", S.toFixed(1) + "px");
+				});
+			});
+			return C.observe(m), () => {
+				cancelAnimationFrame(x), C.unobserve(m);
+			};
+		}
+	}, []), React.createElement(Primitive.div, {
+		ref: composeRefs(d, o),
+		...c,
+		"cmdk-list": "",
+		role: "listbox",
+		tabIndex: -1,
+		"aria-activedescendant": p,
+		"aria-label": u,
+		id: b.listId
+	}, B(r, (m) => React.createElement("div", {
+		ref: composeRefs(f, b.listInnerRef),
+		"cmdk-list-sizer": ""
+	}, m)));
+}), xe = React.forwardRef((r, o) => {
+	let { open: n, onOpenChange: u, overlayClassName: c, contentClassName: d, container: f, ...p } = r;
+	return React.createElement(Dialog$1, {
+		open: n,
+		onOpenChange: u
+	}, React.createElement(DialogPortal$1, { container: f }, React.createElement(DialogOverlay$1, {
+		"cmdk-overlay": "",
+		className: c
+	}), React.createElement(DialogContent$1, {
+		"aria-label": r.label,
+		"cmdk-dialog": "",
+		className: d
+	}, React.createElement(me, {
+		ref: o,
+		...p
+	}))));
+}), Ie = React.forwardRef((r, o) => P((u) => u.filtered.count === 0) ? React.createElement(Primitive.div, {
+	ref: o,
+	...r,
+	"cmdk-empty": "",
+	role: "presentation"
+}) : null), Pe = React.forwardRef((r, o) => {
+	let { progress: n, children: u, label: c = "Loading...", ...d } = r;
+	return React.createElement(Primitive.div, {
+		ref: o,
+		...d,
+		"cmdk-loading": "",
+		role: "progressbar",
+		"aria-valuenow": n,
+		"aria-valuemin": 0,
+		"aria-valuemax": 100,
+		"aria-label": c
+	}, B(r, (f) => React.createElement("div", { "aria-hidden": !0 }, f)));
+}), _e = Object.assign(me, {
+	List: Ce,
+	Item: he,
+	Input: Se,
+	Group: Ee,
+	Separator: ye,
+	Dialog: xe,
+	Empty: Ie,
+	Loading: Pe
+});
+function we(r, o) {
+	let n = r.nextElementSibling;
+	for (; n;) {
+		if (n.matches(o)) return n;
+		n = n.nextElementSibling;
+	}
+}
+function De(r, o) {
+	let n = r.previousElementSibling;
+	for (; n;) {
+		if (n.matches(o)) return n;
+		n = n.previousElementSibling;
+	}
+}
+function pe(r) {
+	let o = React.useRef(r);
+	return k(() => {
+		o.current = r;
+	}), o;
+}
+var k = typeof window == "undefined" ? React.useEffect : React.useLayoutEffect;
+function L(r) {
+	let o = React.useRef();
+	return o.current === void 0 && (o.current = r()), o;
+}
+function P(r) {
+	let o = ee(), n = () => r(o.snapshot());
+	return React.useSyncExternalStore(o.subscribe, n, n);
+}
+function ve(r, o, n, u = []) {
+	let c = React.useRef(), d = K();
+	return k(() => {
+		var b;
+		let f = (() => {
+			var m;
+			for (let R of n) {
+				if (typeof R == "string") return R.trim();
+				if (typeof R == "object" && "current" in R) return R.current ? (m = R.current.textContent) == null ? void 0 : m.trim() : c.current;
+			}
+		})(), p = u.map((m) => m.trim());
+		d.value(r, f, p), (b = o.current) == null || b.setAttribute(T, f), c.current = f;
+	}), c;
+}
+var ke = () => {
+	let [r, o] = React.useState(), n = L(() => /* @__PURE__ */ new Map());
+	return k(() => {
+		n.current.forEach((u) => u()), n.current = /* @__PURE__ */ new Map();
+	}, [r]), (u, c) => {
+		n.current.set(u, c), o({});
+	};
+};
+function Me(r) {
+	let o = r.type;
+	return typeof o == "function" ? o(r.props) : "render" in o ? o.render(r.props) : r;
+}
+function B({ asChild: r, children: o }, n) {
+	return r && React.isValidElement(o) ? React.cloneElement(Me(o), { ref: o.ref }, n(o.props.children)) : n(o);
+}
+var Te = {
+	position: "absolute",
+	width: "1px",
+	height: "1px",
+	padding: "0",
+	margin: "-1px",
+	overflow: "hidden",
+	clip: "rect(0, 0, 0, 0)",
+	whiteSpace: "nowrap",
+	borderWidth: "0"
+};
 // ../pi-web/web/src/components/ui/dialog.tsx
 function Dialog({ ...props }) {
 	return /* @__PURE__ */ jsx(Dialog$1, {
@@ -9528,7 +12399,7 @@ function DialogContent({ className, children, showCloseButton = true, ...props }
 				variant: "ghost",
 				className: "absolute top-2 right-2",
 				size: "icon-sm",
-				children: [/* @__PURE__ */ jsx(X, {}), /* @__PURE__ */ jsx("span", {
+				children: [/* @__PURE__ */ jsx(X$1, {}), /* @__PURE__ */ jsx("span", {
 					className: "sr-only",
 					children: "Close"
 				})]
@@ -9568,6 +12439,343 @@ function DialogDescription({ className, ...props }) {
 	return /* @__PURE__ */ jsx(DialogDescription$1, {
 		"data-slot": "dialog-description",
 		className: cn("text-xs/relaxed text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground", className),
+		...props
+	});
+}
+// ../pi-web/web/src/components/ui/input.tsx
+function Input({ className, type, ...props }) {
+	return /* @__PURE__ */ jsx("input", {
+		type,
+		"data-slot": "input",
+		className: cn("h-7 w-full min-w-0 rounded-md border border-input bg-input/20 px-2 py-0.5 text-sm transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-xs/relaxed file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 md:text-xs/relaxed dark:bg-input/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40", className),
+		...props
+	});
+}
+// ../pi-web/web/src/components/ui/textarea.tsx
+function Textarea({ className, ...props }) {
+	return /* @__PURE__ */ jsx("textarea", {
+		"data-slot": "textarea",
+		className: cn("flex field-sizing-content min-h-16 w-full resize-none rounded-md border border-input bg-input/20 px-2 py-2 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 md:text-xs/relaxed dark:bg-input/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40", className),
+		...props
+	});
+}
+// ../pi-web/web/src/components/ui/input-group.tsx
+function InputGroup({ className, ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "input-group",
+		role: "group",
+		className: cn("group/input-group relative flex h-7 w-full min-w-0 items-center rounded-md border border-input bg-input/20 transition-colors outline-none in-data-[slot=combobox-content]:focus-within:border-inherit in-data-[slot=combobox-content]:focus-within:ring-0 has-data-[align=block-end]:rounded-md has-data-[align=block-start]:rounded-md has-[textarea]:rounded-md has-[>[data-align=block-end]]:h-auto has-[>[data-align=block-end]]:flex-col has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col has-[>textarea]:h-auto dark:bg-input/30 has-[[data-slot=input-group-control]:focus-visible]:[&:not(:has([popover]_[data-slot=input-group-control]:focus-visible))]:border-ring has-[[data-slot=input-group-control]:focus-visible]:[&:not(:has([popover]_[data-slot=input-group-control]:focus-visible))]:ring-2 has-[[data-slot=input-group-control]:focus-visible]:[&:not(:has([popover]_[data-slot=input-group-control]:focus-visible))]:ring-ring/30 has-[[data-slot][aria-invalid=true]]:[&:not(:has([popover]_[data-slot][aria-invalid=true]))]:border-destructive has-[[data-slot][aria-invalid=true]]:[&:not(:has([popover]_[data-slot][aria-invalid=true]))]:ring-2 has-[[data-slot][aria-invalid=true]]:[&:not(:has([popover]_[data-slot][aria-invalid=true]))]:ring-destructive/20 dark:has-[[data-slot][aria-invalid=true]]:[&:not(:has([popover]_[data-slot][aria-invalid=true]))]:ring-destructive/40 has-[>[data-align=block-end]]:[&>input]:pt-3 has-[>[data-align=block-start]]:[&>input]:pb-3 has-[>[data-align=inline-end]]:[&>input]:pr-1.5 has-[>[data-align=inline-start]]:[&>input]:pl-1.5", className),
+		...props
+	});
+}
+const inputGroupAddonVariants = cva("flex h-auto cursor-text items-center justify-center gap-1 py-2 text-xs/relaxed font-medium text-muted-foreground select-none group-data-[disabled=true]/input-group:opacity-50 **:data-[slot=kbd]:rounded-[calc(var(--radius-sm)-2px)] **:data-[slot=kbd]:bg-muted-foreground/10 **:data-[slot=kbd]:px-1 **:data-[slot=kbd]:text-[0.625rem] [&>svg:not([class*='size-'])]:size-3.5", {
+	variants: { align: {
+		"inline-start": "order-first pl-2 has-[>button]:ml-[-0.275rem] has-[>kbd]:ml-[-0.275rem]",
+		"inline-end": "order-last pr-2 has-[>button]:mr-[-0.275rem] has-[>kbd]:mr-[-0.275rem]",
+		"block-start": "order-first w-full justify-start px-2 pt-2 group-has-[>input]/input-group:pt-2 [.border-b]:pb-2",
+		"block-end": "order-last w-full justify-start px-2 pb-2 group-has-[>input]/input-group:pb-2 [.border-t]:pt-2"
+	} },
+	defaultVariants: { align: "inline-start" }
+});
+function InputGroupAddon({ className, align = "inline-start", ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		role: "group",
+		"data-slot": "input-group-addon",
+		"data-align": align,
+		className: cn(inputGroupAddonVariants({ align }), className),
+		onClick: (e) => {
+			if (e.target.closest("button")) return;
+			e.currentTarget.parentElement?.querySelector("input")?.focus();
+		},
+		...props
+	});
+}
+// ../pi-web/web/src/components/ui/command.tsx
+function Command({ className, ...props }) {
+	return /* @__PURE__ */ jsx(_e, {
+		"data-slot": "command",
+		className: cn("flex size-full flex-col overflow-hidden rounded-xl bg-popover p-1 text-popover-foreground", className),
+		...props
+	});
+}
+function CommandInput({ className, ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "command-input-wrapper",
+		className: "p-1 pb-0",
+		children: /* @__PURE__ */ jsxs(InputGroup, {
+			className: "h-8! bg-input/20 dark:bg-input/30",
+			children: [/* @__PURE__ */ jsx(_e.Input, {
+				"data-slot": "command-input",
+				className: cn("w-full text-xs/relaxed outline-hidden disabled:cursor-not-allowed disabled:opacity-50", className),
+				...props
+			}), /* @__PURE__ */ jsx(InputGroupAddon, { children: /* @__PURE__ */ jsx(Search, { className: "size-3.5 shrink-0 opacity-50" }) })]
+		})
+	});
+}
+function CommandList({ className, ...props }) {
+	return /* @__PURE__ */ jsx(_e.List, {
+		"data-slot": "command-list",
+		className: cn("no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none", className),
+		...props
+	});
+}
+function CommandItem({ className, children, ...props }) {
+	return /* @__PURE__ */ jsxs(_e.Item, {
+		"data-slot": "command-item",
+		className: cn("group/command-item relative flex min-h-7 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-xs/relaxed outline-hidden select-none in-data-[slot=dialog-content]:rounded-md data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-selected:*:[svg]:text-foreground", className),
+		...props,
+		children: [children, /* @__PURE__ */ jsx(Check, { className: "ml-auto opacity-0 group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:opacity-100" })]
+	});
+}
+// ../pi-web/web/src/components/ui/empty.tsx
+function Empty({ className, ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "empty",
+		className: cn("flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance", className),
+		...props
+	});
+}
+function EmptyHeader({ className, ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "empty-header",
+		className: cn("flex max-w-sm flex-col items-center gap-1", className),
+		...props
+	});
+}
+const emptyMediaVariants = cva("mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0", {
+	variants: { variant: {
+		default: "bg-transparent",
+		icon: "flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-foreground [&_svg:not([class*='size-'])]:size-4"
+	} },
+	defaultVariants: { variant: "default" }
+});
+function EmptyMedia({ className, variant = "default", ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "empty-icon",
+		"data-variant": variant,
+		className: cn(emptyMediaVariants({
+			variant,
+			className
+		})),
+		...props
+	});
+}
+function EmptyTitle({ className, ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "empty-title",
+		className: cn("font-heading text-sm font-medium tracking-tight", className),
+		...props
+	});
+}
+function EmptyDescription({ className, ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "empty-description",
+		className: cn("text-xs/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary", className),
+		...props
+	});
+}
+function EmptyContent({ className, ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "empty-content",
+		className: cn("flex w-full max-w-sm min-w-0 flex-col items-center gap-2 text-xs/relaxed text-balance", className),
+		...props
+	});
+}
+// ../pi-web/web/src/components/ui/popover.tsx
+function Popover({ ...props }) {
+	return /* @__PURE__ */ jsx(Popover$1, {
+		"data-slot": "popover",
+		...props
+	});
+}
+function PopoverContent({ className, align = "center", sideOffset = 4, ...props }) {
+	return /* @__PURE__ */ jsx(PopoverPortal, { children: /* @__PURE__ */ jsx(PopoverContent$1, {
+		"data-slot": "popover-content",
+		align,
+		sideOffset,
+		className: cn("z-50 flex w-72 origin-(--radix-popover-content-transform-origin) flex-col gap-4 rounded-lg bg-popover p-2.5 text-xs text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", className),
+		...props
+	}) });
+}
+function PopoverAnchor({ ...props }) {
+	return /* @__PURE__ */ jsx(PopoverAnchor$1, {
+		"data-slot": "popover-anchor",
+		...props
+	});
+}
+// ../pi-web/web/src/components/ui/progress.tsx
+function Progress({ className, value, ...props }) {
+	return /* @__PURE__ */ jsx(Progress$1, {
+		"data-slot": "progress",
+		className: cn("relative flex h-1 w-full items-center overflow-x-hidden rounded-md bg-muted", className),
+		...props,
+		children: /* @__PURE__ */ jsx(ProgressIndicator, {
+			"data-slot": "progress-indicator",
+			className: "size-full flex-1 bg-primary transition-all",
+			style: { transform: `translateX(-${100 - (value || 0)}%)` }
+		})
+	});
+}
+// ../pi-web/web/src/components/ui/select.tsx
+function Select({ ...props }) {
+	return /* @__PURE__ */ jsx(Select$1, {
+		"data-slot": "select",
+		...props
+	});
+}
+function SelectGroup({ className, ...props }) {
+	return /* @__PURE__ */ jsx(SelectGroup$1, {
+		"data-slot": "select-group",
+		className: cn("scroll-my-1 p-1", className),
+		...props
+	});
+}
+function SelectValue({ ...props }) {
+	return /* @__PURE__ */ jsx(SelectValue$1, {
+		"data-slot": "select-value",
+		...props
+	});
+}
+function SelectTrigger({ className, size = "default", children, ...props }) {
+	return /* @__PURE__ */ jsxs(SelectTrigger$1, {
+		"data-slot": "select-trigger",
+		"data-size": size,
+		className: cn("flex w-fit items-center justify-between gap-1.5 rounded-md border border-input bg-input/20 px-2 py-1.5 text-xs/relaxed whitespace-nowrap transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-7 data-[size=sm]:h-6 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5", className),
+		...props,
+		children: [children, /* @__PURE__ */ jsx(SelectIcon, {
+			asChild: true,
+			children: /* @__PURE__ */ jsx(ChevronDown, { className: "pointer-events-none size-3.5 text-muted-foreground" })
+		})]
+	});
+}
+function SelectContent({ className, children, position = "item-aligned", align = "center", ...props }) {
+	return /* @__PURE__ */ jsx(SelectPortal, { children: /* @__PURE__ */ jsxs(SelectContent$1, {
+		"data-slot": "select-content",
+		"data-align-trigger": position === "item-aligned",
+		className: cn("relative z-50 max-h-(--radix-select-content-available-height) min-w-32 origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[align-trigger=true]:animate-none data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", position === "popper" && "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1", className),
+		position,
+		align,
+		...props,
+		children: [
+			/* @__PURE__ */ jsx(SelectScrollUpButton, {}),
+			/* @__PURE__ */ jsx(SelectViewport, {
+				"data-position": position,
+				className: cn("data-[position=popper]:h-(--radix-select-trigger-height) data-[position=popper]:w-full data-[position=popper]:min-w-(--radix-select-trigger-width)", position === "popper" && ""),
+				children
+			}),
+			/* @__PURE__ */ jsx(SelectScrollDownButton, {})
+		]
+	}) });
+}
+function SelectLabel({ className, ...props }) {
+	return /* @__PURE__ */ jsx(SelectLabel$1, {
+		"data-slot": "select-label",
+		className: cn("px-2 py-1.5 text-xs text-muted-foreground", className),
+		...props
+	});
+}
+function SelectItem({ className, children, ...props }) {
+	return /* @__PURE__ */ jsxs(SelectItem$1, {
+		"data-slot": "select-item",
+		className: cn("relative flex min-h-7 w-full cursor-default items-center gap-2 rounded-md px-2 py-1 text-xs/relaxed outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2", className),
+		...props,
+		children: [/* @__PURE__ */ jsx("span", {
+			className: "pointer-events-none absolute right-2 flex items-center justify-center",
+			children: /* @__PURE__ */ jsx(SelectItemIndicator, { children: /* @__PURE__ */ jsx(Check, { className: "pointer-events-none" }) })
+		}), /* @__PURE__ */ jsx(SelectItemText, { children })]
+	});
+}
+function SelectScrollUpButton({ className, ...props }) {
+	return /* @__PURE__ */ jsx(SelectScrollUpButton$1, {
+		"data-slot": "select-scroll-up-button",
+		className: cn("z-10 flex cursor-default items-center justify-center bg-popover py-1 [&_svg:not([class*='size-'])]:size-3.5", className),
+		...props,
+		children: /* @__PURE__ */ jsx(ChevronUp, {})
+	});
+}
+function SelectScrollDownButton({ className, ...props }) {
+	return /* @__PURE__ */ jsx(SelectScrollDownButton$1, {
+		"data-slot": "select-scroll-down-button",
+		className: cn("z-10 flex cursor-default items-center justify-center bg-popover py-1 [&_svg:not([class*='size-'])]:size-3.5", className),
+		...props,
+		children: /* @__PURE__ */ jsx(ChevronDown, {})
+	});
+}
+// ../pi-web/web/src/components/ui/sheet.tsx
+function Sheet({ ...props }) {
+	return /* @__PURE__ */ jsx(Dialog$1, {
+		"data-slot": "sheet",
+		...props
+	});
+}
+function SheetPortal({ ...props }) {
+	return /* @__PURE__ */ jsx(DialogPortal$1, {
+		"data-slot": "sheet-portal",
+		...props
+	});
+}
+function SheetOverlay({ className, ...props }) {
+	return /* @__PURE__ */ jsx(DialogOverlay$1, {
+		"data-slot": "sheet-overlay",
+		className: cn("fixed inset-0 z-50 bg-black/80 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0", className),
+		...props
+	});
+}
+function SheetContent({ className, children, side = "right", showCloseButton = true, ...props }) {
+	return /* @__PURE__ */ jsxs(SheetPortal, { children: [/* @__PURE__ */ jsx(SheetOverlay, {}), /* @__PURE__ */ jsxs(DialogContent$1, {
+		"data-slot": "sheet-content",
+		"data-side": side,
+		className: cn("fixed z-50 flex flex-col bg-popover bg-clip-padding text-xs/relaxed text-popover-foreground shadow-lg transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-[side=bottom]:data-open:slide-in-from-bottom-10 data-[side=left]:data-open:slide-in-from-left-10 data-[side=right]:data-open:slide-in-from-right-10 data-[side=top]:data-open:slide-in-from-top-10 data-closed:animate-out data-closed:fade-out-0 data-[side=bottom]:data-closed:slide-out-to-bottom-10 data-[side=left]:data-closed:slide-out-to-left-10 data-[side=right]:data-closed:slide-out-to-right-10 data-[side=top]:data-closed:slide-out-to-top-10", className),
+		...props,
+		children: [children, showCloseButton && /* @__PURE__ */ jsx(DialogClose, {
+			"data-slot": "sheet-close",
+			asChild: true,
+			children: /* @__PURE__ */ jsxs(Button, {
+				variant: "ghost",
+				className: "absolute top-4 right-4",
+				size: "icon-sm",
+				children: [/* @__PURE__ */ jsx(X$1, {}), /* @__PURE__ */ jsx("span", {
+					className: "sr-only",
+					children: "Close"
+				})]
+			})
+		})]
+	})] });
+}
+// ../pi-web/web/src/components/ui/skeleton.tsx
+function Skeleton({ className, ...props }) {
+	return /* @__PURE__ */ jsx("div", {
+		"data-slot": "skeleton",
+		className: cn("animate-pulse rounded-md bg-muted", className),
+		...props
+	});
+}
+// ../pi-web/web/src/components/ui/toggle.tsx
+const toggleVariants = cva("group/toggle inline-flex items-center justify-center gap-1 rounded-md text-xs font-medium whitespace-nowrap transition-all outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 aria-pressed:bg-muted data-[state=on]:bg-muted dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4", {
+	variants: {
+		variant: {
+			default: "bg-transparent",
+			outline: "border border-input bg-transparent hover:bg-muted"
+		},
+		size: {
+			default: "h-7 min-w-7 px-2 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5",
+			sm: "h-6 min-w-6 rounded-[min(var(--radius-md),8px)] px-2 text-[0.625rem] has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+			lg: "h-8 min-w-8 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2"
+		}
+	},
+	defaultVariants: {
+		variant: "default",
+		size: "default"
+	}
+});
+function Toggle({ className, variant = "default", size = "default", ...props }) {
+	return /* @__PURE__ */ jsx(Toggle$1, {
+		"data-slot": "toggle",
+		className: cn(toggleVariants({
+			variant,
+			size,
+			className
+		})),
 		...props
 	});
 }
@@ -9870,7 +13078,7 @@ function AppDialog({ open, onOpenChange, titleId, descriptionId, title, descript
 							}), /* @__PURE__ */ jsx(IconButton, {
 								label: closeLabel,
 								tooltip: `${closeLabel} (Esc)`,
-								icon: /* @__PURE__ */ jsx(X, {}),
+								icon: /* @__PURE__ */ jsx(X$1, {}),
 								variant: "ghost",
 								size: "icon-sm",
 								className: "ml-auto shrink-0",
@@ -11281,6 +14489,13 @@ const LONG_PRESS_MS = 450;
 const LONG_PRESS_SLOP_PX = 8;
 /** the media query that switches the board to its mobile layout */
 const MOBILE_QUERY = "(max-width: 820px)";
+/**
+* Radix `Select.Item` refuses an empty value, so the "no filter" rows of the
+* board view / assignee / label selects carry a sentinel that maps back to the
+* empty string the board state uses (`selected === ""` = the global board).
+*/
+const SELECT_ALL_PROJECTS = "__all-projects__";
+const SELECT_ANY = "__any__";
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -11364,17 +14579,16 @@ const LIST_ROW = "flex min-w-0 items-center gap-1.5 rounded-sm border border-bor
 const PROGRESS = "h-[3px] w-16 flex-none overflow-hidden rounded-full bg-[var(--bg-active)]";
 const ROW = "flex min-w-0 flex-wrap items-center gap-1.5";
 const RAIL = "pi-kanban-rail sticky top-0 flex min-w-0 flex-col gap-4 self-start px-3.5 pt-[22px] pb-6 text-xs max-[820px]:static max-[820px]:order-first max-[820px]:w-full max-[820px]:gap-0 max-[820px]:border-b max-[820px]:border-border max-[820px]:bg-background max-[820px]:p-0";
-const RAIL_SUMMARY = "pi-kanban-rail-summary hidden min-h-11 w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent px-3.5 py-2.5 text-left text-[11px] font-bold tracking-[0.06em] text-faint uppercase before:text-[9px] before:content-['\\25B8'] aria-expanded:before:content-['\\25BE'] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:flex";
+const RAIL_SUMMARY = "pi-kanban-rail-summary hidden min-h-11 w-full items-center justify-start gap-1.5 rounded-none border-0 bg-transparent px-3.5 py-2.5 text-left text-[11px] font-bold tracking-[0.06em] text-faint uppercase hover:bg-transparent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:flex";
 const RAIL_BODY = "flex min-w-0 flex-col gap-4 max-[820px]:min-h-[44px] max-[820px]:gap-3.5 max-[820px]:px-3.5 max-[820px]:pt-1 max-[820px]:pb-3.5";
 const RAIL_ROWS = "grid grid-cols-[54px_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 max-[820px]:grid-cols-[64px_minmax(0,1fr)]";
 const RAIL_KEY = "text-[11.5px] text-faint max-[820px]:text-[12.5px]";
 const RAIL_EDIT = "pi-kanban-rail-edit opacity-0 transition-[opacity,background-color,color] duration-100 group-focus-within/rail:opacity-100 group-hover/rail:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground max-[820px]:size-11 max-[820px]:opacity-100 [@media(hover:none)]:opacity-100";
-const DETAILS_SUMMARY = "flex cursor-pointer list-none items-center gap-1.5 rounded-xs text-[10px] font-bold tracking-[0.06em] text-faint uppercase before:text-[9px] before:content-['\\25B8'] group-open/details:mb-1.5 group-open/details:before:content-['\\25BE'] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden";
+const DETAILS_SUMMARY = "pi-kanban-details-summary w-full items-center justify-start gap-1.5 rounded-xs px-0 py-0 text-[10px] font-bold tracking-[0.06em] text-faint uppercase hover:bg-transparent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
 const STATE_CHIP = "pi-kanban-state-chip inline-flex h-6 items-center gap-[5px] rounded-full border border-border bg-secondary px-2.5 text-[11px] font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-100 hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-60 aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary max-[820px]:h-11 max-[820px]:px-3 max-[820px]:text-[13px]";
 const CHIP_BTN = "pi-kanban-chip-btn inline-flex h-[22px] max-w-full items-center gap-1 truncate rounded-full border border-transparent bg-[var(--bg-active)] px-[7px] text-[11px] text-muted-foreground hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[38px]";
 const DRAWER_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
-/** The bottom sheets (Move / filters) — same grip, head, rows and footer. */
-const SHEET = "pi-kanban-sheet fixed inset-x-0 bottom-0 z-30 flex max-h-[82dvh] flex-col rounded-t-2xl border-t border-border bg-card pb-[env(safe-area-inset-bottom,0px)] shadow-[var(--shadow-pop)] animate-[pi-kanban-sheet-in_0.16s_ease-out]";
+/** The bottom sheet (filters, move) — same grip, head, rows and footer. */
 const SHEET_SCRIM = "pi-kanban-sheet-scrim fixed inset-0 z-30 bg-[var(--kb-scrim)]";
 const SHEET_GRIP = "mx-auto mt-2 mb-0.5 h-1 w-9 rounded-full bg-input";
 const SHEET_HEAD = "flex min-w-0 flex-none items-center gap-2 border-b border-border pt-1 pr-2 pb-2 pl-3.5";
@@ -11387,12 +14601,13 @@ const SHEET_ROW = "flex min-h-[52px] w-full touch-manipulation items-center gap-
 const SHEET_FOOT = "flex flex-none items-center gap-2 border-t border-border px-2.5 py-2";
 /** The single-line fields inside the kit dialogs. */
 const DIALOG_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
-/** A native `<select>` in the toolbar / the new-item form. */
-const SELECT = "h-[30px] min-w-0 max-w-full cursor-pointer rounded-sm border border-border bg-secondary px-2.5 text-xs text-foreground outline-none hover:border-input hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-11";
+/** A shadcn `Select` trigger in the toolbar / the new-item form. */
+const SELECT_TRIGGER = "h-[30px] min-w-0 max-w-full cursor-pointer rounded-sm border border-border bg-secondary px-2.5 text-xs text-foreground hover:border-input hover:bg-accent max-[820px]:h-11 max-[820px]:text-base";
 /** The little count pill of a column head / column tab / sheet row. */
 function ColumnCount({ count, title }) {
-	return /* @__PURE__ */ jsx("span", {
-		className: "inline-flex h-4 min-w-4 flex-none items-center justify-center rounded-full bg-[var(--bg-active)] px-[5px] text-[10px] font-semibold text-muted-foreground tabular-nums",
+	return /* @__PURE__ */ jsx(Badge, {
+		variant: "secondary",
+		className: "h-4 min-w-4 flex-none justify-center rounded-full border-0 bg-[var(--bg-active)] px-[5px] py-0 text-[10px] font-semibold text-muted-foreground tabular-nums",
 		title,
 		children: count
 	});
@@ -11590,7 +14805,7 @@ function KanbanActionButton({ host }) {
 		})
 	] });
 }
-function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, onDragStart, onKeyDown, onClose, onDelete }) {
+function BoardCard({ item, done, selected, dragging, showProject, meId, now, onOpen, onDragStart, onKeyDown, onClose, onDelete }) {
 	const due = dueState(item.dueDate, now);
 	const assignees = item.assignees.slice(0, 3);
 	const extraAssignees = item.assignees.length - assignees.length;
@@ -11603,36 +14818,45 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 	const stopPress = (event) => {
 		event.stopPropagation();
 	};
-	return /* @__PURE__ */ jsxs("div", {
-		className: `pi-kanban-card group/card relative flex cursor-pointer flex-col gap-[5px] min-h-[64px] rounded-[var(--kb-radius-card)] border bg-card p-[9px_10px] text-left max-[820px]:p-3 transition-[background,border-color,box-shadow,transform] duration-100 select-none touch-pan-y hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary dark:bg-secondary ${selected ? "border-primary shadow-[0_0_0_1px_var(--accent-soft),var(--kb-card-shadow)]" : "border-border shadow-[var(--kb-card-shadow)] hover:border-input hover:shadow-[var(--kb-card-shadow-hover)]"}${dragging ? " dragging rotate-[1.5deg] opacity-40" : ""}`,
+	return /* @__PURE__ */ jsxs(Card, {
+		className: `pi-kanban-card group/card relative flex cursor-pointer flex-col gap-[5px] min-h-[64px] rounded-[var(--kb-radius-card)] border bg-card p-[9px_10px] ring-0 text-left max-[820px]:p-3 transition-[background,border-color,box-shadow,transform] duration-100 select-none touch-pan-y hover:bg-accent dark:bg-secondary ${selected ? "border-primary shadow-[0_0_0_1px_var(--accent-soft),var(--kb-card-shadow)]" : "border-border shadow-[var(--kb-card-shadow)] hover:border-input hover:shadow-[var(--kb-card-shadow-hover)]"}${dragging ? " dragging rotate-[1.5deg] opacity-40" : ""}`,
 		"data-kanban-card": itemKeyOf(item.project, item.number),
-		role: "button",
-		tabIndex: 0,
-		"aria-label": `${itemKeyOf(item.project, item.number)} ${item.title}`,
-		title: "Drag to move · Enter to open · h/l to move between columns",
 		onClick: () => onOpen(item),
 		onPointerDown: (event) => onDragStart(event, item),
-		onKeyDown: (event) => onKeyDown(event, item),
 		children: [
 			/* @__PURE__ */ jsxs("div", {
 				className: "flex min-w-0 items-center gap-1.5 max-[820px]:pr-[34px]",
 				children: [/* @__PURE__ */ jsx("span", {
 					className: "pi-kanban-num flex-none font-mono text-[10.5px] text-muted-foreground",
 					children: showProject ? `${item.project}#${item.number}` : `#${item.number}`
-				}), closed && /* @__PURE__ */ jsx("span", {
+				}), closed && /* @__PURE__ */ jsx(Badge, {
+					variant: "secondary",
 					className: LABEL_CHIP_PLAIN,
 					title: "closed (archived)",
 					children: "closed"
 				})]
 			}),
-			/* @__PURE__ */ jsx("span", {
-				className: `pi-kanban-card-title line-clamp-2 overflow-hidden text-[13px] leading-[1.35] font-semibold [overflow-wrap:anywhere] max-[820px]:pr-[34px] ${done ? "text-muted-foreground" : "text-foreground"}`,
-				children: item.title
+			/* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "ghost",
+				className: "pi-kanban-card-open h-auto w-full min-w-0 cursor-pointer justify-start gap-0 whitespace-normal rounded-sm border-0 bg-transparent p-0 text-left font-semibold hover:bg-transparent dark:hover:bg-transparent",
+				"aria-label": `${key} ${item.title}`,
+				title: "Drag to move · Enter to open · h/l to move between columns",
+				onClick: (event) => {
+					event.stopPropagation();
+					onOpen(item);
+				},
+				onKeyDown: (event) => onKeyDown(event, item),
+				children: /* @__PURE__ */ jsx("span", {
+					className: `pi-kanban-card-title line-clamp-2 overflow-hidden text-[13px] leading-[1.35] font-semibold whitespace-normal [overflow-wrap:anywhere] max-[820px]:pr-[34px] ${done ? "text-muted-foreground" : "text-foreground"}`,
+					children: item.title
+				})
 			}),
 			showChipRow && /* @__PURE__ */ jsxs("div", {
 				className: "flex min-w-0 flex-wrap items-center gap-1",
 				children: [
-					labels.map((label) => /* @__PURE__ */ jsx("span", {
+					labels.map((label) => /* @__PURE__ */ jsx(Badge, {
+						variant: "secondary",
 						className: `${LABEL_CHIP}${isScopedLabel(label) ? " gap-0 p-0" : ""}`,
 						title: label,
 						children: /* @__PURE__ */ jsx(LabelChipBody, {
@@ -11640,7 +14864,8 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 							tone: labelTone(label)
 						})
 					}, label)),
-					extraLabels > 0 && /* @__PURE__ */ jsxs("span", {
+					extraLabels > 0 && /* @__PURE__ */ jsxs(Badge, {
+						variant: "secondary",
 						className: LABEL_CHIP_PLAIN,
 						title: item.labels.slice(3).join(", "),
 						children: ["+", extraLabels]
@@ -11648,12 +14873,18 @@ function Card({ item, done, selected, dragging, showProject, meId, now, onOpen, 
 					assignees.length > 0 && /* @__PURE__ */ jsxs("span", {
 						className: "ml-auto flex items-center",
 						title: item.assignees.join(", "),
-						children: [assignees.map((assignee) => /* @__PURE__ */ jsx("i", {
-							className: `inline-flex size-[18px] -ml-[5px] items-center justify-center rounded-full border border-card bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground not-italic first:ml-0 dark:border-secondary ${assignee === meId ? "border-primary-soft bg-primary-soft text-primary" : ""}`,
-							children: avatarInitial(assignee)
-						}, assignee)), extraAssignees > 0 && /* @__PURE__ */ jsxs("i", {
-							className: "inline-flex size-[18px] -ml-[5px] items-center justify-center rounded-full border border-card bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground not-italic first:ml-0 dark:border-secondary",
-							children: ["+", extraAssignees]
+						children: [assignees.map((assignee) => /* @__PURE__ */ jsx(Avatar, {
+							className: `size-[18px] -ml-[5px] border border-card first:ml-0 after:hidden dark:border-secondary ${assignee === meId ? "border-primary-soft bg-primary-soft" : ""}`,
+							children: /* @__PURE__ */ jsx(AvatarFallback, {
+								className: `bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground ${assignee === meId ? "bg-primary-soft text-primary" : ""}`,
+								children: avatarInitial(assignee)
+							})
+						}, assignee)), extraAssignees > 0 && /* @__PURE__ */ jsx(Avatar, {
+							className: "size-[18px] -ml-[5px] border border-card first:ml-0 after:hidden dark:border-secondary",
+							children: /* @__PURE__ */ jsxs(AvatarFallback, {
+								className: "bg-[var(--bg-active)] text-[9px] font-bold text-muted-foreground",
+								children: ["+", extraAssignees]
+							})
 						})]
 					})
 				]
@@ -11793,17 +15024,18 @@ function NewItemForm({ payload, busy, defaultProject, defaultState, defaultLabel
 					label: "Project",
 					htmlFor: "pi-kanban-new-project",
 					className: "min-w-0 flex-[1_1_0]",
-					children: /* @__PURE__ */ jsx("select", {
-						id: "pi-kanban-new-project",
-						className: SELECT,
+					children: /* @__PURE__ */ jsxs(Select, {
 						value: projectId,
-						onChange: (event) => {
-							setProjectId(event.target.value);
-						},
-						children: payload.projects.map((project) => /* @__PURE__ */ jsx("option", {
+						onValueChange: setProjectId,
+						children: [/* @__PURE__ */ jsx(SelectTrigger, {
+							id: "pi-kanban-new-project",
+							className: `${SELECT_TRIGGER} w-full`,
+							"aria-label": "Project",
+							children: /* @__PURE__ */ jsx(SelectValue, { placeholder: "Select a project" })
+						}), /* @__PURE__ */ jsx(SelectContent, { children: /* @__PURE__ */ jsx(SelectGroup, { children: payload.projects.map((project) => /* @__PURE__ */ jsx(SelectItem, {
 							value: project.id,
 							children: project.name
-						}, project.id))
+						}, project.id)) }) })]
 					})
 				}), /* @__PURE__ */ jsx(Field, {
 					label: "State",
@@ -11812,19 +15044,21 @@ function NewItemForm({ payload, busy, defaultProject, defaultState, defaultLabel
 					children: /* @__PURE__ */ jsxs("span", {
 						className: "relative inline-flex min-w-0 items-center",
 						children: [/* @__PURE__ */ jsx("span", {
-							className: "pointer-events-none absolute left-[9px] flex",
+							className: "pointer-events-none absolute left-[9px] z-10 flex",
 							children: /* @__PURE__ */ jsx(ToneDot, { tone: labelTone(stateLabel(status)) })
-						}), /* @__PURE__ */ jsx("select", {
-							id: "pi-kanban-new-state",
-							className: `${SELECT} pi-kanban-status-select w-full pl-6`,
+						}), /* @__PURE__ */ jsxs(Select, {
 							value: status,
-							title: "State (state::* label)",
-							"aria-label": "State",
-							onChange: (event) => setStatus(event.target.value),
-							children: BUILT_IN_STATES.map((name) => /* @__PURE__ */ jsx("option", {
+							onValueChange: setStatus,
+							children: [/* @__PURE__ */ jsx(SelectTrigger, {
+								id: "pi-kanban-new-state",
+								className: `pi-kanban-status-select w-full pl-6 ${SELECT_TRIGGER}`,
+								title: "State (state::* label)",
+								"aria-label": "State",
+								children: /* @__PURE__ */ jsx(SelectValue, {})
+							}), /* @__PURE__ */ jsx(SelectContent, { children: /* @__PURE__ */ jsx(SelectGroup, { children: BUILT_IN_STATES.map((name) => /* @__PURE__ */ jsx(SelectItem, {
 								value: name,
 								children: stateTitle(name)
-							}, name))
+							}, name)) }) })]
 						})]
 					})
 				})]
@@ -12268,7 +15502,6 @@ function sameMembers(a, b) {
 function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now, actions, onDirtyChange, onConfirmChange }) {
 	const item = data.view.item;
 	const rootRef = useRef(null);
-	const popRef = useRef(null);
 	useEffect(() => {
 		rootRef.current?.focus();
 	}, []);
@@ -12320,19 +15553,6 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 		query.addEventListener("change", sync);
 		return () => query.removeEventListener("change", sync);
 	}, []);
-	useEffect(() => {
-		if (pop === null) return;
-		const onDown = (event) => {
-			const target = event.target;
-			if (!(target instanceof Element)) return;
-			if (popRef.current !== null && popRef.current.contains(target)) return;
-			if (target.closest("[data-kb-pop-toggle]") !== null) return;
-			returnFocusRef.current = pop;
-			setPop(null);
-		};
-		document.addEventListener("pointerdown", onDown, true);
-		return () => document.removeEventListener("pointerdown", onDown, true);
-	}, [pop]);
 	useEffect(() => {
 		if (edit !== null || pop !== null || returnFocusRef.current === null) return;
 		const field = returnFocusRef.current;
@@ -12498,96 +15718,124 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 		const options = all.filter((option) => query.length === 0 ? true : option.toLowerCase().includes(query.toLowerCase()));
 		const canAdd = query.length > 0 && !all.includes(query);
 		const popDirty = !sameMembers(popSel, current);
-		return /* @__PURE__ */ jsxs("div", {
-			className: "pi-kanban-pop absolute top-[calc(100%+6px)] right-0 z-30 flex max-h-[300px] w-[260px] max-w-[min(300px,82vw)] flex-col gap-1 overflow-y-auto rounded-sm border border-input bg-popover p-1.5 shadow-[var(--shadow-pop)]",
+		return /* @__PURE__ */ jsxs(PopoverContent, {
 			id: `pi-kanban-pop-${field}`,
+			align: "end",
+			side: "bottom",
+			sideOffset: 6,
 			role: "dialog",
 			"aria-label": `Edit ${field}`,
-			ref: popRef,
+			className: "pi-kanban-pop w-[260px] max-w-[min(300px,82vw)] gap-1 rounded-sm border border-input bg-popover p-1.5 shadow-[var(--shadow-pop)]",
+			onCloseAutoFocus: (event) => event.preventDefault(),
+			onInteractOutside: (event) => {
+				const target = event.target;
+				if (target instanceof Element && target.closest("[data-kb-pop-toggle]") !== null) event.preventDefault();
+			},
 			onKeyDown: (event) => {
 				if (event.key !== "Escape") return;
 				event.preventDefault();
 				event.stopPropagation();
 				closePop();
 			},
-			children: [
-				/* @__PURE__ */ jsx("input", {
-					className: "pi-kanban-pop-filter h-7 w-full rounded-sm border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary-border max-[820px]:h-10 max-[820px]:text-base",
-					autoFocus: true,
-					placeholder: "Filter or add…",
-					"aria-label": `Filter ${field}`,
-					list: field === "labels" ? "pi-kanban-label-pool" : void 0,
-					value: popQuery,
-					onChange: (event) => setPopQuery(event.target.value),
-					onKeyDown: (event) => {
-						if (event.key === "Enter" && query.length > 0) {
+			children: [/* @__PURE__ */ jsxs(Command, {
+				shouldFilter: false,
+				className: "rounded-sm bg-popover p-0 text-xs text-popover-foreground",
+				children: [
+					/* @__PURE__ */ jsx(CommandInput, {
+						className: "pi-kanban-pop-filter h-7 w-full border-0 bg-transparent px-0 text-xs text-foreground",
+						autoFocus: true,
+						placeholder: "Filter or add…",
+						"aria-label": `Filter ${field}`,
+						list: field === "labels" ? "pi-kanban-label-pool" : void 0,
+						value: popQuery,
+						onValueChange: setPopQuery,
+						onKeyDown: (event) => {
+							if (event.key !== "Enter" || query.length === 0) return;
 							event.preventDefault();
 							setPopSel(toggle(popSel, query));
 						}
-					}
-				}),
-				options.map((option) => /* @__PURE__ */ jsxs("button", {
-					type: "button",
-					className: "pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm border-0 bg-transparent px-[7px] py-[5px] text-left text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-pressed:text-foreground",
-					"aria-pressed": popSel.includes(option),
-					onClick: () => setPopSel(toggle(popSel, option)),
-					children: [
-						/* @__PURE__ */ jsx("span", {
-							className: "w-3 flex-none text-[10px] text-primary",
-							"aria-hidden": "true",
-							children: popSel.includes(option) ? "✓" : ""
-						}),
-						field === "assignees" ? /* @__PURE__ */ jsx("i", {
-							className: "inline-flex size-3.5 flex-none items-center justify-center rounded-full bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground not-italic",
-							"aria-hidden": "true",
-							children: avatarInitial(option)
-						}) : /* @__PURE__ */ jsx("i", {
-							className: `size-1.5 flex-none rounded-full ${TONE_DOT[labelTone(option)] ?? TONE_DOT.dim}`,
-							"aria-hidden": "true"
-						}),
-						field === "assignees" ? shortActor(option) : option
-					]
-				}, option)),
-				canAdd && /* @__PURE__ */ jsxs("button", {
-					type: "button",
-					className: "pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm border-0 bg-transparent px-[7px] py-[5px] text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-pressed:text-foreground",
-					"aria-pressed": popSel.includes(query),
-					onClick: () => setPopSel(toggle(popSel, query)),
-					children: [
-						/* @__PURE__ */ jsx("span", {
-							className: "w-3 flex-none text-[10px] text-primary",
-							"aria-hidden": "true",
-							children: "＋"
-						}),
-						"Add “",
-						query,
-						"”"
-					]
-				}),
-				/* @__PURE__ */ jsxs("div", {
-					className: "pi-kanban-pop-foot sticky bottom-0 flex items-center gap-1 border-t border-border bg-popover pt-1",
-					children: [/* @__PURE__ */ jsx(Btn, {
-						variant: "default",
-						size: "sm",
-						className: "h-[26px]",
-						disabled: busy || !popDirty,
-						onClick: applyPop,
-						children: "Apply"
-					}), /* @__PURE__ */ jsx(Btn, {
-						variant: "outline",
-						size: "sm",
-						className: "h-[26px]",
-						onClick: closePop,
-						children: "Cancel"
-					})]
-				}),
-				field === "labels" && /* @__PURE__ */ jsx("datalist", {
-					id: "pi-kanban-label-pool",
-					children: pool.map((label) => /* @__PURE__ */ jsx("option", { value: label }, label))
-				})
-			]
+					}),
+					/* @__PURE__ */ jsxs(CommandList, {
+						className: "pi-kanban-pop-list max-h-[200px]",
+						children: [options.map((option) => /* @__PURE__ */ jsxs(CommandItem, {
+							value: option,
+							className: "pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm px-[7px] py-[5px] text-left text-xs text-muted-foreground aria-selected:text-foreground",
+							"data-checked": popSel.includes(option) ? "true" : "false",
+							onSelect: () => setPopSel(toggle(popSel, option)),
+							children: [field === "assignees" ? /* @__PURE__ */ jsx(Avatar, {
+								className: "size-3.5 flex-none after:hidden",
+								children: /* @__PURE__ */ jsx(AvatarFallback, {
+									className: "bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground",
+									children: avatarInitial(option)
+								})
+							}) : /* @__PURE__ */ jsx("i", {
+								className: `size-1.5 flex-none rounded-full ${TONE_DOT[labelTone(option)] ?? TONE_DOT.dim}`,
+								"aria-hidden": "true"
+							}), field === "assignees" ? shortActor(option) : option]
+						}, option)), canAdd && /* @__PURE__ */ jsxs(CommandItem, {
+							value: `add:${query}`,
+							className: "pi-kanban-pop-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm px-[7px] py-[5px] text-left text-xs text-muted-foreground aria-selected:text-foreground",
+							"data-checked": popSel.includes(query) ? "true" : "false",
+							onSelect: () => setPopSel(toggle(popSel, query)),
+							children: [
+								"＋ Add “",
+								query,
+								"”"
+							]
+						})]
+					}),
+					/* @__PURE__ */ jsxs("div", {
+						className: "pi-kanban-pop-foot sticky bottom-0 flex items-center gap-1 border-t border-border bg-popover pt-1",
+						children: [/* @__PURE__ */ jsx(Btn, {
+							variant: "default",
+							size: "sm",
+							className: "h-[26px]",
+							disabled: busy || !popDirty,
+							onClick: applyPop,
+							children: "Apply"
+						}), /* @__PURE__ */ jsx(Btn, {
+							variant: "outline",
+							size: "sm",
+							className: "h-[26px]",
+							onClick: closePop,
+							children: "Cancel"
+						})]
+					})
+				]
+			}), field === "labels" && /* @__PURE__ */ jsx("datalist", {
+				id: "pi-kanban-label-pool",
+				children: pool.map((label) => /* @__PURE__ */ jsx("option", { value: label }, label))
+			})]
 		});
 	};
+	/**
+	* One rail group (Assignees / Labels) with its edit popover: the pencil and
+	* every chip open the same `Popover` (anchored to the group); its content is
+	* `renderPop(field)`, portaled to `document.body` — which is why the popover
+	* reads host tokens only (the plugin's `--kb-*` live on `.pi-kanban`).
+	*/
+	const railSection = (field, title, edit, chips) => /* @__PURE__ */ jsxs(Popover, {
+		open: pop === field,
+		onOpenChange: (open) => {
+			if (!open) closePop();
+		},
+		children: [/* @__PURE__ */ jsx(PopoverAnchor, {
+			asChild: true,
+			children: /* @__PURE__ */ jsxs("div", {
+				className: "group/rail relative flex min-w-0 flex-col gap-1.5",
+				children: [/* @__PURE__ */ jsxs("div", {
+					className: "flex min-w-0 items-center gap-1",
+					children: [/* @__PURE__ */ jsx("span", {
+						className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
+						children: title
+					}), edit]
+				}), /* @__PURE__ */ jsx("div", {
+					className: "flex min-w-0 flex-wrap items-center gap-1",
+					children: chips
+				})]
+			})
+		}), renderPop(field)]
+	});
 	const editableValue = (field, label, text, value, extra = {}) => edit === field ? extra.input ?? null : /* @__PURE__ */ jsxs("button", {
 		type: "button",
 		className: `group/editable ${EDITABLE}${extra.className ?? ""}`,
@@ -12633,7 +15881,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 				/* @__PURE__ */ jsx(IconButton, {
 					label: "Close",
 					tooltip: "Close (Esc)",
-					icon: /* @__PURE__ */ jsx(X, {}),
+					icon: /* @__PURE__ */ jsx(X$1, {}),
 					onClick: () => actions.close()
 				})
 			]
@@ -12644,8 +15892,8 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 				children: [
 					/* @__PURE__ */ jsxs("h2", {
 						className: "m-0 max-w-[560px] min-w-0",
-						children: [edit === "title" ? /* @__PURE__ */ jsx("input", {
-							className: "pi-kanban-title-input -m-0.5 w-full max-w-[560px] rounded-sm border border-primary-border bg-secondary px-1.5 py-0.5 text-xl leading-[1.25] font-semibold text-foreground outline-none placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:h-10 max-[820px]:text-[18px]",
+						children: [edit === "title" ? /* @__PURE__ */ jsx(Input, {
+							className: "pi-kanban-title-input -m-0.5 h-auto w-full max-w-[560px] rounded-sm border border-primary-border bg-secondary px-1.5 py-0.5 text-xl leading-[1.25] font-semibold text-foreground placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:h-10 max-[820px]:text-[18px]",
 							autoFocus: true,
 							"aria-label": "Title",
 							value: editDraft,
@@ -12690,8 +15938,9 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 								children: "Claim"
 							}),
 							/* @__PURE__ */ jsx("span", { className: "min-w-0 flex-[1_1_auto]" }),
-							item.archived === true && /* @__PURE__ */ jsx("span", {
-								className: "inline-flex h-[22px] items-center rounded-full bg-[var(--bg-active)] px-[7px] text-[10.5px] font-semibold text-muted-foreground",
+							item.archived === true && /* @__PURE__ */ jsx(Badge, {
+								variant: "secondary",
+								className: "h-[22px] flex-none rounded-full border-0 bg-[var(--bg-active)] px-[7px] py-0 text-[10.5px] font-semibold text-muted-foreground",
 								title: "closed (archived)",
 								children: "closed"
 							}),
@@ -12759,8 +16008,8 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					}),
 					/* @__PURE__ */ jsx("div", {
 						className: "pi-kanban-desc group/desc relative max-w-[560px] min-w-0",
-						children: edit === "description" ? /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("textarea", {
-							className: "pi-kanban-desc-textarea min-h-40 w-full resize-y rounded-sm border border-primary-border bg-secondary px-3 py-2.5 text-[13px] leading-[1.6] text-foreground outline-none placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:text-base",
+						children: edit === "description" ? /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(Textarea, {
+							className: "pi-kanban-desc-textarea field-sizing-fixed min-h-40 w-full resize-y rounded-sm border border-primary-border bg-secondary px-3 py-2.5 text-[13px] leading-[1.6] text-foreground placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:text-base",
 							autoFocus: true,
 							"aria-label": "Description",
 							value: editDraft,
@@ -12818,15 +16067,13 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					/* @__PURE__ */ jsxs("div", {
 						className: "pi-kanban-dc-section flex max-w-[560px] min-w-0 flex-col gap-2",
 						children: [
-							/* @__PURE__ */ jsxs("span", {
+							/* @__PURE__ */ jsxs("div", {
 								className: SECTION_TITLE,
-								children: ["Children", progress.total > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("span", {
-									className: PROGRESS,
+								children: ["Children", progress.total > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(Progress, {
+									className: `${PROGRESS} [&>[data-slot=progress-indicator]]:bg-primary`,
+									value: progressPct,
 									title: `${progress.done}/${progress.total} done`,
-									children: /* @__PURE__ */ jsx("i", {
-										className: "block h-full bg-primary",
-										style: { width: `${progressPct}%` }
-									})
+									"aria-label": `${progress.done} of ${progress.total} children done`
 								}), /* @__PURE__ */ jsxs("span", {
 									className: "text-[10.5px] text-faint",
 									children: [
@@ -12864,7 +16111,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 										/* @__PURE__ */ jsx(IconButton, {
 											label: `Remove #${child.number} as a child`,
 											tooltip: "Remove the parent link",
-											icon: /* @__PURE__ */ jsx(X, { size: 12 }),
+											icon: /* @__PURE__ */ jsx(X$1, { size: 12 }),
 											size: "icon-sm",
 											className: "text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground",
 											disabled: busy,
@@ -12941,7 +16188,8 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 								children: item.links.map((link) => /* @__PURE__ */ jsxs("div", {
 									className: LIST_ROW,
 									children: [
-										/* @__PURE__ */ jsx("span", {
+										/* @__PURE__ */ jsx(Badge, {
+											variant: "secondary",
 											className: LABEL_CHIP_PLAIN,
 											children: link.type
 										}),
@@ -12965,7 +16213,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 										/* @__PURE__ */ jsx(IconButton, {
 											label: `Remove the ${link.type} link to #${link.item}`,
 											tooltip: "Remove this link",
-											icon: /* @__PURE__ */ jsx(X, { size: 12 }),
+											icon: /* @__PURE__ */ jsx(X$1, { size: 12 }),
 											size: "icon-sm",
 											className: "text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground",
 											disabled: busy,
@@ -13040,8 +16288,9 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 						children: [
 							/* @__PURE__ */ jsxs("span", {
 								className: SECTION_TITLE,
-								children: ["Comments", /* @__PURE__ */ jsx("span", {
-									className: "pi-kanban-col-count",
+								children: ["Comments", /* @__PURE__ */ jsx(Badge, {
+									variant: "secondary",
+									className: "pi-kanban-col-count h-4 min-w-4 flex-none justify-center rounded-full border-0 bg-[var(--bg-active)] px-[5px] py-0 text-[10px] font-semibold text-muted-foreground tabular-nums",
 									children: item.comments
 								})]
 							}),
@@ -13052,11 +16301,13 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 								className: "flex min-w-0 flex-col gap-1",
 								children: data.view.comments.map((comment, index) => /* @__PURE__ */ jsxs("div", {
 									className: "pi-kanban-comment flex min-w-0 gap-2.5 border-t border-border pt-3 first:border-t-0",
-									children: [/* @__PURE__ */ jsx("i", {
-										className: `inline-flex size-6 flex-none items-center justify-center rounded-full text-[11px] font-bold not-italic ${comment.actor.id === meId ? "bg-primary-soft text-primary" : "bg-[var(--bg-active)] text-muted-foreground"}`,
+									children: [/* @__PURE__ */ jsx(Avatar, {
+										className: "size-6 flex-none after:hidden",
 										title: comment.actor.id,
-										"aria-hidden": "true",
-										children: avatarInitial(comment.actor.id)
+										children: /* @__PURE__ */ jsx(AvatarFallback, {
+											className: `text-[11px] font-bold ${comment.actor.id === meId ? "bg-primary-soft text-primary" : "bg-[var(--bg-active)] text-muted-foreground"}`,
+											children: avatarInitial(comment.actor.id)
+										})
 									}), /* @__PURE__ */ jsxs("div", {
 										className: "flex min-w-0 flex-[1_1_auto] flex-col gap-1",
 										children: [/* @__PURE__ */ jsxs("div", {
@@ -13113,354 +16364,355 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 							})
 						]
 					}),
-					/* @__PURE__ */ jsxs("details", {
+					/* @__PURE__ */ jsxs(Collapsible, {
 						className: "pi-kanban-details group/details flex max-w-[560px] min-w-0 flex-col gap-2",
-						children: [/* @__PURE__ */ jsxs("summary", {
-							className: DETAILS_SUMMARY,
-							children: ["History", /* @__PURE__ */ jsx("span", {
-								className: "text-[10.5px] text-faint",
-								children: events.length
-							})]
-						}), events.length === 0 ? /* @__PURE__ */ jsx("span", {
-							className: "text-[10.5px] text-faint",
-							children: "No history yet."
-						}) : events.map((event, index) => /* @__PURE__ */ jsxs("div", {
-							className: "pi-kanban-event",
-							children: [/* @__PURE__ */ jsx("span", {
-								className: "flex-none text-muted-foreground",
-								title: event.actor.id,
-								children: event.actor.name
-							}), /* @__PURE__ */ jsxs("span", {
-								className: "min-w-0 [overflow-wrap:anywhere]",
+						children: [/* @__PURE__ */ jsx(CollapsibleTrigger, {
+							asChild: true,
+							children: /* @__PURE__ */ jsxs(Button, {
+								type: "button",
+								variant: "ghost",
+								size: "xs",
+								className: DETAILS_SUMMARY,
 								children: [
-									eventSummary(event),
-									" · ",
-									formatAgo(event.ts, now)
+									/* @__PURE__ */ jsx(ChevronRight, {
+										className: "size-3 transition-transform duration-100 group-data-[state=open]/details:rotate-90",
+										"aria-hidden": "true"
+									}),
+									"History",
+									/* @__PURE__ */ jsx("span", {
+										className: "text-[10.5px] text-faint normal-case",
+										children: events.length
+									})
 								]
-							})]
-						}, `${event.ts}-${event.rev}-${index}`))]
+							})
+						}), /* @__PURE__ */ jsx(CollapsibleContent, {
+							className: "flex min-w-0 flex-col gap-1",
+							children: events.length === 0 ? /* @__PURE__ */ jsx("span", {
+								className: "text-[10.5px] text-faint",
+								children: "No history yet."
+							}) : events.map((event, index) => /* @__PURE__ */ jsxs("div", {
+								className: "pi-kanban-event flex min-w-0 gap-1.5",
+								children: [/* @__PURE__ */ jsx("span", {
+									className: "flex-none text-muted-foreground",
+									title: event.actor.id,
+									children: event.actor.name
+								}), /* @__PURE__ */ jsxs("span", {
+									className: "min-w-0 [overflow-wrap:anywhere]",
+									children: [
+										eventSummary(event),
+										" · ",
+										formatAgo(event.ts, now)
+									]
+								})]
+							}, `${event.ts}-${event.rev}-${index}`))
+						})]
 					})
 				]
-			}), /* @__PURE__ */ jsxs("div", {
+			}), /* @__PURE__ */ jsx("div", {
 				className: RAIL,
-				children: [/* @__PURE__ */ jsxs("button", {
-					type: "button",
-					className: RAIL_SUMMARY,
-					"aria-expanded": showRailBody,
-					onClick: () => setRailOpen((open) => !open),
-					children: ["Properties", /* @__PURE__ */ jsx("span", {
-						className: "text-[10.5px] text-faint",
-						children: railSummary
-					})]
-				}), showRailBody && /* @__PURE__ */ jsxs("div", {
-					className: RAIL_BODY,
-					children: [
-						/* @__PURE__ */ jsxs("div", {
-							className: "group/rail relative flex min-w-0 flex-col gap-1.5",
-							children: [/* @__PURE__ */ jsx("div", {
-								className: "flex min-w-0 items-center gap-1",
-								children: /* @__PURE__ */ jsx("span", {
-									className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
-									children: "State"
+				children: /* @__PURE__ */ jsxs(Collapsible, {
+					className: "group/railprops flex min-w-0 flex-col",
+					open: showRailBody,
+					onOpenChange: (next) => setRailOpen(next),
+					children: [/* @__PURE__ */ jsx(CollapsibleTrigger, {
+						asChild: true,
+						children: /* @__PURE__ */ jsxs(Button, {
+							type: "button",
+							variant: "ghost",
+							size: "xs",
+							className: RAIL_SUMMARY,
+							children: [
+								/* @__PURE__ */ jsx(ChevronRight, {
+									className: "size-3 transition-transform duration-100 group-data-[state=open]/railprops:rotate-90",
+									"aria-hidden": "true"
+								}),
+								"Properties",
+								/* @__PURE__ */ jsx("span", {
+									className: "text-[10.5px] text-faint normal-case",
+									children: railSummary
 								})
-							}), /* @__PURE__ */ jsx("div", {
-								className: "pi-kanban-state-chips flex min-w-0 flex-wrap items-center gap-1",
-								role: "group",
-								"aria-label": "State",
-								children: stateChips.map((chip) => /* @__PURE__ */ jsxs("button", {
-									type: "button",
-									className: STATE_CHIP,
-									"aria-pressed": state === chip.name,
-									disabled: busy || state === chip.name,
-									title: state === chip.name ? `${chip.label} — current state` : `Move to ${chip.label}`,
-									onClick: () => actions.moveToList(chip.listId),
-									children: [/* @__PURE__ */ jsx(ToneDot, { tone: labelTone(chip.label) }), stateTitle(chip.name)]
-								}, chip.name))
-							})]
-						}),
-						/* @__PURE__ */ jsxs("div", {
-							className: "group/rail relative flex min-w-0 flex-col gap-1.5",
-							children: [
-								/* @__PURE__ */ jsxs("div", {
-									className: "flex min-w-0 items-center gap-1",
-									children: [/* @__PURE__ */ jsx("span", {
-										className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
-										children: "Assignees"
-									}), /* @__PURE__ */ jsx(IconButton, {
-										label: "Edit assignees",
-										icon: /* @__PURE__ */ jsx(Pencil, {}),
-										size: "icon-sm",
-										className: RAIL_EDIT,
-										"data-kb-field": "assignees",
-										"data-kb-pop-toggle": "assignees",
-										"aria-haspopup": "dialog",
-										"aria-controls": pop === "assignees" ? "pi-kanban-pop-assignees" : void 0,
-										"aria-expanded": pop === "assignees",
-										onClick: () => openPop("assignees")
-									})]
-								}),
-								/* @__PURE__ */ jsxs("div", {
-									className: "flex min-w-0 flex-wrap items-center gap-1",
-									children: [item.assignees.map((assignee) => /* @__PURE__ */ jsxs("button", {
-										type: "button",
-										className: `${CHIP_BTN}${assignee === meId ? " border-primary-border bg-primary-soft text-primary" : ""}`,
-										"data-kb-pop-toggle": "assignees",
-										title: `${assignee} — edit assignees`,
-										"aria-haspopup": "dialog",
-										"aria-controls": pop === "assignees" ? "pi-kanban-pop-assignees" : void 0,
-										onClick: () => openPop("assignees"),
-										children: [/* @__PURE__ */ jsx("i", {
-											className: "inline-flex size-3.5 flex-none items-center justify-center rounded-full bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground not-italic",
-											"aria-hidden": "true",
-											children: avatarInitial(assignee)
-										}), shortActor(assignee)]
-									}, assignee)), item.assignees.length === 0 && /* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: `${EDITABLE} empty`,
-										"data-kb-pop-toggle": "assignees",
-										"aria-label": "Assignees",
-										title: "Edit assignees",
-										"aria-haspopup": "dialog",
-										"aria-controls": pop === "assignees" ? "pi-kanban-pop-assignees" : void 0,
-										onClick: () => openPop("assignees"),
-										children: /* @__PURE__ */ jsx("span", { children: "—" })
-									})]
-								}),
-								pop === "assignees" && renderPop("assignees")
 							]
-						}),
-						/* @__PURE__ */ jsxs("div", {
-							className: "group/rail relative flex min-w-0 flex-col gap-1.5",
-							children: [
-								/* @__PURE__ */ jsxs("div", {
-									className: "flex min-w-0 items-center gap-1",
-									children: [/* @__PURE__ */ jsx("span", {
-										className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
-										children: "Labels"
-									}), /* @__PURE__ */ jsx(IconButton, {
-										label: "Edit labels",
-										icon: /* @__PURE__ */ jsx(Pencil, {}),
-										size: "icon-sm",
-										className: RAIL_EDIT,
-										"data-kb-field": "labels",
-										"data-kb-pop-toggle": "labels",
-										"aria-haspopup": "dialog",
-										"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
-										"aria-expanded": pop === "labels",
-										onClick: () => openPop("labels")
-									})]
-								}),
-								/* @__PURE__ */ jsxs("div", {
-									className: "flex min-w-0 flex-wrap items-center gap-1",
-									children: [item.labels.map((label) => /* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: `${CHIP_BTN}${isScopedLabel(label) ? " gap-0 p-0" : ""}`,
-										"data-kb-pop-toggle": "labels",
-										title: `${label} — edit labels`,
-										"aria-haspopup": "dialog",
-										"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
-										onClick: () => openPop("labels"),
-										children: /* @__PURE__ */ jsx(LabelChipBody, {
-											label,
-											tone: labelTone(label)
-										})
-									}, label)), item.labels.length === 0 && /* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: `${EDITABLE} empty`,
-										"data-kb-pop-toggle": "labels",
-										"aria-label": "Labels",
-										title: "Edit labels",
-										"aria-haspopup": "dialog",
-										"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
-										onClick: () => openPop("labels"),
-										children: /* @__PURE__ */ jsx("span", { children: "—" })
-									})]
-								}),
-								pop === "labels" && renderPop("labels")
-							]
-						}),
-						/* @__PURE__ */ jsxs("div", {
-							className: "group/rail relative flex min-w-0 flex-col gap-1.5",
-							children: [
-								/* @__PURE__ */ jsx("div", {
+						})
+					}), /* @__PURE__ */ jsxs(CollapsibleContent, {
+						className: RAIL_BODY,
+						children: [
+							/* @__PURE__ */ jsxs("div", {
+								className: "group/rail relative flex min-w-0 flex-col gap-1.5",
+								children: [/* @__PURE__ */ jsx("div", {
 									className: "flex min-w-0 items-center gap-1",
 									children: /* @__PURE__ */ jsx("span", {
 										className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
-										children: "Fields"
+										children: "State"
 									})
-								}),
-								/* @__PURE__ */ jsxs("div", {
-									className: RAIL_ROWS,
-									children: [
-										/* @__PURE__ */ jsx("span", {
-											className: RAIL_KEY,
-											children: "Weight"
-										}),
-										editableValue("weight", "Weight", item.weight === void 0 ? "—" : String(item.weight), item.weight === void 0 ? "" : String(item.weight), {
-											className: item.weight === void 0 ? " empty" : "",
-											input: /* @__PURE__ */ jsx("input", {
-												className: INLINE_INPUT,
-												autoFocus: true,
-												inputMode: "decimal",
-												"aria-label": "Weight",
-												value: editDraft,
-												placeholder: "—",
-												onChange: (event) => setEditDraft(event.target.value),
-												onBlur: commitEdit,
-												onKeyDown: (event) => {
-													if (event.key === "Enter") {
-														event.preventDefault();
-														commitEdit();
-													} else if (event.key === "Escape") {
-														event.preventDefault();
-														cancelEdit();
-													}
-												}
-											})
-										}),
-										/* @__PURE__ */ jsx("span", {
-											className: RAIL_KEY,
-											children: "Start"
-										}),
-										editableValue("startDate", "Start", item.startDate ?? "—", item.startDate ?? "", {
-											className: (item.startDate ?? "").length === 0 ? " empty" : "",
-											input: /* @__PURE__ */ jsx("input", {
-												className: INLINE_INPUT,
-												autoFocus: true,
-												type: "date",
-												"aria-label": "Start date",
-												value: editDraft,
-												onChange: (event) => setEditDraft(event.target.value),
-												onBlur: commitEdit,
-												onKeyDown: (event) => {
-													if (event.key === "Enter") {
-														event.preventDefault();
-														commitEdit();
-													} else if (event.key === "Escape") {
-														event.preventDefault();
-														cancelEdit();
-													}
-												}
-											})
-										}),
-										/* @__PURE__ */ jsx("span", {
-											className: RAIL_KEY,
-											children: "Due"
-										}),
-										editableValue("dueDate", "Due", dueLabel(item.dueDate, now), item.dueDate ?? "", {
-											className: dueClass,
-											title: item.dueDate === void 0 ? "Edit the due date" : `Edit the due date (${item.dueDate})`,
-											input: /* @__PURE__ */ jsx("input", {
-												className: INLINE_INPUT,
-												autoFocus: true,
-												type: "date",
-												"aria-label": "Due date",
-												value: editDraft,
-												onChange: (event) => setEditDraft(event.target.value),
-												onBlur: commitEdit,
-												onKeyDown: (event) => {
-													if (event.key === "Enter") {
-														event.preventDefault();
-														commitEdit();
-													} else if (event.key === "Escape") {
-														event.preventDefault();
-														cancelEdit();
-													}
-												}
-											})
-										}),
-										/* @__PURE__ */ jsx("span", {
-											className: RAIL_KEY,
-											children: "Parent"
-										}),
-										edit === "parent" ? /* @__PURE__ */ jsx("input", {
-											className: INLINE_INPUT,
-											autoFocus: true,
-											inputMode: "numeric",
-											"aria-label": "Parent item number",
-											placeholder: "item #",
-											value: editDraft,
-											onChange: (event) => setEditDraft(event.target.value),
-											onBlur: commitEdit,
-											onKeyDown: (event) => {
-												if (event.key === "Enter") {
-													event.preventDefault();
-													commitEdit();
-												} else if (event.key === "Escape") {
-													event.preventDefault();
-													cancelEdit();
-												}
-											}
-										}) : data.parentItem !== null ? /* @__PURE__ */ jsxs("div", {
-											className: `pi-kanban-composer-row ${ROW}`,
-											children: [/* @__PURE__ */ jsx("button", {
-												type: "button",
-												className: `group/editable ${EDITABLE}`,
-												"data-kb-field": "parent",
-												title: "Open the parent item",
-												onClick: () => actions.openItem(item.project, data.parentItem.number),
-												children: /* @__PURE__ */ jsxs("span", { children: [
-													"#",
-													data.parentItem.number,
-													" ",
-													data.parentItem.title || "(untitled)"
-												] })
-											}), /* @__PURE__ */ jsx(IconButton, {
-												label: "Clear the parent",
-												icon: /* @__PURE__ */ jsx(X, { size: 12 }),
-												size: "icon-sm",
-												className: "text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground",
-												disabled: busy,
-												onClick: () => actions.setParent(null)
-											})]
-										}) : /* @__PURE__ */ jsxs("button", {
-											type: "button",
-											className: `group/editable ${EDITABLE} empty`,
-											"data-kb-field": "parent",
-											"aria-label": "Parent",
-											title: "Set a parent item",
-											onClick: () => beginEdit("parent", ""),
-											children: [/* @__PURE__ */ jsx("span", {
-												className: "text-faint",
-												children: "—"
-											}), /* @__PURE__ */ jsx("i", {
-												className: EDITABLE_HINT,
-												"aria-hidden": "true",
-												children: /* @__PURE__ */ jsx(Pencil, { size: 10 })
-											})]
-										})
-									]
-								}),
-								formError !== null && edit !== null && edit !== "description" && edit !== "title" && /* @__PURE__ */ jsx("span", {
-									className: "text-[11px] text-warning",
-									children: formError
+								}), /* @__PURE__ */ jsx("div", {
+									className: "pi-kanban-state-chips flex min-w-0 flex-wrap items-center gap-1",
+									role: "group",
+									"aria-label": "State",
+									children: stateChips.map((chip) => /* @__PURE__ */ jsxs(Toggle, {
+										size: "sm",
+										pressed: state === chip.name,
+										disabled: busy || state === chip.name,
+										className: STATE_CHIP,
+										title: state === chip.name ? `${chip.label} — current state` : `Move to ${chip.label}`,
+										onPressedChange: () => actions.moveToList(chip.listId),
+										children: [/* @__PURE__ */ jsx(ToneDot, { tone: labelTone(chip.label) }), stateTitle(chip.name)]
+									}, chip.name))
+								})]
+							}),
+							railSection("assignees", "Assignees", /* @__PURE__ */ jsx(IconButton, {
+								label: "Edit assignees",
+								icon: /* @__PURE__ */ jsx(Pencil, {}),
+								size: "icon-sm",
+								className: RAIL_EDIT,
+								"data-kb-field": "assignees",
+								"data-kb-pop-toggle": "assignees",
+								"aria-haspopup": "dialog",
+								"aria-controls": pop === "assignees" ? "pi-kanban-pop-assignees" : void 0,
+								"aria-expanded": pop === "assignees",
+								onClick: () => openPop("assignees")
+							}), /* @__PURE__ */ jsxs(Fragment, { children: [item.assignees.map((assignee) => /* @__PURE__ */ jsxs("button", {
+								type: "button",
+								className: `${CHIP_BTN}${assignee === meId ? " border-primary-border bg-primary-soft text-primary" : ""}`,
+								"data-kb-pop-toggle": "assignees",
+								title: `${assignee} — edit assignees`,
+								"aria-haspopup": "dialog",
+								"aria-controls": pop === "assignees" ? "pi-kanban-pop-assignees" : void 0,
+								onClick: () => openPop("assignees"),
+								children: [/* @__PURE__ */ jsx(Avatar, {
+									className: "size-3.5 flex-none after:hidden",
+									children: /* @__PURE__ */ jsx(AvatarFallback, {
+										className: "bg-[var(--bg-active)] text-[8px] font-bold text-muted-foreground",
+										children: avatarInitial(assignee)
+									})
+								}), shortActor(assignee)]
+							}, assignee)), item.assignees.length === 0 && /* @__PURE__ */ jsx("button", {
+								type: "button",
+								className: `${EDITABLE} empty`,
+								"data-kb-pop-toggle": "assignees",
+								"aria-label": "Assignees",
+								title: "Edit assignees",
+								"aria-haspopup": "dialog",
+								"aria-controls": pop === "assignees" ? "pi-kanban-pop-assignees" : void 0,
+								onClick: () => openPop("assignees"),
+								children: /* @__PURE__ */ jsx("span", { children: "—" })
+							})] })),
+							railSection("labels", "Labels", /* @__PURE__ */ jsx(IconButton, {
+								label: "Edit labels",
+								icon: /* @__PURE__ */ jsx(Pencil, {}),
+								size: "icon-sm",
+								className: RAIL_EDIT,
+								"data-kb-field": "labels",
+								"data-kb-pop-toggle": "labels",
+								"aria-haspopup": "dialog",
+								"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
+								"aria-expanded": pop === "labels",
+								onClick: () => openPop("labels")
+							}), /* @__PURE__ */ jsxs(Fragment, { children: [item.labels.map((label) => /* @__PURE__ */ jsx("button", {
+								type: "button",
+								className: `${CHIP_BTN}${isScopedLabel(label) ? " gap-0 p-0" : ""}`,
+								"data-kb-pop-toggle": "labels",
+								title: `${label} — edit labels`,
+								"aria-haspopup": "dialog",
+								"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
+								onClick: () => openPop("labels"),
+								children: /* @__PURE__ */ jsx(LabelChipBody, {
+									label,
+									tone: labelTone(label)
 								})
-							]
-						}),
-						/* @__PURE__ */ jsxs("div", {
-							className: "border-t border-border pt-2.5 text-[11px] leading-[1.6] text-faint",
-							children: [/* @__PURE__ */ jsxs("div", {
-								title: isoDateTime(item.updatedAt),
+							}, label)), item.labels.length === 0 && /* @__PURE__ */ jsx("button", {
+								type: "button",
+								className: `${EDITABLE} empty`,
+								"data-kb-pop-toggle": "labels",
+								"aria-label": "Labels",
+								title: "Edit labels",
+								"aria-haspopup": "dialog",
+								"aria-controls": pop === "labels" ? "pi-kanban-pop-labels" : void 0,
+								onClick: () => openPop("labels"),
+								children: /* @__PURE__ */ jsx("span", { children: "—" })
+							})] })),
+							/* @__PURE__ */ jsxs("div", {
+								className: "group/rail relative flex min-w-0 flex-col gap-1.5",
 								children: [
-									"rev ",
-									item.rev,
-									" · updated ",
-									formatAgo(item.updatedAt, now),
-									" by ",
-									item.updatedBy.name
+									/* @__PURE__ */ jsx("div", {
+										className: "flex min-w-0 items-center gap-1",
+										children: /* @__PURE__ */ jsx("span", {
+											className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
+											children: "Fields"
+										})
+									}),
+									/* @__PURE__ */ jsxs("div", {
+										className: RAIL_ROWS,
+										children: [
+											/* @__PURE__ */ jsx("span", {
+												className: RAIL_KEY,
+												children: "Weight"
+											}),
+											editableValue("weight", "Weight", item.weight === void 0 ? "—" : String(item.weight), item.weight === void 0 ? "" : String(item.weight), {
+												className: item.weight === void 0 ? " empty" : "",
+												input: /* @__PURE__ */ jsx(Input, {
+													className: INLINE_INPUT,
+													autoFocus: true,
+													inputMode: "decimal",
+													"aria-label": "Weight",
+													value: editDraft,
+													placeholder: "—",
+													onChange: (event) => setEditDraft(event.target.value),
+													onBlur: commitEdit,
+													onKeyDown: (event) => {
+														if (event.key === "Enter") {
+															event.preventDefault();
+															commitEdit();
+														} else if (event.key === "Escape") {
+															event.preventDefault();
+															cancelEdit();
+														}
+													}
+												})
+											}),
+											/* @__PURE__ */ jsx("span", {
+												className: RAIL_KEY,
+												children: "Start"
+											}),
+											editableValue("startDate", "Start", item.startDate ?? "—", item.startDate ?? "", {
+												className: (item.startDate ?? "").length === 0 ? " empty" : "",
+												input: /* @__PURE__ */ jsx(Input, {
+													className: INLINE_INPUT,
+													autoFocus: true,
+													type: "date",
+													"aria-label": "Start date",
+													value: editDraft,
+													onChange: (event) => setEditDraft(event.target.value),
+													onBlur: commitEdit,
+													onKeyDown: (event) => {
+														if (event.key === "Enter") {
+															event.preventDefault();
+															commitEdit();
+														} else if (event.key === "Escape") {
+															event.preventDefault();
+															cancelEdit();
+														}
+													}
+												})
+											}),
+											/* @__PURE__ */ jsx("span", {
+												className: RAIL_KEY,
+												children: "Due"
+											}),
+											editableValue("dueDate", "Due", dueLabel(item.dueDate, now), item.dueDate ?? "", {
+												className: dueClass,
+												title: item.dueDate === void 0 ? "Edit the due date" : `Edit the due date (${item.dueDate})`,
+												input: /* @__PURE__ */ jsx(Input, {
+													className: INLINE_INPUT,
+													autoFocus: true,
+													type: "date",
+													"aria-label": "Due date",
+													value: editDraft,
+													onChange: (event) => setEditDraft(event.target.value),
+													onBlur: commitEdit,
+													onKeyDown: (event) => {
+														if (event.key === "Enter") {
+															event.preventDefault();
+															commitEdit();
+														} else if (event.key === "Escape") {
+															event.preventDefault();
+															cancelEdit();
+														}
+													}
+												})
+											}),
+											/* @__PURE__ */ jsx("span", {
+												className: RAIL_KEY,
+												children: "Parent"
+											}),
+											edit === "parent" ? /* @__PURE__ */ jsx(Input, {
+												className: INLINE_INPUT,
+												autoFocus: true,
+												inputMode: "numeric",
+												"aria-label": "Parent item number",
+												placeholder: "item #",
+												value: editDraft,
+												onChange: (event) => setEditDraft(event.target.value),
+												onBlur: commitEdit,
+												onKeyDown: (event) => {
+													if (event.key === "Enter") {
+														event.preventDefault();
+														commitEdit();
+													} else if (event.key === "Escape") {
+														event.preventDefault();
+														cancelEdit();
+													}
+												}
+											}) : data.parentItem !== null ? /* @__PURE__ */ jsxs("div", {
+												className: `pi-kanban-composer-row ${ROW}`,
+												children: [/* @__PURE__ */ jsx("button", {
+													type: "button",
+													className: `group/editable ${EDITABLE}`,
+													"data-kb-field": "parent",
+													title: "Open the parent item",
+													onClick: () => actions.openItem(item.project, data.parentItem.number),
+													children: /* @__PURE__ */ jsxs("span", { children: [
+														"#",
+														data.parentItem.number,
+														" ",
+														data.parentItem.title || "(untitled)"
+													] })
+												}), /* @__PURE__ */ jsx(IconButton, {
+													label: "Clear the parent",
+													icon: /* @__PURE__ */ jsx(X$1, { size: 12 }),
+													size: "icon-sm",
+													className: "text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground",
+													disabled: busy,
+													onClick: () => actions.setParent(null)
+												})]
+											}) : /* @__PURE__ */ jsxs("button", {
+												type: "button",
+												className: `group/editable ${EDITABLE} empty`,
+												"data-kb-field": "parent",
+												"aria-label": "Parent",
+												title: "Set a parent item",
+												onClick: () => beginEdit("parent", ""),
+												children: [/* @__PURE__ */ jsx("span", {
+													className: "text-faint",
+													children: "—"
+												}), /* @__PURE__ */ jsx("i", {
+													className: EDITABLE_HINT,
+													"aria-hidden": "true",
+													children: /* @__PURE__ */ jsx(Pencil, { size: 10 })
+												})]
+											})
+										]
+									}),
+									formError !== null && edit !== null && edit !== "description" && edit !== "title" && /* @__PURE__ */ jsx("span", {
+										className: "text-[11px] text-warning",
+										children: formError
+									})
 								]
-							}), /* @__PURE__ */ jsxs("div", {
-								title: isoDateTime(item.createdAt),
-								children: [
-									"created ",
-									formatAgo(item.createdAt, now),
-									" by ",
-									item.createdBy.name
-								]
-							})]
-						})
-					]
-				})]
+							}),
+							/* @__PURE__ */ jsxs("div", {
+								className: "border-t border-border pt-2.5 text-[11px] leading-[1.6] text-faint",
+								children: [/* @__PURE__ */ jsxs("div", {
+									title: isoDateTime(item.updatedAt),
+									children: [
+										"rev ",
+										item.rev,
+										" · updated ",
+										formatAgo(item.updatedAt, now),
+										" by ",
+										item.updatedBy.name
+									]
+								}), /* @__PURE__ */ jsxs("div", {
+									title: isoDateTime(item.createdAt),
+									children: [
+										"created ",
+										formatAgo(item.createdAt, now),
+										" by ",
+										item.createdBy.name
+									]
+								})]
+							})
+						]
+					})]
+				})
 			})]
 		})]
 	});
@@ -13497,21 +16749,29 @@ function resolveDropTarget(board, x, y, draggedKey) {
 }
 /** The four empty screens (no projects / unknown project / no items / filtered out). */
 function EmptyState({ icon, title, children, action }) {
-	return /* @__PURE__ */ jsxs("div", {
-		className: "pi-kanban-empty flex min-h-0 flex-[1_1_auto] flex-col items-center justify-center gap-2 overflow-y-auto px-4 py-8 text-center text-muted-foreground [&_code]:rounded-sm [&_code]:bg-[var(--bg-active)] [&_code]:px-1 [&_code]:py-px [&_code]:font-mono [&_code]:text-[11px] [&_code]:text-foreground [&_h3]:m-0 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-foreground [&_p]:m-0 [&_p]:max-w-[46ch]",
-		children: [
-			/* @__PURE__ */ jsx("span", {
-				className: "inline-flex text-faint opacity-75",
-				"aria-hidden": "true",
-				children: icon
-			}),
-			/* @__PURE__ */ jsx("h3", { children: title }),
-			children,
-			action !== void 0 && /* @__PURE__ */ jsx("div", {
-				className: "flex flex-wrap items-center justify-center gap-1.5",
-				children: action
-			})
-		]
+	return /* @__PURE__ */ jsxs(Empty, {
+		className: "pi-kanban-empty min-h-0 flex-[1_1_auto] justify-center gap-2 overflow-y-auto px-4 py-8 text-muted-foreground [&_code]:rounded-sm [&_code]:bg-[var(--bg-active)] [&_code]:px-1 [&_code]:py-px [&_code]:font-mono [&_code]:text-[11px] [&_code]:text-foreground [&_p]:m-0 [&_p]:max-w-[46ch]",
+		children: [/* @__PURE__ */ jsxs(EmptyHeader, {
+			className: "max-w-none gap-2",
+			children: [
+				/* @__PURE__ */ jsx(EmptyMedia, {
+					className: "mb-0 text-faint opacity-75",
+					"aria-hidden": "true",
+					children: icon
+				}),
+				/* @__PURE__ */ jsx(EmptyTitle, {
+					className: "font-semibold text-foreground",
+					children: title
+				}),
+				/* @__PURE__ */ jsx(EmptyDescription, {
+					className: "flex flex-col items-center gap-2 text-[13px] leading-[1.5]",
+					children
+				})
+			]
+		}), action !== void 0 && /* @__PURE__ */ jsx(EmptyContent, {
+			className: "max-w-none flex-row flex-wrap justify-center gap-1.5",
+			children: action
+		})]
 	});
 }
 /** Five skeleton columns for the first board load (cards ≈ real card height). */
@@ -13531,7 +16791,7 @@ function BoardSkeleton() {
 			className: "pi-kanban-col flex max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_var(--kb-col-w)] flex-col rounded-xl border border-border bg-secondary dark:bg-card",
 			children: [/* @__PURE__ */ jsxs("div", {
 				className: "flex min-w-0 flex-none items-center gap-[7px] p-[9px_10px_7px]",
-				children: [/* @__PURE__ */ jsx(ToneDot, { tone: "dim" }), /* @__PURE__ */ jsx("span", {
+				children: [/* @__PURE__ */ jsx(ToneDot, { tone: "dim" }), /* @__PURE__ */ jsx(Skeleton, {
 					className: SKEL,
 					style: {
 						width: 64,
@@ -13547,21 +16807,21 @@ function BoardSkeleton() {
 				].map((card) => /* @__PURE__ */ jsxs("div", {
 					className: "pi-kanban-card pointer-events-none flex min-h-[66px] flex-col gap-[5px] rounded-[var(--kb-radius-card)] border border-border bg-card p-[9px_10px] shadow-none dark:bg-secondary",
 					children: [
-						/* @__PURE__ */ jsx("span", {
+						/* @__PURE__ */ jsx(Skeleton, {
 							className: SKEL,
 							style: {
 								width: 36,
 								height: 9
 							}
 						}),
-						/* @__PURE__ */ jsx("span", {
+						/* @__PURE__ */ jsx(Skeleton, {
 							className: SKEL,
 							style: {
 								width: "85%",
 								height: 11
 							}
 						}),
-						/* @__PURE__ */ jsx("span", {
+						/* @__PURE__ */ jsx(Skeleton, {
 							className: SKEL,
 							style: {
 								width: "55%",
@@ -14142,14 +17402,14 @@ function KanbanPanel({ plugin, host }) {
 		}
 		if (plan.noop) return;
 		const key = itemKeyOf(item.project, item.number);
-		const card = boardRef.current?.querySelector(`[data-kanban-card="${key}"]`);
-		const hadFocus = card !== null && card !== void 0 && document.activeElement === card;
+		const cardOpen = () => boardRef.current?.querySelector(`[data-kanban-card="${key}"] .pi-kanban-card-open`);
+		const hadFocus = cardOpen() === document.activeElement;
 		performMove(item, { list: target.id }).then(() => {
 			if (!hadFocus) return;
 			const refocus = () => {
 				const active = document.activeElement;
-				if (!(active === null || active === document.body || active instanceof HTMLElement && active.dataset.kanbanCard !== void 0)) return;
-				boardRef.current?.querySelector(`[data-kanban-card="${key}"]`)?.focus();
+				if (!(active === null || active === document.body || active instanceof HTMLElement && active.classList.contains("pi-kanban-card-open"))) return;
+				cardOpen()?.focus();
 			};
 			refocus();
 			setTimeout(refocus, 200);
@@ -14657,7 +17917,7 @@ function KanbanPanel({ plugin, host }) {
 						if (dropBefore === cardIndex) cardNodes.push(/* @__PURE__ */ jsx("div", { className: "pi-kanban-drop h-0.5 rounded-xs bg-primary shadow-[0_0_0_3px_var(--accent-soft)]" }, `drop-${column.id}`));
 						cardNodes.push(/* @__PURE__ */ jsxs("div", {
 							className: "pi-kanban-card-row relative min-w-0",
-							children: [/* @__PURE__ */ jsx(Card, {
+							children: [/* @__PURE__ */ jsx(BoardCard, {
 								item,
 								done: column.done,
 								selected: detail?.kind === "item" && detail.project === item.project && detail.number === item.number,
@@ -14697,20 +17957,19 @@ function KanbanPanel({ plugin, host }) {
 										moveByColumn(target, 1);
 									}
 								}
-							}, item.id), /* @__PURE__ */ jsx("button", {
-								type: "button",
-								className: "pi-kanban-card-more absolute top-1 right-1 hidden size-10 items-center justify-center rounded-lg border-0 bg-transparent text-muted-foreground transition-colors duration-100 touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary active:bg-accent active:text-foreground max-[820px]:inline-flex",
+							}, item.id), /* @__PURE__ */ jsx(IconButton, {
+								label: `Actions for ${key}`,
+								tooltip: "Move or edit",
+								icon: /* @__PURE__ */ jsx(EllipsisVertical, {}),
+								className: "pi-kanban-card-more absolute top-1 right-1 hidden size-10 text-muted-foreground touch-manipulation max-[820px]:inline-flex",
 								"aria-haspopup": "dialog",
-								"aria-label": `Actions for ${key}`,
-								title: "Move or edit",
 								onClick: (event) => {
 									sheetTriggerRef.current = event.currentTarget;
 									setSheet({
 										project: item.project,
 										number: item.number
 									});
-								},
-								children: /* @__PURE__ */ jsx(EllipsisVertical, { size: 15 })
+								}
 							})]
 						}, item.id));
 					}
@@ -14737,17 +17996,21 @@ function KanbanPanel({ plugin, host }) {
 									count: column.items.length,
 									title: `${column.items.length} item(s)`
 								}),
-								column.kind === "label" && column.closed !== void 0 && column.closed > 0 && !closedShown && /* @__PURE__ */ jsxs("button", {
-									type: "button",
-									className: "pi-kanban-closed-chip inline-flex h-[18px] flex-none items-center rounded-full border border-transparent bg-[var(--bg-active)] px-1.5 text-[10px] font-semibold whitespace-nowrap text-muted-foreground tabular-nums transition-colors duration-100 hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-10 max-[820px]:px-2.5",
-									title: closedChipTitle,
-									"aria-label": closedChipLabel,
-									onClick: () => setClosedList(true),
-									children: [
-										"+",
-										column.closed,
-										" closed"
-									]
+								column.kind === "label" && column.closed !== void 0 && column.closed > 0 && !closedShown && /* @__PURE__ */ jsx(Badge, {
+									asChild: true,
+									variant: "secondary",
+									className: "pi-kanban-closed-chip h-[18px] flex-none border-transparent bg-[var(--bg-active)] px-1.5 py-0 text-[10px] font-semibold whitespace-nowrap text-muted-foreground tabular-nums hover:border-input hover:text-foreground max-[820px]:h-10 max-[820px]:px-2.5",
+									children: /* @__PURE__ */ jsxs("button", {
+										type: "button",
+										title: closedChipTitle,
+										"aria-label": closedChipLabel,
+										onClick: () => setClosedList(true),
+										children: [
+											"+",
+											column.closed,
+											" closed"
+										]
+									})
 								}),
 								/* @__PURE__ */ jsx("span", {
 									className: "pi-kanban-col-actions ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/col:opacity-100 group-hover/col:opacity-100 max-[820px]:opacity-100",
@@ -14790,26 +18053,28 @@ function KanbanPanel({ plugin, host }) {
 			/* @__PURE__ */ jsxs("div", {
 				className: "pi-kanban-bar flex min-w-0 flex-none flex-wrap items-center gap-1.5 border-b border-border bg-background px-3 py-2 max-[820px]:flex-nowrap max-[820px]:gap-1.5 max-[820px]:overflow-hidden max-[820px]:px-2.5 max-[820px]:py-1.5 max-[640px]:px-2",
 				children: [
-					/* @__PURE__ */ jsxs("select", {
-						className: `pi-kanban-project ${SELECT} font-semibold text-[12.5px] max-[820px]:order-1 max-[820px]:flex-[3_1_0]`,
-						title: "Board view",
-						"aria-label": "Board view",
-						value: selected,
-						onChange: (event) => setSelected(event.target.value),
-						children: [
-							/* @__PURE__ */ jsx("option", {
-								value: "",
+					/* @__PURE__ */ jsxs(Select, {
+						value: selected.length === 0 ? SELECT_ALL_PROJECTS : selected,
+						onValueChange: (next) => setSelected(next === SELECT_ALL_PROJECTS ? "" : next),
+						children: [/* @__PURE__ */ jsx(SelectTrigger, {
+							className: `pi-kanban-project ${SELECT_TRIGGER} font-semibold text-[12.5px] max-[820px]:order-1 max-[820px]:flex-[3_1_0]`,
+							title: "Board view",
+							"aria-label": "Board view",
+							children: /* @__PURE__ */ jsx(SelectValue, {})
+						}), /* @__PURE__ */ jsx(SelectContent, { children: /* @__PURE__ */ jsxs(SelectGroup, { children: [
+							/* @__PURE__ */ jsx(SelectItem, {
+								value: SELECT_ALL_PROJECTS,
 								children: "All projects"
 							}),
-							projects.map((project) => /* @__PURE__ */ jsx("option", {
+							projects.map((project) => /* @__PURE__ */ jsx(SelectItem, {
 								value: project.id,
 								children: project.name
 							}, project.id)),
-							selected.length > 0 && !projects.some((project) => project.id === selected) && /* @__PURE__ */ jsxs("option", {
+							selected.length > 0 && !projects.some((project) => project.id === selected) && /* @__PURE__ */ jsxs(SelectItem, {
 								value: selected,
 								children: [selected, " (unknown)"]
 							})
-						]
+						] }) })]
 					}),
 					/* @__PURE__ */ jsx(Btn, {
 						variant: "outline",
@@ -14952,7 +18217,7 @@ function KanbanPanel({ plugin, host }) {
 									/* @__PURE__ */ jsx(IconButton, {
 										label: "Close",
 										tooltip: "Close (Esc)",
-										icon: /* @__PURE__ */ jsx(X, {}),
+										icon: /* @__PURE__ */ jsx(X$1, {}),
 										onClick: closeFilters
 									})
 								]
@@ -14961,50 +18226,48 @@ function KanbanPanel({ plugin, host }) {
 								className: SHEET_LABEL,
 								children: "Assignee"
 							}),
-							/* @__PURE__ */ jsxs("select", {
-								className: SELECT,
-								title: "Filter by assignee",
-								"aria-label": "Filter by assignee",
-								value: assigneeFilter,
-								onChange: (event) => setAssigneeFilter(event.target.value),
-								children: [/* @__PURE__ */ jsx("option", {
-									value: "",
+							/* @__PURE__ */ jsxs(Select, {
+								value: assigneeFilter.length === 0 ? SELECT_ANY : assigneeFilter,
+								onValueChange: (next) => setAssigneeFilter(next === SELECT_ANY ? "" : next),
+								children: [/* @__PURE__ */ jsx(SelectTrigger, {
+									className: SELECT_TRIGGER,
+									title: "Filter by assignee",
+									"aria-label": "Filter by assignee",
+									children: /* @__PURE__ */ jsx(SelectValue, {})
+								}), /* @__PURE__ */ jsx(SelectContent, { children: /* @__PURE__ */ jsxs(SelectGroup, { children: [/* @__PURE__ */ jsx(SelectItem, {
+									value: SELECT_ANY,
 									children: "Anyone"
-								}), (payload?.assignees ?? []).map((assignee) => /* @__PURE__ */ jsx("option", {
+								}), (payload?.assignees ?? []).map((assignee) => /* @__PURE__ */ jsx(SelectItem, {
 									value: assignee,
 									children: shortActor(assignee)
-								}, assignee))]
+								}, assignee))] }) })]
 							}),
 							filtersOpen && /* @__PURE__ */ jsx("span", {
 								className: SHEET_LABEL,
 								children: "Label"
 							}),
-							/* @__PURE__ */ jsxs("select", {
-								className: SELECT,
-								title: "Filter by label",
-								"aria-label": "Filter by label",
-								value: labelFilter,
-								onChange: (event) => setLabelFilter(event.target.value),
-								children: [
-									/* @__PURE__ */ jsx("option", {
-										value: "",
+							/* @__PURE__ */ jsxs(Select, {
+								value: labelFilter.length === 0 ? SELECT_ANY : labelFilter,
+								onValueChange: (next) => setLabelFilter(next === SELECT_ANY ? "" : next),
+								children: [/* @__PURE__ */ jsx(SelectTrigger, {
+									className: SELECT_TRIGGER,
+									title: "Filter by label",
+									"aria-label": "Filter by label",
+									children: /* @__PURE__ */ jsx(SelectValue, {})
+								}), /* @__PURE__ */ jsxs(SelectContent, { children: [
+									/* @__PURE__ */ jsx(SelectGroup, { children: /* @__PURE__ */ jsx(SelectItem, {
+										value: SELECT_ANY,
 										children: "Any label"
-									}),
-									stateLabelOptions.length > 0 && /* @__PURE__ */ jsx("optgroup", {
-										label: "State",
-										children: stateLabelOptions.map((label) => /* @__PURE__ */ jsx("option", {
-											value: label,
-											children: label
-										}, label))
-									}),
-									plainLabelOptions.length > 0 && /* @__PURE__ */ jsx("optgroup", {
-										label: "Labels",
-										children: plainLabelOptions.map((label) => /* @__PURE__ */ jsx("option", {
-											value: label,
-											children: label
-										}, label))
-									})
-								]
+									}) }),
+									stateLabelOptions.length > 0 && /* @__PURE__ */ jsxs(SelectGroup, { children: [/* @__PURE__ */ jsx(SelectLabel, { children: "State" }), stateLabelOptions.map((label) => /* @__PURE__ */ jsx(SelectItem, {
+										value: label,
+										children: label
+									}, label))] }),
+									plainLabelOptions.length > 0 && /* @__PURE__ */ jsxs(SelectGroup, { children: [/* @__PURE__ */ jsx(SelectLabel, { children: "Labels" }), plainLabelOptions.map((label) => /* @__PURE__ */ jsx(SelectItem, {
+										value: label,
+										children: label
+									}, label))] })
+								] })]
 							}),
 							assigneeFilter.length > 0 && /* @__PURE__ */ jsxs("button", {
 								type: "button",
@@ -15016,7 +18279,7 @@ function KanbanPanel({ plugin, host }) {
 									shortActor(assigneeFilter),
 									/* @__PURE__ */ jsx("span", {
 										className: "text-[10px] text-muted-foreground",
-										children: /* @__PURE__ */ jsx(X, { size: 10 })
+										children: /* @__PURE__ */ jsx(X$1, { size: 10 })
 									})
 								]
 							}),
@@ -15030,7 +18293,7 @@ function KanbanPanel({ plugin, host }) {
 									labelFilter,
 									/* @__PURE__ */ jsx("span", {
 										className: "text-[10px] text-muted-foreground",
-										children: /* @__PURE__ */ jsx(X, { size: 10 })
+										children: /* @__PURE__ */ jsx(X$1, { size: 10 })
 									})
 								]
 							}),
@@ -15061,37 +18324,27 @@ function KanbanPanel({ plugin, host }) {
 									className: SHEET_LABEL,
 									children: "List options"
 								}),
-								/* @__PURE__ */ jsxs("button", {
-									type: "button",
-									className: `${SHEET_ROW} pi-kanban-sheet-row`,
+								/* @__PURE__ */ jsxs("label", {
+									className: `${SHEET_ROW} pi-kanban-sheet-row cursor-pointer`,
 									"data-kanban-sheet-row": "show-open-list",
-									role: "checkbox",
-									"aria-checked": listOptions.showOpenList,
-									"aria-disabled": globalView ? "true" : void 0,
-									disabled: globalView,
 									title: globalView ? "Select a project to change its lists" : "Show the Open list",
-									onClick: () => setOpenList(!listOptions.showOpenList),
-									children: ["Show Open list", /* @__PURE__ */ jsx("span", {
-										className: "ml-auto text-[13px] text-primary",
-										"aria-hidden": "true",
-										children: listOptions.showOpenList ? "✓" : ""
-									})]
+									children: [/* @__PURE__ */ jsx(Checkbox, {
+										checked: listOptions.showOpenList,
+										disabled: globalView,
+										"aria-label": "Show Open list",
+										onCheckedChange: () => setOpenList(!listOptions.showOpenList)
+									}), "Show Open list"]
 								}),
-								/* @__PURE__ */ jsxs("button", {
-									type: "button",
-									className: `${SHEET_ROW} pi-kanban-sheet-row`,
+								/* @__PURE__ */ jsxs("label", {
+									className: `${SHEET_ROW} pi-kanban-sheet-row cursor-pointer`,
 									"data-kanban-sheet-row": "show-closed-list",
-									role: "checkbox",
-									"aria-checked": closedShown,
-									"aria-disabled": globalView ? "true" : void 0,
-									disabled: globalView,
 									title: globalView ? "Select a project to change its lists" : "Show the Closed list",
-									onClick: () => setClosedList(!listOptions.showClosedList),
-									children: ["Show Closed list", /* @__PURE__ */ jsx("span", {
-										className: "ml-auto text-[13px] text-primary",
-										"aria-hidden": "true",
-										children: closedShown ? "✓" : ""
-									})]
+									children: [/* @__PURE__ */ jsx(Checkbox, {
+										checked: closedShown,
+										disabled: globalView,
+										"aria-label": "Show Closed list",
+										onCheckedChange: () => setClosedList(!listOptions.showClosedList)
+									}), "Show Closed list"]
 								}),
 								/* @__PURE__ */ jsx("button", {
 									type: "button",
@@ -15161,7 +18414,7 @@ function KanbanPanel({ plugin, host }) {
 					/* @__PURE__ */ jsx(IconButton, {
 						label: "Dismiss",
 						className: "pi-kanban-notice-dismiss",
-						icon: /* @__PURE__ */ jsx(X, {}),
+						icon: /* @__PURE__ */ jsx(X$1, {}),
 						onClick: () => setNotice(null)
 					})
 				]
@@ -15319,7 +18572,7 @@ function KanbanPanel({ plugin, host }) {
 					}), /* @__PURE__ */ jsx(IconButton, {
 						label: "Close",
 						tooltip: "Close (Esc)",
-						icon: /* @__PURE__ */ jsx(X, {}),
+						icon: /* @__PURE__ */ jsx(X$1, {}),
 						onClick: () => setDetail(null)
 					})]
 				}), /* @__PURE__ */ jsxs("div", {
@@ -15340,35 +18593,35 @@ function KanbanPanel({ plugin, host }) {
 								children: "Retry"
 							})
 						})] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
-							/* @__PURE__ */ jsx("span", {
+							/* @__PURE__ */ jsx(Skeleton, {
 								className: SKEL,
 								style: {
 									width: "52%",
 									height: 20
 								}
 							}),
-							/* @__PURE__ */ jsx("span", {
+							/* @__PURE__ */ jsx(Skeleton, {
 								className: SKEL,
 								style: {
 									width: 120,
 									height: 12
 								}
 							}),
-							/* @__PURE__ */ jsx("span", {
+							/* @__PURE__ */ jsx(Skeleton, {
 								className: SKEL,
 								style: {
 									width: "100%",
 									height: 10
 								}
 							}),
-							/* @__PURE__ */ jsx("span", {
+							/* @__PURE__ */ jsx(Skeleton, {
 								className: SKEL,
 								style: {
 									width: "92%",
 									height: 10
 								}
 							}),
-							/* @__PURE__ */ jsx("span", {
+							/* @__PURE__ */ jsx(Skeleton, {
 								className: SKEL,
 								style: {
 									width: "70%",
@@ -15381,28 +18634,28 @@ function KanbanPanel({ plugin, host }) {
 						children: /* @__PURE__ */ jsxs("div", {
 							className: RAIL_BODY,
 							children: [
-								/* @__PURE__ */ jsx("span", {
+								/* @__PURE__ */ jsx(Skeleton, {
 									className: SKEL,
 									style: {
 										width: 70,
 										height: 9
 									}
 								}),
-								/* @__PURE__ */ jsx("span", {
+								/* @__PURE__ */ jsx(Skeleton, {
 									className: SKEL,
 									style: {
 										width: "100%",
 										height: 14
 									}
 								}),
-								/* @__PURE__ */ jsx("span", {
+								/* @__PURE__ */ jsx(Skeleton, {
 									className: SKEL,
 									style: {
 										width: 70,
 										height: 9
 									}
 								}),
-								/* @__PURE__ */ jsx("span", {
+								/* @__PURE__ */ jsx(Skeleton, {
 									className: SKEL,
 									style: {
 										width: "80%",
@@ -15424,110 +18677,115 @@ function KanbanPanel({ plugin, host }) {
 					board: payload.board
 				});
 				const closed = item.archived === true;
-				return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("div", {
-					className: SHEET_SCRIM,
-					onClick: () => setSheet(null)
-				}), /* @__PURE__ */ jsxs("div", {
-					className: SHEET,
-					"data-kanban-sheet": "move",
-					role: "dialog",
-					"aria-modal": "true",
-					"aria-label": `Move ${key}`,
-					tabIndex: -1,
-					ref: sheetRef,
-					children: [
-						/* @__PURE__ */ jsx("div", {
-							className: SHEET_GRIP,
-							"aria-hidden": "true"
-						}),
-						/* @__PURE__ */ jsxs("div", {
-							className: SHEET_HEAD,
-							children: [/* @__PURE__ */ jsxs("span", {
-								className: SHEET_TITLE,
-								children: [
-									key,
-									" · ",
-									item.title
-								]
-							}), /* @__PURE__ */ jsx(IconButton, {
-								label: "Close",
-								tooltip: "Close (Esc)",
-								icon: /* @__PURE__ */ jsx(X, {}),
-								onClick: () => setSheet(null)
-							})]
-						}),
-						/* @__PURE__ */ jsxs("div", {
-							className: SHEET_BODY,
-							children: [
-								/* @__PURE__ */ jsx("span", {
-									className: SHEET_LABEL,
-									children: "Move to"
-								}),
-								targets.map((target) => /* @__PURE__ */ jsxs("button", {
-									type: "button",
-									className: `${SHEET_ROW} pi-kanban-sheet-row`,
-									"data-kanban-sheet-row": "column",
-									"data-kanban-sheet-column": target.id,
-									"data-kanban-list": target.kind,
-									"aria-current": target.current ? "true" : void 0,
-									disabled: target.disabled,
-									onClick: () => void moveFromSheet(item, target),
+				return /* @__PURE__ */ jsx(Sheet, {
+					open: true,
+					onOpenChange: (next) => {
+						if (!next) setSheet(null);
+					},
+					children: /* @__PURE__ */ jsxs(SheetContent, {
+						side: "bottom",
+						showCloseButton: false,
+						className: "pi-kanban-sheet pi-kanban-move-sheet max-h-[82dvh] gap-0 rounded-t-2xl border-t border-border bg-card p-0 pb-[env(safe-area-inset-bottom,0px)] shadow-[var(--shadow-pop)]",
+						"data-kanban-sheet": "move",
+						"aria-modal": "true",
+						"aria-label": `Move ${key}`,
+						tabIndex: -1,
+						ref: sheetRef,
+						onCloseAutoFocus: (event) => event.preventDefault(),
+						children: [
+							/* @__PURE__ */ jsx("div", {
+								className: SHEET_GRIP,
+								"aria-hidden": "true"
+							}),
+							/* @__PURE__ */ jsxs("div", {
+								className: SHEET_HEAD,
+								children: [/* @__PURE__ */ jsxs("span", {
+									className: SHEET_TITLE,
 									children: [
-										/* @__PURE__ */ jsx(ToneDot, { tone: listTone(target) }),
-										target.name,
-										target.count !== void 0 && /* @__PURE__ */ jsx("span", {
-											className: "ml-auto",
-											children: /* @__PURE__ */ jsx(ColumnCount, { count: target.count })
-										}),
-										target.current && /* @__PURE__ */ jsx("span", {
-											className: "ml-auto text-[13px] text-primary",
-											"aria-hidden": "true",
-											children: "✓"
-										})
+										key,
+										" · ",
+										item.title
 									]
-								}, target.id)),
-								/* @__PURE__ */ jsx("div", { className: SHEET_SEP }),
-								/* @__PURE__ */ jsx("button", {
-									type: "button",
-									className: `${SHEET_ROW} pi-kanban-sheet-row`,
-									"data-kanban-sheet-row": "open",
-									onClick: () => {
-										setSheet(null);
-										openItem(item.project, item.number);
-									},
-									children: "Open details"
-								}),
-								/* @__PURE__ */ jsx("button", {
-									type: "button",
-									className: `${SHEET_ROW} pi-kanban-sheet-row`,
-									"data-kanban-sheet-row": "archive",
-									onClick: () => {
-										setSheet(null);
-										run("archive", {
-											project: item.project,
-											number: item.number,
-											archived: !closed,
-											expectedRev: item.rev
-										});
-									},
-									children: closed ? "Reopen" : "Close"
-								}),
-								/* @__PURE__ */ jsx("button", {
-									type: "button",
-									className: `${SHEET_ROW} pi-kanban-sheet-row border-destructive-border text-destructive-foreground active:bg-destructive-soft`,
-									"data-kanban-sheet-row": "delete",
-									onClick: () => {
-										sheetTriggerRef.current = null;
-										setSheet(null);
-										setCardDeleteError(null);
-										setCardDelete(item);
-									},
-									children: "Delete…"
-								})
-							]
-						})
-					]
-				})] });
+								}), /* @__PURE__ */ jsx(IconButton, {
+									label: "Close",
+									tooltip: "Close (Esc)",
+									icon: /* @__PURE__ */ jsx(X$1, {}),
+									onClick: () => setSheet(null)
+								})]
+							}),
+							/* @__PURE__ */ jsxs("div", {
+								className: SHEET_BODY,
+								children: [
+									/* @__PURE__ */ jsx("span", {
+										className: SHEET_LABEL,
+										children: "Move to"
+									}),
+									targets.map((target) => /* @__PURE__ */ jsxs("button", {
+										type: "button",
+										className: `${SHEET_ROW} pi-kanban-sheet-row`,
+										"data-kanban-sheet-row": "column",
+										"data-kanban-sheet-column": target.id,
+										"data-kanban-list": target.kind,
+										"aria-current": target.current ? "true" : void 0,
+										disabled: target.disabled,
+										onClick: () => void moveFromSheet(item, target),
+										children: [
+											/* @__PURE__ */ jsx(ToneDot, { tone: listTone(target) }),
+											target.name,
+											target.count !== void 0 && /* @__PURE__ */ jsx("span", {
+												className: "ml-auto",
+												children: /* @__PURE__ */ jsx(ColumnCount, { count: target.count })
+											}),
+											target.current && /* @__PURE__ */ jsx("span", {
+												className: "ml-auto text-[13px] text-primary",
+												"aria-hidden": "true",
+												children: "✓"
+											})
+										]
+									}, target.id)),
+									/* @__PURE__ */ jsx("div", { className: SHEET_SEP }),
+									/* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: `${SHEET_ROW} pi-kanban-sheet-row`,
+										"data-kanban-sheet-row": "open",
+										onClick: () => {
+											setSheet(null);
+											openItem(item.project, item.number);
+										},
+										children: "Open details"
+									}),
+									/* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: `${SHEET_ROW} pi-kanban-sheet-row`,
+										"data-kanban-sheet-row": "archive",
+										onClick: () => {
+											setSheet(null);
+											run("archive", {
+												project: item.project,
+												number: item.number,
+												archived: !closed,
+												expectedRev: item.rev
+											});
+										},
+										children: closed ? "Reopen" : "Close"
+									}),
+									/* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: `${SHEET_ROW} pi-kanban-sheet-row border-destructive-border text-destructive-foreground active:bg-destructive-soft`,
+										"data-kanban-sheet-row": "delete",
+										onClick: () => {
+											sheetTriggerRef.current = null;
+											setSheet(null);
+											setCardDeleteError(null);
+											setCardDelete(item);
+										},
+										children: "Delete…"
+									})
+								]
+							})
+						]
+					})
+				});
 			})(),
 			cardDelete !== null && (() => {
 				const key = itemKeyOf(cardDelete.project, cardDelete.number);
