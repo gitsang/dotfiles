@@ -879,6 +879,58 @@ test("lastDoneAt is stamped on done and preserved across gen/idle publishes", as
 	}
 });
 
+test("lastDoneAt is not re-stamped while waiting on subagents", async () => {
+	const directory = temporaryStore();
+	const store = new StatusStore(directory, 843, (pid) => pid === 843);
+	// Wait until the `Date.now()` millisecond actually advances, so every publish
+	// below is guaranteed to carry a strictly newer `updatedAt` (no flakiness on a
+	// coarse clock, and no arbitrary sleep).
+	const tick = async (): Promise<void> => {
+		const before = Date.now();
+		while (Date.now() === before) await new Promise((resolve) => setTimeout(resolve, 1));
+	};
+	try {
+		const first = store.publish({ sessionId: "s-843", state: "gen", renderState: "gen" });
+		const seeded = first.lastDoneAt;
+		assert.ok(typeof seeded === "number" && Number.isFinite(seeded));
+
+		// The main turn settled while its subagents are still running: `state` stays
+		// `done`, the drawn state is `waiting` — that is still busy work, not a
+		// completion, so the ordering stamp must not move.
+		await tick();
+		const waiting = store.publish({ sessionId: "s-843", state: "done", renderState: "waiting" });
+		assert.ok(waiting.updatedAt > first.updatedAt);
+		assert.equal(waiting.lastDoneAt, seeded, "entering waiting must not stamp lastDoneAt");
+
+		await tick();
+		const waitingAgain = store.publish({ sessionId: "s-843", state: "done", renderState: "waiting" });
+		assert.ok(waitingAgain.updatedAt > waiting.updatedAt);
+		assert.equal(waitingAgain.lastDoneAt, seeded, "a waiting heartbeat must not move lastDoneAt");
+
+		// Subagents finished: the drawn state is finally `done` -> stamp once.
+		await tick();
+		const done = store.publish({ sessionId: "s-843", state: "done", renderState: "done" });
+		assert.ok(done.updatedAt > waitingAgain.updatedAt);
+		assert.ok((done.lastDoneAt ?? 0) >= done.updatedAt, "entering effective done stamps lastDoneAt");
+		const stamp = done.lastDoneAt;
+		assert.ok((stamp ?? 0) > (seeded ?? 0), "the waiting period must not have advanced the stamp");
+
+		// A repeat publish of an unchanged `done` (rename / usage capture) keeps the stamp.
+		await tick();
+		const repeated = store.publish({ sessionId: "s-843", state: "done", renderState: "done" });
+		assert.ok(repeated.updatedAt > done.updatedAt);
+		assert.equal(repeated.lastDoneAt, stamp, "a repeat done publish must not re-stamp");
+
+		await tick();
+		const idle = store.publish({ sessionId: "s-843", state: "idle", renderState: "idle" });
+		assert.equal(idle.lastDoneAt, stamp, "idle after done keeps lastDoneAt");
+		assert.equal(store.get(843)?.lastDoneAt, stamp);
+	} finally {
+		store.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
 test("publish emits exactly one update event when preserving card", () => {
 	const directory = temporaryStore();
 	const store = new StatusStore(directory, 838, (pid) => pid === 838);

@@ -16,9 +16,15 @@
  *      a future split between the render kernel and the published record is
  *      observable instead of silent.
  *
- * Pure functions only: no tmux, no daemon, no sockets, no store on disk.
+ * Everything but the last case is pure functions only: no tmux, no daemon, no
+ * sockets. The last case drives a real `StatusStore` in a throwaway `/tmp`
+ * directory to pin the store's `lastDoneAt` stamping rule against both
+ * surfaces (a waiting heartbeat must never promote a card).
  */
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
 	RENDER_STATE_PRIORITY,
@@ -26,7 +32,7 @@ import {
 	type RenderState,
 	type State,
 } from "../../pi-status/aggregate.ts";
-import type { CardSnapshot, ProcessStatusRecord } from "../../pi-status/store.ts";
+import { StatusStore, type CardSnapshot, type ProcessStatusRecord } from "../../pi-status/store.ts";
 import { WEB_CARD_VERSION, type WebCard, type WebCardItem } from "../../pi-status/web-card.ts";
 import { renderSidebarLogicalFrame, renderSidebarLines } from "../sidebar.ts";
 import { buildFrame, toWebAgent } from "./server.ts";
@@ -314,4 +320,67 @@ test("both surfaces title a renamed session with the card's own session.name", (
 		}),
 		"record-name",
 	);
+});
+
+test("a waiting heartbeat never promotes a card on either surface; the effective done transition does", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "pi-panel-state-parity-"));
+	// A: main turn settles while its subagents keep running (`state: "done"` +
+	// renderState `waiting` — drawn busy). B: finishes a turn later.
+	const a = new StatusStore(directory, 9401, (pid) => pid === 9401);
+	const b = new StatusStore(directory, 9402, (pid) => pid === 9402);
+	// Wait for the millisecond clock, so every publish carries a strictly newer
+	// `updatedAt` without arbitrary sleeps.
+	const tick = async (): Promise<void> => {
+		const before = Date.now();
+		while (Date.now() === before) await new Promise((resolve) => setTimeout(resolve, 1));
+	};
+	const live = (): ProcessStatusRecord[] => {
+		const records = [a.get(9401), b.get(9402)].filter((r): r is ProcessStatusRecord => r !== null);
+		assert.equal(records.length, 2, "both records are on disk");
+		return records;
+	};
+	const order = (records: ProcessStatusRecord[]): { tmux: string[]; web: string[] } => ({
+		tmux: renderSidebarLogicalFrame(records, { now: Date.now(), width: WIDTH }).agents.map((ref) => ref.agentId),
+		web: buildFrame(records, "all", new Set()).agents.map((agent) => agent.agentId),
+	});
+	try {
+		a.publish({ sessionId: "A-waiting", state: "done", renderState: "done" });
+		await tick();
+		b.publish({ sessionId: "B-done", state: "gen", renderState: "gen" });
+		await tick();
+		b.publish({ sessionId: "B-done", state: "done", renderState: "done" }); // B completes a turn
+		await tick();
+		a.publish({ sessionId: "A-waiting", state: "done", renderState: "waiting" });
+		for (let i = 0; i < 3; i += 1) {
+			await tick();
+			a.publish({ sessionId: "A-waiting", state: "done", renderState: "waiting" });
+		}
+		const waiting = order(live());
+		assert.deepEqual(waiting.tmux, ["B-done", "A-waiting"], "tmux: a waiting (busy) card stays below the newer done card");
+		assert.deepEqual(waiting.web, ["B-done", "A-waiting"], "web: the same order as the tmux sidebar");
+
+		// The subagents finish: the record enters the drawn `done` state and the
+		// store stamps lastDoneAt, so the card rises on both surfaces.
+		await tick();
+		a.publish({ sessionId: "A-waiting", state: "done", renderState: "done" });
+		const finished = order(live());
+		assert.deepEqual(finished.tmux, ["A-waiting", "B-done"], "tmux: entering done promotes the card");
+		assert.deepEqual(finished.web, ["A-waiting", "B-done"], "web: same promotion");
+
+		// A repeat `done` publish (rename / usage capture) must not re-promote, and
+		// an idle-after-done update keeps the stamp too.
+		await tick();
+		a.publish({ sessionId: "A-waiting", state: "idle", renderState: "idle" });
+		await tick();
+		b.publish({ sessionId: "B-done", state: "gen", renderState: "gen" });
+		await tick();
+		b.publish({ sessionId: "B-done", state: "done", renderState: "done" });
+		const afterIdle = order(live());
+		assert.deepEqual(afterIdle.tmux, ["B-done", "A-waiting"], "marking A idle keeps its position");
+		assert.deepEqual(afterIdle.web, ["B-done", "A-waiting"]);
+	} finally {
+		a.close();
+		b.close();
+		rmSync(directory, { recursive: true, force: true });
+	}
 });

@@ -347,6 +347,42 @@ test("sidebarSections: sorts a frame that arrived out of recency order, inside b
 	);
 });
 
+test("a waiting agent keeps its recency slot: busy never lifts it above a newer done agent", () => {
+	// `lastDoneAt` is stamped by the store only when a record enters the drawn
+	// `done` state, so a session still waiting on its subagents (main turn settled:
+	// `state: "done"` + `renderState: "waiting"`) keeps the stamp of its previous
+	// completed turn and never outranks an agent that finished later.
+	const agents = [
+		agent("waiting", { state: "done", renderState: "waiting", lastDoneAt: NOW - 5000, updatedAt: NOW, pid: 1 }),
+		agent("done", { state: "done", renderState: "done", lastDoneAt: NOW - 1000, updatedAt: NOW - 1000, pid: 2 }),
+		agent("gen", { state: "gen", renderState: "gen", lastDoneAt: NOW - 9000, updatedAt: NOW, pid: 3 }),
+	];
+	assert.deepEqual(
+		agents.slice().sort(compareAgentsByRecency).map((entry) => entry.agentId),
+		["done", "waiting", "gen"],
+	);
+	// A waiting card keeps publishing while its subagents run (moving updatedAt);
+	// that must not reorder it. A lead-flagged waiting bot still stays inside the
+	// `Bots` group, under the same recency rule.
+	const churned = [
+		{ ...agents[0]!, updatedAt: NOW + 9000 },
+		leadAgent("bot-waiting", {
+			state: "done",
+			renderState: "waiting",
+			lastDoneAt: NOW - 7000,
+			updatedAt: NOW + 9000,
+			pid: 4,
+		}),
+		agents[1]!,
+		agents[2]!,
+	];
+	const sections = sidebarSections(churned);
+	assert.deepEqual(sections.map((section) => section.key), [LEAD_GROUP_KEY, FLAT_LIST_KEY]);
+	assert.deepEqual(sections[0]!.agents.map((entry) => entry.agentId), ["bot-waiting"]);
+	assert.deepEqual(sections[1]!.agents.map((entry) => entry.agentId), ["done", "waiting", "gen"]);
+	assert.equal(sections[1]!.waiting, 1, "the waiting agent is still counted waiting, never running");
+});
+
 // ---------------------------------------------------------------------------
 // parity with the tmux sidebar (sidebar.ts buildRows)
 // ---------------------------------------------------------------------------

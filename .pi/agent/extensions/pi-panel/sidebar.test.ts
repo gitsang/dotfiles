@@ -3388,3 +3388,48 @@ test("card ordering uses the effective state: gen < waiting < done < idle at equ
 	const order = [...new Set(lines.hits.map((hit) => hit.agentId))];
 	assert.deepEqual(order, ["s-gen", "s-waiting", "s-done", "s-idle"]);
 });
+
+test("a waiting card keeps its recency slot: busy never lifts it above a newer done card", () => {
+	// The store stamps `lastDoneAt` only when a record enters the drawn `done`
+	// state (pi-status `store.publish`), so a session that is still waiting on its
+	// subagents keeps the stamp of its previous completed turn: it stays where
+	// that stamp puts it and never jumps above a session that finished later.
+	const records = [
+		tagged(
+			makeRecord({ pid: 1, sessionId: "w", state: "done", renderState: "waiting", lastDoneAt: NOW - 5000, updatedAt: NOW }),
+			"waiting",
+		),
+		tagged(
+			makeRecord({ pid: 2, sessionId: "d", state: "done", renderState: "done", lastDoneAt: NOW - 1000, updatedAt: NOW - 1000 }),
+			"done",
+		),
+		tagged(
+			makeRecord({ pid: 3, sessionId: "g", state: "gen", renderState: "gen", lastDoneAt: NOW - 9000, updatedAt: NOW }),
+			"gen",
+		),
+	];
+	const result = renderSidebarLines(records, { now: NOW });
+	assert.equal(result.lines[0], "Pi agents · 3 · 1 running · 1 waiting");
+	assert.deepEqual(
+		cardContents(result.lines).map((card) => card[1]),
+		["done", "waiting", "gen"],
+	);
+	// A waiting card keeps publishing while its subagents run; that moved
+	// `updatedAt` must not reorder anything.
+	const churned = [{ ...records[0], updatedAt: NOW + 9000 }, records[1], records[2]];
+	assert.deepEqual(
+		cardContents(renderSidebarLines(churned, { now: NOW }).lines).map((card) => card[1]),
+		["done", "waiting", "gen"],
+	);
+	// When the subagents finish the record enters the drawn `done` state and gets
+	// a fresh stamp: only then does the card rise above the earlier completion.
+	const finished = [
+		{ ...records[0], renderState: "done" as const, state: "done" as const, lastDoneAt: NOW + 10_000 },
+		records[1],
+		records[2],
+	];
+	assert.deepEqual(
+		cardContents(renderSidebarLines(finished, { now: NOW }).lines).map((card) => card[1]),
+		["waiting", "done", "gen"],
+	);
+});

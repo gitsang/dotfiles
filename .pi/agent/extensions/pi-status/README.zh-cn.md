@@ -196,6 +196,7 @@ import { renderLines, resetRenderConfigCache } from "../pi-status/render.ts";
 - `context` —— `{ tokens, window, percent }`；宿主不上报时省略。
 - `renderState` —— 派生显示状态（`idle` | `gen` | `waiting` | `done`）。pi-status 与 `state` 一起写（`deriveRenderState(state, subagentBusy)`）：turn 在跑时是 `gen`，主会话没在生成但本会话还有 in-flight 子代理时是 `waiting`，其余等于主状态。**`state` 永远不会变成 `waiting`** —— 原因与读取规则见上节「状态模型」；读取方遇到缺失的 `renderState` 必须回落到 `state`，非法值在读取时被丢弃（记录保留，`state` 仍然权威）。
 - `card` —— `{ width, lines }`，面板卡片用的渲染后 footer 行。**该键由 `pi-panel` 发布**，不是 pi-status。
+- `lastDoneAt` —— 本进程最后一次进入**绘制态** `done` 的时间（取 `effectiveRecordState`）：主 turn 已完成，且本会话不再有 in-flight 的子代理。只在那次转换时写入：`gen`、`waiting`（主 turn 已 settled、subagent 还在跑）、`idle` 心跳均保留旧戳，未改变的 `done` 的重复发布（session 改名、usage 采捕）也不动；首次发布用 `updatedAt` 种子。tmux 侧栏与 pi-web 侧栏的卡片排序都用这个字段 —— 所以 busy 卡片不会被顶到最上面，只有真正完成的卡片才会上浮。
 
 `publish()` 写出整条记录（`renderState` 只在提供时才写键，因此旧写入方的记录不会凭空多出该键）并保留磁盘上已有的 `card`（`status.card ?? existing.card`），因此 pi-status 的状态更新不会丢掉面板的快照。`publishCard(snapshot | undefined)` 只补丁本进程自己的记录的 `card` 键（传 `undefined` 表示删除该键）；当记录不存在、不可读、无效或 pid 不属于自己时，它是严格的空操作 —— 不写文件、不发事件。
 

@@ -209,6 +209,8 @@ Required fields: `version: 1`, `pid`, `sessionId`, `state` (`idle` | `gen` | `do
 
 - `renderState` — derived display state (`idle` | `gen` | `waiting` | `done`). Written by pi-status alongside `state` (`deriveRenderState(state, subagentBusy)`): `gen` while a turn runs, `waiting` while the main session is not generating but this session still has an in-flight subagent, else the primary state. **`state` never becomes `waiting`** — see "State model" for why and for the reader rule (`effectiveRecordState`). Readers must treat a missing `renderState` as "fall back to `state`"; an invalid value is dropped on read (the record itself is kept and `state` is still authoritative).
 
+- `lastDoneAt` — the last time this process entered the DRAWN `done` state (`effectiveRecordState`): its turn finished and no subagent of this session is in flight any more. Written on that transition only: `gen`, `waiting` (a main turn that settled while subagents still run) and `idle` updates keep the previous stamp, and so do repeats of an unchanged `done` (session rename, usage capture) — a first publish seeds it with `updatedAt`. Both sidebars (the tmux sidebar and the pi-web agent list) order their cards by this field, which is why a busy card never jumps to the top and only a card that completes does.
+
 - `tmux` — `{ serverId, windowId, paneId }` of this process's tmux pane.
 - `cwd` — session working directory.
 - `title` — session name (omitted when empty).

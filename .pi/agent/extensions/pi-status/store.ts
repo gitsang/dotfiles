@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import type { RenderState, State } from "./aggregate.ts";
+import { effectiveRecordState, type RenderState, type State } from "./aggregate.ts";
 import { cloneWebCard, isWebCard, type WebCard } from "./web-card.ts";
 
 export const STATUS_UPDATE_CHANNEL = "pi-status:update";
@@ -89,7 +89,13 @@ export interface ProcessStatusRecord {
 	 */
 	renderState?: RenderState;
 	updatedAt: number;
-	/** last time this process entered the `done` state (stable while gen/idle updates arrive) */
+	/**
+	 * Last time this process entered the DRAWN `done` state (`effectiveRecordState`):
+	 * its turn finished AND no subagent is in flight any more. Stamped on that
+	 * transition only, so it stays frozen while `gen`, `waiting` or `idle` updates
+	 * arrive and repeats of an unchanged `done` (rename/usage) never move it. Both
+	 * sidebars (tmux + pi-web) order their cards by this field.
+	 */
 	lastDoneAt?: number;
 	tmux?: TmuxLocation;
 	cwd?: string;
@@ -297,9 +303,14 @@ export class StatusStore {
 		// for this pid (nullish `card` falls back the same way as undefined).
 		const card = status.card ?? previous?.card;
 		const updatedAt = Date.now();
-		// `done` transitions stamp lastDoneAt; gen/idle heartbeats keep the previous
-		// stamp (or seed it on first publish) so card ordering stays stable while running.
-		const lastDoneAt = status.state === "done" ? updatedAt : previous?.lastDoneAt ?? updatedAt;
+		// Only ENTERING the effective `done` state stamps lastDoneAt. A session that
+		// is `waiting` on its subagents keeps `state: "done"`, so judging the primary
+		// state re-stamped on every waiting heartbeat and pinned the busy card to the
+		// top of both sidebars; `gen`/`waiting`/`idle` updates and repeats of an
+		// unchanged `done` keep the previous stamp (or seed it on first publish).
+		const doneNow = effectiveRecordState(status) === "done";
+		const wasDone = previous !== null && effectiveRecordState(previous) === "done";
+		const lastDoneAt = doneNow && !wasDone ? updatedAt : previous?.lastDoneAt ?? updatedAt;
 		const record: ProcessStatusRecord = {
 			version: RECORD_VERSION,
 			pid: this.pid,
