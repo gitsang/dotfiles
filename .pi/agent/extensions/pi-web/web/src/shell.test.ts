@@ -130,11 +130,16 @@ test("stylesheet: the migrated component rules are gone, the global layer stays"
       `styles.css still carries the migrated rule "${selector}"`,
     );
   }
-  // Keep the `.badge` / `.chip` / `.text-input` / `.brand*` blocks: `ImportDialog` /
-  // `StartCliDialog` / the settings page / `ChatView`'s empty state are still on
-  // them (Phase 2b/2c).
-  for (const kept of [".badge {", ".chip {", ".text-input {", ".brand {", ".brand-mark {", ".brand-name {"]) {
+  // Keep the `.badge` / `.chip` / `.text-input` blocks: `ImportDialog` /
+  // `StartCliDialog` (`.chip cwd-suggestion` pills) / the settings page are still
+  // on them (Phase 2c). The `.brand*` rules did go away in Phase 2b with their
+  // last user (`ChatView`'s empty-state mark is Tailwind now) — pinned as
+  // removed below so they are never silently re-added.
+  for (const kept of [".badge {", ".chip {", ".text-input {"]) {
     assert.ok(cleanCss.includes(kept), `un-migrated component CSS "${kept}" must stay`);
+  }
+  for (const gone2 of [".brand {", ".brand-mark {", ".brand-name {", ".chat-view {", ".chat-jump-latest {"]) {
+    assert.ok(!cleanCss.includes(`\n${gone2}`), `migrated component CSS "${gone2}" must be gone`);
   }
 
   // --- the global layout / mobile layer -----------------------------------

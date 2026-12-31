@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { ConnectionState, ConversationItem, ConversationState } from "../types.ts";
 import { streamDraftText } from "../stream.ts";
 import { buildTurns, isTurnRunning, pickActiveTurnKey, turnNavEntries, type TurnAnchor } from "../turns.ts";
@@ -6,6 +7,8 @@ import { ConversationItemView, StreamingMessage, isVisibleItem } from "./Message
 import { TurnNav } from "./TurnNav.tsx";
 import { TurnProcess } from "./TurnProcess.tsx";
 import { ArrowDown as ArrowDownIcon, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Btn } from "./kit/Btn.tsx";
 import { useFoldVersion } from "./useFold.ts";
 
@@ -281,67 +284,69 @@ export function ChatView({
     onLoadOlder();
   }, [selected, conv, hasMoreOlder, loadingOlder, olderError, onLoadOlder, visibleCount, firstId]);
 
+  // Empty / loading screens share one centered card: `min(440px, 100%)` wide,
+  // token surface, dashed edge while something is still loading.
+  const emptyScreen = (card: ReactNode) => (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-row">
+      <div className="flex flex-1 items-center justify-center overflow-y-auto p-6">{card}</div>
+    </div>
+  );
+
   if (!selected) {
-    return (
-      <div className="chat-view">
-        <div className="chat-empty">
-          <div className="empty-card">
-            <div className="brand brand-lg">
-              <span className="brand-mark">π</span>
-              <span className="brand-name">pi-web</span>
-            </div>
-            <h2 className="empty-title">{hasSessions ? "No session selected" : "No sessions yet"}</h2>
-            <p className="empty-text">
-              {hasSessions
-                ? "Pick a live session to follow its conversation and control it from here."
-                : "Start a pi CLI session in tmux, or import an existing session from disk."}
-            </p>
-            <div className="empty-actions">
-              <Btn variant="default" size="default" onClick={onStartCli}>
-                <Plus size={15} aria-hidden="true" /> Start CLI
-              </Btn>
-              <Btn variant="ghost" size="default" onClick={onImport}>
-                Import session
-              </Btn>
-            </div>
-            <p className="empty-hint">
-              pi-web follows pi CLI/TUI processes that load the pi-web extension and connect to this daemon. Sessions
-              show up here while they are live; saved sessions can be imported from disk.
-            </p>
-          </div>
+    return emptyScreen(
+      <div className="flex w-[min(440px,100%)] flex-col items-center gap-2.5 rounded-[14px] border border-border bg-card px-6 py-7 text-center">
+        <div className="inline-flex items-center gap-2 font-semibold tracking-[0.01em]">
+          <span className="inline-flex size-[30px] items-center justify-center rounded-[9px] bg-primary text-[19px] leading-none font-bold text-primary-foreground">
+            π
+          </span>
+          <span className="text-[19px] leading-none font-semibold">pi-web</span>
         </div>
-      </div>
+        <h2 className="mt-1 text-base font-semibold">{hasSessions ? "No session selected" : "No sessions yet"}</h2>
+        <p className="text-[13px] text-muted-foreground">
+          {hasSessions
+            ? "Pick a live session to follow its conversation and control it from here."
+            : "Start a pi CLI session in tmux, or import an existing session from disk."}
+        </p>
+        <div className="mt-1.5 flex gap-2">
+          <Btn variant="default" size="default" onClick={onStartCli}>
+            <Plus size={15} aria-hidden="true" /> Start CLI
+          </Btn>
+          <Btn variant="ghost" size="default" onClick={onImport}>
+            Import session
+          </Btn>
+        </div>
+        <p className="mt-1.5 text-[11.5px] leading-[1.5] text-faint">
+          pi-web follows pi CLI/TUI processes that load the pi-web extension and connect to this daemon. Sessions
+          show up here while they are live; saved sessions can be imported from disk.
+        </p>
+      </div>,
     );
   }
 
   if (!conv) {
     if (starting) {
-      return (
-        <div className="chat-view">
-          <div className="chat-empty">
-            <div className="empty-card empty-loading">
-              <span className="spinner spinner-lg" />
-              <h2 className="empty-title">Starting pi CLI…</h2>
-              <p className="empty-text">Waiting for the new pi process to connect to the pi-web daemon.</p>
-            </div>
-          </div>
-        </div>
+      return emptyScreen(
+        <div className="flex w-[min(440px,100%)] flex-col items-center gap-2.5 rounded-[14px] border border-dashed border-border bg-card px-6 py-7 text-center">
+          <span className="spinner spinner-lg" />
+          <h2 className="mt-1 text-base font-semibold">Starting pi CLI…</h2>
+          <p className="text-[13px] text-muted-foreground">
+            Waiting for the new pi process to connect to the pi-web daemon.
+          </p>
+        </div>,
       );
     }
-    return (
-      <div className="chat-view">
-        <div className="chat-empty">
-          <div className="empty-card empty-loading">
-            <span className="spinner spinner-lg" />
-            <h2 className="empty-title">{conn === "reconnecting" ? "Reconnecting to session…" : "Loading session…"}</h2>
-            <p className="empty-text">
-              {conn === "reconnecting"
-                ? "The live stream dropped. The browser retries automatically and reloads a fresh snapshot."
-                : "Fetching the session snapshot from the daemon."}
-            </p>
-          </div>
-        </div>
-      </div>
+    return emptyScreen(
+      <div className="flex w-[min(440px,100%)] flex-col items-center gap-2.5 rounded-[14px] border border-dashed border-border bg-card px-6 py-7 text-center">
+        <span className="spinner spinner-lg" />
+        <h2 className="mt-1 text-base font-semibold">
+          {conn === "reconnecting" ? "Reconnecting to session…" : "Loading session…"}
+        </h2>
+        <p className="text-[13px] text-muted-foreground">
+          {conn === "reconnecting"
+            ? "The live stream dropped. The browser retries automatically and reloads a fresh snapshot."
+            : "Fetching the session snapshot from the daemon."}
+        </p>
+      </div>,
     );
   }
 
@@ -363,17 +368,28 @@ export function ChatView({
           : null;
 
   return (
-    <div className="chat-view">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-row">
+      {/* `.chat-scroll` / `.chat-inner` stay CSS hooks: the transcript owns the
+          scrollbox (`overscroll-behavior: contain`, `overflow-anchor: none` for
+          the manual prepend restoration) and the narrow/keyboard-offset paddings
+          live in the global mobile layer. */}
       <div className="chat-scroll" ref={scrollRef} onScroll={handleScroll}>
-        <div className="chat-inner">
+        <div className="chat-inner mx-auto flex w-full max-w-[var(--chat-w)] flex-col gap-4 px-5 pt-5 pb-7">
           {loadingOlder && (
-            <div className="chat-history-banner chat-history-loading" role="status" aria-live="polite">
+            <div
+              className="flex min-h-7 items-center justify-center gap-2 text-center text-[12px] text-muted-foreground"
+              role="status"
+              aria-live="polite"
+            >
               <span className="spinner" />
               <span>Loading older messages…</span>
             </div>
           )}
           {!loadingOlder && olderError && (
-            <div className="chat-history-banner chat-history-error" role="alert">
+            <div
+              className="flex min-h-7 flex-wrap items-center justify-center gap-2 text-center text-[12px] text-destructive-foreground"
+              role="alert"
+            >
               <span>{olderError}</span>
               <Btn variant="ghost" size="sm" onClick={onLoadOlder}>
                 Retry
@@ -381,14 +397,20 @@ export function ChatView({
             </div>
           )}
           {!loadingOlder && !olderError && hasMoreOlder && (
-            <div className="chat-history-banner chat-history-more">
-              <button type="button" className="chat-history-more-btn" onClick={onLoadOlder}>
+            <div className="flex min-h-7 items-center justify-center py-0.5 text-center">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-[12px] font-normal text-faint hover:bg-accent hover:text-foreground"
+                onClick={onLoadOlder}
+              >
                 Load older messages
-              </button>
+              </Button>
             </div>
           )}
           {turns.map((turn, index) => (
-            <section className="turn" key={turn.key} data-turn-key={turn.key} data-turn-index={turn.index}>
+            <section className="flex min-w-0 flex-col gap-4" key={turn.key} data-turn-key={turn.key} data-turn-index={turn.index}>
               {turn.opener && <ConversationItemView item={turn.opener} sessionId={conv.sessionId} opener />}
               <TurnProcess
                 turn={turn}
@@ -402,35 +424,44 @@ export function ChatView({
           ))}
           {hasStreamContent && !compaction && <StreamingMessage text={streamText} thinking={streamThinking} />}
           {compaction && compactionLabel ? (
-            <div className="working-indicator compaction-indicator" role="status">
+            <div
+              className="flex items-center gap-2 py-0.5 text-[12.5px] text-primary"
+              role="status"
+            >
               <span className="spinner" />
               <span>{compactionLabel}</span>
             </div>
           ) : (
             conv.state === "busy" &&
             !hasStreamContent && (
-              <div className="working-indicator">
+              <div className="flex items-center gap-2 py-0.5 text-[12.5px] text-muted-foreground">
                 <span className="spinner" />
                 <span>Agent is working…</span>
               </div>
             )
           )}
           {showNoMessages && (
-            <div className="chat-blank-hint">No messages yet — send a prompt below to get started.</div>
+            <div className="py-[18px] text-center text-[12.5px] text-faint">
+              No messages yet — send a prompt below to get started.
+            </div>
           )}
         </div>
       </div>
       {!atBottom && visibleItems.length > 0 && (
-        <button
+        <Button
           type="button"
-          className="chat-jump-latest"
+          variant="outline"
+          className={cn(
+            "chat-jump-latest absolute right-[calc(var(--turn-nav-w)+14px)] bottom-3.5 z-[15] h-10 min-w-10 gap-[5px] rounded-full px-3 text-[12px] font-normal text-muted-foreground",
+            "shadow-[var(--shadow-pop)] hover:bg-accent hover:text-foreground",
+          )}
           onClick={jumpToLatest}
           title="Jump to the latest message"
           aria-label="Jump to the latest message"
         >
-          <ArrowDownIcon size={15} />
+          <ArrowDownIcon size={15} aria-hidden="true" />
           <span className="chat-jump-latest-label">Latest</span>
-        </button>
+        </Button>
       )}
       <TurnNav entries={navEntries} activeKey={activeKey} onJump={jumpToTurn} />
     </div>

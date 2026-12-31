@@ -23,6 +23,10 @@ import type { HostSlotProps } from "../plugins/types.ts";
 import { queueRows } from "../queue.ts";
 import type { ToastKind } from "./Toasts.tsx";
 import { ArrowUp, Paperclip, Square, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { IconButton } from "./kit/IconButton.tsx";
 import { ModelMenu, ThinkingMenu } from "./Selectors.tsx";
 
@@ -328,32 +332,55 @@ export function Composer({
 
   return (
     <div className="composer">
-      <div className="composer-inner">
+      <div className="mx-auto flex w-full max-w-[var(--chat-w)] flex-col gap-2">
         {images.length > 0 && (
-          <div className="composer-images">
+          <div className="flex flex-wrap gap-2">
             {images.map((image) => (
-              <div className="composer-image" key={image.id}>
-                <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} />
-                <button
+              <div
+                className="relative size-14 overflow-hidden rounded-lg border border-input bg-background"
+                key={image.id}
+              >
+                <img
+                  className="block size-full object-cover"
+                  src={`data:${image.mimeType};base64,${image.data}`}
+                  alt={image.name}
+                />
+                <Button
                   type="button"
-                  className="composer-image-remove"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="absolute top-0.5 right-0.5 size-[18px] rounded-full bg-scrim-strong p-0 text-on-scrim hover:bg-scrim-strong hover:text-on-scrim"
                   aria-label={`Remove ${image.name}`}
                   onClick={() => setImages((prev) => prev.filter((entry) => entry.id !== image.id))}
                 >
                   <X size={11} aria-hidden="true" />
-                </button>
+                </Button>
               </div>
             ))}
           </div>
         )}
         {queued.length > 0 && (
-          <div className="composer-queue" role="status" aria-label="Queued messages">
+          <div className="flex max-h-[108px] flex-col gap-1 overflow-y-auto" role="status" aria-label="Queued messages">
             {queued.map((row) => (
-              <div className={`composer-queue-row queue-${row.mode}`} key={`${row.mode}-${row.position}`}>
-                <span className={`composer-queue-tag tag-${row.mode}`}>
+              <div
+                className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground"
+                key={`${row.mode}-${row.position}`}
+                data-queue-mode={row.mode}
+              >
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    "h-auto shrink-0 rounded-full border px-1.5 py-0 text-[10px] leading-[1.5] font-normal whitespace-nowrap",
+                    row.mode === "steer"
+                      ? "border-primary-border bg-primary-soft text-primary"
+                      : row.mode === "follow-up"
+                        ? "border-warning-border bg-warning-soft text-warning-foreground"
+                        : "border-input bg-accent text-muted-foreground",
+                  )}
+                >
                   {row.mode} {row.position}
-                </span>
-                <span className="composer-queue-text" title={row.text}>
+                </Badge>
+                <span className="min-w-0 truncate" title={row.text}>
                   {row.text}
                 </span>
               </div>
@@ -361,29 +388,46 @@ export function Composer({
           </div>
         )}
         {menuOpen && (
-          <div className="command-menu" id={COMMAND_MENU_ID} role="listbox" aria-label="Slash commands">
+          <div
+            className="flex max-h-[min(38vh,300px)] flex-col gap-0.5 overflow-y-auto rounded-lg border border-input bg-popover p-1 shadow-[var(--shadow-pop)]"
+            id={COMMAND_MENU_ID}
+            role="listbox"
+            aria-label="Slash commands"
+          >
             {slash.items.map((command, index) => (
-              <button
+              <Button
                 key={normalizeCommandName(command.name)}
                 type="button"
+                variant="ghost"
                 role="option"
                 aria-selected={index === activeIndex}
-                className={`command-item${index === activeIndex ? " active" : ""}`}
+                className={cn(
+                  "h-auto w-full items-baseline justify-start gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] leading-[1.4] font-normal text-foreground hover:bg-accent aria-selected:bg-accent max-[820px]:min-h-10",
+                  index === activeIndex && "bg-accent shadow-[inset_2px_0_0_var(--accent)]",
+                )}
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setMenuIndex(index)}
                 onClick={() => complete(command)}
               >
-                <span className="command-name">/{normalizeCommandName(command.name)}</span>
-                {command.description ? <span className="command-desc">{command.description}</span> : null}
-                <span className="command-source">{command.source}</span>
-              </button>
+                <span className="shrink-0 font-mono text-[12px] text-primary">/{normalizeCommandName(command.name)}</span>
+                {command.description ? (
+                  <span className="command-desc min-w-0 flex-auto truncate text-muted-foreground">
+                    {command.description}
+                  </span>
+                ) : null}
+                <span className="ml-auto shrink-0 text-[10.5px] tracking-[0.04em] uppercase text-faint">
+                  {command.source}
+                </span>
+              </Button>
             ))}
           </div>
         )}
-        <div className="composer-row">
-          <textarea
+        <div className="composer-row flex flex-col items-stretch gap-1 rounded-xl border border-input bg-background px-2.5 pt-2 pr-2 pb-1.5 transition-colors focus-within:border-primary-strong">
+          {/* shadcn `Textarea`; `.composer-input` stays the 16px-on-phones hook
+              (iOS zooms the page in for a focused field below 16px). */}
+          <Textarea
             ref={textRef}
-            className="composer-input"
+            className="composer-input min-h-6 max-h-[220px] w-full resize-none rounded-none border-0 bg-transparent px-0 py-1 text-[13.5px] leading-[1.5] placeholder:text-faint focus-visible:border-0 focus-visible:ring-0 md:text-[13.5px] md:leading-[1.5]"
             rows={1}
             value={text}
             onChange={(event) => {
@@ -401,7 +445,7 @@ export function Composer({
             disabled={!ready}
             readOnly={sending}
           />
-          <div className="composer-toolbar">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
             <IconButton
               label="Attach images"
               icon={<Paperclip />}
@@ -410,7 +454,7 @@ export function Composer({
               onClick={() => fileRef.current?.click()}
             />
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onFilesPicked} />
-            <div className="composer-actions">
+            <div className="ml-auto flex min-w-0 flex-[0_1_auto] flex-wrap items-center justify-end gap-1.5">
               <ModelMenu
                 model={model}
                 models={models}
@@ -449,6 +493,8 @@ export function Composer({
         {hasStatusSlot ? (
           <PluginSlot name="composer.status" host={statusHost} />
         ) : (
+          // `.composer-hint` is a plugin-facing hook: `pi-statusline` renders its
+          // own fallback with the same class, so the rule stays in `styles.css`.
           <div className="composer-hint">{hint}</div>
         )}
       </div>

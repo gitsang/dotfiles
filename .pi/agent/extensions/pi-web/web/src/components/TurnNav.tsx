@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
 import type { TurnNavEntry } from "../turns.ts";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export interface TurnNavProps {
   entries: TurnNavEntry[];
@@ -23,6 +25,12 @@ function findChip(rail: HTMLElement, key: string): HTMLElement | null {
  * tracks it with a rAF-throttled scroll handler) and the rail keeps the active
  * chip in view when the list overflows; clicking a chip jumps to that turn and
  * ArrowUp/ArrowDown/Home/End move between turns from the keyboard.
+ *
+ * The rail is in flow (never covers the transcript) and owns its own scrollbox —
+ * `--turn-nav-w` is what the chat column and the composer dock reserve, so it
+ * must NOT become a Radix `ScrollArea` viewport. Tailwind draws the rail; the
+ * `≤900px` thin-tick / `≤560px` hidden overrides and the `--turn-nav-w` steps
+ * stay in `styles.css` and key on `.turn-nav` / `.turn-nav-item`.
  */
 export function TurnNav({ entries, activeKey, onJump }: TurnNavProps) {
   const railRef = useRef<HTMLElement | null>(null);
@@ -66,23 +74,36 @@ export function TurnNav({ entries, activeKey, onJump }: TurnNavProps) {
   if (entries.length === 0) return null;
 
   return (
-    <nav className="turn-nav" aria-label="Turn navigation" ref={railRef} onKeyDown={handleKeyDown}>
+    <nav
+      className="turn-nav flex w-[var(--turn-nav-w)] min-h-0 flex-none flex-col items-center gap-1 self-stretch overflow-x-hidden overflow-y-auto py-3 pr-[3px] pl-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      aria-label="Turn navigation"
+      ref={railRef}
+      onKeyDown={handleKeyDown}
+    >
       {entries.map((entry) => {
         const active = entry.key === activeKey;
         return (
-          <button
+          <Button
             key={entry.key}
             type="button"
-            className={`turn-nav-item${active ? " active" : ""}${entry.hasError ? " has-error" : ""}`}
+            variant="ghost"
+            className={cn(
+              "turn-nav-item h-[22px] min-w-[26px] flex-none gap-[3px] rounded-full border px-1.5 font-mono text-[10.5px] leading-none font-normal transition-colors",
+              active
+                ? "border-primary-border bg-primary-soft text-primary hover:bg-primary-soft hover:text-primary"
+                : "border-transparent bg-transparent text-faint hover:bg-accent hover:text-foreground",
+              entry.hasError && !active && "text-destructive-foreground hover:text-destructive-foreground",
+            )}
             data-nav-key={entry.key}
+            data-active={active ? "true" : undefined}
             title={entry.title}
             aria-label={entry.title}
             aria-current={active ? "true" : undefined}
             onClick={() => onJump(entry.key)}
           >
-            <span className="turn-nav-num">{entry.number}</span>
-            {entry.hasError && <span className="turn-nav-dot" aria-hidden="true" />}
-          </button>
+            <span className="turn-nav-num tabular-nums">{entry.number}</span>
+            {entry.hasError && <span className="turn-nav-dot size-[5px] rounded-full bg-destructive" aria-hidden="true" />}
+          </Button>
         );
       })}
     </nav>
