@@ -3,6 +3,7 @@ import * as ReactDOM from "react-dom";
 import * as ReactDOMClient from "react-dom/client";
 import * as jsxRuntime from "react/jsx-runtime";
 import App from "./App.tsx";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import "./styles.css";
 
 // Shared React platform for plugin web facets. Plugin bundles are loaded with
@@ -16,6 +17,9 @@ if (!container) throw new Error("pi-web: #root element is missing");
 
 ReactDOMClient.createRoot(container).render(
   <React.StrictMode>
-    <App />
+    {/* shadcn/ui tooltips (Radix) need a provider; 300ms keeps them snappy. */}
+    <TooltipProvider delayDuration={300}>
+      <App />
+    </TooltipProvider>
   </React.StrictMode>,
 );

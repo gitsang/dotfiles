@@ -7,7 +7,26 @@
  * `prefers-color-scheme` before the first paint, then `App.tsx` keeps it in
  * sync (`web/src/theme.ts`). Plugins share these variables: see
  * `PIWEB_PLUGIN_SPEC.md` → "Theming & CSS variables".
+ *
+ * Stack: Tailwind CSS v4 + shadcn/ui (style `radix-mira`, generated from
+ * preset `b1D0dv72` via `npx shadcn@latest init --base radix --preset
+ * b1D0dv72`). There is no `tailwind.config.js`: every Tailwind token lives in
+ * the `@theme inline` bridge at the bottom of this file, which points the
+ * shadcn semantic names (`--color-primary`, `--color-accent`, …) at the
+ * pi-web palette below. The palette stays the single source of truth, so both
+ * themes and the plugin contract are unchanged.
  */
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+/* Declares `Inter Variable`; nothing references it yet, so no font is fetched.
+   The `--sans` stack keeps the system fonts until the page migration lands. */
+@import "@fontsource-variable/inter";
+
+/* shadcn components use `dark:` — pi-web's only source of truth is the root
+   `data-theme` attribute (set by index.html + theme.ts), not a `.dark` class. */
+@custom-variant dark (&:where([data-theme="dark"] *, [data-theme="dark"]));
 
 :root {
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
@@ -1893,6 +1912,14 @@ body.layout-resizing {
   padding-left: 1.4em;
 }
 
+/* Tailwind's preflight resets `ol/ul/ol{list-style:none}`; `revert` hands the
+   markers back to the UA stylesheet (disc/circle/square, decimal/lower-alpha/…)
+   exactly as the markdown renderer had them before Tailwind was added. */
+.markdown ul,
+.markdown ol {
+  list-style: revert;
+}
+
 .markdown li {
   margin: 0.2em 0;
 }
@@ -1971,6 +1998,11 @@ body.layout-resizing {
 .markdown img {
   max-width: 100%;
   border-radius: 8px;
+  /* Tailwind's preflight makes replaced elements `display: block`; markdown
+     images stay inline so an image inside a paragraph keeps its line box
+     (Phase 2 can revisit this together with the image lightbox). */
+  display: inline;
+  vertical-align: baseline;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3889,4 +3921,60 @@ html.keyboard-open .chat-inner {
   .chat-jump-latest-label {
     display: none;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Tailwind v4 ↔ pi-web token bridge (shadcn/ui, preset b1D0dv72)      */
+/* ------------------------------------------------------------------ */
+/* Written last so these win over the defaults `shadcn init` emits. Every
+ * value is a `var(--pi-web-token)`, so the mapping is theme-independent and
+ * the two palettes above stay the only place colours are defined. `inline`
+ * makes Tailwind substitute the value into each utility
+ * (e.g. `.bg-primary{background-color:var(--accent)}`), which also keeps the
+ * pi-web plugin tokens (`--radius-sm`, `--sans`, …) untouched.
+ *
+ * Note: `--color-accent` maps to the neutral hover fill, NOT to pi-web's
+ * brand green (`--accent`): shadcn's `accent` is a subtle surface, while
+ * pi-web's `--accent` is the brand colour used by `primary`/`ring`.
+ * `shadcn init`'s generated `:root` oklch palette + `.dark{}` block and its
+ * `@layer base { * { @apply border-border } }` are intentionally not kept —
+ * pi-web's own global rules above stay the base layer.
+ */
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-card: var(--bg-elev);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--bg-popover);
+  --color-popover-foreground: var(--text);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--accent-contrast);
+  --color-secondary: var(--bg-elev-2);
+  --color-secondary-foreground: var(--text);
+  --color-muted: var(--bg-elev-2);
+  --color-muted-foreground: var(--text-dim);
+  --color-accent: var(--bg-hover);
+  --color-accent-foreground: var(--text);
+  --color-destructive: var(--red);
+  --color-border: var(--border);
+  --color-input: var(--border-strong);
+  --color-ring: var(--accent);
+  --color-sidebar: var(--bg-elev);
+  --color-sidebar-foreground: var(--text);
+  --color-sidebar-accent: var(--bg-hover);
+  --color-sidebar-accent-foreground: var(--text);
+  --color-sidebar-border: var(--border);
+  --color-sidebar-ring: var(--accent);
+  /* Typography: pi-web keeps its system stacks (`--sans` / `--mono`). */
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+  --font-heading: var(--sans);
+  /* Radius scale off pi-web's `--radius` (10px), same steps the preset uses. */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 }
