@@ -1,4 +1,5 @@
-import { XIcon } from "./Icons.tsx";
+import { X } from "lucide-react";
+import { IconButton } from "./kit/IconButton.tsx";
 import { PluginSlot, useSlotContribution } from "../plugins/Slot.tsx";
 import type { HostSlotProps } from "../plugins/types.ts";
 
@@ -28,15 +29,13 @@ export function RightPanel({ panelId, host, onClose }: RightPanelProps) {
         <h2 className="right-panel-title" title={title}>
           {title}
         </h2>
-        <button
-          type="button"
-          className="icon-btn right-panel-close"
-          aria-label="Close panel"
-          title="Close panel (Esc)"
+        <IconButton
+          label="Close panel"
+          tooltip="Close panel (Esc)"
+          icon={<X />}
+          className="right-panel-close"
           onClick={onClose}
-        >
-          <XIcon size={14} />
-        </button>
+        />
       </header>
       <div className="right-panel-body">
         <PluginSlot name="sidebar.right" host={host} only={panelId} />

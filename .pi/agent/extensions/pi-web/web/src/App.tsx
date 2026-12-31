@@ -97,8 +97,8 @@ import { Composer } from "./components/Composer.tsx";
 import { StartCliDialog } from "./components/StartCliDialog.tsx";
 import { ImportDialog } from "./components/ImportDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
-import { Toasts } from "./components/Toasts.tsx";
-import type { Toast, ToastKind } from "./components/Toasts.tsx";
+import { showToast, TOAST_DURATION_MS, toastKey } from "./components/Toasts.tsx";
+import type { ToastKind } from "./components/Toasts.tsx";
 import { loadPlugins, setHostActions, unloadPlugins } from "./plugins/runtime.tsx";
 import { resolveAgentSession, sessionNotFoundMessage } from "./plugins/session.ts";
 import { useSlotSnapshot } from "./plugins/Slot.tsx";
@@ -178,8 +178,8 @@ export default function App() {
   const [olderError, setOlderError] = useState<string | null>(null);
 
   // --- toasts -------------------------------------------------------------
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const toastSeq = useRef(0);
+  // Rendering is sonner's `<Toaster />` (main.tsx); the shell keeps the dedupe
+  // window (`TOAST_DEDUPE_MS`, `isDuplicateToast`) and per-kind durations.
   /** Last-shown time per `kind:text` key so identical toasts collapse. */
   const toastSeenRef = useRef(new Map<string, number>());
 
@@ -313,23 +313,17 @@ export default function App() {
   const pushToast = useCallback((text: string, kind: ToastKind = "error") => {
     // Identical text within TOAST_DEDUPE_MS is one notification: a burst of
     // failing requests (weak network) must not stack five copies of it.
-    const key = `${kind}\u0000${text}`;
+    const key = toastKey(kind, text);
     const now = Date.now();
     if (isDuplicateToast(toastSeenRef.current.get(key), now, TOAST_DEDUPE_MS)) return;
     toastSeenRef.current.set(key, now);
-    const id = ++toastSeq.current;
-    setToasts((prev) => [...prev.slice(-4), { id, kind, text }]);
+    showToast(kind, text, key);
     window.setTimeout(
       () => {
         if (toastSeenRef.current.get(key) === now) toastSeenRef.current.delete(key);
-        setToasts((prev) => prev.filter((toast) => toast.id !== id));
       },
-      kind === "error" ? 6500 : 3500,
+      TOAST_DURATION_MS[kind],
     );
-  }, []);
-
-  const dismissToast = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((toast) => toast.id !== id));
   }, []);
 
   // Invalidate any in-flight older-page request and clear its UI state.
@@ -1460,7 +1454,6 @@ export default function App() {
           offline={!online}
         />
       )}
-      <Toasts toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

@@ -22,7 +22,8 @@ import { PluginSlot, useSlotHasContributions } from "../plugins/Slot.tsx";
 import type { HostSlotProps } from "../plugins/types.ts";
 import { queueRows } from "../queue.ts";
 import type { ToastKind } from "./Toasts.tsx";
-import { PaperclipIcon, SendIcon, StopIcon, XIcon } from "./Icons.tsx";
+import { ArrowUp, Paperclip, Square, X } from "lucide-react";
+import { IconButton } from "./kit/IconButton.tsx";
 import { ModelMenu, ThinkingMenu } from "./Selectors.tsx";
 
 const MAX_IMAGES = 4;
@@ -339,7 +340,7 @@ export function Composer({
                   aria-label={`Remove ${image.name}`}
                   onClick={() => setImages((prev) => prev.filter((entry) => entry.id !== image.id))}
                 >
-                  <XIcon size={11} />
+                  <X size={11} aria-hidden="true" />
                 </button>
               </div>
             ))}
@@ -401,16 +402,13 @@ export function Composer({
             readOnly={sending}
           />
           <div className="composer-toolbar">
-            <button
-              type="button"
-              className="icon-btn composer-attach"
-              title="Attach images"
-              aria-label="Attach images"
+            <IconButton
+              label="Attach images"
+              icon={<Paperclip />}
+              className="composer-attach"
               disabled={!ready || sending}
               onClick={() => fileRef.current?.click()}
-            >
-              <PaperclipIcon size={16} />
-            </button>
+            />
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={onFilesPicked} />
             <div className="composer-actions">
               <ModelMenu
@@ -422,30 +420,28 @@ export function Composer({
               />
               <ThinkingMenu level={thinkingLevel} disabled={!interactive} onSelect={onSetThinking} />
               {busy ? (
-                <button
-                  type="button"
-                  className="btn btn-danger-ghost btn-icon"
+                <IconButton
+                  label={stopTitle}
+                  tooltip={stopTitle}
+                  variant="destructive"
+                  icon={<Square size={12} fill="currentColor" aria-hidden="true" />}
+                  className="composer-stop"
                   onClick={onAbort}
-                  title={stopTitle}
-                  aria-label={stopTitle}
-                >
-                  <StopIcon size={12} />
-                </button>
+                />
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-icon composer-send"
+                <IconButton
+                  label={sending ? sendingLabel : "Send"}
+                  tooltip={sending ? sendingLabel : sendTitle}
+                  variant="default"
+                  icon={sending ? <span className="spinner spinner-xs" aria-hidden="true" /> : <ArrowUp />}
+                  className="composer-send"
                   disabled={!canSend}
                   onClick={() => void send(undefined)}
                   // Keep focus (and the soft keyboard) in the textarea: the send
                   // button is the primary action on touch, where Enter is bound
                   // to newline by the user's TUI keymap.
                   onMouseDown={(event) => event.preventDefault()}
-                  title={sending ? sendingLabel : sendTitle}
-                  aria-label={sending ? sendingLabel : "Send"}
-                >
-                  {sending ? <span className="spinner spinner-xs" aria-hidden="true" /> : <SendIcon size={14} />}
-                </button>
+                />
               )}
             </div>
           </div>

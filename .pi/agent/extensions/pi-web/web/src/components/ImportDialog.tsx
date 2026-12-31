@@ -10,7 +10,9 @@ import {
 } from "../importable.ts";
 import { basename, formatBytes, formatRelativeTime, shortCwd, truncate } from "../format.ts";
 import { describeError } from "../api.ts";
-import { RefreshIcon, XIcon } from "./Icons.tsx";
+import { RefreshCw, X } from "lucide-react";
+import { Btn } from "./kit/Btn.tsx";
+import { IconButton } from "./kit/IconButton.tsx";
 
 export interface ImportDialogProps {
   onClose: () => void;
@@ -132,19 +134,13 @@ export function ImportDialog({
             Import session
           </h2>
           <div className="modal-spacer" />
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Refresh saved sessions"
-            title="Refresh saved sessions"
+          <IconButton
+            label="Refresh saved sessions"
+            icon={<RefreshCw />}
             onClick={reload}
             disabled={busy}
-          >
-            <RefreshIcon size={15} />
-          </button>
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose} disabled={busy}>
-            <XIcon size={16} />
-          </button>
+          />
+          <IconButton label="Close" icon={<X />} onClick={onClose} disabled={busy} />
         </div>
         <p className="modal-text">
           Sessions saved on disk. Import resumes one in a new pi CLI window (tmux session <code>pi-web</code>), or switch
@@ -230,9 +226,9 @@ export function ImportDialog({
                           </span>
                         )}
                         {row.live ? (
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
+                          <Btn
+                            variant="ghost"
+                            size="sm"
                             title="Open this live session"
                             onClick={(event) => {
                               event.stopPropagation();
@@ -240,11 +236,11 @@ export function ImportDialog({
                             }}
                           >
                             Open
-                          </button>
+                          </Btn>
                         ) : (
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
+                          <Btn
+                            variant="ghost"
+                            size="sm"
                             disabled={busy || !status.importable}
                             title={
                               status.kind === "foreign"
@@ -263,7 +259,7 @@ export function ImportDialog({
                             ) : (
                               "Import"
                             )}
-                          </button>
+                          </Btn>
                         )}
                       </div>
                     </div>
@@ -292,9 +288,9 @@ export function ImportDialog({
                 ))}
               </select>
             </label>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
+            <Btn
+              variant="ghost"
+              size="sm"
               disabled={busy || !target}
               title="Switch the selected live pi CLI to this session (switch_session)"
               onClick={() => void runSwitch()}
@@ -306,7 +302,7 @@ export function ImportDialog({
               ) : (
                 "Switch session"
               )}
-            </button>
+            </Btn>
           </div>
         )}
         {selectedRow && !selectedRow.live && importableRowStatus(selectedRow).switchable && liveSessions.length === 0 && (
@@ -317,9 +313,9 @@ export function ImportDialog({
             {visibleRows.length} {visibleRows.length === 1 ? "session" : "sessions"} · click a row to select it
           </span>
           <div className="modal-spacer" />
-          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
+          <Btn variant="ghost" size="default" onClick={onClose} disabled={busy}>
             Close
-          </button>
+          </Btn>
         </div>
       </div>
     </div>

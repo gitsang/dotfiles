@@ -217,9 +217,15 @@ test("settings entry: a single gear button in the sidebar footer", () => {
   const sidebar = read("./components/Sidebar.tsx");
   assert.match(sidebar, /onOpenSettings: \(\) => void/, "Sidebar takes onOpenSettings");
   assert.match(sidebar, /className="sidebar-footer"/, "host-owned sidebar footer");
-  assert.match(sidebar, /aria-label="Settings"/, "gear button is labelled Settings");
-  assert.match(sidebar, /title=\{`Settings \(\$\{SETTINGS_SHORTCUT_LABEL\}\)`\}/, "tooltip names the shortcut");
-  assert.match(sidebar, /<GearIcon size=\{15\} \/>/, "gear icon");
+  // One icon-only settings entry: the kit `IconButton` (shadcn Button + Radix
+  // Tooltip) carries `aria-label="Settings"` from `label`, a lucide `Settings`
+  // icon, and the Ctrl+, shortcut in its tooltip. No hand-drawn SVG remains.
+  assert.match(sidebar, /<IconButton/, "footer gear is a kit IconButton");
+  assert.match(sidebar, /label="Settings"/, "gear button is labelled Settings (aria-label)");
+  assert.match(sidebar, /icon=\{<Settings \/>\}/, "gear icon is lucide Settings");
+  assert.match(sidebar, /import \{[^}]*\bSettings\b[^}]*\} from "lucide-react"/, "icon comes from lucide-react");
+  assert.match(sidebar, /tooltip=\{`Settings \(\$\{SETTINGS_SHORTCUT_LABEL\}\)`\}/, "tooltip names the shortcut");
+  assert.doesNotMatch(sidebar, /<svg|GearIcon|<button/, "no hand-drawn svg / raw button in the footer");
   assert.match(sidebar, /onClick=\{onOpenSettings\}/, "footer button opens the dialog");
   // The footer sits after the plugin surface, so it is pinned to the bottom of
   // the sidebar column (and of the mobile drawer).
@@ -352,7 +358,15 @@ test("stylesheet: sidebar footer pin, settings dialog layout and mobile sheet", 
 
   // Sidebar footer is pinned to the bottom of the column and flex-fixed.
   assert.match(clean, /\.sidebar-footer\s*\{[^}]*flex:\s*0 0 auto\s*;[^}]*margin-top:\s*auto\s*;/, "sidebar footer");
-  assert.match(clean, /\.sidebar-settings-btn\s*\{[^}]*justify-content:\s*flex-start\s*;/);
+  // The footer gear is an icon-only kit button: its 30px desktop / 40px touch
+  // hit box comes from `[data-kit="icon-btn"]`, so `.sidebar-settings-btn`
+  // carries only the muted colour (no full-width / flex-start text layout, no
+  // dead text-label rule — that residue stretched the gear across the footer).
+  assert.match(clean, /\.sidebar-settings-btn\s*\{[^}]*color:\s*var\(--text-dim\)\s*;/, "gear colour");
+  assert.doesNotMatch(clean, /\.sidebar-settings-btn\s*\{[^}]*width:\s*100%\s*;/, "gear is not stretched into a full-width row");
+  assert.doesNotMatch(clean, /\.sidebar-settings-btn\s*\{[^}]*justify-content:/, "no text-button alignment on the gear");
+  assert.doesNotMatch(clean, /\.sidebar-settings-label/, "dead gear text-label rule removed");
+  assert.match(clean, /\[data-kit="icon-btn"\]\s*\{\s*width:\s*30px;\s*height:\s*30px;\s*\}/, "desktop gear hit box is 30×30");
 
   // Settings dialog overrides the modal card: fixed height, inner scrolling.
   assert.match(
@@ -380,7 +394,14 @@ test("stylesheet: sidebar footer pin, settings dialog layout and mobile sheet", 
   const narrow = /@media \(max-width: 820px\)\s*\{([\s\S]*?)\n\}\n/.exec(clean);
   assert.ok(narrow, "≤820px block");
   assert.match(clean, /\.settings-theme-option,\s*\n\s*\.settings-select\s*\{[^}]*min-height:\s*40px\s*;/);
-  assert.match(clean, /\.sidebar-settings-btn\s*\{[^}]*min-height:\s*40px\s*;/);
+  // The gear's ≥40px touch box comes from the kit icon-button rule inside the
+  // ≤820px touch block (the per-gear `.sidebar-settings-btn` override is gone).
+  assert.match(
+    css,
+    /@media \(max-width: 820px\) \{[\s\S]*?\/\* Touch targets: ≥40px[\s\S]*?\[data-kit="icon-btn"\]\s*\{\s*width:\s*40px;\s*height:\s*40px;\s*\}/,
+    "gear touch target ≥40px ≤820px",
+  );
+  assert.doesNotMatch(clean, /\.sidebar-settings-btn\s*\{[^}]*min-height:/, "no per-gear touch-size override");
 });
 
 test("docs describe the settings page (web/README.md, README.md, plugin spec, FLOW.md)", () => {

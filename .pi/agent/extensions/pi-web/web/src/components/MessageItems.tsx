@@ -15,7 +15,9 @@ import { firstLinePreview, isFoldableCustomText, summarizeThinking, textSizeLabe
 import { Markdown } from "./Markdown.tsx";
 import { ToolCard } from "./ToolCard.tsx";
 import { ImageGrid } from "./ImageGrid.tsx";
-import { ChevronIcon } from "./Icons.tsx";
+import { ChevronRight } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Btn } from "./kit/Btn.tsx";
 import { useFoldValue } from "./useFold.ts";
 
 /**
@@ -194,7 +196,7 @@ function CustomMessage({ item, sessionId, opener = false }: { item: CustomItem; 
             title={open ? "Collapse message" : "Expand message"}
             onClick={() => setOpen(!open)}
           >
-            <ChevronIcon open={open} size={12} />
+            <ChevronRight className={cn("chevron", open && "open")} size={12} aria-hidden="true" />
             <span className="msg-role">{roleLabel}</span>
             {!open && preview && <span className="msg-fold-preview">{preview}</span>}
             {!open && metaLabel && <span className="msg-fold-meta">{metaLabel}</span>}
@@ -214,9 +216,10 @@ function CustomMessage({ item, sessionId, opener = false }: { item: CustomItem; 
             <span className="tool-truncated-note">
               output truncated — {formatBytes(truncation.originalBytes)} total, {formatBytes(truncation.keptBytes)} kept
             </span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm tool-truncated-btn"
+            <Btn
+              variant="ghost"
+              size="sm"
+              className="tool-truncated-btn"
               onClick={handleLoadFull}
               disabled={loading}
             >
@@ -229,7 +232,7 @@ function CustomMessage({ item, sessionId, opener = false }: { item: CustomItem; 
               ) : (
                 "Click to load full output"
               )}
-            </button>
+            </Btn>
             {loadError && (
               <span className="tool-truncated-error" role="alert">
                 {loadError}

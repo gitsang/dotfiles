@@ -1,4 +1,5 @@
 import { SettingsRow } from "./SettingsRow.tsx";
+import { Btn } from "./kit/Btn.tsx";
 import { DEFAULT_CHAT_WIDTH, DEFAULT_SIDEBAR_WIDTH, isDefaultLayout, type LayoutPrefs } from "../layout.ts";
 import { LOCAL_STORAGE_KEYS, settingsStorage, storedPreferenceKeys } from "../settings.ts";
 import type { ConnectionState } from "../types.ts";
@@ -30,15 +31,15 @@ export function SettingsOther({ layout, onResetLayout, conn, offline = false }: 
         description={`Sidebar and chat column widths — also draggable from the resizer handles in the shell. Reset restores the defaults (${DEFAULT_SIDEBAR_WIDTH}px sidebar / ${DEFAULT_CHAT_WIDTH}px chat column).`}
         current={`Sidebar ${layout.sidebarWidth}px · Chat ${layout.chatWidth}px`}
       >
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
+        <Btn
+          variant="ghost"
+          size="sm"
           disabled={defaultLayout}
           onClick={onResetLayout}
           title="Reset the sidebar and chat column to their default widths"
         >
           Reset layout
-        </button>
+        </Btn>
       </SettingsRow>
       <SettingsRow
         title="Local browser storage"

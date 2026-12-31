@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { ActionResult } from "../launch.ts";
 import { CWD_POLICY_HINT, validateCwdInput } from "../launch.ts";
 import { shortCwd } from "../format.ts";
-import { XIcon } from "./Icons.tsx";
+import { X } from "lucide-react";
+import { Btn } from "./kit/Btn.tsx";
+import { IconButton } from "./kit/IconButton.tsx";
 
 export interface StartCliDialogProps {
   onCancel: () => void;
@@ -65,9 +67,7 @@ export function StartCliDialog({ onCancel, onStart, initialCwd = "", suggestions
             Start pi CLI
           </h2>
           <div className="modal-spacer" />
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onCancel} disabled={busy}>
-            <XIcon size={16} />
-          </button>
+          <IconButton label="Close" icon={<X />} onClick={onCancel} disabled={busy} />
         </div>
         <p className="modal-text">
           Starts a new <code>pi</code> CLI window in tmux session <code>pi-web</code>. The new process connects back to
@@ -123,10 +123,10 @@ export function StartCliDialog({ onCancel, onStart, initialCwd = "", suggestions
         )}
         <span className="field-hint">{CWD_POLICY_HINT}</span>
         <div className="modal-actions">
-          <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>
+          <Btn variant="ghost" size="default" onClick={onCancel} disabled={busy}>
             Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
+          </Btn>
+          <Btn type="submit" variant="default" size="default" disabled={busy}>
             {busy ? (
               <>
                 <span className="spinner spinner-xs" aria-hidden="true" /> Starting…
@@ -134,7 +134,7 @@ export function StartCliDialog({ onCancel, onStart, initialCwd = "", suggestions
             ) : (
               "Start CLI"
             )}
-          </button>
+          </Btn>
         </div>
       </form>
     </div>

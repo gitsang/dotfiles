@@ -5,7 +5,8 @@ import { PluginSlot } from "../plugins/Slot.tsx";
 import { usePluginErrors } from "../plugins/runtime.tsx";
 import { resolveAgentSession, sessionNotFoundMessage } from "../plugins/session.ts";
 import type { HostPanelControls, HostSlotProps, HostViewControls } from "../plugins/types.ts";
-import { GearIcon } from "./Icons.tsx";
+import { Settings } from "lucide-react";
+import { IconButton } from "./kit/IconButton.tsx";
 import { SETTINGS_SHORTCUT_LABEL } from "../settings.ts";
 
 export interface SidebarProps {
@@ -83,16 +84,13 @@ export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSess
           the bottom of the drawer on narrow layouts, so it stays reachable
           while a plugin main view replaces the session window). */}
       <div className="sidebar-footer">
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm sidebar-settings-btn"
-          aria-label="Settings"
-          title={`Settings (${SETTINGS_SHORTCUT_LABEL})`}
+        <IconButton
+          label="Settings"
+          tooltip={`Settings (${SETTINGS_SHORTCUT_LABEL})`}
+          icon={<Settings />}
+          className="sidebar-settings-btn"
           onClick={onOpenSettings}
-        >
-          <GearIcon size={15} />
-          <span className="sidebar-settings-label">Settings</span>
-        </button>
+        />
       </div>
     </aside>
   );

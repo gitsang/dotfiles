@@ -1,4 +1,5 @@
 import { SettingsRow } from "./SettingsRow.tsx";
+import { Btn } from "./kit/Btn.tsx";
 import { formatChords, type KeyAction, type ResolvedKeymap } from "../keymap.ts";
 import {
   SHORTCUT_ACTIONS,
@@ -79,15 +80,15 @@ export function SettingsShortcuts({ keymap, onSetOverride, onReset }: SettingsSh
           “Follow TUI” reads <code>~/.pi/agent/keybindings.json</code>; a pick here overrides it for this browser only
           (<code>pi-web.keymap</code>) and never touches the TUI config.
         </span>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
+        <Btn
+          variant="ghost"
+          size="sm"
           disabled={!anyOverride}
           onClick={onReset}
           title="Drop every per-browser override and follow the TUI bindings again"
         >
           Reset to TUI
-        </button>
+        </Btn>
       </div>
     </>
   );

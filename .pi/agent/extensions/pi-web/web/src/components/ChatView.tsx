@@ -5,7 +5,8 @@ import { buildTurns, isTurnRunning, pickActiveTurnKey, turnNavEntries, type Turn
 import { ConversationItemView, StreamingMessage, isVisibleItem } from "./MessageItems.tsx";
 import { TurnNav } from "./TurnNav.tsx";
 import { TurnProcess } from "./TurnProcess.tsx";
-import { ArrowDownIcon, PlusIcon } from "./Icons.tsx";
+import { ArrowDown as ArrowDownIcon, Plus } from "lucide-react";
+import { Btn } from "./kit/Btn.tsx";
 import { useFoldVersion } from "./useFold.ts";
 
 export interface ChatViewProps {
@@ -296,12 +297,12 @@ export function ChatView({
                 : "Start a pi CLI session in tmux, or import an existing session from disk."}
             </p>
             <div className="empty-actions">
-              <button type="button" className="btn btn-primary" onClick={onStartCli}>
-                <PlusIcon size={15} /> Start CLI
-              </button>
-              <button type="button" className="btn btn-ghost" onClick={onImport}>
+              <Btn variant="default" size="default" onClick={onStartCli}>
+                <Plus size={15} aria-hidden="true" /> Start CLI
+              </Btn>
+              <Btn variant="ghost" size="default" onClick={onImport}>
                 Import session
-              </button>
+              </Btn>
             </div>
             <p className="empty-hint">
               pi-web follows pi CLI/TUI processes that load the pi-web extension and connect to this daemon. Sessions
@@ -374,9 +375,9 @@ export function ChatView({
           {!loadingOlder && olderError && (
             <div className="chat-history-banner chat-history-error" role="alert">
               <span>{olderError}</span>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onLoadOlder}>
+              <Btn variant="ghost" size="sm" onClick={onLoadOlder}>
                 Retry
-              </button>
+              </Btn>
             </div>
           )}
           {!loadingOlder && !olderError && hasMoreOlder && (

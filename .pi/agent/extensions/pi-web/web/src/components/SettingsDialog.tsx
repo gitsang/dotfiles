@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { XIcon } from "./Icons.tsx";
+import { X } from "lucide-react";
+import { IconButton } from "./kit/IconButton.tsx";
 import { SettingsAppearance } from "./SettingsAppearance.tsx";
 import { SettingsShortcuts } from "./SettingsShortcuts.tsx";
 import { SettingsOther } from "./SettingsOther.tsx";
@@ -158,15 +159,12 @@ export function SettingsDialog({
             Settings
           </h2>
           <div className="modal-spacer" />
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Close settings"
-            title="Close settings (Esc)"
+          <IconButton
+            label="Close settings"
+            tooltip="Close settings (Esc)"
+            icon={<X />}
             onClick={onClose}
-          >
-            <XIcon size={16} />
-          </button>
+          />
         </div>
         <div className="settings-body">
           <div

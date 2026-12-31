@@ -202,6 +202,63 @@ test("no raw colours outside the token blocks; every var() reference is defined"
   assert.deepEqual(missing, [], `undefined CSS variables: ${missing.join(", ")}`);
 });
 
+test("tailwind v4 + shadcn bridge: imports, data-theme dark variant and token mapping", () => {
+  // Phase 0 foundation (preset b1D0dv72 / radix-mira): Tailwind v4 imports at
+  // the top of `styles.css`, shadcn's dark variant keyed on `data-theme` (never
+  // a `.dark` class), and every shadcn semantic colour bridged onto a pi-web
+  // palette token instead of `shadcn init`'s oklch defaults.
+  for (const spec of [
+    '@import "tailwindcss";',
+    '@import "tw-animate-css";',
+    '@import "shadcn/tailwind.css";',
+    '@import "@fontsource-variable/inter";',
+  ]) {
+    assert.ok(cleanCss.includes(spec), `missing ${spec}`);
+  }
+  assert.match(
+    cleanCss,
+    /@custom-variant\s+dark\s+\(&:where\(\[data-theme="dark"\]\s*\*,\s*\[data-theme="dark"\]\)\)/,
+    "`dark:` must follow the root data-theme attribute",
+  );
+  assert.doesNotMatch(cleanCss, /(^|\})\s*\.dark\s*\{/m, "no `.dark {}` block: data-theme is the only source of truth");
+  assert.doesNotMatch(cleanCss, /--background\s*:\s*oklch/, "`shadcn init`'s oklch --background palette was not kept");
+  assert.doesNotMatch(cleanCss, /--accent\s*:\s*oklch/, "`shadcn init`'s oklch --accent override was not kept");
+
+  const bridge = findBlock(cleanCss, /@theme\s+inline\s*\{/);
+  const mapped = declarations(bridge.body);
+  // Core mapping (pi-web `--accent` is the brand green → shadcn `primary`;
+  // shadcn `accent` is a subtle hover fill → pi-web `--bg-hover`).
+  for (const [name, expected] of [
+    ["color-background", "var(--bg)"],
+    ["color-foreground", "var(--text)"],
+    ["color-card", "var(--bg-elev)"],
+    ["color-popover", "var(--bg-popover)"],
+    ["color-primary", "var(--accent)"],
+    ["color-primary-foreground", "var(--accent-contrast)"],
+    ["color-secondary", "var(--bg-elev-2)"],
+    ["color-muted-foreground", "var(--text-dim)"],
+    ["color-accent", "var(--bg-hover)"],
+    ["color-accent-foreground", "var(--text)"],
+    ["color-destructive", "var(--red)"],
+    ["color-border", "var(--border)"],
+    ["color-input", "var(--border-strong)"],
+    ["color-ring", "var(--accent)"],
+    ["color-sidebar", "var(--bg-elev)"],
+    ["font-sans", "var(--sans)"],
+    ["font-mono", "var(--mono)"],
+  ] as const) {
+    assert.equal(mapped.get(name), expected, `--${name} must map to ${expected}`);
+  }
+  // Every bridged colour is a single pi-web token: no raw colours, no
+  // `var(--x, fallback)` pairs and no oklch left behind.
+  assert.doesNotMatch(bridge.body, /\boklch\(/, "bridge must not carry oklch colours");
+  assert.doesNotMatch(bridge.body, /var\(--[a-z0-9-]+\s*,/, "bridge must not use var(--token, fallback)");
+  for (const [name, value] of mapped) {
+    if (!name.startsWith("color-")) continue;
+    assert.match(value, /^var\(--[a-z0-9-]+\)$/, `--${name} must reference one pi-web token (got ${value})`);
+  }
+});
+
 test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, popovers, errors, scrims)", () => {
   const has = (pattern: RegExp, label: string): void => {
     assert.match(cleanCss, pattern, label);
@@ -212,6 +269,10 @@ test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, p
   has(/\.markdown pre\s*\{[^}]*background:\s*var\(--code-bg\)/, "markdown code block");
   has(/\.markdown code\s*\{[^}]*background:\s*var\(--code-inline-bg\)/, "markdown inline code");
   has(/\.menu-pop\s*\{[^}]*background:\s*var\(--bg-popover\)/, "menu popover");
+  // Phase 1 note: toasts render through sonner now, but the legacy `.toast*`
+  // CSS stays until Phase 3 cleans `styles.css`. When that CSS is deleted,
+  // drop/replace these two assertions together (the sonner bridge uses
+  // `--bg-popover` via `ui/sonner.tsx`, which is asserted in `kit.test.ts`).
   has(/\.toast\s*\{[^}]*background:\s*var\(--bg-popover\)/, "toast surface");
   has(/\.toast-error\s*\{[^}]*background:\s*var\(--bg-error\)/, "error toast surface");
   has(/\.modal-backdrop\s*\{[^}]*background:\s*var\(--scrim\)/, "modal scrim");

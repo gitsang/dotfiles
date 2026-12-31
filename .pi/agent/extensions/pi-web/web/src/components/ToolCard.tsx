@@ -4,7 +4,9 @@ import type { ToolItem, ToolStatus } from "../types.ts";
 import { formatArgsSummary, formatBytes, formatDuration, hashString, truncate } from "../format.ts";
 import { fullOutputCache, fullOutputKey, loadFullToolOutput } from "../fulloutput.ts";
 import { toolFoldKey } from "../collapse.ts";
-import { ChevronIcon } from "./Icons.tsx";
+import { ChevronRight } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Btn } from "./kit/Btn.tsx";
 import { ImageGrid } from "./ImageGrid.tsx";
 import { useFoldValue } from "./useFold.ts";
 
@@ -103,7 +105,7 @@ export function ToolCard({ item, sessionId }: { item: ToolItem; sessionId: strin
           {typeof item.durationMs === "number" && <span className="tool-duration">{formatDuration(item.durationMs)}</span>}
           {truncation && <span className="tool-truncated-chip">truncated</span>}
           {item.status === "error" && <span className="tool-error-label">error</span>}
-          <ChevronIcon open={open} size={14} />
+          <ChevronRight className={cn("chevron", open && "open")} size={14} aria-hidden="true" />
         </span>
       </button>
       {!open && item.status === "running" && partial && <div className="tool-preview">{truncate(partial, 240)}</div>}
@@ -135,9 +137,10 @@ export function ToolCard({ item, sessionId }: { item: ToolItem; sessionId: strin
                     output truncated — {formatBytes(truncation.originalBytes)} total, {formatBytes(truncation.keptBytes)}{" "}
                     kept
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm tool-truncated-btn"
+                  <Btn
+                    variant="ghost"
+                    size="sm"
+                    className="tool-truncated-btn"
                     onClick={handleLoadFull}
                     disabled={loading}
                   >
@@ -150,7 +153,7 @@ export function ToolCard({ item, sessionId }: { item: ToolItem; sessionId: strin
                     ) : (
                       "Click to load full output"
                     )}
-                  </button>
+                  </Btn>
                   {loadError && (
                     <span className="tool-truncated-error" role="alert">
                       {loadError}

@@ -22,6 +22,9 @@ function useHostTheme(): "light" | "dark" {
 const Toaster = ({ ...props }: ToasterProps) => {
   const theme = useHostTheme()
 
+  // `toastOptions` (e.g. `closeButtonAriaLabel`) is owned by the host
+  // (`src/main.tsx`); the preset's unstyled `cn-toast` class was dropped so
+  // callers do not silently replace a dead class map.
   return (
     <Sonner
       theme={theme}
@@ -52,11 +55,6 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }
-      toastOptions={{
-        classNames: {
-          toast: "cn-toast",
-        },
-      }}
       {...props}
     />
   )

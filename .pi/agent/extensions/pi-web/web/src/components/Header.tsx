@@ -7,7 +7,8 @@ import type {
 } from "../types.ts";
 import { shortCwd, sourceLabel } from "../format.ts";
 import { canCloseSession, isStartingSession } from "../launch.ts";
-import { CheckIcon, MenuIcon, OfflineIcon } from "./Icons.tsx";
+import { Check, CircleOff, Import, Menu, Power, Terminal } from "lucide-react";
+import { IconButton } from "./kit/IconButton.tsx";
 
 export interface HeaderProps {
   summary: SessionSummary | null;
@@ -44,9 +45,12 @@ export function Header({
   if (!hasSelection && !conv && !summary) {
     return (
       <header className="main-header main-header-empty">
-        <button type="button" className="icon-btn menu-btn" aria-label="Open sidebar" onClick={onMenu}>
-          <MenuIcon size={18} />
-        </button>
+        <IconButton
+          label="Open sidebar"
+          icon={<Menu className="size-[18px]" />}
+          className="menu-btn"
+          onClick={onMenu}
+        />
         <div className="header-info">
           <div className="header-title-row">
             <h1 className="header-title">pi-web</h1>
@@ -59,12 +63,19 @@ export function Header({
           <div className="header-sub">No session selected</div>
         </div>
         <div className="header-controls">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onImport} title="Import a saved session from disk">
-            Import
-          </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onStartCli} title="Start a new pi CLI in tmux">
-            Start CLI
-          </button>
+          <IconButton
+            label="Import session"
+            tooltip="Import a saved session from disk"
+            icon={<Import />}
+            onClick={onImport}
+          />
+          <IconButton
+            label="Start CLI"
+            tooltip="Start a new pi CLI in tmux"
+            variant="default"
+            icon={<Terminal />}
+            onClick={onStartCli}
+          />
         </div>
       </header>
     );
@@ -90,14 +101,17 @@ export function Header({
         {busyVisual ? (
           <span className="spinner spinner-xs" aria-hidden="true" />
         ) : state === "idle" ? (
-          <CheckIcon size={14} />
+          <Check size={14} aria-hidden="true" />
         ) : (
-          <OfflineIcon size={14} />
+          <CircleOff size={14} aria-hidden="true" />
         )}
       </span>
-      <button type="button" className="icon-btn menu-btn" aria-label="Open sidebar" onClick={onMenu}>
-        <MenuIcon size={18} />
-      </button>
+      <IconButton
+        label="Open sidebar"
+        icon={<Menu className="size-[18px]" />}
+        className="menu-btn"
+        onClick={onMenu}
+      />
       <div className="header-info">
         <div className="header-title-row">
           <h1 className="header-title" title={title}>
@@ -127,21 +141,25 @@ export function Header({
         </div>
       </div>
       <div className="header-controls">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onImport} title="Import a saved session from disk">
-          Import
-        </button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onStartCli} title="Start a new pi CLI in tmux">
-          Start CLI
-        </button>
+        <IconButton
+          label="Import session"
+          tooltip="Import a saved session from disk"
+          icon={<Import />}
+          onClick={onImport}
+        />
+        <IconButton
+          label="Start CLI"
+          tooltip="Start a new pi CLI in tmux"
+          icon={<Terminal />}
+          onClick={onStartCli}
+        />
         {canCloseSession(summary ?? (conv ? { source: conv.source } : null)) && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
+          <IconButton
+            label="Close session"
+            tooltip="Close session (asks the terminal pi to quit)"
+            icon={<Power />}
             onClick={onCloseSession}
-            title="Close session (asks the terminal pi to quit)"
-          >
-            Close session
-          </button>
+          />
         )}
       </div>
     </header>

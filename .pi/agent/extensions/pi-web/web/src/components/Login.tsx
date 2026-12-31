@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Btn } from "./kit/Btn.tsx";
 
 export interface LoginProps {
   onSubmit: (password: string) => void | Promise<void>;
@@ -49,9 +50,9 @@ export function Login({ onSubmit, busy, error, passwordRequired = true }: LoginP
             {error}
           </div>
         )}
-        <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+        <Btn type="submit" variant="default" size="default" className="w-full" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
-        </button>
+        </Btn>
         <p className="login-hint">Password cookie auth · local daemon only</p>
       </form>
     </div>

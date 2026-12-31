@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
-import { MenuIcon } from "./Icons.tsx";
+import { Menu } from "lucide-react";
+import { IconButton } from "./kit/IconButton.tsx";
+import { Btn } from "./kit/Btn.tsx";
 import { PluginSlot, useSlotContribution } from "../plugins/Slot.tsx";
 import {
   MAIN_VIEW_BACK_CLASS,
@@ -57,22 +59,26 @@ export function MainView({ viewId, host, onClose, onMenu }: MainViewProps) {
   return (
     <div className={MAIN_VIEW_CLASS} data-main-view={viewId} ref={rootRef}>
       <header className={MAIN_VIEW_HEADER_CLASS}>
-        <button type="button" className="icon-btn menu-btn" aria-label="Open sidebar" onClick={onMenu}>
-          <MenuIcon size={18} />
-        </button>
+        <IconButton
+          label="Open sidebar"
+          icon={<Menu className="size-[18px]" />}
+          className="menu-btn"
+          onClick={onMenu}
+        />
         <h1 className={MAIN_VIEW_TITLE_CLASS} title={title}>
           {title}
         </h1>
-        <button
-          type="button"
-          className={`btn btn-ghost btn-sm ${MAIN_VIEW_BACK_CLASS}`}
+        <Btn
+          variant="ghost"
+          size="sm"
+          className={MAIN_VIEW_BACK_CLASS}
           title="Back to session (Esc)"
           aria-label={MAIN_VIEW_BACK_LABEL}
           onClick={onClose}
           ref={backRef}
         >
           {MAIN_VIEW_BACK_LABEL}
-        </button>
+        </Btn>
       </header>
       <div className={MAIN_VIEW_BODY_CLASS}>
         <PluginSlot name="main" host={host} only={viewId} />
