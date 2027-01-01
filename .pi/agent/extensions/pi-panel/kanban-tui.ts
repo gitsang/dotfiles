@@ -27,8 +27,7 @@
 import {
 	UNKNOWN_COLUMN_ID,
 	isStateLabel,
-	labelName,
-	statusOf,
+	labelMatches,
 	type BoardListKind,
 } from "./kanban/model.ts";
 import type { BoardView, ItemView, KanbanItemView } from "./kanban/query.ts";
@@ -196,7 +195,6 @@ export interface TuiCard {
 	project: string;
 	title: string;
 	description: string;
-	status: string;
 	assignees: string[];
 	labels: string[];
 	comments: number;
@@ -249,7 +247,6 @@ export function cardFromItemView(view: KanbanItemView): TuiCard {
 		project: view.project,
 		title: view.title,
 		description: view.description,
-		status: view.status,
 		assignees: [...view.assignees],
 		labels: [...view.labels],
 		comments: view.comments,
@@ -465,17 +462,15 @@ export function initialTuiState(opts: { filter?: string; status?: string } = {})
 }
 
 /**
- * What moving a card into a list writes: a state (`status`, the short state
- * name), a close/reopen (`archived`) or another label (`label`). Exactly one is
- * set; `undefined` (from `targetEffect`) means the card's project has no such
- * list and the move is refused.
+ * What moving a card into a list writes: a close/reopen (`archived`) or a label
+ * (`label`, e.g. `state::doing` or `priority::high`). Exactly one is set;
+ * `undefined` (from `targetEffect`) means the card's project has no such list
+ * and the move is refused.
  */
 export interface TuiMovePlan {
-	/** state short name (`doing`) → a `move` effect */
-	status?: string;
 	/** true = close, false = reopen → an `archive` effect */
 	archived?: boolean;
-	/** a non-state scoped/unscoped label (`priority::high`) → a `move-list` effect */
+	/** a label (`state::doing`, `priority::high`) → a `move-list` effect */
 	label?: string;
 }
 
@@ -496,9 +491,9 @@ export interface TuiContext {
 }
 
 /**
- * The move plan of a rendered column: a `state::*` list sets the state, the
- * Closed/Open lists close/reopen the card, any other label list applies its
- * label. The `unknown` bucket is not a list at all.
+ * The move plan of a rendered column: a label list applies its label (a
+ * `state::*` list swaps the state label), the Closed/Open lists close/reopen
+ * the card. The `unknown` bucket is not a list at all.
  */
 export function columnMovePlan(column: TuiColumn): TuiMovePlan | undefined {
 	if (column.id === UNKNOWN_COLUMN_ID) return undefined;
@@ -507,7 +502,7 @@ export function columnMovePlan(column: TuiColumn): TuiMovePlan | undefined {
 	if (column.kind === "label") {
 		const label = column.label ?? "";
 		if (label.length === 0) return undefined;
-		return isStateLabel(label) ? { status: labelName(label) } : { label };
+		return { label };
 	}
 	return undefined;
 }
@@ -723,7 +718,6 @@ export type TuiEffect =
 	| { type: "reload" }
 	| { type: "view"; all: boolean; project?: string }
 	| { type: "open-detail"; project: string; number: number }
-	| { type: "move"; project: string; number: number; status: string; expectedRev: number }
 	| { type: "move-list"; project: string; number: number; label: string; expectedRev: number }
 	| { type: "claim"; project: string; number: number; expectedRev: number }
 	| { type: "release"; project: string; number: number; expectedRev: number }
@@ -747,18 +741,6 @@ function moveCardEffect(
 	if (target.id === UNKNOWN_COLUMN_ID) return { message: "can not move into the unknown bucket" };
 	const plan = ctx.targetEffect ? ctx.targetEffect(card, target) : columnMovePlan(target);
 	if (plan === undefined) return { message: `${card.project} has no ${target.canonical} column` };
-	if (plan.status !== undefined) {
-		if (statusOf(card) === plan.status) return { message: `already in ${target.name}` };
-		return {
-			effect: {
-				type: "move",
-				project: card.project,
-				number: card.number,
-				status: plan.status,
-				expectedRev: card.rev,
-			},
-		};
-	}
 	if (plan.archived !== undefined) {
 		if ((card.archived === true) === plan.archived) return { message: `already in ${target.name}` };
 		return {
@@ -772,7 +754,7 @@ function moveCardEffect(
 		};
 	}
 	if (plan.label !== undefined) {
-		if (card.labels.includes(plan.label)) return { message: `already in ${target.name}` };
+		if (labelMatches(card.labels, plan.label)) return { message: `already in ${target.name}` };
 		return {
 			effect: {
 				type: "move-list",
@@ -1411,10 +1393,10 @@ export function detailBodyLines(detail: TuiDetail, width: number): string[] {
 	const wrapWidth = Math.max(20, width - 2);
 	const lines: string[] = [];
 	lines.push(` #${card.number} ${card.title}`);
-	const facts: string[] = [` status: ${card.status}`];
+	const facts: string[] = [];
 	if (card.weight !== undefined) facts.push(`weight: ${card.weight}`);
 	facts.push(`rev: ${card.rev}`);
-	lines.push(clipToWidth(facts.join(` ${TUI_GLYPHS.sep} `), width));
+	lines.push(clipToWidth(` ${facts.join(` ${TUI_GLYPHS.sep} `)}`, width));
 	if (card.archived === true) lines.push(clipToWidth(" closed: yes (x reopens it)", width));
 	lines.push(
 		clipToWidth(

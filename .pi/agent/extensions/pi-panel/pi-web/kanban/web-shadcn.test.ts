@@ -71,7 +71,6 @@ test("the K2 chrome is built from the host kit / shadcn primitives with lucide i
 		"@/components/ui/select",
 		"@/components/ui/sheet",
 		"@/components/ui/skeleton",
-		"@/components/ui/toggle",
 	]) {
 		assert.ok(TSX.includes(`from "${specifier}"`), `web.tsx must import ${specifier}`);
 	}
@@ -164,7 +163,9 @@ test("the plugin injects its compiled Tailwind sheet and every imported host com
 	});
 	assert.ok(rendered.length >= 8, `expected the kit + vendored components to be imported, got ${rendered.join(", ")}`);
 	// K3: every primitive the migration reached is both imported and scanned
-	assert.ok(rendered.length >= 21, `expected the K3 primitives to be imported too, got ${rendered.length}`);
+	// (the `Toggle` went with the drawer's State chips: labels only now)
+	assert.equal(rendered.length >= 20, true, `expected the K3 primitives to be imported too, got ${rendered.length}`);
+	assert.equal(rendered.includes("components/ui/toggle"), false, "the State chip Toggle is gone");
 	for (const specifier of rendered) {
 		assert.ok(scanned.includes(specifier), `web.css does not scan ${specifier} — its utilities would be missing`);
 	}

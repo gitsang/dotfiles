@@ -8,15 +8,16 @@
  *                           `--closed` also lists the closed (= archived) items inline
  *   lists [project|--all]   the board's lists (Open + label lists + Closed) with counts
  *                           and the List Options (showOpenList / showClosedList)
- *   new --project <id> <title…>  create an item (human actor, `$USER`; state::todo)
+ *   new --project <id> <title…>  create an item (human actor, `$USER`; no label by default —
+ *                           move it onto a state list to give it one)
  *   claim <id>              become an assignee
  *   release <id>            give the item up
- *   done <id>               move the item to state::done (reopens a closed item)
- *   move <id> <state|list>  move the item: a state (doing / state::doing / state-doing,
- *                           planning → idea) or a list (open, closed, <list id>).
- *                           Moving onto a state list takes a closed item OUT of the
- *                           Closed list (it reopens, and the notice says so); `open`
- *                           reopens and `closed` closes without touching the state
+ *   done <id>               move the item onto state::done (reopens a closed item)
+ *   move <id> <state|list>  move the item onto a board list: a list id (state-doing, open,
+ *                           closed), a label (state::doing, priority::high) or a short
+ *                           label name (doing). Moving onto a state list takes a closed item
+ *                           OUT of the Closed list (it reopens, and the notice says so);
+ *                           `open` reopens and `closed` closes without touching the labels
  *   comment <id> <text…>    append a comment
  *   close <id>              close the item (the `archived` flag: it leaves the Open list
  *                           and the label lists, and lands in the Closed list)
@@ -30,15 +31,16 @@
  *                           flip one of the project board's List Options
  *   migrate [--project <id>] [--dry-run]
  *                           bring the store to the board-list shape (state::* labels +
- *                           board config); idempotent, `--dry-run` reports only
+ *                           board config, a legacy `status` folded into its state::*
+ *                           label and stripped); idempotent, `--dry-run` reports only
  *   sync                    local-only repair (no remote sync in v1)
  *
- * An item's state is a `state::*` scoped label (`state::todo`/`state::doing`/
- * `state::idea`/`state::done`, mutually exclusive; `planning` folds into
- * `idea`) and `status` is its derived mirror. The board renders lists: the Open
+ * An item has only labels: its state is a `state::*` scoped label (`state::todo`/
+ * `state::doing`/`state::idea`/`state::done`, mutually exclusive like any scoped label)
+ * and there is no separate status field. The board renders lists: the Open
  * list, one list per label list in the project's board config, and the Closed
- * list — close is separate from the state (`archived`/`closedAt`), so closing
- * keeps the state label and `state::done` never closes.
+ * list — close is separate from the labels (`archived`/`closedAt`), so closing
+ * keeps the labels and `state::done` never closes.
  *
  * A kanban project is a logical project a human maintains: there is no cwd →
  * project fallback, so `new` (and an item id given as a bare number) names its
@@ -65,12 +67,12 @@ import { resolveKanbanDir } from "./kanban/io.ts";
 import {
 	defaultBoardConfig,
 	humanActor,
-	isStateLabel,
 	itemKey,
+	labelName,
 	listForId,
 	nonEmptyString,
 	normalizeBoardConfig,
-	statusOf,
+	stateLabel,
 	type BoardList,
 } from "./kanban/model.ts";
 import { createProject, deleteProject, findProject, listProjects, updateProject } from "./kanban/projects.ts";
@@ -79,7 +81,6 @@ import {
 	archiveItem,
 	createItem,
 	deleteItem,
-	moveItem,
 	moveItemToList,
 	claimItem,
 	releaseItem,
@@ -351,7 +352,8 @@ function newCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 		return;
 	}
 	const item = created.item;
-	notice(ctx, `kanban: created ${itemKey(item.project, item.number)} (${item.status}): ${item.title}`, "info");
+	// a fresh item has no label: it shows up in the Open list until it is moved
+	notice(ctx, `kanban: created ${itemKey(item.project, item.number)}: ${item.title}`, "info");
 }
 
 /** The item a `<id>` word names, resolved as the human actor. */
@@ -416,7 +418,16 @@ function listIdsFor(root: string, project: string): string {
 	return ["open", ...boardConfigFor(root, project).lists.map((list) => list.id), "closed"].join(", ");
 }
 
-/** Move one item onto a board list (state list, other label list, Open or Closed). */
+/** The one-word destination of a move: a label list's short name, else the list id. */
+function destinationOf(list: BoardList): string {
+	if (list.kind === "label") {
+		const name = labelName(list.label ?? "");
+		if (name.length > 0) return name;
+	}
+	return list.id;
+}
+
+/** Move one item onto a board list (a state::* list, another label list, Open or Closed). */
 function moveToList(
 	ctx: ExtensionContext,
 	target: { root: string; project: string; number: number },
@@ -432,15 +443,13 @@ function moveToList(
 		return;
 	}
 	const item = moved.item;
-	const destination = list.kind === "label" && isStateLabel(list.label ?? "") ? statusOf(item) : list.id;
 	const note = moved.note !== undefined ? ` — ${moved.note}` : "";
-	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → ${destination}${note}`, "info");
+	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → ${destinationOf(list)}${note}`, "info");
 }
 
 /**
- * `move <id> <state|list>`: a state short name (`doing`), a state label
- * (`state::doing`), a list id (`state-doing`) or one of the implicit lists
- * (`open`, `closed`). `planning` folds into `idea`.
+ * `move <id> <state|list>`: a list id (`state-doing`, `open`, `closed`), a label
+ * (`state::doing`, `priority::high`) or a short label name (`doing`).
  */
 function moveCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	const wanted = args.words[1];
@@ -466,17 +475,24 @@ function moveCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	moveToList(ctx, target, list);
 }
 
-/** `done <id>`: the `state::done` state label (the same as `move <id> state-done`). */
+/** `done <id>`: the `state::done` label (the same as `move <id> state-done`). */
 function doneCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	const target = targetOf(args, ctx);
 	if (!target) return;
-	const moved = moveItem(target.root, target.project, target.number, "done", { actor: humanActor() });
+	const moved = moveItemToList(
+		target.root,
+		target.project,
+		target.number,
+		{ label: stateLabel("done") },
+		{ actor: humanActor() },
+	);
 	if (!moved.ok) {
 		notice(ctx, `kanban: ${moved.error.message}`, "warning");
 		return;
 	}
 	const item = moved.item;
-	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → ${statusOf(item)}`, "info");
+	const note = moved.note !== undefined ? ` — ${moved.note}` : "";
+	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → done${note}`, "info");
 }
 
 function commentCommand(args: ParsedArgs, ctx: ExtensionContext): void {

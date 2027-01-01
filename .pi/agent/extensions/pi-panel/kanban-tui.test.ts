@@ -66,7 +66,6 @@ function card(number: number, title: string, extra: Partial<TuiCard> = {}): TuiC
 		project: "demo",
 		title,
 		description: "",
-		status: "doing",
 		assignees: [],
 		labels: [],
 		comments: 0,
@@ -110,15 +109,15 @@ function fiveColumnBoard(): TuiBoard {
 		broken: 0,
 		columns: [
 			column("doing", [
-				card(1, "Alpha task", { comments: 2, assignees: ["agent:me"], labels: ["ui"] }),
+				card(1, "Alpha task", { comments: 2, assignees: ["agent:me"], labels: ["ui", "state::doing"] }),
 			]),
 			column("todo", [
-				card(2, "Beta task", { status: "todo", assignees: ["agent:other"] }),
-				card(3, "Gamma task", { status: "todo" }),
+				card(2, "Beta task", { labels: ["state::todo"], assignees: ["agent:other"] }),
+				card(3, "Gamma task", { labels: ["state::todo"] }),
 			]),
 			column("planning", []),
-			column("idea", [card(4, "Delta task", { status: "idea" })]),
-			column("done", [card(5, "Epsilon task", { status: "done" })], true),
+			column("idea", [card(4, "Delta task", { labels: ["state::idea"] })]),
+			column("done", [card(5, "Epsilon task", { labels: ["state::done"] })], true),
 		],
 	};
 }
@@ -179,12 +178,11 @@ function itemViewFixture(): ItemView {
 		project: "demo",
 		title: "Deep work",
 		description: "line one\nline two",
-		status: "todo",
 		order: 1024,
 		assignees: ["agent:me"],
 		participants: [],
-		labels: ["ui"],
-		links: [{ type: "blocks", item: 4, key: "demo#4", title: "Other", status: "idea" }],
+		labels: ["ui", "state::todo"],
+		links: [{ type: "blocks", item: 4, key: "demo#4", title: "Other" }],
 		children: [8, 9],
 		comments: 1,
 		createdBy: { id: "agent:me", kind: "agent", name: "me" },
@@ -453,7 +451,7 @@ test("renderFrame: an empty column keeps its header count and shows no cards", (
 
 test("renderFrame: overflow column shows `⋮ +N` and scrolls with the selection", () => {
 	const cards = Array.from({ length: 30 }, (_v, index) =>
-		card(index + 1, `Card ${index + 1}`, { status: "todo" }),
+		card(index + 1, `Card ${index + 1}`, { labels: ["state::todo"] }),
 	);
 	const board: TuiBoard = {
 		all: false,
@@ -531,7 +529,7 @@ test("renderFrame: colour never widens a row — long column names still clip to
 				name,
 				canonical: `c${index}`,
 				done: index === names.length - 1,
-				items: [card(index + 1, "a title long enough to be clipped somewhere", { status: `c${index}` })],
+				items: [card(index + 1, "a title long enough to be clipped somewhere")],
 			})),
 		};
 		for (const width of [40, 50, 60, 80, 100, 120, 160]) {
@@ -570,7 +568,7 @@ test("renderFrame: colour keeps a clipped non-focus column header inside its cel
 		project: "demo",
 		broken: 0,
 		columns: [
-			{ id: "a", name: "Doing", canonical: "todo", done: false, items: [card(1, "one", { status: "a" })] },
+			{ id: "a", name: "Doing", canonical: "todo", done: false, items: [card(1, "one")] },
 			{ id: "b", name: "Waiting for review from the team", canonical: "review", done: false, items: [] },
 		],
 	};
@@ -623,10 +621,10 @@ test("detailBodyLines renders every documented field", () => {
 	const lines = detailBodyLines(detail, 100);
 	const text = lines.join("\n");
 	assert.ok(text.includes("#7 Deep work"));
-	assert.ok(text.includes("status: todo"));
+	assert.ok(text.includes("rev: 3"));
 	assert.ok(text.includes("weight: 3"));
 	assert.ok(text.includes("assignees: me"));
-	assert.ok(text.includes("labels: ui"));
+	assert.ok(text.includes("labels: ui, state::todo"));
 	assert.ok(text.includes("parent: #3 Parent task"));
 	assert.ok(text.includes("children: #8, #9"));
 	assert.ok(text.includes("links: blocks #4 Other"));
@@ -780,7 +778,7 @@ test("normal mode: h/l and arrows move focus, clamped, 1..5 jump directly", () =
 });
 
 test("normal mode: j/k, g/G and PgUp/PgDn move the selection inside the column", () => {
-	const cards = Array.from({ length: 30 }, (_v, index) => card(index + 1, `Card ${index + 1}`, { status: "todo" }));
+	const cards = Array.from({ length: 30 }, (_v, index) => card(index + 1, `Card ${index + 1}`, { labels: ["state::todo"] }));
 	const board: TuiBoard = { all: false, project: "demo", broken: 0, columns: [column("todo", cards)] };
 	const ctx = ctxFor(board, { width: 80, height: 24 });
 	let state = clampTuiState(initialTuiState(), ctx);
@@ -860,7 +858,7 @@ test("normal mode: z toggles zoom, r asks for a reload", () => {
 // Reducer: writes (move / claim / release / comment)
 // ---------------------------------------------------------------------------
 
-test("move mode: m then a column key and Enter emits one move with the expected rev", () => {
+test("move mode: m then a column key and Enter emits one move onto that list with the expected rev", () => {
 	const ctx = ctxFor(fiveColumnBoard());
 	let state = clampTuiState(initialTuiState(), ctx);
 	state = press(state, "m", ctx).state;
@@ -871,7 +869,7 @@ test("move mode: m then a column key and Enter emits one move with the expected 
 	const reduction = press(state, keyOf("\r"), ctx);
 	assert.equal(reduction.state.mode, "normal");
 	assert.deepEqual(reduction.effects, [
-		{ type: "move", project: "demo", number: 1, status: "todo", expectedRev: 1 },
+		{ type: "move-list", project: "demo", number: 1, label: "state::todo", expectedRev: 1 },
 	]);
 });
 
@@ -896,7 +894,7 @@ test("H/L move the card one column left/right and stop at the edges", () => {
 	let state = clampTuiState(initialTuiState(), ctx);
 	const right = press(state, "L", ctx);
 	assert.deepEqual(right.effects, [
-		{ type: "move", project: "demo", number: 1, status: "todo", expectedRev: 1 },
+		{ type: "move-list", project: "demo", number: 1, label: "state::todo", expectedRev: 1 },
 	]);
 	const left = press(state, "H", ctx);
 	assert.deepEqual(left.effects, []);
@@ -913,17 +911,17 @@ test("move targets use ctx.targetEffect for the global view's lists", () => {
 		project: undefined,
 		broken: 0,
 		columns: [
-			column("doing", [card(1, "Alpha", { project: "demo", status: "in-progress" })]),
+			column("doing", [card(1, "Alpha", { project: "demo", labels: ["state::in-progress"] })]),
 			column("done", [], true),
 		],
 	};
 	const ctx = ctxFor(board, {
-		targetEffect: (_card, target) => ({ status: target.canonical === "done" ? "shipped" : "in-progress" }),
+		targetEffect: (_card, target) => ({ label: target.canonical === "done" ? "state::shipped" : "state::in-progress" }),
 	});
 	const state = clampTuiState(initialTuiState(), ctx);
 	const reduction = press(state, "L", ctx);
 	assert.deepEqual(reduction.effects, [
-		{ type: "move", project: "demo", number: 1, status: "shipped", expectedRev: 1 },
+		{ type: "move-list", project: "demo", number: 1, label: "state::shipped", expectedRev: 1 },
 	]);
 });
 
@@ -933,7 +931,7 @@ test("a move into a column the card's project does not have is refused with a me
 		project: undefined,
 		broken: 0,
 		columns: [
-			column("doing", [card(1, "Alpha", { project: "demo", status: "doing" })]),
+			column("doing", [card(1, "Alpha", { project: "demo", labels: ["state::doing"] })]),
 			column("todo", []),
 		],
 	};
@@ -956,7 +954,7 @@ test("the unknown bucket is never a move target", () => {
 		project: undefined,
 		broken: 0,
 		columns: [
-			column("doing", [card(1, "Alpha", { project: "demo", status: "weird" })]),
+			column("doing", [card(1, "Alpha", { project: "demo", labels: ["state::weird"] })]),
 			{ id: "unknown", kind: "label", name: "Unknown", canonical: "unknown", done: false, items: [] },
 		],
 	};
@@ -1396,9 +1394,9 @@ test("helpLines document x, X and C, fit 80x24 and name the lists", () => {
 
 /** A realistic board view: Open + the four state lists, optionally Closed. */
 function listBoard(opts: { closed?: boolean } = {}): TuiBoard {
-	const doing = card(1, "Alpha task", { status: "doing", labels: ["ui", "state::doing"] });
-	const todo = card(2, "Beta task", { status: "todo", labels: ["state::todo"] });
-	const closed = card(3, "Gamma task", { status: "done", labels: ["state::done"], archived: true });
+	const doing = card(1, "Alpha task", { labels: ["ui", "state::doing"] });
+	const todo = card(2, "Beta task", { labels: ["state::todo"] });
+	const closed = card(3, "Gamma task", { labels: ["state::done"], archived: true });
 	return {
 		all: false,
 		project: "demo",
@@ -1414,20 +1412,20 @@ function listBoard(opts: { closed?: boolean } = {}): TuiBoard {
 	};
 }
 
-test("columnMovePlan maps a list to what a move writes: state, close/reopen or a label", () => {
+test("columnMovePlan maps a list to what a move writes: its label or close/reopen", () => {
 	const doing = column("state-doing", [], false, { label: "state::doing", name: "Doing" });
 	const priority = column("priority-high", [], false, { label: "priority::high", name: "High" });
 	const open = column("open", [], false, { kind: "open", label: undefined, name: "Open" });
 	const closed = column("closed", [], true, { kind: "closed", label: undefined, name: "Closed" });
 	const unknown = { id: "unknown", kind: "label" as const, name: "Unknown", canonical: "unknown", done: false, items: [] };
-	assert.deepEqual(columnMovePlan(doing), { status: "doing" });
+	assert.deepEqual(columnMovePlan(doing), { label: "state::doing" });
 	assert.deepEqual(columnMovePlan(priority), { label: "priority::high" });
 	assert.deepEqual(columnMovePlan(open), { archived: false });
 	assert.deepEqual(columnMovePlan(closed), { archived: true });
 	assert.equal(columnMovePlan(unknown), undefined, "the unknown bucket is not a list");
 });
 
-test("moving onto a state list emits a move; onto Closed/Open it emits an archive (close/reopen)", () => {
+test("moving onto a label list emits a move-list; onto Closed/Open it emits an archive (close/reopen)", () => {
 	// focus Open: #1 is selected there
 	const ctx = ctxFor(listBoard());
 	let state = clampTuiState(initialTuiState(), ctx);
@@ -1435,11 +1433,11 @@ test("moving onto a state list emits a move; onto Closed/Open it emits an archiv
 	state = press(state, "3", ctx).state; // Todo
 	const toState = press(state, "\r", ctx);
 	assert.deepEqual(toState.effects, [
-		{ type: "move", project: "demo", number: 1, status: "todo", expectedRev: 1 },
+		{ type: "move-list", project: "demo", number: 1, label: "state::todo", expectedRev: 1 },
 	]);
-	// moving onto the column of the card's own state is a no-op message
+	// moving onto the column of the card's own state label is a no-op message
 	const already = press(press(state, "2", ctx).state, "\r", ctx);
-	assert.deepEqual(already.effects, [], "the same column as the card's state is a no-op");
+	assert.deepEqual(already.effects, [], "the same column as the card's state label is a no-op");
 	assert.ok(already.state.message.includes("already in Doing"), already.state.message);
 
 	// Closed is not on the board: the global/board toggle is what shows it, but a
@@ -1449,10 +1447,10 @@ test("moving onto a state list emits a move; onto Closed/Open it emits an archiv
 	let closedState = clampTuiState(initialTuiState(), closedCtx);
 	closedState = press(closedState, "4", closedCtx).state; // focus Closed (index 3)
 	closedState = press(closedState, "g", closedCtx).state; // #3 (already closed)
-	// H steps left onto Todo (index 2): a state move, which reopens the card
+	// H steps left onto Todo (index 2): a label move, which reopens the card
 	assert.deepEqual(press(closedState, "H", closedCtx).effects, [
-		{ type: "move", project: "demo", number: 3, status: "todo", expectedRev: 1 },
-	], "moving a closed card onto a state list reopens it via the state move");
+		{ type: "move-list", project: "demo", number: 3, label: "state::todo", expectedRev: 1 },
+	], "moving a closed card onto a state list reopens it via the state label");
 	// and from the Open column: closing lands it in the Closed list
 	let openState = clampTuiState(initialTuiState(), closedCtx);
 	openState = press(openState, "m", closedCtx).state;

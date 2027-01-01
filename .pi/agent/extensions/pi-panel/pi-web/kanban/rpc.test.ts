@@ -58,8 +58,11 @@ test("every advertised method is dispatched (nothing falls through to unknown-me
 test("board: project scope returns the board's lists, pools, projects and actor", () => {
 	const root = makeRoot();
 	register(root, "alpha", []);
-	const first = createItem(root, "alpha", "First task", { labels: ["web"], assignees: ["agent:bob"] });
-	createItem(root, "alpha", "Second task", { status: "doing" });
+	const first = createItem(root, "alpha", "First task", {
+		labels: ["web", "state::todo"],
+		assignees: ["agent:bob"],
+	});
+	createItem(root, "alpha", "Second task", { labels: ["state::doing"] });
 
 	const payload = call(root, "board", { scope: "project", project: "alpha" });
 	assert.equal(payload.ok, true);
@@ -131,8 +134,8 @@ test("board: global scope groups every registered project by list id", () => {
 	const root = makeRoot();
 	register(root, "alpha");
 	register(root, "beta");
-	createItem(root, "alpha", "Alpha todo");
-	const betaDoing = createItem(root, "beta", "Beta doing", { status: "doing" });
+	createItem(root, "alpha", "Alpha todo", { labels: ["state::todo"] });
+	const betaDoing = createItem(root, "beta", "Beta doing", { labels: ["state::doing"] });
 
 	const payload = call(root, "board", { scope: "all" });
 	assert.equal(payload.ok, true);
@@ -157,8 +160,14 @@ test("board: global scope groups every registered project by list id", () => {
 test("board: filters narrow items but keep the full label/assignee pools", () => {
 	const root = makeRoot();
 	register(root, "alpha");
-	createItem(root, "alpha", "Fix the frobnicator", { labels: ["bug"], assignees: ["agent:bob"] });
-	createItem(root, "alpha", "Write docs", { labels: ["docs"], assignees: ["agent:alice"] });
+	createItem(root, "alpha", "Fix the frobnicator", {
+		labels: ["bug", "state::todo"],
+		assignees: ["agent:bob"],
+	});
+	createItem(root, "alpha", "Write docs", {
+		labels: ["docs", "state::todo"],
+		assignees: ["agent:alice"],
+	});
 
 	const unique = (board: any) => [
 		...new Set(board.columns.flatMap((column: any) => column.items.map((item: any) => item.title))),
@@ -273,10 +282,17 @@ test("project_create / project_update / project_delete manage the registry", () 
 		"an empty column list resets to the five defaults",
 	);
 
-	// the project's columns are the board's columns
+	// the board's lists are still the ones the project was created with: a
+	// `columns` patch never re-derives them (only `board` does)
 	const item = createItem(root, "yvault", "On the custom board");
-	const moved = call(root, "move", { project: "yvault", number: item.number, status: "doing" });
+	const boardAfter = call(root, "board", { project: "yvault" });
+	assert.deepEqual(
+		boardAfter.board.columns.map((column: any) => column.id),
+		["open", "state-todo", "state-done"],
+	);
+	const moved = call(root, "move", { project: "yvault", number: item.number, list: "state-todo" });
 	assert.equal(moved.ok, true);
+	assert.deepEqual(moved.item.labels, ["state::todo"]);
 
 	const missing = call(root, "project_update", { project: "nope", patch: { name: "x" } });
 	assert.equal(missing.ok, false);
@@ -306,7 +322,7 @@ test("board: an explicit project selects that board, no project means the global
 	const root = makeRoot();
 	register(root, "first");
 	register(root, "repo");
-	createItem(root, "repo", "In the repo project");
+	createItem(root, "repo", "In the repo project", { labels: ["state::todo"] });
 
 	const payload = call(root, "board", { project: "repo" });
 	assert.equal(payload.scope, "project");
@@ -347,7 +363,7 @@ test("item: returns the view with children, parent summary, columns and events",
 	assert.equal(payload.ok, true);
 	assert.equal(payload.view.item.number, parent.number);
 	assert.deepEqual(payload.view.children, [child.number]);
-	assert.deepEqual(payload.childItems, [{ number: child.number, title: "Child", status: "todo" }]);
+	assert.deepEqual(payload.childItems, [{ number: child.number, title: "Child", labels: [] }]);
 	assert.equal(payload.parentItem, null);
 	assert.deepEqual(
 		payload.view.comments.map((comment: any) => comment.body),
@@ -367,7 +383,7 @@ test("item: returns the view with children, parent summary, columns and events",
 	assert.deepEqual(childView.parentItem, {
 		number: parent.number,
 		title: "Parent",
-		status: "todo",
+		labels: [],
 	});
 
 	const missing = call(root, "item", { project: "alpha", number: 999 });
@@ -388,17 +404,23 @@ test("create: validates the project and title, and records the human actor", () 
 		project: "alpha",
 		title: "With fields",
 		description: "body",
-		status: "doing",
 		weight: 3,
 		dueDate: "2030-01-02",
 		assignees: ["human:tester"],
-		labels: ["web"],
+		labels: ["state::doing", "web"],
 	});
 	assert.equal(created.ok, true);
 	assert.equal(created.item.createdBy.id, "human:tester");
-	assert.equal(created.item.status, "doing");
+	assert.deepEqual(created.item.labels, ["state::doing", "web"]);
+	assert.equal("status" in created.item, false, "an item has no status any more");
 	assert.equal(created.item.weight, 3);
 	assert.equal(created.item.dueDate, "2030-01-02");
+
+	// `status` is gone: naming it is an invalid request, not a silent no-op
+	const removed = call(root, "create", { project: "alpha", title: "Old client", status: "doing" });
+	assert.equal(removed.ok, false);
+	assert.equal(removed.code, "invalid");
+	assert.match(removed.error, /status was removed/);
 
 	const badDate = call(root, "create", { project: "alpha", title: "x", dueDate: "tomorrow" });
 	assert.equal(badDate.ok, false);
@@ -467,27 +489,25 @@ test("update: clearing an optional field sends null", () => {
 	assert.equal(cleared.item.dueDate, undefined);
 });
 
-test("move: status + order, and a stale rev conflicts", () => {
+test("move: list + order, and a stale rev conflicts", () => {
 	const root = makeRoot();
 	register(root, "alpha");
-	const first = createItem(root, "alpha", "First", { status: "todo" });
-	const second = createItem(root, "alpha", "Second", { status: "todo" });
+	const first = createItem(root, "alpha", "First", { labels: ["state::todo"] });
+	const second = createItem(root, "alpha", "Second", { labels: ["state::todo"] });
 
 	const moved = call(root, "move", {
 		project: "alpha",
 		number: second.number,
-		status: "todo",
+		list: "state-todo",
 		order: first.order - 1024,
 		expectedRev: second.rev,
 	});
 	assert.equal(moved.ok, true);
-	assert.equal(moved.item.status, "todo");
+	assert.deepEqual(moved.item.labels, ["state::todo"], "moving onto the list it is already in keeps the labels");
 	assert.equal(moved.item.order < first.order, true);
-	assert.equal(moved.item.labels.includes("state::todo"), true);
 
-	const toDone = call(root, "move", { project: "alpha", number: first.number, status: "done" });
+	const toDone = call(root, "move", { project: "alpha", number: first.number, list: "state-done" });
 	assert.equal(toDone.ok, true);
-	assert.equal(toDone.item.status, "done");
 	assert.deepEqual(toDone.item.labels, ["state::done"]);
 	// `closedAt` / `archived` are close semantics: reaching `state::done` never closes
 	assert.equal(toDone.item.closedAt, null);
@@ -496,25 +516,31 @@ test("move: status + order, and a stale rev conflicts", () => {
 	const stale = call(root, "move", {
 		project: "alpha",
 		number: first.number,
-		status: "todo",
+		list: "state-todo",
 		expectedRev: first.rev,
 	});
 	assert.equal(stale.ok, false);
 	assert.equal(stale.code, "conflict");
-	assert.equal(stale.current.status, "done");
+	assert.deepEqual(stale.current.labels, ["state::done"]);
 
+	// a move names a LIST: `status` is gone (an old client gets told so)
+	const byStatus = call(root, "move", { project: "alpha", number: first.number, status: "todo" });
+	assert.equal(byStatus.ok, false);
+	assert.equal(byStatus.code, "invalid");
+	assert.match(byStatus.error, /status was removed/);
+	assert.equal(call(root, "move", { project: "alpha", number: first.number, list: "" }).code, "invalid");
 	assert.equal(call(root, "move", { project: "alpha", number: first.number }).code, "invalid");
 });
 
 test("move: an item dropped before the first entry lands first, before the tail lands last", () => {
 	const root = makeRoot();
 	register(root, "alpha");
-	const a = createItem(root, "alpha", "A", { status: "todo" });
-	const b = createItem(root, "alpha", "B", { status: "todo" });
-	const c = createItem(root, "alpha", "C", { status: "todo" });
+	const a = createItem(root, "alpha", "A", { labels: ["state::todo"] });
+	const b = createItem(root, "alpha", "B", { labels: ["state::todo"] });
+	const c = createItem(root, "alpha", "C", { labels: ["state::todo"] });
 
-	call(root, "move", { project: "alpha", number: c.number, status: "todo", order: a.order - 1048576 });
-	call(root, "move", { project: "alpha", number: a.number, status: "todo", order: b.order + 1048576 });
+	call(root, "move", { project: "alpha", number: c.number, list: "state-todo", order: a.order - 1048576 });
+	call(root, "move", { project: "alpha", number: a.number, list: "state-todo", order: b.order + 1048576 });
 	const payload = call(root, "board", { project: "alpha" });
 	const todo = payload.board.columns.find((column: any) => column.id === "state-todo");
 	assert.deepEqual(
@@ -634,7 +660,7 @@ test("parent: set, clear, missing parent and cycle refusal", () => {
 test("archive: hides the item from the board and can be undone", () => {
 	const root = makeRoot();
 	register(root, "alpha");
-	const item = createItem(root, "alpha", "Old");
+	const item = createItem(root, "alpha", "Old", { labels: ["state::todo"] });
 
 	const archived = call(root, "archive", { project: "alpha", number: item.number });
 	assert.equal(archived.ok, true);
@@ -702,7 +728,7 @@ test("delete: refuses an item that is not closed, force deletes it anyway", () =
 test("delete: a closed (archived) item goes without force and leaves the board", () => {
 	const root = makeRoot();
 	register(root, "alpha");
-	const item = createItem(root, "alpha", "Done and closed");
+	const item = createItem(root, "alpha", "Done and closed", { labels: ["state::todo"] });
 	const commented = call(root, "comment", { project: "alpha", number: item.number, body: "one" });
 	assert.equal(commented.ok, true);
 	call(root, "comment", { project: "alpha", number: item.number, body: "two" });
@@ -916,18 +942,18 @@ test("malformed params never throw (they fail as invalid or are treated as empty
 	assert.equal(listProjects(root).some((project) => project.id === "other"), false);
 });
 
-test("move: the target status must be a state, the list must be on the board", () => {
+test("move: the list must be on the board, and there is no state alias any more", () => {
 	const root = makeRoot();
 	register(root, "alpha");
 	const item = createItem(root, "alpha", "Move me");
 
-	const refused = call(root, "move", { project: "alpha", number: item.number, status: "nope" });
+	const refused = call(root, "move", { project: "alpha", number: item.number, list: "nope" });
 	assert.equal(refused.ok, false);
 	assert.equal(refused.code, "invalid");
-	assert.match(refused.error, /unknown state/);
-	assert.match(refused.error, /state::todo, state::doing, state::idea, state::done/);
+	assert.match(refused.error, /unknown list "nope" for alpha/);
+	assert.match(refused.error, /state-doing, state-todo, state-idea, state-done/);
 	const unchanged = call(root, "item", { project: "alpha", number: item.number });
-	assert.equal(unchanged.view.item.status, "todo");
+	assert.deepEqual(unchanged.view.item.labels, []);
 	assert.equal(unchanged.view.item.rev, item.rev);
 
 	// a project's own board lists are what `list` resolves against
@@ -949,10 +975,12 @@ test("move: the target status must be a state, the list must be on the board", (
 	);
 	const good = call(root, "move", { project: "beta", number: betaItem.number, list: "state-todo" });
 	assert.equal(good.ok, true, JSON.stringify(good));
-	// the legacy column id is still a `status` alias for that state
-	const byAlias = call(root, "move", { project: "beta", number: betaItem.number, status: "backlog" });
-	assert.equal(byAlias.ok, true, JSON.stringify(byAlias));
-	assert.equal(byAlias.item.status, "backlog");
+	assert.deepEqual(good.item.labels, ["state::todo"]);
+	// the legacy column id (`backlog`) is NOT a list id and NOT a status alias
+	const byColumnId = call(root, "move", { project: "beta", number: betaItem.number, list: "backlog" });
+	assert.equal(byColumnId.ok, false);
+	assert.equal(byColumnId.code, "invalid");
+	assert.match(byColumnId.error, /unknown list "backlog" for beta/);
 	const offBoard = call(root, "move", { project: "beta", number: betaItem.number, list: "state-doing" });
 	assert.equal(offBoard.ok, false);
 	assert.equal(offBoard.code, "invalid");
@@ -967,7 +995,7 @@ test("expectedRev: an explicit non-integer is invalid instead of being ignored",
 
 	const requests: Array<[string, Record<string, unknown>]> = [
 		["update", { project: "alpha", number: item.number, patch: { title: "Renamed" } }],
-		["move", { project: "alpha", number: item.number, status: "doing" }],
+		["move", { project: "alpha", number: item.number, list: "state-doing" }],
 		["archive", { project: "alpha", number: item.number }],
 		["delete", { project: "alpha", number: item.number, force: true }],
 	];
@@ -981,7 +1009,7 @@ test("expectedRev: an explicit non-integer is invalid instead of being ignored",
 	}
 	const unchanged = call(root, "item", { project: "alpha", number: item.number });
 	assert.equal(unchanged.view.item.title, "Guarded");
-	assert.equal(unchanged.view.item.status, "todo");
+	assert.deepEqual(unchanged.view.item.labels, []);
 	assert.equal(unchanged.view.item.archived, undefined);
 	assert.equal(unchanged.view.item.rev, item.rev);
 
@@ -1003,7 +1031,7 @@ test("expectedRev: an explicit non-integer is invalid instead of being ignored",
 test("item: returns the board's lists, boardColumns and List Options", () => {
 	const root = makeRoot();
 	register(root, "alpha");
-	const created = createItem(root, "alpha", "With lists", { status: "doing" });
+	const created = createItem(root, "alpha", "With lists", { labels: ["state::doing"] });
 
 	const payload = call(root, "item", { project: "alpha", number: created.number });
 	assert.equal(payload.ok, true);
@@ -1066,7 +1094,7 @@ test("project_update: patch.board writes the List Options and the label lists", 
 	);
 
 	// a closed item lands in the Closed list, labels untouched
-	const item = createItem(root, "alpha", "Old");
+	const item = createItem(root, "alpha", "Old", { labels: ["state::todo"] });
 	call(root, "archive", { project: "alpha", number: item.number });
 	const board = call(root, "board", { project: "alpha" });
 	const closedColumn = board.board.columns.find((column: any) => column.id === "closed");
@@ -1118,18 +1146,17 @@ test("move: list targets — a state list, a label list, Open and Closed", () =>
 	assert.equal(patched.ok, true);
 	const item = createItem(root, "alpha", "Card");
 
-	// a state list replaces the state label (same scope, exclusive) and mirrors status
+	// a state list replaces the state label (same scope, exclusive)
 	const doing = call(root, "move", { project: "alpha", number: item.number, list: "state-doing" });
 	assert.equal(doing.ok, true);
 	assert.deepEqual(doing.item.labels, ["state::doing"]);
-	assert.equal(doing.item.status, "doing");
+	assert.equal("status" in doing.item, false, "no derived status on the item");
 	assert.equal(doing.item.closedAt, null);
 
 	// a label list of another scope adds its label and leaves the state alone
 	const high = call(root, "move", { project: "alpha", number: item.number, list: "priority-high" });
 	assert.equal(high.ok, true);
 	assert.deepEqual(high.item.labels, ["state::doing", "priority::high"]);
-	assert.equal(high.item.status, "doing");
 
 	// …and resolves by its full label name too (noop: the item is already in it)
 	const sameList = call(root, "move", { project: "alpha", number: item.number, list: "priority::high" });
@@ -1156,28 +1183,30 @@ test("move: list targets — a state list, a label list, Open and Closed", () =>
 	assert.equal(back.ok, true);
 	assert.equal(back.item.archived, undefined);
 	assert.deepEqual(back.item.labels, ["state::idea", "priority::high"]);
-	assert.equal(back.item.status, "idea");
 	assert.equal(typeof back.note, "string");
-
-	// the legacy `status` alias still names a state (and `planning` folds into idea)
-	const planned = call(root, "move", { project: "alpha", number: item.number, status: "planning" });
-	assert.equal(planned.ok, true);
-	assert.equal(planned.item.status, "idea");
-	assert.deepEqual(planned.item.labels, ["state::idea", "priority::high"]);
 
 	// a drop that changes nothing is a no-op (no rev bump)
 	const noop = call(root, "move", { project: "alpha", number: item.number, list: "state-idea" });
 	assert.equal(noop.ok, true);
-	assert.equal(noop.item.rev, planned.item.rev);
+	assert.equal(noop.item.rev, back.item.rev);
 
-	// exactly one of `list` / `status`
-	const both = call(root, "move", { project: "alpha", number: item.number, list: "closed", status: "todo" });
-	assert.equal(both.ok, false);
-	assert.equal(both.code, "invalid");
-	assert.match(both.error, /either status or list/);
+	// a move names a list: `status` is refused (there is no state alias left) and
+	// `planning` is not an alias for the idea list either
+	const withStatus = call(root, "move", {
+		project: "alpha",
+		number: item.number,
+		list: "closed",
+		status: "todo",
+	});
+	assert.equal(withStatus.ok, false);
+	assert.equal(withStatus.code, "invalid");
+	assert.match(withStatus.error, /status was removed/);
 	const neither = call(root, "move", { project: "alpha", number: item.number });
 	assert.equal(neither.ok, false);
 	assert.equal(neither.code, "invalid");
+	const alias = call(root, "move", { project: "alpha", number: item.number, list: "planning" });
+	assert.equal(alias.ok, false);
+	assert.match(alias.error, /unknown list "planning" for alpha/);
 	// an unknown list is refused with the board's lists
 	const unknown = call(root, "move", { project: "alpha", number: item.number, list: "nope" });
 	assert.equal(unknown.ok, false);
@@ -1194,28 +1223,44 @@ test("move: list targets — a state list, a label list, Open and Closed", () =>
 	assert.equal(stale.code, "conflict");
 });
 
-test("create: a state label in `labels` wins over `status`, default is state::todo", () => {
+test("create: labels only — no state is forced and `status` is refused", () => {
 	const root = makeRoot();
 	register(root, "alpha");
+	// a label-less item stays label-less: it shows up in the Open list only
 	const plain = createItem(root, "alpha", "Plain");
-	assert.deepEqual(plain.labels, ["state::todo"]);
-	assert.equal(plain.status, "todo");
+	assert.deepEqual(plain.labels, []);
+	assert.equal("status" in plain, false);
 
 	const byLabel = createItem(root, "alpha", "By label", { labels: ["state::done", "web"] });
 	assert.deepEqual(byLabel.labels, ["state::done", "web"]);
-	assert.equal(byLabel.status, "done");
 	assert.equal(byLabel.closedAt, null, "state::done never closes an item");
 
-	// both: the state label wins (and the store says so)
+	// scoped labels stay exclusive on create (the last label of a scope wins)
 	const both = call(root, "create", {
 		project: "alpha",
 		title: "Both",
-		status: "todo",
-		labels: ["state::doing"],
+		labels: ["state::todo", "state::doing", "web"],
 	});
 	assert.equal(both.ok, true);
-	assert.equal(both.item.status, "doing");
-	assert.deepEqual(both.item.labels, ["state::doing"]);
+	assert.deepEqual(both.item.labels, ["state::doing", "web"]);
+	assert.equal(typeof both.note, "string");
+
+	// `status` on create is an invalid request, and `update` refuses it as well
+	const refused = call(root, "create", { project: "alpha", title: "Old", status: "todo" });
+	assert.equal(refused.ok, false);
+	assert.equal(refused.code, "invalid");
+	assert.match(refused.error, /status was removed/);
+	const patched = call(root, "update", {
+		project: "alpha",
+		number: plain.number,
+		patch: { status: "doing" },
+	});
+	assert.equal(patched.ok, false);
+	assert.equal(patched.code, "invalid");
+	assert.match(patched.error, /status was removed/);
+	// …and the item is untouched
+	const view = call(root, "item", { project: "alpha", number: plain.number });
+	assert.deepEqual(view.view.item.labels, []);
 });
 
 test("item: a hand-written `state::Done` list reads as done, like the board view", () => {

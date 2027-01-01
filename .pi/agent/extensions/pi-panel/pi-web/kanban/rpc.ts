@@ -19,19 +19,23 @@
  *   project_create { name, id?, description?, repos?, paths?, columns?, labels? }
  *                                                  -> { project }
  *   project_update { project, patch }              -> { project }
- *              (patch.board = partial `{lists?, showOpenList?, showClosedList?}`)
+ *              (patch.board = partial `{lists?, showOpenList?, showClosedList?}`;
+ *              `patch.board.lists` is the whole label-list array the board renders:
+ *              Add list appends, Remove list drops an entry, reordering rewrites
+ *              its order — the items keep their labels either way)
  *   project_delete { project, force? }             -> { project, items, trashed }
  *   item     { project, number }                   -> { view, childItems, parentItem,
  *              columns (deprecated), lists, boardColumns, listOptions }
- *   create   { project, title, description?, status?, order?, assignees?, labels?,
+ *   create   { project, title, description?, order?, assignees?, labels?,
  *              weight?, startDate?, dueDate?, parent? } -> { item }
  *              (the project must be registered: items never inherit one from a cwd;
- *              a `state::*` label in `labels` wins over `status`, default state::todo)
+ *              an item has NO status: its state is nothing but one of its `state::*`
+ *              labels, and an item without one is simply label-less)
  *   update   { project, number, patch, base?, expectedRev? }     -> { item }
- *   move     { project, number, list|status, order?, base?, expectedRev? } -> { item }
+ *   move     { project, number, list, order?, base?, expectedRev? } -> { item }
  *              (`list` = a board list: `state-doing`, `state::doing`, `doing`,
- *              `open`, `closed`; `status` is the state alias — exactly one of the
- *              two may be passed)
+ *              `open`, `closed`, `priority-high`; a label list applies its label
+ *              with same-scope exclusivity, Open reopens, Closed archives)
  *   claim / release { project, number, base?, expectedRev? }     -> { item }
  *   comment  { project, number, body, base?, expectedRev? }      -> { item, comment }
  *   link     { project, number, type?, item, … }                 -> { item }
@@ -54,9 +58,7 @@ import {
 	nonEmptyString,
 	nonNegativeInt,
 	normalizeBoardConfig,
-	normalizeStateName,
 	positiveInt,
-	stateLabel,
 	visibleLists,
 	type BoardConfig,
 	type BoardList,
@@ -142,7 +144,6 @@ const POOL_MAX_ITEMS = 64;
 const PATCH_FIELDS = [
 	"title",
 	"description",
-	"status",
 	"order",
 	"assignees",
 	"labels",
@@ -233,8 +234,6 @@ export function parseFilter(raw: unknown): BoardFilter {
 	if (assignee) filter.assignee = assignee;
 	const label = nonEmptyString(raw.label);
 	if (label) filter.label = label;
-	const status = nonEmptyString(raw.status);
-	if (status) filter.status = status;
 	if (typeof raw.q === "string") {
 		const q = raw.q.trim().slice(0, FILTER_QUERY_MAX_CHARS);
 		if (q.length > 0) filter.q = q;
@@ -384,11 +383,11 @@ function itemHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcRe
 	);
 	const summarize = (target: number) => {
 		const found = byNumber.get(target);
-		return { number: target, title: found?.title ?? "", status: found?.status ?? "" };
+		return { number: target, title: found?.title ?? "", labels: found?.labels ?? [] };
 	};
-const parentNumber = view.item.parent;
-	// the board's lists (Open? + label lists + Closed?), what the drawer, the
-	// State chips and the new-item form need; `columns` stays as the deprecated
+	const parentNumber = view.item.parent;
+	// the board's lists (Open? + label lists + Closed?), what the drawer rail,
+	// the move sheet and the new-item form need; `columns` stays as the deprecated
 	// legacy view of the board's state/custom columns
 	const config = boardConfigOf(deps.root, project);
 	const lists: BoardList[] = visibleLists(config);
@@ -426,10 +425,13 @@ function createHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): Rpc
 			error: `no kanban project "${project}" (create it with project_create first)`,
 		};
 	}
+	if (input.status !== undefined) {
+		return badInput(
+			"status was removed: an item's state is its `state::*` label — pass `labels` instead",
+		);
+	}
 	const create: CreateItemInput = { title };
 	if (typeof input.description === "string") create.description = input.description;
-	const status = nonEmptyString(input.status);
-	if (status) create.status = status;
 	const order = finiteNumber(input.order);
 	if (order !== undefined) create.order = order;
 	if (Array.isArray(input.assignees)) create.assignees = input.assignees as readonly string[];
@@ -439,7 +441,9 @@ function createHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): Rpc
 	if (input.dueDate !== undefined) create.dueDate = input.dueDate as string | null;
 	if (input.parent !== undefined) create.parent = input.parent as number | null;
 	const result = createItem(deps.root, project, create, { actor: actorOf(deps) });
-	return result.ok ? { ok: true, item: result.item } : failureOf(result.error);
+	return result.ok
+		? { ok: true, item: result.item, ...(result.note === undefined ? {} : { note: result.note }) }
+		: failureOf(result.error);
 }
 
 /** The recognised patch fields of a request body; values pass through to the store's validation. */
@@ -457,6 +461,11 @@ function updateHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): Rpc
 	if (!project) return badInput("project must be a project id");
 	const number = positiveInt(input.number);
 	if (number === undefined) return badInput("number must be a positive integer");
+	if (isPlainObject(input.patch) && Object.hasOwn(input.patch, "status") && input.patch.status !== undefined) {
+		return badInput(
+			"status was removed: an item's state is its `state::*` label — patch `labels` instead",
+		);
+	}
 	const patch = pickPatchFields(input.patch);
 	if (!patch) return badInput("patch must carry at least one item field");
 	const concurrency = concurrencyOf(input);
@@ -473,36 +482,28 @@ function moveHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcRe
 	if (!project) return badInput("project must be a project id");
 	const number = positiveInt(input.number);
 	if (number === undefined) return badInput("number must be a positive integer");
-	const status = nonEmptyString(input.status);
-	const listId = nonEmptyString(input.list);
-	if (status !== undefined && listId !== undefined) {
-		return badInput("pass either status or list, not both");
+	if (input.status !== undefined) {
+		return badInput("status was removed: pass `list` (a board list id) instead");
 	}
-	if (status === undefined && listId === undefined) return badInput("status or list is required");
+	const listId = nonEmptyString(input.list);
+	if (listId === undefined) return badInput("list is required");
 	const concurrency = concurrencyOf(input);
 	if (concurrency === null) return badInput(EXPECTED_REV_ERROR);
 	const order = finiteNumber(input.order);
 	const options: MoveOptions = { actor: actorOf(deps), ...concurrency };
+	const config = boardConfigOf(deps.root, project);
+	const target = listForId(config, listId);
+	if (target === undefined) {
+		const known = visibleLists(config, { showOpenList: true, showClosedList: true }).map((list) => list.id);
+		return badInput(`unknown list "${listId}" for ${project}; lists: ${known.join(", ")}`);
+	}
 	const move: MoveToListInput = {};
 	if (order !== undefined) move.order = order;
-	if (status !== undefined) {
-		// `status` is the state alias: `doing` / `state::doing` / `planning` → the state label
-		const name = normalizeStateName(status);
-		if (name === undefined) {
-			return badInput(`unknown status "${status}" for ${project}: not a state name`);
-		}
-		move.label = stateLabel(name);
-	} else {
-		const config = boardConfigOf(deps.root, project);
-		const target = listForId(config, listId as string);
-		if (target === undefined) {
-			const known = visibleLists(config, { showOpenList: true, showClosedList: true }).map((list) => list.id);
-			return badInput(`unknown list "${listId}" for ${project}; lists: ${known.join(", ")}`);
-		}
-		if (target.kind === "closed") move.archived = true;
-		else if (target.kind === "open") move.archived = false;
-		else move.label = target.label;
-	}
+	// Closed archives, Open reopens, a label list applies its label (a `state::*`
+	// label reopens a closed item inside the store)
+	if (target.kind === "closed") move.archived = true;
+	else if (target.kind === "open") move.archived = false;
+	else move.label = target.label;
 	const result = moveItemToList(deps.root, project, number, move, options);
 	return result.ok
 		? { ok: true, item: result.item, ...(result.note === undefined ? {} : { note: result.note }) }

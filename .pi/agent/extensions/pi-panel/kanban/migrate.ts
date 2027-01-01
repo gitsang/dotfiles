@@ -13,18 +13,27 @@
  *     · nothing is written when nothing changed.
  *
  *   Step 2 — every board (`boards/<id>/`, under its board lock)
- *     · every item without a `state::*` label gets
- *       `stateLabel(normalizeStateName(status) ?? DEFAULT_STATE)` appended
- *       (`status` mirrors the state); an item that already carries a state
- *       label is label-authoritative, only its `status` mirror is refreshed;
+ *     · v3 (labels only — there is no `status` field any more): every item
+ *       that still carries a `status` field gets it DROPPED from its JSON, and
+ *       an item without any `state::*` label gets
+ *       `stateLabel(legacyState(raw.status) ?? DEFAULT_STATE)` appended
+ *       (`legacyState` folds the old `planning` spelling into `idea`); an item
+ *       that already carries a state label is label-authoritative and only
+ *       loses its `status` field;
  *     · a changed item is written with `rev + 1` — `updatedAt` and `updatedBy`
- *       are left exactly as they were — and gets one `op: "update"` event with
- *       the `{labels: [old, new], status: [old, new]}` patch;
- *     · `meta.json` becomes `{v: 2, columns (untouched), labels (seeded),
+ *       are left exactly as they were — and gets one `op: "update"` event whose
+ *       patch is `{labels: [old, new]}` (empty when only `status` was dropped or
+ *       only the order was re-spaced);
+ *     · the board's `order` values are re-spaced to a board-wide unique sequence
+ *       (`ORDER_STEP` multiples, sorted by `compareItems`) when they collide —
+ *       the very rule `store.planBoardReindex` applies before a write — so a
+ *       migrated board is order-clean and the first later edit does not rewrite
+ *       every item on it; already-clean orders are left alone (idempotent);
+ *     · `meta.json` becomes `{v: 3, columns (untouched), labels (seeded),
  *       nextNumber (untouched), migratedAt}`;
  *     · an item file that does not parse is skipped (counted in `skipped`), it
  *       never aborts the run;
- *     · nothing is written when no item changed and `meta.v >= 2`.
+ *     · nothing is written when no item changed and `meta.v >= 3`.
  *
  *   Step 3 — backup: the FIRST real run (not `dryRun`, not `backup: false`)
  *     copies `projects.json` + `boards/` into `backups/pre-migrate-<ts>/`
@@ -57,13 +66,12 @@ import {
 	KANBAN_VERSION,
 	PROJECT_ID_PATTERN,
 	STATE_LABELS,
-	STATE_SCOPE,
 	boardConfigFromColumns,
 	errorMessage,
 	fail,
 	isPlainObject,
+	isStateLabel,
 	jsonEqual,
-	labelScope,
 	normalizeBoardConfig,
 	normalizeBoardMeta,
 	normalizeProjectsFile,
@@ -73,7 +81,6 @@ import {
 	serializeBoardConfig,
 	slugifyProjectId,
 	stateLabel,
-	statusOfLabels,
 	withScopedLabel,
 	type BoardConfig,
 	type KanbanActor,
@@ -84,10 +91,24 @@ import {
 	type StoreResult,
 } from "./model.ts";
 import { resolveColumns, serializeProject, writeProjectsFile } from "./projects.ts";
-import { readBoardItems } from "./store.ts";
+import { readBoardItems, planBoardReindex } from "./store.ts";
 
-/** Schema/report version of the board-list migration. */
-export const BOARD_MIGRATION_VERSION = 2;
+/** Schema/report version of the board-list + labels-only migration. */
+export const BOARD_MIGRATION_VERSION = 3;
+
+/**
+ * The `status` spellings old stores used that did not match a state label
+ * one-to-one (`planning` was the name of a legacy column, `idea` its state
+ * label). Migration-internal only: nothing else aliases states any more.
+ */
+const LEGACY_STATUS_ALIASES: Record<string, string> = { planning: "idea" };
+
+/** The state a legacy `status` value names, aliases applied; undefined when it names none. */
+function legacyStateName(status: unknown): string | undefined {
+	const name = normalizeStateName(typeof status === "string" ? status : "");
+	if (name === undefined) return undefined;
+	return LEGACY_STATUS_ALIASES[name] ?? name;
+}
 
 /** The actor every migration event and rewritten item is attributed to. */
 const MIGRATION_ACTOR: KanbanActor = { id: "agent:kanban-migrate", kind: "agent", name: "kanban-migrate" };
@@ -97,8 +118,10 @@ export interface ProjectMigration {
 	project: string;
 	/** state labels added to the project's label pool */
 	labelsAdded: string[];
-	/** items rewritten (state label added and/or `status` mirror refreshed) */
+	/** items rewritten (state label backfilled and/or `status` field stripped) */
 	itemsChanged: number;
+	/** items whose legacy `status` field was removed from the JSON */
+	statusesStripped: number;
 	/** item files that could not be parsed and were left alone */
 	skipped: number;
 	/** true when the project had no `board` config before this run */
@@ -112,6 +135,8 @@ export interface MigrationReport {
 	root: string;
 	projects: ProjectMigration[];
 	itemsChanged: number;
+	/** items whose legacy `status` field was removed from the JSON */
+	statusesStripped: number;
 	skipped: number;
 	dryRun: boolean;
 	/** backup directory created by this run, or null */
@@ -137,6 +162,7 @@ function emptyReport(root: string, dryRun: boolean): MigrationReport {
 		root,
 		projects: [],
 		itemsChanged: 0,
+		statusesStripped: 0,
 		skipped: 0,
 		dryRun,
 		backup: null,
@@ -236,9 +262,16 @@ function planRegistry(rawValue: unknown, now: number, only?: ReadonlySet<string>
 
 interface BoardStepResult {
 	itemsChanged: number;
+	statusesStripped: number;
 	skipped: number;
 	metaChanged: boolean;
 	wrote: boolean;
+}
+
+/** The raw JSON of one item file (keeps fields we do not own, eg. an old `status`). */
+function rawItemValue(file: string): Record<string, unknown> | undefined {
+	const raw = readJsonFile<unknown>(file);
+	return raw.ok && isPlainObject(raw.value) ? raw.value : undefined;
 }
 
 /**
@@ -255,7 +288,13 @@ function migrateBoardFiles(
 	beforeWrite: () => void,
 ): BoardStepResult {
 	const paths = boardPaths(dir, projectId);
-	const result: BoardStepResult = { itemsChanged: 0, skipped: 0, metaChanged: false, wrote: false };
+	const result: BoardStepResult = {
+		itemsChanged: 0,
+		statusesStripped: 0,
+		skipped: 0,
+		metaChanged: false,
+		wrote: false,
+	};
 	if (!existsSync(paths.boardDir)) return result;
 	const rawMeta = readJsonFile<unknown>(paths.metaFile);
 	const rawMetaValue = rawMeta.ok ? rawMeta.value : undefined;
@@ -281,26 +320,37 @@ function migrateBoardFiles(
 	};
 	result.metaChanged = !jsonEqual(nextMeta, rawMetaValue);
 
-	const writes: Array<{ item: KanbanItem; event: KanbanEvent }> = [];
+	// board-level order space: the legacy per-state order sequences collide once
+	// every list shares one space (`Open` holds every item), which would make the
+	// store's `finalize` re-space the whole board on the first later edit. Re-space
+	// here with the same rule so the migrated board is already clean.
+	const orderPlan = planBoardReindex(items);
+
+	const writes: Array<{ item: KanbanItem; event: KanbanEvent; orderChanged: boolean }> = [];
 	for (const item of items) {
-		const hasState = item.labels.some((label) => labelScope(label)?.toLowerCase() === STATE_SCOPE);
+		const file = itemFilePath(paths, item.number);
+		const original = rawItemValue(file);
+		// the legacy `status` lives in the RAW json only: `normalizeItem` no longer
+		// produces it, so the backfill has to read it from disk
+		const rawStatus = original !== undefined && Object.hasOwn(original, "status") ? original.status : undefined;
+		const hasStatusField = original !== undefined && Object.hasOwn(original, "status");
+		const hasState = item.labels.some((label) => isStateLabel(label));
 		let labels = item.labels;
-		let status = item.status;
-		if (hasState) {
-			// label authority: the mirror follows the label
-			status = statusOfLabels(item.labels, item.status);
-		} else {
-			const wanted = normalizeStateName(item.status) ?? DEFAULT_STATE;
+		if (!hasState) {
+			const wanted = legacyStateName(rawStatus) ?? DEFAULT_STATE;
 			labels = withScopedLabel(item.labels, stateLabel(wanted));
-			status = wanted;
 		}
-		if (jsonEqual(labels, item.labels) && status === item.status) continue;
-		const next: KanbanItem = { ...item, labels, status, rev: item.rev + 1 };
+		const labelsChanged = !jsonEqual(labels, item.labels);
+		const order = orderPlan?.get(item.number) ?? item.order;
+		const orderChanged = order !== item.order;
+		if (!labelsChanged && !hasStatusField && !orderChanged) continue;
+		if (hasStatusField) result.statusesStripped += 1;
+		const next: KanbanItem = { ...item, labels, order, rev: item.rev + 1 };
 		const patch: Record<string, [unknown, unknown]> = {};
-		if (!jsonEqual(labels, item.labels)) patch.labels = [[...item.labels], [...labels]];
-		if (status !== item.status) patch.status = [item.status, status];
+		if (labelsChanged) patch.labels = [[...item.labels], [...labels]];
 		writes.push({
 			item: next,
+			orderChanged,
 			event: {
 				v: KANBAN_VERSION,
 				ts: now,
@@ -318,12 +368,18 @@ function migrateBoardFiles(
 	beforeWrite();
 	for (const entry of writes) {
 		const file = itemFilePath(paths, entry.item.number);
-		// keep every field we do not own exactly as it is on disk, extra fields included
-		const raw = readJsonFile<unknown>(file);
-		const original = raw.ok && isPlainObject(raw.value) ? raw.value : undefined;
-		const out = original
-			? { ...original, labels: entry.item.labels, status: entry.item.status, rev: entry.item.rev }
-			: entry.item;
+		// keep every field we do not own exactly as it is on disk, extra fields
+		// included — but the removed `status` field is dropped for good
+		const original = rawItemValue(file);
+		let out: unknown = entry.item;
+		if (original) {
+			const kept: Record<string, unknown> = { ...original };
+			delete kept.status;
+			kept.labels = entry.item.labels;
+			if (entry.orderChanged) kept.order = entry.item.order;
+			kept.rev = entry.item.rev;
+			out = kept;
+		}
 		writeJsonAtomic(file, out);
 		appendJsonl(paths.eventsFile, entry.event, { rotatedPath: paths.eventsRotatedFile });
 	}
@@ -399,6 +455,7 @@ export function migrateAllBoards(
 			}
 			const reports: ProjectMigration[] = [];
 			let itemsChanged = 0;
+			let statusesStripped = 0;
 			let skipped = 0;
 			for (const project of plan.file.projects) {
 				const entry = plan.info.get(project.id);
@@ -416,12 +473,14 @@ export function migrateAllBoards(
 					}
 				}
 				itemsChanged += board.itemsChanged;
+				statusesStripped += board.statusesStripped;
 				skipped += board.skipped;
 				const touched = board.wrote || (entry?.changed === true);
 				reports.push({
 					project: project.id,
 					labelsAdded: entry?.labelsAdded ?? [],
 					itemsChanged: board.itemsChanged,
+					statusesStripped: board.statusesStripped,
 					skipped: board.skipped,
 					boardAdded: entry?.boardAdded ?? false,
 					backup: touched ? backupPath : null,
@@ -433,6 +492,7 @@ export function migrateAllBoards(
 					root: dir,
 					projects: reports,
 					itemsChanged,
+					statusesStripped,
 					skipped,
 					dryRun,
 					backup: backupPath,
@@ -502,6 +562,7 @@ export function migrateBoard(
 					project: projectId,
 					labelsAdded: entry?.labelsAdded ?? [],
 					itemsChanged: board.itemsChanged,
+					statusesStripped: board.statusesStripped,
 					skipped: board.skipped,
 					boardAdded: entry?.boardAdded ?? false,
 					backup: touched ? backupPath : null,

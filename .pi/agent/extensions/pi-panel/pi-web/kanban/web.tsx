@@ -47,6 +47,7 @@ import {
 	CornerDownRight,
 	EllipsisVertical,
 	Funnel,
+	GripVertical,
 	MessageSquare,
 	Pencil,
 	Plus,
@@ -87,7 +88,6 @@ import {
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { Toggle } from "@/components/ui/toggle";
 import { AppDialog } from "@/components/kit/Dialog";
 import { Field } from "@/components/kit/Field";
 import { Btn } from "@/components/kit/Btn";
@@ -98,12 +98,12 @@ import {
 	DropdownMenu,
 	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
+	DropdownMenuItem,
 	DropdownMenuLabel,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-	DEFAULT_STATE,
-	DEFAULT_STATE_LABELS,
 	KANBAN_PANEL_ID,
 	PROJECTS_COLUMNS_HINT,
 	PROJECTS_TEXT_HINT,
@@ -126,20 +126,23 @@ import {
 	formatAgo,
 	formDirty,
 	formFromItem,
+	addLabelList,
+	boardListPatch,
+	columnDropIndex,
+	currentListId,
 	isScopedLabel,
-	isStateLabel,
 	isoDateTime,
-	itemInList,
 	itemKeyOf,
+	labelListsOf,
 	labelName,
 	labelScope,
 	labelTone,
 	listDropPlan,
 	listOptionsOf,
 	listTone,
+	moveLabelList,
 	moveTargets,
 	normalizeQuery,
-	normalizeStateName,
 	parseMarkdown,
 	patchFromForm,
 	planListMove,
@@ -148,16 +151,17 @@ import {
 	projectFormFromProject,
 	projectIdPreview,
 	projectPatchFromForm,
+	removeLabelList,
 	safeUrl,
 	shortActor,
-	stateLabel,
-	statusOfItem,
 	toggleScopedValue,
 	toggleValue,
 	validateForm,
 	validateProjectForm,
 	type BoardColumnView,
 	type BoardFilters,
+	type BoardList,
+	type BoardListKind,
 	type BoardListOptions,
 	type BoardPayload,
 	type EmptyKind,
@@ -285,12 +289,6 @@ function errorText(error: unknown): string {
 	}
 }
 
-/** `doing` → `Doing` (the label a state chip / a select option reads). */
-function stateTitle(name: string): string {
-	const trimmed = name.trim();
-	return trimmed.length === 0 ? "" : trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-}
-
 /** Comma / newline separated labels from a text field (trimmed, de-duplicated). */
 function labelsFromText(text: string): string[] {
 	const out: string[] = [];
@@ -374,8 +372,6 @@ const RAIL_EDIT =
 	"pi-kanban-rail-edit opacity-0 transition-[opacity,background-color,color] duration-100 group-focus-within/rail:opacity-100 group-hover/rail:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground max-[820px]:size-11 max-[820px]:opacity-100 [@media(hover:none)]:opacity-100";
 const DETAILS_SUMMARY =
 	"pi-kanban-details-summary w-full items-center justify-start gap-1.5 rounded-xs px-0 py-0 text-[10px] font-bold tracking-[0.06em] text-faint uppercase hover:bg-transparent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
-const STATE_CHIP =
-	"pi-kanban-state-chip inline-flex h-6 items-center gap-[5px] rounded-full border border-border bg-secondary px-2.5 text-[11px] font-semibold whitespace-nowrap text-muted-foreground transition-colors duration-100 hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-60 aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary max-[820px]:h-11 max-[820px]:px-3 max-[820px]:text-[13px]";
 const CHIP_BTN =
 	"pi-kanban-chip-btn inline-flex h-[22px] max-w-full items-center gap-1 truncate rounded-full border border-transparent bg-[var(--bg-active)] px-[7px] text-[11px] text-muted-foreground hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[38px]";
 const DRAWER_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
@@ -447,20 +443,9 @@ function LabelChipBody({ label, tone }: { label: string; tone: string }) {
 	);
 }
 
-/** Label popover / filter order: state labels first (board order), then the rest. */
+/** Label popover / filter / board-list order: alphabetical (GitLab lists labels A-Z). */
 function sortLabels(labels: readonly string[]): string[] {
-	const stateOrder = DEFAULT_STATE_LABELS.map((label) => label.toLowerCase());
-	const rank = (label: string): number => {
-		if (!isStateLabel(label)) return 2;
-		const at = stateOrder.indexOf(label.toLowerCase());
-		return at < 0 ? 1 : 0;
-	};
-	return [...labels].sort((a, b) => {
-		const byRank = rank(a) - rank(b);
-		if (byRank !== 0) return byRank;
-		if (rank(a) === 0) return stateOrder.indexOf(a.toLowerCase()) - stateOrder.indexOf(b.toLowerCase());
-		return a.localeCompare(b);
-	});
+	return [...labels].sort((a, b) => a.localeCompare(b));
 }
 
 // ---------------------------------------------------------------------------
@@ -574,7 +559,7 @@ const CSS = `
   .pi-kanban-closed-chip,
   .pi-kanban-cols-tab,
   .pi-kanban-sheet-row,
-  .pi-kanban-state-chip,
+  .pi-kanban-col-handle,
   .pi-kanban-editable,
   .pi-kanban-editable-hint,
   .pi-kanban-rail-edit,
@@ -850,15 +835,12 @@ interface NewItemFormProps {
 	payload: BoardPayload;
 	busy: boolean;
 	defaultProject: string;
-	/** state preselected from a list's `＋` button (a state list names its state) */
-	defaultState?: string;
-	/** labels preselected from a list's `＋` button (a non-state label list) */
+	/** labels preselected from a list's `＋` button (`labels: [column.label]`) */
 	defaultLabels?: string[];
 	onCreate(input: {
 		project: string;
 		title: string;
 		description: string;
-		status: string;
 		labels: string[];
 	}): void;
 	onCancel(): void;
@@ -866,14 +848,10 @@ interface NewItemFormProps {
 	onDirtyChange?(dirty: boolean): void;
 }
 
-/** The states the new-item form offers: the four built-in state labels. */
-const BUILT_IN_STATES: readonly string[] = DEFAULT_STATE_LABELS.map((label) => labelName(label));
-
 function NewItemForm({
 	payload,
 	busy,
 	defaultProject,
-	defaultState,
 	defaultLabels,
 	onCreate,
 	onCancel,
@@ -884,10 +862,6 @@ function NewItemForm({
 			? defaultProject
 			: (payload.project ?? payload.projects[0]?.id ?? "");
 	const [projectId, setProjectId] = useState(initialProject);
-	const [status, setStatus] = useState(() => {
-		const wanted = defaultState === undefined ? undefined : normalizeStateName(defaultState);
-		return wanted !== undefined && BUILT_IN_STATES.includes(wanted) ? wanted : DEFAULT_STATE;
-	});
 	const [labelsText, setLabelsText] = useState(() => (defaultLabels ?? []).join(", "));
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
@@ -909,18 +883,11 @@ function NewItemForm({
 			return;
 		}
 		setError(null);
-		// a `state::*` label typed into the labels field wins over the state select
-		// (that is what the store does too), so the select follows it
-		const parsed = labelsFromText(labelsText);
-		const stateLabels = parsed.filter((label) => isStateLabel(label));
-		const chosenState =
-			stateLabels.length > 0 ? labelName(stateLabels[stateLabels.length - 1]) : status;
 		onCreate({
 			project: projectId,
 			title: title.trim(),
 			description,
-			status: chosenState,
-			labels: parsed.filter((label) => !isStateLabel(label)),
+			labels: labelsFromText(labelsText),
 		});
 	};
 
@@ -960,54 +927,26 @@ function NewItemForm({
 				</div>
 			) : (
 				<>
-					<div className="flex min-w-0 items-center gap-2">
-						<Field label="Project" htmlFor="pi-kanban-new-project" className="min-w-0 flex-[1_1_0]">
-							<Select value={projectId} onValueChange={setProjectId}>
-								<SelectTrigger
-									id="pi-kanban-new-project"
-									className={`${SELECT_TRIGGER} w-full`}
-									aria-label="Project"
-								>
-									<SelectValue placeholder="Select a project" />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectGroup>
-										{payload.projects.map((project) => (
-											<SelectItem key={project.id} value={project.id}>
-												{project.name}
-											</SelectItem>
-										))}
-									</SelectGroup>
-								</SelectContent>
-							</Select>
-						</Field>
-						<Field label="State" htmlFor="pi-kanban-new-state" className="min-w-0 flex-[1_1_0]">
-							<span className="relative inline-flex min-w-0 items-center">
-								<span className="pointer-events-none absolute left-[9px] z-10 flex">
-									<ToneDot tone={labelTone(stateLabel(status))} />
-								</span>
-								<Select value={status} onValueChange={setStatus}>
-									<SelectTrigger
-										id="pi-kanban-new-state"
-										className={`pi-kanban-status-select w-full pl-6 ${SELECT_TRIGGER}`}
-										title="State (state::* label)"
-										aria-label="State"
-									>
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectGroup>
-											{BUILT_IN_STATES.map((name) => (
-												<SelectItem key={name} value={name}>
-													{stateTitle(name)}
-												</SelectItem>
-											))}
-										</SelectGroup>
-									</SelectContent>
-								</Select>
-							</span>
-						</Field>
-					</div>
+					<Field label="Project" htmlFor="pi-kanban-new-project">
+						<Select value={projectId} onValueChange={setProjectId}>
+							<SelectTrigger
+								id="pi-kanban-new-project"
+								className={`${SELECT_TRIGGER} w-full`}
+								aria-label="Project"
+							>
+								<SelectValue placeholder="Select a project" />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectGroup>
+									{payload.projects.map((project) => (
+										<SelectItem key={project.id} value={project.id}>
+											{project.name}
+										</SelectItem>
+									))}
+								</SelectGroup>
+							</SelectContent>
+						</Select>
+					</Field>
 					<Field label="Title" htmlFor="pi-kanban-new-title-input">
 						<Input
 							id="pi-kanban-new-title-input"
@@ -1046,6 +985,119 @@ function NewItemForm({
 					{error !== null && <div className="text-[11px] text-warning">{error}</div>}
 				</>
 			)}
+		</AppDialog>
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Add list (inside a kit dialog)
+// ---------------------------------------------------------------------------
+
+interface AddListDialogProps {
+	/** the project's label pool (registered labels + labels in use), alphabetical */
+	labels: readonly string[];
+	/** the label lists the board already has (their labels are disabled) */
+	lists: readonly BoardList[];
+	busy: boolean;
+	onAdd(label: string): void;
+	onClose(): void;
+}
+
+/**
+ * Add list — GitLab's "Add list" picker: a searchable list of the project's
+ * labels (an existing label list is shown but can not be added twice) plus a
+ * "new label" row for a label nobody uses yet. Picking one appends a board list
+ * for it (`project_update { patch: { board: { lists } } }`).
+ */
+function AddListDialog({ labels, lists, busy, onAdd, onClose }: AddListDialogProps) {
+	const [query, setQuery] = useState("");
+	const taken = lists.map((list) => (list.label ?? "").trim()).filter((label) => label.length > 0);
+	const isTaken = (label: string): boolean =>
+		taken.some((entry) => entry.toLowerCase() === label.trim().toLowerCase());
+	const needle = query.trim().toLowerCase();
+	const options = labels.filter((label) => (needle.length === 0 ? true : label.toLowerCase().includes(needle)));
+	const fresh = query.trim();
+	const canCreate = fresh.length > 0 && !labels.some((label) => label.toLowerCase() === needle) && !isTaken(fresh);
+	const submit = (label: string): void => {
+		const value = label.trim();
+		if (value.length === 0 || isTaken(value)) return;
+		onAdd(value);
+	};
+	return (
+		<AppDialog
+			open
+			busy={busy}
+			onOpenChange={(next) => {
+				if (!next) onClose();
+			}}
+			title="Add list"
+			titleId="pi-kanban-addlist-title"
+			closeLabel="Cancel"
+			className="pi-kanban-dialog pi-kanban-dialog-addlist w-full max-w-[min(440px,calc(100%-2rem))] sm:max-w-[440px]"
+			bodyClassName="flex min-w-0 flex-col gap-2"
+			footer={
+				<Btn variant="outline" onClick={onClose}>
+					Cancel
+				</Btn>
+			}
+		>
+			<Command shouldFilter={false} className="rounded-sm bg-popover p-0 text-xs text-popover-foreground">
+				<CommandInput
+					className="pi-kanban-addlist-filter h-7 w-full border-0 bg-transparent px-0 text-xs text-foreground"
+					autoFocus
+					placeholder="Filter or add a label…"
+					aria-label="Filter or add a label"
+					list="pi-kanban-addlist-pool"
+					value={query}
+					onValueChange={setQuery}
+					onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+						if (event.key === "Escape") {
+							event.preventDefault();
+							onClose();
+							return;
+						}
+						if (event.key !== "Enter" || fresh.length === 0) return;
+						event.preventDefault();
+						submit(fresh);
+					}}
+				/>
+				<CommandList className="pi-kanban-addlist-list max-h-[240px]">
+					{options.map((option) => (
+						<CommandItem
+							key={option}
+							value={option}
+							disabled={isTaken(option)}
+							className="pi-kanban-addlist-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm px-[7px] py-[5px] text-left text-xs text-muted-foreground aria-selected:text-foreground"
+							data-list-taken={isTaken(option) ? "true" : "false"}
+							onSelect={() => submit(option)}
+						>
+							<i
+								className={`size-1.5 flex-none rounded-full ${TONE_DOT[labelTone(option)] ?? TONE_DOT.dim}`}
+								aria-hidden="true"
+							/>
+							{option}
+							{isTaken(option) && <span className="ml-auto text-[10.5px] text-faint">already a list</span>}
+						</CommandItem>
+					))}
+					{options.length === 0 && !canCreate && (
+						<span className="block px-[7px] py-1.5 text-[11px] text-faint">No labels yet.</span>
+					)}
+					{canCreate && (
+						<CommandItem
+							value={`add:${fresh}`}
+							className="pi-kanban-addlist-opt flex w-full cursor-pointer items-center gap-[7px] rounded-sm px-[7px] py-[5px] text-left text-xs text-muted-foreground aria-selected:text-foreground"
+							onSelect={() => submit(fresh)}
+						>
+							＋ Add list for “{fresh}”
+						</CommandItem>
+					)}
+				</CommandList>
+				<datalist id="pi-kanban-addlist-pool">
+					{labels.map((label) => (
+						<option key={label} value={label} />
+					))}
+				</datalist>
+			</Command>
 		</AppDialog>
 	);
 }
@@ -1669,19 +1721,6 @@ function ItemDrawer({
 		rootRef.current?.querySelector<HTMLElement>(`[data-kb-field="${field}"]`)?.focus();
 	}, [edit, pop]);
 
-	// the state is derived from the item's labels (`state::*` wins, legacy `status`
-	// as fallback); the State chips drive the same `move { list }` RPC a drag does
-	const state = statusOfItem(item);
-	const stateChips = useMemo(() => {
-		const boardNames = data.lists
-			.filter((list) => list.kind === "label" && isStateLabel(list.label ?? ""))
-			.map((list) => labelName(list.label as string));
-		const names = [...new Set([...boardNames, ...DEFAULT_STATE_LABELS.map((label) => labelName(label))])];
-		return names.map((name) => {
-			const list = data.lists.find((entry) => entry.kind === "label" && entry.label === stateLabel(name));
-			return { name, label: stateLabel(name), listId: list?.id ?? `state-${name}` };
-		});
-	}, [data.lists]);
 	const mine = item.assignees.includes(meId);
 	const events = useMemo(() => [...data.view.events].reverse(), [data.view.events]);
 	const progress = useMemo(
@@ -1699,7 +1738,6 @@ function ItemDrawer({
 				? " text-warning"
 				: "";
 	const railSummary = [
-		state.length > 0 ? stateTitle(state) : "",
 		item.assignees.length > 0 ? shortActor(item.assignees[0]) : "",
 		item.labels.length > 0 ? `${item.labels.length} label${item.labels.length === 1 ? "" : "s"}` : "",
 	]
@@ -2262,7 +2300,6 @@ function ItemDrawer({
 										<span className="min-w-0 flex-[1_1_auto]" title={child.title}>
 											{child.title || "(untitled)"}
 										</span>
-										<span className="text-[10.5px] text-faint">{child.status}</span>
 										<IconButton
 											label={`Remove #${child.number} as a child`}
 											tooltip="Remove the parent link"
@@ -2322,101 +2359,6 @@ function ItemDrawer({
 								}}
 							>
 								+ Add child
-							</Btn>
-						)}
-					</div>
-
-					<div className="pi-kanban-dc-section flex max-w-[560px] min-w-0 flex-col gap-2">
-						<span className={SECTION_TITLE}>Links</span>
-						{item.links.length === 0 ? (
-							<span className="text-[10.5px] text-faint">No linked items.</span>
-						) : (
-							<div className="flex min-w-0 flex-col gap-1">
-								{item.links.map((link) => (
-									<div className={LIST_ROW} key={`${link.type}:${link.item}`}>
-										<Badge variant="secondary" className={LABEL_CHIP_PLAIN}>
-											{link.type}
-										</Badge>
-										<Btn
-											variant="outline"
-											size="sm"
-											className="h-6 px-1.5 text-[11px]"
-											title="Open the linked item"
-											onClick={() => actions.openItem(item.project, link.item)}
-										>
-											#{link.item}
-										</Btn>
-										<span className="min-w-0 flex-[1_1_auto]" title={link.title ?? ""}>
-											{link.title ?? "(missing item)"}
-										</span>
-										{link.status !== undefined && <span className="text-[10.5px] text-faint">{link.status}</span>}
-										<IconButton
-											label={`Remove the ${link.type} link to #${link.item}`}
-											tooltip="Remove this link"
-											icon={<X size={12} />}
-											size="icon-sm"
-											className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground"
-											disabled={busy}
-											onClick={() => actions.unlink(link.type, link.item)}
-										/>
-									</div>
-								))}
-							</div>
-						)}
-						{adding === "link" ? (
-							<div className={`pi-kanban-composer-row ${ROW}`}>
-								<Input
-									className={DRAWER_INPUT}
-									value={linkType}
-									title="Link type (related, blocks, dup…)"
-									aria-label="Link type"
-									size={7}
-									onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkType(event.target.value)}
-								/>
-								<Input
-									className={DRAWER_INPUT}
-									autoFocus
-									value={linkDraft}
-									placeholder="item #"
-									aria-label="Linked item number"
-									size={7}
-									inputMode="numeric"
-									onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkDraft(event.target.value)}
-									onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-										if (event.key === "Enter") {
-											event.preventDefault();
-											addLink();
-										} else if (event.key === "Escape") {
-											event.preventDefault();
-											setFormError(null);
-											setAdding(null);
-										}
-									}}
-								/>
-								<Btn variant="outline" disabled={busy} onClick={addLink}>
-									Link
-								</Btn>
-								<Btn
-									variant="ghost"
-									onClick={() => {
-										setFormError(null);
-										setAdding(null);
-									}}
-								>
-									Cancel
-								</Btn>
-								{formError !== null && <span className="text-[11px] text-warning">{formError}</span>}
-							</div>
-						) : (
-							<Btn
-								variant="ghost"
-								className="self-start"
-								onClick={() => {
-									setFormError(null);
-									setAdding("link");
-								}}
-							>
-								+ Link
 							</Btn>
 						)}
 					</div>
@@ -2555,31 +2497,6 @@ function ItemDrawer({
 							</Button>
 						</CollapsibleTrigger>
 						<CollapsibleContent className={RAIL_BODY}>
-							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
-								<div className="flex min-w-0 items-center gap-1">
-									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">State</span>
-								</div>
-								<div className="pi-kanban-state-chips flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label="State">
-									{stateChips.map((chip) => (
-										<Toggle
-											key={chip.name}
-											size="sm"
-											pressed={state === chip.name}
-											disabled={busy || state === chip.name}
-											className={STATE_CHIP}
-											title={
-												state === chip.name
-													? `${chip.label} — current state`
-													: `Move to ${chip.label}`
-											}
-											onPressedChange={() => actions.moveToList(chip.listId)}
-										>
-											<ToneDot tone={labelTone(chip.label)} />
-											{stateTitle(chip.name)}
-										</Toggle>
-									))}
-								</div>
-							</div>
 							{railSection(
 								"assignees",
 								"Assignees",
@@ -2678,6 +2595,111 @@ function ItemDrawer({
 									)}
 								</>,
 							)}
+
+							{/* Related — the item's links, a RAIL property (GitLab shows them in
+							    the sidebar): add with the type + item #, open or unlink one */}
+							<div className="pi-kanban-rail-related group/rail relative flex min-w-0 flex-col gap-1.5">
+								<div className="flex min-w-0 items-center gap-1">
+									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">
+										Related
+									</span>
+									<IconButton
+										label="Link a related item"
+										tooltip="Link a related item"
+										icon={<Plus />}
+										size="icon-sm"
+										className={RAIL_EDIT}
+										disabled={busy}
+										aria-expanded={adding === "link"}
+										onClick={() => {
+											setFormError(null);
+											setAdding(adding === "link" ? null : "link");
+										}}
+									/>
+								</div>
+								{item.links.length === 0 ? (
+									<span className="text-[10.5px] text-faint">No linked items.</span>
+								) : (
+									<div className="flex min-w-0 flex-col gap-1">
+										{item.links.map((link) => (
+											<div className={LIST_ROW} key={`${link.type}:${link.item}`}>
+												<Badge variant="secondary" className={LABEL_CHIP_PLAIN}>
+													{link.type}
+												</Badge>
+												<Btn
+													variant="outline"
+													size="sm"
+													className="h-6 px-1.5 text-[11px]"
+													title="Open the linked item"
+													onClick={() => actions.openItem(item.project, link.item)}
+												>
+													#{link.item}
+												</Btn>
+												<span
+													className="min-w-0 flex-[1_1_auto] truncate"
+													title={link.title ?? ""}
+												>
+													{link.title ?? "(missing item)"}
+												</span>
+												<IconButton
+													label={`Remove the ${link.type} link to #${link.item}`}
+													tooltip="Remove this link"
+													icon={<X size={12} />}
+													size="icon-sm"
+													className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground"
+													disabled={busy}
+													onClick={() => actions.unlink(link.type, link.item)}
+												/>
+											</div>
+										))}
+									</div>
+								)}
+								{adding === "link" && (
+									<div className={`pi-kanban-composer-row ${ROW}`}>
+										<Input
+											className={DRAWER_INPUT}
+											value={linkType}
+											title="Link type (related, blocks, dup…)"
+											aria-label="Link type"
+											size={7}
+											onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkType(event.target.value)}
+										/>
+										<Input
+											className={DRAWER_INPUT}
+											autoFocus
+											value={linkDraft}
+											placeholder="item #"
+											aria-label="Related item number"
+											size={7}
+											inputMode="numeric"
+											onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkDraft(event.target.value)}
+											onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+												if (event.key === "Enter") {
+													event.preventDefault();
+													addLink();
+												} else if (event.key === "Escape") {
+													event.preventDefault();
+													setFormError(null);
+													setAdding(null);
+												}
+											}}
+										/>
+										<Btn variant="outline" disabled={busy} onClick={addLink}>
+											Link
+										</Btn>
+										<Btn
+											variant="ghost"
+											onClick={() => {
+												setFormError(null);
+												setAdding(null);
+											}}
+										>
+											Cancel
+										</Btn>
+										{formError !== null && <span className="text-[11px] text-warning">{formError}</span>}
+									</div>
+								)}
+							</div>
 
 							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
 								<div className="flex min-w-0 items-center gap-1">
@@ -2892,12 +2914,13 @@ function resolveDropTarget(
 // The board main view (`main` slot)
 // ---------------------------------------------------------------------------
 
-interface DragState {
+/** A card being dragged onto a list (the first drag kind). */
+interface CardDragState {
+	kind: "card";
 	key: string;
 	project: string;
 	number: number;
 	title: string;
-	status: string;
 	order: number;
 	startX: number;
 	startY: number;
@@ -2905,6 +2928,39 @@ interface DragState {
 	y: number;
 	active: boolean;
 	target: DropTarget | null;
+}
+
+/**
+ * A list column being dragged by its header handle (the second drag kind):
+ * `index` is the insertion index among the LABEL lists, or null when the drag
+ * has not moved far enough to land anywhere.
+ */
+interface ColumnDragState {
+	kind: "column";
+	id: string;
+	name: string;
+	startX: number;
+	startY: number;
+	x: number;
+	y: number;
+	active: boolean;
+	index: number | null;
+}
+
+type DragState = CardDragState | ColumnDragState;
+
+/** The midpoint x of every rendered column (the reorder drop geometry). */
+function columnMidpoints(board: HTMLElement | null): { id: string; kind: BoardListKind; mid: number }[] {
+	if (board === null) return [];
+	const out: { id: string; kind: BoardListKind; mid: number }[] = [];
+	for (const element of Array.from(board.querySelectorAll<HTMLElement>("[data-kanban-column]"))) {
+		const id = element.dataset.kanbanColumn ?? "";
+		if (id.length === 0) continue;
+		const rect = element.getBoundingClientRect();
+		const kind = (element.dataset.kanbanList ?? "label") as BoardListKind;
+		out.push({ id, kind, mid: rect.left + rect.width / 2 });
+	}
+	return out;
 }
 
 type DetailTarget =
@@ -3036,6 +3092,8 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	// they are not part of the query text, not counted and `Clear` leaves them be.
 	const [showClosedLocal, setShowClosedLocal] = useState(false);
 	const [listMenuOpen, setListMenuOpen] = useState(false);
+	/** the Add list picker (GitLab's "Add list": a label list for a project label) */
+	const [addListOpen, setAddListOpen] = useState(false);
 	const [payload, setPayload] = useState<BoardPayload | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
@@ -3049,11 +3107,8 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	// the open drawer reports whether it holds unsaved edits: clicking the scrim
 	// must not silently throw them away
 	const [draftDirty, setDraftDirty] = useState(false);
-	/** state + labels preselected by a list header `+` (a state/label list) */
-	const [newItemPreset, setNewItemPreset] = useState<{ state: string; labels: string[] }>({
-		state: DEFAULT_STATE,
-		labels: [],
-	});
+	/** labels preselected by a list header `+` (`labels: [column.label]`) */
+	const [newItemPreset, setNewItemPreset] = useState<{ labels: string[] }>({ labels: [] });
 	const [itemData, setItemData] = useState<ItemPayload | null>(null);
 	const [itemError, setItemError] = useState<string | null>(null);
 	const [form, setForm] = useState<ItemFormValues | null>(null);
@@ -3324,17 +3379,17 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const performMove = useCallback(
 		async (
 			item: KanbanItemView,
-			plan: { list?: string; status?: string; order?: number },
+			plan: { list?: string; order?: number },
 		): Promise<boolean> => {
 			const params: Record<string, unknown> = {
 				project: item.project,
 				number: item.number,
 				expectedRev: item.rev,
 			};
-			// the RPC takes a board LIST (or the legacy state `status` alias) — never both
-			if (plan.list !== undefined) params.list = plan.list;
-			else if (plan.status !== undefined) params.status = plan.status;
-			else return false;
+			// the RPC takes a board LIST: a label list applies its label, Open
+			// reopens, Closed archives
+			if (plan.list === undefined) return false;
+			params.list = plan.list;
 			if (plan.order !== undefined) params.order = plan.order;
 			const reply = await run("move", params, { conflictReload: true });
 			return reply !== null;
@@ -3364,6 +3419,71 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			void run("project_update", { project: selected, patch: { board: { showOpenList: next } } });
 		},
 		[run, selected],
+	);
+
+	/** The label lists of the board on screen, in board order (`Open`/`Closed` dropped). */
+	const currentLists = useCallback(
+		(): BoardList[] => labelListsOf(payloadRef.current?.board.columns ?? []),
+		[],
+	);
+
+	/**
+	 * The board-config list write: Add list / Remove list / a reorder all send the
+	 * WHOLE `board.lists` array (`project_update { patch: { board: { lists } } }`).
+	 * The items are untouched — a removed list only disappears from the board, its
+	 * items keep their label (GitLab's board lists). The global overview renders
+	 * the union of every project's lists and has no board of its own, so the write
+	 * is refused there (returns false).
+	 */
+	const writeLists = useCallback(
+		(lists: BoardList[] | null): boolean => {
+			if (lists === null || selected.length === 0) return false;
+			void run("project_update", { project: selected, patch: { board: { lists: boardListPatch(lists) } } });
+			return true;
+		},
+		[run, selected],
+	);
+
+	/** Add a label list at the end of the board (a label that already has a list is a no-op). */
+	const addList = useCallback(
+		(label: string): void => {
+			const next = addLabelList(currentLists(), label);
+			if (next === null) return;
+			if (!writeLists(next)) {
+				setNotice("Lists belong to a project — select a project to add one");
+				return;
+			}
+			setAddListOpen(false);
+			hostRef.current.toast(`Added the ${label} list`, "success");
+		},
+		[currentLists, writeLists],
+	);
+
+	/** Remove a label list from the board (its items keep their labels). */
+	const removeList = useCallback(
+		(id: string): void => {
+			const removed = currentLists().find((list) => list.id === id);
+			const next = removeLabelList(currentLists(), id);
+			if (next === null) return;
+			if (!writeLists(next)) {
+				setNotice("Lists belong to a project — select a project to remove one");
+				return;
+			}
+			hostRef.current.toast(`Removed the ${removed?.name ?? id} list — its items keep their labels`, "success");
+		},
+		[currentLists, writeLists],
+	);
+
+	/** Move a label list to `index` among the label lists (the same write the drag makes). */
+	const reorderList = useCallback(
+		(id: string, index: number): void => {
+			const next = moveLabelList(currentLists(), id, index);
+			if (next === null) return;
+			if (!writeLists(next)) {
+				setNotice("List order belongs to a project — select a project to change it");
+			}
+		},
+		[currentLists, writeLists],
 	);
 
 	/**
@@ -3428,8 +3548,22 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				if (event.clientX < rect.left + AUTOSCROLL_EDGE_PX) board.scrollLeft -= AUTOSCROLL_STEP_PX;
 				else if (event.clientX > rect.right - AUTOSCROLL_EDGE_PX) board.scrollLeft += AUTOSCROLL_STEP_PX;
 			}
+			if (current.kind === "column") {
+				// a dragged list column: the drop index counts the label columns whose
+				// midpoint sits left of the pointer (Open/Closed stay pinned)
+				const next: ColumnDragState = {
+					...current,
+					active: true,
+					x: event.clientX,
+					y: event.clientY,
+					index: columnDropIndex(columnMidpoints(board), current.id, event.clientX),
+				};
+				dragRef.current = next;
+				setDrag(next);
+				return;
+			}
 			const target = resolveDropTarget(board, event.clientX, event.clientY, current.key);
-			const next: DragState = {
+			const next: CardDragState = {
 				...current,
 				active: true,
 				x: event.clientX,
@@ -3445,7 +3579,13 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			// only a real drag swallows the click that follows it
 			if (current !== null && current.active) lastDragEndRef.current = Date.now();
 			setDrag(null);
-			if (current === null || !current.active || current.target === null) return;
+			if (current === null || !current.active) return;
+			if (current.kind === "column") {
+				// the reorder: rewrite the label-list order of the project's board
+				if (current.index !== null) reorderList(current.id, current.index);
+				return;
+			}
+			if (current.target === null) return;
 			const view = payloadRef.current;
 			if (view === null) return;
 			const dropTarget = current.target;
@@ -3462,7 +3602,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			const columnItems = column.items.map((entry) => ({
 				project: entry.project,
 				number: entry.number,
-				status: entry.status,
 				order: entry.order,
 			}));
 			const plan = planListMove({
@@ -3470,7 +3609,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				item: {
 					project: item.project,
 					number: item.number,
-					status: item.status,
 					order: item.order,
 					labels: item.labels,
 					...(item.archived === true ? { archived: true } : {}),
@@ -3504,7 +3642,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onCancel);
 		};
-	}, [dragEffectActive, performMove]);
+	}, [dragEffectActive, performMove, reorderList]);
 
 	/**
 	 * A finger has no drag: the browser cancels `pointermove` on a touch
@@ -3581,12 +3719,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				return;
 			}
 			if (dragRef.current !== null) return;
-			const next: DragState = {
+			const next: CardDragState = {
+				kind: "card",
 				key: itemKeyOf(item.project, item.number),
 				project: item.project,
 				number: item.number,
 				title: item.title,
-				status: item.status,
 				order: item.order,
 				startX: event.clientX,
 				startY: event.clientY,
@@ -3601,6 +3739,35 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		[startLongPress],
 	);
 
+	/**
+	 * Start dragging a LIST column by its header handle (the second drag kind).
+	 * Only a mouse/pen drags: a finger has none (`pointermove` is cancelled for
+	 * touch, and the board needs the horizontal pan for its own swipe), so the
+	 * column's `…` menu carries `Move list left` / `Move list right` instead.
+	 */
+	const beginColumnDrag = useCallback(
+		(event: ReactPointerEvent<HTMLButtonElement>, column: BoardColumnView): void => {
+			if (event.button !== 0) return;
+			if (event.pointerType === "touch") return;
+			if (dragRef.current !== null) return;
+			event.preventDefault();
+			const next: ColumnDragState = {
+				kind: "column",
+				id: column.id,
+				name: column.name,
+				startX: event.clientX,
+				startY: event.clientY,
+				x: event.clientX,
+				y: event.clientY,
+				active: false,
+				index: null,
+			};
+			dragRef.current = next;
+			setDrag(next);
+		},
+		[],
+	);
+
 	// --- keyboard: h / l move the focused card between LISTS --------------
 
 	const moveByColumn = useCallback(
@@ -3609,10 +3776,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			if (view === null) return;
 			const columns = view.board.columns.filter((column) => column.id !== "unknown");
 			if (columns.length === 0) return;
-			// the list the card is IN: its state list when the board renders one (the
-			// Open list holds every open item, so it is only the fallback)
-			let currentIndex = columns.findIndex((column) => column.kind === "label" && itemInList(item, column));
-			if (currentIndex < 0) currentIndex = columns.findIndex((column) => itemInList(item, column));
+			// the list the card is IN: an item can sit in Open AND in several label
+			// lists at once, so the current list is the card's `state::*` list, else the
+			// first label list it carries, else Open/Closed (`currentListId`)
+			const currentId = currentListId(columns, item);
+			const currentIndex = currentId === undefined ? 0 : columns.findIndex((column) => column.id === currentId);
 			const nextIndex = Math.max(0, Math.min(columns.length - 1, (currentIndex < 0 ? 0 : currentIndex) + delta));
 			const target = columns[nextIndex];
 			if (target === undefined || nextIndex === currentIndex) return;
@@ -3810,10 +3978,8 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		[q, assigneeFilter, labelFilter],
 	);
 	const activeFilters = activeFilterCount(filters);
-	// the label filter select: state labels first, then the rest
-	const sortedLabelPool = useMemo(() => sortLabels(payload?.labels ?? []), [payload]);
-	const stateLabelOptions = sortedLabelPool.filter((label) => isStateLabel(label));
-	const plainLabelOptions = sortedLabelPool.filter((label) => !isStateLabel(label));
+	// the label filter select: one flat, alphabetically sorted label pool
+	const labelOptions = useMemo(() => sortLabels(payload?.labels ?? []), [payload]);
 	// no new timer: the 30 s clock above re-renders, `lastPushRef` is the last
 	// frame (SSE or RPC) that reached the board
 	const stale = payload !== null && now - lastPushRef.current > STALE_AFTER_MS;
@@ -3975,14 +4141,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 
 	/** open the new-item drawer, optionally preset from a list header `+` */
 	const openNewItem = (column?: BoardColumnView | null): void => {
-		let state = DEFAULT_STATE;
 		let labels: string[] = [];
 		if (column !== undefined && column !== null && column.kind === "label") {
 			const label = column.label ?? "";
-			if (isStateLabel(label)) state = labelName(label);
-			else if (label.length > 0) labels = [label];
+			if (label.length > 0) labels = [label];
 		}
-		setNewItemPreset({ state, labels });
+		setNewItemPreset({ labels });
 		setDetail({ kind: "new" });
 	};
 
@@ -4106,7 +4270,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	};
 
 	const renderBoard = (view: BoardPayload): ReactNode => {
-		const dragState = drag !== null && drag.active ? drag : null;
+		// the two drag kinds: a card (list move) and a list column (reorder)
+		const dragState = drag !== null && drag.active && drag.kind === "card" ? drag : null;
+		const columnDrag = drag !== null && drag.active && drag.kind === "column" ? drag : null;
+		const labelColumns = labelListsOf(view.board.columns);
 		const empty = emptyStateOf(view, filters);
 		if (empty !== null) return renderEmpty(view, empty);
 		const cols = view.board.columns;
@@ -4151,6 +4318,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					onScroll={mobile ? onBoardScroll : undefined}
 				>
 					{cols.map((column: BoardColumnView, columnIndex: number) => {
+					// the position of this list among the LABEL lists (reorder menu items)
+					const labelIndex = labelColumns.findIndex((list) => list.id === column.id);
+					const isColumnDragged = columnDrag !== null && columnDrag.id === column.id;
 					const isTarget =
 						dragState !== null && dragState.target !== null && dragState.target.column === column.id;
 					const visible =
@@ -4272,14 +4442,30 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					return (
 						<div
 							key={column.id}
-							className={`pi-kanban-col group/col flex max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_var(--kb-col-w)] flex-col rounded-xl border bg-secondary transition-[border-color,box-shadow] duration-100 dark:bg-card max-[820px]:[scroll-snap-align:start] max-[820px]:[scroll-snap-stop:always] ${
+							className={`pi-kanban-col group/col flex max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_var(--kb-col-w)] flex-col rounded-xl border bg-secondary transition-[border-color,box-shadow] duration-100 dark:bg-card data-[kanban-column-dragging=true]:opacity-60 max-[820px]:[scroll-snap-align:start] max-[820px]:[scroll-snap-stop:always] ${
 								isTarget ? "drop border-primary-border shadow-[0_0_0_2px_var(--accent-soft)]" : "border-border"
 							}`}
 							data-kanban-column={column.id}
 							data-kanban-list={column.kind}
+							data-kanban-column-dragging={isColumnDragged ? "true" : undefined}
 							data-active={mobile && columnIndex === activeColumn ? "true" : undefined}
 						>
 							<div className="flex min-w-0 flex-none items-center gap-[7px] p-[9px_10px_7px] max-[820px]:min-h-12 max-[820px]:p-[4px_6px_4px_10px]">
+								{column.kind === "label" && !globalView && (
+									// the reorder grab handle: a mouse/pen drags the list column (the
+									// card drag is a different drag kind); a finger uses the `…`
+									// menu's Move list left / right instead
+									<button
+										type="button"
+										className="pi-kanban-col-handle -ml-0.5 flex size-4 flex-none cursor-grab touch-none items-center justify-center rounded-xs border-0 bg-transparent p-0 text-faint opacity-0 transition-opacity duration-100 group-focus-within/col:opacity-100 group-hover/col:opacity-100 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary active:cursor-grabbing max-[820px]:hidden"
+										data-kanban-column-handle={column.id}
+										aria-label={`Reorder the ${column.name} list`}
+										title="Drag to reorder the list"
+										onPointerDown={(event) => beginColumnDrag(event, column)}
+									>
+										<GripVertical size={12} aria-hidden="true" />
+									</button>
+								)}
 								<ToneDot tone={listTone(column)} />
 								<span
 									className={`pi-kanban-col-name min-w-0 truncate text-xs font-bold tracking-[0.02em] max-[820px]:text-[13px] ${column.done ? "text-muted-foreground" : "text-foreground"}`}
@@ -4315,6 +4501,51 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 											onClick={() => openNewItem(column)}
 										/>
 									)}
+									{/* the list's own menu: reorder for keyboard / touch (a mouse drags
+									    the header handle) and Remove list — Open/Closed are pinned, so
+									    only a label list has one */}
+									{column.kind === "label" && !globalView && (
+										<DropdownMenu modal={false}>
+											<DropdownMenuTrigger asChild>
+												<IconButton
+													label={`List options for ${column.name}`}
+													tooltip="List options"
+													icon={<EllipsisVertical />}
+													size="icon-sm"
+													className="pi-kanban-col-menu-btn text-faint hover:bg-accent hover:text-foreground"
+													data-kanban-column-menu={column.id}
+												/>
+											</DropdownMenuTrigger>
+											<DropdownMenuContent
+												aria-label={`List options for ${column.name}`}
+												align="end"
+												className="pi-kanban-colmenu-content w-auto min-w-[168px]"
+											>
+												<DropdownMenuItem
+													disabled={labelIndex <= 0}
+													data-kanban-column-move="left"
+													onSelect={() => reorderList(column.id, labelIndex - 1)}
+												>
+													Move list left
+												</DropdownMenuItem>
+												<DropdownMenuItem
+													disabled={labelIndex < 0 || labelIndex >= labelColumns.length - 1}
+													data-kanban-column-move="right"
+													onSelect={() => reorderList(column.id, labelIndex + 1)}
+												>
+													Move list right
+												</DropdownMenuItem>
+												<DropdownMenuSeparator />
+												<DropdownMenuItem
+													variant="destructive"
+													data-kanban-column-remove=""
+													onSelect={() => removeList(column.id)}
+												>
+													Remove list
+												</DropdownMenuItem>
+											</DropdownMenuContent>
+										</DropdownMenu>
+									)}
 								</span>
 							</div>
 							<div className="pi-kanban-col-items flex min-h-0 flex-[1_1_auto] flex-col gap-1.5 overflow-y-auto p-[0_8px_8px] [scrollbar-color:var(--scrollbar-thumb)_transparent] [scrollbar-width:thin] max-[820px]:gap-2">
@@ -4328,6 +4559,22 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						</div>
 					);
 				})}
+				{/* Add list — GitLab's entry at the end of the board: pick a project label
+				    (or type a new one) and the board gets a label list for it */}
+				{!globalView && (
+					<div className="pi-kanban-addlist flex flex-none items-start">
+						<Btn
+							variant="outline"
+							className="pi-kanban-addlist-btn"
+							title="Add a label list to this board"
+							data-kanban-addlist=""
+							onClick={() => setAddListOpen(true)}
+						>
+							<Plus size={13} />
+							Add list
+						</Btn>
+					</div>
+				)}
 			</div>
 			</>
 		);
@@ -4451,6 +4698,14 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						>
 							Show Closed list
 						</DropdownMenuCheckboxItem>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem
+							disabled={globalView}
+							data-kanban-listoption="add-list"
+							onSelect={() => setAddListOpen(true)}
+						>
+							Add list…
+						</DropdownMenuItem>
 						{globalView && (
 							<p className="px-2 pt-1 pb-1.5 text-[10.5px] leading-[1.5] text-faint">
 								List options belong to a project — select a project to change them.
@@ -4561,22 +4816,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						<SelectGroup>
 							<SelectItem value={SELECT_ANY}>Any label</SelectItem>
 						</SelectGroup>
-						{/* the state labels lead (they are what the board is grouped by), the
-						    rest follow alphabetically; a `state::*` label needs its full name */}
-						{stateLabelOptions.length > 0 && (
-							<SelectGroup>
-								<SelectLabel>State</SelectLabel>
-								{stateLabelOptions.map((label) => (
-									<SelectItem key={label} value={label}>
-										{label}
-									</SelectItem>
-								))}
-							</SelectGroup>
-						)}
-						{plainLabelOptions.length > 0 && (
+						{/* ONE flat label group: an item has no status any more, so there is
+						    no State / Labels split — every label (state::* included) is a label */}
+						{labelOptions.length > 0 && (
 							<SelectGroup>
 								<SelectLabel>Labels</SelectLabel>
-								{plainLabelOptions.map((label) => (
+								{labelOptions.map((label) => (
 									<SelectItem key={label} value={label}>
 										{label}
 									</SelectItem>
@@ -4771,7 +5016,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					payload={payload}
 					busy={busy}
 					onDirtyChange={setDraftDirty}
-					defaultState={newItemPreset.state}
 					defaultLabels={newItemPreset.labels}
 					defaultProject={
 						(payload.project ?? "").length > 0
@@ -4786,7 +5030,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							project: input.project,
 							title: input.title,
 							description: input.description,
-							status: input.status,
 						};
 						if (input.labels.length > 0) params.labels = input.labels;
 						void run("create", params).then((reply) => {
@@ -4798,6 +5041,16 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							}
 						});
 					}}
+				/>
+			)}
+
+			{addListOpen && payload !== null && (
+				<AddListDialog
+					labels={sortLabels(payload.labels ?? [])}
+					lists={currentLists()}
+					busy={busy}
+					onAdd={addList}
+					onClose={() => setAddListOpen(false)}
 				/>
 			)}
 
@@ -5101,7 +5354,16 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					className="pi-kanban-ghost pointer-events-none fixed z-[90] max-w-[220px] -translate-x-1/2 -translate-y-1/2 rotate-1 overflow-hidden text-ellipsis whitespace-nowrap rounded-[var(--kb-radius-card)] border border-primary bg-popover px-[9px] py-1.5 text-xs text-foreground shadow-[var(--shadow-pop)]"
 					style={{ left: drag.x, top: drag.y } as CSSProperties}
 				>
-					<span className="flex-none font-mono text-[10.5px] text-muted-foreground">#{drag.number}</span> {drag.title}
+					{drag.kind === "column" ? (
+						<>
+							<GripVertical size={11} className="inline align-[-1px] text-faint" aria-hidden="true" /> {drag.name}
+						</>
+					) : (
+						<>
+							<span className="flex-none font-mono text-[10.5px] text-muted-foreground">#{drag.number}</span>{" "}
+							{drag.title}
+						</>
+					)}
 				</div>
 			)}
 		</div>

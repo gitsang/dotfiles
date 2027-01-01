@@ -1669,7 +1669,7 @@ test("kanban board/new/claim/release/comment/done/move write as the human actor"
 	assert.equal(last()?.level, "info");
 
 	await kanban.handler("new --project project First task", ctx);
-	assert.match(last()?.message ?? "", /^kanban: created project#1 \(todo\): First task$/);
+	assert.match(last()?.message ?? "", /^kanban: created project#1: First task$/);
 	assert.equal(last()?.level, "info");
 
 	// the human actor is $USER, never the agent's session id
@@ -1688,9 +1688,9 @@ test("kanban board/new/claim/release/comment/done/move write as the human actor"
 	// and the stored item agrees: a human assignee/comment author
 	const item = JSON.parse(readFileSync(join(root, "boards", "project", "items", "1.json"), "utf8")) as {
 		assignees: string[];
-		status: string;
+		labels: string[];
 	};
-	assert.equal(item.status, "done");
+	assert.deepEqual(item.labels, ["state::done"], "the state is the state::done label");
 	assert.deepEqual(item.assignees, []);
 	const comments = readFileSync(join(root, "boards", "project", "comments", "1.jsonl"), "utf8");
 	assert.match(comments, /"kind":"human"/);
@@ -1730,14 +1730,16 @@ test("kanban board prints the column table and the alias runs the same handler",
 	await kanban.handler("project new Project --id project", ctx);
 	await kanban.handler("new --project project Alpha", ctx);
 	await alias?.handler("new --project project -- Beta", ctx);
+	// `new` leaves the item label-less: give Alpha a state label
+	await kanban.handler("move project#1 state-todo", ctx);
 
 	notifications.length = 0;
 	await alias?.handler("board", ctx);
 	const message = last()?.message ?? "";
-	// 2 items, not 4: a card sits in Open AND in its state list
-	assert.match(message, /^kanban project: 2 items \(open 2, state-doing 0, state-todo 2, state-idea 0, state-done 0\)/);
-	assert.match(message, /Open \(2\):\n  project#1  Alpha  #state::todo\n  project#2  Beta  #state::todo/);
-	assert.match(message, /Todo \(2\):\n  project#1  Alpha  #state::todo\n  project#2  Beta  #state::todo/);
+	// 2 items, not 3: a card sits in Open AND in its state list
+	assert.match(message, /^kanban project: 2 items \(open 2, state-doing 0, state-todo 1, state-idea 0, state-done 0\)/);
+	assert.match(message, /Open \(2\):\n  project#1  Alpha  #state::todo\n  project#2  Beta/);
+	assert.match(message, /Todo \(1\):\n  project#1  Alpha  #state::todo/);
 	assert.equal(last()?.level, "info");
 
 	await kanban.handler("board --limit 1", ctx);
@@ -1769,6 +1771,10 @@ test("kanban close/reopen/delete run as the human actor and delete is guarded by
 	await kanban.handler("new --project project Alpha", ctx);
 	await kanban.handler("new --project project Beta", ctx);
 	await kanban.handler("new --project project Gamma", ctx);
+	// `new` leaves an item label-less: put all three on the Todo list
+	await kanban.handler("move project#1 state::todo", ctx);
+	await kanban.handler("move project#2 state-todo", ctx);
+	await kanban.handler("move project#3 todo", ctx);
 
 	// close hides the item and keeps it on disk (archived: true)
 	await kanban.handler("close project#1", ctx);
@@ -1842,6 +1848,8 @@ test("kanban -- force/--closed after `--` are escaped text, not flags", { skip: 
 	await kanban.handler("project new Project --id project", ctx);
 	await kanban.handler("new --project project Alpha", ctx);
 	await kanban.handler("new --project project Beta", ctx);
+	await kanban.handler("move project#1 state::todo", ctx);
+	await kanban.handler("move project#2 state::todo", ctx);
 	await kanban.handler("close project#1", ctx);
 
 	// board: `--closed` before `--` still counts, after `--` it is just text
@@ -1880,13 +1888,13 @@ test("kanban command parses flags only in the leading segment and keeps the body
 
 	// `--all` inside a quoted title is text, never a flag
 	await kanban.handler('new --project project "title with --all inside"', ctx);
-	assert.equal(last()?.message, 'kanban: created project#1 (todo): "title with --all inside"');
+	assert.equal(last()?.message, 'kanban: created project#1: "title with --all inside"');
 
 	// flags before the body still work, with or without `--`
 	await kanban.handler("new --project project -- Dash title --all", ctx);
-	assert.equal(last()?.message, "kanban: created project#2 (todo): Dash title --all");
+	assert.equal(last()?.message, "kanban: created project#2: Dash title --all");
 	await kanban.handler("new --project=project Bare flag prefix", ctx);
-	assert.equal(last()?.message, "kanban: created project#3 (todo): Bare flag prefix");
+	assert.equal(last()?.message, "kanban: created project#3: Bare flag prefix");
 
 	// a comment body keeps `--all` / `--project foo` verbatim (no project lookup)
 	await kanban.handler("comment project#1 please check --all the entries and --project foo too", ctx);
@@ -1896,7 +1904,7 @@ test("kanban command parses flags only in the leading segment and keeps the body
 
 	// `--` ends the flag segment, so a leading `--all` is a title
 	await kanban.handler("new --project project -- --all title", ctx);
-	assert.equal(last()?.message, "kanban: created project#4 (todo): --all title");
+	assert.equal(last()?.message, "kanban: created project#4: --all title");
 
 	// project CRUD through the slash command
 	await kanban.handler("project new Yvault family --id yvault --repo git@github.com:org/yvault.git --path /tmp/yvault", ctx);
@@ -2031,14 +2039,19 @@ test("kanban lists / option / migrate and move onto a list run as the human acto
 	await kanban.handler("project new Project --id project", ctx);
 	await kanban.handler("new --project project Alpha", ctx);
 	await kanban.handler("new --project project Beta", ctx);
+	// Beta gets a state label right away: the migration backfills state::todo onto
+	// any item that has none, so a label-less item would always be "changed"
+	await kanban.handler("move project#2 state-todo", ctx);
 
 	// move takes a state short name, a state label, a list id or open/closed
 	await kanban.handler("move project#1 state::doing", ctx);
 	assert.equal(last()?.message, "kanban: project#1 → doing");
 	await kanban.handler("move project#1 state-idea", ctx);
 	assert.equal(last()?.message, "kanban: project#1 → idea");
+	// there is no state alias any more: only the board's lists resolve
 	await kanban.handler("move project#1 planning", ctx);
-	assert.equal(last()?.message, "kanban: project#1 → idea", "planning folds into idea");
+	assert.equal(last()?.level, "warning");
+	assert.match(last()?.message ?? "", /unknown state or list "planning" for project/);
 	await kanban.handler("move project#1 closed", ctx);
 	assert.match(last()?.message ?? "", /^kanban: project#1 → closed/);
 	assert.equal(JSON.parse(readFileSync(itemFile(1), "utf8")).archived, true);
@@ -2109,12 +2122,10 @@ test("kanban done moves to state::done without closing and the usage lists the n
 	await kanban.handler("done project#1", ctx);
 	assert.equal(last()?.message, "kanban: project#1 → done");
 	const item = JSON.parse(readFileSync(join(root, "boards", "project", "items", "1.json"), "utf8")) as {
-		status: string;
 		labels: string[];
 		closedAt: number | null;
 		archived?: boolean;
 	};
-	assert.equal(item.status, "done");
 	assert.deepEqual(item.labels, ["state::done"]);
 	assert.equal(item.closedAt, null, "state::done is not a close");
 	assert.equal(item.archived, undefined);

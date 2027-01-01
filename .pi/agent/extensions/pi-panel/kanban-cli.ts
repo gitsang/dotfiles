@@ -19,10 +19,10 @@
  * `/pi-panel:kanban new`.
  *
  * The TUI renders the board lists (Open, the label lists Doing/Todo/Idea/Done,
- * and Closed) and moves onto them: a `state::*` list sets the state label, the
- * Closed/Open lists close/reopen (`archive`), another label list applies that
- * label (`move-list`). `C` shows the Closed list for this session only — the
- * project's `Show Closed list` List Option is not touched (that is `lists`,
+ * and Closed) and moves onto them: a label list applies that label (a `state::*`
+ * list swaps the state label), the Closed/Open lists close/reopen (`archive`).
+ * `C` shows the Closed list for this session only — the project's
+ * `Show Closed list` List Option is not touched (that is `lists`,
  * `/kanban option show-closed on` or the web board's List Options menu).
  *
  * This module owns everything the pure `kanban-tui.ts` may not touch: raw mode
@@ -60,7 +60,6 @@ import {
 	claimItem,
 	deleteItem,
 	getItem,
-	moveItem,
 	moveItemToList,
 	rebuildDerived,
 	releaseItem,
@@ -101,7 +100,8 @@ export const KANBAN_CLI_USAGE = `usage: kanban-cli.ts <command> [options]
   lists    [--store DIR] [--project ID | --all]
            print the board's lists with counts and the List Options
   migrate  [--store DIR] [--project ID | --all] [--dry-run]
-           add the state::* labels and the board config (idempotent, backs up)
+           add the state::* labels and the board config, fold a legacy status field
+           into its state::* label and strip it (idempotent, backs up)
   rebuild  [--store DIR] [--project ID | --all]
            rebuild derived fields (participants, comment counts)
 
@@ -324,13 +324,6 @@ export function applyTuiEffect(root: string, effect: TuiEffect, actor: KanbanAct
 		return { ok: false, message: "invalid: expectedRev must be a non-negative integer", reload: false };
 	}
 	switch (effect.type) {
-		case "move": {
-			const result = moveItem(root, effect.project, effect.number, effect.status, {
-				actor: actor.id,
-				expectedRev: effect.expectedRev,
-			});
-			return writeOutcome(result, `moved #${effect.number} → ${effect.status}`);
-		}
 		case "move-list": {
 			const result = moveItemToList(
 				root,
@@ -466,7 +459,7 @@ function globalTargetEffect(root: string): (card: TuiCard, column: TuiColumn) =>
 		if (list.kind === "open") return { archived: false };
 		const label = list.label ?? "";
 		if (label.length === 0) return undefined;
-		return isStateLabel(label) ? { status: labelName(label) } : { label };
+		return { label };
 	};
 }
 
@@ -844,12 +837,19 @@ export function migrationText(report: MigrationReport): string {
 		if (project.labelsAdded.length > 0) {
 			bits.push(`+${project.labelsAdded.length} label${project.labelsAdded.length === 1 ? "" : "s"}`);
 		}
+		if (project.statusesStripped > 0) {
+			bits.push(`${project.statusesStripped} legacy status field${project.statusesStripped === 1 ? "" : "s"} stripped`);
+		}
 		bits.push(`${project.itemsChanged} item${project.itemsChanged === 1 ? "" : "s"} changed`);
 		if (project.skipped > 0) bits.push(`${project.skipped} skipped`);
 		lines.push(`  ${project.project}: ${bits.join(", ")}`);
 	}
 	const untouched = report.projects.every(
-		(project) => project.itemsChanged === 0 && !project.boardAdded && project.labelsAdded.length === 0,
+		(project) =>
+			project.itemsChanged === 0 &&
+			project.statusesStripped === 0 &&
+			!project.boardAdded &&
+			project.labelsAdded.length === 0,
 	);
 	if (untouched && report.projects.length > 0) lines.push("  (already migrated — nothing was written)");
 	return lines.join("\n");
@@ -935,6 +935,7 @@ export async function main(argv: readonly string[], streams: CliMainStreams = de
 				root,
 				projects: [entry],
 				itemsChanged: entry.itemsChanged,
+				statusesStripped: entry.statusesStripped,
 				skipped: entry.skipped,
 				dryRun,
 				backup: entry.backup,

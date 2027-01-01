@@ -7,8 +7,8 @@
  * Grouping rules (GitLab-style board lists):
  *   board view  — the lists the board renders, in order: `[Open] + label lists +
  *                 [Closed]` (`visibleLists`: Open = every non-archived item,
- *                 Closed = every archived item, a label list = the items with
- *                 that label / state label). ONE ITEM MAY APPEAR IN SEVERAL
+ *                 Closed = every archived item, a label list = the items whose
+ *                 `labels` contain that label). ONE ITEM MAY APPEAR IN SEVERAL
  *                 LISTS (Open + its `state::*` list) — that is the intended
  *                 GitLab behaviour, so consumers counting items must de-duplicate
  *                 by `project#number`. Archived items are only in the Closed
@@ -38,8 +38,6 @@ import {
 	labelName,
 	labelScope,
 	normalizeBoardConfig,
-	normalizeStateName,
-	statusOf,
 	visibleLists,
 	type BoardConfig,
 	type BoardList,
@@ -61,10 +59,8 @@ import {
 export interface BoardFilter {
 	/** actor id in `assignees` (e.g. `agent:pi-extension-2`) */
 	assignee?: string;
-	/** exact label (`state::doing`, `bug`) or a state / state short name (`doing`, `planning`) */
+	/** full label (`state::doing`, `bug`) or one of its short names (`doing`, `high`) */
 	label?: string;
-	/** state name (`doing`, `done`, `state::doing`); an alias like `planning` folds into `idea` */
-	status?: string;
 	/** case-insensitive substring of the title or the description */
 	q?: string;
 	/** archived items are shown (in the label lists too) unless this stays false */
@@ -77,7 +73,6 @@ export interface ItemLinkSummary {
 	/** `<project>#<number>` of the linked item */
 	key: string;
 	title?: string;
-	status?: string;
 }
 
 export interface KanbanItemView extends Omit<KanbanItem, "links"> {
@@ -99,7 +94,7 @@ export interface BoardColumnView {
 	label?: string;
 	/** short canonical name (`todo`, `doing`, `open`, `closed`, `high`) */
 	canonical: string;
-	/** true for the Closed list and for the `state::done` list */
+	/** true for the Closed list and for the `state::done` label list */
 	done: boolean;
 	items: KanbanItemView[];
 	/**
@@ -198,10 +193,7 @@ function buildIndexes(projectId: string, items: readonly KanbanItem[]): Indexes 
 
 function summarizeLink(projectId: string, link: { type: string; item: number }, target?: KanbanItem): ItemLinkSummary {
 	const summary: ItemLinkSummary = { type: link.type, item: link.item, key: itemKey(projectId, link.item) };
-	if (target) {
-		summary.title = target.title;
-		summary.status = target.status;
-	}
+	if (target) summary.title = target.title;
 	return summary;
 }
 
@@ -221,18 +213,13 @@ function toItemView(projectId: string, item: KanbanItem, indexes: Indexes): Kanb
 
 /**
  * Every filter except the archive gate (the board views apply that gate
- * themselves so they can still count the items they hide): `status` matches the
- * item's state (`statusOf`: state label first, legacy `status` as fallback),
- * `label` matches a full label or a state short name.
+ * themselves so they can still count the items they hide): `label` matches a
+ * full label or the short name of one (`doing` → `state::doing`).
  */
 function matchesFilterFields(item: KanbanItem, filter: BoardFilter | undefined): boolean {
 	if (!filter) return true;
 	if (filter.assignee !== undefined && !item.assignees.includes(filter.assignee)) return false;
-	if (filter.label !== undefined && !labelMatches(item.labels, filter.label, item.status)) return false;
-	if (filter.status !== undefined) {
-		const wanted = normalizeStateName(filter.status);
-		if (wanted === undefined || statusOf(item) !== wanted) return false;
-	}
+	if (filter.label !== undefined && !labelMatches(item.labels, filter.label)) return false;
 	if (filter.q !== undefined) {
 		const needle = filter.q.trim().toLowerCase();
 		if (needle.length > 0) {
@@ -253,6 +240,11 @@ function canonicalForList(list: BoardList): string {
 	return name.length > 0 ? name : list.id;
 }
 
+/**
+ * The one place the `state` scope is still read as more than an ordinary
+ * label: a `state::done` list (any spelling, `state::Done` too) marks the
+ * board's done column, which only affects its styling / `done` flag.
+ */
 function isDoneList(list: BoardList): boolean {
 	if (list.kind === "closed") return true;
 	if (list.kind !== "label") return false;
@@ -512,7 +504,15 @@ function stubProject(id: string): KanbanProject {
 	};
 }
 
-/** Counts per board / state (the item's state short name; no state → `unknown`). */
+/**
+ * Counts per board list: an item counts in every list it matches — Open for
+ * every non-archived item, Closed for every archived one, plus each label list
+ * whose label the item carries — so `byColumn` can sum to more than `items`.
+ *
+ * Every item matches at least Open or Closed (both are always rendered here),
+ * so the `unknown` fallback bucket below is currently UNREACHABLE — it is only
+ * kept as a guard for a future board shape that renders neither list.
+ */
 export function boardStats(opts: { dir?: string; project?: string } = {}): BoardStats {
 	const root = resolveKanbanDir(opts.dir);
 	const registered = listProjects(root);
@@ -530,11 +530,23 @@ export function boardStats(opts: { dir?: string; project?: string } = {}): Board
 	for (const project of projects) {
 		const { items, broken } = readBoardItems(root, project.id);
 		const entry: ProjectStats = { items: items.length, archived: 0, broken: broken.length, byColumn: {} };
+		const lists = visibleLists(normalizeBoardConfig(project.board, defaultBoardConfig()), {
+			showOpenList: true,
+			showClosedList: true,
+		});
 		for (const item of items) {
-			const state = statusOf(item);
-			const bucket = state.length > 0 ? state : UNKNOWN_COLUMN_ID;
-			entry.byColumn[bucket] = (entry.byColumn[bucket] ?? 0) + 1;
-			stats.byColumn[bucket] = (stats.byColumn[bucket] ?? 0) + 1;
+			let matched = false;
+			for (const list of lists) {
+				if (!itemInList(item, list)) continue;
+				entry.byColumn[list.id] = (entry.byColumn[list.id] ?? 0) + 1;
+				stats.byColumn[list.id] = (stats.byColumn[list.id] ?? 0) + 1;
+				matched = true;
+			}
+			if (!matched) {
+				// unreachable today: Open (or Closed) always matches, kept as a guard
+				entry.byColumn[UNKNOWN_COLUMN_ID] = (entry.byColumn[UNKNOWN_COLUMN_ID] ?? 0) + 1;
+				stats.byColumn[UNKNOWN_COLUMN_ID] = (stats.byColumn[UNKNOWN_COLUMN_ID] ?? 0) + 1;
+			}
 			if (item.archived === true) {
 				entry.archived += 1;
 				stats.archived += 1;

@@ -82,9 +82,9 @@ function seedStore(): Seeded {
 	mkdirSync(cwd, { recursive: true });
 	const created = createProject({ id: "demo", name: "Demo", paths: [cwd] }, root);
 	assert.equal(created.ok, true);
-	createItem(root, "demo", { title: "Alpha task", status: "doing", labels: ["ui"] }, { actor: ACTOR.id });
-	createItem(root, "demo", { title: "Beta task", status: "todo", assignees: [AGENT.id] }, { actor: ACTOR.id });
-	createItem(root, "demo", { title: "Gamma task", status: "idea" }, { actor: ACTOR.id });
+	createItem(root, "demo", { title: "Alpha task", labels: ["ui", "state::doing"] }, { actor: ACTOR.id });
+	createItem(root, "demo", { title: "Beta task", labels: ["state::todo"], assignees: [AGENT.id] }, { actor: ACTOR.id });
+	createItem(root, "demo", { title: "Gamma task", labels: ["state::idea"] }, { actor: ACTOR.id });
 	return { root, cwd };
 }
 
@@ -254,18 +254,22 @@ test("applyTuiEffect: claim / release / comment / move write through the real st
 	assert.equal(getItem(root, "demo", 1)?.comments, 1);
 
 	const rev = getItem(root, "demo", 1)?.rev ?? 0;
-	const move = applyTuiEffect(root, { type: "move", project: "demo", number: 1, status: "done", expectedRev: rev }, AGENT);
-	assert.equal(move.ok, true);
-	assert.equal(getItem(root, "demo", 1)?.status, "done");
+	const move = applyTuiEffect(
+		root,
+		{ type: "move-list", project: "demo", number: 1, label: "state::done", expectedRev: rev },
+		AGENT,
+	);
+	assert.equal(move.ok, true, move.message);
+	assert.match(move.message, /^moved #1 → done/);
 	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::done"], "the state is the state:: label");
 	assert.equal(
 		getItem(root, "demo", 1)?.closedAt,
 		null,
-		"state::done is a state, not a close: closedAt stays null",
+		"state::done is a label, not a close: closedAt stays null",
 	);
 	assert.equal(getItem(root, "demo", 1)?.archived, undefined);
 
-	// move-list applies another scope's label (and leaves the state alone)
+	// a label list of another scope applies that label (and leaves the state label alone)
 	const moved = applyTuiEffect(
 		root,
 		{ type: "move-list", project: "demo", number: 1, label: "priority::high", expectedRev: (getItem(root, "demo", 1)?.rev ?? 0) },
@@ -274,7 +278,6 @@ test("applyTuiEffect: claim / release / comment / move write through the real st
 	assert.equal(moved.ok, true, moved.message);
 	assert.match(moved.message, /^moved #1 → priority::high/);
 	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::done", "priority::high"]);
-	assert.equal(getItem(root, "demo", 1)?.status, "done");
 });
 
 test("applyTuiEffect: a stale expectedRev is a conflict — one-line message, reload, no write", () => {
@@ -302,10 +305,10 @@ test("applyTuiEffect: an invalid expectedRev is refused readably before any writ
 	const { root } = seedStore();
 	for (const bad of ["abc", -1, 1.5, null, Number.NaN]) {
 		const effect = {
-			type: "move",
+			type: "move-list",
 			project: "demo",
 			number: 3,
-			status: "done",
+			label: "state::done",
 			expectedRev: bad,
 		} as unknown as TuiEffect;
 		const outcome = applyTuiEffect(root, effect, AGENT);
@@ -314,7 +317,7 @@ test("applyTuiEffect: an invalid expectedRev is refused readably before any writ
 		assert.equal(outcome.message, "invalid: expectedRev must be a non-negative integer");
 	}
 	const item = getItem(root, "demo", 3);
-	assert.equal(item?.status, "idea", "the invalid-rev moves never landed");
+	assert.deepEqual(item?.labels, ["state::idea"], "the invalid-rev moves never landed");
 	assert.equal(item?.rev, 1);
 });
 
@@ -350,12 +353,11 @@ test("TUI keys drive real store writes: m+column+Enter moves, a claims, c commen
 	assert.deepEqual(run("m"), []);
 	assert.deepEqual(run("3"), []);
 	const moveEffects = run("\r");
-	assert.equal(moveEffects[0]?.type, "move");
-	assert.equal(getItem(root, "demo", 1)?.status, "todo");
+	assert.equal(moveEffects[0]?.type, "move-list");
 	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::todo"], "mutually exclusive state label");
-	// focus Todo (column 3) and select the moved card (#1 lands at the column tail)
+	// focus Todo (column 3): the moved card keeps its order, so it is the first card there
 	run("3");
-	run("G");
+	run("g");
 	assert.deepEqual(run("a").map((effect) => effect.type), ["claim"]);
 	assert.deepEqual(getItem(root, "demo", 1)?.assignees, [AGENT.id]);
 	run("c");
@@ -599,7 +601,7 @@ test("runKanbanTui: paints a frame, claims via `a`, reloads on watch, quits with
 	await waitFor("claim message", () => output.plain().includes("claimed #1"));
 
 	// an external write must come in through the watcher without any key press
-	createItem(root, "demo", { title: "Watched item", status: "todo" }, { actor: ACTOR.id });
+	createItem(root, "demo", { title: "Watched item", labels: ["state::todo"] }, { actor: ACTOR.id });
 	await waitFor("watcher reload", () => output.plain().includes("Watched item"));
 
 	await input.send("q");
@@ -966,9 +968,10 @@ test("main migrate: dry-run reports, the real run migrates and a second run writ
 		});
 		return { stdout: out.join(""), stderr: err.join(""), code };
 	};
-	// forge an old-style item: no state:: label, only the legacy status
+	// forge an old-style item: no state:: label, only the legacy status field
 	const itemFile = join(root, "boards", "demo", "items", "1.json");
-	const raw = JSON.parse(readFileSync(itemFile, "utf8")) as { status: string; labels: string[] };
+	const raw = JSON.parse(readFileSync(itemFile, "utf8")) as { status?: string; labels: string[] };
+	raw.status = "doing";
 	raw.labels = ["ui"];
 	writeFileSync(itemFile, `${JSON.stringify(raw, null, 2)}\n`, "utf8");
 
@@ -981,9 +984,10 @@ test("main migrate: dry-run reports, the real run migrates and a second run writ
 	assert.equal(migrated.code, 0, migrated.stderr);
 	assert.match(migrated.stdout, /^kanban migrate: 1 project, 1 item changed/);
 	assert.match(migrated.stdout, /backup: /);
-	const after = JSON.parse(readFileSync(itemFile, "utf8")) as { status: string; labels: string[] };
+	assert.match(migrated.stdout, /1 legacy status field stripped/);
+	const after = JSON.parse(readFileSync(itemFile, "utf8")) as { labels: string[]; status?: string };
 	assert.deepEqual(after.labels, ["ui", "state::doing"]);
-	assert.equal(after.status, "doing");
+	assert.equal("status" in after, false, "the legacy status field is stripped");
 
 	const again = await runMain(["migrate"]);
 	assert.equal(again.code, 0, again.stderr);
@@ -1049,7 +1053,7 @@ test("the TUI's reopen note: moving a closed card onto a state list says it reop
 	assert.equal(item?.archived, true);
 	const outcome = applyTuiEffect(
 		root,
-		{ type: "move", project: "demo", number: 1, status: "done", expectedRev: item?.rev ?? 0 },
+		{ type: "move-list", project: "demo", number: 1, label: "state::done", expectedRev: item?.rev ?? 0 },
 		AGENT,
 	);
 	assert.equal(outcome.ok, true, outcome.message);
@@ -1057,6 +1061,6 @@ test("the TUI's reopen note: moving a closed card onto a state list says it reop
 	assert.match(outcome.message, /reopened/, "the store's note (it left the Closed list) is on the message");
 	const moved = getItem(root, "demo", 1);
 	assert.equal(moved?.archived, undefined);
-	assert.equal(moved?.status, "done");
+	assert.deepEqual(moved?.labels, ["ui", "state::done"]);
 	assert.equal(moved?.closedAt, null);
 });

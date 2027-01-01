@@ -12,7 +12,6 @@ import {
 	createItem,
 	linkItems,
 	listEvents,
-	moveItem,
 	moveItemToList,
 	setParent,
 	updateItem,
@@ -71,11 +70,11 @@ function numbers(view: View): number[] {
 
 test("boardView renders [Open] + label lists (Doing, Todo, Idea, Done) and sorts each list by order", () => {
 	const root = makeRoot();
-	const a = create(root, "demo", "first");
-	const b = create(root, "demo", "second");
-	const doing = create(root, "demo", "in progress", { status: "doing" });
+	const a = create(root, "demo", "first", { labels: ["state::todo"] });
+	const b = create(root, "demo", "second", { labels: ["state::todo"] });
+	const doing = create(root, "demo", "in progress", { labels: ["state::doing"] });
 	// squeeze b in front of a
-	const moved = moveItem(root, "demo", b.number, "todo", { actor: ACTOR, order: 1000 });
+	const moved = moveItemToList(root, "demo", b.number, { order: 1000 }, { actor: ACTOR });
 	assert.equal(moved.ok, true);
 
 	const view = boardView({ dir: root, project: "demo" });
@@ -91,14 +90,14 @@ test("boardView renders [Open] + label lists (Doing, Todo, Idea, Done) and sorts
 	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: false });
 	const byId = new Map(view.columns.map((column) => [column.id, column]));
 
-	// the Open list holds every non-archived item; the label lists hold their state
+	// the Open list holds every non-archived item; the label lists hold their label
 	assert.deepEqual(itemNumbers(byId.get("open")), [b.number, a.number, doing.number]);
 	assert.deepEqual(itemNumbers(byId.get("state-todo")), [b.number, a.number]);
 	assert.deepEqual(itemNumbers(byId.get("state-doing")), [doing.number]);
 	assert.deepEqual(itemNumbers(byId.get("state-done")), []);
 	assert.deepEqual(itemNumbers(byId.get("state-idea")), []);
 
-	// one item is in the Open list AND its state list (GitLab behaviour)
+	// one item is in the Open list AND its label list (GitLab behaviour)
 	assert.equal(itemNumbers(byId.get("open")).includes(a.number), true);
 	assert.equal(itemNumbers(byId.get("state-todo")).includes(a.number), true);
 
@@ -131,8 +130,8 @@ test("boardView renders [Open] + label lists (Doing, Todo, Idea, Done) and sorts
 
 test("boardView shows the Closed list on request and hides Open when asked", () => {
 	const root = makeRoot();
-	const open = create(root, "demo", "open one");
-	const closed = create(root, "demo", "closed one", { status: "done" });
+	const open = create(root, "demo", "open one", { labels: ["state::todo"] });
+	const closed = create(root, "demo", "closed one", { labels: ["state::done"] });
 	archiveItem(root, "demo", closed.number, { actor: ACTOR });
 
 	const withClosed = boardView({ dir: root, project: "demo", showClosedList: true });
@@ -199,9 +198,9 @@ test("boardView overlays the project's List Options and an explicit override win
 
 test("boardView counts the hidden closed items per label list, filtered by the other filters", () => {
 	const root = makeRoot();
-	const open = create(root, "demo", "open one", { labels: ["ui"] });
-	const closedA = create(root, "demo", "closed one", { labels: ["ui"] });
-	const closedB = create(root, "demo", "closed two", { labels: ["docs"] });
+	const open = create(root, "demo", "open one", { labels: ["ui", "state::todo"] });
+	const closedA = create(root, "demo", "closed one", { labels: ["ui", "state::todo"] });
+	const closedB = create(root, "demo", "closed two", { labels: ["docs", "state::todo"] });
 	claimItem(root, "demo", closedA.number, { actor: "agent:alice" });
 	archiveItem(root, "demo", closedA.number, { actor: ACTOR });
 	archiveItem(root, "demo", closedB.number, { actor: ACTOR });
@@ -230,11 +229,11 @@ test("boardView counts the hidden closed items per label list, filtered by the o
 		byId(boardView({ dir: root, project: "demo", filter: { assignee: "agent:alice" } }), "state-todo")?.closed,
 		1,
 	);
-	const doingFilter = boardView({ dir: root, project: "demo", filter: { status: "doing" } });
+	const doingFilter = boardView({ dir: root, project: "demo", filter: { label: "state::doing" } });
 	assert.equal(
 		"closed" in (byId(doingFilter, "state-todo") ?? {}),
 		false,
-		"a state filter excludes the hidden todo items from the count too",
+		"a label filter excludes the hidden todo items from the count too",
 	);
 	assert.equal(
 		byId(boardView({ dir: root, project: "demo", filter: { q: "closed two" } }), "state-todo")?.closed,
@@ -246,16 +245,15 @@ test("boardView counts the hidden closed items per label list, filtered by the o
 	);
 });
 
-test("boardView filters by assignee, label (full/short), state, text and archive state", () => {
+test("boardView filters by assignee, label (full/short), text and archive state", () => {
 	const root = makeRoot();
 	createProject({ id: "demo", name: "Demo" }, root);
 	const one = create(root, "demo", "Fix login bug", {
 		description: "session expires too early",
-		labels: ["bug"],
-		status: "doing",
+		labels: ["bug", "state::doing"],
 	});
-	const two = create(root, "demo", "Write docs", { labels: ["docs"] });
-	const three = create(root, "demo", "Ship it", { labels: ["bug"], status: "done" });
+	const two = create(root, "demo", "Write docs", { labels: ["docs", "state::todo"] });
+	const three = create(root, "demo", "Ship it", { labels: ["bug", "state::done"] });
 	claimItem(root, "demo", one.number, { actor: "agent:alice" });
 	claimItem(root, "demo", two.number, { actor: "agent:bob" });
 	archiveItem(root, "demo", two.number, { actor: ACTOR });
@@ -283,25 +281,22 @@ test("boardView filters by assignee, label (full/short), state, text and archive
 		`demo#${one.number}`,
 		`demo#${three.number}`,
 	]);
-	// label filter: a state label full name and its short name
+	// label filter: a scoped label full name and its short name
 	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "state::doing" } })), [
 		`demo#${one.number}`,
 	]);
 	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "doing" } })), [
 		`demo#${one.number}`,
 	]);
+	// no state aliases and no status filter any more
 	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "planning" } })), []);
-	// status filter: state name and state label
-	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { status: "done" } })), [
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "state::done" } })), [
 		`demo#${three.number}`,
 	]);
-	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { status: "state::done" } })), [
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "done" } })), [
 		`demo#${three.number}`,
 	]);
-	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { status: "doing" } })), [
-		`demo#${one.number}`,
-	]);
-	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { status: "blocked" } })), []);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "blocked" } })), []);
 	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { q: "LOGIN" } })), [
 		`demo#${one.number}`,
 	]);
@@ -311,8 +306,12 @@ test("boardView filters by assignee, label (full/short), state, text and archive
 	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "demo", filter: { q: "nothing here" } })), []);
 	// combined filters intersect
 	assert.deepEqual(
-		shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "bug", status: "doing", q: "bug" } })),
+		shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "bug", q: "bug" } })),
 		[`demo#${one.number}`],
+	);
+	assert.deepEqual(
+		shownNumbers(boardView({ dir: root, project: "demo", filter: { label: "bug", q: "docs" } })),
+		[],
 	);
 });
 
@@ -330,8 +329,8 @@ test("boardView renders a custom board's lists and drops items that match no vis
 		},
 		root,
 	);
-	const doing = create(root, "custom", "doing item", { status: "doing" });
-	const high = create(root, "custom", "high priority", { status: "done", labels: ["priority::high"] });
+	const doing = create(root, "custom", "doing item", { labels: ["state::doing"] });
+	const high = create(root, "custom", "high priority", { labels: ["state::done", "priority::high"] });
 	const todo = create(root, "custom", "todo item");
 
 	const view = boardView({ dir: root, project: "custom" });
@@ -349,17 +348,19 @@ test("boardView renders a custom board's lists and drops items that match no vis
 	assert.equal(shownNumbers(view).includes(`custom#${todo.number}`), false);
 });
 
-test("boardView still files un-migrated legacy items (no state label) by their status", () => {
+test("boardView ignores a legacy `status` field: an item without a state label is only in Open", () => {
 	const root = makeRoot();
 	const paths = boardPaths(root, "legacy");
 	mkdirSync(paths.itemsDir, { recursive: true });
+	// hand-written legacy files: only `status`, no `state::*` label (the v3 migration
+	// backfills those — the read path never derives a label from a status)
 	writeFileSync(
 		join(paths.itemsDir, "1.json"),
-		JSON.stringify({ title: "legacy todo", status: "todo", order: 1048576 }),
+		JSON.stringify({ title: "legacy todo", status: "todo", labels: ["state::todo"], order: 1048576 }),
 	);
 	writeFileSync(
 		join(paths.itemsDir, "2.json"),
-		JSON.stringify({ title: "legacy planning", status: "planning", order: 2097152 }),
+		JSON.stringify({ title: "legacy status only", status: "planning", order: 2097152 }),
 	);
 	writeFileSync(
 		join(paths.itemsDir, "3.json"),
@@ -368,48 +369,51 @@ test("boardView still files un-migrated legacy items (no state label) by their s
 
 	const view = boardView({ dir: root, project: "legacy" });
 	const byId = new Map(view.columns.map((column) => [column.id, column]));
-	// every legacy item is in the Open list
+	// every item is in the Open list
 	assert.deepEqual(itemNumbers(byId.get("open")), [1, 2, 3]);
-	// a legacy status still lands in its state list
+	// only the item that carries the label lands in its list
 	assert.deepEqual(itemNumbers(byId.get("state-todo")), [1]);
-	// the legacy `planning` status folds into state::idea
-	assert.deepEqual(itemNumbers(byId.get("state-idea")), [2]);
-	// an unknown status matches no state list (it only shows up in Open)
-	assert.equal(shownNumbers(view).includes("legacy#3"), true);
-	// the status filter uses the same fallback
-	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "legacy", filter: { status: "planning" } })), [
-		"legacy#2",
+	// a leftover `status` neither files the item nor is aliased into a label
+	assert.deepEqual(itemNumbers(byId.get("state-idea")), []);
+	assert.deepEqual(itemNumbers(byId.get("state-planning")), []);
+	assert.deepEqual(itemNumbers(byId.get("state-todo")), [1]);
+	// filters are label-only too: `planning` selects nothing here
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "legacy", filter: { label: "planning" } })), []);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "legacy", filter: { label: "state::todo" } })), [
+		"legacy#1",
 	]);
-	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "legacy", filter: { status: "nowhere" } })), [
-		"legacy#3",
-	]);
+	// the parsed item carries no `status` field at all
+	assert.equal("status" in (byId.get("open")?.items[0] ?? {}), false);
 });
 
-test("boardView reads a hand-written uppercase state label as its lowercase state", () => {
+test("boardView reads a hand-written uppercase state label as its list (case-insensitive)", () => {
 	const root = makeRoot();
 	const paths = boardPaths(root, "caps");
 	mkdirSync(paths.itemsDir, { recursive: true });
 	writeFileSync(
 		join(paths.itemsDir, "1.json"),
-		JSON.stringify({ title: "upper done", status: "Done", labels: ["state::Done"], order: 1048576 }),
+		JSON.stringify({ title: "upper done", labels: ["state::Done"], order: 1048576 }),
 	);
 	const view = boardView({ dir: root, project: "caps" });
 	const byId = new Map(view.columns.map((column) => [column.id, column]));
 	assert.deepEqual(itemNumbers(byId.get("state-done")), [1], "state::Done files under the done list");
 	assert.equal(byId.get("state-done")?.done, true);
 	assert.deepEqual(itemNumbers(byId.get("open")), [1]);
-	// the status filter matches the normalised state
-	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "caps", filter: { status: "done" } })), [
+	// the label filter matches case-insensitively
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "caps", filter: { label: "state::done" } })), [
 		"caps#1",
 	]);
-	// and the item's state is reported lowercased
-	assert.equal(byId.get("state-done")?.items[0]?.status, "Done", "the stored mirror is reported as it is");
-	assert.equal(boardStats({ dir: root, project: "caps" }).byColumn.done, 1);
+	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "caps", filter: { label: "done" } })), [
+		"caps#1",
+	]);
+	// the stored label is reported exactly as it is on disk
+	assert.deepEqual(byId.get("state-done")?.items[0]?.labels, ["state::Done"]);
+	assert.equal(boardStats({ dir: root, project: "caps" }).byColumn["state-done"], 1);
 });
 
 test("boardView reports broken item files but still renders the rest", () => {
 	const root = makeRoot();
-	const good = create(root, "demo", "good");
+	const good = create(root, "demo", "good", { labels: ["state::todo"] });
 	writeFileSync(join(boardPaths(root, "demo").itemsDir, "9.json"), "{oops");
 	const view = boardView({ dir: root, project: "demo" });
 	assert.equal(view.broken.length, 1);
@@ -429,11 +433,11 @@ test("global overview groups by list id, orders groups and keeps one entry per l
 		root,
 	);
 
-	const alphaTodo = create(root, "alpha", "alpha todo");
-	const alphaDoing = create(root, "alpha", "alpha doing", { status: "doing" });
-	const betaTodo = create(root, "beta", "beta todo");
-	const betaDone = create(root, "beta", "beta done", { status: "done" });
-	const betaHigh = create(root, "beta", "beta high", { status: "todo", labels: ["priority::high"] });
+	const alphaTodo = create(root, "alpha", "alpha todo", { labels: ["state::todo"] });
+	const alphaDoing = create(root, "alpha", "alpha doing", { labels: ["state::doing"] });
+	const betaTodo = create(root, "beta", "beta todo", { labels: ["state::todo"] });
+	const betaDone = create(root, "beta", "beta done", { labels: ["state::done"] });
+	const betaHigh = create(root, "beta", "beta high", { labels: ["state::todo", "priority::high"] });
 
 	const view = boardView({ dir: root, all: true });
 	assert.equal(view.all, true);
@@ -451,8 +455,8 @@ test("global overview groups by list id, orders groups and keeps one entry per l
 		byId.get("open")?.items.map((item) => item.id),
 		[
 			`alpha#${alphaTodo.number}`,
-			`alpha#${alphaDoing.number}`,
 			`beta#${betaTodo.number}`,
+			`alpha#${alphaDoing.number}`,
 			`beta#${betaDone.number}`,
 			`beta#${betaHigh.number}`,
 		],
@@ -485,7 +489,7 @@ test("global overview groups by list id, orders groups and keeps one entry per l
 	);
 	// and filters apply per board
 	assert.deepEqual(
-		boardView({ dir: root, all: true, filter: { status: "done" } }).columns.map((column) => [
+		boardView({ dir: root, all: true, filter: { label: "state::done" } }).columns.map((column) => [
 			column.id,
 			column.items.map((item) => item.id),
 		]),
@@ -500,9 +504,9 @@ test("the global overview reports hidden closed counts and shows the Closed grou
 	const root = makeRoot();
 	createProject({ id: "alpha", name: "Alpha" }, root);
 	createProject({ id: "beta", name: "Beta", board: { lists: ["state::todo", "state::done"] } }, root);
-	const alphaOpen = create(root, "alpha", "alpha open");
-	const alphaClosed = create(root, "alpha", "alpha closed");
-	const betaClosed = create(root, "beta", "beta closed", { status: "done" });
+	const alphaOpen = create(root, "alpha", "alpha open", { labels: ["state::todo"] });
+	const alphaClosed = create(root, "alpha", "alpha closed", { labels: ["state::todo"] });
+	const betaClosed = create(root, "beta", "beta closed", { labels: ["state::done"] });
 	archiveItem(root, "alpha", alphaClosed.number, { actor: ACTOR });
 	archiveItem(root, "beta", betaClosed.number, { actor: ACTOR });
 
@@ -540,9 +544,9 @@ test("global overview: one project showing Closed pulls every project's archived
 		{ id: "beta", name: "Beta", board: { lists: ["state::todo", "state::done"], showClosedList: true } },
 		root,
 	);
-	const alphaOpen = create(root, "alpha", "alpha open");
-	const alphaClosed = create(root, "alpha", "alpha closed");
-	const betaOpen = create(root, "beta", "beta open");
+	const alphaOpen = create(root, "alpha", "alpha open", { labels: ["state::todo"] });
+	const alphaClosed = create(root, "alpha", "alpha closed", { labels: ["state::todo"] });
+	const betaOpen = create(root, "beta", "beta open", { labels: ["state::todo"] });
 	archiveItem(root, "alpha", alphaClosed.number, { actor: ACTOR });
 
 	const view = boardView({ dir: root, all: true });
@@ -589,7 +593,7 @@ test("itemView carries children, link summaries, comments and the events tail", 
 	const parent = create(root, "demo", "parent");
 	const childA = create(root, "demo", "child a");
 	const childB = create(root, "demo", "child b");
-	const target = create(root, "demo", "target", { status: "done" });
+	const target = create(root, "demo", "target", { labels: ["state::done"] });
 	assert.equal(setParent(root, "demo", childA.number, parent.number, { actor: ACTOR }).ok, true);
 	assert.equal(setParent(root, "demo", childB.number, parent.number, { actor: ACTOR }).ok, true);
 	assert.equal(linkItems(root, "demo", parent.number, { type: "blocks", item: target.number }, { actor: ACTOR }).ok, true);
@@ -608,7 +612,6 @@ test("itemView carries children, link summaries, comments and the events tail", 
 			item: target.number,
 			key: `demo#${target.number}`,
 			title: "target",
-			status: "done",
 		},
 	]);
 	assert.deepEqual(
@@ -639,7 +642,7 @@ test("itemView carries children, link summaries, comments and the events tail", 
 	assert.equal(itemView("demo", 0, { dir: root }), null);
 });
 
-test("boardStats counts items per state and reports archives and broken files", () => {
+test("boardStats counts items per board list and reports archives and broken files", () => {
 	const root = makeRoot();
 	createProject(
 		{
@@ -650,12 +653,12 @@ test("boardStats counts items per state and reports archives and broken files", 
 		root,
 	);
 	createProject({ id: "two", name: "Two" }, root);
-	create(root, "one", "a", { status: "doing" });
-	create(root, "one", "b", { status: "done" });
+	create(root, "one", "a", { labels: ["state::doing"] });
+	create(root, "one", "b", { labels: ["state::done"] });
 	create(root, "two", "d");
 	const archived = create(root, "two", "e");
 	archiveItem(root, "two", archived.number, { actor: ACTOR });
-	// a legacy item with no state label counts as `unknown`
+	// an item without any label counts in Open only (it matches no label list)
 	const legacyPaths = boardPaths(root, "two");
 	writeFileSync(
 		join(legacyPaths.itemsDir, "9.json"),
@@ -668,18 +671,26 @@ test("boardStats counts items per state and reports archives and broken files", 
 	assert.equal(all.items, 5, "readable items only; the broken file is reported separately");
 	assert.equal(all.archived, 1);
 	assert.equal(all.broken, 1);
-	assert.deepEqual(all.byColumn, { doing: 1, done: 1, todo: 2, unknown: 1 });
+	// an item counts in every list it matches (Open + its label lists), so the
+	// buckets can sum to more than `items`
+	assert.deepEqual(all.byColumn, {
+		open: 4,
+		closed: 1,
+		"state-doing": 1,
+		"state-done": 1,
+	});
 	assert.deepEqual(all.byProject.one, {
 		items: 2,
 		archived: 0,
 		broken: 1,
-		byColumn: { doing: 1, done: 1 },
+		byColumn: { open: 2, "state-doing": 1, "state-done": 1 },
 	});
 	assert.deepEqual(all.byProject.two, {
 		items: 3,
 		archived: 1,
 		broken: 0,
-		byColumn: { todo: 2, unknown: 1 },
+		// the default board has the 4 state lists, none of which "two"'s items carry
+		byColumn: { open: 2, closed: 1 },
 	});
 
 	const single = boardStats({ dir: root, project: "one" });
@@ -691,9 +702,9 @@ test("boardStats counts items per state and reports archives and broken files", 
 	assert.equal(ghost.items, 0);
 });
 
-test("boardView shows an item in the Open list and its state list, and moves update both", () => {
+test("boardView shows an item in the Open list and its label list, and moves update both", () => {
 	const root = makeRoot();
-	const item = create(root, "demo", "mover");
+	const item = create(root, "demo", "mover", { labels: ["state::todo"] });
 	const before = boardView({ dir: root, project: "demo" });
 	assert.deepEqual(itemNumbers(before.columns.find((column) => column.id === "state-todo")), [item.number]);
 	assert.equal(itemNumbers(before.columns.find((column) => column.id === "state-doing")).length, 0);

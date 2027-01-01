@@ -7,8 +7,9 @@
  *   withBoardLock(boardDir) → read items + meta → validate → apply →
  *   atomic write (tmp + rename) → bump rev + 1 → append event → unlock.
  * Readers take no lock and never throw: a broken item file is reported in
- * `broken` and skipped, an unknown status keeps its item (queries put it in the
- * `unknown` bucket), and meta.json is rebuilt from the registry when missing.
+ * `broken` and skipped, an item without labels keeps its item (it simply shows
+ * up in the Open list only), and meta.json is rebuilt from the registry when
+ * missing.
  *
  * Concurrency contract for update/move/claim/release/comment/link/parent/archive/delete:
  *   `expectedRev` — the item's `rev` must still equal it;
@@ -22,24 +23,23 @@
  * (`not-archived`), clears references from other items (parent/link) and bumps
  * `nextNumber` so the removed number is never handed out again.
  *
- * Item `order` is a float inside its column: a new tail entry gets
+ * Item `order` is a float inside its board: a new tail entry gets
  * `max(order) + ORDER_STEP`; when two neighbours end up closer than
- * ORDER_MIN_GAP the whole column is re-spaced to ORDER_STEP multiples. That
+ * ORDER_MIN_GAP the whole board is re-spaced to ORDER_STEP multiples. That
  * re-spacing repairs the storage layout and does NOT bump the siblings' `rev`.
  *
- * State (`state::*` scoped label) and close (`archived`/`closedAt`) are two
- * separate things:
- *   · the state lives in a `state::*` label (`state::todo` / `state::doing` /
- *     `state::idea` / `state::done`) and `status` is its derived mirror — a
- *     `status` patch writes the matching state label, a `labels` patch derives
- *     `status` from the labels (and clears it when no state label is left); the
- *     labels win when both are given, `planning` folds into `idea`;
+ * State and close (`archived`/`closedAt`) are two separate things, and there is
+ * NO `status` field:
+ *   · the state of an item is just its labels — `state::todo` / `state::doing` /
+ *     `state::idea` / `state::done` are ordinary scoped labels (`withScopedLabel`
+ *     keeps one label per scope, so a `state::*` label replaces the previous
+ *     one); an item without any label is label-less and only shows in Open;
  *   · closing (archiving) is the Closed list: `archived` + `closedAt` are only
  *     touched by close/reopen (archiveItem, moveItemToList({archived}),
  *     updateItem({archived})); a `state::done` label never closes an item and a
- *     state change never moves `closedAt`.
- * `moveItemToList` is the one-write move onto a board list (state list, other
- * label list, Open or Closed); `moveItem` is its status-only wrapper.
+ *     label change never moves `closedAt`.
+ * `moveItemToList` is the one and only move primitive (label list, Open or
+ * Closed).
  */
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import {
@@ -61,25 +61,22 @@ import {
 	ASSIGNEE_MAX_CHARS,
 	ASSIGNEE_MAX_ITEMS,
 	COMMENT_MAX_CHARS,
-	DEFAULT_STATE,
 	DESCRIPTION_MAX_CHARS,
 	KANBAN_VERSION,
 	LABEL_MAX_CHARS,
 	LABEL_MAX_ITEMS,
 	LINK_TYPE_PATTERN,
 	PROJECT_ID_PATTERN,
-	STATE_LABELS,
-	STATE_SCOPE,
 	TITLE_MAX_CHARS,
+	canonicalScopedLabel,
 	compareItems,
 	dateValue,
-	defaultStatusFor,
 	errorMessage,
 	fail,
 	finiteNumber,
+	isStateLabel,
 	itemKey,
 	jsonEqual,
-	labelName,
 	labelScope,
 	needsReindex,
 	normalizeBoardMeta,
@@ -87,16 +84,12 @@ import {
 	normalizeEvent,
 	normalizeItem,
 	normalizeItemLink,
-	normalizeStateName,
 	normalizeStringList,
 	nonEmptyString,
 	ok,
 	positiveInt,
 	reindexedOrders,
 	resolveActor,
-	stateLabel,
-	statusOf,
-	statusOfLabels,
 	tailOrder,
 	touchParticipant,
 	withScopedLabel,
@@ -127,7 +120,6 @@ export interface MutationOptions {
 export interface CreateItemInput {
 	title: string;
 	description?: string;
-	status?: string;
 	order?: number;
 	assignees?: readonly string[];
 	labels?: readonly string[];
@@ -141,7 +133,6 @@ export interface CreateItemInput {
 export interface ItemPatch {
 	title?: string;
 	description?: string;
-	status?: string;
 	order?: number;
 	assignees?: readonly string[];
 	labels?: readonly string[];
@@ -152,7 +143,7 @@ export interface ItemPatch {
 }
 
 export interface MoveOptions extends MutationOptions {
-	/** explicit position inside the target column; default: tail */
+	/** explicit position in the board's order space */
 	order?: number;
 }
 
@@ -194,7 +185,6 @@ export interface BoardItemsRead {
 const PATCHABLE_FIELDS = [
 	"title",
 	"description",
-	"status",
 	"order",
 	"assignees",
 	"labels",
@@ -203,7 +193,7 @@ const PATCHABLE_FIELDS = [
 	"dueDate",
 	"archived",
 ] as const;
-const MOVE_TO_LIST_FIELDS = ["labels", "status", "archived", "order", "closedAt"] as const;
+const MOVE_TO_LIST_FIELDS = ["labels", "archived", "order", "closedAt"] as const;
 
 // ---------------------------------------------------------------------------
 // Locked read-path helpers
@@ -419,41 +409,12 @@ type PatchOutcome =
 	| { ok: true; item: KanbanItem; changes: Record<string, [unknown, unknown]>; note?: string }
 	| Fail;
 
-/** The state names a board accepts (built-in four + declared state labels/columns). */
-function knownStateNames(ctx: {
-	project: KanbanProject | null;
-	meta: BoardMeta;
-	columns: readonly ColumnDef[];
-}): string[] {
-	const names = new Set<string>();
-	for (const label of STATE_LABELS) names.add(labelName(label));
-	const addLabel = (label: string): void => {
-		if (labelScope(label)?.toLowerCase() !== STATE_SCOPE) return;
-		names.add(labelName(label));
-		const normalized = normalizeStateName(label);
-		if (normalized) names.add(normalized);
-	};
-	for (const label of ctx.project?.labels ?? []) addLabel(label);
-	for (const label of ctx.meta.labels ?? []) addLabel(label);
-	for (const column of ctx.columns ?? []) {
-		for (const source of [column.id, column.canonical]) {
-			const name = normalizeStateName(source);
-			if (name) names.add(name);
-		}
-	}
-	names.delete("");
-	return [...names];
-}
-
-function stateLabelsText(names: readonly string[]): string {
-	return names.map((name) => stateLabel(name)).join(", ");
-}
-
 /**
  * Keep exactly the LAST label of every scope (`state::todo`, `state::doing` →
- * `state::doing`); unscoped labels are kept as they are. A `state::*` label is
- * written in its canonical lowercase form (`state::Doing` → `state::doing`, via
- * `stateLabel`), other scopes keep the spelling they were given.
+ * `state::doing`; `priority::low`, `priority::high` → `priority::high`); unscoped
+ * labels are kept as they are. Every scoped label is written in its canonical
+ * lowercase form (`state::Doing` → `state::doing`, `Priority::High` →
+ * `priority::high`).
  */
 function dedupeScopedLabels(labels: readonly string[]): string[] {
 	const lastByScope = new Map<string, string>();
@@ -473,7 +434,7 @@ function dedupeScopedLabels(labels: readonly string[]): string[] {
 		if (emitted.has(key)) continue;
 		if (lastByScope.get(key) !== label) continue;
 		emitted.add(key);
-		out.push(key === STATE_SCOPE ? stateLabel(label) : label);
+		out.push(canonicalScopedLabel(label));
 	}
 	return out;
 }
@@ -481,18 +442,12 @@ function dedupeScopedLabels(labels: readonly string[]): string[] {
 /**
  * Apply a loose field patch to an item; illegal values fail, unchanged values are skipped.
  *
- * State sync: the `state::*` label is the authoritative state and `status` is its
- * derived mirror. A `status` patch writes the matching state label (replacing the
- * other state labels); a `labels` patch derives `status` from the labels (no
- * state:: label → `status: ""`). When both are given the labels win. Any state
- * name must be one the board accepts (built-in four + declared state labels).
+ * Labels: scoped labels are mutually exclusive, so the last label of a scope
+ * wins (`state::todo`, `state::doing` → `state::doing`) and is written in its
+ * canonical lowercase form. There is no state whitelist and no `status` field:
+ * `state::*` is an ordinary scoped label.
  */
-function applyItemPatch(
-	current: KanbanItem,
-	patch: Record<string, unknown>,
-	stateNames: readonly string[],
-	now: number,
-): PatchOutcome {
+function applyItemPatch(current: KanbanItem, patch: Record<string, unknown>, now: number): PatchOutcome {
 	const next: KanbanItem = {
 		...current,
 		assignees: [...current.assignees],
@@ -502,7 +457,6 @@ function applyItemPatch(
 	};
 	const changes: Record<string, [unknown, unknown]> = {};
 	const notes: string[] = [];
-	let requestedState: string | undefined;
 	const record = (field: string, before: unknown, after: unknown): void => {
 		changes[field] = [before, after];
 	};
@@ -529,33 +483,6 @@ function applyItemPatch(
 			next.description = patch.description;
 		}
 	}
-	if (patch.status !== undefined) {
-		const rawStatus = nonEmptyString(patch.status);
-		if (!rawStatus) return fail("invalid", "status must be a non-empty string");
-		const name = normalizeStateName(rawStatus);
-		if (!name) {
-			return fail(
-				"invalid",
-				`status must be a state name (or a state:: label); state labels: ${stateLabelsText(stateNames)}`,
-			);
-		}
-		if (!stateNames.includes(name)) {
-			return fail(
-				"invalid",
-				`unknown state "${rawStatus}"; state labels: ${stateLabelsText(stateNames)}`,
-			);
-		}
-		const labels = withScopedLabel(next.labels, stateLabel(name));
-		if (!jsonEqual(labels, next.labels)) {
-			record("labels", [...next.labels], labels);
-			next.labels = labels;
-		}
-		if (name !== next.status) {
-			record("status", next.status, name);
-			next.status = name;
-		}
-		requestedState = name;
-	}
 	if (patch.order !== undefined) {
 		const order = finiteNumber(patch.order);
 		if (order === undefined) return fail("invalid", "order must be a finite number");
@@ -581,17 +508,6 @@ function applyItemPatch(
 			maxItems: LABEL_MAX_ITEMS,
 			maxChars: LABEL_MAX_CHARS,
 		});
-		for (const label of incoming) {
-			if (labelScope(label)?.toLowerCase() !== STATE_SCOPE) continue;
-			const name = normalizeStateName(label) ?? "";
-			const bare = labelName(label);
-			if (!stateNames.includes(bare) && !stateNames.includes(name)) {
-				return fail(
-					"invalid",
-					`unknown state label "${label}"; state labels: ${stateLabelsText(stateNames)}`,
-				);
-			}
-		}
 		// scoped labels are mutually exclusive: the last label of a scope wins (lenient)
 		const labels = dedupeScopedLabels(incoming);
 		if (labels.length < incoming.length) {
@@ -600,14 +516,6 @@ function applyItemPatch(
 		if (!jsonEqual(labels, next.labels)) {
 			record("labels", [...next.labels], labels);
 			next.labels = labels;
-		}
-		const state = statusOfLabels(labels, undefined);
-		if (state !== next.status) {
-			record("status", next.status, state);
-			next.status = state;
-		}
-		if (requestedState !== undefined && state !== requestedState) {
-			notes.push(`state:: label wins over status (${labelForState(state)} kept, ${labelForState(requestedState)} ignored)`);
 		}
 	}
 	if (Object.hasOwn(patch, "weight") && patch.weight !== undefined) {
@@ -663,18 +571,19 @@ function applyItemPatch(
 	return outcome;
 }
 
-function labelForState(state: string): string {
-	return state.length > 0 ? stateLabel(state) : "(no state:: label)";
-}
-
 // ---------------------------------------------------------------------------
-// Column re-spacing and the shared write tail
+// Order re-spacing and the shared write tail
 // ---------------------------------------------------------------------------
 
-/** New orders for a column that needs re-spacing, keyed by item number; null when it does not. */
-function planReindex(columnItems: readonly KanbanItem[]): Map<number, number> | null {
-	if (columnItems.length < 2) return null;
-	const sorted = [...columnItems].sort(compareItems);
+/**
+ * New orders for a board that needs re-spacing, keyed by item number; null when
+ * it does not. Exported so the v3 migration re-spaces with the very same rule
+ * (a migrated board is already order-clean and the next edit does not re-space
+ * it again).
+ */
+export function planBoardReindex(boardItems: readonly KanbanItem[]): Map<number, number> | null {
+	if (boardItems.length < 2) return null;
+	const sorted = [...boardItems].sort(compareItems);
 	if (!needsReindex(sorted)) return null;
 	const orders = reindexedOrders(sorted);
 	const plan = new Map<number, number>();
@@ -695,16 +604,16 @@ interface FinalizeInput {
 	metaFirst?: BoardMeta;
 }
 
-/** Write the item (+ re-spaced column siblings), append the event, return the final item. */
+/** Write the item (+ re-spaced board siblings), append the event, return the final item. */
 function finalize(input: FinalizeInput): KanbanItem {
 	let next = input.next;
-	const columnItems = input.allItems
-		.filter((item) => statusOf(item) === statusOf(next) && item.number !== next.number)
-		.concat([next]);
-	const plan = planReindex(columnItems);
+	// one order space per board: every list of the board shares it (Open holds
+	// every non-archived item), so a collision anywhere in the board is re-spaced
+	const boardItems = input.allItems.filter((item) => item.number !== next.number).concat([next]);
+	const plan = planBoardReindex(boardItems);
 	const siblings: KanbanItem[] = [];
 	if (plan) {
-		for (const item of columnItems) {
+		for (const item of boardItems) {
 			const target = plan.get(item.number);
 			if (target === undefined || item.order === target) continue;
 			if (item.number === next.number) {
@@ -743,7 +652,7 @@ export function createItem(
 	opts: MutationOptions = {},
 ): StoreResult<{ item: KanbanItem; note?: string }> {
 	return mutate(root, projectId, (paths, ctx) => {
-		const raw = (input ?? {}) as CreateItemInput;
+		const raw = (input ?? {}) as CreateItemInput & { status?: unknown };
 		const title = typeof raw.title === "string" ? raw.title.trim() : "";
 		if (title.length === 0) return fail("invalid", "title is required");
 		if (title.length > TITLE_MAX_CHARS) {
@@ -762,42 +671,25 @@ export function createItem(
 		const actor = mutationActor(opts.actor);
 		const now = Date.now();
 		const { items } = readBoardItems(ctx.root, projectId);
-		const stateNames = knownStateNames(ctx);
+		if (raw.status !== undefined) {
+			return fail(
+				"invalid",
+				"status was removed: an item's state is its `state::*` label — pass `labels` instead",
+			);
+		}
 		const incomingLabels = normalizeStringList(raw.labels, {
 			maxItems: LABEL_MAX_ITEMS,
 			maxChars: LABEL_MAX_CHARS,
 		});
 		const notes: string[] = [];
 		// scoped labels are exclusive here too: the last label of a scope wins
-		const rawLabels = dedupeScopedLabels(incomingLabels);
-		if (rawLabels.length < incomingLabels.length) {
+		const labels = dedupeScopedLabels(incomingLabels);
+		if (labels.length < incomingLabels.length) {
 			notes.push("scoped labels are exclusive: kept the last label of each scope");
 		}
-		// the state comes from the labels when they carry a state:: label, else from
-		// `status` (legacy alias), else the default state (`todo`)
-		let requestedState: string | undefined;
-		if (raw.status !== undefined) {
-			const name = normalizeStateName(String(raw.status));
-			if (!name) {
-				return fail(
-					"invalid",
-					`status must be a state name (or a state:: label); state labels: ${stateLabelsText(stateNames)}`,
-				);
-			}
-			if (!stateNames.includes(name)) {
-				return fail("invalid", `unknown state "${raw.status}"; state labels: ${stateLabelsText(stateNames)}`);
-			}
-			requestedState = name;
-		}
-		const labelsState = statusOfLabels(rawLabels, undefined);
-		if (requestedState !== undefined && labelsState.length > 0 && labelsState !== requestedState) {
-			notes.push(
-				`state:: label wins over status (${labelForState(labelsState)} kept, ${labelForState(requestedState)} ignored)`,
-			);
-		}
-		const status = labelsState || requestedState || DEFAULT_STATE;
-		const labels = withScopedLabel(rawLabels, stateLabel(status));
-		const order = orderInput ?? tailOrder(items.filter((item) => statusOf(item) === status));
+		// no state is forced: an item without a `state::*` label stays label-less
+		// (it shows up in the Open list only) until somebody adds one
+		const order = orderInput ?? tailOrder(items);
 
 		// the number is allocated inside the lock; a leftover file is skipped, never overwritten
 		let number = ctx.meta.nextNumber;
@@ -809,7 +701,6 @@ export function createItem(
 			project: projectId,
 			title: "",
 			description: "",
-			status,
 			order,
 			assignees: [],
 			participants: [],
@@ -828,14 +719,12 @@ export function createItem(
 			{
 				title,
 				description,
-				status,
 				labels,
 				assignees: raw.assignees,
 				weight: raw.weight === undefined || raw.weight === null ? undefined : raw.weight,
 				startDate: raw.startDate === undefined || raw.startDate === null ? undefined : raw.startDate,
 				dueDate: raw.dueDate === undefined || raw.dueDate === null ? undefined : raw.dueDate,
 			},
-			stateNames,
 			now,
 		);
 		if (!outcome.ok) return outcome;
@@ -867,7 +756,6 @@ export function createItem(
 
 		const patch: Record<string, [unknown, unknown]> = {
 			title: [null, next.title],
-			status: [null, next.status],
 			order: [null, next.order],
 		};
 		if (next.description.length > 0) patch.description = [null, next.description];
@@ -924,6 +812,12 @@ export function updateItem(
 		const current = items.find((item) => item.number === target);
 		if (!current) return fail("not-found", `item ${itemKey(projectId, target)} not found`);
 		const rawPatch = (patch ?? {}) as Record<string, unknown>;
+		if (rawPatch.status !== undefined) {
+			return fail(
+				"invalid",
+				"status was removed: an item's state is its `state::*` label — patch `labels` instead",
+			);
+		}
 		const patchedFields = PATCHABLE_FIELDS.filter(
 			(field) => Object.hasOwn(rawPatch, field) && rawPatch[field] !== undefined,
 		);
@@ -932,7 +826,7 @@ export function updateItem(
 		if (conflict) return conflict;
 		const actor = mutationActor(opts.actor);
 		const now = Date.now();
-		const outcome = applyItemPatch(current, rawPatch, knownStateNames(ctx), now);
+		const outcome = applyItemPatch(current, rawPatch, now);
 		if (!outcome.ok) return outcome;
 		const changedFields = Object.keys(outcome.changes);
 		if (changedFields.length === 0) return ok({ item: current });
@@ -957,19 +851,16 @@ export function updateItem(
 }
 
 /**
- * The event op a change set is logged under: a state/order move is a `move`, a
- * close/reopen is an `archive`, anything else is an `update`. No new op is ever
- * invented, so old readers keep every event.
+ * The event op a change set is logged under: a label/order/close-stamp change is
+ * a `move`, a close/reopen is an `archive`, anything else is an `update`. No new
+ * op is ever invented, so old readers keep every event.
  */
 function eventOpFor(changes: Record<string, [unknown, unknown]>): EventOp {
 	const fields = Object.keys(changes);
 	if (fields.length === 0) return "update";
 	const moveLike = (field: string): boolean =>
-		field === "status" || field === "labels" || field === "order" || field === "closedAt";
-	if (fields.every((field) => field === "status" || field === "order" || field === "closedAt")) {
-		return "move";
-	}
-	if (fields.includes("status") && fields.every(moveLike)) return "move";
+		field === "labels" || field === "order" || field === "closedAt";
+	if (fields.every(moveLike)) return "move";
 	if (fields.every((field) => field === "archived" || field === "closedAt")) return "archive";
 	return "update";
 }
@@ -980,7 +871,7 @@ export interface MoveToListInput {
 	label?: string;
 	/** true = close (archived), false = reopen, undefined = leave as is */
 	archived?: boolean;
-	/** explicit position; default: tail of the target state, else the current order */
+	/** explicit position; default: the item keeps its current order */
 	order?: number;
 }
 
@@ -988,17 +879,20 @@ const DELETE_GUARD_FIELDS = [...PATCHABLE_FIELDS, "parent", "comments", "links"]
 
 /**
  * Move an item onto one board list in a single write: one rev bump, one event.
+ * This is the ONE move primitive: an item's state is a label, so moving it onto
+ * a state list IS applying that `state::*` label.
  *
- *   `label: "state::<x>"`  state label replaced (same-scope exclusivity), status
- *                          mirrored, and the item is reopened (`archived: false`)
- *                          unless `archived` says otherwise — dragging a card out
- *                          of the Closed list back onto a state list reopens it.
- *   other scoped label     applied with same-scope exclusivity, state untouched.
+ *   any label              applied with `withScopedLabel` (same-scope exclusivity
+ *                          and canonical spelling: `state::doing` replaces
+ *                          `state::todo`). A `state::*` label additionally
+ *                          reopens the item (`archived: false`) unless `archived`
+ *                          says otherwise — dragging a card out of the Closed
+ *                          list back onto a state list reopens it.
  *   `archived: true/false` close (stamps `closedAt`) / reopen (clears it), labels
  *                          untouched.
  *   both given             combined exactly as given.
  *
- * An unknown state fails with `invalid` listing the board's state labels.
+ * There is no state whitelist: `state::anything` is a valid label.
  */
 export function moveItemToList(
 	root: string,
@@ -1033,39 +927,21 @@ export function moveItemToList(
 		if (!current) return fail("not-found", `item ${itemKey(projectId, target)} not found`);
 		const conflict = checkConcurrency(current, MOVE_TO_LIST_FIELDS, opts);
 		if (conflict) return conflict;
-		const stateNames = knownStateNames(ctx);
 		let labels = [...current.labels];
 		let wantArchived = raw.archived;
 		if (labelInput !== undefined) {
-			if (labelScope(labelInput)?.toLowerCase() === STATE_SCOPE) {
-				const bare = labelName(labelInput);
-				const name = normalizeStateName(labelInput);
-				if (!name || (!stateNames.includes(name) && !stateNames.includes(bare))) {
-					return fail("invalid", `unknown state "${labelInput}"; state labels: ${stateLabelsText(stateNames)}`);
-				}
-				labels = withScopedLabel(labels, stateLabel(bare));
-				// landing on a state list takes the card out of the Closed list
-				if (wantArchived === undefined) wantArchived = false;
-			} else {
-				labels = withScopedLabel(labels, labelInput);
-			}
+			labels = withScopedLabel(labels, labelInput);
+			// landing on a state list takes the card out of the Closed list
+			if (wantArchived === undefined && isStateLabel(labelInput)) wantArchived = false;
 		}
-		const currentState = statusOf(current);
-		const nextStatus = statusOfLabels(labels, current.status);
 		const wasArchived = current.archived === true;
 		const nextArchived = wantArchived === undefined ? wasArchived : wantArchived;
 		const now = Date.now();
 		const closedAt = nextArchived === wasArchived ? current.closedAt : closedAtFor(current, nextArchived, now);
-		let order: number;
-		if (givenOrder !== undefined) order = givenOrder;
-		else if (nextStatus !== currentState) {
-			order = tailOrder(
-				items.filter((item) => item.number !== current.number && statusOf(item) === nextStatus),
-			);
-		} else order = current.order;
+		// one order space per board: a move keeps the item's order unless one is given
+		const order = givenOrder ?? current.order;
 		if (
 			jsonEqual(labels, current.labels) &&
-			nextStatus === current.status &&
 			order === current.order &&
 			nextArchived === wasArchived &&
 			closedAt === current.closedAt
@@ -1076,7 +952,6 @@ export function moveItemToList(
 		const next: KanbanItem = {
 			...current,
 			labels,
-			status: nextStatus,
 			order,
 			closedAt,
 			participants: touchParticipant(current.participants, actor, now),
@@ -1088,7 +963,6 @@ export function moveItemToList(
 		else delete next.archived;
 		const patch: Record<string, [unknown, unknown]> = {};
 		if (!jsonEqual(current.labels, labels)) patch.labels = [[...current.labels], [...labels]];
-		if (nextStatus !== current.status) patch.status = [current.status, nextStatus];
 		if (order !== current.order) patch.order = [current.order, order];
 		if (nextArchived !== wasArchived) patch.archived = [wasArchived, nextArchived];
 		if (closedAt !== current.closedAt) patch.closedAt = [current.closedAt, closedAt];
@@ -1102,28 +976,13 @@ export function moveItemToList(
 			now,
 		});
 		if (wasArchived && !nextArchived) {
-			const why = labelInput !== undefined && labelScope(labelInput)?.toLowerCase() === STATE_SCOPE
+			const why = labelInput !== undefined && isStateLabel(labelInput)
 				? "moved out of the Closed list onto a state list"
 				: "reopened";
 			return ok({ item: final, note: `${why} (reopened)` });
 		}
 		return ok({ item: final });
 	});
-}
-
-/** Move an item to `status` (a state name / state label), tail of that column unless `order` is given. */
-export function moveItem(
-	root: string,
-	projectId: string,
-	number: number,
-	status: string,
-	opts: MoveOptions = {},
-): StoreResult<{ item: KanbanItem }> {
-	const name = normalizeStateName(typeof status === "string" ? status : "");
-	if (!name) return fail("invalid", "status must be a non-empty state name");
-	const input: MoveToListInput = { label: stateLabel(name) };
-	if (opts.order !== undefined) input.order = opts.order;
-	return moveItemToList(root, projectId, number, input, opts);
 }
 
 /** Take the item: the actor joins `assignees` and is recorded as a participant. */
@@ -1552,7 +1411,7 @@ export function deleteItem(
 			actor,
 			item: target,
 			op: "delete",
-			patch: { title: [current.title, null], status: [current.status, null] },
+			patch: { title: [current.title, null] },
 			rev: current.rev,
 		});
 		return ok({ item: current, cleaned, comments });
@@ -1638,7 +1497,6 @@ export interface Board {
 		patch: ItemPatch,
 		opts?: MutationOptions,
 	): StoreResult<{ item: KanbanItem; note?: string }>;
-	move(number: number, status: string, opts?: MoveOptions): StoreResult<{ item: KanbanItem }>;
 	moveToList(
 		number: number,
 		input: MoveToListInput,
@@ -1688,7 +1546,6 @@ export function openBoard(root: string, projectId: string): Board {
 		get: (number) => getItem(dir, projectId, number),
 		create: (input, opts) => createItem(dir, projectId, input, opts),
 		update: (number, patch, opts) => updateItem(dir, projectId, number, patch, opts),
-		move: (number, status, opts) => moveItem(dir, projectId, number, status, opts),
 		moveToList: (number, input, opts) => moveItemToList(dir, projectId, number, input, opts),
 		claim: (number, opts) => claimItem(dir, projectId, number, opts),
 		release: (number, opts) => releaseItem(dir, projectId, number, opts),

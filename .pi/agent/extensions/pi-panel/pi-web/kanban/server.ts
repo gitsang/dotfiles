@@ -102,7 +102,6 @@ export function paramsFromQuery(query: Record<string, string | undefined>): Reco
 	if (query.q) filter.q = query.q;
 	if (query.assignee) filter.assignee = query.assignee;
 	if (query.label) filter.label = query.label;
-	if (query.status) filter.status = query.status;
 	if (query.includeArchived === "1" || query.includeArchived === "true") filter.includeArchived = true;
 	if (Object.keys(filter).length > 0) params.filter = filter;
 	return params;

@@ -3,7 +3,6 @@ import test from "node:test";
 import {
 	CALLSIGN_ENV,
 	DEFAULT_STATE,
-	LEGACY_STATE_ALIASES,
 	ORDER_STEP,
 	STATE_LABELS,
 	STATE_SCOPE,
@@ -11,13 +10,11 @@ import {
 	agentActor,
 	boardConfigFromColumns,
 	boardListsFor,
-	canonicalForStatus,
+	canonicalScopedLabel,
 	compareItems,
 	defaultBoardConfig,
 	defaultColumns,
-	defaultStatusFor,
 	humanActor,
-	isDoneStatus,
 	isScopedLabel,
 	itemInList,
 	itemKey,
@@ -48,8 +45,6 @@ import {
 	serializeBoardConfig,
 	slugifyProjectId,
 	stateLabel,
-	statusOf,
-	statusOfLabels,
 	tailOrder,
 	touchParticipant,
 	visibleLists,
@@ -172,7 +167,7 @@ test("normalizeItem keeps garbage items readable: unknown fields dropped, bad fi
 	assert.equal(item.number, 7);
 	assert.equal(item.project, "demo");
 	assert.equal(item.title, "Fix the thing");
-	assert.equal(item.status, "doing");
+	assert.equal("status" in item, false, "the removed status field is dropped");
 	assert.equal(item.order, 0);
 	assert.deepEqual(item.assignees, ["agent:a", "agent:b"]);
 	assert.deepEqual(item.labels, ["bug"]);
@@ -196,10 +191,10 @@ test("normalizeItem keeps garbage items readable: unknown fields dropped, bad fi
 	assert.equal(item.updatedBy.id, item.createdBy.id);
 });
 
-test("normalizeItem keeps an unknown status verbatim and accepts a foreign parent", () => {
+test("normalizeItem drops a legacy status field and accepts a foreign parent", () => {
 	const item = normalizeItem({ title: "x", status: "blocked-on-review", parent: 3, closedAt: 1234.9 }, CTX);
 	assert.ok(item);
-	assert.equal(item.status, "blocked-on-review");
+	assert.equal("status" in item, false, "a legacy status is never parsed into the item");
 	assert.equal(item.parent, 3);
 	assert.equal(item.closedAt, 1234);
 });
@@ -429,24 +424,6 @@ test("order helpers: tail append, gap detection and re-spacing", () => {
 	assert.equal(compareItems({ order: 0, number: 9 } as KanbanItem, b) < 0, true);
 });
 
-test("column helpers: default status, done detection and canonical mapping", () => {
-	const columns = defaultColumns();
-	assert.equal(defaultStatusFor(columns), "todo");
-	assert.equal(defaultStatusFor([{ id: "doing", name: "Doing", canonical: "doing", done: false }]), "doing");
-	assert.equal(
-		defaultStatusFor([{ id: "done", name: "Done", canonical: "done", done: true }]),
-		"done",
-	);
-	assert.equal(isDoneStatus(columns, "done"), true);
-	assert.equal(isDoneStatus(columns, "doing"), false);
-	assert.equal(isDoneStatus(columns, "blocked"), false);
-	assert.equal(canonicalForStatus(columns, "doing"), "doing");
-	assert.equal(canonicalForStatus(columns, "blocked"), "blocked");
-	const custom = [{ id: "shipping", name: "Shipping", canonical: "done", done: true }];
-	assert.equal(isDoneStatus(custom, "shipping"), true);
-	assert.equal(canonicalForStatus(custom, "shipping"), "done");
-});
-
 test("jsonEqual treats null and undefined as equal and compares deeply", () => {
 	assert.equal(jsonEqual(undefined, null), true);
 	assert.equal(jsonEqual(null, null), true);
@@ -467,14 +444,13 @@ test("touchParticipant upserts by actor id and keeps the newest timestamp", () =
 });
 
 // ---------------------------------------------------------------------------
-// Scoped state labels
+// Scoped labels
 // ---------------------------------------------------------------------------
 
 test("labelScope/labelName/isScopedLabel/stateLabel split scoped labels", () => {
 	assert.equal(STATE_SCOPE, "state");
 	assert.deepEqual([...STATE_LABELS], ["state::todo", "state::doing", "state::idea", "state::done"]);
 	assert.equal(DEFAULT_STATE, "todo");
-	assert.deepEqual(LEGACY_STATE_ALIASES, { planning: "idea" });
 
 	assert.equal(labelScope("state::doing"), "state");
 	assert.equal(labelScope("priority::high"), "priority");
@@ -494,42 +470,35 @@ test("labelScope/labelName/isScopedLabel/stateLabel split scoped labels", () => 
 
 	assert.equal(stateLabel("doing"), "state::doing");
 	assert.equal(stateLabel("state::doing"), "state::doing");
-	// the state scope is canonicalised to lowercase (a hand-written state::Doing reads as doing)
+	// a hand-written label is canonicalised to lowercase
 	assert.equal(stateLabel(" State::Doing "), "state::doing");
 	assert.equal(stateLabel("Doing"), "state::doing");
 	assert.equal(stateLabel("  "), "");
-	// another scope is left exactly as it was given
-	assert.equal(stateLabel("priority::High"), "priority::High");
+	// every scope is canonicalised the same way: `state` is not special
+	assert.equal(stateLabel("priority::High"), "priority::high");
+	assert.equal(canonicalScopedLabel(" Priority::High "), "priority::high");
+	assert.equal(canonicalScopedLabel("STATE::Done"), "state::done");
+	assert.equal(canonicalScopedLabel("bug"), "bug");
 });
 
-test("a hand-written uppercase state label reads back lowercased, state::planning is not aliased", () => {
-	assert.equal(statusOfLabels(["state::Doing"]), "doing");
-	assert.equal(statusOfLabels(["STATE::Done"]), "done");
-	assert.equal(statusOfLabels(["state::planning"]), "planning", "an explicit state::planning stays planning");
-	assert.equal(statusOf({ labels: ["state::Doing"], status: "todo" }), "doing", "the label wins over the mirror");
-	assert.equal(statusOf({ labels: [], status: "Planning" }), "idea", "the legacy status still folds");
-	// labelMatches / filters follow the same normalisation
-	assert.equal(labelMatches(["state::Doing"], "state::doing"), true, "short state name matches");
-	assert.equal(labelMatches(["state::Doing"], "doing"), true);
-	assert.equal(labelMatches(["state::Doing"], "state::Doing"), true, "full label matches verbatim");
-	assert.equal(labelMatches(["state::Done"], "done"), true);
-
-	// writing a state label canonicalises it (mutually exclusive, lowercase)
+test("withScopedLabel canonicalises every scope: state is an ordinary scoped label", () => {
 	assert.deepEqual(withScopedLabel(["state::todo", "bug"], "state::Doing"), ["state::doing", "bug"]);
 	assert.deepEqual(withScopedLabel([], stateLabel("Doing")), ["state::doing"]);
 	assert.deepEqual(withScopedLabel([], "Doing"), ["Doing"], "an unscoped word is just appended");
 	assert.deepEqual(withScopedLabel(["state::Doing"], "state::Doing"), ["state::doing"], "idempotent");
-	// another scope keeps the spelling it was given
-	assert.deepEqual(withScopedLabel(["priority::low"], "priority::High"), ["priority::High"]);
+	assert.deepEqual(withScopedLabel(["priority::low"], "priority::High"), ["priority::high"]);
+	// `state::*` is no whitelist: any state name can be written
+	assert.deepEqual(withScopedLabel(["state::todo"], "state::blocked"), ["state::blocked"]);
 });
 
-test("normalizeStateName trims, lowercases, strips state:: and applies the legacy aliases", () => {
+test("normalizeStateName trims, lowercases and strips state:: (no legacy aliases)", () => {
 	assert.equal(normalizeStateName("doing"), "doing");
 	assert.equal(normalizeStateName("  Doing  "), "doing");
 	assert.equal(normalizeStateName("state::doing"), "doing");
 	assert.equal(normalizeStateName("STATE::Done"), "done");
-	assert.equal(normalizeStateName("planning"), "idea");
-	assert.equal(normalizeStateName("state::planning"), "idea");
+	// `planning` is no longer an alias of `idea`: it is a state name of its own
+	assert.equal(normalizeStateName("planning"), "planning");
+	assert.equal(normalizeStateName("state::planning"), "planning");
 	assert.equal(normalizeStateName("   "), undefined);
 	assert.equal(normalizeStateName("state::"), undefined);
 	assert.equal(normalizeStateName("priority::high"), undefined, "another scope is not a state name");
@@ -571,31 +540,24 @@ test("withoutScopedLabel drops one scope and leaves the rest", () => {
 	assert.deepEqual(withoutScopedLabel(["bug"], "  "), ["bug"]);
 });
 
-test("statusOfLabels/statusOf: the state label wins, the legacy status is the fallback", () => {
-	assert.equal(statusOfLabels(["state::doing", "bug"], undefined), "doing");
-	assert.equal(statusOfLabels(["state::doing"], "todo"), "doing", "the label wins over the mirror");
-	assert.equal(statusOfLabels(["state::planning"], undefined), "planning", "an explicit state:: label is kept");
-	assert.equal(statusOfLabels(["bug"], "planning"), "idea", "a legacy status is aliased");
-	assert.equal(statusOfLabels([], "done"), "done");
-	assert.equal(statusOfLabels([], ""), "");
-	assert.equal(statusOfLabels([], undefined), "");
-	assert.equal(statusOf({ labels: ["state::done"], status: "todo" }), "done");
-	assert.equal(statusOf({ labels: [], status: "doing" }), "doing");
-	assert.equal(statusOf({ labels: [], status: "" }), "");
-});
-
-test("labelMatches: full label exact or a state short name", () => {
+test("labelMatches: the full label or the short name of any scope", () => {
 	assert.equal(labelMatches(["state::doing", "bug"], "bug"), true);
 	assert.equal(labelMatches(["state::doing", "bug"], "state::doing"), true);
-	assert.equal(labelMatches(["state::doing", "bug"], "doing"), true, "state short name");
-	assert.equal(labelMatches(["state::idea"], "planning"), true, "legacy alias");
+	assert.equal(labelMatches(["state::doing", "bug"], "doing"), true, "short name of a scoped label");
+	// case-insensitive on both spellings
+	assert.equal(labelMatches(["state::Doing"], "state::doing"), true);
+	assert.equal(labelMatches(["state::Doing"], "doing"), true);
+	assert.equal(labelMatches(["state::Doing"], "state::Doing"), true);
+	// any scope, not just `state`
+	assert.equal(labelMatches(["priority::high"], "priority::high"), true);
+	assert.equal(labelMatches(["priority::high"], "high"), true);
+	// no aliases, no status fallback
+	assert.equal(labelMatches(["state::idea"], "planning"), false);
 	assert.equal(labelMatches(["state::doing"], "state::todo"), false);
 	assert.equal(labelMatches(["state::doing"], "priority::high"), false);
 	assert.equal(labelMatches(["state::doing"], ""), false);
-	// legacy data: no state label, only a status
-	assert.equal(labelMatches([], "doing", "doing"), true);
-	assert.equal(labelMatches([], "state::doing", "doing"), true);
-	assert.equal(labelMatches([], "todo", "doing"), false);
+	assert.equal(labelMatches([], "doing"), false);
+	assert.equal(labelMatches([], "state::doing"), false);
 });
 
 // ---------------------------------------------------------------------------
@@ -623,7 +585,7 @@ test("boardConfigFromColumns maps columns onto state lists (planning folds into 
 	assert.deepEqual(
 		config.lists.map((list) => list.label),
 		["state::doing", "state::todo", "state::idea", "state::done"],
-		"planning and idea merge into one state::idea list",
+		"the legacy `planning` column folds into the one state::idea list",
 	);
 	assert.equal(config.showOpenList, true);
 	assert.equal(config.showClosedList, false);
@@ -755,13 +717,13 @@ test("visibleLists renders [Open] + label lists + [Closed] and honours the flags
 	);
 });
 
-test("listForId resolves ids, full labels, short names and state aliases", () => {
+test("listForId resolves ids, full labels and short names", () => {
 	const config = defaultBoardConfig();
 	assert.equal(listForId(config, "state-doing")?.label, "state::doing");
 	assert.equal(listForId(config, "state::doing")?.name, "Doing");
 	assert.equal(listForId(config, "doing")?.id, "state-doing");
 	assert.equal(listForId(config, "Doing")?.id, "state-doing");
-	assert.equal(listForId(config, "planning")?.id, "state-idea", "the alias resolves to the idea list");
+	assert.equal(listForId(config, "planning"), undefined, "no state aliases any more");
 	assert.equal(listForId(config, "open")?.kind, "open");
 	assert.equal(listForId(config, "closed")?.kind, "closed");
 	assert.equal(listForId(config, "Closed")?.kind, "closed");
@@ -770,7 +732,6 @@ test("listForId resolves ids, full labels, short names and state aliases", () =>
 	assert.equal(listForId(undefined, "open")?.kind, "open");
 	// a bare list array works too
 	assert.equal(listForId(config.lists, "state-todo")?.label, "state::todo");
-	// another scope resolves by full label only
 	const withPriority = normalizeBoardConfig({ lists: ["state::doing", "priority::high"] });
 	assert.equal(listForId(withPriority, "priority::high")?.id, "priority-high");
 	assert.equal(listForId(withPriority, "high")?.id, "priority-high");
@@ -790,9 +751,9 @@ function list(id: string, label: string): BoardList {
 const OPEN: BoardList = { id: "open", kind: "open", name: "Open" };
 const CLOSED: BoardList = { id: "closed", kind: "closed", name: "Closed" };
 
-test("itemInList: Open, Closed, label lists and the legacy-status fallback", () => {
-	const open = { labels: ["bug"], status: "todo", archived: undefined };
-	const closedItem = { labels: ["bug"], status: "todo", archived: true };
+test("itemInList: Open, Closed and label lists (labels only, no status fallback)", () => {
+	const open = { labels: ["bug"], archived: undefined };
+	const closedItem = { labels: ["bug"], archived: true };
 	assert.equal(itemInList(open, OPEN), true);
 	assert.equal(itemInList(closedItem, OPEN), false);
 	assert.equal(itemInList(closedItem, CLOSED), true);
@@ -802,23 +763,25 @@ test("itemInList: Open, Closed, label lists and the legacy-status fallback", () 
 	assert.equal(itemInList(open, list("bug", "bug")), true);
 	assert.equal(itemInList(open, list("state-doing", "state::doing")), false);
 
-	// state lists match on the state label
-	const doing = { labels: ["state::doing"], status: "doing", archived: undefined };
+	// a state list is just a label list: same-scope exclusivity already replaced the label
+	const doing = { labels: ["state::doing"], archived: undefined };
 	assert.equal(itemInList(doing, list("state-doing", "state::doing")), true);
 	assert.equal(itemInList(doing, list("state-todo", "state::todo")), false);
 	// an item is in several lists at once (GitLab behaviour)
 	assert.equal(itemInList(doing, OPEN), true);
 
-	// legacy data: no state label, only the status field
-	const legacy = { labels: [], status: "done", archived: undefined };
-	assert.equal(itemInList(legacy, list("state-done", "state::done")), true);
-	assert.equal(itemInList(legacy, list("state-doing", "state::doing")), false);
-	const planning = { labels: [], status: "planning", archived: undefined };
-	assert.equal(itemInList(planning, list("state-idea", "state::idea")), true);
-	// an item with no state at all is only in the Open list
-	const stateless = { labels: ["bug"], status: "", archived: undefined };
+	// an item with no state label is only in the Open list
+	const stateless = { labels: ["bug"], archived: undefined };
 	assert.equal(itemInList(stateless, OPEN), true);
 	assert.equal(itemInList(stateless, list("state-todo", "state::todo")), false);
+	// a hand-written uppercase label still files under its list (matched case-insensitively)
+	const upper = { labels: ["state::Done"], archived: undefined };
+	assert.equal(itemInList(upper, list("state-done", "state::done")), true);
+	assert.equal(itemInList(upper, list("state-doing", "state::doing")), false);
+	// there is no cross-label aliasing: `state::planning` is in no `state::idea` list
+	const planning = { labels: ["state::planning"], archived: undefined };
+	assert.equal(itemInList(planning, list("state-idea", "state::idea")), false);
+	assert.equal(itemInList(planning, list("state-planning", "state::planning")), true);
 	// an empty label list holds nothing
 	assert.equal(itemInList(open, { id: "empty", kind: "label", label: "", name: "List" }), false);
 });

@@ -158,15 +158,19 @@ test("paramsFromQuery flattens the stream query into board params", () => {
 			q: "fix",
 			assignee: "agent:bob",
 			label: "bug",
-			status: "todo",
 			includeArchived: "1",
 		}),
 		{
 			scope: "project",
 			project: "alpha",
-			filter: { q: "fix", assignee: "agent:bob", label: "bug", status: "todo", includeArchived: true },
+			filter: { q: "fix", assignee: "agent:bob", label: "bug", includeArchived: true },
 		},
 	);
+	// the stream carries no `status`: an item's state is a label
+	assert.deepEqual(paramsFromQuery({ scope: "project", project: "alpha", status: "todo" }), {
+		scope: "project",
+		project: "alpha",
+	});
 	assert.deepEqual(paramsFromQuery({ scope: "weird", includeArchived: "0" }), { scope: "all" });
 	assert.deepEqual(
 		paramsFromQuery({ cwd: "/work/repo" }),
