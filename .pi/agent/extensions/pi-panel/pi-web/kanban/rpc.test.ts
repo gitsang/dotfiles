@@ -1126,6 +1126,44 @@ test("project_update: patch.board writes the List Options and the label lists", 
 	assert.deepEqual(renamed.project.board, hidden.project.board);
 });
 
+test("project_update: patch.board.lists: [] is passed through — the last list can go", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	createItem(root, "alpha", "Bare");
+
+	const one = call(root, "project_update", { project: "alpha", patch: { board: { lists: ["state::doing"] } } });
+	assert.equal(one.ok, true);
+	assert.deepEqual(one.project.board.lists.map((list: any) => list.id), ["state-doing"]);
+
+	// RPC `patch.board.lists: []` — the same write the web Remove list makes for
+	// the last list: 0 label lists, Open/Closed stay
+	const emptied = call(root, "project_update", { project: "alpha", patch: { board: { lists: [] } } });
+	assert.equal(emptied.ok, true, JSON.stringify(emptied));
+	assert.deepEqual(emptied.project.board.lists, []);
+	assert.equal(emptied.project.board.showOpenList, true, "the List Options are untouched");
+	assert.deepEqual(
+		listProjects(root).find((project) => project.id === "alpha")?.board.lists,
+		[],
+		"the empty list config is persisted, not re-derived",
+	);
+	// the board renders Open alone and the empty config survives the read
+	const board = call(root, "board", { project: "alpha" });
+	assert.deepEqual(board.board.columns.map((column: any) => column.id), ["open"]);
+	assert.equal(board.board.columns[0].items.length, 1);
+
+	// adding a list back works from the empty config
+	const added = call(root, "project_update", { project: "alpha", patch: { board: { lists: ["state::todo"] } } });
+	assert.equal(added.ok, true);
+	assert.deepEqual(added.project.board.lists.map((list: any) => list.id), ["state-todo"]);
+	const boardAdded = call(root, "board", { project: "alpha" });
+	assert.deepEqual(boardAdded.board.columns.map((column: any) => column.id), ["open", "state-todo"]);
+
+	// with Open hidden the label-less item is counted so the web can say so
+	call(root, "project_update", { project: "alpha", patch: { board: { showOpenList: false } } });
+	const noOpen = call(root, "board", { project: "alpha" });
+	assert.equal(noOpen.board.hiddenUnlabeled, 1, "the count reaches the web payload");
+});
+
 test("move: list targets — a state list, a label list, Open and Closed", () => {
 	const root = makeRoot();
 	register(root, "alpha");

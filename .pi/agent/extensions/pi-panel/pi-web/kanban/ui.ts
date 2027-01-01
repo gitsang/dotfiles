@@ -524,6 +524,11 @@ export interface BoardView {
 	broken: BrokenItemRecord[];
 	/** the List Options the view was rendered with (project config or union) */
 	listOptions?: BoardListOptions;
+	/**
+	 * label-less items the view could not render because the Open list is hidden;
+	 * omitted when zero (the board says so instead of dropping them silently)
+	 */
+	hiddenUnlabeled?: number;
 }
 
 export interface BoardPayload {

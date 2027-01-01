@@ -80,7 +80,11 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
   name (Open/Closed/Doing/…), label? (the full label name), canonical
   (doing/todo/open/closed/…), done, items, closed? }`; a label list whose
   archived items are hidden because the Closed list is off reports them as
-  `closed: N` (counted among the items matching every other filter).
+  `closed: N` (counted among the items matching every other filter). With
+  `showOpenList` off, a **label-less** item belongs to no list at all, so the
+  view counts them in `board.hiddenUnlabeled` (omitted when zero; the global
+  overview counts the same way against its union of List Options) — the web
+  board renders that count as a notice instead of dropping the items silently.
 - **List Options** are part of the board: `board.listOptions` (`showOpenList`
   default `true`, `showClosedList` default `false`) is the project's board
   config for a project view and the union of every project's for the global
@@ -108,7 +112,12 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
   `Move list left` / `Move list right`. Open and Closed stay pinned (first /
   last, `visibleLists`); the global overview renders the union of every project's
   lists and has no board of its own, so `Add list`, the `…` menu and the handle
-  are hidden/disabled there.
+  are hidden/disabled there. `lists: []` is a legal config (0 label lists, only
+  Open/Closed), so `Remove list` on the LAST list works and sticks on read
+  (`normalizeBoardConfig` keeps the fallback lists only when `lists` is absent,
+  or a non-empty array holds no usable entry). Every list write awaits its RPC
+  reply before toasting: a refused `project_update` reports the failure through
+  `run` (notice + error toast) and shows no success toast.
 - **Views**: an explicit `project` is a project view; without one the RPC
   answers the global overview (`scope: "all"`) unless the caller asks for
   `scope: "project"` with no project (an empty board). A `cwd` in the request
@@ -873,6 +882,22 @@ pre-existing rough edges are still open:
   `expectedRev`, so two tabs editing the lists at the same moment end with the
   later write. Opening or closing a card never touches the list config (and vice
   versa).
+- **the list toasts follow the reply**: `Add list` / `Remove list` await the
+  `project_update` answer and only toast on success — a refusal is reported by
+  `run()` (notice + error toast), never as a fake "Removed the … list". Removing
+  the LAST list is a real edit: the board is left with Open/Closed only
+  (`lists: []`, accepted by the RPC, the tool and `normalizeBoardConfig`).
+- **a label-less item disappears when Open is hidden**: it sits in the Open list
+  only, so with `showOpenList` off it is in no column. `board.hiddenUnlabeled`
+  counts them and the board shows a notice ("N unlabeled item(s) are hidden
+  because the Open list is off — turn on Show Open list (List Options) or give
+  them a label") instead of hiding them without a word. Items whose labels match
+  no board list are not counted — only truly label-less ones.
+- **a stale `closedAt` on an unarchived item is ignored**: items closed by the
+  pre-GitLab `status` → `closed` mirror can still carry a `closedAt` timestamp
+  while `archived` is false. `archived` is the only authority for the Closed
+  list / `closedAt` never drives a render; the v4 cleanup migration drops the
+  stale stamp and nothing here rewrites item data for it.
 - **a `…` menu / drag handle only exists on a label list in a project view**:
   Open and Closed are structurally pinned by `visibleLists` (first / last), and
   the global overview renders the union of every project's lists — there is no
@@ -903,21 +928,22 @@ pre-existing rough edges are still open:
 ```bash
 cd /home/sang/.pi/agent/extensions/pi-panel && \
 node /home/sang/.pi/agent/extensions/pi-web/scripts/build-plugin-web.mjs pi-web/kanban
-# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.js (847995 bytes)
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.js (848850 bytes)
 ```
 
 Run it **from `pi-panel`** (Rolldown labels every inlined module with a
 cwd-relative comment, so another cwd yields different bytes for identical
-sources). The committed bundle was built from that cwd: 847,995 bytes, md5
-`2a5fa38b2fcfe8ce85528c776c5f0903` (rebuilding twice from the same cwd is
-byte-identical). It grew from 836,556 bytes (`4b581617…`, the K3 bundle) with
-the GitLab board-list work (Add list / reorder / Remove list, the drawer's
-Related group) and shrank a little where the State chips and the status select
-went: the K3 growth itself was the bundled `select`, `popover`, `command`
-(cmdk), `sheet`, `checkbox`, `collapsible`, `card`, `badge`, `avatar`,
-`progress`, `skeleton` and `empty` primitives plus their utilities in the
-compiled sheet (24 host component files are scanned now — `toggle.tsx` went
-with the State chips, see the `@source` list).
+sources). The committed bundle was built from that cwd: 848,850 bytes, md5
+`719a07a5f0b3e5f84dae8180595977e8` (rebuilding twice from the same cwd is
+byte-identical). Size history: 836,556 bytes in the K3 bundle (`4b581617…`),
+847,995 bytes after the GitLab board-list work (`2a5fa38b…`: Add list / reorder
+/ Remove list, the drawer's Related group) and 848,850 bytes now (+855 for the
+hidden-unlabeled notice and the reply-gated list toasts). The K3 growth itself
+was the bundled `select`, `popover`, `command` (cmdk), `sheet`, `checkbox`,
+`collapsible`, `card`, `badge`, `avatar`, `progress`, `skeleton` and `empty`
+primitives plus their utilities in the compiled sheet (24 host component files
+are scanned now — `toggle.tsx` went with the State chips, see the `@source`
+list).
 
 What the helper bakes in (see `pi-web/PIWEB_PLUGIN_SPEC.md` → **Web facet**):
 
@@ -1068,7 +1094,7 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
 
 Note: `node --test *.test.ts` at the `pi-panel` root only collects that
 directory's files, so these suites run from this directory (or
-`node --test pi-web/kanban/*.test.ts` from `pi-panel`: 136 tests).
+`node --test pi-web/kanban/*.test.ts` from `pi-panel`: 137 tests).
 
 ### K2 suites (`web-css.test.ts`, `web-shadcn.test.ts`)
 

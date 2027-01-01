@@ -68,16 +68,15 @@ import {
 	LINK_TYPE_PATTERN,
 	PROJECT_ID_PATTERN,
 	TITLE_MAX_CHARS,
-	canonicalScopedLabel,
 	compareItems,
 	dateValue,
+	dedupeScopedLabels,
 	errorMessage,
 	fail,
 	finiteNumber,
 	isStateLabel,
 	itemKey,
 	jsonEqual,
-	labelScope,
 	needsReindex,
 	normalizeBoardMeta,
 	normalizeComment,
@@ -408,36 +407,6 @@ function closedAtFor(
 type PatchOutcome =
 	| { ok: true; item: KanbanItem; changes: Record<string, [unknown, unknown]>; note?: string }
 	| Fail;
-
-/**
- * Keep exactly the LAST label of every scope (`state::todo`, `state::doing` →
- * `state::doing`; `priority::low`, `priority::high` → `priority::high`); unscoped
- * labels are kept as they are. Every scoped label is written in its canonical
- * lowercase form (`state::Doing` → `state::doing`, `Priority::High` →
- * `priority::high`).
- */
-function dedupeScopedLabels(labels: readonly string[]): string[] {
-	const lastByScope = new Map<string, string>();
-	for (const label of labels) {
-		const scope = labelScope(label);
-		if (scope !== undefined) lastByScope.set(scope.toLowerCase(), label);
-	}
-	const out: string[] = [];
-	const emitted = new Set<string>();
-	for (const label of labels) {
-		const scope = labelScope(label);
-		if (scope === undefined) {
-			out.push(label);
-			continue;
-		}
-		const key = scope.toLowerCase();
-		if (emitted.has(key)) continue;
-		if (lastByScope.get(key) !== label) continue;
-		emitted.add(key);
-		out.push(canonicalScopedLabel(label));
-	}
-	return out;
-}
 
 /**
  * Apply a loose field patch to an item; illegal values fail, unchanged values are skipped.

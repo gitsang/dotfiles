@@ -810,7 +810,20 @@ export function listsText(root: string, view: CliView): string {
 		`kanban lists ${label}: ${total} item${total === 1 ? "" : "s"} (${open} open, ${closed} closed)`,
 		`List Options: showOpenList=${showOpenList}  showClosedList=${showClosedList}`,
 	];
-	if (full.columns.length === 0) lines.push("  (no lists — is the project registered?)");
+	if (full.columns.length === 0) {
+		// `full` keeps Open/Closed whatever the List Options say, so an empty column
+		// list means nothing could be rendered at all: no registry entry to read, a
+		// board configured without a single visible list (`lists: []` plus both
+		// List Options off), or a global overview whose projects hold no item (it
+		// drops empty groups). Only the first one is a registration problem.
+		const registered = view.all
+			? projects.length > 0
+			: projects.some((project) => project.id === view.project);
+		if (!registered) lines.push("  (no project registered — is the project registered?)");
+		else if (visibleIds.size === 0) {
+			lines.push("  (no visible lists — enable Show Open list / Show Closed list or add a label list)");
+		} else lines.push("  (no items yet — the overview only lists groups that hold items)");
+	}
 	const nameWidth = Math.max(4, ...full.columns.map((column) => column.name.length));
 	for (const column of full.columns) {
 		const hidden = visibleIds.has(column.id)

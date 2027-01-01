@@ -25,7 +25,7 @@ import {
 	type TuiIo,
 } from "./kanban-cli.ts";
 import { popupCommand } from "./kanban-popup.ts";
-import { createProject } from "./kanban/projects.ts";
+import { createProject, updateProject } from "./kanban/projects.ts";
 import { boardView } from "./kanban/query.ts";
 import {
 	archiveItem,
@@ -953,6 +953,64 @@ test("main lists: prints every board list, the List Options and the counts, dedu
 	const unknown = await runMain(["lists", "--project", "nope"]);
 	assert.equal(unknown.code, EXIT_USAGE);
 	assert.match(unknown.stderr, /unknown kanban project "nope"/);
+});
+
+test("main lists: an empty report says why — no project registered vs no visible list vs no item yet", async () => {
+	const runLists = async (root: string, argv: string[]): Promise<{ stdout: string; stderr: string; code: number }> => {
+		const out: string[] = [];
+		const err: string[] = [];
+		const code = await main(argv, {
+			stdout: { write: (chunk: string) => out.push(chunk) },
+			stderr: { write: (chunk: string) => err.push(chunk) },
+			stdin: { isTTY: false } as TuiIo,
+			env: { PI_KANBAN_DIR: root, USER: "tester" },
+		});
+		return { stdout: out.join(""), stderr: err.join(""), code };
+	};
+
+	// nothing registered: this is the only case that is a registry problem
+	const bare = makeRoot();
+	const unregistered = await runLists(bare, ["lists", "--all"]);
+	assert.equal(unregistered.code, 0, unregistered.stderr);
+	assert.ok(
+		unregistered.stdout.includes("  (no project registered — is the project registered?)"),
+		unregistered.stdout,
+	);
+
+	// registered, but `lists: []` with both List Options off: no visible list at all
+	const hidden = makeRoot();
+	createProject({ id: "demo", name: "Demo" }, hidden);
+	const patched = updateProject(
+		"demo",
+		{ board: { lists: [], showOpenList: false, showClosedList: false } },
+		hidden,
+	);
+	assert.equal(patched.ok, true);
+	const noLists = await runLists(hidden, ["lists", "--all"]);
+	assert.equal(noLists.code, 0, noLists.stderr);
+	assert.ok(
+		noLists.stdout.includes(
+			"  (no visible lists — enable Show Open list / Show Closed list or add a label list)",
+		),
+		noLists.stdout,
+	);
+	assert.equal(noLists.stdout.includes("is the project registered"), false, "a registered project is never blamed");
+	// the project view still reports the two implicit lists, marked hidden
+	const projectView = await runLists(hidden, ["lists", "--project", "demo"]);
+	assert.equal(projectView.code, 0, projectView.stderr);
+	assert.ok(projectView.stdout.includes("  Open    0 items  (hidden: showOpenList is false)"), projectView.stdout);
+	assert.ok(projectView.stdout.includes("  Closed  0 items  (hidden: showClosedList is false)"), projectView.stdout);
+	assert.equal(projectView.stdout.includes("no visible lists"), false, "the rows say it instead");
+
+	// registered with a normal board but not a single item: the overview drops empty groups
+	const emptyBoard = makeRoot();
+	createProject({ id: "demo", name: "Demo" }, emptyBoard);
+	const noItems = await runLists(emptyBoard, ["lists", "--all"]);
+	assert.equal(noItems.code, 0, noItems.stderr);
+	assert.ok(
+		noItems.stdout.includes("  (no items yet — the overview only lists groups that hold items)"),
+		noItems.stdout,
+	);
 });
 
 test("main migrate: dry-run reports, the real run migrates and a second run writes nothing", async () => {

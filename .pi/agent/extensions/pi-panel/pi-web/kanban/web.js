@@ -17327,42 +17327,61 @@ function KanbanPanel({ plugin, host }) {
 	* the union of every project's lists and has no board of its own, so the write
 	* is refused there (returns false).
 	*/
-	const writeLists = useCallback((lists) => {
+	const writeLists = useCallback(async (lists) => {
 		if (lists === null || selected.length === 0) return false;
-		run("project_update", {
+		return await run("project_update", {
 			project: selected,
 			patch: { board: { lists: boardListPatch(lists) } }
-		});
-		return true;
+		}) !== null;
 	}, [run, selected]);
 	/** Add a label list at the end of the board (a label that already has a list is a no-op). */
 	const addList = useCallback((label) => {
 		const next = addLabelList(currentLists(), label);
 		if (next === null) return;
-		if (!writeLists(next)) {
+		if (selected.length === 0) {
 			setNotice("Lists belong to a project — select a project to add one");
 			return;
 		}
 		setAddListOpen(false);
-		hostRef.current.toast(`Added the ${label} list`, "success");
-	}, [currentLists, writeLists]);
+		writeLists(next).then((saved) => {
+			if (saved) hostRef.current.toast(`Added the ${label} list`, "success");
+		});
+	}, [
+		currentLists,
+		selected,
+		writeLists
+	]);
 	/** Remove a label list from the board (its items keep their labels). */
 	const removeList = useCallback((id) => {
 		const removed = currentLists().find((list) => list.id === id);
 		const next = removeLabelList(currentLists(), id);
 		if (next === null) return;
-		if (!writeLists(next)) {
+		if (selected.length === 0) {
 			setNotice("Lists belong to a project — select a project to remove one");
 			return;
 		}
-		hostRef.current.toast(`Removed the ${removed?.name ?? id} list — its items keep their labels`, "success");
-	}, [currentLists, writeLists]);
+		writeLists(next).then((saved) => {
+			if (saved) hostRef.current.toast(`Removed the ${removed?.name ?? id} list — its items keep their labels`, "success");
+		});
+	}, [
+		currentLists,
+		selected,
+		writeLists
+	]);
 	/** Move a label list to `index` among the label lists (the same write the drag makes). */
 	const reorderList = useCallback((id, index) => {
 		const next = moveLabelList(currentLists(), id, index);
 		if (next === null) return;
-		if (!writeLists(next)) setNotice("List order belongs to a project — select a project to change it");
-	}, [currentLists, writeLists]);
+		if (selected.length === 0) {
+			setNotice("List order belongs to a project — select a project to change it");
+			return;
+		}
+		writeLists(next);
+	}, [
+		currentLists,
+		selected,
+		writeLists
+	]);
 	/**
 	* Delete an item for good through the `delete` RPC. A closed item goes as it
 	* is; anything else sends `force: true` (the confirmations say so first).
@@ -18739,6 +18758,17 @@ function KanbanPanel({ plugin, host }) {
 				}), /* @__PURE__ */ jsxs("span", {
 					className: "min-w-0 flex-[1_1_auto]",
 					children: [payload.board.broken.length, " item file(s) could not be parsed and were skipped"]
+				})]
+			}),
+			payload !== null && (payload.board.hiddenUnlabeled ?? 0) > 0 && /* @__PURE__ */ jsxs("div", {
+				className: `${NOTICE} ${NOTICE_INFO} pi-kanban-unlabeled-notice`,
+				role: "status",
+				children: [/* @__PURE__ */ jsx("span", {
+					className: `${NOTICE_ICON} text-warning`,
+					children: /* @__PURE__ */ jsx(TriangleExclamationPoint, { size: 12 })
+				}), /* @__PURE__ */ jsxs("span", {
+					className: "min-w-0 flex-[1_1_auto]",
+					children: [payload.board.hiddenUnlabeled, " unlabeled item(s) are hidden because the Open list is off — turn on Show Open list (List Options) or give them a label"]
 				})]
 			}),
 			payload === null ? error !== null ? /* @__PURE__ */ jsx(EmptyState, {

@@ -166,6 +166,48 @@ test("boardView shows the Closed list on request and hides Open when asked", () 
 	assert.deepEqual(noOpen.listOptions, { showOpenList: false, showClosedList: false });
 });
 
+test("boardView counts label-less items hidden by a hidden Open list (hiddenUnlabeled)", () => {
+	const root = makeRoot();
+	createProject({ id: "demo", name: "Demo" }, root);
+	// a label-less item lives in the Open list only
+	const bare = create(root, "demo", "no labels");
+	const todo = create(root, "demo", "labelled", { labels: ["state::todo"] });
+	const archived = create(root, "demo", "closed bare");
+	archiveItem(root, "demo", archived.number, { actor: ACTOR });
+
+	// with Open shown nothing is hidden
+	const withOpen = boardView({ dir: root, project: "demo", showClosedList: true });
+	assert.equal("hiddenUnlabeled" in withOpen, false, "no hidden count while the Open list renders");
+	assert.deepEqual(numbers(withOpen).includes(bare.number), true);
+
+	// Open hidden: the label-less open item is in no list at all → counted; the
+	// archived bare item is in the Closed list, which is shown → not counted
+	const noOpen = boardView({ dir: root, project: "demo", showOpenList: false, showClosedList: true });
+	assert.equal(noOpen.hiddenUnlabeled, 1);
+	assert.deepEqual(shownNumbers(noOpen).includes("demo#1"), false, "it really is invisible in the columns");
+
+	// the Closed list hidden too: the archived bare item stays in Closed's hidden
+	// count, only the open label-less one is reported here
+	const minimal = boardView({ dir: root, project: "demo", showOpenList: false, showClosedList: false });
+	assert.equal(minimal.hiddenUnlabeled, 1);
+	assert.deepEqual(itemNumbers(minimal.columns.find((column) => column.id === "state-todo")), [todo.number]);
+
+	// the item filter applies to the count (a `q` that matches nothing hides it)
+	const filtered = boardView({ dir: root, project: "demo", showOpenList: false, filter: { q: "zzz" } });
+	assert.equal("hiddenUnlabeled" in filtered, false);
+
+	// the global overview counts the same way (Open absent from the union of the
+	// projects' List Options)
+	createProject({ id: "other", name: "Other", board: { lists: ["state::todo"], showOpenList: false } }, root);
+	create(root, "other", "bare too");
+	updateProject("demo", { board: { showOpenList: false, showClosedList: false } }, root);
+	const global = boardView({ dir: root, all: true });
+	assert.equal(global.listOptions.showOpenList, false);
+	assert.equal(global.hiddenUnlabeled, 2, "one label-less item per board, both invisible");
+	const globalWithOpen = boardView({ dir: root, all: true, showOpenList: true });
+	assert.equal("hiddenUnlabeled" in globalWithOpen, false);
+});
+
 test("boardView overlays the project's List Options and an explicit override wins", () => {
 	const root = makeRoot();
 	createProject({ id: "demo", name: "Demo" }, root);
@@ -406,8 +448,9 @@ test("boardView reads a hand-written uppercase state label as its list (case-ins
 	assert.deepEqual(shownNumbers(boardView({ dir: root, project: "caps", filter: { label: "done" } })), [
 		"caps#1",
 	]);
-	// the stored label is reported exactly as it is on disk
-	assert.deepEqual(byId.get("state-done")?.items[0]?.labels, ["state::Done"]);
+	// the read path canonicalises scoped labels (`normalizeItem`), exactly like a
+	// write does: a hand-written `state::Done` reads back as `state::done`
+	assert.deepEqual(byId.get("state-done")?.items[0]?.labels, ["state::done"]);
 	assert.equal(boardStats({ dir: root, project: "caps" }).byColumn["state-done"], 1);
 });
 

@@ -548,6 +548,10 @@ test("board list edits: Add list, Remove list, reorder — label lists only", ()
 	assert.equal(removeLabelList(lists, "open"), null);
 	assert.equal(removeLabelList(lists, "closed"), null);
 	assert.equal(removeLabelList(lists, "nope"), null);
+	// the LAST list can go too: the empty array is a real edit, not a refusal
+	const lastOne = [{ id: "state-doing", kind: "label" as const, label: "state::doing", name: "Doing" }];
+	assert.deepEqual(removeLabelList(lastOne, "state-doing"), [], "0 label lists is a valid board");
+	assert.deepEqual(boardListPatch([]), [], "and its patch is an empty lists array");
 
 	// Reorder: move a label list to an index (clamped, Open/Closed untouched)
 	assert.deepEqual(
@@ -2827,6 +2831,39 @@ test("Remove list + reorder: a per-column menu (label lists) and a header drag h
 	for (const marker of ["data-kanban-column-handle", "data-kanban-column-menu", "Move list right", "Remove list"]) {
 		assert.ok(bundle.includes(marker), `web.js is stale (missing ${marker})`);
 	}
+});
+
+test("list writes toast only after the RPC answers, and a hidden Open list says what it hides", () => {
+	const tsx = readSource("web.tsx");
+	const bundle = readSource("web.js");
+	const section = tsx.slice(
+		tsx.indexOf("const writeLists = useCallback("),
+		tsx.indexOf("const performDelete = useCallback("),
+	);
+	assert.ok(section.length > 500, "the list-write block was not found");
+	// the write awaits its reply: a refused `project_update` never shows a success toast
+	assert.ok(section.includes('const reply = await run("project_update", {'), "the write awaits the RPC");
+	assert.ok(section.includes("return reply !== null;"), "success is the reply, not the intent");
+	// both user-facing list toasts are gated on that reply
+	assert.equal(
+		section.includes("if (saved) hostRef.current.toast(`Added the ${label} list`, \"success\");"),
+		true,
+		"Add list toasts only on a saved write",
+	);
+	assert.ok(section.includes("void writeLists(next).then((saved) => {"), "the toast waits for the write");
+	assert.ok(section.includes("Removed the ${removed?.name ?? id} list — its items keep their labels"), "the copy survives");
+	// a failed write reports through `run` (notice + error toast), so no fake success
+	assert.ok(bundle.includes("boardListPatch"));
+	// the unlabeled-hidden notice: shown only while Open is hidden and items are label-less
+	assert.ok(tsx.includes("(payload.board.hiddenUnlabeled ?? 0) > 0"), "the notice keys on the count");
+	assert.ok(tsx.includes("unlabeled item(s) are hidden because the Open list is off"), "the copy names the cause");
+	assert.ok(
+		tsx.includes("on Show Open list (List Options) or give them a label"),
+		"…and the way out (Show Open list / add a label)",
+	);
+	assert.ok(tsx.includes("pi-kanban-unlabeled-notice"), "the notice keeps its marker");
+	assert.ok(bundle.includes("pi-kanban-unlabeled-notice"), "web.js is stale (missing the unlabeled notice)");
+	assert.ok(bundle.includes("hiddenUnlabeled"), "web.js is stale (missing the hiddenUnlabeled count)");
 });
 
 test("the drawer rail is Labels + Related, with no State group and no status", () => {

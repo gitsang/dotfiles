@@ -429,6 +429,52 @@ test("updateProject patches `board` without resetting the rest, and keeps `colum
 	assert.equal(readFileSync(projectsFilePath(store), "utf8"), before);
 });
 
+test("updateProject removes the last label list: an empty `lists` sticks on disk and on read", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	createProject(
+		{
+			name: "Last one",
+			id: "last-one",
+			board: { lists: ["state::doing"], showOpenList: true, showClosedList: true },
+			now: 1000,
+		},
+		store,
+	);
+
+	// removing the last list sends the whole (now empty) array
+	const emptied = updateProject("last-one", { board: { lists: [], now: 2000 } }, store);
+	assert.equal(emptied.ok, true, JSON.stringify(emptied));
+	assert.ok(emptied.ok);
+	assert.deepEqual(emptied.project.board.lists, [], "0 label lists is a valid board config");
+	assert.equal(emptied.project.board.showOpenList, true, "the List Options keep their value");
+	assert.equal(emptied.project.board.showClosedList, true);
+
+	// the empty list array really lands in projects.json…
+	const onDisk = JSON.parse(readFileSync(projectsFilePath(store), "utf8")).projects.find(
+		(project: { id: string }) => project.id === "last-one",
+	);
+	assert.deepEqual(onDisk.board, { lists: [], showOpenList: true, showClosedList: true });
+	// …and survives the next read instead of snapping back to the default board
+	const read = listProjects(store).find((project) => project.id === "last-one");
+	assert.deepEqual(read?.board.lists, []);
+	// a patch that does not mention `lists` keeps the empty list config too
+	const toggled = updateProject("last-one", { board: { showClosedList: false }, now: 3000 }, store);
+	assert.equal(toggled.ok, true);
+	assert.ok(toggled.ok);
+	assert.deepEqual(toggled.project.board.lists, []);
+	assert.equal(toggled.project.board.showClosedList, false);
+
+	// adding a list back works from the empty config
+	const back = updateProject("last-one", { board: { lists: ["state::todo"], now: 4000 } }, store);
+	assert.equal(back.ok, true);
+	assert.ok(back.ok);
+	assert.deepEqual(
+		back.project.board.lists.map((list) => [list.id, list.label]),
+		[["state-todo", "state::todo"]],
+	);
+});
+
 test("updateProject refuses an unknown project and an empty name", () => {
 	const root = makeDir();
 	const store = join(root, "kanban");

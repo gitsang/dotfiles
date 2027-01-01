@@ -1347,7 +1347,33 @@ test("project_update turns the List Options on and off, and the board follows th
 	assert.equal(text(afterLists).includes("Done ("), false, text(afterLists));
 	// invalid `lists` values are refused, never silently written
 	assert.equal(errorOf(run(ctx, { action: "project_update", project: "project", lists: ["state::todo", ""] })).code, "invalid_request");
-	assert.equal(errorOf(run(ctx, { action: "project_update", project: "project", lists: [] })).code, "invalid_request");
+	// …but an EMPTY `lists` is legal: the last label list can be removed and the
+	// board keeps Open/Closed (GitLab allows a board with no label list)
+	const emptied = run(ctx, { action: "project_update", project: "project", lists: [] });
+	assert.equal(emptied.isError, undefined, text(emptied));
+	assert.deepEqual((emptied.details.project as { lists: Array<{ id: string }> }).lists, []);
+	const noListsBoard = run(ctx, { action: "board", project: "project" });
+	assert.deepEqual(
+		(noListsBoard.details.columns as Array<{ id: string }>).map((column) => column.id),
+		[],
+		"with showOpenList false and showClosedList false no list is left to render",
+	);
+	// …and the empty report blames the config, never the registry (the project IS registered)
+	assert.ok(
+		text(noListsBoard).includes("(no visible lists — enable Show Open list / Show Closed list or add a label list)"),
+		text(noListsBoard),
+	);
+	assert.equal(text(noListsBoard).includes("is the project registered"), false, text(noListsBoard));
+	// the empty list config is really persisted, not re-derived on the next read
+	const showed = run(ctx, { action: "project_update", project: "project", showOpenList: true });
+	assert.equal(showed.isError, undefined, text(showed));
+	const openOnly = run(ctx, { action: "board", project: "project" });
+	assert.deepEqual(
+		(openOnly.details.columns as Array<{ id: string }>).map((column) => column.id),
+		["open"],
+	);
+	// the closed item stays closed: Open renders alone, the closed one is not in it
+	assert.equal(text(openOnly).includes("project#1"), false, text(openOnly));
 });
 
 test("migrate brings an old store to the board-list shape, is idempotent and honours dryRun", (t) => {

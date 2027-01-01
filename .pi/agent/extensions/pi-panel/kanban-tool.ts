@@ -211,7 +211,7 @@ export const kanbanToolParameters = Type.Object({
 	lists: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"project_update: replace the board's label lists, in board order (e.g. [\"state::doing\", \"state::todo\", \"state::idea\", \"state::done\"] — add, remove or reorder a label list; Open/Closed are implicit and stay).",
+				"project_update: replace the board's label lists, in board order (e.g. [\"state::doing\", \"state::todo\", \"state::idea\", \"state::done\"] — add, remove or reorder a label list; Open/Closed are implicit and stay). An empty array [] is legal: no label lists at all, only Open/Closed.",
 		}),
 	),
 	weight: Type.Optional(Type.Number({ description: "new/update: a finite weight for ordering." })),
@@ -609,7 +609,16 @@ export function renderBoardText(view: BoardView, opts: { limit?: number; title?:
 	const lines: string[] = [
 		`kanban ${label}: ${total} item${total === 1 ? "" : "s"}${counts.length > 0 ? ` (${counts.join(", ")})` : ""}`,
 	];
-	if (view.columns.length === 0) lines.push("  (no columns — is the project registered?)");
+	if (view.columns.length === 0) {
+		// an empty view is not a registry problem: a board with `lists: []` and both
+		// List Options off renders nothing, and the global overview drops the groups
+		// that hold no item (an unregistered project still gets the default board)
+		if (view.all) {
+			lines.push("  (no list to show — add an item, or enable Show Open list / Show Closed list / add a label list)");
+		} else if (view.project !== undefined) {
+			lines.push("  (no visible lists — enable Show Open list / Show Closed list or add a label list)");
+		} else lines.push("  (no board — pass a project or use scope: all)");
+	}
 	for (const column of view.columns) {
 		lines.push(`${column.name} (${column.items.length}):`);
 		const shown = limit > 0 ? column.items.slice(0, limit) : column.items;
@@ -1299,12 +1308,10 @@ function projectUpdateAction(params: KanbanToolParams, ctx: ExtensionContext): K
 		if (!Array.isArray(params.lists) || params.lists.some((entry) => nonEmptyString(entry) === undefined)) {
 			return toolFail(
 				"invalid_request",
-				"lists must be an array of labels in board order (e.g. [\"state::doing\", \"state::todo\"])",
+				"lists must be an array of labels in board order (e.g. [\"state::doing\", \"state::todo\"]); an empty array drops every label list and leaves Open/Closed",
 			);
 		}
-		if (params.lists.length === 0) {
-			return toolFail("invalid_request", "lists must name at least one label list");
-		}
+		// `lists: []` is legal: a board may have zero label lists (only Open/Closed)
 		boardPatch.lists = params.lists;
 	}
 	if (params.showOpenList !== undefined) {

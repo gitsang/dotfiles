@@ -3436,10 +3436,15 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	 * is refused there (returns false).
 	 */
 	const writeLists = useCallback(
-		(lists: BoardList[] | null): boolean => {
+		async (lists: BoardList[] | null): Promise<boolean> => {
 			if (lists === null || selected.length === 0) return false;
-			void run("project_update", { project: selected, patch: { board: { lists: boardListPatch(lists) } } });
-			return true;
+			// the reply decides the toast: `run` reports a failure itself (notice +
+			// error toast), so a refused write never claims success
+			const reply = await run("project_update", {
+				project: selected,
+				patch: { board: { lists: boardListPatch(lists) } },
+			});
+			return reply !== null;
 		},
 		[run, selected],
 	);
@@ -3449,14 +3454,16 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		(label: string): void => {
 			const next = addLabelList(currentLists(), label);
 			if (next === null) return;
-			if (!writeLists(next)) {
+			if (selected.length === 0) {
 				setNotice("Lists belong to a project — select a project to add one");
 				return;
 			}
 			setAddListOpen(false);
-			hostRef.current.toast(`Added the ${label} list`, "success");
+			void writeLists(next).then((saved) => {
+				if (saved) hostRef.current.toast(`Added the ${label} list`, "success");
+			});
 		},
-		[currentLists, writeLists],
+		[currentLists, selected, writeLists],
 	);
 
 	/** Remove a label list from the board (its items keep their labels). */
@@ -3465,13 +3472,20 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			const removed = currentLists().find((list) => list.id === id);
 			const next = removeLabelList(currentLists(), id);
 			if (next === null) return;
-			if (!writeLists(next)) {
+			if (selected.length === 0) {
 				setNotice("Lists belong to a project — select a project to remove one");
 				return;
 			}
-			hostRef.current.toast(`Removed the ${removed?.name ?? id} list — its items keep their labels`, "success");
+			void writeLists(next).then((saved) => {
+				if (saved) {
+					hostRef.current.toast(
+						`Removed the ${removed?.name ?? id} list — its items keep their labels`,
+						"success",
+					);
+				}
+			});
 		},
-		[currentLists, writeLists],
+		[currentLists, selected, writeLists],
 	);
 
 	/** Move a label list to `index` among the label lists (the same write the drag makes). */
@@ -3479,11 +3493,13 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		(id: string, index: number): void => {
 			const next = moveLabelList(currentLists(), id, index);
 			if (next === null) return;
-			if (!writeLists(next)) {
+			if (selected.length === 0) {
 				setNotice("List order belongs to a project — select a project to change it");
+				return;
 			}
+			void writeLists(next);
 		},
-		[currentLists, writeLists],
+		[currentLists, selected, writeLists],
 	);
 
 	/**
@@ -4985,6 +5001,17 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					</span>
 					<span className="min-w-0 flex-[1_1_auto]">
 						{payload.board.broken.length} item file(s) could not be parsed and were skipped
+					</span>
+				</div>
+			)}
+			{payload !== null && (payload.board.hiddenUnlabeled ?? 0) > 0 && (
+				<div className={`${NOTICE} ${NOTICE_INFO} pi-kanban-unlabeled-notice`} role="status">
+					<span className={`${NOTICE_ICON} text-warning`}>
+						<TriangleAlert size={12} />
+					</span>
+					<span className="min-w-0 flex-[1_1_auto]">
+						{payload.board.hiddenUnlabeled} unlabeled item(s) are hidden because the Open list is off — turn
+						on Show Open list (List Options) or give them a label
 					</span>
 				</div>
 			)}

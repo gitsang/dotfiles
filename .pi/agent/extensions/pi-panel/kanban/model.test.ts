@@ -191,6 +191,29 @@ test("normalizeItem keeps garbage items readable: unknown fields dropped, bad fi
 	assert.equal(item.updatedBy.id, item.createdBy.id);
 });
 
+test("normalizeItem keeps one label per scope: a hand-edited double state label collapses", () => {
+	const ctx = { project: "demo", number: 1 };
+	// two `state::*` labels in the file (a hand edit, or an old writer): the last
+	// one wins and the scoped label is canonicalised — one card, one list
+	const one = normalizeItem(
+		{ title: "x", labels: ["state::todo", "state::doing", "bug", "state::Doing"] },
+		ctx,
+	);
+	assert.ok(one);
+	assert.deepEqual(one.labels, ["bug", "state::doing"], "the last label of the scope wins, canonicalised");
+	// several scopes are de-duplicated independently and unscoped labels are kept
+	const two = normalizeItem(
+		{ title: "y", labels: ["priority::low", "bug", "priority::high", "state::todo", "area::ui", "Area::API"] },
+		ctx,
+	);
+	assert.ok(two);
+	assert.deepEqual(two.labels, ["bug", "priority::high", "state::todo", "area::api"]);
+	// an item without scoped labels is untouched
+	const plain = normalizeItem({ title: "z", labels: ["bug", "feat"] }, ctx);
+	assert.ok(plain);
+	assert.deepEqual(plain.labels, ["bug", "feat"]);
+});
+
 test("normalizeItem drops a legacy status field and accepts a foreign parent", () => {
 	const item = normalizeItem({ title: "x", status: "blocked-on-review", parent: 3, closedAt: 1234.9 }, CTX);
 	assert.ok(item);
@@ -655,6 +678,17 @@ test("normalizeBoardConfig is lenient and merges a partial patch onto a fallback
 	assert.deepEqual(merged.lists, base.lists);
 	// an all-garbage `lists` keeps the fallback lists instead of wiping them
 	assert.deepEqual(normalizeBoardConfig({ lists: [{ kind: "open" }] }, base).lists, base.lists);
+	// …but an EXPLICIT empty array means "no label lists": the last list can be
+	// removed (GitLab allows a board that only has Open/Closed)
+	assert.deepEqual(normalizeBoardConfig({ lists: [] }, base).lists, [], "lists: [] is legal, never a fallback");
+	assert.deepEqual(normalizeBoardConfig({ lists: [] }).lists, []);
+	assert.equal(normalizeBoardConfig({ lists: [] }, base).showOpenList, base.showOpenList, "the toggles still merge");
+	// absent `lists` still keeps the fallback's
+	assert.deepEqual(normalizeBoardConfig({ showClosedList: true }, base).lists, base.lists);
+	// …and the empty config round-trips through the persisted shape
+	const emptyBoard = normalizeBoardConfig({ lists: [], showOpenList: true, showClosedList: true }, base);
+	assert.deepEqual(serializeBoardConfig(emptyBoard).lists, []);
+	assert.deepEqual(normalizeBoardConfig(serializeBoardConfig(emptyBoard)).lists, [], "a stored empty board stays empty");
 
 	// the persisted shape carries no derived names
 	assert.deepEqual(serializeBoardConfig(lenient), {

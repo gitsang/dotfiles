@@ -120,6 +120,12 @@ export interface BoardView {
 	broken: BrokenItemRecord[];
 	/** the List Options the view was rendered with (project config or override) */
 	listOptions: BoardListOptions;
+	/**
+	 * label-less items the view can not render because the Open list is hidden
+	 * (they sit in no label list and in no Open list); omitted when zero — only
+	 * ever set while `listOptions.showOpenList` is false
+	 */
+	hiddenUnlabeled?: number;
 }
 
 export interface BoardViewOptions {
@@ -298,9 +304,13 @@ function singleBoardView(root: string, projectId: string, opts: BoardViewOptions
 	const buckets = new Map<string, KanbanItemView[]>();
 	for (const column of viewColumns) buckets.set(column.id, []);
 	const hiddenClosed = new Map<string, number>();
+	// a label-less item lives in the Open list only, so hiding Open makes it
+	// invisible everywhere — count them so the UI can say so
+	let hiddenUnlabeled = 0;
 	for (const item of items) {
 		if (!matchesFilterFields(item, opts.filter)) continue;
 		const archived = item.archived === true;
+		if (!listOptions.showOpenList && !archived && item.labels.length === 0) hiddenUnlabeled += 1;
 		for (const list of lists) {
 			if (!itemInList(item, list)) continue;
 			if (archived && list.kind !== "closed" && opts.filter?.includeArchived !== true) {
@@ -321,7 +331,9 @@ function singleBoardView(root: string, projectId: string, opts: BoardViewOptions
 		const closed = hiddenClosed.get(column.id) ?? 0;
 		if (closed > 0) column.closed = closed;
 	}
-	return { all: false, project: projectId, columns: viewColumns, broken, listOptions };
+	const view: BoardView = { all: false, project: projectId, columns: viewColumns, broken, listOptions };
+	if (hiddenUnlabeled > 0) view.hiddenUnlabeled = hiddenUnlabeled;
+	return view;
 }
 
 interface GlobalEntry {
@@ -384,6 +396,9 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 
 	const hiddenByGroup = new Map<string, number>();
 	const broken: BrokenItemRecord[] = [];
+	// the same count as the single-board view: with no Open group rendered, a
+	// label-less item belongs to no group at all
+	let hiddenUnlabeled = 0;
 	for (let projectIndex = 0; projectIndex < projects.length; projectIndex += 1) {
 		const project = projects[projectIndex];
 		const lists = listsByProject[projectIndex];
@@ -393,6 +408,7 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 		for (const item of items) {
 			if (!matchesFilterFields(item, opts.filter)) continue;
 			const archived = item.archived === true;
+			if (!listOptions.showOpenList && !archived && item.labels.length === 0) hiddenUnlabeled += 1;
 			for (const list of lists) {
 				if (!itemInList(item, list)) continue;
 				if (archived && list.kind !== "closed" && opts.filter?.includeArchived !== true) {
@@ -443,7 +459,9 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 		const right = orderRank(groups.get(b.id) as GlobalGroup);
 		return left - right;
 	});
-	return { all: true, columns, broken, listOptions };
+	const view: BoardView = { all: true, columns, broken, listOptions };
+	if (hiddenUnlabeled > 0) view.hiddenUnlabeled = hiddenUnlabeled;
+	return view;
 }
 
 // ---------------------------------------------------------------------------

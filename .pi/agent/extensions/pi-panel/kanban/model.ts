@@ -643,6 +643,40 @@ export function isStateLabel(label: string): boolean {
 	return labelScope(label)?.toLowerCase() === STATE_SCOPE;
 }
 
+/**
+ * Keep exactly the LAST label of every scope (`state::todo`, `state::doing` →
+ * `state::doing`; `priority::low`, `priority::high` → `priority::high`); unscoped
+ * labels are kept as they are. Every scoped label is written in its canonical
+ * lowercase form (`state::Doing` → `state::doing`, `Priority::High` →
+ * `priority::high`).
+ *
+ * Applied on the write path (`store` patches) AND on the read path
+ * (`normalizeItem`), so an item file edited by hand to carry two labels of one
+ * scope still normalises into one card in one list.
+ */
+export function dedupeScopedLabels(labels: readonly string[]): string[] {
+	const lastByScope = new Map<string, string>();
+	for (const label of labels) {
+		const scope = labelScope(label);
+		if (scope !== undefined) lastByScope.set(scope.toLowerCase(), label);
+	}
+	const out: string[] = [];
+	const emitted = new Set<string>();
+	for (const label of labels) {
+		const scope = labelScope(label);
+		if (scope === undefined) {
+			out.push(label);
+			continue;
+		}
+		const key = scope.toLowerCase();
+		if (emitted.has(key)) continue;
+		if (lastByScope.get(key) !== label) continue;
+		emitted.add(key);
+		out.push(canonicalScopedLabel(label));
+	}
+	return out;
+}
+
 export type BoardListKind = "label" | "open" | "closed";
 
 export interface BoardList {
@@ -809,9 +843,18 @@ function normalizeBoardLists(value: unknown): BoardList[] {
 export function normalizeBoardConfig(value: unknown, fallback?: BoardConfig): BoardConfig {
 	const base = fallback ?? defaultBoardConfig();
 	if (!isPlainObject(value)) return cloneBoardConfig(base);
-	const lists = Array.isArray(value.lists) ? normalizeBoardLists(value.lists) : [];
+	// `lists` is the one field where an explicitly EMPTY array means something: a
+	// board may have zero label lists (only Open/Closed, which is what GitLab
+	// allows), so `lists: []` must stick instead of snapping back to the fallback
+	// — that is what makes removing the last list work. An absent `lists` (or a
+	// non-empty array without a single usable entry) still keeps the fallback's.
+	const provided = Array.isArray(value.lists) ? normalizeBoardLists(value.lists) : [];
+	const lists =
+		Array.isArray(value.lists) && (provided.length > 0 || value.lists.length === 0)
+			? provided
+			: base.lists.map((list) => ({ ...list }));
 	const config: BoardConfig = {
-		lists: lists.length > 0 ? lists : base.lists.map((list) => ({ ...list })),
+		lists,
 		showOpenList: typeof value.showOpenList === "boolean" ? value.showOpenList : base.showOpenList,
 		showClosedList: typeof value.showClosedList === "boolean" ? value.showClosedList : base.showClosedList,
 	};
@@ -1209,7 +1252,11 @@ export function normalizeItem(raw: unknown, ctx: ItemParseContext): KanbanItem |
 			maxChars: ASSIGNEE_MAX_CHARS,
 		}),
 		participants: normalizeParticipants(raw.participants),
-		labels: normalizeStringList(raw.labels, { maxItems: LABEL_MAX_ITEMS, maxChars: LABEL_MAX_CHARS }),
+		// scoped labels are mutually exclusive: a hand-edited file carrying two
+		// `state::*` labels normalises to the last one, exactly like a write does
+		labels: dedupeScopedLabels(
+			normalizeStringList(raw.labels, { maxItems: LABEL_MAX_ITEMS, maxChars: LABEL_MAX_CHARS }),
+		),
 		links: normalizeItemLinks(raw.links),
 		comments: nonNegativeInt(raw.comments) ?? 0,
 		createdBy,
