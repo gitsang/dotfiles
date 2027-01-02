@@ -121,6 +121,14 @@ export interface KanbanProject {
 export interface ProjectsFile {
 	v: number;
 	projects: KanbanProject[];
+	/**
+	 * The global (all-projects) board config — the board the overview renders,
+	 * same shape as a project's `board` but with its own lists (a global label
+	 * list is just a label: it groups the items of every project that carry it).
+	 * Absent on a store that never configured one (the overview then renders the
+	 * empty default board: Open only).
+	 */
+	globalBoard?: BoardConfig;
 }
 
 export interface BoardMeta {
@@ -845,6 +853,14 @@ export function serializeBoardConfig(config: BoardConfig): Record<string, unknow
 	return out;
 }
 
+/** The persisted global board config: a board config without `migratedAt` (the
+ * global board is never migrated, so the stamp would be noise on disk). */
+export function serializeGlobalBoard(config: BoardConfig): Record<string, unknown> {
+	const out = serializeBoardConfig(config);
+	delete out.migratedAt;
+	return out;
+}
+
 /** The lists rendered for a board, in order: `[Open] + label lists + [Closed]`. */
 export function visibleLists(
 	config: BoardConfig,
@@ -1111,7 +1127,12 @@ export function normalizeProjectsFile(value: unknown, now = 0): ProjectsFile {
 		seen.add(project.id);
 		projects.push(project);
 	}
-	return { v: KANBAN_VERSION, projects };
+	const file: ProjectsFile = { v: KANBAN_VERSION, projects };
+	// only a stored `globalBoard` object is carried over: an absent one stays
+	// absent (`readGlobalBoard` falls back to the default board), so a store that
+	// never had one is not rewritten with a default it never chose
+	if (isPlainObject(value.globalBoard)) file.globalBoard = normalizeBoardConfig(value.globalBoard);
+	return file;
 }
 
 export function normalizeItemLink(value: unknown): ItemLink | null {

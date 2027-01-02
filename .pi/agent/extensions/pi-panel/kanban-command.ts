@@ -7,7 +7,8 @@
  *   board [project|--all] [--closed]  the board as a compact table (list counts + titles);
  *                           `--closed` also lists the closed (= archived) items inline
  *   lists [project|--all]   the board's lists (Open + label lists + Closed) with counts
- *                           and the List Options (showOpenList / showClosedList)
+ *                           and the List Options (showOpenList / showClosedList); with
+ *                           `--all` they are the global overview board's own
  *   new --project <id> <title…>  create an item (human actor, `$USER`; no label by default —
  *                           give it labels with `label add`)
  *   claim <id>              become an assignee
@@ -25,8 +26,9 @@
  *   project new <name> [--id <id>] [--desc <text>] [--repo <url|path>]… [--path <dir>]…
  *   project update <id> [--name <n>] [--desc <text>] [--repo …]… [--path …]…
  *   project delete <id> [--force]   (a non-empty board needs --force and is moved to boards/.trash/)
- *   option <show-open|show-closed> <on|off> [--project <id>]
- *                           flip one of the project board's List Options
+ *   option <show-open|show-closed> <on|off> [--project <id> | --all]
+ *                           flip one of the project board's List Options; `--all` flips
+ *                           the global overview board's own List Options instead
  *   migrate [--project <id>] [--dry-run]
  *                           bring the store to the board-list shape (seed labels + board
  *                           config, a legacy `status` folded into its label and stripped);
@@ -52,7 +54,7 @@
  * words are ids ALSO read a boolean flag trailing after them (`hasFlag`):
  * `delete <id> --force`, `board <project> --closed`, `migrate <project>
  * --dry-run` (after a `--` they are escaped text again). `option` also accepts
- * `--project` after its two words.
+ * `--project` and `--all` (alias `--global`) after its two words.
  *
  * `<id>` is `"<project>#<number>"` or a bare number (which needs `--project`).
  * Reads (`board`/`lists`/`projects`/`sync`/the `open` fallback) reuse the tool's
@@ -67,7 +69,7 @@ import {
 	itemKey,
 	nonEmptyString,
 } from "./kanban/model.ts";
-import { createProject, deleteProject, listProjects, updateProject } from "./kanban/projects.ts";
+import { createProject, deleteProject, listProjects, updateGlobalBoard, updateProject } from "./kanban/projects.ts";
 import {
 	addComment,
 	archiveItem,
@@ -479,15 +481,25 @@ function listsCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 }
 
 /**
- * `option <show-open|show-closed> <on|off> [--project <id>]`: flip one of the
- * project board's List Options (`Show Open list` / `Show Closed list`) and
- * write it to `projects.json`. The project may also come after the two words.
+ * `option <show-open|show-closed> <on|off> [--project <id> | --all]`: flip one of
+ * the project board's List Options (`Show Open list` / `Show Closed list`) and
+ * write it to `projects.json`. Without `--project` the only registered project is
+ * used; `--all` (alias `--global`) flips the GLOBAL overview board's own List
+ * Options instead (`projects.json.globalBoard` — never a project's). The project
+ * may also come after the two words, `--all` anywhere.
  */
 function optionCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	const words = [...args.words];
 	let project = args.project;
+	let global = args.all;
 	for (let index = 0; index < words.length; index += 1) {
 		const word = words[index] ?? "";
+		if (word === "--all" || word === "--global") {
+			global = true;
+			words.splice(index, 1);
+			index -= 1;
+			continue;
+		}
 		if (word === "--project" || word === "-p") {
 			const value = words[index + 1];
 			if (value !== undefined && !value.startsWith("-")) {
@@ -515,13 +527,37 @@ function optionCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	if (field === undefined || (onoff !== "on" && onoff !== "off")) {
 		notice(
 			ctx,
-			"kanban: option needs show-open|show-closed and on|off — /pi-panel:kanban option <show-open|show-closed> <on|off> [--project <id>]",
+			"kanban: option needs show-open|show-closed and on|off — /pi-panel:kanban option <show-open|show-closed> <on|off> [--project <id> | --all]",
 			"warning",
 		);
 		return;
 	}
 	const config = sessionKanbanConfig(ctx);
 	const root = resolveKanbanDir(config.directory);
+	const wanted = onoff === "on";
+	const patch = field === "showOpenList" ? { showOpenList: wanted } : { showClosedList: wanted };
+	if (global) {
+		if (nonEmptyString(project) !== undefined) {
+			notice(
+				ctx,
+				"kanban: option --all flips the global overview's List Options — drop --project (or drop --all to flip a project board)",
+				"warning",
+			);
+			return;
+		}
+		const updated = updateGlobalBoard(root, patch);
+		if (!updated.ok) {
+			notice(ctx, `kanban: ${updated.error.message}`, "warning");
+			return;
+		}
+		const board = updated.globalBoard;
+		notice(
+			ctx,
+			`kanban: global overview (all projects) List Options: showOpenList=${board.showOpenList} showClosedList=${board.showClosedList}`,
+			"info",
+		);
+		return;
+	}
 	let id = nonEmptyString(project);
 	if (id === undefined) {
 		const projects = listProjects(root);
@@ -531,18 +567,13 @@ function optionCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 				ctx,
 				projects.length === 0
 					? "kanban: option needs --project <id> — no projects yet"
-					: `kanban: option needs --project <id> — projects: ${projects.map((entry) => entry.id).join(", ")}`,
+					: `kanban: option needs --project <id> (or --all for the global overview) — projects: ${projects.map((entry) => entry.id).join(", ")}`,
 				"warning",
 			);
 			return;
 		}
 	}
-	const wanted = onoff === "on";
-	const updated = updateProject(
-		id,
-		{ board: field === "showOpenList" ? { showOpenList: wanted } : { showClosedList: wanted } },
-		root,
-	);
+	const updated = updateProject(id, { board: patch }, root);
 	if (!updated.ok) {
 		notice(ctx, `kanban: ${updated.error.message}`, "warning");
 		return;

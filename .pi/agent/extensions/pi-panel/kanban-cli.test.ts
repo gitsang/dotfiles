@@ -25,7 +25,7 @@ import {
 	type TuiIo,
 } from "./kanban-cli.ts";
 import { popupCommand } from "./kanban-popup.ts";
-import { createProject, updateProject } from "./kanban/projects.ts";
+import { createProject, updateGlobalBoard, updateProject } from "./kanban/projects.ts";
 import { boardView } from "./kanban/query.ts";
 import {
 	archiveItem,
@@ -746,6 +746,50 @@ test("runKanbanTui: the global view opens and can switch to a project with p + E
 	assert.equal(await run, 0);
 });
 
+test("runKanbanTui: the global view drags a card onto a global label list its project does not declare", async () => {
+	// two projects, neither declaring a label list; the GLOBAL board config adds
+	// `priority::high` — the only card in the overview is alpha's
+	const base = makeRoot();
+	const root = join(base, "kanban");
+	assert.equal(createProject({ id: "alpha", name: "Alpha" }, root).ok, true);
+	assert.equal(createProject({ id: "beta", name: "Beta" }, root).ok, true);
+	createItem(root, "alpha", { title: "Alpha task", labels: ["ui"] }, { actor: ACTOR.id });
+	const patched = updateGlobalBoard(root, { lists: ["priority::high"] });
+	assert.equal(patched.ok, true);
+
+	const input = new FakeInput();
+	const output = new FakeOutput(120, 40);
+	const run = runKanbanTui({ root, all: false, actor: AGENT, streams: { input, output } });
+	await waitFor("global frame", () => output.plain().includes("Alpha task"));
+	assert.ok(output.plain().includes("all projects"), output.plain());
+	// the global board config is what the overview renders: Open + the added High
+	// list (the projects' own label lists are nowhere to be seen)
+	await waitFor("global label column", () => output.plain().includes("High"));
+	assert.equal(output.plain().includes("Closed"), false, "the overview's own showClosedList is off");
+
+	// L labels the selected card for the adjacent column (High): a global label
+	// list is just a label — alpha's own board does not have to declare it
+	await input.send("L");
+	await waitFor("global label write", () => (getItem(root, "alpha", 1)?.labels ?? []).includes("priority::high"));
+	assert.deepEqual(getItem(root, "alpha", 1)?.labels, ["ui", "priority::high"]);
+	assert.equal(getItem(root, "alpha", 1)?.archived, undefined, "a label is not a close");
+	await waitFor("label message", () => output.plain().includes("priority::high"));
+
+	// the global Closed column still closes: C shows it for this session (the
+	// List Option is untouched), then L from High lands the card in Closed
+	await settle();
+	await input.send("C");
+	await waitFor("showing closed list", () => output.plain().includes("showing closed list"));
+	await settle();
+	await input.send("2");
+	await settle();
+	await input.send("L");
+	await waitFor("global close write", () => getItem(root, "alpha", 1)?.archived === true);
+	assert.deepEqual(getItem(root, "alpha", 1)?.labels, ["ui", "priority::high"], "closing keeps the labels");
+	await input.send("q");
+	assert.equal(await run, 0);
+});
+
 test("runKanbanTui: an empty store opens the global board and hints how to create a project", async () => {
 	const root = join(makeRoot(), "empty");
 	const input = new FakeInput();
@@ -977,6 +1021,52 @@ test("main lists: prints every board list, the List Options and the counts, dedu
 	assert.match(unknown.stderr, /unknown kanban project "nope"/);
 });
 
+test("main lists --all reports the global overview board's own lists, not the projects' union", async () => {
+	const { root } = seedStore();
+	// a second project whose board declares no label list at all
+	assert.equal(createProject({ id: "beta", name: "Beta" }, root).ok, true);
+	createItem(root, "beta", { title: "Beta bug", labels: ["bug", "state::doing"] }, { actor: ACTOR.id });
+	assert.equal(archiveItem(root, "demo", 1, { actor: ACTOR }).ok, true);
+	const runMain = async (argv: string[]): Promise<{ stdout: string; stderr: string; code: number }> => {
+		const out: string[] = [];
+		const err: string[] = [];
+		const code = await main(argv, {
+			stdout: { write: (chunk: string) => out.push(chunk) },
+			stderr: { write: (chunk: string) => err.push(chunk) },
+			stdin: { isTTY: false } as TuiIo,
+			env: { PI_KANBAN_DIR: root, USER: "tester" },
+		});
+		return { stdout: out.join(""), stderr: err.join(""), code };
+	};
+
+	// the overview starts on its empty default board: Open plus a hidden Closed
+	const bare = await runMain(["lists", "--all"]);
+	assert.equal(bare.code, 0, bare.stderr);
+	assert.ok(bare.stdout.includes("List Options: showOpenList=true  showClosedList=false"), bare.stdout);
+	assert.ok(bare.stdout.includes("kanban lists all projects: 4 items (3 open, 1 closed)"), bare.stdout);
+	assert.ok(bare.stdout.includes("\n  Open    3 items\n"), bare.stdout);
+	assert.ok(bare.stdout.includes("\n  Closed  1 item  (hidden: showClosedList is false)\n"), bare.stdout);
+	assert.equal(bare.stdout.includes("Doing"), false, "demo's label list is not the overview's");
+
+	// the overview's own board config decides: a label list it adds buckets both
+	// projects' items by that label, and an empty list is kept
+	const patched = updateGlobalBoard(root, { lists: ["bug", "state::doing"], showClosedList: true });
+	assert.equal(patched.ok, true);
+	const global = await runMain(["lists", "--all"]);
+	assert.equal(global.code, 0, global.stderr);
+	assert.ok(global.stdout.includes("List Options: showOpenList=true  showClosedList=true"), global.stdout);
+	assert.ok(global.stdout.includes("\n  Bug     1 item\n"), global.stdout);
+	assert.ok(global.stdout.includes("\n  Doing   1 item\n"), global.stdout);
+	assert.ok(global.stdout.includes("\n  Closed  1 item\n"), global.stdout);
+
+	// the project views are untouched by that global patch
+	const project = await runMain(["lists", "--project", "beta"]);
+	assert.equal(project.code, 0, project.stderr);
+	assert.ok(project.stdout.includes("List Options: showOpenList=true  showClosedList=false"), project.stdout);
+	assert.ok(project.stdout.includes("\n  Open    1 item\n"), project.stdout);
+	assert.equal(project.stdout.includes("Bug"), false);
+});
+
 test("main lists: an empty report says why — no project registered vs no visible list vs no item yet", async () => {
 	const runLists = async (root: string, argv: string[]): Promise<{ stdout: string; stderr: string; code: number }> => {
 		const out: string[] = [];
@@ -999,14 +1089,32 @@ test("main lists: an empty report says why — no project registered vs no visib
 		unregistered.stdout,
 	);
 
-	// registered, but `lists: []` with both List Options off: no visible list at all
+	// a registered project with a normal board and no item: the overview keeps its
+	// own (empty) columns, so the hint names the way to add a label list
+	const emptyBoard = makeRoot();
+	createProject({ id: "demo", name: "Demo" }, emptyBoard);
+	const noItems = await runLists(emptyBoard, ["lists", "--all"]);
+	assert.equal(noItems.code, 0, noItems.stderr);
+	assert.ok(
+		noItems.stdout.includes("  (no items yet — add a list to group items by label)"),
+		noItems.stdout,
+	);
+	assert.ok(noItems.stdout.includes("  Open    0 items"), noItems.stdout);
+
+	// the overview's OWN board config with both List Options off and no label
+	// list: nothing can be rendered at all (a project's board does not decide it)
 	const hidden = makeRoot();
 	createProject({ id: "demo", name: "Demo" }, hidden);
-	const patched = updateProject(
+	const hiddenProject = updateProject(
 		"demo",
 		{ board: { lists: [], showOpenList: false, showClosedList: false } },
 		hidden,
 	);
+	assert.equal(hiddenProject.ok, true);
+	// the project's own board is off, the overview still shows its default Open list
+	const projectOff = await runLists(hidden, ["lists", "--all"]);
+	assert.ok(projectOff.stdout.includes("List Options: showOpenList=true  showClosedList=false"), projectOff.stdout);
+	const patched = updateGlobalBoard(hidden, { showOpenList: false, showClosedList: false });
 	assert.equal(patched.ok, true);
 	const noLists = await runLists(hidden, ["lists", "--all"]);
 	assert.equal(noLists.code, 0, noLists.stderr);
@@ -1023,16 +1131,6 @@ test("main lists: an empty report says why — no project registered vs no visib
 	assert.ok(projectView.stdout.includes("  Open    0 items  (hidden: showOpenList is false)"), projectView.stdout);
 	assert.ok(projectView.stdout.includes("  Closed  0 items  (hidden: showClosedList is false)"), projectView.stdout);
 	assert.equal(projectView.stdout.includes("no visible lists"), false, "the rows say it instead");
-
-	// registered with a normal board but not a single item: the overview drops empty groups
-	const emptyBoard = makeRoot();
-	createProject({ id: "demo", name: "Demo" }, emptyBoard);
-	const noItems = await runLists(emptyBoard, ["lists", "--all"]);
-	assert.equal(noItems.code, 0, noItems.stderr);
-	assert.ok(
-		noItems.stdout.includes("  (no items yet — the overview only lists groups that hold items)"),
-		noItems.stdout,
-	);
 });
 
 test("main migrate: dry-run reports, the real run migrates and a second run writes nothing", async () => {

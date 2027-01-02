@@ -40,6 +40,7 @@ import {
 	reindexedOrders,
 	resolveActor,
 	serializeBoardConfig,
+	serializeGlobalBoard,
 	slugifyProjectId,
 	tailOrder,
 	touchParticipant,
@@ -292,6 +293,49 @@ test("normalizeProject and normalizeProjectsFile are lenient and de-duplicate id
 		["my-board"],
 	);
 	assert.deepEqual(normalizeProjectsFile("garbage"), { v: 1, projects: [] });
+});
+
+test("normalizeProjectsFile carries a globalBoard, keeps an explicit lists: [] and leaves it absent otherwise", () => {
+	// a store that never configured a global board stays WITHOUT one (no key is
+	// invented), so `readGlobalBoard` can fall back to the empty default board
+	const plain = normalizeProjectsFile({ v: 1, projects: [] });
+	assert.equal("globalBoard" in plain, false);
+	assert.equal(normalizeProjectsFile("garbage").globalBoard, undefined);
+
+	// the stored shape round-trips: `serializeGlobalBoard` drops `migratedAt`
+	const stored = normalizeProjectsFile({
+		v: 1,
+		projects: [],
+		globalBoard: { lists: [{ id: "state-todo", kind: "label", label: "state::todo" }], showClosedList: true },
+	});
+	assert.ok(stored.globalBoard);
+	assert.deepEqual(stored.globalBoard.lists, [
+		{ id: "state-todo", kind: "label", label: "state::todo", name: "Todo" },
+	]);
+	assert.equal(stored.globalBoard.showOpenList, true, "an absent showOpenList falls back to the default");
+	assert.equal(stored.globalBoard.showClosedList, true);
+	assert.deepEqual(serializeGlobalBoard(stored.globalBoard), {
+		lists: [{ id: "state-todo", kind: "label", label: "state::todo" }],
+		showOpenList: true,
+		showClosedList: true,
+	});
+	assert.deepEqual(normalizeProjectsFile(stored).globalBoard, stored.globalBoard, "a second pass is a no-op");
+
+	// `lists: []` is a real value (a board with Open/Closed only) and must stick
+	const emptied = normalizeProjectsFile({ v: 1, projects: [], globalBoard: { lists: [], showOpenList: false } });
+	assert.deepEqual(emptied.globalBoard, { lists: [], showOpenList: false, showClosedList: false });
+
+	// a global board is never migrated: no `migratedAt` survives serialization
+	const stamped = normalizeProjectsFile({
+		v: 1,
+		projects: [],
+		globalBoard: { lists: [], migratedAt: 123 },
+	});
+	assert.equal(stamped.globalBoard?.migratedAt, 123, "readers keep the field");
+	assert.equal("migratedAt" in serializeGlobalBoard(stamped.globalBoard as BoardConfig), false);
+
+	// a non-object globalBoard is ignored, not invented
+	assert.equal("globalBoard" in normalizeProjectsFile({ v: 1, projects: [], globalBoard: "nope" }), false);
 });
 
 test("normalizeItemLink validates type and item number", () => {

@@ -33,7 +33,7 @@
  * one-line conflict recovery) and the row-diff repaint throttle. It imports
  * no pi host module, so `node kanban-cli.ts` runs outside pi (the popup does).
  */
-import { findProject, listProjects } from "./kanban/projects.ts";
+import { findProject, listProjects, readGlobalBoard } from "./kanban/projects.ts";
 import { resolveKanbanDir } from "./kanban/io.ts";
 import {
 	BOARD_MIGRATION_VERSION,
@@ -46,7 +46,6 @@ import {
 	agentActor,
 	defaultBoardConfig,
 	humanActor,
-	listForId,
 	nonNegativeInt,
 	normalizeBoardConfig,
 	visibleLists,
@@ -461,23 +460,18 @@ function writeTo(stream: TuiIo, chunk: string): void {
 }
 
 /**
- * What a global-view label writes: the target is the card's OWN project's list for
- * the group (`listForId` on that project's board config — `closed` → close,
- * `open` → reopen, a label list → its label, added and the source column's taken
- * off). A project whose board has no such list cannot receive the card, so the
- * write is refused.
+ * What a global-view label writes: a global label list is just a label, so it
+ * adds that label and takes the source column's label off (`labelColumnPlan`) —
+ * the card's own project does NOT have to declare the list (the global board
+ * config is its own board, and an added list has to be draggable into at once).
+ * `closed` / `open` still close and reopen.
  */
-function globalTargetEffect(
-	root: string,
-): (card: TuiCard, column: TuiColumn, from?: TuiColumn) => TuiLabelPlan | undefined {
+function globalTargetEffect(): (card: TuiCard, column: TuiColumn, from?: TuiColumn) => TuiLabelPlan | undefined {
 	return (card, column, from) => {
 		if (column.id === UNKNOWN_COLUMN_ID) return undefined;
-		const config = normalizeBoardConfig(findProject(root, card.project)?.board, defaultBoardConfig());
-		const list = listForId(config, column.id);
-		if (!list) return undefined;
-		if (list.kind === "closed") return { archived: true };
-		if (list.kind === "open") return { archived: false };
-		return labelColumnPlan(card, list.label ?? "", from);
+		if (column.kind === "closed") return { archived: true };
+		if (column.kind === "open") return { archived: false };
+		return labelColumnPlan(card, column.label ?? "", from);
 	};
 }
 
@@ -524,7 +518,7 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 		width: size.width,
 		height: size.height,
 		...(view.all
-			? { targetEffect: globalTargetEffect(root) }
+			? { targetEffect: globalTargetEffect() }
 			: {
 					targetEffect: (card: TuiCard, column: TuiColumn, from?: TuiColumn) =>
 						columnLabelPlan(card, from, column),
@@ -583,7 +577,7 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 		ctx.board = tuiBoardFromView(view2);
 		ctx.projects = projectRefs();
 		ctx.targetEffect = view.all
-			? globalTargetEffect(root)
+			? globalTargetEffect()
 			: (card: TuiCard, column: TuiColumn, from?: TuiColumn) => columnLabelPlan(card, from, column);
 		if (reason === "manual") state = { ...state, status: "reloaded", message: "" };
 		if (state.mode === "detail" && state.detail !== undefined) {
@@ -802,17 +796,14 @@ function defaultStreams(): CliMainStreams {
  */
 export function listsText(root: string, view: CliView): string {
 	const projects = listProjects(root);
-	const configs = view.all
-		? projects.map((project) => normalizeBoardConfig(project.board, defaultBoardConfig()))
-		: [normalizeBoardConfig(findProject(root, view.project ?? "")?.board, defaultBoardConfig())];
-	const visibleIds = new Set<string>();
-	let showOpenList = false;
-	let showClosedList = false;
-	for (const config of configs) {
-		showOpenList = showOpenList || config.showOpenList;
-		showClosedList = showClosedList || config.showClosedList;
-		for (const list of visibleLists(config)) visibleIds.add(list.id);
-	}
+	// the overview has its OWN board config (`projects.json.globalBoard`): its lists
+	// and List Options are never the union of the projects'
+	const config = view.all
+		? readGlobalBoard(root)
+		: normalizeBoardConfig(findProject(root, view.project ?? "")?.board, defaultBoardConfig());
+	const showOpenList = config.showOpenList;
+	const showClosedList = config.showClosedList;
+	const visibleIds = new Set(visibleLists(config).map((list) => list.id));
 	const target = view.all ? { dir: root, all: true } : { dir: root, project: view.project as string };
 	// `full` lists every list with the board's own counts; `actual` is what the
 	// board renders right now (its `closed` chips are the hidden archived items)
@@ -831,19 +822,20 @@ export function listsText(root: string, view: CliView): string {
 		`kanban lists ${label}: ${total} item${total === 1 ? "" : "s"} (${open} open, ${closed} closed)`,
 		`List Options: showOpenList=${showOpenList}  showClosedList=${showClosedList}`,
 	];
-	if (full.columns.length === 0) {
+	if (full.columns.length === 0 || (view.all && total === 0)) {
 		// `full` keeps Open/Closed whatever the List Options say, so an empty column
-		// list means nothing could be rendered at all: no registry entry to read, a
+		// list means nothing could be rendered at all: no registry entry to read or a
 		// board configured without a single visible list (`lists: []` plus both
-		// List Options off), or a global overview whose projects hold no item (it
-		// drops empty groups). Only the first one is a registration problem.
+		// List Options off). The overview now renders its own board's columns —
+		// empty ones included — so there it is the ITEM count that tells an empty
+		// report apart. Only the first case is a registration problem.
 		const registered = view.all
 			? projects.length > 0
 			: projects.some((project) => project.id === view.project);
 		if (!registered) lines.push("  (no project registered — is the project registered?)");
 		else if (visibleIds.size === 0) {
 			lines.push("  (no visible lists — enable Show Open list / Show Closed list or add a label list)");
-		} else lines.push("  (no items yet — the overview only lists groups that hold items)");
+		} else lines.push("  (no items yet — add a list to group items by label)");
 	}
 	const nameWidth = Math.max(4, ...full.columns.map((column) => column.name.length));
 	for (const column of full.columns) {

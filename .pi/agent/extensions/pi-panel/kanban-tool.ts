@@ -58,8 +58,11 @@ import {
 	deleteProject,
 	findProject,
 	listProjects,
+	readGlobalBoard,
 	resolveColumns,
+	updateGlobalBoard,
 	updateProject,
+	type GlobalBoardPatch,
 } from "./kanban/projects.ts";
 import {
 	boardView,
@@ -135,7 +138,7 @@ export const kanbanToolParameters = Type.Object({
 	project: Type.Optional(
 		Type.String({
 			description:
-				'project id (see projects). Required by new, project_update, project_delete and any action whose `id` is a bare number; board/list/lists/events/sync fall back to the only project, else all projects.',
+				"project id (see projects). Required by new, project_delete and any action whose `id` is a bare number (project_update: required unless scope is \"all\" — that patches the global overview's own lists and List Options instead); board/list/lists/events/sync fall back to the only project, else all projects.",
 		}),
 	),
 	id: Type.Optional(
@@ -185,13 +188,13 @@ export const kanbanToolParameters = Type.Object({
 	showOpenList: Type.Optional(
 		Type.Boolean({
 			description:
-				"project_update: the project board's `Show Open list` List Option (the leftmost list: every non-archived item). Defaults to true.",
+				"project_update: the board's `Show Open list` List Option (the leftmost list: every non-archived item). Defaults to true. With scope \"all\" it is the global overview's own option.",
 		}),
 	),
 	showClosedList: Type.Optional(
 		Type.Boolean({
 			description:
-				"project_update: the project board's `Show Closed list` List Option (the rightmost list: every closed/archived item). Defaults to false — closed items are then only counted (`N closed`).",
+				"project_update: the board's `Show Closed list` List Option (the rightmost list: every closed/archived item). Defaults to false — closed items are then only counted (`N closed`). With scope \"all\" it is the global overview's own option.",
 		}),
 	),
 	dryRun: Type.Optional(
@@ -216,7 +219,7 @@ export const kanbanToolParameters = Type.Object({
 	lists: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"project_update: replace the board's label lists, in board order (e.g. [\"state::doing\", \"state::todo\"] — add, remove or reorder a label list; Open/Closed are implicit and stay). An empty array [] is legal: no label lists at all, only Open/Closed.",
+				"project_update: replace the board's label lists, in board order (e.g. [\"state::doing\", \"state::todo\"] — add, remove or reorder a label list; Open/Closed are implicit and stay). An empty array [] is legal: no label lists at all, only Open/Closed. With scope \"all\" the lists are the global overview's own (a label list there buckets every project's items carrying that label).",
 		}),
 	),
 	weight: Type.Optional(Type.Number({ description: "new/update: a finite weight for ordering." })),
@@ -253,7 +256,12 @@ export const kanbanToolParameters = Type.Object({
 	expectedRev: Type.Optional(
 		Type.Integer({ description: "optimistic guard: the item's rev you read; refused (conflict) when the item changed." }),
 	),
-	scope: Type.Optional(stringEnum(["project", "all"] as const, 'board/list/lists/events/sync: "project" (default) or "all".')),
+	scope: Type.Optional(
+		stringEnum(
+			["project", "all"] as const,
+			'board/list/lists/events/sync: "project" (default) or "all". project_update: "all" patches the global overview board (lists/showOpenList/showClosedList only, no `project`).',
+		),
+	),
 	includeArchived: Type.Optional(
 		Type.Boolean({
 			description:
@@ -1313,17 +1321,9 @@ function projectNewAction(params: KanbanToolParams, ctx: ExtensionContext): Kanb
 function projectUpdateAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
 	const config = sessionKanbanConfig(ctx);
 	const root = resolveKanbanDir(config.directory);
-	const target = nonEmptyString(params.project);
-	if (target === undefined) return toolFail("invalid_request", "project_update needs `project`");
-	const patch: Record<string, unknown> = {};
-	if (params.name !== undefined) patch.name = params.name;
-	if (params.description !== undefined) patch.description = params.description;
-	if (params.repos !== undefined) patch.repos = params.repos;
-	if (params.paths !== undefined) patch.paths = params.paths;
-	if (params.labels !== undefined) patch.labels = params.labels;
-	// the List Options and the label lists live on the project's board config; a
-	// partial board patch keeps the rest (the lists or the other toggle) as it is
-	const boardPatch: Record<string, unknown> = {};
+	// the List Options and the label lists live on a board config; a partial board
+	// patch keeps the rest (the lists or the other toggle) as it is
+	const boardPatch: GlobalBoardPatch = {};
 	if (params.lists !== undefined) {
 		if (!Array.isArray(params.lists) || params.lists.some((entry) => nonEmptyString(entry) === undefined)) {
 			return toolFail(
@@ -1346,6 +1346,51 @@ function projectUpdateAction(params: KanbanToolParams, ctx: ExtensionContext): K
 		}
 		boardPatch.showClosedList = params.showClosedList;
 	}
+	const patch: Record<string, unknown> = {};
+	if (params.name !== undefined) patch.name = params.name;
+	if (params.description !== undefined) patch.description = params.description;
+	if (params.repos !== undefined) patch.repos = params.repos;
+	if (params.paths !== undefined) patch.paths = params.paths;
+	if (params.labels !== undefined) patch.labels = params.labels;
+	// `scope: "all"` patches the GLOBAL overview board (`projects.json.globalBoard`
+	// — the config `boardView({ all: true })` renders) instead of a project: the
+	// same lists / List Options fields, no `project` and nothing project-identifying
+	if (params.scope === "all") {
+		if (nonEmptyString(params.project) !== undefined) {
+			return toolFail(
+				"invalid_request",
+				"project_update with scope \"all\" patches the global overview — drop `project` (or drop `scope` to patch a project board)",
+			);
+		}
+		if (Object.keys(patch).length > 0) {
+			return toolFail(
+				"invalid_request",
+				"project_update with scope \"all\" patches only the global overview's lists, showOpenList and showClosedList — name, description, repos, paths and labels belong to one project",
+			);
+		}
+		if (Object.keys(boardPatch).length === 0) {
+			return toolFail(
+				"invalid_request",
+				"project_update with scope \"all\" needs at least one of lists, showOpenList, showClosedList",
+			);
+		}
+		const patched = updateGlobalBoard(root, boardPatch);
+		if (!patched.ok) return toolFailFromProjectStore(patched);
+		const board = patched.globalBoard;
+		const lists = visibleLists(board, { showOpenList: true, showClosedList: true }).map((list) => list.id);
+		// the answer carries `globalBoard`, not `project`: the overview is not a project
+		return toolOk(
+			`updated the global overview (all projects) — List Options: showOpenList=${board.showOpenList} showClosedList=${board.showClosedList}; lists: ${lists.join(", ")}`,
+			{ scope: "all", globalBoard: globalBoardSummary(board) },
+		);
+	}
+	const target = nonEmptyString(params.project);
+	if (target === undefined) {
+		return toolFail(
+			"invalid_request",
+			"project_update needs `project` (or scope \"all\" to patch the global overview's lists and List Options)",
+		);
+	}
 	if (Object.keys(boardPatch).length > 0) patch.board = boardPatch;
 	if (Object.keys(patch).length === 0) {
 		return toolFail(
@@ -1359,6 +1404,19 @@ function projectUpdateAction(params: KanbanToolParams, ctx: ExtensionContext): K
 	return toolOk(`updated kanban project ${project.id}: ${project.name}`, {
 		project: projectSummary(root, project),
 	});
+}
+
+/** The global overview's board config as `lists` / `project_update` report it. */
+function globalBoardSummary(board: BoardConfig): Record<string, unknown> {
+	return {
+		lists: visibleLists(board, { showOpenList: true, showClosedList: true }).map((list) => ({
+			id: list.id,
+			kind: list.kind,
+			...(list.label !== undefined ? { label: list.label } : {}),
+			name: list.name,
+		})),
+		listOptions: { showOpenList: board.showOpenList, showClosedList: board.showClosedList },
+	};
 }
 
 function projectDeleteAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
@@ -1521,54 +1579,57 @@ function projectListsSummary(root: string, projectId: string): ListsSummary {
 	};
 }
 
-/** The same across every registered project, grouped by list id (Open first, Closed last). */
+/**
+ * The same across every registered project, grouped on the GLOBAL board config
+ * (`projects.json.globalBoard`, the config `boardView({ all: true })` renders):
+ * the overview has its OWN lists and List Options — never the union of the
+ * projects'. A global label list is just a label, so it counts the items of
+ * every project that carry it (the project does not have to declare it), and an
+ * empty list is kept: an added list is visible before it holds a card.
+ */
 function allListsSummary(root: string): ListsSummary {
-	const entries = new Map<string, ListEntry>();
-	const discovery: string[] = [];
+	const projects = listProjects(root);
+	const config = readGlobalBoard(root);
+	const boards = projects.map((project) => readBoardItems(root, project.id).items);
 	let total = 0;
 	let open = 0;
 	let closed = 0;
-	const projects = listProjects(root);
-	// the overview's List Options are the union over the projects, and its counts
-	// follow that union (one shared Closed group), exactly like `boardView({ all })`
-	const configs = projects.map((project) => normalizeBoardConfig(project.board, defaultBoardConfig()));
-	const showOpenList = configs.some((config) => config.showOpenList);
-	const showClosedList = configs.some((config) => config.showClosedList);
-	for (let index = 0; index < projects.length; index += 1) {
-		const project = projects[index];
-		const config = configs[index];
-		const visibleIds = new Set(visibleLists(config).map((list) => list.id));
-		const { items } = readBoardItems(root, project.id);
+	for (const items of boards) {
 		const archived = items.filter((item) => item.archived === true).length;
 		total += items.length;
 		closed += archived;
 		open += items.length - archived;
-		for (const list of visibleLists(config, { showOpenList: true, showClosedList: true })) {
-			let entry = entries.get(list.id);
-			if (!entry) {
-				entry = { id: list.id, kind: list.kind, name: list.name, count: 0, visible: false };
-				if (list.label !== undefined) entry.label = list.label;
-				entries.set(list.id, entry);
-				discovery.push(list.id);
-			}
-			const counts = listCounts(list, items, showClosedList);
-			entry.count += counts.count;
-			if (counts.closed > 0) entry.closed = (entry.closed ?? 0) + counts.closed;
-			if (visibleIds.has(list.id)) entry.visible = true;
+	}
+	const visibleIds = new Set(visibleLists(config).map((list) => list.id));
+	const lists: ListEntry[] = visibleLists(config, { showOpenList: true, showClosedList: true }).map((list) => {
+		let count = 0;
+		let hidden = 0;
+		for (const items of boards) {
+			const counts = listCounts(list, items, config.showClosedList);
+			count += counts.count;
+			hidden += counts.closed;
 		}
-	}
-	const rank = (entry: ListEntry): number => {
-		if (entry.kind === "open") return -1;
-		if (entry.kind === "closed") return Number.MAX_SAFE_INTEGER;
-		return discovery.indexOf(entry.id);
+		const entry: ListEntry = {
+			id: list.id,
+			kind: list.kind,
+			name: list.name,
+			count,
+			visible: visibleIds.has(list.id),
+		};
+		if (list.label !== undefined) entry.label = list.label;
+		if (hidden > 0) entry.closed = hidden;
+		if (!entry.visible) entry.hiddenBy = list.kind === "open" ? "showOpenList" : "showClosedList";
+		return entry;
+	});
+	return {
+		scope: "all",
+		total,
+		open,
+		closed,
+		showOpenList: config.showOpenList,
+		showClosedList: config.showClosedList,
+		lists,
 	};
-	const lists = [...entries.values()].sort((a, b) => rank(a) - rank(b));
-	for (const entry of lists) {
-		if (entry.kind === "closed" && showClosedList) entry.visible = true;
-		if (entry.visible) continue;
-		entry.hiddenBy = entry.kind === "open" ? "showOpenList" : "showClosedList";
-	}
-	return { scope: "all", total, open, closed, showOpenList, showClosedList, lists };
 }
 
 function renderListsText(summary: ListsSummary): string {
@@ -1589,7 +1650,9 @@ function renderListsText(summary: ListsSummary): string {
 	}
 	lines.push("add or remove labels with: { action: \"label\", id, add: [<label>] } / { action: \"label\", id, remove: [<label>] }");
 	lines.push(
-		"close/reopen with: { action: \"close\", id } / { action: \"reopen\", id }; add, remove or reorder label lists with: { action: \"project_update\", project, lists: [\"state::doing\", …] }",
+		summary.scope === "all"
+			? "close/reopen with: { action: \"close\", id } / { action: \"reopen\", id }; add, remove or reorder the overview's own (global) label lists with: { action: \"project_update\", scope: \"all\", lists: [\"state::doing\", …] } — the web panel sends that same patch as global_board_update"
+			: "close/reopen with: { action: \"close\", id } / { action: \"reopen\", id }; add, remove or reorder label lists with: { action: \"project_update\", project, lists: [\"state::doing\", …] }",
 	);
 	return lines.join("\n");
 }
@@ -1741,11 +1804,11 @@ export const KANBAN_TOOL_SPEC: ToolDefinition<typeof kanbanToolParameters, Kanba
 		"Work on the shared kanban boards (~/.pi/agent/kanban): one board per registered project, items with an id \"<project>#<number>\".",
 		"A project is a logical project a human registered (it may span several repos) — name it explicitly, never rely on a cwd.",
 		"Labels vs lists: an item has only labels — there is no status field and no separate state, and a board list is just a label (`state::doing` is an ordinary label, exactly like `priority::high` or `bug`). A board renders lists: the Open list (every non-closed item), one list per `board.lists` entry, and the Closed list (every closed item) when the project's `showClosedList` List Option is on — so one card shows up in Open and in every label list whose label it carries. Close is separate from the labels: `archived` + `closedAt` put an item in the Closed list and never change its labels (no label ever closes an item).",
-		"board: the board (or every project with scope all) as lists with counts and titles; without `project` it shows the only project, else every project. Filter board/list with `label` (full label or short name). list: a flat item list (a card counted once). lists: every list of a board with its count, and the List Options (showOpenList / showClosedList). show: one item with its description, comments and events.",
+		"board: the board (or every project with scope all) as lists with counts and titles; without `project` it shows the only project, else every project. Filter board/list with `label` (full label or short name). list: a flat item list (a card counted once). lists: every list of a board with its count, and the List Options (showOpenList / showClosedList); with scope all (or several projects) they are the GLOBAL overview's own lists and List Options — not the union of the projects'. show: one item with its description, comments and events.",
 		"new: create an item in `project` (required; title; labels/description/assignees/parent/links optional — a new item has no label unless you pass `labels`). update: patch fields (`labels`, `order`, `archived`, … — the way to change a closed item's labels without reopening it). label: add and/or take off labels — `add` and `remove` are label arrays; a scoped label (`scope::name`) replaces the item's label of the same scope, so `add: [\"state::doing\"]` swaps `state::todo` for `state::doing`. claim: become an assignee; release: give it up.",
 		"comment: append a comment (message). link/unlink: relate items ({ type, item }). parent: set or clear the parent. archive: close or reopen (archived).",
 		"close: put the item in the Closed list (the `archived` flag — it keeps its labels, nothing is lost); reopen: bring a closed item back to the Open list. delete: remove an item for good — only once it is closed, or with force: true; its child parent and incoming links are cleared, its number is never reused and its history stays in events.",
-		"projects: list the registered projects (id, name, repos, paths, lists, columns, item counts). project_new: create one (name; id/description/repos/paths optional). project_update: patch name/description/repos/paths/labels, the board's label lists (`lists`: the label list labels in board order — add, remove or reorder one) and the List Options showOpenList / showClosedList. project_delete: delete a project (force moves a non-empty board to boards/.trash/).",
+		"projects: list the registered projects (id, name, repos, paths, lists, columns, item counts). project_new: create one (name; id/description/repos/paths optional). project_update: patch name/description/repos/paths/labels, the board's label lists (`lists`: the label list labels in board order — add, remove or reorder one) and the List Options showOpenList / showClosedList; with scope all (and no `project`) the same lists/showOpenList/showClosedList patch the GLOBAL overview board instead and the answer carries `globalBoard`. project_delete: delete a project (force moves a non-empty board to boards/.trash/).",
 		"events: what changed on the board. sync: local-only repair (no remote in v1). migrate: bring an old store up to the board-list shape (adds the seed labels and the board config, folds a legacy `status` field into its label and strips it); idempotent, reports what it changed, `dryRun` writes nothing, `project` narrows it to one board.",
 		"Concurrency: pass `expectedRev` (the rev you read) or `base` to get a `conflict` instead of overwriting a peer's change; on conflict re-read with show and retry.",
 	].join("\n"),
@@ -1753,7 +1816,7 @@ export const KANBAN_TOOL_SPEC: ToolDefinition<typeof kanbanToolParameters, Kanba
 		"Kanban boards: board/lists/list/show, new/update/label, claim/release, comment, link, parent, close/reopen, delete, archive",
 	promptGuidelines: [
 		"Use kanban to track work that outlives one session (new → label → claim → comment). Read the item with show before update/label and pass expectedRev when the item may be shared.",
-		"A board list is a plain label: put a card on a label list with `label { add }`, take it off with `label { remove }` (or set the whole set with `update { labels }`); a scoped label (state::doing) replaces the item's label of the same scope, and no label ever closes an item. `lists` shows the board's lists and List Options; `close` / `reopen` close and reopen without touching the labels. Add, remove or reorder label lists with `project_update { lists }`.",
+		"A board list is a plain label: put a card on a label list with `label { add }`, take it off with `label { remove }` (or set the whole set with `update { labels }`); a scoped label (state::doing) replaces the item's label of the same scope, and no label ever closes an item. `lists` shows the board's lists and List Options; `close` / `reopen` close and reopen without touching the labels. Add, remove or reorder label lists with `project_update { lists }` — on a project board, or with scope all on the global overview (whose label lists bucket every project's items by label).",
 	],
 	parameters: kanbanToolParameters,
 	outputSchema: Type.Object({ ok: Type.Boolean() }, { additionalProperties: true }),

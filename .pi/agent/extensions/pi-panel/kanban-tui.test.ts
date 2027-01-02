@@ -946,7 +946,35 @@ test("a label list of another scope adds its label and takes the source column's
 	]);
 });
 
-test("label targets use ctx.targetEffect for the global view's lists", () => {
+test("a global label column is a plain label: the default plan labels the card", () => {
+	// the overview renders its OWN board config, so its label lists are just
+	// labels — the card's project does not have to declare them
+	const board: TuiBoard = {
+		all: true,
+		project: undefined,
+		broken: 0,
+		columns: [
+			{ id: "open", kind: "open", name: "Open", canonical: "open", done: false, items: [card(1, "Alpha", { labels: ["ui"] })] },
+			column("high", [], false, { label: "priority::high", name: "High" }),
+		],
+	};
+	const ctx = ctxFor(board);
+	const state = clampTuiState(initialTuiState(), ctx);
+	const reduction = press(state, "L", ctx);
+	assert.deepEqual(reduction.effects, [
+		{
+			type: "update",
+			project: "demo",
+			number: 1,
+			labels: ["ui", "priority::high"],
+			expectedRev: 1,
+		},
+	]);
+});
+
+test("label targets go through ctx.targetEffect when the surface provides one", () => {
+	// the cli's global view passes a targetEffect (`globalTargetEffect`): a label
+	// column labels the card, Open/Closed close and reopen
 	const board: TuiBoard = {
 		all: true,
 		project: undefined,
@@ -956,24 +984,30 @@ test("label targets use ctx.targetEffect for the global view's lists", () => {
 			column("done", [], true),
 		],
 	};
+	let seen = 0;
 	const ctx = ctxFor(board, {
-		targetEffect: (card, target) =>
-			labelColumnPlan(card, target.canonical === "done" ? "state::shipped" : "state::in-progress"),
+		targetEffect: (card, target, from) => {
+			seen += 1;
+			return target.kind === "closed"
+				? { archived: true }
+				: labelColumnPlan(card, target.label ?? "", from);
+		},
 	});
 	const state = clampTuiState(initialTuiState(), ctx);
 	const reduction = press(state, "L", ctx);
+	assert.equal(seen, 1, "the surface's targetEffect decided the plan");
 	assert.deepEqual(reduction.effects, [
 		{
 			type: "update",
 			project: "demo",
 			number: 1,
-			labels: ["state::shipped"],
+			labels: ["state::done"],
 			expectedRev: 1,
 		},
 	]);
 });
 
-test("a label onto a column the card's project does not have is refused with a message", () => {
+test("a targetEffect that refuses a target (undefined) reports a message and writes nothing", () => {
 	const board: TuiBoard = {
 		all: true,
 		project: undefined,

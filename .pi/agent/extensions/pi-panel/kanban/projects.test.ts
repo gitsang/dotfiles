@@ -23,8 +23,10 @@ import {
 	findProject,
 	listProjects,
 	normalizeRemoteUrl,
+	readGlobalBoard,
 	readProjectsFile,
 	resolveColumns,
+	updateGlobalBoard,
 	updateProject,
 	writeProjectsFile,
 } from "./projects.ts";
@@ -812,6 +814,111 @@ test("the registry reports a structured lock failure instead of throwing", () =>
 	assert.equal(deleteProject("second", { force: true }, store).ok, false);
 	rmSync(projectsLockPath(store), { force: true });
 	assert.equal(findProject(store, "second")?.id, "second");
+});
+
+test("readGlobalBoard defaults to the empty board and updateGlobalBoard merges partial patches", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	mkdirSync(store, { recursive: true });
+
+	// nothing on disk yet: the empty default board (Open only, no label list)
+	assert.deepEqual(readGlobalBoard(store), defaultBoardConfig());
+	assert.deepEqual(readGlobalBoard(store), { lists: [], showOpenList: true, showClosedList: false });
+	createProject({ name: "Demo", id: "demo" }, store);
+	assert.equal("globalBoard" in readProjectsFile(store), false, "a project write invents no global board");
+	assert.deepEqual(readGlobalBoard(store), defaultBoardConfig(), "…and the overview still reads the default");
+
+	// a lists patch stores the label lists under their derived ids
+	const withLists = updateGlobalBoard(store, { lists: ["state::todo", "priority::high"] });
+	assert.equal(withLists.ok, true);
+	assert.deepEqual(
+		readGlobalBoard(store).lists.map((list) => [list.id, list.label]),
+		[
+			["state-todo", "state::todo"],
+			["priority-high", "priority::high"],
+		],
+	);
+
+	// a partial patch keeps what it does not mention (the label lists stay)
+	assert.equal(updateGlobalBoard(store, { showClosedList: true }).ok, true);
+	assert.deepEqual(readGlobalBoard(store), {
+		lists: [
+			{ id: "state-todo", kind: "label", label: "state::todo", name: "Todo" },
+			{ id: "priority-high", kind: "label", label: "priority::high", name: "High" },
+		],
+		showOpenList: true,
+		showClosedList: true,
+	});
+
+	// `lists: []` is a value, not an omission: it removes the last list
+	assert.equal(updateGlobalBoard(store, { lists: [] }).ok, true);
+	assert.deepEqual(readGlobalBoard(store).lists, []);
+	assert.equal(readGlobalBoard(store).showClosedList, true, "the other fields keep their value");
+
+	// the registry entries are never touched by a global board patch
+	assert.deepEqual(
+		listProjects(store).map((project) => project.id),
+		["demo"],
+	);
+	// on disk: {v, projects, globalBoard} — and a global board is never migrated,
+	// so no `migratedAt` is stamped
+	const onDisk = JSON.parse(readFileSync(projectsFilePath(store), "utf8"));
+	assert.deepEqual(Object.keys(onDisk), ["v", "projects", "globalBoard"]);
+	assert.equal("migratedAt" in onDisk.globalBoard, false);
+});
+
+test("updateGlobalBoard is idempotent and reports a held lock instead of throwing", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	mkdirSync(store, { recursive: true });
+
+	const first = updateGlobalBoard(store, { lists: ["state::todo"] });
+	assert.equal(first.ok, true);
+	const bytes = readFileSync(projectsFilePath(store), "utf8");
+	const second = updateGlobalBoard(store, { lists: ["state::todo"] });
+	assert.equal(second.ok, true);
+	assert.deepEqual(second.ok && second.globalBoard, first.ok && first.globalBoard);
+	assert.equal(readFileSync(projectsFilePath(store), "utf8"), bytes, "an unchanged patch writes nothing");
+
+	const fd = openSync(projectsLockPath(store), "wx", 0o600);
+	writeSync(fd, "999999\n");
+	closeSync(fd);
+	const blocked = updateGlobalBoard(store, { showClosedList: true });
+	assert.equal(blocked.ok, false);
+	assert.equal(blocked.ok === false && blocked.error.code, "lock");
+	rmSync(projectsLockPath(store), { force: true });
+	assert.equal(readGlobalBoard(store).showClosedList, false, "the blocked write changed nothing");
+	assert.deepEqual(readGlobalBoard(store).lists.map((list) => list.id), ["state-todo"]);
+});
+
+test("project writes carry the global board over instead of wiping it", () => {
+	const root = makeDir();
+	const store = join(root, "kanban");
+	mkdirSync(store, { recursive: true });
+	createProject({ name: "Demo", id: "demo" }, store);
+	assert.equal(updateGlobalBoard(store, { lists: ["state::todo"], showClosedList: true }).ok, true);
+	const listsOf = () => readGlobalBoard(store).lists.map((list) => list.id);
+
+	// every writer passes `{v, projects}` only, so the global board has to be read
+	// back from disk and carried over — a project write must never wipe it
+	createProject({ name: "Second", id: "second" }, store);
+	assert.deepEqual(listsOf(), ["state-todo"]);
+	assert.equal(updateProject("demo", { name: "Renamed" }, store).ok, true);
+	assert.deepEqual(listsOf(), ["state-todo"]);
+	assert.equal(readGlobalBoard(store).showClosedList, true);
+	writeProjectsFile(store, { v: 1, projects: listProjects(store) });
+	assert.deepEqual(listsOf(), ["state-todo"]);
+	assert.equal(deleteProject("second", { force: true }, store).ok, true);
+	assert.deepEqual(readGlobalBoard(store), {
+		lists: [{ id: "state-todo", kind: "label", label: "state::todo", name: "Todo" }],
+		showOpenList: true,
+		showClosedList: true,
+	});
+
+	// and the round-trip is byte-idempotent (a second write changes nothing)
+	const bytes = readFileSync(projectsFilePath(store), "utf8");
+	writeProjectsFile(store, { v: 1, projects: listProjects(store) });
+	assert.equal(readFileSync(projectsFilePath(store), "utf8"), bytes);
 });
 
 test("resolveKanbanDir is the registry default when no dir is passed", () => {

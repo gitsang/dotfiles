@@ -1447,3 +1447,50 @@ test("item-shape gate: an interrupted run backfills only boards with a status it
 	const afterSecond = treeSnapshot(root);
 	for (const [path, snap] of snapshot) assert.deepEqual(afterSecond.get(path), snap, `${path} is untouched`);
 });
+
+// ---------------------------------------------------------------------------
+// The global (all-projects) board config: a migration rewrites the registry
+// from the project records alone, so `globalBoard` has to be carried over
+// ---------------------------------------------------------------------------
+
+test("the global board config survives a full migration and stays byte-identical after it", () => {
+	const root = seedFixture();
+	const raw = JSON.parse(readFileSync(projectsFilePath(root), "utf8"));
+	const globalBoard = {
+		lists: [
+			{ id: "state-todo", kind: "label", label: "state::todo" },
+			{ id: "priority-high", kind: "label", label: "priority::high" },
+		],
+		showOpenList: true,
+		showClosedList: true,
+	};
+	writeFileSync(projectsFilePath(root), `${JSON.stringify({ ...raw, globalBoard }, null, 2)}\n`);
+
+	const first = migrateAllBoards(root, { now: NOW });
+	assert.equal(first.ok, true, JSON.stringify(first));
+	assert.ok(first.ok);
+	// the run really rewrote the registry (both legacy entries gained a board)
+	assert.deepEqual(
+		first.report.projects.map((entry) => entry.boardAdded),
+		[true, true],
+	);
+	const onDisk = JSON.parse(readFileSync(projectsFilePath(root), "utf8"));
+	assert.deepEqual(
+		onDisk.projects.map((project: { id: string }) => project.id),
+		["alpha", "beta"],
+	);
+	assert.deepEqual(onDisk.globalBoard, globalBoard, "the global board is carried over unchanged");
+	assert.equal("migratedAt" in onDisk.globalBoard, false, "a global board is never stamped");
+
+	// a second run is quiet and keeps the global board byte-identical
+	const bytes = readFileSync(projectsFilePath(root), "utf8");
+	const second = migrateAllBoards(root, { now: NOW + 1 });
+	assert.equal(second.ok && second.report.itemsChanged, 0);
+	assert.equal(second.ok && second.report.backup, null);
+	assert.equal(readFileSync(projectsFilePath(root), "utf8"), bytes);
+
+	// a per-project migration keeps it as well
+	const single = migrateBoard(root, "beta", { now: NOW + 2 });
+	assert.equal(single.ok, true);
+	assert.deepEqual(JSON.parse(readFileSync(projectsFilePath(root), "utf8")).globalBoard, globalBoard);
+});

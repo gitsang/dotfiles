@@ -389,7 +389,12 @@ function planRegistry(dir: string, rawValue: unknown, now: number, only?: Readon
 		info.set(project.id, { labelsAdded, boardAdded, changed: entryChanged, legacy, seed });
 		return next;
 	});
-	return { file: { v: file.v, projects }, info, changed };
+	// the global (all-projects) board config is carried through untouched: the
+	// migration only ever rewrites project records, and a registry that holds a
+	// `globalBoard` must not lose it to the re-serialisation
+	const planned: ProjectsFile = { v: file.v, projects };
+	if (file.globalBoard !== undefined) planned.globalBoard = file.globalBoard;
+	return { file: planned, info, changed };
 }
 
 // ---------------------------------------------------------------------------

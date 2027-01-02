@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { boardPaths } from "./io.ts";
-import { createProject, updateProject } from "./projects.ts";
+import { createProject, readGlobalBoard, updateGlobalBoard, updateProject } from "./projects.ts";
 import {
 	addComment,
 	archiveItem,
@@ -207,14 +207,17 @@ test("boardView counts label-less items hidden by a hidden Open list (hiddenUnla
 	const filtered = boardView({ dir: root, project: "demo", showOpenList: false, filter: { q: "zzz" } });
 	assert.equal("hiddenUnlabeled" in filtered, false);
 
-	// the global overview counts the same way (Open absent from the union of the
-	// projects' List Options)
-	createProject({ id: "other", name: "Other", board: { lists: ["state::todo"], showOpenList: false } }, root);
+	// the global overview counts the same way, from its OWN board config: Open
+	// hidden there makes every project's label-less item invisible
+	createProject({ id: "other", name: "Other" }, root);
 	create(root, "other", "bare too");
 	updateProject("demo", { board: { showOpenList: false, showClosedList: false } }, root);
+	const patchedGlobal = updateGlobalBoard(root, { lists: ["state::todo"], showOpenList: false });
+	assert.equal(patchedGlobal.ok, true);
 	const global = boardView({ dir: root, all: true });
 	assert.equal(global.listOptions.showOpenList, false);
 	assert.equal(global.hiddenUnlabeled, 2, "one label-less item per board, both invisible");
+	assert.deepEqual(itemNumbers(global.columns.find((column) => column.id === "state-todo")), [todo.number]);
 	const globalWithOpen = boardView({ dir: root, all: true, showOpenList: true });
 	assert.equal("hiddenUnlabeled" in globalWithOpen, false);
 });
@@ -495,7 +498,7 @@ test("boardView reports broken item files but still renders the rest", () => {
 	assert.deepEqual(itemNumbers(view.columns.find((column) => column.id === "state-todo")), [good.number]);
 });
 
-test("global overview groups by list id, orders groups and keeps one entry per list", () => {
+test("global overview renders the GLOBAL board config's lists, bucketing every project by label", () => {
 	const root = makeRoot();
 	createProject({ id: "alpha", name: "Alpha", board: { lists: STATE_LISTS } }, root);
 	createProject(
@@ -513,17 +516,17 @@ test("global overview groups by list id, orders groups and keeps one entry per l
 	const betaDone = create(root, "beta", "beta done", { labels: ["state::done"] });
 	const betaHigh = create(root, "beta", "beta high", { labels: ["state::todo", "priority::high"] });
 
+	// the overview has its OWN board: a global label list is just a label and
+	// groups the items of every project that carry it, no project has to declare it
+	const patched = updateGlobalBoard(root, { lists: ["state::todo", "priority::high", "state::blocked"] });
+	assert.equal(patched.ok, true);
+
 	const view = boardView({ dir: root, all: true });
 	assert.equal(view.all, true);
 	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: false });
-	// open first, then the label lists in declaration order, closed last when shown
-	assert.deepEqual(columnIds(view.columns), [
-		"open",
-		"state-doing",
-		"state-todo",
-		"state-done",
-		"priority-high",
-	]);
+	// [Open] + the global config's lists in their order — never the union of the
+	// projects' boards (`state::doing`, `state::done`, `state::idea` are dropped)
+	assert.deepEqual(columnIds(view.columns), ["open", "state-todo", "priority-high", "state-blocked"]);
 	const byId = new Map(view.columns.map((column) => [column.id, column]));
 	assert.deepEqual(
 		byId.get("open")?.items.map((item) => item.id),
@@ -534,24 +537,25 @@ test("global overview groups by list id, orders groups and keeps one entry per l
 			`beta#${betaDone.number}`,
 			`beta#${betaHigh.number}`,
 		],
-		"the Open group merges every board; equal orders break by project then number",
+		"the Open column merges every board; equal orders break by project then number",
 	);
 	assert.deepEqual(
 		byId.get("state-todo")?.items.map((item) => item.id),
 		[`alpha#${alphaTodo.number}`, `beta#${betaTodo.number}`, `beta#${betaHigh.number}`],
-		"a shared list id merges boards, ordered by project registration",
+		"a global list merges boards, ordered by project registration",
 	);
-	assert.deepEqual(byId.get("state-doing")?.items.map((item) => item.id), [`alpha#${alphaDoing.number}`]);
-	assert.deepEqual(byId.get("state-done")?.items.map((item) => item.id), [`beta#${betaDone.number}`]);
-	assert.equal(byId.get("state-done")?.done, false, "a label group is never a done column");
+	assert.equal(byId.get("state-todo")?.label, "state::todo");
 	assert.deepEqual(byId.get("priority-high")?.items.map((item) => item.id), [`beta#${betaHigh.number}`]);
 	assert.equal(byId.get("priority-high")?.label, "priority::high");
-	// an empty group is dropped: neither board has an idea list
-	assert.equal(byId.has("state-idea"), false);
-	assert.equal(byId.has("closed"), false, "the Closed group only exists when a board shows it");
+	assert.equal(byId.get("priority-high")?.done, false, "a label column is never a done column");
+	// an EMPTY global column is kept: adding a list shows it before it holds a card
+	assert.deepEqual(byId.get("state-blocked")?.items, []);
+	assert.equal(byId.has("state-doing"), false, "a list the global board does not declare is not invented");
+	assert.equal(byId.has("state-done"), false);
+	assert.equal(byId.has("closed"), false, "the Closed column only exists when the global board shows it");
 	assert.deepEqual(view.broken, []);
 
-	// an archived item disappears from the overview when Closed is hidden
+	// an archived item disappears from the overview while Closed is hidden
 	archiveItem(root, "alpha", alphaDoing.number, { actor: ACTOR });
 	const afterArchive = boardView({ dir: root, all: true });
 	assert.equal(afterArchive.columns.some((column) => column.kind === "closed"), false);
@@ -561,7 +565,7 @@ test("global overview groups by list id, orders groups and keeps one entry per l
 			.includes(`alpha#${alphaDoing.number}`),
 		false,
 	);
-	// and filters apply per board
+	// and filters apply per board, keeping every column of the global board
 	assert.deepEqual(
 		boardView({ dir: root, all: true, filter: { label: "state::done" } }).columns.map((column) => [
 			column.id,
@@ -569,12 +573,14 @@ test("global overview groups by list id, orders groups and keeps one entry per l
 		]),
 		[
 			["open", [`beta#${betaDone.number}`]],
-			["state-done", [`beta#${betaDone.number}`]],
+			["state-todo", []],
+			["priority-high", []],
+			["state-blocked", []],
 		],
 	);
 });
 
-test("the global overview reports hidden closed counts and shows the Closed group on request", () => {
+test("the global overview reports hidden closed counts and shows the Closed column on request", () => {
 	const root = makeRoot();
 	createProject({ id: "alpha", name: "Alpha", board: { lists: STATE_LISTS } }, root);
 	createProject({ id: "beta", name: "Beta", board: { lists: ["state::todo", "state::done"] } }, root);
@@ -584,15 +590,18 @@ test("the global overview reports hidden closed counts and shows the Closed grou
 	archiveItem(root, "alpha", alphaClosed.number, { actor: ACTOR });
 	archiveItem(root, "beta", betaClosed.number, { actor: ACTOR });
 
+	const patched = updateGlobalBoard(root, { lists: ["state::todo", "state::done"] });
+	assert.equal(patched.ok, true);
 	const view = boardView({ dir: root, all: true });
 	const todo = view.columns.find((column) => column.id === "state-todo");
 	assert.deepEqual(todo?.items.map((item) => item.number), [alphaOpen.number]);
-	assert.equal(todo?.closed, 1, "alpha's hidden todo item is counted on the todo group");
-	assert.equal(
-		view.columns.some((column) => column.id === "state-done"),
-		false,
-		"a group whose only item is hidden keeps no visible entries",
-	);
+	assert.equal(todo?.closed, 1, "alpha's hidden todo item is counted on the todo column");
+	assert.equal(view.columns.some((column) => column.id === "closed"), false);
+	// the label column of a hidden item is kept (empty) and counts it as `+N closed`
+	const done = view.columns.find((column) => column.id === "state-done");
+	assert.deepEqual(done?.items, []);
+	assert.equal(done?.closed, 1, "beta's hidden done item is counted on its column");
+	assert.equal(view.closedCount, 2, "both archived items are reported, whether or not a column shows them");
 
 	const withClosed = boardView({ dir: root, all: true, showClosedList: true });
 	assert.deepEqual(withClosed.listOptions, { showOpenList: true, showClosedList: true });
@@ -601,45 +610,47 @@ test("the global overview reports hidden closed counts and shows the Closed grou
 	assert.deepEqual(
 		closed?.items.map((item) => item.id),
 		[`beta#${betaClosed.number}`, `alpha#${alphaClosed.number}`],
-		"the Closed group holds every archived item, ordered by order then project then number",
+		"the Closed column holds every archived item, ordered by order then project then number",
+	);
+	assert.equal(
+		"closed" in (withClosed.columns.find((column) => column.id === "state-done") ?? {}),
+		false,
+		"no hidden count while the Closed column is rendered",
 	);
 
 	const withArchived = boardView({ dir: root, all: true, filter: { includeArchived: true } });
-	const done = withArchived.columns.find((column) => column.id === "state-done");
-	assert.deepEqual(done?.items.map((item) => item.number), [betaClosed.number]);
-	assert.equal("closed" in (done ?? {}), false);
+	const doneWithArchived = withArchived.columns.find((column) => column.id === "state-done");
+	assert.deepEqual(doneWithArchived?.items.map((item) => item.number), [betaClosed.number]);
+	assert.equal("closed" in (doneWithArchived ?? {}), false);
 });
 
-test("global overview: one project showing Closed pulls every project's archived items into the Closed group", () => {
+test("global overview: the Closed column follows the GLOBAL board config, not the projects' boards", () => {
 	const root = makeRoot();
-	// alpha keeps the default (showClosedList: false), beta turns it on
 	createProject({ id: "alpha", name: "Alpha", board: { lists: STATE_LISTS } }, root);
+	// beta's own board shows its Closed list; the overview's does not (yet)
 	createProject(
 		{ id: "beta", name: "Beta", board: { lists: ["state::todo", "state::done"], showClosedList: true } },
 		root,
 	);
+	const patched = updateGlobalBoard(root, { lists: ["state::todo"] });
+	assert.equal(patched.ok, true);
 	const alphaOpen = create(root, "alpha", "alpha open", { labels: ["state::todo"] });
 	const alphaClosed = create(root, "alpha", "alpha closed", { labels: ["state::todo"] });
 	const betaOpen = create(root, "beta", "beta open", { labels: ["state::todo"] });
 	archiveItem(root, "alpha", alphaClosed.number, { actor: ACTOR });
 
 	const view = boardView({ dir: root, all: true });
-	// the union List Options: one project shows the Closed list, so the overview does
-	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: true });
-	assert.deepEqual(columnIds(view.columns), ["open", "state-todo", "closed"]);
-	const closed = view.columns.find((column) => column.id === "closed");
-	assert.equal(closed?.kind, "closed");
-	assert.deepEqual(
-		closed?.items.map((item) => item.id),
-		[`alpha#${alphaClosed.number}`],
-		"alpha's archived item is NOT lost: it lands in the overview's Closed group",
-	);
+	// a project board showing its Closed list does not leak into the overview
+	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: false });
+	assert.deepEqual(columnIds(view.columns), ["open", "state-todo"]);
+	assert.equal(view.columns.some((column) => column.kind === "closed"), false);
 	assert.equal(
-		closed?.closed,
-		undefined,
-		"no hidden count while the Closed group is rendered",
+		view.columns.find((column) => column.id === "state-todo")?.closed,
+		1,
+		"the archived item is counted as +N closed on its label column",
 	);
-	// the archived item is out of Open and out of its label list, as everywhere else
+	assert.equal(view.closedCount, 1);
+	// the archived item is out of Open and out of its label column, as everywhere else
 	assert.deepEqual(
 		view.columns.find((column) => column.id === "open")?.items.map((item) => item.id),
 		[`alpha#${alphaOpen.number}`, `beta#${betaOpen.number}`],
@@ -648,18 +659,79 @@ test("global overview: one project showing Closed pulls every project's archived
 		view.columns.find((column) => column.id === "state-todo")?.items.map((item) => item.id),
 		[`alpha#${alphaOpen.number}`, `beta#${betaOpen.number}`],
 	);
-	// alpha's own board still hides its Closed list and counts the hidden item
+
+	// turning the GLOBAL Closed list on pulls every project's archived items in
+	assert.equal(updateGlobalBoard(root, { showClosedList: true }).ok, true);
+	const withClosed = boardView({ dir: root, all: true });
+	assert.deepEqual(withClosed.listOptions, { showOpenList: true, showClosedList: true });
+	assert.deepEqual(columnIds(withClosed.columns), ["open", "state-todo", "closed"]);
+	const closed = withClosed.columns.find((column) => column.id === "closed");
+	assert.equal(closed?.kind, "closed");
+	assert.deepEqual(
+		closed?.items.map((item) => item.id),
+		[`alpha#${alphaClosed.number}`],
+		"alpha's archived item is NOT lost: it lands in the overview's Closed column",
+	);
+	assert.equal(closed?.closed, undefined, "no hidden count while the Closed column is rendered");
+	assert.deepEqual(
+		withClosed.columns.find((column) => column.id === "open")?.items.map((item) => item.id),
+		[`alpha#${alphaOpen.number}`, `beta#${betaOpen.number}`],
+	);
+
+	// the global config never touches a project's own board
 	const alphaBoard = boardView({ dir: root, project: "alpha" });
 	assert.deepEqual(alphaBoard.listOptions, { showOpenList: true, showClosedList: false });
 	assert.equal(alphaBoard.columns.some((column) => column.kind === "closed"), false);
 	assert.equal(alphaBoard.columns.find((column) => column.id === "state-todo")?.closed, 1);
+	const betaBoard = boardView({ dir: root, project: "beta" });
+	assert.deepEqual(betaBoard.listOptions, { showOpenList: true, showClosedList: true });
+	assert.equal(betaBoard.columns.some((column) => column.kind === "closed"), true);
+});
 
-	// with every project hiding it, the archived item is hidden and counted as before
-	updateProject("beta", { board: { showClosedList: false } }, root);
-	const hidden = boardView({ dir: root, all: true });
-	assert.deepEqual(hidden.listOptions, { showOpenList: true, showClosedList: false });
-	assert.equal(hidden.columns.some((column) => column.kind === "closed"), false);
-	assert.equal(hidden.columns.find((column) => column.id === "state-todo")?.closed, 1);
+test("global overview defaults to an empty board (Open only) and takes its List Options from the global config", () => {
+	const root = makeRoot();
+	createProject({ id: "alpha", name: "Alpha", board: { lists: STATE_LISTS } }, root);
+	createProject({ id: "beta", name: "Beta", board: { lists: ["state::todo", "state::done"] } }, root);
+	const alphaTodo = create(root, "alpha", "alpha todo", { labels: ["state::todo"] });
+	const betaTodo = create(root, "beta", "beta todo", { labels: ["state::todo"] });
+	const bare = create(root, "alpha", "bare");
+
+	// no `globalBoard` on disk: the overview renders the empty default board, so
+	// the projects' label lists are NOT inherited any more
+	const view = boardView({ dir: root, all: true });
+	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: false });
+	assert.deepEqual(columnIds(view.columns), ["open"]);
+	assert.deepEqual(view.columns[0].items.map((item) => item.number), [alphaTodo.number, betaTodo.number, bare.number]);
+	assert.deepEqual(readGlobalBoard(root), { lists: [], showOpenList: true, showClosedList: false });
+
+	// adding a global list is what puts a label column on the overview
+	assert.equal(updateGlobalBoard(root, { lists: ["state::todo"] }).ok, true);
+	const withList = boardView({ dir: root, all: true });
+	assert.deepEqual(columnIds(withList.columns), ["open", "state-todo"]);
+	assert.deepEqual(
+		withList.columns.find((column) => column.id === "state-todo")?.items.map((item) => item.id),
+		[`alpha#${alphaTodo.number}`, `beta#${betaTodo.number}`],
+		"the label matches in every project, whether or not that project declares the list",
+	);
+
+	// the List Options come from the global config, and the per-render override wins
+	assert.equal(updateGlobalBoard(root, { showOpenList: false, showClosedList: true }).ok, true);
+	const patchedView = boardView({ dir: root, all: true });
+	assert.deepEqual(patchedView.listOptions, { showOpenList: false, showClosedList: true });
+	assert.deepEqual(columnIds(patchedView.columns), ["state-todo", "closed"]);
+	const override = boardView({ dir: root, all: true, showOpenList: true, showClosedList: false });
+	assert.deepEqual(override.listOptions, { showOpenList: true, showClosedList: false });
+	assert.deepEqual(columnIds(override.columns), ["open", "state-todo"]);
+	// the override is for that render only: the stored config is unchanged
+	assert.equal(readGlobalBoard(root).showOpenList, false);
+	assert.equal(readGlobalBoard(root).showClosedList, true);
+	// and an injected config is used instead of the store (test/embedding hook)
+	const injected = boardView({
+		dir: root,
+		all: true,
+		globalBoard: { lists: [], showOpenList: true, showClosedList: false },
+	});
+	assert.deepEqual(columnIds(injected.columns), ["open"]);
 });
 
 test("itemView carries children, link summaries, comments and the events tail", () => {

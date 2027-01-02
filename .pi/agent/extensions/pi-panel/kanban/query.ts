@@ -14,9 +14,14 @@
  *                 de-duplicate by `project#number`. Archived items are only in
  *                 the Closed list, unless `filter.includeArchived` asks for them
  *                 (then they also land in the label lists they match).
- *   global view — items of every registered project grouped by LIST ID (`open`
- *                 first, then the label lists in the order the projects declare
- *                 them, then `closed`). Empty groups are dropped.
+ *   global view — items of every registered project grouped by the GLOBAL board
+ *                 config (`projects.json.globalBoard`, read with `readGlobalBoard`),
+ *                 which is its own board: the same `[Open] + label lists + [Closed]`
+ *                 shape as a project board, never the union of the projects'
+ *                 lists. A global label list is just a label — it buckets the
+ *                 items of every project that carry it, whether or not that
+ *                 project declares the list itself. Empty columns are kept, so
+ *                 an added list is visible before it holds a card.
  * Inside one list items sort by `order` (global view ties break by project
  * registration order, then item number).
  *
@@ -26,10 +31,9 @@
  * `children` is never stored on an item — it is the reverse lookup of `parent`
  * over the board's items, computed here so all writers agree on it.
  */
-import { findProject, listProjects } from "./projects.ts";
+import { findProject, listProjects, readGlobalBoard } from "./projects.ts";
 import { resolveKanbanDir } from "./io.ts";
 import {
-	CLOSED_LIST_ID,
 	UNKNOWN_COLUMN_ID,
 	boardConfigFromColumns,
 	compareItems,
@@ -147,6 +151,8 @@ export interface BoardViewOptions {
 	filter?: BoardFilter;
 	/** use this registry instead of reading `projects.json` */
 	projects?: readonly KanbanProject[];
+	/** use this global board config instead of reading `projects.json.globalBoard` */
+	globalBoard?: BoardConfig;
 	/** override the project's `showOpenList` for this render (TUI toggle) */
 	showOpenList?: boolean;
 	/** override the project's `showClosedList` for this render (TUI toggle) */
@@ -348,69 +354,51 @@ interface GlobalEntry {
 	projectIndex: number;
 }
 
-interface GlobalGroup {
-	id: string;
-	kind: BoardListKind;
-	name: string;
-	label?: string;
-	canonical: string;
-	done: boolean;
-	entries: GlobalEntry[];
-}
-
+/**
+ * The global overview: every registered project's items bucketed into the GLOBAL
+ * board config's lists. That config lives in `projects.json.globalBoard` (the
+ * same shape as a project's `board`), so the overview has its own List Options
+ * and its own label lists instead of inheriting the union of the projects': a
+ * global label list is just a label and matches purely by label, across
+ * projects — the project does not have to declare it.
+ * Everything else matches the single-board view: one item can sit in Open AND in
+ * each label list it matches, an EMPTY COLUMN IS KEPT (an added list is visible
+ * before it holds a card), archived items land in Closed only, and a label list
+ * counts them as `+N closed` while Closed is hidden.
+ */
 function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 	const projects = opts.projects ?? listProjects(root);
-	const configs = projects.map((project) => normalizeBoardConfig(project.board, defaultBoardConfig()));
-	// The overview's List Options are the union over the projects (`showOpenList`
-	// off only when every project hides it, `showClosedList` on as soon as one
-	// shows it), and EVERY project is bucketed with that same union: with the
-	// Closed group rendered, an archived item of a project whose own
-	// `showClosedList` is false lands in that group instead of vanishing (the
-	// single-board view of that project still hides it and counts `+N closed`).
-	const showClosed = opts.showClosedList ?? configs.some((config) => config.showClosedList);
-	const override = { showOpenList: opts.showOpenList, showClosedList: showClosed };
-	const listsByProject = configs.map((config) => visibleLists(config, override));
+	const config = opts.globalBoard ?? readGlobalBoard(root);
+	const override = { showOpenList: opts.showOpenList, showClosedList: opts.showClosedList };
+	const lists = visibleLists(config, override);
 	const listOptions: BoardListOptions = {
-		showOpenList: listsByProject.some((lists) => lists.some((list) => list.kind === "open")),
-		showClosedList: showClosed,
+		showOpenList: opts.showOpenList ?? config.showOpenList,
+		showClosedList: opts.showClosedList ?? config.showClosedList,
 	};
-	const groups = new Map<string, GlobalGroup>();
-	const discovery: string[] = [];
-	const register = (list: BoardList): GlobalGroup => {
-		const existing = groups.get(list.id);
-		if (existing) return existing;
-		const group: GlobalGroup = {
+	const viewColumns: BoardColumnView[] = lists.map((list) => {
+		const column: BoardColumnView = {
 			id: list.id,
 			kind: list.kind,
 			name: list.name,
 			canonical: canonicalForList(list),
 			done: isDoneList(list),
-			entries: [],
+			items: [],
 		};
-		if (list.label !== undefined) group.label = list.label;
-		groups.set(list.id, group);
-		discovery.push(list.id);
-		return group;
-	};
-	// open first, then the label lists as the projects declare them, closed last
-	for (const lists of listsByProject) {
-		for (const list of lists) if (list.kind === "open") register(list);
-	}
-	for (const lists of listsByProject) {
-		for (const list of lists) if (list.kind === "label") register(list);
-	}
-	if (showClosed) register({ id: CLOSED_LIST_ID, kind: "closed", name: "Closed" });
+		if (list.label !== undefined) column.label = list.label;
+		return column;
+	});
+	const buckets = new Map<string, GlobalEntry[]>();
+	for (const column of viewColumns) buckets.set(column.id, []);
 
-	const hiddenByGroup = new Map<string, number>();
+	const hiddenClosed = new Map<string, number>();
 	const broken: BrokenItemRecord[] = [];
-	// the same counts as the single-board view: with no Open group rendered, a
-	// label-less item belongs to no group at all; `closedCount` is the archived
-	// items matching the filters, independent of the label groups
+	// the same counts as the single-board view: with no Open column rendered, a
+	// label-less item belongs to no column at all; `closedCount` is the archived
+	// items matching the filters, independent of the label columns
 	let hiddenUnlabeled = 0;
 	let closedCount = 0;
 	for (let projectIndex = 0; projectIndex < projects.length; projectIndex += 1) {
 		const project = projects[projectIndex];
-		const lists = listsByProject[projectIndex];
 		const { items, broken: projectBroken } = readBoardItems(root, project.id);
 		broken.push(...projectBroken);
 		const indexes = buildIndexes(project.id, items);
@@ -419,56 +407,35 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 			const archived = item.archived === true;
 			if (archived) closedCount += 1;
 			if (!listOptions.showOpenList && !archived && item.labels.length === 0) hiddenUnlabeled += 1;
+			// every project's items are bucketed with the SAME global lists
 			for (const list of lists) {
 				if (!itemInList(item, list)) continue;
 				if (archived && list.kind !== "closed" && opts.filter?.includeArchived !== true) {
-					if (list.kind === "label" && !showClosed) {
-						hiddenByGroup.set(list.id, (hiddenByGroup.get(list.id) ?? 0) + 1);
+					// an archived item belongs in the Closed list; a label list only counts it
+					// (while the Closed list is hidden) so `+N closed` can offer the way in
+					if (list.kind === "label" && !listOptions.showClosedList) {
+						hiddenClosed.set(list.id, (hiddenClosed.get(list.id) ?? 0) + 1);
 					}
 					continue;
 				}
-				const group = groups.get(list.id);
-				if (!group) continue;
-				group.entries.push({ item: toItemView(project.id, item, indexes), projectIndex });
+				buckets.get(list.id)?.push({ item: toItemView(project.id, item, indexes), projectIndex });
 			}
 		}
 	}
 
-	const orderRank = (group: GlobalGroup): number => {
-		if (group.kind === "open") return -1;
-		if (group.kind === "closed") return Number.MAX_SAFE_INTEGER;
-		// label groups keep the order in which the projects declare them
-		return discovery.indexOf(group.id);
-	};
-	const columns: BoardColumnView[] = [];
-	for (const id of discovery) {
-		const group = groups.get(id);
-		if (!group || group.entries.length === 0) continue;
-		const entries = [...group.entries].sort((a, b) => {
+	for (const column of viewColumns) {
+		const entries = buckets.get(column.id) ?? [];
+		entries.sort((a, b) => {
 			if (a.item.order !== b.item.order) return a.item.order < b.item.order ? -1 : 1;
 			if (a.projectIndex !== b.projectIndex) return a.projectIndex - b.projectIndex;
 			if (a.item.project !== b.item.project) return a.item.project < b.item.project ? -1 : 1;
 			return a.item.number - b.item.number;
 		});
-		const column: BoardColumnView = {
-			id: group.id,
-			kind: group.kind,
-			name: group.name,
-			canonical: group.canonical,
-			done: group.done,
-			items: entries.map((entry) => entry.item),
-		};
-		if (group.label !== undefined) column.label = group.label;
-		const closed = hiddenByGroup.get(group.id) ?? 0;
+		column.items = entries.map((entry) => entry.item);
+		const closed = hiddenClosed.get(column.id) ?? 0;
 		if (closed > 0) column.closed = closed;
-		columns.push(column);
 	}
-	columns.sort((a, b) => {
-		const left = orderRank(groups.get(a.id) as GlobalGroup);
-		const right = orderRank(groups.get(b.id) as GlobalGroup);
-		return left - right;
-	});
-	const view: BoardView = { all: true, columns, closedCount, broken, listOptions };
+	const view: BoardView = { all: true, columns: viewColumns, closedCount, broken, listOptions };
 	if (hiddenUnlabeled > 0) view.hiddenUnlabeled = hiddenUnlabeled;
 	return view;
 }

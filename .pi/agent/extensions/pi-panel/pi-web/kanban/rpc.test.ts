@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { humanActor } from "../../kanban/model.ts";
-import { createProject, listProjects } from "../../kanban/projects.ts";
+import { createProject, listProjects, readGlobalBoard } from "../../kanban/projects.ts";
 import { handleKanbanRpc, KANBAN_RPC_METHODS, parseFilter, type KanbanRpcDeps } from "./rpc.ts";
 
 const tempDirs: string[] = [];
@@ -131,7 +131,13 @@ test("board: no project registered yet yields an empty global board, not a failu
 	assert.equal(payload.ok, true);
 	assert.equal(payload.scope, "all");
 	assert.equal(payload.project, null);
-	assert.deepEqual(payload.board.columns, []);
+	// the global board renders its own config: the empty default board is the Open
+	// column alone, with no item in it
+	assert.deepEqual(
+		payload.board.columns.map((column: any) => [column.id, column.items.length]),
+		[["open", 0]],
+	);
+	assert.equal(payload.board.closedCount, 0);
 	assert.deepEqual(payload.projects, []);
 
 	// an explicit `scope: "project"` without a project is still empty, not invented
@@ -141,31 +147,140 @@ test("board: no project registered yet yields an empty global board, not a failu
 	assert.deepEqual(asked.board.columns, []);
 });
 
-test("board: global scope groups every registered project by list id", () => {
+test("board: global scope renders the global board config's lists across every project", () => {
 	const root = makeRoot();
 	register(root, "alpha");
 	register(root, "beta");
 	createItem(root, "alpha", "Alpha todo", { labels: ["state::todo"] });
 	const betaDoing = createItem(root, "beta", "Beta doing", { labels: ["state::doing"] });
 
+	// the overview has its OWN board: with no `globalBoard` stored it is the empty
+	// default board (Open only) — the projects' label lists are not inherited
+	const empty = call(root, "board", { scope: "all" });
+	assert.deepEqual(empty.board.columns.map((column: any) => column.id), ["open"]);
+	assert.deepEqual(empty.board.listOptions, { showOpenList: true, showClosedList: false });
+
+	// a global list buckets the items of every project that carry the label,
+	// whether or not that project's own board declares it
+	assert.equal(call(root, "global_board_update", { patch: { lists: ["state::doing"] } }).ok, true);
+
 	const payload = call(root, "board", { scope: "all" });
 	assert.equal(payload.ok, true);
 	assert.equal(payload.scope, "all");
 	assert.equal(payload.project, null);
 	assert.equal(payload.board.all, true);
-	// the global overview drops the empty lists and groups by LIST ID
-	assert.deepEqual(
-		payload.board.columns.map((column: any) => column.id),
-		["open", "state-doing", "state-todo"],
-	);
+	assert.deepEqual(payload.board.columns.map((column: any) => column.id), ["open", "state-doing"]);
 	const doing = payload.board.columns.find((column: any) => column.id === "state-doing");
 	assert.equal(doing.kind, "label");
 	assert.equal(doing.name, "Doing");
 	assert.equal(doing.items.length, 1);
 	assert.equal(doing.items[0].number, betaDoing.number);
 	assert.equal(doing.items[0].project, "beta");
-	// `listOptions` is the union of every project's board config
 	assert.deepEqual(payload.board.listOptions, { showOpenList: true, showClosedList: false });
+
+	// the projects' own boards keep their own lists
+	const alphaBoard = call(root, "board", { project: "alpha" });
+	assert.deepEqual(
+		alphaBoard.board.columns.map((column: any) => column.id),
+		["open", "state-doing", "state-todo", "state-idea", "state-done"],
+	);
+});
+
+test("global_board_update: validated patch writes the global board that board scope=all renders", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	register(root, "beta");
+	const alphaTodo = createItem(root, "alpha", "Alpha todo", { labels: ["state::todo"] });
+	const betaTodo = createItem(root, "beta", "Beta todo", { labels: ["state::todo"] });
+	const betaClosed = createItem(root, "beta", "Beta closed", { labels: ["state::todo"] });
+	call(root, "archive", { project: "beta", number: betaClosed.number });
+	const untouched = () =>
+		assert.deepEqual(readGlobalBoard(root), { lists: [], showOpenList: true, showClosedList: false });
+
+	// an invalid patch is an invalid request and writes nothing
+	assert.equal(call(root, "global_board_update", {}).code, "invalid");
+	assert.equal(call(root, "global_board_update", { patch: "nope" }).code, "invalid");
+	assert.equal(call(root, "global_board_update", { patch: {} }).code, "invalid");
+	assert.equal(call(root, "global_board_update", { patch: { nope: 1 } }).code, "invalid");
+	assert.equal(call(root, "global_board_update", { patch: { lists: "state::todo" } }).code, "invalid");
+	assert.equal(call(root, "global_board_update", { patch: { showOpenList: "yes" } }).code, "invalid");
+	assert.equal(call(root, "global_board_update", { patch: { showClosedList: 1 } }).code, "invalid");
+	assert.equal(
+		call(root, "global_board_update", { patch: { showOpenList: true, showClosedList: "no" } }).code,
+		"invalid",
+		"one bad field rejects the whole patch",
+	);
+	untouched();
+
+	// a lists patch returns the serialized global board and shows up on board scope=all
+	const patched = call(root, "global_board_update", { patch: { lists: ["state::todo", "priority::high"] } });
+	assert.equal(patched.ok, true);
+	assert.deepEqual(patched.globalBoard, {
+		lists: [
+			{ id: "state-todo", kind: "label", label: "state::todo" },
+			{ id: "priority-high", kind: "label", label: "priority::high" },
+		],
+		showOpenList: true,
+		showClosedList: false,
+	});
+	const board = call(root, "board", { scope: "all" });
+	assert.deepEqual(board.board.columns.map((column: any) => column.id), [
+		"open",
+		"state-todo",
+		"priority-high",
+	]);
+	assert.deepEqual(board.board.listOptions, { showOpenList: true, showClosedList: false });
+	assert.deepEqual(board.listOptions, board.board.listOptions);
+	assert.deepEqual(
+		board.board.columns.find((column: any) => column.id === "state-todo").items.map((item: any) => item.id),
+		[`alpha#${alphaTodo.number}`, `beta#${betaTodo.number}`],
+	);
+	// an added list with no item is kept, so the UI sees the column right away
+	assert.deepEqual(board.board.columns.find((column: any) => column.id === "priority-high").items, []);
+	// the projects' own boards are untouched (the global config is its own board)
+	assert.equal(listProjects(root).length, 2);
+	const alphaBoard = call(root, "board", { project: "alpha" });
+	assert.deepEqual(alphaBoard.board.listOptions, { showOpenList: true, showClosedList: false });
+	assert.equal(alphaBoard.board.columns.some((column: any) => column.id === "priority-high"), false);
+
+	// a show* patch merges onto the stored config (the label lists stay)
+	const shown = call(root, "global_board_update", { patch: { showClosedList: true, showOpenList: false } });
+	assert.equal(shown.ok, true);
+	assert.equal(shown.globalBoard.showOpenList, false);
+	assert.equal(shown.globalBoard.showClosedList, true);
+	assert.deepEqual(
+		shown.globalBoard.lists.map((list: any) => list.id),
+		["state-todo", "priority-high"],
+	);
+	const withClosed = call(root, "board", { scope: "all" });
+	assert.deepEqual(withClosed.board.listOptions, { showOpenList: false, showClosedList: true });
+	assert.deepEqual(withClosed.board.columns.map((column: any) => column.id), [
+		"state-todo",
+		"priority-high",
+		"closed",
+	]);
+	assert.equal(withClosed.board.closedCount, 1);
+
+	// `lists: []` is a valid patch: it removes the last list and keeps the rest
+	const emptied = call(root, "global_board_update", { patch: { lists: [] } });
+	assert.equal(emptied.ok, true);
+	assert.deepEqual(emptied.globalBoard, { lists: [], showOpenList: false, showClosedList: true });
+	assert.deepEqual(readGlobalBoard(root).lists, []);
+	// the projects are still registered and unchanged
+	assert.deepEqual(listProjects(root).map((project) => project.id), ["alpha", "beta"]);
+});
+
+test("global_board_update: a held projects lock reports the structured failure, not an exception", () => {
+	const root = makeRoot();
+	register(root, "alpha");
+	const locked = openSync(join(root, "projects.lock"), "wx", 0o600);
+	writeSync(locked, "999999\n");
+	closeSync(locked);
+	const blocked = call(root, "global_board_update", { patch: { lists: ["state::todo"] } });
+	assert.equal(blocked.ok, false);
+	assert.equal(blocked.code, "lock");
+	rmSync(join(root, "projects.lock"), { force: true });
+	assert.deepEqual(readGlobalBoard(root).lists, []);
 });
 
 test("board: filters narrow items but keep the full label/assignee pools", () => {

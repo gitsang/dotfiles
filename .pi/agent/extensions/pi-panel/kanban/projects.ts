@@ -48,7 +48,9 @@ import {
 	nonEmptyString,
 	ok,
 	serializeBoardConfig,
+	serializeGlobalBoard,
 	slugifyProjectId,
+	type BoardConfig,
 	type ColumnDef,
 	type KanbanProject,
 	type ProjectsFile,
@@ -215,13 +217,39 @@ export function listProjects(root?: string): KanbanProject[] {
 	return readProjectsFile(root).projects;
 }
 
-/** Write the registry (normalised); callers hold `withProjectsLock(root, …)`. */
+/**
+ * The global (all-projects) board config. A store that never configured one
+ * gets the empty default board (Open only, no label lists), which is what the
+ * overview renders until someone adds a list to it.
+ */
+export function readGlobalBoard(root?: string): BoardConfig {
+	return readProjectsFile(root).globalBoard ?? defaultBoardConfig();
+}
+
+/**
+ * Write the registry (normalised); callers hold `withProjectsLock(root, …)`.
+ *
+ * `globalBoard` is NOT part of the `{v, projects}` payload every writer passes
+ * (create/update/delete/migrate all rewrite the registry from the project list
+ * alone), so the stored global board is read back from disk and carried over —
+ * otherwise any project write would silently wipe the global board config. A
+ * caller that wants to change it passes `file.globalBoard` explicitly
+ * (`updateGlobalBoard`).
+ */
 export function writeProjectsFile(root: string, file: ProjectsFile): void {
-	const normalized = normalizeProjectsFile({ v: file.v, projects: file.projects });
-	writeJsonAtomic(projectsFilePath(resolveKanbanDir(root)), {
+	const dir = resolveKanbanDir(root);
+	const globalBoard = file.globalBoard ?? readProjectsFile(dir).globalBoard;
+	const normalized = normalizeProjectsFile({
+		v: file.v,
+		projects: file.projects,
+		...(globalBoard !== undefined ? { globalBoard } : {}),
+	});
+	const payload: Record<string, unknown> = {
 		v: normalized.v,
 		projects: normalized.projects.map(serializeProject),
-	});
+	};
+	if (normalized.globalBoard !== undefined) payload.globalBoard = serializeGlobalBoard(normalized.globalBoard);
+	writeJsonAtomic(projectsFilePath(dir), payload);
 }
 
 /**
@@ -404,6 +432,45 @@ export function updateProject(
 				projects: file.projects.map((project) => (project.id === id ? next : project)),
 			});
 			return ok({ project: next });
+		});
+	} catch (error) {
+		return fail(error instanceof KanbanLockError ? "lock" : "io", errorMessage(error));
+	}
+}
+
+/** The fields a global board patch may carry; absent ones keep their stored value. */
+export interface GlobalBoardPatch {
+	/** replaces the global board's label lists (`[]` removes the last one) */
+	lists?: unknown;
+	/** render the Open list (leftmost) */
+	showOpenList?: boolean;
+	/** render the Closed list (rightmost) */
+	showClosedList?: boolean;
+}
+
+/**
+ * Patch the global (all-projects) board config. Every field of `patch` is
+ * optional and merges onto the stored config (`normalizeBoardConfig(raw,
+ * existing)`), exactly like a project's `board` patch — a bare
+ * `{showClosedList: true}` must not reset the label lists. The project entries
+ * are rewritten untouched; only `globalBoard` changes.
+ */
+export function updateGlobalBoard(
+	root: string | undefined,
+	patch: GlobalBoardPatch,
+): StoreResult<{ globalBoard: BoardConfig }> {
+	const dir = resolveKanbanDir(root);
+	const raw = (patch ?? {}) as GlobalBoardPatch;
+	try {
+		return withProjectsLock(dir, () => {
+			const file = readProjectsFile(dir);
+			const existing = file.globalBoard ?? defaultBoardConfig();
+			const next = normalizeBoardConfig(raw, existing);
+			// the global board is never migrated: keep no stamp on disk
+			delete next.migratedAt;
+			if (JSON.stringify(next) === JSON.stringify(existing)) return ok({ globalBoard: existing });
+			writeProjectsFile(dir, { v: file.v, projects: file.projects, globalBoard: next });
+			return ok({ globalBoard: next });
 		});
 	} catch (error) {
 		return fail(error instanceof KanbanLockError ? "lock" : "io", errorMessage(error));

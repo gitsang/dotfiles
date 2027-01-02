@@ -465,8 +465,8 @@ export function initialTuiState(opts: { filter?: string; status?: string } = {})
 /**
  * What putting a card on a list writes: the item's label list (a label column
  * adds its label and takes the source column's label off) and/or a close/reopen.
- * `undefined` (from `targetEffect`) means the card's project has no such list
- * and the write is refused.
+ * `undefined` (from `targetEffect`) means the target list cannot receive the
+ * card and the write is refused.
  */
 export interface TuiLabelPlan {
 	/** the item's whole label list after the write (a label column only) */
@@ -484,11 +484,12 @@ export interface TuiContext {
 	height: number;
 	/**
 	 * What labelling `card` out of `from` for `column` writes. Omitted (the
-	 * single-board TUI) it is the columns themselves (`columnLabelPlan`); the global
-	 * view resolves the card's own project's list for the group via `listForId`
-	 * and returns `undefined` when that project has no such list (the write is
-	 * refused). `from` is the column the card leaves, so its label can be
-	 * taken off.
+	 * single-board TUI) it is the columns themselves (`columnLabelPlan`). The global
+	 * view renders the overview's OWN board config, so a label column there is just
+	 * a label: the card's project need not declare it (the cli passes a
+	 * `targetEffect` that labels the card and still closes/reopens for the
+	 * Open/Closed columns). `from` is the column the card leaves, so its label can
+	 * be taken off.
 	 */
 	targetEffect?: (card: TuiCard, column: TuiColumn, from?: TuiColumn) => TuiLabelPlan | undefined;
 }
@@ -1656,7 +1657,12 @@ function renderBoardFrame(state: TuiState, ctx: TuiRenderContext, color: boolean
 	const layout = layoutFor(state, ctx);
 	const lines: string[] = [styleHeader(titleBarText(state, ctx), width, color)];
 
-	if (board.columns.length === 0) {
+	// an empty store still gets the "No projects yet" hint even though the global
+	// board now renders its own columns (an empty Open list included)
+	if (
+		board.columns.length === 0 ||
+		(ctx.projects.length === 0 && board.columns.every((column) => column.items.length === 0))
+	) {
 		const empty = ctx.projects.length === 0
 			? [
 					"",

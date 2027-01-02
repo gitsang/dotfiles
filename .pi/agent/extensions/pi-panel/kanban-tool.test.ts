@@ -1287,24 +1287,127 @@ test("lists reports every board list, the List Options and the counts, deduplica
 	assert.equal(details.lists.find((list) => list.id === "closed")?.hiddenBy, "showClosedList");
 	assert.equal(details.lists.find((list) => list.id === "state-todo")?.closed, 1, "the archived card is counted, not listed");
 
-	// the global view groups by list id across projects
+	// the global view has its OWN board config (`projects.json.globalBoard`): by
+	// default it is the empty default board (Open/Closed only, no label list) —
+	// never the union of the projects' lists
 	useProject(ctx, "second", "Second");
 	run(ctx, { action: "new", project: "second", title: "Elsewhere", labels: ["state::doing"] });
 	const all = run(ctx, { action: "lists", scope: "all" });
 	assert.equal(all.isError, undefined, text(all));
 	assert.match(text(all), /^kanban lists all projects: 4 items \(3 open, 1 closed\)/);
-	const allDetails = all.details as { lists: Array<{ id: string; count: number }> };
+	assert.match(text(all), /List Options: showOpenList=true {2}showClosedList=false/);
+	const allDetails = all.details as { lists: Array<{ id: string; count: number; visible: boolean }> };
 	assert.deepEqual(
 		allDetails.lists.map((list) => [list.id, list.count]),
 		[
 			["open", 3],
-			["state-doing", 2],
-			["state-todo", 1],
-			["state-idea", 0],
-			["state-done", 0],
 			["closed", 1],
 		],
+		"no project label list leaks into the overview",
 	);
+	assert.match(text(all), /project_update", scope: "all", lists:/, "the global wording names the global patch");
+});
+
+test("project_update scope all patches the global overview board, not a project", (t) => {
+	const harness = makeHarness(t);
+	const ctx = makeCtx(harness);
+	useProject(ctx, "alpha", "Alpha");
+	useProject(ctx, "beta", "Beta", []);
+	run(ctx, { action: "new", project: "alpha", title: "Alpha todo", labels: ["state::todo", "bug"] });
+	run(ctx, { action: "new", project: "alpha", title: "Alpha closed", labels: ["state::todo"] });
+	run(ctx, { action: "close", id: "alpha#2" });
+	// beta's board declares no label list at all: a global label list is just a
+	// label, so it buckets beta's card all the same
+	run(ctx, { action: "new", project: "beta", title: "Beta bug", labels: ["bug"] });
+
+	// nothing to patch is refused, and no project is touched by a global patch
+	const empty = run(ctx, { action: "project_update", scope: "all" });
+	assert.equal(empty.isError, true);
+	assert.match(errorOf(empty).message, /scope "all" needs at least one of lists, showOpenList, showClosedList/);
+	const withProject = run(ctx, { action: "project_update", project: "alpha", scope: "all", showClosedList: true });
+	assert.equal(withProject.isError, true);
+	assert.match(errorOf(withProject).message, /drop `project`/);
+	const withName = run(ctx, { action: "project_update", scope: "all", name: "Nope" });
+	assert.equal(withName.isError, true);
+	assert.match(errorOf(withName).message, /belong to one project/);
+	const badLists = run(ctx, { action: "project_update", scope: "all", lists: [""] });
+	assert.equal(badLists.isError, true);
+	assert.match(errorOf(badLists).message, /lists must be an array of labels/);
+
+	// the global patch adds label lists and turns the Closed list on — the answer
+	// carries `globalBoard` (the overview is not a project)
+	const patched = run(ctx, {
+		action: "project_update",
+		scope: "all",
+		lists: ["state::todo", "bug"],
+		showClosedList: true,
+	});
+	assert.equal(patched.isError, undefined, text(patched));
+	assert.match(text(patched), /^updated the global overview \(all projects\) — List Options: showOpenList=true showClosedList=true/);
+	assert.equal(patched.details.scope, "all");
+	assert.equal(patched.details.project, undefined, "a global patch never answers with a project");
+	const globalBoard = patched.details.globalBoard as {
+		lists: Array<{ id: string; kind: string; label?: string; name: string }>;
+		listOptions: { showOpenList: boolean; showClosedList: boolean };
+	};
+	assert.deepEqual(
+		globalBoard.lists.map((list) => list.id),
+		["open", "state-todo", "bug", "closed"],
+		"an empty global label list is kept too (state-doing was never added)",
+	);
+	assert.deepEqual(globalBoard.listOptions, { showOpenList: true, showClosedList: true });
+
+	// the overview follows: the global label lists bucket BOTH projects' items,
+	// whether or not the card's own project declares the list
+	const board = run(ctx, { action: "board", scope: "all" });
+	assert.equal(board.isError, undefined, text(board));
+	const columns = board.details.columns as Array<{ id: string; items: Array<{ id: string }> }>;
+	assert.deepEqual(columns.map((column) => column.id), ["open", "state-todo", "bug", "closed"]);
+	assert.deepEqual(
+		columns.find((column) => column.id === "state-todo")?.items.map((item) => item.id),
+		["alpha#1"],
+		"alpha's closed card is only in Closed",
+	);
+	assert.deepEqual(columns.find((column) => column.id === "bug")?.items.map((item) => item.id), [
+		"alpha#1",
+		"beta#1",
+	]);
+	assert.deepEqual(columns.find((column) => column.id === "closed")?.items.map((item) => item.id), ["alpha#2"]);
+
+	// `lists scope all` reports that same global board config
+	const lists = run(ctx, { action: "lists", scope: "all" });
+	assert.match(text(lists), /List Options: showOpenList=true {2}showClosedList=true/);
+	const summary = lists.details.lists as Array<{ id: string; count: number; visible: boolean; label?: string }>;
+	assert.deepEqual(
+		summary.map((list) => [list.id, list.count, list.visible]),
+		[
+			["open", 2, true],
+			["state-todo", 1, true],
+			["bug", 2, true],
+			["closed", 1, true],
+		],
+	);
+	assert.equal(summary.find((list) => list.id === "bug")?.label, "bug");
+
+	// a PROJECT patch writes only that project's board: the global config is intact
+	const alphaPatch = run(ctx, { action: "project_update", project: "alpha", showClosedList: false });
+	assert.equal(alphaPatch.isError, undefined, text(alphaPatch));
+	assert.equal((alphaPatch.details.project as { listOptions: { showClosedList: boolean } }).listOptions.showClosedList, false);
+	const stillGlobal = run(ctx, { action: "lists", scope: "all" });
+	assert.match(text(stillGlobal), /List Options: showOpenList=true {2}showClosedList=true/);
+
+	// a partial global patch keeps the other fields, and `lists: []` drops every
+	// global label list again
+	const off = run(ctx, { action: "project_update", scope: "all", lists: [], showClosedList: false });
+	assert.equal(off.isError, undefined, text(off));
+	assert.deepEqual(
+		(off.details.globalBoard as { lists: Array<{ id: string }> }).lists.map((list) => list.id),
+		["open", "closed"],
+	);
+	assert.deepEqual((off.details.globalBoard as { listOptions: unknown }).listOptions, {
+		showOpenList: true,
+		showClosedList: false,
+	});
 });
 
 test("project_update turns the List Options on and off, and the board follows them", (t) => {
@@ -1640,33 +1743,64 @@ test("a mixed-case state label is stored canonical and still drives the board an
 	assert.deepEqual((planned.details.item as { labels: string[] }).labels, ["state::planning"]);
 });
 
-test("lists (scope all) follows the overview's union List Options: one shared Closed list", (t) => {
+test("lists (scope all) reports the GLOBAL board config's own lists and List Options", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
 	useProject(ctx, "alpha", "Alpha");
 	useProject(ctx, "beta", "Beta");
 	run(ctx, { action: "new", project: "alpha", title: "Alpha open" });
-	run(ctx, { action: "new", project: "alpha", title: "Alpha closed" });
+	run(ctx, { action: "new", project: "alpha", title: "Alpha closed", labels: ["state::todo"] });
 	run(ctx, { action: "close", id: "alpha#2" });
-	run(ctx, { action: "new", project: "beta", title: "Beta open" });
+	run(ctx, { action: "new", project: "beta", title: "Beta open", labels: ["state::todo"] });
 
-	// neither project shows Closed: the archived item is hidden and counted
+	// the overview starts on the empty default board: Open plus a hidden Closed
 	const hidden = run(ctx, { action: "lists", scope: "all" });
 	assert.equal(hidden.isError, undefined, text(hidden));
 	assert.match(text(hidden), /List Options: showOpenList=true {2}showClosedList=false/);
-	const hiddenClosed = (hidden.details.lists as Array<{ id: string; visible: boolean; hiddenBy?: string }>).find(
-		(list) => list.id === "closed",
+	const hiddenLists = hidden.details.lists as Array<{
+		id: string;
+		visible: boolean;
+		count: number;
+		closed?: number;
+		hiddenBy?: string;
+	}>;
+	assert.deepEqual(
+		hiddenLists.map((list) => list.id),
+		["open", "closed"],
+		"the projects' label lists are not the overview's",
 	);
+	const hiddenClosed = hiddenLists.find((list) => list.id === "closed");
 	assert.equal(hiddenClosed?.visible, false);
 	assert.equal(hiddenClosed?.hiddenBy, "showClosedList");
+	assert.equal(hiddenClosed?.count, 1, "the overview's Closed list holds every project's archived items");
 
-	// beta turns its Closed list on: the overview shows ONE Closed list for everyone
-	const patched = run(ctx, { action: "project_update", project: "beta", showClosedList: true });
-	assert.equal(patched.isError, undefined, text(patched));
+	// a PROJECT turning its Closed list on changes nothing in the overview
+	const projectPatch = run(ctx, { action: "project_update", project: "beta", showClosedList: true });
+	assert.equal(projectPatch.isError, undefined, text(projectPatch));
+	const unchanged = run(ctx, { action: "lists", scope: "all" });
+	assert.match(text(unchanged), /List Options: showOpenList=true {2}showClosedList=false/);
+	assert.equal(
+		(unchanged.details.lists as Array<{ id: string; visible: boolean }>).find((list) => list.id === "closed")?.visible,
+		false,
+	);
+
+	// the overview's own List Options and label lists are the ones that show up
+	const globalPatch = run(ctx, {
+		action: "project_update",
+		scope: "all",
+		showClosedList: true,
+		lists: ["state::todo"],
+	});
+	assert.equal(globalPatch.isError, undefined, text(globalPatch));
 	const shown = run(ctx, { action: "lists", scope: "all" });
 	assert.match(text(shown), /List Options: showOpenList=true {2}showClosedList=true/);
 	const lists = shown.details.lists as Array<{ id: string; visible: boolean; count: number; closed?: number }>;
 	assert.equal(lists.find((list) => list.id === "closed")?.visible, true);
-	assert.equal(lists.find((list) => list.id === "closed")?.count, 1, "alpha's archived item is in the shared Closed list");
+	assert.equal(lists.find((list) => list.id === "closed")?.count, 1, "alpha's archived item is in the overview's Closed list");
+	assert.equal(
+		lists.find((list) => list.id === "state-todo")?.count,
+		1,
+		"the global label list counts the open card carrying the label, in either project",
+	);
 	assert.equal(lists.find((list) => list.id === "state-todo")?.closed, undefined, "and is no longer a hidden chip");
 });

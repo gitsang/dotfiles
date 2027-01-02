@@ -14,7 +14,7 @@
  * Methods (all take a JSON object):
  *   board    { scope?, project?, filter? }         -> board payload
  *              (board.listOptions = the project's board config; the global
- *              overview reports the union of every project's)
+ *              overview reports `projects.json.globalBoard`'s)
  *   projects {}                                    -> { projects, actor }
  *   project_create { name, id?, description?, repos?, paths?, columns?, labels? }
  *                                                  -> { project }
@@ -24,6 +24,10 @@
  *              Add list appends, Remove list drops an entry, reordering rewrites
  *              its order — the items keep their labels either way)
  *   project_delete { project, force? }             -> { project, items, trashed }
+ *   global_board_update { patch }                  -> { globalBoard }
+ *              (the global overview's own board config: patch = `{lists?,
+ *              showOpenList?, showClosedList?}`, the same shape `patch.board`
+ *              has for a project; absent fields keep their stored value)
  *   item     { project, number }                   -> { view, childItems, parentItem,
  *              columns (deprecated), lists, boardColumns, listOptions }
  *   create   { project, title, description?, order?, assignees?, labels?,
@@ -59,6 +63,7 @@ import {
 	nonNegativeInt,
 	normalizeBoardConfig,
 	positiveInt,
+	serializeGlobalBoard,
 	visibleLists,
 	type BoardConfig,
 	type BoardList,
@@ -67,7 +72,7 @@ import {
 	type KanbanProject,
 	type StoreFailure,
 } from "../../kanban/model.ts";
-import { countProjectItems, createProject, deleteProject, findProject, listProjects, updateProject } from "../../kanban/projects.ts";
+import { countProjectItems, createProject, deleteProject, findProject, listProjects, updateGlobalBoard, updateProject } from "../../kanban/projects.ts";
 import {
 	boardView,
 	itemView,
@@ -122,6 +127,7 @@ export const KANBAN_RPC_METHODS = [
 	"project_create",
 	"project_update",
 	"project_delete",
+	"global_board_update",
 	"item",
 	"create",
 	"update",
@@ -360,6 +366,41 @@ function projectDeleteHandler(input: Record<string, unknown>, deps: KanbanRpcDep
 	const failure = failureOf(result.error);
 	if (result.error.code === "conflict") failure.items = countProjectItems(deps.root, project);
 	return failure;
+}
+
+/** The global board fields a `global_board_update` patch may carry. */
+const GLOBAL_BOARD_PATCH_FIELDS = ["lists", "showOpenList", "showClosedList"] as const;
+
+/**
+ * Patch the global overview's board config (`projects.json.globalBoard`).
+ * `patch.lists` is the whole label-list array the overview renders (Add list
+ * appends, Remove list drops an entry, reordering rewrites its order — an item
+ * keeps its labels either way) and `[]` is valid: it removes the last list.
+ * `showOpenList` / `showClosedList` must be booleans, and a patch carrying none
+ * of the three fields is an invalid request.
+ */
+function globalBoardUpdateHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
+	if (!isPlainObject(input.patch)) {
+		return badInput("patch must carry at least one of lists, showOpenList, showClosedList");
+	}
+	const raw = input.patch;
+	const patch: Record<string, unknown> = {};
+	for (const field of GLOBAL_BOARD_PATCH_FIELDS) {
+		if (!Object.hasOwn(raw, field) || raw[field] === undefined) continue;
+		if (field === "lists") {
+			if (!Array.isArray(raw.lists)) return badInput("patch.lists must be an array of label lists");
+			patch.lists = raw.lists;
+			continue;
+		}
+		if (typeof raw[field] !== "boolean") return badInput(`patch.${field} must be a boolean`);
+		patch[field] = raw[field];
+	}
+	if (Object.keys(patch).length === 0) {
+		return badInput("patch must carry at least one of lists, showOpenList, showClosedList");
+	}
+	const result = updateGlobalBoard(deps.root, patch);
+	if (!result.ok) return failureOf(result.error);
+	return { ok: true, globalBoard: serializeGlobalBoard(result.globalBoard) };
 }
 
 function itemHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcResult {
@@ -635,6 +676,8 @@ export function handleKanbanRpc(method: string, params: unknown, deps: KanbanRpc
 				return projectUpdateHandler(input, deps);
 			case "project_delete":
 				return projectDeleteHandler(input, deps);
+			case "global_board_update":
+				return globalBoardUpdateHandler(input, deps);
 			case "item":
 				return itemHandler(input, deps);
 			case "create":
