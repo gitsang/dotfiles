@@ -166,6 +166,8 @@ export default function App() {
   const [startCliInitialCwd, setStartCliInitialCwd] = useState("");
   const [startCliSuggestions, setStartCliSuggestions] = useState<string[]>([]);
   const [importOpen, setImportOpen] = useState(false);
+  /** Opens the Import-session dialog (header, chat empty state, `host.openImport`). */
+  const openImportDialog = useCallback(() => setImportOpen(true), []);
   /** The one settings page (sidebar footer gear / `Ctrl+,`). */
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Contribution id of the open right-hand dock panel (`sidebar.right` slot). */
@@ -628,10 +630,6 @@ export default function App() {
     [sessions, selectSession, pushToast, refreshSessions],
   );
 
-  useEffect(() => {
-    setHostActions({ openSession: openSessionForAgent, toast: pushToast });
-  }, [openSessionForAgent, pushToast]);
-
   // --- right-hand dock panel (`sidebar.right` slot) ------------------------
   const panelControls = useMemo<HostPanelControls>(
     () => ({
@@ -749,17 +747,6 @@ export default function App() {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [phase]);
-
-  const slotHost = useMemo<HostSlotProps>(
-    () => ({
-      selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
-      openSession: openSessionForAgent,
-      toast: pushToast,
-      panel: panelControls,
-      view: viewControls,
-    }),
-    [selectedSummary, openSessionForAgent, pushToast, panelControls, viewControls],
-  );
 
   useEffect(() => {
     if (phase !== "ready") return;
@@ -1080,6 +1067,33 @@ export default function App() {
       });
   }, [selectedSummary, sessions]);
 
+  const slotHost = useMemo<HostSlotProps>(
+    () => ({
+      selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
+      openSession: openSessionForAgent,
+      toast: pushToast,
+      openImport: openImportDialog,
+      openStartCli: handleOpenStartCli,
+      panel: panelControls,
+      view: viewControls,
+    }),
+    [selectedSummary, openSessionForAgent, pushToast, openImportDialog, handleOpenStartCli, panelControls, viewControls],
+  );
+
+  /**
+   * The plugin-facing actions (`ctx.host` / `host.*` slot props). Registered here
+   * — after `handleOpenStartCli` — because the bridge carries the two dialog
+   * openers the sidebar header's Import / Start CLI buttons call.
+   */
+  useEffect(() => {
+    setHostActions({
+      openSession: openSessionForAgent,
+      toast: pushToast,
+      openImport: openImportDialog,
+      openStartCli: handleOpenStartCli,
+    });
+  }, [openSessionForAgent, pushToast, openImportDialog, handleOpenStartCli]);
+
   const loadImportable = useCallback(
     (q: string) => api.listImportable({ q: q.trim() || undefined, limit: IMPORTABLE_DIALOG_LIMIT }),
     [],
@@ -1339,6 +1353,8 @@ export default function App() {
         onOpenSettings={openSettings}
         panel={panelControls}
         view={viewControls}
+        onImport={openImportDialog}
+        onStartCli={handleOpenStartCli}
       />
       <LayoutResizer
         kind="sidebar"

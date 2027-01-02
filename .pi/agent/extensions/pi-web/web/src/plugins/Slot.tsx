@@ -76,6 +76,8 @@ function fallbackPlugin(host: HostSlotProps): PluginClientApi {
     host: {
       openSession: host.openSession,
       toast: host.toast,
+      openImport: host.openImport,
+      openStartCli: host.openStartCli,
     },
   };
 }

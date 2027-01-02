@@ -26,6 +26,10 @@ export interface SidebarProps {
   panel: HostPanelControls;
   /** Main view controls (replaces the session window), passed through too. */
   view: HostViewControls;
+  /** The host's Import-session dialog (exposed to plugins as `host.openImport`). */
+  onImport: () => void;
+  /** The host's Start-CLI dialog (exposed to plugins as `host.openStartCli`). */
+  onStartCli: () => void;
 }
 
 /**
@@ -37,7 +41,7 @@ export interface SidebarProps {
  * rendered by plugins (`pi-panel.sidebar`) inside those slots, so the host
  * keeps the slot containers untouched (`.plugin-slot[data-slot=…]`).
  */
-export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions, onOpenSettings, panel, view }: SidebarProps) {
+export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSessions, onOpenSettings, panel, view, onImport, onStartCli }: SidebarProps) {
   const selectedSummary = useMemo(
     () => sessions.find((session) => session.id === selectedId) ?? null,
     [sessions, selectedId],
@@ -60,10 +64,12 @@ export function Sidebar({ sessions, selectedId, onSelect, onToast, onRefreshSess
       selectedSession: selectedSummary ? { id: selectedSummary.id, pid: selectedSummary.pid ?? null } : null,
       openSession,
       toast: onToast,
+      openImport: onImport,
+      openStartCli: onStartCli,
       panel,
       view,
     }),
-    [selectedSummary, openSession, onToast, panel, view],
+    [selectedSummary, openSession, onToast, onImport, onStartCli, panel, view],
   );
   const pluginErrors = usePluginErrors();
 

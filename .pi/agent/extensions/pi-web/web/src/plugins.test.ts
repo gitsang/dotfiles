@@ -197,6 +197,62 @@ test("401 reset: App.tsx drops the main-view request and the dock panel with the
   assert.match(handler, /setRightPanelId\(null\)/);
 });
 
+test("host bridge: plugins can open the host's Import and Start CLI dialogs (`host.openImport` / `host.openStartCli`)", () => {
+  // No DOM runner here either: the bridge is pinned on the source. The sidebar
+  // facet's header carries the two buttons (`pi-panel:sidebar`), so the plugin
+  // API has to expose the host dialogs it opens them with — `PluginHostActions`
+  // (ctx.host), `HostSlotProps` (slot `host` prop) and the App/runtime wiring
+  // behind them.
+  const types = readFileSync(new URL("./plugins/types.ts", import.meta.url), "utf8");
+  const actions = /export interface PluginHostActions \{([\s\S]*?)\n\}/.exec(types)?.[1] ?? "";
+  assert.match(actions, /openImport\(\): void;/, "PluginHostActions must expose openImport");
+  assert.match(actions, /openStartCli\(\): void;/, "PluginHostActions must expose openStartCli");
+  const slotProps = /export interface HostSlotProps \{([\s\S]*?)\n\}/.exec(types)?.[1] ?? "";
+  assert.match(slotProps, /openImport\(\): void;/, "HostSlotProps must expose openImport");
+  assert.match(slotProps, /openStartCli\(\): void;/, "HostSlotProps must expose openStartCli");
+
+  // runtime: the module-level actions carry both, the per-plugin `ctx.host`
+  // bridge forwards them, and the fallback plugin (a slot rendered without a
+  // plugin context) does too.
+  const runtime = readFileSync(new URL("./plugins/runtime.tsx", import.meta.url), "utf8");
+  const hostActions = /export interface HostActions \{([\s\S]*?)\n\}/.exec(runtime)?.[1] ?? "";
+  assert.match(hostActions, /openImport\(\): void;/);
+  assert.match(hostActions, /openStartCli\(\): void;/);
+  assert.match(runtime, /hostActions\.openImport\(\);/);
+  assert.match(runtime, /hostActions\.openStartCli\(\);/);
+  const slot = readFileSync(new URL("./plugins/Slot.tsx", import.meta.url), "utf8");
+  const fallback = /function fallbackPlugin\([\s\S]*?\n\}/.exec(slot)?.[0] ?? "";
+  assert.match(fallback, /openImport: host\.openImport,/);
+  assert.match(fallback, /openStartCli: host\.openStartCli,/);
+
+  // App: the two dialog openers are registered with the bridge, ride on every
+  // slot host, and reach the sidebar column (which builds its own slot host).
+  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+  const registered = /setHostActions\(\{([\s\S]*?)\}\)/.exec(app)?.[1] ?? "";
+  assert.match(registered, /openImport: openImportDialog,/);
+  assert.match(registered, /openStartCli: handleOpenStartCli,/);
+  const appSlotHost = /const slotHost = useMemo<HostSlotProps>\(([\s\S]*?)\n  \);/.exec(app)?.[1] ?? "";
+  assert.match(appSlotHost, /openImport: openImportDialog,/);
+  assert.match(appSlotHost, /openStartCli: handleOpenStartCli,/);
+  assert.match(app, /<Sidebar\b[\s\S]*?onImport=\{openImportDialog\}[\s\S]*?onStartCli=\{handleOpenStartCli\}/);
+  // `handleOpenStartCli` must be declared before the effect that registers it
+  // (a `const` in a dependency array is a TDZ read at render time).
+  assert.ok(
+    app.indexOf("const handleOpenStartCli = useCallback(") < app.indexOf("setHostActions({"),
+    "the setHostActions effect must sit below handleOpenStartCli",
+  );
+
+  const sidebar = readFileSync(new URL("./components/Sidebar.tsx", import.meta.url), "utf8");
+  const sidebarHost = /const slotHost = useMemo<HostSlotProps>\(([\s\S]*?)\n  \);/.exec(sidebar)?.[1] ?? "";
+  assert.match(sidebarHost, /openImport: onImport,/);
+  assert.match(sidebarHost, /openStartCli: onStartCli,/);
+  // the host's own Import / Start CLI buttons stay where they were (the main
+  // header) — this only adds a second entry point inside the sidebar plugin
+  const header = readFileSync(new URL("./components/Header.tsx", import.meta.url), "utf8");
+  assert.match(header, /label="Import session"/);
+  assert.match(header, /label="Start CLI"/);
+});
+
 test("useSlotSnapshot/selectContributions: `main` narrows to one id, the rest keep every contribution", () => {
   register("main", { id: "a" }, A);
   register("main", { id: "b" }, B);

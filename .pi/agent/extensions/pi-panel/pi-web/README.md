@@ -116,9 +116,13 @@ Browser ES module with React 19 externalized (the host resolves `react` and
 
 - header `Pi agents` + count pill + running indicator (`N running`, accent
   color) + a waiting indicator (`N waiting`, purple) placed right after it when
-  any agent is waiting; when the active tmux
-  scope hides other live records it shows an `all N` switch (and `tmux only`
-  to switch back), with a tooltip explaining the scope;
+  any agent is waiting, then two icon-only buttons at the right end — `Import
+  session` and `Start CLI` (lucide `Import` / `Terminal`, `aria-label` +
+  `title`), which call `host.openImport()` / `host.openStartCli()` and open the
+  host's own dialogs. There is no scope switch: the facet always subscribes to
+  the server's default scope (the active tmux server — "only the current
+  one"), so the `all N` / `tmux only` pill and the `{ scope: "all" }` query are
+  gone (the server facet still supports `?scope=all`);
   the header counts are the frame's `genCount`/`waitingCount`, computed by the
   server facet from `effectiveRecordState` — the same values the tmux sidebar
   header (`Pi agents · N · G running · W waiting`) derives from the same
@@ -221,7 +225,8 @@ sheet and the host stylesheet is never touched.
 | agent card | shadcn `Card` (`size="sm"`, `role="button"` + `tabIndex` + Enter/Space) |
 | header count, card chips (model / thinking / ext / branch), group count | shadcn `Badge` (the card chips keep the item's own pi-status RGB as `color`, fill = 13 % currentColor) |
 | lead (`Bots`) group fold, per-card subagent fold | `Collapsible` + `CollapsibleTrigger asChild` + `Button` (two independent folds — never an `Accordion`) |
-| fold triggers, subagent rows, `all N` / `tmux only` scope switch | shadcn `Button` (`ghost`/`outline`, `size="xs"`, `rounded-full` for the scope pill) |
+| fold triggers, subagent rows | shadcn `Button` (`ghost`, `size="xs"`, `rounded-full`) |
+| header actions (`Import session` / `Start CLI`) | shadcn `Button` (`ghost`, `size="icon-xs"`, 18px square, lucide `Import` / `Terminal` 12px — the host `IconButton` would drag a Radix `Tooltip` in and need a plugin-owned `TooltipProvider`) |
 | rule between the lead group and the flat list | `Separator` (non-decorative → keeps `role="separator"`) |
 | context progress bar | `Progress` (52×5px, `--bg-active` track, the item's colour on the indicator via a `--ctxbar` variable on the root, `aria-valuenow` stated by the plugin because `ui/progress` keeps `value` for the transform and does not forward it to the Radix root) |
 | `Loading agents…` / `No active agents` | `Empty` + `EmptyDescription` |
@@ -268,11 +273,11 @@ different bytes for identical sources:
 ```bash
 cd /home/sang/.pi/agent/extensions && \
 node pi-web/scripts/build-plugin-web.mjs pi-panel/pi-web
-# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/web.js (195675 bytes)
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/web.js (196284 bytes)
 ```
 
-(The committed file was built from that cwd: 195675 bytes, md5
-`6d557c96c7b953f1a4359703d5c5ec36`. Rebuilding twice from the same cwd is byte-identical; rebuilding
+(The committed file was built from that cwd: 196284 bytes, md5
+`48921ac6c9f1e67c82e7bf0acf165459`. Rebuilding twice from the same cwd is byte-identical; rebuilding
 from `~` produces the same size but different module comments, so keep the cwd
 fixed when checking `git diff`.)
 

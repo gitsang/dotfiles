@@ -179,6 +179,10 @@ interface PluginWebContext {
   host: {
     openSession(agentId: string): void;
     toast(text: string, kind?: "error" | "info" | "success"): void;
+    /** Open the host's Import-session dialog (same dialog as the header button). */
+    openImport(): void;
+    /** Open the host's Start-CLI dialog (same dialog as the header button). */
+    openStartCli(): void;
   };
 }
 
@@ -268,6 +272,10 @@ interface HostSlotProps {
   selectedSession: { id: string; pid?: number | null } | null;
   openSession(agentId: string): void;
   toast(text: string, kind?: "error" | "info" | "success"): void;
+  /** Open the host's Import-session dialog (same dialog as the header button). */
+  openImport(): void;
+  /** Open the host's Start-CLI dialog (same dialog as the header button). */
+  openStartCli(): void;
   /** Right-hand dock panel controls (see `sidebar.right` below). */
   panel: HostPanelControls;
   /** Main view controls (see `main` below). */

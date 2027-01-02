@@ -6,7 +6,7 @@
  * `web-style.test.ts` pins the stylesheet contract; this suite pins the
  * *migration contract*:
  *
- *  1. the chrome (cards, chips, fold heads, subagent rows, scope switch, empty
+ *  1. the chrome (cards, chips, fold heads, subagent rows, header actions, empty
  *     state, divider, context bar) is built from the host's vendored shadcn
  *     primitives with lucide icons — no hand-written `<svg>`, no innerHTML, no
  *     text glyphs;
@@ -102,7 +102,7 @@ test("the sidebar chrome is built from the host's shadcn primitives with lucide 
 		"pi-panel-chip",
 		"pi-panel-count",
 		"pi-panel-divider",
-		"pi-panel-scope",
+		"pi-panel-head-action",
 		"pi-panel-ctxbar",
 		"pi-panel-sub-row",
 		"pi-panel-group-toggle",
@@ -222,6 +222,21 @@ test("the compiled sheet drives the migrated controls from host tokens (no palet
 		/\[data-slot=progress-indicator\]\{background-color:var\(--ctxbar\)\}/.test(css),
 		"the context bar indicator must read the item colour variable",
 	);
+	// the card's 6/4/5px padding overrides the host Card's `py-(--card-spacing)`
+	// with important utilities: the kanban facet's compiled sheet lands later in
+	// the document and ships the same `py-(--card-spacing)`, which at equal
+	// specificity beat the plain `pb-[5px]` and widened every card by 7px as soon
+	// as the board view opened. `pt-1!` is the symmetric half: a sheet that ships
+	// only `py-(--card-spacing)` must not push the 4px top back to 12px either.
+	assert.ok(TSX.includes("pt-1! pb-[5px]! text-xs"), "the card's 4px top and 5px bottom padding must both stay important");
+	assert.ok(
+		css.includes(".pb-\\[5px\\]\\!{padding-bottom:5px!important}"),
+		"the compiled sheet must carry the important pb-[5px] rule",
+	);
+	assert.ok(
+		css.includes(".pt-1\\!{padding-top:var(--spacing)!important}"),
+		"the compiled sheet must carry the important pt-1 rule",
+	);
 	// raw-colour contract for the compiled output: no bridged shadcn colour name
 	// may resolve to a literal, and the only literals left belong to Tailwind's
 	// own defaults (transparent / ring offset / ring shadows)
@@ -240,6 +255,37 @@ test("the compiled sheet drives the migrated controls from host tokens (no palet
 			`unexpected colour literal for ${name} in the compiled sheet`,
 		);
 	}
+});
+
+test("the store-wide `all N` scope switch is gone: the sidebar lists only the active tmux server", () => {
+	// The user asked for the `（all 17）` pill to go and for the list to stop
+	// probing the whole store (`{ scope: "all" }`): one frame stream, always on
+	// the server's default scope. The server facet keeps its scope/selectScoped
+	// path (`server.test.ts` pins it); the client no longer reads it.
+	for (const gone of ["scopeMode", "setScopeMode", "pi-panel-scope", "showAllToggle", "showTmuxToggle", "storeCount", 'scope: "all"']) {
+		assert.equal(TSX.includes(gone), false, `web.tsx still carries the scope switch: ${gone}`);
+		assert.equal(BUNDLE.includes(gone), false, `web.js still carries the scope switch: ${gone}`);
+	}
+	for (const gone of ["all 17", "tmux only", "Showing active tmux scope"]) {
+		assert.equal(TSX.includes(gone), false, `web.tsx still renders the scope pill: ${gone}`);
+	}
+	// the frames scope is no longer typed or read on the client
+	assert.equal(TSX.includes("FrameScope"), false, "web.tsx still types the frame scope");
+	assert.equal(/frame\??\.scope\b/.test(TSX), false, "web.tsx still reads the frame scope");
+	// the `N` count Badge is NOT the scope pill — it stays
+	assert.ok(TSX.includes("pi-panel-count"), "the agent-count badge must stay in the header");
+	assert.ok(BUNDLE.includes("pi-panel-count"), "the agent-count badge must stay in the bundle");
+	// the freed space now carries the two host-dialog buttons, after the spacer
+	const headStart = TSX.indexOf('className="pi-panel-head ');
+	const head = TSX.slice(headStart, TSX.indexOf('<div className={AGENTS_UTIL}>', headStart));
+	const spacerAt = head.indexOf("pi-panel-head-spacer");
+	assert.ok(spacerAt > 0, "the header spacer is missing");
+	const afterSpacer = head.slice(spacerAt);
+	assert.ok(afterSpacer.includes('aria-label="Import session"'), "Import must sit right of the spacer");
+	assert.ok(afterSpacer.includes('aria-label="Start CLI"'), "Start CLI must sit right of the spacer");
+	assert.ok(afterSpacer.indexOf("Import session") < afterSpacer.indexOf("Start CLI"), "Import comes before Start CLI");
+	assert.equal(head.includes("onClick={() => host.openImport()}"), true, "Import calls host.openImport()");
+	assert.equal(head.includes("onClick={() => host.openStartCli()}"), true, "Start CLI calls host.openStartCli()");
 });
 
 test("the hand-written CSS is down to the plugin's whitelisted keyframes and its markers survive", () => {
@@ -331,11 +377,14 @@ test("the hand-written CSS is down to the plugin's whitelisted keyframes and its
 	assert.ok(TSX.includes("overflow-y-auto"), "the agent column keeps its own scroll container");
 	// (d) the behaviour that must survive the chrome swap
 	for (const part of [
-		'eventsRef.current.open("frames", query)', // SSE frames + scopeMode
-		'scopeMode === "all" ? { scope: "all" } : {}',
+		'eventsRef.current.open("frames")', // SSE frames, default (active tmux) scope
 		'rpc.call("toggle", { agentId })', // the shared collapse RPC
 		"Toggle failed: ${describeError(error)}",
 		"host.openSession(agentId)",
+		"host.openImport()", // the header's Import-session button
+		"host.openStartCli()", // the header's Start CLI button
+		'aria-label="Import session"',
+		'aria-label="Start CLI"',
 		"readTreeState(treeStorage())", // browser-local lead-group fold
 		"writeTreeState(next, treeStorage())",
 		"sidebarSections(frame.agents)",

@@ -23,6 +23,10 @@ export interface PluginEvents {
 export interface PluginHostActions {
   openSession(agentId: string): void;
   toast(text: string, kind?: PluginToastKind): void;
+  /** Open the host's Import-session dialog. */
+  openImport(): void;
+  /** Open the host's Start-CLI dialog. */
+  openStartCli(): void;
 }
 
 /** The plugin's own client API exposed to slot components as `props.plugin`. */
@@ -66,6 +70,10 @@ export interface HostSlotProps {
   selectedSession: HostSelectedSession | null;
   openSession(agentId: string): void;
   toast(text: string, kind?: PluginToastKind): void;
+  /** Open the host's Import-session dialog (the sidebar header's Import button). */
+  openImport(): void;
+  /** Open the host's Start-CLI dialog (the sidebar header's Start CLI button). */
+  openStartCli(): void;
   /**
    * Right-hand dock panel controls. A `sidebar.right` contribution is only
    * rendered while its own id is the open panel; plugins in `sidebar.actions`

@@ -36,6 +36,8 @@ import type {
 export interface HostActions {
   openSession(agentId: string): void;
   toast(text: string, kind?: PluginToastKind): void;
+  openImport(): void;
+  openStartCli(): void;
 }
 
 export interface PluginLoadError {
@@ -57,6 +59,12 @@ let hostActions: HostActions = {
   toast(text: string, kind: PluginToastKind = "info") {
     const log = kind === "error" ? console.warn : console.info;
     log(`pi-web: ${text}`);
+  },
+  openImport() {
+    console.warn("pi-web: host openImport is not ready");
+  },
+  openStartCli() {
+    console.warn("pi-web: host openStartCli is not ready");
   },
 };
 
@@ -287,6 +295,12 @@ function createPluginRuntime(info: PluginInfo): PluginRuntime {
     },
     toast(text, kind) {
       hostActions.toast(text, kind);
+    },
+    openImport() {
+      hostActions.openImport();
+    },
+    openStartCli() {
+      hostActions.openStartCli();
     },
   };
 

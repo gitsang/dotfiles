@@ -41,6 +41,8 @@ import {
 	Database,
 	Gauge,
 	GitBranch,
+	Import,
+	Terminal,
 	Workflow,
 	Zap,
 } from "lucide-react";
@@ -138,17 +140,13 @@ interface WebAgent {
 	card: WebCard;
 }
 
-interface FrameScope {
-	mode: "auto" | "all";
-	tmuxScoped: boolean;
-	serverId: string | null;
-	hasTmux: boolean;
-}
-
+/**
+ * One `frames` SSE payload. The server facet still describes the scope it
+ * selected (`scope`, `storeRecordCount`); the sidebar always asks for the
+ * default (active tmux server) scope, so it reads neither.
+ */
 interface AgentsFrame {
 	seq: number;
-	scope: FrameScope;
-	storeRecordCount: number;
 	totalAgents: number;
 	genCount: number;
 	/** Agents only waiting on their subagents; absent from an older server facet. */
@@ -175,6 +173,8 @@ interface PluginClient {
 	host?: {
 		openSession(agentId: string): void;
 		toast(text: string, kind?: "error" | "info" | "success"): void;
+		openImport(): void;
+		openStartCli(): void;
 	};
 }
 
@@ -182,6 +182,9 @@ interface SlotHostProps {
 	selectedSession: { id: string; pid?: number | null } | null;
 	openSession(agentId: string): void;
 	toast(text: string, kind?: "error" | "info" | "success"): void;
+	/** Host dialogs: the sidebar header's Import / Start CLI buttons. */
+	openImport(): void;
+	openStartCli(): void;
 }
 
 interface SlotProps {
@@ -871,7 +874,15 @@ function AgentCard({ agent, now, collapsed, selected, onToggle, onOpen }: AgentC
 				// no inner gap. The card stays a `div role="button"` (it nests the
 				// subagent trigger and rows), so its keyboard ring is the sidebar's
 				// 2px accent outline rather than a Button's `focus-visible:ring`.
-				"min-w-0 cursor-pointer gap-0 rounded-sm bg-card px-1.5 pt-1 pb-[5px] text-xs leading-[1.45] outline-none ring-0 transition-colors",
+				// `pt-1!` / `pb-[5px]!` are important on purpose: the host Card carries
+				// `py-(--card-spacing)`, and the kanban facet's compiled sheet lands
+				// later in the document (it renders the same `ui/card.tsx` classes
+				// inside `<main>`), so at equal specificity its padding-block won
+				// and every card's top/bottom padding jumped to 12px as soon as the
+				// board view opened. Both halves of the pair stay important so a
+				// future sheet that ships only `py-(--card-spacing)` cannot push the
+				// 4px top back to 12px either.
+				"min-w-0 cursor-pointer gap-0 rounded-sm bg-card px-1.5 pt-1! pb-[5px]! text-xs leading-[1.45] outline-none ring-0 transition-colors",
 				// ≤820px: the sidebar column is the host drawer, where a card is a 44px touch target.
 				"max-[820px]:min-h-11",
 				"hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-primary",
@@ -1013,20 +1024,20 @@ const GROUP_TOGGLE_UTIL = cn(
 );
 
 /**
- * The `all N` / `tmux only` scope switch: shadcn `Button` (`outline`, `xs`)
- * rounded to the pill the header had, transparent on the dark fill the outline
- * variant adds, and 40px tall in the ≤820px drawer (the sidebar is a touch
- * drawer there).
+ * The header's Import / Start CLI buttons: shadcn `Button` (`ghost`,
+ * `icon-xs`) trimmed to the header's 18px row (the badge's height) and a 40px
+ * square in the ≤820px drawer, where the sidebar is a touch drawer. The host's
+ * `IconButton` is not used: it brings a Radix `Tooltip` with it, which needs a
+ * provider of the plugin's own (the bundle ships its own radix copy) — these
+ * two are icon-only, so `aria-label` + `title` name them instead.
  */
-const SCOPE_UTIL = cn(
-	"pi-panel-scope h-[18px] rounded-full px-1.5 text-[10px] leading-[1.4] font-normal text-faint dark:bg-transparent",
-	"hover:bg-accent hover:text-foreground",
-	"max-[820px]:min-h-10",
+const HEAD_ACTION_UTIL = cn(
+	"pi-panel-head-action size-[18px] rounded-full text-faint",
+	"max-[820px]:size-10",
 );
 
 export function Sidebar({ plugin, host }: SlotProps) {
 	const [frame, setFrame] = useState<AgentsFrame | null>(null);
-	const [scopeMode, setScopeMode] = useState<"auto" | "all">("auto");
 	const [now, setNow] = useState<number>(() => Date.now());
 	// The lead group fold is browser-local (the subagent fold is shared with the
 	// terminal sidebar through the `toggle` RPC, so it is not duplicated here).
@@ -1034,13 +1045,13 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	const eventsRef = useRef(plugin.events);
 	eventsRef.current = plugin.events;
 
-	// One SSE subscription per scope; structured frames arrive on store or
-	// collapse-state changes (no terminal-text frame polling).
+	// One SSE subscription, always on the server's default scope (the active
+	// tmux server — "only the current one"); structured frames arrive on store
+	// or collapse-state changes (no terminal-text frame polling).
 	useEffect(() => {
 		let active = true;
 		setFrame(null);
-		const query = scopeMode === "all" ? { scope: "all" } : {};
-		const conn = eventsRef.current.open("frames", query);
+		const conn = eventsRef.current.open("frames");
 		const off = conn.on("frame", (data) => {
 			if (!active) return;
 			if (typeof data !== "object" || data === null) return;
@@ -1061,7 +1072,7 @@ export function Sidebar({ plugin, host }: SlotProps) {
 				// ignore
 			}
 		};
-	}, [scopeMode]);
+	}, []);
 
 	// Running/queued subagent durations are derived from startedAt on the
 	// client, so a local 1 s clock keeps them moving even when no frame arrives.
@@ -1113,15 +1124,6 @@ export function Sidebar({ plugin, host }: SlotProps) {
 	const totalAgents = frame?.totalAgents ?? 0;
 	const genCount = frame?.genCount ?? 0;
 	const waitingCount = frame?.waitingCount ?? 0;
-	const storeCount = frame?.storeRecordCount ?? 0;
-	const scope = frame?.scope;
-	const showAllToggle = scope !== undefined
-		&& scope.mode === "auto"
-		&& scope.hasTmux
-		&& storeCount > totalAgents;
-	const showTmuxToggle = scope !== undefined
-		&& scope.mode === "all"
-		&& scope.hasTmux;
 
 	let body: ReactNode;
 	if (frame === null) {
@@ -1253,30 +1255,28 @@ export function Sidebar({ plugin, host }: SlotProps) {
 					</span>
 				)}
 				<span className="pi-panel-head-spacer flex-1" />
-				{showAllToggle && (
-					<Button
-						type="button"
-						variant="outline"
-						size="xs"
-						className={SCOPE_UTIL}
-						title={`Showing active tmux scope (${totalAgents} of ${storeCount} live pi-status records)`}
-						onClick={() => setScopeMode("all")}
-					>
-						all {storeCount}
-					</Button>
-				)}
-				{showTmuxToggle && (
-					<Button
-						type="button"
-						variant="outline"
-						size="xs"
-						className={SCOPE_UTIL}
-						title="Show only the active tmux server, like the tmux sidebar"
-						onClick={() => setScopeMode("auto")}
-					>
-						tmux only
-					</Button>
-				)}
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					className={HEAD_ACTION_UTIL}
+					title="Import session"
+					aria-label="Import session"
+					onClick={() => host.openImport()}
+				>
+					<Import aria-hidden="true" className="size-3 shrink-0" />
+				</Button>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					className={HEAD_ACTION_UTIL}
+					title="Start CLI"
+					aria-label="Start CLI"
+					onClick={() => host.openStartCli()}
+				>
+					<Terminal aria-hidden="true" className="size-3 shrink-0" />
+				</Button>
 			</div>
 			<div className={AGENTS_UTIL}>{body}</div>
 		</div>

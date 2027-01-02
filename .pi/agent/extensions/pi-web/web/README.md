@@ -111,7 +111,7 @@ daemon is bound to.
   `composer.status` (line below the composer). Slot components receive
   `{ plugin, host }`: `plugin` is the plugin's own client API (`name`,
   `version`, `title`, `rpc.call`, `events.open`, `host`) and `host` is
-  `{ selectedSession, openSession, toast, panel, view }`, plus `composer: { hint,
+  `{ selectedSession, openSession, toast, openImport, openStartCli, panel, view }`, plus `composer: { hint,
   sessionId, source, state }` in the `composer.status` slot. Each contribution
   has its own error boundary; load/activation failures are logged and shown as
   a small non-blocking note under the slot. See **Plugin host** below.
@@ -950,7 +950,9 @@ facets. The browser loads only the web facet.
   `title`; `slots.register(slot, {id, order?, title?}, component) => disposer`;
   `rpc.call<T>(method, params?)`; `events.open(stream, query?) =>
   PluginEventConnection`; `host.openSession(agentId)` /
-  `host.toast(text, kind?)`. Only declared slots are accepted; registration
+  `host.toast(text, kind?)` / `host.openImport()` / `host.openStartCli()`
+  (the host's Import-session and Start-CLI dialogs, the same two the header
+  buttons open). Only declared slots are accepted; registration
   into an undeclared slot (or with a duplicate id) is ignored with a console
   warning.
 - **Slots** (`src/plugins/registry.ts` + `src/plugins/Slot.tsx`): declared
@@ -965,7 +967,7 @@ facets. The browser loads only the web facet.
   (matching) contributions
   renders nothing at all, so an unused slot takes no space.
   `host` is `{ selectedSession: { id, pid? } | null, openSession(agentId),
-  toast(text, kind?), panel, view }`; `openSession` resolves `agentId` against sessions by
+  toast(text, kind?), openImport(), openStartCli(), panel, view }`; `openSession` resolves `agentId` against sessions by
   `id === agentId` or `String(pid) === agentId` / `Number(agentId) === pid`.
   A miss on the cached list forces one refresh of `GET /api/sessions` and
   retries (the browser list lags behind the plugin's own view: 6 s poll,
