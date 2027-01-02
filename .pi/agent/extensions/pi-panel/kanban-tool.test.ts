@@ -217,6 +217,8 @@ test("the kanban tool definition is static and its schema lists every action", (
 		"labels",
 		"lists",
 		"label",
+		"add",
+		"remove",
 		"weight",
 		"startDate",
 		"dueDate",
@@ -470,7 +472,7 @@ test("events reports the board log, newest N, project and global", (t) => {
 	const ctx = makeCtx(harness);
 	useProject(ctx);
 	run(ctx, { action: "new", project: "project", title: "Logged" });
-	run(ctx, { action: "move", id: "project#1", list: "state-done" });
+	run(ctx, { action: "label", id: "project#1", add: ["state::done"] });
 	run(ctx, { action: "comment", id: "project#1", message: "hi" });
 
 	const events = run(ctx, { action: "events", limit: 2 });
@@ -486,7 +488,7 @@ test("events reports the board log, newest N, project and global", (t) => {
 });
 
 // ---------------------------------------------------------------------------
-// update / move / conflict
+// update / label / conflict
 // ---------------------------------------------------------------------------
 
 test("update patches fields and refuses a stale expectedRev with the current item", (t) => {
@@ -531,49 +533,68 @@ test("update patches fields and refuses a stale expectedRev with the current ite
 	assert.match(errorOf(noStatus).message, /at least one of/);
 });
 
-test("move takes a list, validates it and never closes an item", (t) => {
+test("label adds and takes off labels (scoped ones replace their scope) and never closes an item", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
 	useProject(ctx);
-	run(ctx, { action: "new", project: "project", title: "Movable" });
+	run(ctx, { action: "new", project: "project", title: "Labelled" });
 
-	const missing = run(ctx, { action: "move", id: "project#1" });
-	assert.equal(errorOf(missing).code, "invalid_request");
-	assert.match(errorOf(missing).message, /needs `list`/);
+	const empty = run(ctx, { action: "label", id: "project#1" });
+	assert.equal(errorOf(empty).code, "invalid_request");
+	assert.match(errorOf(empty).message, /needs `add` and\/or `remove`/);
 
-	const unknown = run(ctx, { action: "move", id: "project#1", list: "shipping" });
-	assert.equal(errorOf(unknown).code, "invalid_request");
-	assert.match(
-		errorOf(unknown).message,
-		/unknown list "shipping" for project; lists: open, state-doing, state-todo, state-idea, state-done, closed/,
-	);
+	const malformed = run(ctx, { action: "label", id: "project#1", add: [""] });
+	assert.equal(errorOf(malformed).code, "invalid_request");
+	assert.match(errorOf(malformed).message, /arrays of non-empty labels/);
 
-	// a list id, its label and its short name all resolve to the same list
-	const moved = run(ctx, { action: "move", id: "project#1", list: "state-todo" });
-	assert.equal(moved.isError, undefined, text(moved));
-	assert.match(text(moved), /^moved project#1 to state-todo \(rev 2\)/);
-	assert.deepEqual((moved.details.item as { labels: string[] }).labels, ["state::todo"]);
+	// a plain label is added, and adding it twice is idempotent
+	const added = run(ctx, { action: "label", id: "project#1", add: ["bug"] });
+	assert.equal(added.isError, undefined, text(added));
+	assert.match(text(added), /^project#1 labels: bug \(rev 2\)/);
+	assert.deepEqual((added.details.item as { labels: string[] }).labels, ["bug"]);
 
-	const done = run(ctx, { action: "move", id: "project#1", list: "state-done" });
+	// a scoped label replaces the item's label of the same scope (nothing else)
+	const scoped = run(ctx, { action: "label", id: "project#1", add: ["state::doing", "priority::high"] });
+	assert.equal(scoped.isError, undefined, text(scoped));
+	assert.deepEqual((scoped.details.item as { labels: string[] }).labels, ["bug", "state::doing", "priority::high"]);
+	const swapped = run(ctx, { action: "label", id: "project#1", add: ["state::idea"] });
+	assert.equal(swapped.isError, undefined, text(swapped));
+	assert.deepEqual((swapped.details.item as { labels: string[] }).labels, ["bug", "state::idea", "priority::high"]);
+
+	// no label closes an item: state::done is an ordinary label
+	const done = run(ctx, { action: "label", id: "project#1", add: ["state::done"] });
 	assert.equal(done.isError, undefined, text(done));
-	assert.deepEqual((done.details.item as { labels: string[] }).labels, ["state::done"]);
 	const shown = run(ctx, { action: "show", id: "project#1" });
 	assert.equal(
 		(shown.details.item as { closedAt: number | null }).closedAt,
 		null,
-		"state::done is a label, not a close: closedAt stays null",
+		"a label is not a close: closedAt stays null",
 	);
 	assert.equal((shown.details.item as { archived?: boolean }).archived, undefined);
 
-	// the short label name replaces the state label too (scoped labels are exclusive)
-	const byShort = run(ctx, { action: "move", id: "project#1", list: "idea" });
-	assert.equal(byShort.isError, undefined, text(byShort));
-	assert.deepEqual((byShort.details.item as { labels: string[] }).labels, ["state::idea"]);
+	// removing: a scoped label drops its whole scope, a plain label just itself
+	const removed = run(ctx, { action: "label", id: "project#1", remove: ["state::done", "bug"] });
+	assert.equal(removed.isError, undefined, text(removed));
+	assert.deepEqual((removed.details.item as { labels: string[] }).labels, ["priority::high"]);
+	const cleared = run(ctx, { action: "label", id: "project#1", remove: ["priority::high"] });
+	assert.equal(cleared.isError, undefined, text(cleared));
+	assert.deepEqual((cleared.details.item as { labels: string[] }).labels, []);
+	assert.match(text(cleared), /labels: \(none\)/);
 
-	const stale = run(ctx, { action: "move", id: "project#1", list: "state-todo", expectedRev: 1 });
+	// remove and add in one call: `remove` first (a scope drop would eat the add)
+	const together = run(ctx, {
+		action: "label",
+		id: "project#1",
+		add: ["state::doing"],
+		remove: ["state::todo"],
+	});
+	assert.equal(together.isError, undefined, text(together));
+	assert.deepEqual((together.details.item as { labels: string[] }).labels, ["state::doing"]);
+
+	const stale = run(ctx, { action: "label", id: "project#1", add: ["x"], expectedRev: 1 });
 	assert.equal(errorOf(stale).code, "conflict");
 
-	const notFound = run(ctx, { action: "move", id: "project#42", list: "state-todo" });
+	const notFound = run(ctx, { action: "label", id: "project#42", add: ["x"] });
 	assert.equal(errorOf(notFound).code, "not_found");
 });
 
@@ -585,7 +606,7 @@ test("an explicit expectedRev that is not a non-negative integer is invalid_requ
 
 	const actions = [
 		{ action: "update", id: "project#1", title: "Renamed" },
-		{ action: "move", id: "project#1", list: "state-doing" },
+		{ action: "label", id: "project#1", add: ["state::doing"] },
 		{ action: "archive", id: "project#1" },
 	];
 	for (const action of actions) {
@@ -1115,7 +1136,7 @@ test("new and update keep scoped labels exclusive and there is no status field",
 	const labelled = run(ctx, { action: "new", project: "project", title: "Labelled", labels: ["bug", "state::doing"] });
 	assert.equal(labelled.isError, undefined, text(labelled));
 	assert.deepEqual((labelled.details.item as { labels: string[] }).labels, ["bug", "state::doing"]);
-	assert.match(text(labelled), /^created project#2 in state::doing: Labelled/);
+	assert.match(text(labelled), /^created project#2: Labelled/);
 
 	// two state labels: the last one wins (scoped labels are exclusive)
 	const exclusive = run(ctx, {
@@ -1142,62 +1163,15 @@ test("new and update keep scoped labels exclusive and there is no status field",
 	assert.deepEqual((swapped.details.item as { labels: string[] }).labels, ["state::idea", "x"]);
 });
 
-test("move takes a list: open/closed close and reopen, state lists swap the state label", (t) => {
-	const harness = makeHarness(t);
-	const ctx = makeCtx(harness);
-	useProject(ctx);
-	run(ctx, { action: "new", project: "project", title: "Movable", labels: ["ui", "state::doing"] });
-
-	// an unknown list names the lists the board has
-	const unknown = run(ctx, { action: "move", id: "project#1", list: "nope" });
-	assert.equal(errorOf(unknown).code, "invalid_request");
-	assert.match(errorOf(unknown).message, /unknown list "nope" for project; lists: open, state-doing, state-todo, state-idea, state-done, closed/);
-
-	// list id, label full name and short label name all resolve to the state list
-	const byList = run(ctx, { action: "move", id: "project#1", list: "state-idea" });
-	assert.equal(byList.isError, undefined, text(byList));
-	assert.match(text(byList), /^moved project#1 to state-idea \(rev 2\)/);
-	assert.deepEqual((byList.details.item as { labels: string[] }).labels, ["ui", "state::idea"]);
-
-	const byLabel = run(ctx, { action: "move", id: "project#1", list: "state::doing" });
-	assert.equal(byLabel.isError, undefined, text(byLabel));
-	assert.deepEqual((byLabel.details.item as { labels: string[] }).labels, ["ui", "state::doing"]);
-
-	const byShort = run(ctx, { action: "move", id: "project#1", list: "todo" });
-	assert.equal(byShort.isError, undefined, text(byShort));
-	assert.match(text(byShort), /^moved project#1 to state-todo/);
-
-	// list: closed closes (archived + closedAt), labels untouched
-	const closed = run(ctx, { action: "move", id: "project#1", list: "closed" });
-	assert.equal(closed.isError, undefined, text(closed));
-	assert.match(text(closed), /^moved project#1 to closed \(rev 5\)/);
-	assert.equal((closed.details.item as { archived?: boolean }).archived, true);
-	assert.deepEqual((closed.details.item as { labels: string[] }).labels, ["ui", "state::todo"], "close keeps the labels");
-
-	// list: open reopens without touching the labels
-	const opened = run(ctx, { action: "move", id: "project#1", list: "open" });
-	assert.equal(opened.isError, undefined, text(opened));
-	assert.match(text(opened), /^moved project#1 to open \(rev 6\)/);
-	assert.equal((opened.details.item as { archived?: boolean }).archived, undefined);
-	assert.deepEqual((opened.details.item as { labels: string[] }).labels, ["ui", "state::todo"]);
-
-	// moving a closed card back onto a state list reopens it (the kernel says so)
-	run(ctx, { action: "move", id: "project#1", list: "closed" });
-	const reopen = run(ctx, { action: "move", id: "project#1", list: "state-doing" });
-	assert.equal(reopen.isError, undefined, text(reopen));
-	assert.equal((reopen.details.item as { archived?: boolean }).archived, undefined);
-	assert.match(text(reopen), /reopened/);
-});
-
-test("move { list } onto another scope's label list applies that label and keeps the state label", (t) => {
+test("a label list is a plain label: add/remove drives the board and close is its own axis", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
 	useProject(ctx, "project");
-	// project_update { lists } registers a priority::high list next to the state ones
+	// project_update { lists } registers a priority::high list next to the seed ones
 	const patched = run(ctx, {
 		action: "project_update",
 		project: "project",
-		labels: ["state::todo", "state::doing", "state::idea", "state::done", "priority::high"],
+		labels: ["state::doing", "state::todo", "state::idea", "state::done", "priority::high"],
 		lists: ["state::doing", "state::todo", "state::idea", "state::done", "priority::high"],
 	});
 	assert.equal(patched.isError, undefined, text(patched));
@@ -1207,11 +1181,52 @@ test("move { list } onto another scope's label list applies that label and keeps
 	);
 
 	run(ctx, { action: "new", project: "project", title: "Prioritised", labels: ["ui", "state::doing"] });
-	const moved = run(ctx, { action: "move", id: "project#1", list: "priority-high" });
+	// another scope's label is simply added beside the one it carries
+	const added = run(ctx, { action: "label", id: "project#1", add: ["priority::high"] });
+	assert.equal(added.isError, undefined, text(added));
+	assert.deepEqual(
+		(added.details.item as { labels: string[] }).labels,
+		["ui", "state::doing", "priority::high"],
+		"a label list of another scope only adds its label",
+	);
+	// ..and taking it off drops just that label
+	const removed = run(ctx, { action: "label", id: "project#1", remove: ["priority::high"] });
+	assert.equal(removed.isError, undefined, text(removed));
+	assert.deepEqual((removed.details.item as { labels: string[] }).labels, ["ui", "state::doing"]);
+
+	// the move between two label columns the TUI/web do: add the target, drop the source
+	const moved = run(ctx, {
+		action: "update",
+		id: "project#1",
+		labels: ["ui", "state::todo"],
+	});
 	assert.equal(moved.isError, undefined, text(moved));
-	assert.match(text(moved), /^moved project#1 to priority-high/);
-	const item = moved.details.item as { labels: string[] };
-	assert.deepEqual(item.labels, ["ui", "state::doing", "priority::high"], "a non-state list leaves the state label alone");
+	const board = run(ctx, { action: "board", project: "project" });
+	assert.match(text(board), /Doing \(0\):/);
+	assert.match(text(board), /Todo \(1\):\n {2}project#1 {2}Prioritised/);
+
+	// close is separate: a label patch on a closed item keeps it closed
+	run(ctx, { action: "close", id: "project#1" });
+	const relabel = run(ctx, { action: "label", id: "project#1", add: ["state::idea"] });
+	assert.equal(relabel.isError, undefined, text(relabel));
+	const closedItem = run(ctx, { action: "show", id: "project#1" }).details.item as {
+		archived?: boolean;
+		closedAt: number | null;
+		labels: string[];
+	};
+	assert.deepEqual(closedItem.labels, ["ui", "state::idea"]);
+	assert.equal(closedItem.archived, true, "a label patch never reopens an item");
+	assert.notEqual(closedItem.closedAt, null);
+
+	// reopening is explicit: update { archived: false } (or the reopen action)
+	const reopened = run(ctx, { action: "update", id: "project#1", archived: false });
+	assert.equal(reopened.isError, undefined, text(reopened));
+	const openItem = run(ctx, { action: "show", id: "project#1" }).details.item as {
+		archived?: boolean;
+		closedAt: number | null;
+	};
+	assert.equal(openItem.archived, undefined);
+	assert.equal(openItem.closedAt, null);
 });
 
 test("lists reports every board list, the List Options and the counts, deduplicated", (t) => {
@@ -1232,7 +1247,8 @@ test("lists reports every board list, the List Options and the counts, deduplica
 	assert.match(text(lists), /\n {2}state-doing +Doing +1 item\n/);
 	assert.match(text(lists), /\n {2}state-todo +Todo +1 item {2}\(\+1 closed\)\n/);
 	assert.match(text(lists), /\n {2}closed +Closed +1 item {2}\(hidden: showClosedList is false\)\n/);
-	assert.match(text(lists), /move an item into a list with: \{ action: "move", id, list: <list id> \}/);
+	assert.match(text(lists), /add or remove labels with: \{ action: "label", id, add: \[<label>\] \}/);
+	assert.match(text(lists), /close\/reopen with: \{ action: "close", id \}/);
 	assert.match(text(lists), /add, remove or reorder label lists with: \{ action: "project_update", project, lists:/);
 	const details = lists.details as {
 		total: number;
@@ -1456,7 +1472,7 @@ test("migrate brings an old store to the board-list shape, is idempotent and hon
 	assert.equal(report.statusesStripped, 2, "both legacy status fields are stripped");
 	assert.equal(report.projects[0]?.project, "old");
 	assert.equal(report.projects[0]?.boardAdded, true);
-	assert.deepEqual(report.projects[0]?.labelsAdded, ["state::todo", "state::doing", "state::idea", "state::done"]);
+	assert.deepEqual(report.projects[0]?.labelsAdded, ["state::doing", "state::todo", "state::idea", "state::done"]);
 	assert.equal(report.backup !== null && existsSync(report.backup), true);
 	assert.match(text(migrated), /backup: /);
 	assert.match(text(migrated), /2 legacy status fields stripped/);
@@ -1469,13 +1485,16 @@ test("migrate brings an old store to the board-list shape, is idempotent and hon
 	const registry = JSON.parse(readFileSync(join(root, "projects.json"), "utf8")) as {
 		projects: Array<{ columns: unknown[]; labels: string[]; board: { lists: Array<{ id: string; label?: string }>; showOpenList: boolean; showClosedList: boolean } }>;
 	};
-	assert.deepEqual(registry.projects[0]?.labels, ["state::todo", "state::doing", "state::idea", "state::done"]);
+	assert.deepEqual(registry.projects[0]?.labels, ["state::doing", "state::todo", "state::idea", "state::done"]);
 	assert.equal(registry.projects[0]?.columns.length, 5, "columns stays for old readers");
+	// a board derived from a legacy `columns[]` is plain labels: the declared column
+	// names are the list labels (no state scope, no planning → idea fold)
 	assert.deepEqual(registry.projects[0]?.board.lists.map((list) => list.label), [
-		"state::doing",
-		"state::todo",
-		"state::idea",
-		"state::done",
+		"doing",
+		"todo",
+		"planning",
+		"idea",
+		"done",
 	]);
 	assert.equal(registry.projects[0]?.board.showOpenList, true);
 	assert.equal(registry.projects[0]?.board.showClosedList, false);
@@ -1490,7 +1509,7 @@ test("migrate brings an old store to the board-list shape, is idempotent and hon
 	assert.match(text(again), /already migrated — nothing was written/);
 });
 
-test("show marks an item that has no state:: label; the board still lists it in Open", (t) => {
+test("show lists the labels only — there is no derived state line", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
 	useProject(ctx, "project", "Project");
@@ -1502,7 +1521,7 @@ test("show marks an item that has no state:: label; the board still lists it in 
 			v: 1,
 			number: 1,
 			project: "project",
-			title: "No state",
+			title: "No label",
 			description: "",
 			order: 1024,
 			assignees: [],
@@ -1519,16 +1538,17 @@ test("show marks an item that has no state:: label; the board still lists it in 
 
 	const shown = run(ctx, { action: "show", id: "project#1" });
 	assert.equal(shown.isError, undefined, text(shown));
-	assert.match(text(shown), /state: \(no state:: label — only in the Open list\)/);
+	assert.match(text(shown), /\nlabels: legacy\n/);
+	assert.equal(/^state: /m.test(text(shown)), false, "show never invents a state line");
 	assert.deepEqual((shown.details.item as { labels: string[] }).labels, ["legacy"]);
 	assert.equal("state" in (shown.details.item as Record<string, unknown>), false, "no derived state field");
 
 	const listed = run(ctx, { action: "board", project: "project" });
 	assert.match(text(listed), /^kanban project: 1 item \(open 1, state-doing 0, state-todo 0, state-idea 0, state-done 0\)/);
-	assert.match(text(listed), /Open \(1\):\n  project#1  No state  #legacy/);
+	assert.match(text(listed), /Open \(1\):\n  project#1  No label  #legacy/);
 });
 
-test("renderBoardText counts a card once across Open and its state list", (t) => {
+test("renderBoardText counts a card once across Open and its label lists", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
 	useProject(ctx, "project", "Project");
@@ -1545,7 +1565,7 @@ test("renderBoardText counts a card once across Open and its state list", (t) =>
 	assert.equal(boardText, rendered);
 });
 
-test("moving a closed item onto a state list reopens it (noted); update { labels } keeps it closed", (t) => {
+test("label patches never reopen a closed item and reopen is explicit (update { archived: false })", (t) => {
 	const harness = makeHarness(t);
 	const ctx = makeCtx(harness);
 	useProject(ctx);
@@ -1553,22 +1573,31 @@ test("moving a closed item onto a state list reopens it (noted); update { labels
 	run(ctx, { action: "close", id: "project#1" });
 	assert.equal((run(ctx, { action: "show", id: "project#1" }).details.item as { archived?: boolean }).archived, true);
 
-	// `move { list }` onto a state list reopens (the kernel default for a state label) and says so
-	const moved = run(ctx, { action: "move", id: "project#1", list: "state-done" });
-	assert.equal(moved.isError, undefined, text(moved));
-	assert.match(text(moved), /^moved project#1 to state-done \(rev \d+\)/);
-	assert.match(text(moved), /moved out of the Closed list onto a state list \(reopened\)/);
-	assert.match(String(moved.details.note ?? ""), /reopened/);
-	const afterMove = run(ctx, { action: "show", id: "project#1" }).details.item as {
+	// a label patch changes the labels and KEEPS the item closed
+	const labelled = run(ctx, { action: "label", id: "project#1", add: ["state::done"] });
+	assert.equal(labelled.isError, undefined, text(labelled));
+	const afterLabel = run(ctx, { action: "show", id: "project#1" }).details.item as {
 		archived?: boolean;
 		closedAt: number | null;
 		labels: string[];
 	};
-	assert.equal(afterMove.archived, undefined, "the state move took it out of the Closed list");
-	assert.equal(afterMove.closedAt, null);
-	assert.deepEqual(afterMove.labels, ["state::done"]);
+	assert.deepEqual(afterLabel.labels, ["state::done"]);
+	assert.equal(afterLabel.archived, true, "a label never reopens an item");
+	assert.notEqual(afterLabel.closedAt, null, "and keeps its close time");
 
-	// `update { labels }` changes the state label and KEEPS the item closed
+	// reopening is the archive flag: update { archived: false } reopens, labels kept
+	const reopened = run(ctx, { action: "update", id: "project#1", archived: false });
+	assert.equal(reopened.isError, undefined, text(reopened));
+	const afterReopen = run(ctx, { action: "show", id: "project#1" }).details.item as {
+		archived?: boolean;
+		closedAt: number | null;
+		labels: string[];
+	};
+	assert.equal(afterReopen.archived, undefined);
+	assert.equal(afterReopen.closedAt, null);
+	assert.deepEqual(afterReopen.labels, ["state::done"], "reopening leaves the labels alone");
+
+	// update { labels } changes the labels and keeps it closed again
 	run(ctx, { action: "close", id: "project#1" });
 	const updated = run(ctx, { action: "update", id: "project#1", labels: ["state::idea"] });
 	assert.equal(updated.isError, undefined, text(updated));

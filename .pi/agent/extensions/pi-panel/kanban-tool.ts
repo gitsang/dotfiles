@@ -28,10 +28,9 @@ import { BOARD_MIGRATION_VERSION, migrateAllBoards, migrateBoard, type Migration
 import {
 	defaultBoardConfig,
 	fail,
-	isStateLabel,
 	itemInList,
 	itemKey,
-	listForId,
+	labelScope,
 	normalizeBoardConfig,
 	nonEmptyString,
 	nonNegativeInt,
@@ -41,6 +40,8 @@ import {
 	resolveActor,
 	errorMessage,
 	visibleLists,
+	withScopedLabel,
+	withoutScopedLabel,
 	type BoardConfig,
 	type BoardList,
 	type BoardListKind,
@@ -73,7 +74,6 @@ import {
 	claimItem,
 	deleteItem,
 	linkItems,
-	moveItemToList,
 	readBoardItems,
 	rebuildDerived,
 	releaseItem,
@@ -84,7 +84,6 @@ import {
 	listEvents,
 	getItem,
 	type ItemPatch,
-	type MoveToListInput,
 	type MutationOptions,
 } from "./kanban/store.ts";
 
@@ -97,7 +96,7 @@ export const KANBAN_TOOL_ACTIONS = [
 	"show",
 	"new",
 	"update",
-	"move",
+	"label",
 	"claim",
 	"release",
 	"comment",
@@ -165,16 +164,22 @@ export const kanbanToolParameters = Type.Object({
 				'project_delete: delete even when the board still holds items (its board moves to boards/.trash/). delete: delete an item that is not in the Closed list yet (default false: an open item is refused — close it first).',
 		}),
 	),
-	list: Type.Optional(
-		Type.String({
-			description:
-				"move: the board list to move the item to — a list id (state-doing, open, closed), a label (state::doing, priority::high) or a short label name (doing). `open` reopens the item and `closed` closes it (the archive flag, labels untouched); a state:: list replaces the state label and reopens a closed item (moving out of Closed onto a state list); another label list applies that label.",
-		}),
-	),
 	label: Type.Optional(
 		Type.String({
 			description:
 				"board/list: only the items carrying this label — a full label (state::doing, priority::high) or a short name (doing, high).",
+		}),
+	),
+	add: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				"label: labels to add to the item (a scoped label `scope::name` replaces the item's label of the same scope).",
+		}),
+	),
+	remove: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				"label: labels to take off the item (a scoped label drops every label of its scope; a plain label matches itself).",
 		}),
 	),
 	showOpenList: Type.Optional(
@@ -205,13 +210,13 @@ export const kanbanToolParameters = Type.Object({
 	labels: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"new/update: replace the item's label list. Scoped labels (scope::name) are mutually exclusive — state::doing replaces state::todo; the state::* label IS the item's state. project_*: the project's label pool.",
+				"new/update: replace the item's label list. Scoped labels (scope::name) are mutually exclusive — state::doing replaces state::todo. project_*: the project's label pool.",
 		}),
 	),
 	lists: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				"project_update: replace the board's label lists, in board order (e.g. [\"state::doing\", \"state::todo\", \"state::idea\", \"state::done\"] — add, remove or reorder a label list; Open/Closed are implicit and stay). An empty array [] is legal: no label lists at all, only Open/Closed.",
+				"project_update: replace the board's label lists, in board order (e.g. [\"state::doing\", \"state::todo\"] — add, remove or reorder a label list; Open/Closed are implicit and stay). An empty array [] is legal: no label lists at all, only Open/Closed.",
 		}),
 	),
 	weight: Type.Optional(Type.Number({ description: "new/update: a finite weight for ordering." })),
@@ -225,7 +230,7 @@ export const kanbanToolParameters = Type.Object({
 	archived: Type.Optional(
 		Type.Boolean({
 			description:
-				"archive: true closes the item (the Closed list; default), false reopens it (Open list). Close is separate from the labels: it keeps them and only sets the archive flag + closedAt; a state::done label never closes an item.",
+				"archive: true closes the item (the Closed list; default), false reopens it (Open list). Close is separate from the labels: it keeps them and only sets the archive flag + closedAt; no label ever closes an item.",
 		}),
 	),
 	links: Type.Optional(
@@ -237,16 +242,16 @@ export const kanbanToolParameters = Type.Object({
 			{ description: `${LINKS_DESCRIPTION}.` },
 		),
 	),
-	order: Type.Optional(Type.Number({ description: "new/move/update: explicit position in the board's order space." })),
+	order: Type.Optional(Type.Number({ description: "new/update: explicit position in the board's order space." })),
 	base: Type.Optional(
 		Type.Object({}, {
 			additionalProperties: true,
 			description:
-				"update/move/claim/release/comment/link/unlink/parent/archive/close/reopen/delete: the field values you read; the write is refused (conflict) when any patched field no longer holds them.",
+				"update/label/claim/release/comment/link/unlink/parent/archive/close/reopen/delete: the field values you read; the write is refused (conflict) when any patched field no longer holds them.",
 		}),
 	),
 	expectedRev: Type.Optional(
-		Type.Integer({ description: "optimistic guard: the item's rev you read; refused (conflict) when it moved." }),
+		Type.Integer({ description: "optimistic guard: the item's rev you read; refused (conflict) when the item changed." }),
 	),
 	scope: Type.Optional(stringEnum(["project", "all"] as const, 'board/list/lists/events/sync: "project" (default) or "all".')),
 	includeArchived: Type.Optional(
@@ -568,9 +573,28 @@ export function summarizeItem(item: KanbanItem | KanbanItemView): Record<string,
 	return out;
 }
 
-/** The item's `state::*` label (`state::doing`), when it carries one. */
-function stateLabelOf(labels: readonly string[]): string | undefined {
-	return labels.find((label) => isStateLabel(label));
+/** Drop one label: a scoped label drops every label of its scope, a plain label matches itself. */
+function withoutLabel(labels: readonly string[], label: string): string[] {
+	const scope = labelScope(label);
+	if (scope !== undefined) return withoutScopedLabel(labels, scope);
+	const needle = label.trim().toLowerCase();
+	return labels.filter((entry) => entry.trim().toLowerCase() !== needle);
+}
+
+/**
+ * One label edit: `remove` first, then `add` (a scoped label replaces the item's
+ * label of the same scope, a plain label is added once). The whole resulting list
+ * is what a `labels` patch carries.
+ */
+export function editLabels(
+	labels: readonly string[],
+	add: readonly string[],
+	remove: readonly string[],
+): string[] {
+	let out = [...labels];
+	for (const label of remove) out = withoutLabel(out, label);
+	for (const label of add) out = withScopedLabel(out, label);
+	return out;
 }
 
 function itemLine(item: KanbanItemView): string {
@@ -586,7 +610,7 @@ function clipText(text: string, max: number): string {
 	return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 }
 
-/** The items of a board view, one entry per `project#number` (a card is in Open AND its state list). */
+/** The items of a board view, one entry per `project#number` (a card is in Open AND in its label list). */
 function boardItemCount(view: BoardView): number {
 	const seen = new Set<string>();
 	for (const column of view.columns) for (const item of column.items) seen.add(item.id);
@@ -596,8 +620,8 @@ function boardItemCount(view: BoardView): number {
 /**
  * The board as a compact table: one header line per list with its count and one
  * line per item. Lists are the board lists in render order — `Open`, the label
- * lists (`Doing`, `Todo`, …) and `Closed` — named by their short name; a card
- * shows up in Open and in its state list (the GitLab behaviour), so the total is
+ * lists and `Closed` — named by their short name; a card shows up in Open and in
+ * every label list it carries a label for (the GitLab behaviour), so the total is
  * counted once per `project#number`. Shared by the tool's `board` action and
  * `/pi-panel:kanban board`.
  */
@@ -709,7 +733,7 @@ function listAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTool
 	const view = target.all
 		? boardView({ dir: root, all: true, filter })
 		: boardView({ dir: root, project: project as string, filter });
-	// a card sits in Open AND in its state list: the flat list counts it once
+	// a card sits in Open AND in its label lists: the flat list counts it once
 	const seen = new Set<string>();
 	const all: KanbanItemView[] = [];
 	for (const column of view.columns) {
@@ -742,9 +766,6 @@ function showAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTool
 	const lines: string[] = [item.id];
 	lines.push(`title: ${item.title}`);
 	lines.push(`order: ${item.order}  rev: ${item.rev}`);
-	if (stateLabelOf(item.labels) === undefined) {
-		lines.push("state: (no state:: label — only in the Open list)");
-	}
 	if (item.assignees.length > 0) lines.push(`assignees: ${item.assignees.join(", ")}`);
 	if (item.labels.length > 0) lines.push(`labels: ${item.labels.join(", ")}`);
 	if (item.weight !== undefined) lines.push(`weight: ${item.weight}`);
@@ -847,8 +868,7 @@ function newAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolR
 	if (!created.ok) return toolFailFromStore(created);
 	const item = created.item;
 	const note = created.note;
-	const state = stateLabelOf(item.labels);
-	const head = `created ${itemKey(item.project, item.number)}${state !== undefined ? ` in ${state}` : ""}: ${clipText(item.title, 96)}`;
+	const head = `created ${itemKey(item.project, item.number)}: ${clipText(item.title, 96)}`;
 	return toolOk(note !== undefined ? `${head}\nnote: ${note}` : head, {
 		item: summarizeItem(item),
 		...(note !== undefined ? { note } : {}),
@@ -893,10 +913,11 @@ function updateAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTo
 	if (params.weight !== undefined) patch.weight = params.weight;
 	if (params.startDate !== undefined) patch.startDate = params.startDate;
 	if (params.dueDate !== undefined) patch.dueDate = params.dueDate;
+	if (params.archived !== undefined) patch.archived = params.archived;
 	if (Object.keys(patch).length === 0) {
 		return toolFail(
 			"invalid_request",
-			"update needs at least one of title, description, order, assignees, labels, weight, startDate, dueDate",
+			"update needs at least one of title, description, order, assignees, labels, weight, startDate, dueDate, archived",
 		);
 	}
 	const updated = updateItem(root, project, number, patch, {
@@ -913,47 +934,46 @@ function updateAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanTo
 	});
 }
 
-/** The list ids a move can name: Open, the board's label lists, Closed. */
-function listIdsText(config: BoardConfig): string {
-	return visibleLists(config, { showOpenList: true, showClosedList: true })
-		.map((list) => list.id)
-		.join(", ");
+/** A label array param (`add`/`remove`); null when it is not an array of non-empty strings. */
+function labelValuesOf(value: unknown): string[] | null {
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) return null;
+	const out: string[] = [];
+	for (const entry of value) {
+		const label = nonEmptyString(entry);
+		if (label === undefined) return null;
+		out.push(label);
+	}
+	return out;
 }
 
-function moveAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
+/**
+ * `label { add?, remove? }`: add and/or take off labels. The whole label list is
+ * computed here (a scoped label replaces the one of its scope) and written as one
+ * `labels` patch — the labels are the only grouping a board list has, so this is
+ * the whole of "putting a card on a label list". Close/reopen is a separate
+ * axis (`close`/`reopen`/`archive`); a label never closes an item.
+ */
+function labelAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
 	const resolved = resolveTarget(ctx, params);
 	if (!resolved.ok) return toolFailFromStore(resolved);
 	const { root, project, number, actor } = resolved.target;
-	if (params.list === undefined) {
-		return toolFail("invalid_request", "move needs `list` (open, closed, state-doing, …)");
+	const add = labelValuesOf(params.add);
+	const remove = labelValuesOf(params.remove);
+	if (add === null || remove === null) {
+		return toolFail("invalid_request", "add/remove must be arrays of non-empty labels");
 	}
-	const config = boardConfigOf(root, project);
-	const wanted = nonEmptyString(params.list);
-	if (wanted === undefined) {
-		return toolFail("invalid_request", "list must be a non-empty list id, label or short label name");
+	if (add.length === 0 && remove.length === 0) {
+		return toolFail("invalid_request", "label needs `add` and/or `remove` (arrays of labels)");
 	}
-	const list = listForId(config, wanted);
-	if (!list) {
-		return toolFail(
-			"invalid_request",
-			`unknown list "${wanted}" for ${project}; lists: ${listIdsText(config)}`,
-		);
-	}
-	const input: MoveToListInput = {};
-	if (list.kind === "closed") input.archived = true;
-	else if (list.kind === "open") input.archived = false;
-	else if (list.label !== undefined) input.label = list.label;
-	if (params.order !== undefined) input.order = params.order;
-	const opts = {
-		actor,
-		...(params.order !== undefined ? { order: params.order } : {}),
-		...concurrencyOptions(params),
-	};
-	const moved = moveItemToList(root, project, number, input, opts);
-	if (!moved.ok) return toolFailFromStore(moved);
-	const item = moved.item;
-	const note = moved.note;
-	const head = `moved ${itemKey(item.project, item.number)} to ${list.id} (rev ${item.rev})`;
+	const current = getItem(root, project, number);
+	if (!current) return toolFail("not_found", `item ${itemKey(project, number)} not found`);
+	const labels = editLabels(current.labels, add, remove);
+	const updated = updateItem(root, project, number, { labels }, { actor, ...concurrencyOptions(params) });
+	if (!updated.ok) return toolFailFromStore(updated);
+	const item = updated.item;
+	const note = updated.note;
+	const head = `${itemKey(item.project, item.number)} labels: ${item.labels.join(", ") || "(none)"} (rev ${item.rev})`;
 	return toolOk(note !== undefined ? `${head}\nnote: ${note}` : head, {
 		item: summarizeItem(item),
 		...(note !== undefined ? { note } : {}),
@@ -1424,7 +1444,7 @@ interface ListEntry {
 	kind: BoardListKind;
 	name: string;
 	label?: string;
-	/** items the board shows in this list (a card sits in Open AND in its state list) */
+	/** items the board shows in this list (a card sits in Open AND in its label lists) */
 	count: number;
 	/** closed (archived) items belonging to this label list, hidden while the Closed list is off */
 	closed?: number;
@@ -1567,9 +1587,9 @@ function renderListsText(summary: ListsSummary): string {
 			`  ${list.id.padEnd(idWidth)}  ${list.name.padEnd(nameWidth)}  ${list.count} item${list.count === 1 ? "" : "s"}${more}${hidden}`,
 		);
 	}
-	lines.push("move an item into a list with: { action: \"move\", id, list: <list id> }");
+	lines.push("add or remove labels with: { action: \"label\", id, add: [<label>] } / { action: \"label\", id, remove: [<label>] }");
 	lines.push(
-		"add, remove or reorder label lists with: { action: \"project_update\", project, lists: [\"state::doing\", …] }",
+		"close/reopen with: { action: \"close\", id } / { action: \"reopen\", id }; add, remove or reorder label lists with: { action: \"project_update\", project, lists: [\"state::doing\", …] }",
 	);
 	return lines.join("\n");
 }
@@ -1594,8 +1614,9 @@ function listsAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToo
 }
 
 /**
- * `migrate`: bring the store up to the board-list shape (the `state::*` labels
- * and the `board` config). Idempotent; `dryRun` reports only; `project` narrows
+ * `migrate`: bring the store up to the board-list shape (the seed labels and
+ * the `board` config, a legacy `status` field folded into a label). Idempotent;
+ * `dryRun` reports only; `project` narrows
  * it to one board, otherwise every registered project is migrated.
  */
 function migrateAction(params: KanbanToolParams, ctx: ExtensionContext): KanbanToolResult {
@@ -1660,7 +1681,7 @@ const ACTION_HANDLERS: Record<
 	show: showAction,
 	new: newAction,
 	update: updateAction,
-	move: moveAction,
+	label: labelAction,
 	claim: claimAction,
 	release: releaseAction,
 	comment: commentAction,
@@ -1719,20 +1740,20 @@ export const KANBAN_TOOL_SPEC: ToolDefinition<typeof kanbanToolParameters, Kanba
 	description: [
 		"Work on the shared kanban boards (~/.pi/agent/kanban): one board per registered project, items with an id \"<project>#<number>\".",
 		"A project is a logical project a human registered (it may span several repos) — name it explicitly, never rely on a cwd.",
-		"State vs board: an item has only labels — its state is just a `state::*` scoped label (state::todo, state::doing, state::idea, state::done, mutually exclusive like any scoped label; there is no separate status field). A board renders lists: the Open list (every non-closed item), one list per `board.lists` entry (Doing, Todo, Idea, Done), and the Closed list (every closed item) when the project's `showClosedList` List Option is on — so one card shows up in Open AND in its state list. Close is separate from the labels: `archived` + `closedAt` move an item to the Closed list and never change its labels (state::done does not close).",
+		"Labels vs lists: an item has only labels — there is no status field and no separate state, and a board list is just a label (`state::doing` is an ordinary label, exactly like `priority::high` or `bug`). A board renders lists: the Open list (every non-closed item), one list per `board.lists` entry, and the Closed list (every closed item) when the project's `showClosedList` List Option is on — so one card shows up in Open and in every label list whose label it carries. Close is separate from the labels: `archived` + `closedAt` put an item in the Closed list and never change its labels (no label ever closes an item).",
 		"board: the board (or every project with scope all) as lists with counts and titles; without `project` it shows the only project, else every project. Filter board/list with `label` (full label or short name). list: a flat item list (a card counted once). lists: every list of a board with its count, and the List Options (showOpenList / showClosedList). show: one item with its description, comments and events.",
-		"new: create an item in `project` (required; title; labels/description/assignees/parent/links optional — a new item has no label unless you pass `labels`, so pass a `state::*` label to place it on a state list; without one it is only in Open). update: patch fields (the way to change a closed item's labels without reopening it). move: change the list — `list` is a list id (open, closed, state-doing), a label (state::doing, priority::high) or a short label name (doing); moving onto a state list reopens a closed item, `closed`/`open` close/reopen it and keep the labels. claim: become an assignee; release: give it up.",
+		"new: create an item in `project` (required; title; labels/description/assignees/parent/links optional — a new item has no label unless you pass `labels`). update: patch fields (`labels`, `order`, `archived`, … — the way to change a closed item's labels without reopening it). label: add and/or take off labels — `add` and `remove` are label arrays; a scoped label (`scope::name`) replaces the item's label of the same scope, so `add: [\"state::doing\"]` swaps `state::todo` for `state::doing`. claim: become an assignee; release: give it up.",
 		"comment: append a comment (message). link/unlink: relate items ({ type, item }). parent: set or clear the parent. archive: close or reopen (archived).",
-		"close: move the item to the Closed list (the `archived` flag — it keeps its labels, nothing is lost); reopen: bring a closed item back to the Open list. delete: remove an item for good — only once it is closed, or with force: true; its child parent and incoming links are cleared, its number is never reused and its history stays in events.",
+		"close: put the item in the Closed list (the `archived` flag — it keeps its labels, nothing is lost); reopen: bring a closed item back to the Open list. delete: remove an item for good — only once it is closed, or with force: true; its child parent and incoming links are cleared, its number is never reused and its history stays in events.",
 		"projects: list the registered projects (id, name, repos, paths, lists, columns, item counts). project_new: create one (name; id/description/repos/paths optional). project_update: patch name/description/repos/paths/labels, the board's label lists (`lists`: the label list labels in board order — add, remove or reorder one) and the List Options showOpenList / showClosedList. project_delete: delete a project (force moves a non-empty board to boards/.trash/).",
-		"events: what changed on the board. sync: local-only repair (no remote in v1). migrate: bring an old store up to the board-list shape (adds the state labels and the board config, folds a legacy `status` field into its `state::*` label and strips it); idempotent, reports what it changed, `dryRun` writes nothing, `project` narrows it to one board.",
+		"events: what changed on the board. sync: local-only repair (no remote in v1). migrate: bring an old store up to the board-list shape (adds the seed labels and the board config, folds a legacy `status` field into its label and strips it); idempotent, reports what it changed, `dryRun` writes nothing, `project` narrows it to one board.",
 		"Concurrency: pass `expectedRev` (the rev you read) or `base` to get a `conflict` instead of overwriting a peer's change; on conflict re-read with show and retry.",
 	].join("\n"),
 	promptSnippet:
-		"Kanban boards: board/lists/list/show, new/update/move, claim/release, comment, link, parent, close/reopen, delete, archive",
+		"Kanban boards: board/lists/list/show, new/update/label, claim/release, comment, link, parent, close/reopen, delete, archive",
 	promptGuidelines: [
-		"Use kanban to track work that outlives one session (new → move → claim → comment). Read the item with show before update/move and pass expectedRev when the item may be shared.",
-		"The state of an item is its state::* label (state::doing etc.), never a column: set it with `move { list }` / `update { labels }`; `lists` shows the board's lists and List Options, `closed` closes and `open` reopens without touching the labels. `move` onto a state list also reopens a closed item — use `update { labels }` when it must stay closed. Add, remove or reorder label lists with `project_update { lists }`.",
+		"Use kanban to track work that outlives one session (new → label → claim → comment). Read the item with show before update/label and pass expectedRev when the item may be shared.",
+		"A board list is a plain label: put a card on a label list with `label { add }`, take it off with `label { remove }` (or set the whole set with `update { labels }`); a scoped label (state::doing) replaces the item's label of the same scope, and no label ever closes an item. `lists` shows the board's lists and List Options; `close` / `reopen` close and reopen without touching the labels. Add, remove or reorder label lists with `project_update { lists }`.",
 	],
 	parameters: kanbanToolParameters,
 	outputSchema: Type.Object({ ok: Type.Boolean() }, { additionalProperties: true }),

@@ -53,8 +53,7 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
 | `project_delete` | `{ project, force? }` | `{ project, items, trashed }` |
 | `item` | `{ project, number }` | `{ view (itemView: children/links/comments/events tail), childItems, parentItem, columns (deprecated), lists, boardColumns, listOptions, actor }` |
 | `create` | `{ project, title, description?, order?, assignees?, labels?, weight?, startDate?, dueDate?, parent? }` | `{ item, note? }` |
-| `update` | `{ project, number, patch, base?, expectedRev? }` | `{ item }` |
-| `move` | `{ project, number, list, order?, base?, expectedRev? }` | `{ item, note? }` |
+| `update` | `{ project, number, patch: { title?, description?, order?, assignees?, labels?, weight?, startDate?, dueDate?, archived? }, base?, expectedRev? }` | `{ item }` |
 | `claim` / `release` | `{ project, number, base?, expectedRev? }` | `{ item }` |
 | `comment` | `{ project, number, body, base?, expectedRev? }` | `{ item, comment }` |
 | `link` | `{ project, number, type?, item, base?, expectedRev? }` | `{ item }` |
@@ -69,13 +68,17 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
 - **The board is LISTs** (GitLab model). A board renders, in order,
   `[Open] + the label lists of the project's board config + [Closed]`:
   - **Open** = every non-archived item (whatever its labels);
-  - a **label list** = the items carrying its label — the four built-in
-    `state::todo / state::doing / state::idea / state::done` lists are the state
-    columns (`state::done` is the done list);
+  - a **label list** = the items carrying its label. Every label is the same
+    kind of list: `state::doing`, `priority::high` and `yauth` are label lists
+    with no privilege between them (a new board seeds the four
+    `SEED_BOARD_LABELS` = `state::doing / state::todo / state::idea /
+    state::done`, but that is pure seed data — the kernel and the web treat
+    them as ordinary labels, and `done` marks the **Closed** list only);
   - **Closed** = every archived item (the board hides it by default).
-  **One item can sit in two lists at once** (Open + its state list) — that is
-  the intended GitLab behaviour, so anything that counts cards de-duplicates by
-  `project#number` (`boardItemCount` in `ui.ts`, the tool's `list` action).
+  **One item can sit in two lists at once** (Open + every label list it
+  carries) — that is the intended GitLab behaviour, so anything that counts
+  cards de-duplicates by `project#number` (`boardItemCount` in `ui.ts`, the
+  tool's `list` action).
   Every column of `board.columns` carries `{ id, kind ("label"|"open"|"closed"),
   name (Open/Closed/Doing/…), label? (the full label name), canonical
   (doing/todo/open/closed/…), done, items, closed? }`; a label list whose
@@ -139,19 +142,24 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
   project id that is not registered is answered with an empty board
   (`columns: []`) by `board`, and `create` refuses it (`code: "not-found"`).
   The RPC never invents a registry entry on its own.
-- **`move` takes a LIST**: `list` is resolved with `listForId` — a list id
-  (`state-doing`), a label (`state::doing`), a short name (`doing`), `open` or
-  `closed` — and applied through the store's `moveItemToList` in one write (one
-  rev bump, one event): a `state::*` label list replaces the state label of its
-  scope (mutually exclusive) and reopens a closed item; any other label list
-  adds its label with same-scope exclusivity and leaves the archive state
-  alone; `open` reopens (labels untouched) and `closed` closes (archived +
-  `closedAt`, labels untouched). There is **no `status` alias any more**:
-  `move { status }` answers `invalid` (`status was removed: pass \`list\` …`), a
-  legacy column id (`backlog`) and the old `planning` alias name no list at all,
-  and an unknown list answers `unknown list "…" for <project>; lists: open, …,
-  closed`. `closedAt` / `archived` are CLOSE semantics: reaching `state::done`
-  never closes an item.
+- **there is no `move` method: a drop is an `update`**. `update.patch` carries
+  the whole `labels` array (same-scope exclusivity applies, so adding
+  `state::doing` replaces `state::todo`), the float `order` and the
+  `archived` flag (close = `true` + `closedAt`, reopen = `false` clears it), and
+  the RPC exposes no list target at all — `move` answers `unknown-method`. The
+  web board computes the patch itself (`planDrop` in `ui.ts`): a drop onto a
+  label list **adds that list's label and drops the label of the label list the
+  card came from** (`dropLabels`), so `state::todo` → `state::doing` and
+  `yauth` → `ui` are the same kind of move; Open = `{ archived: false }` (labels
+  untouched), Closed = `{ archived: true }`, and a closed card dropped onto any
+  label list is reopened (`labels` + `archived: false` — a label patch alone
+  never touches `closedAt`). Same-column drops send `{ order }` only. There is
+  **no `status` alias**: `status` on `create` or in an `update` patch answers
+  `invalid` (`status was removed: …`), and an unknown field (an old `list`)
+  leaves the patch empty (`invalid`).
+- **close / reopen is `archive`** (or `update { archived }` / the Closed list).
+  `closedAt` is written only by the close axis, so a label patch never closes or
+  reopens an item.
 - **Optimistic concurrency**: `expectedRev` / `base` are passed straight to the
   store, so a stale write fails with `code: "conflict"` + `current`. An explicit
   `expectedRev` that is not a non-negative integer is rejected with
@@ -160,15 +168,16 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
   store's `archived` flag (the wire and the files keep saying `archived`, the UI
   says *Close* / *Closed* / *Reopen*). `archive { archived: true }` keeps every
   label (GitLab closes without touching labels), stamps `closedAt` and moves the
-  card into the Closed list; `archived: false` clears both. Reaching
-  `state::done` does NOT close an item — only close/archive does.
-- **an item has NO `status`** — its state is nothing but one of its `state::*`
-  labels. `create` therefore applies no state of its own (a label-less item
-  shows up in the Open list only) and applies same-scope exclusivity on write
-  (the last label of a scope wins and the reply carries a `note` saying so).
-  `status` on `create` or in an `update` patch is an `invalid` request
-  (`status was removed: … pass \`labels\` instead`), never a silent no-op;
-  `item.childItems[]` / `parentItem` summarise **`labels`** (not a status), and
+  card into the Closed list; `archived: false` clears both. No label ever closes
+  an item — only close/archive does.
+- **an item has NO `status`** — it carries `labels` only. `create` therefore
+  applies no label of its own (a label-less item shows up in the Open list only)
+  and applies same-scope exclusivity on write (the last label of a scope wins
+  and the reply carries a `note` saying so). `status` on `create` or in an
+  `update` patch is an `invalid` request (`status was removed: … pass
+  \`labels\` instead`), never a silent no-op; `item.childItems[]` /
+  `parentItem` summarise **`labels`** plus `archived` (true when the referenced
+  item is closed — the drawer's child progress counts closed children), and
   `update { labels }` stays the only label write.
 - **Delete is guarded** (`delete`, same shape as `archive`): an item that is not
   closed is refused with `code: "not-archived"` (carrying `current` +
@@ -185,7 +194,7 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
   plus `parent`, `comments` and `links` (`code: "conflict"` + `current` +
   `fields`). Once it is deleted, `item` answers `not-found`.
 - **`board` and closed items**: without the Closed list an archived item is
-  hidden from every list — a project view still reports it in its state list as
+  hidden from every list — a project view still reports it in its label list as
   `closed: N` (counted among the items matching every other filter) so the board
   can say "this list has 2 closed items" instead of silently dropping them, and
   `Show Closed list` (or `filter.includeArchived: true`) is the way in. The
@@ -264,7 +273,7 @@ button, field, drawer, dialog, popover, select, sheet or skeleton.
 | **List Options** menu | hand-written `role=menu` + effects | shadcn `DropdownMenu` + two `DropdownMenuCheckboxItem`s (Radix supplies `role=menu` / `menuitemcheckbox` / `aria-checked` / `aria-expanded` / `aria-controls`, Escape, outside click, focus return) |
 | **new item / project / delete confirm** | in-tree `.pi-kanban-drawer` / `.pi-kanban-modal` markup | kit `AppDialog` (Radix `Dialog`, portaled to `document.body`, centred) + `Field` + shadcn `Input` / `Textarea` + kit `Btn`; `aria-modal="true"` comes from `AppDialog` (the host's Escape shield); a **dirty draft** blocks outside-click and the × button (`if (dirty) return;` in `onOpenChange`) — Escape is only blocked while focus is in a field, see **Known limitations**; the confirm dialog keeps its `titleId` / `descriptionId` |
 | **detail drawer** (article + 232 px rail, inline edits, scoped label/assignee popover, Related links, comments, history, children) | ~700 lines of CSS | Tailwind utilities (`grid-cols-[minmax(0,1fr)_232px]`, the hairline gradient, the sticky rail, the mobile bottom bar) + kit `Btn` / `IconButton` + shadcn `Textarea` / `Input`; the in-tree `role="dialog" aria-modal` drawer keeps its own DOM (it needs the plugin's own scrim + `--kb-*` drawer width) |
-| **move sheet / filters sheet** | `.pi-kanban-sheet*` CSS | the move sheet is the shadcn `Sheet` (`side="bottom"`, see **Phase K3**); the filters sheet keeps the `SHEET_*` Tailwind constants (52 px `SHEET_ROW` rows, grip, sticky footer) — the filters group is still one DOM for the wide row 2 and the phone sheet |
+| **labels sheet / filters sheet** | `.pi-kanban-sheet*` CSS | the labels sheet is the shadcn `Sheet` (`side="bottom"`, see **Phase K3**); the filters sheet keeps the `SHEET_*` Tailwind constants (52 px `SHEET_ROW` rows, grip, sticky footer) — the filters group is still one DOM for the wide row 2 and the phone sheet |
 | **cards / columns / board / tab strip / empty states / skeleton / notices / toolbar / filter chips** | component CSS | Tailwind utilities; tone colours come from the `TONE_DOT` / `TONE_TEXT` maps (host tokens: `bg-primary`, `bg-warning`, `bg-destructive`, `bg-faint`, `bg-[var(--blue)]`, `bg-[var(--purple)]`) |
 | markdown | `.pi-kanban-md-*` rules + the host `.markdown` class | Tailwind utilities; the host `markdown` class is **dropped** on purpose (its unlayered `.markdown *` rules would outrank every utility inside) |
 | every icon | hand-written `<svg>` `Glyph` components | `lucide-react` |
@@ -290,13 +299,13 @@ How the styling is wired:
   tree in `<TooltipProvider delayDuration={TOOLTIP_DELAY_MS}>` from
   `@/components/ui/tooltip`. (`Dialog` / `Popover` need no provider.)
 - **Portal rule**: the portaled content (`DropdownMenuContent`, `AppDialog`,
-  the Assignees / Labels `PopoverContent`, the move `SheetContent`, the `Select`
+  the Assignees / Labels `PopoverContent`, the labels `SheetContent`, the `Select`
   content and the `Command` popover) is outside `.pi-kanban`, so it may only use
   **host** tokens — the plugin's `--kb-*` variables (shadows, scrim, column /
   drawer widths) are declared on `.pi-kanban` and are never referenced from a
   portal. That is why the dialogs became centred modals (`AppDialog`) instead of
   right-hand drawers: `--kb-*` was the only thing that made them
-  `.pi-kanban`-scoped. (The move sheet gets its scrim from the primitive's own
+  `.pi-kanban`-scoped. (The labels sheet gets its scrim from the primitive's own
   `SheetOverlay`; the in-tree drawer and the filters sheet keep `--kb-scrim`.)
 - **Cascade rule**: the compiled utilities live in `@layer utilities`, while the
   remaining layout `const CSS` is *unlayered*. It therefore only sets layout
@@ -325,7 +334,7 @@ How the styling is wired:
 K2 moved the *styling* (CSS → Tailwind + kit); K3 moved the **controls**: every
 widget the board still drew by hand (a native `<select>`, a `<details>`, a bare
 `<input>`, a `role="checkbox"` row, a `role="button"` card, an absolutely
-positioned popover, the bottom move sheet) is now the vendored shadcn primitive,
+positioned popover, the bottom labels sheet) is now the vendored shadcn primitive,
 so the ARIA, focus management, dismissal and keyboard handling come from Radix /
 cmdk instead of the plugin.
 
@@ -337,12 +346,12 @@ cmdk instead of the plugin.
 | the four native `<select>`s (new-item project, board view, assignee, label) | `Select` (`SelectTrigger` / `SelectValue` / `SelectContent` / `SelectGroup` / `SelectLabel` / `SelectItem`) | `aria-label`s, the single `Labels` group heading, 44 px on a phone, the `pi-kanban-project` marker. Radix refuses an empty item value, so the "All projects" / "Anyone" / "Any label" rows carry a **sentinel** (`SELECT_ALL_PROJECTS` / `SELECT_ANY`) that maps back to the `""` the board state uses |
 | the drawer's 6 bare `<input>`s + 3 `Input`s (+ the bare description `<textarea>`) | `Input` (all 8) and `Textarea` (description + comment) | `onBlur`/Enter commit, Escape cancel, `data-kb-field`, `autoFocus`, `type="date"`, `pi-kanban-title-input` / `pi-kanban-inline-input` / `pi-kanban-desc-textarea` markers, the 16 px iOS guard |
 | the Assignees / Labels popover (`role="dialog"` + `role=listbox` by hand) | `Popover` + `PopoverAnchor` (the rail group) + `PopoverContent` + `Command` / `CommandInput` / `CommandList` / `CommandItem` | `aria-haspopup` / `aria-controls` / `aria-expanded` on the pencils and the chips, `data-kb-pop-toggle`, `data-kb-field`, the `pi-kanban-pop*` markers, Filter + `Add “…”`, Enter toggles the typed value (the default is prevented so cmdk does not select), one `Apply` = one RPC, `toggleScopedValue` exclusivity, the `pi-kanban-label-pool` datalist, focus returns to the field |
-| the card (`role="button"` div with buttons nested inside) | `Card` + a real `Button` for the title row (`pi-kanban-card-open`) | drag / long-press (`onPointerDown` on the Card), `data-kanban-card`, `aria-label="<key> <title>"`, Enter/Space + `h`/`l` on the title button (`moveByColumn` keeps focus on it), hover/focus-within quick actions (40 px on a phone), the ghost + drop line. The `a11y` hole is gone: no button sits inside a `role="button"` box — the quick actions and the `⋮` are siblings |
+| the card (`role="button"` div with buttons nested inside) | `Card` + a real `Button` for the title row (`pi-kanban-card-open`) | drag / long-press (`onPointerDown` on the Card), `data-kanban-card`, `aria-label="<key> <title>"`, Enter/Space + `h`/`l` on the title button (`labelByColumn` keeps focus on it), hover/focus-within quick actions (40 px on a phone), the ghost + drop line. The `a11y` hole is gone: no button sits inside a `role="button"` box — the quick actions and the `⋮` are siblings |
 | `BoardSkeleton` + the drawer skeleton (`div` + pulse) | `Skeleton` | `pi-kanban-skel`, `data-kanban-loading` / `data-kanban-detail-loading`, `aria-hidden`, the plugin's own `pi-kanban-pulse` keyframes, reduced motion |
 | the child progress bar (`3px` `span`) | `Progress` | the 3 px track on `--bg-active`, the `bg-primary` fill, the `done/total` `title`, a `done of total children done` `aria-label` |
 | the initials circles (card 18 px stack, rail chips, comment 24 px) | `Avatar` + `AvatarFallback` | the 18 px overlap (`-ml-[5px] first:ml-0`), the `meId` highlight, the `title`, the 24 px comment avatar, `after:hidden` (the primitive's ring is off) |
 | the four empty screens | `Empty` / `EmptyHeader` / `EmptyMedia` / `EmptyTitle` / `EmptyDescription` / `EmptyContent` | the `pi-kanban-empty` marker and all four copies (no projects / unknown project / no items / no matches) with their actions |
-| the move sheet (`<div>` + scrim + hand-written dialog ARIA) | `Sheet` + `SheetContent side="bottom"` (`showCloseButton={false}`) | `82dvh` cap, `env(safe-area-inset-bottom)`, `data-kanban-sheet="move"` / `-row` / `-column`, `aria-current` on the current list, `aria-modal="true"` (Radix does not set it — the host Escape shield needs it), the 52 px rows, the 450 ms long press + `swallowLiftClick`, the focus hand-back (`onCloseAutoFocus` is prevented so the plugin's own `preventScroll` handover wins), Escape in the capture phase |
+| the bottom sheet (`<div>` + scrim + hand-written dialog ARIA) | `Sheet` + `SheetContent side="bottom"` (`showCloseButton={false}`) | `82dvh` cap, `env(safe-area-inset-bottom)`, `data-kanban-sheet="labels"` / `-row` / `-label`, `aria-pressed` on the label rows, `aria-modal="true"` (Radix does not set it — the host Escape shield needs it), the 52 px rows, the 450 ms long press + `swallowLiftClick`, the focus hand-back (`onCloseAutoFocus` is prevented so the plugin's own `preventScroll` handover wins), Escape in the capture phase |
 | the filters sheet's two `role="checkbox" aria-checked` rows | `Checkbox` inside a `<label>` row | the `data-kanban-sheet-row` markers, the 52 px rows, `checked` / `disabled` / `onCheckedChange`, the same `project_update { board }` write |
 | the `⋮` bare button + the `+N closed` chip | kit `IconButton` + lucide `EllipsisVertical`; `Badge asChild` around the chip button | `pi-kanban-card-more` / `pi-kanban-closed-chip`, `aria-haspopup="dialog"`, the 40 px phone targets |
 
@@ -396,7 +405,7 @@ Layout:
     filter),
     a removable chip per active filter, `Clear` when anything is filtered, and a
     `N items · M lists` result count (`N` de-duplicated: an item in the Open list
-    and in its state list counts once). The old `Show closed` toggle is gone —
+    and in a label list counts once). The old `Show closed` toggle is gone —
     the List Options menu is what switches the Closed list now, and list options
     are not a `BoardFilter`: they are not part of the query text, not counted by
     `activeFilterCount` and `Clear` leaves them alone. The global overview has no
@@ -412,8 +421,8 @@ Layout:
   `1200 / 900 / 640` breakpoints (`columnWidthPx` / `columnWidthCss` in `ui.ts`
   mirror the `@media` rules that still set `--kb-col-w`, the one layout value
   Tailwind can not express per breakpoint). A column header
-  is a tone dot (`listTone`: Open blue, Closed dim, `state::*` by state, any
-  other label hashed) + the short name
+  is a tone dot (`listTone`: Open blue, Closed dim, every label list hashes
+  like the label it names) + the short name
   (`Open`/`Doing`/`Todo`/`Idea`/`Done`/`Closed`, the tooltip gives the full
   `state::doing`) + count pill; while a label list hides closed items a
   `+N closed` chip sits next to the count and clicks straight to the Closed list
@@ -460,7 +469,8 @@ Layout:
   says so — and a red **`Delete…`**),
   the **markdown-rendered description** (`parseMarkdown()` in `ui.ts` → React
   elements, no innerHTML), Children (progress bar `done/total` + open / add /
-  remove, the bar counting the children whose labels reach a `done` list), the
+  remove, the bar counting the children that are closed — `archived` is the
+  only done), the
   comment thread (24 px
   `Avatar` fallback, author, age, markdown body) with the comment composer at
   its bottom and the History tail (a `Collapsible`, collapsed by default). The
@@ -533,10 +543,11 @@ Layout:
   value it was opened from, a popover closes itself and stops the event) and the
   `Close`/`Cancel` buttons still work. Escape priority: the board's delete
   dialog first, then an open confirmation inside the drawer (it cancels itself),
-  and only then the drawer. The move sheet is the shadcn `Sheet` (Radix dialog:
-  Escape, the overlay click and the focus trap come from the primitive) and the
-  plugin keeps its **capture-phase** Escape handler in front of it, so one press
-  closes only the sheet and never a drawer underneath; the filters sheet (still
+  and only then the drawer. The labels sheet is the shadcn `Sheet` (Radix
+  dialog: Escape, the overlay click and the focus trap come from the primitive)
+  and the plugin keeps its **capture-phase** Escape handler in front of it, so
+  one press closes only the sheet and never a drawer underneath; the filters
+  sheet (still
   in-tree, one DOM with the wide toolbar) owns Escape in the capture phase the
   same way. Clicking the drawer's scrim also closes it — except while
   the open drawer holds unsaved edits (an open inline editor or popover, an open
@@ -598,41 +609,38 @@ the breakpoint (the `max-[820px]:*` utilities and the layout CSS's
 - **cards** — `min-height: 64px`, padding 11/12, title 14.5/1.4 (3 lines), meta
   11.5 px, labels 20 px, column `+` 40×40 on touch, and `touch-action: pan-x
   pan-y` so iOS keeps the horizontal pan;
-- **no touch drag: the move sheet** — a `pointerType === "touch"` press never
+- **no touch drag: the labels sheet** — a `pointerType === "touch"` press never
   starts the pointer drag (the browser cancels it anyway and the board needs the
   pan). Instead `⋮` on the card — or resting a finger on it for 450 ms
   (`LONG_PRESS_MS`, 8 px slop, a short `navigator.vibrate`) and **lifting it** —
-  opens `[data-kanban-sheet="move"]`: the shadcn `Sheet` (`SheetContent
-  side="bottom"`, portalled to `document.body`, `aria-label="Move <key>"`,
+  opens `[data-kanban-sheet="labels"]`: the shadcn `Sheet` (`SheetContent
+  side="bottom"`, portalled to `document.body`, `aria-label="Labels for <key>"`,
   `aria-modal="true"` added explicitly because Radix does not set it, `82dvh`,
-  the safe-area padding and the `pi-kanban-sheet` marker) listing the lists from
-  `moveTargets()` — `[Open] + the item's board label lists + [Closed]`, so Open
-  and Closed are offered even while the board hides them: the current list is
-  `aria-current="true"` + disabled + ✓, every row carries its list dot and the
-  count of the column that renders it (a closed card's current list is Closed
-  only, so it can be dragged back onto a state list to reopen it) — then
-  `Open details`, `Close` / `Reopen` and a red `Delete…`. One tap sends the same
-  `move { list }` RPC as a drop (`expectedRev`), toasts `#9 → Done`, closes the
-  sheet and scrolls to the target column when the board renders it; `Delete…`
-  opens the board's confirm dialog. **The sheet opens on the release, never on
-  the timer while the finger is still down**: a row mounted under a resting
-  finger receives the click the browser synthesizes when that finger lifts
-  (measured: it moved the item two columns over and closed the sheet). The
-  450 ms timer only arms the press, `pointerup` opens it, and the lift's own
-  click is swallowed by a one-shot **capture-phase** guard (`swallowLiftClick`)
-  that disarms on the first click, after 600 ms, or — the important part — on
-  the next `pointerdown`/`touchstart`, so a real tap on a row right after the
-  sheet opens is never eaten. Focus: the sheet takes it, Escape closes **only**
-  the sheet (capture phase, so a drawer underneath stays) and focus goes back to
-  the `⋮` with `preventScroll` (returning it must not drag the board back to the
-  old column). After a move it **tries to** hand focus to the target column's
-  tab (the `⋮` is leaving with the card); when that cannot happen focus falls
-  back to the page. Known limitation: the handover is only made while
-  `document.activeElement === document.body` in the rAF tick after the move, so
-  it lands in roughly 3 of 4 runs (measured ≈ 71%) — a miss leaves focus on the
-  page rather than on a detached node, and the strip and the toolbar stay
-  keyboard operable. A sheet whose item disappears (deleted elsewhere) closes
-  itself. Desktop and pen drag are untouched;
+  the safe-area padding and the `pi-kanban-sheet` marker). It is a **Labels
+  panel, not a move-to picker**: `labelTargets()` lists the item's board label
+  lists in board order plus any other label the card carries that has no list of
+  its own, so `state::todo` and `yauth` are rows of the same checklist. A row
+  shows the full label, its `labelTone` dot, the column count when the board
+  renders it as a column and a ✓ while the card carries it
+  (`aria-pressed`); ticking adds the label, unticking removes it — one
+  `update { labels }` (`toggleScopedValue`: a scoped label replaces its
+  same-scope sibling) per tap, toasting `#9 + yauth` / `#9 − yauth`. The sheet
+  **stays open** so several labels can be changed in a row, and the rows follow
+  the board as it refreshes; then `Open details`, `Close` / `Reopen` and a red
+  `Delete…`. `Delete…` opens the board's confirm dialog. **The sheet opens on
+  the release, never on the timer while the finger is still down**: a row
+  mounted under a resting finger receives the click the browser synthesizes
+  when that finger lifts (measured before: it moved the item two columns over
+  and closed the sheet). The 450 ms timer only arms the press, `pointerup`
+  opens it, and the lift's own click is swallowed by a one-shot **capture-phase**
+  guard (`swallowLiftClick`) that disarms on the first click, after 600 ms, or —
+  the important part — on the next `pointerdown`/`touchstart`, so a real tap on a
+  row right after the sheet opens is never eaten. Focus: the sheet takes it,
+  Escape closes **only** the sheet (capture phase, so a drawer underneath stays)
+  and focus goes back to the `⋮` with `preventScroll`. A sheet whose item
+  disappears (deleted elsewhere, or the card left every rendered list after its
+  last label was unticked with Open hidden) closes itself. Desktop and pen drag
+  are untouched;
 - **detail drawer = full-screen sheet + fixed bottom action bar** — the drawer
   root carries `max-[820px]:fixed max-[820px]:inset-0 max-[820px]:h-[100dvh]
   max-[820px]:w-full max-[820px]:pt-[env(safe-area-inset-top)]` (and the layout
@@ -678,7 +686,7 @@ and the layout CSS), not styling: `.pi-kanban-sr`, `.pi-kanban-bar-break`,
 `.pi-kanban-desc-actions`, `.pi-kanban-desc-empty`, `.pi-kanban-desc-textarea`,
 `.pi-kanban-rail`, `.pi-kanban-rail-summary`, `.pi-kanban-rail-edit`,
 `.pi-kanban-editable`, `.pi-kanban-editable-hint`, `.pi-kanban-inline-input`,
-`.pi-kanban-state-chips`, `.pi-kanban-state-chip`, `.pi-kanban-chip-btn`,
+`.pi-kanban-chip-btn`,
 `.pi-kanban-label`, `.pi-kanban-pop`, `.pi-kanban-pop-filter`,
 `.pi-kanban-pop-opt`, `.pi-kanban-pop-foot`, `.pi-kanban-composer`,
 `.pi-kanban-composer-row`, `.pi-kanban-comment`, `.pi-kanban-dc-section`,
@@ -686,7 +694,7 @@ and the layout CSS), not styling: `.pi-kanban-sr`, `.pi-kanban-bar-break`,
 `.pi-kanban-dialog-{new,project,confirm}`, `.pi-kanban-sheet`,
 `.pi-kanban-sheet-scrim`, `.pi-kanban-sheet-row`, `.pi-kanban-scrim`,
 `.pi-kanban-action`, `.pi-kanban-section-title`, `.pi-kanban-details`,
-`.pi-kanban-details-summary`, `.pi-kanban-card-open`, `.pi-kanban-move-sheet`.
+`.pi-kanban-details-summary`, `.pi-kanban-card-open`, `.pi-kanban-labels-sheet`.
 **Replaced hooks** (K2-B): the old `data-kanban-new` / `data-kanban-project`
 attributes are gone — the two form dialogs are addressed by
 `pi-kanban-dialog-new` / `pi-kanban-dialog-project` (and the confirm by
@@ -696,8 +704,8 @@ utility now (nothing else in the repo referenced either hook).
 
 Data attributes that stay: `data-kanban-layout`, `data-kanban-filters`,
 `data-kb-wide-only`, `data-kanban-sheet`, `data-kanban-sheet-row`,
-`data-kanban-sheet-column`, `data-kanban-list` (`label`/`open`/`closed` on a
-column and on a move row), `data-kanban-listoption`
+`data-kanban-sheet-label`, `data-kanban-list` (`label`/`open`/`closed` on a
+column and on a labels-sheet row), `data-kanban-listoption`
 (`show-open-list`/`show-closed-list`/`add-list`), `data-kanban-column`,
 `data-kanban-column-handle`, `data-kanban-column-menu`,
 `data-kanban-column-move` (`left`/`right`), `data-kanban-column-remove`,
@@ -707,21 +715,25 @@ column and on a move row), `data-kanban-listoption`
 
 Pure helpers in `ui.ts`: `MOBILE_LAYOUT_BREAKPOINT_PX`, `isMobileLayout`,
 `boardGapPx`, `columnIndexFromScroll`, `columnScrollLeft`,
-`columnPositionLabel`, `moveTargets` (`MoveTarget`), `currentListId`, plus the
-label/list model: `STATE_SCOPE` / `DEFAULT_STATE` / `DEFAULT_STATE_LABELS`
-(kept for the seed and the default board lists — no status is derived from
-them any more), `labelScope` / `labelName` / `isScopedLabel` / `isStateLabel` /
-`stateLabel` / `canonicalScopedLabel` / `withScopedLabel` / `withoutScopedLabel`
-/ `labelMatches` / `listIdForLabel` (mirrors of `kanban/model.ts`, asserted
-against it in `ui.test.ts`), `DEFAULT_BOARD_LISTS` / `OPEN_LIST` /
-`CLOSED_LIST` / `DEFAULT_LIST_OPTIONS` / `listName` / `listTone` /
-`visibleLists` / `listForId` / `projectBoardLists` / `itemInList` /
-`listMoveLabels` / `listOptionsOf`, the board-list config edits `labelListsOf`
-/ `boardListPatch` / `addLabelList` / `removeLabelList` / `moveLabelList` /
-`columnDropIndex`, the drop plans `planListMove` / `listDropPlan`,
-`toggleScopedValue`, and the de-duplicating `boardItemCount`. `statusOfItem`,
-`statusOfLabels`, `normalizeStateName`, `LEGACY_STATE_ALIASES`, `planMove` and
-`columnDropStatus` are **gone** with the status model.
+`columnPositionLabel`, `labelTargets` (`LabelTarget` — the Labels sheet rows),
+`currentListId`, plus the label/list model: `SEED_BOARD_LABELS` (pure seed
+data, mirrored from `kanban/model.ts`), `labelScope` / `labelName` /
+`isScopedLabel` / `canonicalScopedLabel` / `withScopedLabel` /
+`withoutScopedLabel` / `labelMatches` / `listIdForLabel` (mirrors of
+`kanban/model.ts`, asserted against it in `ui.test.ts`), `DEFAULT_BOARD_LISTS`
+(one label list per seed label) / `OPEN_LIST` / `CLOSED_LIST` /
+`DEFAULT_LIST_OPTIONS` / `listName` / `listTone` / `visibleLists` /
+`listForId` / `projectBoardLists` / `itemInList` / `listMoveLabels` /
+`dropLabels` (add the target label, drop the source list's label) /
+`listOptionsOf`, the board-list config edits `labelListsOf` / `boardListPatch` /
+`addLabelList` / `removeLabelList` / `moveLabelList` / `columnDropIndex`, the
+drop plan `planDrop` (`DropPlan` — labels + archive + order, for a drag step and
+for `h`/`l` alike), `toggleScopedValue`, and the de-duplicating
+`boardItemCount`. `statusOfItem`, `statusOfLabels`, `normalizeStateName`,
+`LEGACY_STATE_ALIASES`, `planMove`, `columnDropStatus`, `STATE_SCOPE` /
+`DEFAULT_STATE` / `DEFAULT_STATE_LABELS`, `isStateLabel` / `stateLabel`,
+`moveTargets` / `MoveTarget`, `planListMove` / `listDropPlan` are **gone**:
+there is no state special case and no move-to concept left.
 
 Theme:
 
@@ -751,10 +763,10 @@ Theme:
   `TONE_DOT` / `TONE_TEXT` tables in `web.tsx` to `bg-primary` / `bg-warning` /
   `bg-[var(--blue)]` / `bg-[var(--purple)]` / `bg-destructive` / `bg-faint` (and
   the matching `text-*` for a scoped chip's name segment). `Open` is blue,
-  `Closed` dim, a `state::*` list takes its
-  state colour (`todo` blue, `doing` amber, `idea` purple, `done` accent — a
-  state label chip uses the same colour for its name segment) and any other
-  label hashes. The neutral dot is the host `--text-faint` in both themes (no
+  `Closed` dim and **every** label list hashes like the label it names —
+  `state::todo` and `yauth` are coloured by the same rule (a label chip uses the
+  same colour for its name segment, so a `state::*` chip matches its list dot).
+  The neutral dot is the host `--text-faint` in both themes (no
   lighter override): a 6 px dot is a non-text indicator and has to clear 3:1 on
   every surface it sits on (`#5a6574` light → 5.22:1 on a column, 5.92:1 on a
   card, 4.72:1 on a chip; `#788494` dark → 4.83:1 / 4.51:1 / 3.82:1), and
@@ -778,25 +790,30 @@ Interactions:
 - **drag & drop** (pointer events, no DnD dependency): pointerdown on a card,
   ≥6 px movement starts the drag (a click without movement opens the drawer; a
   click right after a drag is swallowed). A **touch** pointer never drags: it
-  goes to the 450 ms long-press / move sheet described above, so a phone can
-  move a card at all and the board keeps its horizontal pan. While dragging, the
-  source card stays
+  goes to the 450 ms long-press / labels sheet described above, so a phone can
+  label a card at all and the board keeps its horizontal pan. While dragging,
+  the drag remembers the list it started in (`from`), the source card stays
   in place dimmed (`.dragging`: `opacity-40 rotate-[1.5deg]`), the pointer picks
   the column by horizontal band and the
   insertion index by the cards' vertical midpoints (the dragged card excluded),
   the target column gets a ring + a drop line at the insertion slot (column
   tail included), the pointer near the board edge auto-scrolls it, and a ghost
-  follows the cursor. The drop runs `planListMove` (labels + archive + `order`) and
-  sends `move { list: targetList.id, order?, expectedRev }`: a state list
-  replaces the state label (same-scope exclusivity) and reopens a closed card,
-  another label list adds its label, Open reopens and Closed closes (labels
-  untouched). In the global view the drop only changes the list (the `order` of
-  several boards is unrelated), so the item goes to the tail of its own
-  project's list;
+  follows the cursor. The drop runs `planDrop` (labels + archive + `order`) and
+  sends **`update { patch: { labels?, archived?, order? }, expectedRev }`** —
+  there is no `move` RPC and no list target: a label list adds its label and
+  drops the label of the list the card came from (`dropLabels`, so
+  `state::todo` → `state::doing` and `yauth` → `ui` are the same move), a closed
+  card dropped onto ANY label list is reopened (`archived: false`), Open reopens
+  and Closed closes (labels untouched), and a drop that changes nothing is a
+  no-op (no write). In the global view the drop only changes the labels/archive
+  (the `order` of several boards is unrelated), so the item goes to the tail of
+  its own project's list;
 - **keyboard**: `Tab` to a card, `Enter`/`Space` opens it, `h`/`l` (or
-  `←`/`→`) move it to the previous/next rendered list (the item's state list is
-  the list it starts from, resolved through `listDropPlan` so a list the card is
-  already in is a no-op) and keep focus on it; `Esc`
+  `←`/`→`) step it to the previous/next rendered list (the list it starts from
+  is the first label list it carries, else Open/Closed — `currentListId`, with
+  no state priority — and the step is the same `planDrop` as a drag, so the
+  adjacent label list gains its label and the one the card leaves drops its own,
+  and a list the card is already in is a no-op) and keep focus on it; `Esc`
   closes the drawer (but not while a text field is focused — the host then
   handles it), a key press on one of the card's quick actions belongs to that
   button (the card only reacts to its own keydown);
@@ -852,7 +869,7 @@ pre-existing rough edges are still open:
   the same numbers as visible text next to it. Fixing it belongs in the host
   component (`value={value}` on the root), not in the plugin.
 - **pre-existing, not introduced by K2 or K3**: in the aggregated (All projects) view
-  an item that sits in Open and in its state list renders in **both** columns
+  an item that sits in Open and in a label list renders in **both** columns
   (`boardItemCount` is de-duplicated, the cards are not); the `red` tone chip
   text is **3.92:1** in the dark theme and the `amber` tone **4.49:1** in the
   light theme (both just under AA for text — the dot itself is a non-text
@@ -862,18 +879,19 @@ pre-existing rough edges are still open:
   `@media (max-width: 820px)` board rule sets `gap: 8px`, and at 800×900 the
   four 240 px columns only leave `maxScrollLeft = 200`, so tapping a later tab
   scrolls as far as it can and `onBoardScroll` re-derives the second column.
-- the long-press focus handover after a move-sheet move lands in roughly 3 of 4
-  runs (see the mobile section) — a miss leaves focus on the page, never on a
-  detached node.
+- the labels sheet keeps its focus on the sheet itself (a tick no longer closes
+  it and jumps columns), so the old long-press focus handover to the target
+  column's tab is gone with the move sheet.
 
 ### Board lists: known behaviour & trade-offs
 
 - **an item shows in two lists at once** — Open holds every non-archived item
-  and the state lists hold it too (GitLab behaviour, not a bug). `N items` is
-  de-duplicated, but a card really is on screen twice. Dragging it out of one
-  list leaves it in the other: dropping the Todo card onto Doing removes it from
-  Todo (the state label moved) and the Open column still shows it. `h`/`l` starts
-  from the state list so it does not ping-pong.
+  and every label list it carries holds it too (GitLab behaviour, not a bug).
+  `N items` is de-duplicated, but a card really is on screen twice. Dragging it
+  out of one list leaves it in the other: dropping the Todo card onto Doing
+  removes `state::todo` and adds `state::doing`, and the Open column still shows
+  it. `h`/`l` starts from the first label list it carries so it does not
+  ping-pong.
 - **`order` is one value per item** — an item has the same position in every
   list it sits in; the drop `order` is computed inside the target list.
 - **no bulk edit** (multi-select cards + bulk label/close).
@@ -905,12 +923,21 @@ pre-existing rough edges are still open:
 - **a finger has no column drag**: `pointermove` is cancelled for touch (the
   board needs the horizontal pan), so reordering on a phone/tablet goes through
   the `…` menu's `Move list left` / `Move list right`.
-- **an item has no `status`**: its state is its `state::*` label and nothing
-  else. A label-less item sits in the Open list only, `childProgress` counts a
-  child as done when its labels reach a `done` list (`boardColumns[].done`), and
-  a `status` row in an OLD event line is dropped when the history is rendered.
-- **label colours are hashed**, not stored: there is no label colour field. The
-  four built-in `state::*` labels map to the board's state colours.
+- **the history's `move` op is a historical classification**: the store logs a
+  patch that touches only `labels`, `order` and/or `closedAt` under the op
+  `move` (`EVENT_OPS` in `kanban/model.ts`, picked by `eventOpFor` in
+  `kanban/store.ts`) although the facet has no `move` method and no list target
+  — a close/reopen is `archive`, any other patch `update`. A history line reads
+  `move · labels: — → state::doing`. No new op is ever invented, so an old
+  reader keeps every event.
+- **an item has no `status`**: it carries `labels` and `archived` and nothing
+  else. A label-less item sits in the Open list only; `childProgress` counts a
+  child as done when it is **closed** (`item.childItems[].archived`, the only
+  done — `done` marks the Closed list only), and a `status` row in an OLD event
+  line is dropped when the history is rendered.
+- **label colours are hashed**, not stored: there is no label colour field and
+  no built-in label palette — every label (the four seed `state::*` ones
+  included) hashes to its tone.
 - **columns are deprecated**: `columns` stays in every payload and in
   `projects.json` for old readers; the board renders `board.lists`.
 - **unknown fields in `meta.json` / `projects.json` are dropped on any rewrite**
@@ -928,17 +955,23 @@ pre-existing rough edges are still open:
 ```bash
 cd /home/sang/.pi/agent/extensions/pi-panel && \
 node /home/sang/.pi/agent/extensions/pi-web/scripts/build-plugin-web.mjs pi-web/kanban
-# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.js (848850 bytes)
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.js (847451 bytes)
 ```
 
 Run it **from `pi-panel`** (Rolldown labels every inlined module with a
 cwd-relative comment, so another cwd yields different bytes for identical
-sources). The committed bundle was built from that cwd: 848,850 bytes, md5
-`719a07a5f0b3e5f84dae8180595977e8` (rebuilding twice from the same cwd is
+sources). The committed bundle was built from that cwd: 847,451 bytes, md5
+`ce0f5a2401e4a08020fc0acbfc389fea` (rebuilding twice from the same cwd is
 byte-identical). Size history: 836,556 bytes in the K3 bundle (`4b581617…`),
 847,995 bytes after the GitLab board-list work (`2a5fa38b…`: Add list / reorder
-/ Remove list, the drawer's Related group) and 848,850 bytes now (+855 for the
-hidden-unlabeled notice and the reply-gated list toasts). The K3 growth itself
+/ Remove list, the drawer's Related group), 848,850 bytes after the
+hidden-unlabeled notice and the reply-gated list toasts (`719a07a5…`),
+847,444 bytes after the pure-label pass (−1,406: `planDrop` / `dropLabels` /
+`labelTargets` replace `planListMove` / `listDropPlan` / `moveTargets`,
+`STATE_TONE` and the state branches are gone, and the move-to sheet became the
+Labels checklist on `update { labels }`) and 847,451 bytes now (+7: the naming
+pass — `moveByColumn` → `labelByColumn` and the card's title tooltip says
+`Drag to label · Enter to open · h/l labels the adjacent list`). The K3 growth itself
 was the bundled `select`, `popover`, `command` (cmdk), `sheet`, `checkbox`,
 `collapsible`, `card`, `badge`, `avatar`, `progress`, `skeleton` and `empty`
 primitives plus their utilities in the compiled sheet (24 host component files
@@ -952,7 +985,7 @@ What the helper bakes in (see `pi-web/PIWEB_PLUGIN_SPEC.md` → **Web facet**):
   `ui/*` / `kit/*` components the shell renders;
 - `web.css` compiled with the host's Tailwind v4 (`@tailwindcss/node` +
   `@tailwindcss/oxide`, no new dependency) and inlined as a module string
-  (87,671 B minified);
+  (87,668 B minified);
 - `react`, `react/jsx-runtime`, `react-dom` external, everything else bundled
   (`radix-ui`, `class-variance-authority`, `cn`, `lucide-react`).
 
@@ -967,20 +1000,22 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
 ```
 
 - `ui.test.ts` — the browser-safe pure model (`ui.ts`): order/insertion math,
-  the list model mirrored against `kanban/model.ts` (`DEFAULT_STATE_LABELS`,
-  `DEFAULT_BOARD_LISTS` = `defaultBoardConfig().lists`, `labelScope`/
-  `labelName`/`isScopedLabel`/`stateLabel`/`canonicalScopedLabel`/`labelMatches`/
+  the list model mirrored against `kanban/model.ts` (`SEED_BOARD_LABELS`,
+  `DEFAULT_BOARD_LISTS` = `defaultBoardConfig().lists`,
+  `labelScope`/`labelName`/`isScopedLabel`/`canonicalScopedLabel`/`labelMatches`/
   `listIdForLabel`/`withScopedLabel`/`withoutScopedLabel`/`itemInList`/
   `listMoveLabels`/`listName`/`listForId` compared sample by sample, mixed-case
-  scopes and state labels (`State::Doing`, `STATE::TODO`, `priority::High`) and
-  the canonical lowercase spelling included), the board-list config edits
-  (`boardListPatch` / `labelListsOf` / `addLabelList` / `removeLabelList` /
-  `moveLabelList` / `columnDropIndex` / `currentListId`),
-  `listTone` (open blue, closed dim, states by state) / `labelTone` / `columnTone`,
-  `visibleLists`, `listOptionsOf`, `projectBoardLists`, the drop plans
-  (`planListMove` / `listDropPlan` for a state list, another label list, Open and
-  Closed, the global view dropping the order, and the legacy `planMove` /
-  `columnDropStatus` kept for the column math), due-date state, relative time,
+  scopes (`State::Doing`, `STATE::TODO`, `priority::High`) and the canonical
+  lowercase spelling included, and that no state-only helper is exported), the
+  board-list config edits (`boardListPatch` / `labelListsOf` / `addLabelList` /
+  `removeLabelList` / `moveLabelList` / `columnDropIndex` / `currentListId` with
+  no state priority), `listTone` (open blue, closed dim, every label list
+  hashing like its label) / `labelTone` / `columnTone`, `visibleLists`,
+  `listOptionsOf`, `projectBoardLists`, the generic drop plan (`dropLabels` /
+  `planDrop` for any label list — `state::todo` → `state::doing` and `yauth` →
+  `ui` alike — Open and Closed, the closed card reopening on any label list, the
+  global view dropping the order, a keyboard step leaving the order alone, and
+  `labelTargets` for the labels sheet), due-date state, relative time,
   `formFromItem`/`patchFromForm`/`validateForm`,
   `eventSummary`, the project form helpers (`PROJECT_ID_PATTERN`,
   `reposToText`/`reposFromText`, `pathsToText`/`pathsFromText`,
@@ -992,7 +1027,7 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   `hasActiveFilters`, the de-duplicating `boardItemCount`, `closedCountOf`,
   `emptyStateOf` for both
   payload shapes and the all-closed case, `shortActor`/`avatarInitial`,
-  `childProgress` by derived state), the detail-drawer helpers
+  `childProgress` by `archived`), the detail-drawer helpers
   (`parseMarkdown`/`parseMarkdownInline` for the GFM subset, `safeUrl` scheme
   filtering, `dueLabel`, `isoDateTime`, `toggleValue`, `toggleScopedValue`,
   `drawerWidthCss` /
@@ -1044,11 +1079,13 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   are left in the CSS); a **filters sheet contract** (the two List Options rows,
   the single flat `Labels` optgroup, the global overview disabling the rows); a
   keyboard `h`/`l`
-  contract over the rendered lists; the move-sheet contract (Open + label lists +
-  Closed, `aria-current`, counts, `listTone`); a **mobile board contract**
+  contract over the rendered lists; the labels-sheet contract (the title
+  `Labels`, the label rows with `aria-pressed` + `labelTone` dots + counts and
+  no `Move to` copy, `labelTargets` over the lists incl. the closed-card case,
+  and the tick → `update { labels }` write); a **mobile board contract**
   (`isMobileLayout`/`boardGapPx` at the 820/640 edges, `columnIndexFromScroll`
   ↔ `columnScrollLeft` round-trip one column per swipe, `columnPositionLabel`,
-  `moveTargets` over the lists incl. the closed-card case, and the source/CSS
+  `labelTargets` over the lists incl. the closed-card case, and the source/CSS
   rules for the one-row
   toolbar, the column strip, `scroll-snap-stop: always`, the `x mandatory` phone
   snap, the 64 px cards, the full-screen drawer with its fixed `detail-meta`
@@ -1070,16 +1107,15 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   project CRUD
   (create/update/delete incl. duplicate id, `patch.board` merging onto the stored
   board and persisting, force + trash, broken item files),
-  item view (children/parent summaries carrying `labels`, links/comments/events
-  + `lists` / `boardColumns` / `listOptions`, a hand-written `State::Done` list
-  reading as done like the board view does), create validation (`state::*`
-  labels, no forced state, `status` refused on `create` and `update`),
-  update/move conflicts with `current` + `fields`, clear-with-null,
-  `move { list }` for a state list / another label list / Open / Closed, no
-  `status` alias left (`planning` and a legacy column id name no list),
-  `status` on `move` refused, an unknown list,
-  claim/release, comment, link/unlink, parent (incl. cycle), archive/restore,
-  the Closed list visibility (`showClosedList`),
+  item view (children/parent summaries carrying `labels` + `archived`,
+  links/comments/events + `lists` / `boardColumns` / `listOptions`, `done`
+  marking the Closed list only — a `state::done` label list is an ordinary label
+  list), create validation (labels, no forced label, `status` refused on
+  `create` and `update`), update conflicts with `current` + `fields`,
+  clear-with-null, a drop as `update { labels, archived }` for any label list
+  (`state::*`, `priority::*`, `yauth`) / Open / Closed, the `move` method gone
+  (`unknown-method`), claim/release, comment, link/unlink, parent (incl. cycle),
+  archive/restore, the Closed list visibility (`showClosedList`),
   delete (the `not-archived` guard + `force`, a closed item going without
   force, `cleaned` child/link repair, `expectedRev`/`base` conflicts on the
   item's own fields plus `parent`/`comments`/`links`, `not-found`, param
@@ -1094,7 +1130,7 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
 
 Note: `node --test *.test.ts` at the `pi-panel` root only collects that
 directory's files, so these suites run from this directory (or
-`node --test pi-web/kanban/*.test.ts` from `pi-panel`: 137 tests).
+`node --test pi-web/kanban/*.test.ts` from `pi-panel`: 138 tests).
 
 ### K2 suites (`web-css.test.ts`, `web-shadcn.test.ts`)
 
@@ -1166,17 +1202,16 @@ with real mouse / touch / key events): both themes × 1440×900 and 390×844 —
 the board (55 Skeleton bars on the first throttled load, `aria-hidden`, the
 `pi-kanban-pulse` animation), the card `Button` (Enter opens, `h`/`l` moves and
 keeps focus, a body click still opens the drawer), the pointer drag
-(ghost + drop line + a real `move` RPC), the `Select`s (board view, the grouped
+(ghost + drop line + a real `update { labels }` write), the `Select`s (board view, the grouped
 label filter), the Label popover (`Popover` + `Command`: filter, Enter to add,
 `Apply`, Escape closes it without closing the drawer, focus returns to the
 field), the drawer (232 px rail, Labels + Related, the
 History `Collapsible`, the child `Progress` 64×3, the comment `Avatar`), the
 empty screen (`Empty`), the mobile filters sheet (52 px `Checkbox` rows writing
-the board config) and the move sheet (the bottom `Sheet`, 52 px rows,
-`aria-current`, a row tap → `move` RPC → tab strip updates), with **0 console
-errors** in every run and a ≥ 4.5:1 contrast sample per theme (light: card title
-18.97:1, `#number` 7.49:1, label chip 6.55:1, state chip 4.88:1; dark: 14.27:1,
-5.76:1, 5.26:1). Screenshots land in `/tmp/kb-harness/shots/` (temporary).
+the board config). (That run predates the pure-label pass: the bottom sheet was
+then a move-to picker on `move { list }`; it is the Labels checklist on
+`update { labels }` now — see **Mobile board**.) Screenshots land in
+`/tmp/kb-harness/shots/` (temporary).
 
 One **pre-existing** harness observation, also reproduced with the K2 bundle:
 under viewport/touch emulation the first board load occasionally logs a React
@@ -1198,11 +1233,11 @@ desktop run, and leaves the board fully functional (the state re-settles with
   `web.tsx` into `<style data-plugin-css="pi-panel.kanban">`
 - `ui.ts` — pure browser-safe model shared by `web.tsx` and the tests (order
   math, form diffs, the scoped-label/board-list mirrors of `kanban/model.ts`
-  with the drop plans `planListMove` / `listDropPlan`, the tone buckets,
-  column-width breakpoints, filter/empty-state helpers, avatar initials and the
-  mobile board's layout helpers: `isMobileLayout`, `boardGapPx`,
-  `columnIndexFromScroll`, `columnScrollLeft`, `columnPositionLabel`,
-  `moveTargets`)
+  with the generic drop plan `planDrop` / `dropLabels` and the labels-sheet
+  rows `labelTargets`, the tone buckets, column-width breakpoints,
+  filter/empty-state helpers, avatar initials and the mobile board's layout
+  helpers: `isMobileLayout`, `boardGapPx`, `columnIndexFromScroll`,
+  `columnScrollLeft`, `columnPositionLabel`)
 - `web.js` — built browser facet (ESM, shared React external)
 - `*.test.ts` — `node:test` suites for the above
 - `README.md` — this file

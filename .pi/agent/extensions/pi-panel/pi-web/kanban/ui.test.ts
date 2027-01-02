@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import {
 	ORDER_STEP as MODEL_ORDER_STEP,
-	STATE_LABELS as MODEL_STATE_LABELS,
+	SEED_BOARD_LABELS as MODEL_SEED_BOARD_LABELS,
 	canonicalScopedLabel as modelCanonicalScopedLabel,
 	defaultBoardConfig,
 	defaultColumns,
@@ -17,7 +17,6 @@ import {
 	listMoveLabels as modelListMoveLabels,
 	listName as modelListName,
 	slugifyProjectId as modelSlugifyProjectId,
-	stateLabel as modelStateLabel,
 	withScopedLabel as modelWithScopedLabel,
 	withoutScopedLabel as modelWithoutScopedLabel,
 } from "../../kanban/model.ts";
@@ -29,8 +28,6 @@ import {
 	DEFAULT_BOARD_LISTS,
 	DEFAULT_COLUMNS,
 	DEFAULT_LIST_OPTIONS,
-	DEFAULT_STATE,
-	DEFAULT_STATE_LABELS,
 	EMPTY_FILTERS,
 	LABEL_TONES,
 	MOBILE_LAYOUT_BREAKPOINT_PX,
@@ -39,7 +36,7 @@ import {
 	KANBAN_PANEL_ID,
 	POLL_QUERY_MAX_CHARS,
 	PROJECT_ID_PATTERN,
-	STATE_SCOPE,
+	SEED_BOARD_LABELS,
 	activeFilterCount,
 	addLabelList,
 	boardListPatch,
@@ -62,6 +59,7 @@ import {
 	compareOrder,
 	currentListId,
 	drawerRailOpen,
+	dropLabels,
 	drawerWidthCss,
 	dueLabel,
 	dueState,
@@ -76,7 +74,6 @@ import {
 	insertionOrder,
 	isMobileLayout,
 	isScopedLabel,
-	isStateLabel,
 	isoDateTime,
 	isoDay,
 	itemInList,
@@ -84,8 +81,8 @@ import {
 	labelMatches,
 	labelName,
 	labelScope,
+	labelTargets,
 	labelTone,
-	listDropPlan,
 	listForId,
 	listIdForLabel,
 	listMoveLabels,
@@ -93,14 +90,13 @@ import {
 	listOptionsOf,
 	listTone,
 	moveLabelList,
-	moveTargets,
 	normalizeQuery,
 	parseMarkdown,
 	parseMarkdownInline,
 	patchFromForm,
 	pathsFromText,
 	pathsToText,
-	planListMove,
+	planDrop,
 	projectBoardLists,
 	projectColumns,
 	projectFormDirty,
@@ -113,7 +109,6 @@ import {
 	safeUrl,
 	shortActor,
 	sortByOrder,
-	stateLabel,
 	toggleScopedValue,
 	toggleValue,
 	validateForm,
@@ -126,10 +121,12 @@ import {
 	type BoardView,
 	type ItemFormValues,
 	type KanbanItemView,
+	type LabelTarget,
 	type KanbanProject,
 	type MdBlock,
 	type ProjectFormValues,
 } from "./ui.ts";
+import * as uiModule from "./ui.ts";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -181,12 +178,16 @@ test("ORDER_STEP and DEFAULT_COLUMNS mirror kanban/model.ts", () => {
 	assert.deepEqual(DEFAULT_COLUMNS, defaultColumns());
 });
 
-test("the default board lists and state labels mirror kanban/model.ts", () => {
-	assert.equal(STATE_SCOPE, "state");
-	assert.equal(DEFAULT_STATE, "todo", "only the seed/migration still knows a default state label");
-	assert.deepEqual(DEFAULT_STATE_LABELS, [...MODEL_STATE_LABELS]);
+test("the default board lists and the seed labels mirror kanban/model.ts", () => {
+	// the seed is pure data: ordinary labels a new board starts with
+	assert.deepEqual(SEED_BOARD_LABELS, [...MODEL_SEED_BOARD_LABELS]);
 	// `DEFAULT_BOARD_LISTS` is what `defaultBoardConfig()` seeds into projects.json
 	assert.deepEqual(DEFAULT_BOARD_LISTS, defaultBoardConfig().lists);
+	assert.deepEqual(
+		DEFAULT_BOARD_LISTS.map((list) => list.label),
+		[...SEED_BOARD_LABELS],
+		"one label list per seed label, in seed order",
+	);
 	assert.deepEqual(
 		DEFAULT_BOARD_LISTS.map((list) => list.id),
 		["state-doing", "state-todo", "state-idea", "state-done"],
@@ -220,7 +221,6 @@ test("scoped label helpers mirror kanban/model.ts", () => {
 		assert.equal(labelScope(label), modelLabelScope(label), `scope of ${label}`);
 		assert.equal(labelName(label), modelLabelName(label), `name of ${label}`);
 		assert.equal(isScopedLabel(label), modelLabelScope(label) !== undefined, `scoped of ${label}`);
-		assert.equal(isStateLabel(label), modelLabelScope(label)?.toLowerCase() === "state", `state of ${label}`);
 	}
 	for (const raw of [
 		"doing",
@@ -237,18 +237,19 @@ test("scoped label helpers mirror kanban/model.ts", () => {
 		"",
 		"  ",
 	]) {
-		assert.equal(stateLabel(raw), modelStateLabel(raw), `stateLabel ${raw}`);
 		assert.equal(canonicalScopedLabel(raw), modelCanonicalScopedLabel(raw), `canonical ${raw}`);
 	}
 	// a `state::*` label is canonicalised to lowercase, another scope too
-	assert.equal(stateLabel("doing"), "state::doing");
-	assert.equal(stateLabel("state::Doing"), "state::doing");
-	assert.equal(stateLabel("State::Doing"), "state::doing");
-	assert.equal(stateLabel("STATE::TODO"), "state::todo");
-	assert.equal(stateLabel("priority::High"), "priority::high");
+	assert.equal(canonicalScopedLabel("state::Doing"), "state::doing");
+	assert.equal(canonicalScopedLabel("State::Doing"), "state::doing");
+	assert.equal(canonicalScopedLabel("STATE::TODO"), "state::todo");
+	assert.equal(canonicalScopedLabel("priority::High"), "priority::high");
 	assert.equal(canonicalScopedLabel("  Priority::HIGH  "), "priority::high");
 	assert.equal(canonicalScopedLabel("web"), "web");
-	assert.equal(DEFAULT_STATE, "todo");
+	// there is no state-forcing helper any more: `state::*` is a scope like any other
+	for (const gone of ["stateLabel", "isStateLabel", "STATE_SCOPE", "DEFAULT_STATE", "DEFAULT_STATE_LABELS"]) {
+		assert.equal(gone in uiModule, false, `ui.ts must not export ${gone}`);
+	}
 	// same-scope exclusivity (case-insensitive scope) and idempotence
 	const bases = [
 		[],
@@ -404,7 +405,7 @@ test("itemInList / listMoveLabels mirror the kernel and follow GitLab list seman
 	assert.equal(itemInList({ ...open, archived: true }, OPEN_LIST), false);
 	assert.equal(itemInList({ ...open, archived: true }, CLOSED_LIST), true);
 
-	// the labels a list move produces
+	// the labels a label list applies (add only, same-scope exclusivity)
 	assert.deepEqual(listMoveLabels(["state::todo", "web"], { kind: "label", label: "state::doing" }), ["state::doing", "web"]);
 	assert.deepEqual(listMoveLabels(["state::todo"], { kind: "label", label: "priority::high" }), ["state::todo", "priority::high"]);
 	assert.deepEqual(listMoveLabels(["state::todo"], OPEN_LIST), ["state::todo"]);
@@ -420,21 +421,47 @@ test("itemInList / listMoveLabels mirror the kernel and follow GitLab list seman
 	}
 });
 
-test("listTone gives every list its board dot: open blue, closed dim, states by state", () => {
+test("dropLabels: a drop onto a label list adds its label and drops the one the card came from", () => {
+	const todo = { kind: "label" as const, label: "state::todo" };
+	const doing = { kind: "label" as const, label: "state::doing" };
+	const yauth = { kind: "label" as const, label: "yauth" };
+	const ui = { kind: "label" as const, label: "ui" };
+	// same scope: the source label is dropped and the target's scope value replaces it
+	assert.deepEqual(dropLabels(["state::todo", "web"], doing, todo), ["web", "state::doing"]);
+	// a plain label column is the same kind of list: `yauth` → `ui` drops `yauth`, adds `ui`
+	assert.deepEqual(dropLabels(["yauth", "web"], ui, yauth), ["web", "ui"]);
+	// cross-scope / cross-kind drops drop the source label too (`state::todo` → `yauth`)
+	assert.deepEqual(dropLabels(["state::todo", "web"], yauth, todo), ["web", "yauth"]);
+	assert.deepEqual(dropLabels(["yauth"], doing, yauth), ["state::doing"]);
+	// Open/Closed name no label: nothing is dropped, nothing is added
+	assert.deepEqual(dropLabels(["state::todo", "web"], OPEN_LIST, todo), ["state::todo", "web"]);
+	assert.deepEqual(dropLabels(["state::todo", "web"], CLOSED_LIST, todo), ["state::todo", "web"]);
+	// dragging out of Open/Closed has no source label either (only the target adds)
+	assert.deepEqual(dropLabels(["state::todo"], doing, OPEN_LIST), ["state::doing"]);
+	assert.deepEqual(dropLabels(["web"], doing, null), ["web", "state::doing"]);
+	// the same list: the label stays (a reorder inside one column changes no label)
+	assert.deepEqual(dropLabels(["state::todo", "web"], todo, todo), ["state::todo", "web"]);
+	assert.deepEqual(dropLabels(["yauth"], yauth, yauth), ["yauth"]);
+	// a hand-written source spelling still drops (`State::Todo` is `state::todo`)
+	assert.deepEqual(dropLabels(["State::Todo", "web"], doing, todo), ["web", "state::doing"]);
+	// a label list that names no label adds and drops nothing
+	assert.deepEqual(dropLabels(["state::todo"], { kind: "label", label: "" }, todo), ["state::todo"]);
+});
+
+test("listTone gives every list its board dot: open blue, closed dim, every label list hashes like a label", () => {
 	assert.equal(listTone(OPEN_LIST), "blue");
 	assert.equal(listTone(CLOSED_LIST), "dim");
-	assert.equal(listTone({ kind: "label", label: "state::todo" }), "blue");
-	assert.equal(listTone({ kind: "label", label: "state::doing" }), "amber");
-	assert.equal(listTone({ kind: "label", label: "state::idea" }), "purple");
-	assert.equal(listTone({ kind: "label", label: "state::done" }), "accent");
-	assert.equal(listTone({ kind: "label", label: "priority::high" }), labelTone("priority::high"));
+	// a label list has no state colour any more: `state::todo` hashes like `yauth`
+	for (const label of [...SEED_BOARD_LABELS, "yauth", "ui", "priority::high"]) {
+		assert.equal(listTone({ kind: "label", label }), labelTone(label), `list tone of ${label}`);
+		assert.ok(LABEL_TONES.includes(listTone({ kind: "label", label })));
+	}
+	// …so a state list and a plain label list are coloured by the very same rule
+	assert.equal(listTone({ kind: "label", label: "state::todo" }), labelTone("state::todo"));
+	assert.equal(listTone({ kind: "label", label: "yauth" }), labelTone("yauth"));
 	// a legacy column shape still resolves through columnTone
 	assert.equal(listTone({ id: "doing", canonical: "doing" }), "amber");
 	assert.equal(listTone({ id: "unknown" }), "red");
-	// a state label keeps its list colour as a label chip too
-	for (const label of DEFAULT_STATE_LABELS) {
-		assert.equal(labelTone(label), listTone({ kind: "label", label }));
-	}
 });
 
 test("projectBoardLists reads the board lists of a project payload", () => {
@@ -618,19 +645,28 @@ test("projectColumns falls back to the five defaults when a project declares non
 // Drop plans
 // ---------------------------------------------------------------------------
 
-test("currentListId: a card sits in Open and its label lists — the state list wins", () => {
+test("currentListId: a card sits in Open and every label list it carries — the first label list wins", () => {
 	const lists = [...DEFAULT_BOARD_LISTS, OPEN_LIST, CLOSED_LIST];
 	const columnsWithOpen = [OPEN_LIST, ...DEFAULT_BOARD_LISTS, CLOSED_LIST];
-	// a state label list is the current one, even though Open also holds the item
-	assert.equal(currentListId(columnsWithOpen, { labels: ["state::doing", "web"] }), "state-doing");
+	// no state priority: the first label list it carries in board order wins, even
+	// though Open holds the item too
+	assert.equal(currentListId(columnsWithOpen, { labels: ["state::todo", "state::doing"] }), "state-doing");
 	assert.equal(currentListId(columnsWithOpen, { labels: ["web", "state::todo"] }), "state-todo");
-	// several non-state label lists: the first one in board order
+	// several label lists: the first one in board order — a plain label has no priority either
 	const withBug = [
 		OPEN_LIST,
 		{ id: "bug", kind: "label" as const, label: "bug", name: "Bug" },
 		{ id: "web", kind: "label" as const, label: "web", name: "Web" },
 	];
 	assert.equal(currentListId(withBug, { labels: ["web", "bug"] }), "bug");
+	assert.equal(currentListId(withBug, { labels: ["web"] }), "web");
+	// `state::done` is a label list like `yauth`: neither is preferred over the other
+	const mixed = [
+		OPEN_LIST,
+		{ id: "yauth", kind: "label" as const, label: "yauth", name: "Yauth" },
+		{ id: "state-done", kind: "label" as const, label: "state::done", name: "Done" },
+	];
+	assert.equal(currentListId(mixed, { labels: ["state::done", "yauth"] }), "yauth");
 	// no label list holds it: Open is the fallback (the item is label-less)
 	assert.equal(currentListId(columnsWithOpen, { labels: [] }), "open");
 	// a closed item without labels sits in Closed
@@ -984,16 +1020,16 @@ test("every kanban surface is a modal dialog (so the host Escape closes only it)
 		assert.match(tag, /\brole="dialog"/, `a drawer root is missing role="dialog": ${head}`);
 		assert.match(tag, /\baria-modal="true"/, `a drawer root is missing aria-modal="true": ${head}`);
 	}
-	// …and the two mobile sheets are shadcn primitives now: the move sheet is a
+	// …and the two mobile sheets are shadcn primitives now: the labels sheet is a
 	// Radix `Sheet` (`SheetContent` renders `role="dialog"`) and still carries the
 	// explicit `aria-modal="true"` the host's Escape shield looks for; the
 	// Assignees / Labels popover is a Radix `Popover` whose content is given
 	// `role="dialog"` + a name
-	assert.ok(source.includes('from "@/components/ui/sheet"'), "the move sheet is the shadcn Sheet");
+	assert.ok(source.includes('from "@/components/ui/sheet"'), "the labels sheet is the shadcn Sheet");
 	assert.match(
 		source,
-		/<SheetContent\b(?:(?!>).)*data-kanban-sheet="move"(?:(?!>).)*aria-modal="true"/s,
-		"the move sheet keeps aria-modal + its data hook",
+		/<SheetContent\b(?:(?!>).)*data-kanban-sheet="labels"(?:(?!>).)*aria-modal="true"/s,
+		"the labels sheet keeps aria-modal + its data hook",
 	);
 	assert.ok(source.includes('from "@/components/ui/popover"'), "the rail popovers are the shadcn Popover");
 	assert.match(
@@ -1007,7 +1043,7 @@ test("every kanban surface is a modal dialog (so the host Escape closes only it)
 	// stripped first (a trailing comment could only over-count, never hide a missing
 	// attribute); what remains are the three real sites asserted above — the detail
 	// drawer + its loading skeleton roots, plus the rail popovers' `PopoverContent`
-	// (`role="dialog"`) and the `SheetContent` move sheet (`aria-modal="true"`).
+	// (`role="dialog"`) and the `SheetContent` labels sheet (`aria-modal="true"`).
 	const attrSource = source.replace(/^\s*\/\/.*$/gm, "");
 	for (const marker of ['role="dialog"', 'aria-modal="true"']) {
 		assert.ok(attrSource.split(marker).length - 1 >= 3, `the drawer / sheet roots lost ${marker}`);
@@ -1320,42 +1356,24 @@ test("shortActor / avatarInitial make a one-letter avatar from an actor id", () 
 	assert.equal(avatarInitial("   "), "?");
 });
 
-test("childProgress counts the children whose labels reach a DONE list", () => {
-	const cols = [
-		{ id: "state-todo", label: "state::todo", done: false },
-		{ id: "shipped", label: "state::done", done: true },
-	];
-	assert.deepEqual(childProgress([], cols), { done: 0, total: 0 });
-	assert.deepEqual(childProgress([{ labels: ["state::todo"] }, { labels: ["state::done"] }], cols), {
-		done: 1,
-		total: 2,
-	});
-	// a hand-written spelling still reads as the done label
-	assert.deepEqual(childProgress([{ labels: ["State::Done"] }], cols), { done: 1, total: 1 });
-	// a label-less child is not done, and neither is another label
-	assert.deepEqual(childProgress([{ labels: [] }, { labels: ["web"] }], cols), { done: 0, total: 2 });
-	// the Closed list is done but names no label: only labelled done lists count
-	assert.deepEqual(childProgress([{ labels: ["state::done"] }], [{ id: "closed", done: true }]), {
-		done: 1,
-		total: 1,
-	});
-	// no done column at all: the built-in `state::done` label decides
-	assert.deepEqual(childProgress([{ labels: ["state::done"] }, { labels: ["state::todo"] }], []), {
-		done: 1,
-		total: 2,
-	});
-	// the item view's boardColumns work as the done source too
+test("childProgress counts the children that are closed (archived is the only done)", () => {
+	assert.deepEqual(childProgress([]), { done: 0, total: 0 });
 	assert.deepEqual(
-		childProgress(
-			[{ labels: ["state::doing"] }, { labels: ["state::done"] }],
-			DEFAULT_BOARD_LISTS.map((list) => ({
-				id: list.id,
-				label: list.label,
-				done: list.label === "state::done",
-			})),
-		),
-		{ done: 1, total: 2 },
+		childProgress([{ archived: false }, { archived: true }, { archived: true }]),
+		{ done: 2, total: 3 },
 	);
+	// no label decides: a `state::done` label on an OPEN child is not done…
+	const kid = (archived?: boolean, labels: string[] = []) => ({ archived, labels });
+	assert.deepEqual(childProgress([kid(false, ["state::done"])]), { done: 0, total: 1 });
+	// …and a closed child with any labels (or none) is
+	assert.deepEqual(
+		childProgress([kid(true, ["yauth"]), kid(true, []), kid(false)]),
+		{ done: 2, total: 3 },
+	);
+	// an omitted `archived` is an open child
+	assert.deepEqual(childProgress([{}, { archived: true }]), { done: 1, total: 2 });
+	// only `archived === true` counts (no truthy coercion)
+	assert.deepEqual(childProgress([{ archived: "yes" as never }]), { done: 0, total: 1 });
 });
 
 // ---------------------------------------------------------------------------
@@ -2310,7 +2328,7 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 		"Claim", "Release", "Close this item", "Reopen this item",
 		"Assignees", "Labels", "Fields", "Description", "Children", "Comments", "History",
 		"pi-kanban-label-pool", "expectedRev", "project_delete", "project_create", "project_update",
-		"onPointerDown", "resolveDropTarget", "planListMove", "listDropPlan", "dropLineIndex", "pointermove",
+		"onPointerDown", "resolveDropTarget", "planDrop", "dropLineIndex", "pointermove",
 		// the redesign itself (marker hooks the browser checks address)
 		"pi-kanban-live", "pi-kanban-filter-chip", "pi-kanban-resultcount", "pi-kanban-scrim",
 		"pi-kanban-skel", "pi-kanban-details", "pi-kanban-col-actions",
@@ -2336,8 +2354,8 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 		"pi-kanban-card-row", "pi-kanban-card-more",
 		"pi-kanban-sheet", "pi-kanban-sheet-scrim", "pi-kanban-sheet-row",
 		"data-kanban-sheet", "data-kanban-layout", "data-kanban-filters",
-		"data-kb-wide-only", "data-kanban-sheet-row", "data-kanban-sheet-column",
-		"Move to", "Filters", "Filters and board tools", "Refresh board",
+		"data-kb-wide-only", "data-kanban-sheet-row", "data-kanban-sheet-label",
+		"pi-kanban-labels-sheet", "Filters", "Filters and board tools", "Refresh board",
 	];
 	for (const marker of markers) {
 		assert.ok(tsx.includes(marker), `web.tsx lost ${marker}`);
@@ -2436,46 +2454,86 @@ test("columnPositionLabel names the column and its position", () => {
 	assert.equal(columnPositionLabel(9, 2), "column 2 of 2");
 });
 
-test("planListMove / listDropPlan: what a drop onto a board list changes", () => {
+test("planDrop: what a drop onto a board list changes (any label list, Open, Closed)", () => {
 	const moving = { project: "alpha", number: 1, order: 2 * ORDER_STEP, labels: ["state::todo", "web"] };
 	const neighbour = { project: "alpha", number: 2, order: 5 * ORDER_STEP };
-	const lists = [...DEFAULT_BOARD_LISTS];
+	const todoList = { kind: "label" as const, label: "state::todo" };
+	const doingList = { kind: "label" as const, label: "state::doing" };
+	const yauthList = { kind: "label" as const, label: "yauth" };
+	const uiList = { kind: "label" as const, label: "ui" };
 
-	// a state list: the state label is replaced (same scope) and the order follows the drop
-	const toDoing = planListMove({
+	// a label list: the target label is added, the source list's label dropped, and
+	// the order follows the drop point (`state::todo` → `state::doing` here)
+	const toDoing = planDrop({
 		scope: "project",
 		item: moving,
-		targetList: { kind: "label", label: "state::doing" },
+		fromList: todoList,
+		targetList: doingList,
 		index: 0,
 		columnItems: [neighbour],
 	});
 	assert.deepEqual(toDoing, {
 		ok: true,
-		labels: ["state::doing", "web"],
+		labels: ["web", "state::doing"],
 		order: 4 * ORDER_STEP,
 		noop: false,
 	});
 
-	// a label list of another scope: added, state untouched
-	const toHigh = planListMove({
+	// a plain label column is the very same kind of list: `yauth` → `ui`
+	const toUi = planDrop({
 		scope: "project",
-		item: moving,
-		targetList: { kind: "label", label: "priority::high" },
+		item: { ...moving, labels: ["yauth", "web"] },
+		fromList: yauthList,
+		targetList: uiList,
 		index: 0,
-		columnItems: [],
+		columnItems: [neighbour],
 	});
-	assert.deepEqual(toHigh, {
+	assert.deepEqual(toUi, {
 		ok: true,
-		labels: ["state::todo", "web", "priority::high"],
-		order: ORDER_STEP,
+		labels: ["web", "ui"],
+		order: 4 * ORDER_STEP,
 		noop: false,
 	});
 
+	// …and a cross-scope drop drops the source label too (`state::todo` → `yauth`)
+	const toYauth = planDrop({
+		scope: "project",
+		item: moving,
+		fromList: todoList,
+		targetList: yauthList,
+		index: 0,
+		columnItems: [],
+	});
+	assert.deepEqual(toYauth, { ok: true, labels: ["web", "yauth"], order: ORDER_STEP, noop: false });
+
+	// a drop out of Open/Closed has no source label to drop: only the target adds
+	const fromOpen = planDrop({
+		scope: "all",
+		item: { ...moving, labels: ["state::todo", "web"] },
+		fromList: OPEN_LIST,
+		targetList: doingList,
+	});
+	assert.deepEqual(fromOpen, { ok: true, labels: ["state::doing", "web"], noop: false });
+
+	// the same list is a reorder: the labels stay exactly as they are
+	const reorder = planDrop({
+		scope: "project",
+		item: moving,
+		fromList: todoList,
+		targetList: todoList,
+		index: 0,
+		columnItems: [moving, neighbour],
+	});
+	assert.equal(reorder.ok && reorder.labels, undefined, "an intra-list drop never touches the labels");
+	assert.equal(reorder.ok && reorder.noop, false);
+	assert.equal(reorder.ok && reorder.order, 4 * ORDER_STEP, "the drop index picks the float order");
+
 	// Open = reopen: only an archived item changes (labels untouched)
 	const closedItem = { ...moving, archived: true };
-	const reopen = planListMove({
+	const reopen = planDrop({
 		scope: "project",
 		item: closedItem,
+		fromList: CLOSED_LIST,
 		targetList: OPEN_LIST,
 		index: 0,
 		columnItems: [closedItem],
@@ -2485,9 +2543,10 @@ test("planListMove / listDropPlan: what a drop onto a board list changes", () =>
 	assert.equal(reopen.ok && reopen.labels, undefined);
 	// …an open item dropped on Open where it already is is a noop
 	const settled = { ...moving, order: 4 * ORDER_STEP };
-	const openNoop = planListMove({
+	const openNoop = planDrop({
 		scope: "project",
 		item: settled,
+		fromList: OPEN_LIST,
 		targetList: OPEN_LIST,
 		index: 0,
 		columnItems: [settled, neighbour],
@@ -2495,9 +2554,10 @@ test("planListMove / listDropPlan: what a drop onto a board list changes", () =>
 	assert.equal(openNoop.ok && openNoop.noop, true);
 
 	// Closed = close: archived true, labels untouched
-	const close = planListMove({
+	const close = planDrop({
 		scope: "project",
 		item: moving,
+		fromList: OPEN_LIST,
 		targetList: CLOSED_LIST,
 		index: 0,
 		columnItems: [neighbour],
@@ -2506,98 +2566,105 @@ test("planListMove / listDropPlan: what a drop onto a board list changes", () =>
 	assert.equal(close.ok && close.archived, true);
 	assert.equal(close.ok && close.labels, undefined);
 
-	// dragging a closed card onto a state list reopens it
-	const outOfClosed = planListMove({
-		scope: "all",
-		item: { ...closedItem, labels: ["state::idea"] },
-		targetList: { kind: "label", label: "state::doing" },
-		index: 0,
-		columnItems: [],
-	});
-	assert.equal(outOfClosed.ok, true);
-	assert.equal(outOfClosed.ok && outOfClosed.archived, false);
-	assert.equal(outOfClosed.ok && outOfClosed.labels !== undefined, true);
+	// dragging a closed card onto ANY label list reopens it (any label, not just state)
+	for (const targetList of [doingList, yauthList]) {
+		const outOfClosed = planDrop({
+			scope: "all",
+			item: { ...closedItem, labels: ["state::idea"] },
+			fromList: CLOSED_LIST,
+			targetList,
+		});
+		assert.equal(outOfClosed.ok, true);
+		assert.equal(outOfClosed.ok && outOfClosed.archived, false, `reopened onto ${targetList.label}`);
+		assert.equal(outOfClosed.ok && outOfClosed.labels !== undefined, true);
+	}
 
-	// the global view drops the order: cards of several boards share a list
-	const globalMove = planListMove({
+	// the global view drops the order: cards of several boards share a column
+	const globalMove = planDrop({
 		scope: "all",
 		item: moving,
+		fromList: todoList,
 		targetList: { kind: "label", label: "state::done" },
 		index: 0,
 		columnItems: [neighbour],
 	});
 	assert.deepEqual(globalMove, {
 		ok: true,
-		labels: ["state::done", "web"],
+		labels: ["web", "state::done"],
 		noop: false,
 	});
-	const globalNoop = planListMove({
+	const globalNoop = planDrop({
 		scope: "all",
 		item: moving,
-		targetList: { kind: "label", label: "state::todo" },
+		fromList: todoList,
+		targetList: todoList,
 		index: 3,
 		columnItems: [neighbour],
 	});
 	assert.equal(globalNoop.ok && globalNoop.noop, true);
 
+	// a keyboard step (no column / no index) leaves the order alone
+	const step = planDrop({
+		item: moving,
+		fromList: todoList,
+		targetList: { kind: "label", label: "state::idea" },
+	});
+	assert.deepEqual(step, { ok: true, labels: ["web", "state::idea"], noop: false });
+
 	// a label list that names no label is refused
-	const broken = planListMove({
+	const broken = planDrop({
 		scope: "project",
 		item: moving,
+		fromList: todoList,
 		targetList: { kind: "label", label: "" },
 		index: 0,
 		columnItems: [],
 	});
 	assert.equal(broken.ok, false);
-
-	// listDropPlan resolves the list id first (`state-doing`, `state::doing`, `doing`, open, closed)
-	assert.deepEqual(listDropPlan(lists, "state-doing", moving), {
-		labels: ["state::doing", "web"],
-		noop: false,
-	});
-	assert.deepEqual(listDropPlan(lists, "closed", moving), { archived: true, noop: false });
-	assert.deepEqual(listDropPlan(lists, "open", moving), { noop: true });
-	assert.deepEqual(listDropPlan(lists, "state-todo", moving), { noop: true });
-	assert.equal(listDropPlan(lists, "nope", moving), null);
 });
 
-test("moveTargets offers Open, the label lists and Closed — even the lists the board hides", () => {
+test("labelTargets offers the board's label lists plus the card's own labels, with what it carries", () => {
 	const lists = [
 		...DEFAULT_BOARD_LISTS,
 		{ id: "priority-high", kind: "label" as const, label: "priority::high", name: "High" },
+		{ id: "yauth", kind: "label" as const, label: "yauth", name: "Yauth" },
 	];
-	const todo = item({ number: 1, labels: ["state::todo"] });
+	const todo = item({ number: 1, labels: ["state::todo", "web"] });
 	const board = {
 		columns: [
 			boardColumn("open", "open", false, [todo, item({ number: 2, id: "alpha#2" })]),
 			boardColumn("state-todo", "todo", false, [todo]),
 		],
 	} as unknown as BoardView;
-	const targets = moveTargets({ item: todo, lists, board });
+	const targets = labelTargets({ item: todo, lists, board });
 	assert.deepEqual(
-		targets.map((target) => [target.id, target.kind, target.current, target.disabled, target.count]),
+		targets.map((target: LabelTarget) => [target.label, target.checked, target.count, target.listId ?? null]),
 		[
-			["open", "open", true, true, 2],
-			["state-doing", "label", false, false, undefined],
-			["state-todo", "label", true, true, 1],
-			["state-idea", "label", false, false, undefined],
-			["state-done", "label", false, false, undefined],
-			["priority-high", "label", false, false, undefined],
-			["closed", "closed", false, false, undefined],
+			// the board's label lists, in board order (state::* and yauth alike)
+			["state::doing", false, undefined, "state-doing"],
+			["state::todo", true, 1, "state-todo"],
+			["state::idea", false, undefined, "state-idea"],
+			["state::done", false, undefined, "state-done"],
+			["priority::high", false, undefined, "priority-high"],
+			["yauth", false, undefined, "yauth"],
+			// …then the labels the card carries that have no list of their own
+			["web", true, undefined, null],
 		],
 	);
-	assert.equal(targets[2].label, "state::todo");
+	assert.equal(targets[1].name, "Todo");
 
-	// a closed card is in the Closed list, not in Open or its state list
+	// Open/Closed are not labels: the sheet's own Close / Reopen row owns them
+	assert.equal(targets.some((target) => target.listId === "open" || target.listId === "closed"), false);
+	// an archived card can still be given any label (a label list reopens it)
 	const closed = item({ number: 3, labels: ["state::todo"], archived: true });
-	const closedTargets = moveTargets({ item: closed, lists });
+	const closedTargets = labelTargets({ item: closed, lists });
 	assert.deepEqual(
-		closedTargets.filter((target) => target.current).map((target) => target.id),
-		["closed"],
+		closedTargets.filter((target) => target.checked).map((target) => target.label),
+		["state::todo"],
 	);
 	// without a board there are no counts, but every row is still there
 	assert.equal(closedTargets.every((target) => target.count === undefined), true);
-	assert.equal(closedTargets.length, 7);
+	assert.equal(closedTargets.length, 6);
 });
 
 test("the mobile board contract: one row toolbar, snap, tab strip, full-screen drawer, bottom bar", () => {
@@ -2706,7 +2773,7 @@ test("the mobile board markup keeps one source of truth for the filters", () => 
 	assert.equal((drawer.match(/<Input/g) ?? []).length, 8, "the drawer's inline editors are shadcn Inputs");
 });
 
-test("a touch long press opens the move sheet on RELEASE, never under the resting finger", () => {
+test("a touch long press opens the labels sheet on RELEASE, never under the resting finger", () => {
 	const tsx = readSource("web.tsx");
 	const longPress = tsx.slice(tsx.indexOf("const startLongPress"), tsx.indexOf("const beginDrag"));
 	assert.ok(longPress.length > 0, "startLongPress was not found");
@@ -2732,11 +2799,14 @@ test("a touch long press opens the move sheet on RELEASE, never under the restin
 	const guard = tsx.slice(tsx.indexOf("function swallowLiftClick()"), tsx.indexOf("function useMediaQuery("));
 	assert.match(guard, /event\.preventDefault\(\);/, "the swallowed click does nothing");
 	assert.match(guard, /event\.stopPropagation\(\);/, "and never reaches the sheet row");
-	// after a move the card left its column: focus goes to the tab, not to a
-	// detached `⋮` (and never back to a `⋮` that is about to vanish)
-	const moveFromSheet = tsx.slice(tsx.indexOf("const moveFromSheet"), tsx.indexOf("// the move sheet takes focus"));
-	assert.match(moveFromSheet, /sheetTriggerRef\.current = null;/);
-	assert.match(moveFromSheet, /pi-kanban-cols-tab/);
+	// the sheet's rows toggle labels through the one `update { labels }` write: the
+	// sheet stays open, so a ticked row must not hand focus back to a `⋮` that may
+	// be gone (a label can move the card out of the column entirely)
+	const toggleLabel = tsx.slice(tsx.indexOf("const toggleLabelFromSheet"), tsx.indexOf("// the labels sheet takes focus"));
+	assert.ok(toggleLabel.length > 0, "toggleLabelFromSheet was not found");
+	assert.match(toggleLabel, /toggleScopedValue\(item\.labels, target\.label\)/, "a tick adds, an untick removes");
+	assert.match(toggleLabel, /patch: \{ labels: next \}/, "the write is an `update { labels }` patch");
+	assert.match(toggleLabel, /run\(\s*"update"/, "…through the update RPC (no `move`)");
 });
 
 // ---------------------------------------------------------------------------
@@ -2957,28 +3027,41 @@ test("the filters sheet carries the two List Options rows instead of a Show clos
 	assert.ok(tsx.includes("const labelOptions = useMemo(() => sortLabels(payload?.labels ?? []), [payload]);"));
 });
 
-test("a keyboard move (h/l) steps through the rendered lists from the card's CURRENT list", () => {
+test("a keyboard move (h/l) steps through the rendered lists, adding / dropping labels like a drag", () => {
 	const tsx = readSource("web.tsx");
-	const moveByColumn = tsx.slice(tsx.indexOf("const moveByColumn"), tsx.indexOf("const openItem"));
+	const labelByColumn = tsx.slice(tsx.indexOf("const labelByColumn"), tsx.indexOf("const openItem"));
 	// the current list is explicit: a card sits in Open + every label list it
-	// carries, so `currentListId` picks the state list, else the first label list
-	assert.ok(moveByColumn.includes("const currentId = currentListId(columns, item);"));
-	assert.ok(moveByColumn.includes("listDropPlan(columns, target.id, item)"));
-	assert.ok(moveByColumn.includes("performMove(item, { list: target.id })"));
-	assert.equal(moveByColumn.includes("columnDropStatus"), false, "the column math is gone from the board");
-	assert.equal(moveByColumn.includes("itemInList"), false, "the move no longer guesses the list itself");
+	// carries, so `currentListId` picks the first label list (no state priority)
+	assert.ok(labelByColumn.includes("const currentId = currentListId(columns, item);"));
+	// the step is the very same drop plan as a drag (`fromList` = the list it is in,
+	// `targetList` = the adjacent one) and writes an `update`, not a `move`
+	assert.ok(labelByColumn.includes("const plan = planDrop({"), "the keyboard step uses planDrop");
+	assert.ok(labelByColumn.includes("fromList: from"), "the list the card leaves drops its label");
+	assert.ok(labelByColumn.includes("targetList: target"));
+	assert.ok(labelByColumn.includes("void performDrop(item, {"), "the write is the shared drop write");
+	assert.equal(labelByColumn.includes("performMove"), false, "no move RPC is left");
+	assert.equal(labelByColumn.includes("columnDropStatus"), false, "the column math is gone from the board");
+	assert.equal(labelByColumn.includes("itemInList"), false, "the move no longer guesses the list itself");
 });
 
-test("the move sheet lists every board list: Open, the label lists and Closed", () => {
+test("the labels sheet is a flat checklist: tick to add a label, untick to remove it", () => {
 	const tsx = readSource("web.tsx");
-	const sheet = tsx.slice(tsx.indexOf('data-kanban-sheet="move"'), tsx.indexOf("data-kanban-sheet-row=\"open\""));
+	const sheet = tsx.slice(tsx.indexOf('data-kanban-sheet="labels"'), tsx.indexOf("data-kanban-sheet-row=\"open\""));
 	assert.ok(tsx.includes("lists: projectBoardLists(project)"), "the item's own board lists are the source");
 	assert.ok(tsx.includes("board: payload.board"), "the rendered board feeds the counts");
-	assert.ok(sheet.includes("data-kanban-sheet-row=\"column\""), "the rows keep their marker");
-	assert.ok(sheet.includes("aria-current={target.current ? \"true\" : undefined}"), "the current list is marked");
-	assert.ok(sheet.includes("disabled={target.disabled}"), "and disabled");
-	assert.ok(sheet.includes("<ToneDot tone={listTone(target)} />"), "each row carries its list dot");
-	assert.ok(sheet.includes("data-kanban-list={target.kind}"));
-	assert.ok(tsx.includes("void moveFromSheet(item, target)"));
-	assert.ok(tsx.includes("const moved = await performMove(item, { list: target.id });"));
+	assert.ok(tsx.includes("const targets = labelTargets({"), "the rows are the label targets");
+	assert.ok(sheet.includes("<span className={SHEET_LABEL}>Labels</span>"), "the panel is titled Labels");
+	assert.equal(tsx.includes("Move to"), false, "there is no `Move to` copy any more");
+	assert.equal(tsx.includes("moveTargets"), false, "the move targets are gone");
+	assert.ok(sheet.includes("data-kanban-sheet-row=\"label\""), "the rows keep their marker");
+	assert.ok(sheet.includes("data-kanban-sheet-label={target.label}"), "each row names its label");
+	assert.ok(sheet.includes('aria-pressed={target.checked ? "true" : "false"}'), "the row says whether the card carries it");
+	assert.ok(sheet.includes("<ToneDot tone={labelTone(target.label)} />"), "each row carries its label tone");
+	assert.ok(sheet.includes("{target.label}"), "the row shows the full label (`state::todo`, `yauth`)");
+	assert.ok(tsx.includes("void toggleLabelFromSheet(item, target)"));
+	assert.ok(tsx.includes("patch: { labels: next }"));
+	// Open/Closed are not rows of the Labels panel: the sheet's own Close / Reopen
+	// row (`data-kanban-sheet-row="archive"`) owns the archive axis
+	assert.ok(tsx.includes('data-kanban-sheet-row="archive"'));
+	assert.ok(tsx.includes('data-kanban-sheet-row="open"'));
 });

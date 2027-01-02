@@ -1543,9 +1543,9 @@ test("the kanban tool and both kanban commands are registered at load, outside t
 	assert.ok(panel, "pi-panel:kanban registered");
 	assert.equal(
 		panel.description,
-		"pi-panel:kanban: [open|board|new|claim|release|done|close|reopen|delete|move|comment|projects|project|sync|lists|option|migrate]",
+		"pi-panel:kanban: [open|board|new|claim|release|close|reopen|delete|label|comment|projects|project|sync|lists|option|migrate]",
 	);
-	assert.equal(mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS), "usage: /pi-panel:kanban [open|board|new|claim|release|done|close|reopen|delete|move|comment|projects|project|sync|lists|option|migrate]");
+	assert.equal(mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS), "usage: /pi-panel:kanban [open|board|new|claim|release|close|reopen|delete|label|comment|projects|project|sync|lists|option|migrate]");
 	const completions = panel.getArgumentCompletions;
 	assert.ok(completions, "pi-panel:kanban declares completions");
 	assert.deepEqual(completions(""), [...mod.KANBAN_SUBCOMMANDS].map((word: string) => ({ value: word, label: word })));
@@ -1647,7 +1647,7 @@ test("dispatchPanelCommand hands a subcommand panel the raw remainder", { skip: 
 	});
 });
 
-test("kanban board/new/claim/release/comment/done/move write as the human actor", { skip: noHooks }, async (t) => {
+test("kanban board/new/claim/release/comment/label write as the human actor", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const root = kanbanRoot(harness, t);
 	const cwd = kanbanProjectDir(harness);
@@ -1678,10 +1678,13 @@ test("kanban board/new/claim/release/comment/done/move write as the human actor"
 	await kanban.handler("comment project#1 looks fine", ctx);
 	assert.equal(last()?.message, "kanban: commented on project#1 (1 comment)");
 
-	await kanban.handler("move project#1 doing", ctx);
-	assert.equal(last()?.message, "kanban: project#1 → doing");
-	await kanban.handler("done project#1", ctx);
-	assert.equal(last()?.message, "kanban: project#1 → done");
+	await kanban.handler("label add project#1 state::doing", ctx);
+	assert.equal(last()?.message, "kanban: project#1 labels: state::doing");
+	// a scoped label replaces the item's label of its scope, a plain one is added
+	await kanban.handler("label add project#1 state::done priority::high", ctx);
+	assert.equal(last()?.message, "kanban: project#1 labels: state::done, priority::high");
+	await kanban.handler("label rm project#1 priority::high", ctx);
+	assert.equal(last()?.message, "kanban: project#1 labels: state::done");
 	await kanban.handler("release project#1", ctx);
 	assert.equal(last()?.message, "kanban: project#1 assignees: nobody");
 
@@ -1689,9 +1692,11 @@ test("kanban board/new/claim/release/comment/done/move write as the human actor"
 	const item = JSON.parse(readFileSync(join(root, "boards", "project", "items", "1.json"), "utf8")) as {
 		assignees: string[];
 		labels: string[];
+		archived?: boolean;
 	};
-	assert.deepEqual(item.labels, ["state::done"], "the state is the state::done label");
+	assert.deepEqual(item.labels, ["state::done"], "the labels are whatever label add/rm wrote");
 	assert.deepEqual(item.assignees, []);
+	assert.equal(item.archived, undefined, "a label never closes an item");
 	const comments = readFileSync(join(root, "boards", "project", "comments", "1.jsonl"), "utf8");
 	assert.match(comments, /"kind":"human"/);
 	assert.equal(comments.includes('"kind":"agent"'), false, "a human write must not be attributed to an agent");
@@ -1702,13 +1707,14 @@ test("kanban board/new/claim/release/comment/done/move write as the human actor"
 	await kanban.handler("new", ctx);
 	assert.equal(last()?.level, "warning");
 	assert.match(last()?.message ?? "", /new needs a title/);
-	await kanban.handler("move project#1 nowhere", ctx);
-	assert.match(last()?.message ?? "", /unknown state or list "nowhere" for project; lists: open, state-doing/);
+	await kanban.handler("label", ctx);
+	assert.match(last()?.message ?? "", /label needs add\|rm/);
+	assert.equal(last()?.level, "warning");
+	await kanban.handler("label add project#1", ctx);
+	assert.match(last()?.message ?? "", /needs at least one label/);
 	assert.equal(last()?.level, "warning");
 	await kanban.handler("comment project#1", ctx);
 	assert.match(last()?.message ?? "", /comment needs text/);
-	await kanban.handler("move project#1", ctx);
-	assert.match(last()?.message ?? "", /move needs a state or a list/);
 	await kanban.handler("claim", ctx);
 	assert.equal(last()?.level, "warning");
 });
@@ -1730,8 +1736,8 @@ test("kanban board prints the column table and the alias runs the same handler",
 	await kanban.handler("project new Project --id project", ctx);
 	await kanban.handler("new --project project Alpha", ctx);
 	await alias?.handler("new --project project -- Beta", ctx);
-	// `new` leaves the item label-less: give Alpha a state label
-	await kanban.handler("move project#1 state-todo", ctx);
+	// `new` leaves the item label-less: give Alpha a label so it lands in its list
+	await kanban.handler("label add project#1 state::todo", ctx);
 
 	notifications.length = 0;
 	await alias?.handler("board", ctx);
@@ -1772,9 +1778,9 @@ test("kanban close/reopen/delete run as the human actor and delete is guarded by
 	await kanban.handler("new --project project Beta", ctx);
 	await kanban.handler("new --project project Gamma", ctx);
 	// `new` leaves an item label-less: put all three on the Todo list
-	await kanban.handler("move project#1 state::todo", ctx);
-	await kanban.handler("move project#2 state-todo", ctx);
-	await kanban.handler("move project#3 todo", ctx);
+	await kanban.handler("label add project#1 state::todo", ctx);
+	await kanban.handler("label add project#2 state::todo", ctx);
+	await kanban.handler("label add project#3 state::todo", ctx);
 
 	// close hides the item and keeps it on disk (archived: true)
 	await kanban.handler("close project#1", ctx);
@@ -1848,8 +1854,8 @@ test("kanban -- force/--closed after `--` are escaped text, not flags", { skip: 
 	await kanban.handler("project new Project --id project", ctx);
 	await kanban.handler("new --project project Alpha", ctx);
 	await kanban.handler("new --project project Beta", ctx);
-	await kanban.handler("move project#1 state::todo", ctx);
-	await kanban.handler("move project#2 state::todo", ctx);
+	await kanban.handler("label add project#1 state::todo", ctx);
+	await kanban.handler("label add project#2 state::todo", ctx);
 	await kanban.handler("close project#1", ctx);
 
 	// board: `--closed` before `--` still counts, after `--` it is just text
@@ -2023,7 +2029,7 @@ test("kanban is disableable through the config and then says so", { skip: noHook
 	});
 });
 
-test("kanban lists / option / migrate and move onto a list run as the human actor", { skip: noHooks }, async (t) => {
+test("kanban lists / option / migrate and label add-rm run as the human actor", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const root = kanbanRoot(harness, t);
 	const cwd = kanbanProjectDir(harness);
@@ -2039,32 +2045,49 @@ test("kanban lists / option / migrate and move onto a list run as the human acto
 	await kanban.handler("project new Project --id project", ctx);
 	await kanban.handler("new --project project Alpha", ctx);
 	await kanban.handler("new --project project Beta", ctx);
-	// Beta gets a state label right away: the migration backfills state::todo onto
+	// Beta gets a label right away: the migration backfills state::todo onto
 	// any item that has none, so a label-less item would always be "changed"
-	await kanban.handler("move project#2 state-todo", ctx);
+	await kanban.handler("label add project#2 state::todo", ctx);
 
-	// move takes a state short name, a state label, a list id or open/closed
-	await kanban.handler("move project#1 state::doing", ctx);
-	assert.equal(last()?.message, "kanban: project#1 → doing");
-	await kanban.handler("move project#1 state-idea", ctx);
-	assert.equal(last()?.message, "kanban: project#1 → idea");
-	// there is no state alias any more: only the board's lists resolve
-	await kanban.handler("move project#1 planning", ctx);
+	// label add writes the whole label list: a scoped label replaces the item's label
+	// of that scope, a plain one is just added; label rm takes them off again
+	await kanban.handler("label add project#1 state::doing", ctx);
+	assert.equal(last()?.message, "kanban: project#1 labels: state::doing");
+	await kanban.handler("label add project#1 state::idea", ctx);
+	assert.equal(last()?.message, "kanban: project#1 labels: state::idea");
+	await kanban.handler("label add project#1 verify", ctx);
+	assert.equal(last()?.message, "kanban: project#1 labels: state::idea, verify");
+	// a scoped rm drops the whole scope, a plain rm just that label
+	await kanban.handler("label rm project#1 state::whatever", ctx);
+	assert.equal(last()?.message, "kanban: project#1 labels: verify");
+	await kanban.handler("label rm project#1 verify", ctx);
+	assert.equal(last()?.message, "kanban: project#1 labels: (none)");
+	// readable failures, never throws
+	await kanban.handler("label", ctx);
 	assert.equal(last()?.level, "warning");
-	assert.match(last()?.message ?? "", /unknown state or list "planning" for project/);
-	await kanban.handler("move project#1 closed", ctx);
-	assert.match(last()?.message ?? "", /^kanban: project#1 → closed/);
-	assert.equal(JSON.parse(readFileSync(itemFile(1), "utf8")).archived, true);
-	assert.deepEqual(JSON.parse(readFileSync(itemFile(1), "utf8")).labels, ["state::idea"], "closing keeps the state label");
-	await kanban.handler("move project#1 open", ctx);
-	assert.match(last()?.message ?? "", /^kanban: project#1 → open — reopened \(reopened\)/);
-	assert.equal(JSON.parse(readFileSync(itemFile(1), "utf8")).archived, undefined);
-	await kanban.handler("move project#1 bogus", ctx);
+	assert.match(last()?.message ?? "", /label needs add\|rm/);
+	await kanban.handler("label bogus project#1 x", ctx);
 	assert.equal(last()?.level, "warning");
-	assert.match(last()?.message ?? "", /unknown state or list "bogus" for project; lists: open, state-doing/);
+	await kanban.handler("label add project#1", ctx);
+	assert.equal(last()?.level, "warning");
+	assert.match(last()?.message ?? "", /needs at least one label/);
+	await kanban.handler("label add project#9 state::todo", ctx);
+	assert.deepEqual(last(), { message: "kanban: item project#9 not found", level: "warning" });
+
+	// closing is its own axis: a label patch never reopens (or closes) an item
+	await kanban.handler("label add project#1 state::idea", ctx);
+	await kanban.handler("close project#1", ctx);
+	await kanban.handler("label add project#1 state::done", ctx);
+	const closedItem = JSON.parse(readFileSync(itemFile(1), "utf8")) as {
+		labels: string[];
+		archived?: boolean;
+		closedAt: number | null;
+	};
+	assert.deepEqual(closedItem.labels, ["state::done"]);
+	assert.equal(closedItem.archived, true, "a label never reopens a closed item");
+	assert.notEqual(closedItem.closedAt, null);
 
 	// lists: every board list with counts, the List Options and the deduplicated total
-	await kanban.handler("close project#1", ctx);
 	await kanban.handler("lists", ctx);
 	const lists = last()?.message ?? "";
 	assert.match(lists, /^kanban lists project: 2 items \(1 open, 1 closed\)/);
@@ -2105,7 +2128,7 @@ test("kanban lists / option / migrate and move onto a list run as the human acto
 	assert.match(last()?.message ?? "", /no kanban project "nope"/);
 });
 
-test("kanban done moves to state::done without closing and the usage lists the new subcommands", { skip: noHooks }, async (t) => {
+test("kanban label add is not a close and the usage lists the subcommands", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
 	const root = kanbanRoot(harness, t);
 	const cwd = kanbanProjectDir(harness);
@@ -2119,23 +2142,26 @@ test("kanban done moves to state::done without closing and the usage lists the n
 
 	await kanban.handler("project new Project --id project", ctx);
 	await kanban.handler("new --project project Alpha", ctx);
-	await kanban.handler("done project#1", ctx);
-	assert.equal(last()?.message, "kanban: project#1 → done");
+	await kanban.handler("label add project#1 state::done", ctx);
+	assert.equal(last()?.message, "kanban: project#1 labels: state::done");
 	const item = JSON.parse(readFileSync(join(root, "boards", "project", "items", "1.json"), "utf8")) as {
 		labels: string[];
 		closedAt: number | null;
 		archived?: boolean;
 	};
 	assert.deepEqual(item.labels, ["state::done"]);
-	assert.equal(item.closedAt, null, "state::done is not a close");
+	assert.equal(item.closedAt, null, "state::done is an ordinary label, not a close");
 	assert.equal(item.archived, undefined);
 
 	const mod = getModule();
 	const usage = mod.panelUsage("kanban", mod.KANBAN_SUBCOMMANDS);
-	for (const sub of ["lists", "option", "migrate"]) {
+	for (const sub of ["lists", "option", "migrate", "label"]) {
 		assert.ok(mod.KANBAN_SUBCOMMANDS.includes(sub), `KANBAN_SUBCOMMANDS lists ${sub}`);
 		assert.ok(usage.includes(sub), `usage names ${sub}`);
 	}
+	// there is no state-specific done and no move-to subcommand any more
+	assert.equal(mod.KANBAN_SUBCOMMANDS.includes("done"), false);
+	assert.equal(mod.KANBAN_SUBCOMMANDS.includes("move"), false);
 });
 
 test("kanban migrate --dry-run counts leading or trailing, and `--` escapes it (F1)", { skip: noHooks }, async (t) => {

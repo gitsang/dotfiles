@@ -136,16 +136,15 @@ import {
 	labelListsOf,
 	labelName,
 	labelScope,
+	labelTargets,
 	labelTone,
-	listDropPlan,
 	listOptionsOf,
 	listTone,
 	moveLabelList,
-	moveTargets,
 	normalizeQuery,
 	parseMarkdown,
 	patchFromForm,
-	planListMove,
+	planDrop,
 	projectBoardLists,
 	projectFormDirty,
 	projectFormFromProject,
@@ -169,9 +168,9 @@ import {
 	type ItemPayload,
 	type KanbanItemView,
 	type KanbanProject,
+	type LabelTarget,
 	type MdBlock,
 	type MdInline,
-	type MoveTarget,
 	type ProjectFormValues,
 	type RpcFailure,
 } from "./ui.ts";
@@ -250,7 +249,7 @@ const STALE_CHECK_MS = 8_000;
 const DRAG_THRESHOLD_PX = 6;
 const AUTOSCROLL_EDGE_PX = 28;
 const AUTOSCROLL_STEP_PX = 14;
-/** how long a finger has to rest on a card before the move sheet opens */
+/** how long a finger has to rest on a card before the labels sheet opens */
 const LONG_PRESS_MS = 450;
 /** …and how far it may wander first (a swipe must scroll the board, not open a sheet) */
 const LONG_PRESS_SLOP_PX = 8;
@@ -328,7 +327,7 @@ const TONE_TEXT: Record<string, string> = {
 	dim: "text-muted-foreground",
 };
 
-/** The 8px tone dot of a column head / state select / state chip. */
+/** The 8px tone dot of a column head / labels sheet row / label chip. */
 function ToneDot({ tone, className = "" }: { tone: string; className?: string }) {
 	return (
 		<i
@@ -376,7 +375,7 @@ const CHIP_BTN =
 	"pi-kanban-chip-btn inline-flex h-[22px] max-w-full items-center gap-1 truncate rounded-full border border-transparent bg-[var(--bg-active)] px-[7px] text-[11px] text-muted-foreground hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[38px]";
 const DRAWER_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
 
-/** The bottom sheet (filters, move) — same grip, head, rows and footer. */
+/** The bottom sheet (filters, labels) — same grip, head, rows and footer. */
 const SHEET_SCRIM = "pi-kanban-sheet-scrim fixed inset-0 z-30 bg-[var(--kb-scrim)]";
 const SHEET_GRIP = "mx-auto mt-2 mb-0.5 h-1 w-9 rounded-full bg-input";
 const SHEET_HEAD = "flex min-w-0 flex-none items-center gap-2 border-b border-border pt-1 pr-2 pb-2 pl-3.5";
@@ -687,7 +686,7 @@ function BoardCard({
 				variant="ghost"
 				className="pi-kanban-card-open h-auto w-full min-w-0 cursor-pointer justify-start gap-0 whitespace-normal rounded-sm border-0 bg-transparent p-0 text-left font-semibold hover:bg-transparent dark:hover:bg-transparent"
 				aria-label={`${key} ${item.title}`}
-				title="Drag to move · Enter to open · h/l to move between columns"
+				title="Drag to label · Enter to open · h/l labels the adjacent list"
 				onClick={(event) => {
 					event.stopPropagation();
 					onOpen(item);
@@ -1583,10 +1582,9 @@ interface DrawerActions {
 	setForm(values: ItemFormValues): void;
 	/** commits a form values object (default: the panel's current draft) */
 	save(values?: ItemFormValues): void;
-	/** move the item onto a board list (a state chip: `state-doing`, …) */
-	moveToList(listId: string): void;
-	setAssignees(next: string[]): void;
+	/** save the item's labels (add / remove a label: `update { labels }`) */
 	setLabels(next: string[]): void;
+	setAssignees(next: string[]): void;
 	setParent(parent: number | null): void;
 	addChild(number: number): void;
 	removeChild(number: number): void;
@@ -1723,10 +1721,7 @@ function ItemDrawer({
 
 	const mine = item.assignees.includes(meId);
 	const events = useMemo(() => [...data.view.events].reverse(), [data.view.events]);
-	const progress = useMemo(
-		() => childProgress(data.childItems, data.boardColumns),
-		[data.childItems, data.boardColumns],
-	);
+	const progress = useMemo(() => childProgress(data.childItems), [data.childItems]);
 	const progressPct = progress.total === 0 ? 0 : Math.round((progress.done / progress.total) * 100);
 	const showRailBody = wide || railOpen;
 	const dueKind = dueState(item.dueDate, now);
@@ -1887,8 +1882,8 @@ function ItemDrawer({
 		const pool = field === "assignees" ? assigneePool : labelPool;
 		const current = field === "assignees" ? item.assignees : item.labels;
 		const query = popQuery.trim();
-		// labels: the state labels lead (they are the board's state list), then the
-		// rest alphabetically; picking a scoped label drops its same-scope siblings
+		// labels: one flat alphabetical list; picking a scoped label drops its
+		// same-scope siblings (any scope, `state::*` included)
 		const all =
 			field === "labels"
 				? sortLabels([...new Set([...pool, ...current])])
@@ -2120,7 +2115,7 @@ function ItemDrawer({
 					</h2>
 
 					<div className="pi-kanban-detail-meta -mt-2 flex flex-wrap items-center gap-1.5 max-[820px]:fixed max-[820px]:inset-x-0 max-[820px]:bottom-0 max-[820px]:z-40 max-[820px]:m-0 max-[820px]:flex-nowrap max-[820px]:border-t max-[820px]:border-border max-[820px]:bg-card max-[820px]:px-2.5 max-[820px]:py-2 max-[820px]:pb-[calc(8px+env(safe-area-inset-bottom,0px))] max-[640px]:px-2">
-						{/* the state picker lives in the rail as State chips; this row keeps
+						{/* labels are edited in the rail (the Labels group); this row keeps
 						    claim / close / delete (the mobile bottom action bar) */}
 						{mine ? (
 							<Btn
@@ -2922,6 +2917,8 @@ interface CardDragState {
 	number: number;
 	title: string;
 	order: number;
+	/** the list the drag started in: a label list loses its label on the drop */
+	from: string;
 	startX: number;
 	startY: number;
 	x: number;
@@ -3034,7 +3031,7 @@ function BoardSkeleton() {
 
 /**
  * Swallow the one `click` a touch gesture still emits when the finger lifts
- * over whatever now sits at that point — the move sheet's rows are mounted
+ * over whatever now sits at that point — the labels sheet's rows are mounted
  * under a resting finger, and the lift would otherwise "click" one of them and
  * silently move (or delete) the item.
  *
@@ -3119,7 +3116,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const mobile = useMediaQuery(MOBILE_QUERY);
 	/** the column the column strip highlights (follows a swipe, set by a tab tap) */
 	const [activeColumn, setActiveColumn] = useState(0);
-	/** the move sheet: which item it is asking about */
+	/** the labels sheet: which item it is asking about */
 	const [sheet, setSheet] = useState<{ project: string; number: number } | null>(null);
 	/** the filters sheet (the toolbar's row 2 shown as a bottom sheet) */
 	const [filtersOpen, setFiltersOpen] = useState(false);
@@ -3131,7 +3128,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const filterBtnRef = useRef<HTMLButtonElement | null>(null);
 	/** rAF handle of the board's scroll handler (one state update per frame) */
 	const scrollFrameRef = useRef(0);
-	/** the `⋮` button that opened the move sheet: focus goes back there on close */
+	/** the `⋮` button that opened the labels sheet: focus goes back there on close */
 	const sheetTriggerRef = useRef<HTMLElement | null>(null);
 	/** cancel handle of the running long-press (a touch drag replacement) */
 	const pressCancelRef = useRef<(() => void) | null>(null);
@@ -3376,22 +3373,28 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		[call, fetchBoard, loadItem, reportFailure],
 	);
 
-	const performMove = useCallback(
+	/**
+	 * The one card write of the board: a drop (drag, `h`/`l` step, the labels
+	 * sheet) is an `update` patch — the whole label set, the archive flag and/or
+	 * the float order. There is no `move` RPC and no list target any more: a drop
+	 * onto a label list adds that list's label and drops the label of the list the
+	 * card came from (`planDrop`).
+	 */
+	const performDrop = useCallback(
 		async (
 			item: KanbanItemView,
-			plan: { list?: string; order?: number },
+			plan: { labels?: string[]; archived?: boolean; order?: number },
 		): Promise<boolean> => {
-			const params: Record<string, unknown> = {
-				project: item.project,
-				number: item.number,
-				expectedRev: item.rev,
-			};
-			// the RPC takes a board LIST: a label list applies its label, Open
-			// reopens, Closed archives
-			if (plan.list === undefined) return false;
-			params.list = plan.list;
-			if (plan.order !== undefined) params.order = plan.order;
-			const reply = await run("move", params, { conflictReload: true });
+			const patch: Record<string, unknown> = {};
+			if (plan.labels !== undefined) patch.labels = plan.labels;
+			if (plan.archived !== undefined) patch.archived = plan.archived;
+			if (plan.order !== undefined) patch.order = plan.order;
+			if (Object.keys(patch).length === 0) return false;
+			const reply = await run(
+				"update",
+				{ project: item.project, number: item.number, patch, expectedRev: item.rev },
+				{ conflictReload: true },
+			);
 			return reply !== null;
 		},
 		[run],
@@ -3615,12 +3618,13 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				hostRef.current.toast(text, "error");
 				return;
 			}
+			const fromColumn = view.board.columns.find((entry) => entry.id === current.from) ?? null;
 			const columnItems = column.items.map((entry) => ({
 				project: entry.project,
 				number: entry.number,
 				order: entry.order,
 			}));
-			const plan = planListMove({
+			const plan = planDrop({
 				scope: view.scope,
 				item: {
 					project: item.project,
@@ -3629,6 +3633,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					labels: item.labels,
 					...(item.archived === true ? { archived: true } : {}),
 				},
+				fromList: fromColumn,
 				targetList: column,
 				index: dropTarget.index,
 				columnItems,
@@ -3639,8 +3644,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				return;
 			}
 			if (plan.noop) return;
-			void performMove(item, {
-				list: column.id,
+			void performDrop(item, {
+				...(plan.labels === undefined ? {} : { labels: plan.labels }),
+				...(plan.archived === undefined ? {} : { archived: plan.archived }),
 				...(plan.order === undefined ? {} : { order: plan.order }),
 			});
 		};
@@ -3658,7 +3664,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onCancel);
 		};
-	}, [dragEffectActive, performMove, reorderList]);
+	}, [dragEffectActive, performDrop, reorderList]);
 
 	/**
 	 * A finger has no drag: the browser cancels `pointermove` on a touch
@@ -3727,9 +3733,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	);
 
 	const beginDrag = useCallback(
-		(event: ReactPointerEvent<HTMLDivElement>, item: KanbanItemView): void => {
+		(event: ReactPointerEvent<HTMLDivElement>, item: KanbanItemView, from: string): void => {
 			if (event.button !== 0) return;
-			// a touch screen gets the move sheet, never the pointer drag
+			// a touch screen gets the labels sheet, never the pointer drag
 			if (event.pointerType === "touch") {
 				startLongPress(event, item);
 				return;
@@ -3742,6 +3748,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				number: item.number,
 				title: item.title,
 				order: item.order,
+				from,
 				startX: event.clientX,
 				startY: event.clientY,
 				x: event.clientX,
@@ -3784,25 +3791,38 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		[],
 	);
 
-	// --- keyboard: h / l move the focused card between LISTS --------------
+	// --- keyboard: h / l label the focused card for the ADJACENT LIST ------
 
-	const moveByColumn = useCallback(
+	const labelByColumn = useCallback(
 		(item: KanbanItemView, delta: number): void => {
 			const view = payloadRef.current;
 			if (view === null) return;
 			const columns = view.board.columns.filter((column) => column.id !== "unknown");
 			if (columns.length === 0) return;
 			// the list the card is IN: an item can sit in Open AND in several label
-			// lists at once, so the current list is the card's `state::*` list, else the
-			// first label list it carries, else Open/Closed (`currentListId`)
+			// lists at once, so the current list is the first label list it carries
+			// (board column order), else Open/Closed (`currentListId`)
 			const currentId = currentListId(columns, item);
 			const currentIndex = currentId === undefined ? 0 : columns.findIndex((column) => column.id === currentId);
 			const nextIndex = Math.max(0, Math.min(columns.length - 1, (currentIndex < 0 ? 0 : currentIndex) + delta));
 			const target = columns[nextIndex];
 			if (target === undefined || nextIndex === currentIndex) return;
-			const plan = listDropPlan(columns, target.id, item);
-			if (plan === null) {
-				setNotice(`no list "${target.id}" on this board`);
+			const from = columns.find((column) => column.id === currentId) ?? null;
+			// the same drop plan as a drag, without an order: the adjacent label list
+			// gains its label, the one the card leaves drops its own
+			const plan = planDrop({
+				item: {
+					project: item.project,
+					number: item.number,
+					order: item.order,
+					labels: item.labels,
+					...(item.archived === true ? { archived: true } : {}),
+				},
+				fromList: from,
+				targetList: target,
+			});
+			if (!plan.ok) {
+				setNotice(plan.error);
 				return;
 			}
 			if (plan.noop) return;
@@ -3812,7 +3832,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			const cardOpen = (): HTMLElement | null | undefined =>
 				boardRef.current?.querySelector<HTMLElement>(`[data-kanban-card="${key}"] .pi-kanban-card-open`);
 			const hadFocus = cardOpen() === document.activeElement;
-			void performMove(item, { list: target.id }).then(() => {
+			void performDrop(item, {
+				...(plan.labels === undefined ? {} : { labels: plan.labels }),
+				...(plan.archived === undefined ? {} : { archived: plan.archived }),
+			}).then(() => {
 				if (!hadFocus) return;
 				// the card re-renders inside the target list: keep keyboard focus on it
 				const refocus = (): void => {
@@ -3828,7 +3851,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				setTimeout(refocus, 200);
 			});
 		},
-		[performMove],
+		[performDrop],
 	);
 
 	const openItem = useCallback((project: string, number: number): void => {
@@ -3836,7 +3859,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	}, []);
 
 	/** A click right after a drag — or right after the long press that opened the
-	 * move sheet — is the tail of that gesture, not an open request. */
+	 * labels sheet — is the tail of that gesture, not an open request. */
 	const openFromBoard = useCallback((project: string, number: number): void => {
 		if (Date.now() - lastDragEndRef.current < 400) return;
 		if (Date.now() - longPressAtRef.current < 600) return;
@@ -3853,7 +3876,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				openItem,
 				setForm: () => {},
 				save: () => {},
-				moveToList: () => {},
 				setAssignees: () => {},
 				setLabels: () => {},
 				setParent: () => {},
@@ -3887,9 +3909,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				const patch = patchFromForm(base, current);
 				if (Object.keys(patch).length === 0) return;
 				void run("update", { ...target, patch, expectedRev: item.rev }, { conflictReload: true });
-			},
-			moveToList: (listId) => {
-				void performMove(item, { list: listId });
 			},
 			setAssignees: (next) => {
 				void run("update", { ...target, patch: { assignees: next }, expectedRev: item.rev }, { conflictReload: true });
@@ -3932,7 +3951,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				void fetchBoard(genRef.current);
 			},
 		};
-	}, [base, fetchBoard, form, itemData, loadItem, openItem, performDelete, performMove, run]);
+	}, [base, fetchBoard, form, itemData, loadItem, openItem, performDelete, run]);
 
 	// --- escape closes the drawer ----------------------------------------
 	//
@@ -4050,40 +4069,30 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		});
 	}, []);
 
-	/** move an item from the sheet: the same `move` RPC as a drag, then toast + follow */
-	const moveFromSheet = useCallback(
-		async (item: KanbanItemView, target: MoveTarget): Promise<void> => {
-			if (target.disabled || target.current) return;
+	/**
+	 * Tick or untick one label from the sheet: the same `update { labels }` write
+	 * the drawer's Labels popover makes (picking a scoped label replaces its
+	 * same-scope sibling, unticking removes it). The sheet stays open so several
+	 * labels can be changed in a row; the board and the sheet's own rows follow
+	 * the reply (a card that leaves every rendered list closes the sheet below).
+	 */
+	const toggleLabelFromSheet = useCallback(
+		async (item: KanbanItemView, target: LabelTarget): Promise<void> => {
+			const next = toggleScopedValue(item.labels, target.label);
+			if (sameMembers(next, item.labels)) return;
 			const key = itemKeyOf(item.project, item.number);
-			const moved = await performMove(item, { list: target.id });
-			if (!moved) return;
-			// the card leaves its column: the `⋮` that opened the sheet is about to be
-			// unmounted, so do not hand focus back to it
-			sheetTriggerRef.current = null;
-			setSheet(null);
-			hostRef.current.toast(`${key} → ${target.name}`, "success");
-			// follow the list when the board renders it as a column (Open/Closed may
-			// be hidden — moving onto a hidden list just refetches the board)
-			const columns = payloadRef.current?.board.columns ?? [];
-			const targetIndex = columns.findIndex((column) => column.id === target.id);
-			if (targetIndex >= 0) jumpToColumn(targetIndex);
-			// the card left the column it was in, so the `⋮` that opened the sheet
-			// is gone: hand focus to the tab of the column the card just landed in
-			// instead of dropping it on <body>
-			if (targetIndex < 0) return;
-			window.requestAnimationFrame(() => {
-				const tabs = navRef.current?.querySelectorAll<HTMLElement>(".pi-kanban-cols-tab");
-				if (tabs === undefined || tabs.length === 0) return;
-				const tab = tabs[Math.max(0, Math.min(tabs.length - 1, targetIndex))];
-				if (document.activeElement === document.body || document.activeElement === null) {
-					tab?.focus({ preventScroll: true });
-				}
-			});
+			const reply = await run(
+				"update",
+				{ project: item.project, number: item.number, patch: { labels: next }, expectedRev: item.rev },
+				{ conflictReload: true },
+			);
+			if (reply === null) return;
+			hostRef.current.toast(`${key} ${target.checked ? "−" : "+"} ${target.label}`, "success");
 		},
-		[jumpToColumn, performMove],
+		[run],
 	);
 
-	// the move sheet takes focus, owns Escape (capture: the drawer under it stays
+	// the labels sheet takes focus, owns Escape (capture: the drawer under it stays
 	// open) and gives focus back to the `⋮` that opened it
 	useEffect(() => {
 		if (sheet === null) return;
@@ -4100,7 +4109,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			const trigger = sheetTriggerRef.current;
 			sheetTriggerRef.current = null;
 			// preventScroll: returning focus must not drag the board back to the
-			// column the card just left (the sheet's own move scrolled elsewhere)
+			// column the card just left (the sheet's own label write scrolled elsewhere)
 			trigger?.focus({ preventScroll: true });
 		};
 	}, [sheet]);
@@ -4120,7 +4129,8 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		return () => window.removeEventListener("keydown", onKeyDown, true);
 	}, [filtersOpen]);
 
-	// a sheet whose item disappeared (deleted elsewhere) must not linger
+	// a sheet whose item disappeared (deleted elsewhere, or it left every rendered
+	// list after a label was taken off) must not linger
 	useEffect(() => {
 		if (sheet === null || payload === null) return;
 		if (findItemInBoard(payload.board, sheet.project, sheet.number) === null) setSheet(null);
@@ -4286,7 +4296,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	};
 
 	const renderBoard = (view: BoardPayload): ReactNode => {
-		// the two drag kinds: a card (list move) and a list column (reorder)
+		// the two drag kinds: a card (label write) and a list column (reorder)
 		const dragState = drag !== null && drag.active && drag.kind === "card" ? drag : null;
 		const columnDrag = drag !== null && drag.active && drag.kind === "column" ? drag : null;
 		const labelColumns = labelListsOf(view.board.columns);
@@ -4387,7 +4397,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								meId={meId}
 								now={now}
 								onOpen={(target) => openFromBoard(target.project, target.number)}
-								onDragStart={beginDrag}
+								onDragStart={(event, target) => beginDrag(event, target, column.id)}
 								onClose={(target) => {
 									void run("archive", {
 										project: target.project,
@@ -4412,12 +4422,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 									}
 									if (key === "h" || key === "ArrowLeft") {
 										event.preventDefault();
-										moveByColumn(target, -1);
+										labelByColumn(target, -1);
 										return;
 									}
 									if (key === "l" || key === "ArrowRight") {
 										event.preventDefault();
-										moveByColumn(target, 1);
+										labelByColumn(target, 1);
 									}
 								}}
 							/>
@@ -4425,7 +4435,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								    inside the card's own control) and only shows ≤820px */}
 								<IconButton
 									label={`Actions for ${key}`}
-									tooltip="Move or edit"
+									tooltip="Labels and actions"
 									icon={<EllipsisVertical />}
 									className="pi-kanban-card-more absolute top-1 right-1 hidden size-10 text-muted-foreground touch-manipulation max-[820px]:inline-flex"
 									aria-haspopup="dialog"
@@ -5223,7 +5233,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					if (item === null) return null;
 					const key = itemKeyOf(item.project, item.number);
 					const project = payload.projects.find((entry) => entry.id === item.project);
-					const targets = moveTargets({
+					// the labels sheet: one flat checklist of the board's label lists plus
+					// any other label the card carries — ticking adds, unticking removes
+					const targets = labelTargets({
 						item,
 						lists: projectBoardLists(project),
 						board: payload.board,
@@ -5239,10 +5251,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							<SheetContent
 								side="bottom"
 								showCloseButton={false}
-								className="pi-kanban-sheet pi-kanban-move-sheet max-h-[82dvh] gap-0 rounded-t-2xl border-t border-border bg-card p-0 pb-[env(safe-area-inset-bottom,0px)] shadow-[var(--shadow-pop)]"
-								data-kanban-sheet="move"
+								className="pi-kanban-sheet pi-kanban-labels-sheet max-h-[82dvh] gap-0 rounded-t-2xl border-t border-border bg-card p-0 pb-[env(safe-area-inset-bottom,0px)] shadow-[var(--shadow-pop)]"
+								data-kanban-sheet="labels"
 								aria-modal="true"
-								aria-label={`Move ${key}`}
+								aria-label={`Labels for ${key}`}
 								tabIndex={-1}
 								ref={sheetRef}
 								onCloseAutoFocus={(event) => event.preventDefault()}
@@ -5260,27 +5272,29 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 									/>
 								</div>
 								<div className={SHEET_BODY}>
-									<span className={SHEET_LABEL}>Move to</span>
+									<span className={SHEET_LABEL}>Labels</span>
+									{targets.length === 0 && (
+										<span className="px-1 pb-1 text-xs text-muted-foreground">No labels on this board</span>
+									)}
 									{targets.map((target) => (
 										<button
 											type="button"
-											key={target.id}
+											key={target.label}
 											className={`${SHEET_ROW} pi-kanban-sheet-row`}
-											data-kanban-sheet-row="column"
-											data-kanban-sheet-column={target.id}
-											data-kanban-list={target.kind}
-											aria-current={target.current ? "true" : undefined}
-											disabled={target.disabled}
-											onClick={() => void moveFromSheet(item, target)}
+											data-kanban-sheet-row="label"
+											data-kanban-sheet-label={target.label}
+											data-kanban-list="label"
+											aria-pressed={target.checked ? "true" : "false"}
+											onClick={() => void toggleLabelFromSheet(item, target)}
 										>
-											<ToneDot tone={listTone(target)} />
-											{target.name}
+											<ToneDot tone={labelTone(target.label)} />
+											{target.label}
 											{target.count !== undefined && (
 												<span className="ml-auto">
 													<ColumnCount count={target.count} />
 												</span>
 											)}
-											{target.current && (
+											{target.checked && (
 												<span className="ml-auto text-[13px] text-primary" aria-hidden="true">
 													✓
 												</span>

@@ -78,7 +78,7 @@ export interface ColumnDef {
 	name: string;
 	/** board-wide column this column belongs to (`done` in every board) */
 	canonical: string;
-	/** the board's done column (kept for old readers; `board.lists` and `state::done` decide the board) */
+	/** legacy done flag (kept for old readers; `board.lists` is what decides the board) */
 	done: boolean;
 }
 
@@ -153,7 +153,7 @@ export interface KanbanItem {
 	updatedAt: number;
 	/**
 	 * when the item was closed (moved to the Closed list), cleared again by a
-	 * reopen — NOT the time it entered `state::done`: a state change never touches it
+	 * reopen — a label change never touches it
 	 */
 	closedAt: number | null;
 	rev: number;
@@ -438,7 +438,7 @@ export function humanActor(source: ActorSource = {}): KanbanActor {
 // Columns
 // ---------------------------------------------------------------------------
 
-/** The five columns every board starts with, in board order. */
+/** The five legacy columns (`columns[]` is deprecated; `board.lists` is the board). */
 export function defaultColumns(): ColumnDef[] {
 	return [
 		{ id: "doing", name: "Doing", canonical: "doing", done: false },
@@ -499,25 +499,21 @@ export function resolveColumnList(value: unknown): ColumnDef[] {
 }
 
 // ---------------------------------------------------------------------------
-// Scoped labels (`state::doing`, `priority::high`) and board lists
+// Scoped labels (`priority::high`) and board lists
 // ---------------------------------------------------------------------------
 
 /**
- * The label scope the built-in seed labels use. An item's state is nothing but
- * one of these labels: every `state::*` label behaves like any other scoped
- * label (mutually exclusive within its scope), there is no separate field.
+ * The labels a brand-new board starts with, in board order. Pure seed data:
+ * these are ordinary labels — nothing in the kernel treats a `state::*` label
+ * (or any other name/scope) differently from any other label. Referenced only
+ * by `defaultBoardConfig`, `createProject` and the v3 migration.
  */
-export const STATE_SCOPE = "state";
-/** The four built-in state labels, seeded into every project's label pool. */
-export const STATE_LABELS = ["state::todo", "state::doing", "state::idea", "state::done"] as const;
-/** The `state::*` label the board migration backfills onto an item with none. */
-export const DEFAULT_STATE = "todo";
-/**
- * The legacy `columns[]` id `planning` maps onto the `state::idea` list. Private
- * and used by `boardConfigFromColumns` only: the label model itself knows no
- * state aliases (the v3 migration carries its own copy for old `status` values).
- */
-const LEGACY_COLUMN_ALIASES: Record<string, string> = { planning: "idea" };
+export const SEED_BOARD_LABELS = [
+	"state::doing",
+	"state::todo",
+	"state::idea",
+	"state::done",
+] as const;
 
 /** The two implicit board lists that are not backed by a label. */
 export const OPEN_LIST_ID = "open";
@@ -533,12 +529,12 @@ function splitScopedLabel(label: string): { scope: string; name: string } | unde
 	return { scope, name };
 }
 
-/** `"state::doing"` → `"state"`; undefined for an unscoped label. */
+/** `"priority::high"` → `"priority"`; undefined for an unscoped label. */
 export function labelScope(label: string): string | undefined {
 	return splitScopedLabel(label)?.scope;
 }
 
-/** `"state::doing"` → `"doing"`; an unscoped label is returned as is. */
+/** `"priority::high"` → `"high"`; an unscoped label is returned as is. */
 export function labelName(label: string): string {
 	const value = typeof label === "string" ? label.trim() : "";
 	const parts = splitScopedLabel(value);
@@ -557,8 +553,8 @@ function canonicalScopeParts(parts: { scope: string; name: string }): string {
 }
 
 /**
- * Canonical spelling of a scoped label string: `state::Doing` → `state::doing`,
- * `Priority::High` → `priority::high`. An unscoped (or empty) label is returned
+ * Canonical spelling of a scoped label string: `Priority::High` → `priority::high`,
+ * `STATE::Done` → `state::done`. An unscoped (or empty) label is returned
  * trimmed and otherwise untouched.
  */
 export function canonicalScopedLabel(label: string): string {
@@ -568,43 +564,11 @@ export function canonicalScopedLabel(label: string): string {
 }
 
 /**
- * `"doing"` → `"state::doing"`; a label that already carries a scope is
- * canonicalised (`state::Doing` → `state::doing`; `Priority::High` →
- * `priority::high`).
- */
-export function stateLabel(name: string): string {
-	const value = (typeof name === "string" ? name : "").trim();
-	if (value.length === 0) return "";
-	const parts = splitScopedLabel(value);
-	if (parts) return canonicalScopeParts(parts);
-	return `${STATE_SCOPE}::${value.toLowerCase()}`;
-}
-
-/**
- * A state name from loose input: trimmed, lowercased and `state::` stripped. A
- * scoped label of ANOTHER scope is not a state name (`priority::high` →
- * undefined).
- */
-export function normalizeStateName(value: string): string | undefined {
-	const raw = (typeof value === "string" ? value : "").trim().toLowerCase();
-	if (raw.length === 0) return undefined;
-	let name = raw;
-	const at = raw.indexOf("::");
-	if (at >= 0) {
-		const scope = raw.slice(0, at).trim();
-		if (scope !== STATE_SCOPE) return undefined;
-		name = raw.slice(at + 2).trim();
-	}
-	if (name.length === 0) return undefined;
-	return name;
-}
-
-/**
  * Add `next` and drop every other label of the same scope (scoped labels are
  * mutually exclusive; the scope is compared case-insensitively). A scoped label
- * is stored in its canonical lowercase form (`state::Doing` → `state::doing`,
- * `Priority::High` → `priority::high`). Idempotent: the same call twice yields
- * the same list. An unscoped `next` is simply appended when missing.
+ * is stored in its canonical lowercase form (`Priority::High` → `priority::high`,
+ * `state::Doing` → `state::doing`). Idempotent: the same call twice yields the
+ * same list. An unscoped `next` is simply appended when missing.
  */
 export function withScopedLabel(labels: readonly string[], next: string): string[] {
 	const raw = typeof next === "string" ? next.trim() : "";
@@ -638,17 +602,12 @@ export function withoutScopedLabel(labels: readonly string[], scope: string): st
 	return labels.filter((label) => labelScope(label)?.toLowerCase() !== wanted);
 }
 
-/** True for a label that names a state (full name or its short state name). */
-export function isStateLabel(label: string): boolean {
-	return labelScope(label)?.toLowerCase() === STATE_SCOPE;
-}
-
 /**
- * Keep exactly the LAST label of every scope (`state::todo`, `state::doing` →
- * `state::doing`; `priority::low`, `priority::high` → `priority::high`); unscoped
+ * Keep exactly the LAST label of every scope (`priority::low`, `priority::high`
+ * → `priority::high`; `state::todo`, `state::doing` → `state::doing`); unscoped
  * labels are kept as they are. Every scoped label is written in its canonical
- * lowercase form (`state::Doing` → `state::doing`, `Priority::High` →
- * `priority::high`).
+ * lowercase form (`Priority::High` → `priority::high`, `state::Doing` →
+ * `state::doing`).
  *
  * Applied on the write path (`store` patches) AND on the read path
  * (`normalizeItem`), so an item file edited by hand to carry two labels of one
@@ -683,7 +642,7 @@ export interface BoardList {
 	/** list id: `state-doing` | `open` | `closed` | `priority-high` */
 	id: string;
 	kind: BoardListKind;
-	/** label full name (`state::doing`); only for `kind === "label"` */
+	/** label full name (`priority::high`); only for `kind === "label"` */
 	label?: string;
 	/** derived display name (`Doing`, `Open`, `Closed`) — never persisted */
 	name: string;
@@ -699,14 +658,6 @@ export interface BoardConfig {
 	/** stamped by the board migration; absent on a never-migrated project */
 	migratedAt?: number;
 }
-
-/** Board order of the four built-in state list labels. */
-const DEFAULT_BOARD_LIST_LABELS: readonly string[] = [
-	"state::doing",
-	"state::todo",
-	"state::idea",
-	"state::done",
-];
 
 function openList(): BoardList {
 	return { id: OPEN_LIST_ID, kind: "open", name: "Open" };
@@ -776,30 +727,35 @@ function buildLabelLists(labels: readonly string[]): BoardList[] {
 	return out;
 }
 
-/** The default board: `Doing, Todo, Idea, Done` lists, Open shown, Closed hidden. */
+/**
+ * The default board: one label list per `SEED_BOARD_LABELS` entry (`Doing`,
+ * `Todo`, `Idea`, `Done`), Open shown, Closed hidden. The seed is convenience
+ * only — the lists it builds are ordinary label lists.
+ */
 export function defaultBoardConfig(): BoardConfig {
 	return {
-		lists: buildLabelLists(DEFAULT_BOARD_LIST_LABELS),
+		lists: buildLabelLists(SEED_BOARD_LABELS),
 		showOpenList: true,
 		showClosedList: false,
 	};
 }
 
 /**
- * The board config a legacy `columns[]` declaration maps onto: one state label
- * list per column, in column order, duplicates merged. The legacy `planning`
- * column folds into `state::idea` — that mapping belongs to the deprecated
- * `columns[]` shape only (no state aliasing happens anywhere else any more).
- * Empty/invalid columns fall back to the default board.
+ * The board config a legacy `columns[]` declaration maps onto: one label list
+ * per column, in column order, duplicates merged. The column's canonical text
+ * (else its id) IS the label, canonicalised as any other scoped label
+ * (`Priority::High` → `priority::high`, `bug` → `bug`) — no scope is forced and
+ * no column name is aliased. Empty/invalid columns fall back to the default
+ * board.
  */
 export function boardConfigFromColumns(columns: readonly ColumnDef[]): BoardConfig {
 	const labels: string[] = [];
 	for (const column of columns ?? []) {
 		const source = nonEmptyString(column?.canonical) ?? nonEmptyString(column?.id);
 		if (!source) continue;
-		const name = normalizeStateName(source);
-		if (!name) continue;
-		labels.push(stateLabel(LEGACY_COLUMN_ALIASES[name] ?? name));
+		const label = canonicalScopedLabel(source);
+		if (label.length === 0) continue;
+		labels.push(label);
 	}
 	const lists = buildLabelLists(labels);
 	if (lists.length === 0) return defaultBoardConfig();
@@ -908,8 +864,8 @@ export function visibleLists(
 }
 
 /**
- * Resolve one list by id (`state-doing`), label full name (`state::doing`) or
- * short label name (`doing`). `open` and `closed` always resolve, whether or not
+ * Resolve one list by id (`priority-high`), label full name (`priority::high`) or
+ * short label name (`high`). `open` and `closed` always resolve, whether or not
  * the board shows them.
  */
 export function listForId(
@@ -963,9 +919,9 @@ export function itemInList(
 }
 
 /**
- * The labels an item has after it is moved into `target`: a label list applies
- * its label (same-scope exclusivity for scoped labels), Open/Closed leave the
- * labels alone.
+ * The labels an item has after `target`'s label is applied: a label list applies
+ * its label (same-scope exclusivity for scoped labels, any scope), Open/Closed
+ * leave the labels alone.
  */
 export function listMoveLabels(labels: readonly string[], target: BoardList): string[] {
 	if (target.kind !== "label") return [...labels];
@@ -1125,8 +1081,14 @@ export function normalizeProject(value: unknown, now = 0): KanbanProject | null 
 		repos: normalizeRepoRefs(value.repos),
 		paths,
 		columns: resolved,
-		// a project written before board lists existed derives them from its columns
-		board: value.board === undefined ? boardConfigFromColumns(resolved) : normalizeBoardConfig(value.board),
+		// a project written before board lists existed derives them from its declared
+		// columns (a project with neither gets the seed board)
+		board:
+			value.board === undefined
+				? columns.length > 0
+					? boardConfigFromColumns(columns)
+					: defaultBoardConfig()
+				: normalizeBoardConfig(value.board),
 		labels: normalizeStringList(value.labels, { maxItems: 128, maxChars: LABEL_MAX_CHARS }),
 		createdAt: finiteNumber(value.createdAt) ?? now,
 		updatedAt: finiteNumber(value.updatedAt) ?? finiteNumber(value.createdAt) ?? now,
@@ -1253,7 +1215,7 @@ export function normalizeItem(raw: unknown, ctx: ItemParseContext): KanbanItem |
 		}),
 		participants: normalizeParticipants(raw.participants),
 		// scoped labels are mutually exclusive: a hand-edited file carrying two
-		// `state::*` labels normalises to the last one, exactly like a write does
+		// labels of one scope normalises to the last one, exactly like a write does
 		labels: dedupeScopedLabels(
 			normalizeStringList(raw.labels, { maxItems: LABEL_MAX_ITEMS, maxChars: LABEL_MAX_CHARS }),
 		),

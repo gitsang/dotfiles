@@ -22,7 +22,7 @@ import {
 	migrateBoard,
 } from "./migrate.ts";
 import { boardPaths, projectsFilePath } from "./io.ts";
-import { defaultColumns, ORDER_STEP, type KanbanItem } from "./model.ts";
+import { ORDER_STEP, SEED_BOARD_LABELS, defaultColumns, type KanbanItem } from "./model.ts";
 import { listProjects } from "./projects.ts";
 import { listEvents, readBoardItems, updateItem } from "./store.ts";
 
@@ -252,12 +252,7 @@ test("migrateAllBoards: state labels backfilled, status stripped, meta v3 and ap
 		report.projects.map((entry) => entry.project),
 		["alpha", "beta"],
 	);
-	assert.deepEqual(report.projects[0].labelsAdded, [
-		"state::todo",
-		"state::doing",
-		"state::idea",
-		"state::done",
-	]);
+	assert.deepEqual(report.projects[0].labelsAdded, [...SEED_BOARD_LABELS]);
 	assert.equal(report.projects[0].boardAdded, true);
 	assert.equal(report.projects[0].itemsChanged, 7);
 	assert.equal(report.projects[0].statusesStripped, 7);
@@ -322,35 +317,27 @@ test("migrateAllBoards: state labels backfilled, status stripped, meta v3 and ap
 	const alphaEntry = registry.projects.find((entry: { id: string }) => entry.id === "alpha");
 	const betaEntry = registry.projects.find((entry: { id: string }) => entry.id === "beta");
 	assert.deepEqual(alphaEntry.columns, defaultColumns(), "columns are kept verbatim");
+	// a legacy project gets one plain label column per declared column: the column
+	// text IS the label (no `state::` scope is forced, nothing is aliased)
 	assert.deepEqual(alphaEntry.board, {
 		lists: [
-			{ id: "state-doing", kind: "label", label: "state::doing" },
-			{ id: "state-todo", kind: "label", label: "state::todo" },
-			{ id: "state-idea", kind: "label", label: "state::idea" },
-			{ id: "state-done", kind: "label", label: "state::done" },
+			{ id: "doing", kind: "label", label: "doing" },
+			{ id: "todo", kind: "label", label: "todo" },
+			{ id: "planning", kind: "label", label: "planning" },
+			{ id: "idea", kind: "label", label: "idea" },
+			{ id: "done", kind: "label", label: "done" },
 		],
 		showOpenList: true,
 		showClosedList: false,
 		migratedAt: NOW,
 	});
-	assert.deepEqual(alphaEntry.labels, [
-		"state::todo",
-		"state::doing",
-		"state::idea",
-		"state::done",
-	]);
+	assert.deepEqual(alphaEntry.labels, [...SEED_BOARD_LABELS]);
 	// beta's board follows its custom columns, its label pool keeps its own label
 	assert.deepEqual(
 		betaEntry.board.lists.map((list: { id: string }) => list.id),
-		["state-todo", "state-done"],
+		["todo", "done"],
 	);
-	assert.deepEqual(betaEntry.labels, [
-		"state::todo",
-		"state::doing",
-		"state::idea",
-		"state::done",
-		"bug",
-	]);
+	assert.deepEqual(betaEntry.labels, [...SEED_BOARD_LABELS, "bug"]);
 	assert.deepEqual(listProjects(root).map((project) => project.id), ["alpha", "beta"]);
 
 	// ④ meta.json: v3, columns untouched, labels seeded, nextNumber untouched, migratedAt
@@ -364,16 +351,11 @@ test("migrateAllBoards: state labels backfilled, status stripped, meta v3 and ap
 			defaultColumns().map((column) => column.id),
 		);
 		assert.equal(meta.nextNumber, project === "alpha" ? 8 : 3);
-		assert.deepEqual(meta.labels.slice(0, 4), [
-			"state::todo",
-			"state::doing",
-			"state::idea",
-			"state::done",
-		]);
+		assert.deepEqual(meta.labels.slice(0, 4), [...SEED_BOARD_LABELS]);
 	}
 	assert.deepEqual(
 		JSON.parse(readFileSync(boardPaths(root, "beta").metaFile, "utf8")).labels,
-		["state::todo", "state::doing", "state::idea", "state::done", "bug"],
+		[...SEED_BOARD_LABELS, "bug"],
 	);
 
 	// the backup holds the pre-migration bytes
@@ -578,7 +560,7 @@ test("migrateBoard migrates one project's registry entry and board only", () => 
 	assert.equal(result.report.project, "alpha");
 	assert.equal(result.report.itemsChanged, 7);
 	assert.equal(result.report.boardAdded, true);
-	assert.deepEqual(result.report.labelsAdded, ["state::todo", "state::doing", "state::idea", "state::done"]);
+	assert.deepEqual(result.report.labelsAdded, [...SEED_BOARD_LABELS]);
 	assert.equal(existsSync(result.report.backup as string), true);
 
 	// alpha is migrated, beta's items are untouched
@@ -644,7 +626,8 @@ test("a second full run after an interrupted migration completes the missing boa
 	);
 	assert.deepEqual(
 		alphaEntry.board.lists.map((list: { id: string }) => list.id),
-		["state-doing", "state-todo", "state-idea", "state-done"],
+		["doing", "todo", "planning", "idea", "done"],
+		"the derived board: one plain label column per legacy column",
 	);
 	assert.equal(typeof alphaEntry.board.migratedAt, "number");
 });
@@ -714,7 +697,7 @@ test("a board whose items are all migrated but whose meta is old is still brough
 	assert.equal(readFileSync(join(paths.itemsDir, "1.json"), "utf8"), before, "the item file is not rewritten");
 	const meta = JSON.parse(readFileSync(paths.metaFile, "utf8"));
 	assert.equal(meta.v, 3);
-	assert.deepEqual(meta.labels.slice(0, 4), ["state::todo", "state::doing", "state::idea", "state::done"]);
+	assert.deepEqual(meta.labels.slice(0, 4), [...SEED_BOARD_LABELS]);
 	assert.equal(existsSync(boardPaths(root, "beta").boardDir), false, "no board directory is created for beta");
 });
 

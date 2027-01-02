@@ -1,14 +1,20 @@
 /**
- * kanban/migrate — the upgrade of a kanban store to the scoped-state-label +
- * board-list model (design: "kanban 大改", phase 1).
+ * kanban/migrate — the upgrade of a kanban store to the labels-only + board-list
+ * model (design: "kanban 大改", phase 1).
+ *
+ * This is a HISTORICAL migration: the `state` scope it seeds and backfills is
+ * nothing but data now — the runtime kernel knows no `state` at all (every
+ * label is an ordinary label), so the state names the migration writes live
+ * here, privately, as a frozen copy of what shipped with v3. Nothing else in
+ * the kernel can see them.
  *
  * What it does (fixed order, idempotent, re-runnable after an interruption):
  *
  *   Step 1 — registry (`projects.json`, under `projects.lock`)
- *     · every project's label pool gains the four built-in state labels
- *       (`state::todo`, `state::doing`, `state::idea`, `state::done`);
+ *     · every project's label pool gains the seed labels
+ *       (`SEED_BOARD_LABELS`);
  *     · a project that has no `board` yet gets `boardConfigFromColumns(columns)`
- *       (`planning` folds into `state::idea`) plus `board.migratedAt = now`;
+ *       plus `board.migratedAt = now`;
  *     · `columns` is kept verbatim (deprecated, old readers still use it);
  *     · nothing is written when nothing changed.
  *
@@ -16,10 +22,10 @@
  *     · v3 (labels only — there is no `status` field any more): every item
  *       that still carries a `status` field gets it DROPPED from its JSON, and
  *       an item without any `state::*` label gets
- *       `stateLabel(legacyState(raw.status) ?? DEFAULT_STATE)` appended
- *       (`legacyState` folds the old `planning` spelling into `idea`); an item
- *       that already carries a state label is label-authoritative and only
- *       loses its `status` field;
+ *       `legacyStateLabel(legacyStatusStateName(raw.status) ?? LEGACY_DEFAULT_STATE)`
+ *       appended (`legacyStatusStateName` folds the old `planning` spelling into
+ *       `idea`); an item that already carries a state label is
+ *       label-authoritative and only loses its `status` field;
  *     · a changed item is written with `rev + 1` — `updatedAt` and `updatedBy`
  *       are left exactly as they were — and gets one `op: "update"` event whose
  *       patch is `{labels: [old, new]}` (empty when only `status` was dropped or
@@ -62,25 +68,21 @@ import {
 	writeJsonAtomic,
 } from "./io.ts";
 import {
-	DEFAULT_STATE,
 	KANBAN_VERSION,
 	PROJECT_ID_PATTERN,
-	STATE_LABELS,
+	SEED_BOARD_LABELS,
 	boardConfigFromColumns,
 	errorMessage,
 	fail,
 	isPlainObject,
-	isStateLabel,
 	jsonEqual,
 	normalizeBoardConfig,
 	normalizeBoardMeta,
 	normalizeProjectsFile,
-	normalizeStateName,
 	nonEmptyString,
 	ok,
 	serializeBoardConfig,
 	slugifyProjectId,
-	stateLabel,
 	withScopedLabel,
 	type BoardConfig,
 	type KanbanActor,
@@ -97,15 +99,65 @@ import { readBoardItems, planBoardReindex } from "./store.ts";
 export const BOARD_MIGRATION_VERSION = 3;
 
 /**
+ * The historical v3 state names, frozen inside the migration: the `state` scope
+ * and the `state::*` label minted here are plain labels to the rest of the
+ * kernel. Private so no runtime code can branch on them.
+ */
+const LEGACY_STATE_SCOPE = "state";
+/** The `state::*` label an item with no state label at all was backfilled with. */
+const LEGACY_DEFAULT_STATE = "todo";
+
+/**
  * The `status` spellings old stores used that did not match a state label
  * one-to-one (`planning` was the name of a legacy column, `idea` its state
  * label). Migration-internal only: nothing else aliases states any more.
  */
 const LEGACY_STATUS_ALIASES: Record<string, string> = { planning: "idea" };
 
+/** `"doing"` → `"state::doing"`; a label that already carries a scope is canonicalised. */
+function legacyStateLabel(name: string): string {
+	const value = (typeof name === "string" ? name : "").trim();
+	if (value.length === 0) return "";
+	const at = value.indexOf("::");
+	if (at >= 0) {
+		const scope = value.slice(0, at).trim().toLowerCase();
+		const label = value.slice(at + 2).trim().toLowerCase();
+		if (scope.length > 0 && label.length > 0) return `${scope}::${label}`;
+	}
+	return `${LEGACY_STATE_SCOPE}::${value.toLowerCase()}`;
+}
+
+/**
+ * A state name from loose input: trimmed, lowercased and `state::` stripped. A
+ * scoped label of ANOTHER scope is not a state name (`priority::high` →
+ * undefined).
+ */
+function legacyStateName(value: string): string | undefined {
+	const raw = (typeof value === "string" ? value : "").trim().toLowerCase();
+	if (raw.length === 0) return undefined;
+	let name = raw;
+	const at = raw.indexOf("::");
+	if (at >= 0) {
+		const scope = raw.slice(0, at).trim();
+		if (scope !== LEGACY_STATE_SCOPE) return undefined;
+		name = raw.slice(at + 2).trim();
+	}
+	if (name.length === 0) return undefined;
+	return name;
+}
+
+/** True for a label in the historical `state` scope. */
+function legacyIsStateLabel(label: string): boolean {
+	const value = (typeof label === "string" ? label : "").trim();
+	const at = value.indexOf("::");
+	if (at < 0) return false;
+	const scope = value.slice(0, at).trim().toLowerCase();
+	return scope === LEGACY_STATE_SCOPE && value.slice(at + 2).trim().length > 0;
+}
+
 /** The state a legacy `status` value names, aliases applied; undefined when it names none. */
-function legacyStateName(status: unknown): string | undefined {
-	const name = normalizeStateName(typeof status === "string" ? status : "");
+function legacyStatusStateName(status: unknown): string | undefined {
+	const name = legacyStateName(typeof status === "string" ? status : "");
 	if (name === undefined) return undefined;
 	return LEGACY_STATUS_ALIASES[name] ?? name;
 }
@@ -240,7 +292,7 @@ function planRegistry(rawValue: unknown, now: number, only?: ReadonlySet<string>
 		const rawEntry = rawById.get(project.id);
 		const rawBoard = rawEntry?.board;
 		const boardAdded = !isPlainObject(rawBoard);
-		const labelsAdded = STATE_LABELS.filter((label) => !project.labels.includes(label));
+		const labelsAdded = SEED_BOARD_LABELS.filter((label) => !project.labels.includes(label));
 		const labels = labelsAdded.length > 0 ? [...labelsAdded, ...project.labels] : project.labels;
 		const board: BoardConfig = normalizeBoardConfig(
 			boardAdded ? boardConfigFromColumns(project.columns) : rawBoard,
@@ -307,7 +359,7 @@ function migrateBoardFiles(
 		labels: project?.labels ?? [],
 		nextNumber: fallbackNext,
 	});
-	const labelsAdded = STATE_LABELS.filter((label) => !meta.labels.includes(label));
+	const labelsAdded = SEED_BOARD_LABELS.filter((label) => !meta.labels.includes(label));
 	const metaLabels = labelsAdded.length > 0 ? [...labelsAdded, ...meta.labels] : meta.labels;
 	const rawColumns =
 		isPlainObject(rawMetaValue) && Array.isArray(rawMetaValue.columns) ? rawMetaValue.columns : meta.columns;
@@ -334,11 +386,11 @@ function migrateBoardFiles(
 		// produces it, so the backfill has to read it from disk
 		const rawStatus = original !== undefined && Object.hasOwn(original, "status") ? original.status : undefined;
 		const hasStatusField = original !== undefined && Object.hasOwn(original, "status");
-		const hasState = item.labels.some((label) => isStateLabel(label));
+		const hasState = item.labels.some((label) => legacyIsStateLabel(label));
 		let labels = item.labels;
 		if (!hasState) {
-			const wanted = legacyStateName(rawStatus) ?? DEFAULT_STATE;
-			labels = withScopedLabel(item.labels, stateLabel(wanted));
+			const wanted = legacyStatusStateName(rawStatus) ?? LEGACY_DEFAULT_STATE;
+			labels = withScopedLabel(item.labels, legacyStateLabel(wanted));
 		}
 		const labelsChanged = !jsonEqual(labels, item.labels);
 		const order = orderPlan?.get(item.number) ?? item.order;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { boardPaths } from "./io.ts";
-import { createItem, moveItemToList } from "./store.ts";
+import { createItem, updateItem } from "./store.ts";
 import { watchBoard, watchBoardProject } from "./watch.ts";
 
 const tempDirs: string[] = [];
@@ -71,12 +71,12 @@ test("watchBoard reports a later move and stops reporting after close", async ()
 	const watcher = watchBoard(paths.boardDir, (changed) => calls.push(changed), { debounceMs: 20 });
 	try {
 		await delay(30);
-		const moved = moveItemToList(root, "demo", 1, { label: "state::done" }, { actor: ACTOR });
+		const moved = updateItem(root, "demo", 1, { labels: ["state::done"] }, { actor: ACTOR });
 		assert.equal(moved.ok, true);
 		await waitFor(() => calls.length >= 1);
 		watcher.close();
 		const seen = calls.length;
-		const again = moveItemToList(root, "demo", 1, { label: "state::doing" }, { actor: ACTOR });
+		const again = updateItem(root, "demo", 1, { labels: ["state::doing"] }, { actor: ACTOR });
 		assert.equal(again.ok, true);
 		await delay(120);
 		assert.equal(calls.length, seen, "no callback after close");

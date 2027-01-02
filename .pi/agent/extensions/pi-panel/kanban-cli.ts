@@ -13,15 +13,17 @@
  * with neither, the only registered project is used when there is exactly one,
  * otherwise the global board over every project. A cwd never selects a project.
  *
- * The TUI is deliberately a *simple* surface: read the board, and move /
+ * The TUI is deliberately a *simple* surface: read the board, and label /
  * claim / release / comment / close (= archive) / delete. Everything long-form
  * (titles, descriptions, labels, dates, links) stays in the web panel or
  * `/pi-panel:kanban new`.
  *
- * The TUI renders the board lists (Open, the label lists Doing/Todo/Idea/Done,
- * and Closed) and moves onto them: a label list applies that label (a `state::*`
- * list swaps the state label), the Closed/Open lists close/reopen (`archive`).
- * `C` shows the Closed list for this session only — the project's
+ * The TUI renders the board lists (Open, the board's label lists, and Closed)
+ * and labels onto them: a board list is one plain label, so putting a card on a
+ * label list adds that label and takes the source column's label off (a scoped
+ * label replaces the item's label of the same scope) and reopens a closed card;
+ * the Closed/Open lists close/reopen (`archive`). `C` shows the Closed list for
+ * this session only — the project's
  * `Show Closed list` List Option is not touched (that is `lists`,
  * `/kanban option show-closed on` or the web board's List Options menu).
  *
@@ -44,8 +46,6 @@ import {
 	agentActor,
 	defaultBoardConfig,
 	humanActor,
-	isStateLabel,
-	labelName,
 	listForId,
 	nonNegativeInt,
 	normalizeBoardConfig,
@@ -60,19 +60,21 @@ import {
 	claimItem,
 	deleteItem,
 	getItem,
-	moveItemToList,
 	rebuildDerived,
 	releaseItem,
+	updateItem,
+	type ItemPatch,
 } from "./kanban/store.ts";
 import { WATCH_DEBOUNCE_MS, watchBoard, watchBoardProject, type BoardWatcher } from "./kanban/watch.ts";
 import {
 	TUI_ESC_FLUSH_MS,
 	TUI_RELOAD_MIN_GAP_MS,
 	clampTuiState,
-	columnMovePlan,
+	columnLabelPlan,
 	decodeKeys,
 	detailFromItemView,
 	initialTuiState,
+	labelColumnPlan,
 	paintTuiFrame,
 	reduceKey,
 	renderBoardText,
@@ -86,7 +88,7 @@ import {
 	type TuiDetail,
 	type TuiEffect,
 	type TuiKey,
-	type TuiMovePlan,
+	type TuiLabelPlan,
 	type TuiProjectRef,
 	type TuiState,
 } from "./kanban-tui.ts";
@@ -96,12 +98,12 @@ export const KANBAN_CLI_USAGE = `usage: kanban-cli.ts <command> [options]
   tui      [--store DIR] [--project ID | --all] [--actor REF]
            interactive board (tmux popup); needs a TTY
   board    [--store DIR] [--project ID | --all] [--limit N] [--closed]
-           print the board as plain text (lists: Open, Doing/Todo/Idea/Done, Closed)
+           print the board as plain text (lists: Open, the board's label lists, Closed)
   lists    [--store DIR] [--project ID | --all]
            print the board's lists with counts and the List Options
   migrate  [--store DIR] [--project ID | --all] [--dry-run]
-           add the state::* labels and the board config, fold a legacy status field
-           into its state::* label and strip it (idempotent, backs up)
+           add the seed labels and the board config, fold a legacy status field
+           into its label and strip it (idempotent, backs up)
   rebuild  [--store DIR] [--project ID | --all]
            rebuild derived fields (participants, comment counts)
 
@@ -113,7 +115,7 @@ export const KANBAN_CLI_USAGE = `usage: kanban-cli.ts <command> [options]
   --actor REF   actor for writes ("agent:<callsign>", "human:<user>");
                 default PI_TELECOM_CALLSIGN, else human:$USER
 
-  TUI keys: m move  a claim  u release  c comment  x close/reopen  X delete (y confirms)
+  TUI keys: m label  a claim  u release  c comment  x close/reopen  X delete (y confirms)
             C show closed list (local)  ⏎ detail  p project  / filter  ? help  q quit
 `;
 
@@ -316,6 +318,23 @@ export interface EffectOutcome {
 	reload: boolean;
 }
 
+/** The one-line message of an `update` effect: close/reopen, the label list and/or a reorder. */
+function updateEffectMessage(effect: Extract<TuiEffect, { type: "update" }>): string {
+	const number = effect.number;
+	const parts: string[] = [];
+	if (effect.archived === true) parts.push(`closed #${number} (C shows closed items)`);
+	else if (effect.archived === false) parts.push(`reopened #${number}`);
+	if (effect.labels !== undefined) {
+		parts.push(
+			effect.labels.length > 0
+				? `#${number} labels: ${effect.labels.join(", ")}`
+				: `#${number} labels cleared`,
+		);
+	}
+	if (effect.order !== undefined) parts.push(`#${number} reordered`);
+	return parts.length > 0 ? parts.join("; ") : `updated #${number}`;
+}
+
 /** Run one reducer effect against the store (exported so tests can drive it). */
 export function applyTuiEffect(root: string, effect: TuiEffect, actor: KanbanActor): EffectOutcome {
 	// An explicit expectedRev that is not a non-negative integer must never slip
@@ -324,16 +343,16 @@ export function applyTuiEffect(root: string, effect: TuiEffect, actor: KanbanAct
 		return { ok: false, message: "invalid: expectedRev must be a non-negative integer", reload: false };
 	}
 	switch (effect.type) {
-		case "move-list": {
-			const result = moveItemToList(
-				root,
-				effect.project,
-				effect.number,
-				{ label: effect.label },
-				{ actor: actor.id, expectedRev: effect.expectedRev },
-			);
-			const name = isStateLabel(effect.label) ? labelName(effect.label) : effect.label;
-			return writeOutcome(result, `moved #${effect.number} → ${name}`);
+		case "update": {
+			const patch: ItemPatch = {};
+			if (effect.labels !== undefined) patch.labels = effect.labels;
+			if (effect.order !== undefined) patch.order = effect.order;
+			if (effect.archived !== undefined) patch.archived = effect.archived;
+			const result = updateItem(root, effect.project, effect.number, patch, {
+				actor: actor.id,
+				expectedRev: effect.expectedRev,
+			});
+			return writeOutcome(result, updateEffectMessage(effect));
 		}
 		case "claim": {
 			const result = claimItem(root, effect.project, effect.number, {
@@ -385,8 +404,7 @@ function writeOutcome(
 	successMessage: string,
 ): EffectOutcome {
 	if (result.ok) {
-		// the store explains a side effect (e.g. "moved out of the Closed list onto a
-		// state list (reopened)") — keep it on the same one-line message
+		// the store explains a side effect — keep it on the same one-line message
 		const note = typeof result.note === "string" && result.note.length > 0 ? ` — ${result.note}` : "";
 		return { ok: true, message: `${successMessage}${note}`, reload: true };
 	}
@@ -443,23 +461,23 @@ function writeTo(stream: TuiIo, chunk: string): void {
 }
 
 /**
- * What a global-view move writes: the card's OWN project's list for the group
- * (`listForId` on that project's board config — `state-doing` → its
- * `state::doing` list, `closed` → close, `open` → reopen, another label list →
- * that label). A project whose board has no such list cannot receive the card,
- * so the move is refused.
+ * What a global-view label writes: the target is the card's OWN project's list for
+ * the group (`listForId` on that project's board config — `closed` → close,
+ * `open` → reopen, a label list → its label, added and the source column's taken
+ * off). A project whose board has no such list cannot receive the card, so the
+ * write is refused.
  */
-function globalTargetEffect(root: string): (card: TuiCard, column: TuiColumn) => TuiMovePlan | undefined {
-	return (card, column) => {
+function globalTargetEffect(
+	root: string,
+): (card: TuiCard, column: TuiColumn, from?: TuiColumn) => TuiLabelPlan | undefined {
+	return (card, column, from) => {
 		if (column.id === UNKNOWN_COLUMN_ID) return undefined;
 		const config = normalizeBoardConfig(findProject(root, card.project)?.board, defaultBoardConfig());
 		const list = listForId(config, column.id);
 		if (!list) return undefined;
 		if (list.kind === "closed") return { archived: true };
 		if (list.kind === "open") return { archived: false };
-		const label = list.label ?? "";
-		if (label.length === 0) return undefined;
-		return { label };
+		return labelColumnPlan(card, list.label ?? "", from);
 	};
 }
 
@@ -507,7 +525,10 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 		height: size.height,
 		...(view.all
 			? { targetEffect: globalTargetEffect(root) }
-			: { targetEffect: (_card: TuiCard, column: TuiColumn) => columnMovePlan(column) }),
+			: {
+					targetEffect: (card: TuiCard, column: TuiColumn, from?: TuiColumn) =>
+						columnLabelPlan(card, from, column),
+				}),
 	};
 	let lastLines: string[] = [];
 	let stopped = false;
@@ -563,7 +584,7 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 		ctx.projects = projectRefs();
 		ctx.targetEffect = view.all
 			? globalTargetEffect(root)
-			: (_card, column) => columnMovePlan(column);
+			: (card: TuiCard, column: TuiColumn, from?: TuiColumn) => columnLabelPlan(card, from, column);
 		if (reason === "manual") state = { ...state, status: "reloaded", message: "" };
 		if (state.mode === "detail" && state.detail !== undefined) {
 			const detail = loadDetail(root, state.detail.item.project, state.detail.item.number);
@@ -611,7 +632,7 @@ export async function runKanbanTui(options: RunTuiOptions): Promise<number> {
 		if (next.all === view.all && next.project === view.project) return;
 		view = next;
 		ctx.board = { all: view.all, columns: [], broken: 0, ...(view.project !== undefined ? { project: view.project } : {}) };
-		state = { ...state, selected: [], focusCol: 0, moveTarget: 0, status: view.all ? "global view" : `project ${view.project}` };
+		state = { ...state, selected: [], focusCol: 0, labelTarget: 0, status: view.all ? "global view" : `project ${view.project}` };
 		armWatchers();
 		lastReloadAt = 0;
 		reloadBoard("view");

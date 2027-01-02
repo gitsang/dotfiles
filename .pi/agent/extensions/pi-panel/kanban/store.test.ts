@@ -42,7 +42,6 @@ import {
 	listComments,
 	listEvents,
 	listItems,
-	moveItemToList,
 	openBoard,
 	readBoardItems,
 	readBoardMeta,
@@ -206,8 +205,8 @@ test("scoped labels are stored in their canonical lowercase form and replace eac
 	const updated = updateItem(root, "demo", 1, { labels: ["state::Done"] }, { actor: ACTOR });
 	assert.equal(updated.ok, true);
 	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["state::done"]);
-	// a move onto a state list canonicalises the label as well
-	const moved = moveItemToList(root, "demo", 1, { label: "state::Doing" }, { actor: ACTOR });
+	// a mixed-case label in a patch is canonicalised as well
+	const moved = updateItem(root, "demo", 1, { labels: ["state::Doing"] }, { actor: ACTOR });
 	assert.equal(moved.ok, true);
 	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["state::doing"]);
 	// two mixed-case state labels collapse onto the last one
@@ -425,44 +424,53 @@ test("updateItem: field validation, no-op patches and event ops", () => {
 	assert.match(stale.ok === false ? stale.error.message : "", /status was removed/);
 });
 
-test("moveItemToList: state labels replace each other, no-op moves and the move API surface", () => {
+test("the store exposes no move primitive: labels, order and close are update patches", async () => {
+	const store = await import("./store.ts");
+	for (const name of ["moveItemToList", "MOVE_TO_LIST_FIELDS", "MoveToListInput", "MoveOptions"]) {
+		assert.equal(name in store, false, `${name} must not exist any more`);
+	}
+	assert.equal("updateItem" in store, true);
+	assert.equal("archiveItem" in store, true, "close/reopen stays its own axis");
+});
+
+test("updateItem {labels}: a label replaces its scope, no-op patches and the patch API surface", () => {
 	const root = makeRoot();
 	const a = create(root, "demo", "a");
 	const b = create(root, "demo", "b");
 	assert.deepEqual(a.labels, [], "a new item is label-less (Open list only)");
 
-	const moved = moveItemToList(root, "demo", a.number, { label: "state::done" }, { actor: ACTOR });
-	assert.equal(moved.ok, true);
-	assert.ok(moved.ok);
-	assert.equal(moved.item.rev, 2);
-	assert.deepEqual(moved.item.labels, ["state::done"], "the state label is just a scoped label");
+	const labelled = updateItem(root, "demo", a.number, { labels: ["state::done"] }, { actor: ACTOR });
+	assert.equal(labelled.ok, true);
+	assert.ok(labelled.ok);
+	assert.equal(labelled.item.rev, 2);
+	assert.deepEqual(labelled.item.labels, ["state::done"], "the label is just a scoped label");
 	// a label change never closes the item: `closedAt` / `archived` are close semantics
-	assert.equal(moved.item.closedAt, null);
-	assert.equal(moved.item.archived, undefined);
+	assert.equal(labelled.item.closedAt, null);
+	assert.equal(labelled.item.archived, undefined);
 
-	// moving onto the label the item already has is a no-op
-	const within = moveItemToList(root, "demo", a.number, { label: "state::done" }, { actor: ACTOR });
+	// patching the labels the item already has is a no-op
+	const within = updateItem(root, "demo", a.number, { labels: ["state::done"] }, { actor: ACTOR });
 	assert.equal(within.ok, true);
-	assert.equal(within.ok === true && within.item.rev, 2, "same label + no order is a no-op");
+	assert.equal(within.ok === true && within.item.rev, 2, "same labels + no order is a no-op");
 
 	// `planning` is no alias of `idea`: it is a label of its own
-	const planned = moveItemToList(root, "demo", a.number, { label: "state::planning" }, { actor: ACTOR });
+	const planned = updateItem(root, "demo", a.number, { labels: ["state::planning"] }, { actor: ACTOR });
 	assert.equal(planned.ok, true);
 	assert.ok(planned.ok);
 	assert.deepEqual(planned.item.labels, ["state::planning"]);
-	assert.equal(planned.item.order, a.order, "a label move keeps the item's order");
+	assert.equal(planned.item.order, a.order, "a label patch keeps the item's order");
 
 	// a mixed-case label lands canonical
-	const labelled = moveItemToList(root, "demo", a.number, { label: "state::Doing" }, { actor: ACTOR });
-	assert.ok(labelled.ok);
-	assert.deepEqual(labelled.item.labels, ["state::doing"]);
+	const mixed = updateItem(root, "demo", a.number, { labels: ["state::Doing"] }, { actor: ACTOR });
+	assert.ok(mixed.ok);
+	assert.deepEqual(mixed.item.labels, ["state::doing"]);
 
-	// an explicit order positions the card; the event carries only labels/order
-	const second = moveItemToList(
+	// labels + order in one patch: one rev bump, one event carrying both
+	const second = updateItem(
 		root,
 		"demo",
 		b.number,
-		{ label: "state::doing", order: 3 * ORDER_STEP },
+		{ labels: ["state::doing"], order: 3 * ORDER_STEP },
 		{ actor: ACTOR },
 	);
 	assert.ok(second.ok);
@@ -476,28 +484,33 @@ test("moveItemToList: state labels replace each other, no-op moves and the move 
 	assert.deepEqual(lastEvent?.patch.order, [2 * ORDER_STEP, 3 * ORDER_STEP]);
 
 	// invalid input
-	assert.equal(moveItemToList(root, "demo", b.number, { label: "  " }, { actor: ACTOR }).ok, false);
-	assert.equal(moveItemToList(root, "demo", 99, { label: "state::done" }, { actor: ACTOR }).ok, false);
-	// any state name is a valid label: no whitelist rejects it
-	const blocked = moveItemToList(root, "demo", b.number, { label: "state::blocked" }, { actor: ACTOR });
+	assert.equal(updateItem(root, "demo", b.number, { labels: "state::done" as never }, { actor: ACTOR }).ok, false);
+	assert.equal(updateItem(root, "demo", 99, { labels: ["state::done"] }, { actor: ACTOR }).ok, false);
+	// any label is valid: no whitelist rejects it
+	const blocked = updateItem(root, "demo", b.number, { labels: ["state::blocked"] }, { actor: ACTOR });
 	assert.equal(blocked.ok, true);
 	// a stale `base` on labels conflicts
-	const baseConflict = moveItemToList(root, "demo", b.number, { label: "state::done" }, {
+	const baseConflict = updateItem(root, "demo", b.number, { labels: ["state::done"] }, {
 		actor: ACTOR,
 		base: { labels: ["state::doing"] },
 	});
 	assert.equal(baseConflict.ok, false);
 	assert.equal(baseConflict.ok === false && baseConflict.error.code, "conflict");
+
+	// there is no move primitive: labels, order and close are all `update` patches
+	const board = openBoard(root, "demo");
+	assert.equal(typeof (board as { move?: unknown }).move, "undefined", "Board.move is gone");
+	assert.equal(typeof (board as { moveToList?: unknown }).moveToList, "undefined", "Board.moveToList is gone");
 });
 
-test("moveItemToList: one write per move onto a label list, the Closed list or the Open list", () => {
+test("updateItem: one write per label, close or reopen patch, every label column is equal", () => {
 	const root = makeRoot();
 	const a = create(root, "demo", "a", { labels: ["bug", "priority::low"] });
 	const b = create(root, "demo", "b");
 	const eventsBefore = listEvents(root, "demo").length;
 
-	// a state list applies its label (same-scope exclusivity) and reopens the item
-	const doing = moveItemToList(root, "demo", a.number, { label: "state::doing" }, { actor: ACTOR });
+	// a label list's label is added with same-scope exclusivity — any scope, one write
+	const doing = updateItem(root, "demo", a.number, { labels: ["bug", "priority::low", "state::doing"] }, { actor: ACTOR });
 	assert.equal(doing.ok, true, JSON.stringify(doing));
 	assert.ok(doing.ok);
 	assert.deepEqual(doing.item.labels, ["bug", "priority::low", "state::doing"]);
@@ -511,89 +524,104 @@ test("moveItemToList: one write per move onto a label list, the Closed list or t
 	]);
 	assert.equal(moveEvent?.patch.status, undefined, "the event patch carries labels only");
 
-	// a second state list replaces the state label (scoped exclusivity)
-	const todo = moveItemToList(root, "demo", a.number, { label: "state::doing" }, { actor: ACTOR });
-	assert.equal(todo.ok, true);
-
-	// a non-state label list adds its label (same scope replaced), state untouched
-	const high = moveItemToList(root, "demo", a.number, { label: "priority::high" }, { actor: ACTOR });
+	// a non-state scope replaces its own scope and leaves `state::doing` alone
+	const high = updateItem(root, "demo", a.number, { labels: ["bug", "priority::high", "state::doing"] }, { actor: ACTOR });
 	assert.equal(high.ok, true);
 	assert.ok(high.ok);
 	assert.deepEqual(high.item.labels, ["bug", "priority::high", "state::doing"]);
-	assert.equal(high.item.order, doing.item.order, "a label list does not reshuffle the order");
+	assert.equal(high.item.order, doing.item.order, "a label patch does not reshuffle the order");
+
+	// an unscoped label (the `yauth` case) is added next to the scoped ones
+	const yauth = updateItem(
+		root,
+		"demo",
+		a.number,
+		{ labels: ["bug", "priority::high", "state::doing", "yauth"] },
+		{ actor: ACTOR },
+	);
+	assert.ok(yauth.ok);
+	assert.deepEqual(yauth.item.labels, ["bug", "priority::high", "state::doing", "yauth"]);
+
+	// dropping a label column's label is the same write with the label left out
+	const dropped = updateItem(
+		root,
+		"demo",
+		a.number,
+		{ labels: ["bug", "priority::high", "yauth"] },
+		{ actor: ACTOR },
+	);
+	assert.ok(dropped.ok);
+	assert.deepEqual(dropped.item.labels, ["bug", "priority::high", "yauth"]);
 
 	// the Closed list: archived true, labels untouched, closedAt stamped
-	const closed = moveItemToList(root, "demo", a.number, { archived: true }, { actor: ACTOR });
+	const closed = updateItem(root, "demo", a.number, { archived: true }, { actor: ACTOR });
 	assert.equal(closed.ok, true);
 	assert.ok(closed.ok);
 	assert.equal(closed.item.archived, true);
-	assert.deepEqual(closed.item.labels, ["bug", "priority::high", "state::doing"], "closing keeps the labels");
+	assert.deepEqual(closed.item.labels, ["bug", "priority::high", "yauth"], "closing keeps the labels");
 	assert.equal(typeof closed.item.closedAt, "number");
 	assert.equal(listEvents(root, "demo").at(-1)?.op, "archive");
 
-	// dragging it back onto a state list reopens it: archived false, closedAt cleared
-	const reopened = moveItemToList(root, "demo", a.number, { label: "state::done" }, { actor: ACTOR });
+	// dragging the card onto ANY label column reopens it: the caller sends the new
+	// labels plus `archived: false` (one rev bump, one event)
+	const reopened = updateItem(
+		root,
+		"demo",
+		a.number,
+		{ labels: ["bug", "priority::high", "yauth", "state::done"], archived: false },
+		{ actor: ACTOR },
+	);
 	assert.equal(reopened.ok, true);
 	assert.ok(reopened.ok);
-	assert.match(reopened.note ?? "", /Closed list onto a state list \(reopened\)/);
 	assert.equal(reopened.item.archived, undefined);
 	assert.equal(reopened.item.closedAt, null);
-	assert.deepEqual(reopened.item.labels, ["bug", "priority::high", "state::done"]);
-	// a move that ALSO reopens changes fields of two kinds, so it logs an update
+	assert.deepEqual(reopened.item.labels, ["bug", "priority::high", "yauth", "state::done"]);
+	assert.equal(reopened.item.rev, (closed.ok === true ? closed.item.rev : 0) + 1, "one rev bump for the reopen");
+	// a patch that touches labels AND the archive logs an update (two kinds of change)
 	const reopenEvent = listEvents(root, "demo").at(-1);
 	assert.equal(reopenEvent?.op, "update");
 	assert.deepEqual(reopenEvent?.patch.archived, [true, false]);
 	assert.equal(reopenEvent?.patch.closedAt?.[1], null);
 	assert.equal(typeof reopenEvent?.patch.closedAt?.[0], "number");
 
-	// both given at once: the item is closed AND moved
-	const both = moveItemToList(
-		root,
-		"demo",
-		a.number,
-		{ label: "state::doing", archived: true },
-		{ actor: ACTOR },
-	);
-	assert.equal(both.ok, true);
-	assert.ok(both.ok);
-	assert.equal(both.item.archived, true);
-	assert.equal(typeof both.item.closedAt, "number");
-
 	// the Open list: reopen only, labels untouched
-	const opened = moveItemToList(root, "demo", a.number, { archived: false }, { actor: ACTOR });
+	updateItem(root, "demo", a.number, { archived: true }, { actor: ACTOR });
+	const opened = updateItem(root, "demo", a.number, { archived: false }, { actor: ACTOR });
 	assert.equal(opened.ok, true);
 	assert.ok(opened.ok);
 	assert.equal(opened.item.archived, undefined);
 	assert.equal(opened.item.closedAt, null);
-	assert.deepEqual(opened.item.labels, ["bug", "priority::high", "state::doing"]);
+	assert.deepEqual(opened.item.labels, ["bug", "priority::high", "yauth", "state::done"]);
 
-	// a move onto the state the item already has with no order change is a no-op
+	// a patch that re-adds the labels the item already has changes nothing
 	const revBefore = opened.item.rev;
-	const noop = moveItemToList(root, "demo", a.number, { label: "state::doing" }, { actor: ACTOR });
+	const noop = updateItem(
+		root,
+		"demo",
+		a.number,
+		{ labels: ["bug", "priority::high", "yauth", "state::done"], archived: false },
+		{ actor: ACTOR },
+	);
 	assert.equal(noop.ok, true);
 	assert.equal(noop.ok === true && noop.item.rev, revBefore);
 
-	// invalid input: bad label, bad archived, nothing to do, missing item
-	assert.equal(moveItemToList(root, "demo", b.number, { label: "  " }, { actor: ACTOR }).ok, false);
-	assert.equal(moveItemToList(root, "demo", b.number, { label: "x".repeat(49) }, { actor: ACTOR }).ok, false);
+	// invalid input: bad labels, bad archived, missing item — and nothing written
+	assert.equal(updateItem(root, "demo", b.number, { labels: "bug" as never }, { actor: ACTOR }).ok, false);
 	assert.equal(
-		moveItemToList(root, "demo", b.number, { archived: "yes" as never }, { actor: ACTOR }).ok,
+		updateItem(root, "demo", b.number, { archived: "yes" as never }, { actor: ACTOR }).ok,
 		false,
 	);
-	assert.equal(moveItemToList(root, "demo", b.number, {}, { actor: ACTOR }).ok, false);
-	assert.equal(moveItemToList(root, "demo", 99, { label: "state::done" }, { actor: ACTOR }).ok, false);
-	// the rejected calls wrote nothing
+	assert.equal(updateItem(root, "demo", 99, { archived: false }, { actor: ACTOR }).ok, false);
 	assert.equal(listItems(root, "demo").find((item) => item.number === b.number)?.rev, 1);
 
-	// the handle forwards moveToList to the same files (and has no status-shaped `move`)
+	// the handle forwards `update` to the same files
 	const board = openBoard(root, "demo");
-	assert.equal(typeof (board as { move?: unknown }).move, "undefined", "Board.move is gone");
-	const viaHandle = board.moveToList(b.number, { label: "state::idea" }, { actor: ACTOR });
+	const viaHandle = board.update(b.number, { labels: ["state::idea"] }, { actor: ACTOR });
 	assert.equal(viaHandle.ok, true);
 	assert.deepEqual(getItem(root, "demo", b.number)?.labels, ["state::idea"]);
 });
 
-test("a move re-spaces the board when neighbours are closer than ORDER_MIN_GAP", () => {
+test("an order patch re-spaces the board when neighbours are closer than ORDER_MIN_GAP", () => {
 	const root = makeRoot();
 	const a = create(root, "demo", "a");
 	const b = create(root, "demo", "b");
@@ -601,8 +629,8 @@ test("a move re-spaces the board when neighbours are closer than ORDER_MIN_GAP",
 	assert.deepEqual([a.order, b.order, c.order], [ORDER_STEP, 2 * ORDER_STEP, 3 * ORDER_STEP]);
 
 	// squeeze c in just before b: the gap is below ORDER_MIN_GAP, so the board is re-spaced
-	const squeezed = moveItemToList(root, "demo", c.number, {
-		label: "state::todo",
+	const squeezed = updateItem(root, "demo", c.number, {
+		labels: ["state::todo"],
 		order: 2 * ORDER_STEP - 5e-7,
 	}, { actor: ACTOR });
 	assert.equal(squeezed.ok, true);
@@ -622,8 +650,8 @@ test("a move re-spaces the board when neighbours are closer than ORDER_MIN_GAP",
 	assert.deepEqual(listEvents(root, "demo").at(-1)?.patch.order, [3 * ORDER_STEP, 2 * ORDER_STEP]);
 
 	// a comfortable gap is left alone
-	const roomy = moveItemToList(root, "demo", b.number, {
-		label: "state::todo",
+	const roomy = updateItem(root, "demo", b.number, {
+		labels: ["state::todo"],
 		order: ORDER_STEP / 2,
 	}, { actor: ACTOR });
 	assert.equal(roomy.ok, true);
@@ -985,7 +1013,7 @@ test("meta.json missing: columns and nextNumber are rebuilt from the registry an
 		meta.columns.map((column) => column.id),
 		["backlog", "shipping"],
 	);
-	assert.deepEqual(meta.labels, ["state::todo", "state::doing", "state::idea", "state::done", "bug", "feat"]);
+	assert.deepEqual(meta.labels, ["state::doing", "state::todo", "state::idea", "state::done", "bug", "feat"]);
 	assert.equal(meta.nextNumber, 5);
 	assert.deepEqual(
 		boardColumns(root, "custom").map((column) => column.canonical),
@@ -997,7 +1025,7 @@ test("meta.json missing: columns and nextNumber are rebuilt from the registry an
 	assert.deepEqual(item.labels, [], "a new item carries no state label of its own");
 	assert.deepEqual(readBoardMeta(root, "custom").columns.map((column) => column.id), ["backlog", "shipping"]);
 	// a legacy column id is just a label name; a label change never closes
-	const shipped = moveItemToList(root, "custom", item.number, { label: "state::shipping" }, { actor: ACTOR });
+	const shipped = updateItem(root, "custom", item.number, { labels: ["state::shipping"] }, { actor: ACTOR });
 	assert.equal(shipped.ok, true);
 	assert.deepEqual(shipped.ok === true && shipped.item.labels, ["state::shipping"]);
 	assert.equal(shipped.ok === true && shipped.item.closedAt, null);
@@ -1062,7 +1090,7 @@ test("the Board handle forwards every mutation to the same files", () => {
 	assert.equal(board.link(number, { type: "relates", item: 99 }, { actor: ACTOR }).ok, true);
 	assert.equal(board.unlink(number, { type: "relates", item: 99 }, { actor: ACTOR }).ok, true);
 	assert.equal(board.update(number, { title: "renamed" }, { actor: ACTOR }).ok, true);
-	assert.equal(board.moveToList(number, { label: "state::done" }, { actor: ACTOR }).ok, true);
+	assert.equal(board.update(number, { labels: ["state::done"] }, { actor: ACTOR }).ok, true);
 	assert.equal(board.archive(number, { actor: ACTOR }).ok, true);
 	assert.equal(board.release(number, { actor: OTHER }).ok, true);
 	assert.equal(board.events().length >= 6, true);

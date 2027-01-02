@@ -9,15 +9,13 @@
  *   lists [project|--all]   the board's lists (Open + label lists + Closed) with counts
  *                           and the List Options (showOpenList / showClosedList)
  *   new --project <id> <title…>  create an item (human actor, `$USER`; no label by default —
- *                           move it onto a state list to give it one)
+ *                           give it labels with `label add`)
  *   claim <id>              become an assignee
  *   release <id>            give the item up
- *   done <id>               move the item onto state::done (reopens a closed item)
- *   move <id> <state|list>  move the item onto a board list: a list id (state-doing, open,
- *                           closed), a label (state::doing, priority::high) or a short
- *                           label name (doing). Moving onto a state list takes a closed item
- *                           OUT of the Closed list (it reopens, and the notice says so);
- *                           `open` reopens and `closed` closes without touching the labels
+ *   label add <id> <label…>  add labels to the item: a scoped label (`scope::name`)
+ *                           replaces the item's label of that scope, a plain one is just
+ *                           added (this is how a card is put on a label list)
+ *   label rm <id> <label…>  take labels off the item (a scoped label drops its scope)
  *   comment <id> <text…>    append a comment
  *   close <id>              close the item (the `archived` flag: it leaves the Open list
  *                           and the label lists, and lands in the Closed list)
@@ -30,17 +28,17 @@
  *   option <show-open|show-closed> <on|off> [--project <id>]
  *                           flip one of the project board's List Options
  *   migrate [--project <id>] [--dry-run]
- *                           bring the store to the board-list shape (state::* labels +
- *                           board config, a legacy `status` folded into its state::*
- *                           label and stripped); idempotent, `--dry-run` reports only
+ *                           bring the store to the board-list shape (seed labels + board
+ *                           config, a legacy `status` folded into its label and stripped);
+ *                           idempotent, `--dry-run` reports only
  *   sync                    local-only repair (no remote sync in v1)
  *
- * An item has only labels: its state is a `state::*` scoped label (`state::todo`/
- * `state::doing`/`state::idea`/`state::done`, mutually exclusive like any scoped label)
- * and there is no separate status field. The board renders lists: the Open
- * list, one list per label list in the project's board config, and the Closed
- * list — close is separate from the labels (`archived`/`closedAt`), so closing
- * keeps the labels and `state::done` never closes.
+ * An item carries labels only: there is no status field and no separate state, and a
+ * board list is a plain GitLab label (`state::doing` is an ordinary label, exactly like
+ * `bug` or `priority::high`). The board renders lists: the Open list, one list per
+ * label list in the project's board config, and the Closed list — close is separate
+ * from the labels (`archived`/`closedAt`), so closing keeps the labels and no label
+ * ever closes an item.
  *
  * A kanban project is a logical project a human maintains: there is no cwd →
  * project fallback, so `new` (and an item id given as a bare number) names its
@@ -65,29 +63,24 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveKanbanDir } from "./kanban/io.ts";
 import {
-	defaultBoardConfig,
 	humanActor,
 	itemKey,
-	labelName,
-	listForId,
 	nonEmptyString,
-	normalizeBoardConfig,
-	stateLabel,
-	type BoardList,
 } from "./kanban/model.ts";
-import { createProject, deleteProject, findProject, listProjects, updateProject } from "./kanban/projects.ts";
+import { createProject, deleteProject, listProjects, updateProject } from "./kanban/projects.ts";
 import {
 	addComment,
 	archiveItem,
 	createItem,
 	deleteItem,
-	moveItemToList,
+	getItem,
 	claimItem,
 	releaseItem,
-	type MoveToListInput,
+	updateItem,
 } from "./kanban/store.ts";
 import { openKanbanPopup } from "./kanban-popup.ts";
 import {
+	editLabels,
 	executeKanbanTool,
 	resolveItemTarget,
 	resolveProjectRef,
@@ -103,11 +96,10 @@ export const KANBAN_SUBCOMMANDS = [
 	"new",
 	"claim",
 	"release",
-	"done",
 	"close",
 	"reopen",
 	"delete",
-	"move",
+	"label",
 	"comment",
 	"projects",
 	"project",
@@ -352,7 +344,7 @@ function newCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 		return;
 	}
 	const item = created.item;
-	// a fresh item has no label: it shows up in the Open list until it is moved
+	// a fresh item has no label: it shows up in the Open list until it gets one
 	notice(ctx, `kanban: created ${itemKey(item.project, item.number)}: ${item.title}`, "info");
 }
 
@@ -408,91 +400,54 @@ function releaseCommand(args: ParsedArgs, ctx: ExtensionContext): void {
 	);
 }
 
-/** The board config of a project, as the command side sees it. */
-function boardConfigFor(root: string, project: string) {
-	return normalizeBoardConfig(findProject(root, project)?.board, defaultBoardConfig());
-}
-
-/** Every list id a `move` may name (Open, the label lists, Closed), for the warning. */
-function listIdsFor(root: string, project: string): string {
-	return ["open", ...boardConfigFor(root, project).lists.map((list) => list.id), "closed"].join(", ");
-}
-
-/** The one-word destination of a move: a label list's short name, else the list id. */
-function destinationOf(list: BoardList): string {
-	if (list.kind === "label") {
-		const name = labelName(list.label ?? "");
-		if (name.length > 0) return name;
-	}
-	return list.id;
-}
-
-/** Move one item onto a board list (a state::* list, another label list, Open or Closed). */
-function moveToList(
-	ctx: ExtensionContext,
-	target: { root: string; project: string; number: number },
-	list: BoardList,
-): void {
-	const input: MoveToListInput = {};
-	if (list.kind === "closed") input.archived = true;
-	else if (list.kind === "open") input.archived = false;
-	else if (list.label !== undefined) input.label = list.label;
-	const moved = moveItemToList(target.root, target.project, target.number, input, { actor: humanActor() });
-	if (!moved.ok) {
-		notice(ctx, `kanban: ${moved.error.message}`, "warning");
-		return;
-	}
-	const item = moved.item;
-	const note = moved.note !== undefined ? ` — ${moved.note}` : "";
-	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → ${destinationOf(list)}${note}`, "info");
-}
-
 /**
- * `move <id> <state|list>`: a list id (`state-doing`, `open`, `closed`), a label
- * (`state::doing`, `priority::high`) or a short label name (`doing`).
+ * `label add <id> <label…>` / `label rm <id> <label…>`: add or take off labels.
+ * A board list is a plain label, so this (a scoped label replaces the item's label
+ * of the same scope) is how a card is put on — or taken off — a label list.
+ * Close/reopen is its own axis (`close`/`reopen`): no label ever closes an item.
  */
-function moveCommand(args: ParsedArgs, ctx: ExtensionContext): void {
-	const wanted = args.words[1];
-	if (wanted === undefined) {
+function labelCommand(args: ParsedArgs, ctx: ExtensionContext): void {
+	const modeWord = (args.words[0] ?? "").toLowerCase();
+	const mode =
+		modeWord === "add"
+			? "add"
+			: modeWord === "rm" || modeWord === "remove" || modeWord === "del"
+				? "remove"
+				: undefined;
+	if (mode === undefined) {
 		notice(
 			ctx,
-			"kanban: move needs a state or a list — /pi-panel:kanban move <id> <doing|state::doing|state-doing|open|closed>",
+			"kanban: label needs add|rm — /pi-panel:kanban label <add|rm> <id> <label…>",
 			"warning",
 		);
 		return;
 	}
-	const target = targetOf(args, ctx);
-	if (!target) return;
-	const list = listForId(boardConfigFor(target.root, target.project), wanted);
-	if (!list) {
+	const rest = args.words.slice(1);
+	const labels = rest.slice(1);
+	if (labels.length === 0) {
 		notice(
 			ctx,
-			`kanban: unknown state or list "${wanted}" for ${target.project}; lists: ${listIdsFor(target.root, target.project)}`,
+			`kanban: label ${modeWord} needs at least one label — /pi-panel:kanban label <add|rm> <id> <label…>`,
 			"warning",
 		);
 		return;
 	}
-	moveToList(ctx, target, list);
-}
-
-/** `done <id>`: the `state::done` label (the same as `move <id> state-done`). */
-function doneCommand(args: ParsedArgs, ctx: ExtensionContext): void {
-	const target = targetOf(args, ctx);
+	const target = targetOf({ ...args, words: rest }, ctx);
 	if (!target) return;
-	const moved = moveItemToList(
-		target.root,
-		target.project,
-		target.number,
-		{ label: stateLabel("done") },
-		{ actor: humanActor() },
-	);
-	if (!moved.ok) {
-		notice(ctx, `kanban: ${moved.error.message}`, "warning");
+	const key = itemKey(target.project, target.number);
+	const current = getItem(target.root, target.project, target.number);
+	if (!current) {
+		notice(ctx, `kanban: item ${key} not found`, "warning");
 		return;
 	}
-	const item = moved.item;
-	const note = moved.note !== undefined ? ` — ${moved.note}` : "";
-	notice(ctx, `kanban: ${itemKey(item.project, item.number)} → done${note}`, "info");
+	const next = editLabels(current.labels, mode === "add" ? labels : [], mode === "remove" ? labels : []);
+	const updated = updateItem(target.root, target.project, target.number, { labels: next }, { actor: humanActor() });
+	if (!updated.ok) {
+		notice(ctx, `kanban: ${updated.error.message}`, "warning");
+		return;
+	}
+	const item = updated.item;
+	notice(ctx, `kanban: ${key} labels: ${item.labels.join(", ") || "(none)"}`, "info");
 }
 
 function commentCommand(args: ParsedArgs, ctx: ExtensionContext): void {
@@ -906,9 +861,6 @@ export function runKanbanCommand(sub: string, rest: string, ctx: ExtensionContex
 		case "release":
 			releaseCommand(args, ctx);
 			return;
-		case "done":
-			doneCommand(args, ctx);
-			return;
 		case "close":
 			closeCommand(args, ctx);
 			return;
@@ -918,8 +870,8 @@ export function runKanbanCommand(sub: string, rest: string, ctx: ExtensionContex
 		case "delete":
 			deleteCommand(args, ctx);
 			return;
-		case "move":
-			moveCommand(args, ctx);
+		case "label":
+			labelCommand(args, ctx);
 			return;
 		case "comment":
 			commentCommand(args, ctx);

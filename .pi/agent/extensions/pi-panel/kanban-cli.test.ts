@@ -229,7 +229,7 @@ test("resolveCliView: explicit project, unknown project, --all, the only project
 // Effects → real store
 // ---------------------------------------------------------------------------
 
-test("applyTuiEffect: claim / release / comment / move write through the real store", () => {
+test("applyTuiEffect: claim / release / comment / update write through the real store", () => {
 	const { root } = seedStore();
 	const claim = applyTuiEffect(root, { type: "claim", project: "demo", number: 1, expectedRev: 1 }, AGENT);
 	assert.equal(claim.ok, true);
@@ -254,29 +254,35 @@ test("applyTuiEffect: claim / release / comment / move write through the real st
 	assert.equal(getItem(root, "demo", 1)?.comments, 1);
 
 	const rev = getItem(root, "demo", 1)?.rev ?? 0;
-	const move = applyTuiEffect(
+	const labelled = applyTuiEffect(
 		root,
-		{ type: "move-list", project: "demo", number: 1, label: "state::done", expectedRev: rev },
+		{ type: "update", project: "demo", number: 1, labels: ["ui", "state::done"], expectedRev: rev },
 		AGENT,
 	);
-	assert.equal(move.ok, true, move.message);
-	assert.match(move.message, /^moved #1 → done/);
-	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::done"], "the state is the state:: label");
+	assert.equal(labelled.ok, true, labelled.message);
+	assert.match(labelled.message, /^#1 labels: ui, state::done/);
+	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::done"], "the whole label list is the update");
 	assert.equal(
 		getItem(root, "demo", 1)?.closedAt,
 		null,
-		"state::done is a label, not a close: closedAt stays null",
+		"a label is not a close: closedAt stays null",
 	);
 	assert.equal(getItem(root, "demo", 1)?.archived, undefined);
 
-	// a label list of another scope applies that label (and leaves the state label alone)
-	const moved = applyTuiEffect(
+	// a label list of another scope only adds its label (the effect carries the full list)
+	const relabelled = applyTuiEffect(
 		root,
-		{ type: "move-list", project: "demo", number: 1, label: "priority::high", expectedRev: (getItem(root, "demo", 1)?.rev ?? 0) },
+		{
+			type: "update",
+			project: "demo",
+			number: 1,
+			labels: ["ui", "state::done", "priority::high"],
+			expectedRev: (getItem(root, "demo", 1)?.rev ?? 0),
+		},
 		AGENT,
 	);
-	assert.equal(moved.ok, true, moved.message);
-	assert.match(moved.message, /^moved #1 → priority::high/);
+	assert.equal(relabelled.ok, true, relabelled.message);
+	assert.match(relabelled.message, /^#1 labels: ui, state::done, priority::high/);
 	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::done", "priority::high"]);
 });
 
@@ -305,10 +311,10 @@ test("applyTuiEffect: an invalid expectedRev is refused readably before any writ
 	const { root } = seedStore();
 	for (const bad of ["abc", -1, 1.5, null, Number.NaN]) {
 		const effect = {
-			type: "move-list",
+			type: "update",
 			project: "demo",
 			number: 3,
-			label: "state::done",
+			labels: ["state::done"],
 			expectedRev: bad,
 		} as unknown as TuiEffect;
 		const outcome = applyTuiEffect(root, effect, AGENT);
@@ -317,7 +323,7 @@ test("applyTuiEffect: an invalid expectedRev is refused readably before any writ
 		assert.equal(outcome.message, "invalid: expectedRev must be a non-negative integer");
 	}
 	const item = getItem(root, "demo", 3);
-	assert.deepEqual(item?.labels, ["state::idea"], "the invalid-rev moves never landed");
+	assert.deepEqual(item?.labels, ["state::idea"], "the invalid-rev writes never landed");
 	assert.equal(item?.rev, 1);
 });
 
@@ -332,7 +338,7 @@ test("applyTuiEffect ignores non-store effects", () => {
 // Reducer → store pipeline (the runtime's effect loop, without a terminal)
 // ---------------------------------------------------------------------------
 
-test("TUI keys drive real store writes: m+column+Enter moves, a claims, c comments", () => {
+test("TUI keys drive real store writes: m+column+Enter labels, a claims, c comments", () => {
 	const { root, cwd } = seedStore();
 	let ctx = contextOf(root, "demo", cwd);
 	let state = clampTuiState(initialTuiState(), ctx);
@@ -349,13 +355,20 @@ test("TUI keys drive real store writes: m+column+Enter moves, a claims, c commen
 		return reduction.effects;
 	};
 	// the board renders Open, Doing, Todo, Idea, Done: #1 is selected in Open and
-	// move mode column 3 is Todo (state-todo)
+	// label mode column 3 is Todo (state-todo)
 	assert.deepEqual(run("m"), []);
 	assert.deepEqual(run("3"), []);
-	const moveEffects = run("\r");
-	assert.equal(moveEffects[0]?.type, "move-list");
-	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::todo"], "mutually exclusive state label");
-	// focus Todo (column 3): the moved card keeps its order, so it is the first card there
+	const labelEffects = run("\r");
+	assert.equal(labelEffects[0]?.type, "update");
+	assert.deepEqual(labelEffects[0], {
+		type: "update",
+		project: "demo",
+		number: 1,
+		labels: ["ui", "state::todo"],
+		expectedRev: 1,
+	});
+	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::todo"], "mutually exclusive scoped label");
+	// focus Todo (column 3): the labelled card keeps its order, so it is the first card there
 	run("3");
 	run("g");
 	assert.deepEqual(run("a").map((effect) => effect.type), ["claim"]);
@@ -1057,7 +1070,7 @@ test("main migrate: dry-run reports, the real run migrates and a second run writ
 	assert.match(unknown.stderr, /unknown kanban project "nope"/);
 });
 
-test("the TUI moves a card onto the Closed and Open lists (archive effects) through the real store", async () => {
+test("the TUI puts a card on the Closed and Open lists (archive effects) through the real store", async () => {
 	const { root, cwd } = seedStore();
 	const ctx = contextOf(root, "demo", cwd);
 	let state = clampTuiState(initialTuiState(), ctx);
@@ -1102,23 +1115,58 @@ test("the TUI moves a card onto the Closed and Open lists (archive effects) thro
 	assert.equal(reopened.ok, true, reopened.message);
 	assert.equal(getItem(root, "demo", 1)?.archived, undefined);
 	assert.equal(getItem(root, "demo", 1)?.closedAt, null);
+
+	// and the drag-out-of-Closed gesture: a closed card put on a LABEL column
+	// reopens and swaps its label in the same generic update (no label name checked)
+	const closeAgain = applyTuiEffect(
+		root,
+		{ type: "archive", project: "demo", number: 1, archived: true, expectedRev: (getItem(root, "demo", 1)?.rev ?? 0) },
+		AGENT,
+	);
+	assert.equal(closeAgain.ok, true, closeAgain.message);
+	const closedAgain = boardView({ dir: root, project: "demo", showClosedList: true });
+	const closedCtx2: TuiContext = { ...ctx, board: tuiBoardFromView(closedAgain) };
+	state = clampTuiState({ ...state, focusCol: 5, selected: [0, 0, 0, 0, 0, 0] }, closedCtx2);
+	run("m", closedCtx2);
+	run("3", closedCtx2); // Todo (a label column)
+	const labelEffects = run("\r", closedCtx2);
+	assert.deepEqual(labelEffects, [
+		{
+			type: "update",
+			project: "demo",
+			number: 1,
+			labels: ["ui", "state::todo"],
+			archived: false,
+			expectedRev: 4,
+		},
+	]);
+	const labelled = applyTuiEffect(root, labelEffects[0] as TuiEffect, AGENT);
+	assert.equal(labelled.ok, true, labelled.message);
+	assert.equal(getItem(root, "demo", 1)?.archived, undefined, "joining a label column reopens the card");
+	assert.deepEqual(getItem(root, "demo", 1)?.labels, ["ui", "state::todo"]);
 });
 
-test("the TUI's reopen note: moving a closed card onto a state list says it reopened", () => {
+test("a closed card put on a label list reopens through one generic update", () => {
 	const { root } = seedStore();
 	assert.equal(archiveItem(root, "demo", 1, { actor: ACTOR }).ok, true);
 	const item = getItem(root, "demo", 1);
 	assert.equal(item?.archived, true);
 	const outcome = applyTuiEffect(
 		root,
-		{ type: "move-list", project: "demo", number: 1, label: "state::done", expectedRev: item?.rev ?? 0 },
+		{
+			type: "update",
+			project: "demo",
+			number: 1,
+			labels: ["ui", "state::done"],
+			archived: false,
+			expectedRev: item?.rev ?? 0,
+		},
 		AGENT,
 	);
 	assert.equal(outcome.ok, true, outcome.message);
-	assert.match(outcome.message, /^moved #1 → done/);
-	assert.match(outcome.message, /reopened/, "the store's note (it left the Closed list) is on the message");
-	const moved = getItem(root, "demo", 1);
-	assert.equal(moved?.archived, undefined);
-	assert.deepEqual(moved?.labels, ["ui", "state::done"]);
-	assert.equal(moved?.closedAt, null);
+	assert.match(outcome.message, /^reopened #1; #1 labels: ui, state::done/);
+	const reopened = getItem(root, "demo", 1);
+	assert.equal(reopened?.archived, undefined);
+	assert.deepEqual(reopened?.labels, ["ui", "state::done"]);
+	assert.equal(reopened?.closedAt, null);
 });

@@ -13,14 +13,15 @@
  *   - due-date state, relative time formatting, the item form <-> patch diff
  *     and the event-line summary shown in the detail drawer.
  *
- * `ORDER_STEP` / `DEFAULT_COLUMNS` / `DEFAULT_STATE_LABELS` /
+ * `ORDER_STEP` / `DEFAULT_COLUMNS` / `SEED_BOARD_LABELS` /
  * `DEFAULT_BOARD_LISTS` mirror `kanban/model.ts` (that module imports
  * `node:os`, so the browser bundle can not import it); `ui.test.ts` keeps the
  * two in sync.
  *
- * An item has NO `status`: its state is nothing but one of its `state::*`
- * labels, and the board renders label-backed lists (`Open + label lists +
- * Closed`).
+ * An item has NO `status`: it carries `labels` and is open or closed
+ * (`archived`). The board renders label-backed lists (`Open + label lists +
+ * Closed`) — every label is an ordinary label list (`state::doing` and `yauth`
+ * are the same kind of list) and a drop only adds / removes labels.
  */
 
 /** Contribution id of the `main` view (replaces the session window); `sidebar.actions` toggles it. */
@@ -64,21 +65,23 @@ export const DEFAULT_COLUMNS: readonly ColumnDef[] = [
 // ---------------------------------------------------------------------------
 //
 // A board renders *lists*: the implicit Open list (every non-archived item),
-// the label lists of the project's board config (a `state::<x>` label list is
-// the state column) and the implicit Closed list (every archived item). ONE
-// ITEM CAN SIT IN SEVERAL LISTS AT ONCE (Open + its state list) — that is the
-// GitLab behaviour, so anything that counts items must de-duplicate.
+// the label lists of the project's board config (any label: `state::doing` and
+// `yauth` are the same kind of list) and the implicit Closed list (every
+// archived item). ONE ITEM CAN SIT IN SEVERAL LISTS AT ONCE (Open + every
+// label list it carries) — that is the GitLab behaviour, so anything that
+// counts items must de-duplicate.
 
-export const STATE_SCOPE = "state";
-/** Must match `STATE_LABELS` in `kanban/model.ts`: the four built-in state labels. */
-export const DEFAULT_STATE_LABELS: readonly string[] = [
-	"state::todo",
+/**
+ * Must match `SEED_BOARD_LABELS` in `kanban/model.ts`: the labels a brand-new
+ * board starts with, in board order. Pure seed data — these are ordinary
+ * labels, nothing treats a `state::*` label differently from any other.
+ */
+export const SEED_BOARD_LABELS: readonly string[] = [
 	"state::doing",
+	"state::todo",
 	"state::idea",
 	"state::done",
 ];
-/** The `state::*` label the seed/migration backfills onto an item with none. */
-export const DEFAULT_STATE = "todo";
 /** The two implicit lists that are not backed by a label. */
 export const OPEN_LIST_ID = "open";
 export const CLOSED_LIST_ID = "closed";
@@ -107,13 +110,14 @@ export interface BoardListOptions {
 	showClosedList: boolean;
 }
 
-/** Must match `defaultBoardConfig().lists` in `kanban/model.ts`. */
-export const DEFAULT_BOARD_LISTS: readonly BoardList[] = [
-	{ id: "state-doing", kind: "label", label: "state::doing", name: "Doing" },
-	{ id: "state-todo", kind: "label", label: "state::todo", name: "Todo" },
-	{ id: "state-idea", kind: "label", label: "state::idea", name: "Idea" },
-	{ id: "state-done", kind: "label", label: "state::done", name: "Done" },
-];
+/** Must match `defaultBoardConfig().lists` in `kanban/model.ts` (one label list
+ * per `SEED_BOARD_LABELS` entry). */
+export const DEFAULT_BOARD_LISTS: readonly BoardList[] = SEED_BOARD_LABELS.map((label) => ({
+	id: listIdForLabel(label),
+	kind: "label" as const,
+	label,
+	name: listName({ kind: "label", label }),
+}));
 
 export const OPEN_LIST: BoardList = { id: OPEN_LIST_ID, kind: "open", name: "Open" };
 export const CLOSED_LIST: BoardList = { id: CLOSED_LIST_ID, kind: "closed", name: "Closed" };
@@ -156,10 +160,6 @@ export function isScopedLabel(label: string): boolean {
 	return labelScope(label) !== undefined;
 }
 
-export function isStateLabel(label: string): boolean {
-	return labelScope(label)?.toLowerCase() === STATE_SCOPE;
-}
-
 /** `scope::name`, both lowercased (mirrors `canonicalScopeParts` in `kanban/model.ts`). */
 function canonicalScopeParts(scope: string, name: string): string {
 	return `${scope.toLowerCase()}::${name.toLowerCase()}`;
@@ -176,17 +176,6 @@ export function canonicalScopedLabel(label: string): string {
 	const scope = labelScope(value);
 	if (scope === undefined) return value;
 	return canonicalScopeParts(scope, labelName(value));
-}
-
-/** `"doing"` → `"state::doing"`; a label that already carries a scope is
- * canonicalised (`state::Doing` → `state::doing`, `Priority::High` →
- * `priority::high`). Mirrors `stateLabel` in `kanban/model.ts`. */
-export function stateLabel(name: string): string {
-	const value = (typeof name === "string" ? name : "").trim();
-	if (value.length === 0) return "";
-	const scope = labelScope(value);
-	if (scope !== undefined) return canonicalScopeParts(scope, labelName(value));
-	return `${STATE_SCOPE}::${value.toLowerCase()}`;
 }
 
 /**
@@ -335,9 +324,9 @@ export type ListItemLike = { labels?: readonly string[]; archived?: boolean };
 /**
  * Whether an item belongs in a list: Open = every non-archived item, Closed =
  * every archived item, a label list = the items carrying that label (compared
- * case-insensitively, so a hand-written `state::Done` still lands in the
+ * case-insensitively, so a hand-written `State::Done` still lands in the
  * `state::done` list). An item can be in several lists at once. Mirrors
- * `itemInList` in `kanban/model.ts` (there is no derived state any more).
+ * `itemInList` in `kanban/model.ts` (any label list is an ordinary label list).
  */
 export function itemInList(item: ListItemLike, list: Pick<BoardList, "kind" | "label">): boolean {
 	if (list.kind === "open") return item.archived !== true;
@@ -350,11 +339,39 @@ export function itemInList(item: ListItemLike, list: Pick<BoardList, "kind" | "l
 	);
 }
 
-/** The labels an item has after being moved into `target`: a label list applies
- * its label (same-scope exclusivity), Open/Closed leave the labels alone. */
+/** The labels an item has after its label list applies its label: a label
+ * list adds its label (same-scope exclusivity), Open/Closed leave the labels
+ * alone. Mirrors `listMoveLabels` in `kanban/model.ts`. */
 export function listMoveLabels(labels: readonly string[], target: Pick<BoardList, "kind" | "label">): string[] {
 	if (target.kind !== "label") return [...labels];
 	return withScopedLabel(labels, target.label ?? "");
+}
+
+/**
+ * The labels a card carries after it is dropped from `from` onto `target`:
+ * dragging a card onto a label list adds that label (the same-scope label it
+ * replaces drops out via `withScopedLabel`) and dragging it OUT of another
+ * label list drops that list's label. Open and Closed add and drop nothing.
+ *
+ * Any label list follows the same rule: `state::todo` → `state::doing` and
+ * `yauth` → `ui` are the same kind of move (the first drops `state::todo` and
+ * adds `state::doing`, the second drops `yauth` and adds `ui`).
+ */
+export function dropLabels(
+	labels: readonly string[],
+	target: Pick<BoardList, "kind" | "label">,
+	from?: Pick<BoardList, "kind" | "label"> | null,
+): string[] {
+	let next = [...labels];
+	if (target.kind !== "label") return next;
+	const targetLabel = (target.label ?? "").trim();
+	if (targetLabel.length === 0) return next;
+	const fromLabel = from !== null && from !== undefined && from.kind === "label" ? (from.label ?? "").trim() : "";
+	if (fromLabel.length > 0 && fromLabel.toLowerCase() !== targetLabel.toLowerCase()) {
+		const needle = fromLabel.toLowerCase();
+		next = next.filter((label) => label.trim().toLowerCase() !== needle);
+	}
+	return withScopedLabel(next, targetLabel);
 }
 
 // ---------------------------------------------------------------------------
@@ -501,7 +518,7 @@ export interface BoardColumnView {
 	label?: string;
 	/** short canonical name (`todo`, `doing`, `open`, `closed`, `high`) */
 	canonical: string;
-	/** true for the Closed list and for the `state::done` list */
+	/** true for the Closed list only (a label list is never a done column) */
 	done: boolean;
 	items: KanbanItemView[];
 	/**
@@ -566,13 +583,16 @@ export interface KanbanEvent {
 export interface ItemRefSummary {
 	number: number;
 	title: string;
-	/** the referenced item's labels (`state::*` included) */
+	/** the referenced item's labels (every label it carries) */
 	labels: string[];
+	/** true when the referenced item is closed (`archived`; the item payload sends it for every child) */
+	archived?: boolean;
 }
 
 /** A board list with the extra flags the drawer/new-item form needs. */
 export interface BoardColumnMeta extends BoardList {
 	canonical: string;
+	/** true for the Closed list only (a label list is never a done column) */
 	done: boolean;
 }
 
@@ -646,14 +666,14 @@ export interface MoveItemLike {
 	order: number;
 }
 
-/** An item as the list drop plans see it (labels + archive state included). */
-export interface ListMoveItem extends MoveItemLike {
+/** An item as a drop plan sees it (labels + archive state included). */
+export interface DropItem extends MoveItemLike {
 	labels?: readonly string[];
 	archived?: boolean;
 }
 
-/** What dragging an item onto a board list changes (mirror of the store's `moveItemToList`). */
-export interface ListMovePlan {
+/** What dropping an item onto a board list changes (an `update` patch). */
+export interface DropPlan {
 	/** the labels the item ends up with (omitted: labels stay as they are) */
 	labels?: string[];
 	/** true = close (archived), false = reopen, omitted = leave as it is */
@@ -664,47 +684,57 @@ export interface ListMovePlan {
 	noop: boolean;
 }
 
-export type ListMovePlanResult = ({ ok: true } & ListMovePlan) | { ok: false; error: string };
+export type DropPlanResult = ({ ok: true } & DropPlan) | { ok: false; error: string };
 
 function sameLabelSet(a: readonly string[], b: readonly string[]): boolean {
 	return a.length === b.length && a.every((entry) => b.includes(entry));
 }
 
 /**
- * Turn a drop onto a board LIST into the `move` call to send: the list decides
- * the labels (a state list replaces the state label of its scope and reopens a
- * closed item) or the archive state (Open reopens, Closed closes), and the
- * drop index picks the float `order` inside the target list.
+ * Turn a drop onto a board LIST into the `update` patch to send. There is no
+ * move primitive: any label list is the same kind of list, so a drop
+ *   - adds the target list's label and drops the label of the label list the
+ *     card was dragged OUT of (`fromList`, `dropLabels`) — `state::todo` →
+ *     `state::doing` and `yauth` → `ui` follow one rule,
+ *   - closes on Closed (`archived: true`), reopens on Open (`archived: false`)
+ *     and reopens a closed card on ANY label list (`archived: false`),
+ *   - and picks the float `order` at the drop index inside the target column.
  *
  * Project view: a real insertion — the order is computed from the target
  * column's cards without the dragged one, so intra-list drops work.
  * Global view: cards of several boards share a column, so their `order` values
- * are unrelated; a drop only changes the list and the item goes to the tail of
- * its own project's list (`order` omitted).
+ * are unrelated; a drop only changes the labels and the item goes to the tail
+ * of its own project's list (`order` omitted).
+ *
+ * Without `columnItems`/`index` (a keyboard step between lists) the order is
+ * left alone.
  */
-export function planListMove(args: {
-	scope: "project" | "all";
-	item: ListMoveItem;
+export function planDrop(args: {
+	scope?: "project" | "all";
+	item: DropItem;
+	/** the label list the card was dragged OUT of (its label is dropped) */
+	fromList?: Pick<BoardList, "kind" | "label"> | null;
 	targetList: Pick<BoardList, "kind" | "label">;
-	index: number;
-	columnItems: readonly MoveItemLike[];
-}): ListMovePlanResult {
+	/** the drop point inside the target column (drag only) */
+	index?: number;
+	/** the target column's cards (drag only) */
+	columnItems?: readonly MoveItemLike[];
+}): DropPlanResult {
 	const target = args.targetList;
 	if (target.kind === "label" && (target.label ?? "").trim().length === 0) {
 		return { ok: false, error: "the target list names no label" };
 	}
 	const currentLabels = [...(args.item.labels ?? [])];
-	const nextLabels = listMoveLabels(currentLabels, target);
+	const nextLabels = dropLabels(currentLabels, target, args.fromList ?? null);
 	const labelsChanged = !sameLabelSet(nextLabels, currentLabels);
 	const isArchived = args.item.archived === true;
-	// Open reopens, Closed closes; a state list reopens a closed item as well (the
-	// store does that for a `state::*` label), any other label list leaves the
-	// archive state alone
-	const stateList = target.kind === "label" && isStateLabel(target.label ?? "");
-	const wantArchived = target.kind === "closed" ? true : (target.kind === "open" || stateList) && isArchived ? false : undefined;
+	// Closed closes, Open reopens, and any label list reopens a closed card (a
+	// label list only renders open cards, so the card would vanish otherwise)
+	const wantArchived =
+		target.kind === "closed" ? true : (target.kind === "open" || target.kind === "label") && isArchived ? false : undefined;
 	const archivedChanged = wantArchived !== undefined && wantArchived !== isArchived;
 	const order =
-		args.scope === "all"
+		args.scope === "all" || args.columnItems === undefined || args.index === undefined
 			? undefined
 			: insertionOrder(
 					sortByOrder(
@@ -716,36 +746,13 @@ export function planListMove(args: {
 				);
 	const orderChanged = order !== undefined && order !== args.item.order;
 	if (!labelsChanged && !archivedChanged && !orderChanged) {
-		return { ok: true, ...(order === undefined ? {} : { order }), noop: true };
+		return { ok: true, noop: true };
 	}
-	const plan: ListMovePlanResult = { ok: true, noop: false };
+	const plan: DropPlanResult = { ok: true, noop: false };
 	if (labelsChanged) plan.labels = nextLabels;
 	if (archivedChanged) plan.archived = wantArchived;
 	if (order !== undefined) plan.order = order;
 	return plan;
-}
-
-/** What moving an item onto `targetListId` changes, or null when that list is unknown. */
-export function listDropPlan(
-	lists: readonly BoardList[] | null | undefined,
-	targetListId: string,
-	item: ListMoveItem,
-): { labels?: string[]; archived?: boolean; noop: boolean } | null {
-	const target = listForId(lists, targetListId);
-	if (target === undefined) return null;
-	const currentLabels = [...(item.labels ?? [])];
-	const nextLabels = listMoveLabels(currentLabels, target);
-	const labelsChanged = !sameLabelSet(nextLabels, currentLabels);
-	const isArchived = item.archived === true;
-	const stateList = target.kind === "label" && isStateLabel(target.label ?? "");
-	const wantArchived = target.kind === "closed" ? true : (target.kind === "open" || stateList) && isArchived ? false : undefined;
-	const archivedChanged = wantArchived !== undefined && wantArchived !== isArchived;
-	if (!labelsChanged && !archivedChanged) return { noop: true };
-	return {
-		...(labelsChanged ? { labels: nextLabels } : {}),
-		...(archivedChanged ? { archived: wantArchived } : {}),
-		noop: false,
-	};
 }
 
 /**
@@ -1169,17 +1176,6 @@ const CANONICAL_TONE: Record<string, ColumnTone> = {
 	blocked: "red",
 };
 
-/** The four built-in state labels keep the board's state colours (`state::idea` is
- * the old planning/idea slot, so it reads purple like the planning column did). */
-const STATE_TONE: Record<string, Tone> = {
-	todo: "blue",
-	doing: "amber",
-	planning: "purple",
-	idea: "purple",
-	done: "accent",
-	blocked: "red",
-};
-
 /** FNV-1a 32-bit: stable across runs/platforms (no locale, no `Math.random`). */
 export function hash32(value: string): number {
 	let hash = 0x811c9dc5;
@@ -1202,22 +1198,18 @@ export function columnTone(column: { id: string; canonical?: string }): ColumnTo
 	return COLUMN_TONES[hash32(column.id) % COLUMN_TONES.length];
 }
 
-/** The dot tone of a label chip; the string is trimmed and lowercased first. A
- * `state::*` label takes its state colour (so a state chip matches its list dot). */
+/** The dot tone of a label chip: every label hashes the same way (trimmed and
+ * lowercased first), so `state::todo` and `yauth` are coloured by one rule. */
 export function labelTone(label: string): LabelTone {
 	const key = label.trim().toLowerCase();
 	if (key.length === 0) return "dim";
-	if (isStateLabel(key)) {
-		const tone = STATE_TONE[labelName(key)];
-		if (tone !== undefined) return tone;
-	}
 	return LABEL_TONES[hash32(key) % LABEL_TONES.length];
 }
 
 /**
- * The dot tone of a board list: Open is blue, Closed is dim, a `state::*` list
- * takes its state colour and any other label list hashes like a label. Also
- * accepts a legacy `{id, canonical}` column shape.
+ * The dot tone of a board list: Open is blue, Closed is dim, any label list
+ * hashes like the label it names (`labelTone`). Also accepts a legacy
+ * `{id, canonical}` column shape.
  */
 export function listTone(list: {
 	kind?: BoardListKind;
@@ -1289,8 +1281,9 @@ export function hasActiveFilters(filters: BoardFilters): boolean {
 
 /**
  * Items rendered on a board view (the toolbar item count). A board renders
- * lists, and an item sits in the Open list AND in its `state::*` list at the
- * same time (GitLab behaviour), so the cards are de-duplicated by `project#number`.
+ * lists, and an item sits in the Open list AND in every label list it carries
+ * at the same time (GitLab behaviour), so the cards are de-duplicated by
+ * `project#number`.
  */
 export function boardItemCount(board: Pick<BoardView, "columns">): number {
 	const seen = new Set<string>();
@@ -1374,26 +1367,14 @@ export interface ChildProgress {
 }
 
 /**
- * How many child items are finished. An item has no `status`: it counts as done
- * when its labels carry the label of a DONE list of the board (`boardColumns[].done`
- * — the Closed list and `state::done`), so a renamed done column (`shipped` with
- * the `state::done` label) keeps working. Without a labelled done column the
- * built-in `state::done` label decides.
+ * How many child items are finished: an item is closed when it is `archived`,
+ * and that is the only done the board knows (there is no done column beyond
+ * Closed and no done label — the label lists are ordinary label lists).
  */
-export function childProgress(
-	childItems: readonly { labels?: readonly string[] }[],
-	columns: readonly { id?: string; label?: string; done?: boolean }[] = DEFAULT_COLUMNS,
-): ChildProgress {
-	const doneLabels: string[] = [];
-	for (const column of columns) {
-		if (column.done !== true) continue;
-		const label = (column.label ?? "").trim();
-		if (label.length > 0) doneLabels.push(label);
-	}
-	if (doneLabels.length === 0) doneLabels.push("state::done");
+export function childProgress(childItems: readonly { archived?: boolean }[]): ChildProgress {
 	let finished = 0;
 	for (const child of childItems) {
-		if (doneLabels.some((label) => labelMatches(child.labels ?? [], label))) finished += 1;
+		if (child.archived === true) finished += 1;
 	}
 	return { done: finished, total: childItems.length };
 }
@@ -1816,7 +1797,7 @@ export function safeUrl(raw: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Mobile board layout (≤820px): column strip, swipe snapping, move sheet
+// Mobile board layout (≤820px): column strip, swipe snapping, labels sheet
 // ---------------------------------------------------------------------------
 
 /**
@@ -1890,80 +1871,72 @@ export function columnPositionLabel(index: number, columnCount: number, name?: s
 /**
  * The board list a card is "in" for the keyboard `h`/`l` move. An item can sit
  * in several lists at once (Open + every label list it carries), so the current
- * one is its `state::*` list, else the first label list it carries, else the
- * first list that holds it (Open / Closed). Undefined when no list holds it.
+ * one is the first label list it carries (board column order), else the first
+ * list that holds it (Open / Closed). Undefined when no list holds it.
  */
 export function currentListId(
 	columns: readonly { id: string; kind: BoardListKind; label?: string }[],
 	item: ListItemLike,
 ): string | undefined {
 	const lists = columns.filter((column) => column.id !== "unknown");
-	const stateList = lists.find(
-		(column) => column.kind === "label" && isStateLabel(column.label ?? "") && itemInList(item, column),
-	);
-	if (stateList !== undefined) return stateList.id;
 	const labelList = lists.find((column) => column.kind === "label" && itemInList(item, column));
 	if (labelList !== undefined) return labelList.id;
 	return lists.find((column) => itemInList(item, column))?.id;
 }
 
-/** One row of the move sheet: a board list the item can be moved into. */
-export interface MoveTarget {
-	/** list id (`open`, `closed`, `state-doing`, `priority-high`, …) */
-	id: string;
+/** One row of the Labels sheet: a label the card can carry. */
+export interface LabelTarget {
+	/** the label full name (`state::doing`, `yauth`) */
+	label: string;
+	/** short display name (`Doing`, `Yauth`) */
 	name: string;
-	kind: BoardListKind;
-	/** label full name (`state::doing`); only on a label list */
-	label?: string;
-	/** the item already sits in this list (row gets `aria-current` + disabled) */
-	current: boolean;
-	/** the row can not be picked (it is the current list, or it names no label) */
-	disabled: boolean;
+	/** the item already carries this label (the row shows a check) */
+	checked: boolean;
+	/** the board list id, when this label is rendered as a column */
+	listId?: string;
 	/** how many items the list holds, when the board renders it as a column */
 	count?: number;
 }
 
 /**
- * The lists the move sheet offers: the same order the board renders
- * (`[Open] + label lists + [Closed]`). Open and Closed are always offered, even
- * while the board does not show them as a column (that is the point of a move
- * sheet: close a card from a board whose Closed list is hidden).
+ * The labels the Labels sheet offers: the label lists of the item's own board
+ * in board order, then any other label the card carries (so it can be taken off
+ * too). Ticking a row adds the label, unticking removes it — any label, in one
+ * flat list. Open/Closed are not labels: the sheet's own Close / Reopen row
+ * owns them.
  */
-export function moveTargets(args: {
+export function labelTargets(args: {
 	item: ListItemLike;
 	/** the label lists of the item's own board (`project.board.lists`) */
 	lists: readonly BoardList[];
 	/** the rendered board, for the per-list counts */
 	board?: Pick<BoardView, "columns"> | null;
-}): MoveTarget[] {
-	const out: MoveTarget[] = [];
+}): LabelTarget[] {
+	const out: LabelTarget[] = [];
 	const counts = new Map<string, number>();
 	for (const column of args.board?.columns ?? []) counts.set(column.id, column.items.length);
-	const lists: BoardList[] = [
-		{ ...OPEN_LIST },
-		...(args.lists ?? [])
-			.filter((list) => list.kind === "label")
-			.map((list) => ({ ...list, name: list.name ?? listName(list) })),
-		{ ...CLOSED_LIST },
-	];
+	const carried = (args.item.labels ?? []).map((label) => label.trim().toLowerCase());
+	const seen = new Set<string>();
+	const lists = (args.lists ?? [])
+		.filter((list) => list.kind === "label" && (list.label ?? "").trim().length > 0)
+		.map((list) => ({ ...list, name: list.name ?? listName(list) }));
 	for (const list of lists) {
-		// an archived item still MATCHES its state list, but picking it there
-		// reopens it (it left the Closed list): only the list it is really shown in
-		// is the current one, so a closed card can be moved out of Closed
-		const archived = args.item.archived === true;
-		const current = itemInList(args.item, list) && !(archived && list.kind !== "closed");
-		const empty = list.kind === "label" && (list.label ?? "").trim().length === 0;
+		const label = (list.label ?? "").trim();
+		const key = label.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const target: LabelTarget = { label, name: list.name, checked: carried.includes(key), listId: list.id };
 		const count = counts.get(list.id);
-		const target: MoveTarget = {
-			id: list.id,
-			name: list.name,
-			kind: list.kind,
-			current,
-			disabled: current || empty,
-		};
-		if (list.label !== undefined) target.label = list.label;
 		if (count !== undefined) target.count = count;
 		out.push(target);
+	}
+	// the card's own labels that have no list of their own, alphabetically
+	const extras = [...new Set(args.item.labels ?? [])]
+		.filter((label) => label.trim().length > 0 && !seen.has(label.trim().toLowerCase()))
+		.sort((a, b) => a.localeCompare(b));
+	for (const label of extras) {
+		seen.add(label.trim().toLowerCase());
+		out.push({ label, name: listName({ kind: "label", label }), checked: true });
 	}
 	return out;
 }

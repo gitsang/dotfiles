@@ -111,7 +111,7 @@ function useTempKanbanRoot(root: string): void {
 
 /**
  * The rendered cards of a board view, de-duplicated: an item sits in the Open
- * list AND in its `state::*` list at the same time (GitLab behaviour).
+ * list AND in every label list it carries at the same time (GitLab behaviour).
  */
 function cardsOf(board: any): any[] {
 	const byId = new Map<string, any>();
@@ -166,7 +166,7 @@ test("paramsFromQuery flattens the stream query into board params", () => {
 			filter: { q: "fix", assignee: "agent:bob", label: "bug", includeArchived: true },
 		},
 	);
-	// the stream carries no `status`: an item's state is a label
+	// the stream carries no `status`: an item carries labels only
 	assert.deepEqual(paramsFromQuery({ scope: "project", project: "alpha", status: "todo" }), {
 		scope: "project",
 		project: "alpha",

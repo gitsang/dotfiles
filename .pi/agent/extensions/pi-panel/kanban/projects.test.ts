@@ -28,7 +28,7 @@ import {
 	updateProject,
 	writeProjectsFile,
 } from "./projects.ts";
-import { defaultBoardConfig, defaultColumns, type KanbanProject } from "./model.ts";
+import { SEED_BOARD_LABELS, defaultBoardConfig, defaultColumns, type KanbanProject } from "./model.ts";
 import { boardPaths, projectsFilePath, projectsLockPath, resolveKanbanDir, sleepSync } from "./io.ts";
 import { readBoardItems } from "./store.ts";
 
@@ -158,17 +158,18 @@ test("createProject registers a project with name, id, repos, paths, columns and
 		{ path: canonicalDir(workspace) },
 	]);
 	assert.deepEqual(created.project.paths, [canonicalDir(workspace)]);
-	// the four built-in state labels are seeded ahead of the caller's labels
+	// the seed labels are seeded ahead of the caller's labels (pure data, no policy)
 	assert.deepEqual(created.project.labels, [
-		"state::todo",
 		"state::doing",
+		"state::todo",
 		"state::idea",
 		"state::done",
 		"bug",
 		"feat",
 	]);
+	assert.deepEqual(created.project.labels.slice(0, SEED_BOARD_LABELS.length), [...SEED_BOARD_LABELS]);
 	assert.deepEqual(created.project.columns, defaultColumns());
-	// a project created without columns gets the default board: Doing, Todo, Idea, Done
+	// a project created without columns gets the seed board: Doing, Todo, Idea, Done
 	assert.deepEqual(
 		created.project.board.lists.map((list) => [list.id, list.label, list.name]),
 		[
@@ -178,6 +179,7 @@ test("createProject registers a project with name, id, repos, paths, columns and
 			["state-done", "state::done", "Done"],
 		],
 	);
+	assert.deepEqual(created.project.board, defaultBoardConfig(), "the seed board is plain data");
 	assert.equal(created.project.board.showOpenList, true);
 	assert.equal(created.project.board.showClosedList, false);
 	assert.equal(created.project.createdAt, 1000);
@@ -310,7 +312,7 @@ test("updateProject patches only the fields it is given, without churn", () => {
 	assert.equal(readFileSync(projectsFilePath(store), "utf8"), before);
 });
 
-test("createProject seeds the state labels and derives the board from the columns", () => {
+test("createProject seeds the label pool and derives the board from the columns (or the seed board)", () => {
 	const root = makeDir();
 	const store = join(root, "kanban");
 	const legacy = createProject(
@@ -327,20 +329,31 @@ test("createProject seeds the state labels and derives the board from the column
 	assert.equal(legacy.ok, true);
 	assert.ok(legacy.ok);
 	assert.deepEqual(legacy.project.labels, [
-		"state::todo",
 		"state::doing",
+		"state::todo",
 		"state::idea",
 		"state::done",
 		"bug",
 		"state::bug",
 	]);
-	// the board lists follow the declared columns (canonical todo/done -> state labels)
+	// the board lists follow the declared columns: each column text is its own
+	// plain label column (no `state::` scope is forced onto a legacy column)
 	assert.deepEqual(
-		legacy.project.board.lists.map((list) => list.id),
-		["state-todo", "state-done"],
+		legacy.project.board.lists.map((list) => [list.id, list.label, list.name]),
+		[
+			["todo", "todo", "Todo"],
+			["done", "done", "Done"],
+		],
 	);
 	assert.equal(legacy.project.board.showOpenList, true);
 	assert.equal(legacy.project.board.showClosedList, false);
+
+	// a project created with neither a board nor columns gets the seed board
+	const seeded = createProject({ name: "Seeded", labels: ["yauth"] }, store);
+	assert.equal(seeded.ok, true);
+	assert.ok(seeded.ok);
+	assert.deepEqual(seeded.project.board, defaultBoardConfig());
+	assert.deepEqual(seeded.project.labels, [...SEED_BOARD_LABELS, "yauth"]);
 
 	// an explicit board wins over the derived one
 	const explicit = createProject(

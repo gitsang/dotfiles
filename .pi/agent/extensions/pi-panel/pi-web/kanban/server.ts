@@ -10,7 +10,7 @@
  *
  * Registers:
  *   RPC    `board` `projects` `project_create` `project_update` `project_delete`
- *          `item` `create` `update` `move` `claim` `release` `comment` `link`
+ *          `item` `create` `update` `claim` `release` `comment` `link`
  *          `unlink` `parent` `archive` `delete` — handled by `rpc.ts`; every
  *          response is structured (`{ ok: true, … }` / `{ ok: false, code, error }`).
  *   Stream `board`  ?scope=project|all&project=&q=&assignee=&label=… —

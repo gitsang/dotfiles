@@ -7,7 +7,7 @@
  * owns raw mode, the watcher, the store calls and the diff painter (`paintDiff`),
  * while every decision that can be tested without a terminal lives here so
  * `kanban-tui.test.ts` can exercise it directly (widths 60/80/100/120, heights
- * 24/40, empty boards, column overflow, filtering, move/claim/comment effects,
+ * 24/40, empty boards, column overflow, filtering, label/claim/comment effects,
  * conflict handling, detail and help text).
  *
  * Layout rules (the researched open-source TUI kanban conventions):
@@ -26,8 +26,9 @@
  */
 import {
 	UNKNOWN_COLUMN_ID,
-	isStateLabel,
-	labelMatches,
+	labelScope,
+	withScopedLabel,
+	withoutScopedLabel,
 	type BoardListKind,
 } from "./kanban/model.ts";
 import type { BoardView, ItemView, KanbanItemView } from "./kanban/query.ts";
@@ -222,7 +223,7 @@ export interface TuiColumn {
 	name: string;
 	/** short canonical name (`open`, `closed`, `todo`, `doing`, …) */
 	canonical: string;
-	/** true for the Closed list and for the `state::done` list */
+	/** true for the Closed list only (the list of every closed/archived card) */
 	done: boolean;
 	items: TuiCard[];
 	/** closed (archived) items belonging to this label list, hidden while the Closed list is off */
@@ -400,7 +401,7 @@ export function filteredColumns(board: TuiBoard, query: string): TuiColumn[] {
 // State
 // ---------------------------------------------------------------------------
 
-export type TuiMode = "normal" | "detail" | "help" | "move" | "comment" | "project" | "filter" | "confirm";
+export type TuiMode = "normal" | "detail" | "help" | "label" | "comment" | "project" | "filter" | "confirm";
 
 /** The pending `X` delete confirmation (the human presses `y` to go through). */
 export interface TuiConfirm {
@@ -424,8 +425,8 @@ export interface TuiState {
 	filter: string;
 	/** the in-progress filter or comment text (only one input mode is open at a time) */
 	draft: string;
-	/** target column index while `mode === "move"` */
-	moveTarget: number;
+	/** target column index while `mode === "label"` */
+	labelTarget: number;
 	/** index into `[all, ...projects]` while `mode === "project"` */
 	projectCursor: number;
 	/** one-line feedback (write results, conflicts, hints) */
@@ -452,7 +453,7 @@ export function initialTuiState(opts: { filter?: string; status?: string } = {})
 		zoom: false,
 		filter: opts.filter ?? "",
 		draft: "",
-		moveTarget: 0,
+		labelTarget: 0,
 		projectCursor: 0,
 		message: "",
 		status: opts.status ?? "live",
@@ -462,16 +463,16 @@ export function initialTuiState(opts: { filter?: string; status?: string } = {})
 }
 
 /**
- * What moving a card into a list writes: a close/reopen (`archived`) or a label
- * (`label`, e.g. `state::doing` or `priority::high`). Exactly one is set;
+ * What putting a card on a list writes: the item's label list (a label column
+ * adds its label and takes the source column's label off) and/or a close/reopen.
  * `undefined` (from `targetEffect`) means the card's project has no such list
- * and the move is refused.
+ * and the write is refused.
  */
-export interface TuiMovePlan {
-	/** true = close, false = reopen → an `archive` effect */
+export interface TuiLabelPlan {
+	/** the item's whole label list after the write (a label column only) */
+	labels?: string[];
+	/** true = close, false = reopen */
 	archived?: boolean;
-	/** a label (`state::doing`, `priority::high`) → a `move-list` effect */
-	label?: string;
 }
 
 export interface TuiContext {
@@ -482,28 +483,64 @@ export interface TuiContext {
 	width: number;
 	height: number;
 	/**
-	 * What moving `card` into `column` writes. Omitted (the single-board TUI) it
-	 * is the column itself (`columnMovePlan`); the global view resolves the
-	 * card's own project's list for the group via `listForId` and returns
-	 * `undefined` when that project has no such list (the move is refused).
+	 * What labelling `card` out of `from` for `column` writes. Omitted (the
+	 * single-board TUI) it is the columns themselves (`columnLabelPlan`); the global
+	 * view resolves the card's own project's list for the group via `listForId`
+	 * and returns `undefined` when that project has no such list (the write is
+	 * refused). `from` is the column the card leaves, so its label can be
+	 * taken off.
 	 */
-	targetEffect?: (card: TuiCard, column: TuiColumn) => TuiMovePlan | undefined;
+	targetEffect?: (card: TuiCard, column: TuiColumn, from?: TuiColumn) => TuiLabelPlan | undefined;
 }
 
 /**
- * The move plan of a rendered column: a label list applies its label (a
- * `state::*` list swaps the state label), the Closed/Open lists close/reopen
- * the card. The `unknown` bucket is not a list at all.
+ * The label list after putting a card on the label list `label` from the label
+ * list `from`: the source label is taken off (a scoped label takes its whole
+ * scope with it) and the target label is added (a scoped label replaces the
+ * item's label of the same scope). Every board list is a plain label, so this is
+ * the whole of the drag-between-lists gesture.
  */
-export function columnMovePlan(column: TuiColumn): TuiMovePlan | undefined {
-	if (column.id === UNKNOWN_COLUMN_ID) return undefined;
-	if (column.kind === "closed") return { archived: true };
-	if (column.kind === "open") return { archived: false };
-	if (column.kind === "label") {
-		const label = column.label ?? "";
-		if (label.length === 0) return undefined;
-		return { label };
+export function labelListFor(labels: readonly string[], label: string, from?: string): string[] {
+	let out = [...labels];
+	const drop = (from ?? "").trim().toLowerCase();
+	if (drop.length > 0 && drop !== label.trim().toLowerCase()) {
+		const scope = labelScope(from ?? "");
+		out =
+			scope !== undefined
+				? withoutScopedLabel(out, scope)
+				: out.filter((entry) => entry.trim().toLowerCase() !== drop);
 	}
+	return withScopedLabel(out, label);
+}
+
+/**
+ * What putting `card` on a label column `label` writes: its label list (the
+ * label added, the source column's label taken off) and `archived: false` when
+ * the card is closed and therefore reopens by joining the list.
+ */
+export function labelColumnPlan(card: TuiCard, label: string, from?: TuiColumn): TuiLabelPlan | undefined {
+	const wanted = (label ?? "").trim();
+	if (wanted.length === 0) return undefined;
+	const source = from !== undefined && from.kind === "label" ? from.label : undefined;
+	const plan: TuiLabelPlan = { labels: labelListFor(card.labels, wanted, source) };
+	if (card.archived === true) plan.archived = false;
+	return plan;
+}
+
+/**
+ * The label plan of the rendered column `to` for a card coming out of `from`: a
+ * label list adds its label and takes the source column's off, the Closed/Open
+ * lists close/reopen the card. The `unknown` bucket is not a list at all.
+ */
+export function columnLabelPlan(
+	card: TuiCard,
+	from: TuiColumn | undefined,
+	to: TuiColumn | undefined,
+): TuiLabelPlan | undefined {
+	if (!to || to.id === UNKNOWN_COLUMN_ID) return undefined;
+	if (to.kind === "closed") return { archived: true };
+	if (to.kind === "open") return { archived: false };
+	if (to.kind === "label") return labelColumnPlan(card, to.label ?? "", from);
 	return undefined;
 }
 
@@ -515,12 +552,12 @@ export function effectiveFilter(state: TuiState): string {
 	return state.mode === "filter" ? state.draft : state.filter;
 }
 
-export function layoutFocus(state: Pick<TuiState, "mode" | "moveTarget" | "focusCol">): number {
-	return state.mode === "move" ? state.moveTarget : state.focusCol;
+export function layoutFocus(state: Pick<TuiState, "mode" | "labelTarget" | "focusCol">): number {
+	return state.mode === "label" ? state.labelTarget : state.focusCol;
 }
 
 export function layoutFor(
-	state: Pick<TuiState, "mode" | "focusCol" | "moveTarget" | "zoom">,
+	state: Pick<TuiState, "mode" | "focusCol" | "labelTarget" | "zoom">,
 	ctx: Pick<TuiContext, "board" | "width" | "height">,
 ): TuiLayout {
 	return computeLayout({
@@ -532,12 +569,12 @@ export function layoutFor(
 	});
 }
 
-/** Clamp focus/selection/move target/cursor against the current board and filter. */
+/** Clamp focus/selection/label target/cursor against the current board and filter. */
 export function clampTuiState(state: TuiState, ctx: TuiContext): TuiState {
 	const columnCount = ctx.board.columns.length;
 	const filtered = filteredColumns(ctx.board, effectiveFilter(state));
 	const focusCol = columnCount > 0 ? clampInt(state.focusCol, 0, columnCount - 1) : 0;
-	const moveTarget = columnCount > 0 ? clampInt(state.moveTarget, 0, columnCount - 1) : 0;
+	const labelTarget = columnCount > 0 ? clampInt(state.labelTarget, 0, columnCount - 1) : 0;
 	const selected: number[] = [];
 	for (let index = 0; index < columnCount; index += 1) {
 		const length = filtered[index]?.items.length ?? 0;
@@ -545,7 +582,7 @@ export function clampTuiState(state: TuiState, ctx: TuiContext): TuiState {
 	}
 	const projectCursor = clampInt(state.projectCursor, 0, ctx.projects.length);
 	const detailScroll = Math.max(0, Math.trunc(state.detailScroll) || 0);
-	return { ...state, focusCol, moveTarget, selected, projectCursor, detailScroll };
+	return { ...state, focusCol, labelTarget, selected, projectCursor, detailScroll };
 }
 
 export interface TuiSelection {
@@ -718,7 +755,18 @@ export type TuiEffect =
 	| { type: "reload" }
 	| { type: "view"; all: boolean; project?: string }
 	| { type: "open-detail"; project: string; number: number }
-	| { type: "move-list"; project: string; number: number; label: string; expectedRev: number }
+	| {
+			type: "update";
+			project: string;
+			number: number;
+			/** the item's whole label list (a label column adds its label, drops the source's) */
+			labels?: string[];
+			/** a position in the board's order space */
+			order?: number;
+			/** true = close, false = reopen (a closed card put on a label list reopens) */
+			archived?: boolean;
+			expectedRev: number;
+		}
 	| { type: "claim"; project: string; number: number; expectedRev: number }
 	| { type: "release"; project: string; number: number; expectedRev: number }
 	| { type: "comment"; project: string; number: number; body: string; expectedRev: number }
@@ -732,15 +780,45 @@ export interface TuiReduction {
 
 const NO_EFFECTS: TuiEffect[] = [];
 
-function moveCardEffect(
+/** Same label set, ignoring order and case (`state::doing` === `STATE::Doing`). */
+function sameLabels(a: readonly string[], b: readonly string[]): boolean {
+	if (a.length !== b.length) return false;
+	const left = a.map((label) => label.trim().toLowerCase()).sort();
+	const right = b.map((label) => label.trim().toLowerCase()).sort();
+	return left.every((label, index) => label === right[index]);
+}
+
+/**
+ * What labelling `card` out of `from` for `target` writes: an `update` carrying
+ * the whole label list (a label column adds its label, drops `from`'s and
+ * reopens a closed card) or an `archive` for the Closed/Open lists, which only
+ * ever close/reopen.
+ */
+function labelCardEffect(
 	card: TuiCard,
+	from: TuiColumn | undefined,
 	target: TuiColumn | undefined,
 	ctx: TuiContext,
 ): { effect?: TuiEffect; message?: string } {
 	if (!target) return { message: "no column there" };
-	if (target.id === UNKNOWN_COLUMN_ID) return { message: "can not move into the unknown bucket" };
-	const plan = ctx.targetEffect ? ctx.targetEffect(card, target) : columnMovePlan(target);
+	if (target.id === UNKNOWN_COLUMN_ID) return { message: "can not label onto the unknown bucket" };
+	const plan = ctx.targetEffect ? ctx.targetEffect(card, target, from) : columnLabelPlan(card, from, target);
 	if (plan === undefined) return { message: `${card.project} has no ${target.canonical} column` };
+	if (plan.labels !== undefined) {
+		const closed = card.archived === true;
+		const reopens = plan.archived !== undefined && plan.archived !== closed;
+		if (sameLabels(card.labels, plan.labels) && !reopens) return { message: `already in ${target.name}` };
+		return {
+			effect: {
+				type: "update",
+				project: card.project,
+				number: card.number,
+				labels: plan.labels,
+				...(plan.archived !== undefined ? { archived: plan.archived } : {}),
+				expectedRev: card.rev,
+			},
+		};
+	}
 	if (plan.archived !== undefined) {
 		if ((card.archived === true) === plan.archived) return { message: `already in ${target.name}` };
 		return {
@@ -749,18 +827,6 @@ function moveCardEffect(
 				project: card.project,
 				number: card.number,
 				archived: plan.archived,
-				expectedRev: card.rev,
-			},
-		};
-	}
-	if (plan.label !== undefined) {
-		if (labelMatches(card.labels, plan.label)) return { message: `already in ${target.name}` };
-		return {
-			effect: {
-				type: "move-list",
-				project: card.project,
-				number: card.number,
-				label: plan.label,
 				expectedRev: card.rev,
 			},
 		};
@@ -814,8 +880,8 @@ export function reduceKey(state: TuiState, key: TuiKey, ctx: TuiContext): TuiRed
 			return reduceDetail(state, key, ch);
 		case "help":
 			return reduceHelp(state, key, ch);
-		case "move":
-			return reduceMove(state, key, ch, ctx);
+		case "label":
+			return reduceLabel(state, key, ch, ctx);
 		case "comment":
 			return reduceComment(state, key, ch, ctx);
 		case "filter":
@@ -867,7 +933,7 @@ function reduceNormal(state: TuiState, key: TuiKey, ch: string, ctx: TuiContext)
 	if (ch === "m") {
 		if (columnCount === 0) return { state, effects: NO_EFFECTS };
 		return {
-			state: { ...state, mode: "move", moveTarget: state.focusCol, message: "" },
+			state: { ...state, mode: "label", labelTarget: state.focusCol, message: "" },
 			effects: NO_EFFECTS,
 		};
 	}
@@ -876,7 +942,7 @@ function reduceNormal(state: TuiState, key: TuiKey, ch: string, ctx: TuiContext)
 		if (!selection) return { state, effects: NO_EFFECTS };
 		const targetIndex = state.focusCol + (ch === "H" ? -1 : 1);
 		const target = ctx.board.columns[targetIndex];
-		const outcome = moveCardEffect(selection.card, target, ctx);
+		const outcome = labelCardEffect(selection.card, ctx.board.columns[state.focusCol], target, ctx);
 		if (outcome.effect === undefined) {
 			return { state: { ...state, message: outcome.message ?? "" }, effects: NO_EFFECTS };
 		}
@@ -1019,27 +1085,27 @@ function reduceHelp(state: TuiState, key: TuiKey, ch: string): TuiReduction {
 	return { state, effects: NO_EFFECTS };
 }
 
-function reduceMove(state: TuiState, key: TuiKey, ch: string, ctx: TuiContext): TuiReduction {
+function reduceLabel(state: TuiState, key: TuiKey, ch: string, ctx: TuiContext): TuiReduction {
 	const columnCount = ctx.board.columns.length;
 	if (key.name === "esc") return { state: { ...state, mode: "normal", message: "" }, effects: NO_EFFECTS };
 	if (ch === "h" || key.name === "left") {
-		return { state: { ...state, moveTarget: clampInt(state.moveTarget - 1, 0, Math.max(0, columnCount - 1)) }, effects: NO_EFFECTS };
+		return { state: { ...state, labelTarget: clampInt(state.labelTarget - 1, 0, Math.max(0, columnCount - 1)) }, effects: NO_EFFECTS };
 	}
 	if (ch === "l" || key.name === "right") {
-		return { state: { ...state, moveTarget: clampInt(state.moveTarget + 1, 0, Math.max(0, columnCount - 1)) }, effects: NO_EFFECTS };
+		return { state: { ...state, labelTarget: clampInt(state.labelTarget + 1, 0, Math.max(0, columnCount - 1)) }, effects: NO_EFFECTS };
 	}
 	if (/^[0-9]$/.test(ch)) {
 		const target = Number.parseInt(ch, 10) - 1;
 		if (target >= 0 && target < columnCount) {
-			return { state: { ...state, moveTarget: target }, effects: NO_EFFECTS };
+			return { state: { ...state, labelTarget: target }, effects: NO_EFFECTS };
 		}
 		return { state, effects: NO_EFFECTS };
 	}
 	if (key.name === "enter") {
 		const selection = selectedCard(state, ctx);
-		const target = ctx.board.columns[state.moveTarget];
+		const target = ctx.board.columns[state.labelTarget];
 		if (!selection) return { state: { ...state, mode: "normal", message: "" }, effects: NO_EFFECTS };
-		const outcome = moveCardEffect(selection.card, target, ctx);
+		const outcome = labelCardEffect(selection.card, ctx.board.columns[state.focusCol], target, ctx);
 		if (outcome.effect === undefined) {
 			return { state: { ...state, mode: "normal", message: outcome.message ?? "" }, effects: NO_EFFECTS };
 		}
@@ -1170,10 +1236,12 @@ export interface CardRenderOptions {
 	cardLines: 1 | 2;
 	selected: boolean;
 	actorId: string;
+	/** the label the card's column already names (`state::doing` in the Doing column) */
+	hideLabel?: string;
 }
 
 /** The meta parts of a 2-line card: `● 2 ◐ me #bug ⧉ 1`. */
-export function cardMetaParts(card: TuiCard, actorId: string): string[] {
+export function cardMetaParts(card: TuiCard, actorId: string, opts: { hideLabel?: string } = {}): string[] {
 	const parts: string[] = [];
 	if (card.archived === true) parts.push("closed");
 	if (card.comments > 0) parts.push(`${TUI_GLYPHS.comments} ${card.comments}`);
@@ -1183,9 +1251,12 @@ export function cardMetaParts(card: TuiCard, actorId: string): string[] {
 		const extra = card.assignees.length - 1;
 		parts.push(`${TUI_GLYPHS.assignee} ${label}${extra > 0 ? `+${extra}` : ""}`);
 	}
-	// the state lives in a state::* label and is already named by the column, so
-	// the meta chip only shows the other labels (the detail overlay lists them all)
-	const labels = card.labels.filter((label) => !isStateLabel(label));
+	// a label list is just a label: the one the column is grouped by is already
+	// named in the header, so the meta chip shows the other labels (the detail
+	// overlay lists them all)
+	const hide = (opts.hideLabel ?? "").trim().toLowerCase();
+	const labels =
+		hide.length === 0 ? card.labels : card.labels.filter((label) => label.trim().toLowerCase() !== hide);
 	if (labels.length > 0) {
 		const extra = labels.length - 1;
 		parts.push(`#${labels[0]}${extra > 0 ? `+${extra}` : ""}`);
@@ -1201,7 +1272,9 @@ export function cardTextLines(card: TuiCard, opts: CardRenderOptions): string[] 
 	const head = `${marker}#${card.number} ${title}`;
 	const lines = [clipToWidth(head, opts.width)];
 	if (opts.cardLines === 2) {
-		const meta = cardMetaParts(card, opts.actorId).join(" ");
+		const meta = cardMetaParts(card, opts.actorId, {
+			...(opts.hideLabel !== undefined ? { hideLabel: opts.hideLabel } : {}),
+		}).join(" ");
 		lines.push(clipToWidth(`  ${meta}`.replace(/\s+$/, ""), opts.width));
 	}
 	return lines;
@@ -1216,6 +1289,8 @@ interface ColumnCellsInput {
 	cardLines: 1 | 2;
 	actorId: string;
 	color: boolean;
+	/** the column's own label, hidden from the card meta chips */
+	hideLabel?: string;
 }
 
 /** The rows of one column: cards, padding and the trailing `⋮ +N` overflow row. */
@@ -1245,6 +1320,7 @@ function columnCells(input: ColumnCellsInput): string[] {
 			cardLines,
 			selected: isSelected,
 			actorId: input.actorId,
+			...(input.hideLabel !== undefined ? { hideLabel: input.hideLabel } : {}),
 		});
 		for (let line = 0; line < cardLines; line += 1) {
 			const text = padToWidth(plain[line] ?? "", width);
@@ -1268,11 +1344,11 @@ function columnCells(input: ColumnCellsInput): string[] {
 function headerCell(input: {
 	column: TuiColumn;
 	focus: boolean;
-	moveTarget: boolean;
+	labelTarget: boolean;
 	width: number;
 	color: boolean;
 }): string {
-	const marker = input.moveTarget
+	const marker = input.labelTarget
 		? TUI_GLYPHS.selected
 		: input.focus
 			? TUI_GLYPHS.focus
@@ -1282,12 +1358,12 @@ function headerCell(input: {
 	const closedChip = closed > 0 ? ` +${closed} closed` : "";
 	const label = `${marker}${doneGlyph} ${input.column.name} ${TUI_GLYPHS.sep} ${input.column.items.length}${closedChip}`;
 	const text = padToWidth(label, input.width);
-	if (input.color && (input.moveTarget || input.focus)) return `\x1b[7m${text}\x1b[0m`;
+	if (input.color && (input.labelTarget || input.focus)) return `\x1b[7m${text}\x1b[0m`;
 	if (!input.color) return text;
 	// colour only: the reverse-video focus header keeps its weight, the others get
-	// a bold name + dim count (and a done column is dimmed as a whole). The
-	// coloured string wraps the already clipped/padded cell text, so the visible
-	// text and the cell math stay exactly the same as the plain frame.
+	// a bold name + dim count (and the Closed list, the one `done` list, is dimmed
+	// as a whole). The coloured string wraps the already clipped/padded cell text,
+	// so the visible text and the cell math stay exactly the same as the plain frame.
 	const cellWidth = displayWidth(text);
 	if (input.column.done) return `\x1b[2m${text}\x1b[0m`;
 	const head = `${marker}${doneGlyph} ${input.column.name}`;
@@ -1320,12 +1396,12 @@ export function titleBarText(state: TuiState, ctx: TuiContext): string {
 /** The context hint for the bottom row; the narrow variant keeps the essentials. */
 export function hintFor(state: TuiState, width: number): string {
 	switch (state.mode) {
-		case "move": {
-			const target = state.moveTarget;
+		case "label": {
+			const target = state.labelTarget;
 			const short = width < 80;
 			return short
-				? ` move → col ${target + 1}  (1..9/hl ⏎ Esc)`
-				: ` move to list ${target + 1}  ·  1..9 / h l select  ·  ⏎ confirm  ·  Esc cancel`;
+				? ` label → col ${target + 1}  (1..9/hl ⏎ Esc)`
+				: ` label list ${target + 1}  ·  1..9 / h l select  ·  ⏎ confirm  ·  Esc cancel`;
 		}
 		case "comment":
 			return ` comment: ${state.draft}▏  ·  ⏎ submit  ·  Esc cancel`;
@@ -1342,14 +1418,14 @@ export function hintFor(state: TuiState, width: number): string {
 		default:
 			return width < 80
 				? " hjkl m a c x X C ⏎ ? q quit"
-				: " hjkl m move a claim c cmt x close X delete C closed list ⏎ detail ? help q quit";
+				: " hjkl m label a claim c cmt x close X delete C closed ⏎ detail ? help q quit";
 	}
 }
 
 /** Plain-text board for `kanban-cli.ts board` (non-interactive boards/scripts). */
 export function renderBoardText(board: TuiBoard, opts: { label?: string; limit?: number } = {}): string {
 	const limit = opts.limit !== undefined && Number.isFinite(opts.limit) ? Math.trunc(opts.limit) : 20;
-	// a card sits in Open AND in its state list: count it once per project#number
+	// a card sits in Open AND in every label list it carries a label for: count it once per project#number
 	const seen = new Set<string>();
 	for (const column of board.columns) {
 		for (const card of column.items) seen.add(`${card.project}#${card.number}`);
@@ -1463,7 +1539,7 @@ export function detailBodyLines(detail: TuiDetail, width: number): string[] {
  */
 export function helpLines(): string[] {
 	return [
-		" kanban TUI — move / claim / comment / close / delete",
+		" kanban TUI — label / claim / comment / close / delete",
 		"",
 		" navigation",
 		"   h l ← →      focus column            1..9     jump to list",
@@ -1472,8 +1548,8 @@ export function helpLines(): string[] {
 		"   ⏎            detail overlay           ?        this help",
 		"",
 		" actions",
-		"   m            move mode: 1..9 / h l pick a list, ⏎ confirm, Esc cancels",
-		"   H / L        move the card one list left / right",
+		"   m            label mode: 1..9 / h l pick a list, ⏎ confirm, Esc cancels",
+		"   H / L        label the card for the list left / right",
 		"   a / u        claim / release (assignees)",
 		"   c            comment  (single line: ⏎ submit, Esc cancel, backspace edits)",
 		"   x / X / C    close or reopen / delete it (y confirms) / show the closed list",
@@ -1481,9 +1557,9 @@ export function helpLines(): string[] {
 		" board",
 		"   p            switch project           /        filter (Esc clears)",
 		"   r            reload from disk         q / Ctrl-C   quit",
-		"   Lists: Open + the label lists (Doing/Todo/Idea/Done) + Closed; C toggles",
-		"     the Closed list locally (the last list: press 6); closing is separate",
-		"     from state::done. Esc never quits; long text is edited in web or /kanban.",
+		"   Lists: Open + the board's label lists + Closed (C toggles it locally;",
+		"     press 6). A list is one plain label: H/L or m adds it and drops the",
+		"     source's; x closes/reopens it, separate from the labels. Esc never quits.",
 		"   Writes use rev checks; a conflict shows one line and reloads the item.",
 	];
 }
@@ -1601,11 +1677,11 @@ function renderBoardFrame(state: TuiState, ctx: TuiRenderContext, color: boolean
 		const column = filtered[columnIndex] ?? { id: "", name: "", canonical: "", done: false, items: [] };
 		const columnWidth = layout.colWidths[position] ?? 1;
 		const focus = columnIndex === state.focusCol;
-		const moveTarget = state.mode === "move" && columnIndex === state.moveTarget;
+		const labelTarget = state.mode === "label" && columnIndex === state.labelTarget;
 		const header = headerCell({
 			column,
 			focus,
-			moveTarget,
+			labelTarget,
 			width: columnWidth,
 			color,
 		});
@@ -1618,6 +1694,7 @@ function renderBoardFrame(state: TuiState, ctx: TuiRenderContext, color: boolean
 			cardLines: layout.cardLines,
 			actorId: ctx.actorId,
 			color,
+			...(column.label !== undefined ? { hideLabel: column.label } : {}),
 		});
 		return { header, rows };
 	});

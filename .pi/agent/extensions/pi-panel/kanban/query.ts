@@ -9,16 +9,19 @@
  *                 [Closed]` (`visibleLists`: Open = every non-archived item,
  *                 Closed = every archived item, a label list = the items whose
  *                 `labels` contain that label). ONE ITEM MAY APPEAR IN SEVERAL
- *                 LISTS (Open + its `state::*` list) — that is the intended
- *                 GitLab behaviour, so consumers counting items must de-duplicate
- *                 by `project#number`. Archived items are only in the Closed
- *                 list, unless `filter.includeArchived` asks for them (then they
- *                 also land in the label lists they match).
- *   global view — items of every registered project grouped by LIST ID (`open`,
- *                 `state-doing`, `state-todo`, `state-idea`, `state-done`, then
- *                 discovered list ids, then `closed`). Empty groups are dropped.
+ *                 LISTS (Open + each label list it matches) — that is the
+ *                 intended GitLab behaviour, so consumers counting items must
+ *                 de-duplicate by `project#number`. Archived items are only in
+ *                 the Closed list, unless `filter.includeArchived` asks for them
+ *                 (then they also land in the label lists they match).
+ *   global view — items of every registered project grouped by LIST ID (`open`
+ *                 first, then the label lists in the order the projects declare
+ *                 them, then `closed`). Empty groups are dropped.
  * Inside one list items sort by `order` (global view ties break by project
  * registration order, then item number).
+ *
+ * No list is special: a `state::done` list is an ordinary label list, and only
+ * the Closed list is "done".
  *
  * `children` is never stored on an item — it is the reverse lookup of `parent`
  * over the board's items, computed here so all writers agree on it.
@@ -27,7 +30,6 @@ import { findProject, listProjects } from "./projects.ts";
 import { resolveKanbanDir } from "./io.ts";
 import {
 	CLOSED_LIST_ID,
-	STATE_SCOPE,
 	UNKNOWN_COLUMN_ID,
 	boardConfigFromColumns,
 	compareItems,
@@ -36,7 +38,6 @@ import {
 	itemKey,
 	labelMatches,
 	labelName,
-	labelScope,
 	normalizeBoardConfig,
 	visibleLists,
 	type BoardConfig,
@@ -73,6 +74,8 @@ export interface ItemLinkSummary {
 	/** `<project>#<number>` of the linked item */
 	key: string;
 	title?: string;
+	/** true when the linked item is closed (archived); omitted otherwise */
+	archived?: boolean;
 }
 
 export interface KanbanItemView extends Omit<KanbanItem, "links"> {
@@ -94,7 +97,7 @@ export interface BoardColumnView {
 	label?: string;
 	/** short canonical name (`todo`, `doing`, `open`, `closed`, `high`) */
 	canonical: string;
-	/** true for the Closed list and for the `state::done` label list */
+	/** true for the Closed list only — no label list is ever a done column */
 	done: boolean;
 	items: KanbanItemView[];
 	/**
@@ -163,9 +166,6 @@ export interface ItemViewOptions {
 export const ITEM_VIEW_COMMENTS_MAX = 200;
 export const ITEM_VIEW_EVENTS_TAIL = 20;
 
-/** Board order of the built-in state list ids, used to rank global groups. */
-const BUILTIN_LIST_IDS: readonly string[] = defaultBoardConfig().lists.map((list) => list.id);
-
 const DEFAULT_LIST_OPTIONS: BoardListOptions = { showOpenList: true, showClosedList: false };
 
 // ---------------------------------------------------------------------------
@@ -199,7 +199,10 @@ function buildIndexes(projectId: string, items: readonly KanbanItem[]): Indexes 
 
 function summarizeLink(projectId: string, link: { type: string; item: number }, target?: KanbanItem): ItemLinkSummary {
 	const summary: ItemLinkSummary = { type: link.type, item: link.item, key: itemKey(projectId, link.item) };
-	if (target) summary.title = target.title;
+	if (target) {
+		summary.title = target.title;
+		if (target.archived === true) summary.archived = true;
+	}
 	return summary;
 }
 
@@ -246,17 +249,9 @@ function canonicalForList(list: BoardList): string {
 	return name.length > 0 ? name : list.id;
 }
 
-/**
- * The one place the `state` scope is still read as more than an ordinary
- * label: a `state::done` list (any spelling, `state::Done` too) marks the
- * board's done column, which only affects its styling / `done` flag.
- */
+/** `done` marks the Closed list only: a label list is never a done column. */
 function isDoneList(list: BoardList): boolean {
-	if (list.kind === "closed") return true;
-	if (list.kind !== "label") return false;
-	// `state::done`, whatever the spelling (`state::Done` reads as done too)
-	const label = list.label ?? "";
-	return labelScope(label)?.toLowerCase() === STATE_SCOPE && labelName(label).toLowerCase() === "done";
+	return list.kind === "closed";
 }
 
 /** One board's resolved list config (registered project → its board, else derived from columns). */
@@ -427,9 +422,8 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 	const orderRank = (group: GlobalGroup): number => {
 		if (group.kind === "open") return -1;
 		if (group.kind === "closed") return Number.MAX_SAFE_INTEGER;
-		const builtin = BUILTIN_LIST_IDS.indexOf(group.id);
-		if (builtin >= 0) return builtin;
-		return BUILTIN_LIST_IDS.length + discovery.indexOf(group.id);
+		// label groups keep the order in which the projects declare them
+		return discovery.indexOf(group.id);
 	};
 	const columns: BoardColumnView[] = [];
 	for (const id of discovery) {
