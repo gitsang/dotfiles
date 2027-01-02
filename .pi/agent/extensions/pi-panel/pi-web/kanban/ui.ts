@@ -525,6 +525,11 @@ export interface BoardView {
 	all: boolean;
 	project?: string;
 	columns: BoardColumnView[];
+	/**
+	 * archived items matching the filters, independent of the label-column counts
+	 * (the Closed list's own size); mirrors `kanban/query.ts`'s `BoardView`
+	 */
+	closedCount: number;
 	broken: BrokenItemRecord[];
 	/** the List Options the view was rendered with (project config or union) */
 	listOptions?: BoardListOptions;
@@ -1301,6 +1306,21 @@ export function boardItemCount(board: Pick<BoardView, "columns">): number {
  */
 export function closedCountOf(board: Pick<BoardView, "columns">): number {
 	return board.columns.reduce((total, column) => total + (column.closed ?? 0), 0);
+}
+
+/**
+ * True when the board must say where its closed items went even though no label
+ * column can carry a `+N closed` chip: no label list rendered, the Closed list
+ * hidden, and archived items matching the filters (`board.closedCount`). A board
+ * with a label column keeps the per-list `+N closed` chip instead.
+ */
+export function closedNoticeOf(
+	board: Pick<BoardView, "columns" | "closedCount">,
+	closedShown: boolean,
+): boolean {
+	if (closedShown) return false;
+	if ((board.closedCount ?? 0) <= 0) return false;
+	return labelListsOf(board.columns).length === 0;
 }
 
 /** What the board body must show instead of columns (null = render the columns). */

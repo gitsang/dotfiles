@@ -85,7 +85,14 @@ is structured, `{ ok: true, … }` or `{ ok: false, code, error }`, and a
   name (Open/Closed/Doing/…), label? (the full label name), canonical
   (doing/todo/open/closed/…), done, items, closed? }`; a label list whose
   archived items are hidden because the Closed list is off reports them as
-  `closed: N` (counted among the items matching every other filter). With
+  `closed: N` (counted among the items matching every other filter). The board
+  view also carries `closedCount: number` — the archived items matching the
+  filters, independent of the label columns (the Closed list's own size) — so a
+  board with zero label lists still knows it hides closed items and the web
+  board shows a notice naming them and offering to open the Closed list or add
+  a label list (`closedNoticeOf` in `ui.ts`: no label column rendered, Closed
+  list hidden, `closedCount > 0`; a board with a label column keeps the per-list
+  `+N closed` chip instead). With
   `showOpenList` off, a **label-less** item belongs to no list at all, so the
   view counts them in `board.hiddenUnlabeled` (omitted when zero; the global
   overview counts the same way against its union of List Options) — the web
@@ -429,7 +436,11 @@ Layout:
   `state::doing`) + count pill; while a label list hides closed items a
   `+N closed` chip sits next to the count and clicks straight to the Closed list
   (`showClosedList: true` for a project, the local `includeArchived` in the
-  global overview). Its `+` button (add item to that list, a kit `IconButton`)
+  global overview). A board with **no label list** has no such chip: while the
+  Closed list is hidden and `board.closedCount > 0` the board shows a
+  `pi-kanban-closed-notice` banner (`N closed item(s) — enable the Closed list
+  (List Options) or add a label list to see them`, with the same `Show
+  closed` / `Show Closed list` action), so the archived cards never look lost. Its `+` button (add item to that list, a kit `IconButton`)
   is hover/focus-within only and is always visible on touch widths; the Closed
   list has no `+` and a `+` on a label list presets that list's label (`labels =
   [column.label]`; a `+` on Open presets nothing). A label list in a project
@@ -959,13 +970,13 @@ pre-existing rough edges are still open:
 ```bash
 cd /home/sang/.pi/agent/extensions/pi-panel && \
 node /home/sang/.pi/agent/extensions/pi-web/scripts/build-plugin-web.mjs pi-web/kanban
-# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.js (847405 bytes)
+# built /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.js (848807 bytes)
 ```
 
 Run it **from `pi-panel`** (Rolldown labels every inlined module with a
 cwd-relative comment, so another cwd yields different bytes for identical
-sources). The committed bundle was built from that cwd: 847,405 bytes, md5
-`61a4d14fa6bb7c944543499a1fa1ef5c` (rebuilding twice from the same cwd is
+sources). The committed bundle was built from that cwd: 848,807 bytes, md5
+`49a2d096cc76bb1bedde7328b8f0a254` (rebuilding twice from the same cwd is
 byte-identical). Size history: 836,556 bytes in the K3 bundle (`4b581617…`),
 847,995 bytes after the GitLab board-list work (`2a5fa38b…`: Add list / reorder
 / Remove list, the drawer's Related group), 848,850 bytes after the
@@ -975,9 +986,11 @@ hidden-unlabeled notice and the reply-gated list toasts (`719a07a5…`),
 `STATE_TONE` and the state branches are gone, and the move-to sheet became the
 Labels checklist on `update { labels }`), 847,451 bytes after the naming pass
 (+7: `moveByColumn` → `labelByColumn` and the card's title tooltip says
-`Drag to label · Enter to open · h/l labels the adjacent list`) and 847,405
-bytes now (−46: the empty default board — `SEED_BOARD_LABELS` and the list
-build it fed are gone, `DEFAULT_BOARD_LISTS` is `[]`). The K3 growth itself
+`Drag to label · Enter to open · h/l labels the adjacent list`), 847,405
+bytes after the empty default board (−46: `SEED_BOARD_LABELS` and the list
+build it fed are gone, `DEFAULT_BOARD_LISTS` is `[]`) and 848,807 bytes now
+(+1,402: the empty-default-board closed notice — `closedNoticeOf` + the
+`closedCount` notice banner). The K3 growth itself
 was the bundled `select`, `popover`, `command` (cmdk), `sheet`, `checkbox`,
 `collapsible`, `card`, `badge`, `avatar`, `progress`, `skeleton` and `empty`
 primitives plus their utilities in the compiled sheet (24 host component files
@@ -1031,7 +1044,8 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
   (`hash32`, `columnWidthPx`/
   `columnWidthCss` breakpoints, `normalizeQuery`/`activeFilterCount`/
   `hasActiveFilters`, the de-duplicating `boardItemCount`, `closedCountOf`,
-  `emptyStateOf` for both
+  `closedNoticeOf` (the empty-default-board closed-items notice: no label column,
+  Closed hidden, `closedCount > 0`), `emptyStateOf` for both
   payload shapes and the all-closed case, `shortActor`/`avatarInitial`,
   `childProgress` by `archived`), the detail-drawer helpers
   (`parseMarkdown`/`parseMarkdownInline` for the GFM subset, `safeUrl` scheme
@@ -1136,7 +1150,7 @@ cd /home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban && node --test *.test.
 
 Note: `node --test *.test.ts` at the `pi-panel` root only collects that
 directory's files, so these suites run from this directory (or
-`node --test pi-web/kanban/*.test.ts` from `pi-panel`: 138 tests).
+`node --test pi-web/kanban/*.test.ts` from `pi-panel`: 140 tests).
 
 ### K2 suites (`web-css.test.ts`, `web-shadcn.test.ts`)
 

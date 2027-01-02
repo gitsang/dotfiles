@@ -119,6 +119,12 @@ export interface BoardView {
 	/** set for a single-board view */
 	project?: string;
 	columns: BoardColumnView[];
+	/**
+	 * archived items matching the filters, independent of the label-column counts
+	 * (the Closed list's own size). A board with no label list rendered still
+	 * reports them so the UI can point at the Closed list instead of looking empty
+	 */
+	closedCount: number;
 	/** item files that could not be parsed (they are skipped, never fatal) */
 	broken: BrokenItemRecord[];
 	/** the List Options the view was rendered with (project config or override) */
@@ -268,7 +274,9 @@ function boardConfigFor(root: string, projectId: string, project: KanbanProject 
 export function boardView(opts: BoardViewOptions = {}): BoardView {
 	const root = resolveKanbanDir(opts.dir);
 	if (opts.all === true && !opts.project) return globalBoardView(root, opts);
-	if (!opts.project) return { all: false, columns: [], broken: [], listOptions: { ...DEFAULT_LIST_OPTIONS } };
+	if (!opts.project) {
+		return { all: false, columns: [], closedCount: 0, broken: [], listOptions: { ...DEFAULT_LIST_OPTIONS } };
+	}
 	return singleBoardView(root, opts.project, opts);
 }
 
@@ -302,9 +310,13 @@ function singleBoardView(root: string, projectId: string, opts: BoardViewOptions
 	// a label-less item lives in the Open list only, so hiding Open makes it
 	// invisible everywhere — count them so the UI can say so
 	let hiddenUnlabeled = 0;
+	// the archived items matching the filters: the Closed list's size, whether or
+	// not a label column is there to carry a `+N closed` count
+	let closedCount = 0;
 	for (const item of items) {
 		if (!matchesFilterFields(item, opts.filter)) continue;
 		const archived = item.archived === true;
+		if (archived) closedCount += 1;
 		if (!listOptions.showOpenList && !archived && item.labels.length === 0) hiddenUnlabeled += 1;
 		for (const list of lists) {
 			if (!itemInList(item, list)) continue;
@@ -326,7 +338,7 @@ function singleBoardView(root: string, projectId: string, opts: BoardViewOptions
 		const closed = hiddenClosed.get(column.id) ?? 0;
 		if (closed > 0) column.closed = closed;
 	}
-	const view: BoardView = { all: false, project: projectId, columns: viewColumns, broken, listOptions };
+	const view: BoardView = { all: false, project: projectId, columns: viewColumns, closedCount, broken, listOptions };
 	if (hiddenUnlabeled > 0) view.hiddenUnlabeled = hiddenUnlabeled;
 	return view;
 }
@@ -391,9 +403,11 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 
 	const hiddenByGroup = new Map<string, number>();
 	const broken: BrokenItemRecord[] = [];
-	// the same count as the single-board view: with no Open group rendered, a
-	// label-less item belongs to no group at all
+	// the same counts as the single-board view: with no Open group rendered, a
+	// label-less item belongs to no group at all; `closedCount` is the archived
+	// items matching the filters, independent of the label groups
 	let hiddenUnlabeled = 0;
+	let closedCount = 0;
 	for (let projectIndex = 0; projectIndex < projects.length; projectIndex += 1) {
 		const project = projects[projectIndex];
 		const lists = listsByProject[projectIndex];
@@ -403,6 +417,7 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 		for (const item of items) {
 			if (!matchesFilterFields(item, opts.filter)) continue;
 			const archived = item.archived === true;
+			if (archived) closedCount += 1;
 			if (!listOptions.showOpenList && !archived && item.labels.length === 0) hiddenUnlabeled += 1;
 			for (const list of lists) {
 				if (!itemInList(item, list)) continue;
@@ -453,7 +468,7 @@ function globalBoardView(root: string, opts: BoardViewOptions): BoardView {
 		const right = orderRank(groups.get(b.id) as GlobalGroup);
 		return left - right;
 	});
-	const view: BoardView = { all: true, columns, broken, listOptions };
+	const view: BoardView = { all: true, columns, closedCount, broken, listOptions };
 	if (hiddenUnlabeled > 0) view.hiddenUnlabeled = hiddenUnlabeled;
 	return view;
 }

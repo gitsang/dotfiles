@@ -45,6 +45,7 @@ import {
 	boardItemCount,
 	childProgress,
 	closedCountOf,
+	closedNoticeOf,
 	columnDropIndex,
 	columnIndexFromScroll,
 	columnPositionLabel,
@@ -727,6 +728,7 @@ test("findItemInBoard locates an item by project + number", () => {
 	const board: BoardView = {
 		all: false,
 		project: "alpha",
+		closedCount: 0,
 		broken: [],
 		columns: [
 			{ id: "todo", name: "Todo", canonical: "todo", done: false, items: [item({ number: 1 })] },
@@ -1197,6 +1199,7 @@ function boardPayload(options: {
 	project?: string | null;
 	projects?: string[];
 	columns?: BoardView["columns"];
+	closedCount?: number;
 } = {}): BoardPayload {
 	const scope = options.scope ?? "all";
 	const ids = options.projects ?? [];
@@ -1207,6 +1210,7 @@ function boardPayload(options: {
 			all: scope === "all",
 			project: options.project ?? undefined,
 			columns: options.columns ?? [],
+			closedCount: options.closedCount ?? 0,
 			broken: [],
 		},
 		projects: ids.map((id) => project({ id, name: id })),
@@ -1266,6 +1270,24 @@ test("closedCountOf adds up the closed items every column hides", () => {
 		}),
 		3,
 	);
+});
+
+test("closedNoticeOf: an empty default board with closed items says so; zero closed or a label list stays quiet", () => {
+	// no label list rendered (the GitLab default board: Open only) + Closed hidden + closedCount > 0
+	const openOnly = [boardColumn("open", "open", false, [])];
+	assert.equal(closedNoticeOf({ columns: openOnly, closedCount: 2 }, false), true, "the notice renders");
+	// zero archived matches: no notice
+	assert.equal(closedNoticeOf({ columns: openOnly, closedCount: 0 }, false), false, "closedCount 0 renders nothing");
+	// the Closed list is showing: the items are visible, no notice
+	assert.equal(closedNoticeOf({ columns: openOnly, closedCount: 2 }, true), false, "closedShown silences it");
+	// a label list exists: the per-list `+N closed` chip is the discoverability path
+	const withLabel = [
+		boardColumn("open", "open", false, []),
+		{ ...boardColumn("todo", "todo", false, [], 2), kind: "label" as const, label: "state::todo" },
+	];
+	assert.equal(closedNoticeOf({ columns: withLabel, closedCount: 2 }, false), false, "a label column keeps the chip");
+	// an entirely empty payload (global overview with no columns) still notices
+	assert.equal(closedNoticeOf({ columns: [], closedCount: 1 }, false), true);
 });
 
 test("emptyStateOf: a board whose items are all closed says so instead of 'No items yet'", () => {
@@ -2942,6 +2964,35 @@ test("list writes toast only after the RPC answers, and a hidden Open list says 
 	assert.ok(tsx.includes("pi-kanban-unlabeled-notice"), "the notice keeps its marker");
 	assert.ok(bundle.includes("pi-kanban-unlabeled-notice"), "web.js is stale (missing the unlabeled notice)");
 	assert.ok(bundle.includes("hiddenUnlabeled"), "web.js is stale (missing the hiddenUnlabeled count)");
+});
+
+test("the empty default board points at its hidden closed items (closed notice)", () => {
+	const tsx = readSource("web.tsx");
+	const bundle = readSource("web.js");
+	const mirror = readSource("ui.ts");
+	// the kernel's closedCount is mirrored on the web BoardView
+	assert.ok(mirror.includes("closedCount: number;"), "ui.ts mirrors closedCount");
+	assert.ok(mirror.includes("export function closedNoticeOf("), "ui.ts carries the notice predicate");
+	// the notice renders only for a board with no label column, Closed hidden and closedCount > 0
+	assert.ok(tsx.includes("closedNoticeOf(payload.board, closedShown)"), "the notice keys on the helper + closedShown");
+	assert.ok(tsx.includes("closedNoticeOf,"), "web.tsx imports the predicate");
+	assert.ok(tsx.includes("pi-kanban-closed-notice"), "the notice keeps its marker");
+	assert.ok(
+		tsx.includes("closed item{payload.board.closedCount === 1 ? \"\" : \"s\"}"),
+		"the copy counts the closed items",
+	);
+	assert.ok(tsx.includes("enable"), "the copy tells the user how to enable the Closed list");
+	assert.ok(
+		tsx.includes("the Closed list (List Options) or add a label list to see them"),
+		"…and names both ways in",
+	);
+	const noticeStart = tsx.indexOf("closedNoticeOf(payload.board, closedShown)");
+	const notice = tsx.slice(noticeStart, noticeStart + 1200);
+	assert.ok(notice.includes("onClick={() => setClosedList(true)}"), "the notice action opens the Closed list");
+	assert.ok(bundle.includes("pi-kanban-closed-notice"), "web.js is stale (missing the closed notice)");
+	assert.ok(bundle.includes("closedNoticeOf"), "web.js is stale (missing closedNoticeOf)");
+	// a board with a label column keeps its existing per-list `+N closed` chip
+	assert.ok(tsx.includes("+{column.closed} closed"), "the per-list chip is unchanged");
 });
 
 test("the drawer rail is Labels + Related, with no State group and no status", () => {

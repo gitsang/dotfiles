@@ -756,13 +756,16 @@ test("delete: a closed (archived) item goes without force and leaves the board",
 	assert.equal(closed.item.archived, true);
 
 	// hidden from the board but still listed with includeArchived
+	const hiddenBoard = call(root, "board", { project: "alpha" });
 	assert.deepEqual(
-		call(root, "board", { project: "alpha" }).board.columns.flatMap((column: any) => column.items),
+		hiddenBoard.board.columns.flatMap((column: any) => column.items),
 		[],
 	);
+	assert.equal(hiddenBoard.board.closedCount, 1, "the archived item reaches the payload as closedCount");
 	const withArchived = call(root, "board", { project: "alpha", filter: { includeArchived: true } });
 	assert.equal(withArchived.board.columns.flatMap((column: any) => column.items).length, 1);
 	assert.equal(withArchived.board.columns[1].closed, undefined, "no closed count when they are shown");
+	assert.equal(withArchived.board.closedCount, 1, "closedCount still counts the archived match");
 
 	const deleted = call(root, "delete", { project: "alpha", number: item.number });
 	assert.equal(deleted.ok, true);
@@ -950,6 +953,7 @@ test("malformed params never throw (they fail as invalid or are treated as empty
 	const board = handleKanbanRpc("board", { project: "other" }, deps(root));
 	assert.equal(board.ok, true);
 	assert.deepEqual(board.board.columns, [], "an unknown project gets no invented default columns");
+	assert.equal(board.board.closedCount, 0, "the unknown-project fallback still carries closedCount");
 	assert.equal(board.project, "other");
 
 	const registered = handleKanbanRpc(

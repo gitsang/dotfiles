@@ -112,6 +112,7 @@ import {
 	boardItemCount,
 	childProgress,
 	closedCountOf,
+	closedNoticeOf,
 	columnIndexFromScroll,
 	columnPositionLabel,
 	columnScrollLeft,
@@ -5023,6 +5024,25 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						{payload.board.hiddenUnlabeled} unlabeled item(s) are hidden because the Open list is off — turn
 						on Show Open list (List Options) or give them a label
 					</span>
+				</div>
+			)}
+			{payload !== null && closedNoticeOf(payload.board, closedShown) && (
+				<div className={`${NOTICE} ${NOTICE_INFO} pi-kanban-closed-notice`} role="status">
+					<span className={`${NOTICE_ICON} text-muted-foreground`}>
+						<Columns3 size={12} />
+					</span>
+					<span className="min-w-0 flex-[1_1_auto]">
+						{payload.board.closedCount} closed item{payload.board.closedCount === 1 ? "" : "s"} — enable
+						the Closed list (List Options) or add a label list to see them
+					</span>
+					<Btn
+						variant="outline"
+						className="pi-kanban-closed-notice-action"
+						title={closedActionTitle}
+						onClick={() => setClosedList(true)}
+					>
+						{closedActionLabel}
+					</Btn>
 				</div>
 			)}
 

@@ -282,6 +282,7 @@ function boardHandler(input: Record<string, unknown>, deps: KanbanRpcDeps): RpcR
 						all: false,
 						...(project !== null ? { project } : {}),
 						columns: [],
+						closedCount: 0,
 						broken: [],
 						listOptions: { ...DEFAULT_LIST_OPTIONS },
 					};

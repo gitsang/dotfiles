@@ -1203,6 +1203,7 @@ function boardViewLike() {
 	return {
 		all: false,
 		project: "demo",
+		closedCount: 0,
 		columns: [
 			{
 				id: "todo",
@@ -1383,6 +1384,7 @@ test("closed cards are marked in the card meta, the detail overlay, the columns 
 	const view: BoardView = {
 		all: false,
 		project: "demo",
+		closedCount: 0,
 		broken: [],
 		columns: [
 			{ id: "done", name: "Done", canonical: "done", done: false, items: [], closed: 2 },
@@ -1604,6 +1606,7 @@ test("tuiBoardFromView keeps the list kind and label; C shows the Closed column"
 	const view: BoardView = {
 		all: false,
 		project: "demo",
+		closedCount: 0,
 		broken: [],
 		listOptions: { showOpenList: true, showClosedList: true },
 		columns: [

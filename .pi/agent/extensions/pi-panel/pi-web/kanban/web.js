@@ -13946,6 +13946,17 @@ function closedCountOf(board) {
 	return board.columns.reduce((total, column) => total + (column.closed ?? 0), 0);
 }
 /**
+* True when the board must say where its closed items went even though no label
+* column can carry a `+N closed` chip: no label list rendered, the Closed list
+* hidden, and archived items matching the filters (`board.closedCount`). A board
+* with a label column keeps the per-list `+N closed` chip instead.
+*/
+function closedNoticeOf(board, closedShown) {
+	if (closedShown) return false;
+	if ((board.closedCount ?? 0) <= 0) return false;
+	return labelListsOf(board.columns).length === 0;
+}
+/**
 * Which empty state a board payload calls for.
 *
 * The two payload shapes behave differently: a project board keeps every
@@ -18698,6 +18709,32 @@ function KanbanPanel({ plugin, host }) {
 					className: "min-w-0 flex-[1_1_auto]",
 					children: [payload.board.hiddenUnlabeled, " unlabeled item(s) are hidden because the Open list is off — turn on Show Open list (List Options) or give them a label"]
 				})]
+			}),
+			payload !== null && closedNoticeOf(payload.board, closedShown) && /* @__PURE__ */ jsxs("div", {
+				className: `${NOTICE} ${NOTICE_INFO} pi-kanban-closed-notice`,
+				role: "status",
+				children: [
+					/* @__PURE__ */ jsx("span", {
+						className: `${NOTICE_ICON} text-muted-foreground`,
+						children: /* @__PURE__ */ jsx(Columns3, { size: 12 })
+					}),
+					/* @__PURE__ */ jsxs("span", {
+						className: "min-w-0 flex-[1_1_auto]",
+						children: [
+							payload.board.closedCount,
+							" closed item",
+							payload.board.closedCount === 1 ? "" : "s",
+							" — enable the Closed list (List Options) or add a label list to see them"
+						]
+					}),
+					/* @__PURE__ */ jsx(Btn, {
+						variant: "outline",
+						className: "pi-kanban-closed-notice-action",
+						title: closedActionTitle,
+						onClick: () => setClosedList(true),
+						children: closedActionLabel
+					})
+				]
 			}),
 			payload === null ? error !== null ? /* @__PURE__ */ jsx(EmptyState, {
 				icon: /* @__PURE__ */ jsx(TriangleExclamationPoint, { size: 28 }),

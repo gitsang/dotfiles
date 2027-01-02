@@ -1137,3 +1137,313 @@ test("v3 gate: an explicit migrate run on a fresh pure-label store writes nothin
 		assert.deepEqual(afterSecond.get(path), snapshot, `${path} is untouched (content and mtime)`);
 	}
 });
+
+// ---------------------------------------------------------------------------
+// Item-shape gate: vintage is not enough — a legacy board with no `status`
+// anywhere (the 073bc5a/e93ab84 mid-window boards) is never seeded or minted
+// ---------------------------------------------------------------------------
+
+/** A pre-v3-shaped registry entry that already carries a board config (no migratedAt). */
+function seedMidWindowRegistry(root: string, projectId: string, labels: string[] = ["yauth"]): void {
+	writeFileSync(
+		projectsFilePath(root),
+		`${JSON.stringify(
+			{
+				v: 1,
+				projects: [
+					{
+						id: projectId,
+						name: projectId,
+						columns: defaultColumns(),
+						board: { lists: [], showOpenList: true, showClosedList: false },
+						labels,
+						repos: [],
+						paths: [],
+						createdAt: 1,
+						updatedAt: 1,
+					},
+				],
+			},
+			null,
+			2,
+		)}\n`,
+	);
+}
+
+/** Pin a board's meta to the mid-window vintage: `v: 1`, no `migratedAt`. */
+function pinMetaV1(root: string, projectId: string): void {
+	const path = boardPaths(root, projectId).metaFile;
+	const rawMeta = JSON.parse(readFileSync(path, "utf8"));
+	delete rawMeta.migratedAt;
+	rawMeta.v = 1;
+	writeFileSync(path, `${JSON.stringify(rawMeta, null, 2)}\n`);
+}
+
+test("item-shape gate: a mid-window board (meta v1, pure-label items, no status) is left byte-identical", () => {
+	const root = makeRoot();
+	// registry: board config + migratedAt + a pure label pool (the mid-window shape)
+	seedV3Registry(root, "alpha", ["yauth"]);
+	seedV3Board(
+		root,
+		"alpha",
+		[
+			{ number: 1, labels: [], rev: 2 }, // label-less, no status field
+			{ number: 2, labels: ["yauth"], rev: 5 }, // pure label, no status field
+			{ number: 3, labels: ["state::doing"], rev: 1 }, // an ordinary label
+		],
+		["yauth"],
+	);
+	// the old writeMeta did not stamp v3: the board sits at meta.v = 1
+	pinMetaV1(root, "alpha");
+	const before = treeSnapshot(root);
+
+	const result = migrateAllBoards(root, { now: NOW });
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.ok(result.ok);
+	assert.equal(result.report.itemsChanged, 0, "no status item: nothing to backfill");
+	assert.equal(result.report.statusesStripped, 0);
+	assert.equal(result.report.backup, null, "a no-op run makes no backup");
+	assert.deepEqual(result.report.projects[0].labelsAdded, [], "the pool is not re-seeded");
+	assert.equal(result.report.projects[0].boardAdded, false);
+
+	// no state::todo is minted on the label-less item, revs untouched, no event
+	assert.deepEqual(itemOf(root, "alpha", 1).labels, [], "a label-less item stays label-less");
+	assert.deepEqual(itemOf(root, "alpha", 2).labels, ["yauth"]);
+	assert.deepEqual(itemOf(root, "alpha", 3).labels, ["state::doing"]);
+	assert.equal(itemOf(root, "alpha", 1).rev, 2);
+	assert.equal(itemOf(root, "alpha", 2).rev, 5);
+	assert.equal(listEvents(root, "alpha").length, 1, "no migration event was appended");
+	// the whole tree (registry, meta, items, events) is content- and mtime-identical
+	const after = treeSnapshot(root);
+	assert.deepEqual([...after.keys()], [...before.keys()], "no file was added or removed");
+	for (const [path, snapshot] of before) assert.deepEqual(after.get(path), snapshot, `${path} is untouched`);
+	assert.equal(JSON.parse(readFileSync(boardPaths(root, "alpha").metaFile, "utf8")).v, 1, "meta stays v1");
+
+	// idempotent: a second run is just as quiet
+	const second = migrateAllBoards(root, { now: NOW + 1 });
+	assert.equal(second.ok && second.report.itemsChanged, 0);
+	assert.equal(second.ok && second.report.backup, null);
+	const afterSecond = treeSnapshot(root);
+	for (const [path, snapshot] of before) assert.deepEqual(afterSecond.get(path), snapshot, `${path} still untouched`);
+});
+
+test("item-shape gate: a mid-window board without migratedAt is not stamped either (0 writes)", () => {
+	const root = makeRoot();
+	// a board created by the mid-window code: registry board config, NO migratedAt
+	seedMidWindowRegistry(root, "alpha", ["yauth"]);
+	seedV3Board(root, "alpha", [{ number: 1, labels: [] }, { number: 2, labels: ["yauth"] }], ["yauth"]);
+	pinMetaV1(root, "alpha");
+	const before = treeSnapshot(root);
+
+	const result = migrateAllBoards(root, { now: NOW });
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.ok(result.ok);
+	assert.equal(result.report.itemsChanged, 0);
+	assert.equal(result.report.statusesStripped, 0);
+	assert.equal(result.report.backup, null);
+	assert.deepEqual(result.report.projects[0].labelsAdded, []);
+	// migratedAt is stamped only by an actual migration, never by a no-op run
+	const entry = JSON.parse(readFileSync(projectsFilePath(root), "utf8")).projects[0];
+	assert.equal(entry.board.migratedAt, undefined, "no migratedAt on a no-op run");
+	assert.deepEqual(entry.labels, ["yauth"]);
+	const after = treeSnapshot(root);
+	assert.deepEqual([...after.keys()], [...before.keys()], "no file was added or removed");
+	for (const [path, snapshot] of before) assert.deepEqual(after.get(path), snapshot, `${path} is untouched`);
+
+	// second run stays quiet
+	const second = migrateAllBoards(root, { now: NOW + 1 });
+	assert.equal(second.ok && second.report.itemsChanged, 0);
+	const afterSecond = treeSnapshot(root);
+	for (const [path, snapshot] of before) assert.deepEqual(afterSecond.get(path), snapshot, `${path} still untouched`);
+});
+
+test("item-shape gate: a pre-v3 board whose items still carry `status` is backfilled and seeded", () => {
+	const root = makeRoot();
+	// registry already has a board config (not boardAdded), meta v1 with no migratedAt
+	seedMidWindowRegistry(root, "alpha", ["bug"]);
+	seedLegacyBoard(root, "alpha", [
+		{ number: 1, status: "doing", labels: ["bug"], rev: 3 },
+		{ number: 2, status: "", labels: [], rev: 1 }, // an empty status falls back to state::todo
+		{ number: 3, labels: [], rev: 4 }, // NO status key: never minted, never rewritten
+		{ number: 4, status: "done", labels: ["state::doing"], rev: 2 }, // label is authoritative
+	]);
+	pinMetaV1(root, "alpha");
+	const metaPath = boardPaths(root, "alpha").metaFile;
+
+	const result = migrateAllBoards(root, { now: NOW, backup: false });
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.ok(result.ok);
+	assert.equal(result.report.itemsChanged, 3, "only the three status-carrying items are rewritten");
+	assert.equal(result.report.statusesStripped, 3);
+	assert.deepEqual(result.report.projects[0].labelsAdded, [...SEED_BOARD_LABELS]);
+	assert.deepEqual(itemOf(root, "alpha", 1).labels, ["bug", "state::doing"]);
+	assert.deepEqual(itemOf(root, "alpha", 2).labels, ["state::todo"], "empty status → default state");
+	assert.deepEqual(itemOf(root, "alpha", 3).labels, [], "a status-less label-less item is never minted");
+	assert.equal(itemOf(root, "alpha", 3).rev, 4, "and its file is not rewritten");
+	assert.deepEqual(itemOf(root, "alpha", 4).labels, ["state::doing"], "an existing state label stays authoritative");
+	const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+	assert.equal(meta.v, 3);
+	assert.equal(meta.migratedAt, NOW);
+	assert.deepEqual(meta.labels.slice(0, 4), [...SEED_BOARD_LABELS]);
+	const entry = JSON.parse(readFileSync(projectsFilePath(root), "utf8")).projects[0];
+	assert.equal(entry.board.migratedAt, NOW, "the registry stamps migratedAt on an actual migration");
+	assert.deepEqual(entry.labels, [...SEED_BOARD_LABELS, "bug"]);
+
+	// idempotent: a second run writes nothing
+	const snapshot = treeSnapshot(root);
+	const second = migrateAllBoards(root, { now: NOW + 1 });
+	assert.equal(second.ok && second.report.itemsChanged, 0);
+	assert.equal(second.ok && second.report.statusesStripped, 0);
+	assert.equal(second.ok && second.report.backup, null);
+	const afterSecond = treeSnapshot(root);
+	for (const [path, snap] of snapshot) assert.deepEqual(afterSecond.get(path), snap, `${path} is untouched`);
+});
+
+test("item-shape gate: a v3 status write-back is stripped only — no backfill, no seed, no meta stamp", () => {
+	const root = makeRoot();
+	// v3 board (meta.v 3) whose registry entry has no migratedAt: the strip must not
+	// push seed labels or a migratedAt stamp into the registry or meta
+	seedMidWindowRegistry(root, "alpha", ["yauth"]);
+	seedV3Board(
+		root,
+		"alpha",
+		[
+			{ number: 1, labels: ["yauth"], status: "doing", rev: 3 },
+			{ number: 2, labels: [], status: "todo", rev: 1 },
+			{ number: 3, labels: ["yauth"], rev: 7 },
+		],
+		["yauth"],
+	);
+	const paths = boardPaths(root, "alpha");
+	const metaBefore = readFileSync(paths.metaFile, "utf8");
+	const registryBefore = readFileSync(projectsFilePath(root), "utf8");
+
+	const result = migrateAllBoards(root, { now: NOW, backup: false });
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.ok(result.ok);
+	assert.equal(result.report.itemsChanged, 2);
+	assert.equal(result.report.statusesStripped, 2);
+	assert.deepEqual(result.report.projects[0].labelsAdded, [], "no seed label on a v3 board");
+	const onDisk1 = JSON.parse(readFileSync(join(paths.itemsDir, "1.json"), "utf8"));
+	const onDisk2 = JSON.parse(readFileSync(join(paths.itemsDir, "2.json"), "utf8"));
+	assert.equal(Object.hasOwn(onDisk1, "status"), false);
+	assert.equal(Object.hasOwn(onDisk2, "status"), false);
+	assert.deepEqual(itemOf(root, "alpha", 1).labels, ["yauth"], "no state::doing minted");
+	assert.deepEqual(itemOf(root, "alpha", 2).labels, [], "no state::todo minted");
+	assert.equal(itemOf(root, "alpha", 1).rev, 4);
+	assert.equal(itemOf(root, "alpha", 2).rev, 2);
+	assert.deepEqual(listEvents(root, "alpha").slice(1).map((event) => event.patch), [{}, {}], "strip-only events");
+	// meta.v stays 3 (no migratedAt, no seed labels) and the registry is untouched
+	assert.equal(readFileSync(paths.metaFile, "utf8"), metaBefore);
+	assert.equal(readFileSync(projectsFilePath(root), "utf8"), registryBefore);
+	// item 3 (no status) is untouched
+	assert.deepEqual(itemOf(root, "alpha", 3).labels, ["yauth"]);
+	assert.equal(itemOf(root, "alpha", 3).rev, 7);
+
+	// idempotent
+	const snapshot = treeSnapshot(root);
+	const second = migrateAllBoards(root, { now: NOW + 1 });
+	assert.equal(second.ok && second.report.itemsChanged, 0);
+	assert.equal(second.ok && second.report.backup, null);
+	const afterSecond = treeSnapshot(root);
+	for (const [path, snap] of snapshot) assert.deepEqual(afterSecond.get(path), snap, `${path} is untouched`);
+});
+
+test("item-shape gate: an interrupted run backfills only boards with a status item", () => {
+	const root = makeRoot();
+	// both registry entries were stamped `migratedAt` by the interrupted registry
+	// step, but neither board's meta.json landed: alpha still has status items,
+	// beta is already pure-label (the item-shape gate must leave beta alone)
+	writeFileSync(
+		projectsFilePath(root),
+		`${JSON.stringify(
+			{
+				v: 1,
+				projects: [
+					{
+						id: "alpha",
+						name: "alpha",
+						columns: defaultColumns(),
+						board: { lists: [], showOpenList: true, showClosedList: false, migratedAt: NOW - 10 },
+						labels: [...SEED_BOARD_LABELS],
+						repos: [],
+						paths: [],
+						createdAt: 1,
+						updatedAt: 1,
+					},
+					{
+						id: "beta",
+						name: "beta",
+						columns: defaultColumns(),
+						board: { lists: [], showOpenList: true, showClosedList: false, migratedAt: NOW - 10 },
+						labels: [...SEED_BOARD_LABELS],
+						repos: [],
+						paths: [],
+						createdAt: 1,
+						updatedAt: 1,
+					},
+				],
+			},
+			null,
+			2,
+		)}\n`,
+	);
+	const writeBoardWithoutMeta = (projectId: string, items: unknown[]): void => {
+		const paths = boardPaths(root, projectId);
+		mkdirSync(paths.itemsDir, { recursive: true });
+		for (const item of items) {
+			const number = (item as { number: number }).number;
+			writeFileSync(join(paths.itemsDir, `${number}.json`), `${JSON.stringify(item, null, 2)}\n`);
+		}
+		writeFileSync(
+			paths.eventsFile,
+			`${JSON.stringify({
+				v: 1,
+				ts: 1000,
+				actor: { id: "agent:tester", kind: "agent", name: "tester" },
+				item: 1,
+				op: "create",
+				patch: { title: [null, "item 1"] },
+				rev: 1,
+			})}\n`,
+		);
+	};
+	writeBoardWithoutMeta("alpha", [
+		{ number: 1, project: "alpha", title: "legacy", status: "doing", labels: [], order: ORDER_STEP, rev: 1, createdAt: 1, updatedAt: 1, closedAt: null },
+	]);
+	writeBoardWithoutMeta("beta", [
+		{ number: 1, project: "beta", title: "pure", labels: ["yauth"], order: ORDER_STEP, rev: 2, createdAt: 1, updatedAt: 1, closedAt: null },
+		{ number: 2, project: "beta", title: "bare", labels: [], order: 2 * ORDER_STEP, rev: 1, createdAt: 1, updatedAt: 1, closedAt: null },
+	]);
+	const alphaPaths = boardPaths(root, "alpha");
+	const betaPaths = boardPaths(root, "beta");
+	const betaBefore = treeSnapshot(betaPaths.boardDir);
+
+	const result = migrateAllBoards(root, { now: NOW, backup: false });
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.ok(result.ok);
+	assert.equal(result.report.projects.find((entry) => entry.project === "alpha")?.itemsChanged, 1);
+	assert.equal(result.report.projects.find((entry) => entry.project === "beta")?.itemsChanged, 0);
+	// alpha: finished — state label backfilled, status stripped, meta written at v3
+	assert.deepEqual(itemOf(root, "alpha", 1).labels, ["state::doing"]);
+	const alphaMeta = JSON.parse(readFileSync(alphaPaths.metaFile, "utf8"));
+	assert.equal(alphaMeta.v, 3);
+	assert.equal(alphaMeta.migratedAt, NOW);
+	// beta: 0 writes — no meta.json created, every file byte- and mtime-identical
+	assert.equal(existsSync(betaPaths.metaFile), false, "no meta.json for a board with nothing to migrate");
+	const betaAfter = treeSnapshot(betaPaths.boardDir);
+	assert.deepEqual([...betaAfter.keys()].sort(), [...betaBefore.keys()].sort(), "no file was added or removed");
+	for (const [path, snap] of betaBefore) assert.deepEqual(betaAfter.get(path), snap, `${path} is untouched`);
+	assert.deepEqual(itemOf(root, "beta", 1).labels, ["yauth"]);
+	assert.deepEqual(itemOf(root, "beta", 2).labels, [], "a label-less item stays label-less");
+	assert.equal(itemOf(root, "beta", 2).rev, 1);
+
+	// second run: nothing left to do anywhere (beta still writes nothing)
+	const snapshot = treeSnapshot(root);
+	const second = migrateAllBoards(root, { now: NOW + 1 });
+	assert.equal(second.ok && second.report.itemsChanged, 0);
+	assert.equal(second.ok && second.report.statusesStripped, 0);
+	assert.equal(second.ok && second.report.backup, null);
+	const afterSecond = treeSnapshot(root);
+	for (const [path, snap] of snapshot) assert.deepEqual(afterSecond.get(path), snap, `${path} is untouched`);
+});

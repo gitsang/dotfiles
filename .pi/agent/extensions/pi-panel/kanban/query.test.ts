@@ -851,10 +851,52 @@ test("a project with the default board renders Open (and Closed on request) and 
 	assert.deepEqual(columnIds(view.columns), ["open"], "no label list is seeded onto a fresh board");
 	assert.deepEqual(itemNumbers(view.columns[0]), [item.number]);
 	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: false });
+	// no label column can carry a `+N closed` chip: closedCount is the board's only
+	// way to report the archived item so the UI can point at the Closed list
+	assert.equal(view.closedCount, 1, "the archived item is counted without any label column");
 
 	const withClosed = boardView({ dir: root, project: "fresh", showClosedList: true });
 	assert.deepEqual(columnIds(withClosed.columns), ["open", "closed"]);
+	assert.equal(withClosed.closedCount, 1, "closedCount is independent of the Closed list being rendered");
 
 	// the label is still there — it simply has no list until the user adds one
 	assert.deepEqual(itemView("fresh", item.number, { dir: root })?.item.labels, ["yauth"]);
+});
+
+test("boardView.closedCount counts the archived items matching the filters, independent of the label columns", () => {
+	const root = makeRoot();
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
+	const open = create(root, "demo", "open one", { labels: ["ui", "state::todo"] });
+	const closedA = create(root, "demo", "closed one", { labels: ["ui", "state::todo"] });
+	const closedB = create(root, "demo", "closed two", { labels: ["docs", "state::todo"] });
+	claimItem(root, "demo", closedA.number, { actor: "agent:alice" });
+	archiveItem(root, "demo", closedA.number, { actor: ACTOR });
+	archiveItem(root, "demo", closedB.number, { actor: ACTOR });
+
+	// both archived items are counted whether or not the Closed list / label lists render
+	const view = boardView({ dir: root, project: "demo" });
+	assert.equal(view.closedCount, 2);
+	const withClosed = boardView({ dir: root, project: "demo", showClosedList: true });
+	assert.equal(withClosed.closedCount, 2, "still 2 when the Closed list is shown");
+	assert.equal(boardView({ dir: root, project: "demo", filter: { includeArchived: true } }).closedCount, 2);
+
+	// every other filter applies (labelled, assigned, text), just like the per-list counts
+	assert.equal(boardView({ dir: root, project: "demo", filter: { label: "ui" } }).closedCount, 1);
+	assert.equal(boardView({ dir: root, project: "demo", filter: { label: "state::todo" } }).closedCount, 2);
+	assert.equal(boardView({ dir: root, project: "demo", filter: { assignee: "agent:alice" } }).closedCount, 1);
+	assert.equal(boardView({ dir: root, project: "demo", filter: { q: "closed two" } }).closedCount, 1);
+	assert.equal(boardView({ dir: root, project: "demo", filter: { q: "nothing" } }).closedCount, 0);
+	assert.equal(open.number > 0, true, "the open item never counts as closed");
+
+	// the global overview sums every project's archived matches
+	createProject({ id: "other", name: "Other", board: { lists: ["ui"] } }, root);
+	const closedC = create(root, "other", "other closed", { labels: ["ui"] });
+	archiveItem(root, "other", closedC.number, { actor: ACTOR });
+	assert.equal(boardView({ dir: root, all: true }).closedCount, 3);
+	assert.equal(boardView({ dir: root, all: true, filter: { label: "ui" } }).closedCount, 2);
+	assert.equal(boardView({ dir: root, all: true, filter: { q: "nothing" } }).closedCount, 0);
+
+	// the empty shell (no project, no `all`) reports 0
+	const empty = makeRoot();
+	assert.equal(boardView({ dir: empty }).closedCount, 0);
 });
