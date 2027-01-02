@@ -5,6 +5,7 @@ import {
   ACTIVE_TURN_OFFSET,
   CUSTOM_FOLD_MIN_CHARS,
   NAV_TEXT_MAX,
+  answerPreviewText,
   buildTurns,
   firstLinePreview,
   formatToolSummary,
@@ -368,6 +369,66 @@ test("turnNavEntries: leading turn (no user message) has no text preview", () =>
   assert.equal(entries[0].text, "");
   assert.equal(entries[0].title, "#1 · 1 步");
   assert.equal(entries[1].text, "hello");
+});
+
+test("answerPreviewText: last assistant text, first line only, truncated at NAV_TEXT_MAX", () => {
+  const [oneLine] = buildTurns([
+    user("u1", "question"),
+    tool("c1", "bash"),
+    assistant("a1", [{ type: "text", text: "  Refactored the module  \nand updated the tests" }]),
+  ]);
+  assert.equal(answerPreviewText(oneLine), "Refactored the module");
+
+  // The last assistant item carrying text wins; a trailing thinking-only / tool
+  // item inside the answer tail is skipped.
+  const [multi] = buildTurns([
+    user("u1", "question"),
+    assistant("a1", [{ type: "text", text: "first reply" }]),
+    assistant("a2", [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "final reply" }]),
+    assistant("a3", [{ type: "thinking", thinking: "still thinking" }]),
+    tool("c1", "bash"),
+  ]);
+  assert.equal(answerPreviewText(multi), "final reply");
+
+  // Text blocks of one assistant item are joined before the first line is taken.
+  const [blocks] = buildTurns([
+    user("u1", "question"),
+    assistant("a1", [
+      { type: "text", text: "line one" },
+      { type: "text", text: "line two" },
+    ]),
+  ]);
+  assert.equal(answerPreviewText(blocks), "line one");
+
+  const long = "word ".repeat(NAV_TEXT_MAX);
+  const [longTurn] = buildTurns([user("u1", "question"), assistant("a1", [{ type: "text", text: long }])]);
+  assert.equal(answerPreviewText(longTurn).length, NAV_TEXT_MAX);
+  assert.ok(answerPreviewText(longTurn).endsWith("…"));
+
+  // No assistant text at all: tools only, an error-only reply, or no reply yet.
+  const [toolsOnly] = buildTurns([user("u1", "question"), tool("c1", "bash")]);
+  assert.equal(answerPreviewText(toolsOnly), "");
+  const [errorOnly] = buildTurns([user("u1", "question"), assistant("a1", [], { errorMessage: "boom" })]);
+  assert.equal(answerPreviewText(errorOnly), "");
+  const [noReply] = buildTurns([user("u1", "question")]);
+  assert.equal(answerPreviewText(noReply), "");
+});
+
+test("turnNavEntries: entries carry the answer preview, the title sentence stays unchanged", () => {
+  const turns = buildTurns([
+    user("u1", "first question", 1_000),
+    tool("c1", "bash", { status: "ok", timestamp: 1_200 }),
+    assistant("a1", [{ type: "text", text: "Done: refactored.\nMore detail." }], { timestamp: 2_000 }),
+    user("u2", "second question"),
+  ]);
+  const entries = turnNavEntries(turns);
+  assert.equal(entries[0].text, "first question");
+  assert.equal(entries[0].answer, "Done: refactored.");
+  // The hover card has its own line for the answer; `title` keeps the old sentence.
+  assert.ok(!entries[0].title.includes("Done: refactored."), "the answer preview stays out of title");
+  assert.equal(entries[1].answer, "");
+  assert.equal(entries[1].text, "second question");
+  assert.equal(entries[1].title, "#2 · second question");
 });
 
 test("pickActiveTurnKey: first anchor, middle anchors, gaps and bottom stickiness", () => {

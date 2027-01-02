@@ -439,6 +439,8 @@ export interface TurnNavEntry {
   number: number;
   /** Single-line preview of the opener (user or injected message; "" without one). */
   text: string;
+  /** Single-line preview of the final answer ("" when the turn has no assistant text). */
+  answer: string;
   steps: number;
   tools: string;
   durationMs: number | null;
@@ -454,7 +456,21 @@ function openerPreviewText(opener: ConversationItem | null): string {
   return "";
 }
 
-/** Navigation rail entries for `turns` (one chip per turn, numbered from 1). */
+/**
+ * Preview of a turn's final answer: the text blocks of the last assistant item
+ * that carries visible text, first line only (`""` when the turn has none).
+ */
+export function answerPreviewText(turn: Turn): string {
+  for (let index = turn.answer.length - 1; index >= 0; index -= 1) {
+    const item = turn.answer[index];
+    if (item.kind !== "assistant" || !hasVisibleText(item)) continue;
+    const text = item.blocks.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+    return firstLinePreview(text, NAV_TEXT_MAX);
+  }
+  return "";
+}
+
+/** Navigation rail entries for `turns` (one line per turn, numbered from 1). */
 export function turnNavEntries(turns: readonly Turn[]): TurnNavEntry[] {
   return turns.map((turn, index) => {
     const number = index + 1;
@@ -470,6 +486,7 @@ export function turnNavEntries(turns: readonly Turn[]): TurnNavEntry[] {
       key: turn.key,
       number,
       text,
+      answer: answerPreviewText(turn),
       steps: turn.steps,
       tools,
       durationMs: turn.durationMs,

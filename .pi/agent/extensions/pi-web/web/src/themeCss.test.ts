@@ -413,7 +413,7 @@ test("theme-sensitive surfaces stay on variables (selection, scrollbars, code, p
   assert.match(toolCard, /bg-code/, "tool output keeps the code surface token");
   assert.doesNotMatch(cleanCss, /\.tool-card\s*\{/, "hand-written tool card rule removed");
   assert.match(toolCard, /bg-card/, "tool card keeps the elevated surface token");
-  assert.match(turnNav, /bg-primary-soft text-primary/, "active turn chip keeps the accent-soft surface");
+  assert.match(turnNav, /w-\[18px\] bg-primary/, "active turn line keeps the accent surface");
   assert.doesNotMatch(cleanCss, /\n\.turn-nav-item\.active\s*\{/, "hand-written turn nav active rule removed");
   // Phase 2c: the legacy `.btn*` / `.icon-btn` rules are gone — every button is
   // a kit `Btn` / `IconButton` or a shadcn `Button` on the accent tokens the

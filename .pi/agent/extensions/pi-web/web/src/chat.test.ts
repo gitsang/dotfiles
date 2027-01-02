@@ -49,7 +49,7 @@ const LIVE_HOOKS: Record<string, string[]> = {
   "./components/MessageItems.tsx": ["msg-body-collapsed"],
   "./components/TurnProcess.tsx": ["turn-process-head", "turn-process-hint", "turn-process-body"],
   "./components/ToolCard.tsx": ["tool-head", "tool-body"],
-  "./components/TurnNav.tsx": ["turn-nav", "turn-nav-item", "turn-nav-num", "turn-nav-dot"],
+  "./components/TurnNav.tsx": ["turn-nav", "turn-nav-item", "turn-nav-bar"],
   "./components/Composer.tsx": [
     "composer",
     "composer-input",
@@ -303,8 +303,12 @@ test("stylesheet: the 2b rules are gone, the geometry / fold / mobile layer stay
   assert.ok(wide, "≤900px block");
   assert.match(wide[1], /--turn-nav-w: 14px;/);
   assert.match(wide[1], /\.turn-nav \{[^}]*width: 14px;/);
-  assert.match(wide[1], /\.turn-nav-item \{[^}]*min-width: 8px;[^}]*width: 8px;[^}]*height: 8px;/);
-  assert.match(wide[1], /\.turn-nav-num,\s*\n\s*\.turn-nav-dot \{\s*display: none;/);
+  assert.match(wide[1], /\.turn-nav-item \{[^}]*height: 12px;/);
+  assert.match(wide[1], /\.turn-nav-bar \{\s*width: 6px;/);
+  assert.match(wide[1], /\.turn-nav-item:hover \.turn-nav-bar,\s*\n\s*\.turn-nav-item:focus-visible \.turn-nav-bar,\s*\n\s*\.turn-nav-item\[data-active="true"\] \.turn-nav-bar \{\s*width: 8px;/);
+  // the retired narrow tick blocks (8×8 squares, hidden chip chrome) stay gone.
+  assert.doesNotMatch(wide[1], /\.turn-nav-num,/);
+  assert.doesNotMatch(wide[1], /\.turn-nav-item\.active \{/);
   const narrowest = /@media \(max-width: 560px\) \{([\s\S]*?)\n\}/.exec(cleanCss);
   assert.ok(narrowest, "≤560px block");
   assert.match(narrowest[1], /--turn-nav-w: 0px;/);
@@ -414,7 +418,7 @@ test("fold DOM contract: aria-expanded/controls, hidden body, data-fold-state, m
   );
 });
 
-test("turn rail: in-flow --turn-nav-w column, chip buttons and keyboard navigation (no ScrollArea)", () => {
+test("turn rail: in-flow --turn-nav-w column, line buttons, hover card and keyboard navigation (no ScrollArea)", () => {
   const nav = code("./components/TurnNav.tsx");
   // Geometry: in-flow column of `--turn-nav-w`, own hidden-scrollbar scrollbox.
   assert.match(nav, /w-\[var\(--turn-nav-w\)\]/);
@@ -422,16 +426,40 @@ test("turn rail: in-flow --turn-nav-w column, chip buttons and keyboard navigati
   assert.match(nav, /overflow-y-auto/);
   assert.match(nav, /\[scrollbar-width:none\]/);
   assert.doesNotMatch(nav, /ScrollArea/, "the rail must keep its own scrollbox (geometry + chip-scroll logic)");
-  // Semantics: labelled landmark, chip buttons with `data-nav-key` + aria-current.
+  // Semantics: labelled landmark, line buttons with `data-nav-key` + aria-current.
   assert.match(nav, /aria-label="Turn navigation"/);
   assert.match(nav, /from "@\/components\/ui\/button"/);
   assert.match(nav, /data-nav-key=\{entry\.key\}/);
   assert.match(nav, /aria-label=\{entry\.title\}/);
-  assert.match(nav, /title=\{entry\.title\}/);
+  assert.doesNotMatch(nav, /title=\{entry\.title\}/, "a native title tooltip would double up with the Radix hover card");
   assert.match(nav, /aria-current=\{active \? "true" : undefined\}/);
   assert.match(nav, /data-active=\{active \? "true" : undefined\}/);
-  assert.doesNotMatch(nav, /<button/, "chips are shadcn Buttons");
-  // Keyboard: ArrowUp/ArrowDown/Home/End move between chips and jump.
+  assert.doesNotMatch(nav, /<button/, "lines are shadcn Buttons");
+  // Horizontal lines: one 2px bar per turn, 10px → 18px, accent when active.
+  assert.match(nav, /turn-nav-bar/);
+  assert.match(nav, /h-\[2px\] rounded-full/);
+  assert.match(nav, /w-\[10px\] bg-input/, "inactive line: short and low-contrast (--border-strong)");
+  assert.match(nav, /"w-\[18px\] bg-primary"/, "active line: long and accent");
+  assert.match(nav, /entry\.hasError && !active && "bg-destructive"/, "a failed turn keeps a destructive line");
+  assert.doesNotMatch(nav, /turn-nav-num|turn-nav-dot/, "the number chip and error dot are gone");
+  // Hover / keyboard focus lengthens that line (no transition under reduced motion).
+  assert.match(nav, /group\/nav h-\[16px\] w-full/);
+  assert.match(nav, /hover:bg-transparent/, "the ghost hover surface is suppressed (the line is the affordance)");
+  assert.match(nav, /group-hover\/nav:w-\[18px\]/);
+  assert.match(nav, /group-focus-visible\/nav:w-\[18px\]/);
+  assert.match(nav, /transition-\[width\] duration-200 ease-out/);
+  assert.match(nav, /motion-reduce:transition-none/);
+  // Hover card: Radix Tooltip (global provider) opening on the left with the
+  // turn summary — number, opener preview, answer preview, step/tool meta.
+  assert.match(nav, /from "@\/components\/ui\/tooltip"/);
+  assert.match(nav, /<TooltipTrigger asChild>/);
+  assert.match(nav, /<TooltipContent side="left" sideOffset=\{8\}/);
+  assert.match(nav, /w-64 max-w-64 flex-col items-start gap-1/, "the multi-line card overrides the default inline-flex row");
+  assert.match(nav, /#\{entry\.number\}/);
+  assert.match(nav, /entry\.text \|\| "（无用户消息）"/);
+  assert.match(nav, /entry\.answer && <span/, "the answer preview renders only when the turn has one");
+  assert.match(nav, /navEntryMeta\(entry\)/);
+  // Keyboard: ArrowUp/ArrowDown/Home/End move between lines and jump.
   for (const key of ["ArrowDown", "ArrowUp", "Home", "End"]) {
     assert.ok(nav.includes(`key !== "${key}"`), `TurnNav handles ${key}`);
   }
