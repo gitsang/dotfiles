@@ -35,7 +35,6 @@ import {
 	writeJsonAtomic,
 } from "./io.ts";
 import {
-	SEED_BOARD_LABELS,
 	boardConfigFromColumns,
 	defaultBoardConfig,
 	defaultColumns,
@@ -273,7 +272,7 @@ export interface CreateProjectInput {
 	/** informational: local directories of this project */
 	paths?: readonly string[];
 	columns?: readonly ColumnDef[];
-	/** board lists + Open/Closed toggles; omit to derive it from `columns` (or the seed board) */
+	/** board lists + Open/Closed toggles; omit to derive it from `columns` (or the empty default board) */
 	board?: unknown;
 	labels?: readonly string[];
 	/** clock override for tests */
@@ -320,8 +319,9 @@ export function createProject(
 						: columns.length > 0
 							? boardConfigFromColumns(columns)
 							: defaultBoardConfig(),
-				// the seed labels are always part of the pool (convenience, not a policy)
-				labels: cleanLabels([...SEED_BOARD_LABELS, ...labels]),
+				// the pool is the caller's labels only: no label name is seeded into a
+				// new project (the historical v3 seed belongs to the migration alone)
+				labels,
 				createdAt: now,
 				updatedAt: now,
 			};

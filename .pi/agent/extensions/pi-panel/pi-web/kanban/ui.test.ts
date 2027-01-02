@@ -4,7 +4,6 @@ import { join } from "node:path";
 import test from "node:test";
 import {
 	ORDER_STEP as MODEL_ORDER_STEP,
-	SEED_BOARD_LABELS as MODEL_SEED_BOARD_LABELS,
 	canonicalScopedLabel as modelCanonicalScopedLabel,
 	defaultBoardConfig,
 	defaultColumns,
@@ -16,6 +15,7 @@ import {
 	listIdForLabel as modelListIdForLabel,
 	listMoveLabels as modelListMoveLabels,
 	listName as modelListName,
+	normalizeBoardConfig as modelNormalizeBoardConfig,
 	slugifyProjectId as modelSlugifyProjectId,
 	withScopedLabel as modelWithScopedLabel,
 	withoutScopedLabel as modelWithoutScopedLabel,
@@ -36,7 +36,6 @@ import {
 	KANBAN_PANEL_ID,
 	POLL_QUERY_MAX_CHARS,
 	PROJECT_ID_PATTERN,
-	SEED_BOARD_LABELS,
 	activeFilterCount,
 	addLabelList,
 	boardListPatch,
@@ -117,6 +116,7 @@ import {
 	withScopedLabel,
 	withoutScopedLabel,
 	type BoardFilters,
+	type BoardList,
 	type BoardPayload,
 	type BoardView,
 	type ItemFormValues,
@@ -173,25 +173,33 @@ function form(overrides: Partial<ItemFormValues> = {}): ItemFormValues {
 // Shared constants stay in sync with kanban/model.ts
 // ---------------------------------------------------------------------------
 
+/**
+ * The four label lists the v3 seed used to ship. A new board carries none of
+ * them (`DEFAULT_BOARD_LISTS` is empty), so every test that renders label lists
+ * declares them here — and mirrors them against the kernel's own config.
+ */
+const STATE_LABELS = ["state::doing", "state::todo", "state::idea", "state::done"];
+const STATE_BOARD_LISTS: readonly BoardList[] = STATE_LABELS.map((label) => ({
+	id: listIdForLabel(label),
+	kind: "label" as const,
+	label,
+	name: listName({ kind: "label", label }),
+}));
+/** The kernel's board config for `STATE_BOARD_LISTS`, the mirror target. */
+function stateBoardConfig() {
+	return modelNormalizeBoardConfig({ lists: STATE_LABELS });
+}
+
 test("ORDER_STEP and DEFAULT_COLUMNS mirror kanban/model.ts", () => {
 	assert.equal(ORDER_STEP, MODEL_ORDER_STEP);
 	assert.deepEqual(DEFAULT_COLUMNS, defaultColumns());
 });
 
-test("the default board lists and the seed labels mirror kanban/model.ts", () => {
-	// the seed is pure data: ordinary labels a new board starts with
-	assert.deepEqual(SEED_BOARD_LABELS, [...MODEL_SEED_BOARD_LABELS]);
-	// `DEFAULT_BOARD_LISTS` is what `defaultBoardConfig()` seeds into projects.json
+test("the default board lists are empty, like kanban/model.ts (no seeded label list)", () => {
+	// a new board starts with Open/Closed only: `defaultBoardConfig()` carries no list
+	assert.deepEqual(DEFAULT_BOARD_LISTS, []);
 	assert.deepEqual(DEFAULT_BOARD_LISTS, defaultBoardConfig().lists);
-	assert.deepEqual(
-		DEFAULT_BOARD_LISTS.map((list) => list.label),
-		[...SEED_BOARD_LABELS],
-		"one label list per seed label, in seed order",
-	);
-	assert.deepEqual(
-		DEFAULT_BOARD_LISTS.map((list) => list.id),
-		["state-doing", "state-todo", "state-idea", "state-done"],
-	);
+	assert.deepEqual(stateBoardConfig().lists.map((list) => list.label), [...STATE_LABELS]);
 	assert.deepEqual(DEFAULT_LIST_OPTIONS, { showOpenList: true, showClosedList: false });
 	assert.deepEqual(OPEN_LIST, { id: "open", kind: "open", name: "Open" });
 	assert.deepEqual(CLOSED_LIST, { id: "closed", kind: "closed", name: "Closed" });
@@ -330,14 +338,14 @@ test("scoped label helpers mirror kanban/model.ts", () => {
 });
 
 test("listName / visibleLists / listForId mirror the kernel list model", () => {
-	for (const list of [...DEFAULT_BOARD_LISTS, OPEN_LIST, CLOSED_LIST, { id: "priority-high", kind: "label" as const, label: "priority::high", name: "High" }]) {
+	for (const list of [...STATE_BOARD_LISTS, OPEN_LIST, CLOSED_LIST, { id: "priority-high", kind: "label" as const, label: "priority::high", name: "High" }]) {
 		assert.equal(listName(list), modelListName(list as any), `name of ${list.id}`);
 	}
 	assert.equal(listName({ kind: "open" }), "Open");
 	assert.equal(listName({ kind: "closed" }), "Closed");
 	assert.equal(listName({ kind: "label", label: "priority::high" }), "High");
 
-	const config = { lists: [...DEFAULT_BOARD_LISTS], showOpenList: true, showClosedList: false };
+	const config = { lists: [...STATE_BOARD_LISTS], showOpenList: true, showClosedList: false };
 	assert.deepEqual(
 		visibleLists(config).map((list) => list.id),
 		["open", "state-doing", "state-todo", "state-idea", "state-done"],
@@ -352,20 +360,20 @@ test("listName / visibleLists / listForId mirror the kernel list model", () => {
 	);
 
 	for (const wanted of ["state-doing", "state::doing", "doing", "planning", "open", "closed", "state-done", "nope", ""]) {
-		const mine = listForId(DEFAULT_BOARD_LISTS, wanted);
-		const theirs = modelListForId(defaultBoardConfig(), wanted);
+		const mine = listForId(STATE_BOARD_LISTS, wanted);
+		const theirs = modelListForId(stateBoardConfig(), wanted);
 		assert.equal(mine?.id, theirs?.id, `listForId(${wanted})`);
 	}
-	assert.equal(listForId(DEFAULT_BOARD_LISTS, "open")?.kind, "open");
-	assert.equal(listForId(DEFAULT_BOARD_LISTS, "closed")?.kind, "closed");
+	assert.equal(listForId(STATE_BOARD_LISTS, "open")?.kind, "open");
+	assert.equal(listForId(STATE_BOARD_LISTS, "closed")?.kind, "closed");
 	// there is no state alias any more: `planning` names no list
-	assert.equal(listForId(DEFAULT_BOARD_LISTS, "planning"), undefined);
-	assert.equal(listForId(DEFAULT_BOARD_LISTS, "nope"), undefined);
+	assert.equal(listForId(STATE_BOARD_LISTS, "planning"), undefined);
+	assert.equal(listForId(STATE_BOARD_LISTS, "nope"), undefined);
 	assert.equal(listForId([], "state-todo"), undefined);
 	// a label list resolves by id, full label and short name (any case)
-	assert.equal(listForId(DEFAULT_BOARD_LISTS, "state-todo")?.id, "state-todo");
-	assert.equal(listForId(DEFAULT_BOARD_LISTS, "todo")?.id, "state-todo");
-	assert.equal(listForId(DEFAULT_BOARD_LISTS, "Todo")?.id, "state-todo");
+	assert.equal(listForId(STATE_BOARD_LISTS, "state-todo")?.id, "state-todo");
+	assert.equal(listForId(STATE_BOARD_LISTS, "todo")?.id, "state-todo");
+	assert.equal(listForId(STATE_BOARD_LISTS, "Todo")?.id, "state-todo");
 });
 
 test("itemInList / listMoveLabels mirror the kernel and follow GitLab list semantics", () => {
@@ -377,7 +385,7 @@ test("itemInList / listMoveLabels mirror the kernel and follow GitLab list seman
 		{ labels: ["State::Todo"], archived: false },
 	];
 	const lists = [
-		...DEFAULT_BOARD_LISTS,
+		...STATE_BOARD_LISTS,
 		{ id: "priority-high", kind: "label" as const, label: "priority::high", name: "High" },
 		OPEN_LIST,
 		CLOSED_LIST,
@@ -452,7 +460,7 @@ test("listTone gives every list its board dot: open blue, closed dim, every labe
 	assert.equal(listTone(OPEN_LIST), "blue");
 	assert.equal(listTone(CLOSED_LIST), "dim");
 	// a label list has no state colour any more: `state::todo` hashes like `yauth`
-	for (const label of [...SEED_BOARD_LABELS, "yauth", "ui", "priority::high"]) {
+	for (const label of [...STATE_LABELS, "yauth", "ui", "priority::high"]) {
 		assert.equal(listTone({ kind: "label", label }), labelTone(label), `list tone of ${label}`);
 		assert.ok(LABEL_TONES.includes(listTone({ kind: "label", label })));
 	}
@@ -526,7 +534,7 @@ test("insertionOrder: empty column, head, middle, tail", () => {
 });
 
 test("board list edits: Add list, Remove list, reorder — label lists only", () => {
-	const lists = [...DEFAULT_BOARD_LISTS, OPEN_LIST, CLOSED_LIST];
+	const lists = [...STATE_BOARD_LISTS, OPEN_LIST, CLOSED_LIST];
 	// the patch is the LABEL lists, patch-ready (Open/Closed are List Options)
 	assert.deepEqual(boardListPatch(lists), [
 		{ id: "state-doing", kind: "label", label: "state::doing" },
@@ -646,8 +654,8 @@ test("projectColumns falls back to the five defaults when a project declares non
 // ---------------------------------------------------------------------------
 
 test("currentListId: a card sits in Open and every label list it carries — the first label list wins", () => {
-	const lists = [...DEFAULT_BOARD_LISTS, OPEN_LIST, CLOSED_LIST];
-	const columnsWithOpen = [OPEN_LIST, ...DEFAULT_BOARD_LISTS, CLOSED_LIST];
+	const lists = [...STATE_BOARD_LISTS, OPEN_LIST, CLOSED_LIST];
+	const columnsWithOpen = [OPEN_LIST, ...STATE_BOARD_LISTS, CLOSED_LIST];
 	// no state priority: the first label list it carries in board order wins, even
 	// though Open holds the item too
 	assert.equal(currentListId(columnsWithOpen, { labels: ["state::todo", "state::doing"] }), "state-doing");
@@ -854,7 +862,7 @@ function project(overrides: Partial<KanbanProject> = {}): KanbanProject {
 			{ id: "doing", name: "Doing", canonical: "doing", done: false },
 			{ id: "shipped", name: "Shipped", canonical: "done", done: true },
 		],
-		board: { lists: [...DEFAULT_BOARD_LISTS], showOpenList: true, showClosedList: false },
+		board: { lists: [...STATE_BOARD_LISTS], showOpenList: true, showClosedList: false },
 		labels: [],
 		createdAt: 1,
 		updatedAt: 1,
@@ -2625,7 +2633,7 @@ test("planDrop: what a drop onto a board list changes (any label list, Open, Clo
 
 test("labelTargets offers the board's label lists plus the card's own labels, with what it carries", () => {
 	const lists = [
-		...DEFAULT_BOARD_LISTS,
+		...STATE_BOARD_LISTS,
 		{ id: "priority-high", kind: "label" as const, label: "priority::high", name: "High" },
 		{ id: "yauth", kind: "label" as const, label: "yauth", name: "Yauth" },
 	];

@@ -21,6 +21,12 @@ import type { KanbanItem } from "./model.ts";
 const tempDirs: string[] = [];
 const ACTOR = "agent:tester";
 
+/**
+ * The four label lists the v3 seed used to ship. A new project's board starts
+ * with Open/Closed only, so every test that renders label lists declares them.
+ */
+const STATE_LISTS = ["state::doing", "state::todo", "state::idea", "state::done"];
+
 function makeRoot(): string {
 	const dir = mkdtempSync(join(tmpdir(), "pi-kanban-query-"));
 	tempDirs.push(dir);
@@ -69,7 +75,7 @@ function numbers(view: View): number[] {
 
 test("boardView renders [Open] + the seed label lists (Doing, Todo, Idea, Done) and sorts each list by order", () => {
 	const root = makeRoot();
-	createProject({ id: "demo", name: "Demo" }, root);
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
 	const a = create(root, "demo", "first", { labels: ["state::todo"] });
 	const b = create(root, "demo", "second", { labels: ["state::todo"] });
 	const doing = create(root, "demo", "in progress", { labels: ["state::doing"] });
@@ -134,7 +140,7 @@ test("boardView renders [Open] + the seed label lists (Doing, Todo, Idea, Done) 
 
 test("boardView shows the Closed list on request and hides Open when asked", () => {
 	const root = makeRoot();
-	createProject({ id: "demo", name: "Demo" }, root);
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
 	const open = create(root, "demo", "open one", { labels: ["state::todo"] });
 	const closed = create(root, "demo", "closed one", { labels: ["state::done"] });
 	archiveItem(root, "demo", closed.number, { actor: ACTOR });
@@ -173,7 +179,7 @@ test("boardView shows the Closed list on request and hides Open when asked", () 
 
 test("boardView counts label-less items hidden by a hidden Open list (hiddenUnlabeled)", () => {
 	const root = makeRoot();
-	createProject({ id: "demo", name: "Demo" }, root);
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
 	// a label-less item lives in the Open list only
 	const bare = create(root, "demo", "no labels");
 	const todo = create(root, "demo", "labelled", { labels: ["state::todo"] });
@@ -215,7 +221,7 @@ test("boardView counts label-less items hidden by a hidden Open list (hiddenUnla
 
 test("boardView overlays the project's List Options and an explicit override wins", () => {
 	const root = makeRoot();
-	createProject({ id: "demo", name: "Demo" }, root);
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
 	create(root, "demo", "one");
 	// persisted: Closed list on, Open list off
 	const patched = updateProject("demo", { board: { showOpenList: false, showClosedList: true } }, root);
@@ -245,7 +251,7 @@ test("boardView overlays the project's List Options and an explicit override win
 
 test("boardView counts the hidden closed items per label list, filtered by the other filters", () => {
 	const root = makeRoot();
-	createProject({ id: "demo", name: "Demo" }, root);
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
 	const open = create(root, "demo", "open one", { labels: ["ui", "state::todo"] });
 	const closedA = create(root, "demo", "closed one", { labels: ["ui", "state::todo"] });
 	const closedB = create(root, "demo", "closed two", { labels: ["docs", "state::todo"] });
@@ -295,8 +301,8 @@ test("boardView counts the hidden closed items per label list, filtered by the o
 
 test("boardView filters by assignee, label (full/short), text and archive state", () => {
 	const root = makeRoot();
-	createProject({ id: "demo", name: "Demo" }, root);
-	createProject({ id: "demo", name: "Demo" }, root);
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
 	const one = create(root, "demo", "Fix login bug", {
 		description: "session expires too early",
 		labels: ["bug", "state::doing"],
@@ -453,7 +459,7 @@ test("an unregistered board derives plain label lists from its columns and ignor
 
 test("boardView reads a hand-written uppercase state label as its list (case-insensitive)", () => {
 	const root = makeRoot();
-	createProject({ id: "caps", name: "Caps" }, root);
+	createProject({ id: "caps", name: "Caps", board: { lists: STATE_LISTS } }, root);
 	const paths = boardPaths(root, "caps");
 	mkdirSync(paths.itemsDir, { recursive: true });
 	writeFileSync(
@@ -480,7 +486,7 @@ test("boardView reads a hand-written uppercase state label as its list (case-ins
 
 test("boardView reports broken item files but still renders the rest", () => {
 	const root = makeRoot();
-	createProject({ id: "demo", name: "Demo" }, root);
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
 	const good = create(root, "demo", "good", { labels: ["state::todo"] });
 	writeFileSync(join(boardPaths(root, "demo").itemsDir, "9.json"), "{oops");
 	const view = boardView({ dir: root, project: "demo" });
@@ -491,7 +497,7 @@ test("boardView reports broken item files but still renders the rest", () => {
 
 test("global overview groups by list id, orders groups and keeps one entry per list", () => {
 	const root = makeRoot();
-	createProject({ id: "alpha", name: "Alpha" }, root);
+	createProject({ id: "alpha", name: "Alpha", board: { lists: STATE_LISTS } }, root);
 	createProject(
 		{
 			id: "beta",
@@ -570,7 +576,7 @@ test("global overview groups by list id, orders groups and keeps one entry per l
 
 test("the global overview reports hidden closed counts and shows the Closed group on request", () => {
 	const root = makeRoot();
-	createProject({ id: "alpha", name: "Alpha" }, root);
+	createProject({ id: "alpha", name: "Alpha", board: { lists: STATE_LISTS } }, root);
 	createProject({ id: "beta", name: "Beta", board: { lists: ["state::todo", "state::done"] } }, root);
 	const alphaOpen = create(root, "alpha", "alpha open", { labels: ["state::todo"] });
 	const alphaClosed = create(root, "alpha", "alpha closed", { labels: ["state::todo"] });
@@ -607,7 +613,7 @@ test("the global overview reports hidden closed counts and shows the Closed grou
 test("global overview: one project showing Closed pulls every project's archived items into the Closed group", () => {
 	const root = makeRoot();
 	// alpha keeps the default (showClosedList: false), beta turns it on
-	createProject({ id: "alpha", name: "Alpha" }, root);
+	createProject({ id: "alpha", name: "Alpha", board: { lists: STATE_LISTS } }, root);
 	createProject(
 		{ id: "beta", name: "Beta", board: { lists: ["state::todo", "state::done"], showClosedList: true } },
 		root,
@@ -765,7 +771,7 @@ test("boardStats counts items per board list and reports archives and broken fil
 		items: 3,
 		archived: 1,
 		broken: 0,
-		// the default board has the 4 state lists, none of which "two"'s items carry
+		// the default board has no label lists at all: only Open and Closed count
 		byColumn: { open: 2, closed: 1 },
 	});
 
@@ -809,7 +815,7 @@ test("any label column reopens a closed card: the surface sends the full labels 
 
 test("boardView shows an item in the Open list and its label list, and a label patch updates both", () => {
 	const root = makeRoot();
-	createProject({ id: "demo", name: "Demo" }, root);
+	createProject({ id: "demo", name: "Demo", board: { lists: STATE_LISTS } }, root);
 	const item = create(root, "demo", "mover", { labels: ["state::todo"] });
 	const before = boardView({ dir: root, project: "demo" });
 	assert.deepEqual(itemNumbers(before.columns.find((column) => column.id === "state-todo")), [item.number]);
@@ -830,4 +836,25 @@ test("boardView shows an item in the Open list and its label list, and a label p
 	assert.deepEqual(itemNumbers(closedView.columns.find((column) => column.id === "state-doing")), []);
 	const withClosed = boardView({ dir: root, project: "demo", showClosedList: true });
 	assert.deepEqual(itemNumbers(withClosed.columns.find((column) => column.id === "closed")), [item.number]);
+});
+
+test("a project with the default board renders Open (and Closed on request) and nothing else", () => {
+	const root = makeRoot();
+	// no `board`, no `columns`: the GitLab default — a new project has Open/Closed
+	const created = createProject({ id: "fresh", name: "Fresh", labels: ["yauth"] }, root);
+	assert.equal(created.ok, true, JSON.stringify(created));
+	const item = create(root, "fresh", "card", { labels: ["yauth"] });
+	const archived = create(root, "fresh", "closed card", { labels: ["yauth"] });
+	archiveItem(root, "fresh", archived.number, { actor: ACTOR });
+
+	const view = boardView({ dir: root, project: "fresh" });
+	assert.deepEqual(columnIds(view.columns), ["open"], "no label list is seeded onto a fresh board");
+	assert.deepEqual(itemNumbers(view.columns[0]), [item.number]);
+	assert.deepEqual(view.listOptions, { showOpenList: true, showClosedList: false });
+
+	const withClosed = boardView({ dir: root, project: "fresh", showClosedList: true });
+	assert.deepEqual(columnIds(withClosed.columns), ["open", "closed"]);
+
+	// the label is still there — it simply has no list until the user adds one
+	assert.deepEqual(itemView("fresh", item.number, { dir: root })?.item.labels, ["yauth"]);
 });

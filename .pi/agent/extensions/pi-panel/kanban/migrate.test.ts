@@ -22,9 +22,9 @@ import {
 	migrateBoard,
 } from "./migrate.ts";
 import { boardPaths, projectsFilePath } from "./io.ts";
-import { ORDER_STEP, SEED_BOARD_LABELS, defaultColumns, type KanbanItem } from "./model.ts";
-import { listProjects } from "./projects.ts";
-import { listEvents, readBoardItems, updateItem } from "./store.ts";
+import { ORDER_STEP, defaultColumns, type KanbanItem } from "./model.ts";
+import { createProject, listProjects } from "./projects.ts";
+import { createItem, initStore, listEvents, readBoardItems, updateItem } from "./store.ts";
 
 const tempDirs: string[] = [];
 
@@ -45,6 +45,13 @@ after(() => {
 });
 
 const NOW = 1_800_000_000_000;
+
+/**
+ * The labels the v3 migration seeded into every label pool and board meta it
+ * touched. Private to `kanban/migrate.ts` now, so the test spells them out:
+ * nothing in the runtime kernel or a fresh project knows these names.
+ */
+const SEED_BOARD_LABELS = ["state::doing", "state::todo", "state::idea", "state::done"] as const;
 
 interface LegacyItemSeed {
 	number: number;
@@ -873,4 +880,260 @@ test("v3: colliding per-state orders are re-spaced to one board-wide unique sequ
 		);
 	}
 	assert.equal(listEvents(root, "alpha").at(-1)?.patch.order, undefined, "no sibling order patch on the edit");
+});
+
+// ---------------------------------------------------------------------------
+// Vintage gate: a board already on v3 is never re-seeded or backfilled
+// ---------------------------------------------------------------------------
+
+interface V3ItemSeed {
+	number: number;
+	labels?: string[];
+	/** write a legacy `status` field back into an otherwise v3 item file */
+	status?: string;
+	order?: number;
+	rev?: number;
+}
+
+/** Write one board in the CURRENT (v3) shape: `meta.v 3`, no seed labels, clean orders. */
+function seedV3Board(root: string, projectId: string, seeds: V3ItemSeed[], labels: string[] = []): void {
+	const paths = boardPaths(root, projectId);
+	mkdirSync(paths.itemsDir, { recursive: true });
+	mkdirSync(paths.commentsDir, { recursive: true });
+	writeFileSync(
+		paths.metaFile,
+		`${JSON.stringify(
+			{ v: 3, columns: defaultColumns(), labels, nextNumber: seeds.length + 1 },
+			null,
+			2,
+		)}\n`,
+	);
+	for (const seed of seeds) {
+		const item = {
+			v: 1,
+			number: seed.number,
+			project: projectId,
+			title: `item ${seed.number}`,
+			order: seed.order ?? seed.number * ORDER_STEP,
+			labels: seed.labels ?? [],
+			links: [],
+			comments: 0,
+			rev: seed.rev ?? 1,
+			createdAt: 1000,
+			updatedAt: 2000,
+			closedAt: null,
+			...(seed.status === undefined ? {} : { status: seed.status }),
+		};
+		writeFileSync(join(paths.itemsDir, `${seed.number}.json`), `${JSON.stringify(item, null, 2)}\n`);
+	}
+	writeFileSync(
+		paths.eventsFile,
+		`${JSON.stringify({
+			v: 1,
+			ts: 1000,
+			actor: { id: "agent:tester", kind: "agent", name: "tester" },
+			item: 1,
+			op: "create",
+			patch: { title: [null, "item 1"] },
+			rev: 1,
+		})}\n`,
+	);
+}
+
+/** A registry entry already on v3: a board config + migratedAt, and a pure label pool. */
+function seedV3Registry(root: string, projectId: string, labels: string[] = ["yauth"]): void {
+	writeFileSync(
+		projectsFilePath(root),
+		`${JSON.stringify(
+			{
+				v: 1,
+				projects: [
+					{
+						id: projectId,
+						name: projectId,
+						columns: defaultColumns(),
+						board: { lists: [], showOpenList: true, showClosedList: false, migratedAt: 1798691987808 },
+						labels,
+						repos: [],
+						paths: [],
+						createdAt: 1,
+						updatedAt: 1,
+					},
+				],
+			},
+			null,
+			2,
+		)}\n`,
+	);
+}
+
+test("v3 gate: a pure-label v3 item is left exactly as it is (0 writes, no state label minted)", () => {
+	const root = makeRoot();
+	seedV3Registry(root, "alpha", ["yauth"]);
+	seedV3Board(root, "alpha", [{ number: 1, labels: ["yauth"], rev: 4 }], ["yauth"]);
+	const before = treeSnapshot(root);
+
+	const result = migrateAllBoards(root, { now: NOW });
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.ok(result.ok);
+	assert.equal(result.report.itemsChanged, 0, "nothing to migrate on a v3 board");
+	assert.equal(result.report.statusesStripped, 0);
+	assert.equal(result.report.backup, null, "a no-op run makes no backup");
+	assert.deepEqual(result.report.projects[0].labelsAdded, [], "no seed label is pushed back into the pool");
+	assert.equal(result.report.projects[0].boardAdded, false);
+
+	// the item keeps its single label, its rev and its bytes
+	const item = itemOf(root, "alpha", 1);
+	assert.deepEqual(item.labels, ["yauth"], "no state::todo was appended");
+	assert.equal(item.rev, 4, "rev untouched");
+	assert.equal(item.labels.some((label) => label.startsWith("state::")), false);
+	// the registry pool and board meta are untouched too
+	const registry = JSON.parse(readFileSync(projectsFilePath(root), "utf8"));
+	assert.deepEqual(registry.projects[0].labels, ["yauth"]);
+	assert.deepEqual(registry.projects[0].board.lists, []);
+	assert.deepEqual(JSON.parse(readFileSync(boardPaths(root, "alpha").metaFile, "utf8")).labels, ["yauth"]);
+
+	const after = treeSnapshot(root);
+	assert.deepEqual([...after.keys()], [...before.keys()], "no file was added or removed");
+	for (const [path, snapshot] of before) assert.deepEqual(after.get(path), snapshot, `${path} is untouched`);
+});
+
+test("v3 gate: a label-less v3 item stays label-less", () => {
+	const root = makeRoot();
+	seedV3Registry(root, "alpha", ["yauth"]);
+	seedV3Board(root, "alpha", [{ number: 1, labels: [], rev: 2 }], ["yauth"]);
+	const before = treeSnapshot(root);
+
+	const result = migrateAllBoards(root, { now: NOW });
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.ok(result.ok);
+	assert.equal(result.report.itemsChanged, 0);
+	assert.deepEqual(itemOf(root, "alpha", 1).labels, [], "a label-less item is not given state::todo");
+	assert.equal(itemOf(root, "alpha", 1).rev, 2);
+	const after = treeSnapshot(root);
+	for (const [path, snapshot] of before) assert.deepEqual(after.get(path), snapshot, `${path} is untouched`);
+});
+
+test("v3 gate: an old `status` write-back is stripped WITHOUT minting a state label", () => {
+	const root = makeRoot();
+	seedV3Registry(root, "alpha", ["yauth"]);
+	seedV3Board(root, "alpha", [
+		{ number: 1, labels: ["yauth"], status: "doing", rev: 3 }, // a session wrote an old status back
+		{ number: 2, labels: [], status: "todo", rev: 1 }, // and one on a label-less item
+		{ number: 3, labels: ["ui"], rev: 7 }, // no status at all: untouched
+	]);
+
+	const result = migrateAllBoards(root, { now: NOW, backup: false });
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.ok(result.ok);
+	assert.equal(result.report.itemsChanged, 2, "only the two status-carrying items are rewritten");
+	assert.equal(result.report.statusesStripped, 2);
+	assert.deepEqual(result.report.projects[0].labelsAdded, []);
+
+	// status is gone, labels are exactly what they were, rev bumped
+	for (const number of [1, 2]) {
+		const onDisk = JSON.parse(readFileSync(join(boardPaths(root, "alpha").itemsDir, `${number}.json`), "utf8"));
+		assert.equal(Object.hasOwn(onDisk, "status"), false, `item ${number} has no status any more`);
+	}
+	assert.deepEqual(itemOf(root, "alpha", 1).labels, ["yauth"], "no state::doing backfilled");
+	assert.equal(itemOf(root, "alpha", 1).rev, 4);
+	assert.deepEqual(itemOf(root, "alpha", 2).labels, [], "no state::todo backfilled");
+	assert.equal(itemOf(root, "alpha", 2).rev, 2);
+	assert.deepEqual(itemOf(root, "alpha", 3).labels, ["ui"], "an item without status is not rewritten");
+	assert.equal(itemOf(root, "alpha", 3).rev, 7);
+	// the events record the strip, and no label change
+	const events = listEvents(root, "alpha").slice(1);
+	assert.equal(events.length, 2);
+	assert.deepEqual(events.map((event) => event.patch), [{}, {}], "no label patch: nothing but the status went");
+});
+
+test("v3 gate: a pre-v3 board with the same `status` still gets its state label backfilled", () => {
+	const root = makeRoot();
+	seedLegacyRegistry(root);
+	// meta.v 1 and no `board` in the registry: the historical migration still applies
+	seedLegacyBoard(root, "alpha", [
+		{ number: 1, status: "doing", labels: ["yauth"], rev: 3 },
+		{ number: 2, status: "todo", labels: [], rev: 1 },
+	]);
+	const result = migrateAllBoards(root, { now: NOW, backup: false });
+	assert.equal(result.ok, true, JSON.stringify(result));
+	assert.ok(result.ok);
+	assert.equal(result.report.itemsChanged, 2);
+	assert.equal(result.report.statusesStripped, 2);
+	assert.deepEqual(result.report.projects[0].labelsAdded, [...SEED_BOARD_LABELS], "the pool is seeded, as in v3");
+	assert.deepEqual(itemOf(root, "alpha", 1).labels, ["yauth", "state::doing"]);
+	assert.deepEqual(itemOf(root, "alpha", 2).labels, ["state::todo"]);
+	assert.equal(itemOf(root, "alpha", 1).rev, 4);
+	assert.equal(JSON.parse(readFileSync(boardPaths(root, "alpha").metaFile, "utf8")).v, 3);
+	assert.deepEqual(
+		JSON.parse(readFileSync(boardPaths(root, "alpha").metaFile, "utf8")).labels.slice(0, 4),
+		[...SEED_BOARD_LABELS],
+	);
+	// idempotent: the second run writes nothing
+	const snapshot = treeSnapshot(root);
+	const second = migrateAllBoards(root, { now: NOW + 1 });
+	assert.equal(second.ok && second.report.itemsChanged, 0);
+	assert.equal(second.ok && second.report.statusesStripped, 0);
+	const afterSecond = treeSnapshot(root);
+	for (const [path, entry] of snapshot) assert.deepEqual(afterSecond.get(path), entry, `${path} is untouched`);
+});
+
+test("v3 gate: a brand-new pure-label store survives initStore untouched", () => {
+	const root = makeRoot();
+	const created = createProject({ name: "alpha", labels: ["yauth"], now: 1 }, root);
+	assert.equal(created.ok, true, JSON.stringify(created));
+	assert.ok(created.ok);
+	assert.deepEqual(created.project.labels, ["yauth"], "no seed label in a new project's pool");
+	assert.deepEqual(created.project.board.lists, [], "no seed list on a new project's board");
+	const made = createItem(root, "alpha", { title: "pure label card", labels: ["yauth"] }, { actor: "agent:tester" });
+	assert.equal(made.ok, true, JSON.stringify(made));
+	// the board meta a fresh board gets is already on the current schema version
+	const metaPath = boardPaths(root, "alpha").metaFile;
+	const metaBefore = JSON.parse(readFileSync(metaPath, "utf8"));
+	assert.equal(metaBefore.v, 3, "the store stamps the current board schema version");
+	assert.deepEqual(metaBefore.labels, ["yauth"], "the board meta carries no seed label either");
+
+	// initStore runs migrateAllBoards on every init: it must be a complete no-op here
+	const before = treeSnapshot(root);
+	initStore(root);
+	const afterInit = treeSnapshot(root);
+	assert.deepEqual([...afterInit.keys()], [...before.keys()], "initStore wrote nothing");
+	for (const [path, snapshot] of before) {
+		assert.deepEqual(afterInit.get(path), snapshot, `${path} is untouched (content and mtime)`);
+	}
+	const item = itemOf(root, "alpha", 1);
+	assert.deepEqual(item.labels, ["yauth"], "the pure label card is not given state::todo");
+	assert.equal(item.rev, 1);
+	assert.deepEqual(JSON.parse(readFileSync(projectsFilePath(root), "utf8")).projects[0].labels, ["yauth"]);
+	assert.deepEqual(JSON.parse(readFileSync(metaPath, "utf8")).labels, ["yauth"]);
+});
+
+test("v3 gate: an explicit migrate run on a fresh pure-label store writes nothing, twice", () => {
+	const root = makeRoot();
+	createProject({ name: "alpha", labels: ["yauth"], now: 1 }, root);
+	createItem(root, "alpha", { title: "labelled", labels: ["yauth"] }, { actor: "agent:tester" });
+	createItem(root, "alpha", { title: "bare" }, { actor: "agent:tester" });
+	const before = treeSnapshot(root);
+
+	const first = migrateAllBoards(root, { now: NOW });
+	assert.equal(first.ok, true, JSON.stringify(first));
+	assert.ok(first.ok);
+	assert.equal(first.report.itemsChanged, 0);
+	assert.equal(first.report.statusesStripped, 0);
+	assert.equal(first.report.backup, null);
+	assert.deepEqual(first.report.projects[0].labelsAdded, []);
+	const afterFirst = treeSnapshot(root);
+	for (const [path, snapshot] of before) assert.deepEqual(afterFirst.get(path), snapshot, `${path} is untouched`);
+	assert.deepEqual(itemOf(root, "alpha", 1).labels, ["yauth"]);
+	assert.deepEqual(itemOf(root, "alpha", 2).labels, [], "the bare card stays label-less");
+
+	// a second run is just as quiet (idempotent)
+	const second = migrateAllBoards(root, { now: NOW + 1 });
+	assert.equal(second.ok && second.report.itemsChanged, 0);
+	assert.equal(second.ok && second.report.backup, null);
+	const afterSecond = treeSnapshot(root);
+	assert.deepEqual([...afterSecond.keys()], [...afterFirst.keys()]);
+	for (const [path, snapshot] of afterFirst) {
+		assert.deepEqual(afterSecond.get(path), snapshot, `${path} is untouched (content and mtime)`);
+	}
 });

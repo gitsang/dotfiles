@@ -19,6 +19,16 @@ import { userInfo } from "node:os";
 /** Schema version stamped into every record (`v`). Readers accept anything. */
 export const KANBAN_VERSION = 1;
 
+/**
+ * The current `meta.v` of a board: 3 = the labels-only board layout.
+ *
+ * `meta.v < 3` is the one thing the historical v3 migration keys its state
+ * backfill on (`kanban/migrate.ts`), so a board written by current code — the
+ * store stamps this value into every `meta.json` it writes — is never mistaken
+ * for a pre-v3 board.
+ */
+export const BOARD_SCHEMA_VERSION = 3;
+
 /** Spacing between appended items inside one column, and the step a reindex uses. */
 export const ORDER_STEP = 1048576;
 /** Two neighbours closer than this are re-spaced (a float can not split them). */
@@ -502,19 +512,6 @@ export function resolveColumnList(value: unknown): ColumnDef[] {
 // Scoped labels (`priority::high`) and board lists
 // ---------------------------------------------------------------------------
 
-/**
- * The labels a brand-new board starts with, in board order. Pure seed data:
- * these are ordinary labels — nothing in the kernel treats a `state::*` label
- * (or any other name/scope) differently from any other label. Referenced only
- * by `defaultBoardConfig`, `createProject` and the v3 migration.
- */
-export const SEED_BOARD_LABELS = [
-	"state::doing",
-	"state::todo",
-	"state::idea",
-	"state::done",
-] as const;
-
 /** The two implicit board lists that are not backed by a label. */
 export const OPEN_LIST_ID = "open";
 export const CLOSED_LIST_ID = "closed";
@@ -728,13 +725,15 @@ function buildLabelLists(labels: readonly string[]): BoardList[] {
 }
 
 /**
- * The default board: one label list per `SEED_BOARD_LABELS` entry (`Doing`,
- * `Todo`, `Idea`, `Done`), Open shown, Closed hidden. The seed is convenience
- * only — the lists it builds are ordinary label lists.
+ * The default board: no label lists at all, Open shown, Closed hidden — the
+ * GitLab default (a new project starts with Open/Closed only, the user adds
+ * the label lists they want). No label name is seeded anywhere: `state::*` is
+ * not privileged, and the historical seed labels live privately in
+ * `kanban/migrate.ts` where they are only ever used to migrate a pre-v3 store.
  */
 export function defaultBoardConfig(): BoardConfig {
 	return {
-		lists: buildLabelLists(SEED_BOARD_LABELS),
+		lists: [],
 		showOpenList: true,
 		showClosedList: false,
 	};
@@ -1082,7 +1081,7 @@ export function normalizeProject(value: unknown, now = 0): KanbanProject | null 
 		paths,
 		columns: resolved,
 		// a project written before board lists existed derives them from its declared
-		// columns (a project with neither gets the seed board)
+		// columns (a project with neither gets the empty default board)
 		board:
 			value.board === undefined
 				? columns.length > 0

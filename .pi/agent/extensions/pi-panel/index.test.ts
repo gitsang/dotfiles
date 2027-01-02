@@ -17,6 +17,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { StatusStore, defaultStatusStoreDirectory } from "../pi-status/store.ts";
+import { updateProject } from "./kanban/projects.ts";
 import type { CardSnapshot } from "../pi-status/store.ts";
 
 const EXT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -1523,6 +1524,19 @@ function kanbanProjectDir(harness: Harness): string {
 	return dir;
 }
 
+/**
+ * The four label lists the v3 seed used to ship. A new project's board carries
+ * no label list any more (Open/Closed only), so a test that asserts board lists
+ * declares them on the project first.
+ */
+const STATE_LISTS = ["state::doing", "state::todo", "state::idea", "state::done"];
+
+/** Give a registered project the four label lists, through the kernel registry. */
+function withStateLists(root: string, id: string): void {
+	const updated = updateProject(id, { board: { lists: STATE_LISTS } }, root);
+	assert.equal(updated.ok, true, `updateProject failed: ${JSON.stringify(updated)}`);
+}
+
 test("the kanban tool and both kanban commands are registered at load, outside the TUI-only session_start guard", { skip: noHooks }, () => {
 	const mod = getModule();
 	const pi = createFakePi();
@@ -1721,7 +1735,7 @@ test("kanban board/new/claim/release/comment/label write as the human actor", { 
 
 test("kanban board prints the column table and the alias runs the same handler", { skip: noHooks }, async (t) => {
 	const harness = createHarness(t);
-	kanbanRoot(harness, t);
+	const root = kanbanRoot(harness, t);
 	const cwd = kanbanProjectDir(harness);
 	const pi = createFakePi();
 	getExtension()(pi);
@@ -1734,6 +1748,7 @@ test("kanban board prints the column table and the alias runs the same handler",
 	assert.ok(kanban && alias);
 
 	await kanban.handler("project new Project --id project", ctx);
+	withStateLists(root, "project");
 	await kanban.handler("new --project project Alpha", ctx);
 	await alias?.handler("new --project project -- Beta", ctx);
 	// `new` leaves the item label-less: give Alpha a label so it lands in its list
@@ -1774,6 +1789,7 @@ test("kanban close/reopen/delete run as the human actor and delete is guarded by
 	assert.ok(kanban);
 
 	await kanban.handler("project new Project --id project", ctx);
+	withStateLists(root, "project");
 	await kanban.handler("new --project project Alpha", ctx);
 	await kanban.handler("new --project project Beta", ctx);
 	await kanban.handler("new --project project Gamma", ctx);
@@ -1852,6 +1868,7 @@ test("kanban -- force/--closed after `--` are escaped text, not flags", { skip: 
 	assert.ok(kanban);
 
 	await kanban.handler("project new Project --id project", ctx);
+	withStateLists(root, "project");
 	await kanban.handler("new --project project Alpha", ctx);
 	await kanban.handler("new --project project Beta", ctx);
 	await kanban.handler("label add project#1 state::todo", ctx);
@@ -2180,6 +2197,14 @@ test("kanban migrate --dry-run counts leading or trailing, and `--` escapes it (
 	assert.ok(kanban);
 
 	await kanban.handler("project new Demo --id demo", ctx);
+	// make the store genuinely pre-v3 — the registry entry carries no `board` config
+	// and there is no meta.json, so the HISTORICAL migration is what applies here
+	const registryFile = join(root, "projects.json");
+	const registry = JSON.parse(readFileSync(registryFile, "utf8")) as {
+		projects: Array<Record<string, unknown>>;
+	};
+	delete registry.projects[0].board;
+	writeFileSync(registryFile, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
 	// forge a legacy item (no state:: label) so a real migration has something to do
 	mkdirSync(join(boardDir, "items"), { recursive: true });
 	writeFileSync(
@@ -2229,6 +2254,13 @@ test("kanban migrate --dry-run with a project flag after the words also stays a 
 	assert.ok(kanban);
 
 	await kanban.handler("project new Demo --id demo", ctx);
+	// a pre-v3 registry entry (no `board` config): the migration backfills the label
+	const registryFile = join(root, "projects.json");
+	const registry = JSON.parse(readFileSync(registryFile, "utf8")) as {
+		projects: Array<Record<string, unknown>>;
+	};
+	delete registry.projects[0].board;
+	writeFileSync(registryFile, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
 	const itemFile = join(root, "boards", "demo", "items", "1.json");
 	mkdirSync(join(root, "boards", "demo", "items"), { recursive: true });
 	writeFileSync(

@@ -1013,7 +1013,7 @@ test("meta.json missing: columns and nextNumber are rebuilt from the registry an
 		meta.columns.map((column) => column.id),
 		["backlog", "shipping"],
 	);
-	assert.deepEqual(meta.labels, ["state::doing", "state::todo", "state::idea", "state::done", "bug", "feat"]);
+	assert.deepEqual(meta.labels, ["bug", "feat"], "the pool is the caller's labels only (no seed)");
 	assert.equal(meta.nextNumber, 5);
 	assert.deepEqual(
 		boardColumns(root, "custom").map((column) => column.canonical),

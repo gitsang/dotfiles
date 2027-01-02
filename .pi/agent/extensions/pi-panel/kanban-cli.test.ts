@@ -74,13 +74,22 @@ interface Seeded {
 	cwd: string;
 }
 
-/** A temp store with one project (`demo`) and three items. */
+/**
+ * The four label lists the v3 seed used to ship. A new project's board is
+ * Open/Closed only now, so this fixture declares them explicitly.
+ */
+const STATE_LISTS = ["state::doing", "state::todo", "state::idea", "state::done"];
+
+/** A temp store with one project (`demo`, with the four label lists) and three items. */
 function seedStore(): Seeded {
 	const base = makeRoot();
 	const root = join(base, "kanban");
 	const cwd = join(base, "work");
 	mkdirSync(cwd, { recursive: true });
-	const created = createProject({ id: "demo", name: "Demo", paths: [cwd] }, root);
+	const created = createProject(
+		{ id: "demo", name: "Demo", paths: [cwd], board: { lists: STATE_LISTS } },
+		root,
+	);
 	assert.equal(created.ok, true);
 	createItem(root, "demo", { title: "Alpha task", labels: ["ui", "state::doing"] }, { actor: ACTOR.id });
 	createItem(root, "demo", { title: "Beta task", labels: ["state::todo"], assignees: [AGENT.id] }, { actor: ACTOR.id });
@@ -1057,7 +1066,9 @@ test("main migrate: dry-run reports, the real run migrates and a second run writ
 	assert.match(migrated.stdout, /backup: /);
 	assert.match(migrated.stdout, /1 legacy status field stripped/);
 	const after = JSON.parse(readFileSync(itemFile, "utf8")) as { labels: string[]; status?: string };
-	assert.deepEqual(after.labels, ["ui", "state::doing"]);
+	// the project is already on v3 (`meta.v` 3), so the historical state backfill
+	// does NOT run: the status is stripped, the labels stay exactly as they were
+	assert.deepEqual(after.labels, ["ui"], "no state label is minted on a v3 board");
 	assert.equal("status" in after, false, "the legacy status field is stripped");
 
 	const again = await runMain(["migrate"]);

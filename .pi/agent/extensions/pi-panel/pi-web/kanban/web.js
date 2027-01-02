@@ -13251,7 +13251,7 @@ function DropdownMenuSeparator({ className, ...props }) {
 *   - due-date state, relative time formatting, the item form <-> patch diff
 *     and the event-line summary shown in the detail drawer.
 *
-* `ORDER_STEP` / `DEFAULT_COLUMNS` / `SEED_BOARD_LABELS` /
+* `ORDER_STEP` / `DEFAULT_COLUMNS` /
 * `DEFAULT_BOARD_LISTS` mirror `kanban/model.ts` (that module imports
 * `node:os`, so the browser bundle can not import it); `ui.test.ts` keeps the
 * two in sync.
@@ -13266,29 +13266,9 @@ const KANBAN_PANEL_ID = "pi-panel.kanban";
 /** Must match `ORDER_STEP` in `kanban/model.ts`. */
 const ORDER_STEP = 1048576;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-/**
-* Must match `SEED_BOARD_LABELS` in `kanban/model.ts`: the labels a brand-new
-* board starts with, in board order. Pure seed data — these are ordinary
-* labels, nothing treats a `state::*` label differently from any other.
-*/
-const SEED_BOARD_LABELS = [
-	"state::doing",
-	"state::todo",
-	"state::idea",
-	"state::done"
-];
 /** The two implicit lists that are not backed by a label. */
 const OPEN_LIST_ID = "open";
 const CLOSED_LIST_ID = "closed";
-SEED_BOARD_LABELS.map((label) => ({
-	id: listIdForLabel(label),
-	kind: "label",
-	label,
-	name: listName({
-		kind: "label",
-		label
-	})
-}));
 /** The default List Options: Open shown, Closed hidden (GitLab's defaults). */
 const DEFAULT_LIST_OPTIONS = {
 	showOpenList: true,
@@ -13845,7 +13825,13 @@ const LABEL_TONES = [
 	"purple",
 	"red"
 ];
-/** The five default columns (+ `blocked`) keyed by canonical group / id. */
+/**
+* Legacy ONLY: the tone of one of the five old `columns[]` buckets (+ `blocked`),
+* keyed by canonical group / id. Nothing seeds or renders those columns any
+* more — `listTone` reaches this through `columnTone` for a payload that still
+* carries the old `{id, canonical}` column shape (a pre-v3 server). A label
+* list is coloured by `labelTone`, which hashes every label by one rule.
+*/
 const CANONICAL_TONE = {
 	doing: "amber",
 	todo: "blue",
@@ -13864,9 +13850,10 @@ function hash32(value) {
 	return hash >>> 0;
 }
 /**
-* The dot tone of a board column: `canonical` wins (so a renamed Todo keeps
-* the todo blue), an unknown bucket is always red, and any other custom column
-* gets a stable hash pick.
+* The dot tone of a LEGACY board column (`{id, canonical}`): `canonical` wins
+* (so a renamed Todo keeps the todo blue), an unknown bucket is always red, and
+* any other custom column gets a stable hash pick. A board list is coloured by
+* `listTone`/`labelTone` — only a pre-v3 column payload lands here.
 */
 function columnTone(column) {
 	if (column.id === "unknown" || column.canonical === "unknown") return "red";

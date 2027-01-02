@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+	BOARD_SCHEMA_VERSION,
 	CALLSIGN_ENV,
 	ORDER_STEP,
-	SEED_BOARD_LABELS,
 	USER_ENV,
 	agentActor,
 	boardConfigFromColumns,
@@ -46,6 +46,7 @@ import {
 	visibleLists,
 	withScopedLabel,
 	withoutScopedLabel,
+	type BoardConfig,
 	type BoardList,
 	type KanbanItem,
 } from "./model.ts";
@@ -467,8 +468,6 @@ test("touchParticipant upserts by actor id and keeps the newest timestamp", () =
 // ---------------------------------------------------------------------------
 
 test("labelScope/labelName/isScopedLabel split scoped labels (any scope, none special)", () => {
-	assert.deepEqual([...SEED_BOARD_LABELS], ["state::doing", "state::todo", "state::idea", "state::done"]);
-
 	assert.equal(labelScope("state::doing"), "state");
 	assert.equal(labelScope("priority::high"), "priority");
 	assert.equal(labelScope("bug"), undefined);
@@ -563,33 +562,35 @@ test("labelMatches: the full label or the short name of any scope", () => {
 // Board lists
 // ---------------------------------------------------------------------------
 
-test("the kernel exports no state-specific API: only the seed labels mention `state`", async () => {
+/**
+ * A board with four label lists, spelled out wherever a test needs label lists
+ * to render: the kernel has no seeded default board any more (a new board is
+ * Open/Closed only), so nothing may lean on one.
+ */
+function labelBoard(): BoardConfig {
+	return normalizeBoardConfig({ lists: ["state::doing", "state::todo", "state::idea", "state::done"] });
+}
+const LABEL_BOARD_IDS = ["state-doing", "state-todo", "state-idea", "state-done"];
+
+test("the kernel exports no state-specific API: the seed moved into the migration", async () => {
 	const model = await import("./model.ts");
 	for (const name of ["STATE_SCOPE", "STATE_LABELS", "DEFAULT_STATE", "stateLabel", "normalizeStateName", "isStateLabel"]) {
 		assert.equal(name in model, false, `${name} must not exist any more`);
 	}
-	assert.equal("SEED_BOARD_LABELS" in model, true, "only the pure seed data is left");
+	// not even a seed: the historical seed labels are private to the migration now
+	assert.equal("SEED_BOARD_LABELS" in model, false, "no seeded label names in the kernel");
+	const migrate = await import("./migrate.ts");
+	assert.equal("SEED_BOARD_LABELS" in migrate, false, "the seed is private to the migration module");
 });
 
-test("defaultBoardConfig: the seed labels as ordinary label lists, Open shown and Closed hidden", () => {
+test("defaultBoardConfig: no label lists at all, Open shown and Closed hidden", () => {
 	const config = defaultBoardConfig();
-	assert.deepEqual(
-		config.lists.map((list) => [list.id, list.kind, list.label, list.name]),
-		[
-			["state-doing", "label", "state::doing", "Doing"],
-			["state-todo", "label", "state::todo", "Todo"],
-			["state-idea", "label", "state::idea", "Idea"],
-			["state-done", "label", "state::done", "Done"],
-		],
-	);
-	// the seed is pure data: exactly one list per seed label, no list privileged
-	assert.deepEqual(
-		config.lists.map((list) => list.label),
-		[...SEED_BOARD_LABELS],
-	);
+	assert.deepEqual(config.lists, [], "a new board starts with Open/Closed only, like a fresh GitLab project");
 	assert.equal(config.showOpenList, true);
 	assert.equal(config.showClosedList, false);
 	assert.equal(config.migratedAt, undefined);
+	// the board meta schema version the store stamps (and the migration gates on)
+	assert.equal(BOARD_SCHEMA_VERSION, 3);
 });
 
 test("boardConfigFromColumns: column text becomes its own label column (no scope forced, no alias)", () => {
@@ -738,32 +739,33 @@ test("listName capitalises the label short name and names Open/Closed", () => {
 });
 
 test("visibleLists renders [Open] + label lists + [Closed] and honours the flags", () => {
-	const config = defaultBoardConfig();
-	assert.deepEqual(
-		visibleLists(config).map((list) => list.id),
-		["open", "state-doing", "state-todo", "state-idea", "state-done"],
-	);
-	assert.deepEqual(
-		visibleLists(config, { showClosedList: true }).map((list) => list.id),
-		["open", "state-doing", "state-todo", "state-idea", "state-done", "closed"],
-	);
-	assert.deepEqual(
-		visibleLists(config, { showOpenList: false }).map((list) => list.id),
-		["state-doing", "state-todo", "state-idea", "state-done"],
-	);
+	// the empty default board renders Open alone (Closed on request)
+	assert.deepEqual(visibleLists(defaultBoardConfig()).map((list) => list.id), ["open"]);
+	assert.deepEqual(visibleLists(defaultBoardConfig(), { showClosedList: true }).map((list) => list.id), [
+		"open",
+		"closed",
+	]);
+	const config = labelBoard();
+	assert.deepEqual(visibleLists(config).map((list) => list.id), ["open", ...LABEL_BOARD_IDS]);
+	assert.deepEqual(visibleLists(config, { showClosedList: true }).map((list) => list.id), [
+		"open",
+		...LABEL_BOARD_IDS,
+		"closed",
+	]);
+	assert.deepEqual(visibleLists(config, { showOpenList: false }).map((list) => list.id), LABEL_BOARD_IDS);
 	assert.deepEqual(
 		visibleLists({ ...config, showOpenList: false, showClosedList: true }).map((list) => list.id),
-		["state-doing", "state-todo", "state-idea", "state-done", "closed"],
+		[...LABEL_BOARD_IDS, "closed"],
 	);
 	// an override wins over the stored flag in both directions
 	assert.deepEqual(
 		visibleLists({ ...config, showClosedList: true }, { showClosedList: false }).map((list) => list.id),
-		["open", "state-doing", "state-todo", "state-idea", "state-done"],
+		["open", ...LABEL_BOARD_IDS],
 	);
 });
 
 test("listForId resolves ids, full labels and short names (any label, no alias)", () => {
-	const config = defaultBoardConfig();
+	const config = labelBoard();
 	assert.equal(listForId(config, "state-doing")?.label, "state::doing");
 	assert.equal(listForId(config, "state::doing")?.name, "Doing");
 	assert.equal(listForId(config, "doing")?.id, "state-doing");

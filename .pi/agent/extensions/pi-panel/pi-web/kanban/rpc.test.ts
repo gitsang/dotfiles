@@ -34,8 +34,19 @@ function call(root: string, method: string, params: unknown, extra: Partial<Kanb
 	return handleKanbanRpc(method, params, deps(root, extra));
 }
 
-function register(root: string, id: string, paths: string[] = []): void {
-	const result = createProject({ id, name: id, paths }, root);
+/**
+ * The four label lists the v3 seed used to ship. A new project's board is
+ * Open/Closed only now, so a test that renders label lists declares them.
+ */
+const STATE_LISTS = ["state::doing", "state::todo", "state::idea", "state::done"];
+
+function register(
+	root: string,
+	id: string,
+	paths: string[] = [],
+	board: unknown = { lists: STATE_LISTS },
+): void {
+	const result = createProject({ id, name: id, paths, board }, root);
 	assert.equal(result.ok, true, `createProject failed: ${JSON.stringify(result)}`);
 }
 
@@ -106,8 +117,8 @@ test("board: project scope returns the board's lists, pools, projects and actor"
 	);
 	assert.deepEqual(
 		payload.labels,
-		["state::doing", "state::done", "state::idea", "state::todo", "web"],
-		"the pool carries the seeded state labels plus the ones in use",
+		["state::doing", "state::todo", "web"],
+		"the pool is the labels in use: a new project's pool is empty (no seeded label)",
 	);
 	assert.deepEqual(payload.assignees, ["agent:bob"]);
 	assert.equal(payload.projects.length, 1);
@@ -174,14 +185,7 @@ test("board: filters narrow items but keep the full label/assignee pools", () =>
 	];
 	const search = call(root, "board", { project: "alpha", filter: { q: "frob" } });
 	assert.deepEqual(unique(search.board), ["Fix the frobnicator"]);
-	assert.deepEqual(search.labels, [
-		"bug",
-		"docs",
-		"state::doing",
-		"state::done",
-		"state::idea",
-		"state::todo",
-	]);
+	assert.deepEqual(search.labels, ["bug", "docs", "state::todo"]);
 	assert.deepEqual(search.assignees, ["agent:alice", "agent:bob"]);
 
 	const byAssignee = call(root, "board", { project: "alpha", filter: { assignee: "agent:alice" } });

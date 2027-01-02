@@ -13,7 +13,7 @@
  *   - due-date state, relative time formatting, the item form <-> patch diff
  *     and the event-line summary shown in the detail drawer.
  *
- * `ORDER_STEP` / `DEFAULT_COLUMNS` / `SEED_BOARD_LABELS` /
+ * `ORDER_STEP` / `DEFAULT_COLUMNS` /
  * `DEFAULT_BOARD_LISTS` mirror `kanban/model.ts` (that module imports
  * `node:os`, so the browser bundle can not import it); `ui.test.ts` keeps the
  * two in sync.
@@ -71,17 +71,6 @@ export const DEFAULT_COLUMNS: readonly ColumnDef[] = [
 // label list it carries) — that is the GitLab behaviour, so anything that
 // counts items must de-duplicate.
 
-/**
- * Must match `SEED_BOARD_LABELS` in `kanban/model.ts`: the labels a brand-new
- * board starts with, in board order. Pure seed data — these are ordinary
- * labels, nothing treats a `state::*` label differently from any other.
- */
-export const SEED_BOARD_LABELS: readonly string[] = [
-	"state::doing",
-	"state::todo",
-	"state::idea",
-	"state::done",
-];
 /** The two implicit lists that are not backed by a label. */
 export const OPEN_LIST_ID = "open";
 export const CLOSED_LIST_ID = "closed";
@@ -110,14 +99,12 @@ export interface BoardListOptions {
 	showClosedList: boolean;
 }
 
-/** Must match `defaultBoardConfig().lists` in `kanban/model.ts` (one label list
- * per `SEED_BOARD_LABELS` entry). */
-export const DEFAULT_BOARD_LISTS: readonly BoardList[] = SEED_BOARD_LABELS.map((label) => ({
-	id: listIdForLabel(label),
-	kind: "label" as const,
-	label,
-	name: listName({ kind: "label", label }),
-}));
+/**
+ * Must match `defaultBoardConfig().lists` in `kanban/model.ts`: a brand-new
+ * board carries NO label lists (the GitLab default — Open/Closed only, the
+ * user adds the label lists they want). No label name is seeded anywhere.
+ */
+export const DEFAULT_BOARD_LISTS: readonly BoardList[] = [];
 
 export const OPEN_LIST: BoardList = { id: OPEN_LIST_ID, kind: "open", name: "Open" };
 export const CLOSED_LIST: BoardList = { id: CLOSED_LIST_ID, kind: "closed", name: "Closed" };
@@ -1166,7 +1153,13 @@ export const COLUMN_TONES: readonly ColumnTone[] = ["blue", "purple", "amber", "
 /** Hash ring for labels (`dim` is reserved for a blank label). */
 export const LABEL_TONES: readonly LabelTone[] = ["accent", "blue", "amber", "purple", "red"];
 
-/** The five default columns (+ `blocked`) keyed by canonical group / id. */
+/**
+ * Legacy ONLY: the tone of one of the five old `columns[]` buckets (+ `blocked`),
+ * keyed by canonical group / id. Nothing seeds or renders those columns any
+ * more — `listTone` reaches this through `columnTone` for a payload that still
+ * carries the old `{id, canonical}` column shape (a pre-v3 server). A label
+ * list is coloured by `labelTone`, which hashes every label by one rule.
+ */
 const CANONICAL_TONE: Record<string, ColumnTone> = {
 	doing: "amber",
 	todo: "blue",
@@ -1187,9 +1180,10 @@ export function hash32(value: string): number {
 }
 
 /**
- * The dot tone of a board column: `canonical` wins (so a renamed Todo keeps
- * the todo blue), an unknown bucket is always red, and any other custom column
- * gets a stable hash pick.
+ * The dot tone of a LEGACY board column (`{id, canonical}`): `canonical` wins
+ * (so a renamed Todo keeps the todo blue), an unknown bucket is always red, and
+ * any other custom column gets a stable hash pick. A board list is coloured by
+ * `listTone`/`labelTone` — only a pre-v3 column payload lands here.
  */
 export function columnTone(column: { id: string; canonical?: string }): ColumnTone {
 	if (column.id === "unknown" || column.canonical === "unknown") return "red";

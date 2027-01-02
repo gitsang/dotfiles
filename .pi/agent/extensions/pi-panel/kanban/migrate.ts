@@ -8,20 +8,33 @@
  * here, privately, as a frozen copy of what shipped with v3. Nothing else in
  * the kernel can see them.
  *
+ * VINTAGE GATE — the migration only seeds labels and backfills `state::*` for a
+ * board that predates v3, i.e. one of
+ *   · a registry entry with no `board` config at all (a pre-v3 `projects.json`),
+ *   · a board whose `meta.v < 3`,
+ *   · a board whose registry entry was already migrated (`board.migratedAt`) but
+ *     whose `meta.json` never landed — an interrupted run to finish.
+ * A board already on v3 (`meta.v >= 3`, which is what the store writes into every
+ * `meta.json` it creates, and what the real store is on) is NEVER touched in its
+ * labels: a pure-label item stays exactly as it is, a label-less item stays
+ * label-less, and the project's label pool is not seeded again. The only thing
+ * that still happens to it is stripping a leftover `status` field (old session
+ * write-backs) and the (idempotent) order re-spacing.
+ *
  * What it does (fixed order, idempotent, re-runnable after an interruption):
  *
  *   Step 1 — registry (`projects.json`, under `projects.lock`)
- *     · every project's label pool gains the seed labels
- *       (`SEED_BOARD_LABELS`);
+ *     · a PRE-v3 project's label pool gains the seed labels
+ *       (`SEED_BOARD_LABELS`, private to this file);
  *     · a project that has no `board` yet gets `boardConfigFromColumns(columns)`
  *       plus `board.migratedAt = now`;
  *     · `columns` is kept verbatim (deprecated, old readers still use it);
- *     · nothing is written when nothing changed.
+ *     · nothing is written when nothing changed (a v3 store writes nothing).
  *
  *   Step 2 — every board (`boards/<id>/`, under its board lock)
  *     · v3 (labels only — there is no `status` field any more): every item
  *       that still carries a `status` field gets it DROPPED from its JSON, and
- *       an item without any `state::*` label gets
+ *       on a PRE-v3 board an item without any `state::*` label gets
  *       `legacyStateLabel(legacyStatusStateName(raw.status) ?? LEGACY_DEFAULT_STATE)`
  *       appended (`legacyStatusStateName` folds the old `planning` spelling into
  *       `idea`); an item that already carries a state label is
@@ -35,8 +48,8 @@
  *       the very rule `store.planBoardReindex` applies before a write — so a
  *       migrated board is order-clean and the first later edit does not rewrite
  *       every item on it; already-clean orders are left alone (idempotent);
- *     · `meta.json` becomes `{v: 3, columns (untouched), labels (seeded),
- *       nextNumber (untouched), migratedAt}`;
+ *     · `meta.json` becomes `{v: 3, columns (untouched), labels (seeded on a
+ *       pre-v3 board), nextNumber (untouched), migratedAt (pre-v3 boards)}`;
  *     · an item file that does not parse is skipped (counted in `skipped`), it
  *       never aborts the run;
  *     · nothing is written when no item changed and `meta.v >= 3`.
@@ -70,7 +83,6 @@ import {
 import {
 	KANBAN_VERSION,
 	PROJECT_ID_PATTERN,
-	SEED_BOARD_LABELS,
 	boardConfigFromColumns,
 	errorMessage,
 	fail,
@@ -81,7 +93,6 @@ import {
 	normalizeProjectsFile,
 	nonEmptyString,
 	ok,
-	serializeBoardConfig,
 	slugifyProjectId,
 	withScopedLabel,
 	type BoardConfig,
@@ -97,6 +108,19 @@ import { readBoardItems, planBoardReindex } from "./store.ts";
 
 /** Schema/report version of the board-list + labels-only migration. */
 export const BOARD_MIGRATION_VERSION = 3;
+
+/**
+ * The v3 seed, frozen inside the migration (it used to be `SEED_BOARD_LABELS` in
+ * `kanban/model.ts`): the labels the historical migration added to every label
+ * pool and every board `meta.labels` it touched. Migration-only data — a fresh
+ * project or board seeded by current code gets none of these names.
+ */
+const SEED_BOARD_LABELS: readonly string[] = [
+	"state::doing",
+	"state::todo",
+	"state::idea",
+	"state::done",
+];
 
 /**
  * The historical v3 state names, frozen inside the migration: the `state` scope
@@ -164,7 +188,6 @@ function legacyStatusStateName(status: unknown): string | undefined {
 
 /** The actor every migration event and rewritten item is attributed to. */
 const MIGRATION_ACTOR: KanbanActor = { id: "agent:kanban-migrate", kind: "agent", name: "kanban-migrate" };
-const MIGRATION_ACTOR_STR = "agent:kanban-migrate";
 
 export interface ProjectMigration {
 	project: string;
@@ -206,6 +229,14 @@ export interface MigrateOptions {
 
 function clockOf(now: unknown): number {
 	return typeof now === "number" && Number.isFinite(now) ? Math.trunc(now) : Date.now();
+}
+
+/** The raw `meta.v` of a board as it sits on disk, or undefined when there is no (readable) meta.json. */
+function readRawMetaVersion(dir: string, projectId: string): number | undefined {
+	const read = readJsonFile<unknown>(boardPaths(dir, projectId).metaFile);
+	if (!read.ok || !isPlainObject(read.value)) return undefined;
+	const v = read.value.v;
+	return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : undefined;
 }
 
 function emptyReport(root: string, dryRun: boolean): MigrationReport {
@@ -257,6 +288,11 @@ interface ProjectPlanInfo {
 	boardAdded: boolean;
 	/** this project's registry entry changes in this run */
 	changed: boolean;
+	/**
+	 * true when the board predates the v3 labels-only layout — the only case in
+	 * which the historical migration still seeds labels and backfills state labels
+	 */
+	legacy: boolean;
 }
 
 interface RegistryPlan {
@@ -269,8 +305,18 @@ interface RegistryPlan {
  * Work out the registry changes for `only` (every project when omitted) without
  * writing anything. An untouched project keeps its record; whether it is
  * written back is decided by comparing the serialized records.
+ *
+ * Two vintages are kept apart here:
+ *
+ *   · a PRE-v3 project (no `board` config in the registry, or a board whose
+ *     `meta.v` is still < 3, or one whose registry was already migrated while
+ *     its `meta.json` is gone) gets the historical seed labels + a board config
+ *     derived from its `columns` + `board.migratedAt`;
+ *   · a project already on v3 (the real store, or one `createProject` just
+ *     made) is left exactly as it is — no seed label is pushed back into its
+ *     pool and no `migratedAt` is stamped, so nothing is written.
  */
-function planRegistry(rawValue: unknown, now: number, only?: ReadonlySet<string>): RegistryPlan {
+function planRegistry(dir: string, rawValue: unknown, now: number, only?: ReadonlySet<string>): RegistryPlan {
 	const file = normalizeProjectsFile(rawValue, now);
 	const rawById = new Map<string, Record<string, unknown>>();
 	if (isPlainObject(rawValue) && Array.isArray(rawValue.projects)) {
@@ -286,23 +332,31 @@ function planRegistry(rawValue: unknown, now: number, only?: ReadonlySet<string>
 	let changed = false;
 	const projects = file.projects.map((project) => {
 		if (only && !only.has(project.id)) {
-			info.set(project.id, { labelsAdded: [], boardAdded: false, changed: false });
+			info.set(project.id, { labelsAdded: [], boardAdded: false, changed: false, legacy: false });
 			return project;
 		}
 		const rawEntry = rawById.get(project.id);
 		const rawBoard = rawEntry?.board;
 		const boardAdded = !isPlainObject(rawBoard);
-		const labelsAdded = SEED_BOARD_LABELS.filter((label) => !project.labels.includes(label));
+		const metaV = readRawMetaVersion(dir, project.id);
+		// an interrupted run already stamped `board.migratedAt` but never wrote the
+		// board's meta.json: the board itself is still legacy and must be finished
+		const registryMigrated = isPlainObject(rawBoard) && rawBoard.migratedAt !== undefined;
+		const legacy =
+			boardAdded || (metaV !== undefined ? metaV < BOARD_MIGRATION_VERSION : registryMigrated);
+		const labelsAdded = legacy
+			? SEED_BOARD_LABELS.filter((label) => !project.labels.includes(label))
+			: [];
 		const labels = labelsAdded.length > 0 ? [...labelsAdded, ...project.labels] : project.labels;
 		const board: BoardConfig = normalizeBoardConfig(
 			boardAdded ? boardConfigFromColumns(project.columns) : rawBoard,
 			project.board,
 		);
-		if (board.migratedAt === undefined) board.migratedAt = now;
+		if (legacy && board.migratedAt === undefined) board.migratedAt = now;
 		const next: KanbanProject = { ...project, labels, board };
 		const entryChanged = boardAdded || !jsonEqual(serializeProject(project), serializeProject(next));
 		if (entryChanged) changed = true;
-		info.set(project.id, { labelsAdded, boardAdded, changed: entryChanged });
+		info.set(project.id, { labelsAdded, boardAdded, changed: entryChanged, legacy });
 		return next;
 	});
 	return { file: { v: file.v, projects }, info, changed };
@@ -330,6 +384,11 @@ function rawItemValue(file: string): Record<string, unknown> | undefined {
  * Migrate one board's items + meta. The caller holds the board lock (or passes
  * `dryRun`). `beforeWrite` runs once, right before the first write of the run
  * (it creates the backup), so a run that writes nothing creates no backup.
+ *
+ * `legacy` is the board's vintage (see `planRegistry`): only a PRE-v3 board gets
+ * seed labels and a state-label backfill. A board already on v3 keeps whatever
+ * labels its items carry — a pure-label item stays pure-label, a label-less
+ * item stays label-less — and only loses a `status` field if one is still there.
  */
 function migrateBoardFiles(
 	dir: string,
@@ -338,6 +397,7 @@ function migrateBoardFiles(
 	now: number,
 	dryRun: boolean,
 	beforeWrite: () => void,
+	legacy: boolean,
 ): BoardStepResult {
 	const paths = boardPaths(dir, projectId);
 	const result: BoardStepResult = {
@@ -359,17 +419,20 @@ function migrateBoardFiles(
 		labels: project?.labels ?? [],
 		nextNumber: fallbackNext,
 	});
-	const labelsAdded = SEED_BOARD_LABELS.filter((label) => !meta.labels.includes(label));
+	const labelsAdded = legacy ? SEED_BOARD_LABELS.filter((label) => !meta.labels.includes(label)) : [];
 	const metaLabels = labelsAdded.length > 0 ? [...labelsAdded, ...meta.labels] : meta.labels;
 	const rawColumns =
 		isPlainObject(rawMetaValue) && Array.isArray(rawMetaValue.columns) ? rawMetaValue.columns : meta.columns;
-	const nextMeta = {
+	const nextMeta: Record<string, unknown> = {
 		v: Math.max(BOARD_MIGRATION_VERSION, meta.v),
 		columns: rawColumns,
 		labels: metaLabels,
 		nextNumber: meta.nextNumber,
-		migratedAt: meta.migratedAt ?? now,
 	};
+	// `migratedAt` marks a board this migration processed; a board already on v3
+	// that never needed it keeps its meta byte-identical
+	const migratedAt = meta.migratedAt ?? (legacy ? now : undefined);
+	if (migratedAt !== undefined) nextMeta.migratedAt = migratedAt;
 	result.metaChanged = !jsonEqual(nextMeta, rawMetaValue);
 
 	// board-level order space: the legacy per-state order sequences collide once
@@ -386,9 +449,11 @@ function migrateBoardFiles(
 		// produces it, so the backfill has to read it from disk
 		const rawStatus = original !== undefined && Object.hasOwn(original, "status") ? original.status : undefined;
 		const hasStatusField = original !== undefined && Object.hasOwn(original, "status");
-		const hasState = item.labels.some((label) => legacyIsStateLabel(label));
 		let labels = item.labels;
-		if (!hasState) {
+		// the state backfill is a HISTORICAL migration: a board already on v3 keeps
+		// the labels it has (the `status` field is still dropped, but no state label
+		// is minted for it)
+		if (legacy && !item.labels.some((label) => legacyIsStateLabel(label))) {
 			const wanted = legacyStatusStateName(rawStatus) ?? LEGACY_DEFAULT_STATE;
 			labels = withScopedLabel(item.labels, legacyStateLabel(wanted));
 		}
@@ -490,7 +555,7 @@ export function migrateAllBoards(
 				if (raw.reason === "missing") return ok({ report: emptyReport(dir, dryRun) });
 				return fail("io", `projects.json could not be read: ${raw.message}`);
 			}
-			const plan = planRegistry(raw.value, now);
+			const plan = planRegistry(dir, raw.value, now);
 			if (plan.file.projects.length === 0) return ok({ report: emptyReport(dir, dryRun) });
 			if (!dryRun) {
 				const blocked = probeBoardLocks(dir, plan.file.projects);
@@ -513,12 +578,13 @@ export function migrateAllBoards(
 				const entry = plan.info.get(project.id);
 				const paths = boardPaths(dir, project.id);
 				let board: BoardStepResult;
+				const legacy = entry?.legacy === true;
 				if (dryRun || !existsSync(paths.boardDir)) {
-					board = migrateBoardFiles(dir, project.id, project, now, dryRun, () => {});
+					board = migrateBoardFiles(dir, project.id, project, now, dryRun, () => {}, legacy);
 				} else {
 					try {
 						board = withBoardLock(paths.boardDir, () =>
-							migrateBoardFiles(dir, project.id, project, now, false, ensureBackup),
+							migrateBoardFiles(dir, project.id, project, now, false, ensureBackup, legacy),
 						);
 					} catch (error) {
 						return fail(error instanceof KanbanLockError ? "lock" : "io", errorMessage(error));
@@ -578,7 +644,7 @@ export function migrateBoard(
 			if (!all.some((project) => project.id === projectId)) {
 				return fail("not-found", `no kanban project "${projectId}"`);
 			}
-			const plan = planRegistry(raw.value, now, new Set([projectId]));
+			const plan = planRegistry(dir, raw.value, now, new Set([projectId]));
 			const project = plan.file.projects.find((entry) => entry.id === projectId) as KanbanProject;
 			const paths = boardPaths(dir, projectId);
 			const hasBoard = existsSync(paths.boardDir);
@@ -597,12 +663,13 @@ export function migrateBoard(
 				if (!dryRun) writeProjectsFile(dir, plan.file);
 			}
 			let board: BoardStepResult;
+			const legacy = entry?.legacy === true;
 			if (dryRun || !hasBoard) {
-				board = migrateBoardFiles(dir, projectId, project, now, dryRun, () => {});
+				board = migrateBoardFiles(dir, projectId, project, now, dryRun, () => {}, legacy);
 			} else {
 				try {
 					board = withBoardLock(paths.boardDir, () =>
-						migrateBoardFiles(dir, projectId, project, now, false, ensureBackup),
+						migrateBoardFiles(dir, projectId, project, now, false, ensureBackup, legacy),
 					);
 				} catch (error) {
 					return fail(error instanceof KanbanLockError ? "lock" : "io", errorMessage(error));

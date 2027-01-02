@@ -163,10 +163,20 @@ function text(result: { content: Array<{ text: string }> }): string {
 	return result.content[0]?.text ?? "";
 }
 
+/**
+ * The four label lists the v3 seed used to ship. A new project's board carries
+ * no label list any more (Open/Closed only), so the fixture declares them.
+ */
+const STATE_LISTS = ["state::doing", "state::todo", "state::idea", "state::done"];
+
 /** Register a project through the tool (the only way a project comes to exist). */
-function useProject(ctx: FakeCtx, id = "project", name = id): void {
+function useProject(ctx: FakeCtx, id = "project", name = id, lists: string[] = STATE_LISTS): void {
 	const created = run(ctx, { action: "project_new", name, id });
 	assert.equal(created.isError, undefined, text(created));
+	if (lists.length > 0) {
+		const updated = run(ctx, { action: "project_update", project: id, lists });
+		assert.equal(updated.isError, undefined, text(updated));
+	}
 }
 
 function errorOf(result: { details: Record<string, unknown> }): {

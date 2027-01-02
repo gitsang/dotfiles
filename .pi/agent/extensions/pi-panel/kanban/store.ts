@@ -62,6 +62,7 @@ import {
 import {
 	ASSIGNEE_MAX_CHARS,
 	ASSIGNEE_MAX_ITEMS,
+	BOARD_SCHEMA_VERSION,
 	COMMENT_MAX_CHARS,
 	DESCRIPTION_MAX_CHARS,
 	KANBAN_VERSION,
@@ -315,7 +316,10 @@ export function boardColumns(root: string, projectId: string): ColumnDef[] {
 }
 
 function writeMeta(paths: BoardPaths, meta: BoardMeta): void {
-	writeJsonAtomic(paths.metaFile, meta);
+	// every `meta.json` the store writes carries the current board schema version,
+	// so a board written by this code can never be mistaken for a pre-v3 one by the
+	// historical migration (which keys its state backfill on `meta.v < 3`)
+	writeJsonAtomic(paths.metaFile, { ...meta, v: Math.max(meta.v, BOARD_SCHEMA_VERSION) });
 }
 
 function writeItem(paths: BoardPaths, item: KanbanItem): void {
@@ -1412,7 +1416,9 @@ export interface KanbanStore {
 export function initStore(dir?: string): KanbanStore {
 	const root = resolveKanbanDir(dir);
 	mkdirSync(root, { recursive: true });
-	// Bring an old store up to the board-list shape (seed labels + board config).
+	// Bring a PRE-v3 store up to the labels-only + board-list shape (board config
+	// + the historical seed labels). Vintage-gated: a store already on v3 — the
+	// real one, or one this code just created — is left untouched.
 	// Idempotent: a migrated store writes nothing, an empty/missing registry is a
 	// no-op; a failure (lock held, unreadable projects.json) never blocks init.
 	try {
