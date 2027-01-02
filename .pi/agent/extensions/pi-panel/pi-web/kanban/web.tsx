@@ -105,21 +105,18 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
 	KANBAN_PANEL_ID,
-	PROJECTS_COLUMNS_HINT,
-	PROJECTS_TEXT_HINT,
 	activeFilterCount,
 	avatarInitial,
 	boardItemCount,
 	childProgress,
 	closedCountOf,
 	closedNoticeOf,
+	collapsedKey,
 	columnIndexFromScroll,
 	columnPositionLabel,
 	columnScrollLeft,
-	columnsFromText,
 	dropLineIndex,
 	drawerRailOpen,
-	dueLabel,
 	dueState,
 	emptyStateOf,
 	eventSummary,
@@ -141,6 +138,7 @@ import {
 	labelTone,
 	listOptionsOf,
 	listTone,
+	mergeActivity,
 	moveLabelList,
 	normalizeQuery,
 	parseMarkdown,
@@ -328,6 +326,40 @@ const TONE_TEXT: Record<string, string> = {
 	dim: "text-muted-foreground",
 };
 
+/**
+ * The scoped label pill is TWO colours of one tone: the scope segment sits on
+ * the host's soft tint and the name segment on the solid tone, so these three
+ * maps carry the pair the dot maps can not. `dim` (a blank label) has no
+ * palette of its own and falls back to the neutral `--bg-active`. Every value
+ * is a single host token — no literal, no `color-mix`, no `@theme` bridge.
+ */
+const TONE_SOFT_BG: Record<string, string> = {
+	accent: "bg-[var(--accent-soft)]",
+	amber: "bg-[var(--amber-soft)]",
+	blue: "bg-[var(--blue-soft)]",
+	purple: "bg-[var(--purple-soft)]",
+	red: "bg-[var(--red-soft)]",
+	dim: "bg-[var(--bg-active)]",
+};
+
+const TONE_SOLID_BG: Record<string, string> = {
+	accent: "bg-[var(--accent)]",
+	amber: "bg-[var(--amber)]",
+	blue: "bg-[var(--blue)]",
+	purple: "bg-[var(--purple)]",
+	red: "bg-[var(--red)]",
+	dim: "bg-[var(--bg-active)]",
+};
+
+const TONE_ON_SOLID: Record<string, string> = {
+	accent: "text-[var(--accent-contrast)]",
+	amber: "text-background",
+	blue: "text-background",
+	purple: "text-background",
+	red: "text-background",
+	dim: "text-muted-foreground",
+};
+
 /** The 8px tone dot of a column head / labels sheet row / label chip. */
 function ToneDot({ tone, className = "" }: { tone: string; className?: string }) {
 	return (
@@ -365,15 +397,14 @@ const RAIL_SUMMARY =
 	"pi-kanban-rail-summary hidden min-h-11 w-full items-center justify-start gap-1.5 rounded-none border-0 bg-transparent px-3.5 py-2.5 text-left text-[11px] font-bold tracking-[0.06em] text-faint uppercase hover:bg-transparent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:flex";
 const RAIL_BODY =
 	"flex min-w-0 flex-col gap-4 max-[820px]:min-h-[44px] max-[820px]:gap-3.5 max-[820px]:px-3.5 max-[820px]:pt-1 max-[820px]:pb-3.5";
-const RAIL_ROWS =
-	"grid grid-cols-[54px_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 max-[820px]:grid-cols-[64px_minmax(0,1fr)]";
-const RAIL_KEY = "text-[11.5px] text-faint max-[820px]:text-[12.5px]";
 const RAIL_EDIT =
 	"pi-kanban-rail-edit opacity-0 transition-[opacity,background-color,color] duration-100 group-focus-within/rail:opacity-100 group-hover/rail:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground max-[820px]:size-11 max-[820px]:opacity-100 [@media(hover:none)]:opacity-100";
-const DETAILS_SUMMARY =
-	"pi-kanban-details-summary w-full items-center justify-start gap-1.5 rounded-xs px-0 py-0 text-[10px] font-bold tracking-[0.06em] text-faint uppercase hover:bg-transparent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
 const CHIP_BTN =
 	"pi-kanban-chip-btn inline-flex h-[22px] max-w-full items-center gap-1 truncate rounded-full border border-transparent bg-[var(--bg-active)] px-[7px] text-[11px] text-muted-foreground hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[38px]";
+/** The same chip as the scoped pill: no gap, no padding and no neutral fill of
+ *  its own — the two segments of `LabelChipBody` fill the whole pill. */
+const CHIP_BTN_SCOPED =
+	"pi-kanban-chip-btn pi-kanban-scoped inline-flex h-[22px] max-w-full items-stretch gap-0 overflow-hidden truncate rounded-full border border-transparent p-0 text-[11px] hover:border-input focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[38px]";
 const DRAWER_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
 
 /** The bottom sheet (filters, labels) — same grip, head, rows and footer. */
@@ -410,14 +441,19 @@ function ColumnCount({ count, title }: { count: number; title?: string }) {
 /** Label chip geometry (a `<span>` chip on a card, a `<button>` chip in a popover). */
 const LABEL_CHIP =
 	"pi-kanban-label inline-flex h-[18px] max-w-[130px] items-center gap-1 overflow-hidden rounded-full border-0 bg-[var(--bg-active)] px-[7px] pl-[5px] text-[10.5px] leading-none font-medium whitespace-nowrap text-muted-foreground";
+/** A SCOPED label is one pill of two flush segments: the container carries no
+ *  padding, no gap and no fill of its own (the segments own all three). */
+const LABEL_CHIP_SCOPED =
+	"pi-kanban-label pi-kanban-scoped inline-flex h-[18px] max-w-[130px] items-stretch gap-0 overflow-hidden rounded-full border-0 bg-transparent p-0 text-[10.5px] leading-none font-medium whitespace-nowrap";
 /** The same chip without a dot (`+2`, `closed`, …). */
 const LABEL_CHIP_PLAIN =
 	"pi-kanban-label pi-kanban-label-plain inline-flex h-[18px] max-w-[130px] items-center overflow-hidden rounded-full border-0 bg-[var(--bg-active)] px-[7px] text-[10.5px] leading-none font-medium whitespace-nowrap text-muted-foreground";
 
 /**
  * The body of one label chip. A SCOPED label (`state::doing`, `priority::high`)
- * reads GitLab style: a dim scope segment, the `::` separator and the name in
- * the label's tone; a plain label keeps its dot + text.
+ * reads GitLab style: ONE pill, two flush segments — the scope on the tone's
+ * soft tint and the name on the tone's solid fill. There is no `::` glyph on
+ * screen: the colour split is the separator. A plain label keeps its dot + text.
  */
 function LabelChipBody({ label, tone }: { label: string; tone: string }) {
 	if (!isScopedLabel(label)) {
@@ -430,12 +466,13 @@ function LabelChipBody({ label, tone }: { label: string; tone: string }) {
 	}
 	return (
 		<>
-			<span className="flex-none pr-1 pl-[7px] font-medium text-muted-foreground">{labelScope(label)}</span>
-			<span className="flex-none text-faint" aria-hidden="true">
-				::
+			<span
+				className={`inline-flex flex-none items-center pr-[5px] pl-[7px] font-medium ${TONE_SOFT_BG[tone] ?? TONE_SOFT_BG.dim} ${TONE_TEXT[tone] ?? TONE_TEXT.dim}`}
+			>
+				{labelScope(label)}
 			</span>
 			<span
-				className={`min-w-0 flex-[0_1_auto] overflow-hidden pr-[7px] font-semibold text-ellipsis whitespace-nowrap ${TONE_TEXT[tone] ?? TONE_TEXT.dim}`}
+				className={`inline-flex min-w-0 items-center overflow-hidden pr-[7px] pl-[5px] font-semibold text-ellipsis whitespace-nowrap ${TONE_SOLID_BG[tone] ?? TONE_SOLID_BG.dim} ${TONE_ON_SOLID[tone] ?? TONE_ON_SOLID.dim}`}
 			>
 				{labelName(label)}
 			</span>
@@ -554,12 +591,12 @@ const CSS = `
   .pi-kanban [data-kit="icon-btn"],
   .pi-kanban-card,
   .pi-kanban-col,
-  .pi-kanban-card-actions,
   .pi-kanban-card-more,
   .pi-kanban-closed-chip,
   .pi-kanban-cols-tab,
   .pi-kanban-sheet-row,
   .pi-kanban-col-handle,
+  .pi-kanban-col-fold,
   .pi-kanban-editable,
   .pi-kanban-editable-hint,
   .pi-kanban-rail-edit,
@@ -594,7 +631,7 @@ function KanbanActionButton({ host }: SlotProps) {
 			<style>{CSS}</style>
 			<Btn
 				variant="outline"
-				className="pi-kanban-action rounded-full px-2 text-[11px] aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary"
+				className="pi-kanban-action w-full justify-start rounded-md px-2 text-[11px] aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary"
 				title="Kanban board"
 				aria-pressed={open}
 				onClick={() => host.view?.toggle(KANBAN_PANEL_ID)}
@@ -622,10 +659,6 @@ interface CardProps {
 	onOpen(item: KanbanItemView): void;
 	onDragStart(event: ReactPointerEvent<HTMLDivElement>, item: KanbanItemView): void;
 	onKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, item: KanbanItemView): void;
-	/** close (or reopen, when `item.archived`) without opening the drawer */
-	onClose(item: KanbanItemView): void;
-	/** ask for the delete confirmation of this card */
-	onDelete(item: KanbanItemView): void;
 }
 
 function BoardCard({
@@ -639,8 +672,6 @@ function BoardCard({
 	onOpen,
 	onDragStart,
 	onKeyDown,
-	onClose,
-	onDelete,
 }: CardProps) {
 	const due = dueState(item.dueDate, now);
 	const assignees = item.assignees.slice(0, 3);
@@ -652,11 +683,6 @@ function BoardCard({
 		due !== "none" || item.weight !== undefined || item.children.length > 0 || item.comments > 0;
 	const key = itemKeyOf(item.project, item.number);
 	const closed = item.archived === true;
-	// a press on one of the card's quick actions must neither open the drawer
-	// nor start a drag
-	const stopPress = (event: ReactPointerEvent<HTMLButtonElement>): void => {
-		event.stopPropagation();
-	};
 	// the card surface: canvas → column → card flips between themes, so the
 	// surface is `bg-card dark:bg-secondary` (light `--bg-elev`, dark `--bg-elev-2`)
 	const surface = selected
@@ -706,7 +732,7 @@ function BoardCard({
 						<Badge
 							key={label}
 							variant="secondary"
-							className={`${LABEL_CHIP}${isScopedLabel(label) ? " gap-0 p-0" : ""}`}
+							className={isScopedLabel(label) ? LABEL_CHIP_SCOPED : LABEL_CHIP}
 							title={label}
 						>
 							<LabelChipBody label={label} tone={labelTone(label)} />
@@ -788,41 +814,8 @@ function BoardCard({
 					)}
 				</div>
 			)}
-			{/* the quick actions sit in the card's top-right corner on a pointer device
-			    (revealed on hover / focus-within) and become the card's own last row at
-			    ≤820px, always visible and 40px tall so a finger can hit them */}
-			<span className="pi-kanban-card-actions absolute top-[5px] right-[6px] flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 max-[820px]:static max-[820px]:justify-end max-[820px]:opacity-100 [@media(hover:none)]:opacity-100">
-				<Button
-					type="button"
-					variant="ghost"
-					size="xs"
-					className="pi-kanban-card-btn h-[18px] gap-0 px-[5px] text-[10px] font-semibold text-muted-foreground hover:bg-[var(--bg-active)] hover:text-foreground max-[820px]:h-10 max-[820px]:px-2.5 max-[820px]:text-xs"
-					title={closed ? "Reopen — show it on the board again" : "Close — hide it from the board"}
-					aria-label={`${closed ? "Reopen" : "Close"} ${key}: ${item.title}`}
-					onPointerDown={stopPress}
-					onClick={(event) => {
-						event.stopPropagation();
-						onClose(item);
-					}}
-				>
-					{closed ? "Reopen" : "Close"}
-				</Button>
-				<Button
-					type="button"
-					variant="ghost"
-					size="xs"
-					className="pi-kanban-card-btn pi-kanban-card-btn-danger h-[18px] gap-0 px-[5px] text-[10px] font-semibold text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground-strong max-[820px]:h-10 max-[820px]:px-2.5 max-[820px]:text-xs"
-					title="Delete this item for good…"
-					aria-label={`Delete ${key}: ${item.title}`}
-					onPointerDown={stopPress}
-					onClick={(event) => {
-						event.stopPropagation();
-						onDelete(item);
-					}}
-				>
-					Delete…
-				</Button>
-			</span>
+			{/* Close / Reopen and Delete are no longer card buttons: they live in the
+			    item drawer (the card keeps its chips, meta, drag and `⋮` sheet) */}
 		</Card>
 	);
 }
@@ -1133,7 +1126,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 	useEffect(() => {
 		setValues(base);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [base.id, base.name, base.description, base.repos, base.paths, base.columns]);
+	}, [base.id, base.name, base.description]);
 
 	const set = (field: keyof ProjectFormValues, value: string): void => {
 		setValues((current) => ({ ...current, [field]: value }));
@@ -1247,44 +1240,6 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 					value={values.description}
 					placeholder="Optional — what this project is about"
 					onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("description", event.target.value)}
-				/>
-			</Field>
-			<Field
-				label={`Repositories (${PROJECTS_TEXT_HINT})`}
-				htmlFor="pi-kanban-project-repos"
-				hint="Informational only — shown here and handed to agents as context; it never decides which project an item belongs to."
-			>
-				<Textarea
-					id="pi-kanban-project-repos"
-					className="min-h-[92px] resize-y font-mono text-[11.5px]"
-					value={values.repos}
-					placeholder={"git@github.com:org/repo.git\n/home/me/src/repo"}
-					onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("repos", event.target.value)}
-				/>
-			</Field>
-			<Field
-				label={`Local paths (${PROJECTS_TEXT_HINT})`}
-				htmlFor="pi-kanban-project-paths"
-			>
-				<Textarea
-					id="pi-kanban-project-paths"
-					className="min-h-[92px] resize-y font-mono text-[11.5px]"
-					value={values.paths}
-					placeholder="/home/me/src/repo"
-					onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("paths", event.target.value)}
-				/>
-			</Field>
-			<Field
-				label="Columns"
-				htmlFor="pi-kanban-project-columns"
-				hint={`${PROJECTS_COLUMNS_HINT}; an empty list keeps the five defaults.`}
-			>
-				<Textarea
-					id="pi-kanban-project-columns"
-					className="min-h-[92px] resize-y font-mono text-[11.5px]"
-					value={values.columns}
-					placeholder="doing | Doing | doing | open"
-					onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set("columns", event.target.value)}
 				/>
 			</Field>
 			{error !== null && <div className="text-[11px] text-warning">{error}</div>}
@@ -1593,8 +1548,8 @@ interface DrawerActions {
 	link(type: string, item: number): void;
 	unlink(type: string, item: number): void;
 	setArchived(archived: boolean): void;
-	/** delete the item for good; the failure to render, or null when it is gone */
-	remove(): Promise<RpcFailure | null>;
+	/** asks for the item's delete confirmation (the panel's kit modal opens) */
+	requestDelete(): void;
 	claim(): void;
 	release(): void;
 	reload(): void;
@@ -1612,12 +1567,10 @@ interface ItemDrawerProps {
 	actions: DrawerActions;
 	/** reports the draft state so the scrim does not discard unsaved edits */
 	onDirtyChange?(dirty: boolean): void;
-	/** reports the open delete confirmation so Escape cancels it, not the drawer */
-	onConfirmChange?(open: boolean): void;
 }
 
 /** the fields the detail drawer edits inline (display state → one editor) */
-type DrawerEdit = "title" | "description" | "weight" | "startDate" | "dueDate" | "parent";
+type DrawerEdit = "title" | "description" | "weight" | "parent";
 type DrawerPop = "assignees" | "labels";
 
 function sameMembers(a: readonly string[], b: readonly string[]): boolean {
@@ -1635,7 +1588,6 @@ function ItemDrawer({
 	now,
 	actions,
 	onDirtyChange,
-	onConfirmChange,
 }: ItemDrawerProps) {
 	const item = data.view.item;
 	// the drawer is a modal dialog: focus moves into it on open, so Escape
@@ -1657,11 +1609,16 @@ function ItemDrawer({
 	const [popSel, setPopSel] = useState<string[]>([]);
 	const [popQuery, setPopQuery] = useState("");
 	const [adding, setAdding] = useState<"child" | "link" | null>(null);
-	const [confirmDelete, setConfirmDelete] = useState(false);
-	const [deleteError, setDeleteError] = useState<string | null>(null);
-	const [deleting, setDeleting] = useState(false);
-	const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
-	const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
+	// the header's Edit mode: the title and the description are ONE form (both
+	// editors open at once, one Save) — the rail's fields keep their own inline
+	// editors below
+	const [editing, setEditing] = useState(false);
+	const [titleDraft, setTitleDraft] = useState("");
+	const [descDraft, setDescDraft] = useState("");
+	// the Activity feed: which halves show and in which direction
+	const [showComments, setShowComments] = useState(true);
+	const [showHistory, setShowHistory] = useState(true);
+	const [activityOrder, setActivityOrder] = useState<"newest" | "oldest">("newest");
 	const [railOpen, setRailOpen] = useState(false);
 	const [wide, setWide] = useState(() =>
 		drawerRailOpen(typeof window === "undefined" ? 1440 : window.innerWidth),
@@ -1673,32 +1630,12 @@ function ItemDrawer({
 	const [commentDraft, setCommentDraft] = useState("");
 	const [formError, setFormError] = useState<string | null>(null);
 	// anything the user has open or half-typed counts as a draft: the scrim must
-	// not throw it away. An open delete confirmation is part of it, so a stray
-	// scrim click can not close the drawer half-way through the question.
-	const dirty =
-		formDirty(base, form) || edit !== null || pop !== null || adding !== null || confirmDelete;
+	// not throw it away.
+	const dirty = formDirty(base, form) || edit !== null || editing || pop !== null || adding !== null;
 	useEffect(() => {
 		onDirtyChange?.(dirty);
 	}, [dirty, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
-	// the delete question owns Escape while it is open (the panel's window
-	// handler yields to it): Escape cancels the question, not the drawer
-	useEffect(() => {
-		onConfirmChange?.(confirmDelete);
-	}, [confirmDelete, onConfirmChange]);
-	useEffect(() => () => onConfirmChange?.(false), [onConfirmChange]);
-	useEffect(() => {
-		if (!confirmDelete) return;
-		const onKeyDown = (event: KeyboardEvent): void => {
-			if (event.key !== "Escape") return;
-			event.preventDefault();
-			setDeleteError(null);
-			setConfirmDelete(false);
-			deleteTriggerRef.current?.focus();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [confirmDelete]);
 
 	// the rail is a permanent column on wide screens, a collapsible block below 820px
 	useEffect(() => {
@@ -1712,27 +1649,30 @@ function ItemDrawer({
 	// the popovers dismiss themselves: Radix `Popover` owns the outside click and
 	// Escape (a click on one of the pop-over triggers is let through so the
 	// trigger's own toggle wins), and the effect below hands focus back
-	// once an editor closes, focus goes back to the value it was opened from
+	// once an editor closes, focus goes back to the value it was opened from (or
+	// to the header's Edit button when the Edit mode closes)
 	useEffect(() => {
-		if (edit !== null || pop !== null || returnFocusRef.current === null) return;
+		if (edit !== null || pop !== null || editing || returnFocusRef.current === null) return;
 		const field = returnFocusRef.current;
 		returnFocusRef.current = null;
 		rootRef.current?.querySelector<HTMLElement>(`[data-kb-field="${field}"]`)?.focus();
-	}, [edit, pop]);
+	}, [edit, pop, editing]);
 
 	const mine = item.assignees.includes(meId);
-	const events = useMemo(() => [...data.view.events].reverse(), [data.view.events]);
 	const progress = useMemo(() => childProgress(data.childItems), [data.childItems]);
 	const progressPct = progress.total === 0 ? 0 : Math.round((progress.done / progress.total) * 100);
 	const showRailBody = wide || railOpen;
-	const dueKind = dueState(item.dueDate, now);
-	// the due-date tone of the rail row (the same colours the card's meta row uses)
-	const dueClass =
-		dueKind === "overdue"
-			? " font-semibold text-destructive-foreground"
-			: dueKind === "today" || dueKind === "soon"
-				? " text-warning"
-				: "";
+	// the one merged feed: comments + history (the comment events are dropped, so
+	// a comment never prints twice), ordered by the Activity controls
+	const activity = useMemo(
+		() =>
+			mergeActivity(data.view.comments, data.view.events, {
+				showComments,
+				showHistory,
+				order: activityOrder,
+			}),
+		[data.view.comments, data.view.events, showComments, showHistory, activityOrder],
+	);
 	const railSummary = [
 		item.assignees.length > 0 ? shortActor(item.assignees[0]) : "",
 		item.labels.length > 0 ? `${item.labels.length} label${item.labels.length === 1 ? "" : "s"}` : "",
@@ -1860,23 +1800,45 @@ function ItemDrawer({
 	};
 
 	const openDeleteConfirm = (): void => {
-		setDeleteError(null);
-		// the confirmation is rendered with its Cancel focused (autoFocus)
-		setConfirmDelete(true);
+		// the panel's kit ConfirmDialog opens (title, the not-closed warning, the
+		// failure inline and the conflict re-snapshot all live there)
+		actions.requestDelete();
 	};
 
-	const cancelDeleteConfirm = (): void => {
-		setDeleteError(null);
-		setConfirmDelete(false);
-		deleteTriggerRef.current?.focus();
+	const startEditing = (): void => {
+		setFormError(null);
+		// the drafts come from the form (the newest value), never from the server
+		// view: a single-field editor commits on this button's mousedown and the item
+		// only refreshes once that save returns — an open textarea has not committed
+		// at all. `item` is behind in both cases, so seeding from it would show the
+		// old value and Save would write that back
+		setTitleDraft(editRef.current === "title" ? editDraft : form.title);
+		setDescDraft(editRef.current === "description" ? editDraft : form.description);
+		// a single-field editor hands its field over to the Edit mode
+		editRef.current = null;
+		setEdit(null);
+		setEditing(true);
 	};
 
-	const deleteNow = async (): Promise<void> => {
-		setDeleting(true);
-		const failure = await actions.remove();
-		setDeleting(false);
-		if (failure === null) return; // the panel closed the drawer and refetched the board
-		setDeleteError(failure.error);
+	const cancelEditing = (): void => {
+		setFormError(null);
+		setEditing(false);
+		returnFocusRef.current = "edit";
+	};
+
+	/** commit the header Edit mode: title + description in one patch */
+	const saveEditing = (): void => {
+		const values: ItemFormValues = { ...base, title: titleDraft, description: descDraft };
+		const problem = validateForm(values);
+		if (problem !== null) {
+			setFormError(problem);
+			return;
+		}
+		setFormError(null);
+		setEditing(false);
+		returnFocusRef.current = "edit";
+		actions.setForm(values);
+		actions.save(values);
 	};
 
 	const renderPop = (field: DrawerPop): ReactNode => {
@@ -2065,9 +2027,65 @@ function ItemDrawer({
 		>
 			<div className="flex min-h-11 min-w-0 flex-none items-center gap-2 border-b border-border px-3 py-2.5">
 				<div className="flex min-w-0 flex-[1_1_auto] items-baseline gap-1.5 overflow-hidden text-xs whitespace-nowrap text-ellipsis text-muted-foreground">
-					<span className="flex-none font-mono text-[10.5px] text-muted-foreground">#{item.number}</span>
-					<span className="truncate">{item.project}</span>
+					<span
+						className="pi-kanban-detail-key flex-none truncate font-mono text-[10.5px] text-muted-foreground"
+						title={`${item.project}#${item.number}`}
+					>
+						{item.project}#{item.number}
+					</span>
 				</div>
+				<Btn
+					variant="ghost"
+					className="pi-kanban-detail-edit max-[820px]:h-11"
+					data-kb-field="edit"
+					title={
+						editing ? "Stop editing the title and description" : "Edit the title and description"
+					}
+					aria-pressed={editing}
+					onClick={() => (editing ? cancelEditing() : startEditing())}
+				>
+					<Pencil size={11} />
+					Edit
+				</Btn>
+				{/* the item's own actions moved off the article: claim / close / delete —
+				    the same actions the meta row carried, without a new RPC */}
+				<DropdownMenu modal={false}>
+					<DropdownMenuTrigger asChild>
+						<IconButton
+							label="Item actions"
+							tooltip="Item actions"
+							icon={<EllipsisVertical />}
+							className="pi-kanban-detail-menu-btn max-[820px]:h-11"
+						/>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent
+						aria-label="Item actions"
+						align="end"
+						className="pi-kanban-detail-menu-content w-auto min-w-[168px]"
+					>
+						<DropdownMenuItem
+							disabled={busy}
+							onSelect={() => (mine ? actions.release() : actions.claim())}
+						>
+							{mine ? "Release" : "Claim"}
+						</DropdownMenuItem>
+						<DropdownMenuItem
+							disabled={busy}
+							title={
+								item.archived === true
+									? "Reopen this item (unarchive it)"
+									: "Close this item (hide it from the board)"
+							}
+							onSelect={() => actions.setArchived(item.archived !== true)}
+						>
+							{item.archived === true ? "Reopen" : "Close"}
+						</DropdownMenuItem>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem variant="destructive" disabled={busy} onSelect={openDeleteConfirm}>
+							Delete…
+						</DropdownMenuItem>
+					</DropdownMenuContent>
+				</DropdownMenu>
 				<IconButton
 					label="Reload from disk"
 					icon={<RefreshCw />}
@@ -2080,22 +2098,26 @@ function ItemDrawer({
 			<div className="pi-kanban-drawer-body pi-kanban-detail-body grid grid-cols-[minmax(0,1fr)_232px] items-start gap-0 overflow-y-auto bg-[linear-gradient(to_left,var(--bg)_232px,var(--border)_232px,var(--border)_233px,transparent_233px)] p-0 max-[820px]:grid-cols-1 max-[820px]:bg-none max-[820px]:pb-[calc(96px+env(safe-area-inset-bottom,0px))]">
 				<div className="pi-kanban-article flex min-w-0 flex-col gap-[18px] px-7 pt-[22px] pb-8 text-[13px] leading-[1.55] max-[820px]:gap-4 max-[820px]:p-[16px_16px_24px] max-[640px]:p-[14px_12px_20px]">
 					<h2 className="m-0 max-w-[560px] min-w-0">
-						{edit === "title" ? (
+						{edit === "title" || editing ? (
 							<Input
 								className="pi-kanban-title-input -m-0.5 h-auto w-full max-w-[560px] rounded-sm border border-primary-border bg-secondary px-1.5 py-0.5 text-xl leading-[1.25] font-semibold text-foreground placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:h-10 max-[820px]:text-[18px]"
 								autoFocus
 								aria-label="Title"
-								value={editDraft}
+								value={editing ? titleDraft : editDraft}
 								placeholder="(untitled)"
-								onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
-								onBlur={commitEdit}
+								onChange={(event: ChangeEvent<HTMLInputElement>) =>
+									(editing ? setTitleDraft : setEditDraft)(event.target.value)
+								}
+								onBlur={editing ? undefined : commitEdit}
 								onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
 									if (event.key === "Enter") {
 										event.preventDefault();
-										commitEdit();
+										if (editing) saveEditing();
+										else commitEdit();
 									} else if (event.key === "Escape") {
 										event.preventDefault();
-										cancelEdit();
+										if (editing) cancelEditing();
+										else cancelEdit();
 									}
 								}}
 							/>
@@ -2112,30 +2134,36 @@ function ItemDrawer({
 								{item.title || "(untitled)"}
 							</button>
 						)}
-						{formError !== null && edit === "title" && <span className="text-[11px] text-warning">{formError}</span>}
+						{formError !== null && (edit === "title" || editing) && (
+							<span className="text-[11px] text-warning">{formError}</span>
+						)}
 					</h2>
 
+					{/* the meta row is the mobile bottom action bar; the item's claim / close /
+					    delete moved into the header's `…` menu, so it carries the Edit-mode
+					    Save/Cancel and the `closed` chip */}
 					<div className="pi-kanban-detail-meta -mt-2 flex flex-wrap items-center gap-1.5 max-[820px]:fixed max-[820px]:inset-x-0 max-[820px]:bottom-0 max-[820px]:z-40 max-[820px]:m-0 max-[820px]:flex-nowrap max-[820px]:border-t max-[820px]:border-border max-[820px]:bg-card max-[820px]:px-2.5 max-[820px]:py-2 max-[820px]:pb-[calc(8px+env(safe-area-inset-bottom,0px))] max-[640px]:px-2">
-						{/* labels are edited in the rail (the Labels group); this row keeps
-						    claim / close / delete (the mobile bottom action bar) */}
-						{mine ? (
-							<Btn
-								variant="ghost"
-								className="max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3"
-								disabled={busy}
-								onClick={() => actions.release()}
-							>
-								Release
-							</Btn>
-						) : (
-							<Btn
-								variant="ghost"
-								className="max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3"
-								disabled={busy}
-								onClick={() => actions.claim()}
-							>
-								Claim
-							</Btn>
+						{editing && (
+							<>
+								<Btn
+									variant="default"
+									className="pi-kanban-edit-save max-[820px]:h-11 max-[820px]:flex-none"
+									disabled={busy}
+									onClick={saveEditing}
+								>
+									Save
+								</Btn>
+								<Btn
+									variant="outline"
+									className="pi-kanban-edit-cancel max-[820px]:h-11 max-[820px]:flex-none"
+									onClick={cancelEditing}
+								>
+									Cancel
+								</Btn>
+								<span className="hidden text-[10.5px] text-faint min-[821px]:inline">
+									Ctrl+Enter saves · Esc cancels
+								</span>
+							</>
 						)}
 						<span className="min-w-0 flex-[1_1_auto]" />
 						{item.archived === true && (
@@ -2147,87 +2175,52 @@ function ItemDrawer({
 								closed
 							</Badge>
 						)}
-						<Btn
-							variant="ghost"
-							className="max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3"
-							disabled={busy}
-							title={
-								item.archived === true
-									? "Reopen this item (unarchive it)"
-									: "Close this item (hide it from the board)"
-							}
-							onClick={() => actions.setArchived(item.archived !== true)}
-						>
-							{item.archived === true ? "Reopen" : "Close"}
-						</Btn>
-						<Btn
-							variant="ghost"
-							className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3"
-							ref={deleteTriggerRef}
-							disabled={busy || deleting}
-							title="Delete this item for good…"
-							onClick={openDeleteConfirm}
-						>
-							Delete…
-						</Btn>
 					</div>
 
-					{confirmDelete && (
-						<div
-							className="pi-kanban-confirm flex max-w-[560px] min-w-0 flex-col gap-2 rounded-sm border border-destructive-border bg-destructive-soft px-3 py-2.5"
-							role="alert"
-						>
-							<span className="text-[12.5px] font-bold text-foreground [overflow-wrap:anywhere]">
-								Delete #{item.number} “{item.title}” for good?
-							</span>
-							<p className="m-0 text-xs leading-[1.55] text-muted-foreground [overflow-wrap:anywhere]">
-								The item and its comments are deleted, and every child, link and reference to it
-								is cleaned up. This can not be undone.
-							</p>
-							{item.archived !== true && (
-								<p className="text-[11px] text-warning">Not closed yet — deleting it anyway sends force.</p>
-							)}
-							{deleteError !== null && <p className="text-[11px] text-warning">{deleteError}</p>}
-							<div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-								<Btn variant="outline" autoFocus ref={cancelDeleteRef} onClick={cancelDeleteConfirm}>
-									Cancel
-								</Btn>
-								<Btn variant="destructive" disabled={busy || deleting} onClick={() => void deleteNow()}>
-									{deleting ? "Deleting…" : item.archived === true ? "Delete item" : "Delete anyway"}
-								</Btn>
-							</div>
-						</div>
-					)}
-
 					<div className="pi-kanban-desc group/desc relative max-w-[560px] min-w-0">
-						{edit === "description" ? (
+						{edit === "description" || editing ? (
 							<>
+								{/* the Edit mode focuses the title (the first field); a single-field
+								    description edit lands in the textarea */}
 								<Textarea
 									className="pi-kanban-desc-textarea field-sizing-fixed min-h-40 w-full resize-y rounded-sm border border-primary-border bg-secondary px-3 py-2.5 text-[13px] leading-[1.6] text-foreground placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:text-base"
-									autoFocus
+									autoFocus={!editing}
 									aria-label="Description"
-									value={editDraft}
+									value={editing ? descDraft : editDraft}
 									placeholder="Add context, acceptance criteria, links… (markdown)"
-									onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setEditDraft(event.target.value)}
+									onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
+										(editing ? setDescDraft : setEditDraft)(event.target.value)
+									}
 									onKeyDown={(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
 										if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
 											event.preventDefault();
-											commitEdit();
+											if (editing) saveEditing();
+											else commitEdit();
 										} else if (event.key === "Escape") {
 											event.preventDefault();
-											cancelEdit();
+											if (editing) cancelEditing();
+											else cancelEdit();
 										}
 									}}
 								/>
-								<div className="mt-2 flex min-w-0 items-center gap-1.5">
-									<Btn variant="default" disabled={busy} onClick={commitEdit}>
-										Save
-									</Btn>
-									<Btn variant="outline" disabled={busy} onClick={cancelEdit}>
-										Cancel
-									</Btn>
-									<span className="text-[10.5px] text-faint">Ctrl+Enter saves · Esc cancels</span>
-								</div>
+								{/* the Edit mode saves both fields from the meta row; a single-field
+								    description edit keeps its own Save/Cancel here */}
+								{!editing && (
+									<div className="mt-2 flex min-w-0 items-center gap-1.5">
+										<Btn variant="default" disabled={busy} onClick={commitEdit}>
+											Save
+										</Btn>
+										<Btn variant="outline" disabled={busy} onClick={cancelEdit}>
+											Cancel
+										</Btn>
+										<span className="text-[10.5px] text-faint">Ctrl+Enter saves · Esc cancels</span>
+									</div>
+								)}
+								{/* the single-field editor renders its own error: the Edit mode's one
+								    sits under the title, which is where both of its fields save from */}
+								{!editing && formError !== null && (
+									<span className="text-[11px] text-warning">{formError}</span>
+								)}
 							</>
 						) : (
 							<>
@@ -2359,49 +2352,206 @@ function ItemDrawer({
 						)}
 					</div>
 
+					{/* Linked Items — the item's links, moved off the rail into the article
+					    (GitLab's issue page): link types, unlink, add */}
+					<div className="pi-kanban-dc-section pi-kanban-rail-related flex max-w-[560px] min-w-0 flex-col gap-2">
+						<div className={SECTION_TITLE}>
+							Linked Items
+							<span className="min-w-0 flex-[1_1_auto]" />
+							<IconButton
+								label="Link a related item"
+								tooltip="Link a related item"
+								icon={<Plus />}
+								size="icon-sm"
+								className="hover:bg-accent hover:text-foreground"
+								disabled={busy}
+								aria-expanded={adding === "link"}
+								onClick={() => {
+									setFormError(null);
+									setAdding(adding === "link" ? null : "link");
+								}}
+							/>
+						</div>
+						{item.links.length === 0 ? (
+							<span className="text-[10.5px] text-faint">No linked items.</span>
+						) : (
+							<div className="flex min-w-0 flex-col gap-1">
+								{item.links.map((link) => (
+									<div className={LIST_ROW} key={`${link.type}:${link.item}`}>
+										<Badge variant="secondary" className={LABEL_CHIP_PLAIN}>
+											{link.type}
+										</Badge>
+										<Btn
+											variant="outline"
+											size="sm"
+											className="h-6 px-1.5 text-[11px]"
+											title="Open the linked item"
+											onClick={() => actions.openItem(item.project, link.item)}
+										>
+											#{link.item}
+										</Btn>
+										<span
+											className="min-w-0 flex-[1_1_auto] truncate"
+											title={link.title ?? ""}
+										>
+											{link.title ?? "(missing item)"}
+										</span>
+										<IconButton
+											label={`Remove the ${link.type} link to #${link.item}`}
+											tooltip="Remove this link"
+											icon={<X size={12} />}
+											size="icon-sm"
+											className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground"
+											disabled={busy}
+											onClick={() => actions.unlink(link.type, link.item)}
+										/>
+									</div>
+								))}
+							</div>
+						)}
+						{adding === "link" && (
+							<div className={`pi-kanban-composer-row ${ROW}`}>
+								<Input
+									className={DRAWER_INPUT}
+									value={linkType}
+									title="Link type (related, blocks, dup…)"
+									aria-label="Link type"
+									size={7}
+									onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkType(event.target.value)}
+								/>
+								<Input
+									className={DRAWER_INPUT}
+									autoFocus
+									value={linkDraft}
+									placeholder="item #"
+									aria-label="Related item number"
+									size={7}
+									inputMode="numeric"
+									onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkDraft(event.target.value)}
+									onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+										if (event.key === "Enter") {
+											event.preventDefault();
+											addLink();
+										} else if (event.key === "Escape") {
+											event.preventDefault();
+											setFormError(null);
+											setAdding(null);
+										}
+									}}
+								/>
+								<Btn variant="outline" disabled={busy} onClick={addLink}>
+									Link
+								</Btn>
+								<Btn
+									variant="ghost"
+									onClick={() => {
+										setFormError(null);
+										setAdding(null);
+									}}
+								>
+									Cancel
+								</Btn>
+								{formError !== null && <span className="text-[11px] text-warning">{formError}</span>}
+							</div>
+						)}
+					</div>
+
+					{/* Activity: the comment thread and the history tail in ONE feed (a
+					    comment's own `op: "comment"` event is dropped, so it prints once) */}
 					<div className="pi-kanban-dc-section flex max-w-[560px] min-w-0 flex-col gap-2">
 						<span className={SECTION_TITLE}>
-							Comments
+							Activity
 							<Badge
 								variant="secondary"
 								className="pi-kanban-col-count h-4 min-w-4 flex-none justify-center rounded-full border-0 bg-[var(--bg-active)] px-[5px] py-0 text-[10px] font-semibold text-muted-foreground tabular-nums"
 							>
-								{item.comments}
+								{activity.length}
 							</Badge>
 						</span>
-						{data.view.comments.length === 0 ? (
-							<span className="text-xs text-faint">No comments yet.</span>
+						<div className={`pi-kanban-activity-controls ${ROW}`}>
+							<label className="inline-flex min-h-6 cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+								<Checkbox
+									checked={showComments}
+									aria-label="Show comments"
+									onCheckedChange={(next) => setShowComments(next === true)}
+								/>
+								Comments
+							</label>
+							<label className="inline-flex min-h-6 cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+								<Checkbox
+									checked={showHistory}
+									aria-label="Show history"
+									onCheckedChange={(next) => setShowHistory(next === true)}
+								/>
+								History
+							</label>
+							<span className="min-w-0 flex-[1_1_auto]" />
+							<Select
+								value={activityOrder}
+								onValueChange={(next) => setActivityOrder(next === "oldest" ? "oldest" : "newest")}
+							>
+								<SelectTrigger
+									className={`pi-kanban-activity-order ${SELECT_TRIGGER}`}
+									aria-label="Activity order"
+									title="Activity order"
+								>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectGroup>
+										<SelectItem value="newest">Newest First</SelectItem>
+										<SelectItem value="oldest">Oldest First</SelectItem>
+									</SelectGroup>
+								</SelectContent>
+							</Select>
+						</div>
+						{activity.length === 0 ? (
+							<span className="text-xs text-faint">No activity yet.</span>
 						) : (
 							<div className="flex min-w-0 flex-col gap-1">
-								{data.view.comments.map((comment, index) => (
-									<div
-										className="pi-kanban-comment flex min-w-0 gap-2.5 border-t border-border pt-3 first:border-t-0"
-										key={`${comment.ts}-${index}`}
-									>
-										<Avatar className="size-6 flex-none after:hidden" title={comment.actor.id}>
-											<AvatarFallback
-												className={`text-[11px] font-bold ${
-													comment.actor.id === meId
-														? "bg-primary-soft text-primary"
-														: "bg-[var(--bg-active)] text-muted-foreground"
-												}`}
-											>
-												{avatarInitial(comment.actor.id)}
-											</AvatarFallback>
-										</Avatar>
-										<div className="flex min-w-0 flex-[1_1_auto] flex-col gap-1">
-											<div className="flex min-w-0 items-baseline gap-1.5 text-[11px] text-faint max-[820px]:text-[11.5px]">
-												<span className="text-[12.5px] font-semibold text-foreground max-[820px]:text-[13px]" title={comment.actor.id}>
-													{comment.actor.name}
-												</span>
-												<span title={isoDateTime(comment.ts)}>{formatAgo(comment.ts, now)}</span>
-											</div>
-											<div className="min-w-0">
-												<Markdown text={comment.body} />
+								{activity.map((entry, index) =>
+									entry.kind === "comment" ? (
+										<div
+											className="pi-kanban-comment flex min-w-0 gap-2.5 border-t border-border pt-3 first:border-t-0"
+											key={`comment-${entry.ts}-${index}`}
+										>
+											<Avatar className="size-6 flex-none after:hidden" title={entry.actor.id}>
+												<AvatarFallback
+													className={`text-[11px] font-bold ${
+														entry.actor.id === meId
+															? "bg-primary-soft text-primary"
+															: "bg-[var(--bg-active)] text-muted-foreground"
+													}`}
+												>
+													{avatarInitial(entry.actor.id)}
+												</AvatarFallback>
+											</Avatar>
+											<div className="flex min-w-0 flex-[1_1_auto] flex-col gap-1">
+												<div className="flex min-w-0 items-baseline gap-1.5 text-[11px] text-faint max-[820px]:text-[11.5px]">
+													<span className="text-[12.5px] font-semibold text-foreground max-[820px]:text-[13px]" title={entry.actor.id}>
+														{entry.actor.name}
+													</span>
+													<span title={isoDateTime(entry.ts)}>{formatAgo(entry.ts, now)}</span>
+												</div>
+												<div className="min-w-0">
+													<Markdown text={entry.body} />
+												</div>
 											</div>
 										</div>
-									</div>
-								))}
+									) : (
+										<div
+											className="pi-kanban-event flex min-w-0 gap-1.5"
+											key={`event-${entry.ts}-${entry.rev}-${index}`}
+										>
+											<span className="flex-none text-muted-foreground" title={entry.actor.id}>
+												{entry.actor.name}
+											</span>
+											<span className="min-w-0 [overflow-wrap:anywhere]">
+												{eventSummary(entry)} · {formatAgo(entry.ts, now)}
+											</span>
+										</div>
+									),
+								)}
 							</div>
 						)}
 						<div className="pi-kanban-composer flex max-w-[560px] min-w-0 flex-col gap-1.5">
@@ -2437,40 +2587,6 @@ function ItemDrawer({
 							</div>
 						</div>
 					</div>
-
-					<Collapsible className="pi-kanban-details group/details flex max-w-[560px] min-w-0 flex-col gap-2">
-						<CollapsibleTrigger asChild>
-							<Button
-								type="button"
-								variant="ghost"
-								size="xs"
-								className={DETAILS_SUMMARY}
-							>
-								<ChevronRight
-									className="size-3 transition-transform duration-100 group-data-[state=open]/details:rotate-90"
-									aria-hidden="true"
-								/>
-								History
-								<span className="text-[10.5px] text-faint normal-case">{events.length}</span>
-							</Button>
-						</CollapsibleTrigger>
-						<CollapsibleContent className="flex min-w-0 flex-col gap-1">
-							{events.length === 0 ? (
-								<span className="text-[10.5px] text-faint">No history yet.</span>
-							) : (
-								events.map((event, index) => (
-									<div className="pi-kanban-event flex min-w-0 gap-1.5" key={`${event.ts}-${event.rev}-${index}`}>
-										<span className="flex-none text-muted-foreground" title={event.actor.id}>
-											{event.actor.name}
-										</span>
-										<span className="min-w-0 [overflow-wrap:anywhere]">
-											{eventSummary(event)} · {formatAgo(event.ts, now)}
-										</span>
-									</div>
-								))
-							)}
-						</CollapsibleContent>
-					</Collapsible>
 				</div>
 
 				<div className={RAIL}>
@@ -2565,7 +2681,7 @@ function ItemDrawer({
 										<button
 											key={label}
 											type="button"
-											className={`${CHIP_BTN}${isScopedLabel(label) ? " gap-0 p-0" : ""}`}
+											className={isScopedLabel(label) ? CHIP_BTN_SCOPED : CHIP_BTN}
 											data-kb-pop-toggle="labels"
 											title={`${label} — edit labels`}
 											aria-haspopup="dialog"
@@ -2592,157 +2708,90 @@ function ItemDrawer({
 								</>,
 							)}
 
-							{/* Related — the item's links, a RAIL property (GitLab shows them in
-							    the sidebar): add with the type + item #, open or unlink one */}
-							<div className="pi-kanban-rail-related group/rail relative flex min-w-0 flex-col gap-1.5">
+							{/* Parent — the item's place in the tree (`parent` RPC, not `update`):
+							    click an empty value to type an item #, open or clear the one it has */}
+							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
 								<div className="flex min-w-0 items-center gap-1">
-									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">
-										Related
-									</span>
-									<IconButton
-										label="Link a related item"
-										tooltip="Link a related item"
-										icon={<Plus />}
-										size="icon-sm"
-										className={RAIL_EDIT}
-										disabled={busy}
-										aria-expanded={adding === "link"}
-										onClick={() => {
-											setFormError(null);
-											setAdding(adding === "link" ? null : "link");
+									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">Parent</span>
+								</div>
+								{edit === "parent" ? (
+									<Input
+										className={INLINE_INPUT}
+										autoFocus
+										inputMode="numeric"
+										aria-label="Parent item number"
+										placeholder="item #"
+										value={editDraft}
+										onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
+										onBlur={commitEdit}
+										onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+											if (event.key === "Enter") {
+												event.preventDefault();
+												commitEdit();
+											} else if (event.key === "Escape") {
+												event.preventDefault();
+												cancelEdit();
+											}
 										}}
 									/>
-								</div>
-								{item.links.length === 0 ? (
-									<span className="text-[10.5px] text-faint">No linked items.</span>
-								) : (
-									<div className="flex min-w-0 flex-col gap-1">
-										{item.links.map((link) => (
-											<div className={LIST_ROW} key={`${link.type}:${link.item}`}>
-												<Badge variant="secondary" className={LABEL_CHIP_PLAIN}>
-													{link.type}
-												</Badge>
-												<Btn
-													variant="outline"
-													size="sm"
-													className="h-6 px-1.5 text-[11px]"
-													title="Open the linked item"
-													onClick={() => actions.openItem(item.project, link.item)}
-												>
-													#{link.item}
-												</Btn>
-												<span
-													className="min-w-0 flex-[1_1_auto] truncate"
-													title={link.title ?? ""}
-												>
-													{link.title ?? "(missing item)"}
-												</span>
-												<IconButton
-													label={`Remove the ${link.type} link to #${link.item}`}
-													tooltip="Remove this link"
-													icon={<X size={12} />}
-													size="icon-sm"
-													className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground"
-													disabled={busy}
-													onClick={() => actions.unlink(link.type, link.item)}
-												/>
-											</div>
-										))}
-									</div>
-								)}
-								{adding === "link" && (
+								) : data.parentItem !== null ? (
 									<div className={`pi-kanban-composer-row ${ROW}`}>
-										<Input
-											className={DRAWER_INPUT}
-											value={linkType}
-											title="Link type (related, blocks, dup…)"
-											aria-label="Link type"
-											size={7}
-											onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkType(event.target.value)}
-										/>
-										<Input
-											className={DRAWER_INPUT}
-											autoFocus
-											value={linkDraft}
-											placeholder="item #"
-											aria-label="Related item number"
-											size={7}
-											inputMode="numeric"
-											onChange={(event: ChangeEvent<HTMLInputElement>) => setLinkDraft(event.target.value)}
-											onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-												if (event.key === "Enter") {
-													event.preventDefault();
-													addLink();
-												} else if (event.key === "Escape") {
-													event.preventDefault();
-													setFormError(null);
-													setAdding(null);
-												}
-											}}
-										/>
-										<Btn variant="outline" disabled={busy} onClick={addLink}>
-											Link
-										</Btn>
-										<Btn
-											variant="ghost"
-											onClick={() => {
-												setFormError(null);
-												setAdding(null);
-											}}
+										<button
+											type="button"
+											className={`group/editable ${EDITABLE}`}
+											data-kb-field="parent"
+											title="Open the parent item"
+											onClick={() => actions.openItem(item.project, data.parentItem!.number)}
 										>
-											Cancel
-										</Btn>
-										{formError !== null && <span className="text-[11px] text-warning">{formError}</span>}
+											<span>
+												#{data.parentItem.number} {data.parentItem.title || "(untitled)"}
+											</span>
+										</button>
+										<IconButton
+											label="Clear the parent"
+											icon={<X size={12} />}
+											size="icon-sm"
+											className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground"
+											disabled={busy}
+											onClick={() => actions.setParent(null)}
+										/>
 									</div>
+								) : (
+									<button
+										type="button"
+										className={`group/editable ${EDITABLE} empty`}
+										data-kb-field="parent"
+										aria-label="Parent"
+										title="Set a parent item"
+										onClick={() => beginEdit("parent", "")}
+									>
+										<span className="text-faint">—</span>
+										<i className={EDITABLE_HINT} aria-hidden="true">
+											<Pencil size={10} />
+										</i>
+									</button>
 								)}
 							</div>
 
 							<div className="group/rail relative flex min-w-0 flex-col gap-1.5">
 								<div className="flex min-w-0 items-center gap-1">
-									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">Fields</span>
+									<span className="min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase">Weight</span>
 								</div>
-								<div className={RAIL_ROWS}>
-									<span className={RAIL_KEY}>Weight</span>
-									{editableValue(
-										"weight",
-										"Weight",
-										item.weight === undefined ? "—" : String(item.weight),
-										item.weight === undefined ? "" : String(item.weight),
-										{
-											className: item.weight === undefined ? " empty" : "",
-											input: (
-												<Input
-													className={INLINE_INPUT}
-													autoFocus
-													inputMode="decimal"
-													aria-label="Weight"
-													value={editDraft}
-													placeholder="—"
-													onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
-													onBlur={commitEdit}
-													onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-														if (event.key === "Enter") {
-															event.preventDefault();
-															commitEdit();
-														} else if (event.key === "Escape") {
-															event.preventDefault();
-															cancelEdit();
-														}
-													}}
-												/>
-											),
-										},
-									)}
-									<span className={RAIL_KEY}>Start</span>
-									{editableValue("startDate", "Start", item.startDate ?? "—", item.startDate ?? "", {
-										className: (item.startDate ?? "").length === 0 ? " empty" : "",
+								{editableValue(
+									"weight",
+									"Weight",
+									item.weight === undefined ? "—" : String(item.weight),
+									item.weight === undefined ? "" : String(item.weight),
+									{
+										className: item.weight === undefined ? " empty" : "",
 										input: (
 											<Input
 												className={INLINE_INPUT}
 												autoFocus
-												type="date"
-												aria-label="Start date"
+												inputMode="decimal"
+												aria-label="Weight"
 												value={editDraft}
+												placeholder="—"
 												onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
 												onBlur={commitEdit}
 												onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -2756,107 +2805,13 @@ function ItemDrawer({
 												}}
 											/>
 										),
-									})}
-									<span className={RAIL_KEY}>Due</span>
-									{editableValue("dueDate", "Due", dueLabel(item.dueDate, now), item.dueDate ?? "", {
-										className: dueClass,
-										title:
-											item.dueDate === undefined
-												? "Edit the due date"
-												: `Edit the due date (${item.dueDate})`,
-										input: (
-											<Input
-												className={INLINE_INPUT}
-												autoFocus
-												type="date"
-												aria-label="Due date"
-												value={editDraft}
-												onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
-												onBlur={commitEdit}
-												onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-													if (event.key === "Enter") {
-														event.preventDefault();
-														commitEdit();
-													} else if (event.key === "Escape") {
-														event.preventDefault();
-														cancelEdit();
-													}
-												}}
-											/>
-										),
-									})}
-									<span className={RAIL_KEY}>Parent</span>
-									{edit === "parent" ? (
-										<Input
-											className={INLINE_INPUT}
-											autoFocus
-											inputMode="numeric"
-											aria-label="Parent item number"
-											placeholder="item #"
-											value={editDraft}
-											onChange={(event: ChangeEvent<HTMLInputElement>) => setEditDraft(event.target.value)}
-											onBlur={commitEdit}
-											onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
-												if (event.key === "Enter") {
-													event.preventDefault();
-													commitEdit();
-												} else if (event.key === "Escape") {
-													event.preventDefault();
-													cancelEdit();
-												}
-											}}
-										/>
-									) : data.parentItem !== null ? (
-										<div className={`pi-kanban-composer-row ${ROW}`}>
-											<button
-												type="button"
-												className={`group/editable ${EDITABLE}`}
-												data-kb-field="parent"
-												title="Open the parent item"
-												onClick={() => actions.openItem(item.project, data.parentItem!.number)}
-											>
-												<span>
-													#{data.parentItem.number} {data.parentItem.title || "(untitled)"}
-												</span>
-											</button>
-											<IconButton
-												label="Clear the parent"
-												icon={<X size={12} />}
-												size="icon-sm"
-												className="text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground"
-												disabled={busy}
-												onClick={() => actions.setParent(null)}
-											/>
-										</div>
-									) : (
-										<button
-											type="button"
-											className={`group/editable ${EDITABLE} empty`}
-											data-kb-field="parent"
-											aria-label="Parent"
-											title="Set a parent item"
-											onClick={() => beginEdit("parent", "")}
-										>
-											<span className="text-faint">—</span>
-											<i className={EDITABLE_HINT} aria-hidden="true">
-												<Pencil size={10} />
-											</i>
-										</button>
-									)}
-								</div>
-								{formError !== null && edit !== null && edit !== "description" && edit !== "title" && (
-									<span className="text-[11px] text-warning">{formError}</span>
+									},
 								)}
 							</div>
 
-							<div className="border-t border-border pt-2.5 text-[11px] leading-[1.6] text-faint">
-								<div title={isoDateTime(item.updatedAt)}>
-									rev {item.rev} · updated {formatAgo(item.updatedAt, now)} by {item.updatedBy.name}
-								</div>
-								<div title={isoDateTime(item.createdAt)}>
-									created {formatAgo(item.createdAt, now)} by {item.createdBy.name}
-								</div>
-							</div>
+							{formError !== null && edit !== null && edit !== "description" && edit !== "title" && (
+								<span className="text-[11px] text-warning">{formError}</span>
+							)}
 						</CollapsibleContent>
 					</Collapsible>
 				</div>
@@ -3061,6 +3016,47 @@ function swallowLiftClick(): void {
 	window.addEventListener("touchstart", disarm, true);
 }
 
+/**
+ * Guarded `localStorage` accessor (`null` when storage is unavailable) — the
+ * folded columns are a view preference, so a browser that refuses storage
+ * (private mode, disabled) keeps them in memory instead of throwing.
+ */
+function foldStorage(): Storage | null {
+	try {
+		const candidate = (globalThis as { localStorage?: Storage }).localStorage;
+		if (candidate && typeof candidate.getItem === "function") return candidate;
+	} catch {
+		// Private mode / disabled storage: the fold state stays in memory.
+	}
+	return null;
+}
+
+/** The folded column ids of one view (`collapsedKey`); anything unreadable is empty. */
+function readCollapsed(key: string): Set<string> {
+	const storage = foldStorage();
+	if (storage === null) return new Set<string>();
+	try {
+		const raw = storage.getItem(key);
+		if (raw === null) return new Set<string>();
+		const parsed: unknown = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return new Set<string>();
+		return new Set(parsed.filter((id): id is string => typeof id === "string" && id.length > 0));
+	} catch {
+		return new Set<string>();
+	}
+}
+
+/** Persist the folded column ids of one view; a full / refused store is dropped. */
+function writeCollapsed(key: string, ids: Set<string>): void {
+	const storage = foldStorage();
+	if (storage === null) return;
+	try {
+		storage.setItem(key, JSON.stringify([...ids]));
+	} catch {
+		// quota / disabled storage: the in-memory Set is the state
+	}
+}
+
 /** A CSS media query as a boolean (the mobile board layout is the only user). */
 function useMediaQuery(query: string): boolean {
 	const [matches, setMatches] = useState<boolean>(() =>
@@ -3083,12 +3079,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const [q, setQ] = useState("");
 	const [assigneeFilter, setAssigneeFilter] = useState("");
 	const [labelFilter, setLabelFilter] = useState("");
-	// List Options (`Show Open list` / `Show Closed list`): a project view PERSISTS
-	// them to the project's board config (`project_update { patch: { board } }`),
-	// the global overview has no board of its own — there the Closed list falls
-	// back to a local `filter.includeArchived` toggle. Neither is a BoardFilter:
-	// they are not part of the query text, not counted and `Clear` leaves them be.
-	const [showClosedLocal, setShowClosedLocal] = useState(false);
+	// List Options (`Show Open list` / `Show Closed list`): BOTH views persist them
+	// to a board config — a project view to its own (`project_update { patch: {
+	// board } }`), the global overview to `projects.json.globalBoard`
+	// (`global_board_update { patch }`). Neither is a BoardFilter: they are not part
+	// of the query text, not counted and `Clear` leaves them be.
 	const [listMenuOpen, setListMenuOpen] = useState(false);
 	/** the Add list picker (GitLab's "Add list": a label list for a project label) */
 	const [addListOpen, setAddListOpen] = useState(false);
@@ -3097,11 +3092,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const [notice, setNotice] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [detail, setDetail] = useState<DetailTarget>(null);
-	// the card `Delete…` asks through a modal; the drawer asks inline
+	// the delete confirmation (one kit modal for the card's `Delete…` and the drawer's
+	// `…` → `Delete…`); the drawer has no confirmation of its own
 	const [cardDelete, setCardDelete] = useState<KanbanItemView | null>(null);
 	const [cardDeleteError, setCardDeleteError] = useState<string | null>(null);
-	// an open delete confirmation inside the drawer owns Escape (not the drawer)
-	const [confirmInDrawer, setConfirmInDrawer] = useState(false);
 	// the open drawer reports whether it holds unsaved edits: clicking the scrim
 	// must not silently throw them away
 	const [draftDirty, setDraftDirty] = useState(false);
@@ -3113,6 +3107,13 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	const [base, setBase] = useState<ItemFormValues | null>(null);
 	const [drag, setDrag] = useState<DragState | null>(null);
 	const [now, setNow] = useState(() => Date.now());
+	// --- folded columns ------------------------------------------------------
+	// Folding is a VIEW preference, not board config: it stays in localStorage
+	// under `collapsedKey(view)`, so no RPC, no conflict handling and no write to
+	// projects.json. Switching the view (All projects ↔ a project) reloads it.
+	const collapseKey = collapsedKey(selected);
+	const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed(collapsedKey(selected)));
+	const collapseKeyRef = useRef(collapseKey);
 	// --- mobile board (≤820px) --------------------------------------------
 	const mobile = useMediaQuery(MOBILE_QUERY);
 	/** the column the column strip highlights (follows a swipe, set by a tab tap) */
@@ -3161,6 +3162,23 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		return () => clearInterval(timer);
 	}, []);
 
+	// Switching the board view (All projects ↔ a project) swaps its fold state.
+	useEffect(() => {
+		if (collapseKeyRef.current === collapseKey) return;
+		collapseKeyRef.current = collapseKey;
+		setCollapsed(readCollapsed(collapseKey));
+	}, [collapseKey]);
+
+	/** Fold / unfold one column. A folded column stays in `board.columns` (card
+	 *  drops and list reorder still hit it) — only its cards are not rendered. */
+	const toggleColumnCollapsed = (id: string): void => {
+		const next = new Set(collapsed);
+		if (next.has(id)) next.delete(id);
+		else next.add(id);
+		setCollapsed(next);
+		writeCollapsed(collapseKey, next);
+	};
+
 	// --- RPC plumbing ------------------------------------------------------
 
 	const call = useCallback(
@@ -3198,12 +3216,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		if (q.length > 0) filter.q = q;
 		if (assigneeFilter.length > 0) filter.assignee = assigneeFilter;
 		if (labelFilter.length > 0) filter.label = labelFilter;
-		// the global overview has no board config of its own: its Closed list entry
-		// falls back to `includeArchived` (a project view shows the Closed list)
-		if (showClosedLocal && selected.length === 0) filter.includeArchived = true;
 		if (Object.keys(filter).length > 0) params.filter = filter;
 		return params;
-	}, [selected, q, assigneeFilter, labelFilter, showClosedLocal]);
+	}, [selected, q, assigneeFilter, labelFilter]);
 
 	const fetchBoard = useCallback(
 		async (generation: number): Promise<void> => {
@@ -3234,7 +3249,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		if (q.length > 0) query.q = q;
 		if (assigneeFilter.length > 0) query.assignee = assigneeFilter;
 		if (labelFilter.length > 0) query.label = labelFilter;
-		if (showClosedLocal && selected.length === 0) query.includeArchived = "1";
 
 		const connection = plugin.events.open("board", query);
 		const off = connection.on("board", (data: unknown) => {
@@ -3250,7 +3264,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			off();
 			connection.close();
 		};
-	}, [selected, q, assigneeFilter, labelFilter, showClosedLocal, plugin, fetchBoard]);
+	}, [selected, q, assigneeFilter, labelFilter, plugin, fetchBoard]);
 
 	// --- polling fallback: only when the stream has gone quiet ------------
 
@@ -3402,10 +3416,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	);
 
 	/**
-	 * The List Options write: a project view persists the board config (so the
-	 * next load, another browser and the CLI agree — `projects.json` is watched,
-	 * so the SSE stream pushes the new frame by itself), the global overview has
-	 * no board to write and toggles its local closed fallback.
+	 * The List Options write: a project view persists its own board config
+	 * (`project_update { patch: { board } }`), the global overview persists
+	 * `projects.json.globalBoard` (`global_board_update { patch }`). Both stores are
+	 * watched, so the SSE stream pushes the new frame by itself.
 	 */
 	const setClosedList = useCallback(
 		(next: boolean): void => {
@@ -3413,14 +3427,17 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				void run("project_update", { project: selected, patch: { board: { showClosedList: next } } });
 				return;
 			}
-			setShowClosedLocal(next);
+			void run("global_board_update", { patch: { showClosedList: next } });
 		},
 		[run, selected],
 	);
 	const setOpenList = useCallback(
 		(next: boolean): void => {
-			if (selected.length === 0) return;
-			void run("project_update", { project: selected, patch: { board: { showOpenList: next } } });
+			if (selected.length > 0) {
+				void run("project_update", { project: selected, patch: { board: { showOpenList: next } } });
+				return;
+			}
+			void run("global_board_update", { patch: { showOpenList: next } });
 		},
 		[run, selected],
 	);
@@ -3433,21 +3450,24 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 
 	/**
 	 * The board-config list write: Add list / Remove list / a reorder all send the
-	 * WHOLE `board.lists` array (`project_update { patch: { board: { lists } } }`).
-	 * The items are untouched — a removed list only disappears from the board, its
-	 * items keep their label (GitLab's board lists). The global overview renders
-	 * the union of every project's lists and has no board of its own, so the write
-	 * is refused there (returns false).
+	 * WHOLE label-list array — `project_update { patch: { board: { lists } } }` in a
+	 * project view, `global_board_update { patch: { lists } }` in the global overview
+	 * (it has its own board config, so both views behave the same). The items are
+	 * untouched — a removed list only disappears from the board, its items keep
+	 * their label (GitLab's board lists).
 	 */
 	const writeLists = useCallback(
 		async (lists: BoardList[] | null): Promise<boolean> => {
-			if (lists === null || selected.length === 0) return false;
+			if (lists === null) return false;
 			// the reply decides the toast: `run` reports a failure itself (notice +
 			// error toast), so a refused write never claims success
-			const reply = await run("project_update", {
-				project: selected,
-				patch: { board: { lists: boardListPatch(lists) } },
-			});
+			const reply =
+				selected.length > 0
+					? await run("project_update", {
+							project: selected,
+							patch: { board: { lists: boardListPatch(lists) } },
+						})
+					: await run("global_board_update", { patch: { lists: boardListPatch(lists) } });
 			return reply !== null;
 		},
 		[run, selected],
@@ -3458,16 +3478,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		(label: string): void => {
 			const next = addLabelList(currentLists(), label);
 			if (next === null) return;
-			if (selected.length === 0) {
-				setNotice("Lists belong to a project — select a project to add one");
-				return;
-			}
 			setAddListOpen(false);
 			void writeLists(next).then((saved) => {
 				if (saved) hostRef.current.toast(`Added the ${label} list`, "success");
 			});
 		},
-		[currentLists, selected, writeLists],
+		[currentLists, writeLists],
 	);
 
 	/** Remove a label list from the board (its items keep their labels). */
@@ -3476,10 +3492,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 			const removed = currentLists().find((list) => list.id === id);
 			const next = removeLabelList(currentLists(), id);
 			if (next === null) return;
-			if (selected.length === 0) {
-				setNotice("Lists belong to a project — select a project to remove one");
-				return;
-			}
 			void writeLists(next).then((saved) => {
 				if (saved) {
 					hostRef.current.toast(
@@ -3489,7 +3501,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				}
 			});
 		},
-		[currentLists, selected, writeLists],
+		[currentLists, writeLists],
 	);
 
 	/** Move a label list to `index` among the label lists (the same write the drag makes). */
@@ -3497,13 +3509,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		(id: string, index: number): void => {
 			const next = moveLabelList(currentLists(), id, index);
 			if (next === null) return;
-			if (selected.length === 0) {
-				setNotice("List order belongs to a project — select a project to change it");
-				return;
-			}
 			void writeLists(next);
 		},
-		[currentLists, selected, writeLists],
+		[currentLists, writeLists],
 	);
 
 	/**
@@ -3886,7 +3894,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				link: () => {},
 				unlink: () => {},
 				setArchived: () => {},
-				remove: async () => null,
+				requestDelete: () => {},
 				claim: () => {},
 				release: () => {},
 				reload: () => {},
@@ -3940,7 +3948,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					if (reply !== null && archived) setDetail(null);
 				});
 			},
-			remove: () => performDelete(item),
+			requestDelete: () => {
+				// the kit confirm dialog is the one question for both surfaces: the card's
+				// `Delete…` and the drawer's header menu open it with the same snapshot
+				setCardDelete(item);
+			},
 			claim: () => {
 				void run("claim", { ...target, expectedRev: item.rev }, { conflictReload: true });
 			},
@@ -3967,9 +3979,8 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 	// <body> before this window listener runs.
 	//
 	// Priority: an open delete question wins over the drawer. The card's modal
-	// (role=dialog aria-modal) is closed first; a confirmation inside the drawer
-	// cancels itself (the drawer reports it through `confirmInDrawer`, and its own
-	// listener cancels the question) — Escape never closes a drawer that is asking.
+	// (role=dialog aria-modal) — the drawer's `Delete…` opens the same one — is
+	// closed first: Escape never closes a drawer that is asking.
 	useEffect(() => {
 		if (detail === null && cardDelete === null) return;
 		const onKeyDown = (event: KeyboardEvent): void => {
@@ -3980,7 +3991,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 				setCardDeleteError(null);
 				return;
 			}
-			if (confirmInDrawer) return;
 			const inField = (node: unknown): boolean =>
 				node instanceof HTMLElement &&
 				(node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.tagName === "SELECT");
@@ -3989,26 +3999,21 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [detail, cardDelete, confirmInDrawer]);
+	}, [detail, cardDelete]);
 
 	// --- render -----------------------------------------------------------
 
 	const meId = payload?.actor.id ?? "";
 	const projects = payload?.projects ?? [];
 	// the List Options of the board on screen (a project view reads its board
-	// config, the global overview the union of every project's)
+	// config, the global overview `projects.json.globalBoard`)
 	const listOptions: BoardListOptions = listOptionsOf(payload);
-	const globalView = selected.length === 0;
-	/** the Closed list is showing (or, in the global view, the local fallback is on) */
-	const closedShown = listOptions.showClosedList || (globalView && showClosedLocal);
-	// The Closed-list entry points. A project view really opens its Closed list
-	// (`project_update { patch: { board: { showClosedList } } }`); the global view
-	// has no board of its own, so there it toggles the local `includeArchived`
-	// fallback — the wording says so instead of promising a Closed column.
-	const closedActionLabel = globalView ? "Show closed items" : "Show Closed list";
-	const closedActionTitle = globalView
-		? "Global view: shows closed items in every list — select a project to use its Closed list"
-		: "Show the Closed list";
+	/** the Closed list is showing */
+	const closedShown = listOptions.showClosedList;
+	// The Closed-list entry points: both views really open a Closed list
+	// (`project_update` / `global_board_update` with `showClosedList`).
+	const closedActionLabel = "Show Closed list";
+	const closedActionTitle = "Show the Closed list";
 	const filters = useMemo<BoardFilters>(
 		() => ({ q, assignee: assigneeFilter, label: labelFilter }),
 		[q, assigneeFilter, labelFilter],
@@ -4348,6 +4353,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					// the position of this list among the LABEL lists (reorder menu items)
 					const labelIndex = labelColumns.findIndex((list) => list.id === column.id);
 					const isColumnDragged = columnDrag !== null && columnDrag.id === column.id;
+					// a folded column keeps its place in `cols`: only its cards are not
+					// rendered, so `resolveDropTarget` / `columnMidpoints` still hit it and a
+					// card dropped on it still gains the list's label
+					const isCollapsed = collapsed.has(column.id);
 					const isTarget =
 						dragState !== null && dragState.target !== null && dragState.target.column === column.id;
 					const visible =
@@ -4399,18 +4408,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 								now={now}
 								onOpen={(target) => openFromBoard(target.project, target.number)}
 								onDragStart={(event, target) => beginDrag(event, target, column.id)}
-								onClose={(target) => {
-									void run("archive", {
-										project: target.project,
-										number: target.number,
-										archived: target.archived !== true,
-										expectedRev: target.rev,
-									});
-								}}
-								onDelete={(target) => {
-									setCardDeleteError(null);
-									setCardDelete(target);
-								}}
 								onKeyDown={(event, target) => {
 									// only the card itself: a key press on one of its quick actions
 									// belongs to that button, never to "open the item"
@@ -4456,29 +4453,29 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 							/>,
 						);
 					}
-					// the `+N closed` chip: a project view opens its Closed list, the global
-					// overview shows the closed items inline — the tooltip says which
+					// the `+N closed` chip opens the board's Closed list
 					const closedCount = column.closed ?? 0;
 					const closedItems = `${closedCount} closed item${closedCount === 1 ? "" : "s"}`;
-					const closedChipTitle = globalView
-						? `${closedItems} in ${column.name} — a global view shows them inline`
-						: `${closedItems} in the Closed list — show it`;
-					const closedChipLabel = globalView
-						? `Show ${closedItems} of ${column.name} (global view)`
-						: `Show the Closed list (${closedItems} in ${column.name})`;
+					const closedChipTitle = `${closedItems} in the Closed list — show it`;
+					const closedChipLabel = `Show the Closed list (${closedItems} in ${column.name})`;
 					return (
 						<div
 							key={column.id}
-							className={`pi-kanban-col group/col flex max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_var(--kb-col-w)] flex-col rounded-xl border bg-secondary transition-[border-color,box-shadow] duration-100 dark:bg-card data-[kanban-column-dragging=true]:opacity-60 max-[820px]:[scroll-snap-align:start] max-[820px]:[scroll-snap-stop:always] ${
+							className={`pi-kanban-col group/col flex flex-col rounded-xl border bg-secondary transition-[border-color,box-shadow] duration-100 dark:bg-card data-[kanban-column-dragging=true]:opacity-60 max-[820px]:[scroll-snap-align:start] max-[820px]:[scroll-snap-stop:always] ${
+								isCollapsed
+									? "w-[168px] max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_auto] self-start"
+									: "max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_var(--kb-col-w)]"
+							} ${
 								isTarget ? "drop border-primary-border shadow-[0_0_0_2px_var(--accent-soft)]" : "border-border"
 							}`}
 							data-kanban-column={column.id}
 							data-kanban-list={column.kind}
+							data-kanban-column-collapsed={isCollapsed ? "true" : undefined}
 							data-kanban-column-dragging={isColumnDragged ? "true" : undefined}
 							data-active={mobile && columnIndex === activeColumn ? "true" : undefined}
 						>
 							<div className="flex min-w-0 flex-none items-center gap-[7px] p-[9px_10px_7px] max-[820px]:min-h-12 max-[820px]:p-[4px_6px_4px_10px]">
-								{column.kind === "label" && !globalView && (
+								{column.kind === "label" && (
 									// the reorder grab handle: a mouse/pen drags the list column (the
 									// card drag is a different drag kind); a finger uses the `…`
 									// menu's Move list left / right instead
@@ -4517,8 +4514,25 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 										</button>
 									</Badge>
 								)}
-								<span className="pi-kanban-col-actions ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/col:opacity-100 group-hover/col:opacity-100 max-[820px]:opacity-100">
-									{column.kind !== "closed" && (
+								<span className={`pi-kanban-col-actions ml-auto flex flex-none items-center gap-0.5 transition-opacity duration-100 group-focus-within/col:opacity-100 group-hover/col:opacity-100 max-[820px]:opacity-100 ${isCollapsed ? "opacity-100" : "opacity-0"}`}>
+									{/* fold / unfold: the chevron is the always-visible handle, so a folded
+									    strip can be opened without hovering it first */}
+									<IconButton
+										label={`${isCollapsed ? "Expand" : "Collapse"} ${column.name}`}
+										tooltip={isCollapsed ? "Expand this list" : "Collapse this list"}
+										icon={
+											<ChevronRight
+												className={`transition-transform duration-100 ${isCollapsed ? "rotate-90" : ""}`}
+												aria-hidden="true"
+											/>
+										}
+										size="icon-sm"
+										className="pi-kanban-col-fold text-faint hover:bg-accent hover:text-foreground"
+										aria-expanded={!isCollapsed}
+										data-kanban-column-collapse={column.id}
+										onClick={() => toggleColumnCollapsed(column.id)}
+									/>
+									{column.kind !== "closed" && !isCollapsed && (
 										<IconButton
 											label={`Add item to ${column.name}`}
 											tooltip="Add item to this list"
@@ -4531,7 +4545,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 									{/* the list's own menu: reorder for keyboard / touch (a mouse drags
 									    the header handle) and Remove list — Open/Closed are pinned, so
 									    only a label list has one */}
-									{column.kind === "label" && !globalView && (
+									{column.kind === "label" && (
 										<DropdownMenu modal={false}>
 											<DropdownMenuTrigger asChild>
 												<IconButton
@@ -4562,6 +4576,12 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 												>
 													Move list right
 												</DropdownMenuItem>
+												<DropdownMenuItem
+													data-kanban-column-collapse-menu={column.id}
+													onSelect={() => toggleColumnCollapsed(column.id)}
+												>
+													{isCollapsed ? "Expand list" : "Collapse list"}
+												</DropdownMenuItem>
 												<DropdownMenuSeparator />
 												<DropdownMenuItem
 													variant="destructive"
@@ -4575,33 +4595,33 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 									)}
 								</span>
 							</div>
-							<div className="pi-kanban-col-items flex min-h-0 flex-[1_1_auto] flex-col gap-1.5 overflow-y-auto p-[0_8px_8px] [scrollbar-color:var(--scrollbar-thumb)_transparent] [scrollbar-width:thin] max-[820px]:gap-2">
-								{cardNodes}
-								{column.items.length === 0 && !isTarget && (
-									<div className="my-0.5 rounded-[var(--kb-radius-card)] border border-dashed border-border px-2 py-3.5 text-center text-[11px] text-faint">
-										No items
-									</div>
-								)}
-							</div>
+							{!isCollapsed && (
+								<div className="pi-kanban-col-items flex min-h-0 flex-[1_1_auto] flex-col gap-1.5 overflow-y-auto p-[0_8px_8px] [scrollbar-color:var(--scrollbar-thumb)_transparent] [scrollbar-width:thin] max-[820px]:gap-2">
+									{cardNodes}
+									{column.items.length === 0 && !isTarget && (
+										<div className="my-0.5 rounded-[var(--kb-radius-card)] border border-dashed border-border px-2 py-3.5 text-center text-[11px] text-faint">
+											No items
+										</div>
+									)}
+								</div>
+							)}
 						</div>
 					);
 				})}
 				{/* Add list — GitLab's entry at the end of the board: pick a project label
 				    (or type a new one) and the board gets a label list for it */}
-				{!globalView && (
-					<div className="pi-kanban-addlist flex flex-none items-start">
-						<Btn
-							variant="outline"
-							className="pi-kanban-addlist-btn"
-							title="Add a label list to this board"
-							data-kanban-addlist=""
-							onClick={() => setAddListOpen(true)}
-						>
-							<Plus size={13} />
-							Add list
-						</Btn>
-					</div>
-				)}
+				<div className="pi-kanban-addlist flex flex-none items-start">
+					<Btn
+						variant="outline"
+						className="pi-kanban-addlist-btn"
+						title="Add a label list to this board"
+						data-kanban-addlist=""
+						onClick={() => setAddListOpen(true)}
+					>
+						<Plus size={13} />
+						Add list
+					</Btn>
+				</div>
 			</div>
 			</>
 		);
@@ -4690,8 +4710,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					New
 				</Btn>
 				{/* List Options (GitLab's board config): a Radix DropdownMenu of
-				    `menuitemcheckbox` rows that write the project's board config; a phone
-				    reaches the same two switches from the filters sheet instead */}
+				    `menuitemcheckbox` rows that write the board config on screen — a project's
+				    own or the global overview's; a phone reaches the same two switches from
+				    the filters sheet instead */}
 				<DropdownMenu open={listMenuOpen} onOpenChange={setListMenuOpen} modal={false}>
 					<DropdownMenuTrigger asChild>
 						<IconButton
@@ -4711,7 +4732,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						</DropdownMenuLabel>
 						<DropdownMenuCheckboxItem
 							checked={listOptions.showOpenList}
-							disabled={globalView}
 							data-kanban-listoption="show-open-list"
 							onCheckedChange={() => setOpenList(!listOptions.showOpenList)}
 						>
@@ -4719,7 +4739,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						</DropdownMenuCheckboxItem>
 						<DropdownMenuCheckboxItem
 							checked={listOptions.showClosedList}
-							disabled={globalView}
 							data-kanban-listoption="show-closed-list"
 							onCheckedChange={() => setClosedList(!listOptions.showClosedList)}
 						>
@@ -4727,17 +4746,11 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						</DropdownMenuCheckboxItem>
 						<DropdownMenuSeparator />
 						<DropdownMenuItem
-							disabled={globalView}
 							data-kanban-listoption="add-list"
 							onSelect={() => setAddListOpen(true)}
 						>
 							Add list…
 						</DropdownMenuItem>
-						{globalView && (
-							<p className="px-2 pt-1 pb-1.5 text-[10.5px] leading-[1.5] text-faint">
-								List options belong to a project — select a project to change them.
-							</p>
-						)}
 					</DropdownMenuContent>
 				</DropdownMenu>
 				<IconButton
@@ -4907,11 +4920,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						<label
 							className={`${SHEET_ROW} pi-kanban-sheet-row cursor-pointer`}
 							data-kanban-sheet-row="show-open-list"
-							title={globalView ? "Select a project to change its lists" : "Show the Open list"}
+							title="Show the Open list"
 						>
 							<Checkbox
 								checked={listOptions.showOpenList}
-								disabled={globalView}
 								aria-label="Show Open list"
 								onCheckedChange={() => setOpenList(!listOptions.showOpenList)}
 							/>
@@ -4920,11 +4932,10 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						<label
 							className={`${SHEET_ROW} pi-kanban-sheet-row cursor-pointer`}
 							data-kanban-sheet-row="show-closed-list"
-							title={globalView ? "Select a project to change its lists" : "Show the Closed list"}
+							title="Show the Closed list"
 						>
 							<Checkbox
 								checked={closedShown}
-								disabled={globalView}
 								aria-label="Show Closed list"
 								onCheckedChange={() => setClosedList(!listOptions.showClosedList)}
 							/>
@@ -5122,9 +5133,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						const params: Record<string, unknown> = { name: values.name.trim() };
 						if (values.id.trim().length > 0) params.id = values.id.trim();
 						if (values.description.trim().length > 0) params.description = values.description.trim();
-						if (values.repos.trim().length > 0) params.repos = values.repos.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
-						if (values.paths.trim().length > 0) params.paths = values.paths.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
-						if (values.columns.trim().length > 0) params.columns = columnsFromText(values.columns);
 						void run("project_create", params).then((reply) => {
 							if (reply === null) return;
 							const created = (reply as { project?: { id?: string } }).project;
@@ -5145,10 +5153,7 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					onDirtyChange={setDraftDirty}
 					onClose={() => setDetail(null)}
 					onSave={(values, baseValues) => {
-						// the project's current repo list lets an untouched repo line keep the
-						// path/branch the textarea does not show
-						const currentRepos = projects.find((entry) => entry.id === detail.project)?.repos ?? [];
-						const patch = projectPatchFromForm(baseValues, values, currentRepos);
+						const patch = projectPatchFromForm(baseValues, values);
 						if (Object.keys(patch).length === 0) {
 							setDetail(null);
 							return;
@@ -5185,7 +5190,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						now={now}
 						actions={drawerActions}
 						onDirtyChange={setDraftDirty}
-						onConfirmChange={setConfirmInDrawer}
 					/>
 				) : (
 					<div
@@ -5197,10 +5201,9 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 					>
 						<div className="flex min-h-11 min-w-0 flex-none items-center gap-2 border-b border-border px-3 py-2.5">
 							<div className="flex min-w-0 flex-[1_1_auto] items-baseline gap-1.5 overflow-hidden text-xs whitespace-nowrap text-ellipsis text-muted-foreground">
-								<span className="flex-none font-mono text-[10.5px] text-muted-foreground">
-									#{detail.number}
+								<span className="pi-kanban-detail-key flex-none truncate font-mono text-[10.5px] text-muted-foreground">
+									{detail.project}#{detail.number}
 								</span>
-								<span className="truncate">{detail.project}</span>
 							</div>
 							<IconButton label="Close" tooltip="Close (Esc)" icon={<X />} onClick={() => setDetail(null)} />
 						</div>
@@ -5260,7 +5263,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 						lists: projectBoardLists(project),
 						board: payload.board,
 					});
-					const closed = item.archived === true;
 					return (
 						<Sheet
 							open
@@ -5332,36 +5334,6 @@ function KanbanPanel({ plugin, host }: SlotProps) {
 										}}
 									>
 										Open details
-									</button>
-									<button
-										type="button"
-										className={`${SHEET_ROW} pi-kanban-sheet-row`}
-										data-kanban-sheet-row="archive"
-										onClick={() => {
-											setSheet(null);
-											void run("archive", {
-												project: item.project,
-												number: item.number,
-												archived: !closed,
-												expectedRev: item.rev,
-											});
-										}}
-									>
-										{closed ? "Reopen" : "Close"}
-									</button>
-									<button
-										type="button"
-										className={`${SHEET_ROW} pi-kanban-sheet-row border-destructive-border text-destructive-foreground active:bg-destructive-soft`}
-										data-kanban-sheet-row="delete"
-										onClick={() => {
-											// the modal takes focus itself: do not hand it back to the `⋮`
-											sheetTriggerRef.current = null;
-											setSheet(null);
-											setCardDeleteError(null);
-											setCardDelete(item);
-										}}
-									>
-										Delete…
 									</button>
 								</div>
 							</SheetContent>

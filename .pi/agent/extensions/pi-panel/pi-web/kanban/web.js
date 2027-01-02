@@ -4,7 +4,7 @@ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import * as ReactDOM from "react-dom";
 import { flushSync } from "react-dom";
 // \0pi-web-plugin-css:/home/sang/.pi/agent/extensions/pi-panel/pi-web/kanban/web.css?plugin-css
-var web_default = "/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */\n@layer properties{@supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))){:root,:host{--shimmer-angle:20deg}*,:before,:after,::backdrop{--tw-translate-x:0;--tw-translate-y:0;--tw-translate-z:0;--tw-rotate-x:initial;--tw-rotate-y:initial;--tw-rotate-z:initial;--tw-skew-x:initial;--tw-skew-y:initial;--tw-pan-x:initial;--tw-pan-y:initial;--tw-pinch-zoom:initial;--tw-space-x-reverse:0;--tw-border-style:solid;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-ordinal:initial;--tw-slashed-zero:initial;--tw-numeric-figure:initial;--tw-numeric-spacing:initial;--tw-numeric-fraction:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-outline-style:solid;--tw-blur:initial;--tw-brightness:initial;--tw-contrast:initial;--tw-grayscale:initial;--tw-hue-rotate:initial;--tw-invert:initial;--tw-opacity:initial;--tw-saturate:initial;--tw-sepia:initial;--tw-drop-shadow:initial;--tw-drop-shadow-color:initial;--tw-drop-shadow-alpha:100%;--tw-drop-shadow-size:initial;--tw-duration:initial;--tw-ease:initial;--tw-content:\"\";--tw-backdrop-blur:initial;--tw-backdrop-brightness:initial;--tw-backdrop-contrast:initial;--tw-backdrop-grayscale:initial;--tw-backdrop-hue-rotate:initial;--tw-backdrop-invert:initial;--tw-backdrop-opacity:initial;--tw-backdrop-saturate:initial;--tw-backdrop-sepia:initial;--tw-animation-delay:0s;--tw-animation-direction:normal;--tw-animation-duration:initial;--tw-animation-fill-mode:none;--tw-animation-iteration-count:1;--tw-enter-blur:initial;--tw-enter-opacity:1;--tw-enter-rotate:0deg;--tw-enter-scale:1;--tw-enter-translate-x:0;--tw-enter-translate-y:0;--tw-exit-blur:initial;--tw-exit-opacity:1;--tw-exit-rotate:0deg;--tw-exit-scale:1;--tw-exit-translate-x:0;--tw-exit-translate-y:0;--scroll-fade-t:0px;--scroll-fade-b:0px;--scroll-fade-s:0px;--scroll-fade-e:0px;--scroll-fade-mask:initial;--shimmer-image:initial;--shimmer-text-fill:initial}}}@layer theme{:root,:host{--color-black:#000;--spacing:.25rem;--container-xs:20rem;--container-sm:24rem;--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.875rem;--text-sm--line-height:calc(1.25 / .875);--text-base:1rem;--text-base--line-height:calc(1.5 / 1);--text-xl:1.25rem;--text-xl--line-height:calc(1.75 / 1.25);--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;--tracking-tight:-.025em;--tracking-widest:.1em;--leading-relaxed:1.625;--radius-xs:.125rem;--radius-sm:calc(var(--radius) * .6);--ease-in-out:cubic-bezier(.4, 0, .2, 1);--animate-pulse:pulse 2s cubic-bezier(.4, 0, .6, 1) infinite;--blur-xs:4px;--default-transition-duration:.15s;--default-transition-timing-function:cubic-bezier(.4, 0, .2, 1);--default-font-family:var(--sans);--default-mono-font-family:var(--mono)}}@layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}::file-selector-button{box-sizing:border-box;border:0 solid;margin:0;padding:0}html,:host{-webkit-text-size-adjust:100%;tab-size:4;line-height:1.5;font-family:var(--default-font-family,-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\");font-feature-settings:var(--default-font-feature-settings,normal);font-variation-settings:var(--default-font-variation-settings,normal);-webkit-tap-highlight-color:transparent}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,samp,pre{font-family:var(--default-mono-font-family,ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace);font-feature-settings:var(--default-mono-font-feature-settings,normal);font-variation-settings:var(--default-mono-font-variation-settings,normal);font-size:1em}small{font-size:80%}sub,sup{vertical-align:baseline;font-size:75%;line-height:0;position:relative}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}:-moz-focusring:where(:not(iframe)){outline:auto}progress{vertical-align:baseline}summary{display:list-item}ol,ul,menu{list-style:none}img,svg,video,canvas,audio,iframe,embed,object{vertical-align:middle;display:block}img,video{max-width:100%;height:auto}button,input,select,optgroup,textarea{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}:where(select:is([multiple],[size])) optgroup{font-weight:bolder}:where(select:is([multiple],[size])) optgroup option{padding-inline-start:20px}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not ((-webkit-appearance:-apple-pay-button))) or (contain-intrinsic-size:1px){::placeholder{color:currentColor}@supports (color:color-mix(in lab, red, red)){::placeholder{color:color-mix(in oklab, currentcolor 50%, transparent)}}}textarea{resize:vertical}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit{padding-block:0}::-webkit-datetime-edit-year-field{padding-block:0}::-webkit-datetime-edit-month-field{padding-block:0}::-webkit-datetime-edit-day-field{padding-block:0}::-webkit-datetime-edit-hour-field{padding-block:0}::-webkit-datetime-edit-minute-field{padding-block:0}::-webkit-datetime-edit-second-field{padding-block:0}::-webkit-datetime-edit-millisecond-field{padding-block:0}::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]){appearance:button}::file-selector-button{appearance:button}::-webkit-inner-spin-button{height:auto}::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}}@layer components;@layer utilities{.\\@container\\/card-header{container:card-header/inline-size}.pointer-events-none{pointer-events:none}.visible{visibility:visible}.sr-only{clip-path:inset(50%);white-space:nowrap;border-width:0;width:1px;height:1px;margin:-1px;padding:0;position:absolute;overflow:hidden}.absolute{position:absolute}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0}.-top-1{top:calc(var(--spacing) * -1)}.top-0{top:0}.top-1{top:var(--spacing)}.top-1\\/2{top:50%}.top-1\\/3{top:33.3333%}.top-2{top:calc(var(--spacing) * 2)}.top-4{top:calc(var(--spacing) * 4)}.top-\\[5px\\]{top:5px}.right-0{right:0}.right-1{right:var(--spacing)}.right-2{right:calc(var(--spacing) * 2)}.right-4{right:calc(var(--spacing) * 4)}.right-\\[6px\\]{right:6px}.bottom-0{bottom:0}.left-1\\/2{left:50%}.isolate{isolation:isolate}.z-10{z-index:10}.z-20{z-index:20}.z-30{z-index:30}.z-50{z-index:50}.z-\\[15\\]{z-index:15}.z-\\[90\\]{z-index:90}.order-first{order:-9999}.order-last{order:9999}.col-start-2{grid-column-start:2}.row-span-2{grid-row:span 2/span 2}.row-start-1{grid-row-start:1}.container{width:100%}@media (min-width:40rem){.container{max-width:40rem}}@media (min-width:48rem){.container{max-width:48rem}}@media (min-width:64rem){.container{max-width:64rem}}@media (min-width:80rem){.container{max-width:80rem}}@media (min-width:96rem){.container{max-width:96rem}}.-m-0\\.5{margin:calc(var(--spacing) * -.5)}.-m-px{margin:-1px}.m-0{margin:0}.-mx-1{margin-inline:calc(var(--spacing) * -1)}.mx-3{margin-inline:calc(var(--spacing) * 3)}.mx-auto{margin-inline:auto}.my-0\\.5{margin-block:calc(var(--spacing) * .5)}.my-1{margin-block:var(--spacing)}.my-1\\.5{margin-block:calc(var(--spacing) * 1.5)}.-mt-2{margin-top:calc(var(--spacing) * -2)}.mt-2{margin-top:calc(var(--spacing) * 2)}.mt-auto{margin-top:auto}.mr-auto{margin-right:auto}.mb-0{margin-bottom:0}.mb-0\\.5{margin-bottom:calc(var(--spacing) * .5)}.mb-2{margin-bottom:calc(var(--spacing) * 2)}.-ml-0\\.5{margin-left:calc(var(--spacing) * -.5)}.-ml-\\[5px\\]{margin-left:-5px}.ml-0{margin-left:0}.ml-auto{margin-left:auto}.no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}.no-scrollbar::-webkit-scrollbar{display:none}.line-clamp-2{-webkit-line-clamp:2;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}.block{display:block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.inline{display:inline}.inline-block{display:inline-block}.inline-flex{display:inline-flex}.field-sizing-content{field-sizing:content}.field-sizing-fixed{field-sizing:fixed}.aspect-square{aspect-ratio:1}.size-1\\.5{width:calc(var(--spacing) * 1.5);height:calc(var(--spacing) * 1.5)}.size-2{width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}.size-2\\.5{width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.size-3{width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.size-3\\.5{width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.size-4{width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}.size-5{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}.size-6{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.size-7{width:calc(var(--spacing) * 7);height:calc(var(--spacing) * 7)}.size-8{width:calc(var(--spacing) * 8);height:calc(var(--spacing) * 8)}.size-10{width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}.size-\\[18px\\]{width:18px;height:18px}.size-full{width:100%;height:100%}.size-px{width:1px;height:1px}.h-0\\.5{height:calc(var(--spacing) * .5)}.h-1{height:var(--spacing)}.h-4{height:calc(var(--spacing) * 4)}.h-5{height:calc(var(--spacing) * 5)}.h-6{height:calc(var(--spacing) * 6)}.h-7{height:calc(var(--spacing) * 7)}.h-8{height:calc(var(--spacing) * 8)}.h-8\\!{height:calc(var(--spacing) * 8)!important}.h-\\[3px\\]{height:3px}.h-\\[17px\\]{height:17px}.h-\\[18px\\]{height:18px}.h-\\[22px\\]{height:22px}.h-\\[26px\\]{height:26px}.h-\\[30px\\]{height:30px}.h-\\[45px\\]{height:45px}.h-auto{height:auto}.h-px{height:1px}.max-h-\\(--radix-dropdown-menu-content-available-height\\){max-height:var(--radix-dropdown-menu-content-available-height)}.max-h-\\(--radix-select-content-available-height\\){max-height:var(--radix-select-content-available-height)}.max-h-72{max-height:calc(var(--spacing) * 72)}.max-h-\\[82dvh\\]{max-height:82dvh}.max-h-\\[200px\\]{max-height:200px}.max-h-\\[240px\\]{max-height:240px}.max-h-\\[calc\\(100dvh-2rem\\)\\]{max-height:calc(100dvh - 2rem)}.min-h-0{min-height:0}.min-h-7{min-height:calc(var(--spacing) * 7)}.min-h-11{min-height:calc(var(--spacing) * 11)}.min-h-16{min-height:calc(var(--spacing) * 16)}.min-h-20{min-height:calc(var(--spacing) * 20)}.min-h-40{min-height:calc(var(--spacing) * 40)}.min-h-\\[44px\\]{min-height:44px}.min-h-\\[52px\\]{min-height:52px}.min-h-\\[64px\\]{min-height:64px}.min-h-\\[66px\\]{min-height:66px}.min-h-\\[72px\\]{min-height:72px}.min-h-\\[92px\\]{min-height:92px}.w-\\(--radix-dropdown-menu-trigger-width\\){width:var(--radix-dropdown-menu-trigger-width)}.w-9{width:calc(var(--spacing) * 9)}.w-16{width:calc(var(--spacing) * 16)}.w-72{width:calc(var(--spacing) * 72)}.w-\\[13px\\]{width:13px}.w-\\[220px\\]{width:220px}.w-\\[260px\\]{width:260px}.w-\\[min\\(var\\(--kb-drawer-w\\)\\,100\\%\\)\\]{width:min(var(--kb-drawer-w), 100%)}.w-auto{width:auto}.w-fit{width:fit-content}.w-full{width:100%}.max-w-\\[130px\\]{max-width:130px}.max-w-\\[220px\\]{max-width:220px}.max-w-\\[560px\\]{max-width:560px}.max-w-\\[calc\\(100\\%-2rem\\)\\]{max-width:calc(100% - 2rem)}.max-w-\\[min\\(300px\\,82vw\\)\\]{max-width:min(300px,82vw)}.max-w-\\[min\\(420px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(420px,100% - 2rem)}.max-w-\\[min\\(440px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(440px,100% - 2rem)}.max-w-\\[min\\(560px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(560px,100% - 2rem)}.max-w-\\[var\\(--kb-col-w\\)\\]{max-width:var(--kb-col-w)}.max-w-full{max-width:100%}.max-w-none{max-width:none}.max-w-sm{max-width:var(--container-sm)}.max-w-xs{max-width:var(--container-xs)}.min-w-0{min-width:0}.min-w-4{min-width:calc(var(--spacing) * 4)}.min-w-32{min-width:calc(var(--spacing) * 32)}.min-w-\\[17px\\]{min-width:17px}.min-w-\\[168px\\]{min-width:168px}.min-w-\\[196px\\]{min-width:196px}.flex-1{flex:1}.flex-\\[0_0_100\\%\\]{flex:0 0 100%}.flex-\\[0_0_auto\\]{flex:none}.flex-\\[0_0_var\\(--kb-col-w\\)\\]{flex:0 0 var(--kb-col-w)}.flex-\\[0_1_220px\\]{flex:0 220px}.flex-\\[0_1_auto\\]{flex:0 auto}.flex-\\[1_1_auto\\]{flex:auto}.flex-none{flex:none}.shrink-0{flex-shrink:0}.origin-\\(--radix-dropdown-menu-content-transform-origin\\){transform-origin:var(--radix-dropdown-menu-content-transform-origin)}.origin-\\(--radix-popover-content-transform-origin\\){transform-origin:var(--radix-popover-content-transform-origin)}.origin-\\(--radix-select-content-transform-origin\\){transform-origin:var(--radix-select-content-transform-origin)}.origin-\\(--radix-tooltip-content-transform-origin\\){transform-origin:var(--radix-tooltip-content-transform-origin)}.-translate-x-1\\/2{--tw-translate-x:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-y-1\\/2{--tw-translate-y:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.translate-y-0{--tw-translate-y:0px;translate:var(--tw-translate-x) var(--tw-translate-y)}.translate-y-\\[calc\\(-50\\%_-_2px\\)\\]{--tw-translate-y:calc(-50% - 2px);translate:var(--tw-translate-x) var(--tw-translate-y)}.rotate-1{rotate:1deg}.rotate-45{rotate:45deg}.rotate-\\[1\\.5deg\\]{rotate:1.5deg}.transform{transform:var(--tw-rotate-x, ) var(--tw-rotate-y, ) var(--tw-rotate-z, ) var(--tw-skew-x, ) var(--tw-skew-y, )}.animate-\\[pi-kanban-pulse_1\\.4s_ease-in-out_infinite\\]{animation:1.4s ease-in-out infinite pi-kanban-pulse}.animate-pulse{animation:var(--animate-pulse)}.cursor-default{cursor:default}.cursor-grab{cursor:grab}.cursor-pointer{cursor:pointer}.cursor-text{cursor:text}.touch-pan-y{--tw-pan-y:pan-y;touch-action:var(--tw-pan-x, ) var(--tw-pan-y, ) var(--tw-pinch-zoom, )}.touch-manipulation{touch-action:manipulation}.touch-none{touch-action:none}.resize-none{resize:none}.resize-y{resize:vertical}.scroll-my-1{scroll-margin-block:var(--spacing)}.scroll-py-1{scroll-padding-block:var(--spacing)}.\\[scrollbar-width\\:none\\]{scrollbar-width:none}.\\[scrollbar-width\\:thin\\]{scrollbar-width:thin}.\\[scrollbar-color\\:var\\(--scrollbar-thumb\\)_transparent\\]{scrollbar-color:var(--scrollbar-thumb) transparent}.list-decimal{list-style-type:decimal}.list-disc{list-style-type:disc}.auto-rows-min{grid-auto-rows:min-content}.grid-cols-\\[54px_minmax\\(0\\,1fr\\)\\]{grid-template-columns:54px minmax(0,1fr)}.grid-cols-\\[minmax\\(0\\,1fr\\)_232px\\]{grid-template-columns:minmax(0,1fr) 232px}.flex-col{flex-direction:column}.flex-col-reverse{flex-direction:column-reverse}.flex-row{flex-direction:row}.flex-wrap{flex-wrap:wrap}.place-content-center{place-content:center}.items-baseline{align-items:baseline}.items-center{align-items:center}.items-start{align-items:flex-start}.items-stretch{align-items:stretch}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.justify-end{justify-content:flex-end}.justify-start{justify-content:flex-start}.gap-\\(--card-spacing\\){gap:var(--card-spacing)}.gap-0{gap:0}.gap-0\\.5{gap:calc(var(--spacing) * .5)}.gap-1{gap:var(--spacing)}.gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.gap-2{gap:calc(var(--spacing) * 2)}.gap-2\\.5{gap:calc(var(--spacing) * 2.5)}.gap-3{gap:calc(var(--spacing) * 3)}.gap-4{gap:calc(var(--spacing) * 4)}.gap-\\[3px\\]{gap:3px}.gap-\\[5px\\]{gap:5px}.gap-\\[7px\\]{gap:7px}.gap-\\[18px\\]{gap:18px}.gap-x-1\\.5{column-gap:calc(var(--spacing) * 1.5)}:where(.-space-x-2>:not(:last-child)){--tw-space-x-reverse:0;margin-inline-start:calc(calc(var(--spacing) * -2) * var(--tw-space-x-reverse));margin-inline-end:calc(calc(var(--spacing) * -2) * calc(1 - var(--tw-space-x-reverse)))}.gap-y-1{row-gap:var(--spacing)}.self-start{align-self:flex-start}.justify-self-end{justify-self:flex-end}.truncate{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-x-hidden{overflow-x:hidden}.overflow-y-auto{overflow-y:auto}.overflow-y-hidden{overflow-y:hidden}.overscroll-contain{overscroll-behavior:contain}.rounded-\\[2px\\]{border-radius:2px}.rounded-\\[4px\\]{border-radius:4px}.rounded-\\[calc\\(var\\(--radius-sm\\)-2px\\)\\]{border-radius:calc(var(--radius-sm) - 2px)}.rounded-\\[var\\(--kb-radius-card\\)\\]{border-radius:var(--kb-radius-card)}.rounded-full{border-radius:2147483647px}.rounded-lg{border-radius:var(--radius)}.rounded-md{border-radius:calc(var(--radius) * .8)}.rounded-none{border-radius:0}.rounded-sm{border-radius:calc(var(--radius) * .6)}.rounded-xl{border-radius:calc(var(--radius) * 1.4)}.rounded-xl\\!{border-radius:calc(var(--radius) * 1.4)!important}.rounded-xs{border-radius:var(--radius-xs)}.rounded-t-2xl{border-top-left-radius:calc(var(--radius) * 1.8);border-top-right-radius:calc(var(--radius) * 1.8)}.rounded-t-lg{border-top-left-radius:var(--radius);border-top-right-radius:var(--radius)}.rounded-b-lg{border-bottom-right-radius:var(--radius);border-bottom-left-radius:var(--radius)}.border{border-style:var(--tw-border-style);border-width:1px}.border-0{border-style:var(--tw-border-style);border-width:0}.border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.border-b-2{border-bottom-style:var(--tw-border-style);border-bottom-width:2px}.border-l{border-left-style:var(--tw-border-style);border-left-width:1px}.border-l-2{border-left-style:var(--tw-border-style);border-left-width:2px}.border-dashed{--tw-border-style:dashed;border-style:dashed}.border-border{border-color:var(--border)}.border-card{border-color:var(--bg-elev)}.border-destructive-border{border-color:var(--red-border)}.border-input{border-color:var(--border-strong)}.border-primary{border-color:var(--accent)}.border-primary-border{border-color:var(--accent-border)}.border-primary-soft{border-color:var(--accent-soft)}.border-transparent{border-color:#0000}.border-warning-border{border-color:var(--amber-border)}.bg-\\[var\\(--bg-active\\)\\]{background-color:var(--bg-active)}.bg-\\[var\\(--blue\\)\\]{background-color:var(--blue)}.bg-\\[var\\(--kb-scrim\\)\\]{background-color:var(--kb-scrim)}.bg-\\[var\\(--purple\\)\\]{background-color:var(--purple)}.bg-background{background-color:var(--bg)}.bg-black\\/80{background-color:#000c}@supports (color:color-mix(in lab, red, red)){.bg-black\\/80{background-color:color-mix(in oklab, var(--color-black) 80%, transparent)}}.bg-border,.bg-border\\/50{background-color:var(--border)}@supports (color:color-mix(in lab, red, red)){.bg-border\\/50{background-color:color-mix(in oklab, var(--border) 50%, transparent)}}.bg-card{background-color:var(--bg-elev)}.bg-destructive{background-color:var(--red)}.bg-destructive-soft{background-color:var(--red-soft)}.bg-destructive\\/10{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.bg-destructive\\/10{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.bg-faint{background-color:var(--text-faint)}.bg-foreground{background-color:var(--text)}.bg-input,.bg-input\\/20{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.bg-input\\/20{background-color:color-mix(in oklab, var(--border-strong) 20%, transparent)}}.bg-muted{background-color:var(--bg-elev-2)}.bg-popover{background-color:var(--bg-popover)}.bg-primary{background-color:var(--accent)}.bg-primary-soft{background-color:var(--accent-soft)}.bg-secondary{background-color:var(--bg-elev-2)}.bg-transparent{background-color:#0000}.bg-warning{background-color:var(--amber)}.bg-warning-soft{background-color:var(--amber-soft)}.bg-\\[linear-gradient\\(to_left\\,var\\(--bg\\)_232px\\,var\\(--border\\)_232px\\,var\\(--border\\)_233px\\,transparent_233px\\)\\]{background-image:linear-gradient(to left,var(--bg) 232px,var(--border) 232px,var(--border) 233px,transparent 233px)}.bg-clip-padding{background-clip:padding-box}.fill-foreground{fill:var(--text)}.object-cover{object-fit:cover}.p-0{padding:0}.p-0\\.5{padding:calc(var(--spacing) * .5)}.p-1{padding:var(--spacing)}.p-1\\.5{padding:calc(var(--spacing) * 1.5)}.p-2\\.5{padding:calc(var(--spacing) * 2.5)}.p-3{padding:calc(var(--spacing) * 3)}.p-4{padding:calc(var(--spacing) * 4)}.p-6{padding:calc(var(--spacing) * 6)}.p-\\[0_8px_8px\\]{padding:0 8px 8px}.p-\\[9px_10px\\]{padding:9px 10px}.p-\\[9px_10px_7px\\]{padding:9px 10px 7px}.px-\\(--card-spacing\\){padding-inline:var(--card-spacing)}.px-0{padding-inline:0}.px-1{padding-inline:var(--spacing)}.px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-3{padding-inline:calc(var(--spacing) * 3)}.px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.px-4{padding-inline:calc(var(--spacing) * 4)}.px-7{padding-inline:calc(var(--spacing) * 7)}.px-\\[5px\\]{padding-inline:5px}.px-\\[7px\\]{padding-inline:7px}.px-\\[9px\\]{padding-inline:9px}.px-\\[11px\\]{padding-inline:11px}.py-\\(--card-spacing\\){padding-block:var(--card-spacing)}.py-0{padding-block:0}.py-0\\.5{padding-block:calc(var(--spacing) * .5)}.py-1{padding-block:var(--spacing)}.py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.py-2{padding-block:calc(var(--spacing) * 2)}.py-2\\.5{padding-block:calc(var(--spacing) * 2.5)}.py-3\\.5{padding-block:calc(var(--spacing) * 3.5)}.py-6{padding-block:calc(var(--spacing) * 6)}.py-8{padding-block:calc(var(--spacing) * 8)}.py-\\[5px\\]{padding-block:5px}.py-\\[7px\\]{padding-block:7px}.py-\\[9px\\]{padding-block:9px}.py-px{padding-block:1px}.pt-1{padding-top:var(--spacing)}.pt-2{padding-top:calc(var(--spacing) * 2)}.pt-2\\.5{padding-top:calc(var(--spacing) * 2.5)}.pt-3{padding-top:calc(var(--spacing) * 3)}.pt-\\[22px\\]{padding-top:22px}.pr-1{padding-right:var(--spacing)}.pr-2{padding-right:calc(var(--spacing) * 2)}.pr-8{padding-right:calc(var(--spacing) * 8)}.pr-\\[7px\\]{padding-right:7px}.pb-0{padding-bottom:0}.pb-0\\.5{padding-bottom:calc(var(--spacing) * .5)}.pb-1{padding-bottom:var(--spacing)}.pb-1\\.5{padding-bottom:calc(var(--spacing) * 1.5)}.pb-2{padding-bottom:calc(var(--spacing) * 2)}.pb-3\\.5{padding-bottom:calc(var(--spacing) * 3.5)}.pb-6{padding-bottom:calc(var(--spacing) * 6)}.pb-8{padding-bottom:calc(var(--spacing) * 8)}.pb-\\[env\\(safe-area-inset-bottom\\,0px\\)\\]{padding-bottom:env(safe-area-inset-bottom,0px)}.pl-2{padding-left:calc(var(--spacing) * 2)}.pl-3\\.5{padding-left:calc(var(--spacing) * 3.5)}.pl-5{padding-left:calc(var(--spacing) * 5)}.pl-\\[5px\\]{padding-left:5px}.pl-\\[7px\\]{padding-left:7px}.pl-\\[11px\\]{padding-left:11px}.text-center{text-align:center}.text-left{text-align:left}.align-\\[-1px\\]{vertical-align:-1px}.font-heading{font-family:var(--sans)}.font-mono{font-family:var(--mono)}.text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.text-xs\\/relaxed{font-size:var(--text-xs);line-height:var(--leading-relaxed)}.text-\\[0\\.92em\\]{font-size:.92em}.text-\\[0\\.625rem\\]{font-size:.625rem}.text-\\[8px\\]{font-size:8px}.text-\\[9px\\]{font-size:9px}.text-\\[10\\.5px\\]{font-size:10.5px}.text-\\[10px\\]{font-size:10px}.text-\\[11\\.5px\\]{font-size:11.5px}.text-\\[11px\\]{font-size:11px}.text-\\[12\\.5px\\]{font-size:12.5px}.text-\\[13\\.5px\\]{font-size:13.5px}.text-\\[13px\\]{font-size:13px}.text-\\[14\\.5px\\]{font-size:14.5px}.text-\\[15\\.5px\\]{font-size:15.5px}.text-\\[15px\\]{font-size:15px}.text-\\[17px\\]{font-size:17px}.leading-\\[1\\.3\\]{--tw-leading:1.3;line-height:1.3}.leading-\\[1\\.5\\]{--tw-leading:1.5;line-height:1.5}.leading-\\[1\\.6\\]{--tw-leading:1.6;line-height:1.6}.leading-\\[1\\.25\\]{--tw-leading:1.25;line-height:1.25}.leading-\\[1\\.35\\]{--tw-leading:1.35;line-height:1.35}.leading-\\[1\\.55\\]{--tw-leading:1.55;line-height:1.55}.leading-none{--tw-leading:1;line-height:1}.font-bold{--tw-font-weight:var(--font-weight-bold);font-weight:var(--font-weight-bold)}.font-medium{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.font-semibold{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.tracking-\\[-0\\.01em\\]{--tw-tracking:-.01em;letter-spacing:-.01em}.tracking-\\[0\\.02em\\]{--tw-tracking:.02em;letter-spacing:.02em}.tracking-\\[0\\.06em\\]{--tw-tracking:.06em;letter-spacing:.06em}.tracking-tight{--tw-tracking:var(--tracking-tight);letter-spacing:var(--tracking-tight)}.tracking-widest{--tw-tracking:var(--tracking-widest);letter-spacing:var(--tracking-widest)}.text-balance{text-wrap:balance}.\\[overflow-wrap\\:anywhere\\]{overflow-wrap:anywhere}.break-words{overflow-wrap:break-word}.text-ellipsis{text-overflow:ellipsis}.whitespace-normal{white-space:normal}.whitespace-nowrap{white-space:nowrap}.whitespace-pre{white-space:pre}.\\[tab-size\\:2\\]{tab-size:2}.text-\\[var\\(--blue\\)\\]{color:var(--blue)}.text-\\[var\\(--purple\\)\\]{color:var(--purple)}.text-background{color:var(--bg)}.text-card-foreground{color:var(--text)}.text-current{color:currentColor}.text-destructive{color:var(--red)}.text-destructive-foreground{color:var(--red-text)}.text-faint{color:var(--text-faint)}.text-foreground{color:var(--text)}.text-muted-foreground{color:var(--text-dim)}.text-popover-foreground{color:var(--text)}.text-primary{color:var(--accent)}.text-primary-foreground{color:var(--accent-contrast)}.text-secondary-foreground{color:var(--text)}.text-warning{color:var(--amber)}.lowercase{text-transform:lowercase}.normal-case{text-transform:none}.uppercase{text-transform:uppercase}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, )}.underline{text-decoration-line:underline}.underline-offset-2{text-underline-offset:2px}.underline-offset-4{text-underline-offset:4px}.opacity-0{opacity:0}.opacity-40{opacity:.4}.opacity-50{opacity:.5}.opacity-75{opacity:.75}.opacity-85{opacity:.85}.bg-blend-color{background-blend-mode:color}.shadow{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_1px_var\\(--accent-soft\\)\\,var\\(--kb-card-shadow\\)\\]{--tw-shadow:0 0 0 1px var(--tw-shadow-color,var(--accent-soft)), var(--kb-card-shadow);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_2px_var\\(--accent-soft\\)\\]{--tw-shadow:0 0 0 2px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--accent-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--amber-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--amber-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--red-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--red-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--kb-card-shadow\\)\\]{--tw-shadow:var(--kb-card-shadow);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--shadow-pop\\)\\]{--tw-shadow:var(--shadow-pop);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--shadow-sheet\\)\\]{--tw-shadow:var(--shadow-sheet);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px var(--tw-shadow-color,#0000001a), 0 4px 6px -4px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px var(--tw-shadow-color,#0000001a), 0 2px 4px -2px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-none{--tw-shadow:0 0 #0000;box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-0{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-1{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-2{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-background{--tw-ring-color:var(--bg)}.ring-foreground\\/10{--tw-ring-color:var(--text)}@supports (color:color-mix(in lab, red, red)){.ring-foreground\\/10{--tw-ring-color:color-mix(in oklab, var(--text) 10%, transparent)}}.outline-hidden{--tw-outline-style:none;outline-style:none}@media (forced-colors:active){.outline-hidden{outline-offset:2px;outline:2px solid #0000}}.outline{outline-style:var(--tw-outline-style);outline-width:1px}.blur{--tw-blur:blur(8px);filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.filter{filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.transition{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to,opacity,box-shadow,transform,translate,scale,rotate,filter,-webkit-backdrop-filter,backdrop-filter,display,content-visibility,overlay,pointer-events;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[background\\,border-color\\,box-shadow\\,transform\\]{transition-property:background,border-color,box-shadow,transform;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[border-color\\,box-shadow\\]{transition-property:border-color,box-shadow;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[opacity\\,background-color\\,color\\]{transition-property:opacity,background-color,color;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-all{transition-property:all;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-colors{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-opacity{transition-property:opacity;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-shadow{transition-property:box-shadow;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-transform{transition-property:transform,translate,scale,rotate;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-none{transition-property:none}.duration-100{--tw-duration:.1s;transition-duration:.1s}.duration-200{--tw-duration:.2s;transition-duration:.2s}.ease-in-out{--tw-ease:var(--ease-in-out);transition-timing-function:var(--ease-in-out)}.outline-none{--tw-outline-style:none;outline-style:none}.select-none{-webkit-user-select:none;user-select:none}.\\[--card-spacing\\:--spacing\\(4\\)\\]{--card-spacing:calc(var(--spacing) * 4)}.\\[--kb-drawer-w\\:880px\\]{--kb-drawer-w:880px}.\\[clip-path\\:inset\\(50\\%\\)\\]{clip-path:inset(50%)}.running{animation-play-state:running}:is(:where(.group\\/card):focus-within .group-focus-within\\/card\\:opacity-100),:is(:where(.group\\/col):focus-within .group-focus-within\\/col\\:opacity-100),:is(:where(.group\\/desc):focus-within .group-focus-within\\/desc\\:opacity-100),:is(:where(.group\\/rail):focus-within .group-focus-within\\/rail\\:opacity-100){opacity:1}@media (hover:hover){:is(:where(.group\\/card):hover .group-hover\\/card\\:opacity-100),:is(:where(.group\\/col):hover .group-hover\\/col\\:opacity-100),:is(:where(.group\\/desc):hover .group-hover\\/desc\\:opacity-100),:is(:where(.group\\/editable):hover .group-hover\\/editable\\:opacity-100),:is(:where(.group\\/rail):hover .group-hover\\/rail\\:opacity-100){opacity:1}}:is(:where(.group\\/dropdown-menu-item):focus .group-focus\\/dropdown-menu-item\\:text-accent-foreground){color:var(--text)}:is(:where(.group\\/editable):focus-visible .group-focus-visible\\/editable\\:opacity-100){opacity:1}:is(:where(.group\\/field):has(:disabled) .group-has-disabled\\/field\\:opacity-50){opacity:.5}:is(:where(.group\\/avatar-group):has([data-size=lg]) .group-has-data-\\[size\\=lg\\]\\/avatar-group\\:size-10){width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}:is(:where(.group\\/avatar-group):has([data-size=sm]) .group-has-data-\\[size\\=sm\\]\\/avatar-group\\:size-6){width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}:is(:where(.group\\/command-item):has([data-slot=command-shortcut]) .group-has-data-\\[slot\\=command-shortcut\\]\\/command-item\\:hidden){display:none}:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:ring-0){--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:not-data-checked\\:border-input):not(:where([data-state=checked]),:where([data-checked]:not([data-checked=false]))){border-color:var(--border-strong)}:is(:where(.group\\/input-group):has(>input) .group-has-\\[\\>input\\]\\/input-group\\:pt-2){padding-top:calc(var(--spacing) * 2)}:is(:where(.group\\/input-group):has(>input) .group-has-\\[\\>input\\]\\/input-group\\:pb-2){padding-bottom:calc(var(--spacing) * 2)}:is(:where(.group\\/command-item)[data-checked=true] .group-data-\\[checked\\=true\\]\\/command-item\\:opacity-100){opacity:1}:is(:where(.group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\:pointer-events-none){pointer-events:none}:is(:where(.group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\:opacity-50),:is(:where(.group\\/input-group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\/input-group\\:opacity-50){opacity:.5}:is(:where(.group\\/avatar)[data-size=default] .group-data-\\[size\\=default\\]\\/avatar\\:size-2\\.5){width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}:is(:where(.group\\/avatar)[data-size=lg] .group-data-\\[size\\=lg\\]\\/avatar\\:size-3){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}:is(:where(.group\\/avatar)[data-size=sm] .group-data-\\[size\\=sm\\]\\/avatar\\:size-2){width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}:is(:where(.group\\/avatar)[data-size=sm] .group-data-\\[size\\=sm\\]\\/avatar\\:text-xs){font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}:is(:where(.group\\/details)[data-state=open] .group-data-\\[state\\=open\\]\\/details\\:rotate-90),:is(:where(.group\\/railprops)[data-state=open] .group-data-\\[state\\=open\\]\\/railprops\\:rotate-90){rotate:90deg}:is(:where(.group\\/command-item):where([data-selected=true]) .group-data-selected\\/command-item\\:text-foreground){color:var(--text)}:is(:where(.peer):disabled~.peer-disabled\\:cursor-not-allowed){cursor:not-allowed}:is(:where(.peer):disabled~.peer-disabled\\:opacity-50){opacity:.5}.file\\:inline-flex::file-selector-button{display:inline-flex}.file\\:h-6::file-selector-button{height:calc(var(--spacing) * 6)}.file\\:border-0::file-selector-button{border-style:var(--tw-border-style);border-width:0}.file\\:bg-transparent::file-selector-button{background-color:#0000}.file\\:text-xs\\/relaxed::file-selector-button{font-size:var(--text-xs);line-height:var(--leading-relaxed)}.file\\:font-medium::file-selector-button{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.file\\:text-foreground::file-selector-button{color:var(--text)}.placeholder\\:text-faint::placeholder{color:var(--text-faint)}.placeholder\\:text-muted-foreground::placeholder{color:var(--text-dim)}.after\\:absolute:after{content:var(--tw-content);position:absolute}.after\\:inset-0:after{content:var(--tw-content);inset:0}.after\\:-inset-x-3:after{content:var(--tw-content);inset-inline:calc(var(--spacing) * -3)}.after\\:-inset-y-2:after{content:var(--tw-content);inset-block:calc(var(--spacing) * -2)}.after\\:hidden:after{content:var(--tw-content);display:none}.after\\:rounded-full:after{content:var(--tw-content);border-radius:2147483647px}.after\\:border:after{content:var(--tw-content);border-style:var(--tw-border-style);border-width:1px}.after\\:border-border:after{content:var(--tw-content);border-color:var(--border)}.after\\:mix-blend-darken:after{content:var(--tw-content);mix-blend-mode:darken}.first\\:ml-0:first-child{margin-left:0}.first\\:border-t-0:first-child{border-top-style:var(--tw-border-style);border-top-width:0}@media (hover:hover){.hover\\:border-border:hover{border-color:var(--border)}.hover\\:border-input:hover{border-color:var(--border-strong)}.hover\\:border-primary:hover{border-color:var(--accent)}.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:var(--secondary)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:color-mix(in oklch,var(--secondary),var(--foreground) 5%)}}.hover\\:bg-\\[var\\(--bg-active\\)\\]:hover{background-color:var(--bg-active)}.hover\\:bg-accent:hover{background-color:var(--bg-hover)}.hover\\:bg-destructive-soft:hover{background-color:var(--red-soft)}.hover\\:bg-destructive\\/20:hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-destructive\\/20:hover{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.hover\\:bg-input\\/50:hover{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-input\\/50:hover{background-color:color-mix(in oklab, var(--border-strong) 50%, transparent)}}.hover\\:bg-muted:hover{background-color:var(--bg-elev-2)}.hover\\:bg-primary\\/80:hover{background-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-primary\\/80:hover{background-color:color-mix(in oklab, var(--accent) 80%, transparent)}}.hover\\:bg-transparent:hover{background-color:#0000}.hover\\:text-destructive-foreground:hover{color:var(--red-text)}.hover\\:text-destructive-foreground-strong:hover{color:var(--red-text-strong)}.hover\\:text-foreground:hover{color:var(--text)}.hover\\:text-muted-foreground:hover{color:var(--text-dim)}.hover\\:underline:hover{text-decoration-line:underline}.hover\\:shadow-\\[var\\(--kb-card-shadow-hover\\)\\]:hover{--tw-shadow:var(--kb-card-shadow-hover);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}}.focus\\:bg-accent:focus{background-color:var(--bg-hover)}.focus\\:text-accent-foreground:focus{color:var(--text)}.focus\\:shadow-\\[0_0_0_2px_var\\(--accent-soft\\)\\]:focus{--tw-shadow:0 0 0 2px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(.focus\\:\\*\\*\\:text-accent-foreground:focus *),:is(.not-data-\\[variant\\=destructive\\]\\:focus\\:\\*\\*\\:text-accent-foreground:not([data-variant=destructive]):focus *){color:var(--text)}.focus-visible\\:border-destructive\\/40:focus-visible{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:border-destructive\\/40:focus-visible{border-color:color-mix(in oklab, var(--red) 40%, transparent)}}.focus-visible\\:border-ring:focus-visible{border-color:var(--accent)}.focus-visible\\:opacity-100:focus-visible{opacity:1}.focus-visible\\:ring-0:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-2:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-\\[3px\\]:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(3px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:color-mix(in oklab, var(--accent) 30%, transparent)}}.focus-visible\\:ring-ring\\/50:focus-visible{--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-ring\\/50:focus-visible{--tw-ring-color:color-mix(in oklab, var(--accent) 50%, transparent)}}.focus-visible\\:outline-2:focus-visible{outline-style:var(--tw-outline-style);outline-width:2px}.focus-visible\\:-outline-offset-2:focus-visible{outline-offset:calc(2px * -1)}.focus-visible\\:outline-offset-1:focus-visible{outline-offset:1px}.focus-visible\\:outline-offset-2:focus-visible{outline-offset:2px}.focus-visible\\:outline-primary:focus-visible{outline-color:var(--accent)}.active\\:cursor-grabbing:active{cursor:grabbing}.active\\:bg-destructive-soft:active{background-color:var(--red-soft)}.active\\:not-aria-\\[haspopup\\]\\:translate-y-px:active:not([aria-haspopup]){--tw-translate-y:1px;translate:var(--tw-translate-x) var(--tw-translate-y)}.disabled\\:pointer-events-none:disabled{pointer-events:none}.disabled\\:cursor-not-allowed:disabled{cursor:not-allowed}.disabled\\:opacity-50:disabled{opacity:.5}.disabled\\:opacity-60:disabled{opacity:.6}:where([data-slot=combobox-content]) .in-data-\\[slot\\=combobox-content\\]\\:focus-within\\:border-inherit:focus-within{border-color:inherit}:where([data-slot=combobox-content]) .in-data-\\[slot\\=combobox-content\\]\\:focus-within\\:ring-0:focus-within{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:where([data-slot=dialog-content]) .in-data-\\[slot\\=dialog-content\\]\\:rounded-md,.has-data-\\[align\\=block-end\\]\\:rounded-md:has([data-align=block-end]),.has-data-\\[align\\=block-start\\]\\:rounded-md:has([data-align=block-start]){border-radius:calc(var(--radius) * .8)}.has-data-\\[icon\\=inline-end\\]\\:pr-1\\.5:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-end\\]\\:pr-2:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 2)}.has-data-\\[icon\\=inline-start\\]\\:pl-1\\.5:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-start\\]\\:pl-2:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 2)}.has-data-\\[slot\\=card-action\\]\\:grid-cols-\\[1fr_auto\\]:has([data-slot=card-action]){grid-template-columns:1fr auto}.has-data-\\[slot\\=card-description\\]\\:grid-rows-\\[auto_auto\\]:has([data-slot=card-description]){grid-template-rows:auto auto}.has-data-\\[slot\\=kbd\\]\\:pr-1\\.5:has([data-slot=kbd]){padding-right:calc(var(--spacing) * 1.5)}.has-\\[textarea\\]\\:rounded-md:has(:is(textarea)){border-radius:calc(var(--radius) * .8)}.has-\\[\\>\\[data-align\\=block-end\\]\\]\\:h-auto:has(>[data-align=block-end]){height:auto}.has-\\[\\>\\[data-align\\=block-end\\]\\]\\:flex-col:has(>[data-align=block-end]){flex-direction:column}.has-\\[\\>\\[data-align\\=block-start\\]\\]\\:h-auto:has(>[data-align=block-start]){height:auto}.has-\\[\\>\\[data-align\\=block-start\\]\\]\\:flex-col:has(>[data-align=block-start]){flex-direction:column}.has-\\[\\>button\\]\\:mr-\\[-0\\.275rem\\]:has(>button){margin-right:-.275rem}.has-\\[\\>button\\]\\:ml-\\[-0\\.275rem\\]:has(>button){margin-left:-.275rem}.has-\\[\\>img\\:first-child\\]\\:pt-0:has(>img:first-child){padding-top:0}.has-\\[\\>kbd\\]\\:mr-\\[-0\\.275rem\\]:has(>kbd){margin-right:-.275rem}.has-\\[\\>kbd\\]\\:ml-\\[-0\\.275rem\\]:has(>kbd){margin-left:-.275rem}.has-\\[\\>svg\\]\\:p-0:has(>svg){padding:0}.has-\\[\\>textarea\\]\\:h-auto:has(>textarea){height:auto}.aria-current\\:border-primary-border[aria-current=true]{border-color:var(--accent-border)}.aria-current\\:bg-primary-soft[aria-current=true]{background-color:var(--accent-soft)}.aria-current\\:font-semibold[aria-current=true]{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.aria-expanded\\:bg-muted[aria-expanded=true],.aria-expanded\\:bg-secondary[aria-expanded=true]{background-color:var(--bg-elev-2)}.aria-expanded\\:text-foreground[aria-expanded=true],.aria-expanded\\:text-secondary-foreground[aria-expanded=true]{color:var(--text)}.aria-invalid\\:border-destructive[aria-invalid=true]{border-color:var(--red)}.aria-invalid\\:ring-0[aria-invalid=true]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.aria-invalid\\:ring-2[aria-invalid=true]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.aria-invalid\\:aria-checked\\:border-primary[aria-invalid=true][aria-checked=true]{border-color:var(--accent)}.aria-pressed\\:border-primary-border[aria-pressed=true]{border-color:var(--accent-border)}.aria-pressed\\:bg-primary-soft[aria-pressed=true]{background-color:var(--accent-soft)}.aria-pressed\\:text-primary[aria-pressed=true]{color:var(--accent)}.aria-selected\\:text-foreground[aria-selected=true]{color:var(--text)}.data-inset\\:pl-7\\.5[data-inset]{padding-left:calc(var(--spacing) * 7.5)}.data-placeholder\\:text-muted-foreground[data-placeholder]{color:var(--text-dim)}.data-\\[align-trigger\\=true\\]\\:animate-none[data-align-trigger=true]{animation:none}.data-\\[disabled\\=true\\]\\:pointer-events-none[data-disabled=true]{pointer-events:none}.data-\\[disabled\\=true\\]\\:opacity-50[data-disabled=true]{opacity:.5}.data-\\[kanban-column-dragging\\=true\\]\\:opacity-60[data-kanban-column-dragging=true]{opacity:.6}.data-\\[position\\=popper\\]\\:h-\\(--radix-select-trigger-height\\)[data-position=popper]{height:var(--radix-select-trigger-height)}.data-\\[position\\=popper\\]\\:w-full[data-position=popper]{width:100%}.data-\\[position\\=popper\\]\\:min-w-\\(--radix-select-trigger-width\\)[data-position=popper]{min-width:var(--radix-select-trigger-width)}.data-\\[side\\=bottom\\]\\:inset-x-0[data-side=bottom]{inset-inline:0}.data-\\[side\\=bottom\\]\\:bottom-0[data-side=bottom]{bottom:0}.data-\\[side\\=bottom\\]\\:h-auto[data-side=bottom]{height:auto}.data-\\[side\\=bottom\\]\\:translate-y-1[data-side=bottom]{--tw-translate-y:var(--spacing);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=bottom\\]\\:border-t[data-side=bottom]{border-top-style:var(--tw-border-style);border-top-width:1px}.data-\\[side\\=bottom\\]\\:slide-in-from-top-2[data-side=bottom]{--tw-enter-translate-y:calc(2 * var(--spacing) * -1)}.data-\\[side\\=left\\]\\:inset-y-0[data-side=left]{inset-block:0}.data-\\[side\\=left\\]\\:left-0[data-side=left]{left:0}.data-\\[side\\=left\\]\\:h-full[data-side=left]{height:100%}.data-\\[side\\=left\\]\\:w-3\\/4[data-side=left]{width:75%}.data-\\[side\\=left\\]\\:-translate-x-1[data-side=left]{--tw-translate-x:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=left\\]\\:border-r[data-side=left]{border-right-style:var(--tw-border-style);border-right-width:1px}.data-\\[side\\=left\\]\\:slide-in-from-right-2[data-side=left]{--tw-enter-translate-x:calc(2 * var(--spacing))}.data-\\[side\\=right\\]\\:inset-y-0[data-side=right]{inset-block:0}.data-\\[side\\=right\\]\\:right-0[data-side=right]{right:0}.data-\\[side\\=right\\]\\:h-full[data-side=right]{height:100%}.data-\\[side\\=right\\]\\:w-3\\/4[data-side=right]{width:75%}.data-\\[side\\=right\\]\\:translate-x-1[data-side=right]{--tw-translate-x:var(--spacing);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=right\\]\\:border-l[data-side=right]{border-left-style:var(--tw-border-style);border-left-width:1px}.data-\\[side\\=right\\]\\:slide-in-from-left-2[data-side=right]{--tw-enter-translate-x:calc(2 * var(--spacing) * -1)}.data-\\[side\\=top\\]\\:inset-x-0[data-side=top]{inset-inline:0}.data-\\[side\\=top\\]\\:top-0[data-side=top]{top:0}.data-\\[side\\=top\\]\\:h-auto[data-side=top]{height:auto}.data-\\[side\\=top\\]\\:-translate-y-1[data-side=top]{--tw-translate-y:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=top\\]\\:border-b[data-side=top]{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.data-\\[side\\=top\\]\\:slide-in-from-bottom-2[data-side=top]{--tw-enter-translate-y:calc(2 * var(--spacing))}.data-\\[size\\=default\\]\\:h-7[data-size=default]{height:calc(var(--spacing) * 7)}.data-\\[size\\=lg\\]\\:size-10[data-size=lg]{width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}.data-\\[size\\=sm\\]\\:size-6[data-size=sm]{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.data-\\[size\\=sm\\]\\:h-6[data-size=sm]{height:calc(var(--spacing) * 6)}.data-\\[size\\=sm\\]\\:\\[--card-spacing\\:--spacing\\(3\\)\\][data-size=sm]{--card-spacing:calc(var(--spacing) * 3)}:is(.\\*\\:data-\\[slot\\=avatar\\]\\:ring-2>*)[data-slot=avatar]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(.\\*\\:data-\\[slot\\=avatar\\]\\:ring-background>*)[data-slot=avatar]{--tw-ring-color:var(--bg)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:relative *)[data-slot=kbd]{position:relative}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:isolate *)[data-slot=kbd]{isolation:isolate}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:z-50 *)[data-slot=kbd]{z-index:50}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:rounded-\\[calc\\(var\\(--radius-sm\\)-2px\\)\\] *)[data-slot=kbd]{border-radius:calc(var(--radius-sm) - 2px)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:rounded-sm *)[data-slot=kbd]{border-radius:calc(var(--radius) * .6)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:bg-muted-foreground\\/10 *)[data-slot=kbd]{background-color:var(--text-dim)}@supports (color:color-mix(in lab, red, red)){:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:bg-muted-foreground\\/10 *)[data-slot=kbd]{background-color:color-mix(in oklab, var(--text-dim) 10%, transparent)}}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:px-1 *)[data-slot=kbd]{padding-inline:var(--spacing)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:text-\\[0\\.625rem\\] *)[data-slot=kbd]{font-size:.625rem}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:line-clamp-1>*)[data-slot=select-value]{-webkit-line-clamp:1;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:flex>*)[data-slot=select-value]{display:flex}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:items-center>*)[data-slot=select-value]{align-items:center}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:gap-1\\.5>*)[data-slot=select-value]{gap:calc(var(--spacing) * 1.5)}.data-\\[state\\=closed\\]\\:overflow-hidden[data-state=closed]{overflow:hidden}.data-\\[state\\=delayed-open\\]\\:animate-in[data-state=delayed-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=delayed-open\\]\\:fade-in-0[data-state=delayed-open]{--tw-enter-opacity:0}.data-\\[state\\=delayed-open\\]\\:zoom-in-95[data-state=delayed-open]{--tw-enter-scale:.95}.data-\\[state\\=instant-open\\]\\:animate-in[data-state=instant-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=instant-open\\]\\:fade-in-0[data-state=instant-open]{--tw-enter-opacity:0}.data-\\[state\\=instant-open\\]\\:zoom-in-95[data-state=instant-open]{--tw-enter-scale:.95}.data-\\[variant\\=destructive\\]\\:text-destructive[data-variant=destructive]{color:var(--red)}.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.data-\\[variant\\=destructive\\]\\:focus\\:text-destructive[data-variant=destructive]:focus{color:var(--red)}@supports ((-webkit-backdrop-filter:var(--tw)) or (backdrop-filter:var(--tw))){.supports-backdrop-filter\\:backdrop-blur-xs{--tw-backdrop-blur:blur(var(--blur-xs));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}}@media not all and (min-width:820px){.max-\\[820px\\]\\:fixed{position:fixed}.max-\\[820px\\]\\:static{position:static}.max-\\[820px\\]\\:inset-0{inset:0}.max-\\[820px\\]\\:inset-x-0{inset-inline:0}.max-\\[820px\\]\\:bottom-0{bottom:0}.max-\\[820px\\]\\:z-40{z-index:40}.max-\\[820px\\]\\:order-1{order:1}.max-\\[820px\\]\\:order-2{order:2}.max-\\[820px\\]\\:order-3{order:3}.max-\\[820px\\]\\:order-4{order:4}.max-\\[820px\\]\\:order-5{order:5}.max-\\[820px\\]\\:order-first{order:-9999}.max-\\[820px\\]\\:m-0{margin:0}.max-\\[820px\\]\\:flex{display:flex}.max-\\[820px\\]\\:hidden{display:none}.max-\\[820px\\]\\:inline-flex{display:inline-flex}.max-\\[820px\\]\\:size-11{width:calc(var(--spacing) * 11);height:calc(var(--spacing) * 11)}.max-\\[820px\\]\\:h-10{height:calc(var(--spacing) * 10)}.max-\\[820px\\]\\:h-11{height:calc(var(--spacing) * 11)}.max-\\[820px\\]\\:h-\\[34px\\]{height:34px}.max-\\[820px\\]\\:h-\\[38px\\]{height:38px}.max-\\[820px\\]\\:h-\\[100dvh\\]{height:100dvh}.max-\\[820px\\]\\:min-h-12{min-height:calc(var(--spacing) * 12)}.max-\\[820px\\]\\:min-h-\\[44px\\]{min-height:44px}.max-\\[820px\\]\\:min-h-\\[88px\\]{min-height:88px}.max-\\[820px\\]\\:w-auto{width:auto}.max-\\[820px\\]\\:w-full{width:100%}.max-\\[820px\\]\\:flex-\\[3_1_0\\]{flex:3 1 0}.max-\\[820px\\]\\:flex-\\[4_1_0\\]{flex:4 1 0}.max-\\[820px\\]\\:flex-none{flex:none}.max-\\[820px\\]\\:\\[scroll-snap-type\\:x_proximity\\]{scroll-snap-type:x proximity}.max-\\[820px\\]\\:\\[scroll-snap-align\\:start\\]{scroll-snap-align:start}.max-\\[820px\\]\\:\\[scroll-snap-stop\\:always\\]{scroll-snap-stop:always}.max-\\[820px\\]\\:\\[scroll-padding-left\\:8px\\]{scroll-padding-left:8px}.max-\\[820px\\]\\:\\[scrollbar-width\\:none\\]{scrollbar-width:none}.max-\\[820px\\]\\:grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.max-\\[820px\\]\\:grid-cols-\\[64px_minmax\\(0\\,1fr\\)\\]{grid-template-columns:64px minmax(0,1fr)}.max-\\[820px\\]\\:flex-nowrap{flex-wrap:nowrap}.max-\\[820px\\]\\:justify-end{justify-content:flex-end}.max-\\[820px\\]\\:gap-0{gap:0}.max-\\[820px\\]\\:gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.max-\\[820px\\]\\:gap-2{gap:calc(var(--spacing) * 2)}.max-\\[820px\\]\\:gap-3\\.5{gap:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:gap-4{gap:calc(var(--spacing) * 4)}.max-\\[820px\\]\\:overflow-hidden{overflow:hidden}.max-\\[820px\\]\\:\\[overscroll-behavior-x\\:contain\\]{overscroll-behavior-x:contain}.max-\\[820px\\]\\:border{border-style:var(--tw-border-style);border-width:1px}.max-\\[820px\\]\\:border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.max-\\[820px\\]\\:border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.max-\\[820px\\]\\:border-l-0{border-left-style:var(--tw-border-style);border-left-width:0}.max-\\[820px\\]\\:border-border{border-color:var(--border)}.max-\\[820px\\]\\:bg-background{background-color:var(--bg)}.max-\\[820px\\]\\:bg-card{background-color:var(--bg-elev)}.max-\\[820px\\]\\:bg-secondary{background-color:var(--bg-elev-2)}.max-\\[820px\\]\\:bg-none{background-image:none}.max-\\[820px\\]\\:p-0{padding:0}.max-\\[820px\\]\\:p-3{padding:calc(var(--spacing) * 3)}.max-\\[820px\\]\\:p-\\[4px_6px_4px_10px\\]{padding:4px 6px 4px 10px}.max-\\[820px\\]\\:p-\\[10px_8px_12px\\]{padding:10px 8px 12px}.max-\\[820px\\]\\:p-\\[16px_16px_24px\\]{padding:16px 16px 24px}.max-\\[820px\\]\\:px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.max-\\[820px\\]\\:px-3{padding-inline:calc(var(--spacing) * 3)}.max-\\[820px\\]\\:px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.max-\\[820px\\]\\:py-2{padding-block:calc(var(--spacing) * 2)}.max-\\[820px\\]\\:pt-1{padding-top:var(--spacing)}.max-\\[820px\\]\\:pt-\\[env\\(safe-area-inset-top\\,0px\\)\\]{padding-top:env(safe-area-inset-top,0px)}.max-\\[820px\\]\\:pr-\\[34px\\]{padding-right:34px}.max-\\[820px\\]\\:pb-3\\.5{padding-bottom:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:pb-\\[calc\\(8px\\+env\\(safe-area-inset-bottom\\,0px\\)\\)\\]{padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}.max-\\[820px\\]\\:pb-\\[calc\\(96px\\+env\\(safe-area-inset-bottom\\,0px\\)\\)\\]{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}.max-\\[820px\\]\\:text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.max-\\[820px\\]\\:text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.max-\\[820px\\]\\:text-\\[11\\.5px\\]{font-size:11.5px}.max-\\[820px\\]\\:text-\\[11px\\]{font-size:11px}.max-\\[820px\\]\\:text-\\[12\\.5px\\]{font-size:12.5px}.max-\\[820px\\]\\:text-\\[13px\\]{font-size:13px}.max-\\[820px\\]\\:text-\\[15\\.5px\\]{font-size:15.5px}.max-\\[820px\\]\\:text-\\[18px\\]{font-size:18px}.max-\\[820px\\]\\:leading-\\[1\\.55\\]{--tw-leading:1.55;line-height:1.55}.max-\\[820px\\]\\:leading-\\[1\\.65\\]{--tw-leading:1.65;line-height:1.65}.max-\\[820px\\]\\:opacity-100{opacity:1}}@media not all and (min-width:640px){.max-\\[640px\\]\\:hidden{display:none}.max-\\[640px\\]\\:\\[scroll-snap-type\\:x_mandatory\\]{scroll-snap-type:x mandatory}.max-\\[640px\\]\\:p-\\[14px_12px_20px\\]{padding:14px 12px 20px}.max-\\[640px\\]\\:px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.max-\\[640px\\]\\:px-2{padding-inline:calc(var(--spacing) * 2)}}@media (min-width:40rem){.sm\\:max-w-\\[420px\\]{max-width:420px}.sm\\:max-w-\\[440px\\]{max-width:440px}.sm\\:max-w-\\[560px\\]{max-width:560px}.sm\\:max-w-sm{max-width:var(--container-sm)}.sm\\:flex-row{flex-direction:row}.sm\\:justify-end{justify-content:flex-end}.data-\\[side\\=left\\]\\:sm\\:max-w-sm[data-side=left],.data-\\[side\\=right\\]\\:sm\\:max-w-sm[data-side=right]{max-width:var(--container-sm)}}@media (min-width:48rem){.md\\:text-xs\\/relaxed{font-size:var(--text-xs);line-height:var(--leading-relaxed)}}.dark\\:border-secondary:where([data-theme=dark] *,[data-theme=dark]){border-color:var(--bg-elev-2)}.dark\\:bg-card:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--bg-elev)}.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--border-strong) 30%, transparent)}}.dark\\:bg-secondary:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--bg-elev-2)}.dark\\:bg-transparent:where([data-theme=dark] *,[data-theme=dark]){background-color:#0000}.dark\\:after\\:mix-blend-lighten:where([data-theme=dark] *,[data-theme=dark]):after{content:var(--tw-content);mix-blend-mode:lighten}@media (hover:hover){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--red) 30%, transparent)}}.dark\\:hover\\:bg-input\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-input\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--border-strong) 50%, transparent)}}.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--bg-elev-2)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--bg-elev-2) 50%, transparent)}}.dark\\:hover\\:bg-transparent:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:#0000}}.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:color-mix(in oklab, var(--red) 50%, transparent)}}.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.data-open\\:animate-in:where([data-state=open]),.data-open\\:animate-in:where([data-open]:not([data-open=false])){animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-open\\:bg-accent:where([data-state=open]),.data-open\\:bg-accent:where([data-open]:not([data-open=false])){background-color:var(--bg-hover)}.data-open\\:text-accent-foreground:where([data-state=open]),.data-open\\:text-accent-foreground:where([data-open]:not([data-open=false])){color:var(--text)}.data-open\\:fade-in-0:where([data-state=open]),.data-open\\:fade-in-0:where([data-open]:not([data-open=false])){--tw-enter-opacity:0}.data-open\\:zoom-in-95:where([data-state=open]),.data-open\\:zoom-in-95:where([data-open]:not([data-open=false])){--tw-enter-scale:.95}.data-\\[side\\=bottom\\]\\:data-open\\:slide-in-from-bottom-10[data-side=bottom]:where([data-state=open]),.data-\\[side\\=bottom\\]\\:data-open\\:slide-in-from-bottom-10[data-side=bottom]:where([data-open]:not([data-open=false])){--tw-enter-translate-y:calc(.1 * 100%)}.data-\\[side\\=left\\]\\:data-open\\:slide-in-from-left-10[data-side=left]:where([data-state=open]),.data-\\[side\\=left\\]\\:data-open\\:slide-in-from-left-10[data-side=left]:where([data-open]:not([data-open=false])){--tw-enter-translate-x:calc(.1 * -100%)}.data-\\[side\\=right\\]\\:data-open\\:slide-in-from-right-10[data-side=right]:where([data-state=open]),.data-\\[side\\=right\\]\\:data-open\\:slide-in-from-right-10[data-side=right]:where([data-open]:not([data-open=false])){--tw-enter-translate-x:calc(.1 * 100%)}.data-\\[side\\=top\\]\\:data-open\\:slide-in-from-top-10[data-side=top]:where([data-state=open]),.data-\\[side\\=top\\]\\:data-open\\:slide-in-from-top-10[data-side=top]:where([data-open]:not([data-open=false])){--tw-enter-translate-y:calc(.1 * -100%)}.data-closed\\:animate-out:where([data-state=closed]),.data-closed\\:animate-out:where([data-closed]:not([data-closed=false])){animation:exit var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-closed\\:fade-out-0:where([data-state=closed]),.data-closed\\:fade-out-0:where([data-closed]:not([data-closed=false])){--tw-exit-opacity:0}.data-closed\\:zoom-out-95:where([data-state=closed]),.data-closed\\:zoom-out-95:where([data-closed]:not([data-closed=false])){--tw-exit-scale:.95}.data-\\[side\\=bottom\\]\\:data-closed\\:slide-out-to-bottom-10[data-side=bottom]:where([data-state=closed]),.data-\\[side\\=bottom\\]\\:data-closed\\:slide-out-to-bottom-10[data-side=bottom]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-y:calc(.1 * 100%)}.data-\\[side\\=left\\]\\:data-closed\\:slide-out-to-left-10[data-side=left]:where([data-state=closed]),.data-\\[side\\=left\\]\\:data-closed\\:slide-out-to-left-10[data-side=left]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-x:calc(.1 * -100%)}.data-\\[side\\=right\\]\\:data-closed\\:slide-out-to-right-10[data-side=right]:where([data-state=closed]),.data-\\[side\\=right\\]\\:data-closed\\:slide-out-to-right-10[data-side=right]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-x:calc(.1 * 100%)}.data-\\[side\\=top\\]\\:data-closed\\:slide-out-to-top-10[data-side=top]:where([data-state=closed]),.data-\\[side\\=top\\]\\:data-closed\\:slide-out-to-top-10[data-side=top]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-y:calc(.1 * -100%)}.data-checked\\:border-primary:where([data-state=checked]),.data-checked\\:border-primary:where([data-checked]:not([data-checked=false])){border-color:var(--accent)}.data-checked\\:bg-primary:where([data-state=checked]),.data-checked\\:bg-primary:where([data-checked]:not([data-checked=false])){background-color:var(--accent)}.data-checked\\:text-primary-foreground:where([data-state=checked]),.data-checked\\:text-primary-foreground:where([data-checked]:not([data-checked=false])){color:var(--accent-contrast)}:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:data-checked\\:border-primary):where([data-state=checked]),:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:data-checked\\:border-primary):where([data-checked]:not([data-checked=false])){border-color:var(--accent)}.dark\\:data-checked\\:bg-primary:where([data-theme=dark] *,[data-theme=dark]):where([data-state=checked]),.dark\\:data-checked\\:bg-primary:where([data-theme=dark] *,[data-theme=dark]):where([data-checked]:not([data-checked=false])){background-color:var(--accent)}.data-selected\\:bg-muted:where([data-selected=true]){background-color:var(--bg-elev-2)}.data-selected\\:text-foreground:where([data-selected=true]){color:var(--text)}.data-disabled\\:pointer-events-none:where([data-disabled=true]),.data-disabled\\:pointer-events-none:where([data-disabled]:not([data-disabled=false])){pointer-events:none}.data-disabled\\:opacity-50:where([data-disabled=true]),.data-disabled\\:opacity-50:where([data-disabled]:not([data-disabled=false])){opacity:.5}.\\[\\&_code\\]\\:rounded-sm code{border-radius:calc(var(--radius) * .6)}.\\[\\&_code\\]\\:bg-\\[var\\(--bg-active\\)\\] code{background-color:var(--bg-active)}.\\[\\&_code\\]\\:px-1 code{padding-inline:var(--spacing)}.\\[\\&_code\\]\\:py-px code{padding-block:1px}.\\[\\&_code\\]\\:font-mono code{font-family:var(--mono)}.\\[\\&_code\\]\\:text-\\[11px\\] code{font-size:11px}.\\[\\&_code\\]\\:text-foreground code{color:var(--text)}.\\[\\&_p\\]\\:m-0 p{margin:0}.\\[\\&_p\\]\\:max-w-\\[46ch\\] p{max-width:46ch}.\\[\\&_svg\\]\\:pointer-events-none svg{pointer-events:none}.\\[\\&_svg\\]\\:shrink-0 svg{flex-shrink:0}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-2\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3 svg:not([class*=size-]){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-4 svg:not([class*=size-]){width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}.\\[\\.border-b\\]\\:pb-\\(--card-spacing\\).border-b{padding-bottom:var(--card-spacing)}.\\[\\.border-b\\]\\:pb-2.border-b{padding-bottom:calc(var(--spacing) * 2)}.\\[\\.border-t\\]\\:pt-\\(--card-spacing\\).border-t{padding-top:var(--card-spacing)}.\\[\\.border-t\\]\\:pt-2.border-t{padding-top:calc(var(--spacing) * 2)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:px-2\\.5 *)[cmdk-group-heading]{padding-inline:calc(var(--spacing) * 2.5)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:py-1\\.5 *)[cmdk-group-heading]{padding-block:calc(var(--spacing) * 1.5)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:text-xs *)[cmdk-group-heading]{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:font-medium *)[cmdk-group-heading]{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:text-muted-foreground *)[cmdk-group-heading]{color:var(--text-dim)}:is(.\\*\\:\\[a\\]\\:underline>*):is(a){text-decoration-line:underline}:is(.\\*\\:\\[a\\]\\:underline-offset-3>*):is(a){text-underline-offset:3px}@media (hover:hover){.\\[a\\]\\:hover\\:bg-destructive\\/20:is(a):hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.\\[a\\]\\:hover\\:bg-destructive\\/20:is(a):hover{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.\\[a\\]\\:hover\\:bg-muted:is(a):hover{background-color:var(--bg-elev-2)}.\\[a\\]\\:hover\\:bg-primary\\/80:is(a):hover{background-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.\\[a\\]\\:hover\\:bg-primary\\/80:is(a):hover{background-color:color-mix(in oklab, var(--accent) 80%, transparent)}}.\\[a\\]\\:hover\\:bg-secondary\\/80:is(a):hover{background-color:var(--bg-elev-2)}@supports (color:color-mix(in lab, red, red)){.\\[a\\]\\:hover\\:bg-secondary\\/80:is(a):hover{background-color:color-mix(in oklab, var(--bg-elev-2) 80%, transparent)}}.\\[a\\]\\:hover\\:text-muted-foreground:is(a):hover{color:var(--text-dim)}:is(.\\*\\:\\[a\\]\\:hover\\:text-foreground>*):is(a):hover{color:var(--text)}}:is(.\\*\\:\\[img\\:first-child\\]\\:rounded-t-lg>*):is(img:first-child){border-top-left-radius:var(--radius);border-top-right-radius:var(--radius)}:is(.\\*\\:\\[img\\:last-child\\]\\:rounded-b-lg>*):is(img:last-child){border-bottom-right-radius:var(--radius);border-bottom-left-radius:var(--radius)}:is(.\\*\\:\\[span\\]\\:last\\:flex>*):is(span):last-child{display:flex}:is(.\\*\\:\\[span\\]\\:last\\:items-center>*):is(span):last-child{align-items:center}:is(.\\*\\:\\[span\\]\\:last\\:gap-2>*):is(span):last-child{gap:calc(var(--spacing) * 2)}:is(.data-\\[variant\\=destructive\\]\\:\\*\\:\\[svg\\]\\:text-destructive[data-variant=destructive]>*):is(svg){color:var(--red)}:is(.data-selected\\:\\*\\:\\[svg\\]\\:text-foreground:where([data-selected=true])>*):is(svg){color:var(--text)}.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:border-ring:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){border-color:var(--accent)}.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:ring-2:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:ring-ring\\/30:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:ring-ring\\/30:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){--tw-ring-color:color-mix(in oklab, var(--accent) 30%, transparent)}}.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:border-destructive:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){border-color:var(--red)}.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-2:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/20:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/20:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.dark\\:has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.\\[\\&\\>\\[data-slot\\=progress-indicator\\]\\]\\:bg-primary>[data-slot=progress-indicator]{background-color:var(--accent)}.\\[\\&\\>a\\]\\:underline>a{text-decoration-line:underline}.\\[\\&\\>a\\]\\:underline-offset-4>a{text-underline-offset:4px}.\\[\\&\\>a\\:hover\\]\\:text-primary>a:hover{color:var(--accent)}.has-\\[\\>\\[data-align\\=block-end\\]\\]\\:\\[\\&\\>input\\]\\:pt-3:has(>[data-align=block-end])>input{padding-top:calc(var(--spacing) * 3)}.has-\\[\\>\\[data-align\\=block-start\\]\\]\\:\\[\\&\\>input\\]\\:pb-3:has(>[data-align=block-start])>input{padding-bottom:calc(var(--spacing) * 3)}.has-\\[\\>\\[data-align\\=inline-end\\]\\]\\:\\[\\&\\>input\\]\\:pr-1\\.5:has(>[data-align=inline-end])>input{padding-right:calc(var(--spacing) * 1.5)}.has-\\[\\>\\[data-align\\=inline-start\\]\\]\\:\\[\\&\\>input\\]\\:pl-1\\.5:has(>[data-align=inline-start])>input{padding-left:calc(var(--spacing) * 1.5)}.\\[\\&\\>svg\\]\\:pointer-events-none>svg{pointer-events:none}.\\[\\&\\>svg\\]\\:size-2\\.5\\!>svg{width:calc(var(--spacing) * 2.5)!important;height:calc(var(--spacing) * 2.5)!important}.\\[\\&\\>svg\\]\\:size-3\\.5>svg{width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.\\[\\&\\>svg\\]\\:size-4>svg{width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}:is(:where(.group\\/avatar-group):has([data-size=lg]) .group-has-data-\\[size\\=lg\\]\\/avatar-group\\:\\[\\&\\>svg\\]\\:size-5)>svg{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}:is(:where(.group\\/avatar-group):has([data-size=sm]) .group-has-data-\\[size\\=sm\\]\\/avatar-group\\:\\[\\&\\>svg\\]\\:size-3)>svg{width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}:is(:where(.group\\/avatar)[data-size=default] .group-data-\\[size\\=default\\]\\/avatar\\:\\[\\&\\>svg\\]\\:size-2)>svg,:is(:where(.group\\/avatar)[data-size=lg] .group-data-\\[size\\=lg\\]\\/avatar\\:\\[\\&\\>svg\\]\\:size-2)>svg{width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}:is(:where(.group\\/avatar)[data-size=sm] .group-data-\\[size\\=sm\\]\\/avatar\\:\\[\\&\\>svg\\]\\:hidden)>svg{display:none}.\\[\\&\\>svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3>svg:not([class*=size-]){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.\\[\\&\\>svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3\\.5>svg:not([class*=size-]){width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}@media (hover:none){.\\[\\@media\\(hover\\:none\\)\\]\\:opacity-100{opacity:1}}}@property --tw-animation-delay{syntax:\"*\";inherits:false;initial-value:0s}@property --tw-animation-direction{syntax:\"*\";inherits:false;initial-value:normal}@property --tw-animation-duration{syntax:\"*\";inherits:false}@property --tw-animation-fill-mode{syntax:\"*\";inherits:false;initial-value:none}@property --tw-animation-iteration-count{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-blur{syntax:\"*\";inherits:false}@property --tw-enter-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-enter-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-enter-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-enter-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-blur{syntax:\"*\";inherits:false}@property --tw-exit-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-exit-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-exit-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-exit-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-t{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-b{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-s{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-e{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-mask{syntax:\"*\";inherits:false}@property --shimmer-angle{syntax:\"<angle>\";inherits:true;initial-value:20deg}@property --shimmer-image{syntax:\"*\";inherits:false}@property --shimmer-text-fill{syntax:\"*\";inherits:false}@media (prefers-reduced-motion:reduce){.shimmer{-webkit-text-fill-color:currentColor;background-image:none;animation:none}}@property --tw-translate-x{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-y{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-z{syntax:\"*\";inherits:false;initial-value:0}@property --tw-rotate-x{syntax:\"*\";inherits:false}@property --tw-rotate-y{syntax:\"*\";inherits:false}@property --tw-rotate-z{syntax:\"*\";inherits:false}@property --tw-skew-x{syntax:\"*\";inherits:false}@property --tw-skew-y{syntax:\"*\";inherits:false}@property --tw-pan-x{syntax:\"*\";inherits:false}@property --tw-pan-y{syntax:\"*\";inherits:false}@property --tw-pinch-zoom{syntax:\"*\";inherits:false}@property --tw-space-x-reverse{syntax:\"*\";inherits:false;initial-value:0}@property --tw-border-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-leading{syntax:\"*\";inherits:false}@property --tw-font-weight{syntax:\"*\";inherits:false}@property --tw-tracking{syntax:\"*\";inherits:false}@property --tw-ordinal{syntax:\"*\";inherits:false}@property --tw-slashed-zero{syntax:\"*\";inherits:false}@property --tw-numeric-figure{syntax:\"*\";inherits:false}@property --tw-numeric-spacing{syntax:\"*\";inherits:false}@property --tw-numeric-fraction{syntax:\"*\";inherits:false}@property --tw-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-shadow-color{syntax:\"*\";inherits:false}@property --tw-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-inset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-shadow-color{syntax:\"*\";inherits:false}@property --tw-inset-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-ring-color{syntax:\"*\";inherits:false}@property --tw-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-ring-color{syntax:\"*\";inherits:false}@property --tw-inset-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-ring-inset{syntax:\"*\";inherits:false}@property --tw-ring-offset-width{syntax:\"<length>\";inherits:false;initial-value:0}@property --tw-ring-offset-color{syntax:\"*\";inherits:false;initial-value:#fff}@property --tw-ring-offset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-outline-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-blur{syntax:\"*\";inherits:false}@property --tw-brightness{syntax:\"*\";inherits:false}@property --tw-contrast{syntax:\"*\";inherits:false}@property --tw-grayscale{syntax:\"*\";inherits:false}@property --tw-hue-rotate{syntax:\"*\";inherits:false}@property --tw-invert{syntax:\"*\";inherits:false}@property --tw-opacity{syntax:\"*\";inherits:false}@property --tw-saturate{syntax:\"*\";inherits:false}@property --tw-sepia{syntax:\"*\";inherits:false}@property --tw-drop-shadow{syntax:\"*\";inherits:false}@property --tw-drop-shadow-color{syntax:\"*\";inherits:false}@property --tw-drop-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-drop-shadow-size{syntax:\"*\";inherits:false}@property --tw-duration{syntax:\"*\";inherits:false}@property --tw-ease{syntax:\"*\";inherits:false}@property --tw-content{syntax:\"*\";inherits:false;initial-value:\"\"}@property --tw-backdrop-blur{syntax:\"*\";inherits:false}@property --tw-backdrop-brightness{syntax:\"*\";inherits:false}@property --tw-backdrop-contrast{syntax:\"*\";inherits:false}@property --tw-backdrop-grayscale{syntax:\"*\";inherits:false}@property --tw-backdrop-hue-rotate{syntax:\"*\";inherits:false}@property --tw-backdrop-invert{syntax:\"*\";inherits:false}@property --tw-backdrop-opacity{syntax:\"*\";inherits:false}@property --tw-backdrop-saturate{syntax:\"*\";inherits:false}@property --tw-backdrop-sepia{syntax:\"*\";inherits:false}@keyframes pulse{50%{opacity:.5}}@keyframes enter{0%{opacity:var(--tw-enter-opacity,1);transform:translate3d(var(--tw-enter-translate-x,0), var(--tw-enter-translate-y,0), 0) scale3d(var(--tw-enter-scale,1), var(--tw-enter-scale,1), var(--tw-enter-scale,1)) rotate(var(--tw-enter-rotate,0));filter:blur(var(--tw-enter-blur))}}@keyframes exit{to{opacity:var(--tw-exit-opacity,1);transform:translate3d(var(--tw-exit-translate-x,0), var(--tw-exit-translate-y,0), 0) scale3d(var(--tw-exit-scale,1), var(--tw-exit-scale,1), var(--tw-exit-scale,1)) rotate(var(--tw-exit-rotate,0));filter:blur(var(--tw-exit-blur))}}";
+var web_default = "/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */\n@layer properties{@supports (((-webkit-hyphens:none)) and (not (margin-trim:block))) or ((-moz-orient:inline) and (not (color:rgb(from red r g b)))){:root,:host{--shimmer-angle:20deg}*,:before,:after,::backdrop{--tw-translate-x:0;--tw-translate-y:0;--tw-translate-z:0;--tw-rotate-x:initial;--tw-rotate-y:initial;--tw-rotate-z:initial;--tw-skew-x:initial;--tw-skew-y:initial;--tw-pan-x:initial;--tw-pan-y:initial;--tw-pinch-zoom:initial;--tw-space-x-reverse:0;--tw-border-style:solid;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-ordinal:initial;--tw-slashed-zero:initial;--tw-numeric-figure:initial;--tw-numeric-spacing:initial;--tw-numeric-fraction:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-outline-style:solid;--tw-blur:initial;--tw-brightness:initial;--tw-contrast:initial;--tw-grayscale:initial;--tw-hue-rotate:initial;--tw-invert:initial;--tw-opacity:initial;--tw-saturate:initial;--tw-sepia:initial;--tw-drop-shadow:initial;--tw-drop-shadow-color:initial;--tw-drop-shadow-alpha:100%;--tw-drop-shadow-size:initial;--tw-duration:initial;--tw-ease:initial;--tw-content:\"\";--tw-backdrop-blur:initial;--tw-backdrop-brightness:initial;--tw-backdrop-contrast:initial;--tw-backdrop-grayscale:initial;--tw-backdrop-hue-rotate:initial;--tw-backdrop-invert:initial;--tw-backdrop-opacity:initial;--tw-backdrop-saturate:initial;--tw-backdrop-sepia:initial;--tw-animation-delay:0s;--tw-animation-direction:normal;--tw-animation-duration:initial;--tw-animation-fill-mode:none;--tw-animation-iteration-count:1;--tw-enter-blur:initial;--tw-enter-opacity:1;--tw-enter-rotate:0deg;--tw-enter-scale:1;--tw-enter-translate-x:0;--tw-enter-translate-y:0;--tw-exit-blur:initial;--tw-exit-opacity:1;--tw-exit-rotate:0deg;--tw-exit-scale:1;--tw-exit-translate-x:0;--tw-exit-translate-y:0;--scroll-fade-t:0px;--scroll-fade-b:0px;--scroll-fade-s:0px;--scroll-fade-e:0px;--scroll-fade-mask:initial;--shimmer-image:initial;--shimmer-text-fill:initial}}}@layer theme{:root,:host{--color-black:#000;--spacing:.25rem;--container-xs:20rem;--container-sm:24rem;--text-xs:.75rem;--text-xs--line-height:calc(1 / .75);--text-sm:.875rem;--text-sm--line-height:calc(1.25 / .875);--text-base:1rem;--text-base--line-height:calc(1.5 / 1);--text-xl:1.25rem;--text-xl--line-height:calc(1.75 / 1.25);--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;--tracking-tight:-.025em;--tracking-widest:.1em;--leading-relaxed:1.625;--radius-xs:.125rem;--radius-sm:calc(var(--radius) * .6);--ease-in-out:cubic-bezier(.4, 0, .2, 1);--animate-pulse:pulse 2s cubic-bezier(.4, 0, .6, 1) infinite;--blur-xs:4px;--default-transition-duration:.15s;--default-transition-timing-function:cubic-bezier(.4, 0, .2, 1);--default-font-family:var(--sans);--default-mono-font-family:var(--mono)}}@layer base{*,:after,:before,::backdrop{box-sizing:border-box;border:0 solid;margin:0;padding:0}::file-selector-button{box-sizing:border-box;border:0 solid;margin:0;padding:0}html,:host{-webkit-text-size-adjust:100%;tab-size:4;line-height:1.5;font-family:var(--default-font-family,-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", \"Noto Sans\", Arial, sans-serif, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Segoe UI Symbol\", \"Noto Color Emoji\");font-feature-settings:var(--default-font-feature-settings,normal);font-variation-settings:var(--default-font-variation-settings,normal);-webkit-tap-highlight-color:transparent}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,samp,pre{font-family:var(--default-mono-font-family,ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace);font-feature-settings:var(--default-mono-font-feature-settings,normal);font-variation-settings:var(--default-mono-font-variation-settings,normal);font-size:1em}small{font-size:80%}sub,sup{vertical-align:baseline;font-size:75%;line-height:0;position:relative}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}:-moz-focusring:where(:not(iframe)){outline:auto}progress{vertical-align:baseline}summary{display:list-item}ol,ul,menu{list-style:none}img,svg,video,canvas,audio,iframe,embed,object{vertical-align:middle;display:block}img,video{max-width:100%;height:auto}button,input,select,optgroup,textarea{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;opacity:1;background-color:#0000;border-radius:0}:where(select:is([multiple],[size])) optgroup{font-weight:bolder}:where(select:is([multiple],[size])) optgroup option{padding-inline-start:20px}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not ((-webkit-appearance:-apple-pay-button))) or (contain-intrinsic-size:1px){::placeholder{color:currentColor}@supports (color:color-mix(in lab, red, red)){::placeholder{color:color-mix(in oklab, currentcolor 50%, transparent)}}}textarea{resize:vertical}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit{padding-block:0}::-webkit-datetime-edit-year-field{padding-block:0}::-webkit-datetime-edit-month-field{padding-block:0}::-webkit-datetime-edit-day-field{padding-block:0}::-webkit-datetime-edit-hour-field{padding-block:0}::-webkit-datetime-edit-minute-field{padding-block:0}::-webkit-datetime-edit-second-field{padding-block:0}::-webkit-datetime-edit-millisecond-field{padding-block:0}::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]){appearance:button}::file-selector-button{appearance:button}::-webkit-inner-spin-button{height:auto}::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}}@layer components;@layer utilities{.\\@container\\/card-header{container:card-header/inline-size}.pointer-events-none{pointer-events:none}.visible{visibility:visible}.sr-only{clip-path:inset(50%);white-space:nowrap;border-width:0;width:1px;height:1px;margin:-1px;padding:0;position:absolute;overflow:hidden}.absolute{position:absolute}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0}.-top-1{top:calc(var(--spacing) * -1)}.top-0{top:0}.top-1{top:var(--spacing)}.top-1\\/2{top:50%}.top-1\\/3{top:33.3333%}.top-2{top:calc(var(--spacing) * 2)}.top-4{top:calc(var(--spacing) * 4)}.right-0{right:0}.right-1{right:var(--spacing)}.right-2{right:calc(var(--spacing) * 2)}.right-4{right:calc(var(--spacing) * 4)}.bottom-0{bottom:0}.left-1\\/2{left:50%}.isolate{isolation:isolate}.z-10{z-index:10}.z-20{z-index:20}.z-30{z-index:30}.z-50{z-index:50}.z-\\[15\\]{z-index:15}.z-\\[90\\]{z-index:90}.order-first{order:-9999}.order-last{order:9999}.col-start-2{grid-column-start:2}.row-span-2{grid-row:span 2/span 2}.row-start-1{grid-row-start:1}.container{width:100%}@media (min-width:40rem){.container{max-width:40rem}}@media (min-width:48rem){.container{max-width:48rem}}@media (min-width:64rem){.container{max-width:64rem}}@media (min-width:80rem){.container{max-width:80rem}}@media (min-width:96rem){.container{max-width:96rem}}.-m-0\\.5{margin:calc(var(--spacing) * -.5)}.-m-px{margin:-1px}.m-0{margin:0}.-mx-1{margin-inline:calc(var(--spacing) * -1)}.mx-3{margin-inline:calc(var(--spacing) * 3)}.mx-auto{margin-inline:auto}.my-0\\.5{margin-block:calc(var(--spacing) * .5)}.my-1{margin-block:var(--spacing)}.my-1\\.5{margin-block:calc(var(--spacing) * 1.5)}.-mt-2{margin-top:calc(var(--spacing) * -2)}.mt-2{margin-top:calc(var(--spacing) * 2)}.mt-auto{margin-top:auto}.mr-auto{margin-right:auto}.mb-0{margin-bottom:0}.mb-0\\.5{margin-bottom:calc(var(--spacing) * .5)}.mb-2{margin-bottom:calc(var(--spacing) * 2)}.-ml-0\\.5{margin-left:calc(var(--spacing) * -.5)}.-ml-\\[5px\\]{margin-left:-5px}.ml-0{margin-left:0}.ml-auto{margin-left:auto}.no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}.no-scrollbar::-webkit-scrollbar{display:none}.line-clamp-2{-webkit-line-clamp:2;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}.block{display:block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.inline{display:inline}.inline-block{display:inline-block}.inline-flex{display:inline-flex}.field-sizing-content{field-sizing:content}.field-sizing-fixed{field-sizing:fixed}.aspect-square{aspect-ratio:1}.size-1\\.5{width:calc(var(--spacing) * 1.5);height:calc(var(--spacing) * 1.5)}.size-2{width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}.size-2\\.5{width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.size-3{width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.size-3\\.5{width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.size-4{width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}.size-5{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}.size-6{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.size-7{width:calc(var(--spacing) * 7);height:calc(var(--spacing) * 7)}.size-8{width:calc(var(--spacing) * 8);height:calc(var(--spacing) * 8)}.size-10{width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}.size-\\[18px\\]{width:18px;height:18px}.size-full{width:100%;height:100%}.size-px{width:1px;height:1px}.h-0\\.5{height:calc(var(--spacing) * .5)}.h-1{height:var(--spacing)}.h-4{height:calc(var(--spacing) * 4)}.h-5{height:calc(var(--spacing) * 5)}.h-6{height:calc(var(--spacing) * 6)}.h-7{height:calc(var(--spacing) * 7)}.h-8{height:calc(var(--spacing) * 8)}.h-8\\!{height:calc(var(--spacing) * 8)!important}.h-\\[3px\\]{height:3px}.h-\\[17px\\]{height:17px}.h-\\[18px\\]{height:18px}.h-\\[22px\\]{height:22px}.h-\\[26px\\]{height:26px}.h-\\[30px\\]{height:30px}.h-\\[45px\\]{height:45px}.h-auto{height:auto}.h-px{height:1px}.max-h-\\(--radix-dropdown-menu-content-available-height\\){max-height:var(--radix-dropdown-menu-content-available-height)}.max-h-\\(--radix-select-content-available-height\\){max-height:var(--radix-select-content-available-height)}.max-h-72{max-height:calc(var(--spacing) * 72)}.max-h-\\[82dvh\\]{max-height:82dvh}.max-h-\\[200px\\]{max-height:200px}.max-h-\\[240px\\]{max-height:240px}.max-h-\\[calc\\(100dvh-2rem\\)\\]{max-height:calc(100dvh - 2rem)}.min-h-0{min-height:0}.min-h-6{min-height:calc(var(--spacing) * 6)}.min-h-7{min-height:calc(var(--spacing) * 7)}.min-h-11{min-height:calc(var(--spacing) * 11)}.min-h-16{min-height:calc(var(--spacing) * 16)}.min-h-20{min-height:calc(var(--spacing) * 20)}.min-h-40{min-height:calc(var(--spacing) * 40)}.min-h-\\[44px\\]{min-height:44px}.min-h-\\[52px\\]{min-height:52px}.min-h-\\[64px\\]{min-height:64px}.min-h-\\[66px\\]{min-height:66px}.min-h-\\[72px\\]{min-height:72px}.w-\\(--radix-dropdown-menu-trigger-width\\){width:var(--radix-dropdown-menu-trigger-width)}.w-9{width:calc(var(--spacing) * 9)}.w-16{width:calc(var(--spacing) * 16)}.w-72{width:calc(var(--spacing) * 72)}.w-\\[13px\\]{width:13px}.w-\\[168px\\]{width:168px}.w-\\[220px\\]{width:220px}.w-\\[260px\\]{width:260px}.w-\\[min\\(var\\(--kb-drawer-w\\)\\,100\\%\\)\\]{width:min(var(--kb-drawer-w), 100%)}.w-auto{width:auto}.w-fit{width:fit-content}.w-full{width:100%}.max-w-\\[130px\\]{max-width:130px}.max-w-\\[220px\\]{max-width:220px}.max-w-\\[560px\\]{max-width:560px}.max-w-\\[calc\\(100\\%-2rem\\)\\]{max-width:calc(100% - 2rem)}.max-w-\\[min\\(300px\\,82vw\\)\\]{max-width:min(300px,82vw)}.max-w-\\[min\\(420px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(420px,100% - 2rem)}.max-w-\\[min\\(440px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(440px,100% - 2rem)}.max-w-\\[min\\(560px\\,calc\\(100\\%-2rem\\)\\)\\]{max-width:min(560px,100% - 2rem)}.max-w-\\[var\\(--kb-col-w\\)\\]{max-width:var(--kb-col-w)}.max-w-full{max-width:100%}.max-w-none{max-width:none}.max-w-sm{max-width:var(--container-sm)}.max-w-xs{max-width:var(--container-xs)}.min-w-0{min-width:0}.min-w-4{min-width:calc(var(--spacing) * 4)}.min-w-32{min-width:calc(var(--spacing) * 32)}.min-w-\\[17px\\]{min-width:17px}.min-w-\\[168px\\]{min-width:168px}.min-w-\\[196px\\]{min-width:196px}.flex-1{flex:1}.flex-\\[0_0_100\\%\\]{flex:0 0 100%}.flex-\\[0_0_auto\\]{flex:none}.flex-\\[0_0_var\\(--kb-col-w\\)\\]{flex:0 0 var(--kb-col-w)}.flex-\\[0_1_220px\\]{flex:0 220px}.flex-\\[1_1_auto\\]{flex:auto}.flex-none{flex:none}.shrink-0{flex-shrink:0}.origin-\\(--radix-dropdown-menu-content-transform-origin\\){transform-origin:var(--radix-dropdown-menu-content-transform-origin)}.origin-\\(--radix-popover-content-transform-origin\\){transform-origin:var(--radix-popover-content-transform-origin)}.origin-\\(--radix-select-content-transform-origin\\){transform-origin:var(--radix-select-content-transform-origin)}.origin-\\(--radix-tooltip-content-transform-origin\\){transform-origin:var(--radix-tooltip-content-transform-origin)}.-translate-x-1\\/2{--tw-translate-x:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.-translate-y-1\\/2{--tw-translate-y:calc(calc(1 / 2 * 100%) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.translate-y-0{--tw-translate-y:0px;translate:var(--tw-translate-x) var(--tw-translate-y)}.translate-y-\\[calc\\(-50\\%_-_2px\\)\\]{--tw-translate-y:calc(-50% - 2px);translate:var(--tw-translate-x) var(--tw-translate-y)}.rotate-1{rotate:1deg}.rotate-45{rotate:45deg}.rotate-90{rotate:90deg}.rotate-\\[1\\.5deg\\]{rotate:1.5deg}.transform{transform:var(--tw-rotate-x, ) var(--tw-rotate-y, ) var(--tw-rotate-z, ) var(--tw-skew-x, ) var(--tw-skew-y, )}.animate-\\[pi-kanban-pulse_1\\.4s_ease-in-out_infinite\\]{animation:1.4s ease-in-out infinite pi-kanban-pulse}.animate-pulse{animation:var(--animate-pulse)}.cursor-default{cursor:default}.cursor-grab{cursor:grab}.cursor-pointer{cursor:pointer}.cursor-text{cursor:text}.touch-pan-y{--tw-pan-y:pan-y;touch-action:var(--tw-pan-x, ) var(--tw-pan-y, ) var(--tw-pinch-zoom, )}.touch-manipulation{touch-action:manipulation}.touch-none{touch-action:none}.resize-none{resize:none}.resize-y{resize:vertical}.scroll-my-1{scroll-margin-block:var(--spacing)}.scroll-py-1{scroll-padding-block:var(--spacing)}.\\[scrollbar-width\\:none\\]{scrollbar-width:none}.\\[scrollbar-width\\:thin\\]{scrollbar-width:thin}.\\[scrollbar-color\\:var\\(--scrollbar-thumb\\)_transparent\\]{scrollbar-color:var(--scrollbar-thumb) transparent}.list-decimal{list-style-type:decimal}.list-disc{list-style-type:disc}.auto-rows-min{grid-auto-rows:min-content}.grid-cols-\\[minmax\\(0\\,1fr\\)_232px\\]{grid-template-columns:minmax(0,1fr) 232px}.flex-col{flex-direction:column}.flex-col-reverse{flex-direction:column-reverse}.flex-row{flex-direction:row}.flex-wrap{flex-wrap:wrap}.place-content-center{place-content:center}.items-baseline{align-items:baseline}.items-center{align-items:center}.items-start{align-items:flex-start}.items-stretch{align-items:stretch}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.justify-start{justify-content:flex-start}.gap-\\(--card-spacing\\){gap:var(--card-spacing)}.gap-0{gap:0}.gap-0\\.5{gap:calc(var(--spacing) * .5)}.gap-1{gap:var(--spacing)}.gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.gap-2{gap:calc(var(--spacing) * 2)}.gap-2\\.5{gap:calc(var(--spacing) * 2.5)}.gap-3{gap:calc(var(--spacing) * 3)}.gap-4{gap:calc(var(--spacing) * 4)}.gap-\\[3px\\]{gap:3px}.gap-\\[5px\\]{gap:5px}.gap-\\[7px\\]{gap:7px}.gap-\\[18px\\]{gap:18px}:where(.-space-x-2>:not(:last-child)){--tw-space-x-reverse:0;margin-inline-start:calc(calc(var(--spacing) * -2) * var(--tw-space-x-reverse));margin-inline-end:calc(calc(var(--spacing) * -2) * calc(1 - var(--tw-space-x-reverse)))}.self-start{align-self:flex-start}.justify-self-end{justify-self:flex-end}.truncate{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-x-hidden{overflow-x:hidden}.overflow-y-auto{overflow-y:auto}.overflow-y-hidden{overflow-y:hidden}.overscroll-contain{overscroll-behavior:contain}.rounded-\\[2px\\]{border-radius:2px}.rounded-\\[4px\\]{border-radius:4px}.rounded-\\[calc\\(var\\(--radius-sm\\)-2px\\)\\]{border-radius:calc(var(--radius-sm) - 2px)}.rounded-\\[var\\(--kb-radius-card\\)\\]{border-radius:var(--kb-radius-card)}.rounded-full{border-radius:2147483647px}.rounded-lg{border-radius:var(--radius)}.rounded-md{border-radius:calc(var(--radius) * .8)}.rounded-none{border-radius:0}.rounded-sm{border-radius:calc(var(--radius) * .6)}.rounded-xl{border-radius:calc(var(--radius) * 1.4)}.rounded-xl\\!{border-radius:calc(var(--radius) * 1.4)!important}.rounded-xs{border-radius:var(--radius-xs)}.rounded-t-2xl{border-top-left-radius:calc(var(--radius) * 1.8);border-top-right-radius:calc(var(--radius) * 1.8)}.rounded-t-lg{border-top-left-radius:var(--radius);border-top-right-radius:var(--radius)}.rounded-b-lg{border-bottom-right-radius:var(--radius);border-bottom-left-radius:var(--radius)}.border{border-style:var(--tw-border-style);border-width:1px}.border-0{border-style:var(--tw-border-style);border-width:0}.border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.border-b-2{border-bottom-style:var(--tw-border-style);border-bottom-width:2px}.border-l{border-left-style:var(--tw-border-style);border-left-width:1px}.border-l-2{border-left-style:var(--tw-border-style);border-left-width:2px}.border-dashed{--tw-border-style:dashed;border-style:dashed}.border-border{border-color:var(--border)}.border-card{border-color:var(--bg-elev)}.border-destructive-border{border-color:var(--red-border)}.border-input{border-color:var(--border-strong)}.border-primary{border-color:var(--accent)}.border-primary-border{border-color:var(--accent-border)}.border-primary-soft{border-color:var(--accent-soft)}.border-transparent{border-color:#0000}.border-warning-border{border-color:var(--amber-border)}.bg-\\[var\\(--accent\\)\\]{background-color:var(--accent)}.bg-\\[var\\(--accent-soft\\)\\]{background-color:var(--accent-soft)}.bg-\\[var\\(--amber\\)\\]{background-color:var(--amber)}.bg-\\[var\\(--amber-soft\\)\\]{background-color:var(--amber-soft)}.bg-\\[var\\(--bg-active\\)\\]{background-color:var(--bg-active)}.bg-\\[var\\(--blue\\)\\]{background-color:var(--blue)}.bg-\\[var\\(--blue-soft\\)\\]{background-color:var(--blue-soft)}.bg-\\[var\\(--kb-scrim\\)\\]{background-color:var(--kb-scrim)}.bg-\\[var\\(--purple\\)\\]{background-color:var(--purple)}.bg-\\[var\\(--purple-soft\\)\\]{background-color:var(--purple-soft)}.bg-\\[var\\(--red\\)\\]{background-color:var(--red)}.bg-\\[var\\(--red-soft\\)\\]{background-color:var(--red-soft)}.bg-background{background-color:var(--bg)}.bg-black\\/80{background-color:#000c}@supports (color:color-mix(in lab, red, red)){.bg-black\\/80{background-color:color-mix(in oklab, var(--color-black) 80%, transparent)}}.bg-border,.bg-border\\/50{background-color:var(--border)}@supports (color:color-mix(in lab, red, red)){.bg-border\\/50{background-color:color-mix(in oklab, var(--border) 50%, transparent)}}.bg-card{background-color:var(--bg-elev)}.bg-destructive{background-color:var(--red)}.bg-destructive-soft{background-color:var(--red-soft)}.bg-destructive\\/10{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.bg-destructive\\/10{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.bg-faint{background-color:var(--text-faint)}.bg-foreground{background-color:var(--text)}.bg-input,.bg-input\\/20{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.bg-input\\/20{background-color:color-mix(in oklab, var(--border-strong) 20%, transparent)}}.bg-muted{background-color:var(--bg-elev-2)}.bg-popover{background-color:var(--bg-popover)}.bg-primary{background-color:var(--accent)}.bg-primary-soft{background-color:var(--accent-soft)}.bg-secondary{background-color:var(--bg-elev-2)}.bg-transparent{background-color:#0000}.bg-warning{background-color:var(--amber)}.bg-warning-soft{background-color:var(--amber-soft)}.bg-\\[linear-gradient\\(to_left\\,var\\(--bg\\)_232px\\,var\\(--border\\)_232px\\,var\\(--border\\)_233px\\,transparent_233px\\)\\]{background-image:linear-gradient(to left,var(--bg) 232px,var(--border) 232px,var(--border) 233px,transparent 233px)}.bg-clip-padding{background-clip:padding-box}.fill-foreground{fill:var(--text)}.object-cover{object-fit:cover}.p-0{padding:0}.p-0\\.5{padding:calc(var(--spacing) * .5)}.p-1{padding:var(--spacing)}.p-1\\.5{padding:calc(var(--spacing) * 1.5)}.p-2\\.5{padding:calc(var(--spacing) * 2.5)}.p-3{padding:calc(var(--spacing) * 3)}.p-4{padding:calc(var(--spacing) * 4)}.p-6{padding:calc(var(--spacing) * 6)}.p-\\[0_8px_8px\\]{padding:0 8px 8px}.p-\\[9px_10px\\]{padding:9px 10px}.p-\\[9px_10px_7px\\]{padding:9px 10px 7px}.px-\\(--card-spacing\\){padding-inline:var(--card-spacing)}.px-0{padding-inline:0}.px-1{padding-inline:var(--spacing)}.px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-3{padding-inline:calc(var(--spacing) * 3)}.px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.px-4{padding-inline:calc(var(--spacing) * 4)}.px-7{padding-inline:calc(var(--spacing) * 7)}.px-\\[5px\\]{padding-inline:5px}.px-\\[7px\\]{padding-inline:7px}.px-\\[9px\\]{padding-inline:9px}.px-\\[11px\\]{padding-inline:11px}.py-\\(--card-spacing\\){padding-block:var(--card-spacing)}.py-0{padding-block:0}.py-0\\.5{padding-block:calc(var(--spacing) * .5)}.py-1{padding-block:var(--spacing)}.py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.py-2{padding-block:calc(var(--spacing) * 2)}.py-2\\.5{padding-block:calc(var(--spacing) * 2.5)}.py-3\\.5{padding-block:calc(var(--spacing) * 3.5)}.py-6{padding-block:calc(var(--spacing) * 6)}.py-8{padding-block:calc(var(--spacing) * 8)}.py-\\[5px\\]{padding-block:5px}.py-\\[7px\\]{padding-block:7px}.py-\\[9px\\]{padding-block:9px}.py-px{padding-block:1px}.pt-1{padding-top:var(--spacing)}.pt-2{padding-top:calc(var(--spacing) * 2)}.pt-2\\.5{padding-top:calc(var(--spacing) * 2.5)}.pt-3{padding-top:calc(var(--spacing) * 3)}.pt-\\[22px\\]{padding-top:22px}.pr-2{padding-right:calc(var(--spacing) * 2)}.pr-8{padding-right:calc(var(--spacing) * 8)}.pr-\\[5px\\]{padding-right:5px}.pr-\\[7px\\]{padding-right:7px}.pb-0{padding-bottom:0}.pb-0\\.5{padding-bottom:calc(var(--spacing) * .5)}.pb-1{padding-bottom:var(--spacing)}.pb-2{padding-bottom:calc(var(--spacing) * 2)}.pb-3\\.5{padding-bottom:calc(var(--spacing) * 3.5)}.pb-6{padding-bottom:calc(var(--spacing) * 6)}.pb-8{padding-bottom:calc(var(--spacing) * 8)}.pb-\\[env\\(safe-area-inset-bottom\\,0px\\)\\]{padding-bottom:env(safe-area-inset-bottom,0px)}.pl-2{padding-left:calc(var(--spacing) * 2)}.pl-3\\.5{padding-left:calc(var(--spacing) * 3.5)}.pl-5{padding-left:calc(var(--spacing) * 5)}.pl-\\[5px\\]{padding-left:5px}.pl-\\[7px\\]{padding-left:7px}.pl-\\[11px\\]{padding-left:11px}.text-center{text-align:center}.text-left{text-align:left}.align-\\[-1px\\]{vertical-align:-1px}.font-heading{font-family:var(--sans)}.font-mono{font-family:var(--mono)}.text-sm{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height))}.text-xl{font-size:var(--text-xl);line-height:var(--tw-leading,var(--text-xl--line-height))}.text-xs{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}.text-xs\\/relaxed{font-size:var(--text-xs);line-height:var(--leading-relaxed)}.text-\\[0\\.92em\\]{font-size:.92em}.text-\\[0\\.625rem\\]{font-size:.625rem}.text-\\[8px\\]{font-size:8px}.text-\\[9px\\]{font-size:9px}.text-\\[10\\.5px\\]{font-size:10.5px}.text-\\[10px\\]{font-size:10px}.text-\\[11\\.5px\\]{font-size:11.5px}.text-\\[11px\\]{font-size:11px}.text-\\[12\\.5px\\]{font-size:12.5px}.text-\\[13\\.5px\\]{font-size:13.5px}.text-\\[13px\\]{font-size:13px}.text-\\[14\\.5px\\]{font-size:14.5px}.text-\\[15\\.5px\\]{font-size:15.5px}.text-\\[15px\\]{font-size:15px}.text-\\[17px\\]{font-size:17px}.leading-\\[1\\.3\\]{--tw-leading:1.3;line-height:1.3}.leading-\\[1\\.5\\]{--tw-leading:1.5;line-height:1.5}.leading-\\[1\\.6\\]{--tw-leading:1.6;line-height:1.6}.leading-\\[1\\.25\\]{--tw-leading:1.25;line-height:1.25}.leading-\\[1\\.35\\]{--tw-leading:1.35;line-height:1.35}.leading-\\[1\\.55\\]{--tw-leading:1.55;line-height:1.55}.leading-none{--tw-leading:1;line-height:1}.font-bold{--tw-font-weight:var(--font-weight-bold);font-weight:var(--font-weight-bold)}.font-medium{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.font-semibold{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.tracking-\\[-0\\.01em\\]{--tw-tracking:-.01em;letter-spacing:-.01em}.tracking-\\[0\\.02em\\]{--tw-tracking:.02em;letter-spacing:.02em}.tracking-\\[0\\.06em\\]{--tw-tracking:.06em;letter-spacing:.06em}.tracking-tight{--tw-tracking:var(--tracking-tight);letter-spacing:var(--tracking-tight)}.tracking-widest{--tw-tracking:var(--tracking-widest);letter-spacing:var(--tracking-widest)}.text-balance{text-wrap:balance}.\\[overflow-wrap\\:anywhere\\]{overflow-wrap:anywhere}.break-words{overflow-wrap:break-word}.text-ellipsis{text-overflow:ellipsis}.whitespace-normal{white-space:normal}.whitespace-nowrap{white-space:nowrap}.whitespace-pre{white-space:pre}.\\[tab-size\\:2\\]{tab-size:2}.text-\\[var\\(--accent-contrast\\)\\]{color:var(--accent-contrast)}.text-\\[var\\(--blue\\)\\]{color:var(--blue)}.text-\\[var\\(--purple\\)\\]{color:var(--purple)}.text-background{color:var(--bg)}.text-card-foreground{color:var(--text)}.text-current{color:currentColor}.text-destructive{color:var(--red)}.text-destructive-foreground{color:var(--red-text)}.text-faint{color:var(--text-faint)}.text-foreground{color:var(--text)}.text-muted-foreground{color:var(--text-dim)}.text-popover-foreground{color:var(--text)}.text-primary{color:var(--accent)}.text-primary-foreground{color:var(--accent-contrast)}.text-secondary-foreground{color:var(--text)}.text-warning{color:var(--amber)}.lowercase{text-transform:lowercase}.normal-case{text-transform:none}.uppercase{text-transform:uppercase}.tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, )}.underline{text-decoration-line:underline}.underline-offset-2{text-underline-offset:2px}.underline-offset-4{text-underline-offset:4px}.opacity-0{opacity:0}.opacity-40{opacity:.4}.opacity-50{opacity:.5}.opacity-75{opacity:.75}.opacity-85{opacity:.85}.opacity-100{opacity:1}.bg-blend-color{background-blend-mode:color}.shadow{--tw-shadow:0 1px 3px 0 var(--tw-shadow-color,#0000001a), 0 1px 2px -1px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_1px_var\\(--accent-soft\\)\\,var\\(--kb-card-shadow\\)\\]{--tw-shadow:0 0 0 1px var(--tw-shadow-color,var(--accent-soft)), var(--kb-card-shadow);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_2px_var\\(--accent-soft\\)\\]{--tw-shadow:0 0 0 2px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--accent-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--amber-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--amber-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[0_0_0_3px_var\\(--red-soft\\)\\]{--tw-shadow:0 0 0 3px var(--tw-shadow-color,var(--red-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--kb-card-shadow\\)\\]{--tw-shadow:var(--kb-card-shadow);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--shadow-pop\\)\\]{--tw-shadow:var(--shadow-pop);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-\\[var\\(--shadow-sheet\\)\\]{--tw-shadow:var(--shadow-sheet);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px var(--tw-shadow-color,#0000001a), 0 4px 6px -4px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px var(--tw-shadow-color,#0000001a), 0 2px 4px -2px var(--tw-shadow-color,#0000001a);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.shadow-none{--tw-shadow:0 0 #0000;box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-0{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-1{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-2{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.ring-background{--tw-ring-color:var(--bg)}.ring-foreground\\/10{--tw-ring-color:var(--text)}@supports (color:color-mix(in lab, red, red)){.ring-foreground\\/10{--tw-ring-color:color-mix(in oklab, var(--text) 10%, transparent)}}.outline-hidden{--tw-outline-style:none;outline-style:none}@media (forced-colors:active){.outline-hidden{outline-offset:2px;outline:2px solid #0000}}.outline{outline-style:var(--tw-outline-style);outline-width:1px}.blur{--tw-blur:blur(8px);filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.filter{filter:var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )}.transition{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to,opacity,box-shadow,transform,translate,scale,rotate,filter,-webkit-backdrop-filter,backdrop-filter,display,content-visibility,overlay,pointer-events;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[background\\,border-color\\,box-shadow\\,transform\\]{transition-property:background,border-color,box-shadow,transform;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[border-color\\,box-shadow\\]{transition-property:border-color,box-shadow;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-\\[opacity\\,background-color\\,color\\]{transition-property:opacity,background-color,color;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-all{transition-property:all;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-colors{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-opacity{transition-property:opacity;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-shadow{transition-property:box-shadow;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-transform{transition-property:transform,translate,scale,rotate;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration))}.transition-none{transition-property:none}.duration-100{--tw-duration:.1s;transition-duration:.1s}.duration-200{--tw-duration:.2s;transition-duration:.2s}.ease-in-out{--tw-ease:var(--ease-in-out);transition-timing-function:var(--ease-in-out)}.outline-none{--tw-outline-style:none;outline-style:none}.select-none{-webkit-user-select:none;user-select:none}.\\[--card-spacing\\:--spacing\\(4\\)\\]{--card-spacing:calc(var(--spacing) * 4)}.\\[--kb-drawer-w\\:880px\\]{--kb-drawer-w:880px}.\\[clip-path\\:inset\\(50\\%\\)\\]{clip-path:inset(50%)}.running{animation-play-state:running}:is(:where(.group\\/col):focus-within .group-focus-within\\/col\\:opacity-100),:is(:where(.group\\/desc):focus-within .group-focus-within\\/desc\\:opacity-100),:is(:where(.group\\/rail):focus-within .group-focus-within\\/rail\\:opacity-100){opacity:1}@media (hover:hover){:is(:where(.group\\/col):hover .group-hover\\/col\\:opacity-100),:is(:where(.group\\/desc):hover .group-hover\\/desc\\:opacity-100),:is(:where(.group\\/editable):hover .group-hover\\/editable\\:opacity-100),:is(:where(.group\\/rail):hover .group-hover\\/rail\\:opacity-100){opacity:1}}:is(:where(.group\\/dropdown-menu-item):focus .group-focus\\/dropdown-menu-item\\:text-accent-foreground){color:var(--text)}:is(:where(.group\\/editable):focus-visible .group-focus-visible\\/editable\\:opacity-100){opacity:1}:is(:where(.group\\/field):has(:disabled) .group-has-disabled\\/field\\:opacity-50){opacity:.5}:is(:where(.group\\/avatar-group):has([data-size=lg]) .group-has-data-\\[size\\=lg\\]\\/avatar-group\\:size-10){width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}:is(:where(.group\\/avatar-group):has([data-size=sm]) .group-has-data-\\[size\\=sm\\]\\/avatar-group\\:size-6){width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}:is(:where(.group\\/command-item):has([data-slot=command-shortcut]) .group-has-data-\\[slot\\=command-shortcut\\]\\/command-item\\:hidden){display:none}:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:ring-0){--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:not-data-checked\\:border-input):not(:where([data-state=checked]),:where([data-checked]:not([data-checked=false]))){border-color:var(--border-strong)}:is(:where(.group\\/input-group):has(>input) .group-has-\\[\\>input\\]\\/input-group\\:pt-2){padding-top:calc(var(--spacing) * 2)}:is(:where(.group\\/input-group):has(>input) .group-has-\\[\\>input\\]\\/input-group\\:pb-2){padding-bottom:calc(var(--spacing) * 2)}:is(:where(.group\\/command-item)[data-checked=true] .group-data-\\[checked\\=true\\]\\/command-item\\:opacity-100){opacity:1}:is(:where(.group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\:pointer-events-none){pointer-events:none}:is(:where(.group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\:opacity-50),:is(:where(.group\\/input-group)[data-disabled=true] .group-data-\\[disabled\\=true\\]\\/input-group\\:opacity-50){opacity:.5}:is(:where(.group\\/avatar)[data-size=default] .group-data-\\[size\\=default\\]\\/avatar\\:size-2\\.5){width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}:is(:where(.group\\/avatar)[data-size=lg] .group-data-\\[size\\=lg\\]\\/avatar\\:size-3){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}:is(:where(.group\\/avatar)[data-size=sm] .group-data-\\[size\\=sm\\]\\/avatar\\:size-2){width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}:is(:where(.group\\/avatar)[data-size=sm] .group-data-\\[size\\=sm\\]\\/avatar\\:text-xs){font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}:is(:where(.group\\/railprops)[data-state=open] .group-data-\\[state\\=open\\]\\/railprops\\:rotate-90){rotate:90deg}:is(:where(.group\\/command-item):where([data-selected=true]) .group-data-selected\\/command-item\\:text-foreground){color:var(--text)}:is(:where(.peer):disabled~.peer-disabled\\:cursor-not-allowed){cursor:not-allowed}:is(:where(.peer):disabled~.peer-disabled\\:opacity-50){opacity:.5}.file\\:inline-flex::file-selector-button{display:inline-flex}.file\\:h-6::file-selector-button{height:calc(var(--spacing) * 6)}.file\\:border-0::file-selector-button{border-style:var(--tw-border-style);border-width:0}.file\\:bg-transparent::file-selector-button{background-color:#0000}.file\\:text-xs\\/relaxed::file-selector-button{font-size:var(--text-xs);line-height:var(--leading-relaxed)}.file\\:font-medium::file-selector-button{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}.file\\:text-foreground::file-selector-button{color:var(--text)}.placeholder\\:text-faint::placeholder{color:var(--text-faint)}.placeholder\\:text-muted-foreground::placeholder{color:var(--text-dim)}.after\\:absolute:after{content:var(--tw-content);position:absolute}.after\\:inset-0:after{content:var(--tw-content);inset:0}.after\\:-inset-x-3:after{content:var(--tw-content);inset-inline:calc(var(--spacing) * -3)}.after\\:-inset-y-2:after{content:var(--tw-content);inset-block:calc(var(--spacing) * -2)}.after\\:hidden:after{content:var(--tw-content);display:none}.after\\:rounded-full:after{content:var(--tw-content);border-radius:2147483647px}.after\\:border:after{content:var(--tw-content);border-style:var(--tw-border-style);border-width:1px}.after\\:border-border:after{content:var(--tw-content);border-color:var(--border)}.after\\:mix-blend-darken:after{content:var(--tw-content);mix-blend-mode:darken}.first\\:ml-0:first-child{margin-left:0}.first\\:border-t-0:first-child{border-top-style:var(--tw-border-style);border-top-width:0}@media (hover:hover){.hover\\:border-border:hover{border-color:var(--border)}.hover\\:border-input:hover{border-color:var(--border-strong)}.hover\\:border-primary:hover{border-color:var(--accent)}.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:var(--secondary)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-\\[color-mix\\(in_oklch\\,var\\(--secondary\\)\\,var\\(--foreground\\)_5\\%\\)\\]:hover{background-color:color-mix(in oklch,var(--secondary),var(--foreground) 5%)}}.hover\\:bg-accent:hover{background-color:var(--bg-hover)}.hover\\:bg-destructive-soft:hover{background-color:var(--red-soft)}.hover\\:bg-destructive\\/20:hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-destructive\\/20:hover{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.hover\\:bg-input\\/50:hover{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-input\\/50:hover{background-color:color-mix(in oklab, var(--border-strong) 50%, transparent)}}.hover\\:bg-muted:hover{background-color:var(--bg-elev-2)}.hover\\:bg-primary\\/80:hover{background-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.hover\\:bg-primary\\/80:hover{background-color:color-mix(in oklab, var(--accent) 80%, transparent)}}.hover\\:bg-transparent:hover{background-color:#0000}.hover\\:text-destructive-foreground:hover{color:var(--red-text)}.hover\\:text-foreground:hover{color:var(--text)}.hover\\:text-muted-foreground:hover{color:var(--text-dim)}.hover\\:underline:hover{text-decoration-line:underline}.hover\\:shadow-\\[var\\(--kb-card-shadow-hover\\)\\]:hover{--tw-shadow:var(--kb-card-shadow-hover);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}}.focus\\:bg-accent:focus{background-color:var(--bg-hover)}.focus\\:text-accent-foreground:focus{color:var(--text)}.focus\\:shadow-\\[0_0_0_2px_var\\(--accent-soft\\)\\]:focus{--tw-shadow:0 0 0 2px var(--tw-shadow-color,var(--accent-soft));box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(.focus\\:\\*\\*\\:text-accent-foreground:focus *),:is(.not-data-\\[variant\\=destructive\\]\\:focus\\:\\*\\*\\:text-accent-foreground:not([data-variant=destructive]):focus *){color:var(--text)}.focus-visible\\:border-destructive\\/40:focus-visible{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:border-destructive\\/40:focus-visible{border-color:color-mix(in oklab, var(--red) 40%, transparent)}}.focus-visible\\:border-ring:focus-visible{border-color:var(--accent)}.focus-visible\\:opacity-100:focus-visible{opacity:1}.focus-visible\\:ring-0:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-2:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-\\[3px\\]:focus-visible{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(3px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-destructive\\/20:focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-ring\\/30:focus-visible{--tw-ring-color:color-mix(in oklab, var(--accent) 30%, transparent)}}.focus-visible\\:ring-ring\\/50:focus-visible{--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.focus-visible\\:ring-ring\\/50:focus-visible{--tw-ring-color:color-mix(in oklab, var(--accent) 50%, transparent)}}.focus-visible\\:outline-2:focus-visible{outline-style:var(--tw-outline-style);outline-width:2px}.focus-visible\\:-outline-offset-2:focus-visible{outline-offset:calc(2px * -1)}.focus-visible\\:outline-offset-1:focus-visible{outline-offset:1px}.focus-visible\\:outline-primary:focus-visible{outline-color:var(--accent)}.active\\:cursor-grabbing:active{cursor:grabbing}.active\\:not-aria-\\[haspopup\\]\\:translate-y-px:active:not([aria-haspopup]){--tw-translate-y:1px;translate:var(--tw-translate-x) var(--tw-translate-y)}.disabled\\:pointer-events-none:disabled{pointer-events:none}.disabled\\:cursor-not-allowed:disabled{cursor:not-allowed}.disabled\\:opacity-50:disabled{opacity:.5}.disabled\\:opacity-60:disabled{opacity:.6}:where([data-slot=combobox-content]) .in-data-\\[slot\\=combobox-content\\]\\:focus-within\\:border-inherit:focus-within{border-color:inherit}:where([data-slot=combobox-content]) .in-data-\\[slot\\=combobox-content\\]\\:focus-within\\:ring-0:focus-within{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:where([data-slot=dialog-content]) .in-data-\\[slot\\=dialog-content\\]\\:rounded-md,.has-data-\\[align\\=block-end\\]\\:rounded-md:has([data-align=block-end]),.has-data-\\[align\\=block-start\\]\\:rounded-md:has([data-align=block-start]){border-radius:calc(var(--radius) * .8)}.has-data-\\[icon\\=inline-end\\]\\:pr-1\\.5:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-end\\]\\:pr-2:has([data-icon=inline-end]){padding-right:calc(var(--spacing) * 2)}.has-data-\\[icon\\=inline-start\\]\\:pl-1\\.5:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 1.5)}.has-data-\\[icon\\=inline-start\\]\\:pl-2:has([data-icon=inline-start]){padding-left:calc(var(--spacing) * 2)}.has-data-\\[slot\\=card-action\\]\\:grid-cols-\\[1fr_auto\\]:has([data-slot=card-action]){grid-template-columns:1fr auto}.has-data-\\[slot\\=card-description\\]\\:grid-rows-\\[auto_auto\\]:has([data-slot=card-description]){grid-template-rows:auto auto}.has-data-\\[slot\\=kbd\\]\\:pr-1\\.5:has([data-slot=kbd]){padding-right:calc(var(--spacing) * 1.5)}.has-\\[textarea\\]\\:rounded-md:has(:is(textarea)){border-radius:calc(var(--radius) * .8)}.has-\\[\\>\\[data-align\\=block-end\\]\\]\\:h-auto:has(>[data-align=block-end]){height:auto}.has-\\[\\>\\[data-align\\=block-end\\]\\]\\:flex-col:has(>[data-align=block-end]){flex-direction:column}.has-\\[\\>\\[data-align\\=block-start\\]\\]\\:h-auto:has(>[data-align=block-start]){height:auto}.has-\\[\\>\\[data-align\\=block-start\\]\\]\\:flex-col:has(>[data-align=block-start]){flex-direction:column}.has-\\[\\>button\\]\\:mr-\\[-0\\.275rem\\]:has(>button){margin-right:-.275rem}.has-\\[\\>button\\]\\:ml-\\[-0\\.275rem\\]:has(>button){margin-left:-.275rem}.has-\\[\\>img\\:first-child\\]\\:pt-0:has(>img:first-child){padding-top:0}.has-\\[\\>kbd\\]\\:mr-\\[-0\\.275rem\\]:has(>kbd){margin-right:-.275rem}.has-\\[\\>kbd\\]\\:ml-\\[-0\\.275rem\\]:has(>kbd){margin-left:-.275rem}.has-\\[\\>svg\\]\\:p-0:has(>svg){padding:0}.has-\\[\\>textarea\\]\\:h-auto:has(>textarea){height:auto}.aria-current\\:border-primary-border[aria-current=true]{border-color:var(--accent-border)}.aria-current\\:bg-primary-soft[aria-current=true]{background-color:var(--accent-soft)}.aria-current\\:font-semibold[aria-current=true]{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.aria-expanded\\:bg-muted[aria-expanded=true],.aria-expanded\\:bg-secondary[aria-expanded=true]{background-color:var(--bg-elev-2)}.aria-expanded\\:text-foreground[aria-expanded=true],.aria-expanded\\:text-secondary-foreground[aria-expanded=true]{color:var(--text)}.aria-invalid\\:border-destructive[aria-invalid=true]{border-color:var(--red)}.aria-invalid\\:ring-0[aria-invalid=true]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(0px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.aria-invalid\\:ring-2[aria-invalid=true]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.aria-invalid\\:ring-destructive\\/20[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.aria-invalid\\:aria-checked\\:border-primary[aria-invalid=true][aria-checked=true]{border-color:var(--accent)}.aria-pressed\\:border-primary-border[aria-pressed=true]{border-color:var(--accent-border)}.aria-pressed\\:bg-primary-soft[aria-pressed=true]{background-color:var(--accent-soft)}.aria-pressed\\:text-primary[aria-pressed=true]{color:var(--accent)}.aria-selected\\:text-foreground[aria-selected=true]{color:var(--text)}.data-inset\\:pl-7\\.5[data-inset]{padding-left:calc(var(--spacing) * 7.5)}.data-placeholder\\:text-muted-foreground[data-placeholder]{color:var(--text-dim)}.data-\\[align-trigger\\=true\\]\\:animate-none[data-align-trigger=true]{animation:none}.data-\\[disabled\\=true\\]\\:pointer-events-none[data-disabled=true]{pointer-events:none}.data-\\[disabled\\=true\\]\\:opacity-50[data-disabled=true]{opacity:.5}.data-\\[kanban-column-dragging\\=true\\]\\:opacity-60[data-kanban-column-dragging=true]{opacity:.6}.data-\\[position\\=popper\\]\\:h-\\(--radix-select-trigger-height\\)[data-position=popper]{height:var(--radix-select-trigger-height)}.data-\\[position\\=popper\\]\\:w-full[data-position=popper]{width:100%}.data-\\[position\\=popper\\]\\:min-w-\\(--radix-select-trigger-width\\)[data-position=popper]{min-width:var(--radix-select-trigger-width)}.data-\\[side\\=bottom\\]\\:inset-x-0[data-side=bottom]{inset-inline:0}.data-\\[side\\=bottom\\]\\:bottom-0[data-side=bottom]{bottom:0}.data-\\[side\\=bottom\\]\\:h-auto[data-side=bottom]{height:auto}.data-\\[side\\=bottom\\]\\:translate-y-1[data-side=bottom]{--tw-translate-y:var(--spacing);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=bottom\\]\\:border-t[data-side=bottom]{border-top-style:var(--tw-border-style);border-top-width:1px}.data-\\[side\\=bottom\\]\\:slide-in-from-top-2[data-side=bottom]{--tw-enter-translate-y:calc(2 * var(--spacing) * -1)}.data-\\[side\\=left\\]\\:inset-y-0[data-side=left]{inset-block:0}.data-\\[side\\=left\\]\\:left-0[data-side=left]{left:0}.data-\\[side\\=left\\]\\:h-full[data-side=left]{height:100%}.data-\\[side\\=left\\]\\:w-3\\/4[data-side=left]{width:75%}.data-\\[side\\=left\\]\\:-translate-x-1[data-side=left]{--tw-translate-x:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=left\\]\\:border-r[data-side=left]{border-right-style:var(--tw-border-style);border-right-width:1px}.data-\\[side\\=left\\]\\:slide-in-from-right-2[data-side=left]{--tw-enter-translate-x:calc(2 * var(--spacing))}.data-\\[side\\=right\\]\\:inset-y-0[data-side=right]{inset-block:0}.data-\\[side\\=right\\]\\:right-0[data-side=right]{right:0}.data-\\[side\\=right\\]\\:h-full[data-side=right]{height:100%}.data-\\[side\\=right\\]\\:w-3\\/4[data-side=right]{width:75%}.data-\\[side\\=right\\]\\:translate-x-1[data-side=right]{--tw-translate-x:var(--spacing);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=right\\]\\:border-l[data-side=right]{border-left-style:var(--tw-border-style);border-left-width:1px}.data-\\[side\\=right\\]\\:slide-in-from-left-2[data-side=right]{--tw-enter-translate-x:calc(2 * var(--spacing) * -1)}.data-\\[side\\=top\\]\\:inset-x-0[data-side=top]{inset-inline:0}.data-\\[side\\=top\\]\\:top-0[data-side=top]{top:0}.data-\\[side\\=top\\]\\:h-auto[data-side=top]{height:auto}.data-\\[side\\=top\\]\\:-translate-y-1[data-side=top]{--tw-translate-y:calc(var(--spacing) * -1);translate:var(--tw-translate-x) var(--tw-translate-y)}.data-\\[side\\=top\\]\\:border-b[data-side=top]{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.data-\\[side\\=top\\]\\:slide-in-from-bottom-2[data-side=top]{--tw-enter-translate-y:calc(2 * var(--spacing))}.data-\\[size\\=default\\]\\:h-7[data-size=default]{height:calc(var(--spacing) * 7)}.data-\\[size\\=lg\\]\\:size-10[data-size=lg]{width:calc(var(--spacing) * 10);height:calc(var(--spacing) * 10)}.data-\\[size\\=sm\\]\\:size-6[data-size=sm]{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.data-\\[size\\=sm\\]\\:h-6[data-size=sm]{height:calc(var(--spacing) * 6)}.data-\\[size\\=sm\\]\\:\\[--card-spacing\\:--spacing\\(3\\)\\][data-size=sm]{--card-spacing:calc(var(--spacing) * 3)}:is(.\\*\\:data-\\[slot\\=avatar\\]\\:ring-2>*)[data-slot=avatar]{--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}:is(.\\*\\:data-\\[slot\\=avatar\\]\\:ring-background>*)[data-slot=avatar]{--tw-ring-color:var(--bg)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:relative *)[data-slot=kbd]{position:relative}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:isolate *)[data-slot=kbd]{isolation:isolate}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:z-50 *)[data-slot=kbd]{z-index:50}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:rounded-\\[calc\\(var\\(--radius-sm\\)-2px\\)\\] *)[data-slot=kbd]{border-radius:calc(var(--radius-sm) - 2px)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:rounded-sm *)[data-slot=kbd]{border-radius:calc(var(--radius) * .6)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:bg-muted-foreground\\/10 *)[data-slot=kbd]{background-color:var(--text-dim)}@supports (color:color-mix(in lab, red, red)){:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:bg-muted-foreground\\/10 *)[data-slot=kbd]{background-color:color-mix(in oklab, var(--text-dim) 10%, transparent)}}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:px-1 *)[data-slot=kbd]{padding-inline:var(--spacing)}:is(.\\*\\*\\:data-\\[slot\\=kbd\\]\\:text-\\[0\\.625rem\\] *)[data-slot=kbd]{font-size:.625rem}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:line-clamp-1>*)[data-slot=select-value]{-webkit-line-clamp:1;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:flex>*)[data-slot=select-value]{display:flex}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:items-center>*)[data-slot=select-value]{align-items:center}:is(.\\*\\:data-\\[slot\\=select-value\\]\\:gap-1\\.5>*)[data-slot=select-value]{gap:calc(var(--spacing) * 1.5)}.data-\\[state\\=closed\\]\\:overflow-hidden[data-state=closed]{overflow:hidden}.data-\\[state\\=delayed-open\\]\\:animate-in[data-state=delayed-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=delayed-open\\]\\:fade-in-0[data-state=delayed-open]{--tw-enter-opacity:0}.data-\\[state\\=delayed-open\\]\\:zoom-in-95[data-state=delayed-open]{--tw-enter-scale:.95}.data-\\[state\\=instant-open\\]\\:animate-in[data-state=instant-open]{animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-\\[state\\=instant-open\\]\\:fade-in-0[data-state=instant-open]{--tw-enter-opacity:0}.data-\\[state\\=instant-open\\]\\:zoom-in-95[data-state=instant-open]{--tw-enter-scale:.95}.data-\\[variant\\=destructive\\]\\:text-destructive[data-variant=destructive]{color:var(--red)}.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/10[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 10%, transparent)}}.data-\\[variant\\=destructive\\]\\:focus\\:text-destructive[data-variant=destructive]:focus{color:var(--red)}@supports ((-webkit-backdrop-filter:var(--tw)) or (backdrop-filter:var(--tw))){.supports-backdrop-filter\\:backdrop-blur-xs{--tw-backdrop-blur:blur(var(--blur-xs));-webkit-backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, );backdrop-filter:var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )}}@media not all and (min-width:820px){.max-\\[820px\\]\\:fixed{position:fixed}.max-\\[820px\\]\\:static{position:static}.max-\\[820px\\]\\:inset-0{inset:0}.max-\\[820px\\]\\:inset-x-0{inset-inline:0}.max-\\[820px\\]\\:bottom-0{bottom:0}.max-\\[820px\\]\\:z-40{z-index:40}.max-\\[820px\\]\\:order-1{order:1}.max-\\[820px\\]\\:order-2{order:2}.max-\\[820px\\]\\:order-3{order:3}.max-\\[820px\\]\\:order-4{order:4}.max-\\[820px\\]\\:order-5{order:5}.max-\\[820px\\]\\:order-first{order:-9999}.max-\\[820px\\]\\:m-0{margin:0}.max-\\[820px\\]\\:flex{display:flex}.max-\\[820px\\]\\:hidden{display:none}.max-\\[820px\\]\\:inline-flex{display:inline-flex}.max-\\[820px\\]\\:size-11{width:calc(var(--spacing) * 11);height:calc(var(--spacing) * 11)}.max-\\[820px\\]\\:h-10{height:calc(var(--spacing) * 10)}.max-\\[820px\\]\\:h-11{height:calc(var(--spacing) * 11)}.max-\\[820px\\]\\:h-\\[34px\\]{height:34px}.max-\\[820px\\]\\:h-\\[38px\\]{height:38px}.max-\\[820px\\]\\:h-\\[100dvh\\]{height:100dvh}.max-\\[820px\\]\\:min-h-12{min-height:calc(var(--spacing) * 12)}.max-\\[820px\\]\\:min-h-\\[44px\\]{min-height:44px}.max-\\[820px\\]\\:min-h-\\[88px\\]{min-height:88px}.max-\\[820px\\]\\:w-auto{width:auto}.max-\\[820px\\]\\:w-full{width:100%}.max-\\[820px\\]\\:flex-\\[3_1_0\\]{flex:3 1 0}.max-\\[820px\\]\\:flex-\\[4_1_0\\]{flex:4 1 0}.max-\\[820px\\]\\:flex-none{flex:none}.max-\\[820px\\]\\:\\[scroll-snap-type\\:x_proximity\\]{scroll-snap-type:x proximity}.max-\\[820px\\]\\:\\[scroll-snap-align\\:start\\]{scroll-snap-align:start}.max-\\[820px\\]\\:\\[scroll-snap-stop\\:always\\]{scroll-snap-stop:always}.max-\\[820px\\]\\:\\[scroll-padding-left\\:8px\\]{scroll-padding-left:8px}.max-\\[820px\\]\\:\\[scrollbar-width\\:none\\]{scrollbar-width:none}.max-\\[820px\\]\\:grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.max-\\[820px\\]\\:flex-nowrap{flex-wrap:nowrap}.max-\\[820px\\]\\:gap-0{gap:0}.max-\\[820px\\]\\:gap-1\\.5{gap:calc(var(--spacing) * 1.5)}.max-\\[820px\\]\\:gap-2{gap:calc(var(--spacing) * 2)}.max-\\[820px\\]\\:gap-3\\.5{gap:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:gap-4{gap:calc(var(--spacing) * 4)}.max-\\[820px\\]\\:overflow-hidden{overflow:hidden}.max-\\[820px\\]\\:\\[overscroll-behavior-x\\:contain\\]{overscroll-behavior-x:contain}.max-\\[820px\\]\\:border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.max-\\[820px\\]\\:border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.max-\\[820px\\]\\:border-l-0{border-left-style:var(--tw-border-style);border-left-width:0}.max-\\[820px\\]\\:border-border{border-color:var(--border)}.max-\\[820px\\]\\:bg-background{background-color:var(--bg)}.max-\\[820px\\]\\:bg-card{background-color:var(--bg-elev)}.max-\\[820px\\]\\:bg-none{background-image:none}.max-\\[820px\\]\\:p-0{padding:0}.max-\\[820px\\]\\:p-3{padding:calc(var(--spacing) * 3)}.max-\\[820px\\]\\:p-\\[4px_6px_4px_10px\\]{padding:4px 6px 4px 10px}.max-\\[820px\\]\\:p-\\[10px_8px_12px\\]{padding:10px 8px 12px}.max-\\[820px\\]\\:p-\\[16px_16px_24px\\]{padding:16px 16px 24px}.max-\\[820px\\]\\:px-2\\.5{padding-inline:calc(var(--spacing) * 2.5)}.max-\\[820px\\]\\:px-3\\.5{padding-inline:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:py-1\\.5{padding-block:calc(var(--spacing) * 1.5)}.max-\\[820px\\]\\:py-2{padding-block:calc(var(--spacing) * 2)}.max-\\[820px\\]\\:pt-1{padding-top:var(--spacing)}.max-\\[820px\\]\\:pt-\\[env\\(safe-area-inset-top\\,0px\\)\\]{padding-top:env(safe-area-inset-top,0px)}.max-\\[820px\\]\\:pr-\\[34px\\]{padding-right:34px}.max-\\[820px\\]\\:pb-3\\.5{padding-bottom:calc(var(--spacing) * 3.5)}.max-\\[820px\\]\\:pb-\\[calc\\(8px\\+env\\(safe-area-inset-bottom\\,0px\\)\\)\\]{padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}.max-\\[820px\\]\\:pb-\\[calc\\(96px\\+env\\(safe-area-inset-bottom\\,0px\\)\\)\\]{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}.max-\\[820px\\]\\:text-base{font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height))}.max-\\[820px\\]\\:text-\\[11\\.5px\\]{font-size:11.5px}.max-\\[820px\\]\\:text-\\[11px\\]{font-size:11px}.max-\\[820px\\]\\:text-\\[13px\\]{font-size:13px}.max-\\[820px\\]\\:text-\\[15\\.5px\\]{font-size:15.5px}.max-\\[820px\\]\\:text-\\[18px\\]{font-size:18px}.max-\\[820px\\]\\:leading-\\[1\\.55\\]{--tw-leading:1.55;line-height:1.55}.max-\\[820px\\]\\:leading-\\[1\\.65\\]{--tw-leading:1.65;line-height:1.65}.max-\\[820px\\]\\:opacity-100{opacity:1}}@media not all and (min-width:640px){.max-\\[640px\\]\\:hidden{display:none}.max-\\[640px\\]\\:\\[scroll-snap-type\\:x_mandatory\\]{scroll-snap-type:x mandatory}.max-\\[640px\\]\\:p-\\[14px_12px_20px\\]{padding:14px 12px 20px}.max-\\[640px\\]\\:px-1\\.5{padding-inline:calc(var(--spacing) * 1.5)}.max-\\[640px\\]\\:px-2{padding-inline:calc(var(--spacing) * 2)}}@media (min-width:821px){.min-\\[821px\\]\\:inline{display:inline}}@media (min-width:40rem){.sm\\:max-w-\\[420px\\]{max-width:420px}.sm\\:max-w-\\[440px\\]{max-width:440px}.sm\\:max-w-\\[560px\\]{max-width:560px}.sm\\:max-w-sm{max-width:var(--container-sm)}.sm\\:flex-row{flex-direction:row}.sm\\:justify-end{justify-content:flex-end}.data-\\[side\\=left\\]\\:sm\\:max-w-sm[data-side=left],.data-\\[side\\=right\\]\\:sm\\:max-w-sm[data-side=right]{max-width:var(--container-sm)}}@media (min-width:48rem){.md\\:text-xs\\/relaxed{font-size:var(--text-xs);line-height:var(--leading-relaxed)}}.dark\\:border-secondary:where([data-theme=dark] *,[data-theme=dark]){border-color:var(--bg-elev-2)}.dark\\:bg-card:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--bg-elev)}.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.dark\\:bg-input\\/30:where([data-theme=dark] *,[data-theme=dark]){background-color:color-mix(in oklab, var(--border-strong) 30%, transparent)}}.dark\\:bg-secondary:where([data-theme=dark] *,[data-theme=dark]){background-color:var(--bg-elev-2)}.dark\\:bg-transparent:where([data-theme=dark] *,[data-theme=dark]){background-color:#0000}.dark\\:after\\:mix-blend-lighten:where([data-theme=dark] *,[data-theme=dark]):after{content:var(--tw-content);mix-blend-mode:lighten}@media (hover:hover){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-destructive\\/30:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--red) 30%, transparent)}}.dark\\:hover\\:bg-input\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--border-strong)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-input\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--border-strong) 50%, transparent)}}.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:var(--bg-elev-2)}@supports (color:color-mix(in lab, red, red)){.dark\\:hover\\:bg-muted\\/50:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:color-mix(in oklab, var(--bg-elev-2) 50%, transparent)}}.dark\\:hover\\:bg-transparent:where([data-theme=dark] *,[data-theme=dark]):hover{background-color:#0000}}.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:focus-visible\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):focus-visible{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:border-destructive\\/50:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{border-color:color-mix(in oklab, var(--red) 50%, transparent)}}.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:aria-invalid\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark])[aria-invalid=true]{--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:data-\\[variant\\=destructive\\]\\:focus\\:bg-destructive\\/20:where([data-theme=dark] *,[data-theme=dark])[data-variant=destructive]:focus{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.data-open\\:animate-in:where([data-state=open]),.data-open\\:animate-in:where([data-open]:not([data-open=false])){animation:enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-open\\:bg-accent:where([data-state=open]),.data-open\\:bg-accent:where([data-open]:not([data-open=false])){background-color:var(--bg-hover)}.data-open\\:text-accent-foreground:where([data-state=open]),.data-open\\:text-accent-foreground:where([data-open]:not([data-open=false])){color:var(--text)}.data-open\\:fade-in-0:where([data-state=open]),.data-open\\:fade-in-0:where([data-open]:not([data-open=false])){--tw-enter-opacity:0}.data-open\\:zoom-in-95:where([data-state=open]),.data-open\\:zoom-in-95:where([data-open]:not([data-open=false])){--tw-enter-scale:.95}.data-\\[side\\=bottom\\]\\:data-open\\:slide-in-from-bottom-10[data-side=bottom]:where([data-state=open]),.data-\\[side\\=bottom\\]\\:data-open\\:slide-in-from-bottom-10[data-side=bottom]:where([data-open]:not([data-open=false])){--tw-enter-translate-y:calc(.1 * 100%)}.data-\\[side\\=left\\]\\:data-open\\:slide-in-from-left-10[data-side=left]:where([data-state=open]),.data-\\[side\\=left\\]\\:data-open\\:slide-in-from-left-10[data-side=left]:where([data-open]:not([data-open=false])){--tw-enter-translate-x:calc(.1 * -100%)}.data-\\[side\\=right\\]\\:data-open\\:slide-in-from-right-10[data-side=right]:where([data-state=open]),.data-\\[side\\=right\\]\\:data-open\\:slide-in-from-right-10[data-side=right]:where([data-open]:not([data-open=false])){--tw-enter-translate-x:calc(.1 * 100%)}.data-\\[side\\=top\\]\\:data-open\\:slide-in-from-top-10[data-side=top]:where([data-state=open]),.data-\\[side\\=top\\]\\:data-open\\:slide-in-from-top-10[data-side=top]:where([data-open]:not([data-open=false])){--tw-enter-translate-y:calc(.1 * -100%)}.data-closed\\:animate-out:where([data-state=closed]),.data-closed\\:animate-out:where([data-closed]:not([data-closed=false])){animation:exit var(--tw-animation-duration,var(--tw-duration,.15s)) var(--tw-ease,ease) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none)}.data-closed\\:fade-out-0:where([data-state=closed]),.data-closed\\:fade-out-0:where([data-closed]:not([data-closed=false])){--tw-exit-opacity:0}.data-closed\\:zoom-out-95:where([data-state=closed]),.data-closed\\:zoom-out-95:where([data-closed]:not([data-closed=false])){--tw-exit-scale:.95}.data-\\[side\\=bottom\\]\\:data-closed\\:slide-out-to-bottom-10[data-side=bottom]:where([data-state=closed]),.data-\\[side\\=bottom\\]\\:data-closed\\:slide-out-to-bottom-10[data-side=bottom]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-y:calc(.1 * 100%)}.data-\\[side\\=left\\]\\:data-closed\\:slide-out-to-left-10[data-side=left]:where([data-state=closed]),.data-\\[side\\=left\\]\\:data-closed\\:slide-out-to-left-10[data-side=left]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-x:calc(.1 * -100%)}.data-\\[side\\=right\\]\\:data-closed\\:slide-out-to-right-10[data-side=right]:where([data-state=closed]),.data-\\[side\\=right\\]\\:data-closed\\:slide-out-to-right-10[data-side=right]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-x:calc(.1 * 100%)}.data-\\[side\\=top\\]\\:data-closed\\:slide-out-to-top-10[data-side=top]:where([data-state=closed]),.data-\\[side\\=top\\]\\:data-closed\\:slide-out-to-top-10[data-side=top]:where([data-closed]:not([data-closed=false])){--tw-exit-translate-y:calc(.1 * -100%)}.data-checked\\:border-primary:where([data-state=checked]),.data-checked\\:border-primary:where([data-checked]:not([data-checked=false])){border-color:var(--accent)}.data-checked\\:bg-primary:where([data-state=checked]),.data-checked\\:bg-primary:where([data-checked]:not([data-checked=false])){background-color:var(--accent)}.data-checked\\:text-primary-foreground:where([data-state=checked]),.data-checked\\:text-primary-foreground:where([data-checked]:not([data-checked=false])){color:var(--accent-contrast)}:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:data-checked\\:border-primary):where([data-state=checked]),:is(:where(.group\\/field-label):has(:focus-visible) .group-has-\\[\\:focus-visible\\]\\/field-label\\:data-checked\\:border-primary):where([data-checked]:not([data-checked=false])){border-color:var(--accent)}.dark\\:data-checked\\:bg-primary:where([data-theme=dark] *,[data-theme=dark]):where([data-state=checked]),.dark\\:data-checked\\:bg-primary:where([data-theme=dark] *,[data-theme=dark]):where([data-checked]:not([data-checked=false])){background-color:var(--accent)}.data-selected\\:bg-muted:where([data-selected=true]){background-color:var(--bg-elev-2)}.data-selected\\:text-foreground:where([data-selected=true]){color:var(--text)}.data-disabled\\:pointer-events-none:where([data-disabled=true]),.data-disabled\\:pointer-events-none:where([data-disabled]:not([data-disabled=false])){pointer-events:none}.data-disabled\\:opacity-50:where([data-disabled=true]),.data-disabled\\:opacity-50:where([data-disabled]:not([data-disabled=false])){opacity:.5}.\\[\\&_code\\]\\:rounded-sm code{border-radius:calc(var(--radius) * .6)}.\\[\\&_code\\]\\:bg-\\[var\\(--bg-active\\)\\] code{background-color:var(--bg-active)}.\\[\\&_code\\]\\:px-1 code{padding-inline:var(--spacing)}.\\[\\&_code\\]\\:py-px code{padding-block:1px}.\\[\\&_code\\]\\:font-mono code{font-family:var(--mono)}.\\[\\&_code\\]\\:text-\\[11px\\] code{font-size:11px}.\\[\\&_code\\]\\:text-foreground code{color:var(--text)}.\\[\\&_p\\]\\:m-0 p{margin:0}.\\[\\&_p\\]\\:max-w-\\[46ch\\] p{max-width:46ch}.\\[\\&_svg\\]\\:pointer-events-none svg{pointer-events:none}.\\[\\&_svg\\]\\:shrink-0 svg{flex-shrink:0}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-2\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 2.5);height:calc(var(--spacing) * 2.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3 svg:not([class*=size-]){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3\\.5 svg:not([class*=size-]){width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.\\[\\&_svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-4 svg:not([class*=size-]){width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}.\\[\\.border-b\\]\\:pb-\\(--card-spacing\\).border-b{padding-bottom:var(--card-spacing)}.\\[\\.border-b\\]\\:pb-2.border-b{padding-bottom:calc(var(--spacing) * 2)}.\\[\\.border-t\\]\\:pt-\\(--card-spacing\\).border-t{padding-top:var(--card-spacing)}.\\[\\.border-t\\]\\:pt-2.border-t{padding-top:calc(var(--spacing) * 2)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:px-2\\.5 *)[cmdk-group-heading]{padding-inline:calc(var(--spacing) * 2.5)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:py-1\\.5 *)[cmdk-group-heading]{padding-block:calc(var(--spacing) * 1.5)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:text-xs *)[cmdk-group-heading]{font-size:var(--text-xs);line-height:var(--tw-leading,var(--text-xs--line-height))}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:font-medium *)[cmdk-group-heading]{--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium)}:is(.\\*\\*\\:\\[\\[cmdk-group-heading\\]\\]\\:text-muted-foreground *)[cmdk-group-heading]{color:var(--text-dim)}:is(.\\*\\:\\[a\\]\\:underline>*):is(a){text-decoration-line:underline}:is(.\\*\\:\\[a\\]\\:underline-offset-3>*):is(a){text-underline-offset:3px}@media (hover:hover){.\\[a\\]\\:hover\\:bg-destructive\\/20:is(a):hover{background-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.\\[a\\]\\:hover\\:bg-destructive\\/20:is(a):hover{background-color:color-mix(in oklab, var(--red) 20%, transparent)}}.\\[a\\]\\:hover\\:bg-muted:is(a):hover{background-color:var(--bg-elev-2)}.\\[a\\]\\:hover\\:bg-primary\\/80:is(a):hover{background-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.\\[a\\]\\:hover\\:bg-primary\\/80:is(a):hover{background-color:color-mix(in oklab, var(--accent) 80%, transparent)}}.\\[a\\]\\:hover\\:bg-secondary\\/80:is(a):hover{background-color:var(--bg-elev-2)}@supports (color:color-mix(in lab, red, red)){.\\[a\\]\\:hover\\:bg-secondary\\/80:is(a):hover{background-color:color-mix(in oklab, var(--bg-elev-2) 80%, transparent)}}.\\[a\\]\\:hover\\:text-muted-foreground:is(a):hover{color:var(--text-dim)}:is(.\\*\\:\\[a\\]\\:hover\\:text-foreground>*):is(a):hover{color:var(--text)}}:is(.\\*\\:\\[img\\:first-child\\]\\:rounded-t-lg>*):is(img:first-child){border-top-left-radius:var(--radius);border-top-right-radius:var(--radius)}:is(.\\*\\:\\[img\\:last-child\\]\\:rounded-b-lg>*):is(img:last-child){border-bottom-right-radius:var(--radius);border-bottom-left-radius:var(--radius)}:is(.\\*\\:\\[span\\]\\:last\\:flex>*):is(span):last-child{display:flex}:is(.\\*\\:\\[span\\]\\:last\\:items-center>*):is(span):last-child{align-items:center}:is(.\\*\\:\\[span\\]\\:last\\:gap-2>*):is(span):last-child{gap:calc(var(--spacing) * 2)}:is(.data-\\[variant\\=destructive\\]\\:\\*\\:\\[svg\\]\\:text-destructive[data-variant=destructive]>*):is(svg){color:var(--red)}:is(.data-selected\\:\\*\\:\\[svg\\]\\:text-foreground:where([data-selected=true])>*):is(svg){color:var(--text)}.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:border-ring:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){border-color:var(--accent)}.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:ring-2:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:ring-ring\\/30:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){--tw-ring-color:var(--accent)}@supports (color:color-mix(in lab, red, red)){.has-\\[\\[data-slot\\=input-group-control\\]\\:focus-visible\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\=input-group-control\\]\\:focus-visible\\)\\)\\]\\:ring-ring\\/30:has([data-slot=input-group-control]:focus-visible):not(:has([popover] [data-slot=input-group-control]:focus-visible)){--tw-ring-color:color-mix(in oklab, var(--accent) 30%, transparent)}}.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:border-destructive:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){border-color:var(--red)}.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-2:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-shadow:var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color,currentcolor);box-shadow:var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/20:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/20:has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:color-mix(in oklab, var(--red) 20%, transparent)}}.dark\\:has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:var(--red)}@supports (color:color-mix(in lab, red, red)){.dark\\:has-\\[\\[data-slot\\]\\[aria-invalid\\=true\\]\\]\\:\\[\\&\\:not\\(\\:has\\(\\[popover\\]_\\[data-slot\\]\\[aria-invalid\\=true\\]\\)\\)\\]\\:ring-destructive\\/40:where([data-theme=dark] *,[data-theme=dark]):has([data-slot][aria-invalid=true]):not(:has([popover] [data-slot][aria-invalid=true])){--tw-ring-color:color-mix(in oklab, var(--red) 40%, transparent)}}.\\[\\&\\>\\[data-slot\\=progress-indicator\\]\\]\\:bg-primary>[data-slot=progress-indicator]{background-color:var(--accent)}.\\[\\&\\>a\\]\\:underline>a{text-decoration-line:underline}.\\[\\&\\>a\\]\\:underline-offset-4>a{text-underline-offset:4px}.\\[\\&\\>a\\:hover\\]\\:text-primary>a:hover{color:var(--accent)}.has-\\[\\>\\[data-align\\=block-end\\]\\]\\:\\[\\&\\>input\\]\\:pt-3:has(>[data-align=block-end])>input{padding-top:calc(var(--spacing) * 3)}.has-\\[\\>\\[data-align\\=block-start\\]\\]\\:\\[\\&\\>input\\]\\:pb-3:has(>[data-align=block-start])>input{padding-bottom:calc(var(--spacing) * 3)}.has-\\[\\>\\[data-align\\=inline-end\\]\\]\\:\\[\\&\\>input\\]\\:pr-1\\.5:has(>[data-align=inline-end])>input{padding-right:calc(var(--spacing) * 1.5)}.has-\\[\\>\\[data-align\\=inline-start\\]\\]\\:\\[\\&\\>input\\]\\:pl-1\\.5:has(>[data-align=inline-start])>input{padding-left:calc(var(--spacing) * 1.5)}.\\[\\&\\>svg\\]\\:pointer-events-none>svg{pointer-events:none}.\\[\\&\\>svg\\]\\:size-2\\.5\\!>svg{width:calc(var(--spacing) * 2.5)!important;height:calc(var(--spacing) * 2.5)!important}.\\[\\&\\>svg\\]\\:size-3\\.5>svg{width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}.\\[\\&\\>svg\\]\\:size-4>svg{width:calc(var(--spacing) * 4);height:calc(var(--spacing) * 4)}:is(:where(.group\\/avatar-group):has([data-size=lg]) .group-has-data-\\[size\\=lg\\]\\/avatar-group\\:\\[\\&\\>svg\\]\\:size-5)>svg{width:calc(var(--spacing) * 5);height:calc(var(--spacing) * 5)}:is(:where(.group\\/avatar-group):has([data-size=sm]) .group-has-data-\\[size\\=sm\\]\\/avatar-group\\:\\[\\&\\>svg\\]\\:size-3)>svg{width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}:is(:where(.group\\/avatar)[data-size=default] .group-data-\\[size\\=default\\]\\/avatar\\:\\[\\&\\>svg\\]\\:size-2)>svg,:is(:where(.group\\/avatar)[data-size=lg] .group-data-\\[size\\=lg\\]\\/avatar\\:\\[\\&\\>svg\\]\\:size-2)>svg{width:calc(var(--spacing) * 2);height:calc(var(--spacing) * 2)}:is(:where(.group\\/avatar)[data-size=sm] .group-data-\\[size\\=sm\\]\\/avatar\\:\\[\\&\\>svg\\]\\:hidden)>svg{display:none}.\\[\\&\\>svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3>svg:not([class*=size-]){width:calc(var(--spacing) * 3);height:calc(var(--spacing) * 3)}.\\[\\&\\>svg\\:not\\(\\[class\\*\\=\\'size-\\'\\]\\)\\]\\:size-3\\.5>svg:not([class*=size-]){width:calc(var(--spacing) * 3.5);height:calc(var(--spacing) * 3.5)}@media (hover:none){.\\[\\@media\\(hover\\:none\\)\\]\\:opacity-100{opacity:1}}}@property --tw-animation-delay{syntax:\"*\";inherits:false;initial-value:0s}@property --tw-animation-direction{syntax:\"*\";inherits:false;initial-value:normal}@property --tw-animation-duration{syntax:\"*\";inherits:false}@property --tw-animation-fill-mode{syntax:\"*\";inherits:false;initial-value:none}@property --tw-animation-iteration-count{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-blur{syntax:\"*\";inherits:false}@property --tw-enter-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-enter-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-enter-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-enter-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-enter-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-blur{syntax:\"*\";inherits:false}@property --tw-exit-opacity{syntax:\"*\";inherits:false;initial-value:1}@property --tw-exit-rotate{syntax:\"<angle>\";inherits:false;initial-value:0deg}@property --tw-exit-scale{syntax:\"<number>|<percentage>\";inherits:false;initial-value:1}@property --tw-exit-translate-x{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --tw-exit-translate-y{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-t{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-b{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-s{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-e{syntax:\"<length-percentage>\";inherits:false;initial-value:0}@property --scroll-fade-mask{syntax:\"*\";inherits:false}@property --shimmer-angle{syntax:\"<angle>\";inherits:true;initial-value:20deg}@property --shimmer-image{syntax:\"*\";inherits:false}@property --shimmer-text-fill{syntax:\"*\";inherits:false}@media (prefers-reduced-motion:reduce){.shimmer{-webkit-text-fill-color:currentColor;background-image:none;animation:none}}@property --tw-translate-x{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-y{syntax:\"*\";inherits:false;initial-value:0}@property --tw-translate-z{syntax:\"*\";inherits:false;initial-value:0}@property --tw-rotate-x{syntax:\"*\";inherits:false}@property --tw-rotate-y{syntax:\"*\";inherits:false}@property --tw-rotate-z{syntax:\"*\";inherits:false}@property --tw-skew-x{syntax:\"*\";inherits:false}@property --tw-skew-y{syntax:\"*\";inherits:false}@property --tw-pan-x{syntax:\"*\";inherits:false}@property --tw-pan-y{syntax:\"*\";inherits:false}@property --tw-pinch-zoom{syntax:\"*\";inherits:false}@property --tw-space-x-reverse{syntax:\"*\";inherits:false;initial-value:0}@property --tw-border-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-leading{syntax:\"*\";inherits:false}@property --tw-font-weight{syntax:\"*\";inherits:false}@property --tw-tracking{syntax:\"*\";inherits:false}@property --tw-ordinal{syntax:\"*\";inherits:false}@property --tw-slashed-zero{syntax:\"*\";inherits:false}@property --tw-numeric-figure{syntax:\"*\";inherits:false}@property --tw-numeric-spacing{syntax:\"*\";inherits:false}@property --tw-numeric-fraction{syntax:\"*\";inherits:false}@property --tw-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-shadow-color{syntax:\"*\";inherits:false}@property --tw-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-inset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-shadow-color{syntax:\"*\";inherits:false}@property --tw-inset-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-ring-color{syntax:\"*\";inherits:false}@property --tw-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-inset-ring-color{syntax:\"*\";inherits:false}@property --tw-inset-ring-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-ring-inset{syntax:\"*\";inherits:false}@property --tw-ring-offset-width{syntax:\"<length>\";inherits:false;initial-value:0}@property --tw-ring-offset-color{syntax:\"*\";inherits:false;initial-value:#fff}@property --tw-ring-offset-shadow{syntax:\"*\";inherits:false;initial-value:0 0 #0000}@property --tw-outline-style{syntax:\"*\";inherits:false;initial-value:solid}@property --tw-blur{syntax:\"*\";inherits:false}@property --tw-brightness{syntax:\"*\";inherits:false}@property --tw-contrast{syntax:\"*\";inherits:false}@property --tw-grayscale{syntax:\"*\";inherits:false}@property --tw-hue-rotate{syntax:\"*\";inherits:false}@property --tw-invert{syntax:\"*\";inherits:false}@property --tw-opacity{syntax:\"*\";inherits:false}@property --tw-saturate{syntax:\"*\";inherits:false}@property --tw-sepia{syntax:\"*\";inherits:false}@property --tw-drop-shadow{syntax:\"*\";inherits:false}@property --tw-drop-shadow-color{syntax:\"*\";inherits:false}@property --tw-drop-shadow-alpha{syntax:\"<percentage>\";inherits:false;initial-value:100%}@property --tw-drop-shadow-size{syntax:\"*\";inherits:false}@property --tw-duration{syntax:\"*\";inherits:false}@property --tw-ease{syntax:\"*\";inherits:false}@property --tw-content{syntax:\"*\";inherits:false;initial-value:\"\"}@property --tw-backdrop-blur{syntax:\"*\";inherits:false}@property --tw-backdrop-brightness{syntax:\"*\";inherits:false}@property --tw-backdrop-contrast{syntax:\"*\";inherits:false}@property --tw-backdrop-grayscale{syntax:\"*\";inherits:false}@property --tw-backdrop-hue-rotate{syntax:\"*\";inherits:false}@property --tw-backdrop-invert{syntax:\"*\";inherits:false}@property --tw-backdrop-opacity{syntax:\"*\";inherits:false}@property --tw-backdrop-saturate{syntax:\"*\";inherits:false}@property --tw-backdrop-sepia{syntax:\"*\";inherits:false}@keyframes pulse{50%{opacity:.5}}@keyframes enter{0%{opacity:var(--tw-enter-opacity,1);transform:translate3d(var(--tw-enter-translate-x,0), var(--tw-enter-translate-y,0), 0) scale3d(var(--tw-enter-scale,1), var(--tw-enter-scale,1), var(--tw-enter-scale,1)) rotate(var(--tw-enter-rotate,0));filter:blur(var(--tw-enter-blur))}}@keyframes exit{to{opacity:var(--tw-exit-opacity,1);transform:translate3d(var(--tw-exit-translate-x,0), var(--tw-exit-translate-y,0), 0) scale3d(var(--tw-exit-scale,1), var(--tw-exit-scale,1), var(--tw-exit-scale,1)) rotate(var(--tw-exit-rotate,0));filter:blur(var(--tw-exit-blur))}}";
 // node_modules/lucide-react/dist/esm/shared/src/utils/toKebabCase.mjs
 const toKebabCase = (value) => {
 	if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) return value;
@@ -13591,107 +13591,21 @@ function slugifyProjectId(value) {
 	const slug = value.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "");
 	return slug.length > 0 ? slug : "project";
 }
-const PROJECTS_TEXT_HINT = "one per line";
-const PROJECTS_COLUMNS_HINT = "id | Name | canonical | done — one column per line";
-function textLines(text) {
-	const out = [];
-	const seen = /* @__PURE__ */ new Set();
-	for (const raw of text.split(/\r?\n/)) {
-		const line = raw.trim();
-		if (line.length === 0 || seen.has(line)) continue;
-		seen.add(line);
-		out.push(line);
-	}
-	return out;
-}
-function reposToText(repos) {
-	return repos.map((repo) => repo.remote ?? repo.path ?? "").filter((value) => value.length > 0).join("\n");
-}
-/**
-* One repo per line. The textarea only shows `remote ?? path`, so when the
-* original list is given, a line that still matches it keeps its whole
-* `{ remote, path, branch }` object: editing one entry never drops the fields
-* the dialog does not display. A new or edited line stays plain text (the store
-* normalises it).
-*/
-function reposFromText(text, base) {
-	const byLine = /* @__PURE__ */ new Map();
-	for (const repo of base ?? []) {
-		const line = (repo.remote ?? repo.path ?? "").trim();
-		if (line.length > 0 && !byLine.has(line)) byLine.set(line, repo);
-	}
-	return textLines(text).map((line) => byLine.get(line) ?? line);
-}
-function pathsToText(paths) {
-	return paths.join("\n");
-}
-function pathsFromText(text) {
-	return textLines(text);
-}
-function columnsToText(columns) {
-	return columns.map((column) => [
-		column.id,
-		column.name,
-		column.canonical,
-		column.done ? "done" : "open"
-	].join(" | ")).join("\n");
-}
-/**
-* Parse `id | Name | canonical | done` lines (name/canonical default to the id,
-* `done` defaults to `canonical === "done"`); blank lines and duplicate ids are
-* dropped, and an empty list means "the defaults".
-*/
-function columnsFromText(text) {
-	const out = [];
-	const seen = /* @__PURE__ */ new Set();
-	for (const line of text.split(/\r?\n/)) {
-		const trimmed = line.trim();
-		if (trimmed.length === 0) continue;
-		const parts = trimmed.split("|").map((part) => part.trim());
-		const id = parts[0] ?? "";
-		if (id.length === 0 || seen.has(id)) continue;
-		seen.add(id);
-		const name = parts[1] !== void 0 && parts[1].length > 0 ? parts[1] : id;
-		const canonical = parts[2] !== void 0 && parts[2].length > 0 ? parts[2] : id;
-		const flag = (parts[3] ?? "").toLowerCase();
-		const done = flag.length === 0 ? canonical === "done" : flag === "done" || flag === "true" || flag === "yes" || flag === "1" || flag === "x";
-		out.push({
-			id,
-			name,
-			canonical,
-			done
-		});
-	}
-	return out;
-}
 function projectFormFromProject(project) {
 	return {
 		id: project?.id ?? "",
 		name: project?.name ?? "",
-		description: project?.description ?? "",
-		repos: reposToText(project?.repos ?? []),
-		paths: pathsToText(project?.paths ?? []),
-		columns: columnsToText(project?.columns ?? [])
+		description: project?.description ?? ""
 	};
 }
-/**
-* Only the fields that actually differ — a save never stomps a concurrent edit.
-* `baseRepos` is the project's current `repos` list: it lets an untouched repo
-* line keep the `path`/`branch` the textarea does not show.
-*/
-function projectPatchFromForm(base, values, baseRepos) {
+/** Only the fields that actually differ — a save never stomps a concurrent edit. */
+function projectPatchFromForm(base, values) {
 	const patch = {};
 	if (values.name.trim() !== base.name.trim()) patch.name = values.name.trim();
 	if (values.description.trim() !== base.description.trim()) {
 		const text = values.description.trim();
 		patch.description = text.length > 0 ? text : null;
 	}
-	const repoLines = reposFromText(values.repos);
-	if (JSON.stringify(repoLines) !== JSON.stringify(reposFromText(base.repos))) patch.repos = reposFromText(values.repos, baseRepos);
-	const paths = pathsFromText(values.paths);
-	if (JSON.stringify(paths) !== JSON.stringify(pathsFromText(base.paths))) patch.paths = paths;
-	const columns = columnsFromText(values.columns);
-	if (JSON.stringify(columns) !== JSON.stringify(columnsFromText(base.columns))) patch.columns = columns;
 	return patch;
 }
 function projectFormDirty(base, values) {
@@ -13809,6 +13723,41 @@ function eventSummary(event) {
 	});
 	return `${event.op} · ${parts.join(", ")}`;
 }
+/**
+* Merge a comment thread (`data.view.comments`, oldest first) and an item's
+* events (`data.view.events`, oldest first, the store's tail) into ONE activity
+* list for the drawer.
+*
+* A comment also writes an `op: "comment"` event whose `ts` equals the
+* comment's, so those events are dropped: without that every comment would
+* appear twice. Ties on `ts` keep their insertion order with the comment first
+* (comments are pushed before events), in both directions.
+*/
+function mergeActivity(comments, events, opts) {
+	const entries = [];
+	if (opts.showComments) for (const comment of comments) entries.push({
+		kind: "comment",
+		ts: comment.ts,
+		actor: comment.actor,
+		body: comment.body
+	});
+	if (opts.showHistory) for (const event of events) {
+		if (event.op === "comment") continue;
+		entries.push({
+			kind: "event",
+			ts: event.ts,
+			actor: event.actor,
+			op: event.op,
+			patch: event.patch ?? {},
+			rev: event.rev
+		});
+	}
+	const direction = opts.order === "oldest" ? 1 : -1;
+	return entries.map((entry, index) => ({
+		entry,
+		index
+	})).sort((a, b) => a.entry.ts === b.entry.ts ? a.index - b.index : (a.entry.ts - b.entry.ts) * direction).map(({ entry }) => entry);
+}
 /** Hash ring for columns that name no canonical column. */
 const COLUMN_TONES = [
 	"blue",
@@ -13904,6 +13853,18 @@ function columnWidthPx(viewportWidth) {
 	if (width >= BOARD_BREAKPOINTS.narrow) return COLUMN_WIDTH_PX.narrow;
 	return Math.min(Math.round(width * COLUMN_WIDTH_PX.mobileVw), COLUMN_WIDTH_PX.mobileMax);
 }
+/** Prefix of the `localStorage` key that holds a view's folded column ids. */
+const COLLAPSED_STORAGE_PREFIX = "pi-kanban:collapsed:";
+/**
+* The `localStorage` key one board view keeps its folded columns under: the
+* selected project id, or `"all"` for the global overview (which passes `""`).
+* Folding is a view preference, not board config: it never leaves the browser
+* and a stale column id in the list is harmless.
+*/
+function collapsedKey(scope) {
+	const id = typeof scope === "string" ? scope.trim() : "";
+	return `${COLLAPSED_STORAGE_PREFIX}${id.length > 0 ? id : "all"}`;
+}
 const EMPTY_FILTERS = {
 	q: "",
 	assignee: "",
@@ -13937,10 +13898,11 @@ function boardItemCount(board) {
 	return seen.size;
 }
 /**
-* Items hidden because they are closed (archived), counted across the columns
-* the payload carries. The project view keeps every declared list, so this
-* is the real number there; the global overview drops empty columns, so a
-* board whose items are *all* closed reports 0 here.
+* Items hidden because they are closed (archived), counted across the label
+* columns the payload carries (`+N closed` chips). Both views keep every list of
+* their board config, so the columns are the same shape either way; the board's
+* own `closedCount` is the total and the `columns[].closed` counts are only there
+* while the Closed list is hidden.
 */
 function closedCountOf(board) {
 	return board.columns.reduce((total, column) => total + (column.closed ?? 0), 0);
@@ -13959,24 +13921,31 @@ function closedNoticeOf(board, closedShown) {
 /**
 * Which empty state a board payload calls for.
 *
-* The two payload shapes behave differently: a project board keeps every
-* declared column even when all of them are empty, while the global overview
-* drops empty columns. So "nothing matched the filters" is
-* `columns.length === 0 || every column empty`, and it must be checked before
-* "no items yet" but after "no projects" / "unknown project". A project board
-* with declared columns and no items at all keeps rendering its (empty)
-* columns, so the column `+` buttons stay reachable.
+* Both payload shapes behave the same now: a project board keeps every declared
+* column even when all of them are empty, and so does the global overview (it has
+* its own board config, `projects.json.globalBoard`, with Open always in it). A
+* board that HAS columns therefore renders them — the column `+` stays reachable
+* and an added list shows up before it holds a card. Only a payload with no column
+* at all has nothing to render (`no-items`).
 *
-* `all-closed` comes before "no items yet": when every item that would show is
-* just closed, "No items yet" would be a lie — the payload counts them
-* (`columns[].closed`, computed among the items matching the other filters), so
-* the board can say so and offer to show the Closed list.
+* That makes "nothing matched the filters" `columns.length === 0 || every column
+* empty`, checked after "no projects" / "unknown project" and before "no items
+* yet". `no-projects` may not wait for `columns.length === 0`: the global overview
+* renders its Open column even when no project is registered, and the way out of
+* that board is the "create your first project" empty state.
+*
+* `all-closed` comes before the filter / no-items answers: when every item that
+* would show is just closed, "No items yet" would be a lie — the payload counts
+* them (`columns[].closed`, computed among the items matching the other filters), so
+* the board can say so and offer to show the Closed list. Items that exist but sit
+* in no rendered column at all (`hiddenUnlabeled`: the Open list is off and they
+* carry no label) are reported by the notice above the board, not by an empty state.
 */
 function emptyStateOf(payload, filters = EMPTY_FILTERS) {
 	const columns = payload.board.columns;
 	if (columns.some((column) => column.items.length > 0)) return null;
 	if (payload.project !== null && !payload.projects.some((project) => project.id === payload.project)) return "unknown-project";
-	if (payload.projects.length === 0 && columns.length === 0) return "no-projects";
+	if (payload.projects.length === 0) return "no-projects";
 	if (closedCountOf(payload.board) > 0) return "all-closed";
 	if (hasActiveFilters(filters)) return "no-matches";
 	if (columns.length === 0) return "no-items";
@@ -14016,30 +13985,6 @@ function isoDateTime(ts) {
 	const date = new Date(ts);
 	const pad = (value) => String(value).padStart(2, "0");
 	return `${isoDay(ts)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-/** Local midnight of a `YYYY-MM-DD` day, or null when the string is not a day. */
-function dayStart(day) {
-	if (!ISO_DATE.test(day)) return null;
-	const [year, month, date] = day.split("-").map((part) => Number.parseInt(part, 10));
-	if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(date)) return null;
-	return new Date(year, month - 1, date).getTime();
-}
-/**
-* How a due date reads in the drawer's property rail: `2d overdue`, `today`,
-* `in 2d`, the plain day, or an em dash when nothing is set.
-*/
-function dueLabel(dueDate, now = Date.now()) {
-	const state = dueState(dueDate, now);
-	if (state === "none") return "—";
-	const day = dueDate;
-	if (state === "open") return day;
-	const due = dayStart(day);
-	const today = dayStart(isoDay(now));
-	if (due === null || today === null) return day;
-	const days = Math.round((due - today) / 864e5);
-	if (state === "today") return "today";
-	if (state === "overdue") return `${Math.max(1, -days)}d overdue`;
-	return `in ${Math.max(1, days)}d`;
 }
 /** Toggle one value in a multi-select (the assignee popover, plain labels). */
 function toggleValue(list, value) {
@@ -14587,6 +14532,37 @@ const TONE_TEXT = {
 	red: "text-destructive",
 	dim: "text-muted-foreground"
 };
+/**
+* The scoped label pill is TWO colours of one tone: the scope segment sits on
+* the host's soft tint and the name segment on the solid tone, so these three
+* maps carry the pair the dot maps can not. `dim` (a blank label) has no
+* palette of its own and falls back to the neutral `--bg-active`. Every value
+* is a single host token — no literal, no `color-mix`, no `@theme` bridge.
+*/
+const TONE_SOFT_BG = {
+	accent: "bg-[var(--accent-soft)]",
+	amber: "bg-[var(--amber-soft)]",
+	blue: "bg-[var(--blue-soft)]",
+	purple: "bg-[var(--purple-soft)]",
+	red: "bg-[var(--red-soft)]",
+	dim: "bg-[var(--bg-active)]"
+};
+const TONE_SOLID_BG = {
+	accent: "bg-[var(--accent)]",
+	amber: "bg-[var(--amber)]",
+	blue: "bg-[var(--blue)]",
+	purple: "bg-[var(--purple)]",
+	red: "bg-[var(--red)]",
+	dim: "bg-[var(--bg-active)]"
+};
+const TONE_ON_SOLID = {
+	accent: "text-[var(--accent-contrast)]",
+	amber: "text-background",
+	blue: "text-background",
+	purple: "text-background",
+	red: "text-background",
+	dim: "text-muted-foreground"
+};
 /** The 8px tone dot of a column head / labels sheet row / label chip. */
 function ToneDot({ tone, className = "" }) {
 	return /* @__PURE__ */ jsx("i", {
@@ -14611,11 +14587,11 @@ const ROW = "flex min-w-0 flex-wrap items-center gap-1.5";
 const RAIL = "pi-kanban-rail sticky top-0 flex min-w-0 flex-col gap-4 self-start px-3.5 pt-[22px] pb-6 text-xs max-[820px]:static max-[820px]:order-first max-[820px]:w-full max-[820px]:gap-0 max-[820px]:border-b max-[820px]:border-border max-[820px]:bg-background max-[820px]:p-0";
 const RAIL_SUMMARY = "pi-kanban-rail-summary hidden min-h-11 w-full items-center justify-start gap-1.5 rounded-none border-0 bg-transparent px-3.5 py-2.5 text-left text-[11px] font-bold tracking-[0.06em] text-faint uppercase hover:bg-transparent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:flex";
 const RAIL_BODY = "flex min-w-0 flex-col gap-4 max-[820px]:min-h-[44px] max-[820px]:gap-3.5 max-[820px]:px-3.5 max-[820px]:pt-1 max-[820px]:pb-3.5";
-const RAIL_ROWS = "grid grid-cols-[54px_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 max-[820px]:grid-cols-[64px_minmax(0,1fr)]";
-const RAIL_KEY = "text-[11.5px] text-faint max-[820px]:text-[12.5px]";
 const RAIL_EDIT = "pi-kanban-rail-edit opacity-0 transition-[opacity,background-color,color] duration-100 group-focus-within/rail:opacity-100 group-hover/rail:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground max-[820px]:size-11 max-[820px]:opacity-100 [@media(hover:none)]:opacity-100";
-const DETAILS_SUMMARY = "pi-kanban-details-summary w-full items-center justify-start gap-1.5 rounded-xs px-0 py-0 text-[10px] font-bold tracking-[0.06em] text-faint uppercase hover:bg-transparent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
 const CHIP_BTN = "pi-kanban-chip-btn inline-flex h-[22px] max-w-full items-center gap-1 truncate rounded-full border border-transparent bg-[var(--bg-active)] px-[7px] text-[11px] text-muted-foreground hover:border-input hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[38px]";
+/** The same chip as the scoped pill: no gap, no padding and no neutral fill of
+*  its own — the two segments of `LabelChipBody` fill the whole pill. */
+const CHIP_BTN_SCOPED = "pi-kanban-chip-btn pi-kanban-scoped inline-flex h-[22px] max-w-full items-stretch gap-0 overflow-hidden truncate rounded-full border border-transparent p-0 text-[11px] hover:border-input focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary max-[820px]:h-[38px]";
 const DRAWER_INPUT = "h-7 text-xs max-[820px]:h-10 max-[820px]:text-base";
 /** The bottom sheet (filters, labels) — same grip, head, rows and footer. */
 const SHEET_SCRIM = "pi-kanban-sheet-scrim fixed inset-0 z-30 bg-[var(--kb-scrim)]";
@@ -14643,33 +14619,29 @@ function ColumnCount({ count, title }) {
 }
 /** Label chip geometry (a `<span>` chip on a card, a `<button>` chip in a popover). */
 const LABEL_CHIP = "pi-kanban-label inline-flex h-[18px] max-w-[130px] items-center gap-1 overflow-hidden rounded-full border-0 bg-[var(--bg-active)] px-[7px] pl-[5px] text-[10.5px] leading-none font-medium whitespace-nowrap text-muted-foreground";
+/** A SCOPED label is one pill of two flush segments: the container carries no
+*  padding, no gap and no fill of its own (the segments own all three). */
+const LABEL_CHIP_SCOPED = "pi-kanban-label pi-kanban-scoped inline-flex h-[18px] max-w-[130px] items-stretch gap-0 overflow-hidden rounded-full border-0 bg-transparent p-0 text-[10.5px] leading-none font-medium whitespace-nowrap";
 /** The same chip without a dot (`+2`, `closed`, …). */
 const LABEL_CHIP_PLAIN = "pi-kanban-label pi-kanban-label-plain inline-flex h-[18px] max-w-[130px] items-center overflow-hidden rounded-full border-0 bg-[var(--bg-active)] px-[7px] text-[10.5px] leading-none font-medium whitespace-nowrap text-muted-foreground";
 /**
 * The body of one label chip. A SCOPED label (`state::doing`, `priority::high`)
-* reads GitLab style: a dim scope segment, the `::` separator and the name in
-* the label's tone; a plain label keeps its dot + text.
+* reads GitLab style: ONE pill, two flush segments — the scope on the tone's
+* soft tint and the name on the tone's solid fill. There is no `::` glyph on
+* screen: the colour split is the separator. A plain label keeps its dot + text.
 */
 function LabelChipBody({ label, tone }) {
 	if (!isScopedLabel(label)) return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("i", {
 		className: `size-1.5 shrink-0 rounded-full ${TONE_DOT[tone] ?? TONE_DOT.dim}`,
 		"aria-hidden": "true"
 	}), label] });
-	return /* @__PURE__ */ jsxs(Fragment, { children: [
-		/* @__PURE__ */ jsx("span", {
-			className: "flex-none pr-1 pl-[7px] font-medium text-muted-foreground",
-			children: labelScope(label)
-		}),
-		/* @__PURE__ */ jsx("span", {
-			className: "flex-none text-faint",
-			"aria-hidden": "true",
-			children: "::"
-		}),
-		/* @__PURE__ */ jsx("span", {
-			className: `min-w-0 flex-[0_1_auto] overflow-hidden pr-[7px] font-semibold text-ellipsis whitespace-nowrap ${TONE_TEXT[tone] ?? TONE_TEXT.dim}`,
-			children: labelName(label)
-		})
-	] });
+	return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("span", {
+		className: `inline-flex flex-none items-center pr-[5px] pl-[7px] font-medium ${TONE_SOFT_BG[tone] ?? TONE_SOFT_BG.dim} ${TONE_TEXT[tone] ?? TONE_TEXT.dim}`,
+		children: labelScope(label)
+	}), /* @__PURE__ */ jsx("span", {
+		className: `inline-flex min-w-0 items-center overflow-hidden pr-[7px] pl-[5px] font-semibold text-ellipsis whitespace-nowrap ${TONE_SOLID_BG[tone] ?? TONE_SOLID_BG.dim} ${TONE_ON_SOLID[tone] ?? TONE_ON_SOLID.dim}`,
+		children: labelName(label)
+	})] });
 }
 /** Label popover / filter / board-list order: alphabetical (GitLab lists labels A-Z). */
 function sortLabels(labels) {
@@ -14777,12 +14749,12 @@ const CSS$1 = `
   .pi-kanban [data-kit="icon-btn"],
   .pi-kanban-card,
   .pi-kanban-col,
-  .pi-kanban-card-actions,
   .pi-kanban-card-more,
   .pi-kanban-closed-chip,
   .pi-kanban-cols-tab,
   .pi-kanban-sheet-row,
   .pi-kanban-col-handle,
+  .pi-kanban-col-fold,
   .pi-kanban-editable,
   .pi-kanban-editable-hint,
   .pi-kanban-rail-edit,
@@ -14816,7 +14788,7 @@ function KanbanActionButton({ host }) {
 		/* @__PURE__ */ jsx("style", { children: CSS$1 }),
 		/* @__PURE__ */ jsxs(Btn, {
 			variant: "outline",
-			className: "pi-kanban-action rounded-full px-2 text-[11px] aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary",
+			className: "pi-kanban-action w-full justify-start rounded-md px-2 text-[11px] aria-pressed:border-primary-border aria-pressed:bg-primary-soft aria-pressed:text-primary",
 			title: "Kanban board",
 			"aria-pressed": open,
 			onClick: () => host.view?.toggle(KANBAN_PANEL_ID),
@@ -14824,7 +14796,7 @@ function KanbanActionButton({ host }) {
 		})
 	] });
 }
-function BoardCard({ item, done, selected, dragging, showProject, meId, now, onOpen, onDragStart, onKeyDown, onClose, onDelete }) {
+function BoardCard({ item, done, selected, dragging, showProject, meId, now, onOpen, onDragStart, onKeyDown }) {
 	const due = dueState(item.dueDate, now);
 	const assignees = item.assignees.slice(0, 3);
 	const extraAssignees = item.assignees.length - assignees.length;
@@ -14834,9 +14806,6 @@ function BoardCard({ item, done, selected, dragging, showProject, meId, now, onO
 	const showMetaRow = due !== "none" || item.weight !== void 0 || item.children.length > 0 || item.comments > 0;
 	const key = itemKeyOf(item.project, item.number);
 	const closed = item.archived === true;
-	const stopPress = (event) => {
-		event.stopPropagation();
-	};
 	return /* @__PURE__ */ jsxs(Card, {
 		className: `pi-kanban-card group/card relative flex cursor-pointer flex-col gap-[5px] min-h-[64px] rounded-[var(--kb-radius-card)] border bg-card p-[9px_10px] ring-0 text-left max-[820px]:p-3 transition-[background,border-color,box-shadow,transform] duration-100 select-none touch-pan-y hover:bg-accent dark:bg-secondary ${selected ? "border-primary shadow-[0_0_0_1px_var(--accent-soft),var(--kb-card-shadow)]" : "border-border shadow-[var(--kb-card-shadow)] hover:border-input hover:shadow-[var(--kb-card-shadow-hover)]"}${dragging ? " dragging rotate-[1.5deg] opacity-40" : ""}`,
 		"data-kanban-card": itemKeyOf(item.project, item.number),
@@ -14876,7 +14845,7 @@ function BoardCard({ item, done, selected, dragging, showProject, meId, now, onO
 				children: [
 					labels.map((label) => /* @__PURE__ */ jsx(Badge, {
 						variant: "secondary",
-						className: `${LABEL_CHIP}${isScopedLabel(label) ? " gap-0 p-0" : ""}`,
+						className: isScopedLabel(label) ? LABEL_CHIP_SCOPED : LABEL_CHIP,
 						title: label,
 						children: /* @__PURE__ */ jsx(LabelChipBody, {
 							label,
@@ -14932,36 +14901,6 @@ function BoardCard({ item, done, selected, dragging, showProject, meId, now, onO
 						children: [/* @__PURE__ */ jsx(MessageSquare, { size: 11 }), item.comments]
 					})
 				]
-			}),
-			/* @__PURE__ */ jsxs("span", {
-				className: "pi-kanban-card-actions absolute top-[5px] right-[6px] flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 max-[820px]:static max-[820px]:justify-end max-[820px]:opacity-100 [@media(hover:none)]:opacity-100",
-				children: [/* @__PURE__ */ jsx(Button, {
-					type: "button",
-					variant: "ghost",
-					size: "xs",
-					className: "pi-kanban-card-btn h-[18px] gap-0 px-[5px] text-[10px] font-semibold text-muted-foreground hover:bg-[var(--bg-active)] hover:text-foreground max-[820px]:h-10 max-[820px]:px-2.5 max-[820px]:text-xs",
-					title: closed ? "Reopen — show it on the board again" : "Close — hide it from the board",
-					"aria-label": `${closed ? "Reopen" : "Close"} ${key}: ${item.title}`,
-					onPointerDown: stopPress,
-					onClick: (event) => {
-						event.stopPropagation();
-						onClose(item);
-					},
-					children: closed ? "Reopen" : "Close"
-				}), /* @__PURE__ */ jsx(Button, {
-					type: "button",
-					variant: "ghost",
-					size: "xs",
-					className: "pi-kanban-card-btn pi-kanban-card-btn-danger h-[18px] gap-0 px-[5px] text-[10px] font-semibold text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground-strong max-[820px]:h-10 max-[820px]:px-2.5 max-[820px]:text-xs",
-					title: "Delete this item for good…",
-					"aria-label": `Delete ${key}: ${item.title}`,
-					onPointerDown: stopPress,
-					onClick: (event) => {
-						event.stopPropagation();
-						onDelete(item);
-					},
-					children: "Delete…"
-				})]
 			})
 		]
 	});
@@ -15214,10 +15153,7 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 	}, [
 		base.id,
 		base.name,
-		base.description,
-		base.repos,
-		base.paths,
-		base.columns
+		base.description
 	]);
 	const set = (field, value) => {
 		setValues((current) => ({
@@ -15328,41 +15264,6 @@ function ProjectDialog({ mode, project, busy, onClose, onSave, onDelete, onDirty
 					value: values.description,
 					placeholder: "Optional — what this project is about",
 					onChange: (event) => set("description", event.target.value)
-				})
-			}),
-			/* @__PURE__ */ jsx(Field, {
-				label: `Repositories (${PROJECTS_TEXT_HINT})`,
-				htmlFor: "pi-kanban-project-repos",
-				hint: "Informational only — shown here and handed to agents as context; it never decides which project an item belongs to.",
-				children: /* @__PURE__ */ jsx(Textarea, {
-					id: "pi-kanban-project-repos",
-					className: "min-h-[92px] resize-y font-mono text-[11.5px]",
-					value: values.repos,
-					placeholder: "git@github.com:org/repo.git\n/home/me/src/repo",
-					onChange: (event) => set("repos", event.target.value)
-				})
-			}),
-			/* @__PURE__ */ jsx(Field, {
-				label: `Local paths (${PROJECTS_TEXT_HINT})`,
-				htmlFor: "pi-kanban-project-paths",
-				children: /* @__PURE__ */ jsx(Textarea, {
-					id: "pi-kanban-project-paths",
-					className: "min-h-[92px] resize-y font-mono text-[11.5px]",
-					value: values.paths,
-					placeholder: "/home/me/src/repo",
-					onChange: (event) => set("paths", event.target.value)
-				})
-			}),
-			/* @__PURE__ */ jsx(Field, {
-				label: "Columns",
-				htmlFor: "pi-kanban-project-columns",
-				hint: `${PROJECTS_COLUMNS_HINT}; an empty list keeps the five defaults.`,
-				children: /* @__PURE__ */ jsx(Textarea, {
-					id: "pi-kanban-project-columns",
-					className: "min-h-[92px] resize-y font-mono text-[11.5px]",
-					value: values.columns,
-					placeholder: "doing | Doing | doing | open",
-					onChange: (event) => set("columns", event.target.value)
 				})
 			}),
 			error !== null && /* @__PURE__ */ jsx("div", {
@@ -15583,7 +15484,7 @@ function Markdown({ text }) {
 function sameMembers(a, b) {
 	return a.length === b.length && a.every((entry) => b.includes(entry));
 }
-function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now, actions, onDirtyChange, onConfirmChange }) {
+function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now, actions, onDirtyChange }) {
 	const item = data.view.item;
 	const rootRef = useRef(null);
 	useEffect(() => {
@@ -15596,11 +15497,12 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 	const [popSel, setPopSel] = useState([]);
 	const [popQuery, setPopQuery] = useState("");
 	const [adding, setAdding] = useState(null);
-	const [confirmDelete, setConfirmDelete] = useState(false);
-	const [deleteError, setDeleteError] = useState(null);
-	const [deleting, setDeleting] = useState(false);
-	const deleteTriggerRef = useRef(null);
-	const cancelDeleteRef = useRef(null);
+	const [editing, setEditing] = useState(false);
+	const [titleDraft, setTitleDraft] = useState("");
+	const [descDraft, setDescDraft] = useState("");
+	const [showComments, setShowComments] = useState(true);
+	const [showHistory, setShowHistory] = useState(true);
+	const [activityOrder, setActivityOrder] = useState("newest");
 	const [railOpen, setRailOpen] = useState(false);
 	const [wide, setWide] = useState(() => drawerRailOpen(typeof window === "undefined" ? 1440 : window.innerWidth));
 	const returnFocusRef = useRef(null);
@@ -15609,27 +15511,11 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 	const [linkDraft, setLinkDraft] = useState("");
 	const [commentDraft, setCommentDraft] = useState("");
 	const [formError, setFormError] = useState(null);
-	const dirty = formDirty(base, form) || edit !== null || pop !== null || adding !== null || confirmDelete;
+	const dirty = formDirty(base, form) || edit !== null || editing || pop !== null || adding !== null;
 	useEffect(() => {
 		onDirtyChange?.(dirty);
 	}, [dirty, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
-	useEffect(() => {
-		onConfirmChange?.(confirmDelete);
-	}, [confirmDelete, onConfirmChange]);
-	useEffect(() => () => onConfirmChange?.(false), [onConfirmChange]);
-	useEffect(() => {
-		if (!confirmDelete) return;
-		const onKeyDown = (event) => {
-			if (event.key !== "Escape") return;
-			event.preventDefault();
-			setDeleteError(null);
-			setConfirmDelete(false);
-			deleteTriggerRef.current?.focus();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [confirmDelete]);
 	useEffect(() => {
 		const query = window.matchMedia("(max-width: 820px)");
 		const sync = () => setWide(drawerRailOpen(window.innerWidth));
@@ -15638,18 +15524,30 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 		return () => query.removeEventListener("change", sync);
 	}, []);
 	useEffect(() => {
-		if (edit !== null || pop !== null || returnFocusRef.current === null) return;
+		if (edit !== null || pop !== null || editing || returnFocusRef.current === null) return;
 		const field = returnFocusRef.current;
 		returnFocusRef.current = null;
 		rootRef.current?.querySelector(`[data-kb-field="${field}"]`)?.focus();
-	}, [edit, pop]);
+	}, [
+		edit,
+		pop,
+		editing
+	]);
 	const mine = item.assignees.includes(meId);
-	const events = useMemo(() => [...data.view.events].reverse(), [data.view.events]);
 	const progress = useMemo(() => childProgress(data.childItems), [data.childItems]);
 	const progressPct = progress.total === 0 ? 0 : Math.round(progress.done / progress.total * 100);
 	const showRailBody = wide || railOpen;
-	const dueKind = dueState(item.dueDate, now);
-	const dueClass = dueKind === "overdue" ? " font-semibold text-destructive-foreground" : dueKind === "today" || dueKind === "soon" ? " text-warning" : "";
+	const activity = useMemo(() => mergeActivity(data.view.comments, data.view.events, {
+		showComments,
+		showHistory,
+		order: activityOrder
+	}), [
+		data.view.comments,
+		data.view.events,
+		showComments,
+		showHistory,
+		activityOrder
+	]);
 	const railSummary = [item.assignees.length > 0 ? shortActor(item.assignees[0]) : "", item.labels.length > 0 ? `${item.labels.length} label${item.labels.length === 1 ? "" : "s"}` : ""].filter((part) => part.length > 0).join(" · ");
 	const beginEdit = (field, value) => {
 		setFormError(null);
@@ -15762,20 +15660,38 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 		actions.addComment(body);
 	};
 	const openDeleteConfirm = () => {
-		setDeleteError(null);
-		setConfirmDelete(true);
+		actions.requestDelete();
 	};
-	const cancelDeleteConfirm = () => {
-		setDeleteError(null);
-		setConfirmDelete(false);
-		deleteTriggerRef.current?.focus();
+	const startEditing = () => {
+		setFormError(null);
+		setTitleDraft(editRef.current === "title" ? editDraft : form.title);
+		setDescDraft(editRef.current === "description" ? editDraft : form.description);
+		editRef.current = null;
+		setEdit(null);
+		setEditing(true);
 	};
-	const deleteNow = async () => {
-		setDeleting(true);
-		const failure = await actions.remove();
-		setDeleting(false);
-		if (failure === null) return;
-		setDeleteError(failure.error);
+	const cancelEditing = () => {
+		setFormError(null);
+		setEditing(false);
+		returnFocusRef.current = "edit";
+	};
+	/** commit the header Edit mode: title + description in one patch */
+	const saveEditing = () => {
+		const values = {
+			...base,
+			title: titleDraft,
+			description: descDraft
+		};
+		const problem = validateForm(values);
+		if (problem !== null) {
+			setFormError(problem);
+			return;
+		}
+		setFormError(null);
+		setEditing(false);
+		returnFocusRef.current = "edit";
+		actions.setForm(values);
+		actions.save(values);
 	};
 	const renderPop = (field) => {
 		const pool = field === "assignees" ? assigneePool : labelPool;
@@ -15930,14 +15846,61 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 		children: [/* @__PURE__ */ jsxs("div", {
 			className: "flex min-h-11 min-w-0 flex-none items-center gap-2 border-b border-border px-3 py-2.5",
 			children: [
-				/* @__PURE__ */ jsxs("div", {
+				/* @__PURE__ */ jsx("div", {
 					className: "flex min-w-0 flex-[1_1_auto] items-baseline gap-1.5 overflow-hidden text-xs whitespace-nowrap text-ellipsis text-muted-foreground",
-					children: [/* @__PURE__ */ jsxs("span", {
-						className: "flex-none font-mono text-[10.5px] text-muted-foreground",
-						children: ["#", item.number]
-					}), /* @__PURE__ */ jsx("span", {
-						className: "truncate",
-						children: item.project
+					children: /* @__PURE__ */ jsxs("span", {
+						className: "pi-kanban-detail-key flex-none truncate font-mono text-[10.5px] text-muted-foreground",
+						title: `${item.project}#${item.number}`,
+						children: [
+							item.project,
+							"#",
+							item.number
+						]
+					})
+				}),
+				/* @__PURE__ */ jsxs(Btn, {
+					variant: "ghost",
+					className: "pi-kanban-detail-edit max-[820px]:h-11",
+					"data-kb-field": "edit",
+					title: editing ? "Stop editing the title and description" : "Edit the title and description",
+					"aria-pressed": editing,
+					onClick: () => editing ? cancelEditing() : startEditing(),
+					children: [/* @__PURE__ */ jsx(Pencil, { size: 11 }), "Edit"]
+				}),
+				/* @__PURE__ */ jsxs(DropdownMenu, {
+					modal: false,
+					children: [/* @__PURE__ */ jsx(DropdownMenuTrigger, {
+						asChild: true,
+						children: /* @__PURE__ */ jsx(IconButton, {
+							label: "Item actions",
+							tooltip: "Item actions",
+							icon: /* @__PURE__ */ jsx(EllipsisVertical, {}),
+							className: "pi-kanban-detail-menu-btn max-[820px]:h-11"
+						})
+					}), /* @__PURE__ */ jsxs(DropdownMenuContent, {
+						"aria-label": "Item actions",
+						align: "end",
+						className: "pi-kanban-detail-menu-content w-auto min-w-[168px]",
+						children: [
+							/* @__PURE__ */ jsx(DropdownMenuItem, {
+								disabled: busy,
+								onSelect: () => mine ? actions.release() : actions.claim(),
+								children: mine ? "Release" : "Claim"
+							}),
+							/* @__PURE__ */ jsx(DropdownMenuItem, {
+								disabled: busy,
+								title: item.archived === true ? "Reopen this item (unarchive it)" : "Close this item (hide it from the board)",
+								onSelect: () => actions.setArchived(item.archived !== true),
+								children: item.archived === true ? "Reopen" : "Close"
+							}),
+							/* @__PURE__ */ jsx(DropdownMenuSeparator, {}),
+							/* @__PURE__ */ jsx(DropdownMenuItem, {
+								variant: "destructive",
+								disabled: busy,
+								onSelect: openDeleteConfirm,
+								children: "Delete…"
+							})
+						]
 					})]
 				}),
 				/* @__PURE__ */ jsx(IconButton, {
@@ -15960,21 +15923,23 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 				children: [
 					/* @__PURE__ */ jsxs("h2", {
 						className: "m-0 max-w-[560px] min-w-0",
-						children: [edit === "title" ? /* @__PURE__ */ jsx(Input, {
+						children: [edit === "title" || editing ? /* @__PURE__ */ jsx(Input, {
 							className: "pi-kanban-title-input -m-0.5 h-auto w-full max-w-[560px] rounded-sm border border-primary-border bg-secondary px-1.5 py-0.5 text-xl leading-[1.25] font-semibold text-foreground placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:h-10 max-[820px]:text-[18px]",
 							autoFocus: true,
 							"aria-label": "Title",
-							value: editDraft,
+							value: editing ? titleDraft : editDraft,
 							placeholder: "(untitled)",
-							onChange: (event) => setEditDraft(event.target.value),
-							onBlur: commitEdit,
+							onChange: (event) => (editing ? setTitleDraft : setEditDraft)(event.target.value),
+							onBlur: editing ? void 0 : commitEdit,
 							onKeyDown: (event) => {
 								if (event.key === "Enter") {
 									event.preventDefault();
-									commitEdit();
+									if (editing) saveEditing();
+									else commitEdit();
 								} else if (event.key === "Escape") {
 									event.preventDefault();
-									cancelEdit();
+									if (editing) cancelEditing();
+									else cancelEdit();
 								}
 							}
 						}) : /* @__PURE__ */ jsx("button", {
@@ -15984,7 +15949,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 							title: "Edit title",
 							onClick: () => beginEdit("title", item.title),
 							children: item.title || "(untitled)"
-						}), formError !== null && edit === "title" && /* @__PURE__ */ jsx("span", {
+						}), formError !== null && (edit === "title" || editing) && /* @__PURE__ */ jsx("span", {
 							className: "text-[11px] text-warning",
 							children: formError
 						})]
@@ -15992,127 +15957,82 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 					/* @__PURE__ */ jsxs("div", {
 						className: "pi-kanban-detail-meta -mt-2 flex flex-wrap items-center gap-1.5 max-[820px]:fixed max-[820px]:inset-x-0 max-[820px]:bottom-0 max-[820px]:z-40 max-[820px]:m-0 max-[820px]:flex-nowrap max-[820px]:border-t max-[820px]:border-border max-[820px]:bg-card max-[820px]:px-2.5 max-[820px]:py-2 max-[820px]:pb-[calc(8px+env(safe-area-inset-bottom,0px))] max-[640px]:px-2",
 						children: [
-							mine ? /* @__PURE__ */ jsx(Btn, {
-								variant: "ghost",
-								className: "max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3",
-								disabled: busy,
-								onClick: () => actions.release(),
-								children: "Release"
-							}) : /* @__PURE__ */ jsx(Btn, {
-								variant: "ghost",
-								className: "max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3",
-								disabled: busy,
-								onClick: () => actions.claim(),
-								children: "Claim"
-							}),
+							editing && /* @__PURE__ */ jsxs(Fragment, { children: [
+								/* @__PURE__ */ jsx(Btn, {
+									variant: "default",
+									className: "pi-kanban-edit-save max-[820px]:h-11 max-[820px]:flex-none",
+									disabled: busy,
+									onClick: saveEditing,
+									children: "Save"
+								}),
+								/* @__PURE__ */ jsx(Btn, {
+									variant: "outline",
+									className: "pi-kanban-edit-cancel max-[820px]:h-11 max-[820px]:flex-none",
+									onClick: cancelEditing,
+									children: "Cancel"
+								}),
+								/* @__PURE__ */ jsx("span", {
+									className: "hidden text-[10.5px] text-faint min-[821px]:inline",
+									children: "Ctrl+Enter saves · Esc cancels"
+								})
+							] }),
 							/* @__PURE__ */ jsx("span", { className: "min-w-0 flex-[1_1_auto]" }),
 							item.archived === true && /* @__PURE__ */ jsx(Badge, {
 								variant: "secondary",
 								className: "h-[22px] flex-none rounded-full border-0 bg-[var(--bg-active)] px-[7px] py-0 text-[10.5px] font-semibold text-muted-foreground",
 								title: "closed (archived)",
 								children: "closed"
-							}),
-							/* @__PURE__ */ jsx(Btn, {
-								variant: "ghost",
-								className: "max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3",
-								disabled: busy,
-								title: item.archived === true ? "Reopen this item (unarchive it)" : "Close this item (hide it from the board)",
-								onClick: () => actions.setArchived(item.archived !== true),
-								children: item.archived === true ? "Reopen" : "Close"
-							}),
-							/* @__PURE__ */ jsx(Btn, {
-								variant: "ghost",
-								className: "text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground max-[820px]:h-11 max-[820px]:flex-none max-[820px]:border max-[820px]:border-border max-[820px]:bg-secondary max-[820px]:px-3",
-								ref: deleteTriggerRef,
-								disabled: busy || deleting,
-								title: "Delete this item for good…",
-								onClick: openDeleteConfirm,
-								children: "Delete…"
-							})
-						]
-					}),
-					confirmDelete && /* @__PURE__ */ jsxs("div", {
-						className: "pi-kanban-confirm flex max-w-[560px] min-w-0 flex-col gap-2 rounded-sm border border-destructive-border bg-destructive-soft px-3 py-2.5",
-						role: "alert",
-						children: [
-							/* @__PURE__ */ jsxs("span", {
-								className: "text-[12.5px] font-bold text-foreground [overflow-wrap:anywhere]",
-								children: [
-									"Delete #",
-									item.number,
-									" “",
-									item.title,
-									"” for good?"
-								]
-							}),
-							/* @__PURE__ */ jsx("p", {
-								className: "m-0 text-xs leading-[1.55] text-muted-foreground [overflow-wrap:anywhere]",
-								children: "The item and its comments are deleted, and every child, link and reference to it is cleaned up. This can not be undone."
-							}),
-							item.archived !== true && /* @__PURE__ */ jsx("p", {
-								className: "text-[11px] text-warning",
-								children: "Not closed yet — deleting it anyway sends force."
-							}),
-							deleteError !== null && /* @__PURE__ */ jsx("p", {
-								className: "text-[11px] text-warning",
-								children: deleteError
-							}),
-							/* @__PURE__ */ jsxs("div", {
-								className: "flex min-w-0 flex-wrap items-center justify-end gap-1.5",
-								children: [/* @__PURE__ */ jsx(Btn, {
-									variant: "outline",
-									autoFocus: true,
-									ref: cancelDeleteRef,
-									onClick: cancelDeleteConfirm,
-									children: "Cancel"
-								}), /* @__PURE__ */ jsx(Btn, {
-									variant: "destructive",
-									disabled: busy || deleting,
-									onClick: () => void deleteNow(),
-									children: deleting ? "Deleting…" : item.archived === true ? "Delete item" : "Delete anyway"
-								})]
 							})
 						]
 					}),
 					/* @__PURE__ */ jsx("div", {
 						className: "pi-kanban-desc group/desc relative max-w-[560px] min-w-0",
-						children: edit === "description" ? /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(Textarea, {
-							className: "pi-kanban-desc-textarea field-sizing-fixed min-h-40 w-full resize-y rounded-sm border border-primary-border bg-secondary px-3 py-2.5 text-[13px] leading-[1.6] text-foreground placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:text-base",
-							autoFocus: true,
-							"aria-label": "Description",
-							value: editDraft,
-							placeholder: "Add context, acceptance criteria, links… (markdown)",
-							onChange: (event) => setEditDraft(event.target.value),
-							onKeyDown: (event) => {
-								if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-									event.preventDefault();
-									commitEdit();
-								} else if (event.key === "Escape") {
-									event.preventDefault();
-									cancelEdit();
+						children: edit === "description" || editing ? /* @__PURE__ */ jsxs(Fragment, { children: [
+							/* @__PURE__ */ jsx(Textarea, {
+								className: "pi-kanban-desc-textarea field-sizing-fixed min-h-40 w-full resize-y rounded-sm border border-primary-border bg-secondary px-3 py-2.5 text-[13px] leading-[1.6] text-foreground placeholder:text-faint focus:shadow-[0_0_0_2px_var(--accent-soft)] max-[820px]:text-base",
+								autoFocus: !editing,
+								"aria-label": "Description",
+								value: editing ? descDraft : editDraft,
+								placeholder: "Add context, acceptance criteria, links… (markdown)",
+								onChange: (event) => (editing ? setDescDraft : setEditDraft)(event.target.value),
+								onKeyDown: (event) => {
+									if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+										event.preventDefault();
+										if (editing) saveEditing();
+										else commitEdit();
+									} else if (event.key === "Escape") {
+										event.preventDefault();
+										if (editing) cancelEditing();
+										else cancelEdit();
+									}
 								}
-							}
-						}), /* @__PURE__ */ jsxs("div", {
-							className: "mt-2 flex min-w-0 items-center gap-1.5",
-							children: [
-								/* @__PURE__ */ jsx(Btn, {
-									variant: "default",
-									disabled: busy,
-									onClick: commitEdit,
-									children: "Save"
-								}),
-								/* @__PURE__ */ jsx(Btn, {
-									variant: "outline",
-									disabled: busy,
-									onClick: cancelEdit,
-									children: "Cancel"
-								}),
-								/* @__PURE__ */ jsx("span", {
-									className: "text-[10.5px] text-faint",
-									children: "Ctrl+Enter saves · Esc cancels"
-								})
-							]
-						})] }) : /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("div", {
+							}),
+							!editing && /* @__PURE__ */ jsxs("div", {
+								className: "mt-2 flex min-w-0 items-center gap-1.5",
+								children: [
+									/* @__PURE__ */ jsx(Btn, {
+										variant: "default",
+										disabled: busy,
+										onClick: commitEdit,
+										children: "Save"
+									}),
+									/* @__PURE__ */ jsx(Btn, {
+										variant: "outline",
+										disabled: busy,
+										onClick: cancelEdit,
+										children: "Cancel"
+									}),
+									/* @__PURE__ */ jsx("span", {
+										className: "text-[10.5px] text-faint",
+										children: "Ctrl+Enter saves · Esc cancels"
+									})
+								]
+							}),
+							!editing && formError !== null && /* @__PURE__ */ jsx("span", {
+								className: "text-[11px] text-warning",
+								children: formError
+							})
+						] }) : /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("div", {
 							className: "pi-kanban-desc-actions absolute -top-1 right-0 flex gap-1 opacity-0 transition-opacity duration-100 group-focus-within/desc:opacity-100 group-hover/desc:opacity-100 max-[820px]:opacity-100 [@media(hover:none)]:opacity-100",
 							children: /* @__PURE__ */ jsx(Button, {
 								type: "button",
@@ -16238,29 +16158,181 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 						]
 					}),
 					/* @__PURE__ */ jsxs("div", {
+						className: "pi-kanban-dc-section pi-kanban-rail-related flex max-w-[560px] min-w-0 flex-col gap-2",
+						children: [
+							/* @__PURE__ */ jsxs("div", {
+								className: SECTION_TITLE,
+								children: [
+									"Linked Items",
+									/* @__PURE__ */ jsx("span", { className: "min-w-0 flex-[1_1_auto]" }),
+									/* @__PURE__ */ jsx(IconButton, {
+										label: "Link a related item",
+										tooltip: "Link a related item",
+										icon: /* @__PURE__ */ jsx(Plus, {}),
+										size: "icon-sm",
+										className: "hover:bg-accent hover:text-foreground",
+										disabled: busy,
+										"aria-expanded": adding === "link",
+										onClick: () => {
+											setFormError(null);
+											setAdding(adding === "link" ? null : "link");
+										}
+									})
+								]
+							}),
+							item.links.length === 0 ? /* @__PURE__ */ jsx("span", {
+								className: "text-[10.5px] text-faint",
+								children: "No linked items."
+							}) : /* @__PURE__ */ jsx("div", {
+								className: "flex min-w-0 flex-col gap-1",
+								children: item.links.map((link) => /* @__PURE__ */ jsxs("div", {
+									className: LIST_ROW,
+									children: [
+										/* @__PURE__ */ jsx(Badge, {
+											variant: "secondary",
+											className: LABEL_CHIP_PLAIN,
+											children: link.type
+										}),
+										/* @__PURE__ */ jsxs(Btn, {
+											variant: "outline",
+											size: "sm",
+											className: "h-6 px-1.5 text-[11px]",
+											title: "Open the linked item",
+											onClick: () => actions.openItem(item.project, link.item),
+											children: ["#", link.item]
+										}),
+										/* @__PURE__ */ jsx("span", {
+											className: "min-w-0 flex-[1_1_auto] truncate",
+											title: link.title ?? "",
+											children: link.title ?? "(missing item)"
+										}),
+										/* @__PURE__ */ jsx(IconButton, {
+											label: `Remove the ${link.type} link to #${link.item}`,
+											tooltip: "Remove this link",
+											icon: /* @__PURE__ */ jsx(X$1, { size: 12 }),
+											size: "icon-sm",
+											className: "text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground",
+											disabled: busy,
+											onClick: () => actions.unlink(link.type, link.item)
+										})
+									]
+								}, `${link.type}:${link.item}`))
+							}),
+							adding === "link" && /* @__PURE__ */ jsxs("div", {
+								className: `pi-kanban-composer-row ${ROW}`,
+								children: [
+									/* @__PURE__ */ jsx(Input, {
+										className: DRAWER_INPUT,
+										value: linkType,
+										title: "Link type (related, blocks, dup…)",
+										"aria-label": "Link type",
+										size: 7,
+										onChange: (event) => setLinkType(event.target.value)
+									}),
+									/* @__PURE__ */ jsx(Input, {
+										className: DRAWER_INPUT,
+										autoFocus: true,
+										value: linkDraft,
+										placeholder: "item #",
+										"aria-label": "Related item number",
+										size: 7,
+										inputMode: "numeric",
+										onChange: (event) => setLinkDraft(event.target.value),
+										onKeyDown: (event) => {
+											if (event.key === "Enter") {
+												event.preventDefault();
+												addLink();
+											} else if (event.key === "Escape") {
+												event.preventDefault();
+												setFormError(null);
+												setAdding(null);
+											}
+										}
+									}),
+									/* @__PURE__ */ jsx(Btn, {
+										variant: "outline",
+										disabled: busy,
+										onClick: addLink,
+										children: "Link"
+									}),
+									/* @__PURE__ */ jsx(Btn, {
+										variant: "ghost",
+										onClick: () => {
+											setFormError(null);
+											setAdding(null);
+										},
+										children: "Cancel"
+									}),
+									formError !== null && /* @__PURE__ */ jsx("span", {
+										className: "text-[11px] text-warning",
+										children: formError
+									})
+								]
+							})
+						]
+					}),
+					/* @__PURE__ */ jsxs("div", {
 						className: "pi-kanban-dc-section flex max-w-[560px] min-w-0 flex-col gap-2",
 						children: [
 							/* @__PURE__ */ jsxs("span", {
 								className: SECTION_TITLE,
-								children: ["Comments", /* @__PURE__ */ jsx(Badge, {
+								children: ["Activity", /* @__PURE__ */ jsx(Badge, {
 									variant: "secondary",
 									className: "pi-kanban-col-count h-4 min-w-4 flex-none justify-center rounded-full border-0 bg-[var(--bg-active)] px-[5px] py-0 text-[10px] font-semibold text-muted-foreground tabular-nums",
-									children: item.comments
+									children: activity.length
 								})]
 							}),
-							data.view.comments.length === 0 ? /* @__PURE__ */ jsx("span", {
+							/* @__PURE__ */ jsxs("div", {
+								className: `pi-kanban-activity-controls ${ROW}`,
+								children: [
+									/* @__PURE__ */ jsxs("label", {
+										className: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground",
+										children: [/* @__PURE__ */ jsx(Checkbox, {
+											checked: showComments,
+											"aria-label": "Show comments",
+											onCheckedChange: (next) => setShowComments(next === true)
+										}), "Comments"]
+									}),
+									/* @__PURE__ */ jsxs("label", {
+										className: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground",
+										children: [/* @__PURE__ */ jsx(Checkbox, {
+											checked: showHistory,
+											"aria-label": "Show history",
+											onCheckedChange: (next) => setShowHistory(next === true)
+										}), "History"]
+									}),
+									/* @__PURE__ */ jsx("span", { className: "min-w-0 flex-[1_1_auto]" }),
+									/* @__PURE__ */ jsxs(Select, {
+										value: activityOrder,
+										onValueChange: (next) => setActivityOrder(next === "oldest" ? "oldest" : "newest"),
+										children: [/* @__PURE__ */ jsx(SelectTrigger, {
+											className: `pi-kanban-activity-order ${SELECT_TRIGGER}`,
+											"aria-label": "Activity order",
+											title: "Activity order",
+											children: /* @__PURE__ */ jsx(SelectValue, {})
+										}), /* @__PURE__ */ jsx(SelectContent, { children: /* @__PURE__ */ jsxs(SelectGroup, { children: [/* @__PURE__ */ jsx(SelectItem, {
+											value: "newest",
+											children: "Newest First"
+										}), /* @__PURE__ */ jsx(SelectItem, {
+											value: "oldest",
+											children: "Oldest First"
+										})] }) })]
+									})
+								]
+							}),
+							activity.length === 0 ? /* @__PURE__ */ jsx("span", {
 								className: "text-xs text-faint",
-								children: "No comments yet."
+								children: "No activity yet."
 							}) : /* @__PURE__ */ jsx("div", {
 								className: "flex min-w-0 flex-col gap-1",
-								children: data.view.comments.map((comment, index) => /* @__PURE__ */ jsxs("div", {
+								children: activity.map((entry, index) => entry.kind === "comment" ? /* @__PURE__ */ jsxs("div", {
 									className: "pi-kanban-comment flex min-w-0 gap-2.5 border-t border-border pt-3 first:border-t-0",
 									children: [/* @__PURE__ */ jsx(Avatar, {
 										className: "size-6 flex-none after:hidden",
-										title: comment.actor.id,
+										title: entry.actor.id,
 										children: /* @__PURE__ */ jsx(AvatarFallback, {
-											className: `text-[11px] font-bold ${comment.actor.id === meId ? "bg-primary-soft text-primary" : "bg-[var(--bg-active)] text-muted-foreground"}`,
-											children: avatarInitial(comment.actor.id)
+											className: `text-[11px] font-bold ${entry.actor.id === meId ? "bg-primary-soft text-primary" : "bg-[var(--bg-active)] text-muted-foreground"}`,
+											children: avatarInitial(entry.actor.id)
 										})
 									}), /* @__PURE__ */ jsxs("div", {
 										className: "flex min-w-0 flex-[1_1_auto] flex-col gap-1",
@@ -16268,18 +16340,32 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 											className: "flex min-w-0 items-baseline gap-1.5 text-[11px] text-faint max-[820px]:text-[11.5px]",
 											children: [/* @__PURE__ */ jsx("span", {
 												className: "text-[12.5px] font-semibold text-foreground max-[820px]:text-[13px]",
-												title: comment.actor.id,
-												children: comment.actor.name
+												title: entry.actor.id,
+												children: entry.actor.name
 											}), /* @__PURE__ */ jsx("span", {
-												title: isoDateTime(comment.ts),
-												children: formatAgo(comment.ts, now)
+												title: isoDateTime(entry.ts),
+												children: formatAgo(entry.ts, now)
 											})]
 										}), /* @__PURE__ */ jsx("div", {
 											className: "min-w-0",
-											children: /* @__PURE__ */ jsx(Markdown, { text: comment.body })
+											children: /* @__PURE__ */ jsx(Markdown, { text: entry.body })
 										})]
 									})]
-								}, `${comment.ts}-${index}`))
+								}, `comment-${entry.ts}-${index}`) : /* @__PURE__ */ jsxs("div", {
+									className: "pi-kanban-event flex min-w-0 gap-1.5",
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "flex-none text-muted-foreground",
+										title: entry.actor.id,
+										children: entry.actor.name
+									}), /* @__PURE__ */ jsxs("span", {
+										className: "min-w-0 [overflow-wrap:anywhere]",
+										children: [
+											eventSummary(entry),
+											" · ",
+											formatAgo(entry.ts, now)
+										]
+									})]
+								}, `event-${entry.ts}-${entry.rev}-${index}`))
 							}),
 							/* @__PURE__ */ jsxs("div", {
 								className: "pi-kanban-composer flex max-w-[560px] min-w-0 flex-col gap-1.5",
@@ -16317,49 +16403,6 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 								})]
 							})
 						]
-					}),
-					/* @__PURE__ */ jsxs(Collapsible, {
-						className: "pi-kanban-details group/details flex max-w-[560px] min-w-0 flex-col gap-2",
-						children: [/* @__PURE__ */ jsx(CollapsibleTrigger, {
-							asChild: true,
-							children: /* @__PURE__ */ jsxs(Button, {
-								type: "button",
-								variant: "ghost",
-								size: "xs",
-								className: DETAILS_SUMMARY,
-								children: [
-									/* @__PURE__ */ jsx(ChevronRight, {
-										className: "size-3 transition-transform duration-100 group-data-[state=open]/details:rotate-90",
-										"aria-hidden": "true"
-									}),
-									"History",
-									/* @__PURE__ */ jsx("span", {
-										className: "text-[10.5px] text-faint normal-case",
-										children: events.length
-									})
-								]
-							})
-						}), /* @__PURE__ */ jsx(CollapsibleContent, {
-							className: "flex min-w-0 flex-col gap-1",
-							children: events.length === 0 ? /* @__PURE__ */ jsx("span", {
-								className: "text-[10.5px] text-faint",
-								children: "No history yet."
-							}) : events.map((event, index) => /* @__PURE__ */ jsxs("div", {
-								className: "pi-kanban-event flex min-w-0 gap-1.5",
-								children: [/* @__PURE__ */ jsx("span", {
-									className: "flex-none text-muted-foreground",
-									title: event.actor.id,
-									children: event.actor.name
-								}), /* @__PURE__ */ jsxs("span", {
-									className: "min-w-0 [overflow-wrap:anywhere]",
-									children: [
-										eventSummary(event),
-										" · ",
-										formatAgo(event.ts, now)
-									]
-								})]
-							}, `${event.ts}-${event.rev}-${index}`))
-						})]
 					})
 				]
 			}), /* @__PURE__ */ jsx("div", {
@@ -16440,7 +16483,7 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 								onClick: () => openPop("labels")
 							}), /* @__PURE__ */ jsxs(Fragment, { children: [item.labels.map((label) => /* @__PURE__ */ jsx("button", {
 								type: "button",
-								className: `${CHIP_BTN}${isScopedLabel(label) ? " gap-0 p-0" : ""}`,
+								className: isScopedLabel(label) ? CHIP_BTN_SCOPED : CHIP_BTN,
 								"data-kb-pop-toggle": "labels",
 								title: `${label} — edit labels`,
 								"aria-haspopup": "dialog",
@@ -16462,297 +16505,104 @@ function ItemDrawer({ data, form, base, labelPool, assigneePool, meId, busy, now
 								children: /* @__PURE__ */ jsx("span", { children: "—" })
 							})] })),
 							/* @__PURE__ */ jsxs("div", {
-								className: "pi-kanban-rail-related group/rail relative flex min-w-0 flex-col gap-1.5",
-								children: [
-									/* @__PURE__ */ jsxs("div", {
-										className: "flex min-w-0 items-center gap-1",
-										children: [/* @__PURE__ */ jsx("span", {
-											className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
-											children: "Related"
-										}), /* @__PURE__ */ jsx(IconButton, {
-											label: "Link a related item",
-											tooltip: "Link a related item",
-											icon: /* @__PURE__ */ jsx(Plus, {}),
-											size: "icon-sm",
-											className: RAIL_EDIT,
-											disabled: busy,
-											"aria-expanded": adding === "link",
-											onClick: () => {
-												setFormError(null);
-												setAdding(adding === "link" ? null : "link");
-											}
-										})]
-									}),
-									item.links.length === 0 ? /* @__PURE__ */ jsx("span", {
-										className: "text-[10.5px] text-faint",
-										children: "No linked items."
-									}) : /* @__PURE__ */ jsx("div", {
-										className: "flex min-w-0 flex-col gap-1",
-										children: item.links.map((link) => /* @__PURE__ */ jsxs("div", {
-											className: LIST_ROW,
-											children: [
-												/* @__PURE__ */ jsx(Badge, {
-													variant: "secondary",
-													className: LABEL_CHIP_PLAIN,
-													children: link.type
-												}),
-												/* @__PURE__ */ jsxs(Btn, {
-													variant: "outline",
-													size: "sm",
-													className: "h-6 px-1.5 text-[11px]",
-													title: "Open the linked item",
-													onClick: () => actions.openItem(item.project, link.item),
-													children: ["#", link.item]
-												}),
-												/* @__PURE__ */ jsx("span", {
-													className: "min-w-0 flex-[1_1_auto] truncate",
-													title: link.title ?? "",
-													children: link.title ?? "(missing item)"
-												}),
-												/* @__PURE__ */ jsx(IconButton, {
-													label: `Remove the ${link.type} link to #${link.item}`,
-													tooltip: "Remove this link",
-													icon: /* @__PURE__ */ jsx(X$1, { size: 12 }),
-													size: "icon-sm",
-													className: "text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground",
-													disabled: busy,
-													onClick: () => actions.unlink(link.type, link.item)
-												})
-											]
-										}, `${link.type}:${link.item}`))
-									}),
-									adding === "link" && /* @__PURE__ */ jsxs("div", {
-										className: `pi-kanban-composer-row ${ROW}`,
-										children: [
-											/* @__PURE__ */ jsx(Input, {
-												className: DRAWER_INPUT,
-												value: linkType,
-												title: "Link type (related, blocks, dup…)",
-												"aria-label": "Link type",
-												size: 7,
-												onChange: (event) => setLinkType(event.target.value)
-											}),
-											/* @__PURE__ */ jsx(Input, {
-												className: DRAWER_INPUT,
-												autoFocus: true,
-												value: linkDraft,
-												placeholder: "item #",
-												"aria-label": "Related item number",
-												size: 7,
-												inputMode: "numeric",
-												onChange: (event) => setLinkDraft(event.target.value),
-												onKeyDown: (event) => {
-													if (event.key === "Enter") {
-														event.preventDefault();
-														addLink();
-													} else if (event.key === "Escape") {
-														event.preventDefault();
-														setFormError(null);
-														setAdding(null);
-													}
-												}
-											}),
-											/* @__PURE__ */ jsx(Btn, {
-												variant: "outline",
-												disabled: busy,
-												onClick: addLink,
-												children: "Link"
-											}),
-											/* @__PURE__ */ jsx(Btn, {
-												variant: "ghost",
-												onClick: () => {
-													setFormError(null);
-													setAdding(null);
-												},
-												children: "Cancel"
-											}),
-											formError !== null && /* @__PURE__ */ jsx("span", {
-												className: "text-[11px] text-warning",
-												children: formError
-											})
-										]
+								className: "group/rail relative flex min-w-0 flex-col gap-1.5",
+								children: [/* @__PURE__ */ jsx("div", {
+									className: "flex min-w-0 items-center gap-1",
+									children: /* @__PURE__ */ jsx("span", {
+										className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
+										children: "Parent"
 									})
-								]
+								}), edit === "parent" ? /* @__PURE__ */ jsx(Input, {
+									className: INLINE_INPUT,
+									autoFocus: true,
+									inputMode: "numeric",
+									"aria-label": "Parent item number",
+									placeholder: "item #",
+									value: editDraft,
+									onChange: (event) => setEditDraft(event.target.value),
+									onBlur: commitEdit,
+									onKeyDown: (event) => {
+										if (event.key === "Enter") {
+											event.preventDefault();
+											commitEdit();
+										} else if (event.key === "Escape") {
+											event.preventDefault();
+											cancelEdit();
+										}
+									}
+								}) : data.parentItem !== null ? /* @__PURE__ */ jsxs("div", {
+									className: `pi-kanban-composer-row ${ROW}`,
+									children: [/* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: `group/editable ${EDITABLE}`,
+										"data-kb-field": "parent",
+										title: "Open the parent item",
+										onClick: () => actions.openItem(item.project, data.parentItem.number),
+										children: /* @__PURE__ */ jsxs("span", { children: [
+											"#",
+											data.parentItem.number,
+											" ",
+											data.parentItem.title || "(untitled)"
+										] })
+									}), /* @__PURE__ */ jsx(IconButton, {
+										label: "Clear the parent",
+										icon: /* @__PURE__ */ jsx(X$1, { size: 12 }),
+										size: "icon-sm",
+										className: "text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground",
+										disabled: busy,
+										onClick: () => actions.setParent(null)
+									})]
+								}) : /* @__PURE__ */ jsxs("button", {
+									type: "button",
+									className: `group/editable ${EDITABLE} empty`,
+									"data-kb-field": "parent",
+									"aria-label": "Parent",
+									title: "Set a parent item",
+									onClick: () => beginEdit("parent", ""),
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "text-faint",
+										children: "—"
+									}), /* @__PURE__ */ jsx("i", {
+										className: EDITABLE_HINT,
+										"aria-hidden": "true",
+										children: /* @__PURE__ */ jsx(Pencil, { size: 10 })
+									})]
+								})]
 							}),
 							/* @__PURE__ */ jsxs("div", {
 								className: "group/rail relative flex min-w-0 flex-col gap-1.5",
-								children: [
-									/* @__PURE__ */ jsx("div", {
-										className: "flex min-w-0 items-center gap-1",
-										children: /* @__PURE__ */ jsx("span", {
-											className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
-											children: "Fields"
-										})
-									}),
-									/* @__PURE__ */ jsxs("div", {
-										className: RAIL_ROWS,
-										children: [
-											/* @__PURE__ */ jsx("span", {
-												className: RAIL_KEY,
-												children: "Weight"
-											}),
-											editableValue("weight", "Weight", item.weight === void 0 ? "—" : String(item.weight), item.weight === void 0 ? "" : String(item.weight), {
-												className: item.weight === void 0 ? " empty" : "",
-												input: /* @__PURE__ */ jsx(Input, {
-													className: INLINE_INPUT,
-													autoFocus: true,
-													inputMode: "decimal",
-													"aria-label": "Weight",
-													value: editDraft,
-													placeholder: "—",
-													onChange: (event) => setEditDraft(event.target.value),
-													onBlur: commitEdit,
-													onKeyDown: (event) => {
-														if (event.key === "Enter") {
-															event.preventDefault();
-															commitEdit();
-														} else if (event.key === "Escape") {
-															event.preventDefault();
-															cancelEdit();
-														}
-													}
-												})
-											}),
-											/* @__PURE__ */ jsx("span", {
-												className: RAIL_KEY,
-												children: "Start"
-											}),
-											editableValue("startDate", "Start", item.startDate ?? "—", item.startDate ?? "", {
-												className: (item.startDate ?? "").length === 0 ? " empty" : "",
-												input: /* @__PURE__ */ jsx(Input, {
-													className: INLINE_INPUT,
-													autoFocus: true,
-													type: "date",
-													"aria-label": "Start date",
-													value: editDraft,
-													onChange: (event) => setEditDraft(event.target.value),
-													onBlur: commitEdit,
-													onKeyDown: (event) => {
-														if (event.key === "Enter") {
-															event.preventDefault();
-															commitEdit();
-														} else if (event.key === "Escape") {
-															event.preventDefault();
-															cancelEdit();
-														}
-													}
-												})
-											}),
-											/* @__PURE__ */ jsx("span", {
-												className: RAIL_KEY,
-												children: "Due"
-											}),
-											editableValue("dueDate", "Due", dueLabel(item.dueDate, now), item.dueDate ?? "", {
-												className: dueClass,
-												title: item.dueDate === void 0 ? "Edit the due date" : `Edit the due date (${item.dueDate})`,
-												input: /* @__PURE__ */ jsx(Input, {
-													className: INLINE_INPUT,
-													autoFocus: true,
-													type: "date",
-													"aria-label": "Due date",
-													value: editDraft,
-													onChange: (event) => setEditDraft(event.target.value),
-													onBlur: commitEdit,
-													onKeyDown: (event) => {
-														if (event.key === "Enter") {
-															event.preventDefault();
-															commitEdit();
-														} else if (event.key === "Escape") {
-															event.preventDefault();
-															cancelEdit();
-														}
-													}
-												})
-											}),
-											/* @__PURE__ */ jsx("span", {
-												className: RAIL_KEY,
-												children: "Parent"
-											}),
-											edit === "parent" ? /* @__PURE__ */ jsx(Input, {
-												className: INLINE_INPUT,
-												autoFocus: true,
-												inputMode: "numeric",
-												"aria-label": "Parent item number",
-												placeholder: "item #",
-												value: editDraft,
-												onChange: (event) => setEditDraft(event.target.value),
-												onBlur: commitEdit,
-												onKeyDown: (event) => {
-													if (event.key === "Enter") {
-														event.preventDefault();
-														commitEdit();
-													} else if (event.key === "Escape") {
-														event.preventDefault();
-														cancelEdit();
-													}
-												}
-											}) : data.parentItem !== null ? /* @__PURE__ */ jsxs("div", {
-												className: `pi-kanban-composer-row ${ROW}`,
-												children: [/* @__PURE__ */ jsx("button", {
-													type: "button",
-													className: `group/editable ${EDITABLE}`,
-													"data-kb-field": "parent",
-													title: "Open the parent item",
-													onClick: () => actions.openItem(item.project, data.parentItem.number),
-													children: /* @__PURE__ */ jsxs("span", { children: [
-														"#",
-														data.parentItem.number,
-														" ",
-														data.parentItem.title || "(untitled)"
-													] })
-												}), /* @__PURE__ */ jsx(IconButton, {
-													label: "Clear the parent",
-													icon: /* @__PURE__ */ jsx(X$1, { size: 12 }),
-													size: "icon-sm",
-													className: "text-destructive-foreground hover:bg-destructive-soft hover:text-destructive-foreground",
-													disabled: busy,
-													onClick: () => actions.setParent(null)
-												})]
-											}) : /* @__PURE__ */ jsxs("button", {
-												type: "button",
-												className: `group/editable ${EDITABLE} empty`,
-												"data-kb-field": "parent",
-												"aria-label": "Parent",
-												title: "Set a parent item",
-												onClick: () => beginEdit("parent", ""),
-												children: [/* @__PURE__ */ jsx("span", {
-													className: "text-faint",
-													children: "—"
-												}), /* @__PURE__ */ jsx("i", {
-													className: EDITABLE_HINT,
-													"aria-hidden": "true",
-													children: /* @__PURE__ */ jsx(Pencil, { size: 10 })
-												})]
-											})
-										]
-									}),
-									formError !== null && edit !== null && edit !== "description" && edit !== "title" && /* @__PURE__ */ jsx("span", {
-										className: "text-[11px] text-warning",
-										children: formError
+								children: [/* @__PURE__ */ jsx("div", {
+									className: "flex min-w-0 items-center gap-1",
+									children: /* @__PURE__ */ jsx("span", {
+										className: "min-w-0 flex-[1_1_auto] text-[10px] font-bold tracking-[0.06em] text-faint uppercase",
+										children: "Weight"
 									})
-								]
-							}),
-							/* @__PURE__ */ jsxs("div", {
-								className: "border-t border-border pt-2.5 text-[11px] leading-[1.6] text-faint",
-								children: [/* @__PURE__ */ jsxs("div", {
-									title: isoDateTime(item.updatedAt),
-									children: [
-										"rev ",
-										item.rev,
-										" · updated ",
-										formatAgo(item.updatedAt, now),
-										" by ",
-										item.updatedBy.name
-									]
-								}), /* @__PURE__ */ jsxs("div", {
-									title: isoDateTime(item.createdAt),
-									children: [
-										"created ",
-										formatAgo(item.createdAt, now),
-										" by ",
-										item.createdBy.name
-									]
+								}), editableValue("weight", "Weight", item.weight === void 0 ? "—" : String(item.weight), item.weight === void 0 ? "" : String(item.weight), {
+									className: item.weight === void 0 ? " empty" : "",
+									input: /* @__PURE__ */ jsx(Input, {
+										className: INLINE_INPUT,
+										autoFocus: true,
+										inputMode: "decimal",
+										"aria-label": "Weight",
+										value: editDraft,
+										placeholder: "—",
+										onChange: (event) => setEditDraft(event.target.value),
+										onBlur: commitEdit,
+										onKeyDown: (event) => {
+											if (event.key === "Enter") {
+												event.preventDefault();
+												commitEdit();
+											} else if (event.key === "Escape") {
+												event.preventDefault();
+												cancelEdit();
+											}
+										}
+									})
 								})]
+							}),
+							formError !== null && edit !== null && edit !== "description" && edit !== "title" && /* @__PURE__ */ jsx("span", {
+								className: "text-[11px] text-warning",
+								children: formError
 							})
 						]
 					})]
@@ -16925,6 +16775,40 @@ function swallowLiftClick() {
 	window.addEventListener("pointerdown", disarm, true);
 	window.addEventListener("touchstart", disarm, true);
 }
+/**
+* Guarded `localStorage` accessor (`null` when storage is unavailable) — the
+* folded columns are a view preference, so a browser that refuses storage
+* (private mode, disabled) keeps them in memory instead of throwing.
+*/
+function foldStorage() {
+	try {
+		const candidate = globalThis.localStorage;
+		if (candidate && typeof candidate.getItem === "function") return candidate;
+	} catch {}
+	return null;
+}
+/** The folded column ids of one view (`collapsedKey`); anything unreadable is empty. */
+function readCollapsed(key) {
+	const storage = foldStorage();
+	if (storage === null) return /* @__PURE__ */ new Set();
+	try {
+		const raw = storage.getItem(key);
+		if (raw === null) return /* @__PURE__ */ new Set();
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return /* @__PURE__ */ new Set();
+		return new Set(parsed.filter((id) => typeof id === "string" && id.length > 0));
+	} catch {
+		return /* @__PURE__ */ new Set();
+	}
+}
+/** Persist the folded column ids of one view; a full / refused store is dropped. */
+function writeCollapsed(key, ids) {
+	const storage = foldStorage();
+	if (storage === null) return;
+	try {
+		storage.setItem(key, JSON.stringify([...ids]));
+	} catch {}
+}
 /** A CSS media query as a boolean (the mobile board layout is the only user). */
 function useMediaQuery(query) {
 	const [matches, setMatches] = useState(() => typeof window === "undefined" ? false : window.matchMedia(query).matches);
@@ -16943,7 +16827,6 @@ function KanbanPanel({ plugin, host }) {
 	const [q, setQ] = useState("");
 	const [assigneeFilter, setAssigneeFilter] = useState("");
 	const [labelFilter, setLabelFilter] = useState("");
-	const [showClosedLocal, setShowClosedLocal] = useState(false);
 	const [listMenuOpen, setListMenuOpen] = useState(false);
 	/** the Add list picker (GitLab's "Add list": a label list for a project label) */
 	const [addListOpen, setAddListOpen] = useState(false);
@@ -16954,7 +16837,6 @@ function KanbanPanel({ plugin, host }) {
 	const [detail, setDetail] = useState(null);
 	const [cardDelete, setCardDelete] = useState(null);
 	const [cardDeleteError, setCardDeleteError] = useState(null);
-	const [confirmInDrawer, setConfirmInDrawer] = useState(false);
 	const [draftDirty, setDraftDirty] = useState(false);
 	/** labels preselected by a list header `+` (`labels: [column.label]`) */
 	const [newItemPreset, setNewItemPreset] = useState({ labels: [] });
@@ -16964,6 +16846,9 @@ function KanbanPanel({ plugin, host }) {
 	const [base, setBase] = useState(null);
 	const [drag, setDrag] = useState(null);
 	const [now, setNow] = useState(() => Date.now());
+	const collapseKey = collapsedKey(selected);
+	const [collapsed, setCollapsed] = useState(() => readCollapsed(collapsedKey(selected)));
+	const collapseKeyRef = useRef(collapseKey);
 	const mobile = useMediaQuery(MOBILE_QUERY);
 	/** the column the column strip highlights (follows a swipe, set by a tab tap) */
 	const [activeColumn, setActiveColumn] = useState(0);
@@ -17005,6 +16890,20 @@ function KanbanPanel({ plugin, host }) {
 		const timer = setInterval(() => setNow(Date.now()), 3e4);
 		return () => clearInterval(timer);
 	}, []);
+	useEffect(() => {
+		if (collapseKeyRef.current === collapseKey) return;
+		collapseKeyRef.current = collapseKey;
+		setCollapsed(readCollapsed(collapseKey));
+	}, [collapseKey]);
+	/** Fold / unfold one column. A folded column stays in `board.columns` (card
+	*  drops and list reorder still hit it) — only its cards are not rendered. */
+	const toggleColumnCollapsed = (id) => {
+		const next = new Set(collapsed);
+		if (next.has(id)) next.delete(id);
+		else next.add(id);
+		setCollapsed(next);
+		writeCollapsed(collapseKey, next);
+	};
 	const call = useCallback(async (method, params) => {
 		try {
 			const raw = await plugin.rpc.call(method, params);
@@ -17039,15 +16938,13 @@ function KanbanPanel({ plugin, host }) {
 		if (q.length > 0) filter.q = q;
 		if (assigneeFilter.length > 0) filter.assignee = assigneeFilter;
 		if (labelFilter.length > 0) filter.label = labelFilter;
-		if (showClosedLocal && selected.length === 0) filter.includeArchived = true;
 		if (Object.keys(filter).length > 0) params.filter = filter;
 		return params;
 	}, [
 		selected,
 		q,
 		assigneeFilter,
-		labelFilter,
-		showClosedLocal
+		labelFilter
 	]);
 	const fetchBoard = useCallback(async (generation) => {
 		const reply = await call("board", boardParams);
@@ -17072,7 +16969,6 @@ function KanbanPanel({ plugin, host }) {
 		if (q.length > 0) query.q = q;
 		if (assigneeFilter.length > 0) query.assignee = assigneeFilter;
 		if (labelFilter.length > 0) query.label = labelFilter;
-		if (showClosedLocal && selected.length === 0) query.includeArchived = "1";
 		const connection = plugin.events.open("board", query);
 		const off = connection.on("board", (data) => {
 			if (generation !== genRef.current) return;
@@ -17092,7 +16988,6 @@ function KanbanPanel({ plugin, host }) {
 		q,
 		assigneeFilter,
 		labelFilter,
-		showClosedLocal,
 		plugin,
 		fetchBoard
 	]);
@@ -17220,10 +17115,10 @@ function KanbanPanel({ plugin, host }) {
 		}, { conflictReload: true }) !== null;
 	}, [run]);
 	/**
-	* The List Options write: a project view persists the board config (so the
-	* next load, another browser and the CLI agree — `projects.json` is watched,
-	* so the SSE stream pushes the new frame by itself), the global overview has
-	* no board to write and toggles its local closed fallback.
+	* The List Options write: a project view persists its own board config
+	* (`project_update { patch: { board } }`), the global overview persists
+	* `projects.json.globalBoard` (`global_board_update { patch }`). Both stores are
+	* watched, so the SSE stream pushes the new frame by itself.
 	*/
 	const setClosedList = useCallback((next) => {
 		if (selected.length > 0) {
@@ -17233,80 +17128,59 @@ function KanbanPanel({ plugin, host }) {
 			});
 			return;
 		}
-		setShowClosedLocal(next);
+		run("global_board_update", { patch: { showClosedList: next } });
 	}, [run, selected]);
 	const setOpenList = useCallback((next) => {
-		if (selected.length === 0) return;
-		run("project_update", {
-			project: selected,
-			patch: { board: { showOpenList: next } }
-		});
+		if (selected.length > 0) {
+			run("project_update", {
+				project: selected,
+				patch: { board: { showOpenList: next } }
+			});
+			return;
+		}
+		run("global_board_update", { patch: { showOpenList: next } });
 	}, [run, selected]);
 	/** The label lists of the board on screen, in board order (`Open`/`Closed` dropped). */
 	const currentLists = useCallback(() => labelListsOf(payloadRef.current?.board.columns ?? []), []);
 	/**
 	* The board-config list write: Add list / Remove list / a reorder all send the
-	* WHOLE `board.lists` array (`project_update { patch: { board: { lists } } }`).
-	* The items are untouched — a removed list only disappears from the board, its
-	* items keep their label (GitLab's board lists). The global overview renders
-	* the union of every project's lists and has no board of its own, so the write
-	* is refused there (returns false).
+	* WHOLE label-list array — `project_update { patch: { board: { lists } } }` in a
+	* project view, `global_board_update { patch: { lists } }` in the global overview
+	* (it has its own board config, so both views behave the same). The items are
+	* untouched — a removed list only disappears from the board, its items keep
+	* their label (GitLab's board lists).
 	*/
 	const writeLists = useCallback(async (lists) => {
-		if (lists === null || selected.length === 0) return false;
-		return await run("project_update", {
+		if (lists === null) return false;
+		return (selected.length > 0 ? await run("project_update", {
 			project: selected,
 			patch: { board: { lists: boardListPatch(lists) } }
-		}) !== null;
+		}) : await run("global_board_update", { patch: { lists: boardListPatch(lists) } })) !== null;
 	}, [run, selected]);
 	/** Add a label list at the end of the board (a label that already has a list is a no-op). */
 	const addList = useCallback((label) => {
 		const next = addLabelList(currentLists(), label);
 		if (next === null) return;
-		if (selected.length === 0) {
-			setNotice("Lists belong to a project — select a project to add one");
-			return;
-		}
 		setAddListOpen(false);
 		writeLists(next).then((saved) => {
 			if (saved) hostRef.current.toast(`Added the ${label} list`, "success");
 		});
-	}, [
-		currentLists,
-		selected,
-		writeLists
-	]);
+	}, [currentLists, writeLists]);
 	/** Remove a label list from the board (its items keep their labels). */
 	const removeList = useCallback((id) => {
 		const removed = currentLists().find((list) => list.id === id);
 		const next = removeLabelList(currentLists(), id);
 		if (next === null) return;
-		if (selected.length === 0) {
-			setNotice("Lists belong to a project — select a project to remove one");
-			return;
-		}
 		writeLists(next).then((saved) => {
 			if (saved) hostRef.current.toast(`Removed the ${removed?.name ?? id} list — its items keep their labels`, "success");
 		});
-	}, [
-		currentLists,
-		selected,
-		writeLists
-	]);
+	}, [currentLists, writeLists]);
 	/** Move a label list to `index` among the label lists (the same write the drag makes). */
 	const reorderList = useCallback((id, index) => {
 		const next = moveLabelList(currentLists(), id, index);
 		if (next === null) return;
-		if (selected.length === 0) {
-			setNotice("List order belongs to a project — select a project to change it");
-			return;
-		}
 		writeLists(next);
-	}, [
-		currentLists,
-		selected,
-		writeLists
-	]);
+	}, [currentLists, writeLists]);
 	/**
 	* Delete an item for good through the `delete` RPC. A closed item goes as it
 	* is; anything else sends `force: true` (the confirmations say so first).
@@ -17644,7 +17518,7 @@ function KanbanPanel({ plugin, host }) {
 			link: () => {},
 			unlink: () => {},
 			setArchived: () => {},
-			remove: async () => null,
+			requestDelete: () => {},
 			claim: () => {},
 			release: () => {},
 			reload: () => {}
@@ -17740,7 +17614,9 @@ function KanbanPanel({ plugin, host }) {
 					if (reply !== null && archived) setDetail(null);
 				});
 			},
-			remove: () => performDelete(item),
+			requestDelete: () => {
+				setCardDelete(item);
+			},
 			claim: () => {
 				run("claim", {
 					...target,
@@ -17778,26 +17654,20 @@ function KanbanPanel({ plugin, host }) {
 				setCardDeleteError(null);
 				return;
 			}
-			if (confirmInDrawer) return;
 			const inField = (node) => node instanceof HTMLElement && (node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.tagName === "SELECT");
 			if (inField(event.target) || inField(document.activeElement)) return;
 			setDetail(null);
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [
-		detail,
-		cardDelete,
-		confirmInDrawer
-	]);
+	}, [detail, cardDelete]);
 	const meId = payload?.actor.id ?? "";
 	const projects = payload?.projects ?? [];
 	const listOptions = listOptionsOf(payload);
-	const globalView = selected.length === 0;
-	/** the Closed list is showing (or, in the global view, the local fallback is on) */
-	const closedShown = listOptions.showClosedList || globalView && showClosedLocal;
-	const closedActionLabel = globalView ? "Show closed items" : "Show Closed list";
-	const closedActionTitle = globalView ? "Global view: shows closed items in every list — select a project to use its Closed list" : "Show the Closed list";
+	/** the Closed list is showing */
+	const closedShown = listOptions.showClosedList;
+	const closedActionLabel = "Show Closed list";
+	const closedActionTitle = "Show the Closed list";
 	const filters = useMemo(() => ({
 		q,
 		assignee: assigneeFilter,
@@ -18088,6 +17958,7 @@ function KanbanPanel({ plugin, host }) {
 				children: [cols.map((column, columnIndex) => {
 					const labelIndex = labelColumns.findIndex((list) => list.id === column.id);
 					const isColumnDragged = columnDrag !== null && columnDrag.id === column.id;
+					const isCollapsed = collapsed.has(column.id);
 					const isTarget = dragState !== null && dragState.target !== null && dragState.target.column === column.id;
 					const visible = dragState !== null ? column.items.filter((item) => itemKeyOf(item.project, item.number) !== dragState.key) : column.items;
 					const dropIndex = isTarget && dragState !== null && dragState.target !== null ? Math.max(0, Math.min(visible.length, dragState.target.index)) : -1;
@@ -18115,18 +17986,6 @@ function KanbanPanel({ plugin, host }) {
 								now,
 								onOpen: (target) => openFromBoard(target.project, target.number),
 								onDragStart: (event, target) => beginDrag(event, target, column.id),
-								onClose: (target) => {
-									run("archive", {
-										project: target.project,
-										number: target.number,
-										archived: target.archived !== true,
-										expectedRev: target.rev
-									});
-								},
-								onDelete: (target) => {
-									setCardDeleteError(null);
-									setCardDelete(target);
-								},
 								onKeyDown: (event, target) => {
 									if (event.target !== event.currentTarget) return;
 									const key = event.key;
@@ -18164,18 +18023,19 @@ function KanbanPanel({ plugin, host }) {
 					if (dropBefore === column.items.length) cardNodes.push(/* @__PURE__ */ jsx("div", { className: "pi-kanban-drop h-0.5 rounded-xs bg-primary shadow-[0_0_0_3px_var(--accent-soft)]" }, `drop-${column.id}-end`));
 					const closedCount = column.closed ?? 0;
 					const closedItems = `${closedCount} closed item${closedCount === 1 ? "" : "s"}`;
-					const closedChipTitle = globalView ? `${closedItems} in ${column.name} — a global view shows them inline` : `${closedItems} in the Closed list — show it`;
-					const closedChipLabel = globalView ? `Show ${closedItems} of ${column.name} (global view)` : `Show the Closed list (${closedItems} in ${column.name})`;
+					const closedChipTitle = `${closedItems} in the Closed list — show it`;
+					const closedChipLabel = `Show the Closed list (${closedItems} in ${column.name})`;
 					return /* @__PURE__ */ jsxs("div", {
-						className: `pi-kanban-col group/col flex max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_var(--kb-col-w)] flex-col rounded-xl border bg-secondary transition-[border-color,box-shadow] duration-100 dark:bg-card data-[kanban-column-dragging=true]:opacity-60 max-[820px]:[scroll-snap-align:start] max-[820px]:[scroll-snap-stop:always] ${isTarget ? "drop border-primary-border shadow-[0_0_0_2px_var(--accent-soft)]" : "border-border"}`,
+						className: `pi-kanban-col group/col flex flex-col rounded-xl border bg-secondary transition-[border-color,box-shadow] duration-100 dark:bg-card data-[kanban-column-dragging=true]:opacity-60 max-[820px]:[scroll-snap-align:start] max-[820px]:[scroll-snap-stop:always] ${isCollapsed ? "w-[168px] max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_auto] self-start" : "max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_var(--kb-col-w)]"} ${isTarget ? "drop border-primary-border shadow-[0_0_0_2px_var(--accent-soft)]" : "border-border"}`,
 						"data-kanban-column": column.id,
 						"data-kanban-list": column.kind,
+						"data-kanban-column-collapsed": isCollapsed ? "true" : void 0,
 						"data-kanban-column-dragging": isColumnDragged ? "true" : void 0,
 						"data-active": mobile && columnIndex === activeColumn ? "true" : void 0,
 						children: [/* @__PURE__ */ jsxs("div", {
 							className: "flex min-w-0 flex-none items-center gap-[7px] p-[9px_10px_7px] max-[820px]:min-h-12 max-[820px]:p-[4px_6px_4px_10px]",
 							children: [
-								column.kind === "label" && !globalView && /* @__PURE__ */ jsx("button", {
+								column.kind === "label" && /* @__PURE__ */ jsx("button", {
 									type: "button",
 									className: "pi-kanban-col-handle -ml-0.5 flex size-4 flex-none cursor-grab touch-none items-center justify-center rounded-xs border-0 bg-transparent p-0 text-faint opacity-0 transition-opacity duration-100 group-focus-within/col:opacity-100 group-hover/col:opacity-100 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary active:cursor-grabbing max-[820px]:hidden",
 									"data-kanban-column-handle": column.id,
@@ -18214,56 +18074,77 @@ function KanbanPanel({ plugin, host }) {
 									})
 								}),
 								/* @__PURE__ */ jsxs("span", {
-									className: "pi-kanban-col-actions ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/col:opacity-100 group-hover/col:opacity-100 max-[820px]:opacity-100",
-									children: [column.kind !== "closed" && /* @__PURE__ */ jsx(IconButton, {
-										label: `Add item to ${column.name}`,
-										tooltip: "Add item to this list",
-										icon: /* @__PURE__ */ jsx(Plus, {}),
-										size: "icon-sm",
-										className: "pi-kanban-col-btn text-faint hover:bg-accent hover:text-foreground",
-										onClick: () => openNewItem(column)
-									}), column.kind === "label" && !globalView && /* @__PURE__ */ jsxs(DropdownMenu, {
-										modal: false,
-										children: [/* @__PURE__ */ jsx(DropdownMenuTrigger, {
-											asChild: true,
-											children: /* @__PURE__ */ jsx(IconButton, {
-												label: `List options for ${column.name}`,
-												tooltip: "List options",
-												icon: /* @__PURE__ */ jsx(EllipsisVertical, {}),
-												size: "icon-sm",
-												className: "pi-kanban-col-menu-btn text-faint hover:bg-accent hover:text-foreground",
-												"data-kanban-column-menu": column.id
-											})
-										}), /* @__PURE__ */ jsxs(DropdownMenuContent, {
-											"aria-label": `List options for ${column.name}`,
-											align: "end",
-											className: "pi-kanban-colmenu-content w-auto min-w-[168px]",
-											children: [
-												/* @__PURE__ */ jsx(DropdownMenuItem, {
-													disabled: labelIndex <= 0,
-													"data-kanban-column-move": "left",
-													onSelect: () => reorderList(column.id, labelIndex - 1),
-													children: "Move list left"
-												}),
-												/* @__PURE__ */ jsx(DropdownMenuItem, {
-													disabled: labelIndex < 0 || labelIndex >= labelColumns.length - 1,
-													"data-kanban-column-move": "right",
-													onSelect: () => reorderList(column.id, labelIndex + 1),
-													children: "Move list right"
-												}),
-												/* @__PURE__ */ jsx(DropdownMenuSeparator, {}),
-												/* @__PURE__ */ jsx(DropdownMenuItem, {
-													variant: "destructive",
-													"data-kanban-column-remove": "",
-													onSelect: () => removeList(column.id),
-													children: "Remove list"
+									className: `pi-kanban-col-actions ml-auto flex flex-none items-center gap-0.5 transition-opacity duration-100 group-focus-within/col:opacity-100 group-hover/col:opacity-100 max-[820px]:opacity-100 ${isCollapsed ? "opacity-100" : "opacity-0"}`,
+									children: [
+										/* @__PURE__ */ jsx(IconButton, {
+											label: `${isCollapsed ? "Expand" : "Collapse"} ${column.name}`,
+											tooltip: isCollapsed ? "Expand this list" : "Collapse this list",
+											icon: /* @__PURE__ */ jsx(ChevronRight, {
+												className: `transition-transform duration-100 ${isCollapsed ? "rotate-90" : ""}`,
+												"aria-hidden": "true"
+											}),
+											size: "icon-sm",
+											className: "pi-kanban-col-fold text-faint hover:bg-accent hover:text-foreground",
+											"aria-expanded": !isCollapsed,
+											"data-kanban-column-collapse": column.id,
+											onClick: () => toggleColumnCollapsed(column.id)
+										}),
+										column.kind !== "closed" && !isCollapsed && /* @__PURE__ */ jsx(IconButton, {
+											label: `Add item to ${column.name}`,
+											tooltip: "Add item to this list",
+											icon: /* @__PURE__ */ jsx(Plus, {}),
+											size: "icon-sm",
+											className: "pi-kanban-col-btn text-faint hover:bg-accent hover:text-foreground",
+											onClick: () => openNewItem(column)
+										}),
+										column.kind === "label" && /* @__PURE__ */ jsxs(DropdownMenu, {
+											modal: false,
+											children: [/* @__PURE__ */ jsx(DropdownMenuTrigger, {
+												asChild: true,
+												children: /* @__PURE__ */ jsx(IconButton, {
+													label: `List options for ${column.name}`,
+													tooltip: "List options",
+													icon: /* @__PURE__ */ jsx(EllipsisVertical, {}),
+													size: "icon-sm",
+													className: "pi-kanban-col-menu-btn text-faint hover:bg-accent hover:text-foreground",
+													"data-kanban-column-menu": column.id
 												})
-											]
-										})]
-									})]
+											}), /* @__PURE__ */ jsxs(DropdownMenuContent, {
+												"aria-label": `List options for ${column.name}`,
+												align: "end",
+												className: "pi-kanban-colmenu-content w-auto min-w-[168px]",
+												children: [
+													/* @__PURE__ */ jsx(DropdownMenuItem, {
+														disabled: labelIndex <= 0,
+														"data-kanban-column-move": "left",
+														onSelect: () => reorderList(column.id, labelIndex - 1),
+														children: "Move list left"
+													}),
+													/* @__PURE__ */ jsx(DropdownMenuItem, {
+														disabled: labelIndex < 0 || labelIndex >= labelColumns.length - 1,
+														"data-kanban-column-move": "right",
+														onSelect: () => reorderList(column.id, labelIndex + 1),
+														children: "Move list right"
+													}),
+													/* @__PURE__ */ jsx(DropdownMenuItem, {
+														"data-kanban-column-collapse-menu": column.id,
+														onSelect: () => toggleColumnCollapsed(column.id),
+														children: isCollapsed ? "Expand list" : "Collapse list"
+													}),
+													/* @__PURE__ */ jsx(DropdownMenuSeparator, {}),
+													/* @__PURE__ */ jsx(DropdownMenuItem, {
+														variant: "destructive",
+														"data-kanban-column-remove": "",
+														onSelect: () => removeList(column.id),
+														children: "Remove list"
+													})
+												]
+											})]
+										})
+									]
 								})
 							]
-						}), /* @__PURE__ */ jsxs("div", {
+						}), !isCollapsed && /* @__PURE__ */ jsxs("div", {
 							className: "pi-kanban-col-items flex min-h-0 flex-[1_1_auto] flex-col gap-1.5 overflow-y-auto p-[0_8px_8px] [scrollbar-color:var(--scrollbar-thumb)_transparent] [scrollbar-width:thin] max-[820px]:gap-2",
 							children: [cardNodes, column.items.length === 0 && !isTarget && /* @__PURE__ */ jsx("div", {
 								className: "my-0.5 rounded-[var(--kb-radius-card)] border border-dashed border-border px-2 py-3.5 text-center text-[11px] text-faint",
@@ -18271,7 +18152,7 @@ function KanbanPanel({ plugin, host }) {
 							})]
 						})]
 					}, column.id);
-				}), !globalView && /* @__PURE__ */ jsx("div", {
+				}), /* @__PURE__ */ jsx("div", {
 					className: "pi-kanban-addlist flex flex-none items-start",
 					children: /* @__PURE__ */ jsxs(Btn, {
 						variant: "outline",
@@ -18387,28 +18268,21 @@ function KanbanPanel({ plugin, host }) {
 								}),
 								/* @__PURE__ */ jsx(DropdownMenuCheckboxItem, {
 									checked: listOptions.showOpenList,
-									disabled: globalView,
 									"data-kanban-listoption": "show-open-list",
 									onCheckedChange: () => setOpenList(!listOptions.showOpenList),
 									children: "Show Open list"
 								}),
 								/* @__PURE__ */ jsx(DropdownMenuCheckboxItem, {
 									checked: listOptions.showClosedList,
-									disabled: globalView,
 									"data-kanban-listoption": "show-closed-list",
 									onCheckedChange: () => setClosedList(!listOptions.showClosedList),
 									children: "Show Closed list"
 								}),
 								/* @__PURE__ */ jsx(DropdownMenuSeparator, {}),
 								/* @__PURE__ */ jsx(DropdownMenuItem, {
-									disabled: globalView,
 									"data-kanban-listoption": "add-list",
 									onSelect: () => setAddListOpen(true),
 									children: "Add list…"
-								}),
-								globalView && /* @__PURE__ */ jsx("p", {
-									className: "px-2 pt-1 pb-1.5 text-[10.5px] leading-[1.5] text-faint",
-									children: "List options belong to a project — select a project to change them."
 								})
 							]
 						})]
@@ -18576,10 +18450,9 @@ function KanbanPanel({ plugin, host }) {
 								/* @__PURE__ */ jsxs("label", {
 									className: `${SHEET_ROW} pi-kanban-sheet-row cursor-pointer`,
 									"data-kanban-sheet-row": "show-open-list",
-									title: globalView ? "Select a project to change its lists" : "Show the Open list",
+									title: "Show the Open list",
 									children: [/* @__PURE__ */ jsx(Checkbox, {
 										checked: listOptions.showOpenList,
-										disabled: globalView,
 										"aria-label": "Show Open list",
 										onCheckedChange: () => setOpenList(!listOptions.showOpenList)
 									}), "Show Open list"]
@@ -18587,10 +18460,9 @@ function KanbanPanel({ plugin, host }) {
 								/* @__PURE__ */ jsxs("label", {
 									className: `${SHEET_ROW} pi-kanban-sheet-row cursor-pointer`,
 									"data-kanban-sheet-row": "show-closed-list",
-									title: globalView ? "Select a project to change its lists" : "Show the Closed list",
+									title: "Show the Closed list",
 									children: [/* @__PURE__ */ jsx(Checkbox, {
 										checked: closedShown,
-										disabled: globalView,
 										"aria-label": "Show Closed list",
 										onCheckedChange: () => setClosedList(!listOptions.showClosedList)
 									}), "Show Closed list"]
@@ -18787,9 +18659,6 @@ function KanbanPanel({ plugin, host }) {
 					const params = { name: values.name.trim() };
 					if (values.id.trim().length > 0) params.id = values.id.trim();
 					if (values.description.trim().length > 0) params.description = values.description.trim();
-					if (values.repos.trim().length > 0) params.repos = values.repos.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
-					if (values.paths.trim().length > 0) params.paths = values.paths.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
-					if (values.columns.trim().length > 0) params.columns = columnsFromText(values.columns);
 					run("project_create", params).then((reply) => {
 						if (reply === null) return;
 						const created = reply.project;
@@ -18806,7 +18675,7 @@ function KanbanPanel({ plugin, host }) {
 				onDirtyChange: setDraftDirty,
 				onClose: () => setDetail(null),
 				onSave: (values, baseValues) => {
-					const patch = projectPatchFromForm(baseValues, values, projects.find((entry) => entry.id === detail.project)?.repos ?? []);
+					const patch = projectPatchFromForm(baseValues, values);
 					if (Object.keys(patch).length === 0) {
 						setDetail(null);
 						return;
@@ -18841,8 +18710,7 @@ function KanbanPanel({ plugin, host }) {
 				busy,
 				now,
 				actions: drawerActions,
-				onDirtyChange: setDraftDirty,
-				onConfirmChange: setConfirmInDrawer
+				onDirtyChange: setDraftDirty
 			}, `${detailKey}:${itemData.view.item.number}`) : /* @__PURE__ */ jsxs("div", {
 				className: "pi-kanban-drawer absolute top-0 right-0 bottom-0 z-20 flex w-[min(var(--kb-drawer-w),100%)] flex-col border-l border-border bg-card shadow-[var(--shadow-sheet)] [--kb-drawer-w:880px] max-[820px]:fixed max-[820px]:inset-0 max-[820px]:h-[100dvh] max-[820px]:w-full max-[820px]:border-l-0 max-[820px]:pt-[env(safe-area-inset-top,0px)]",
 				"data-kanban-detail-loading": "",
@@ -18851,15 +18719,16 @@ function KanbanPanel({ plugin, host }) {
 				tabIndex: -1,
 				children: [/* @__PURE__ */ jsxs("div", {
 					className: "flex min-h-11 min-w-0 flex-none items-center gap-2 border-b border-border px-3 py-2.5",
-					children: [/* @__PURE__ */ jsxs("div", {
+					children: [/* @__PURE__ */ jsx("div", {
 						className: "flex min-w-0 flex-[1_1_auto] items-baseline gap-1.5 overflow-hidden text-xs whitespace-nowrap text-ellipsis text-muted-foreground",
-						children: [/* @__PURE__ */ jsxs("span", {
-							className: "flex-none font-mono text-[10.5px] text-muted-foreground",
-							children: ["#", detail.number]
-						}), /* @__PURE__ */ jsx("span", {
-							className: "truncate",
-							children: detail.project
-						})]
+						children: /* @__PURE__ */ jsxs("span", {
+							className: "pi-kanban-detail-key flex-none truncate font-mono text-[10.5px] text-muted-foreground",
+							children: [
+								detail.project,
+								"#",
+								detail.number
+							]
+						})
 					}), /* @__PURE__ */ jsx(IconButton, {
 						label: "Close",
 						tooltip: "Close (Esc)",
@@ -18967,7 +18836,6 @@ function KanbanPanel({ plugin, host }) {
 					lists: projectBoardLists(payload.projects.find((entry) => entry.id === item.project)),
 					board: payload.board
 				});
-				const closed = item.archived === true;
 				return /* @__PURE__ */ jsx(Sheet, {
 					open: true,
 					onOpenChange: (next) => {
@@ -19047,33 +18915,6 @@ function KanbanPanel({ plugin, host }) {
 											openItem(item.project, item.number);
 										},
 										children: "Open details"
-									}),
-									/* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: `${SHEET_ROW} pi-kanban-sheet-row`,
-										"data-kanban-sheet-row": "archive",
-										onClick: () => {
-											setSheet(null);
-											run("archive", {
-												project: item.project,
-												number: item.number,
-												archived: !closed,
-												expectedRev: item.rev
-											});
-										},
-										children: closed ? "Reopen" : "Close"
-									}),
-									/* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: `${SHEET_ROW} pi-kanban-sheet-row border-destructive-border text-destructive-foreground active:bg-destructive-soft`,
-										"data-kanban-sheet-row": "delete",
-										onClick: () => {
-											sheetTriggerRef.current = null;
-											setSheet(null);
-											setCardDeleteError(null);
-											setCardDelete(item);
-										},
-										children: "Delete…"
 									})
 								]
 							})

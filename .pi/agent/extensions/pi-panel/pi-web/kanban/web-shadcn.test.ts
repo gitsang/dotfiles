@@ -249,12 +249,13 @@ test("the bundle stays one self-contained ES module: react* external, radix/luci
 	for (const hook of ["pi-kanban-action", "pi-kanban-filterbtn", "pi-kanban-listmenu-btn"]) {
 		assert.ok(BUNDLE.includes(hook), `web.js lost the marker ${hook}`);
 	}
-	// …including the K3 controls: the card's own Button, the two Collapsible
-	// triggers, the Command option rows, the closed-chip Badge and the move sheet
+	// …including the K3 controls: the card's own Button, the rail's Collapsible
+	// trigger, the Command option rows, the closed-chip Badge and the move sheet
 	for (const hook of [
 		"pi-kanban-card-open",
-		"pi-kanban-details-summary",
 		"pi-kanban-rail-summary",
+		"pi-kanban-detail-edit",
+		"pi-kanban-activity-controls",
 		"pi-kanban-pop-opt",
 		"pi-kanban-closed-chip",
 		"pi-kanban-sheet-row",

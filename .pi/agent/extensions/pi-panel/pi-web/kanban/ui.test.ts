@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+	type KanbanEvent,
 	ORDER_STEP as MODEL_ORDER_STEP,
 	canonicalScopedLabel as modelCanonicalScopedLabel,
 	defaultBoardConfig,
@@ -25,6 +26,7 @@ import {
 	CLOSED_LIST,
 	COLUMN_TONES,
 	COLUMN_WIDTH_PX,
+	COLLAPSED_STORAGE_PREFIX,
 	DEFAULT_BOARD_LISTS,
 	DEFAULT_COLUMNS,
 	DEFAULT_LIST_OPTIONS,
@@ -46,6 +48,7 @@ import {
 	childProgress,
 	closedCountOf,
 	closedNoticeOf,
+	collapsedKey,
 	columnDropIndex,
 	columnIndexFromScroll,
 	columnPositionLabel,
@@ -54,8 +57,6 @@ import {
 	columnTone,
 	columnWidthCss,
 	columnWidthPx,
-	columnsFromText,
-	columnsToText,
 	compareOrder,
 	currentListId,
 	drawerRailOpen,
@@ -89,13 +90,12 @@ import {
 	listName,
 	listOptionsOf,
 	listTone,
+	mergeActivity,
 	moveLabelList,
 	normalizeQuery,
 	parseMarkdown,
 	parseMarkdownInline,
 	patchFromForm,
-	pathsFromText,
-	pathsToText,
 	planDrop,
 	projectBoardLists,
 	projectColumns,
@@ -104,8 +104,6 @@ import {
 	projectIdPreview,
 	projectPatchFromForm,
 	removeLabelList,
-	reposFromText,
-	reposToText,
 	safeUrl,
 	shortActor,
 	sortByOrder,
@@ -880,47 +878,19 @@ test("PROJECT_ID_PATTERN accepts lowercase slugs only", () => {
 	assert.equal(PROJECT_ID_PATTERN.test("a".repeat(49)), false);
 });
 
-test("project form text fields round-trip repos, paths and columns", () => {
-	assert.equal(
-		reposToText([{ remote: "git@github.com:org/a.git" }, { path: "/src/b" }, { branch: "x" }]),
-		"git@github.com:org/a.git\n/src/b",
-	);
-	assert.deepEqual(reposFromText("  git@github.com:org/a.git \n\n/src/b\n/src/b "), [
-		"git@github.com:org/a.git",
-		"/src/b",
-	]);
-	assert.equal(pathsToText(["/a", "/b"]), "/a\n/b");
-	assert.deepEqual(pathsFromText("/a\n\n /b "), ["/a", "/b"]);
-
-	const text = columnsToText(project().columns);
-	assert.equal(text, "doing | Doing | doing | open\nshipped | Shipped | done | done");
-	assert.deepEqual(columnsFromText(text), project().columns);
-	// short forms: name/canonical default to the id, `done` defaults to canonical === "done"
-	assert.deepEqual(columnsFromText("backlog\nshipped | Shipped\nblocked | Blocked | done | yes"), [
-		{ id: "backlog", name: "backlog", canonical: "backlog", done: false },
-		{ id: "shipped", name: "Shipped", canonical: "shipped", done: false },
-		{ id: "blocked", name: "Blocked", canonical: "done", done: true },
-	]);
-	// blank lines and duplicate ids are dropped
-	assert.deepEqual(columnsFromText("  \ntodo | Todo\ntodo | Again"), [
-		{ id: "todo", name: "Todo", canonical: "todo", done: false },
-	]);
-	assert.deepEqual(columnsFromText("   "), []);
-});
-
 test("projectFormFromProject fills every field and projectPatchFromForm only sends what changed", () => {
 	const base = projectFormFromProject(project());
 	assert.equal(base.id, "yvault");
 	assert.equal(base.name, "Yvault");
 	assert.equal(base.description, "the yvault family");
-	assert.equal(base.repos, "git@github.com:org/yvault-factory.git\n/home/me/src/yvault-cd");
-	assert.equal(base.paths, "/home/me/src/yvault-apps");
-	assert.equal(base.columns, "doing | Doing | doing | open\nshipped | Shipped | done | done");
+	// the dialog edits name + description only: repos/paths/columns are not form
+	// fields any more (the project record keeps them, no patch is sent for them)
+	assert.deepEqual(Object.keys(base).sort(), ["description", "id", "name"]);
 	assert.equal(projectFormDirty(base, { ...base }), false);
 	assert.deepEqual(projectPatchFromForm(base, { ...base }), {});
 
 	// whitespace-only edits are not changes
-	assert.deepEqual(projectPatchFromForm(base, { ...base, name: "  Yvault ", repos: `${base.repos}\n` }), {});
+	assert.deepEqual(projectPatchFromForm(base, { ...base, name: "  Yvault " }), {});
 
 	const renamed = projectPatchFromForm(base, { ...base, name: "Yvault family" });
 	assert.deepEqual(renamed, { name: "Yvault family" });
@@ -928,21 +898,18 @@ test("projectFormFromProject fills every field and projectPatchFromForm only sen
 	const cleared = projectPatchFromForm(base, { ...base, description: "   " });
 	assert.deepEqual(cleared, { description: null });
 
-	const lists = projectPatchFromForm(base, {
+	// a save never carries repos/paths/columns: the stored values stay untouched
+	const both = projectPatchFromForm(base, {
 		...base,
-		repos: "https://github.com/org/yvault-apps",
-		paths: "",
-		columns: "backlog | Backlog",
+		name: "Renamed",
+		description: "new copy",
 	});
-	assert.deepEqual(lists, {
-		repos: ["https://github.com/org/yvault-apps"],
-		paths: [],
-		columns: [{ id: "backlog", name: "Backlog", canonical: "backlog", done: false }],
-	});
+	assert.deepEqual(both, { name: "Renamed", description: "new copy" });
+	assert.deepEqual(Object.keys(both).sort(), ["description", "name"]);
 
 	// a new project starts from an empty form
 	const fresh = projectFormFromProject(null);
-	assert.deepEqual(fresh, { id: "", name: "", description: "", repos: "", paths: "", columns: "" });
+	assert.deepEqual(fresh, { id: "", name: "", description: "" });
 	assert.equal(projectFormDirty(fresh, { ...fresh, name: "Fresh" }), true);
 });
 
@@ -951,9 +918,6 @@ test("validateProjectForm requires a name and accepts any id (the store slugifie
 		id: "",
 		name: "Yvault",
 		description: "",
-		repos: "",
-		paths: "",
-		columns: "",
 	};
 	assert.equal(validateProjectForm(values, { isNew: true }), null);
 	assert.equal(validateProjectForm({ ...values, name: "  " }, { isNew: true }), "name is required");
@@ -982,38 +946,147 @@ test("projectIdPreview mirrors slugifyProjectId in kanban/model.ts", () => {
 	}
 });
 
-test("projectPatchFromForm keeps the repos fields the textarea does not show", () => {
+test("projectPatchFromForm never touches the stored repos, paths or columns", () => {
 	const repos = [
 		{ remote: "git@github.com:org/a.git", path: "/home/me/src/a", branch: "main" },
 		{ path: "/home/me/src/b" },
 	];
-	const base = projectFormFromProject(
-		project({ repos } as Partial<KanbanProject>),
-	) as ProjectFormValues;
-	assert.equal(base.repos, "git@github.com:org/a.git\n/home/me/src/b");
+	const base = projectFormFromProject(project({ repos } as Partial<KanbanProject>));
+	assert.deepEqual(Object.keys(base).sort(), ["description", "id", "name"]);
 
-	// opening and cancelling (or saving an unrelated field) never touches repos
-	assert.deepEqual(projectPatchFromForm(base, { ...base }, repos), {});
+	// opening and cancelling (or saving an unrelated field) sends nothing for them
+	assert.deepEqual(projectPatchFromForm(base, { ...base }), {});
+	assert.deepEqual(projectPatchFromForm(base, { ...base, name: "Renamed" }), { name: "Renamed" });
+	// the dialog has no field for them at all: a patch can never carry one
+	for (const key of ["repos", "paths", "columns", "board", "labels"]) {
+		assert.equal(key in projectPatchFromForm(base, { ...base, name: "X", description: "Y" }), false, key);
+	}
+});
+
+test("mergeActivity merges comments + events into one feed (no doubled comments)", () => {
+	const me = { id: "human:sang", kind: "human" as const, name: "sang" };
+	const bot = { id: "agent:bot", kind: "agent" as const, name: "bot" };
+	const comments = [
+		{ ts: 100, actor: me, body: "first" },
+		{ ts: 300, actor: bot, body: "third" },
+	];
+	const events: KanbanEvent[] = [
+		{ ts: 50, actor: me, item: 1, op: "create", patch: {}, rev: 1 },
+		{ ts: 100, actor: me, item: 1, op: "comment", patch: { comments: [0, 1] }, rev: 2 },
+		{ ts: 200, actor: bot, item: 1, op: "update", patch: { title: ["a", "b"] }, rev: 3 },
+		{ ts: 300, actor: bot, item: 1, op: "comment", patch: { comments: [1, 2] }, rev: 4 },
+	];
+
+	// newest first is the default order: ts descending
+	const newest = mergeActivity(comments, events, { showComments: true, showHistory: true, order: "newest" });
 	assert.deepEqual(
-		projectPatchFromForm(base, { ...base, name: "Renamed" }, repos),
-		{ name: "Renamed" },
+		newest.map((entry) => `${entry.kind}:${entry.ts}`),
+		["comment:300", "event:200", "comment:100", "event:50"],
+	);
+	// the `op:"comment"` events are dropped: a comment prints exactly once
+	assert.equal(newest.some((entry) => entry.kind === "event" && entry.op === "comment"), false);
+	assert.equal(newest.filter((entry) => entry.kind === "comment").length, comments.length);
+
+	// oldest first is chronological; ties keep the comment first in both orders
+	const oldest = mergeActivity(comments, events, { showComments: true, showHistory: true, order: "oldest" });
+	assert.deepEqual(
+		oldest.map((entry) => `${entry.kind}:${entry.ts}`),
+		["event:50", "comment:100", "event:200", "comment:300"],
+	);
+	const tied: Array<{ kind: string; ts: number }> = [
+		...mergeActivity(
+			[{ ts: 200, actor: me, body: "same" }],
+			[{ ts: 200, actor: me, item: 1, op: "update", patch: {}, rev: 9 }] as KanbanEvent[],
+			{ showComments: true, showHistory: true, order: "newest" },
+		).map((entry) => ({ kind: entry.kind, ts: entry.ts })),
+		...mergeActivity(
+			[{ ts: 200, actor: me, body: "same" }],
+			[{ ts: 200, actor: me, item: 1, op: "update", patch: {}, rev: 9 }] as KanbanEvent[],
+			{ showComments: true, showHistory: true, order: "oldest" },
+		).map((entry) => ({ kind: entry.kind, ts: entry.ts })),
+	];
+	assert.deepEqual(
+		tied,
+		[
+			{ kind: "comment", ts: 200 },
+			{ kind: "event", ts: 200 },
+			{ kind: "comment", ts: 200 },
+			{ kind: "event", ts: 200 },
+		],
 	);
 
-	// adding a line keeps the untouched line's path/branch
-	const added = projectPatchFromForm(base, { ...base, repos: `${base.repos}\n/tmp/c` }, repos);
-	assert.deepEqual(added.repos, [
-		{ remote: "git@github.com:org/a.git", path: "/home/me/src/a", branch: "main" },
-		{ path: "/home/me/src/b" },
-		"/tmp/c",
-	]);
+	// the two checkboxes drop one half each
+	const commentsOnly = mergeActivity(comments, events, { showComments: true, showHistory: false, order: "newest" });
+	assert.deepEqual(commentsOnly.map((entry) => entry.kind), ["comment", "comment"]);
+	const historyOnly = mergeActivity(comments, events, { showComments: false, showHistory: true, order: "oldest" });
+	assert.deepEqual(historyOnly.map((entry) => `${entry.kind}:${entry.ts}`), ["event:50", "event:200"]);
+	assert.deepEqual(mergeActivity(comments, events, { showComments: false, showHistory: false, order: "newest" }), []);
 
-	// an edited line is sent as plain text (the store normalises it)
-	const edited = projectPatchFromForm(
-		base,
-		{ ...base, repos: "https://github.com/org/other\n/home/me/src/b" },
-		repos,
-	);
-	assert.deepEqual(edited.repos, ["https://github.com/org/other", { path: "/home/me/src/b" }]);
+	// the entry carries what the two renderers need
+	const [commentEntry] = mergeActivity(comments, [], { showComments: true, showHistory: false, order: "newest" });
+	assert.equal(commentEntry.kind, "comment");
+	// newest first: the ts 300 comment (the bot's) leads
+	assert.equal(commentEntry.kind === "comment" && commentEntry.actor.id, bot.id);
+	assert.equal(commentEntry.kind === "comment" && commentEntry.body, "third");
+	const eventEntry = newest.find((entry) => entry.kind === "event");
+	assert.equal(eventEntry !== undefined && eventEntry.kind === "event" && eventEntry.op, "update");
+	assert.equal(eventEntry !== undefined && eventEntry.kind === "event" && eventEntry.rev, 3);
+	// an event with no patch is still an entry (`eventSummary` prints the op)
+	const bare = mergeActivity([], [{ ts: 5, actor: me, item: 1, op: "claim", patch: {}, rev: 1 }] as KanbanEvent[], {
+		showComments: false,
+		showHistory: true,
+		order: "newest",
+	});
+	assert.equal(bare.length, 1);
+	assert.equal(bare[0] !== undefined && bare[0].kind === "event" && eventSummary(bare[0]), "claim");
+
+	// the input arrays are never mutated
+	assert.equal(comments.length, 2);
+	assert.equal(events.length, 4);
+});
+
+test("the project dialog edits name (+ id when new) and the description only", () => {
+	const tsx = readSource("web.tsx");
+	const dialog = tsx.slice(tsx.indexOf("function ProjectDialog("), tsx.indexOf("// Delete confirmation"));
+	// the repos / paths / columns textareas are gone: the project record keeps the
+	// fields (kernel + RPC + tool), the dialog simply never sends them
+	for (const gone of [
+		"pi-kanban-project-repos",
+		"pi-kanban-project-paths",
+		"pi-kanban-project-columns",
+		"Repositories",
+		"Local paths",
+		"Columns",
+		"PROJECTS_TEXT_HINT",
+		"PROJECTS_COLUMNS_HINT",
+	]) {
+		assert.equal(dialog.includes(gone), false, `the project dialog still renders ${gone}`);
+	}
+	assert.ok(dialog.includes('id="pi-kanban-project-name"'), "Name stays");
+	assert.ok(dialog.includes('id="pi-kanban-project-id"'), "Id stays (mode === \"new\" only)");
+	assert.ok(dialog.includes('mode === "new" && ('), "the Id field is the new-project branch");
+	assert.ok(dialog.includes('id="pi-kanban-project-description"'), "Description stays");
+	assert.equal((dialog.match(/<Field\b/g) ?? []).length, 3, "exactly three fields: Name, Id (new), Description");
+	// the form's state only has those three keys (no repos/paths/columns anywhere)
+	for (const gone of ["values.repos", "values.paths", "values.columns", "base.repos", "base.columns"]) {
+		assert.equal(dialog.includes(gone), false, `the project dialog still reads ${gone}`);
+	}
+	// the create branch sends name/id/description only
+	const create = tsx.slice(tsx.indexOf('mode="new"'), tsx.indexOf('mode="edit"'));
+	assert.ok(create.includes('run("project_create", params)'), "the create branch");
+	for (const gone of ["params.repos", "params.paths", "params.columns", "columnsFromText"]) {
+		assert.equal(create.includes(gone), false, `project_create still sends ${gone}`);
+	}
+	// the edit branch patches name/description only
+	const edit = tsx.slice(tsx.indexOf('mode="edit"'), tsx.indexOf('detail.kind === "item"'));
+	assert.ok(edit.includes("projectPatchFromForm(baseValues, values)"), "the edit branch sends the 2-field patch");
+	assert.equal(edit.includes("currentRepos"), false, "no repos snapshot is passed any more");
+	for (const gone of ["patch.repos", "patch.paths", "patch.columns", "columnsFromText"]) {
+		assert.equal(edit.includes(gone), false, `project_update still sends ${gone}`);
+	}
+	// the kernel/RPC/tool surface still knows the fields (only the UI dropped them)
+	const rpc = readSource("rpc.ts");
+	assert.match(rpc, /PROJECT_PATCH_FIELDS = \[[^\]]*"repos"[^\]]*"paths"[^\]]*"columns"/s, "the RPC keeps its project patch whitelist");
 });
 
 test("every kanban surface is a modal dialog (so the host Escape closes only it)", () => {
@@ -1323,24 +1396,37 @@ test("emptyStateOf: a board whose items are all closed says so instead of 'No it
 		columns: [boardColumn("doing", "doing", false, [], 0)],
 	});
 	assert.equal(emptyStateOf(plain), null);
-	// the global overview drops empty columns, so it has no closed count to read:
-	// a closed-out global board is still "no-items" (the empty state offers Show closed)
+	// the global overview keeps its columns too now (its own board config always
+	// carries Open), so its closed counts are there and it reads "all-closed"
+	const closedGlobal = boardPayload({
+		projects: ["alpha"],
+		columns: [boardColumn("open", "open", false, [], 3)],
+	});
+	assert.equal(emptyStateOf(closedGlobal), "all-closed");
+	// …and a global payload with no column at all (Open off, no label list, Closed
+	// hidden) has nothing to render: that is still "no-items"
 	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"] })), "no-items");
 });
 
-test("emptyStateOf: both payload shapes (project keeps empty columns, global drops them)", () => {
+test("emptyStateOf: both payload shapes keep empty columns; only a payload with no column is empty", () => {
 	const filter: BoardFilters = { q: "zzz", assignee: "", label: "" };
 	const item1 = item({ number: 1 });
-	const columns = [
-		boardColumn("todo", "todo", false, [item1]),
-		boardColumn("doing", "doing", false),
-	];
+	const columns = [boardColumn("todo", "todo", false, [item1]), boardColumn("doing", "doing", false)];
 
-	// a board with cards is never empty
+	// a board with cards is never empty — either scope
 	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"], columns })), null);
 	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"], columns }), filter), null);
+	assert.equal(emptyStateOf(boardPayload({ scope: "project", project: "alpha", projects: ["alpha"], columns })), null);
 
-	// global overview with nothing on it (it drops empty columns)
+	// a global board whose columns are all empty renders them (an added list is
+	// visible before it holds a card, and the column + stays reachable) — exactly
+	// like a project board
+	const emptyColumns = [boardColumn("open", "open", false, []), boardColumn("todo", "todo", false, [])];
+	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"], columns: emptyColumns })), null);
+	// an active filter is what turns it into "no matches"
+	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"], columns: emptyColumns }), filter), "no-matches");
+
+	// a payload with NO column at all is the only "no items yet"
 	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"] })), "no-items");
 	assert.equal(emptyStateOf(boardPayload({ projects: ["alpha"] }), filter), "no-matches");
 
@@ -1358,9 +1444,14 @@ test("emptyStateOf: both payload shapes (project keeps empty columns, global dro
 		"no-matches",
 	);
 
-	// no projects at all wins over the filter (there is nothing to filter)
+	// no projects at all wins over the filter and over the rendered Open column (the
+	// global overview has one even on a fresh store): it offers "create your first"
 	assert.equal(emptyStateOf(boardPayload({ projects: [] })), "no-projects");
 	assert.equal(emptyStateOf(boardPayload({ projects: [] }), filter), "no-projects");
+	assert.equal(
+		emptyStateOf(boardPayload({ projects: [], columns: [boardColumn("open", "open", false, [])] })),
+		"no-projects",
+	);
 
 	// a selected project that is gone is named, not reported as filtered out
 	assert.equal(
@@ -1921,6 +2012,60 @@ test("every tone the model can return has a dot utility and a text utility", () 
 	assert.ok(tsx.includes("TONE_DOT[tone]"), "the plain chip dot takes the tone dot utility");
 });
 
+test("a scoped label is a two-colour pill: soft scope segment + solid name segment, no `::`", () => {
+	const tsx = readSource("web.tsx");
+	const bundle = readSource("web.js");
+	// the three tone maps the pill needs (the dot maps carry neither a fill nor an
+	// on-solid text colour) — one host token per value, no literal, no color-mix
+	const softMap = /const TONE_SOFT_BG: Record<string, string> = \{([\s\S]*?)\n\};/.exec(tsx)?.[1] ?? "";
+	const solidMap = /const TONE_SOLID_BG: Record<string, string> = \{([\s\S]*?)\n\};/.exec(tsx)?.[1] ?? "";
+	const onMap = /const TONE_ON_SOLID: Record<string, string> = \{([\s\S]*?)\n\};/.exec(tsx)?.[1] ?? "";
+	assert.ok(softMap.length > 0, "TONE_SOFT_BG is missing from web.tsx");
+	assert.ok(solidMap.length > 0, "TONE_SOLID_BG is missing from web.tsx");
+	assert.ok(onMap.length > 0, "TONE_ON_SOLID is missing from web.tsx");
+	const token = /^(bg|text)-(primary|warning|destructive|faint|muted-foreground|foreground|background)\b|^(bg|text)-\[var\(--[a-z-]+\)\]$/;
+	for (const tone of new Set([...COLUMN_TONES, ...LABEL_TONES])) {
+		const soft = new RegExp(`\\b${tone}:\\s*"(bg-[^"]+)"`).exec(softMap);
+		const solid = new RegExp(`\\b${tone}:\\s*"(bg-[^"]+)"`).exec(solidMap);
+		const on = new RegExp(`\\b${tone}:\\s*"(text-[^"]+)"`).exec(onMap);
+		assert.ok(soft !== null, `no soft fill for the ${tone} tone`);
+		assert.ok(solid !== null, `no solid fill for the ${tone} tone`);
+		assert.ok(on !== null, `no on-solid text colour for the ${tone} tone`);
+		for (const value of [soft[1], solid[1], on[1]]) {
+			assert.match(value, token, `${tone}: ${value}`);
+		}
+	}
+	// the pill itself: one container constant (no gap, no padding and no fill of its
+	// own — the two segments own all three) + two flush spans
+	assert.ok(tsx.includes("const LABEL_CHIP_SCOPED ="), "the scoped pill container is one constant");
+	assert.ok(
+		tsx.includes("pi-kanban-label pi-kanban-scoped inline-flex h-[18px] max-w-[130px] items-stretch gap-0 overflow-hidden rounded-full border-0 bg-transparent p-0"),
+		"the pill keeps its marker classes and the chip geometry (items-stretch, no padding)",
+	);
+	assert.ok(tsx.includes("const CHIP_BTN_SCOPED ="), "the drawer chip has the same scoped container");
+	for (const map of ["TONE_SOFT_BG[tone]", "TONE_SOLID_BG[tone]", "TONE_ON_SOLID[tone]", "TONE_TEXT[tone]", "TONE_DOT[tone]"]) {
+		assert.ok(tsx.includes(map), `web.tsx lost the tone lookup ${map}`);
+	}
+	const chip = tsx.slice(tsx.indexOf("function LabelChipBody"), tsx.indexOf("function sortLabels"));
+	assert.ok(chip.length > 100, "LabelChipBody was not found");
+	const chipCode = chip.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+	assert.equal(chipCode.includes("::"), false, "the scoped chip renders no `::` glyph any more");
+	assert.equal((chipCode.match(/<span/g) ?? []).length, 2, "a scoped pill is exactly two segments");
+	// the scope segment: soft tint + the tone's own text colour, no shrink
+	assert.match(chipCode, /<span\s*\n?\s*className=\{`inline-flex flex-none items-center[^`]*\$\{TONE_SOFT_BG\[tone\][^`]*\$\{TONE_TEXT\[tone\]/, "the scope segment is the soft tint with tone text");
+	// the value segment: solid fill + the on-solid text colour, allowed to shrink
+	assert.match(chipCode, /<span\s*\n?\s*className=\{`inline-flex min-w-0 items-center[^`]*\$\{TONE_SOLID_BG\[tone\][^`]*\$\{TONE_ON_SOLID\[tone\]/, "the name segment is the solid tone");
+	// a plain label is unchanged: dot + the whole label string
+	assert.ok(chipCode.includes("TONE_DOT[tone] ?? TONE_DOT.dim"), "the plain chip keeps its tone dot");
+	assert.ok(chipCode.includes("{label}"), "the plain chip still prints the whole label");
+	assert.ok(chipCode.includes("{labelScope(label)}") && chipCode.includes("{labelName(label)}"), "the scoped pill prints both halves");
+	// the tone names live in TSX only: no CSS rule came back for the pill
+	assert.equal(extractCss().includes(".pi-kanban-scoped"), false, "the scoped pill is utilities only");
+	for (const marker of ["LABEL_CHIP_SCOPED", "CHIP_BTN_SCOPED", "TONE_SOLID_BG", "pi-kanban-scoped"]) {
+		assert.ok(bundle.includes(marker), `web.js is stale (missing ${marker})`);
+	}
+});
+
 test("the leftover CSS is layout only: breakpoints, the mobile sheet, reduced motion — no component styling", () => {
 	const css = extractCss();
 	const tsx = readSource("web.tsx");
@@ -2038,6 +2183,13 @@ test("the detail drawer is an article + property rail built from Tailwind utilit
 		"pi-kanban-detail-title",
 		"pi-kanban-title-input",
 		"pi-kanban-detail-meta",
+		"pi-kanban-detail-key",
+		"pi-kanban-detail-edit",
+		"pi-kanban-detail-menu-btn",
+		"pi-kanban-edit-save",
+		"pi-kanban-activity-controls",
+		"pi-kanban-activity-order",
+		"pi-kanban-composer",
 		"pi-kanban-desc-actions",
 		"pi-kanban-desc-empty",
 		"pi-kanban-desc-textarea",
@@ -2074,15 +2226,15 @@ test("the detail drawer is an article + property rail built from Tailwind utilit
 	// the detail drawer's permanent textareas are the description editor + the
 	// comment composer; every other value is a display element until it is clicked.
 	// Both are the shadcn `Textarea` now — no bare `<textarea>`/`<input>` is left in
-	// the drawer: the inline editors (title, weight, start, due, parent) and the
-	// child / link add-rows are the shadcn `Input`, and the popover's filter field is
-	// the `CommandInput` of the shadcn `Command`.
+	// the drawer: the inline editors (title, weight, parent) and the child / link
+	// add-rows are the shadcn `Input`, and the popover's filter field is the
+	// `CommandInput` of the shadcn `Command`.
 	const drawer = tsx.slice(tsx.indexOf("function ItemDrawer("), tsx.indexOf("// Drag helpers"));
 	assert.equal(drawer.includes("Save changes"), false, "the detail drawer has no always-visible save bar");
 	assert.equal((drawer.match(/<textarea/g) ?? []).length, 0, "no bare <textarea> left in the drawer");
 	assert.equal((drawer.match(/<Textarea/g) ?? []).length, 2, "the description editor + the comment composer (shadcn Textarea)");
 	assert.equal((drawer.match(/<input/g) ?? []).length, 0, "no bare <input> left in the drawer");
-	assert.equal((drawer.match(/<Input/g) ?? []).length, 8, "title, weight, start, due, parent + the child/link add-rows (shadcn Input)");
+	assert.equal((drawer.match(/<Input/g) ?? []).length, 6, "title, weight, parent + the child/link add-rows (shadcn Input)");
 	assert.equal((drawer.match(/<CommandInput/g) ?? []).length, 1, "the popover filter is the shadcn Command input");
 	for (const marker of ["<Input", "<Textarea", "<Command", "<Popover", "<Collapsible", "<Progress", "<Avatar"]) {
 		assert.ok(drawer.includes(marker), `the drawer lost the shadcn primitive ${marker}`);
@@ -2090,17 +2242,40 @@ test("the detail drawer is an article + property rail built from Tailwind utilit
 	// the drawer has no State rail group any more: the console / chips are gone
 	assert.equal(drawer.includes("<Toggle"), false, "the State chips (Toggle) are gone");
 	assert.equal(drawer.includes("pi-kanban-state-chips"), false, "the State chip group is gone");
-	// Related lives in the RAIL (the item's links), not in the article body
+	// the header is `<project>#<number>` + Edit + `…` + reload + close; the article
+	// body is the title, the description, Children, Linked Items and Activity
+	assert.ok(drawer.includes("{item.project}#{item.number}"), "the header shows project#number");
+	assert.ok(drawer.includes('data-kb-field="edit"'), "the header's Edit toggle");
+	assert.ok(drawer.includes("aria-pressed={editing}"), "and announces its pressed state");
+	assert.ok(drawer.includes('<DropdownMenuItem variant="destructive" disabled={busy} onSelect={openDeleteConfirm}>'), "Delete… lives in the `…` menu and asks through the kit confirm");
+	assert.equal(drawer.includes("pi-kanban-confirm flex"), false, "the drawer's inline delete confirmation is gone");
 	const railBlock = drawer.slice(drawer.indexOf("className={RAIL}"));
-	assert.ok(railBlock.includes("pi-kanban-rail-related"), "the rail carries the Related group");
-	assert.ok(railBlock.includes("actions.unlink(link.type, link.item)"), "Related can unlink");
-	assert.ok(railBlock.includes("onClick={addLink}"), "Related can link (the composer commits through addLink)");
-	assert.match(railBlock, /text-faint uppercase">\s*Related\s*<\/span>/, "the group is titled Related");
-	assert.equal(drawer.includes(">Links<"), false, "the article's Links section moved to the rail");
-	assert.ok(
-		drawer.slice(0, drawer.indexOf("className={RAIL}")).includes("Children"),
-		"Children stay in the article body",
-	);
+	const article = drawer.slice(0, drawer.indexOf("className={RAIL}"));
+	// Linked Items moved off the rail into the article (the marker classes stay)
+	assert.equal(railBlock.includes("pi-kanban-rail-related"), false, "Related is no longer a rail group");
+	assert.ok(article.includes("pi-kanban-rail-related"), "the article carries the Linked Items section");
+	assert.ok(article.includes("actions.unlink(link.type, link.item)"), "Linked Items can unlink");
+	assert.ok(article.includes("onClick={addLink}"), "Linked Items can link (the composer commits through addLink)");
+	assert.ok(article.includes("Linked Items"), "the section is titled Linked Items");
+	assert.equal(drawer.includes(">Links<"), false, "no second Links section");
+	// the article's sections in order: title, description, Children, Linked Items, Activity
+	for (const [before, after] of [
+		["pi-kanban-detail-title", "pi-kanban-desc"],
+		["pi-kanban-dc-section", "pi-kanban-rail-related"],
+		["pi-kanban-rail-related", "pi-kanban-activity-controls"],
+		["pi-kanban-activity-controls", "pi-kanban-composer flex"],
+	]) {
+		const head = article.indexOf(before);
+		const tail = article.indexOf(after);
+		assert.ok(head >= 0 && tail > head, `${before} must come before ${after} in the article`);
+	}
+	assert.ok(article.includes("Children"), "Children stay in the article body");
+	assert.ok(article.includes("Activity"), "the merged Activity section is in the article body");
+	// the head of the drawer has no Claim / Close / Delete buttons any more
+	assert.ok(drawer.includes('onSelect={() => (mine ? actions.release() : actions.claim())}'), "Claim/Release is a menu item");
+	assert.ok(drawer.includes('onSelect={() => actions.setArchived(item.archived !== true)}'), "Close/Reopen is a menu item");
+	assert.equal(article.includes("onClick={() => actions.claim()}"), false, "no bare Claim button in the article");
+	assert.equal(article.includes("onClick={() => actions.setArchived"), false, "no bare Close button in the article");
 });
 
 test("K3: the last hand-written controls are the shadcn primitives, not self-drawn ARIA", () => {
@@ -2131,27 +2306,28 @@ test("K3: the last hand-written controls are the shadcn primitives, not self-dra
 		assert.equal(code.includes(legacy), false, `web.tsx still hand-writes ${legacy}`);
 	}
 	assert.equal(tsx.includes("<svg"), false, "web.tsx must not hand-write an <svg> icon");
-	// 1. Collapsible: the History fold and the ≤820px Properties fold are Radix
-	assert.equal((tsx.match(/<Collapsible\b/g) ?? []).length, 2, "History + the rail fold are Collapsibles");
-	assert.equal((tsx.match(/<CollapsibleTrigger asChild>/g) ?? []).length, 2, "both triggers are asChild Buttons");
-	assert.equal((tsx.match(/<CollapsibleContent/g) ?? []).length, 2, "both bodies are CollapsibleContent");
-	assert.ok(tsx.includes('className="pi-kanban-details group/details flex'), "the History fold keeps its marker");
+	// 1. Collapsible: the ≤820px Properties fold is the only Collapsible left (the
+	// drawer's History fold became the merged Activity section)
+	assert.equal((tsx.match(/<Collapsible\b/g) ?? []).length, 1, "the rail fold is the only Collapsible");
+	assert.equal((tsx.match(/<CollapsibleTrigger asChild>/g) ?? []).length, 1, "its trigger is an asChild Button");
+	assert.equal((tsx.match(/<CollapsibleContent/g) ?? []).length, 1, "and its body a CollapsibleContent");
+	assert.equal(tsx.includes("pi-kanban-details"), false, "the History fold is gone");
 	assert.match(
 		tsx,
 		/const RAIL_SUMMARY =\s*\n?\s*"pi-kanban-rail-summary hidden min-h-11 w-full/,
 		"the rail fold trigger keeps its marker + 44px target",
 	);
-	assert.ok(tsx.includes("group-data-[state=open]/details:rotate-90"), "the History chevron rotates on data-state");
+	assert.ok(tsx.includes("group-data-[state=open]/railprops:rotate-90"), "the rail chevron rotates on data-state");
 	// 2. chips: the label chips are Badges (the drawer's State chips — and their
 	// `Toggle` — went with the status model: labels only now)
 	assert.ok(tsx.includes("function ColumnCount"), "the count pill helper stays");
 	assert.match(tsx, /<Badge\s+variant="secondary"\s+className=\{LABEL_CHIP_PLAIN\}/s, "the plain chips are Badges");
 	assert.equal(tsx.includes('from "@/components/ui/toggle"'), false, "the State chip Toggle is gone");
 	assert.equal(tsx.includes("pi-kanban-state-chip"), false, "the State chip markers are gone");
-	// 3. the four selects are the shadcn Select (sentinel for the empty option)
-	assert.equal((tsx.match(/<SelectTrigger/g) ?? []).length, 4, "four SelectTriggers (new-item project, board view, assignee, label)");
-	assert.equal((tsx.match(/<SelectContent/g) ?? []).length, 4, "each select has its content");
-	assert.equal((tsx.match(/<SelectGroup>/g) ?? []).length, 5, "new-item project / board view / assignee + the label filter's Any / Labels groups");
+	// 3. the selects are the shadcn Select (sentinel for the empty option)
+	assert.equal((tsx.match(/<SelectTrigger/g) ?? []).length, 5, "five SelectTriggers (new-item project, board view, assignee, label, Activity order)");
+	assert.equal((tsx.match(/<SelectContent/g) ?? []).length, 5, "each select has its content");
+	assert.equal((tsx.match(/<SelectGroup>/g) ?? []).length, 6, "new-item project / board view / assignee + the label filter's Any / Labels groups + the Activity order");
 	assert.equal((tsx.match(/<SelectLabel>/g) ?? []).length, 1, "the label filter keeps its single Labels group heading");
 	// 4. the drawer's inputs / textareas are the shadcn Input / Textarea
 	assert.ok(tsx.includes("import { Input } from \"@/components/ui/input\""), "the drawer fields are shadcn Input");
@@ -2243,14 +2419,25 @@ test("List Options: a Radix DropdownMenu of menuitemcheckbox rows that writes th
 		tsx.includes('void run("project_update", { project: selected, patch: { board: { showOpenList: next } } });'),
 		"Show Open list writes patch.board.showOpenList",
 	);
-	// the global overview has no board of its own: the menu is disabled with a hint
-	assert.ok(tsx.includes("disabled={globalView}"), "the global menu is disabled");
-	assert.ok(tsx.includes("select a project to change them"), "and says why");
-	assert.ok(tsx.includes("const closedShown = listOptions.showClosedList || (globalView && showClosedLocal);"));
-	// …and falls back to a local includeArchived toggle for the board query + stream
-	assert.ok(tsx.includes("if (showClosedLocal && selected.length === 0) filter.includeArchived = true;"));
-	assert.ok(tsx.includes('if (showClosedLocal && selected.length === 0) query.includeArchived = "1";'));
-	assert.ok(bundle.includes("includeArchived"));
+	// the global overview has its own board config (projects.json.globalBoard): the
+	// same two switches write it through `global_board_update`, nothing is disabled
+	assert.ok(
+		tsx.includes('void run("global_board_update", { patch: { showClosedList: next } });'),
+		"Show Closed list writes the global board config in the global overview",
+	);
+	assert.ok(
+		tsx.includes('void run("global_board_update", { patch: { showOpenList: next } });'),
+		"Show Open list writes the global board config in the global overview",
+	);
+	assert.equal(tsx.includes("disabled={globalView}"), false, "nothing in the menu is gated on the global view");
+	assert.equal(tsx.includes("select a project to change them"), false, "and there is no 'select a project' hint");
+	assert.ok(tsx.includes("const closedShown = listOptions.showClosedList;"));
+	// the global overview no longer fakes a Closed list with a local includeArchived
+	// toggle: its Closed column comes from its board config like a project's
+	assert.equal(tsx.includes("showClosedLocal"), false, "the local closed fallback is gone");
+	assert.equal(tsx.includes("filter.includeArchived"), false, "no local includeArchived fallback on the board query");
+	assert.equal(tsx.includes("query.includeArchived"), false, "no local includeArchived fallback on the stream");
+	assert.equal(tsx.includes("includeArchived"), false, "the closed toggle is a board config, not a filter");
 	// the hand-written menu (outside-click listener, Escape handler, focus return) is
 	// gone: Radix DropdownMenu owns dismissal, focus and the aria wiring
 	for (const legacy of ["listMenuRef", "listMenuBtnRef", "pi-kanban-menuitem", "pi-kanban-menu-check"]) {
@@ -2276,7 +2463,7 @@ test("List Options: a Radix DropdownMenu of menuitemcheckbox rows that writes th
 	assert.equal(tsx.includes("pi-kanban-state-chips"), false, "the State chip group is gone");
 	assert.ok(tsx.includes("max-[820px]:h-11"), "the phone controls grow to 44px");
 	assert.ok(tsx.includes("pi-kanban-chip-btn"), "web.tsx lost the drawer chip marker");
-	assert.ok(tsx.includes("isScopedLabel(label) ? \" gap-0 p-0\""), "the scoped chip keeps its dual-segment layout");
+	assert.ok(tsx.includes("isScopedLabel(label) ? LABEL_CHIP_SCOPED : LABEL_CHIP"), "the scoped chip keeps its dual-segment layout");
 	// the tone colours come from the maps, not from CSS rules
 	assert.equal(css.includes(".pi-kanban-scoped"), false, "the scoped chip CSS is gone");
 	// the sheet rows are 52px high on a phone (SHEET_ROW), the state chips 44px
@@ -2289,7 +2476,7 @@ test("List Options: a Radix DropdownMenu of menuitemcheckbox rows that writes th
 	assert.equal(reduced.includes("pi-kanban-state-chip"), false, "the State chip selector is gone");
 });
 
-test("close/delete: the closed chip/actions/modal keep their own rules", () => {
+test("close/delete: the closed chip/confirm surfaces stay, the card buttons are gone", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
 	const css = extractCss();
@@ -2308,29 +2495,39 @@ test("close/delete: the closed chip/actions/modal keep their own rules", () => {
 	}
 	// …but reduced motion still turns their transitions off
 	const motion = css.slice(css.indexOf("@media (prefers-reduced-motion"));
-	for (const selector of [".pi-kanban-closed-chip", ".pi-kanban-card-actions", ".pi-kanban-card-more"]) {
+	for (const selector of [".pi-kanban-closed-chip", ".pi-kanban-card-more"]) {
 		assert.ok(motion.includes(selector), `reduced motion ignores ${selector}`);
 	}
-	// the quick actions hide on hover devices, stay visible on touch and ≤ 820px
-	assert.match(tsx, /pi-kanban-card-actions [^"]*opacity-0[^"]*group-focus-within\/card:opacity-100 group-hover\/card:opacity-100/, "hover-revealed card actions");
-	assert.ok(tsx.includes("max-[820px]:static max-[820px]:justify-end max-[820px]:opacity-100"), "the card actions become a row at ≤820px");
-	assert.ok(tsx.includes("[@media(hover:none)]:opacity-100"), "and stay visible on a touch screen");
-	assert.ok(tsx.includes("max-[820px]:h-10"), "the card actions are 40px tall on a phone");
-	// the card's quick actions are shadcn `Button`s (variant ghost, size xs) with the
-	// danger one on the destructive colours
-	assert.match(tsx, /<Button[^>]*variant="ghost"[^>]*size="xs"[\s\S]{0,900}Delete…/);
+	// the card carries NO Close / Reopen / Delete buttons any more: the hover/touch
+	// quick-action row and the `⋮` sheet rows that mirrored them are gone — Close and
+	// Delete are drawer actions now (the card keeps its chips, meta, drag and `⋮`)
+	assert.equal(tsx.includes("pi-kanban-card-actions"), false, "the card's quick-action row is gone");
+	assert.equal(tsx.includes("pi-kanban-card-btn"), false, "the card's quick-action buttons are gone");
+	assert.equal(tsx.includes("stopPress"), false, "no card quick action swallows pointerdown");
+	assert.equal(tsx.includes("Close — hide it from the board"), false, "no card Close tooltip");
+	assert.equal(tsx.includes("Reopen — show it on the board again"), false, "no card Reopen tooltip");
+	assert.equal(tsx.includes('data-kanban-sheet-row="archive"'), false, "the `⋮` sheet has no Close/Reopen row");
+	assert.equal(tsx.includes('data-kanban-sheet-row="delete"'), false, "the `⋮` sheet has no Delete row");
+	assert.equal(bundle.includes("pi-kanban-card-actions"), false, "web.js has no card quick actions");
+	assert.equal(bundle.includes("Close — hide it from the board"), false, "web.js has no card Close button");
+	// the card's own control, its `⋮` and the label chips survive
+	assert.ok(tsx.includes("pi-kanban-card-open"), "the card keeps its open Button");
+	assert.ok(tsx.includes("pi-kanban-card-more"), "the card keeps its `⋮` trigger");
 	// the closed chip is a 40px target on a phone
 	assert.match(tsx, /pi-kanban-closed-chip [^"]*max-\[820px\]:h-10/, "the closed chip grows on a phone");
+	assert.ok(tsx.includes("max-[820px]:h-10"), "a 40px touch target is still in use");
 	// the delete confirmation is the kit dialog with the warning colours
 	assert.ok(tsx.includes("pi-kanban-dialog-confirm"), "the confirm dialog marker is gone");
 	assert.ok(tsx.includes("border-warning-border bg-warning-soft"), "the confirm warning keeps the amber surface");
-	// the inline drawer confirmation keeps its alert role + destructive framing
-	assert.match(tsx, /pi-kanban-confirm [^"]*border-destructive-border bg-destructive-soft/, "the inline confirm keeps its surface");
+	// The drawer's `Delete…` asks through the same kit dialog as the card's: the
+	// inline `pi-kanban-confirm` block is gone, so removing an item has ONE question
+	assert.equal(tsx.includes("pi-kanban-confirm flex"), false, "the inline drawer confirmation is gone");
+	assert.ok(tsx.includes("requestDelete: () => {"), "the drawer routes its delete through the panel's confirm");
+	assert.ok(tsx.includes("setCardDelete(item);"), "the drawer's Delete… snapshots the item for the kit confirm");
+	assert.equal(tsx.includes("onConfirmChange"), false, "no drawer-owned Escape guard is left");
 	// a closed item reads "closed" in the UI (the store/wire still says archived)
 	assert.equal(tsx.includes('title="closed (archived)"'), true);
-	// the card quick actions never open the drawer or start a drag
-	assert.ok(tsx.includes("onPointerDown={stopPress}"), "the card actions swallow pointerdown");
-	assert.ok(tsx.includes("event.stopPropagation();"), "and the click");
+	// the card keydown belongs to the card itself, never to a nested button
 	assert.ok(tsx.includes("if (event.target !== event.currentTarget) return;"), "the card keydown ignores its buttons");
 	// loadItem closes the drawer when the item is gone
 	assert.ok(tsx.includes('reply.code === "not-found"'), "a deleted item closes the drawer");
@@ -2356,28 +2553,37 @@ test("the redesign keeps every interaction and the bundle is rebuilt from web.ts
 		"data-kanban-column", "data-kanban-card", "data-kanban-detail", "data-kanban-detail-loading",
 		"All projects", "New project", "Anyone", "Any label", "Retry",
 		"Claim", "Release", "Close this item", "Reopen this item",
-		"Assignees", "Labels", "Fields", "Description", "Children", "Comments", "History",
+		"Assignees", "Labels", "Description", "Children", "Comments", "History", "Activity", "Linked Items",
 		"pi-kanban-label-pool", "expectedRev", "project_delete", "project_create", "project_update",
+		"global_board_update",
 		"onPointerDown", "resolveDropTarget", "planDrop", "dropLineIndex", "pointermove",
 		// the redesign itself (marker hooks the browser checks address)
 		"pi-kanban-live", "pi-kanban-filter-chip", "pi-kanban-resultcount", "pi-kanban-scrim",
-		"pi-kanban-skel", "pi-kanban-details", "pi-kanban-col-actions",
+		"pi-kanban-skel", "pi-kanban-col-actions",
 		"data-kanban-loading", "pi-kanban-empty",
-		// close / delete: the +N closed chip, the card actions and the two delete
-		// confirmations (kit dialog + drawer inline)
-		"Delete…", "pi-kanban-closed-chip", "pi-kanban-card-actions",
+		// close / delete: the +N closed chip and the one kit delete confirmation (the
+		// card's buttons and the drawer's inline question are both gone)
+		"Delete…", "pi-kanban-closed-chip",
 		"pi-kanban-dialog-confirm", "pi-kanban-dialog-new", "pi-kanban-dialog-project",
-		"pi-kanban-confirm", "includeArchived", "closed (archived)", "Delete anyway",
+		"closed (archived)", "Delete anyway",
 		// the GitLab board lists: List Options menu, scoped label chips, label lists
 		"data-kanban-list", "data-kanban-listoption", "pi-kanban-listmenu-btn", "pi-kanban-listmenu-content",
 		"List options", "Show Open list", "Show Closed list",
 		"labelScope", "labelName", "currentListId",
 		"show-open-list", "show-closed-list",
-		// GitLab's Add list / reorder / Remove list and the drawer's Related group
+		// GitLab's Add list / reorder / Remove list and the drawer's Linked Items
 		"data-kanban-addlist", "pi-kanban-addlist", "Add list",
 		"data-kanban-column-handle", "data-kanban-column-menu", "data-kanban-column-remove",
 		"data-kanban-column-move", "Move list left", "Move list right", "Remove list",
+		// the fold chevron + the two-tone scoped pill
+		"data-kanban-column-collapse", "Collapse list", "Expand list", "pi-kanban-col-fold",
+		"pi-kanban-scoped", "TONE_SOFT_BG", "TONE_SOLID_BG", "TONE_ON_SOLID",
 		"pi-kanban-col-menu-btn", "pi-kanban-rail-related", "Related",
+		// the drawer's header (Edit + `…` menu) and the merged Activity feed
+		"pi-kanban-detail-key", "pi-kanban-detail-edit", "pi-kanban-detail-menu-btn",
+		"pi-kanban-detail-menu-content", "Item actions",
+		"pi-kanban-activity-controls", "pi-kanban-activity-order", "Newest First", "Oldest First",
+		"mergeActivity", "pi-kanban-composer", "pi-kanban-event",
 		// the mobile board: one-row toolbar, column strip, bottom sheets, card `⋮`
 		"pi-kanban-bar-break", "pi-kanban-filters",
 		"pi-kanban-cols-nav", "pi-kanban-cols-tab", "pi-kanban-filterbtn",
@@ -2482,6 +2688,22 @@ test("columnPositionLabel names the column and its position", () => {
 	assert.equal(columnPositionLabel(2, 3, "  Review  "), "Review — column 3 of 3");
 	assert.equal(columnPositionLabel(0, 0), "");
 	assert.equal(columnPositionLabel(9, 2), "column 2 of 2");
+});
+
+test("collapsedKey: one localStorage key per board view, and the fold state never leaves the browser", () => {
+	// the scope is the selected project id; `""` (All projects) is `"all"`
+	assert.equal(collapsedKey(""), "pi-kanban:collapsed:all");
+	assert.equal(collapsedKey("   "), "pi-kanban:collapsed:all");
+	assert.equal(collapsedKey("alpha"), "pi-kanban:collapsed:alpha");
+	assert.equal(collapsedKey("  alpha  "), "pi-kanban:collapsed:alpha");
+	assert.ok(collapsedKey("alpha").startsWith(COLLAPSED_STORAGE_PREFIX), "the key carries the plugin's prefix");
+	assert.equal(COLLAPSED_STORAGE_PREFIX, "pi-kanban:collapsed:");
+	// stable per view, and two views never share a key
+	assert.equal(collapsedKey("alpha"), collapsedKey("alpha"));
+	assert.notEqual(collapsedKey("alpha"), collapsedKey("beta"));
+	assert.notEqual(collapsedKey("alpha"), collapsedKey(""));
+	// a payload that lost its scope still yields the global key instead of throwing
+	assert.equal(collapsedKey(undefined as unknown as string), "pi-kanban:collapsed:all");
 });
 
 test("planDrop: what a drop onto a board list changes (any label list, Open, Closed)", () => {
@@ -2800,7 +3022,7 @@ test("the mobile board markup keeps one source of truth for the filters", () => 
 	assert.equal((drawer.match(/<textarea/g) ?? []).length, 0, "no bare <textarea> in the drawer");
 	assert.equal((drawer.match(/<Textarea/g) ?? []).length, 2, "the description editor + the comment composer");
 	assert.equal((drawer.match(/<input/g) ?? []).length, 0, "no bare <input> in the drawer");
-	assert.equal((drawer.match(/<Input/g) ?? []).length, 8, "the drawer's inline editors are shadcn Inputs");
+	assert.equal((drawer.match(/<Input/g) ?? []).length, 6, "the drawer's inline editors are shadcn Inputs");
 });
 
 test("a touch long press opens the labels sheet on RELEASE, never under the resting finger", () => {
@@ -2855,8 +3077,9 @@ test("the board renders lists: data-kanban-list, list names and the closed chip"
 	assert.ok(tsx.includes('column.done ? "text-muted-foreground" : "text-foreground"'), "a done list reads dimmer");
 	assert.ok(tsx.includes("column.kind === \"label\" && column.closed !== undefined && column.closed > 0 && !closedShown"));
 	assert.ok(tsx.includes("onClick={() => setClosedList(true)}"), "the +N closed chip opens the Closed list");
-	// the Closed list has no `+` (a new item is never born closed)
-	assert.ok(tsx.includes("{column.kind !== \"closed\" && ("), "no + on the Closed list");
+	// the Closed list has no `+` (a new item is never born closed); a folded column
+	// drops it too (the strip is 168 px wide)
+	assert.ok(tsx.includes("{column.kind !== \"closed\" && !isCollapsed && ("), "no + on the Closed list");
 	// mobile column tabs use the list name + tone too
 	assert.ok(tsx.includes("pi-kanban-cols-tab inline-flex min-h-[44px]"));
 	assert.ok(tsx.includes("<ToneDot tone={listTone(column)} />"));
@@ -2868,12 +3091,15 @@ test("the board renders lists: data-kanban-list, list names and the closed chip"
 	assert.ok(tsx.includes("Show Closed list"), "the all-closed / no-items actions name the Closed list");
 	assert.equal(tsx.includes(">Show closed<"), false, "no stale toolbar wording");
 	assert.ok(tsx.includes("setClosedList(true)"));
-	// the global overview has no Closed COLUMN (it toggles the local includeArchived
-	// fallback), so the wording/tooltip says that instead of promising one
-	assert.ok(tsx.includes('const closedActionLabel = globalView ? "Show closed items" : "Show Closed list";'));
-	assert.ok(tsx.includes("Global view: shows closed items in every list"));
-	assert.ok(tsx.includes("(global view)`"), "the +N closed chip names the global view in its aria-label");
-	assert.ok(tsx.includes("a global view shows them inline"));
+	// one Closed-list wording for both views: the global overview has a real Closed
+	// COLUMN now (its own board config), it does not just show closed items inline
+	assert.ok(tsx.includes('const closedActionLabel = "Show Closed list";'));
+	assert.ok(tsx.includes('const closedActionTitle = "Show the Closed list";'));
+	assert.equal(tsx.includes("Show closed items"), false, "no 'Show closed items' wording");
+	assert.equal(tsx.includes("Global view:"), false, "no global-view special-case tooltip");
+	assert.equal(tsx.includes("(global view)`"), false, "the +N closed chip names no global view");
+	assert.equal(tsx.includes("a global view shows them inline"), false, "the chip does not promise inline closed items");
+	assert.equal(tsx.includes("globalView"), false, "no render path is gated on the global view any more");
 });
 
 test("Add list: a label-list picker at the end of the board and in List Options", () => {
@@ -2897,18 +3123,30 @@ test("Add list: a label-list picker at the end of the board and in List Options"
 	assert.ok(tsx.includes("const next = addLabelList(currentLists(), label);"), "addLabelList appends the label");
 	assert.ok(tsx.includes("patch: { board: { lists: boardListPatch(lists) } }"), "the write is patch.board.lists");
 	assert.ok(bundle.includes("boardListPatch"), "web.js is stale (missing the list patch)");
-	// the global overview has no board of its own: nothing to add to
-	assert.ok(tsx.includes("{!globalView && ("), "the board-end Add list is hidden in the global view");
-	assert.ok(tsx.includes("disabled={globalView}"), "and the menu item is disabled there");
+	// the global overview has its own board config, so Add list works there too:
+	// nothing is hidden or disabled behind the global view
+	assert.equal(tsx.includes("{!globalView && ("), false, "the board-end Add list is not hidden in the global view");
+	assert.equal(tsx.includes("disabled={globalView}"), false, "and no menu item is disabled there");
+	const writeBlock = tsx.slice(
+		tsx.indexOf("const writeLists = useCallback("),
+		tsx.indexOf("const addList = useCallback("),
+	);
+	assert.ok(
+		writeBlock.includes('await run("global_board_update", { patch: { lists: boardListPatch(lists) } })'),
+		"the global overview writes projects.json.globalBoard",
+	);
+	assert.equal(writeBlock.includes("selected.length === 0) return false"), false, "the global view is no longer refused");
 });
 
 test("Remove list + reorder: a per-column menu (label lists) and a header drag handle", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
-	// the `…` menu sits in the column actions, for label lists in a project view
+	// the `…` menu sits in the column actions, for every label list — the global
+	// overview included (its board config is projects.json.globalBoard)
 	assert.ok(tsx.includes('data-kanban-column-menu={column.id}'), "the column menu trigger keeps its hook");
 	assert.ok(tsx.includes("pi-kanban-col-menu-btn"));
-	assert.ok(tsx.includes("column.kind === \"label\" && !globalView && ("), "only a label list has list options");
+	assert.ok(tsx.includes("column.kind === \"label\" && ("), "only a label list has list options");
+	assert.equal(tsx.includes("column.kind === \"label\" && !globalView"), false, "the column menu is not gated on a project view");
 	assert.ok(tsx.includes("Remove list"), "the menu removes the list");
 	assert.ok(tsx.includes("Move list left") && tsx.includes("Move list right"), "and moves it (keyboard / touch a11y)");
 	assert.ok(tsx.includes('data-kanban-column-remove=""'));
@@ -2933,6 +3171,91 @@ test("Remove list + reorder: a per-column menu (label lists) and a header drag h
 	}
 });
 
+test("a column folds: a header chevron, a narrow strip and no cards — the column stays on the board", () => {
+	const tsx = readSource("web.tsx");
+	const bundle = readSource("web.js");
+	const css = extractCss();
+	// --- the state: a per-view Set of folded column ids ---------------------
+	assert.ok(
+		tsx.includes("const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed(collapsedKey(selected)));"),
+		"the folded ids are read lazily from localStorage for the current view",
+	);
+	assert.ok(tsx.includes("const collapseKey = collapsedKey(selected);"), "the fold key follows the selected view");
+	assert.ok(tsx.includes("writeCollapsed(collapseKey, next);"), "toggling persists the view's folded ids");
+	assert.ok(tsx.includes("setCollapsed(readCollapsed(collapseKey));"), "switching the view reloads its fold state");
+	// storage is probed AND every access is guarded: private mode keeps the Set in memory
+	const storage = tsx.slice(tsx.indexOf("function foldStorage()"), tsx.indexOf("/** A CSS media query as a boolean"));
+	assert.ok(storage.length > 200, "the guarded storage helpers were not found");
+	assert.ok(storage.includes("(globalThis as { localStorage?: Storage }).localStorage"), "the probe is the documented globalThis one");
+	assert.equal((storage.match(/\} catch \{/g) ?? []).length, 3, "probe + read + write each catch");
+	assert.equal(storage.includes("throw"), false, "a refused store never throws at the board");
+	// --- the toggle -------------------------------------------------------
+	assert.ok(tsx.includes("data-kanban-column-collapse={column.id}"), "the chevron keeps its hook");
+	assert.ok(tsx.includes("aria-expanded={!isCollapsed}"), "the chevron reports the fold state");
+	assert.ok(
+		tsx.includes('label={`${isCollapsed ? "Expand" : "Collapse"} ${column.name}`}'),
+		"the chevron names the list it folds",
+	);
+	assert.ok(tsx.includes("onClick={() => toggleColumnCollapsed(column.id)}"), "the chevron folds the column");
+	// the `…` menu offers the same handler: a finger has no hover to reveal the chevron
+	assert.ok(tsx.includes('data-kanban-column-collapse-menu={column.id}'), "the list menu carries the toggle too");
+	assert.ok(tsx.includes("onSelect={() => toggleColumnCollapsed(column.id)}"));
+	assert.ok(tsx.includes('{isCollapsed ? "Expand list" : "Collapse list"}'), "the menu copy follows the state");
+	// the chevron is visible on a folded strip without hovering it
+	assert.ok(tsx.includes('${isCollapsed ? "opacity-100" : "opacity-0"}'), "the actions are revealed while folded");
+	assert.ok(
+		tsx.includes('className={`transition-transform duration-100 ${isCollapsed ? "rotate-90" : ""}`}'),
+		"the chevron turns when the column is folded",
+	);
+	// --- the folded strip -------------------------------------------------
+	assert.ok(tsx.includes("const isCollapsed = collapsed.has(column.id);"));
+	assert.match(
+		tsx,
+		/"w-\[168px\] max-w-\[var\(--kb-col-w\)\] min-w-0 flex-\[0_0_auto\] self-start"/,
+		"a folded column shrinks to a narrow strip instead of the full column width",
+	);
+	assert.ok(tsx.includes('data-kanban-column-collapsed={isCollapsed ? "true" : undefined}'), "the folded column is marked");
+	// the head (name, tone dot, ColumnCount, `+N closed`) stays; the cards go
+	assert.match(tsx, /\{!isCollapsed && \(\s*\n\s*<div className="pi-kanban-col-items/, "a folded column renders no items");
+	assert.ok(tsx.includes("<ColumnCount count={column.items.length}"), "the count stays on the folded head");
+	assert.ok(tsx.includes("+{column.closed} closed"), "the closed chip stays on the folded head");
+	// --- the geometry contract -------------------------------------------
+	// the column is NEVER filtered out of `cols`: `resolveDropTarget` picks the
+	// column by its [data-kanban-column] rect and `columnMidpoints` reorders the
+	// same elements, so a folded column is still a drop target and a reorder slot
+	assert.equal(tsx.includes("cols.filter"), false, "a folded column is never filtered out of the board");
+	assert.equal(tsx.includes("collapsed.has(column.id) &&"), false, "nor skipped by any other loop");
+	assert.ok(
+		tsx.includes('const columns = Array.from(board.querySelectorAll<HTMLElement>("[data-kanban-column]"));'),
+		"resolveDropTarget still reads every column element",
+	);
+	assert.ok(
+		tsx.includes('for (const element of Array.from(board.querySelectorAll<HTMLElement>("[data-kanban-column]"))) {'),
+		"columnMidpoints still walks every column element",
+	);
+	// --- utilities only ---------------------------------------------------
+	const cssNoMotion = css.slice(0, css.indexOf("@media (prefers-reduced-motion"));
+	assert.equal(cssNoMotion.includes(".pi-kanban-col-fold"), false, "the fold chevron is a utility-styled marker, not a CSS rule");
+	assert.ok(css.includes(".pi-kanban-col-fold,"), "reduced motion still covers the chevron");
+	for (const marker of ["data-kanban-column-collapse", "collapseKey", "pi-kanban:collapsed:", "Collapse list", "Expand list", "pi-kanban-col-fold"]) {
+		assert.ok(bundle.includes(marker), `web.js is stale (missing ${marker})`);
+	}
+});
+
+test("the sidebar launcher is a full-width row button, not a pill", () => {
+	const tsx = readSource("web.tsx");
+	const bundle = readSource("web.js");
+	const launcher = tsx.slice(tsx.indexOf("function KanbanActionButton"), tsx.indexOf("// Card + column"));
+	assert.ok(launcher.length > 100, "KanbanActionButton was not found");
+	assert.ok(
+		launcher.includes('className="pi-kanban-action w-full justify-start rounded-md px-2 text-[11px]'),
+		"the launcher takes the whole sidebar row",
+	);
+	assert.equal(launcher.includes("rounded-full"), false, "the launcher is no longer a pill");
+	assert.ok(launcher.includes("aria-pressed:bg-primary-soft"), "the active state survives");
+	assert.ok(bundle.includes("pi-kanban-action w-full justify-start rounded-md"), "web.js is stale (missing the row launcher)");
+});
+
 test("list writes toast only after the RPC answers, and a hidden Open list says what it hides", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
@@ -2941,9 +3264,15 @@ test("list writes toast only after the RPC answers, and a hidden Open list says 
 		tsx.indexOf("const performDelete = useCallback("),
 	);
 	assert.ok(section.length > 500, "the list-write block was not found");
-	// the write awaits its reply: a refused `project_update` never shows a success toast
-	assert.ok(section.includes('const reply = await run("project_update", {'), "the write awaits the RPC");
+	// the write awaits its reply: a refused `project_update` / `global_board_update`
+	// never shows a success toast
+	assert.ok(section.includes('await run("project_update", {'), "the project write awaits the RPC");
+	assert.ok(section.includes('await run("global_board_update", {'), "the global write awaits the RPC");
 	assert.ok(section.includes("return reply !== null;"), "success is the reply, not the intent");
+	// the three list entry points no longer refuse the global overview with a notice
+	assert.equal(section.includes("Lists belong to a project"), false, "no 'lists belong to a project' notice");
+	assert.equal(section.includes("List order belongs to a project"), false, "no 'list order belongs to a project' notice");
+	assert.equal(section.includes("select a project"), false, "the global overview is not asked to select a project");
 	// both user-facing list toasts are gated on that reply
 	assert.equal(
 		section.includes("if (saved) hostRef.current.toast(`Added the ${label} list`, \"success\");"),
@@ -2995,7 +3324,7 @@ test("the empty default board points at its hidden closed items (closed notice)"
 	assert.ok(tsx.includes("+{column.closed} closed"), "the per-list chip is unchanged");
 });
 
-test("the drawer rail is Labels + Related, with no State group and no status", () => {
+test("the drawer rail is Assignees + Labels + Parent + Weight, with no State group and no status", () => {
 	const tsx = readSource("web.tsx");
 	const bundle = readSource("web.js");
 	const drawer = tsx.slice(tsx.indexOf("function ItemDrawer("), tsx.indexOf("// Drag helpers"));
@@ -3008,29 +3337,52 @@ test("the drawer rail is Labels + Related, with no State group and no status", (
 	assert.equal(drawer.includes("DEFAULT_STATE_LABELS"), false, "the four built-in states are gone");
 	assert.equal(bundle.includes("statusOfItem"), false, "web.js is stale (still derives a state)");
 	assert.equal(bundle.includes("pi-kanban-state-chip"), false, "web.js is stale (State chip marker)");
-	// the rail's groups, in order: Assignees, Labels, Fields, Related
+	// the rail's groups, in order: Assignees, Labels, Parent, Weight — and nothing
+	// else (Related moved into the article, the Fields group / Start / Due and the
+	// rev footer are gone)
 	const rail = drawer.slice(drawer.indexOf("className={RAIL}"));
 	assert.ok(rail.includes('"assignees"'), "Assignees");
 	assert.ok(rail.includes('"labels"'), "Labels");
-	assert.ok(rail.includes(">Fields<"), "Fields");
-	assert.ok(rail.includes("pi-kanban-rail-related"), "Related");
+	const groups = ["Assignees", "Labels", "Parent", "Weight"].map((title) => ({
+		title,
+		at: rail.indexOf(title),
+	}));
+	for (const group of groups) {
+		assert.ok(group.at >= 0, `the rail lost the ${group.title} group`);
+	}
+	const order = [...groups].sort((a, b) => a.at - b.at).map((group) => group.title);
+	assert.deepEqual(order, ["Assignees", "Labels", "Parent", "Weight"], "the rail's four groups, in order");
+	for (const gone of [">Fields<", "pi-kanban-rail-related", "RAIL_ROWS", "Start", "Due", "rev {item.rev}"]) {
+		assert.equal(rail.includes(gone), false, `the rail still carries ${gone}`);
+	}
+	assert.equal(rail.includes("item.updatedBy.name"), false, "the rail footer is gone");
+	assert.equal(tsx.includes("updated "), false, "no rev/timestamps footer anywhere in web.tsx");
+	// the two rail fields keep their own inline editors (click the value)
+	assert.ok(rail.includes('"weight"'), "Weight edits inline");
+	assert.ok(rail.includes('data-kb-field="parent"'), "Parent keeps its field hook");
+	assert.ok(rail.includes('actions.setParent(null)'), "Parent can be cleared");
 	// labels stay editable in the Labels group (scoped chips, mutually exclusive)
-	assert.ok(drawer.includes("isScopedLabel(label) ? \" gap-0 p-0\" : \"\""), "scoped labels read as dual segments");
+	assert.ok(drawer.includes("isScopedLabel(label) ? CHIP_BTN_SCOPED : CHIP_BTN"), "scoped labels read as dual segments");
 	assert.ok(drawer.includes("CHIP_BTN"), "the drawer chips share one class constant");
 	assert.ok(drawer.includes("toggleScopedValue(list, value)"), "picking state::doing drops state::todo");
 	assert.ok(drawer.includes("toggleScopedValue"), "toggleScopedValue drives the label popover");
 	assert.ok(drawer.includes("sortLabels("), "the label pool is sorted alphabetically");
-	// Related = the item's links, in the rail: link types, unlink, add
-	assert.ok(rail.includes("actions.unlink(link.type, link.item)"), "Related unlinks");
-	assert.ok(rail.includes("onClick={addLink}"), "Related adds a link");
-	assert.ok(rail.includes("value={linkType}") && rail.includes("value={linkDraft}"), "the link composer is the rail's");
+	// Linked Items = the item's links, in the article body: link types, unlink, add
+	const article = drawer.slice(0, drawer.indexOf("className={RAIL}"));
+	assert.ok(article.includes("actions.unlink(link.type, link.item)"), "Linked Items unlinks");
+	assert.ok(article.includes("onClick={addLink}"), "Linked Items adds a link");
+	assert.ok(article.includes("value={linkType}") && article.includes("value={linkDraft}"), "the link composer is the article's");
 	// the card chips are scoped too
 	const card = tsx.slice(tsx.indexOf("function BoardCard("), tsx.indexOf("// New item form"));
-	assert.ok(card.includes('isScopedLabel(label) ? " gap-0 p-0" : ""'), "the card chips use the same dual-segment layout");
+	assert.ok(card.includes("isScopedLabel(label) ? LABEL_CHIP_SCOPED : LABEL_CHIP"), "the card chips use the same dual-segment layout");
 	assert.ok(card.includes("<LabelChipBody label={label} tone={labelTone(label)} />"));
 	// …and every label chip is the shadcn `Badge` (the scoped dual segment + the
 	// tone dot stay inside it)
-	assert.match(card, /<Badge\b(?:(?!>).)*className=\{`\$\{LABEL_CHIP\}/s, "the card label chips are Badges");
+	assert.match(
+		card,
+		/<Badge\b(?:(?!>).)*className=\{isScopedLabel\(label\) \? LABEL_CHIP_SCOPED : LABEL_CHIP\}/s,
+		"the card label chips are Badges",
+	);
 	assert.ok(drawer.includes("<Badge"), "the drawer chips are Badges");
 });
 
@@ -3075,7 +3427,8 @@ test("the filters sheet carries the two List Options rows instead of a Show clos
 	assert.equal((sheet.match(/<Checkbox/g) ?? []).length, 2, "both List Options rows carry a Checkbox");
 	assert.ok(sheet.includes("checked={listOptions.showOpenList}"), "Open row reflects the board config");
 	assert.ok(sheet.includes("checked={closedShown}"), "Closed row reflects the Closed list state");
-	assert.equal((sheet.match(/disabled=\{globalView\}/g) ?? []).length, 2, "the global overview can not change a project's lists");
+	assert.equal((sheet.match(/disabled=\{globalView\}/g) ?? []).length, 0, "both switches stay live in the global overview");
+	assert.equal(sheet.includes("globalView"), false, "the sheet's List Options rows are not gated at all");
 	assert.ok(sheet.includes("onCheckedChange={() => setOpenList(!listOptions.showOpenList)}"));
 	assert.ok(sheet.includes("onCheckedChange={() => setClosedList(!listOptions.showClosedList)}"));
 	// the label filter is ONE flat group: an item has no status, every label
@@ -3119,8 +3472,48 @@ test("the labels sheet is a flat checklist: tick to add a label, untick to remov
 	assert.ok(sheet.includes("{target.label}"), "the row shows the full label (`state::todo`, `yauth`)");
 	assert.ok(tsx.includes("void toggleLabelFromSheet(item, target)"));
 	assert.ok(tsx.includes("patch: { labels: next }"));
-	// Open/Closed are not rows of the Labels panel: the sheet's own Close / Reopen
-	// row (`data-kanban-sheet-row="archive"`) owns the archive axis
-	assert.ok(tsx.includes('data-kanban-sheet-row="archive"'));
-	assert.ok(tsx.includes('data-kanban-sheet-row="open"'));
+	// the sheet carries labels only: Open / Closed / Delete are NOT rows (they would
+	// have to be the card's buttons again — Close and Delete are drawer actions now)
+	assert.ok(tsx.includes('data-kanban-sheet-row="open"'), "the sheet still opens the drawer");
+	assert.equal(tsx.includes('data-kanban-sheet-row="archive"'), false, "no Close / Reopen row in the sheet");
+	assert.equal(tsx.includes('data-kanban-sheet-row="delete"'), false, "no Delete row in the sheet");
+});
+
+test("the header Edit mode seeds its drafts from the live form, not the stale server view", () => {
+	const tsx = readSource("web.tsx");
+	const start = tsx.slice(tsx.indexOf("const startEditing = "), tsx.indexOf("const cancelEditing = "));
+	assert.ok(start.length > 200, "startEditing was not found");
+	// a single-field edit commits on the Edit button's mousedown, and the item view
+	// only refreshes when that save's reply lands: reading `item` here would seed the
+	// form with the value that is being replaced, and Save would write it back
+	assert.equal(start.includes("item.title"), false, "startEditing reads the stale server title");
+	assert.equal(start.includes("item.description"), false, "startEditing reads the stale server description");
+	assert.ok(start.includes('editRef.current === "title" ? editDraft : form.title'), "the title draft");
+	assert.ok(start.includes('editRef.current === "description" ? editDraft : form.description'), "the description draft");
+	// an editor that is still open hands its field over to the Edit mode
+	assert.ok(start.includes("editRef.current = null;"), "the open editor is not handed over");
+	assert.ok(start.includes("setEdit(null);"), "the single-field editor stays open next to the Edit mode");
+	assert.ok(start.includes("setEditing(true);"));
+	// the stale-read window is real: the one-field commit saves asynchronously
+	assert.ok(tsx.includes("values[field] = draft;"), "the single-field commit patches one field");
+	assert.ok(tsx.includes('const dirty = formDirty(base, form) || edit !== null || editing'), "the draft flag");
+});
+
+test("a single-field description edit renders its own validation error", () => {
+	const tsx = readSource("web.tsx");
+	const desc = tsx.slice(tsx.indexOf("pi-kanban-desc group/desc"), tsx.indexOf("pi-kanban-desc-actions absolute"));
+	assert.ok(desc.length > 200, "the description field was not found");
+	assert.ok(desc.includes("!editing && formError !== null"), "the description editor renders no error");
+	assert.ok(desc.includes('className="text-[11px] text-warning"'), "the error keeps the panel's error style");
+	// the Edit mode keeps its one error slot under the title (both fields save there)
+	assert.ok(tsx.includes('formError !== null && (edit === "title" || editing)'), "the title / Edit mode error slot");
+});
+
+test("the list header's icon group cannot be squeezed in the collapsed strip", () => {
+	const tsx = readSource("web.tsx");
+	const span = /<span className=\{`pi-kanban-col-actions[^`]*`\}>/.exec(tsx)?.[0] ?? "";
+	assert.ok(span.length > 0, "the column action group was not found");
+	assert.ok(/\bflex flex-none items-center\b/.test(span), "the icon group can shrink inside the 168px strip");
+	// the folded list keeps its narrow width
+	assert.ok(tsx.includes('"w-[168px] max-w-[var(--kb-col-w)] min-w-0 flex-[0_0_auto] self-start"'), "the collapsed width");
 });

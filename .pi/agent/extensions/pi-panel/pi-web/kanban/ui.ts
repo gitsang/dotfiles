@@ -816,7 +816,12 @@ export function slugifyProjectId(value: string): string {
 	return slug.length > 0 ? slug : "project";
 }
 
-/** The columns a project's board resolves to (falls back to the five defaults). */
+/**
+ * The columns a project's board resolves to (falls back to the five defaults).
+ * @deprecated since the board renders lists: the project dialog no longer edits
+ * `columns` (its three textareas are gone) and the board reads
+ * `view.board.columns`. Kept for legacy `columns` payloads and their tests.
+ */
 export function projectColumns(project: KanbanProject | undefined | null): ColumnDef[] {
 	const columns = project?.columns ?? [];
 	return columns.length > 0 ? columns : [...DEFAULT_COLUMNS];
@@ -826,100 +831,19 @@ export function projectColumns(project: KanbanProject | undefined | null): Colum
 // Project form <-> RPC patch
 // ---------------------------------------------------------------------------
 
-/** Editable fields of the project dialog (strings so the inputs stay controlled). */
+/**
+ * Editable fields of the project dialog (strings so the inputs stay controlled).
+ * The dialog edits name (+ the id of a new project) and the description ONLY:
+ * `repos`, `paths` and `columns` are still part of the project record and the
+ * RPC/tool surface, but no patch is sent for them — `updateProject` overwrites
+ * a field only when the patch carries it, so an existing project keeps the
+ * values it already has on disk.
+ */
 export interface ProjectFormValues {
 	/** the explicit id of a NEW project (ignored when editing) */
 	id: string;
 	name: string;
 	description: string;
-	/** one repository (remote url or local path) per line */
-	repos: string;
-	/** one local directory per line */
-	paths: string;
-	/** one column per line: `id | Name | canonical | done` */
-	columns: string;
-}
-
-export const PROJECTS_TEXT_HINT = "one per line";
-export const PROJECTS_COLUMNS_HINT = "id | Name | canonical | done — one column per line";
-
-function textLines(text: string): string[] {
-	const out: string[] = [];
-	const seen = new Set<string>();
-	for (const raw of text.split(/\r?\n/)) {
-		const line = raw.trim();
-		if (line.length === 0 || seen.has(line)) continue;
-		seen.add(line);
-		out.push(line);
-	}
-	return out;
-}
-
-export function reposToText(repos: readonly { remote?: string; path?: string; branch?: string }[]): string {
-	return repos
-		.map((repo) => repo.remote ?? repo.path ?? "")
-		.filter((value) => value.length > 0)
-		.join("\n");
-}
-
-/**
- * One repo per line. The textarea only shows `remote ?? path`, so when the
- * original list is given, a line that still matches it keeps its whole
- * `{ remote, path, branch }` object: editing one entry never drops the fields
- * the dialog does not display. A new or edited line stays plain text (the store
- * normalises it).
- */
-export function reposFromText(
-	text: string,
-	base?: readonly { remote?: string; path?: string; branch?: string }[],
-): (string | { remote?: string; path?: string; branch?: string })[] {
-	const byLine = new Map<string, { remote?: string; path?: string; branch?: string }>();
-	for (const repo of base ?? []) {
-		const line = (repo.remote ?? repo.path ?? "").trim();
-		if (line.length > 0 && !byLine.has(line)) byLine.set(line, repo);
-	}
-	return textLines(text).map((line) => byLine.get(line) ?? line);
-}
-
-export function pathsToText(paths: readonly string[]): string {
-	return paths.join("\n");
-}
-
-export function pathsFromText(text: string): string[] {
-	return textLines(text);
-}
-
-export function columnsToText(columns: readonly ColumnDef[]): string {
-	return columns
-		.map((column) => [column.id, column.name, column.canonical, column.done ? "done" : "open"].join(" | "))
-		.join("\n");
-}
-
-/**
- * Parse `id | Name | canonical | done` lines (name/canonical default to the id,
- * `done` defaults to `canonical === "done"`); blank lines and duplicate ids are
- * dropped, and an empty list means "the defaults".
- */
-export function columnsFromText(text: string): ColumnDef[] {
-	const out: ColumnDef[] = [];
-	const seen = new Set<string>();
-	for (const line of text.split(/\r?\n/)) {
-		const trimmed = line.trim();
-		if (trimmed.length === 0) continue;
-		const parts = trimmed.split("|").map((part) => part.trim());
-		const id = parts[0] ?? "";
-		if (id.length === 0 || seen.has(id)) continue;
-		seen.add(id);
-		const name = parts[1] !== undefined && parts[1].length > 0 ? parts[1] : id;
-		const canonical = parts[2] !== undefined && parts[2].length > 0 ? parts[2] : id;
-		const flag = (parts[3] ?? "").toLowerCase();
-		const done =
-			flag.length === 0
-				? canonical === "done"
-				: flag === "done" || flag === "true" || flag === "yes" || flag === "1" || flag === "x";
-		out.push({ id, name, canonical, done });
-	}
-	return out;
 }
 
 export function projectFormFromProject(project: KanbanProject | null | undefined): ProjectFormValues {
@@ -927,9 +851,6 @@ export function projectFormFromProject(project: KanbanProject | null | undefined
 		id: project?.id ?? "",
 		name: project?.name ?? "",
 		description: project?.description ?? "",
-		repos: reposToText(project?.repos ?? []),
-		paths: pathsToText(project?.paths ?? []),
-		columns: columnsToText(project?.columns ?? []),
 	};
 }
 
@@ -937,36 +858,15 @@ export function projectFormFromProject(project: KanbanProject | null | undefined
 export interface ProjectPatch {
 	name?: string;
 	description?: string | null;
-	repos?: Array<string | { remote?: string; path?: string; branch?: string }>;
-	paths?: string[];
-	columns?: ColumnDef[];
 }
 
-/**
- * Only the fields that actually differ — a save never stomps a concurrent edit.
- * `baseRepos` is the project's current `repos` list: it lets an untouched repo
- * line keep the `path`/`branch` the textarea does not show.
- */
-export function projectPatchFromForm(
-	base: ProjectFormValues,
-	values: ProjectFormValues,
-	baseRepos?: readonly { remote?: string; path?: string; branch?: string }[],
-): ProjectPatch {
+/** Only the fields that actually differ — a save never stomps a concurrent edit. */
+export function projectPatchFromForm(base: ProjectFormValues, values: ProjectFormValues): ProjectPatch {
 	const patch: ProjectPatch = {};
 	if (values.name.trim() !== base.name.trim()) patch.name = values.name.trim();
 	if (values.description.trim() !== base.description.trim()) {
 		const text = values.description.trim();
 		patch.description = text.length > 0 ? text : null;
-	}
-	const repoLines = reposFromText(values.repos);
-	if (JSON.stringify(repoLines) !== JSON.stringify(reposFromText(base.repos))) {
-		patch.repos = reposFromText(values.repos, baseRepos);
-	}
-	const paths = pathsFromText(values.paths);
-	if (JSON.stringify(paths) !== JSON.stringify(pathsFromText(base.paths))) patch.paths = paths;
-	const columns = columnsFromText(values.columns);
-	if (JSON.stringify(columns) !== JSON.stringify(columnsFromText(base.columns))) {
-		patch.columns = columns;
 	}
 	return patch;
 }
@@ -1140,6 +1040,73 @@ export function eventSummary(event: Pick<KanbanEvent, "op" | "patch">): string {
 }
 
 // ---------------------------------------------------------------------------
+// Activity (the drawer's one merged comment + history feed)
+// ---------------------------------------------------------------------------
+
+/** One line of the merged feed: a comment (`pi-kanban-comment`) or an event. */
+export type ActivityEntry =
+	| { kind: "comment"; ts: number; actor: KanbanActor; body: string }
+	| {
+			kind: "event";
+			ts: number;
+			actor: KanbanActor;
+			op: string;
+			patch: Record<string, [unknown, unknown]>;
+			rev: number;
+		};
+
+export interface ActivityOptions {
+	/** include the comments (the composer's own lines) */
+	showComments: boolean;
+	/** include the item's events (`eventSummary` lines) */
+	showHistory: boolean;
+	/** `newest` = newest first (the default), `oldest` = chronological */
+	order: "newest" | "oldest";
+}
+
+/**
+ * Merge a comment thread (`data.view.comments`, oldest first) and an item's
+ * events (`data.view.events`, oldest first, the store's tail) into ONE activity
+ * list for the drawer.
+ *
+ * A comment also writes an `op: "comment"` event whose `ts` equals the
+ * comment's, so those events are dropped: without that every comment would
+ * appear twice. Ties on `ts` keep their insertion order with the comment first
+ * (comments are pushed before events), in both directions.
+ */
+export function mergeActivity(
+	comments: readonly KanbanComment[],
+	events: readonly KanbanEvent[],
+	opts: ActivityOptions,
+): ActivityEntry[] {
+	const entries: ActivityEntry[] = [];
+	if (opts.showComments) {
+		for (const comment of comments) {
+			entries.push({ kind: "comment", ts: comment.ts, actor: comment.actor, body: comment.body });
+		}
+	}
+	if (opts.showHistory) {
+		for (const event of events) {
+			// the `op: "comment"` twin of a comment adds no information
+			if (event.op === "comment") continue;
+			entries.push({
+				kind: "event",
+				ts: event.ts,
+				actor: event.actor,
+				op: event.op,
+				patch: event.patch ?? {},
+				rev: event.rev,
+			});
+		}
+	}
+	const direction = opts.order === "oldest" ? 1 : -1;
+	return entries
+		.map((entry, index) => ({ entry, index }))
+		.sort((a, b) => (a.entry.ts === b.entry.ts ? a.index - b.index : (a.entry.ts - b.entry.ts) * direction))
+		.map(({ entry }) => entry);
+}
+
+// ---------------------------------------------------------------------------
 // Colour tones (column dots, label dots)
 // ---------------------------------------------------------------------------
 //
@@ -1247,6 +1214,24 @@ export function columnWidthCss(viewportWidth: number): string {
 }
 
 // ---------------------------------------------------------------------------
+// Folded columns (a per-view preference, kept in the browser)
+// ---------------------------------------------------------------------------
+
+/** Prefix of the `localStorage` key that holds a view's folded column ids. */
+export const COLLAPSED_STORAGE_PREFIX = "pi-kanban:collapsed:";
+
+/**
+ * The `localStorage` key one board view keeps its folded columns under: the
+ * selected project id, or `"all"` for the global overview (which passes `""`).
+ * Folding is a view preference, not board config: it never leaves the browser
+ * and a stale column id in the list is harmless.
+ */
+export function collapsedKey(scope: string): string {
+	const id = typeof scope === "string" ? scope.trim() : "";
+	return `${COLLAPSED_STORAGE_PREFIX}${id.length > 0 ? id : "all"}`;
+}
+
+// ---------------------------------------------------------------------------
 // Toolbar filter state
 // ---------------------------------------------------------------------------
 
@@ -1299,10 +1284,11 @@ export function boardItemCount(board: Pick<BoardView, "columns">): number {
 }
 
 /**
- * Items hidden because they are closed (archived), counted across the columns
- * the payload carries. The project view keeps every declared list, so this
- * is the real number there; the global overview drops empty columns, so a
- * board whose items are *all* closed reports 0 here.
+ * Items hidden because they are closed (archived), counted across the label
+ * columns the payload carries (`+N closed` chips). Both views keep every list of
+ * their board config, so the columns are the same shape either way; the board's
+ * own `closedCount` is the total and the `columns[].closed` counts are only there
+ * while the Closed list is hidden.
  */
 export function closedCountOf(board: Pick<BoardView, "columns">): number {
 	return board.columns.reduce((total, column) => total + (column.closed ?? 0), 0);
@@ -1329,18 +1315,25 @@ export type EmptyKind = "no-projects" | "unknown-project" | "no-matches" | "all-
 /**
  * Which empty state a board payload calls for.
  *
- * The two payload shapes behave differently: a project board keeps every
- * declared column even when all of them are empty, while the global overview
- * drops empty columns. So "nothing matched the filters" is
- * `columns.length === 0 || every column empty`, and it must be checked before
- * "no items yet" but after "no projects" / "unknown project". A project board
- * with declared columns and no items at all keeps rendering its (empty)
- * columns, so the column `+` buttons stay reachable.
+ * Both payload shapes behave the same now: a project board keeps every declared
+ * column even when all of them are empty, and so does the global overview (it has
+ * its own board config, `projects.json.globalBoard`, with Open always in it). A
+ * board that HAS columns therefore renders them — the column `+` stays reachable
+ * and an added list shows up before it holds a card. Only a payload with no column
+ * at all has nothing to render (`no-items`).
  *
- * `all-closed` comes before "no items yet": when every item that would show is
- * just closed, "No items yet" would be a lie — the payload counts them
- * (`columns[].closed`, computed among the items matching the other filters), so
- * the board can say so and offer to show the Closed list.
+ * That makes "nothing matched the filters" `columns.length === 0 || every column
+ * empty`, checked after "no projects" / "unknown project" and before "no items
+ * yet". `no-projects` may not wait for `columns.length === 0`: the global overview
+ * renders its Open column even when no project is registered, and the way out of
+ * that board is the "create your first project" empty state.
+ *
+ * `all-closed` comes before the filter / no-items answers: when every item that
+ * would show is just closed, "No items yet" would be a lie — the payload counts
+ * them (`columns[].closed`, computed among the items matching the other filters), so
+ * the board can say so and offer to show the Closed list. Items that exist but sit
+ * in no rendered column at all (`hiddenUnlabeled`: the Open list is off and they
+ * carry no label) are reported by the notice above the board, not by an empty state.
  */
 export function emptyStateOf(payload: BoardPayload, filters: BoardFilters = EMPTY_FILTERS): EmptyKind | null {
 	const columns = payload.board.columns;
@@ -1348,7 +1341,7 @@ export function emptyStateOf(payload: BoardPayload, filters: BoardFilters = EMPT
 	const unknownProject =
 		payload.project !== null && !payload.projects.some((project) => project.id === payload.project);
 	if (unknownProject) return "unknown-project";
-	if (payload.projects.length === 0 && columns.length === 0) return "no-projects";
+	if (payload.projects.length === 0) return "no-projects";
 	if (closedCountOf(payload.board) > 0) return "all-closed";
 	if (hasActiveFilters(filters)) return "no-matches";
 	if (columns.length === 0) return "no-items";
